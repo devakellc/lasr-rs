@@ -2079,3 +2079,173 @@ AWSLC builder=CC objects=393
 RING objects=30
 == depcost done at 2026-12-11T16:06:15+00:00
 == done at 2026-12-11T16:06:15+00:00
+== lasr warmup ref default at 2026-12-11T16:54:32+00:00
+   load average: 5.77, 9.04, 10.25 nice=5
+COMMIT 421a3b2799624f42adbf9a299f59933178e120b5 dirty=1
+   busy before: 0:43% 1:0% 2:39% 3:59% 6:99% 7:0% 8:35% 9:0% 10:51% 11:0% 12:52% 13:47% 14:99% 15:0% 16:4% 17:2% 18:7% 19:0% 20:4% 21:0% 22:0% 23:3% 24:1% 25:1% 26:0% 27:10% 28:10% 29:8% 30:3% 31:9% 
+THREADS ncores=16 half_cores=8
+WARMUP strategy=default n=1 mode=warmup wall_s=5.406 npoints=1178
+Network statistics:
+{"handlers": {"vsicurl": {"actions": {"ReadDir": {"methods": {"GET": {"count": 2, "downloaded_bytes": 608}}}, "Stat": {"files": {"tile": {"files": 1, "get": {"0": 1}, "get_bytes": 0, "head": {"1": 1}}}, "methods": {"HEAD": {"count": 1}}}}, "files": {"hierarchy": {"files": 1, "get": {"1": 1}, "get_bytes": 9829, "head": {"1": 1}}, "other": {"files": 1, "get": {"1": 1}, "get_bytes": 2519, "head": {"1": 1}}, "tile": {"files": 1, "get": {"2": 1}, "get_bytes": 20544, "head": {"0": 1}}}, "methods": {"GET": {"count": 6, "downloaded_bytes": 33500}, "HEAD": {"count": 3}}}}, "methods": {"GET": {"count": 6, "downloaded_bytes": 33500}, "HEAD": {"count": 3}}}
+TIME 6.40 2.44 0.08 215884
+== lasr warmup pea concurrent_files 16 at 2026-12-11T16:54:39+00:00
+   load average: 5.70, 8.98, 10.22 nice=5
+COMMIT 421a3b2799624f42adbf9a299f59933178e120b5 dirty=1
+   busy before: 0:1% 1:88% 2:4% 3:79% 6:12% 7:19% 8:0% 9:83% 10:0% 11:19% 12:0% 13:99% 14:56% 15:0% 16:25% 17:7% 18:5% 19:2% 20:5% 21:10% 22:5% 23:7% 24:11% 25:2% 26:2% 27:11% 28:18% 29:13% 30:8% 31:2% 
+THREADS ncores=16 half_cores=8
+WARMUP strategy=concurrent_files n=16 mode=warmup wall_s=46.577 npoints=1178
+Network statistics:
+{"handlers": {"vsicurl": {"files": {"hierarchy": {"files": 282, "get": {"1": 282}, "get_bytes": 1161032, "head": {"1": 282}}, "other": {"files": 1, "get": {"1": 1}, "get_bytes": 2519, "head": {"1": 1}}, "tile": {"files": 1, "get": {"1": 1}, "get_bytes": 20544, "head": {"1": 1}}}, "methods": {"GET": {"count": 284, "downloaded_bytes": 1184095}, "HEAD": {"count": 284}}}}, "methods": {"GET": {"count": 284, "downloaded_bytes": 1184095}, "HEAD": {"count": 284}}}
+TIME 47.74 36.83 0.33 237856
+== threads at 2026-12-11T16:55:28+00:00
+   load average: 9.51, 9.41, 10.30 nice=5
+COMMIT 421a3b2799624f42adbf9a299f59933178e120b5 dirty=1
+   busy before: 0:4% 1:92% 2:0% 3:99% 6:99% 7:0% 8:0% 9:99% 10:0% 11:96% 12:6% 13:0% 14:99% 15:0% 16:36% 17:20% 18:12% 19:15% 20:58% 21:71% 22:6% 23:92% 24:43% 25:99% 26:1% 27:94% 28:3% 29:96% 30:98% 31:99% 
+THREADS lib=$LASR_RS_DATA/ref/rlib cpus=16-31 ncores=16 half_cores=8
+THREADS lib=$LASR_RS_DATA/ref/rlib cpus=0-3,6-31 ncores=30 half_cores=15
+THREADS lib=$LASR_RS_DATA/ref/rlib-pea cpus=16-31 ncores=16 half_cores=8
+THREADS lib=$LASR_RS_DATA/ref/rlib-pea cpus=0-3,6-31 ncores=30 half_cores=15
+== edge west at 2026-12-11T16:55:33+00:00
+   load average: 9.87, 9.48, 10.32 nice=5
+COMMIT 421a3b2799624f42adbf9a299f59933178e120b5 dirty=1
+   busy before: 0:64% 1:13% 2:10% 3:79% 6:99% 7:0% 8:99% 9:0% 10:7% 11:86% 12:0% 13:99% 14:99% 15:0% 16:31% 17:26% 18:43% 19:39% 20:65% 21:85% 22:99% 23:46% 24:21% 25:66% 26:54% 27:99% 28:3% 29:7% 30:99% 31:99% 
+RESULT ept label=edge-west conns=16 decode=16 wall_s=6.557 meta_s=0.846 hier_s=1.108 tiles_s=4.604 first_tile_s=0.000 last_start_s=4.309 tiles=170 tile_bytes=41048390 points_hier=5920261 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=180 bytes=41104767 connections=16 connect_s=8.342 server_closes=0 resolves=180 resolve_s=0.3766 retries=0 throttled=0 statuses=200:180 user_s=2.66 sys_s=0.13 decoded=5920261 inside=49 on_min_edge=49 on_max_edge=49 peak_waiting=1808028 stalls=0 stall_s=0.000 checked=1
+DIST label=edge-west conns=16 decode=16 total_n=170 total_min=0.275157 total_p10=0.284018 total_p25=0.293770 total_p50=0.330668 total_p75=0.535172 total_p90=0.791927 total_p99=1.313793 total_max=1.619745 total_mean=0.419874 headers_n=170 headers_min=0.272719 headers_p10=0.279991 headers_p25=0.287006 headers_p50=0.309590 headers_p75=0.330115 headers_p90=0.354466 headers_p99=0.845884 headers_max=0.849629 headers_mean=0.333534 hier_n=9 hier_min=0.285557 hier_p10=0.285557 hier_p25=0.791658 hier_p50=0.796722 hier_p75=0.802690 hier_p90=0.812253 hier_p99=0.812253 hier_max=0.812253 hier_mean=0.687342
+DIST label=edge-west conns=16 decode=16 size_n=170 size_min=2736.000000 size_p10=70219.000000 size_p25=132189.000000 size_p50=246897.000000 size_p75=346560.000000 size_p90=386823.000000 size_p99=467919.000000 size_max=514354.000000 size_mean=241461.117647 body_mbps_n=101 body_mbps_min=0.384266 body_mbps_p10=1.148063 body_mbps_p25=20.751353 body_mbps_p50=40.022832 body_mbps_p75=67.813548 body_mbps_p90=88.046400 body_mbps_p99=104.545780 body_mbps_max=110.973013 body_mbps_mean=42.349198
+TIME 6.56 2.66 0.13 63708
+== edge south at 2026-12-11T16:55:40+00:00
+   load average: 10.20, 9.56, 10.34 nice=5
+COMMIT 421a3b2799624f42adbf9a299f59933178e120b5 dirty=1
+   busy before: 0:73% 1:5% 2:99% 3:0% 6:95% 7:0% 8:70% 9:15% 10:99% 11:0% 12:62% 13:1% 14:99% 15:0% 16:41% 17:32% 18:39% 19:41% 20:8% 21:68% 22:14% 23:99% 24:80% 25:66% 26:44% 27:99% 28:26% 29:99% 30:14% 31:99% 
+RESULT ept label=edge-south conns=16 decode=16 wall_s=3.506 meta_s=0.827 hier_s=1.087 tiles_s=1.592 first_tile_s=0.000 last_start_s=0.001 tiles=15 tile_bytes=1697495 points_hier=157735 hier_files=3 hier_bytes=12545 hier_keys=607 hier_rounds=2 meta_bytes=2519 requests=19 bytes=1712559 connections=15 connect_s=7.776 server_closes=0 resolves=19 resolve_s=0.0455 retries=0 throttled=0 statuses=200:19 user_s=0.11 sys_s=0.02 decoded=157735 inside=0 on_min_edge=0 on_max_edge=0 peak_waiting=969375 stalls=0 stall_s=0.000 checked=1
+DIST label=edge-south conns=16 decode=16 total_n=15 total_min=0.278989 total_p10=0.796356 total_p25=0.798427 total_p50=1.065269 total_p75=1.323232 total_p90=1.567073 total_p99=1.569922 total_max=1.569922 total_mean=1.106534 headers_n=15 headers_min=0.278352 headers_p10=0.284641 headers_p25=0.793076 headers_p50=0.797210 headers_p75=0.799958 headers_p90=0.808428 headers_p99=0.810973 headers_max=0.810973 headers_mean=0.730378 hier_n=3 hier_min=0.280171 hier_p10=0.280171 hier_p25=0.280171 hier_p50=0.283216 hier_p75=0.803255 hier_p90=0.803255 hier_p99=0.803255 hier_max=0.803255 hier_mean=0.455547
+DIST label=edge-south conns=16 decode=16 size_n=15 size_min=12211.000000 size_p10=19453.000000 size_p25=27331.000000 size_p50=70219.000000 size_p75=130873.000000 size_p90=313675.000000 size_p99=358641.000000 size_max=358641.000000 size_mean=113166.333333 body_mbps_n=3 body_mbps_min=0.386035 body_mbps_p10=0.386035 body_mbps_p25=0.386035 body_mbps_p50=0.407443 body_mbps_p75=0.465789 body_mbps_p90=0.465789 body_mbps_p99=0.465789 body_mbps_max=0.465789 body_mbps_mean=0.419756
+TIME 3.50 0.11 0.02 26164
+== edge east at 2026-12-11T16:55:45+00:00
+   load average: 10.58, 9.65, 10.36 nice=5
+COMMIT 421a3b2799624f42adbf9a299f59933178e120b5 dirty=1
+   busy before: 0:10% 1:98% 2:61% 3:19% 6:88% 7:12% 8:60% 9:38% 10:11% 11:99% 12:1% 13:99% 14:3% 15:99% 16:48% 17:21% 18:78% 19:29% 20:49% 21:99% 22:99% 23:99% 24:81% 25:99% 26:99% 27:99% 28:48% 29:99% 30:99% 31:99% 
+RESULT ept label=edge-east conns=16 decode=16 wall_s=2.424 meta_s=0.829 hier_s=0.279 tiles_s=1.316 first_tile_s=0.000 last_start_s=0.001 tiles=9 tile_bytes=413520 points_hier=31534 hier_files=1 hier_bytes=9829 hier_keys=488 hier_rounds=1 meta_bytes=2519 requests=11 bytes=425868 connections=9 connect_s=4.678 server_closes=0 resolves=11 resolve_s=0.0330 retries=0 throttled=0 statuses=200:11 user_s=0.05 sys_s=0.01 decoded=31534 inside=0 on_min_edge=0 on_max_edge=0 peak_waiting=202637 stalls=0 stall_s=0.000 checked=1
+DIST label=edge-east conns=16 decode=16 total_n=9 total_min=0.284032 total_p10=0.284032 total_p25=0.816712 total_p50=1.088260 total_p75=1.116124 total_p90=1.310720 total_p99=1.310720 total_max=1.310720 total_mean=0.989114 headers_n=9 headers_min=0.283385 headers_p10=0.283385 headers_p25=0.797349 headers_p50=0.814991 headers_p75=0.831149 headers_p90=0.860422 headers_p99=0.860422 headers_max=0.860422 headers_mean=0.760943 hier_n=1 hier_min=0.278868 hier_p10=0.278868 hier_p25=0.278868 hier_p50=0.278868 hier_p75=0.278868 hier_p90=0.278868 hier_p99=0.278868 hier_max=0.278868 hier_mean=0.278868
+DIST label=edge-east conns=16 decode=16 size_n=9 size_min=8374.000000 size_p10=8374.000000 size_p25=23958.000000 size_p50=35362.000000 size_p75=47745.000000 size_p90=109232.000000 size_p99=109232.000000 size_max=109232.000000 size_mean=45946.666667 body_mbps_n=0 body_mbps_min=NaN body_mbps_p10=NaN body_mbps_p25=NaN body_mbps_p50=NaN body_mbps_p75=NaN body_mbps_p90=NaN body_mbps_p99=NaN body_mbps_max=NaN body_mbps_mean=-0.000000
+TIME 2.42 0.05 0.01 16432
+== edge north at 2026-12-11T16:55:48+00:00
+   load average: 11.10, 9.77, 10.40 nice=5
+COMMIT 421a3b2799624f42adbf9a299f59933178e120b5 dirty=1
+   busy before: 0:51% 1:25% 2:68% 3:22% 6:78% 7:27% 8:21% 9:81% 10:93% 11:11% 12:3% 13:99% 14:58% 15:34% 16:49% 17:56% 18:58% 19:52% 20:82% 21:93% 22:99% 23:99% 24:94% 25:99% 26:99% 27:99% 28:50% 29:64% 30:99% 31:99% 
+RESULT ept label=edge-north conns=16 decode=16 wall_s=3.768 meta_s=0.834 hier_s=1.083 tiles_s=1.851 first_tile_s=0.000 last_start_s=0.805 tiles=23 tile_bytes=1501684 points_hier=121589 hier_files=3 hier_bytes=23498 hier_keys=1060 hier_rounds=2 meta_bytes=2519 requests=27 bytes=1527701 connections=16 connect_s=8.302 server_closes=0 resolves=27 resolve_s=0.0701 retries=0 throttled=0 statuses=200:27 user_s=0.10 sys_s=0.02 decoded=121589 inside=0 on_min_edge=0 on_max_edge=0 peak_waiting=339151 stalls=0 stall_s=0.000 checked=1
+DIST label=edge-north conns=16 decode=16 total_n=23 total_min=0.278128 total_p10=0.535077 total_p25=0.785911 total_p50=0.803228 total_p75=1.059580 total_p90=1.310491 total_p99=1.555208 total_max=1.555208 total_mean=0.865355 headers_n=23 headers_min=0.275657 headers_p10=0.278066 headers_p25=0.282457 headers_p50=0.794821 headers_p75=0.802928 headers_p90=0.806264 headers_p99=0.813882 headers_max=0.813882 headers_mean=0.597798 hier_n=3 hier_min=0.283631 hier_p10=0.283631 hier_p25=0.283631 hier_p50=0.284267 hier_p75=0.797798 hier_p90=0.797798 hier_p99=0.797798 hier_max=0.797798 hier_mean=0.455232
+DIST label=edge-north conns=16 decode=16 size_n=23 size_min=2736.000000 size_p10=6093.000000 size_p25=20396.000000 size_p50=35362.000000 size_p75=93668.000000 size_p90=187447.000000 size_p99=245483.000000 size_max=245483.000000 size_mean=65290.608696 body_mbps_n=1 body_mbps_min=0.477197 body_mbps_p10=0.477197 body_mbps_p25=0.477197 body_mbps_p50=0.477197 body_mbps_p75=0.477197 body_mbps_p90=0.477197 body_mbps_p99=0.477197 body_mbps_max=0.477197 body_mbps_mean=0.477197
+TIME 3.77 0.10 0.02 27720
+== sign at 2026-12-11T16:55:53+00:00
+   load average: 11.49, 9.88, 10.43 nice=5
+COMMIT 421a3b2799624f42adbf9a299f59933178e120b5 dirty=1
+   busy before: 0:79% 1:0% 2:56% 3:0% 6:20% 7:64% 8:87% 9:0% 10:46% 11:13% 12:3% 13:83% 14:0% 15:99% 16:19% 17:17% 18:14% 19:13% 20:18% 21:13% 22:13% 23:25% 24:34% 25:11% 26:12% 27:38% 28:12% 29:8% 30:10% 31:78% 
+IMAGE bitnamilegacy/minio@sha256:451fe6858cb770cc9d0e77ba811ce287420f781c7c1b806a386f6896471a349c
+MINIO minio version DEVELOPMENT.2025-05-24T17-08-30Z (commit-id=ecde75f9112f8410cb6cacb4b76193f1475b587e)
+REQUEST PUT /p06-private query=- signed=true range=- sent_range=- status=200 bytes=0 content_range=-
+REQUEST PUT /p06-private/object.bin query=- signed=true range=- sent_range=- status=200 bytes=0 content_range=-
+REQUEST GET /p06-private/object.bin query=- signed=false range=bytes=100000-165535 sent_range=bytes=100000-165535 status=403 bytes=333 content_range=-
+REQUEST GET /p06-private/object.bin query=- signed=true range=bytes=100000-165535 sent_range=bytes=100000-165535 status=206 bytes=65536 content_range=bytes 100000-165535/1048576
+REQUEST GET /p06-private/object.bin query=- signed=true range=bytes=100000-165535 sent_range=bytes=100000-165535 status=403 bytes=441 content_range=-
+REQUEST GET /p06-private/object.bin query=- signed=true range=bytes=100000-165535 sent_range=bytes=0-65535 status=403 bytes=441 content_range=-
+REQUEST GET /p06-private/object.bin query=- signed=true range=- sent_range=- status=200 bytes=1048576 content_range=-
+REQUEST PUT /p06-private/a%20b.bin query=- signed=true range=- sent_range=- status=200 bytes=0 content_range=-
+REQUEST GET /p06-private/a%20b.bin query=- signed=true range=bytes=100000-165535 sent_range=bytes=100000-165535 status=206 bytes=65536 content_range=bytes 100000-165535/1048576
+REQUEST PUT /p06-private/a%2Bb.bin query=- signed=true range=- sent_range=- status=200 bytes=0 content_range=-
+REQUEST GET /p06-private/a%2Bb.bin query=- signed=true range=bytes=100000-165535 sent_range=bytes=100000-165535 status=206 bytes=65536 content_range=bytes 100000-165535/1048576
+REQUEST PUT /p06-private/%C3%BC/%C3%A9.bin query=- signed=true range=- sent_range=- status=200 bytes=0 content_range=-
+REQUEST GET /p06-private/%C3%BC/%C3%A9.bin query=- signed=true range=bytes=100000-165535 sent_range=bytes=100000-165535 status=206 bytes=65536 content_range=bytes 100000-165535/1048576
+REQUEST PUT /p06-private/r%21%24%26%27%28%29%2A%2C%3B%3D%3A%40.bin query=- signed=true range=- sent_range=- status=200 bytes=0 content_range=-
+REQUEST GET /p06-private/r%21%24%26%27%28%29%2A%2C%3B%3D%3A%40.bin query=- signed=true range=bytes=100000-165535 sent_range=bytes=100000-165535 status=206 bytes=65536 content_range=bytes 100000-165535/1048576
+REQUEST PUT /p06-private/pct%2541.bin query=- signed=true range=- sent_range=- status=200 bytes=0 content_range=-
+REQUEST GET /p06-private/pct%2541.bin query=- signed=true range=bytes=100000-165535 sent_range=bytes=100000-165535 status=206 bytes=65536 content_range=bytes 100000-165535/1048576
+REQUEST PUT /p06-private/~t.bin query=- signed=true range=- sent_range=- status=200 bytes=0 content_range=-
+REQUEST GET /p06-private/~t.bin query=- signed=true range=bytes=100000-165535 sent_range=bytes=100000-165535 status=206 bytes=65536 content_range=bytes 100000-165535/1048576
+REQUEST GET /p06-private query=list-type=2&prefix=a%20b signed=true range=- sent_range=- status=200 bytes=449 content_range=-
+REQUEST GET /p06-private query=list-type=2&prefix=%C3%BC%2F signed=true range=- sent_range=- status=200 bytes=451 content_range=-
+RESULT s3sign bucket=200 object=200 unsigned=403:AccessDenied signed=206:65536 signed_bytes_equal=true wrong_secret=403:SignatureDoesNotMatch range_changed=403:SignatureDoesNotMatch whole=200:1048576 encoded_keys=6/6 signed_lists=2/2 ok=true
+CONTAINER removed
+== tlsroots at 2026-12-11T16:55:55+00:00
+COMMIT 421a3b2799624f42adbf9a299f59933178e120b5 dirty=1
+TARGETCRATES variant=base target=x86_64-unknown-linux-gnu crates=0
+TARGETCRATES variant=base target=aarch64-unknown-linux-gnu crates=0
+TARGETCRATES variant=base target=aarch64-apple-darwin crates=0
+TARGETCRATES variant=base target=x86_64-pc-windows-msvc crates=0
+TARGETCRATES variant=base target=all crates=0
+TARGETCRATES variant=ureq target=x86_64-unknown-linux-gnu crates=29
+TARGETCRATES variant=ureq target=aarch64-unknown-linux-gnu crates=29
+TARGETCRATES variant=ureq target=aarch64-apple-darwin crates=29
+TARGETCRATES variant=ureq target=x86_64-pc-windows-msvc crates=29
+TARGETCRATES variant=ureq target=all crates=32
+TARGETCRATES variant=ureq-ring target=x86_64-unknown-linux-gnu crates=25
+TARGETCRATES variant=ureq-ring target=aarch64-unknown-linux-gnu crates=25
+TARGETCRATES variant=ureq-ring target=aarch64-apple-darwin crates=25
+TARGETCRATES variant=ureq-ring target=x86_64-pc-windows-msvc crates=24
+TARGETCRATES variant=ureq-ring target=all crates=36
+TARGETCRATES variant=ureq-root-certs target=x86_64-unknown-linux-gnu crates=30
+TARGETCRATES variant=ureq-root-certs target=aarch64-unknown-linux-gnu crates=30
+TARGETCRATES variant=ureq-root-certs target=aarch64-apple-darwin crates=30
+TARGETCRATES variant=ureq-root-certs target=x86_64-pc-windows-msvc crates=30
+TARGETCRATES variant=ureq-root-certs target=all crates=33
+TARGETCRATES variant=ureq-platform target=x86_64-unknown-linux-gnu crates=32
+TARGETCRATES variant=ureq-platform target=aarch64-unknown-linux-gnu crates=32
+TARGETCRATES variant=ureq-platform target=aarch64-apple-darwin crates=35
+TARGETCRATES variant=ureq-platform target=x86_64-pc-windows-msvc crates=32
+TARGETCRATES variant=ureq-platform target=all crates=65
+TARGETCRATES variant=ureq-own-rustls target=x86_64-unknown-linux-gnu crates=29
+TARGETCRATES variant=ureq-own-rustls target=aarch64-unknown-linux-gnu crates=29
+TARGETCRATES variant=ureq-own-rustls target=aarch64-apple-darwin crates=29
+TARGETCRATES variant=ureq-own-rustls target=x86_64-pc-windows-msvc crates=29
+TARGETCRATES variant=ureq-own-rustls target=all crates=32
+ADDED variant=ureq-root-certs target=x86_64-unknown-linux-gnu count=1 crates=webpki-root-certs
+ADDEDLICENSES variant=ureq-root-certs target=x86_64-unknown-linux-gnu webpki-root-certs:CDLA-Permissive-2.0
+NATIVE variant=ureq-root-certs target=x86_64-unknown-linux-gnu aws-lc-rs,aws-lc-sys
+ADDED variant=ureq-root-certs target=aarch64-unknown-linux-gnu count=1 crates=webpki-root-certs
+ADDEDLICENSES variant=ureq-root-certs target=aarch64-unknown-linux-gnu webpki-root-certs:CDLA-Permissive-2.0
+NATIVE variant=ureq-root-certs target=aarch64-unknown-linux-gnu aws-lc-rs,aws-lc-sys
+ADDED variant=ureq-root-certs target=aarch64-apple-darwin count=1 crates=webpki-root-certs
+ADDEDLICENSES variant=ureq-root-certs target=aarch64-apple-darwin webpki-root-certs:CDLA-Permissive-2.0
+NATIVE variant=ureq-root-certs target=aarch64-apple-darwin aws-lc-rs,aws-lc-sys
+ADDED variant=ureq-root-certs target=x86_64-pc-windows-msvc count=1 crates=webpki-root-certs
+ADDEDLICENSES variant=ureq-root-certs target=x86_64-pc-windows-msvc webpki-root-certs:CDLA-Permissive-2.0
+NATIVE variant=ureq-root-certs target=x86_64-pc-windows-msvc aws-lc-rs,aws-lc-sys
+ADDED variant=ureq-platform target=x86_64-unknown-linux-gnu count=3 crates=openssl-probe,rustls-native-certs,rustls-platform-verifier
+ADDEDLICENSES variant=ureq-platform target=x86_64-unknown-linux-gnu openssl-probe:MIT_OR_Apache-2.0 rustls-native-certs:Apache-2.0_OR_ISC_OR_MIT rustls-platform-verifier:MIT_OR_Apache-2.0
+NATIVE variant=ureq-platform target=x86_64-unknown-linux-gnu aws-lc-rs,aws-lc-sys
+ADDED variant=ureq-platform target=aarch64-unknown-linux-gnu count=3 crates=openssl-probe,rustls-native-certs,rustls-platform-verifier
+ADDEDLICENSES variant=ureq-platform target=aarch64-unknown-linux-gnu openssl-probe:MIT_OR_Apache-2.0 rustls-native-certs:Apache-2.0_OR_ISC_OR_MIT rustls-platform-verifier:MIT_OR_Apache-2.0
+NATIVE variant=ureq-platform target=aarch64-unknown-linux-gnu aws-lc-rs,aws-lc-sys
+ADDED variant=ureq-platform target=aarch64-apple-darwin count=6 crates=bitflags,core-foundation,core-foundation-sys,rustls-platform-verifier,security-framework,security-framework-sys
+ADDEDLICENSES variant=ureq-platform target=aarch64-apple-darwin bitflags:MIT_OR_Apache-2.0 core-foundation:MIT_OR_Apache-2.0 core-foundation-sys:MIT_OR_Apache-2.0 rustls-platform-verifier:MIT_OR_Apache-2.0 security-framework:MIT_OR_Apache-2.0 security-framework-sys:MIT_OR_Apache-2.0
+NATIVE variant=ureq-platform target=aarch64-apple-darwin aws-lc-rs,aws-lc-sys,core-foundation-sys,security-framework-sys
+ADDED variant=ureq-platform target=x86_64-pc-windows-msvc count=3 crates=rustls-platform-verifier,windows-link,windows-sys
+ADDEDLICENSES variant=ureq-platform target=x86_64-pc-windows-msvc rustls-platform-verifier:MIT_OR_Apache-2.0 windows-link:MIT_OR_Apache-2.0 windows-sys:MIT_OR_Apache-2.0
+NATIVE variant=ureq-platform target=x86_64-pc-windows-msvc aws-lc-rs,aws-lc-sys,windows-sys
+ADDED variant=ureq-own-rustls target=x86_64-unknown-linux-gnu count=0 crates=-
+ADDEDLICENSES variant=ureq-own-rustls target=x86_64-unknown-linux-gnu -
+NATIVE variant=ureq-own-rustls target=x86_64-unknown-linux-gnu aws-lc-rs,aws-lc-sys
+ADDED variant=ureq-own-rustls target=aarch64-unknown-linux-gnu count=0 crates=-
+ADDEDLICENSES variant=ureq-own-rustls target=aarch64-unknown-linux-gnu -
+NATIVE variant=ureq-own-rustls target=aarch64-unknown-linux-gnu aws-lc-rs,aws-lc-sys
+ADDED variant=ureq-own-rustls target=aarch64-apple-darwin count=0 crates=-
+ADDEDLICENSES variant=ureq-own-rustls target=aarch64-apple-darwin -
+NATIVE variant=ureq-own-rustls target=aarch64-apple-darwin aws-lc-rs,aws-lc-sys
+ADDED variant=ureq-own-rustls target=x86_64-pc-windows-msvc count=0 crates=-
+ADDEDLICENSES variant=ureq-own-rustls target=x86_64-pc-windows-msvc -
+NATIVE variant=ureq-own-rustls target=x86_64-pc-windows-msvc aws-lc-rs,aws-lc-sys
+ADDED variant=ureq-ring target=x86_64-unknown-linux-gnu count=3 crates=cfg-if,getrandom,ring
+ADDEDLICENSES variant=ureq-ring target=x86_64-unknown-linux-gnu cfg-if:MIT_OR_Apache-2.0 getrandom:MIT_OR_Apache-2.0 ring:Apache-2.0_AND_ISC
+NATIVE variant=ureq-ring target=x86_64-unknown-linux-gnu ring
+ADDED variant=ureq-ring target=aarch64-unknown-linux-gnu count=3 crates=cfg-if,getrandom,ring
+ADDEDLICENSES variant=ureq-ring target=aarch64-unknown-linux-gnu cfg-if:MIT_OR_Apache-2.0 getrandom:MIT_OR_Apache-2.0 ring:Apache-2.0_AND_ISC
+NATIVE variant=ureq-ring target=aarch64-unknown-linux-gnu ring
+ADDED variant=ureq-ring target=aarch64-apple-darwin count=3 crates=cfg-if,getrandom,ring
+ADDEDLICENSES variant=ureq-ring target=aarch64-apple-darwin cfg-if:MIT_OR_Apache-2.0 getrandom:MIT_OR_Apache-2.0 ring:Apache-2.0_AND_ISC
+NATIVE variant=ureq-ring target=aarch64-apple-darwin ring
+ADDED variant=ureq-ring target=x86_64-pc-windows-msvc count=3 crates=cfg-if,getrandom,ring
+ADDEDLICENSES variant=ureq-ring target=x86_64-pc-windows-msvc cfg-if:MIT_OR_Apache-2.0 getrandom:MIT_OR_Apache-2.0 ring:Apache-2.0_AND_ISC
+NATIVE variant=ureq-ring target=x86_64-pc-windows-msvc ring
+RINGPATH variant=ureq warning: nothing to print.
+== tlsroots done at 2026-12-11T16:56:01+00:00
+== done at 2026-12-11T16:56:01+00:00
