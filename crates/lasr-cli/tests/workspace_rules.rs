@@ -31,6 +31,12 @@ const UNSAFE_ALLOWED: &[&str] = &[
     "crates/lasr-engine/src/platform.rs",
 ];
 
+/// Directories, relative to the workspace root, that the checks do not read.
+/// `spikes` holds the throwaway measurement programs of phase 0: a package
+/// that the root manifest excludes from the workspace, with dependencies of
+/// its own. AR-1 does not apply to it, and its manifest forbids `unsafe`.
+const SKIPPED: &[&str] = &["spikes"];
+
 const DEPENDENCY_TABLES: &[&str] = &["dependencies", "dev-dependencies", "build-dependencies"];
 
 #[test]
@@ -182,8 +188,8 @@ fn relative(root: &Path, path: &Path) -> String {
     parts.join("/")
 }
 
-/// Files under `dir` whose name passes `keep`, skipping `target` and hidden
-/// directories, in a stable order.
+/// Files under `dir` whose name passes `keep`, skipping `target`, hidden
+/// directories and [`SKIPPED`], in a stable order.
 fn files(dir: &Path, keep: fn(&str) -> bool) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut entries: Vec<_> = fs::read_dir(dir)
@@ -194,7 +200,8 @@ fn files(dir: &Path, keep: fn(&str) -> bool) -> Vec<PathBuf> {
     for path in entries {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         if path.is_dir() {
-            if name != "target" && !name.starts_with('.') {
+            let skipped = SKIPPED.iter().any(|s| path == workspace_root().join(s));
+            if name != "target" && !name.starts_with('.') && !skipped {
                 found.extend(files(&path, keep));
             }
         } else if keep(&name) {

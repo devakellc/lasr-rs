@@ -1,0 +1,25 @@
+# Throwaway measurement programs of work packages P0-4 (LAZ decoding) and
+# P0-5 (column layout). Not a member of the workspace: the root Cargo.toml
+# excludes this directory, which has its own Cargo.lock. The commands and the
+# results are in docs/benchmarks.md.
+[package]
+name = "lasr-spikes"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+laz = { version = "0.14", features = ["parallel"] }
+rayon = "1.12"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# The default release profile is used for the timings. This one is for the
+# comparison with link-time optimisation recorded in docs/benchmarks.md.
+[profile.release-lto]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
