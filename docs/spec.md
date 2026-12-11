@@ -69,7 +69,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D6 | GeoPackage | Not supported | User |
 | D7 | Documents | Markdown in this repository | User |
 | D8 | Pipeline format | lasR's JSON is accepted as is for supported stages | Proposed; phase 0 checks it on a corpus |
-| D9 | Coordinates in memory | Scaled 32-bit integers with a scale and offset per chunk | Proposed; phase 0 measures it |
+| D9 | Coordinates in memory | Scaled 32-bit integers with a scale and offset per chunk | Confirmed by the phase 0 measurements (`docs/benchmarks.md`): half the memory for coordinates; raster cells computed from the stored integers take about half the time they take from `f64` columns; where that does not apply, converting each point costs 6 to 28 % |
 | D10 | Vector output | GeoJSON first, FlatGeobuf second | Proposed; phase 4 |
 | D11 | Remote back ends | HTTPS and S3 first | Proposed; phase 0 measures the stack |
 | D12 | Hosting | `devakellc/lasr-rs` on GitHub, private | User |
@@ -205,7 +205,12 @@ A point cloud holds the points of one chunk as one column per attribute.
   converted MUST reproduce the stored integers of the input exactly.
 - **DM-16.** Conditions, cell indexes and ownership tests are defined on the
   `f64` value `offset + scale × stored`. An implementation may work on the
-  stored integers only where it gives the same result for every input.
+  stored integers only where it gives the same result for every input. For
+  raster cells it does so wherever the grid qualifies: equal X and Y scales,
+  a resolution and edges that are whole multiples of the scale within
+  rounding error, and an error bound that keeps lasR's formula within half
+  its snap. Phase 0 established these conditions and their proof
+  (`docs/benchmarks.md`); on other grids each point is converted.
 
 Rationale: 12 bytes per point instead of 24, and a lossless round trip. Phase 0
 measures the cost of the conversion in the algorithms (D9).
@@ -495,12 +500,18 @@ off at about 4 concurrent downloads.
   small units MAY be grouped into one batch (target: 0.5 to 1 million points).
   The point count of the last chunk is derived from the header. A file with
   no usable chunk table, or compressed without chunks, is read as one
-  sequential unit, with a warning.
+  sequential unit, with a warning. A chunk is decoded from its own bytes with
+  the record decompressors of `laz`, chosen by LAZ item version, not with the
+  crate's own parallel functions. `laz` does not verify the point count of a
+  chunk; the reader compares the count a layered chunk stores with the one
+  it derived.
 - **IO-30.** For point formats 6 to 10 the reader decodes only the layers that
   hold the attributes the pipeline uses (EN-11). The mapping is the one of the
   `laz` crate: Z, classification, flags, intensity, scan angle, user data,
   point source, GPS time, RGB, NIR, extra bytes (all or none). X, Y, return
-  number, number of returns and scanner channel are always decoded.
+  number, number of returns and scanner channel are always decoded. The
+  decoder leaves stale values in the fields it skips, so an attribute that
+  was not decoded is never exposed.
 - **IO-31.** The writer compresses each piece on its own, in runs of at most
   50,000 points, and records the result in a variable-size chunk table.
   Pieces are compressed in parallel and written in order (EN-30). A given
@@ -1234,6 +1245,12 @@ same machine, same data, same threads. The data are pinned in the plan.
   reaches on the same 16 threads of the same machine.
 - **QR-7.** Memory: on the four benchmark tiles with a budget of 4 GiB, the
   measured peak stays below the budget plus 15 %.
+
+Measured so far, on a shared machine (`docs/benchmarks.md`): `laz` decodes at
+1.05 times the speed of LASzip on one thread; loading the benchmark tile into
+columns is 1.51 times as fast as lasR's read on one thread and reaches 24 to
+33 million points per second from 8 to 16 threads; decoding only Z and
+classification is 1.5 to 1.9 times faster per chunk.
 
 ### 10.2 Robustness and portability
 

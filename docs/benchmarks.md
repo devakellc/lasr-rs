@@ -603,6 +603,12 @@ medians above, both builds and thread counts). `i32` also uses 32 bytes per
 point against 44, and 13 against 25 for X, Y, Z and classification. The
 decision on D9 belongs to the specification.
 
+One known limit of the program: its test of the edges scales with the edge,
+not with the offset, so a grid whose offset is far from the data (9e6 at
+scale 0.01, for example) is refused although it qualifies. Realistic offsets
+are not affected, and the result is never wrong. The engine's version of the
+test (work package P1-1) scales with the offset.
+
 **QR-2: 1.5 times faster when decoding Z and classification only.**
 
 - Decoding alone, per chunk: met at 1, 4, 14 and 16 threads (medians 1.56
