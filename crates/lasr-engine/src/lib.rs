@@ -11,6 +11,11 @@
 #[allow(unsafe_code)]
 mod platform;
 
+// Declared now so that the graph of AR-1 exists from the start; the code that
+// uses them comes with later work packages.
+use lasr_algo as _;
+use lasr_core as _;
+
 /// Version of lasr-rs. Every crate of the workspace has the same version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
