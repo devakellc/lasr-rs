@@ -29,21 +29,51 @@ jobs:
   # The interoperability job of plan 2.4: builds the reference image (lasR at
   # the reference commit, PDAL, GDAL) and runs the corpus through lasR. The
   # checks fail when lasR no longer writes the committed corpus JSON, when a
-  # case does not give the outcome its header expects, or when the outputs no
-  # longer give the committed golden files.
+  # case does not give the outcome its header expects, when the outputs no
+  # longer give the committed golden files, or when the corpus has a key or a
+  # value shape that the specification does not list (decision D8). The
+  # image is cached, keyed on the three files it is built from.
   reference:
     name: Corpus through lasR
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
+    env:
+      LASR_RS_RUNS: ${{ github.workspace }}/data/reference/runs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Restore the reference image
+        id: image
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: reference-image.tar.zst
+          key: reference-image-${{ hashFiles('tools/reference/Dockerfile', 'tools/reference/lasr_run.py', 'tools/reference/versions.py') }}
+      - name: Load or build the reference image
+        run: |
+          if [ -f reference-image.tar.zst ]; then
+            zstd -dc reference-image.tar.zst | docker load
+          else
+            JOBS=4 tools/reference/build.sh
+            docker save lasr-rs-reference:d106d8a4 | zstd -T0 -3 > reference-image.tar.zst
+          fi
       - name: Fetch lasR's large fixtures into data/
         run: python3 tools/data/fetch.py --group lasr
-      - name: Build the reference image
-        run: JOBS=4 tools/reference/build.sh
+      - run: python3 tools/reference/check_keys.py --strict
       - run: tools/reference/run.sh corpus --check
       - run: tools/reference/run.sh run
       - run: tools/reference/run.sh golden --check
-      - run: python3 tools/reference/check_keys.py
+      - name: Keep the runs and the regenerated golden files
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reference-runs
+          path: |
+            data/reference/runs/manifest.json
+            data/reference/runs/*/result.json
+            data/reference/runs/*/error.txt
+            data/reference/runs/*/stdout.txt
+            data/reference/runs/*/stderr.txt
+            data/reference/runs/golden-check/
+          if-no-files-found: ignore
+          retention-days: 14
