@@ -1,0 +1,49 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@DATA@/lasr/Topography.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "ec12370b34d9"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        "-drop_point_source 3"
+      ],
+      "output": "",
+      "uid": "5d53998f4af5"
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        ""
+      ],
+      "iwbin": 1000.0,
+      "output": "",
+      "uid": "2666fe99b942",
+      "zwbin": 10.0
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

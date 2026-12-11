@@ -1,0 +1,49 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/lasr/example.copc.laz"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "4031eca21d32"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "e2bd01d63c59"
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        ""
+      ],
+      "iwbin": 50.0,
+      "output": "",
+      "uid": "c7165b34b1dd",
+      "zwbin": 2.0
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

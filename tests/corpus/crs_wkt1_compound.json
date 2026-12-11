@@ -1,0 +1,71 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/synthetic/crs/wkt1_compound.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "215207ab5fc2"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "1f9525fa5d5e"
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        ""
+      ],
+      "iwbin": 50.0,
+      "output": "",
+      "uid": "94f2baba66c0",
+      "zwbin": 2.0
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/wkt1_compound.las",
+      "uid": "4410b8b32f57"
+    },
+    {
+      "algoname": "rasterize",
+      "filter": [
+        ""
+      ],
+      "method": [
+        "max"
+      ],
+      "output": "@OUT@/wkt1_compound.tif",
+      "res": 10.0,
+      "uid": "122b27d48e98",
+      "window": 10.0
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

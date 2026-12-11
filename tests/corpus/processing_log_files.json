@@ -1,0 +1,49 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/lasr/Example.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "ebe8d4f16094"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "af160949bd70"
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        ""
+      ],
+      "iwbin": 50.0,
+      "output": "",
+      "uid": "1dbea3431c35",
+      "zwbin": 2.0
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "@OUT@/log.txt",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "@OUT@/profile.json",
+    "progress": true,
+    "progress_file": "@OUT@/progress.txt",
+    "strategy": "sequential",
+    "verbose": true
+  }
+}

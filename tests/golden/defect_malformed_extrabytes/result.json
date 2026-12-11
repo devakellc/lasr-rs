@@ -1,0 +1,46 @@
+[
+  {
+    "summary": {
+      "area": 1000000.0,
+      "crs": {
+        "epsg": 0,
+        "wkt": ""
+      },
+      "density": 1e-05,
+      "i_histogram": [
+        {
+          "bin": 0,
+          "count": 10
+        }
+      ],
+      "npoints": 10,
+      "npoints_per_class": [
+        [
+          2,
+          10
+        ]
+      ],
+      "npoints_per_return": [
+        [
+          1,
+          10
+        ]
+      ],
+      "nsingle": 10,
+      "nsynthetic": 0,
+      "nwithheld": 0,
+      "pulse_density": 1e-05,
+      "z_histogram": [
+        {
+          "bin": 0,
+          "count": 10
+        }
+      ]
+    }
+  },
+  {
+    "write_las": [
+      "@OUT@/malformed_copy.las"
+    ]
+  }
+]

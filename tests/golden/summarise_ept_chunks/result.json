@@ -1,0 +1,355 @@
+[
+  {
+    "summary": {
+      "area": 81629.0041071716,
+      "crs": {
+        "epsg": 2949,
+        "wkt": "PROJCRS[\"NAD83(CSRS) / MTM zone 7\",BASEGEOGCRS[\"NAD83(CSRS)\",DATUM[\"NAD83 Canadian Spatial Reference System\",ELLIPSOID[\"GRS 1980\",6378137,298.257222101,LENGTHUNIT[\"metre\",1]]],PRIMEM[\"Greenwich\",0,ANGLEUNIT[\"degree\",0.0174532925199433]],ID[\"EPSG\",4617]],CONVERSION[\"MTM zone 7\",METHOD[\"Transverse Mercator\",ID[\"EPSG\",9807]],PARAMETER[\"Latitude of natural origin\",0,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8801]],PARAMETER[\"Longitude of natural origin\",-70.5,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8802]],PARAMETER[\"Scale factor at natural origin\",0.9999,SCALEUNIT[\"unity\",1],ID[\"EPSG\",8805]],PARAMETER[\"False easting\",304800,LENGTHUNIT[\"metre\",1],ID[\"EPSG\",8806]],PARAMETER[\"False northing\",0,LENGTHUNIT[\"metre\",1],ID[\"EPSG\",8807]]],CS[Cartesian,2],AXIS[\"easting (E(X))\",east,ORDER[1],LENGTHUNIT[\"metre\",1]],AXIS[\"northing (N(Y))\",north,ORDER[2],LENGTHUNIT[\"metre\",1]],USAGE[SCOPE[\"Engineering survey, topographic mapping.\"],AREA[\"Canada - Quebec - between 72°W and 69°W.\"],BBOX[45.01,-72,61.8,-69]],ID[\"EPSG\",2949]]"
+      },
+      "density": 0.8993004484486976,
+      "i_histogram": [
+        {
+          "bin": 1,
+          "count": 134
+        },
+        {
+          "bin": 2,
+          "count": 736
+        },
+        {
+          "bin": 3,
+          "count": 1265
+        },
+        {
+          "bin": 4,
+          "count": 2421
+        },
+        {
+          "bin": 5,
+          "count": 2684
+        },
+        {
+          "bin": 6,
+          "count": 2378
+        },
+        {
+          "bin": 7,
+          "count": 2169
+        },
+        {
+          "bin": 8,
+          "count": 2013
+        },
+        {
+          "bin": 9,
+          "count": 2604
+        },
+        {
+          "bin": 10,
+          "count": 2408
+        },
+        {
+          "bin": 11,
+          "count": 2338
+        },
+        {
+          "bin": 12,
+          "count": 2639
+        },
+        {
+          "bin": 13,
+          "count": 2398
+        },
+        {
+          "bin": 14,
+          "count": 2740
+        },
+        {
+          "bin": 15,
+          "count": 2508
+        },
+        {
+          "bin": 16,
+          "count": 2719
+        },
+        {
+          "bin": 17,
+          "count": 2885
+        },
+        {
+          "bin": 18,
+          "count": 2825
+        },
+        {
+          "bin": 19,
+          "count": 3073
+        },
+        {
+          "bin": 20,
+          "count": 3224
+        },
+        {
+          "bin": 21,
+          "count": 3433
+        },
+        {
+          "bin": 22,
+          "count": 3578
+        },
+        {
+          "bin": 23,
+          "count": 3305
+        },
+        {
+          "bin": 24,
+          "count": 2912
+        },
+        {
+          "bin": 25,
+          "count": 2471
+        },
+        {
+          "bin": 26,
+          "count": 2936
+        },
+        {
+          "bin": 27,
+          "count": 3821
+        },
+        {
+          "bin": 28,
+          "count": 2932
+        },
+        {
+          "bin": 29,
+          "count": 1145
+        },
+        {
+          "bin": 30,
+          "count": 282
+        },
+        {
+          "bin": 31,
+          "count": 127
+        },
+        {
+          "bin": 32,
+          "count": 106
+        },
+        {
+          "bin": 33,
+          "count": 78
+        },
+        {
+          "bin": 34,
+          "count": 51
+        },
+        {
+          "bin": 35,
+          "count": 24
+        },
+        {
+          "bin": 36,
+          "count": 11
+        },
+        {
+          "bin": 37,
+          "count": 11
+        },
+        {
+          "bin": 38,
+          "count": 11
+        },
+        {
+          "bin": 39,
+          "count": 7
+        },
+        {
+          "bin": 40,
+          "count": 2
+        },
+        {
+          "bin": 41,
+          "count": 1
+        },
+        {
+          "bin": 44,
+          "count": 3
+        },
+        {
+          "bin": 48,
+          "count": 1
+        }
+      ],
+      "metrics": {
+        "count": [
+          977.0,
+          3865.0,
+          5565.0,
+          1873.0,
+          2453.0,
+          3744.0,
+          11299.0,
+          4571.0,
+          3068.0,
+          9068.0,
+          10746.0,
+          4555.0,
+          1522.0,
+          5153.0,
+          3201.0,
+          1749.0
+        ],
+        "z_max": [
+          824.8800048828125,
+          819.3800048828125,
+          821.0800170898438,
+          811.4400024414062,
+          824.0700073242188,
+          819.4099731445312,
+          823.760009765625,
+          825.4600219726562,
+          822.6300048828125,
+          828.3300170898438,
+          829.760009765625,
+          823.6400146484375,
+          823.7999877929688,
+          824.4400024414062,
+          826.3300170898438,
+          821.5399780273438
+        ]
+      },
+      "npoints": 73409,
+      "npoints_per_class": [
+        [
+          1,
+          61353
+        ],
+        [
+          2,
+          8158
+        ],
+        [
+          9,
+          3898
+        ]
+      ],
+      "npoints_per_return": [
+        [
+          1,
+          53544
+        ],
+        [
+          2,
+          15828
+        ],
+        [
+          3,
+          3569
+        ],
+        [
+          4,
+          451
+        ],
+        [
+          5,
+          16
+        ],
+        [
+          6,
+          1
+        ]
+      ],
+      "nsingle": 31299,
+      "nsynthetic": 0,
+      "nwithheld": 0,
+      "pulse_density": 0.6559433204612114,
+      "z_histogram": [
+        {
+          "bin": 394,
+          "count": 85
+        },
+        {
+          "bin": 395,
+          "count": 186
+        },
+        {
+          "bin": 396,
+          "count": 361
+        },
+        {
+          "bin": 397,
+          "count": 560
+        },
+        {
+          "bin": 398,
+          "count": 607
+        },
+        {
+          "bin": 399,
+          "count": 821
+        },
+        {
+          "bin": 400,
+          "count": 3610
+        },
+        {
+          "bin": 401,
+          "count": 4885
+        },
+        {
+          "bin": 402,
+          "count": 11583
+        },
+        {
+          "bin": 403,
+          "count": 10380
+        },
+        {
+          "bin": 404,
+          "count": 10186
+        },
+        {
+          "bin": 405,
+          "count": 8943
+        },
+        {
+          "bin": 406,
+          "count": 7370
+        },
+        {
+          "bin": 407,
+          "count": 5630
+        },
+        {
+          "bin": 408,
+          "count": 3778
+        },
+        {
+          "bin": 409,
+          "count": 2280
+        },
+        {
+          "bin": 410,
+          "count": 1234
+        },
+        {
+          "bin": 411,
+          "count": 586
+        },
+        {
+          "bin": 412,
+          "count": 247
+        },
+        {
+          "bin": 413,
+          "count": 65
+        },
+        {
+          "bin": 414,
+          "count": 12
+        }
+      ]
+    }
+  }
+]

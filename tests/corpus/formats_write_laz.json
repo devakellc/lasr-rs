@@ -1,0 +1,72 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/synthetic/formats/las1.0_pdrf0.las",
+        "@TESTDATA@/synthetic/formats/las1.0_pdrf1.las",
+        "@TESTDATA@/synthetic/formats/las1.1_pdrf0.las",
+        "@TESTDATA@/synthetic/formats/las1.1_pdrf1.las",
+        "@TESTDATA@/synthetic/formats/las1.2_pdrf0.las",
+        "@TESTDATA@/synthetic/formats/las1.2_pdrf1.las",
+        "@TESTDATA@/synthetic/formats/las1.2_pdrf2.las",
+        "@TESTDATA@/synthetic/formats/las1.2_pdrf3.las",
+        "@TESTDATA@/synthetic/formats/las1.3_pdrf0.las",
+        "@TESTDATA@/synthetic/formats/las1.3_pdrf1.las",
+        "@TESTDATA@/synthetic/formats/las1.3_pdrf2.las",
+        "@TESTDATA@/synthetic/formats/las1.3_pdrf3.las",
+        "@TESTDATA@/synthetic/formats/las1.3_pdrf4.las",
+        "@TESTDATA@/synthetic/formats/las1.3_pdrf5.las",
+        "@TESTDATA@/synthetic/formats/las1.4_pdrf0.las",
+        "@TESTDATA@/synthetic/formats/las1.4_pdrf1.las",
+        "@TESTDATA@/synthetic/formats/las1.4_pdrf2.las",
+        "@TESTDATA@/synthetic/formats/las1.4_pdrf3.las",
+        "@TESTDATA@/synthetic/formats/las1.4_pdrf4.las",
+        "@TESTDATA@/synthetic/formats/las1.4_pdrf5.las",
+        "@TESTDATA@/synthetic/formats/las1.4_pdrf6.las",
+        "@TESTDATA@/synthetic/formats/las1.4_pdrf7.las",
+        "@TESTDATA@/synthetic/formats/las1.4_pdrf8.las",
+        "@TESTDATA@/synthetic/formats/las1.4_pdrf9.las",
+        "@TESTDATA@/synthetic/formats/las1.4_pdrf10.las"
+      ],
+      "filter": [],
+      "independent_files": true,
+      "output": "",
+      "uid": "5f053de8b7c6"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "c743cc52cfb7"
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/*.laz",
+      "uid": "fb77131a296a"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": true,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

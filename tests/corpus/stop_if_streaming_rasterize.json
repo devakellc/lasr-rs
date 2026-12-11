@@ -1,0 +1,66 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@DATA@/lasr/bcts/bcts_1.laz",
+        "@DATA@/lasr/bcts/bcts_2.laz",
+        "@DATA@/lasr/bcts/bcts_3.laz",
+        "@DATA@/lasr/bcts/bcts_4.laz"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "c2a6fb638033"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "2332031bc054"
+    },
+    {
+      "algoname": "stop_if",
+      "condition": "outside_bbox",
+      "filter": [],
+      "output": "",
+      "uid": "04ba6c8f81e5",
+      "xmax": 885150.0,
+      "xmin": 885100.0,
+      "ymax": 629500.0,
+      "ymin": 629450.0
+    },
+    {
+      "algoname": "rasterize",
+      "filter": [
+        ""
+      ],
+      "method": [
+        "max"
+      ],
+      "output": "@OUT@/*_max.tif",
+      "res": 10.0,
+      "uid": "afa6087ed1d7",
+      "window": 10.0
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

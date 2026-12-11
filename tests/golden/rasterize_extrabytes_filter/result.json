@@ -1,0 +1,7 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/all_types_filtered.tif"
+    ]
+  }
+]

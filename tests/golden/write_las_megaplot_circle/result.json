@@ -1,0 +1,7 @@
+[
+  {
+    "write_las": [
+      "@OUT@/megaplot_circle.las"
+    ]
+  }
+]

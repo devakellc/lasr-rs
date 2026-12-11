@@ -1,0 +1,118 @@
+[
+  {
+    "write_las": [
+      "@OUT@/extra_byte_copy.las"
+    ]
+  },
+  {
+    "summary": {
+      "area": 39.18220799909612,
+      "crs": {
+        "epsg": 32767,
+        "wkt": ""
+      },
+      "density": 1.5823508466248317,
+      "i_histogram": [
+        {
+          "bin": 0,
+          "count": 21
+        },
+        {
+          "bin": 1,
+          "count": 15
+        },
+        {
+          "bin": 2,
+          "count": 5
+        },
+        {
+          "bin": 3,
+          "count": 8
+        },
+        {
+          "bin": 4,
+          "count": 7
+        },
+        {
+          "bin": 5,
+          "count": 6
+        }
+      ],
+      "npoints": 62,
+      "npoints_per_class": [
+        [
+          0,
+          62
+        ]
+      ],
+      "npoints_per_return": [
+        [
+          1,
+          28
+        ],
+        [
+          2,
+          20
+        ],
+        [
+          3,
+          11
+        ],
+        [
+          4,
+          2
+        ],
+        [
+          5,
+          1
+        ]
+      ],
+      "nsingle": 8,
+      "nsynthetic": 0,
+      "nwithheld": 0,
+      "pulse_density": 0.7146100597660531,
+      "z_histogram": [
+        {
+          "bin": 10,
+          "count": 2
+        },
+        {
+          "bin": 11,
+          "count": 5
+        },
+        {
+          "bin": 12,
+          "count": 1
+        },
+        {
+          "bin": 13,
+          "count": 1
+        },
+        {
+          "bin": 15,
+          "count": 1
+        },
+        {
+          "bin": 16,
+          "count": 6
+        },
+        {
+          "bin": 17,
+          "count": 7
+        },
+        {
+          "bin": 18,
+          "count": 8
+        },
+        {
+          "bin": 19,
+          "count": 16
+        },
+        {
+          "bin": 20,
+          "count": 15
+        }
+      ]
+    }
+  }
+]

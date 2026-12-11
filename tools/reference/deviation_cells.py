@@ -1,0 +1,328 @@
+#!/usr/bin/env python3
+"""List the raster cells in which lasr-rs is expected to differ from lasR.
+
+Runs inside the reference image (see run.sh), after run_corpus.py and before
+golden.py:
+
+    python3 tools/reference/deviation_cells.py           # write the lists
+    python3 tools/reference/deviation_cells.py --check   # fail if one changes
+
+For each raster case of CASES, it computes the raster the specification
+asks for from the input points, on the grid of lasR's raster: one grid for
+the whole raster (DM-28, DM-29, DM-32), the metrics of FX-11, the mask of
+DM-31 for circles, a VRT that lists the file of every chunk (IO-58). It
+compares that raster with lasR's (the file in /runs/<id>/out) and writes the
+cells that differ, per band, to tests/corpus/cells/<id>.json:
+
+    [{"ids": ["V21"], "field": "bcts_max_1m.tif#band:max",
+      "cells": [[row, column], ...]}, ...]
+
+"cells" is "all" when the expected raster has another grid than lasR's, so
+that no cell can be compared (a VRT that lists other files).
+
+A cell differs when exactly one of the two is no-data, or when the values
+differ: exactly for max, min and count, beyond a relative 1e-5 otherwise
+(VF-2). golden.py attaches these lists to the Deviations entries of the
+manifest whose fields name the band. A band listed with no identifier must
+not differ: the script fails when it does, which checks the specification's
+rules against lasR on the cases where they agree.
+"""
+
+import argparse
+import json
+import math
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+from osgeo import gdal
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import golden  # noqa: E402  (las_header, FORMATS, unpack)
+
+gdal.UseExceptions()
+
+REPO = Path(__file__).resolve().parents[2]
+CELLS = REPO / "tests" / "corpus" / "cells"
+TESTDATA = REPO / "tests" / "data"
+DATA = Path("/data")
+BCTS = [DATA / "lasr" / "bcts" / f"bcts_{i}.laz" for i in range(1, 5)]
+TOPO = [DATA / "lasr" / "Topography.las"]
+CELL_LINES = [TESTDATA / "synthetic" / "edges" / "cell_lines.las"]
+MODE = ["V26"]
+MOMENT = ["V44"]
+CHUNKED = ["V1", "V8", "V21"]
+
+# case: (output file, inputs, {band: identifiers, [] when no cell may differ},
+# rule). Bands are those of the file, in order.
+CASES = {
+    "rasterize_bcts_max_1m": ("bcts_max_1m.tif", BCTS, {"max": ["V21"]}, "grid"),
+    "rasterize_cell_lines_7m": (
+        "cell_lines_7m.tif", CELL_LINES, {"count": ["V21"], "z_mean": ["V21"]}, "grid"),
+    "rasterize_cell_lines_grid": (
+        "cell_lines_grid.tif", CELL_LINES, {"count": ["V8"]}, "grid"),
+    "rasterize_grid_chunks_streaming": (
+        "bcts_grid_streaming.tif", BCTS, {"max": CHUNKED, "count": CHUNKED}, "grid"),
+    "rasterize_all_metrics": (
+        "topo_metrics_10m.tif", TOPO,
+        {"z_median": [], "z_cv": [], "z_sum": [], "z_mode": MODE, "z_skew": MOMENT,
+         "z_kurt": MOMENT, "z_p10": [], "i_median": [], "i_sum": [], "i_mode": MODE,
+         "c_mode": MODE, "z_sd": []}, "grid"),
+    "rasterize_metrics_sparse": (
+        "example_sparse.tif", [TESTDATA / "lasr" / "Example.las"],
+        {"count": [], "z_mean": [], "z_sd": [], "z_cv": [], "z_skew": MOMENT,
+         "z_kurt": MOMENT, "z_median": [], "z_mode": MODE}, "grid"),
+    "rasterize_circle_edge": (
+        "megaplot_circle_edge.tif", [DATA / "lasr" / "Megaplot.las"],
+        {"z_mean": ["V16"]}, ("circle", 684770.0, 5017900.0, 15.0, 10.0)),
+    "rasterize_vrt_empty": ("bcts_high.vrt", BCTS, {"max": ["V34"]}, "vrt"),
+    # Merged rasters where the specification and lasR agree.
+    "rasterize_streaming_metrics": (
+        "topo_5m.tif", TOPO, {"max": [], "min": [], "count": [], "z_max": []}, "grid"),
+    "rasterize_metrics": (
+        "bcts_metrics_5m.tif", BCTS,
+        {"z_mean": [], "z_sd": [], "i_mean": [], "z_p95": [], "z_above340": []},
+        "grid"),
+    "rasterize_grid_chunks": (
+        "bcts_grid_7m.tif", BCTS, {"z_mean": [], "max": []}, "grid"),
+    "rasterize_dsm": (
+        "mixedconifer_dsm.tif", [DATA / "lasr" / "MixedConifer.las"], {"max": []}, "grid"),
+    "rasterize_cell_lines_1m": (
+        "cell_lines_1m.tif", CELL_LINES, {"max": [], "count": []}, "grid"),
+    "rasterize_negative": (
+        "negative_1m.tif", [TESTDATA / "synthetic" / "edges" / "negative.las"],
+        {"max": [], "count": []}, "grid"),
+}
+
+
+def points(paths: list, scratch: Path) -> dict:
+    """x, y, z, intensity, classification of every point of the files."""
+    cols = {k: [] for k in ("x", "y", "z", "i", "c")}
+    for path in paths:
+        data = path.read_bytes()
+        h = golden.las_header(data)
+        if h["compressed"]:
+            las = scratch / (path.stem + ".las")
+            subprocess.run(["laszip", "-i", str(path), "-o", str(las)], check=True,
+                           capture_output=True)
+            data = las.read_bytes()
+            h = golden.las_header(data)
+        fmt, length = h["point_format"], h["point_record_length"]
+        n = h.get("point_count") or h["legacy_point_count"]
+        fields = golden.FORMATS[fmt]
+        extra = length - np.dtype(fields).itemsize
+        dtype = np.dtype(fields + ([("_extra", f"V{extra}")] if extra else []))
+        p = np.frombuffer(data, dtype=dtype, count=n, offset=h["offset_to_point_data"])
+        u = golden.unpack(p, fmt)
+        sc, of = h["scale"], h["offset"]
+        cols["x"].append(of[0] + sc[0] * u["X"].astype(np.float64))
+        cols["y"].append(of[1] + sc[1] * u["Y"].astype(np.float64))
+        cols["z"].append(of[2] + sc[2] * u["Z"].astype(np.float64))
+        cols["i"].append(u["Intensity"].astype(np.float64))
+        cols["c"].append(u["Classification"].astype(np.float64))
+    return {k: np.concatenate(v) for k, v in cols.items()}
+
+
+def snap(q: np.ndarray) -> np.ndarray:
+    """DM-29: the nearest integer within 1e-6, else the floor."""
+    n = np.round(q)
+    return np.where(np.abs(q - n) <= 1e-6, n, np.floor(q)).astype(np.int64)
+
+
+def percentile(v: np.ndarray, p: float) -> float:
+    v = np.sort(v)
+    rank = (p / 100.0) * (len(v) - 1) + 1
+    lo, hi = int(math.floor(rank)) - 1, int(math.ceil(rank)) - 1
+    return v[lo] + (v[hi] - v[lo]) * (rank - math.floor(rank))
+
+
+def metric(name: str, v: np.ndarray) -> float:
+    """FX-11, computed in 64 bits; None is no-data."""
+    n = len(v)
+    if name == "max":
+        return v.max()
+    if name == "min":
+        return v.min()
+    if name == "count":
+        return float(n)
+    if name == "mean":
+        return v.mean()
+    if name == "sum":
+        return v.sum()
+    if name == "median":
+        return percentile(v, 50)
+    if name.startswith("p") and name[1:].isdigit():
+        return percentile(v, float(name[1:]))
+    if name.startswith("above"):
+        return float((v > float(name[5:])).sum()) / n
+    if name == "mode":  # the smallest of the most frequent values (FX-11)
+        values, counts = np.unique(v, return_counts=True)
+        return values[np.argmax(counts)]
+    if n < 2:
+        return None
+    if name == "sd":
+        return v.std(ddof=1)
+    if name == "cv":
+        m = v.mean()
+        return None if m == 0 else v.std(ddof=1) / m
+    d = v - v.mean()
+    var = (d**2).mean()
+    if name == "skew":
+        return (d**3).mean() / var**1.5
+    if name == "kurt":
+        return (d**4).mean() / var**2
+    raise ValueError(name)
+
+
+def compute(band: str, cell: np.ndarray, pts: dict, ncells: int) -> np.ndarray:
+    attr, fn = band.split("_", 1) if "_" in band else ("z", band)
+    values = pts[attr]
+    out = np.full(ncells, np.float32(-9999))
+    order = np.argsort(cell, kind="stable")
+    ids, v = cell[order], values[order]
+    keys, starts = np.unique(ids, return_index=True)
+    ends = np.append(starts[1:], len(ids))
+    for k, a, b in zip(keys, starts, ends):
+        r = metric(fn, v[a:b])
+        if r is not None:
+            out[k] = np.float32(r)
+    return out
+
+
+def differing(band: str, mine: np.ndarray, gold: np.ndarray) -> np.ndarray:
+    nd_m, nd_g = mine == -9999, gold == -9999
+    diff = nd_m != nd_g
+    both = ~nd_m & ~nd_g
+    if band in ("max", "min", "count", "z_max", "z_min"):
+        diff |= both & (mine != gold)
+    else:
+        rel = np.abs(mine.astype(np.float64) - gold) / np.maximum(np.abs(gold), 1e-30)
+        diff |= both & (rel > 1e-5)
+    return diff
+
+
+def read_raster(path: Path):
+    ds = gdal.Open(str(path))
+    gt = ds.GetGeoTransform()
+    bands = [ds.GetRasterBand(i + 1).ReadAsArray().astype(np.float32)
+             for i in range(ds.RasterCount)]
+    return gt, bands
+
+
+def expected_grid(gt, shape, bands: list, pts: dict, circle=None) -> list:
+    h, w = shape
+    x0, r, y1 = gt[0], gt[1], gt[3]
+    x, y = pts["x"], pts["y"]
+    keep = (x >= x0) & (x <= x0 + w * r) & (y <= y1) & (y >= y1 - h * r)
+    if circle:
+        _, xc, yc, radius, buffer = circle
+        keep &= (x - xc) ** 2 + (y - yc) ** 2 <= (radius + buffer) ** 2  # DM-23
+    col = np.minimum(snap((x[keep] - x0) / r), w - 1)  # east outer edge
+    row = np.minimum(snap((y1 - y[keep]) / r), h - 1)  # south outer edge
+    sub = {k: v[keep] for k, v in pts.items()}
+    out = [compute(b, row * w + col, sub, w * h).reshape(h, w) for b in bands]
+    if circle:
+        # DM-31: the window of the whole circle, without buffer cells and
+        # without the catalog; cells outside the catalog are not written.
+        _, xc, yc, radius, _ = circle
+        wx0 = golden_align(xc - radius, r)
+        wy1 = golden_align(yc + radius, r, upper=True)
+        nc = round((golden_align(xc + radius, r, upper=True) - wx0) / r)
+        nr = round((wy1 - golden_align(yc - radius, r)) / r)
+        c0, r0 = round((x0 - wx0) / r), round((wy1 - y1) / r)
+        cc, rr = np.meshgrid(np.arange(w) + c0, np.arange(h) + r0)
+        dist = np.sqrt(((cc - nc / 2) ** 2 + (rr - nr / 2) ** 2).astype(np.float32))
+        masked = dist > np.float32(nc / 2)
+        out = [np.where(masked, np.float32(-9999), o) for o in out]
+    return out
+
+
+def golden_align(v: float, r: float, upper: bool = False) -> float:
+    """DM-28: round((v - r/2) / r) * r, plus r for an upper edge."""
+    q = (v - r / 2) / r
+    n = math.floor(q + 0.5) if q >= 0 else -math.floor(-q + 0.5)
+    return n * r + (r if upper else 0)
+
+
+def expected_vrt(gt, shape, out_dir: Path, vrt: Path):
+    """The mosaic of the file of every chunk, in chunk order (IO-58).
+
+    Returns None when its grid is not the grid of lasR's VRT: the cells of
+    the two cannot be compared one by one, and the whole band differs.
+    """
+    tiles = [read_raster(t) for t in sorted(out_dir.glob(f"*_{vrt.stem}.tif"))]
+    r = gt[1]
+    x0 = min(t[0][0] for t in tiles)
+    y1 = max(t[0][3] for t in tiles)
+    x1 = max(t[0][0] + t[1][0].shape[1] * r for t in tiles)
+    y0 = min(t[0][3] - t[1][0].shape[0] * r for t in tiles)
+    h, w = round((y1 - y0) / r), round((x1 - x0) / r)
+    if (h, w) != shape or (x0, y1) != (gt[0], gt[3]):
+        return None
+    mosaic = np.full((h, w), np.float32(-9999))
+    for tgt, (band,) in tiles:
+        c0, r0 = round((tgt[0] - x0) / r), round((y1 - tgt[3]) / r)
+        sub = mosaic[r0 : r0 + band.shape[0], c0 : c0 + band.shape[1]]
+        valid = band != -9999
+        sub[valid] = band[valid]
+    return [mosaic]
+
+
+def case_cells(case_id: str, spec, runs: Path, scratch: Path) -> list:
+    name, inputs, bands, rule = spec
+    out_dir = runs / case_id / "out"
+    gt, gold = read_raster(out_dir / name)
+    shape = gold[0].shape
+    if rule == "vrt":
+        mine = expected_vrt(gt, shape, out_dir, out_dir / name)
+        if mine is None:
+            ((band, ids),) = bands.items()
+            return [{"ids": ids, "field": f"{name}#band:{band}", "cells": "all"}]
+    else:
+        pts = points(inputs, scratch)
+        circle = rule if isinstance(rule, tuple) else None
+        mine = expected_grid(gt, shape, list(bands), pts, circle)
+    entries = []
+    for (band, ids), m, g in zip(bands.items(), mine, gold):
+        cells = [[int(r), int(c)] for r, c in np.argwhere(differing(band, m, g))]
+        if cells and not ids:
+            raise SystemExit(f"{case_id} {band}: {len(cells)} cells differ: {cells[:10]}")
+        if ids:
+            entries.append({"ids": ids, "field": f"{name}#band:{band}", "cells": cells})
+    return entries
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--runs", default="/runs", help="directory of runs")
+    parser.add_argument("--check", action="store_true", help="change nothing")
+    args = parser.parse_args()
+    runs = Path(args.runs)
+    changed = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for case_id, spec in CASES.items():
+            entries = case_cells(case_id, spec, runs, Path(tmp))
+            path = CELLS / f"{case_id}.json"
+            if not entries:
+                continue
+            text = json.dumps(entries) + "\n"
+            if not path.exists() or path.read_text("utf-8") != text:
+                changed.append(case_id)
+                if not args.check:
+                    CELLS.mkdir(exist_ok=True)
+                    path.write_text(text, encoding="utf-8")
+            counts = ", ".join(
+                f"{e['field']}: {e['cells'] if e['cells'] == 'all' else len(e['cells'])}"
+                for e in entries
+            )
+            print(f"{case_id}: {counts}")
+    if args.check and changed:
+        print("out of date: " + ", ".join(changed), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

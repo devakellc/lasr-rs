@@ -1,0 +1,42 @@
+{
+  "_comment": "Hand-written, not lasR's output: a pipeline that omits keys lasR's builders always write, to pin the defaults lasR takes (spec EN-4).",
+  "_description": "The algoname keep_attributes, which lasR's parser accepts but its builders never write (they write remove_attributes with keep).",
+  "_covers": "ST-6, section 8: keep_attributes",
+  "_golden": "yes",
+  "_deviations": "V25: the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data [example_keep.las#records, example_keep.las#header:global_encoding, example_keep.las#header:number_of_vlrs, example_keep.las#header:offset_to_point_data]",
+  "processing": {
+    "ncores": [
+      1,
+      0
+    ],
+    "strategy": "sequential",
+    "progress": false
+  },
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "files": [
+        "@TESTDATA@/lasr/Example.las"
+      ],
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "independent_files": false,
+      "filter": [],
+      "output": "",
+      "uid": "hw_catalog"
+    },
+    {
+      "algoname": "reader"
+    },
+    {
+      "algoname": "keep_attributes",
+      "keep": [
+        "Intensity"
+      ]
+    },
+    {
+      "algoname": "write_las",
+      "output": "@OUT@/example_keep.las"
+    }
+  ]
+}

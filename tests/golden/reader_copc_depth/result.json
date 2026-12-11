@@ -1,0 +1,169 @@
+[
+  {
+    "summary": {
+      "area": 1022.7203000211532,
+      "crs": {
+        "epsg": 26917,
+        "wkt": "PROJCS[\"NAD83 / UTM zone 17N\",GEOGCS[\"NAD83\",DATUM[\"North_American_Datum_1983\",SPHEROID[\"GRS 1980\",6378137,298.257222101,AUTHORITY[\"EPSG\",\"7019\"]],AUTHORITY[\"EPSG\",\"6269\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4269\"]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"latitude_of_origin\",0],PARAMETER[\"central_meridian\",-81],PARAMETER[\"scale_factor\",0.9996],PARAMETER[\"false_easting\",500000],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"EPSG\",\"26917\"]]"
+      },
+      "density": 2.849263870033409,
+      "i_histogram": [
+        {
+          "bin": 0,
+          "count": 45
+        },
+        {
+          "bin": 1,
+          "count": 84
+        },
+        {
+          "bin": 2,
+          "count": 86
+        },
+        {
+          "bin": 3,
+          "count": 75
+        },
+        {
+          "bin": 4,
+          "count": 258
+        },
+        {
+          "bin": 5,
+          "count": 284
+        },
+        {
+          "bin": 6,
+          "count": 248
+        },
+        {
+          "bin": 7,
+          "count": 257
+        },
+        {
+          "bin": 8,
+          "count": 150
+        },
+        {
+          "bin": 9,
+          "count": 172
+        },
+        {
+          "bin": 10,
+          "count": 144
+        },
+        {
+          "bin": 11,
+          "count": 170
+        },
+        {
+          "bin": 12,
+          "count": 164
+        },
+        {
+          "bin": 13,
+          "count": 164
+        },
+        {
+          "bin": 14,
+          "count": 151
+        },
+        {
+          "bin": 15,
+          "count": 159
+        },
+        {
+          "bin": 16,
+          "count": 156
+        },
+        {
+          "bin": 17,
+          "count": 145
+        },
+        {
+          "bin": 18,
+          "count": 2
+        }
+      ],
+      "npoints": 2914,
+      "npoints_per_class": [
+        [
+          1,
+          96
+        ],
+        [
+          2,
+          2253
+        ],
+        [
+          5,
+          565
+        ]
+      ],
+      "npoints_per_return": [
+        [
+          1,
+          2263
+        ],
+        [
+          2,
+          320
+        ],
+        [
+          3,
+          221
+        ],
+        [
+          4,
+          110
+        ]
+      ],
+      "nsingle": 1939,
+      "nsynthetic": 66,
+      "nwithheld": 0,
+      "pulse_density": 2.2127261969408387,
+      "z_histogram": [
+        {
+          "bin": 100,
+          "count": 2262
+        },
+        {
+          "bin": 101,
+          "count": 95
+        },
+        {
+          "bin": 102,
+          "count": 133
+        },
+        {
+          "bin": 103,
+          "count": 115
+        },
+        {
+          "bin": 104,
+          "count": 93
+        },
+        {
+          "bin": 105,
+          "count": 80
+        },
+        {
+          "bin": 106,
+          "count": 65
+        },
+        {
+          "bin": 107,
+          "count": 34
+        },
+        {
+          "bin": 108,
+          "count": 27
+        },
+        {
+          "bin": 109,
+          "count": 10
+        }
+      ]
+    }
+  }
+]

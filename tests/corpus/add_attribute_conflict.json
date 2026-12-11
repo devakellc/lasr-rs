@@ -1,0 +1,70 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/lasr/Example.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "d620b3817b9e"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "5ac1f9c0ad8a"
+    },
+    {
+      "algoname": "add_attribute",
+      "data_type": "float",
+      "description": "Height above ground",
+      "filter": [],
+      "name": "Height",
+      "offset": 0.0,
+      "output": "",
+      "scale": 1.0,
+      "uid": "3b35ffef6f9b"
+    },
+    {
+      "algoname": "add_attribute",
+      "data_type": "int",
+      "description": "Height above ground",
+      "filter": [],
+      "name": "Height",
+      "offset": 0.0,
+      "output": "",
+      "scale": 1.0,
+      "uid": "78a8433e362f"
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/example_height.las",
+      "uid": "8e530bc3a7d7"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

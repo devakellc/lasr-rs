@@ -1,0 +1,875 @@
+#!/usr/bin/env python3
+"""Convert the outputs of a corpus run into golden files (plan 2.4).
+
+Runs inside the reference image (see run.sh), after run_corpus.py:
+
+    python3 tools/reference/golden.py           # rewrite tests/golden
+    python3 tools/reference/golden.py --check   # fail if a file would change
+
+For every case of tests/corpus/index.json marked "Golden: yes", it reads
+/runs/<id> and writes tests/golden/<id>/, in forms a Rust test reads with a
+few lines of code and no tool. tests/golden/README.md describes every file
+and every digest; in short:
+
+- result.json: the result JSON lasR returned, with the output directory of
+  the run replaced by @OUT@;
+- stdout.txt, for cases marked "Golden: yes, with standard output";
+- <raster>.json and <raster>.f32 for each GeoTIFF or VRT: a header (grid,
+  bands, no-data, CRS) and the cells as raw little-endian f32, band after
+  band, rows from the north, columns from the west, read with GDAL;
+- <cloud>.json for each LAS or LAZ file: header fields, the list of records,
+  and digests of the points (count, bounds, per-attribute sums and SHA-256 in
+  file order and sorted, SHA-256 of the raw records in file order and
+  sorted), the records of a LAZ file decompressed with LAStools' laszip;
+  plus the file itself when it is under 100 KB;
+- a VRT file kept as it is, and small text outputs (logs, profiles), with
+  the output directory replaced.
+
+tests/golden/manifest.json records the lasR commit, the image, the versions
+of the tools, the CPUs of the run, the SHA-256 of the inputs of the golden
+cases and, per case, the deviations its header names.
+
+--check regenerates into /runs/golden-check/golden and compares with
+tests/golden: result.json numbers within RESULT_TOLERANCE, the manifest
+without its "run" block, every other file byte for byte. The differences are
+listed in /runs/golden-check/differences.txt.
+"""
+
+import argparse
+import filecmp
+import hashlib
+import json
+import math
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+from osgeo import gdal, osr
+
+gdal.UseExceptions()
+
+REPO = Path(__file__).resolve().parents[2]
+CORPUS = REPO / "tests" / "corpus"
+CELLS = CORPUS / "cells"
+GOLDEN = REPO / "tests" / "golden"
+ROOTS = {"@TESTDATA@": REPO / "tests" / "data", "@DATA@": Path("/data")}
+# Text outputs kept for reference only: a test does not compare them (their
+# required lines are given in tests/golden/README.md).
+REFERENCE_ONLY = ("stdout.txt", "log.txt", "profile.json")
+COPY_LIMIT = 100 * 1000  # LAS and LAZ files under this size are copied
+
+# Standard part of the point records, per point format: (name, numpy type).
+# Bit fields are split by unpack(); wave packets are kept as raw bytes.
+BASE = {
+    0: [
+        ("X", "<i4"),
+        ("Y", "<i4"),
+        ("Z", "<i4"),
+        ("Intensity", "<u2"),
+        ("_returns", "u1"),
+        ("_class", "u1"),
+        ("ScanAngle", "i1"),
+        ("UserData", "u1"),
+        ("PointSourceID", "<u2"),
+    ],
+    6: [
+        ("X", "<i4"),
+        ("Y", "<i4"),
+        ("Z", "<i4"),
+        ("Intensity", "<u2"),
+        ("_returns", "u1"),
+        ("_flags", "u1"),
+        ("Classification", "u1"),
+        ("UserData", "u1"),
+        ("ScanAngle", "<i2"),
+        ("PointSourceID", "<u2"),
+        ("gpstime", "<f8"),
+    ],
+}
+GPS = [("gpstime", "<f8")]
+RGB = [("R", "<u2"), ("G", "<u2"), ("B", "<u2")]
+NIR = [("NIR", "<u2")]
+WAVE = [("_wave", "V29")]
+FORMATS = {
+    0: BASE[0],
+    1: BASE[0] + GPS,
+    2: BASE[0] + RGB,
+    3: BASE[0] + GPS + RGB,
+    4: BASE[0] + GPS + WAVE,
+    5: BASE[0] + GPS + RGB + WAVE,
+    6: BASE[6],
+    7: BASE[6] + RGB,
+    8: BASE[6] + RGB + NIR,
+    9: BASE[6] + WAVE,
+    10: BASE[6] + RGB + NIR + WAVE,
+}
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def text(raw: bytes) -> str:
+    return raw.split(b"\0", 1)[0].decode("latin-1").rstrip()
+
+
+def las_header(data: bytes) -> dict:
+    """The fields of a LAS 1.0 to 1.4 header that a writer decides."""
+    (minor,) = struct.unpack_from("<B", data, 25)
+    h = {
+        "version": f"{data[24]}.{minor}",
+        "file_source_id": struct.unpack_from("<H", data, 4)[0],
+        "global_encoding": struct.unpack_from("<H", data, 6)[0],
+        "guid": data[8:24].hex(),
+        "system_identifier": text(data[26:58]),
+        "generating_software": text(data[58:90]),
+        "creation_day": struct.unpack_from("<H", data, 90)[0],
+        "creation_year": struct.unpack_from("<H", data, 92)[0],
+        "header_size": struct.unpack_from("<H", data, 94)[0],
+        "offset_to_point_data": struct.unpack_from("<I", data, 96)[0],
+        "number_of_vlrs": struct.unpack_from("<I", data, 100)[0],
+        "point_format_byte": data[104],
+        "point_format": data[104] & 0x3F,
+        "compressed": bool(data[104] & 0x80),
+        "point_record_length": struct.unpack_from("<H", data, 105)[0],
+        "legacy_point_count": struct.unpack_from("<I", data, 107)[0],
+        "legacy_points_by_return": list(struct.unpack_from("<5I", data, 111)),
+        "scale": list(struct.unpack_from("<3d", data, 131)),
+        "offset": list(struct.unpack_from("<3d", data, 155)),
+    }
+    maxx, minx, maxy, miny, maxz, minz = struct.unpack_from("<6d", data, 179)
+    h["bounds"] = [minx, miny, minz, maxx, maxy, maxz]
+    if minor >= 3:
+        h["start_of_waveform_data"] = struct.unpack_from("<Q", data, 227)[0]
+    if minor >= 4:
+        h["start_of_first_evlr"] = struct.unpack_from("<Q", data, 235)[0]
+        h["number_of_evlrs"] = struct.unpack_from("<I", data, 243)[0]
+        h["point_count"] = struct.unpack_from("<Q", data, 247)[0]
+        h["points_by_return"] = list(struct.unpack_from("<15Q", data, 255))
+    return h
+
+
+def las_records(data: bytes, h: dict) -> list:
+    """Variable-length records, then extended ones, in file order."""
+    records = []
+    pos = h["header_size"]
+    for _ in range(h["number_of_vlrs"]):
+        user, rid, length = struct.unpack_from("<16sHH", data, pos + 2)
+        desc = data[pos + 22 : pos + 54]
+        payload = data[pos + 54 : pos + 54 + length]
+        records.append(
+            {
+                "kind": "vlr",
+                "user_id": text(user),
+                "record_id": rid,
+                "description": text(desc),
+                "length": length,
+                "sha256": sha256_bytes(payload),
+            }
+        )
+        pos += 54 + length
+    pos = h.get("start_of_first_evlr", 0)
+    for _ in range(h.get("number_of_evlrs", 0)):
+        user, rid, length = struct.unpack_from("<16sHQ", data, pos + 2)
+        desc = data[pos + 28 : pos + 60]
+        payload = data[pos + 60 : pos + 60 + length]
+        records.append(
+            {
+                "kind": "evlr",
+                "user_id": text(user),
+                "record_id": rid,
+                "description": text(desc),
+                "length": length,
+                "sha256": sha256_bytes(payload),
+            }
+        )
+        pos += 60 + length
+    return records
+
+
+def unpack(points: np.ndarray, fmt: int) -> dict:
+    """Columns of the attributes, with the bit fields split."""
+    cols = {}
+    for name in points.dtype.names:
+        if not name.startswith("_"):
+            cols[name] = points[name]
+    r = points["_returns"]
+    if fmt < 6:
+        cols["ReturnNumber"] = r & 0x07
+        cols["NumberOfReturns"] = (r >> 3) & 0x07
+        cols["ScanDirectionFlag"] = (r >> 6) & 1
+        cols["EdgeOfFlightline"] = (r >> 7) & 1
+        c = points["_class"]
+        cols["Classification"] = c & 0x1F
+        cols["Synthetic"] = (c >> 5) & 1
+        cols["Keypoint"] = (c >> 6) & 1
+        cols["Withheld"] = (c >> 7) & 1
+    else:
+        cols["ReturnNumber"] = r & 0x0F
+        cols["NumberOfReturns"] = (r >> 4) & 0x0F
+        f = points["_flags"]
+        cols["Synthetic"] = f & 1
+        cols["Keypoint"] = (f >> 1) & 1
+        cols["Withheld"] = (f >> 2) & 1
+        cols["Overlap"] = (f >> 3) & 1
+        cols["ScannerChannel"] = (f >> 4) & 0x03
+        cols["ScanDirectionFlag"] = (f >> 6) & 1
+        cols["EdgeOfFlightline"] = (f >> 7) & 1
+    return cols
+
+
+def sorted_rows(raw: np.ndarray) -> np.ndarray:
+    """The rows of a byte matrix sorted in bytewise (memcmp) order."""
+    n, length = raw.shape
+    if n == 0 or length == 0:
+        return raw
+    pad = (-length) % 8
+    padded = np.zeros((n, length + pad), dtype=np.uint8)
+    padded[:, :length] = raw
+    keys = padded.view(">u8")  # bytewise order is big-endian integer order
+    order = np.lexsort(keys.T[::-1])
+    return np.ascontiguousarray(raw[order])
+
+
+def total_order_key(v: np.ndarray) -> np.ndarray:
+    """The key of IEEE 754 totalOrder for f64 values, as Rust's total_cmp."""
+    bits = v.view("<i8")
+    return bits ^ ((bits >> 63).astype(np.uint64) >> np.uint64(1)).astype(np.int64)
+
+
+def values_sha256(values: np.ndarray) -> dict:
+    """SHA-256 of an attribute's values, in file order and sorted.
+
+    Integer attributes (bit fields included) are encoded as little-endian
+    i64, floating-point ones as little-endian f64, one value after the other.
+    Sorted means in ascending order: numeric for integers, the IEEE 754 total
+    order for f64 (Rust's f64::total_cmp: -NaN < -inf < ... < -0.0 < +0.0 <
+    ... < +inf < NaN).
+    """
+    if values.dtype.kind == "f":
+        v = values.astype("<f8")
+        order = np.argsort(total_order_key(v), kind="stable")
+    else:
+        v = values.astype("<i8")
+        order = np.argsort(v, kind="stable")
+    return {
+        "sha256": sha256_bytes(v.tobytes()),
+        "sha256_sorted": sha256_bytes(np.ascontiguousarray(v[order]).tobytes()),
+    }
+
+
+def point_digest(las: bytes, h: dict) -> dict:
+    """Count, bounds, per-attribute sums and digests, record digests."""
+    fmt = h["point_format"]
+    length = h["point_record_length"]
+    count = h.get("point_count") or h["legacy_point_count"]
+    start = h["offset_to_point_data"]
+    raw = np.frombuffer(las, dtype=np.uint8, count=count * length, offset=start)
+    raw = raw.reshape(count, length)
+
+    fields = FORMATS[fmt]
+    base = np.dtype(fields).itemsize
+    extra = length - base
+    dtype = np.dtype(fields + ([("_extra", f"V{extra}")] if extra > 0 else []))
+    points = np.frombuffer(raw.tobytes(), dtype=dtype)
+    cols = unpack(points, fmt)
+
+    scale, offset = h["scale"], h["offset"]
+    digest = {"count": int(count), "extra_bytes_per_record": extra}
+    if count > 0:
+        lo = [int(cols[a].min()) for a in "XYZ"]
+        hi = [int(cols[a].max()) for a in "XYZ"]
+        digest["bounds"] = [offset[i] + scale[i] * lo[i] for i in range(3)] + [
+            offset[i] + scale[i] * hi[i] for i in range(3)
+        ]
+    attributes = {}
+    for name in sorted(cols):
+        v = cols[name]
+        if v.dtype.kind == "f":
+            values = v.astype(np.float64)
+            attributes[name] = {
+                "sum": math.fsum(values.tolist()),
+                "min": float(values.min()) if count else None,
+                "max": float(values.max()) if count else None,
+            }
+        else:
+            values = v.astype(np.int64)
+            attributes[name] = {
+                "sum": int(values.sum()),
+                "min": int(values.min()) if count else None,
+                "max": int(values.max()) if count else None,
+            }
+        attributes[name].update(values_sha256(values))
+    digest["attributes"] = attributes
+    if extra > 0:
+        eb = np.ascontiguousarray(raw[:, base:])
+        digest["extra_bytes_sha256"] = sha256_bytes(eb.tobytes())
+        digest["extra_bytes_sha256_sorted"] = sha256_bytes(sorted_rows(eb).tobytes())
+    digest["records_sha256"] = sha256_bytes(np.ascontiguousarray(raw).tobytes())
+    digest["records_sha256_sorted"] = sha256_bytes(sorted_rows(raw).tobytes())
+    return digest
+
+
+def cloud(path: Path, target: Path, scratch: Path) -> list:
+    data = path.read_bytes()
+    h = las_header(data)
+    summary = {
+        "source": path.name,
+        "size": len(data),
+        "sha256": sha256_bytes(data),
+        "header": h,
+        "records": las_records(data, h),
+    }
+    if h["compressed"]:
+        las = scratch / (path.stem + ".las")
+        subprocess.run(
+            ["laszip", "-i", str(path), "-o", str(las)],
+            check=True,
+            capture_output=True,
+        )
+        decompressed = las.read_bytes()
+        summary["points"] = point_digest(decompressed, las_header(decompressed))
+        las.unlink()
+    else:
+        summary["points"] = point_digest(data, h)
+    files = [write_json(target / (path.name + ".json"), summary)]
+    if len(data) < COPY_LIMIT:
+        shutil.copyfile(path, target / path.name)
+        files.append(target / path.name)
+    return files
+
+
+def raster(path: Path, target: Path, out_dir: Path) -> list:
+    ds = gdal.Open(str(path))
+    gt = list(ds.GetGeoTransform())
+    width, height, nbands = ds.RasterXSize, ds.RasterYSize, ds.RasterCount
+    srs = ds.GetSpatialRef()
+    epsg = None
+    if srs is not None:
+        code = srs.GetAuthorityCode(None)
+        epsg = int(code) if code else None
+    bands = []
+    cells = []
+    for i in range(1, nbands + 1):
+        band = ds.GetRasterBand(i)
+        values = band.ReadAsArray().astype("<f4")
+        nodata = band.GetNoDataValue()
+        valid = values[values != nodata] if nodata is not None else values.ravel()
+        valid = valid[~np.isnan(valid)].astype(np.float64)
+        bands.append(
+            {
+                "name": band.GetDescription(),
+                "data_type": gdal.GetDataTypeName(band.DataType),
+                "nodata": nodata,
+                "valid_cells": int(valid.size),
+                "min": float(valid.min()) if valid.size else None,
+                "max": float(valid.max()) if valid.size else None,
+                "sum": math.fsum(valid.tolist()),
+            }
+        )
+        cells.append(values.tobytes())
+    meta = ds.GetMetadata("IMAGE_STRUCTURE") or {}
+    header = {
+        "source": path.name,
+        "driver": ds.GetDriver().ShortName,
+        "compression": meta.get("COMPRESSION"),
+        "width": width,
+        "height": height,
+        "bands": bands,
+        "origin": [gt[0], gt[3]],
+        "resolution": [gt[1], -gt[5]],
+        "geotransform": gt,
+        "extent": [gt[0], gt[3] + gt[5] * height, gt[0] + gt[1] * width, gt[3]],
+        "crs": dict(
+            {"wkt": srs.ExportToWkt() if srs is not None else "", "epsg": epsg},
+            **(geokey_codes(path) if path.suffix.lower() in (".tif", ".tiff")
+               else horizontal_vertical(srs)),
+        ),
+        "cells": path.name + ".f32",
+        "cell_layout": "little-endian f32, band after band, rows from the"
+        " north, columns from the west",
+    }
+    ds = None
+    f32 = target / (path.name + ".f32")
+    f32.write_bytes(b"".join(cells))
+    files = [write_json(target / (path.name + ".json"), header), f32]
+    if path.suffix.lower() == ".vrt":
+        vrt = path.read_text("utf-8").replace(str(out_dir), "@OUT@")
+        (target / path.name).write_text(vrt, encoding="utf-8")
+        files.append(target / path.name)
+    return files
+
+
+def geokey_codes(path: Path) -> dict:
+    """EPSG codes of a GeoTIFF from its GeoKey directory (tag 34735): key 3072,
+    else 2048, as the horizontal code; key 4096 as the vertical one; 32767
+    (user-defined) and an absent key give none. Read from the file, not from
+    GDAL, which reports 3072 + 4096 as a plain projected CRS unless
+    GTIFF_REPORT_COMPD_CS is set."""
+    data = path.read_bytes()
+    end = "<" if data[:2] == b"II" else ">"
+    magic = struct.unpack_from(end + "H", data, 2)[0]
+    if magic == 43:  # BigTIFF
+        ifd = struct.unpack_from(end + "Q", data, 8)[0]
+        n = struct.unpack_from(end + "Q", data, ifd)[0]
+        entry, size, first, ofs = 20, 8, ifd + 8, "Q"
+    else:
+        ifd = struct.unpack_from(end + "I", data, 4)[0]
+        n = struct.unpack_from(end + "H", data, ifd)[0]
+        entry, size, first, ofs = 12, 4, ifd + 2, "I"
+    keys = {}
+    for k in range(n):
+        at = first + k * entry
+        tag, kind = struct.unpack_from(end + "HH", data, at)
+        if tag != 34735 or kind != 3:  # GeoKeyDirectoryTag, SHORT
+            continue
+        count = struct.unpack_from(end + ofs, data, at + 4)[0]
+        where = at + 4 + size
+        if count * 2 > size:
+            where = struct.unpack_from(end + ofs, data, where)[0]
+        values = struct.unpack_from(end + "H" * count, data, where)
+        for i in range(values[3]):
+            key, location, _, value = values[4 + 4 * i : 8 + 4 * i]
+            if location == 0:
+                keys[key] = value
+    def code(key):
+        v = keys.get(key)
+        return None if v in (None, 32767) else v
+    return {
+        "horizontal_epsg": code(3072) or code(2048),
+        "vertical_epsg": code(4096),
+    }
+
+
+def horizontal_vertical(srs) -> dict:
+    """EPSG codes of the horizontal and vertical parts of a GDAL CRS."""
+    out = {"horizontal_epsg": None, "vertical_epsg": None}
+    if srs is None:
+        return out
+
+    def code(node):
+        c = srs.GetAuthorityCode(node)
+        return int(c) if c and c.isdigit() else None
+
+    if srs.IsCompound():
+        out["horizontal_epsg"] = code("PROJCS") or code("GEOGCS")
+        out["vertical_epsg"] = code("VERT_CS")
+    elif srs.IsVertical():
+        out["vertical_epsg"] = code(None)
+    else:
+        out["horizontal_epsg"] = code(None)
+    return out
+
+
+# The CRS that lasr-rs gives a summary and writes into a raster, derived
+# from the CRS records of the sources (DM-35, DM-36, ST-3, IO-56), against
+# what lasR gave: the entries of the manifest marked "derived".
+
+
+def las_crs(path: Path) -> dict:
+    """The CRS of a LAS or LAZ file as DM-35 reads it: a WKT, keys, or none."""
+    data = path.read_bytes()
+    h = las_header(data)
+    records = []
+    pos = h["header_size"]
+    for _ in range(h["number_of_vlrs"]):
+        if pos + 54 > h["offset_to_point_data"]:
+            break  # a header that counts more records than it holds (IO-24)
+        user, rid, length = struct.unpack_from("<16sHH", data, pos + 2)
+        records.append((text(user), rid, data[pos + 54 : pos + 54 + length]))
+        pos += 54 + length
+    pos = h.get("start_of_first_evlr", 0)
+    for _ in range(h.get("number_of_evlrs", 0)):
+        if pos + 60 > len(data):
+            break
+        user, rid, length = struct.unpack_from("<16sHQ", data, pos + 2)
+        records.append((text(user), rid, data[pos + 60 : pos + 60 + length]))
+        pos += 60 + length
+    for user, rid, payload in records:
+        if user == "LASF_Projection" and rid == 2112:
+            return {"wkt": payload.split(b"\0", 1)[0].decode("utf-8")}
+    for user, rid, payload in records:
+        if user == "LASF_Projection" and rid == 34735 and len(payload) >= 8:
+            n = struct.unpack_from("<H", payload, 6)[0]
+            keys = {}
+            for i in range(min(n, (len(payload) - 8) // 8)):
+                key, loc, _, value = struct.unpack_from("<4H", payload, 8 + 8 * i)
+                if loc == 0:
+                    keys[key] = value
+            return {"keys": keys}
+    return {}
+
+
+def ept_crs(path: Path) -> dict:
+    """DM-35 for EPT: srs.wkt, else the probe tile's CRS (IO-38), else codes."""
+    doc = json.loads(path.read_text("utf-8"))
+    srs = doc.get("srs", {})
+    if srs.get("wkt"):
+        return {"wkt": srs["wkt"]}
+    nodes, pages = {}, ["0-0-0-0"]
+    while pages:
+        page = path.parent / "ept-hierarchy" / f"{pages.pop()}.json"
+        if not page.exists():
+            continue
+        for key, count in json.loads(page.read_text("utf-8")).items():
+            if count == -1:
+                pages.append(key)
+            elif count > 0:
+                nodes[tuple(int(v) for v in key.split("-"))] = key
+    for key in sorted(nodes):
+        crs = las_crs(path.parent / "ept-data" / f"{nodes[key]}.laz")
+        if crs:
+            return crs
+    codes = {}
+    if srs.get("horizontal", "").isdigit():
+        codes["horizontal"] = int(srs["horizontal"])
+    if srs.get("vertical", "").isdigit():
+        codes["vertical"] = int(srs["vertical"])
+    return {"codes": codes} if codes else {}
+
+
+def source_crs(name: str) -> dict:
+    """The CRS of the first source of a catalog (DM-39), as lasr-rs reads it."""
+    for placeholder, root in ROOTS.items():
+        name = name.replace(placeholder, str(root))
+    path = Path(name)
+    if path.is_dir():
+        files = sorted(p for p in path.iterdir() if p.suffix.lower() in (".las", ".laz"))
+        return las_crs(files[0])
+    if path.name == "ept.json":
+        return ept_crs(path)
+    if path.suffix.lower() == ".vpc":
+        props = json.loads(path.read_text("utf-8"))["features"][0]["properties"]
+        if props.get("proj:wkt2"):
+            return {"wkt": props["proj:wkt2"]}
+        if props.get("proj:epsg"):
+            return {"codes": {"horizontal": int(props["proj:epsg"])}}
+        return {}
+    return las_crs(path)
+
+
+def expected_crs(crs: dict) -> dict:
+    """ST-3 and IO-56: the summary's epsg and whether its wkt is empty; the
+    horizontal and vertical codes of a raster."""
+    out = {"epsg": 0, "wkt": False, "horizontal": None, "vertical": None}
+    if "wkt" in crs:
+        srs = osr.SpatialReference()
+        try:
+            parsed = srs.ImportFromWkt(crs["wkt"]) == 0
+        except RuntimeError as e:
+            print(f"WKT that GDAL cannot read ({e}): {crs['wkt'][:80]}", file=sys.stderr)
+            parsed = False
+        if parsed:
+            root = srs.GetAuthorityCode(None)
+            out["epsg"] = int(root) if root and root.isdigit() else 0
+            out.update(
+                {k[:-5]: v for k, v in horizontal_vertical(srs).items()}
+            )
+        out["wkt"] = True
+    elif "keys" in crs:
+        keys = crs["keys"]
+        for key in (3072, 2048):
+            if keys.get(key, 32767) != 32767:
+                out["epsg"] = out["horizontal"] = keys[key]
+                break
+        if keys.get(4096, 32767) != 32767:
+            out["vertical"] = keys[4096]
+    elif "codes" in crs:
+        out["epsg"] = out["horizontal"] = crs["codes"].get("horizontal")
+        out["vertical"] = crs["codes"].get("vertical")
+    return out
+
+
+def crs_cause(crs: dict, what: str) -> str:
+    """The deviation that explains a difference of CRS; fails on another."""
+    keys = crs.get("keys", {})
+    horizontal = [v for k, v in keys.items() if k in (3072, 2048)]
+    if horizontal and all(v == 32767 for v in horizontal):
+        return "V41"  # user-defined keys
+    if what == "wkt" and ("keys" in crs or "codes" in crs):
+        return "V30"  # a CRS known by its code only
+    if keys and (what == "vertical" or 3072 not in keys):
+        return "V22"  # lasR reads key 3072 only
+    raise SystemExit(f"a CRS difference no deviation explains: {what} of {crs}")
+
+
+def crs_deviations(case: dict, target: Path) -> list:
+    """Derived entries for the summaries and raster headers of a case."""
+    doc = json.loads((REPO / case["file"]).read_text("utf-8"))
+    pipeline = doc["pipeline"]
+    result = json.loads((target / "result.json").read_text("utf-8"))
+    catalog = [s for s in pipeline if s["algoname"] == "build_catalog"]
+    # Without build_catalog the files are those of processing (EN-5).
+    files = catalog[0]["files"] if catalog else doc["processing"]["files"]
+    current = source_crs(files[0])
+    kinds = {"summarise": "summary", "rasterize": "rasterize", "write_las": "write_las"}
+    stages = []
+    for stage in pipeline:
+        if stage["algoname"] == "set_crs":
+            if stage.get("epsg", 0) > 0:
+                current = {"codes": {"horizontal": stage["epsg"]}}
+            elif stage.get("wkt"):
+                current = {"wkt": stage["wkt"]}
+        if stage["algoname"] in kinds:
+            stages.append((kinds[stage["algoname"]], current))
+    entries = []
+    rasters = []
+    for i, element in enumerate(result):
+        (key,) = element
+        while stages[0][0] != key:
+            stages.pop(0)
+        at = stages.pop(0)[1]
+        exp = expected_crs(at)
+        if key == "rasterize":
+            rasters.append(at)
+        if key != "summary":
+            continue
+        got = element["summary"]["crs"]
+        if got["epsg"] != exp["epsg"]:
+            entries.append({
+                "ids": [crs_cause(at, "epsg")],
+                "touches": f"crs.epsg of the summary: {got['epsg']} in lasR,"
+                f" {exp['epsg']} by ST-3",
+                "fields": [f"/{i}/summary/crs/epsg"]})
+        if bool(got["wkt"]) != exp["wkt"]:
+            entries.append({
+                "ids": [crs_cause(at, "wkt")],
+                "touches": "crs.wkt of the summary: GDAL's WKT made from the"
+                " code in lasR, empty by ST-3",
+                "fields": [f"/{i}/summary/crs/wkt"]})
+    if len({json.dumps(r, sort_keys=True) for r in rasters}) > 1:
+        raise SystemExit(f"{case['id']}: rasters with several CRS")
+    headers = sorted(target.glob("*.tif.json")) + sorted(target.glob("*.vrt.json"))
+    for header in headers if rasters else []:
+        exp = expected_crs(rasters[0])
+        got = json.loads(header.read_text("utf-8"))["crs"]
+        name = header.name[: -len(".json")]
+        for part in ("horizontal", "vertical"):
+            if got[f"{part}_epsg"] != exp[part]:
+                entries.append({
+                    "ids": [crs_cause(rasters[0], part)],
+                    "touches": f"the {part} code of the CRS of {name}:"
+                    f" {got[f'{part}_epsg'] or 'none'} in lasR, {exp[part] or 'none'} by IO-56",
+                    "fields": [f"{name}#header:crs.{part}_epsg"]})
+    for entry in entries:
+        entry["derived"] = True
+    return entries
+
+
+def attach_cells(case_id: str, entries: list) -> None:
+    """Give each entry whose fields name a band the cells of tests/corpus/cells."""
+    path = CELLS / f"{case_id}.json"
+    lists = json.loads(path.read_text("utf-8")) if path.exists() else []
+    used = set()
+    for entry in entries:
+        for field in entry["fields"]:
+            if "#band:" not in field:
+                continue
+            match = [k for k, c in enumerate(lists)
+                     if c["field"] == field and c["ids"] == entry["ids"]]
+            if len(match) != 1:
+                raise SystemExit(f"{case_id}: no cell list for {entry['ids']} {field}")
+            entry.setdefault("cells", {})[field] = lists[match[0]]["cells"]
+            used.add(match[0])
+    unused = [lists[k]["field"] for k in range(len(lists)) if k not in used]
+    if unused:
+        raise SystemExit(f"{case_id}: cell lists that no entry names: {unused}")
+
+
+def write_json(path: Path, value) -> Path:
+    path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+TEXT_LIMIT = 16 * 1000  # other outputs under this size are kept as text
+
+
+def convert(case: dict, runs: Path, target: Path, scratch: Path) -> dict:
+    case_id = case["id"]
+    out_dir = runs / case_id / "out"
+    target.mkdir(parents=True)
+    result = (runs / case_id / "result.json").read_text("utf-8")
+    (target / "result.json").write_text(
+        result.replace(str(out_dir), "@OUT@"), encoding="utf-8"
+    )
+    files = [target / "result.json"]
+    if case["golden_stdout"]:
+        stdout = (runs / case_id / "stdout.txt").read_text("utf-8")
+        (target / "stdout.txt").write_text(
+            stdout.replace(str(out_dir), "@OUT@"), encoding="utf-8"
+        )
+        files.append(target / "stdout.txt")
+    others = []
+    for p in sorted(out_dir.rglob("*")):
+        if not p.is_file():
+            continue
+        suffix = p.suffix.lower()
+        if suffix in (".las", ".laz"):
+            files += cloud(p, target, scratch)
+        elif suffix in (".tif", ".tiff", ".vrt"):
+            files += raster(p, target, out_dir)
+        elif p.stat().st_size < TEXT_LIMIT:
+            # Logs, profiles, progress files: kept as text.
+            text = p.read_text("utf-8").replace(str(out_dir), "@OUT@")
+            (target / p.name).write_text(text, encoding="utf-8")
+            files.append(target / p.name)
+        else:
+            others.append({"path": p.name, "size": p.stat().st_size})
+    deviations = [dict(d) for d in case["deviations"]] + crs_deviations(case, target)
+    attach_cells(case_id, deviations)
+    # A row of section 12 cited by the Shows line of the case must be named by
+    # a deviation, header or derived (V4 leaves no trace in golden files).
+    cited = set(re.findall(r"\bV\d+\b", case["shows"]))
+    missing = cited - {i for d in deviations for i in d["ids"]} - {"V4"}
+    if missing:
+        raise SystemExit(f"{case_id}: Shows cites {sorted(missing)}, no deviation names it")
+    names = [str(f.relative_to(target)) for f in files]
+    return {
+        "description": case["description"],
+        "handwritten": case["handwritten"],
+        "deviations": deviations,
+        "files": names,
+        "reference_only": [n for n in names if n in REFERENCE_ONLY],
+        "other_outputs": others,
+    }
+
+
+# Numbers of result.json that lasR computes as sums of floating-point values
+# merged in the order threads finish or files are listed (V19, V40): they
+# are compared within RESULT_TOLERANCE, relative. Every other value of
+# result.json, and every other golden file, is compared exactly (the
+# manifest without its "run" block, which describes the machine of the run).
+TOLERANT_KEYS = ("area", "density", "pulse_density")
+RESULT_TOLERANCE = 1e-12
+
+
+def same_json(a, b, key=None) -> bool:
+    """Equal JSON values; numbers of TOLERANT_KEYS within the tolerance."""
+    if type(a) is not type(b):
+        return False  # an integer never equals a float, true never equals 1
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(same_json(a[k], b[k], k) for k in a)
+    if isinstance(a, list):
+        return len(a) == len(b) and all(same_json(x, y, key) for x, y in zip(a, b))
+    if isinstance(a, float) and key in TOLERANT_KEYS:
+        return a == b or abs(a - b) <= RESULT_TOLERANCE * max(abs(a), abs(b))
+    return a == b
+
+
+def same_file(a: Path, b: Path, rel: Path) -> bool:
+    if a.name == "result.json":
+        return same_json(
+            json.loads(a.read_text("utf-8")), json.loads(b.read_text("utf-8"))
+        )
+    if rel == Path("manifest.json"):
+        ma = json.loads(a.read_text("utf-8"))
+        mb = json.loads(b.read_text("utf-8"))
+        ma.pop("run", None)
+        mb.pop("run", None)
+        return ma == mb
+    return filecmp.cmp(a, b, shallow=False)
+
+
+def tree_equal(a: Path, b: Path) -> list:
+    """Paths that differ between two directory trees."""
+    names_a = {p.relative_to(a) for p in a.rglob("*") if p.is_file()}
+    names_b = {p.relative_to(b) for p in b.rglob("*") if p.is_file()}
+    diff = sorted(str(p) for p in names_a ^ names_b)
+    for p in sorted(names_a & names_b):
+        if not same_file(a / p, b / p, p):
+            diff.append(str(p))
+    return diff
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--runs", default="/runs", help="directory of runs")
+    parser.add_argument("--check", action="store_true", help="change nothing")
+    args = parser.parse_args()
+
+    runs = Path(args.runs)
+    run_manifest = json.loads((runs / "manifest.json").read_text("utf-8"))
+    index = json.loads((CORPUS / "index.json").read_text("utf-8"))
+    cases = [c for c in index["cases"] if c["golden"]]
+
+    missing = [
+        c["id"]
+        for c in cases
+        if not run_manifest["cases"].get(c["id"], {}).get("as_expected")
+        or run_manifest["cases"][c["id"]]["outcome"] != "ok"
+    ]
+    if missing:
+        print("not run, or not ok: " + ", ".join(missing), file=sys.stderr)
+        return 1
+
+    with tempfile.TemporaryDirectory() as tmp:
+        staging = Path(tmp) / "golden"
+        scratch = Path(tmp) / "scratch"
+        staging.mkdir()
+        scratch.mkdir()
+        entries = {}
+        inputs = set()
+        for case in cases:
+            entries[case["id"]] = convert(
+                case, runs, staging / case["id"], scratch
+            )
+            inputs.update(run_manifest["cases"][case["id"]]["inputs"])
+        manifest = {
+            "comment": "Written by tools/reference/golden.py. Do not edit.",
+            "lasr_commit": run_manifest["lasr_commit"],
+            "image": run_manifest["image"],
+            "versions": run_manifest["versions"],
+            "run": {"cpus": run_manifest.get("cpus")},
+            "result_tolerance": {"keys": list(TOLERANT_KEYS), "relative": RESULT_TOLERANCE},
+            "inputs": {k: run_manifest["inputs"][k] for k in sorted(inputs)},
+            "cases": entries,
+        }
+        write_json(staging / "manifest.json", manifest)
+        readme = GOLDEN / "README.md"
+        if readme.exists():
+            shutil.copyfile(readme, staging / "README.md")
+
+        size = sum(p.stat().st_size for p in staging.rglob("*") if p.is_file())
+        if args.check:
+            diff = tree_equal(staging, GOLDEN) if GOLDEN.exists() else ["*"]
+            # Leave what was compared in the runs, for inspection or upload.
+            check_dir = runs / "golden-check"
+            if check_dir.exists():
+                shutil.rmtree(check_dir)
+            shutil.copytree(staging, check_dir / "golden")
+            (check_dir / "differences.txt").write_text(
+                "".join(d + "\n" for d in diff), encoding="utf-8"
+            )
+            if diff:
+                print(f"{len(diff)} files differ: " + ", ".join(diff[:50]), file=sys.stderr)
+                return 1
+            print(f"{len(cases)} golden cases up to date, {size} bytes")
+            return 0
+
+        # tests/golden may be a mount point: empty it rather than remove it.
+        GOLDEN.mkdir(exist_ok=True)
+        for child in GOLDEN.iterdir():
+            if child.is_dir():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
+        shutil.copytree(staging, GOLDEN, dirs_exist_ok=True)
+        print(f"{len(cases)} golden cases written, {size} bytes")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,53 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 2.0,
+      "chunk": 16.0,
+      "files": [
+        "@TESTDATA@/synthetic/pdrf6/dataset.copc.laz"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "094e3747e8de"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "0012c27966cc"
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        ""
+      ],
+      "iwbin": 50.0,
+      "metrics": [
+        "count",
+        "z_max"
+      ],
+      "output": "",
+      "uid": "697ea68bd657",
+      "zwbin": 2.0
+    }
+  ],
+  "processing": {
+    "buffer": 2.0,
+    "chunk": 16.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

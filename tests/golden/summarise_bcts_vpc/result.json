@@ -1,0 +1,277 @@
+[
+  {
+    "summary": {
+      "area": 206788.11079995675,
+      "crs": {
+        "epsg": 0,
+        "wkt": "COMPD_CS[\"NAD83 / BC Albers\",PROJCS[\"NAD83 / BC Albers\",GEOGCS[\"NAD83\",DATUM[\"North_American_Datum_1983\",SPHEROID[\"GRS 1980\",6378137,298.257222101,AUTHORITY[\"EPSG\",\"7019\"]],AUTHORITY[\"EPSG\",\"6269\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4269\"]],PROJECTION[\"Albers_Conic_Equal_Area\"],PARAMETER[\"latitude_of_center\",45],PARAMETER[\"longitude_of_center\",-126],PARAMETER[\"standard_parallel_1\",50],PARAMETER[\"standard_parallel_2\",58.5],PARAMETER[\"false_easting\",1000000],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"EPSG\",\"3005\"]],VERT_CS[\"CGVD28 height\",VERT_DATUM[\"Canadian Geodetic Vertical Datum of 1928\",2005,AUTHORITY[\"EPSG\",\"5114\"]],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Gravity-related height\",UP],AUTHORITY[\"EPSG\",\"5713\"]]]"
+      },
+      "density": 13.70654235891686,
+      "i_histogram": [
+        {
+          "bin": 0,
+          "count": 2172787
+        },
+        {
+          "bin": 1,
+          "count": 661307
+        },
+        {
+          "bin": 2,
+          "count": 185
+        },
+        {
+          "bin": 3,
+          "count": 44
+        },
+        {
+          "bin": 4,
+          "count": 15
+        },
+        {
+          "bin": 5,
+          "count": 2
+        },
+        {
+          "bin": 6,
+          "count": 6
+        },
+        {
+          "bin": 7,
+          "count": 3
+        },
+        {
+          "bin": 8,
+          "count": 1
+        }
+      ],
+      "npoints": 2834350,
+      "npoints_per_class": [
+        [
+          1,
+          2684009
+        ],
+        [
+          2,
+          150341
+        ]
+      ],
+      "npoints_per_return": [
+        [
+          1,
+          1981696
+        ],
+        [
+          2,
+          746460
+        ],
+        [
+          3,
+          101739
+        ],
+        [
+          4,
+          4455
+        ]
+      ],
+      "nsingle": 1233936,
+      "nsynthetic": 0,
+      "nwithheld": 0,
+      "pulse_density": 9.583220197398383,
+      "z_histogram": [
+        {
+          "bin": 162,
+          "count": 55
+        },
+        {
+          "bin": 163,
+          "count": 231863
+        },
+        {
+          "bin": 164,
+          "count": 286300
+        },
+        {
+          "bin": 165,
+          "count": 165172
+        },
+        {
+          "bin": 166,
+          "count": 127605
+        },
+        {
+          "bin": 167,
+          "count": 133447
+        },
+        {
+          "bin": 168,
+          "count": 125359
+        },
+        {
+          "bin": 169,
+          "count": 124878
+        },
+        {
+          "bin": 170,
+          "count": 133692
+        },
+        {
+          "bin": 171,
+          "count": 128147
+        },
+        {
+          "bin": 172,
+          "count": 109452
+        },
+        {
+          "bin": 173,
+          "count": 119812
+        },
+        {
+          "bin": 174,
+          "count": 86570
+        },
+        {
+          "bin": 175,
+          "count": 69711
+        },
+        {
+          "bin": 176,
+          "count": 66106
+        },
+        {
+          "bin": 177,
+          "count": 65983
+        },
+        {
+          "bin": 178,
+          "count": 62000
+        },
+        {
+          "bin": 179,
+          "count": 65438
+        },
+        {
+          "bin": 180,
+          "count": 64136
+        },
+        {
+          "bin": 181,
+          "count": 64873
+        },
+        {
+          "bin": 182,
+          "count": 66828
+        },
+        {
+          "bin": 183,
+          "count": 63524
+        },
+        {
+          "bin": 184,
+          "count": 58162
+        },
+        {
+          "bin": 185,
+          "count": 55492
+        },
+        {
+          "bin": 186,
+          "count": 54000
+        },
+        {
+          "bin": 187,
+          "count": 51165
+        },
+        {
+          "bin": 188,
+          "count": 46934
+        },
+        {
+          "bin": 189,
+          "count": 42517
+        },
+        {
+          "bin": 190,
+          "count": 34948
+        },
+        {
+          "bin": 191,
+          "count": 28382
+        },
+        {
+          "bin": 192,
+          "count": 23294
+        },
+        {
+          "bin": 193,
+          "count": 20642
+        },
+        {
+          "bin": 194,
+          "count": 16622
+        },
+        {
+          "bin": 195,
+          "count": 11767
+        },
+        {
+          "bin": 196,
+          "count": 8497
+        },
+        {
+          "bin": 197,
+          "count": 6054
+        },
+        {
+          "bin": 198,
+          "count": 4855
+        },
+        {
+          "bin": 199,
+          "count": 3788
+        },
+        {
+          "bin": 200,
+          "count": 2917
+        },
+        {
+          "bin": 201,
+          "count": 1746
+        },
+        {
+          "bin": 202,
+          "count": 957
+        },
+        {
+          "bin": 203,
+          "count": 364
+        },
+        {
+          "bin": 204,
+          "count": 153
+        },
+        {
+          "bin": 205,
+          "count": 64
+        },
+        {
+          "bin": 206,
+          "count": 39
+        },
+        {
+          "bin": 207,
+          "count": 34
+        },
+        {
+          "bin": 208,
+          "count": 5
+        },
+        {
+          "bin": 209,
+          "count": 1
+        }
+      ]
+    }
+  }
+]

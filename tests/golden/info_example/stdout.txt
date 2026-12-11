@@ -1,0 +1,26 @@
+Source       : LASF (v1.0)
+Size         : 930.00 B
+Extent       : 339002.89 339015.12 5248000.00 5248001.24 (xmin, xmax, ymin, ymax)
+Points       : 30.00 
+Area         : 15.2 m²
+Density      : 2.0 pts/m²
+Coord. ref.  : NAD83 / UTM zone 17N
+Schema       :
+17 attributes | 31 bytes per points
+ Name: flags             | uchar  | Desc: Internal 8-bit mask reserved for lasR core engine
+ Name: X                 | int    | Desc: X coordinate
+ Name: Y                 | int    | Desc: Y coordinate
+ Name: Z                 | int    | Desc: Z coordinate
+ Name: Intensity         | ushort | Desc: Pulse return magnitude
+ Name: ReturnNumber      | uchar  | Desc: Pulse return number for a given output pulse
+ Name: NumberOfReturns   | uchar  | Desc: Total number of returns for a given pulse
+ Name: Classification    | uchar  | Desc: The 'class' attributes of a point
+ Name: UserData          | uchar  | Desc: Used at the user’s discretion
+ Name: PointSourceID     | short  | Desc: Source from which this point originated
+ Name: ScanAngle         | char   | Desc: Rounded angle at which the laser point was output
+ Name: gpstime           | double | Desc: Time tag value at which the point was observed
+ Name: EdgeOfFlightline  | bit    | Desc: Set when the point is at the end of a scan
+ Name: ScanDirectionFlag | bit    | Desc: Direction in which the scanner mirror was traveling 
+ Name: Synthetic         | bit    | Desc: Point created by a technique other than direct observation
+ Name: Keypoint          | bit    | Desc: Point is considered to be a model key-point
+ Name: Withheld          | bit    | Desc: Point is supposed to be deleted)

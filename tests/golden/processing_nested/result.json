@@ -1,0 +1,10 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/bcts_1_mean.tif",
+      "@OUT@/bcts_2_mean.tif",
+      "@OUT@/bcts_3_mean.tif",
+      "@OUT@/bcts_4_mean.tif"
+    ]
+  }
+]
