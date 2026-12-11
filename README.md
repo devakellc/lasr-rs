@@ -11,6 +11,24 @@ Status: design stage. Nothing is usable yet.
 - [Implementation plan](docs/plan.md): in which order, and how each step is
   checked.
 
+## Building
+
+The Rust toolchain is pinned in [rust-toolchain.toml](rust-toolchain.toml);
+rustup installs it on first use, or with `rustup toolchain install` run in
+the repository. No system library is needed.
+
+```sh
+cargo build --release          # the binary is target/release/lasr
+cargo test --workspace
+cargo test --workspace --no-default-features   # without network access
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo deny check               # needs cargo-deny 0.22
+```
+
+Continuous integration runs these on Linux, macOS and Windows; see
+[.github/workflows/ci.yml](.github/workflows/ci.yml).
+
 ## License
 
 GPL-3, see [LICENSE](LICENSE). lasr-rs is a port of lasR, which is distributed
