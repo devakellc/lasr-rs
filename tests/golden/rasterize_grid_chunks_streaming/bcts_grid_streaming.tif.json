@@ -1,0 +1,55 @@
+{
+  "source": "bcts_grid_streaming.tif",
+  "driver": "GTiff",
+  "compression": "ZSTD",
+  "width": 31,
+  "height": 153,
+  "bands": [
+    {
+      "name": "max",
+      "data_type": "Float32",
+      "nodata": -9999.0,
+      "valid_cells": 4245,
+      "min": 326.57000732421875,
+      "max": 416.260009765625,
+      "sum": 1528166.4498901367
+    },
+    {
+      "name": "count",
+      "data_type": "Float32",
+      "nodata": -9999.0,
+      "valid_cells": 4245,
+      "min": 1.0,
+      "max": 2071.0,
+      "sum": 2622332.0
+    }
+  ],
+  "origin": [
+    885017.0,
+    630224.0
+  ],
+  "resolution": [
+    7.0,
+    7.0
+  ],
+  "geotransform": [
+    885017.0,
+    7.0,
+    0.0,
+    630224.0,
+    0.0,
+    -7.0
+  ],
+  "extent": [
+    885017.0,
+    629153.0,
+    885234.0,
+    630224.0
+  ],
+  "crs": {
+    "wkt": "PROJCS[\"NAD83 / BC Albers\",GEOGCS[\"NAD83\",DATUM[\"North_American_Datum_1983\",SPHEROID[\"GRS 1980\",6378137,298.257222101,AUTHORITY[\"EPSG\",\"7019\"]],AUTHORITY[\"EPSG\",\"6269\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4269\"]],PROJECTION[\"Albers_Conic_Equal_Area\"],PARAMETER[\"latitude_of_center\",45],PARAMETER[\"longitude_of_center\",-126],PARAMETER[\"standard_parallel_1\",50],PARAMETER[\"standard_parallel_2\",58.5],PARAMETER[\"false_easting\",1000000],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"EPSG\",\"3005\"]]",
+    "epsg": 3005
+  },
+  "cells": "bcts_grid_streaming.tif.f32",
+  "cell_layout": "little-endian f32, band after band, rows from the north, columns from the west"
+}

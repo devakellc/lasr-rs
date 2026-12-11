@@ -1,0 +1,547 @@
+[
+  {
+    "summary": {
+      "area": 342.94629999108906,
+      "crs": {
+        "epsg": 26917,
+        "wkt": "PROJCS[\"NAD83 / UTM zone 17N\",GEOGCS[\"NAD83\",DATUM[\"North_American_Datum_1983\",SPHEROID[\"GRS 1980\",6378137,298.257222101,AUTHORITY[\"EPSG\",\"7019\"]],AUTHORITY[\"EPSG\",\"6269\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4269\"]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"latitude_of_origin\",0],PARAMETER[\"central_meridian\",-81],PARAMETER[\"scale_factor\",0.9996],PARAMETER[\"false_easting\",500000],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"EPSG\",\"26917\"]]"
+      },
+      "density": 0.14579542045299562,
+      "i_histogram": [
+        {
+          "bin": 0,
+          "count": 1
+        },
+        {
+          "bin": 8,
+          "count": 1
+        },
+        {
+          "bin": 37,
+          "count": 1
+        },
+        {
+          "bin": 121,
+          "count": 1
+        },
+        {
+          "bin": 151,
+          "count": 1
+        },
+        {
+          "bin": 165,
+          "count": 1
+        },
+        {
+          "bin": 213,
+          "count": 1
+        },
+        {
+          "bin": 234,
+          "count": 1
+        },
+        {
+          "bin": 239,
+          "count": 1
+        },
+        {
+          "bin": 284,
+          "count": 1
+        },
+        {
+          "bin": 300,
+          "count": 1
+        },
+        {
+          "bin": 311,
+          "count": 1
+        },
+        {
+          "bin": 317,
+          "count": 1
+        },
+        {
+          "bin": 343,
+          "count": 1
+        },
+        {
+          "bin": 356,
+          "count": 1
+        },
+        {
+          "bin": 357,
+          "count": 1
+        },
+        {
+          "bin": 365,
+          "count": 1
+        },
+        {
+          "bin": 388,
+          "count": 1
+        },
+        {
+          "bin": 395,
+          "count": 1
+        },
+        {
+          "bin": 465,
+          "count": 1
+        },
+        {
+          "bin": 485,
+          "count": 1
+        },
+        {
+          "bin": 503,
+          "count": 1
+        },
+        {
+          "bin": 537,
+          "count": 1
+        },
+        {
+          "bin": 632,
+          "count": 1
+        },
+        {
+          "bin": 672,
+          "count": 1
+        },
+        {
+          "bin": 673,
+          "count": 1
+        },
+        {
+          "bin": 678,
+          "count": 1
+        },
+        {
+          "bin": 681,
+          "count": 1
+        },
+        {
+          "bin": 686,
+          "count": 1
+        },
+        {
+          "bin": 745,
+          "count": 1
+        },
+        {
+          "bin": 748,
+          "count": 1
+        },
+        {
+          "bin": 779,
+          "count": 1
+        },
+        {
+          "bin": 803,
+          "count": 1
+        },
+        {
+          "bin": 831,
+          "count": 1
+        },
+        {
+          "bin": 846,
+          "count": 1
+        },
+        {
+          "bin": 865,
+          "count": 1
+        },
+        {
+          "bin": 901,
+          "count": 1
+        },
+        {
+          "bin": 917,
+          "count": 1
+        },
+        {
+          "bin": 955,
+          "count": 1
+        },
+        {
+          "bin": 977,
+          "count": 1
+        },
+        {
+          "bin": 983,
+          "count": 1
+        },
+        {
+          "bin": 1024,
+          "count": 1
+        },
+        {
+          "bin": 1045,
+          "count": 1
+        },
+        {
+          "bin": 1053,
+          "count": 1
+        },
+        {
+          "bin": 1134,
+          "count": 1
+        },
+        {
+          "bin": 1168,
+          "count": 2
+        },
+        {
+          "bin": 1219,
+          "count": 1
+        },
+        {
+          "bin": 1263,
+          "count": 1
+        },
+        {
+          "bin": 1310,
+          "count": 1
+        }
+      ],
+      "npoints": 50,
+      "npoints_per_class": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          1
+        ],
+        [
+          3,
+          2
+        ],
+        [
+          4,
+          1
+        ],
+        [
+          5,
+          1
+        ],
+        [
+          6,
+          2
+        ],
+        [
+          7,
+          1
+        ],
+        [
+          8,
+          2
+        ],
+        [
+          9,
+          1
+        ],
+        [
+          10,
+          2
+        ],
+        [
+          11,
+          2
+        ],
+        [
+          12,
+          1
+        ],
+        [
+          13,
+          2
+        ],
+        [
+          14,
+          1
+        ],
+        [
+          15,
+          2
+        ],
+        [
+          16,
+          2
+        ],
+        [
+          17,
+          1
+        ],
+        [
+          18,
+          2
+        ],
+        [
+          19,
+          1
+        ],
+        [
+          20,
+          2
+        ],
+        [
+          21,
+          2
+        ],
+        [
+          22,
+          1
+        ],
+        [
+          23,
+          2
+        ],
+        [
+          24,
+          1
+        ],
+        [
+          25,
+          2
+        ],
+        [
+          26,
+          1
+        ],
+        [
+          27,
+          1
+        ],
+        [
+          28,
+          2
+        ],
+        [
+          29,
+          1
+        ],
+        [
+          30,
+          2
+        ],
+        [
+          31,
+          2
+        ]
+      ],
+      "npoints_per_return": [
+        [
+          1,
+          17
+        ],
+        [
+          2,
+          10
+        ],
+        [
+          3,
+          7
+        ],
+        [
+          4,
+          3
+        ],
+        [
+          5,
+          7
+        ],
+        [
+          6,
+          2
+        ],
+        [
+          7,
+          4
+        ]
+      ],
+      "nsingle": 9,
+      "nsynthetic": 29,
+      "nwithheld": 0,
+      "pulse_density": 0.049570442954018516,
+      "z_histogram": [
+        {
+          "bin": -21,
+          "count": 1
+        },
+        {
+          "bin": -17,
+          "count": 2
+        },
+        {
+          "bin": -13,
+          "count": 1
+        },
+        {
+          "bin": -11,
+          "count": 1
+        },
+        {
+          "bin": -8,
+          "count": 1
+        },
+        {
+          "bin": -5,
+          "count": 1
+        },
+        {
+          "bin": -1,
+          "count": 1
+        },
+        {
+          "bin": 6,
+          "count": 1
+        },
+        {
+          "bin": 8,
+          "count": 1
+        },
+        {
+          "bin": 9,
+          "count": 1
+        },
+        {
+          "bin": 12,
+          "count": 2
+        },
+        {
+          "bin": 16,
+          "count": 1
+        },
+        {
+          "bin": 20,
+          "count": 2
+        },
+        {
+          "bin": 26,
+          "count": 1
+        },
+        {
+          "bin": 27,
+          "count": 1
+        },
+        {
+          "bin": 29,
+          "count": 1
+        },
+        {
+          "bin": 34,
+          "count": 1
+        },
+        {
+          "bin": 35,
+          "count": 1
+        },
+        {
+          "bin": 38,
+          "count": 1
+        },
+        {
+          "bin": 39,
+          "count": 2
+        },
+        {
+          "bin": 43,
+          "count": 1
+        },
+        {
+          "bin": 44,
+          "count": 1
+        },
+        {
+          "bin": 48,
+          "count": 3
+        },
+        {
+          "bin": 49,
+          "count": 1
+        },
+        {
+          "bin": 56,
+          "count": 2
+        },
+        {
+          "bin": 63,
+          "count": 1
+        },
+        {
+          "bin": 64,
+          "count": 1
+        },
+        {
+          "bin": 66,
+          "count": 1
+        },
+        {
+          "bin": 68,
+          "count": 1
+        },
+        {
+          "bin": 72,
+          "count": 1
+        },
+        {
+          "bin": 73,
+          "count": 1
+        },
+        {
+          "bin": 75,
+          "count": 1
+        },
+        {
+          "bin": 77,
+          "count": 1
+        },
+        {
+          "bin": 80,
+          "count": 1
+        },
+        {
+          "bin": 87,
+          "count": 1
+        },
+        {
+          "bin": 90,
+          "count": 2
+        },
+        {
+          "bin": 93,
+          "count": 2
+        },
+        {
+          "bin": 95,
+          "count": 2
+        },
+        {
+          "bin": 96,
+          "count": 1
+        },
+        {
+          "bin": 98,
+          "count": 1
+        }
+      ]
+    }
+  },
+  {
+    "write_las": [
+      "@OUT@/wkt_vlr.las"
+    ]
+  },
+  {
+    "rasterize": [
+      "@OUT@/wkt_vlr.tif"
+    ]
+  }
+]

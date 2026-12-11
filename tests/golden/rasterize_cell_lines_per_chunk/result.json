@@ -1,0 +1,15 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/cell_lines_0_count.tif",
+      "@OUT@/cell_lines_1_count.tif",
+      "@OUT@/cell_lines_2_count.tif",
+      "@OUT@/cell_lines_3_count.tif",
+      "@OUT@/cell_lines_4_count.tif",
+      "@OUT@/cell_lines_5_count.tif",
+      "@OUT@/cell_lines_6_count.tif",
+      "@OUT@/cell_lines_7_count.tif",
+      "@OUT@/cell_lines_8_count.tif"
+    ]
+  }
+]

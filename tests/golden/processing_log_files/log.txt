@@ -1,0 +1,10 @@
+File processing options:
+  Read points: true
+  Streamable: true
+  Buffer: 0.0
+  Concurrent files: 1
+  Concurrent points: 1
+  Chunks: 1
+
+Processing chunk 1/1 in thread 0: Example
+Chunk 1 completed

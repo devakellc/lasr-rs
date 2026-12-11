@@ -1,0 +1,31 @@
+[
+  {
+    "write_las": [
+      "@OUT@/las1.0_pdrf0.laz",
+      "@OUT@/las1.0_pdrf1.laz",
+      "@OUT@/las1.1_pdrf0.laz",
+      "@OUT@/las1.1_pdrf1.laz",
+      "@OUT@/las1.2_pdrf0.laz",
+      "@OUT@/las1.2_pdrf1.laz",
+      "@OUT@/las1.2_pdrf2.laz",
+      "@OUT@/las1.2_pdrf3.laz",
+      "@OUT@/las1.3_pdrf0.laz",
+      "@OUT@/las1.3_pdrf1.laz",
+      "@OUT@/las1.3_pdrf2.laz",
+      "@OUT@/las1.3_pdrf3.laz",
+      "@OUT@/las1.3_pdrf4.laz",
+      "@OUT@/las1.3_pdrf5.laz",
+      "@OUT@/las1.4_pdrf0.laz",
+      "@OUT@/las1.4_pdrf1.laz",
+      "@OUT@/las1.4_pdrf2.laz",
+      "@OUT@/las1.4_pdrf3.laz",
+      "@OUT@/las1.4_pdrf4.laz",
+      "@OUT@/las1.4_pdrf5.laz",
+      "@OUT@/las1.4_pdrf6.laz",
+      "@OUT@/las1.4_pdrf7.laz",
+      "@OUT@/las1.4_pdrf8.laz",
+      "@OUT@/las1.4_pdrf9.laz",
+      "@OUT@/las1.4_pdrf10.laz"
+    ]
+  }
+]
