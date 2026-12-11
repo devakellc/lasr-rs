@@ -1248,7 +1248,7 @@ same machine, same data, same threads. The data are pinned in the plan.
 
 Measured so far, on a shared machine (`docs/benchmarks.md`): `laz` decodes at
 1.05 times the speed of LASzip on one thread; loading the benchmark tile into
-columns is 1.51 times as fast as lasR's read on one thread and reaches 24 to
+columns is 1.51 times as fast as lasR's read on one thread and reaches 29 to
 33 million points per second from 8 to 16 threads; decoding only Z and
 classification is 1.5 to 1.9 times faster per chunk.
 
