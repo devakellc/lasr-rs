@@ -70,10 +70,14 @@ P0-4, `spikes/src/bin/decode.rs`:
   (`LasZipDecompressor::decompress_many`) over the whole file, into one
   buffer of LAS records;
 - **chunks**: each LAZ chunk decoded from its byte range into its part of
-  that buffer, the chunks spread over a rayon pool of N threads (IO-29).
-  `laz` has no public function that decodes one chunk; the program calls
-  `laz::par_decompress_selective` with a table of one chunk, which decodes
-  it on the calling thread;
+  that buffer, the chunks spread over a rayon pool of N threads (IO-29),
+  with `laz::par_decompress_selective` on a table of one chunk, which
+  decodes it on the calling thread of the pool;
+- **direct**: the same with the public record decompressor of `laz`,
+  `laz::record::LayeredPointRecordDecompressor` with `set_fields_from`,
+  `set_selection` and `decompress_many`, on a `Cursor<&[u8]>` over the
+  bytes of the chunk; **direct, loop**: the chunks one after the other on
+  the calling thread, without rayon;
 - **load**: as chunks, but each chunk is decoded into a scratch buffer of
   its thread and unpacked into one column per attribute of DM-2 (`X`, `Y`,
   `Z` as `i32`, the six flags in one `u8`): 32 bytes per point. Allocating
@@ -113,9 +117,20 @@ P0-5, `spikes/src/bin/layout.rs`, on the points decoded once, untimed:
   timed. Layouts: scaled `i32` columns converted to `f64` per point; `f64`
   columns (computed before timing as `offset + scale × stored`); lasR's
   packed 35-byte records with `X`, `Y`, `Z` read as `i32` at their offsets
-  per point. A fourth variant, not asked for, keeps the stored `i32` of `Z`
-  in the raster and converts once per cell at the end: DM-16 allows it,
-  because with a positive scale the conversion is monotonic;
+  per point. Two more variants on the `i32` columns, which DM-16 allows
+  because they give the same raster: **Z as integer** keeps the stored `Z`
+  in the raster and converts once per cell at the end (with a positive
+  scale the conversion is monotonic); **integer cell** also computes the
+  cell on the stored integers, with no conversion per point. The resolution
+  is k = 100 units of the scale and the grid edges are whole numbers of
+  units, so the column is `(X − X0) / k` and the row `(Y0 − Y) / k` in
+  integer division, X0 the west edge and Y0 the north edge in stored units.
+  Inside the grid the exact quotient is a whole number or at least 1/k from
+  one, far more than the rounding of the `f64` formula and its 1e-6 snap,
+  so both give the same cell, and a point on a cell line goes east or south
+  as DM-29 says. On the outer edges lasR's formula compares coordinates
+  exactly, and `offset + scale × stored` may round to either side, so a
+  point on or beyond an outer edge takes the `f64` formula;
 - **condition**: `Classification == 2` into a bit mask, 64 points per word,
   on the `u8` column and on the packed records.
 
@@ -151,8 +166,8 @@ cp /mnt/external/lasR/benchmarks/copc/data/input.laz /dev/shm/lasr-rs-bench/
 sha256sum /dev/shm/lasr-rs-bench/input.laz
 ```
 
-All the measurements, in the order of the tables below (about 50 minutes;
-`PARTS=p04` or `PARTS=p05` runs one part). The
+All the measurements, in the order of the tables below (about an hour;
+`PARTS` selects some of the parts `p04`, `chunkapi` and `p05`). The
 script builds the three Rust builds, prints the time, the load and the busy
 share of CPUs 0 to 15 before each series, and one `RESULT` line per
 variant:
@@ -201,11 +216,25 @@ pdal info --stats $F
   (`reader() + nothing(read = FALSE)`) the run takes 0.001 s, against 18 s
   with `read = TRUE`. With `concurrent_points(16)` lasR warns that 14 cores
   are available and uses 14.
-- P0-5: the four kernels give bit-identical rasters, at 1 and at 16 threads
-  (1,000,048 cells of 1,001,000 filled, highest 1,806.35, same digest). The
-  two masks are equal and hold 15,258,972 ones, the count of class 2. The
-  format 6 and format 7 columns give the checksum above, and the RGB columns
-  hold the synthetic values.
+- P0-4, single chunk: the record decompressor gives the same checksum as
+  the other paths, with and without selection, and, decoding every
+  attribute, the same records byte for byte (FNV-1a digest of the 1.36 GB
+  of records) as `par_decompress_selective` and the sequential
+  decompressor.
+- P0-5: the kernels give bit-identical rasters, at 1 and at 16 threads, in
+  both builds (1,000,048 cells of 1,001,000 filled, highest 1,806.35, same
+  digest in every series).
+- P0-5, integer cell: before timing, the program computes the cell of every
+  point of the file both ways and stops if one differs. 463,200 points lie
+  on a vertical cell line, 462,608 on a horizontal one and 467 on an outer
+  edge; all agree. It also checks 2,333 synthetic points: on, just before
+  and just after each outer edge and the cell lines next to them, every
+  pair of these; every inner vertical line gives the column east of it and
+  every inner horizontal line the row south of it; the east and south outer
+  edges give the last column and row; one unit beyond an edge is outside.
+- P0-5, the masks: the two masks are equal and hold 15,258,972 ones, the
+  count of class 2. The unpacked format 6 and format 7 columns give the
+  checksum above, and the RGB columns hold the synthetic values.
 
 ### P0-4 results
 
@@ -265,6 +294,19 @@ References, one thread:
 The LTO build ran at another moment than the default one and shows no gain
 above the noise.
 
+Decoding one chunk, the two ways, interleaved (`PARTS=chunkapi`, 13:11 to
+13:20, load average 12 to 22): wall time, median of 7 runs (best), and the
+median over the rounds of the time of each way over the time of
+`par_decompress_selective` in the same round (lowest to highest):
+
+| Way | Threads | All | Ratio | Z + classification | Ratio |
+|---|---|---|---|---|---|
+| `par_decompress_selective`, one-chunk table, on the pool | 1 | 10.86 s (10.22) | | 7.14 s (6.62) | |
+| Record decompressor, on the pool | 1 | 10.64 s (10.24) | 1.003 (0.958 to 1.038) | 6.79 s (6.49) | 0.974 (0.895 to 1.041) |
+| Record decompressor, plain loop, no rayon | 1 | 11.01 s (10.11) | 1.013 (0.959 to 1.409) | 6.83 s (6.32) | 0.948 (0.772 to 1.025) |
+| `par_decompress_selective`, one-chunk table, on the pool | 16 | 1.230 s (1.164) | | 0.738 s (0.690) | |
+| Record decompressor, on the pool | 16 | 1.214 s (1.133) | 0.981 (0.850 to 1.150) | 0.784 s (0.673) | 1.060 (0.936 to 1.135) |
+
 Gain of decoding Z and classification only (QR-2), ratio of the median
 times of the interleaved variants:
 
@@ -319,6 +361,32 @@ the C library, four per point; the x86-64-v3 build turns them into
 instructions. The kernel then takes half the time, and the conversion of
 the coordinates becomes a larger share of it.
 
+With the cell computed on integers: three more series with five kernels
+(`PARTS=p05 spikes/run.sh ...` after the kernel was added, 13:19 to 13:24,
+load average 12 to 22). Time, median of the three series medians, rate and
+best; then the time of each kernel over the time of `f64` columns in the
+same round, median of the 21 rounds (first and third quartiles):
+
+| Layout | 1 thread | 16 threads | 1 thread, v3 | 16 threads, v3 |
+|---|---|---|---|---|
+| `i32` columns, converted per point | 0.543 s, 83 (90) | 0.070 s, 649 (698) | 0.295 s, 153 (160) | 0.049 s, 920 (1,095) |
+| `f64` columns | 0.482 s, 94 (101) | 0.067 s, 676 (733) | 0.250 s, 181 (191) | 0.041 s, 1,117 (1,347) |
+| lasR's packed records | 0.511 s, 89 (94) | 0.070 s, 645 (722) | 0.293 s, 154 (157) | 0.048 s, 943 (1,145) |
+| `i32` columns, Z as integer | 0.531 s, 85 (91) | 0.071 s, 640 (700) | 0.268 s, 169 (173) | 0.044 s, 1,038 (1,200) |
+| `i32` columns, integer cell | 0.143 s, 317 (341) | 0.021 s, 2,124 (2,332) | 0.135 s, 335 (339) | 0.023 s, 1,976 (2,332) |
+
+| Layout, over `f64` columns | 1 thread | 16 threads | 1 thread, v3 | 16 threads, v3 |
+|---|---|---|---|---|
+| `i32` columns, converted per point | 1.123 (1.118 to 1.149) | 1.058 (1.037 to 1.080) | 1.194 (1.168 to 1.199) | 1.238 (1.203 to 1.275) |
+| lasR's packed records | 1.081 (1.069 to 1.097) | 1.031 (0.968 to 1.074) | 1.220 (1.158 to 1.224) | 1.178 (1.135 to 1.222) |
+| `i32` columns, Z as integer | 1.111 (1.096 to 1.131) | 1.057 (1.017 to 1.161) | 1.106 (1.020 to 1.110) | 1.130 (1.080 to 1.157) |
+| `i32` columns, integer cell | 0.296 (0.284 to 0.300) | 0.306 (0.294 to 0.335) | 0.560 (0.517 to 0.567) | 0.569 (0.562 to 0.593) |
+
+The integer cell needs neither the conversion nor the rounding functions,
+so it takes the same time in both builds: 3.4 times as fast as `f64`
+columns in the default build, 1.8 times with x86-64-v3. The ratios of the
+other kernels agree with the four earlier series.
+
 `Classification == 2` into a bit mask:
 
 | Data | 1 thread | 16 threads | 1 thread, v3 | 16 threads, v3 |
@@ -345,12 +413,18 @@ DM-8.
 ### What the `laz` crate does and does not do (IO-28 to IO-31)
 
 - IO-28: `laz` 0.14.0 decodes the file, sequentially and per chunk.
-- IO-29: the chunks can be decoded in parallel, each from its own byte
-  range, but `laz` has no public function for one chunk: the constructor of
-  the record decompressor is private. `par_decompress_selective` with a
-  table of one chunk works; it goes through a rayon parallel iterator, so
-  called from a thread outside a rayon pool it would start and use rayon's
-  global pool. For fixed-size chunks `ChunkTable::read_from` gives the
+- IO-29: one chunk can be decoded on its own, from its own bytes, with the
+  public `laz::record` module: `LayeredPointRecordDecompressor` (point
+  formats 6 and more; `SequentialPointRecordDecompressor` below 6) on a
+  `Cursor<&[u8]>` over the chunk, then the `RecordDecompressor` methods
+  `set_fields_from(vlr.items())`, `set_selection(...)` and
+  `decompress_many(...)`. It involves no rayon. It gives the same records,
+  byte for byte, as the sequential decompressor and as
+  `par_decompress_selective` on a table of one chunk, and the same checksum
+  with selective decoding; its speed is the same (P0-4 results). Only the
+  helper that picks the decompressor from the items is private. A first
+  version of this document said that no public function decodes one chunk:
+  that was wrong. For fixed-size chunks `ChunkTable::read_from` gives the
   chunk size as the count of the last chunk, as its documentation says; the
   count is derived from the header, as IO-29 requires.
 - IO-30: selective decoding works for format 6 and gives the same X, Y, Z
@@ -381,13 +455,21 @@ within the noise of this machine. With threads, `laz` per chunk reaches
 load 30.1; lasR's `read` reaches 13.6 (5.1 times one thread), limited by
 its main thread, which copies every point into the cloud.
 
-**P0-5 rule: `i32` kernel within 10 % of the `f64` kernel.** With the
-default build: **no at 1 thread** (the `i32` kernel takes 1.127 times the
-time of `f64`), **yes at 16 threads** (1.054). With the x86-64-v3 build: no
-at either (1.180 and 1.225). Keeping Z as an integer and converting once
-per cell, which DM-16 allows, gives 1.090 and 1.057 (default build), 1.101
-and 1.154 (x86-64-v3). The `i32` layout uses 32 bytes per point against
-44, and 13 against 25 for X, Y, Z and classification.
+**P0-5 rule: `i32` kernel within 10 % of the `f64` kernel.** Converting
+the coordinates to `f64` per point, as the rule was written: with the
+default build **no at 1 thread** (the `i32` kernel takes 1.127 times the
+time of `f64` over the four first series, 1.123 over the three last),
+**yes at 16 threads** (1.054 and 1.058); with the x86-64-v3 build no at
+either (1.180 to 1.194 and 1.225 to 1.238). Keeping Z as an integer helps
+little (1.06 to 1.15). Computing the cell on the stored integers, which
+DM-16 allows because it gives the same raster, turns the result over: the
+`i32` kernel takes **0.296 of the `f64` time at 1 thread and 0.306 at 16**
+(default build), 0.560 and 0.569 (x86-64-v3). That path needs a resolution
+that is a whole number of units of the scale and grid edges on whole
+units, as here (scale 0.01, 1 m cells); otherwise the kernel must convert
+per point and the ratios above apply. Points on the outer edges take the
+`f64` formula in any case (467 points here). The `i32` layout also uses 32 bytes per point against 44, and 13
+against 25 for X, Y, Z and classification.
 
 **QR-2: 1.5 times faster when decoding Z and classification only.**
 Measured on decoding alone: 1.51 with the sequential decompressor, 1.60 to
