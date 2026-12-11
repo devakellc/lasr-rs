@@ -268,9 +268,15 @@ impl LazFile {
 
     /// Decodes the whole file chunk by chunk on the current rayon pool and
     /// unpacks each chunk into new columns: the loading of a point cloud.
-    /// Each thread decodes into its own scratch buffer.
-    pub fn load(&self, selection: DecompressionSelection) -> Columns {
-        let mut columns = Columns::zeroed(self.points, false);
+    /// Each thread decodes into its own scratch buffer, with the record
+    /// decompressor. With `pruned`, only the columns of the attributes that
+    /// are always decoded and of Z and classification are made and filled.
+    pub fn load(&self, selection: DecompressionSelection, pruned: bool) -> Columns {
+        let mut columns = if pruned {
+            Columns::zeroed_pruned(self.points)
+        } else {
+            Columns::zeroed(self.points, false)
+        };
         let mut jobs = Vec::with_capacity(self.chunks.len());
         let mut rest = columns.as_mut();
         for chunk in &self.chunks {
@@ -281,8 +287,12 @@ impl LazFile {
         jobs.into_par_iter()
             .for_each_init(Vec::new, |scratch, (chunk, out)| {
                 scratch.resize(chunk.count * self.record_len, 0);
-                self.decode_chunk(chunk, selection, scratch);
-                unpack(scratch, false, out);
+                self.decode_chunk_records(chunk, selection, scratch);
+                if pruned {
+                    unpack_pruned(scratch, out);
+                } else {
+                    unpack(scratch, false, out);
+                }
             });
         columns
     }
@@ -356,6 +366,43 @@ impl Columns {
             green: vec![0; m],
             blue: vec![0; m],
         }
+    }
+
+    /// Columns of `n` points for X, Y, Z, return number, number of returns,
+    /// scanner channel and classification only; the others are empty.
+    pub fn zeroed_pruned(n: usize) -> Self {
+        Self {
+            x: vec![0; n],
+            y: vec![0; n],
+            z: vec![0; n],
+            return_number: vec![0; n],
+            number_of_returns: vec![0; n],
+            classification: vec![0; n],
+            scanner_channel: vec![0; n],
+            ..Self::default()
+        }
+    }
+
+    /// Fills every column with a sentinel, so that a value not written by
+    /// the next run is seen.
+    pub fn fill_sentinel(&mut self) {
+        let b = 0xa5u8;
+        self.x.fill(i32::from_le_bytes([b; 4]));
+        self.y.fill(i32::from_le_bytes([b; 4]));
+        self.z.fill(i32::from_le_bytes([b; 4]));
+        self.intensity.fill(u16::from_le_bytes([b; 2]));
+        self.return_number.fill(b);
+        self.number_of_returns.fill(b);
+        self.classification.fill(b);
+        self.user_data.fill(b);
+        self.scan_angle.fill(i16::from_le_bytes([b; 2]));
+        self.point_source_id.fill(u16::from_le_bytes([b; 2]));
+        self.gps_time.fill(f64::from_le_bytes([b; 8]));
+        self.scanner_channel.fill(b);
+        self.flags.fill(b);
+        self.red.fill(u16::from_le_bytes([b; 2]));
+        self.green.fill(u16::from_le_bytes([b; 2]));
+        self.blue.fill(u16::from_le_bytes([b; 2]));
     }
 
     pub fn as_mut(&mut self) -> ColumnsMut<'_> {
@@ -511,6 +558,181 @@ pub fn unpack_parallel(records: &[u8], rgb: bool, out: ColumnsMut<'_>) {
     jobs.into_par_iter().for_each(|(r, o)| unpack(r, rgb, o));
 }
 
+/// Unpacks only X, Y, Z, return number, number of returns, scanner channel
+/// and classification of format 6 records into `out`, made by
+/// [`Columns::zeroed_pruned`].
+pub fn unpack_pruned(records: &[u8], out: ColumnsMut<'_>) {
+    let (records, rest) = records.as_chunks::<FORMAT6_LEN>();
+    let n = out.len();
+    assert!(rest.is_empty() && records.len() == n);
+    for len in [
+        out.y.len(),
+        out.z.len(),
+        out.return_number.len(),
+        out.number_of_returns.len(),
+        out.classification.len(),
+        out.scanner_channel.len(),
+    ] {
+        assert_eq!(len, n);
+    }
+    for (i, r) in records.iter().enumerate() {
+        out.x[i] = i32::from_le_bytes([r[0], r[1], r[2], r[3]]);
+        out.y[i] = i32::from_le_bytes([r[4], r[5], r[6], r[7]]);
+        out.z[i] = i32::from_le_bytes([r[8], r[9], r[10], r[11]]);
+        out.return_number[i] = r[14] & 0x0f;
+        out.number_of_returns[i] = r[14] >> 4;
+        out.scanner_channel[i] = (r[15] >> 4) & 0x03;
+        out.classification[i] = r[16];
+    }
+}
+
+/// The LAS record of point `i` of full columns, the inverse of `unpack`.
+fn repack_one(c: &Columns, i: usize, r: &mut [u8]) {
+    r[0..4].copy_from_slice(&c.x[i].to_le_bytes());
+    r[4..8].copy_from_slice(&c.y[i].to_le_bytes());
+    r[8..12].copy_from_slice(&c.z[i].to_le_bytes());
+    r[12..14].copy_from_slice(&c.intensity[i].to_le_bytes());
+    r[14] = c.return_number[i] | (c.number_of_returns[i] << 4);
+    let flags = c.flags[i];
+    r[15] = (flags & 0x0f) | (c.scanner_channel[i] << 4) | ((flags & 0x30) << 2);
+    r[16] = c.classification[i];
+    r[17] = c.user_data[i];
+    r[18..20].copy_from_slice(&c.scan_angle[i].to_le_bytes());
+    r[20..22].copy_from_slice(&c.point_source_id[i].to_le_bytes());
+    r[22..30].copy_from_slice(&c.gps_time[i].to_le_bytes());
+    if r.len() == FORMAT7_LEN {
+        r[30..32].copy_from_slice(&c.red[i].to_le_bytes());
+        r[32..34].copy_from_slice(&c.green[i].to_le_bytes());
+        r[34..36].copy_from_slice(&c.blue[i].to_le_bytes());
+    }
+}
+
+/// FNV-1a over 64-bit words, fed in pieces. A piece whose length is not a
+/// multiple of 8 must be the last; the digest does not depend on how the
+/// stream is cut otherwise.
+pub struct Digest {
+    hash: u64,
+    closed: bool,
+}
+
+impl Default for Digest {
+    fn default() -> Self {
+        Self {
+            hash: 0xcbf2_9ce4_8422_2325,
+            closed: false,
+        }
+    }
+}
+
+impl Digest {
+    fn word(&mut self, w: u64) {
+        self.hash = (self.hash ^ w).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+
+    pub fn update(&mut self, bytes: &[u8]) {
+        assert!(!self.closed, "a piece follows one of odd length");
+        let (words, rest) = bytes.as_chunks::<8>();
+        for w in words {
+            self.word(u64::from_le_bytes(*w));
+        }
+        if !rest.is_empty() {
+            let mut w = [0u8; 8];
+            w[..rest.len()].copy_from_slice(rest);
+            self.word(u64::from_le_bytes(w) ^ ((rest.len() as u64) << 56));
+            self.closed = true;
+        }
+    }
+
+    pub fn finish(&self) -> u64 {
+        self.hash
+    }
+}
+
+/// The digest of LAS records, every byte.
+pub fn records_digest(records: &[u8]) -> u64 {
+    let mut d = Digest::default();
+    d.update(records);
+    d.finish()
+}
+
+/// The digest of the fields of format 6 records that are decoded with the
+/// selection of Z and classification: X, Y, Z, the return numbers, the
+/// scanner channel and the classification.
+pub fn decoded_digest(records: &[u8]) -> u64 {
+    let mut d = Digest::default();
+    for r in records.as_chunks::<FORMAT6_LEN>().0 {
+        let xy = u64::from_le_bytes(r[0..8].try_into().unwrap());
+        let z = u64::from(u32::from_le_bytes(r[8..12].try_into().unwrap()));
+        d.word(xy);
+        d.word(z | u64::from(r[14]) << 32 | u64::from(r[15] & 0x30) << 40 | u64::from(r[16]) << 48);
+    }
+    d.finish()
+}
+
+/// The digest of the records re-packed from full columns: equal to
+/// [`records_digest`] of the records they were unpacked from when every
+/// attribute of every point is right and in order.
+pub fn columns_digest(c: &Columns) -> u64 {
+    let len = if c.red.is_empty() {
+        FORMAT6_LEN
+    } else {
+        FORMAT7_LEN
+    };
+    let mut d = Digest::default();
+    let mut piece = vec![0u8; PIECE * len];
+    let mut start = 0;
+    while start < c.len() {
+        let n = PIECE.min(c.len() - start);
+        for (k, r) in piece[..n * len].chunks_exact_mut(len).enumerate() {
+            repack_one(c, start + k, r);
+        }
+        d.update(&piece[..n * len]);
+        start += n;
+    }
+    d.finish()
+}
+
+/// [`decoded_digest`] computed from columns, full or pruned.
+pub fn columns_decoded_digest(c: &Columns) -> u64 {
+    let mut d = Digest::default();
+    for i in 0..c.len() {
+        let xy = u64::from(c.x[i] as u32) | u64::from(c.y[i] as u32) << 32;
+        let returns = c.return_number[i] | (c.number_of_returns[i] << 4);
+        d.word(xy);
+        d.word(
+            u64::from(c.z[i] as u32)
+                | u64::from(returns) << 32
+                | u64::from(c.scanner_channel[i] << 4) << 40
+                | u64::from(c.classification[i]) << 48,
+        );
+    }
+    d.finish()
+}
+
+/// The point records of an uncompressed LAS 1.4 file of point format 6, as
+/// written by LAStools `las2las`: the reference the decoders are checked
+/// against.
+pub fn las_records(path: &str) -> Result<Vec<u8>, String> {
+    let data = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    if data.len() < 375 || &data[0..4] != b"LASF" || (data[24], data[25]) != (1, 4) {
+        return Err(format!("{path}: not a LAS 1.4 file"));
+    }
+    let offset = u32_at(&data, 96) as usize;
+    let format = data[104];
+    let len = usize::from(u16_at(&data, 105));
+    let points = usize::try_from(u64_at(&data, 247)).map_err(|e| e.to_string())?;
+    if format != 6 || len != FORMAT6_LEN {
+        return Err(format!(
+            "{path}: point format {format} of {len} bytes, not 6 of 30"
+        ));
+    }
+    let end = offset + points * len;
+    if data.len() < end {
+        return Err(format!("{path}: shorter than its {points} points"));
+    }
+    Ok(data[offset..end].to_vec())
+}
+
 /// Points per piece of work in the parallel loops that are not per chunk.
 pub const PIECE: usize = 1 << 16;
 
@@ -613,13 +835,6 @@ impl std::fmt::Display for Checksum {
     }
 }
 
-/// FNV-1a of bytes, to compare decoded records.
-pub fn digest(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
-    })
-}
-
 /// The runs of one measurement, in seconds: wall time, time on a CPU of all
 /// the threads of the process, and time they waited for a CPU while
 /// runnable (the share of the machine that other processes took).
@@ -628,6 +843,8 @@ pub struct Timing {
     pub wall: Vec<f64>,
     pub cpu: Vec<f64>,
     pub wait: Vec<f64>,
+    /// Runs, untimed and timed, whose result was checked.
+    pub checked: usize,
 }
 
 /// The median of `v`.
@@ -672,35 +889,94 @@ pub fn sched_times() -> (f64, f64) {
     (on_cpu as f64 * 1e-9, waiting as f64 * 1e-9)
 }
 
-/// Runs `f` once untimed, then `reps` times timed.
-pub fn measure(reps: usize, f: impl FnMut()) -> Timing {
-    let mut f = f;
-    measure_interleaved(1, reps, &mut [&mut f]).remove(0)
+/// One variant of a measurement: `prepare` and `check` run, untimed, before
+/// and after every run of `run`, untimed or timed. `check` panics when the
+/// run gave a wrong result.
+pub struct Variant<'a> {
+    pub name: String,
+    pub prepare: Box<dyn FnMut() + 'a>,
+    pub run: Box<dyn FnMut() + 'a>,
+    pub check: Option<Box<dyn FnMut() + 'a>>,
 }
 
-/// Runs each of `fs` `warmup` times untimed, then `reps` rounds in which each
-/// runs once, timed. Interleaving spreads a change of the load of the
-/// machine over all the variants compared.
-pub fn measure_interleaved(warmup: usize, reps: usize, fs: &mut [&mut dyn FnMut()]) -> Vec<Timing> {
-    for _ in 0..warmup {
-        for f in fs.iter_mut() {
-            f();
+impl<'a> Variant<'a> {
+    pub fn new(name: impl Into<String>, run: impl FnMut() + 'a) -> Self {
+        Self {
+            name: name.into(),
+            prepare: Box::new(|| {}),
+            run: Box::new(run),
+            check: None,
         }
     }
-    let mut timings: Vec<Timing> = fs.iter().map(|_| Timing::default()).collect();
-    for _ in 0..reps {
-        for (f, timing) in fs.iter_mut().zip(&mut timings) {
+
+    pub fn prepare(mut self, prepare: impl FnMut() + 'a) -> Self {
+        self.prepare = Box::new(prepare);
+        self
+    }
+
+    pub fn check(mut self, check: impl FnMut() + 'a) -> Self {
+        self.check = Some(Box::new(check));
+        self
+    }
+}
+
+/// Runs `f` once untimed, then `reps` times timed.
+pub fn measure(reps: usize, f: impl FnMut()) -> Timing {
+    measure_variants(1, reps, &mut [Variant::new("", f)]).remove(0)
+}
+
+/// Runs each variant `warmup` times untimed, then `reps` rounds in which
+/// each runs once, timed. Interleaving spreads a change of the load of the
+/// machine over all the variants compared. Every run, untimed or timed, is
+/// prepared and checked.
+pub fn measure_variants(warmup: usize, reps: usize, variants: &mut [Variant<'_>]) -> Vec<Timing> {
+    let mut timings: Vec<Timing> = variants.iter().map(|_| Timing::default()).collect();
+    for round in 0..warmup + reps {
+        for (v, timing) in variants.iter_mut().zip(&mut timings) {
+            (v.prepare)();
             let (cpu0, wait0) = sched_times();
             let start = Instant::now();
-            f();
+            (v.run)();
             let wall = start.elapsed().as_secs_f64();
             let (cpu1, wait1) = sched_times();
-            timing.wall.push(wall);
-            timing.cpu.push(cpu1 - cpu0);
-            timing.wait.push(wait1 - wait0);
+            if let Some(check) = v.check.as_mut() {
+                check();
+                timing.checked += 1;
+            }
+            if round >= warmup {
+                timing.wall.push(wall);
+                timing.cpu.push(cpu1 - cpu0);
+                timing.wait.push(wait1 - wait0);
+            }
         }
     }
     timings
+}
+
+/// Prints, for each pair of variants, the median over the rounds of the
+/// time of the first over the time of the second in the same round, with
+/// the lowest and highest.
+pub fn report_ratios(names: &[&str], timings: &[Timing], pairs: &[(usize, usize)], threads: usize) {
+    for &(a, b) in pairs {
+        let ratios: Vec<f64> = (timings[a].wall.iter())
+            .zip(&timings[b].wall)
+            .map(|(x, y)| x / y)
+            .collect();
+        if ratios.is_empty() {
+            continue;
+        }
+        let (low, high) = ratios
+            .iter()
+            .fold((f64::INFINITY, 0f64), |(l, h), &r| (l.min(r), h.max(r)));
+        let rounds: Vec<String> = ratios.iter().map(|r| format!("{r:.4}")).collect();
+        println!(
+            "RATIO {}/{} threads={threads} median={:.3} min={low:.3} max={high:.3} rounds=[{}]",
+            names[a],
+            names[b],
+            median(&ratios),
+            rounds.join(" ")
+        );
+    }
 }
 
 /// Prints one result line: wall time (median and best) and rate, median CPU
@@ -712,13 +988,14 @@ pub fn report(name: &str, threads: usize, points: usize, t: &Timing) {
     println!(
         "RESULT {name} threads={threads} median_s={:.4} best_s={:.4} \
          median_mpts={:.2} best_mpts={:.2} cpu_s={cpu:.4} cpu_mpts={:.2} \
-         wait_s={:.4} runs=[{}]",
+         wait_s={:.4} checked={} runs=[{}]",
         t.median(),
         t.best(),
         rate(t.median()),
         rate(t.best()),
         rate(cpu),
         median(&t.wait),
+        t.checked,
         runs.join(" ")
     );
 }
@@ -772,4 +1049,65 @@ pub fn pool(threads: usize) -> rayon::ThreadPool {
         .num_threads(threads)
         .build()
         .expect("cannot build the thread pool")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Records with every byte varied, from a simple generator.
+    fn records(n: usize, len: usize) -> Vec<u8> {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        (0..n * len)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state as u8
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_digest_does_not_depend_on_the_cut() {
+        let r = records(1001, FORMAT6_LEN);
+        let mut d = Digest::default();
+        for piece in r.chunks(4000) {
+            d.update(piece);
+        }
+        assert_eq!(d.finish(), records_digest(&r));
+        let mut changed = r.clone();
+        changed[12345] ^= 1;
+        assert_ne!(records_digest(&changed), records_digest(&r));
+    }
+
+    #[test]
+    fn columns_pack_back_into_their_records() {
+        for (rgb, len) in [(false, FORMAT6_LEN), (true, FORMAT7_LEN)] {
+            let r = records(PIECE + 1234, len);
+            let mut c = Columns::zeroed(PIECE + 1234, rgb);
+            unpack_parallel(&r, rgb, c.as_mut());
+            assert_eq!(columns_digest(&c), records_digest(&r));
+            c.gps_time[PIECE + 7] = f64::from_bits(c.gps_time[PIECE + 7].to_bits() ^ 1);
+            assert_ne!(columns_digest(&c), records_digest(&r));
+        }
+    }
+
+    #[test]
+    fn pruned_columns_hold_the_decoded_fields() {
+        let r = records(5000, FORMAT6_LEN);
+        let mut full = Columns::zeroed(5000, false);
+        unpack(&r, false, full.as_mut());
+        let mut pruned = Columns::zeroed_pruned(5000);
+        unpack_pruned(&r, pruned.as_mut());
+        assert_eq!(columns_decoded_digest(&full), decoded_digest(&r));
+        assert_eq!(columns_decoded_digest(&pruned), decoded_digest(&r));
+        assert!(pruned.intensity.is_empty() && pruned.gps_time.is_empty());
+        let mut changed = r.clone();
+        changed[30 * 17 + 16] ^= 4;
+        assert_ne!(decoded_digest(&changed), decoded_digest(&r));
+        changed = r.clone();
+        changed[30 * 17 + 12] ^= 4;
+        assert_eq!(decoded_digest(&changed), decoded_digest(&r));
+    }
 }

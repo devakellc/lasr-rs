@@ -1,23 +1,27 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Runs the measurements of P0-4 and P0-5 recorded in docs/benchmarks.md and
-# prints their results.
+# prints their raw results; spikes/tables.py computes the tables from them.
 #
-#   spikes/run.sh FILE RLIB [REPS]
+#   spikes/run.sh FILE RLIB LASTOOLS [REPS] > spikes/results/NAME.log 2>&1
 #
 # FILE is the LAZ file, best on a memory file system; RLIB the private R
-# library holding lasR built at the reference commit. REPS rounds (default
-# 7) follow one untimed run of each variant. Set LASZIP to a LAStools
-# laszip binary to add it as a reference. PARTS selects the parts to run,
-# "p04 chunkapi p05" by default.
+# library holding lasR built at the reference commit; LASTOOLS the directory
+# of the LAStools binaries laszip64 and las2las64; all three as absolute
+# paths, since the script works in its own directory. The
+# reference records are written next to FILE, with the extension .las. REPS
+# rounds (default 7) follow the untimed runs. PARTS selects the parts to run,
+# "setup checks p04 chunkapi p05" by default; setup is needed by the others.
 #
 # The CPU sets are those of the development machine, an i9-14900K on which
 # logical CPUs 0 to 15 are the performance cores (two per core) and 4 and 5
 # are offline: see docs/benchmarks.md before using them elsewhere.
-set -eu
+set -euo pipefail
 
 FILE=$1
 RLIB=$2
-REPS=${3:-7}
+LASTOOLS=$3
+REPS=${4:-7}
+REFERENCE=${FILE%.laz}.las
 cd "$(dirname "$0")"
 
 cpus() {
@@ -48,101 +52,106 @@ header() {
     echo "   busy before: $load"
 }
 
-cargo build --release --quiet
-cargo build --profile release-lto --quiet
-RUSTFLAGS="-C target-cpu=x86-64-v3" \
-    cargo build --release --quiet --target-dir target/x86-64-v3
+decode() {
+    t=$1
+    shift
+    taskset -c "$(cpus "$t")" target/release/decode "$FILE" \
+        --reference "$REFERENCE" --threads "$t" "$@"
+}
+
+lasr() {
+    taskset -c "$(cpus "$1")" Rscript lasr/decode.R "$RLIB" "$FILE" "$@" 2>&1
+}
+
+setup() {
+    echo "== setup at $(date -Is)"
+    echo "COMMIT $(git rev-parse HEAD) dirty=$(git status --porcelain | wc -l)"
+    echo "CPU $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2)" \
+        "online=$(cat /sys/devices/system/cpu/online)"
+    echo "SYSTEM $(uname -sr) memory_kb=$(awk '/MemTotal/ {print $2}' /proc/meminfo)"
+    echo "RUST $(rustc -V)"
+    echo "LAZ $(grep -A1 'name = "laz"' Cargo.lock | tail -n 1)"
+    echo "R $(Rscript -e 'cat(R.version.string)')"
+    echo "LASR $(Rscript -e "cat(as.character(packageVersion('lasR', lib.loc = '$RLIB')))") in $RLIB"
+    echo "LASTOOLS $("$LASTOOLS/laszip64" -version 2>&1 | head -n 1)"
+    echo "DATA $(sha256sum "$FILE")"
+    cargo build --release --quiet
+    cargo build --profile release-lto --quiet
+    RUSTFLAGS="-C target-cpu=x86-64-v3" \
+        cargo build --release --quiet --target-dir target/x86-64-v3
+    "$LASTOOLS/las2las64" -i "$FILE" -o "$REFERENCE"
+    echo "REFERENCE $REFERENCE written by las2las64"
+}
+
+checks() {
+    header 16 "checks"
+    if decode 16 --reps 1 --warmup 0 --variants noop-all > /dev/null 2>&1; then
+        echo "SELFTEST a decoder that does nothing passed the checks"
+        exit 1
+    fi
+    echo "SELFTEST a decoder that does nothing is stopped by the checks"
+    taskset -c "$(cpus 4)" Rscript lasr/check.R "$RLIB" "$FILE" 2>&1
+    echo "PDAL $(pdal --version 2>&1 | grep -m1 pdal)"
+    echo "PDAL-STATS-BEGIN"
+    pdal info --stats "$FILE"
+    echo "PDAL-STATS-END"
+}
 
 p04() {
-    # P0-4: decoding, laz and lasR on the same CPU sets.
+    # Decoding, laz and lasR on the same CPU sets.
     for t in 1 4 8 16; do
         header "$t" "P0-4 laz"
-        taskset -c "$(cpus "$t")" target/release/decode "$FILE" \
-            --threads "$t" --reps "$REPS"
+        decode "$t" --reps "$REPS"
         header "$t" "P0-4 lasR"
-        taskset -c "$(cpus "$t")" Rscript lasr/decode.R "$RLIB" "$FILE" "$t" "$REPS"
+        lasr "$t" "$REPS"
     done
     header 14 "P0-4 laz, one thread per online CPU"
-    taskset -c "$(cpus 14)" target/release/decode "$FILE" --threads 14 \
-        --reps "$REPS" --variants chunks-all,chunks-zc,load-all,load-zc
+    decode 14 --reps "$REPS" --variants chunks-all,chunks-zc,load-all,load-zc
 
-    # P0-4, one thread, paired: each round runs laz, lasR and LAStools one after
-    # the other, without untimed runs, so that each round gives the speed ratios
-    # under the same load. Then the median over the rounds of each ratio, of the
-    # wall times and of the CPU times.
+    # One thread, paired: each round runs laz, lasR and LAStools one after the
+    # other, without untimed runs on the file, so that each round gives the
+    # speed ratios under the same load.
     header 1 "P0-4 paired rounds"
-    pairs=$(mktemp)
     i=1
     while [ "$i" -le "$REPS" ]; do
         {
-            taskset -c "$(cpus 1)" target/release/decode "$FILE" --threads 1 \
-                --reps 1 --warmup 0 --variants seq-all,load-all
-            taskset -c "$(cpus 1)" Rscript lasr/decode.R "$RLIB" "$FILE" 1 1 0 \
-                read,stream
-            if [ -n "${LASZIP:-}" ]; then
-                taskset -c "$(cpus 1)" /usr/bin/time \
-                    -f "RESULT laszip-dry threads=1 median_s=%e user_s=%U sys_s=%S" \
-                    "$LASZIP" -i "$FILE" -dry 2>&1
-            fi
-        } | grep RESULT | sed "s/^/ROUND $i /" | tee -a "$pairs"
+            decode 1 --reps 1 --warmup 0 --variants seq-all,load-all
+            lasr 1 1 0 read,stream
+            taskset -c "$(cpus 1)" /usr/bin/time \
+                -f "RESULT laszip-dry threads=1 median_s=%e user_s=%U sys_s=%S" \
+                "$LASTOOLS/laszip64" -i "$FILE" -dry 2>&1
+        } | grep RESULT | sed "s/^/ROUND $i /"
         i=$((i + 1))
     done
-    for pair in decode-load-all:lasr-read decode-seq-all:lasr-stream \
-        decode-seq-all:laszip-dry; do
-        for kind in wall cpu; do
-            awk -v pair="$pair" -v kind="$kind" '
-                { v = ""; u = 0
-                  for (k = 5; k <= NF; k++) {
-                      split($k, kv, "=")
-                      if (kind == "wall" && kv[1] == "median_s") v = kv[2]
-                      if (kind == "cpu" && kv[1] == "cpu_s") v = kv[2]
-                      if (kind == "cpu" && (kv[1] == "user_s" || kv[1] == "sys_s"))
-                          u += kv[2]
-                  }
-                  if (v == "") v = u
-                  t[$2, $4] = v }
-                END { split(pair, p, ":")
-                      for (r = 1; (r, p[1]) in t; r++)
-                          if ((r, p[2]) in t) print t[r, p[2]] / t[r, p[1]] }' \
-                "$pairs" | sort -n | awk -v pair="$pair" -v kind="$kind" '
-                { a[NR] = $1 }
-                END { if (NR) printf "PAIRED %s %s speed_ratio median=%.3f min=%.3f max=%.3f n=%d\n",
-                          pair, kind, (NR % 2) ? a[(NR + 1) / 2] : (a[NR / 2] + a[NR / 2 + 1]) / 2,
-                          a[1], a[NR], NR }'
-        done
-    done
-    rm -f "$pairs"
 
-    # P0-4 references: link-time optimisation, LAStools.
+    # References: link-time optimisation, LAStools.
     header 1 "P0-4 laz, release-lto profile"
-    taskset -c "$(cpus 1)" target/release-lto/decode "$FILE" --threads 1 \
-        --reps "$REPS" --variants seq-all,chunks-all,load-all
-    if [ -n "${LASZIP:-}" ]; then
-        header 1 "P0-4 LAStools laszip -dry"
-        i=0
-        while [ "$i" -lt "$REPS" ]; do
-            taskset -c "$(cpus 1)" /usr/bin/time -f "TIME wall=%e user=%U sys=%S" \
-                "$LASZIP" -i "$FILE" -dry 2>&1 | tail -n 2
-            i=$((i + 1))
-        done
-    fi
+    taskset -c "$(cpus 1)" target/release-lto/decode "$FILE" \
+        --reference "$REFERENCE" --threads 1 --reps "$REPS" \
+        --variants seq-all,chunks-all,load-all
+    header 1 "P0-4 LAStools laszip -dry"
+    i=0
+    while [ "$i" -lt "$REPS" ]; do
+        taskset -c "$(cpus 1)" /usr/bin/time \
+            -f "RESULT laszip-dry threads=1 median_s=%e user_s=%U sys_s=%S" \
+            "$LASTOOLS/laszip64" -i "$FILE" -dry 2>&1
+        i=$((i + 1))
+    done
 }
 
-# P0-4: the two ways of decoding one chunk, interleaved: through
+# The two ways of decoding one chunk, interleaved: through
 # laz::par_decompress_selective on a table of one chunk, and through the
 # public record decompressor of laz, on a pool and in a plain loop.
 chunkapi() {
     header 1 "P0-4 single-chunk decoders"
-    taskset -c "$(cpus 1)" target/release/decode "$FILE" --threads 1 \
-        --reps "$REPS" --variants \
+    decode 1 --reps "$REPS" --variants \
         chunks-all,direct-all,directloop-all,chunks-zc,direct-zc,directloop-zc
     header 16 "P0-4 single-chunk decoders"
-    taskset -c "$(cpus 16)" target/release/decode "$FILE" --threads 16 \
-        --reps "$REPS" --variants chunks-all,direct-all,chunks-zc,direct-zc
+    decode 16 --reps "$REPS" --variants chunks-all,direct-all,chunks-zc,direct-zc
 }
 
-# P0-5: column layout, with both builds, three times over, since the
-# ratios of the kernels are close to the threshold of the rule.
+# Column layout, with both builds, three times over, since the ratios of the
+# kernels are close to the threshold of the rule.
 p05() {
     for round in 1 2 3; do
         for t in 1 16; do
@@ -155,6 +164,7 @@ p05() {
     done
 }
 
-for part in ${PARTS:-p04 chunkapi p05}; do
+for part in ${PARTS:-setup checks p04 chunkapi p05}; do
     "$part"
 done
+echo "== done at $(date -Is)"

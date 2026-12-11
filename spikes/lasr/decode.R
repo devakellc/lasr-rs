@@ -5,8 +5,10 @@
 #
 # RLIB is the private library holding lasR built at the reference commit.
 # NCORES 1 runs sequential(), more runs concurrent_points(NCORES). Each
-# pipeline runs WARMUP times untimed (default 1), then REPS rounds run each
-# pipeline once. PIPELINES is a comma-separated subset of:
+# pipeline first runs once, untimed, on lasR's small example file of point
+# format 6 (las14_pdrf6.laz), which loads and starts what the first exec() of
+# a process starts; then WARMUP times untimed on FILE (default 1); then REPS
+# rounds run each pipeline once. PIPELINES is a comma-separated subset of:
 #
 # - read:      reader() + nothing(read = TRUE): loads every point in memory
 # - stream:    reader() + nothing(stream = TRUE): reads every point, one at a
@@ -33,28 +35,31 @@ if (length(args) >= 6) pipelines <- pipelines[strsplit(args[6], ",")[[1]]]
 
 # The number of points of a LAS 1.4 header, a 64-bit integer at byte 247.
 con <- file(path, "rb")
-seek(con, 247)
+invisible(seek(con, 247))
 words <- readBin(con, "integer", n = 2, size = 4, endian = "little")
 close(con)
 npoints <- (words[1] %% 2^32) + words[2] * 2^32
 
-# Time on a CPU and time waiting for one of the main thread of R, from the
-# scheduler statistics. With one thread it runs the whole pipeline; with
-# more, lasR's decoding threads end with each run and are not counted.
+# Time on a CPU and time waiting for one of the main thread of R, which runs
+# exec(), from the scheduler statistics. lasR's decoding threads end with
+# each run and are not counted here.
 sched <- function() {
   as.numeric(strsplit(readLines("/proc/self/schedstat"), " ")[[1]][1:2]) / 1e9
 }
 
-# Wall time; CPU time of the process, all threads included; wait of the main
-# thread.
-run <- function(p) {
+# Wall time; CPU time of the process, all threads included; CPU time and
+# wait of the main thread.
+run <- function(p, on = path) {
   s0 <- sched()
-  t <- system.time(exec(p, on = path, ncores = strategy))
+  t <- system.time(exec(p, on = on, ncores = strategy))
   s1 <- sched()
   c(wall = t[["elapsed"]], cpu = t[["user.self"]] + t[["sys.self"]],
-    wait = s1[2] - s0[2])
+    main = s1[1] - s0[1], wait = s1[2] - s0[2])
 }
 
+small <- system.file("extdata", "las14_pdrf6.laz", package = "lasR",
+                     lib.loc = rlib)
+for (p in pipelines) run(p, small)
 for (w in seq_len(warmup)) for (p in pipelines) run(p)
 times <- lapply(pipelines, function(p) NULL)
 for (r in seq_len(reps)) {
@@ -65,12 +70,13 @@ for (r in seq_len(reps)) {
 
 for (name in names(pipelines)) {
   t <- times[[name]][, "wall"]
-  cpu <- median(times[[name]][, "cpu"])
+  m <- function(col) median(times[[name]][, col])
   cat(sprintf(paste(
     "RESULT lasr-%s threads=%d median_s=%.4f best_s=%.4f median_mpts=%.2f",
-    "best_mpts=%.2f cpu_s=%.4f cpu_mpts=%.2f wait_s=%.4f runs=[%s]\n"),
+    "best_mpts=%.2f cpu_s=%.4f cpu_mpts=%.2f wait_s=%.4f main_cpu_s=%.4f",
+    "runs=[%s]\n"),
     name, ncores, median(t), min(t), npoints / median(t) / 1e6,
-    npoints / min(t) / 1e6, cpu, npoints / cpu / 1e6,
-    median(times[[name]][, "wait"]), paste(sprintf("%.4f", t), collapse = " ")
+    npoints / min(t) / 1e6, m("cpu"), npoints / m("cpu") / 1e6, m("wait"),
+    m("main"), paste(sprintf("%.4f", t), collapse = " ")
   ))
 }
