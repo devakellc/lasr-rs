@@ -157,7 +157,9 @@ type, a scale, an offset and a description. The value of an attribute is
   Its scale applies only when option bit 3 is set, else the scale is 1; its
   offset only when bit 4 is set, else 0. Descriptors of type 0 or 11 to 30,
   and bytes of the record that no descriptor covers, are carried as opaque
-  bytes. No-data values are not interpreted.
+  bytes and written back with their descriptors unchanged (IO-23); lasR
+  aborts when it writes them (V43). No-data values are not interpreted. An
+  unsigned 64-bit value is read as `u64` (lasR reads it as signed, V46).
 - **DM-4.** Wave packet fields are not read. A file of format 4, 5, 9 or 10 is
   read as format 1, 3, 6 or 8, as in lasR.
 - **DM-5.** lasR's aliases (appendix A) are accepted in conditions and in
@@ -175,7 +177,9 @@ A point cloud holds the points of one chunk as one column per attribute.
 - **DM-8.** A point cloud carries, beside its columns: the coordinate scale
   and offset (4.3), the CRS metadata (4.7), a `buffered` bit per point, and
   the header fields needed to write the points back (GPS time type, creation
-  date, project identifier, and the records that are passed through, IO-23).
+  date, project identifier (GUID) and file source ID, which OQ-16 proposes to
+  write back for a by-file chunk, and the records that are passed through,
+  IO-23).
 - **DM-9.** The schema of a chunk is the schema of its first source: its own
   source for a by-file chunk, else the first in catalog order. A source that
   lacks an attribute of that schema yields 0 for it. An attribute that only
@@ -251,7 +255,9 @@ Ownership decides which chunk a point is a core point of.
   an outer edge of the region that was cut also owns the points on and beyond
   that edge. Ownership is tested for every point (V1).
 - **DM-22.** By query: a point is a core point when it lies in the closed
-  query shape, as in lasR.
+  query shape: the disc of a circle, the rectangle of a rectangle, each query
+  tested against its own shape. lasR tests a rectangle that follows a circle
+  in the same reader as the circle inscribed in it (V45).
 - **DM-23.** A decoded point that is neither a core point nor inside the core
   region grown by the buffer is dropped. The grown region is closed; for a
   circle it is the circle with the radius grown by the buffer. With a buffer
@@ -266,7 +272,9 @@ Ownership decides which chunk a point is a core point of.
 - **DM-25.** With a buffer of 0, a by-file chunk reads no other source. lasR
   reads every source whose box meets the box of the chunk, even with a buffer
   of 0, and counts their points inside that box (V13,
-  `summarise_overlapping_files`).
+  `summarise_overlapping_files`). By-grid chunks differ: at a buffer of 0
+  they keep the points on their edges that a neighbour owns (DM-23), and a
+  per-chunk raster counts them (DM-33).
 
 ### 4.5 Rasters
 
@@ -295,15 +303,24 @@ ymax' = round((ymax − r/2) / r) × r + r
   therefore falls in the cell east of it and a point on a horizontal line in
   the cell south of it. A point on the east or south outer edge of the raster
   falls in the last column or row. For a merged raster the edges are those of
-  the whole grid, never those of a chunk (V21).
+  the whole grid, never those of a chunk (V21). For a file written per chunk
+  they are the edges of that file's window (DM-30), as in lasR: a point on the
+  south or east edge of the window falls in its last row or column
+  (`rasterize_tags`, `rasterize_per_chunk`).
 - **DM-30.** The raster window of a chunk is the aligned core region grown by
   `ceil(buffer / r)` cells on each side. Only the cells of the aligned core
   region are written.
 - **DM-31.** For a circular query whose chunk buffer is at least one cell, the
-  written window is masked as lasR does (`Raster::write`): with `nc` and `nr`
-  the columns and rows of the window without its buffer cells, a cell
-  `(col, row)` becomes no-data when, in single precision,
-  `sqrt((col − nc/2)² + (row − nr/2)²) > nc/2`. With a buffer of 0 nothing is
+  written cells are masked as lasR masks a whole circle (`Raster::write`):
+  with `nc` and `nr` the columns and rows of the window the whole circle would
+  have, without its buffer cells and without the catalog box (DM-28 applied
+  to the box of the circle), and `(col, row)` the indexes of a cell in that
+  window, a cell becomes no-data when, in single precision,
+  `sqrt((col − nc/2)² + (row − nr/2)²) > nc/2`. For a whole circle this is
+  lasR's mask. For a circle cut by the catalog box the mask is that of the
+  whole circle and the cells outside the catalog box are not written; lasR
+  masks a cut circle with the smaller circle of V16
+  (`rasterize_circle_edge`: 84 cells). With a buffer of 0 nothing is
   masked.
 - **DM-32.** Cells of a merged raster that several chunks write:
   - for the metrics that stream (FX-13), each chunk contributes its core
@@ -317,8 +334,14 @@ ymax' = round((ymax − r/2) / r) × r + r
   The result does not depend on the order of execution, and a run in several
   chunks gives the raster of a run in one chunk (V8).
 - **DM-33.** A raster written as one file per chunk is the window of DM-30,
-  computed from all the points the chunk read. With a buffer of 0 its edge
-  cells hold only the chunk's own points, as in lasR.
+  computed from all the points the chunk read, core and buffer (DM-23), with
+  the cells of DM-29 on that window. With a buffer of 0, a by-grid chunk
+  still keeps the points on its edges that a neighbour owns, so a point on a
+  shared chunk edge counts in the files of both chunks, as in lasR
+  (`rasterize_tags`); a by-file chunk reads no other source (DM-25), so its
+  file holds its own points only (lasR also counts the points of files that
+  overlap, V13). The mosaic of the files then differs from the merged raster
+  on the rows and columns of chunk edges (OQ-22).
 
 ### 4.6 Vectors
 
@@ -487,21 +510,32 @@ off at about 4 concurrent downloads.
   A count larger than what the file holds, and a truncated last record, are
   errors, as in lasR. A file that cannot be read safely is an error, never a
   crash.
-- **IO-25.** Output format and version follow lasR (`LASio.cpp`). Unless
-  `pdrf` is given, the format is the first of 0, 1, 2, 3, 6, 7, 8 that fits
-  the attributes present: NIR needs 8; `Overlap` needs 6 or more; `gpstime`
-  excludes 0 and 2; RGB excludes 0, 1 and 6. Unless `version` is given, the
-  version is 1.4 when the format is 6 or more or extended records are
-  present, else 1.2. `version` and `pdrf` are checked with lasR's
-  compatibility rules (`api.cpp`). Versions 1.0 to 1.4 can be written. A
-  value that the chosen format cannot hold (a class above 31, a return number
-  above 7 in formats 0 to 5) is an error that names the attribute; lasR
-  stores something else (V29, V39, `remove_attribute_flag`).
+- **IO-25.** Output format and version follow lasR (`LASio.cpp`), with one
+  change. Without `pdrf`, the format is the first of 0, 1, 2, 3, 6, 7, 8 that
+  fits the attributes present (NIR needs 8; `Overlap` needs 6 or more;
+  `gpstime` excludes 0 and 2; RGB excludes 0, 1 and 6), and it is 6 or more
+  when any source read for that file has format 6 or more: this is known at
+  plan time and no value can fail to fit (lasR falls back to formats 0 to 5,
+  V47). Unless `version` is given, the version is 1.4 when the format is 6
+  or more or extended records are present (IO-26), else 1.2. `version` and
+  `pdrf` are checked with lasR's compatibility rules (`api.cpp`). Versions
+  1.0 to 1.4 can be written. With an explicit `pdrf` below 6, attributes the
+  format has no field for (`ScannerChannel`, `Overlap`) are dropped with a
+  warning at plan time; scan angles are rounded to whole degrees, the
+  resolution of those formats; a class above 31, a return number or a number
+  of returns above 7, or a scan angle beyond the range of the field is an
+  error that names the attribute and the value when the point is written,
+  and the file is not committed (V39). That error is the one of this section
+  that cannot be found before reading (EN-10).
 - **IO-26.** The CRS is written as what is known and nothing else: the WKT
   record when a WKT string is known; the GeoTIFF key records of the source
   when the CRS was not replaced; GeoTIFF keys holding the code when `set_crs`
-  gave only a code and the format is 0 to 5 (OQ-19). Formats 6 and more
-  require WKT (DM-38). lasR writes a WKT record whenever it has a WKT: the
+  gave only a code and the format is 0 to 5 (the option OQ-19 proposes).
+  Formats 6 and more require WKT (DM-38). The WKT record is a variable-length
+  record when its payload fits in 65,535 bytes, else an extended record,
+  which makes the version 1.4 (IO-25). lasR writes it as a variable-length
+  record, into a LAS 1.2 file too, when the source held it in an extended
+  record (`crs_wkt_evlr`). lasR writes a WKT record whenever it has a WKT: the
   source's, copied with a NUL added when it has none, or one that GDAL makes
   from an EPSG code (GeoTIFF keys, `set_crs` by code, EPT `srs`); it writes
   none for user-defined keys or no CRS (V25). It never writes GeoTIFF keys of
@@ -770,7 +804,9 @@ and optional connections to earlier stages by identifier.
   of the values. A key that is absent takes the default of lasR's
   `set_parameters`, which is not always the default of the R function; a
   stage without `uid`, `output` or `filter` is accepted. The hand-written
-  pipelines of `tests/corpus/handwritten` pin these defaults.
+  pipelines of `tests/corpus/handwritten` pin these defaults. Top-level keys
+  other than `processing` and `pipeline` are ignored, as lasR ignores them
+  (the hand-written pipelines carry `_comment`).
 - **EN-5.** The stage `build_catalog`, when present, is the first element of
   `pipeline` and is the authority for `files`, `buffer`, `chunk`,
   `noprocess` and `independent_files`. When it is absent, the engine builds
@@ -793,7 +829,8 @@ and optional connections to earlier stages by identifier.
   when present; lasR's builders never write it.
 - **EN-8.** A stage that is not supported makes the run fail before reading,
   with a message that names the stage and says whether it is planned
-  (section 8). An unknown key of a supported stage produces a warning.
+  (section 8). An unknown key of a supported stage produces a warning; an
+  unknown top-level key is ignored (EN-4).
 - **EN-9.** The result of a run is a JSON array with one element per stage
   that returns something, in pipeline order, as `Engine::to_json` builds it.
   An element is an object with one key, which is lasR's internal name of the
@@ -1048,7 +1085,11 @@ pub trait StreamingStage: Stage {
 ### 6.10 Progress, logs and the run report
 
 - **EN-48.** Progress goes to standard error: chunks done, points read, bytes
-  fetched. `progress_file` and `log_file` behave as in lasR.
+  fetched. `progress_file` holds the percentage done, a number from 0 to
+  100, rewritten as the run goes, as lasR does (100 at the end).
+  `log_file` holds the processing options and one line per chunk, and
+  `profile_file` per-stage timings; their text is not specified
+  (`processing_log_files` keeps lasR's for reference only).
 - **EN-49.** A run report in JSON is available on request. It holds, per
   stage, time and points in and out; the I/O counters of IO-13; the peak
   memory; the plan estimates beside the measured values; skipped units
@@ -1109,8 +1150,10 @@ kind of source (section 12, V9).
   share of values strictly above NN; percentiles interpolate linearly;
   `skew` and `kurt` are moments of the population, `kurt` not in excess,
   computed in 64 bits (lasR uses a mean rounded to 32 bits, V44); `cv` is
-  `sd / mean`, not a percentage. For `mode`, lasR breaks ties by hash order;
-  here the smallest value wins (V26).
+  `sd / mean`, not a percentage. For `mode`, lasR keeps the value of the
+  first point when it is among the most frequent, else the first of them in
+  the order of a hash table; here the smallest of the most frequent values
+  wins (V26).
 - **FX-12.** Results are `f32`.
 - **FX-13.** A `rasterize` streams when all its metrics are among `max`,
   `min`, `count`, `z_max`, `z_min` and its `window` is not larger than `res`.
@@ -1194,28 +1237,43 @@ is an execution detail and does not change results.
 | `rasterize` | under FX-13 | yes | FX-15 when it cannot stream | `rasterize` |
 | `write_las` | yes | yes | 0 | `write_las` |
 
-- **ST-1.** `reader`. One reader may hold circles and rectangles; lasR's
-  parser accepts it, its builders never write it
-  (`hw_reader_circles_and_rectangles`). Its filter follows EN-29 and 7.2.
-  `reader_las` is an old name of `reader`.
-- **ST-2.** `info`. Prints, per chunk, the text lasR prints. Under this
-  command line the text goes to standard error (CL-2, V23).
+- **ST-1.** `reader`. One reader may hold circles and rectangles, each query
+  tested against its own shape (DM-22). lasR's parser accepts such a reader,
+  its builders never write it, and lasR tests every rectangle that follows a
+  circle as its inscribed circle (V45, `hw_reader_circles_and_rectangles`).
+  Its filter follows EN-29 and 7.2. `reader_las` is an old name of
+  `reader`.
+- **ST-2.** `info`. Prints, per chunk, a description of the source in the
+  layout of lasR's: the lines `Source`, `Size`, `Extent`, `Points`, `Area`,
+  `Density` and `Coord. ref.`, then the schema, one line per attribute with
+  its name, type and description. The values are this engine's: the CRS line
+  holds the name the WKT gives, or the EPSG code when only a code is known
+  (lasR's name comes from GDAL), and the schema lists the attributes of DM-2
+  (lasR also lists its internal `flags`). Under this command line the text
+  goes to standard error (CL-2, V23). `info_example` keeps lasR's text for
+  reference only.
 - **ST-3.** `summarise`. Counts core points only, after the stage filter. Its
   result holds `npoints`, `nsingle`, `nwithheld`, `nsynthetic`;
   `npoints_per_return` and `npoints_per_class` as arrays of `[key, count]`
   pairs; `z_histogram` and `i_histogram` as arrays of `{bin, count}` objects
   for the bins that hold points, where `bin` is the integer index
   `floor(value / width)`, not a value (`summarise_negative`); `crs` as
-  `{wkt, epsg}`, `epsg` being the code of the root object or 0, as in lasR
-  (0 for a compound CRS), and `wkt` the WKT read, empty when the source has
-  only a code (V30); `area`, the sum of the areas of the core regions of the
+  `{wkt, epsg}`: `wkt` is the WKT read, empty when the CRS is known only by
+  codes (GeoTIFF keys, `set_crs` by code, EPT `srs`; V30); `epsg` is, from a
+  WKT, the code of its root object, or 0 when it has none (0 for a compound
+  CRS), as in lasR; from GeoTIFF keys, key 3072 when present, else key 2048,
+  else 0, a value of 32767 (user-defined) counting as absent and the
+  vertical key 4096 not changing it (lasR reads key 3072 only, V22, and
+  reports 32767, V41); from codes, the horizontal code; `area`, the sum of
+  the areas of the core regions of the
   chunks processed (the disc cut by the box for a circle, V16; which chunks
   count, OQ-15); `density`, `npoints / area`; `pulse_density`, the first
   returns over `area`; and, with `metrics`, an object with one array per
   metric holding one `f32` per chunk that has core points, in chunk order:
   a chunk without core points gives no value, as in lasR for an empty chunk
   (`summarise_metrics_empty_chunks`; lasR gives −9999 for a chunk of buffer
-  points, V36).
+  points, V36). The arrays then do not line up with chunk indexes, and
+  nothing in the result says which chunk a value belongs to.
 - **ST-4.** `edit_attribute`. Sets the attribute of the matching points to
   `value`, stored unscaled, rounded and clamped to the storage type. A
   missing attribute is an error; `X`, `Y`, `Z` are refused. lasR truncates
@@ -1421,35 +1479,38 @@ classification is 1.5 to 1.9 times faster per chunk.
 | V13 | In by-file chunks a neighbour's point inside the closed box of the file is a core point of both chunks: points on shared tile edges are duplicated (`summarise_edges_tiles`: 242 points for 225). Every file whose box meets the chunk's box is read, even with a buffer of 0, so files that overlap are counted once per overlap (`summarise_overlapping_files`: 11,665 points for 1,100) | A point is a core point of its own file only (DM-20); with a buffer of 0 no other file is read (DM-25) | Each point is processed once |
 | V14 | A tile or hierarchy page that cannot be read is skipped with a warning | An error, unless the user allows missing units (IO-17) | No silent holes |
 | V15 | `PointSourceID` is held as `i16` and clamped at 32767; `ScanAngle` of formats 6 to 10 is held as `f32` | `u16`; scaled `i16` (DM-2) | The file's values are kept |
-| V16 | A circle that crosses the catalog box is replaced by the circle centred on the clipped box with half the width (x) of that box as radius, cut by the box: the centre moves, and the radius shrinks when the clip is in x (`reader_circles`: 2,484 points for the 2,308 of the disc; `write_las_circle_edge`: 113 for 231) | The disc intersected with the box (DM-19) | The query the user asked for |
+| V16 | A circle that crosses the catalog box is replaced by the circle centred on the clipped box with half the width (x) of that box as radius, cut by the box: the centre moves, and the radius shrinks when the clip is in x (`reader_circles`: 2,484 points for the 2,308 of the disc; `write_las_circle_edge`: 113 for 231). In a raster, lasR masks the cut circle with that smaller circle (`rasterize_circle_edge`: 84 cells) | The disc intersected with the box (DM-19), and the mask of the whole circle (DM-31) | The query the user asked for |
 | V17 | `edit_attribute` truncates `value` to an integer; removing one flag removes all flags of its byte | The real value; that flag only (ST-4, ST-6) | Defects |
-| V18 | `stop_if` stops a chunk only in loaded mode. When the pipeline streams, the stages before `stop_if` run on a stopped chunk and those after it are not set up for it: before the reader, `stop_if` crashes the run (`stop_if_streaming`); after it, the stopped chunks are read and streamed into stages that keep the box of the last chunk not stopped, or the coverage box before any (`stop_if_streaming_after_reader`: 1,355,607 points for the 823,945 of the chunk kept), and a per-chunk `rasterize` crashes (`stop_if_streaming_rasterize`) | Honoured in both modes (EN-47) | Same result in both modes, no crash |
+| V18 | `stop_if` stops a chunk only in loaded mode. When the pipeline streams, the stages before `stop_if` run on a stopped chunk and those after it are not set up for it: before the reader, `stop_if` crashes the run when the first chunk of a pipeline copy is stopped (`stop_if_streaming`); when it is not, the run completes and the later stopped chunks read nothing (`stop_if_streaming_first_kept`); after it, the stopped chunks are read and streamed into stages that keep the box of the last chunk not stopped, or the coverage box before any (`stop_if_streaming_after_reader`: 1,355,607 points for the 823,945 of the chunk kept), and a per-chunk `rasterize` crashes (`stop_if_streaming_rasterize`) | Honoured in both modes (EN-47) | Same result in both modes, no crash |
 | V19 | Files of a directory in the order of the operating system | In byte order of their names (IO-43) | Reproducible chunk indexes |
 | V20 | LAS 1.5 is accepted by LASlib | Refused (IO-22) | Not specified yet (OQ-5) |
 | V21 | A point on the edge of a chunk's raster window is moved into the last row or column of that window (`rasterize_bcts_max_1m`: 16 cells). When the window has buffer cells, a point on the south edge of the core region falls into a buffer row and is lost (`rasterize_cell_lines_7m`: 4 cells) | One grid for the whole raster (DM-29) | A chunked run equals an unchunked one |
-| V22 | Only GeoTIFF key 3072 is read from LAS files | Keys 3072, 2048 and 4096 (DM-36) | Geographic and compound CRS |
+| V22 | Only GeoTIFF key 3072 is read from LAS files: a CRS in key 2048 alone is lost (`crs_geotiff_geographic`), and the vertical key 4096 is dropped from summaries and rasters (`crs_geotiff_projected_vertical`, the rasters of the `bcts` tiles) | Keys 3072, 2048 and 4096 (DM-36): the summary's `epsg` from 3072, else 2048 (ST-3); rasters carry the keys of the source (IO-56) | Geographic and compound CRS |
 | V23 | `info` prints to standard output | Standard error (CL-2) | Standard output carries the result |
 | V24 | Output files are created when the pipeline is parsed and partial files stay after a failure | Temporary names and commit (6.7) | No half-written outputs |
-| V25 | A written LAS file gets a WKT record whenever lasR has a WKT: the source's, copied with a NUL added when it has none, or one GDAL makes from an EPSG code (GeoTIFF keys, `set_crs` by code, EPT `srs`). No record for user-defined keys or no CRS (`crs_*`, `write_las_extra_bytes`) | WKT only when known (IO-26) | No CRS database |
-| V26 | The `mode` metric breaks ties by the order of a hash table | The smallest value wins (FX-11) | Reproducible |
+| V25 | A written LAS file gets a WKT record whenever lasR has a WKT: the source's, copied with a NUL added when it has none, or one GDAL makes from an EPSG code (GeoTIFF keys, `set_crs` by code, EPT `srs`). No record for user-defined keys or no CRS (`crs_*`, `write_las_extra_bytes`). With the record, bit 4 of the global encoding is set and the number of records and the offset to the point data change (`write_las_merged_laz` and the other cases tagged V25) | WKT only when known (IO-26) | No CRS database |
+| V26 | The `mode` metric keeps the value of the first point when it is among the most frequent, else the first of them in the order of a hash table (`rasterize_all_metrics`: 642 cells of `z_mode`) | The smallest of the most frequent values (FX-11) | Reproducible |
 | V27 | When the legacy and the 64-bit point counts of a LAS 1.4 header disagree, the legacy count is used unless it is 0 | The count that matches the file, else the 64-bit one (IO-24) | Fewer points are lost |
-| V28 | Points outside the header box of a LAS file are dropped when it is read (`defect_header_bounds_stale`: 64 of 100). Points of an EPT tile outside `boundsConforming` are read as buffer points: `summarise` does not count them, `write_las` at buffer 0 writes them (`summarise_ept`: 73,396; `write_las_ept_whole`: 73,403). With a VPC no point is dropped: a point beyond its file's declared box is counted by the chunk whose box holds it (V13, `summarise_edges_vpc`) | Kept, owned as DM-20 and DM-21 say, and counted in the report (DM-24) | A stale header loses no point |
+| V28 | Points outside the header box of a LAS file are dropped when it is read (`defect_header_bounds_stale`: 64 of 100). Points of an EPT tile outside `boundsConforming` are read as buffer points: `summarise` does not count them, `write_las` at buffer 0 writes them (`summarise_ept`: 73,396; `write_las_ept_whole`: 73,403). With a VPC, a point beyond its file's declared box but inside a neighbour's is counted by the neighbour's chunk (V13, `summarise_edges_vpc`, where every point lies in some declared box); a point outside every declared box is not tested | Kept, owned as DM-20 and DM-21 say, and counted in the report (DM-24) | A stale header loses no point |
 | V29 | Return numbers and numbers of returns of formats 6 to 10 are read through LASlib's legacy 3-bit fields: values above 7 become 6 or 7 (`summarise_formats`, `formats_write_las`, `add_rgb_existing`) | The values of the file, 0 to 15 (DM-2) | The file's values are kept |
-| V30 | When the source has only an EPSG code (GeoTIFF keys, `set_crs` by code, EPT `srs`), the `crs.wkt` of `summarise` and the WKT record of a written file are made by GDAL from the code (`summarise_example_las`, `set_crs_epsg`) | `wkt` is empty and `epsg` holds the code (ST-3, IO-26) | No CRS database (D4) |
+| V30 | When the source has only an EPSG code (GeoTIFF keys, `set_crs` by code, EPT `srs`), the `crs.wkt` of `summarise` and the WKT record of a written file are made by GDAL from the code (`summarise_example_las`, `set_crs_epsg`) | `wkt` is empty and `epsg` is as ST-3 says; a file gets the records of IO-26 | No CRS database (D4) |
 | V31 | A LAS file of format 6 or more is written from a CRS known only through GeoTIFF keys: the keys are copied and GDAL's WKT is added (`write_las_version_pdrf`) | Fails before reading and asks for `set_crs` with WKT (DM-38) | No CRS database (D4); LAS 1.4 forbids GeoTIFF keys in these formats |
 | V32 | The CRS of an EPT source is `srs.wkt`, else the WKT GDAL makes from the EPSG code of `srs`, else the probe tile's (`summarise_ept`) | `srs.wkt`, else the probe tile's, else the codes of `srs` (DM-35) | No CRS database (D4) |
 | V33 | Under a depth limit, a node whose count is −1 in its parent's hierarchy page has its own page loaded only when the node lies above the limit: such a node at the limit is not read (`reader_ept_depth`: 102 points for 155) | Every node at or above the limit is read (IO-35, IO-39) | No silent holes |
 | V34 | When chunks have no point, every per-chunk raster is created, but the result lists the names of the first k chunks (k the number of chunks with points) followed by empty strings, and a VRT lists the tiles of the first k chunks (`rasterize_per_chunk_empty`, `rasterize_vrt_empty`) | The file of every chunk, in chunk order (EN-9, EN-46, IO-58) | The result names the files written |
 | V35 | `write_las` per chunk creates and lists a file of 0 points for a chunk that reads only buffer points (`write_las_buffer_only_chunk`) | No file for a chunk without core points (ST-9) | No empty files |
-| V36 | The `summarise` metrics of a chunk that reads only buffer points are −9999, `count` included (`summarise_metrics_buffer_only`) | No value, as for a chunk without points (ST-3) | A count is never −9999 |
+| V36 | The `summarise` metrics of a chunk that reads only buffer points are −9999, `count` included (`summarise_metrics_buffer_only`) | No value, as for a chunk without points (ST-3): as for empty chunks, the arrays then do not line up with chunk indexes | A count is never −9999 |
 | V37 | `set_crs` on a source with GeoTIFF keys writes the new WKT and keeps the source's keys: the file holds two CRS (`set_crs_geokeys_source`) | Only the new CRS (IO-26) | One CRS per file |
 | V38 | `add_rgb` creates `R`, `G`, `B` as 16-bit signed integers with a scale of 0: values set later are written 0 (`add_rgb_edit`) | `u16` with a scale of 1 (DM-2, ST-7) | Values are kept |
-| V39 | A class of 32 or more written into formats 0 to 5 is replaced by the class of the point before it (LASlib) (`remove_attribute_flag`) | An error that names the attribute and the value (IO-25) | No silent change |
+| V39 | A class of 32 or more written into formats 0 to 5 is replaced by the class of the point before it (LASlib) (`remove_attribute_flag`) | Format 6 or more when a source has it (IO-25, V47); with an explicit `pdrf` below 6, an error that names the attribute and the value when the point is written | No silent change |
 | V40 | Partial floating-point results of chunks, such as the `area` of `summarise`, are merged in the order threads finish: their last bits depend on the threads (`processing_concurrent_files`) | Merged in chunk order (EN-21, EN-31) | Same result for any thread count |
 | V41 | A CRS made of user-defined GeoTIFF keys is reported with the code 32767 and an empty WKT (`crs_geotiff_user_defined`, `write_las_extra_bytes`) | No code (DM-36) | 32767 is not an EPSG code |
 | V42 | `-keep_every_nth` counts along the stream LASlib reads: in a chunk that reads several files, the points kept depend on the order of the files (`reader_keep_every_nth_query`: 1,730 points for 1,745) | By record number in each source (FX-8) | Independent of the order of reading |
-| V43 | `write_las` aborts the process on the extra bytes of `extrabytes/all_types.las` (`extrabytes_all_types_write`) | Writes them (DM-3, IO-26) | No crash |
-| V44 | `skew` and `kurt` are computed from deviations to a mean rounded to 32 bits: they differ from the moments by up to about 1e-3, relative (`rasterize_all_metrics`, `rasterize_metrics_sparse`) | Mean and moments in 64 bits, the result rounded to `f32` (FX-11, FX-12) | Within the tolerance of VF-2 |
+| V43 | `write_las` aborts the process on the extra bytes of `extrabytes/all_types.las`, which hold types 0 and 11 to 30: LASlib's attribute constructor throws a bare `throw` for them (`extrabytes_all_types_write`) | Writes them as opaque bytes with their descriptors unchanged (DM-3, IO-23) | No crash |
+| V44 | `skew` and `kurt` are computed from deviations to a mean rounded to 32 bits: `skew` differs from the moment by up to 0.0084, and cells whose true `skew` is 0 get up to ±0.0055; `kurt` by up to 0.016 (`rasterize_all_metrics`: 673 cells of `z_skew` and 167 of `z_kurt` beyond a relative 1e-5; `rasterize_metrics_sparse`) | Mean and moments in 64 bits, the result rounded to `f32` (FX-11, FX-12). Tests compare these bands with that computation in the cells listed, not with lasR's values | The moments are correct |
+| V45 | In a reader that holds circles and rectangles, every rectangle that follows a circle is tested as the circle inscribed in it: the flag of the circle is never reset (`Stage::set_chunk`), so with `concurrent-files` which rectangles are affected depends on scheduling (`hw_reader_circles_and_rectangles`: 249 and 516 points for the 317 and 654 of the rectangles; `area` uses the rectangles) | Each query is tested against its own shape (DM-22) | The query the user asked for |
+| V46 | Unsigned 64-bit extra bytes are read as signed: values above 2^63 become negative (`summarise_extrabytes_conditions`: 7 and 0 points for 50) | Read as `u64` (DM-1, DM-3) | Values are kept |
+| V47 | Without `pdrf`, the format follows the attributes present only: when the attributes that need format 6 are absent or removed, lasR writes formats 0 to 5 from sources of format 6 or more and changes values silently: return numbers (V29), classes (V39), scan angles rounded to degrees, scanner channel and overlap lost (`remove_attribute_flag`) | Format 6 or more when a source read for the file has it, decided at plan time (IO-25) | No silent change of values |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -1484,12 +1545,13 @@ they stay cheap:
 | OQ-13 | Default for unreadable tiles (IO-17): fail, as specified, or warn and continue, as lasR does | Phase 1 |
 | OQ-14 | EPT stored as `zstandard` or `binary`, and gzip hierarchies | When a dataset needs it |
 | OQ-15 | Which chunks count in the `area` of `summarise`. lasR counts every chunk that was set up, emptied ones included (`summarise_metrics_empty_chunks`: the area of four tiles for 143 points in one), but not the chunks stopped by `stop_if` or flagged `noprocess` (`stop_if_outside`, `processing_noprocess`). Options: (a) as lasR; (b) the chunks that hold core points; (c) every chunk of the plan. Recommendation: (a), the area of the regions processed, which reproduces lasR's result | Phase 2 (P2a-6) |
-| OQ-16 | GUID and file source ID of a written LAS file. lasR writes 0 for both, whatever the source (`formats_write_las`). Options: (a) 0, as lasR; (b) the source's for a by-file chunk, 0 for merged and grid outputs. Recommendation: (b), with a deviation row: the file's values are kept | Phase 1 (P1-4) |
+| OQ-16 | GUID and file source ID of a written LAS file. lasR writes 0 for both, whatever the source (`formats_write_las`). Options: (a) 0, as lasR; (b) the source's for a by-file chunk, 0 for merged and grid outputs. Recommendation: (b), with a deviation row: the file's values are kept. DM-8 states (b) as proposed | Phase 1 (P1-4) |
 | OQ-17 | Two WKT records. lasR keeps a source's `liblas` copy of the WKT record and writes its own WKT record beside it (`write_las_merged_laz`). Options: (a) as lasR; (b) drop the `liblas` copy always; (c) drop it when a WKT record is written. Recommendation: (c): one WKT record per file | Phase 1 (P1-4) |
 | OQ-18 | Bit 4 of the global encoding of a LAS 1.2 file. lasR sets it whenever it writes a WKT record (`set_crs_epsg`), though LAS 1.2 reserves the bit. Options: (a) as lasR; (b) only in LAS 1.4 files. Recommendation: (b), as the LAS specification says | Phase 1 (P1-4) |
-| OQ-19 | What `set_crs` with a code writes into a LAS file. lasR writes GDAL's WKT and no GeoTIFF key, and keeps the source's keys (V37); without a CRS database this engine cannot write that WKT (D4). Options: (a) GeoTIFF keys holding the code for formats 0 to 5, as IO-26 says, and the error of DM-38 for formats 6 and more; (b) no CRS record and a warning. Recommendation: (a) | Phase 1 (P1-4) |
+| OQ-19 | What `set_crs` with a code writes into a LAS file. lasR writes GDAL's WKT and no GeoTIFF key, and keeps the source's keys (V37); without a CRS database this engine cannot write that WKT (D4). Options: (a) GeoTIFF keys holding the code for formats 0 to 5, as IO-26 says, and the error of DM-38 for formats 6 and more; (b) no CRS record and a warning. Recommendation: (a), which IO-26 states as proposed | Phase 1 (P1-4) |
 | OQ-20 | The probe tile of an EPT source. lasR takes the first tile with points in the key order of each hierarchy page, which is lexicographic (`10-0-0-0` before `2-0-0-0`), visiting pages breadth first; IO-38 takes the lowest key by depth, then x, y, z. They differ only when tiles disagree in schema, scale or CRS, which EPT forbids. Options: (a) as lasR; (b) IO-38, with a deviation row. Recommendation: (b): the shallowest tile is the smallest. No corpus case shows it: the fixtures' tiles agree | Phase 1 (P1-8) |
 | OQ-21 | The `density` of the COPC writer when the key is absent: 128 in IO-64 (the experimental writer of `copc-stack`), 256 for lasR's default writer and `devel`. lasR's builder always writes the key, so only hand-written pipelines see the default. Options: (a) 256, as lasR's default writer; (b) 128, as the writer this engine ports (IO-63). Recommendation: (b), whose density has the meaning of that writer | Phase 5 |
+| OQ-22 | Rasters written one file per chunk. (a) As DM-29 and DM-33 say now: each file has the cells of its own window, as in lasR; a point on a shared chunk edge counts in two files by grid, and by file it falls in the last row or column of its own file; the mosaic of the files differs from the merged raster on those rows and columns. `rasterize_tags` and `rasterize_per_chunk` equal lasR's files (0 cells differ). (b) Each file holds the cells of its window taken from the one grid of the merged raster: by grid the mosaic equals the merged raster, but by file at a buffer of 0 a point on the south or east edge of its tile falls south or east of its own window and is in no file. 38 cells of `rasterize_tags` differ from lasR's; on the `bcts` tiles by file at 5 m, a `count` would change 51 cells and leave 83 points in no file. Recommendation: (a) | Phase 2b (P2b-1) |
 
 ## 15. References
 
@@ -1665,3 +1727,21 @@ say. The changes:
   deviations that concern them.
 - Appendix B gained a table of value shapes, which `check_keys.py` checks,
   and notes on the keys lasR never writes.
+
+A second review of the corpus then made the following changes:
+
+- ST-3 defines `crs.epsg` for every form of CRS; V22 and V30 say what
+  follows for summaries and rasters, and the golden files tag those fields
+  from the CRS of the sources.
+- V45 to V47 were added: rectangles tested as circles in a reader that also
+  holds circles, unsigned 64-bit extra bytes, and the fall back to formats 0
+  to 5. IO-25 now keeps format 6 or more when a source has it, and fails on
+  a value only for an explicit `pdrf` below 6.
+- DM-31 gives a circle cut by the catalog box the mask of the whole circle;
+  DM-22 and ST-1 test each query against its own shape; DM-29, DM-33 and
+  DM-25 say what a per-chunk raster holds at a buffer of 0, and OQ-22 asks
+  whether to keep it.
+- V16, V18, V22, V25, V26, V28, V30, V36, V39, V43 and V44 were corrected or
+  completed; IO-26 says when the WKT record is extended; ST-2 and EN-48 say
+  what `info` and the log files must hold; DM-3, DM-8, EN-4, EN-8 and FX-11
+  were completed.
