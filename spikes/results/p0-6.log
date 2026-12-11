@@ -1,4 +1,4 @@
-== setup at 2026-12-11T17:42:40+04:00
+== setup at 2026-12-11T13:42:40+00:00
 COMMIT 82ae51360e6f3cec696406a6d44d598411c65be3 dirty=1
 CPU  Intel(R) Core(TM) i9-14900K online=0-3,6-31
 SYSTEM Linux 7.0.0-44-generic memory_kb=65525392
@@ -11,8 +11,8 @@ CRATE laz 0.14.0
 CRATE rayon 1.12.0
 CRATE serde_json 1.0.157
 R R version 4.3.3 (2024-02-29)
-LASR 0.23.0 in /home/alex/projects/lasr-rs-data/ref/rlib
-LASR 0.22.0 in /home/alex/projects/lasr-rs-data/ref/rlib-pea
+LASR 0.23.0 in $LASR_RS_DATA/ref/rlib
+LASR 0.22.0 in $LASR_RS_DATA/ref/rlib-pea
 GDAL 3.8.4
 PDAL pdal 2.9.0 (git-version: 84f13a)
 CURL curl 8.5.0 (x86_64-pc-linux-gnu) libcurl/8.5.0 OpenSSL/3.0.13 zlib/1.3 brotli/1.1.0 zstd/1.5.5 libidn2/2.3.7 libpsl/0.21.2 (+libidn2/2.3.7) libssh/0.10.6/openssl/zlib nghttp2/1.59.0 librtmp/2.3 OpenLDAP/2.6.10
@@ -22,8 +22,8 @@ PING lookup=0.003001 connect=0.259749 tls=0.520197 first_byte=0.795731 total=0.7
 PING lookup=0.002493 connect=0.259363 tls=0.527056 first_byte=0.804654 total=0.804697 http=1.1
 PING lookup=0.002632 connect=0.260567 tls=0.521686 first_byte=0.801005 total=0.801043 http=1.1
 PING lookup=0.002527 connect=0.259059 tls=0.519246 first_byte=0.794000 total=0.794042 http=1.1
-== check at 2026-12-11T17:42:46+04:00
-    17:42:46 up 1 day,  6:04,  3 users,  load average: 3.71, 4.61, 5.14
+== check at 2026-12-11T13:42:46+00:00
+    load average: 3.71, 4.61, 5.14
    busy before: 0:7% 1:3% 2:9% 3:0% 6:0% 7:99% 8:13% 9:0% 10:11% 11:0% 12:0% 13:12% 14:1% 15:12% 16:0% 17:0% 18:0% 19:0% 20:0% 21:0% 22:0% 23:0% 24:0% 25:0% 26:0% 27:0% 28:2% 29:0% 30:7% 31:0% 
 EPT points=2012169181 span=128 bounds=[-12468418.0, 3703535.0, -53762.0, -12358244.0, 3813709.0, 56412.0] bounds_conforming=Some([-12430045.0, 3703536.0, 98.0, -12396617.0, 3813708.0, 2553.0])
 RECT [-12416511.5, 3755441.5] [-12410150.5, 3761802.5]
@@ -1632,224 +1632,224 @@ RESULT ept label=check conns=16 decode=16 wall_s=39.424 meta_s=0.838 hier_s=1.10
 DIST label=check conns=16 decode=16 total_n=1592 total_min=0.275299 total_p10=0.327082 total_p25=0.337101 total_p50=0.349488 total_p75=0.365315 total_p90=0.384800 total_p99=0.863189 total_max=1.664579 total_mean=0.367489 headers_n=1592 headers_min=0.272790 headers_p10=0.321595 headers_p25=0.331770 headers_p50=0.343166 headers_p75=0.356708 headers_p90=0.373413 headers_p99=0.792453 headers_max=0.894149 headers_mean=0.349639 hier_n=9 hier_min=0.288261 hier_p10=0.288261 hier_p25=0.794000 hier_p50=0.798137 hier_p75=0.804647 hier_p90=0.807903 hier_p99=0.807903 hier_max=0.807903 hier_mean=0.687906
 DIST label=check conns=16 decode=16 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.302683 body_mbps_p10=18.751129 body_mbps_p25=37.772420 body_mbps_p50=66.151919 body_mbps_p75=90.278902 body_mbps_p90=105.363739 body_mbps_p99=131.223185 body_mbps_max=159.651688 body_mbps_mean=64.233881
 TIME 39.43 21.04 0.59 76888
-== sweep f1 round=1 at 2026-12-11T17:43:26+04:00
-    17:43:26 up 1 day,  6:04,  3 users,  load average: 3.36, 4.39, 5.04
+== sweep f1 round=1 at 2026-12-11T13:43:26+00:00
+    load average: 3.36, 4.39, 5.04
    busy before: 0:10% 1:0% 2:9% 3:0% 6:99% 7:0% 8:0% 9:9% 10:0% 11:10% 12:0% 13:10% 14:0% 15:10% 16:0% 17:0% 18:0% 19:0% 20:0% 21:0% 22:0% 23:0% 24:0% 25:0% 26:2% 27:0% 28:0% 29:0% 30:6% 31:0% 
 RESULT ept label=f1-r1 conns=1 decode=0 wall_s=553.246 meta_s=0.838 hier_s=2.583 tiles_s=549.824 first_tile_s=0.001 last_start_s=549.263 tiles=1592 tile_bytes=390893192 points_hier=61437980 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=1602 bytes=390949569 connections=17 connect_s=8.848 server_closes=16 resolves=1602 resolve_s=5.1334 retries=0 throttled=0 statuses=200:1602 user_s=0.78 sys_s=0.74 checked=1
 DIST label=f1-r1 conns=1 decode=0 total_n=1592 total_min=0.272299 total_p10=0.289824 total_p25=0.312791 total_p50=0.332620 total_p75=0.349576 total_p90=0.368763 total_p99=1.308311 total_max=1.880143 total_mean=0.345364 headers_n=1592 headers_min=0.271154 headers_p10=0.286123 headers_p25=0.308277 headers_p50=0.327345 headers_p75=0.342396 headers_p90=0.359164 headers_p99=0.794370 headers_max=0.883968 headers_mean=0.330588 hier_n=9 hier_min=0.279971 hier_p10=0.279971 hier_p25=0.283200 hier_p50=0.287531 hier_p75=0.290407 hier_p90=0.292331 hier_p99=0.292331 hier_max=0.292331 hier_mean=0.286860
 DIST label=f1-r1 conns=1 decode=0 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.269501 body_mbps_p10=24.617187 body_mbps_p25=44.575085 body_mbps_p50=70.203752 body_mbps_p75=88.474347 body_mbps_p90=103.249945 body_mbps_p99=124.048302 body_mbps_max=157.322997 body_mbps_mean=66.589957
 TIME 553.24 0.78 0.74 8536
-== sweep f2 round=1 at 2026-12-11T17:52:41+04:00
-    17:52:41 up 1 day,  6:14,  3 users,  load average: 2.35, 2.65, 3.81
+== sweep f2 round=1 at 2026-12-11T13:52:41+00:00
+    load average: 2.35, 2.65, 3.81
    busy before: 0:0% 1:24% 2:0% 3:23% 6:77% 7:22% 8:1% 9:24% 10:0% 11:23% 12:1% 13:24% 14:2% 15:24% 16:0% 17:0% 18:0% 19:1% 20:0% 21:0% 22:0% 23:0% 24:0% 25:11% 26:1% 27:0% 28:0% 29:0% 30:0% 31:0% 
 RESULT ept label=f2-r1 conns=2 decode=0 wall_s=287.977 meta_s=0.827 hier_s=1.689 tiles_s=285.461 first_tile_s=0.001 last_start_s=285.132 tiles=1592 tile_bytes=390893192 points_hier=61437980 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=1602 bytes=390949569 connections=17 connect_s=8.859 server_closes=15 resolves=1602 resolve_s=4.4891 retries=0 throttled=0 statuses=200:1602 user_s=0.78 sys_s=0.74 checked=1
 DIST label=f2-r1 conns=2 decode=0 total_n=1592 total_min=0.273523 total_p10=0.305767 total_p25=0.322903 total_p50=0.339024 total_p75=0.355332 total_p90=0.377066 total_p99=1.125888 total_max=1.959770 total_mean=0.358497 headers_n=1592 headers_min=0.272806 headers_p10=0.302165 headers_p25=0.317918 headers_p50=0.332066 headers_p75=0.345459 headers_p90=0.361174 headers_p99=0.420898 headers_max=0.930097 headers_mean=0.336554 hier_n=9 hier_min=0.276064 hier_p10=0.276064 hier_p25=0.279534 hier_p50=0.282171 hier_p75=0.286828 hier_p90=0.806868 hier_p99=0.806868 hier_max=0.806868 hier_mean=0.340926
 DIST label=f2-r1 conns=2 decode=0 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.282717 body_mbps_p10=17.175363 body_mbps_p25=32.923831 body_mbps_p50=60.695957 body_mbps_p75=85.803743 body_mbps_p90=101.147028 body_mbps_p99=124.781107 body_mbps_max=222.822277 body_mbps_mean=59.819017
 TIME 287.97 0.78 0.74 10332
-== sweep f4 round=1 at 2026-12-11T17:57:30+04:00
-    17:57:30 up 1 day,  6:19,  3 users,  load average: 3.56, 3.07, 3.64
+== sweep f4 round=1 at 2026-12-11T13:57:30+00:00
+    load average: 3.56, 3.07, 3.64
    busy before: 0:23% 1:0% 2:99% 3:0% 6:46% 7:36% 8:15% 9:5% 10:12% 11:0% 12:11% 13:14% 14:16% 15:19% 16:2% 17:0% 18:1% 19:0% 20:4% 21:0% 22:3% 23:3% 24:4% 25:5% 26:7% 27:1% 28:9% 29:8% 30:8% 31:0% 
 RESULT ept label=f4-r1 conns=4 decode=0 wall_s=135.254 meta_s=0.826 hier_s=1.371 tiles_s=133.058 first_tile_s=0.001 last_start_s=131.635 tiles=1592 tile_bytes=390893192 points_hier=61437980 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=1602 bytes=390949569 connections=19 connect_s=9.857 server_closes=15 resolves=1602 resolve_s=3.9388 retries=0 throttled=0 statuses=200:1602 user_s=0.69 sys_s=0.73 checked=1
 DIST label=f4-r1 conns=4 decode=0 total_n=1592 total_min=0.273273 total_p10=0.283212 total_p25=0.289955 total_p50=0.321172 total_p75=0.341925 total_p90=0.359778 total_p99=0.818481 total_max=1.912154 total_mean=0.333285 headers_n=1592 headers_min=0.271842 headers_p10=0.281011 headers_p25=0.286710 headers_p50=0.315704 headers_p75=0.335028 headers_p90=0.350777 headers_p99=0.439116 headers_max=0.886476 headers_mean=0.318980 hier_n=9 hier_min=0.278643 hier_p10=0.278643 hier_p25=0.282386 hier_p50=0.286112 hier_p75=0.795441 hier_p90=0.805973 hier_p99=0.805973 hier_max=0.805973 hier_mean=0.455213
 DIST label=f4-r1 conns=4 decode=0 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.298414 body_mbps_p10=24.598038 body_mbps_p25=46.661692 body_mbps_p50=70.264591 body_mbps_p75=90.128588 body_mbps_p90=107.710478 body_mbps_p99=127.762175 body_mbps_max=168.832150 body_mbps_mean=68.344504
 TIME 135.25 0.69 0.73 11932
-== sweep f8 round=1 at 2026-12-11T17:59:46+04:00
-    17:59:46 up 1 day,  6:21,  3 users,  load average: 2.97, 3.17, 3.61
+== sweep f8 round=1 at 2026-12-11T13:59:46+00:00
+    load average: 2.97, 3.17, 3.61
    busy before: 0:1% 1:13% 2:5% 3:13% 6:0% 7:99% 8:15% 9:1% 10:0% 11:12% 12:0% 13:15% 14:1% 15:14% 16:2% 17:0% 18:0% 19:0% 20:0% 21:0% 22:0% 23:1% 24:0% 25:1% 26:0% 27:1% 28:0% 29:0% 30:0% 31:8% 
 RESULT ept label=f8-r1 conns=8 decode=0 wall_s=65.109 meta_s=0.825 hier_s=1.091 tiles_s=63.192 first_tile_s=0.000 last_start_s=61.866 tiles=1592 tile_bytes=390893192 points_hier=61437980 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=1602 bytes=390949569 connections=19 connect_s=9.843 server_closes=15 resolves=1602 resolve_s=3.6303 retries=0 throttled=0 statuses=200:1602 user_s=0.72 sys_s=0.64 checked=1
 DIST label=f8-r1 conns=8 decode=0 total_n=1592 total_min=0.271213 total_p10=0.279736 total_p25=0.283343 total_p50=0.289548 total_p75=0.310515 total_p90=0.338655 total_p99=0.617953 total_max=1.898297 total_mean=0.312881 headers_n=1592 headers_min=0.270682 headers_p10=0.277157 headers_p25=0.280727 headers_p50=0.286050 headers_p75=0.302980 headers_p90=0.326743 headers_p99=0.377726 headers_max=0.876407 headers_mean=0.297867 hier_n=9 hier_min=0.277095 hier_p10=0.277095 hier_p25=0.791421 hier_p50=0.793816 hier_p75=0.800668 hier_p90=0.806059 hier_p99=0.806059 hier_max=0.806059 hier_mean=0.683132
 DIST label=f8-r1 conns=8 decode=0 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.299760 body_mbps_p10=25.174409 body_mbps_p25=47.561291 body_mbps_p50=73.810171 body_mbps_p75=90.524859 body_mbps_p90=104.420564 body_mbps_p99=126.738639 body_mbps_max=187.494302 body_mbps_mean=69.011165
 TIME 65.11 0.72 0.64 19108
-== sweep f16 round=1 at 2026-12-11T18:00:52+04:00
-    18:00:52 up 1 day,  6:22,  3 users,  load average: 2.45, 3.00, 3.52
+== sweep f16 round=1 at 2026-12-11T14:00:52+00:00
+    load average: 2.45, 3.00, 3.52
    busy before: 0:0% 1:99% 2:0% 3:15% 6:99% 7:0% 8:15% 9:0% 10:0% 11:15% 12:0% 13:15% 14:16% 15:0% 16:1% 17:0% 18:0% 19:0% 20:0% 21:0% 22:0% 23:0% 24:0% 25:0% 26:0% 27:0% 28:0% 29:7% 30:0% 31:7% 
 RESULT ept label=f16-r1 conns=16 decode=0 wall_s=33.003 meta_s=0.826 hier_s=1.085 tiles_s=31.091 first_tile_s=0.001 last_start_s=29.914 tiles=1592 tile_bytes=390893192 points_hier=61437980 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=1602 bytes=390949569 connections=24 connect_s=12.454 server_closes=12 resolves=1602 resolve_s=3.2375 retries=0 throttled=0 statuses=200:1602 user_s=0.64 sys_s=0.57 checked=1
 DIST label=f16-r1 conns=16 decode=0 total_n=1592 total_min=0.271291 total_p10=0.278490 total_p25=0.281155 total_p50=0.285371 total_p75=0.290642 total_p90=0.304882 total_p99=0.815253 total_max=1.583682 total_mean=0.305614 headers_n=1592 headers_min=0.269555 headers_p10=0.275648 headers_p25=0.278379 headers_p50=0.281952 headers_p75=0.286307 headers_p90=0.294475 headers_p99=0.793847 headers_max=0.858640 headers_mean=0.289103 hier_n=9 hier_min=0.278068 hier_p10=0.278068 hier_p25=0.790181 hier_p50=0.796224 hier_p75=0.798815 hier_p90=0.805462 hier_p99=0.805462 hier_max=0.805462 hier_mean=0.682898
 DIST label=f16-r1 conns=16 decode=0 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.385451 body_mbps_p10=31.538450 body_mbps_p25=57.821317 body_mbps_p50=79.900831 body_mbps_p75=92.767992 body_mbps_p90=107.391555 body_mbps_p99=132.864072 body_mbps_max=249.428891 body_mbps_mean=74.761465
 TIME 33.00 0.64 0.57 27436
-== sweep f32 round=1 at 2026-12-11T18:01:26+04:00
-    18:01:26 up 1 day,  6:22,  3 users,  load average: 2.32, 2.90, 3.47
+== sweep f32 round=1 at 2026-12-11T14:01:26+00:00
+    load average: 2.32, 2.90, 3.47
    busy before: 0:0% 1:17% 2:6% 3:18% 6:0% 7:99% 8:4% 9:17% 10:0% 11:17% 12:0% 13:17% 14:5% 15:17% 16:1% 17:1% 18:3% 19:0% 20:4% 21:2% 22:0% 23:0% 24:0% 25:0% 26:3% 27:0% 28:0% 29:0% 30:1% 31:10% 
 RESULT ept label=f32-r1 conns=32 decode=0 wall_s=17.688 meta_s=0.811 hier_s=1.106 tiles_s=15.769 first_tile_s=0.000 last_start_s=15.469 tiles=1592 tile_bytes=390893192 points_hier=61437980 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=1602 bytes=390949569 connections=32 connect_s=16.800 server_closes=0 resolves=1602 resolve_s=3.0365 retries=0 throttled=0 statuses=200:1602 user_s=0.60 sys_s=0.52 checked=1
 DIST label=f32-r1 conns=32 decode=0 total_n=1592 total_min=0.270300 total_p10=0.277204 total_p25=0.280497 total_p50=0.284129 total_p75=0.288323 total_p90=0.297396 total_p99=1.067544 total_max=1.583728 total_mean=0.313790 headers_n=1592 headers_min=0.269352 headers_p10=0.274665 headers_p25=0.277473 headers_p50=0.280699 headers_p75=0.284283 headers_p90=0.288146 headers_p99=0.814055 headers_max=0.852015 headers_mean=0.289644 hier_n=9 hier_min=0.284680 hier_p10=0.284680 hier_p25=0.793385 hier_p50=0.801508 hier_p75=0.805763 hier_p90=0.820220 hier_p99=0.820220 hier_max=0.820220 hier_mean=0.688735
 DIST label=f32-r1 conns=32 decode=0 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.278131 body_mbps_p10=34.183513 body_mbps_p25=70.992964 body_mbps_p50=87.702401 body_mbps_p75=100.437593 body_mbps_p90=113.078660 body_mbps_p99=131.510638 body_mbps_max=179.121799 body_mbps_mean=81.249852
 TIME 17.69 0.60 0.52 47180
-== sweep f64 round=1 at 2026-12-11T18:01:45+04:00
-    18:01:45 up 1 day,  6:23,  3 users,  load average: 3.12, 3.05, 3.51
+== sweep f64 round=1 at 2026-12-11T14:01:45+00:00
+    load average: 3.12, 3.05, 3.51
    busy before: 0:0% 1:11% 2:0% 3:11% 6:0% 7:99% 8:99% 9:0% 10:0% 11:11% 12:0% 13:11% 14:0% 15:11% 16:0% 17:2% 18:7% 19:0% 20:0% 21:0% 22:0% 23:0% 24:1% 25:0% 26:6% 27:0% 28:0% 29:0% 30:0% 31:1% 
 RESULT ept label=f64-r1 conns=64 decode=0 wall_s=11.262 meta_s=0.823 hier_s=1.081 tiles_s=9.358 first_tile_s=0.000 last_start_s=9.054 tiles=1592 tile_bytes=390893192 points_hier=61437980 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=1602 bytes=390949569 connections=64 connect_s=33.639 server_closes=0 resolves=1602 resolve_s=2.7235 retries=0 throttled=0 statuses=200:1602 user_s=0.61 sys_s=0.53 checked=1
 DIST label=f64-r1 conns=64 decode=0 total_n=1592 total_min=0.271156 total_p10=0.277605 total_p25=0.280746 total_p50=0.284937 total_p75=0.290779 total_p90=0.541198 total_p99=1.573188 total_max=1.839541 total_mean=0.370404 headers_n=1592 headers_min=0.268288 headers_p10=0.274621 headers_p25=0.277157 headers_p50=0.280391 headers_p75=0.284171 headers_p90=0.287819 headers_p99=0.809660 headers_max=1.123444 headers_mean=0.299910 hier_n=9 hier_min=0.276805 hier_p10=0.276805 hier_p25=0.791078 hier_p50=0.796927 hier_p75=0.800223 hier_p90=0.802507 hier_p99=0.802507 hier_max=0.802507 hier_mean=0.682058
 DIST label=f64-r1 conns=64 decode=0 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.260475 body_mbps_p10=1.061641 body_mbps_p25=14.084981 body_mbps_p50=71.022359 body_mbps_p75=88.995639 body_mbps_p90=101.745507 body_mbps_p99=127.030390 body_mbps_max=174.615800 body_mbps_mean=59.693396
 TIME 11.26 0.61 0.54 87096
-== sweep d16 round=1 at 2026-12-11T18:01:57+04:00
-    18:01:57 up 1 day,  6:23,  3 users,  load average: 3.17, 3.07, 3.51
+== sweep d16 round=1 at 2026-12-11T14:01:57+00:00
+    load average: 3.17, 3.07, 3.51
    busy before: 0:11% 1:15% 2:0% 3:0% 6:0% 7:99% 8:38% 9:0% 10:20% 11:14% 12:0% 13:14% 14:0% 15:14% 16:1% 17:0% 18:0% 19:1% 20:8% 21:1% 22:0% 23:0% 24:2% 25:3% 26:5% 27:1% 28:0% 29:0% 30:1% 31:0% 
 RESULT ept label=d16-r1 conns=16 decode=16 wall_s=35.017 meta_s=0.826 hier_s=1.090 tiles_s=33.101 first_tile_s=0.000 last_start_s=32.665 tiles=1592 tile_bytes=390893192 points_hier=61437980 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=1602 bytes=390949569 connections=28 connect_s=14.536 server_closes=12 resolves=1602 resolve_s=3.2600 retries=0 throttled=0 statuses=200:1602 user_s=21.18 sys_s=0.60 decoded=61437980 inside=58636837 on_min_edge=49 on_max_edge=0 peak_waiting=2531628 stalls=0 stall_s=0.000 checked=1
 DIST label=d16-r1 conns=16 decode=16 total_n=1592 total_min=0.271932 total_p10=0.278911 total_p25=0.281939 total_p50=0.285628 total_p75=0.290921 total_p90=0.531245 total_p99=1.065675 total_max=1.623806 total_mean=0.330268 headers_n=1592 headers_min=0.270347 headers_p10=0.275279 headers_p25=0.278392 headers_p50=0.281383 headers_p75=0.285055 headers_p90=0.289532 headers_p99=0.799419 headers_max=0.929058 headers_mean=0.290260 hier_n=9 hier_min=0.275778 hier_p10=0.275778 hier_p25=0.796125 hier_p50=0.800012 hier_p75=0.805418 hier_p90=0.809300 hier_p99=0.809300 hier_max=0.809300 hier_mean=0.686076
 DIST label=d16-r1 conns=16 decode=16 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.277725 body_mbps_p10=1.560127 body_mbps_p25=58.303536 body_mbps_p50=76.384502 body_mbps_p75=90.186897 body_mbps_p90=102.871946 body_mbps_p99=119.913129 body_mbps_max=208.961598 body_mbps_mean=69.609470
 TIME 35.02 21.18 0.60 80576
-== sweep d64 round=1 at 2026-12-11T18:02:33+04:00
-    18:02:33 up 1 day,  6:24,  3 users,  load average: 2.99, 3.03, 3.48
+== sweep d64 round=1 at 2026-12-11T14:02:33+00:00
+    load average: 2.99, 3.03, 3.48
    busy before: 0:0% 1:99% 2:0% 3:20% 6:0% 7:99% 8:14% 9:0% 10:2% 11:20% 12:1% 13:20% 14:3% 15:20% 16:7% 17:4% 18:3% 19:4% 20:7% 21:2% 22:11% 23:4% 24:14% 25:2% 26:2% 27:1% 28:4% 29:4% 30:4% 31:6% 
 RESULT ept label=d64-r1 conns=64 decode=16 wall_s=11.055 meta_s=0.828 hier_s=1.109 tiles_s=9.118 first_tile_s=0.001 last_start_s=8.819 tiles=1592 tile_bytes=390893192 points_hier=61437980 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=1602 bytes=390949569 connections=64 connect_s=34.271 server_closes=0 resolves=1602 resolve_s=2.6919 retries=0 throttled=0 statuses=200:1602 user_s=22.05 sys_s=0.64 decoded=61437980 inside=58636837 on_min_edge=49 on_max_edge=0 peak_waiting=5904446 stalls=0 stall_s=0.000 checked=1
 DIST label=d64-r1 conns=64 decode=16 total_n=1592 total_min=0.270570 total_p10=0.278044 total_p25=0.281126 total_p50=0.285299 total_p75=0.290970 total_p90=0.534458 total_p99=1.578005 total_max=5.158323 total_mean=0.359140 headers_n=1592 headers_min=0.269080 headers_p10=0.274508 headers_p25=0.277355 headers_p50=0.280858 headers_p75=0.284669 headers_p90=0.289503 headers_p99=0.810387 headers_max=1.824031 headers_mean=0.302191 hier_n=9 hier_min=0.280323 hier_p10=0.280323 hier_p25=0.791928 hier_p50=0.798931 hier_p75=0.804238 hier_p90=0.826096 hier_p99=0.826096 hier_max=0.826096 hier_mean=0.687504
 DIST label=d64-r1 conns=64 decode=16 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.071146 body_mbps_p10=1.350031 body_mbps_p25=44.983734 body_mbps_p50=66.329464 body_mbps_p75=83.399029 body_mbps_p90=95.199185 body_mbps_p99=126.578912 body_mbps_max=169.148815 body_mbps_mean=60.428875
 TIME 11.06 22.05 0.64 141404
-== sweep p4 round=1 at 2026-12-11T18:02:45+04:00
-    18:02:45 up 1 day,  6:24,  3 users,  load average: 3.07, 3.04, 3.47
+== sweep p4 round=1 at 2026-12-11T14:02:45+00:00
+    load average: 3.07, 3.04, 3.47
    busy before: 0:0% 1:0% 2:0% 3:10% 6:0% 7:99% 8:1% 9:10% 10:11% 11:0% 12:1% 13:0% 14:1% 15:10% 16:2% 17:0% 18:1% 19:0% 20:3% 21:0% 22:4% 23:1% 24:0% 25:0% 26:5% 27:0% 28:0% 29:1% 30:1% 31:1% 
 TIME 268.69 314.26 4.86 128352
 RESULT pdal requests=4 wall_s=268.698 npoints=58636837
-== sweep p16 round=1 at 2026-12-11T18:07:15+04:00
-    18:07:15 up 1 day,  6:28,  3 users,  load average: 2.62, 3.23, 3.48
+== sweep p16 round=1 at 2026-12-11T14:07:15+00:00
+    load average: 2.62, 3.23, 3.48
    busy before: 0:0% 1:20% 2:0% 3:20% 6:99% 7:0% 8:0% 9:20% 10:0% 11:20% 12:0% 13:20% 14:0% 15:21% 16:0% 17:0% 18:0% 19:0% 20:0% 21:0% 22:0% 23:2% 24:0% 25:0% 26:0% 27:0% 28:9% 29:0% 30:0% 31:0% 
 TIME 183.03 320.20 4.70 326404
 RESULT pdal requests=16 wall_s=183.036 npoints=58636837
-== sweep f8 round=2 at 2026-12-11T18:10:19+04:00
-    18:10:19 up 1 day,  6:31,  3 users,  load average: 4.10, 3.96, 3.74
+== sweep f8 round=2 at 2026-12-11T14:10:19+00:00
+    load average: 4.10, 3.96, 3.74
    busy before: 0:0% 1:0% 2:19% 3:0% 6:13% 7:14% 8:48% 9:18% 10:20% 11:15% 12:19% 13:0% 14:19% 15:14% 16:10% 17:5% 18:1% 19:1% 20:4% 21:0% 22:6% 23:7% 24:7% 25:7% 26:15% 27:20% 28:9% 29:7% 30:24% 31:6% 
 RESULT ept label=f8-r2 conns=8 decode=0 wall_s=63.125 meta_s=0.839 hier_s=1.102 tiles_s=61.183 first_tile_s=0.000 last_start_s=60.288 tiles=1592 tile_bytes=390893192 points_hier=61437980 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=1602 bytes=390949569 connections=22 connect_s=11.410 server_closes=15 resolves=1602 resolve_s=3.4253 retries=0 throttled=0 statuses=200:1602 user_s=0.65 sys_s=0.65 checked=1
 DIST label=f8-r2 conns=8 decode=0 total_n=1592 total_min=0.272055 total_p10=0.278169 total_p25=0.281344 total_p50=0.285060 total_p75=0.289468 total_p90=0.298179 total_p99=0.796628 total_max=1.880930 total_mean=0.304832 headers_n=1592 headers_min=0.269881 headers_p10=0.275580 headers_p25=0.278334 headers_p50=0.281614 headers_p75=0.285524 headers_p90=0.290069 headers_p99=0.508038 headers_max=0.853897 headers_mean=0.288337 hier_n=9 hier_min=0.280919 hier_p10=0.280919 hier_p25=0.794773 hier_p50=0.799349 hier_p75=0.801910 hier_p90=0.809184 hier_p99=0.809184 hier_max=0.809184 hier_mean=0.686470
 DIST label=f8-r2 conns=8 decode=0 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.343314 body_mbps_p10=29.122083 body_mbps_p25=57.018274 body_mbps_p50=75.506403 body_mbps_p75=90.579399 body_mbps_p90=103.914867 body_mbps_p99=132.087656 body_mbps_max=176.251057 body_mbps_mean=71.853301
 TIME 63.12 0.65 0.65 19496
-== sweep f16 round=2 at 2026-12-11T18:11:23+04:00
-    18:11:23 up 1 day,  6:32,  3 users,  load average: 5.31, 4.23, 3.84
+== sweep f16 round=2 at 2026-12-11T14:11:23+00:00
+    load average: 5.31, 4.23, 3.84
    busy before: 0:67% 1:0% 2:10% 3:0% 6:99% 7:0% 8:49% 9:0% 10:0% 11:20% 12:20% 13:0% 14:1% 15:20% 16:2% 17:2% 18:0% 19:0% 20:8% 21:0% 22:0% 23:0% 24:9% 25:0% 26:0% 27:0% 28:5% 29:0% 30:0% 31:0% 
 RESULT ept label=f16-r2 conns=16 decode=0 wall_s=32.695 meta_s=0.827 hier_s=1.098 tiles_s=30.769 first_tile_s=0.001 last_start_s=29.371 tiles=1592 tile_bytes=390893192 points_hier=61437980 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=1602 bytes=390949569 connections=24 connect_s=12.479 server_closes=11 resolves=1602 resolve_s=3.1947 retries=0 throttled=0 statuses=200:1602 user_s=0.68 sys_s=0.57 checked=1
 DIST label=f16-r2 conns=16 decode=0 total_n=1592 total_min=0.270931 total_p10=0.278067 total_p25=0.280982 total_p50=0.284547 total_p75=0.288627 total_p90=0.293043 total_p99=0.797178 total_max=1.843268 total_mean=0.300663 headers_n=1592 headers_min=0.269456 headers_p10=0.274994 headers_p25=0.277743 headers_p50=0.281038 headers_p75=0.284625 headers_p90=0.288383 headers_p99=0.793370 headers_max=0.818980 headers_mean=0.286984 hier_n=9 hier_min=0.280494 hier_p10=0.280494 hier_p25=0.797468 hier_p50=0.804696 hier_p75=0.810396 hier_p90=0.815790 hier_p99=0.815790 hier_max=0.815790 hier_mean=0.691342
 DIST label=f16-r2 conns=16 decode=0 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.261471 body_mbps_p10=49.295461 body_mbps_p25=65.655613 body_mbps_p50=80.493416 body_mbps_p75=93.686314 body_mbps_p90=106.653405 body_mbps_p99=139.457520 body_mbps_max=223.917260 body_mbps_mean=78.867929
 TIME 32.69 0.68 0.58 27056
-== sweep f32 round=2 at 2026-12-11T18:11:57+04:00
-    18:11:57 up 1 day,  6:33,  3 users,  load average: 4.13, 4.06, 3.80
+== sweep f32 round=2 at 2026-12-11T14:11:57+00:00
+    load average: 4.13, 4.06, 3.80
    busy before: 0:3% 1:0% 2:8% 3:0% 6:19% 7:58% 8:16% 9:0% 10:0% 11:0% 12:10% 13:0% 14:4% 15:0% 16:1% 17:0% 18:0% 19:0% 20:0% 21:0% 22:0% 23:0% 24:3% 25:1% 26:0% 27:0% 28:5% 29:1% 30:0% 31:0% 
 RESULT ept label=f32-r2 conns=32 decode=0 wall_s=17.633 meta_s=0.831 hier_s=1.096 tiles_s=15.706 first_tile_s=0.001 last_start_s=15.422 tiles=1592 tile_bytes=390893192 points_hier=61437980 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=1602 bytes=390949569 connections=32 connect_s=16.616 server_closes=0 resolves=1602 resolve_s=2.8358 retries=0 throttled=0 statuses=200:1602 user_s=0.65 sys_s=0.51 checked=1
 DIST label=f32-r2 conns=32 decode=0 total_n=1592 total_min=0.271546 total_p10=0.278269 total_p25=0.281422 total_p50=0.284748 total_p75=0.288619 total_p90=0.294684 total_p99=1.059007 total_max=1.579587 total_mean=0.312404 headers_n=1592 headers_min=0.268414 headers_p10=0.275209 headers_p25=0.278090 headers_p50=0.281134 headers_p75=0.284554 headers_p90=0.287920 headers_p99=0.800576 headers_max=0.886738 headers_mean=0.289995 hier_n=9 hier_min=0.271800 hier_p10=0.271800 hier_p25=0.799330 hier_p50=0.801695 hier_p75=0.804768 hier_p90=0.808052 hier_p99=0.808052 hier_max=0.808052 hier_mean=0.686893
 DIST label=f32-r2 conns=32 decode=0 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.278270 body_mbps_p10=42.522784 body_mbps_p25=65.043228 body_mbps_p50=79.422861 body_mbps_p75=92.108243 body_mbps_p90=105.107878 body_mbps_p99=126.059722 body_mbps_max=164.548747 body_mbps_mean=75.801454
 TIME 17.63 0.65 0.51 48512
-== sweep f64 round=2 at 2026-12-11T18:12:15+04:00
-    18:12:15 up 1 day,  6:33,  3 users,  load average: 3.18, 3.84, 3.73
+== sweep f64 round=2 at 2026-12-11T14:12:15+00:00
+    load average: 3.18, 3.84, 3.73
    busy before: 0:0% 1:0% 2:0% 3:0% 6:89% 7:10% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:2% 15:0% 16:0% 17:0% 18:0% 19:0% 20:0% 21:0% 22:0% 23:0% 24:0% 25:0% 26:0% 27:0% 28:0% 29:0% 30:0% 31:0% 
 RESULT ept label=f64-r2 conns=64 decode=0 wall_s=11.898 meta_s=0.827 hier_s=1.090 tiles_s=9.981 first_tile_s=0.001 last_start_s=9.191 tiles=1592 tile_bytes=390893192 points_hier=61437980 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=1602 bytes=390949569 connections=64 connect_s=34.581 server_closes=0 resolves=1602 resolve_s=2.6240 retries=0 throttled=0 statuses=200:1602 user_s=0.65 sys_s=0.55 checked=1
 DIST label=f64-r2 conns=64 decode=0 total_n=1592 total_min=0.271129 total_p10=0.278496 total_p25=0.281595 total_p50=0.285744 total_p75=0.293708 total_p90=0.541119 total_p99=1.570949 total_max=2.429081 total_mean=0.375085 headers_n=1592 headers_min=0.269504 headers_p10=0.274967 headers_p25=0.277440 headers_p50=0.280945 headers_p75=0.284483 headers_p90=0.290025 headers_p99=0.803989 headers_max=2.171776 headers_mean=0.302340 hier_n=9 hier_min=0.280819 hier_p10=0.280819 hier_p25=0.792297 hier_p50=0.798103 hier_p75=0.799693 hier_p90=0.805986 hier_p99=0.805986 hier_max=0.805986 hier_mean=0.684365
 DIST label=f64-r2 conns=64 decode=0 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.156070 body_mbps_p10=1.138191 body_mbps_p25=2.247050 body_mbps_p50=62.756764 body_mbps_p75=81.550543 body_mbps_p90=96.106502 body_mbps_p99=117.391776 body_mbps_max=138.741278 body_mbps_mean=53.657895
 TIME 11.90 0.66 0.56 91120
-== sweep d16 round=2 at 2026-12-11T18:12:28+04:00
-    18:12:28 up 1 day,  6:34,  3 users,  load average: 2.85, 3.75, 3.70
+== sweep d16 round=2 at 2026-12-11T14:12:28+00:00
+    load average: 2.85, 3.75, 3.70
    busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:99% 8:0% 9:0% 10:1% 11:0% 12:6% 13:0% 14:0% 15:0% 16:0% 17:3% 18:1% 19:0% 20:0% 21:0% 22:0% 23:0% 24:0% 25:0% 26:0% 27:0% 28:0% 29:0% 30:0% 31:0% 
 RESULT ept label=d16-r2 conns=16 decode=16 wall_s=33.164 meta_s=0.831 hier_s=1.087 tiles_s=31.245 first_tile_s=0.001 last_start_s=29.730 tiles=1592 tile_bytes=390893192 points_hier=61437980 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=1602 bytes=390949569 connections=28 connect_s=14.520 server_closes=13 resolves=1602 resolve_s=3.1234 retries=0 throttled=0 statuses=200:1602 user_s=21.03 sys_s=0.65 decoded=61437980 inside=58636837 on_min_edge=49 on_max_edge=0 peak_waiting=2610892 stalls=0 stall_s=0.000 checked=1
 DIST label=d16-r2 conns=16 decode=16 total_n=1592 total_min=0.271322 total_p10=0.278381 total_p25=0.281236 total_p50=0.284652 total_p75=0.288284 total_p90=0.293224 total_p99=1.059028 total_max=1.585846 total_mean=0.306931 headers_n=1592 headers_min=0.270186 headers_p10=0.275107 headers_p25=0.277864 headers_p50=0.280989 headers_p75=0.284306 headers_p90=0.287995 headers_p99=0.795976 headers_max=0.812611 headers_mean=0.288717 hier_n=9 hier_min=0.282262 hier_p10=0.282262 hier_p25=0.791417 hier_p50=0.801865 hier_p75=0.802536 hier_p90=0.803008 hier_p99=0.803008 hier_max=0.803008 hier_mean=0.685159
 DIST label=d16-r2 conns=16 decode=16 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.260126 body_mbps_p10=43.725845 body_mbps_p25=63.261660 body_mbps_p50=78.090224 body_mbps_p75=92.811097 body_mbps_p90=104.898021 body_mbps_p99=122.068009 body_mbps_max=148.948985 body_mbps_mean=75.728826
 TIME 33.16 21.04 0.66 78624
-== sweep d64 round=2 at 2026-12-11T18:13:02+04:00
-    18:13:02 up 1 day,  6:34,  3 users,  load average: 2.26, 3.51, 3.62
+== sweep d64 round=2 at 2026-12-11T14:13:02+00:00
+    load average: 2.26, 3.51, 3.62
    busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:99% 8:1% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 16:0% 17:0% 18:0% 19:0% 20:0% 21:0% 22:0% 23:0% 24:0% 25:0% 26:0% 27:0% 28:0% 29:0% 30:0% 31:0% 
 RESULT ept label=d64-r2 conns=64 decode=16 wall_s=11.706 meta_s=0.840 hier_s=1.091 tiles_s=9.775 first_tile_s=0.001 last_start_s=9.231 tiles=1592 tile_bytes=390893192 points_hier=61437980 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=1602 bytes=390949569 connections=64 connect_s=33.260 server_closes=0 resolves=1602 resolve_s=2.6723 retries=0 throttled=0 statuses=200:1602 user_s=21.07 sys_s=0.71 decoded=61437980 inside=58636837 on_min_edge=49 on_max_edge=0 peak_waiting=5832183 stalls=0 stall_s=0.000 checked=1
 DIST label=d64-r2 conns=64 decode=16 total_n=1592 total_min=0.271145 total_p10=0.278669 total_p25=0.282085 total_p50=0.286084 total_p75=0.291796 total_p90=0.543706 total_p99=1.581374 total_max=3.017005 total_mean=0.377262 headers_n=1592 headers_min=0.268467 headers_p10=0.274797 headers_p25=0.277812 headers_p50=0.281134 headers_p75=0.284753 headers_p90=0.288418 headers_p99=0.804147 headers_max=0.824599 headers_mean=0.300021 hier_n=9 hier_min=0.277434 hier_p10=0.277434 hier_p25=0.794832 hier_p50=0.799231 hier_p75=0.805191 hier_p90=0.806738 hier_p99=0.806738 hier_max=0.806738 hier_mean=0.686180
 DIST label=d64-r2 conns=64 decode=16 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.105379 body_mbps_p10=1.012294 body_mbps_p25=26.819800 body_mbps_p50=60.377794 body_mbps_p75=80.943457 body_mbps_p90=94.854156 body_mbps_p99=120.344165 body_mbps_max=148.614867 body_mbps_mean=53.533512
 TIME 11.71 21.07 0.72 139164
-== sweep p4 round=2 at 2026-12-11T18:13:15+04:00
-    18:13:15 up 1 day,  6:34,  3 users,  load average: 2.81, 3.56, 3.64
+== sweep p4 round=2 at 2026-12-11T14:13:15+00:00
+    load average: 2.81, 3.56, 3.64
    busy before: 0:0% 1:0% 2:1% 3:0% 6:0% 7:99% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 16:0% 17:0% 18:0% 19:0% 20:0% 21:0% 22:0% 23:0% 24:0% 25:0% 26:0% 27:0% 28:0% 29:0% 30:0% 31:0% 
 TIME 267.88 315.37 4.49 123064
 RESULT pdal requests=4 wall_s=267.891 npoints=58636837
-== sweep p16 round=2 at 2026-12-11T18:17:44+04:00
-    18:17:44 up 1 day,  6:39,  3 users,  load average: 4.13, 3.05, 3.34
+== sweep p16 round=2 at 2026-12-11T14:17:44+00:00
+    load average: 4.13, 3.05, 3.34
    busy before: 0:0% 1:0% 2:1% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 16:0% 17:0% 18:0% 19:0% 20:0% 21:0% 22:0% 23:0% 24:0% 25:0% 26:0% 27:0% 28:1% 29:0% 30:0% 31:0% 
 TIME 181.32 318.13 4.66 324836
 RESULT pdal requests=16 wall_s=181.330 npoints=58636837
-== sweep f1 round=2 at 2026-12-11T18:20:46+04:00
-    18:20:46 up 1 day,  6:42,  3 users,  load average: 2.62, 3.34, 3.45
+== sweep f1 round=2 at 2026-12-11T14:20:46+00:00
+    load average: 2.62, 3.34, 3.45
    busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:3% 9:0% 10:3% 11:0% 12:0% 13:0% 14:2% 15:0% 16:1% 17:0% 18:0% 19:0% 20:0% 21:1% 22:0% 23:0% 24:2% 25:0% 26:0% 27:0% 28:0% 29:0% 30:0% 31:0% 
 RESULT ept label=f1-r2 conns=1 decode=0 wall_s=485.491 meta_s=0.828 hier_s=2.551 tiles_s=482.111 first_tile_s=0.000 last_start_s=481.570 tiles=1592 tile_bytes=390893192 points_hier=61437980 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=1602 bytes=390949569 connections=17 connect_s=8.839 server_closes=16 resolves=1602 resolve_s=5.0324 retries=0 throttled=0 statuses=200:1602 user_s=0.76 sys_s=0.74 checked=1
 DIST label=f1-r2 conns=1 decode=0 total_n=1592 total_min=0.271785 total_p10=0.278853 total_p25=0.282183 total_p50=0.285758 total_p75=0.290260 total_p90=0.297497 total_p99=1.309320 total_max=1.827253 total_mean=0.302831 headers_n=1592 headers_min=0.271274 headers_p10=0.275925 headers_p25=0.278970 headers_p50=0.282323 headers_p75=0.286231 headers_p90=0.290995 headers_p99=0.793300 headers_max=0.828418 headers_mean=0.288792 hier_n=9 hier_min=0.271029 hier_p10=0.271029 hier_p25=0.277900 hier_p50=0.283095 hier_p75=0.286596 hier_p90=0.304686 hier_p99=0.304686 hier_max=0.304686 hier_mean=0.283306
 DIST label=f1-r2 conns=1 decode=0 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.269701 body_mbps_p10=39.534652 body_mbps_p25=62.908860 body_mbps_p50=80.324224 body_mbps_p75=95.316200 body_mbps_p90=109.429263 body_mbps_p99=135.122461 body_mbps_max=267.208322 body_mbps_mean=77.583261
 TIME 485.49 0.76 0.74 8684
-== sweep f2 round=2 at 2026-12-11T18:28:53+04:00
-    18:28:53 up 1 day,  6:50,  4 users,  load average: 2.27, 2.77, 2.99
+== sweep f2 round=2 at 2026-12-11T14:28:53+00:00
+    load average: 2.27, 2.77, 2.99
    busy before: 0:1% 1:0% 2:5% 3:2% 6:26% 7:0% 8:1% 9:0% 10:3% 11:0% 12:6% 13:0% 14:0% 15:0% 16:2% 17:0% 18:0% 19:0% 20:0% 21:2% 22:1% 23:1% 24:0% 25:0% 26:0% 27:1% 28:0% 29:2% 30:1% 31:0% 
 RESULT ept label=f2-r2 conns=2 decode=0 wall_s=244.881 meta_s=0.825 hier_s=1.702 tiles_s=242.354 first_tile_s=0.001 last_start_s=242.071 tiles=1592 tile_bytes=390893192 points_hier=61437980 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=1602 bytes=390949569 connections=17 connect_s=8.885 server_closes=15 resolves=1602 resolve_s=4.3915 retries=0 throttled=0 statuses=200:1602 user_s=0.82 sys_s=0.74 checked=1
 DIST label=f2-r2 conns=2 decode=0 total_n=1592 total_min=0.272936 total_p10=0.279176 total_p25=0.282364 total_p50=0.285887 total_p75=0.290298 total_p90=0.299915 total_p99=1.307249 total_max=1.845110 total_mean=0.304297 headers_n=1592 headers_min=0.271107 headers_p10=0.276477 headers_p25=0.279390 headers_p50=0.282609 headers_p75=0.286427 headers_p90=0.292719 headers_p99=0.408759 headers_max=0.824989 headers_mean=0.289568 hier_n=9 hier_min=0.275646 hier_p10=0.275646 hier_p25=0.282121 hier_p50=0.287299 hier_p75=0.288845 hier_p90=0.824387 hier_p99=0.824387 hier_max=0.824387 hier_mean=0.344329
 DIST label=f2-r2 conns=2 decode=0 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.160702 body_mbps_p10=47.941232 body_mbps_p25=68.821982 body_mbps_p50=83.548938 body_mbps_p75=97.581679 body_mbps_p90=109.144265 body_mbps_p99=135.936334 body_mbps_max=184.780784 body_mbps_mean=80.677033
 TIME 244.88 0.82 0.74 9884
-== sweep f4 round=2 at 2026-12-11T18:32:59+04:00
-    18:32:59 up 1 day,  6:54,  4 users,  load average: 1.76, 2.09, 2.62
+== sweep f4 round=2 at 2026-12-11T14:32:59+00:00
+    load average: 1.76, 2.09, 2.62
    busy before: 0:0% 1:0% 2:0% 3:0% 6:90% 7:0% 8:7% 9:2% 10:12% 11:0% 12:0% 13:0% 14:1% 15:0% 16:0% 17:0% 18:0% 19:0% 20:0% 21:0% 22:0% 23:0% 24:1% 25:0% 26:0% 27:0% 28:0% 29:0% 30:1% 31:0% 
 RESULT ept label=f4-r2 conns=4 decode=0 wall_s=123.838 meta_s=0.824 hier_s=1.354 tiles_s=121.659 first_tile_s=0.001 last_start_s=120.353 tiles=1592 tile_bytes=390893192 points_hier=61437980 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=1602 bytes=390949569 connections=19 connect_s=9.875 server_closes=15 resolves=1602 resolve_s=3.9444 retries=0 throttled=0 statuses=200:1602 user_s=0.76 sys_s=0.71 checked=1
 DIST label=f4-r2 conns=4 decode=0 total_n=1592 total_min=0.272206 total_p10=0.279599 total_p25=0.282407 total_p50=0.285998 total_p75=0.290354 total_p90=0.298840 total_p99=0.789810 total_max=1.847947 total_mean=0.304647 headers_n=1592 headers_min=0.270313 headers_p10=0.276347 headers_p25=0.279200 headers_p50=0.282317 headers_p75=0.286341 headers_p90=0.290784 headers_p99=0.520646 headers_max=0.811842 headers_mean=0.289186 hier_n=9 hier_min=0.277538 hier_p10=0.277538 hier_p25=0.280630 hier_p50=0.289046 hier_p75=0.791897 hier_p90=0.802167 hier_p99=0.802167 hier_max=0.802167 hier_mean=0.454214
 DIST label=f4-r2 conns=4 decode=0 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.295235 body_mbps_p10=37.199567 body_mbps_p25=58.404855 body_mbps_p50=76.213380 body_mbps_p75=92.489075 body_mbps_p90=105.630994 body_mbps_p99=127.928295 body_mbps_max=219.594092 body_mbps_mean=73.786385
 TIME 123.84 0.76 0.72 12628
-== sweep f64 round=3 at 2026-12-11T18:35:04+04:00
-    18:35:04 up 1 day,  6:56,  4 users,  load average: 1.99, 2.05, 2.54
+== sweep f64 round=3 at 2026-12-11T14:35:04+00:00
+    load average: 1.99, 2.05, 2.54
    busy before: 0:0% 1:0% 2:3% 3:0% 6:0% 7:99% 8:3% 9:0% 10:1% 11:0% 12:1% 13:0% 14:2% 15:0% 16:3% 17:2% 18:2% 19:1% 20:3% 21:5% 22:3% 23:4% 24:2% 25:1% 26:2% 27:3% 28:3% 29:2% 30:2% 31:2% 
 RESULT ept label=f64-r3 conns=64 decode=0 wall_s=10.971 meta_s=0.831 hier_s=1.090 tiles_s=9.050 first_tile_s=0.000 last_start_s=8.770 tiles=1592 tile_bytes=390893192 points_hier=61437980 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=1602 bytes=390949569 connections=64 connect_s=34.646 server_closes=0 resolves=1602 resolve_s=2.6450 retries=0 throttled=0 statuses=200:1602 user_s=0.54 sys_s=0.56 checked=1
 DIST label=f64-r3 conns=64 decode=0 total_n=1592 total_min=0.271221 total_p10=0.278457 total_p25=0.281560 total_p50=0.285644 total_p75=0.290898 total_p90=0.538814 total_p99=1.574590 total_max=2.981625 total_mean=0.358705 headers_n=1592 headers_min=0.269256 headers_p10=0.275174 headers_p25=0.278044 headers_p50=0.281454 headers_p75=0.285204 headers_p90=0.290169 headers_p99=0.808508 headers_max=2.200219 headers_mean=0.302073 hier_n=9 hier_min=0.274163 hier_p10=0.274163 hier_p25=0.798649 hier_p50=0.807142 hier_p75=0.808008 hier_p90=0.813616 hier_p99=0.813616 hier_max=0.813616 hier_mean=0.689848
 DIST label=f64-r3 conns=64 decode=0 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.090725 body_mbps_p10=1.267582 body_mbps_p25=45.090235 body_mbps_p50=68.368821 body_mbps_p75=83.749375 body_mbps_p90=96.812610 body_mbps_p99=133.002646 body_mbps_max=385.014824 body_mbps_mean=61.476451
 TIME 10.97 0.54 0.56 88368
-== sweep d16 round=3 at 2026-12-11T18:35:16+04:00
-    18:35:16 up 1 day,  6:56,  4 users,  load average: 1.78, 2.00, 2.51
+== sweep d16 round=3 at 2026-12-11T14:35:16+00:00
+    load average: 1.78, 2.00, 2.51
    busy before: 0:4% 1:0% 2:4% 3:0% 6:72% 7:0% 8:1% 9:0% 10:2% 11:0% 12:0% 13:0% 14:0% 15:0% 16:0% 17:0% 18:0% 19:0% 20:0% 21:0% 22:0% 23:0% 24:0% 25:0% 26:0% 27:0% 28:0% 29:3% 30:0% 31:0% 
 RESULT ept label=d16-r3 conns=16 decode=16 wall_s=33.302 meta_s=0.826 hier_s=1.108 tiles_s=31.368 first_tile_s=0.000 last_start_s=29.905 tiles=1592 tile_bytes=390893192 points_hier=61437980 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=1602 bytes=390949569 connections=27 connect_s=14.015 server_closes=13 resolves=1602 resolve_s=3.3770 retries=0 throttled=0 statuses=200:1602 user_s=22.37 sys_s=0.68 decoded=61437980 inside=58636837 on_min_edge=49 on_max_edge=0 peak_waiting=2254400 stalls=0 stall_s=0.000 checked=1
 DIST label=d16-r3 conns=16 decode=16 total_n=1592 total_min=0.272007 total_p10=0.278876 total_p25=0.281976 total_p50=0.286113 total_p75=0.290837 total_p90=0.306540 total_p99=1.049767 total_max=1.579489 total_mean=0.308872 headers_n=1592 headers_min=0.269596 headers_p10=0.275489 headers_p25=0.278351 headers_p50=0.282103 headers_p75=0.286338 headers_p90=0.292143 headers_p99=0.793814 headers_max=0.832924 headers_mean=0.290758 hier_n=9 hier_min=0.275839 hier_p10=0.275839 hier_p25=0.787814 hier_p50=0.795054 hier_p75=0.804784 hier_p90=0.831187 hier_p99=0.831187 hier_max=0.831187 hier_mean=0.686876
 DIST label=d16-r3 conns=16 decode=16 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.260051 body_mbps_p10=32.834350 body_mbps_p25=56.297253 body_mbps_p50=73.553521 body_mbps_p75=89.729298 body_mbps_p90=103.107950 body_mbps_p99=126.499805 body_mbps_max=177.379383 body_mbps_mean=71.168205
 TIME 33.30 22.37 0.68 77768
-== sweep d64 round=3 at 2026-12-11T18:35:50+04:00
-    18:35:50 up 1 day,  6:57,  4 users,  load average: 4.21, 2.55, 2.67
+== sweep d64 round=3 at 2026-12-11T14:35:50+00:00
+    load average: 4.21, 2.55, 2.67
    busy before: 0:24% 1:71% 2:99% 3:0% 6:97% 7:0% 8:96% 9:0% 10:91% 11:3% 12:93% 13:0% 14:91% 15:0% 16:7% 17:2% 18:1% 19:1% 20:1% 21:1% 22:9% 23:6% 24:37% 25:0% 26:0% 27:31% 28:0% 29:4% 30:13% 31:12% 
 RESULT ept label=d64-r3 conns=64 decode=16 wall_s=11.341 meta_s=0.820 hier_s=1.093 tiles_s=9.428 first_tile_s=0.001 last_start_s=9.132 tiles=1592 tile_bytes=390893192 points_hier=61437980 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=1602 bytes=390949569 connections=64 connect_s=33.189 server_closes=0 resolves=1602 resolve_s=2.7434 retries=0 throttled=0 statuses=200:1602 user_s=21.13 sys_s=0.63 decoded=61437980 inside=58636837 on_min_edge=49 on_max_edge=0 peak_waiting=5325184 stalls=0 stall_s=0.000 checked=1
 DIST label=d64-r3 conns=64 decode=16 total_n=1592 total_min=0.270560 total_p10=0.277854 total_p25=0.280498 total_p50=0.284456 total_p75=0.290086 total_p90=0.541050 total_p99=1.574729 total_max=3.148230 total_mean=0.371696 headers_n=1592 headers_min=0.269168 headers_p10=0.274490 headers_p25=0.277171 headers_p50=0.280542 headers_p75=0.284242 headers_p90=0.288477 headers_p99=0.802834 headers_max=0.839073 headers_mean=0.300376 hier_n=9 hier_min=0.284468 hier_p10=0.284468 hier_p25=0.790739 hier_p50=0.799059 hier_p75=0.801804 hier_p90=0.803785 hier_p99=0.803785 hier_max=0.803785 hier_mean=0.685111
 DIST label=d64-r3 conns=64 decode=16 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.098557 body_mbps_p10=1.143903 body_mbps_p25=38.664074 body_mbps_p50=72.930219 body_mbps_p75=88.544296 body_mbps_p90=102.848130 body_mbps_p99=135.742084 body_mbps_max=153.788008 body_mbps_mean=62.363058
 TIME 11.35 21.13 0.64 139608
-== sweep f1 round=3 at 2026-12-11T18:36:02+04:00
-    18:36:02 up 1 day,  6:57,  4 users,  load average: 4.46, 2.66, 2.71
+== sweep f1 round=3 at 2026-12-11T14:36:02+00:00
+    load average: 4.46, 2.66, 2.71
    busy before: 0:0% 1:0% 2:1% 3:0% 6:0% 7:99% 8:1% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 16:0% 17:0% 18:0% 19:0% 20:0% 21:0% 22:0% 23:0% 24:0% 25:0% 26:0% 27:0% 28:0% 29:0% 30:0% 31:0% 
 RESULT ept label=f1-r3 conns=1 decode=0 wall_s=487.440 meta_s=0.834 hier_s=2.578 tiles_s=484.028 first_tile_s=0.001 last_start_s=483.477 tiles=1592 tile_bytes=390893192 points_hier=61437980 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=1602 bytes=390949569 connections=17 connect_s=8.865 server_closes=16 resolves=1602 resolve_s=4.9527 retries=0 throttled=0 statuses=200:1602 user_s=0.72 sys_s=0.77 checked=1
 DIST label=f1-r3 conns=1 decode=0 total_n=1592 total_min=0.272612 total_p10=0.279371 total_p25=0.282226 total_p50=0.285902 total_p75=0.290172 total_p90=0.295900 total_p99=1.303961 total_max=1.842485 total_mean=0.304035 headers_n=1592 headers_min=0.271050 headers_p10=0.276890 headers_p25=0.279464 headers_p50=0.282676 headers_p75=0.286488 headers_p90=0.290744 headers_p99=0.792784 headers_max=0.820631 headers_mean=0.289687 hier_n=9 hier_min=0.277039 hier_p10=0.277039 hier_p25=0.281458 hier_p50=0.288046 hier_p75=0.288913 hier_p90=0.294128 hier_p99=0.294128 hier_max=0.294128 hier_mean=0.286312
 DIST label=f1-r3 conns=1 decode=0 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.269946 body_mbps_p10=53.692198 body_mbps_p25=71.812674 body_mbps_p50=87.351341 body_mbps_p75=103.637534 body_mbps_p90=118.258149 body_mbps_p99=138.547129 body_mbps_max=175.257639 body_mbps_mean=85.538133
 TIME 487.44 0.73 0.77 7956
-== sweep f2 round=3 at 2026-12-11T18:44:11+04:00
-    18:44:11 up 1 day,  7:05,  4 users,  load average: 0.61, 1.61, 2.22
+== sweep f2 round=3 at 2026-12-11T14:44:11+00:00
+    load average: 0.61, 1.61, 2.22
    busy before: 0:2% 1:0% 2:0% 3:0% 6:1% 7:0% 8:1% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 16:0% 17:0% 18:0% 19:0% 20:0% 21:0% 22:0% 23:0% 24:0% 25:0% 26:0% 27:0% 28:0% 29:0% 30:0% 31:0% 
 RESULT ept label=f2-r3 conns=2 decode=0 wall_s=242.278 meta_s=0.823 hier_s=1.703 tiles_s=239.751 first_tile_s=0.001 last_start_s=239.470 tiles=1592 tile_bytes=390893192 points_hier=61437980 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=1602 bytes=390949569 connections=17 connect_s=8.827 server_closes=15 resolves=1602 resolve_s=4.3012 retries=0 throttled=0 statuses=200:1602 user_s=0.77 sys_s=0.66 checked=1
 DIST label=f2-r3 conns=2 decode=0 total_n=1592 total_min=0.272064 total_p10=0.278238 total_p25=0.281362 total_p50=0.284970 total_p75=0.289072 total_p90=0.294806 total_p99=0.792848 total_max=1.815585 total_mean=0.301165 headers_n=1592 headers_min=0.270280 headers_p10=0.275462 headers_p25=0.278311 headers_p50=0.281829 headers_p75=0.285539 headers_p90=0.290110 headers_p99=0.358893 headers_max=0.823722 headers_mean=0.287757 hier_n=9 hier_min=0.279099 hier_p10=0.279099 hier_p25=0.280249 hier_p50=0.280970 hier_p75=0.289311 hier_p90=0.797095 hier_p99=0.797095 hier_max=0.797095 hier_mean=0.339892
 DIST label=f2-r3 conns=2 decode=0 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.323077 body_mbps_p10=47.664912 body_mbps_p25=70.226048 body_mbps_p50=83.694529 body_mbps_p75=97.449976 body_mbps_p90=108.686410 body_mbps_p99=130.252561 body_mbps_max=246.153183 body_mbps_mean=81.526456
 TIME 242.28 0.77 0.66 9928
-== sweep f4 round=3 at 2026-12-11T18:48:14+04:00
-    18:48:14 up 1 day,  7:09,  4 users,  load average: 0.62, 1.08, 1.86
+== sweep f4 round=3 at 2026-12-11T14:48:14+00:00
+    load average: 0.62, 1.08, 1.86
    busy before: 0:1% 1:0% 2:0% 3:0% 6:77% 7:14% 8:21% 9:0% 10:1% 11:0% 12:3% 13:0% 14:9% 15:0% 16:0% 17:0% 18:0% 19:0% 20:0% 21:0% 22:0% 23:0% 24:1% 25:0% 26:0% 27:0% 28:0% 29:0% 30:0% 31:3% 
 RESULT ept label=f4-r3 conns=4 decode=0 wall_s=123.680 meta_s=0.834 hier_s=1.363 tiles_s=121.483 first_tile_s=0.000 last_start_s=121.121 tiles=1592 tile_bytes=390893192 points_hier=61437980 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=1602 bytes=390949569 connections=19 connect_s=9.884 server_closes=15 resolves=1602 resolve_s=4.0125 retries=0 throttled=0 statuses=200:1602 user_s=0.76 sys_s=0.75 checked=1
 DIST label=f4-r3 conns=4 decode=0 total_n=1592 total_min=0.272766 total_p10=0.278653 total_p25=0.281983 total_p50=0.285413 total_p75=0.289418 total_p90=0.296099 total_p99=1.057994 total_max=1.853441 total_mean=0.304873 headers_n=1592 headers_min=0.270040 headers_p10=0.275920 headers_p25=0.278646 headers_p50=0.281889 headers_p75=0.285281 headers_p90=0.289324 headers_p99=0.403552 headers_max=0.825938 headers_mean=0.287668 hier_n=9 hier_min=0.275329 hier_p10=0.275329 hier_p25=0.281595 hier_p50=0.282979 hier_p75=0.802657 hier_p90=0.828417 hier_p99=0.828417 hier_max=0.828417 hier_mean=0.457428
 DIST label=f4-r3 conns=4 decode=0 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.261305 body_mbps_p10=36.466179 body_mbps_p25=62.540323 body_mbps_p50=82.237599 body_mbps_p75=96.056344 body_mbps_p90=108.048586 body_mbps_p99=131.855441 body_mbps_max=259.434635 body_mbps_mean=77.396109
 TIME 123.68 0.76 0.75 12800
-== sweep f8 round=3 at 2026-12-11T18:50:19+04:00
-    18:50:19 up 1 day,  7:11,  4 users,  load average: 1.19, 1.19, 1.80
+== sweep f8 round=3 at 2026-12-11T14:50:19+00:00
+    load average: 1.19, 1.19, 1.80
    busy before: 0:0% 1:0% 2:11% 3:0% 6:90% 7:0% 8:0% 9:0% 10:0% 11:0% 12:9% 13:0% 14:2% 15:0% 16:0% 17:0% 18:0% 19:0% 20:0% 21:0% 22:0% 23:0% 24:0% 25:0% 26:0% 27:0% 28:0% 29:0% 30:0% 31:1% 
 RESULT ept label=f8-r3 conns=8 decode=0 wall_s=62.669 meta_s=0.834 hier_s=1.091 tiles_s=60.744 first_tile_s=0.000 last_start_s=59.217 tiles=1592 tile_bytes=390893192 points_hier=61437980 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=1602 bytes=390949569 connections=21 connect_s=10.918 server_closes=14 resolves=1602 resolve_s=3.7999 retries=0 throttled=0 statuses=200:1602 user_s=0.76 sys_s=0.71 checked=1
 DIST label=f8-r3 conns=8 decode=0 total_n=1592 total_min=0.271192 total_p10=0.278123 total_p25=0.280987 total_p50=0.284726 total_p75=0.288526 total_p90=0.292965 total_p99=0.794457 total_max=1.840254 total_mean=0.301177 headers_n=1592 headers_min=0.269996 headers_p10=0.275478 headers_p25=0.278010 headers_p50=0.281564 headers_p75=0.285026 headers_p90=0.288767 headers_p99=0.339754 headers_max=0.814288 headers_mean=0.286441 hier_n=9 hier_min=0.278250 hier_p10=0.278250 hier_p25=0.803984 hier_p50=0.805087 hier_p75=0.806513 hier_p90=0.811249 hier_p99=0.811249 hier_max=0.811249 hier_mean=0.690855
 DIST label=f8-r3 conns=8 decode=0 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.301745 body_mbps_p10=58.799658 body_mbps_p25=71.226594 body_mbps_p50=83.730843 body_mbps_p75=94.419780 body_mbps_p90=104.121190 body_mbps_p99=122.354039 body_mbps_max=154.672147 body_mbps_mean=81.089753
 TIME 62.67 0.76 0.71 18208
-== sweep f16 round=3 at 2026-12-11T18:51:23+04:00
-    18:51:23 up 1 day,  7:12,  3 users,  load average: 1.80, 1.35, 1.82
+== sweep f16 round=3 at 2026-12-11T14:51:23+00:00
+    load average: 1.80, 1.35, 1.82
    busy before: 0:6% 1:0% 2:0% 3:0% 6:99% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 16:0% 17:0% 18:1% 19:0% 20:0% 21:0% 22:0% 23:0% 24:0% 25:0% 26:0% 27:0% 28:0% 29:0% 30:0% 31:1% 
 RESULT ept label=f16-r3 conns=16 decode=0 wall_s=33.074 meta_s=0.853 hier_s=1.081 tiles_s=31.140 first_tile_s=0.000 last_start_s=29.885 tiles=1592 tile_bytes=390893192 points_hier=61437980 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=1602 bytes=390949569 connections=24 connect_s=12.451 server_closes=11 resolves=1602 resolve_s=3.1841 retries=0 throttled=0 statuses=200:1602 user_s=0.67 sys_s=0.60 checked=1
 DIST label=f16-r3 conns=16 decode=0 total_n=1592 total_min=0.271527 total_p10=0.277542 total_p25=0.280159 total_p50=0.283545 total_p75=0.287262 total_p90=0.291817 total_p99=0.801875 total_max=1.559541 total_mean=0.306014 headers_n=1592 headers_min=0.270195 headers_p10=0.274811 headers_p25=0.277297 headers_p50=0.280388 headers_p75=0.284043 headers_p90=0.287408 headers_p99=0.792624 headers_max=0.815427 headers_mean=0.290605 hier_n=9 hier_min=0.273848 hier_p10=0.273848 hier_p25=0.793564 hier_p50=0.797228 hier_p75=0.801064 hier_p90=0.805387 hier_p99=0.805387 hier_max=0.805387 hier_mean=0.684101
 DIST label=f16-r3 conns=16 decode=0 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.387744 body_mbps_p10=63.942995 body_mbps_p25=77.665758 body_mbps_p50=88.275765 body_mbps_p75=99.383312 body_mbps_p90=111.160693 body_mbps_p99=140.608640 body_mbps_max=232.579536 body_mbps_mean=87.080659
 TIME 33.07 0.67 0.60 26960
-== sweep f32 round=3 at 2026-12-11T18:51:57+04:00
-    18:51:57 up 1 day,  7:13,  3 users,  load average: 1.72, 1.38, 1.81
+== sweep f32 round=3 at 2026-12-11T14:51:57+00:00
+    load average: 1.72, 1.38, 1.81
    busy before: 0:2% 1:0% 2:14% 3:0% 6:36% 7:63% 8:15% 9:0% 10:13% 11:0% 12:31% 13:0% 14:31% 15:0% 16:13% 17:5% 18:3% 19:2% 20:1% 21:11% 22:31% 23:0% 24:8% 25:1% 26:10% 27:18% 28:20% 29:8% 30:2% 31:2% 
 RESULT ept label=f32-r3 conns=32 decode=0 wall_s=17.652 meta_s=0.823 hier_s=1.098 tiles_s=15.730 first_tile_s=0.000 last_start_s=15.390 tiles=1592 tile_bytes=390893192 points_hier=61437980 hier_files=9 hier_bytes=53858 hier_keys=2351 hier_rounds=2 meta_bytes=2519 requests=1602 bytes=390949569 connections=32 connect_s=17.600 server_closes=0 resolves=1602 resolve_s=2.8840 retries=0 throttled=0 statuses=200:1602 user_s=0.59 sys_s=0.57 checked=1
 DIST label=f32-r3 conns=32 decode=0 total_n=1592 total_min=0.271503 total_p10=0.277776 total_p25=0.280536 total_p50=0.284051 total_p75=0.287987 total_p90=0.292535 total_p99=1.060207 total_max=2.084216 total_mean=0.311917 headers_n=1592 headers_min=0.269413 headers_p10=0.274560 headers_p25=0.277342 headers_p50=0.280519 headers_p75=0.283934 headers_p90=0.287568 headers_p99=0.798430 headers_max=1.827131 headers_mean=0.289539 hier_n=9 hier_min=0.279826 hier_p10=0.279826 hier_p25=0.800801 hier_p50=0.807568 hier_p75=0.809921 hier_p90=0.817488 hier_p99=0.817488 hier_max=0.817488 hier_mean=0.692330
 DIST label=f32-r3 conns=32 decode=0 size_n=1592 size_min=2736.000000 size_p10=117173.000000 size_p25=145809.000000 size_p50=230155.000000 size_p75=336200.000000 size_p90=394332.000000 size_p99=514354.000000 size_max=707812.000000 size_mean=245535.924623 body_mbps_n=908 body_mbps_min=0.279147 body_mbps_p10=46.674815 body_mbps_p25=66.349339 body_mbps_p50=78.501798 body_mbps_p75=91.667376 body_mbps_p90=103.353154 body_mbps_p99=130.838070 body_mbps_max=238.311003 body_mbps_mean=76.012944
 TIME 17.65 0.59 0.57 49164
-== lasr warmup ref at 2026-12-11T18:52:15+04:00
-    18:52:15 up 1 day,  7:13,  3 users,  load average: 1.77, 1.42, 1.81
+== lasr warmup ref at 2026-12-11T14:52:15+00:00
+    load average: 1.77, 1.42, 1.81
    busy before: 0:7% 1:0% 2:2% 3:0% 6:99% 7:0% 8:10% 9:0% 10:2% 11:0% 12:0% 13:0% 14:7% 15:0% 16:0% 17:0% 18:0% 19:0% 20:1% 21:0% 22:0% 23:1% 24:1% 25:0% 26:0% 27:3% 28:1% 29:0% 30:4% 31:2% 
 WARMUP npoints=1178
 Network statistics:
 {"handlers": {"vsicurl": {"actions": {"ReadDir": {"methods": {"GET": {"count": 2, "downloaded_bytes": 608}}}, "Stat": {"files": {"tile": {"files": 1, "get": {"0": 1}, "get_bytes": 0, "head": {"1": 1}}}, "methods": {"HEAD": {"count": 1}}}}, "files": {"hierarchy": {"files": 1, "get": {"1": 1}, "get_bytes": 9829, "head": {"1": 1}}, "other": {"files": 1, "get": {"1": 1}, "get_bytes": 2519, "head": {"1": 1}}, "tile": {"files": 1, "get": {"2": 1}, "get_bytes": 20544, "head": {"0": 1}}}, "methods": {"GET": {"count": 6, "downloaded_bytes": 33500}, "HEAD": {"count": 3}}}}, "methods": {"GET": {"count": 6, "downloaded_bytes": 33500}, "HEAD": {"count": 3}}}
 TIME 5.90 2.26 0.07 216660
-== lasr ref default at 2026-12-11T18:52:22+04:00
-    18:52:22 up 1 day,  7:13,  3 users,  load average: 1.71, 1.41, 1.81
+== lasr ref default at 2026-12-11T14:52:22+00:00
+    load average: 1.71, 1.41, 1.81
    busy before: 0:0% 1:0% 2:0% 3:0% 6:27% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:45% 15:0% 16:1% 17:0% 18:0% 19:0% 20:0% 21:0% 22:0% 23:0% 24:0% 25:0% 26:1% 27:0% 28:0% 29:0% 30:0% 31:27% 
 WARMUP npoints=1178
 WARNINGS 0
@@ -1857,15 +1857,15 @@ RESULT lasr version=0.23.0 strategy=default n=1 wall_s=3662.429 user_s=370.90 sy
 Network statistics:
 {"handlers": {"vsicurl": {"actions": {"ReadDir": {"methods": {"GET": {"count": 2, "downloaded_bytes": 648}}}, "Stat": {"files": {"tile": {"files": 1592, "get": {"0": 1592}, "get_bytes": 0, "head": {"1": 1592}}}, "methods": {"HEAD": {"count": 1592}}}}, "files": {"hierarchy": {"files": 9, "get": {"1": 9}, "get_bytes": 53858, "head": {"1": 9}}, "other": {"files": 1, "get": {"1": 1}, "get_bytes": 2519, "head": {"1": 1}}, "tile": {"files": 1592, "get": {"1": 6, "2": 10, "3": 11, "4": 9, "5": 374, "6": 556, "7": 617, "8": 9}, "get_bytes": 390893192, "head": {"0": 1592}}}, "methods": {"GET": {"count": 9704, "downloaded_bytes": 390950217}, "HEAD": {"count": 1602}}}}, "methods": {"GET": {"count": 9704, "downloaded_bytes": 390950217}, "HEAD": {"count": 1602}}}
 TIME 3668.43 373.21 1.11 238000
-== lasr warmup pea at 2026-12-11T19:53:32+04:00
-    19:53:32 up 1 day,  8:15,  3 users,  load average: 2.08, 3.21, 2.63
+== lasr warmup pea at 2026-12-11T15:53:32+00:00
+    load average: 2.08, 3.21, 2.63
    busy before: 0:2% 1:0% 2:1% 3:0% 6:64% 7:0% 8:42% 9:0% 10:7% 11:3% 12:1% 13:0% 14:7% 15:0% 16:2% 17:4% 18:1% 19:3% 20:3% 21:0% 22:2% 23:4% 24:3% 25:4% 26:4% 27:3% 28:1% 29:3% 30:2% 31:4% 
 WARMUP npoints=1178
 Network statistics:
 {"handlers": {"vsicurl": {"files": {"hierarchy": {"files": 1, "get": {"1": 1}, "get_bytes": 9829, "head": {"1": 1}}, "other": {"files": 1, "get": {"1": 1}, "get_bytes": 2519, "head": {"1": 1}}, "tile": {"files": 1, "get": {"1": 1}, "get_bytes": 20544, "head": {"1": 1}}}, "methods": {"GET": {"count": 3, "downloaded_bytes": 32892}, "HEAD": {"count": 3}}}}, "methods": {"GET": {"count": 3, "downloaded_bytes": 32892}, "HEAD": {"count": 3}}}
 TIME 5.45 2.19 0.07 215440
-== lasr pea concurrent_files 16 at 2026-12-11T19:53:38+04:00
-    19:53:38 up 1 day,  8:15,  3 users,  load average: 2.00, 3.17, 2.62
+== lasr pea concurrent_files 16 at 2026-12-11T15:53:38+00:00
+    load average: 2.00, 3.17, 2.62
    busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:98% 8:0% 9:0% 10:0% 11:5% 12:0% 13:0% 14:1% 15:0% 16:3% 17:8% 18:3% 19:0% 20:7% 21:2% 22:0% 23:0% 24:2% 25:1% 26:0% 27:0% 28:1% 29:2% 30:0% 31:0% 
 WARMUP npoints=1178
 WARNINGS 0
@@ -1873,8 +1873,8 @@ RESULT lasr version=0.22.0 strategy=concurrent_files n=16 wall_s=154.701 user_s=
 Network statistics:
 {"handlers": {"vsicurl": {"files": {"hierarchy": {"files": 282, "get": {"1": 282}, "get_bytes": 1161032, "head": {"1": 282}}, "other": {"files": 1, "get": {"1": 1}, "get_bytes": 2519, "head": {"1": 1}}, "tile": {"files": 1592, "get": {"1": 1105, "2": 380, "3": 66, "4": 33, "5": 3, "6": 5}, "get_bytes": 565652536, "head": {"1": 1486, "14": 1, "15": 4, "16": 4, "2": 71, "3": 9, "4": 6, "5": 8, "6": 1, "9": 2}}}, "methods": {"GET": {"count": 2523, "downloaded_bytes": 566816087}, "HEAD": {"count": 2164}}}}, "methods": {"GET": {"count": 2523, "downloaded_bytes": 566816087}, "HEAD": {"count": 2164}}}
 TIME 201.64 310.10 3.08 519140
-== sign at 2026-12-11T19:57:01+04:00
-    19:57:01 up 1 day,  8:18,  3 users,  load average: 7.80, 5.22, 3.52
+== sign at 2026-12-11T15:57:01+00:00
+    load average: 7.80, 5.22, 3.52
    busy before: 0:5% 1:97% 2:3% 3:0% 6:99% 7:0% 8:99% 9:0% 10:99% 11:0% 12:84% 13:13% 14:79% 15:18% 16:4% 17:2% 18:1% 19:0% 20:1% 21:0% 22:1% 23:0% 24:0% 25:5% 26:0% 27:0% 28:0% 29:0% 30:2% 31:1% 
 IMAGE bitnamilegacy/minio@sha256:451fe6858cb770cc9d0e77ba811ce287420f781c7c1b806a386f6896471a349c
 MINIO minio version DEVELOPMENT.2025-05-24T17-08-30Z (commit-id=ecde75f9112f8410cb6cacb4b76193f1475b587e)
@@ -1887,17 +1887,17 @@ REQUEST GET /p06-private/object.bin signed=true range=bytes=100000-165535 sent_r
 REQUEST GET /p06-private/object.bin signed=true range=- sent_range=- status=200 bytes=1048576 content_range=-
 RESULT s3sign bucket=200 object=200 unsigned=403:AccessDenied signed=206:65536 signed_bytes_equal=true wrong_secret=403:SignatureDoesNotMatch range_changed=403:SignatureDoesNotMatch whole=200:1048576 empty_payload=true ok=true
 CONTAINER removed
-== depcost at 2026-12-11T19:57:03+04:00
+== depcost at 2026-12-11T15:57:03+00:00
 COMMIT 82ae51360e6f3cec696406a6d44d598411c65be3 dirty=4
 RUST rustc 1.100.1 (20ddd0171 2026-11-25) cargo 1.100.1 (3acc79c0c 2026-11-05)
 TOOLS gcc=13.3.0 cc=/usr/bin/cc cmake=/usr/bin/cmake nasm=none clang=none go=none perl=/usr/bin/perl
-    19:57:03 up 1 day,  8:18,  3 users,  load average: 7.80, 5.22, 3.52
+    load average: 7.80, 5.22, 3.52
 CRATES variant=base linux_x86_64=0 all_targets=0
-== depcost at 2026-12-11T20:05:09+04:00
+== depcost at 2026-12-11T16:05:09+00:00
 COMMIT e0219781ee0e4763b6d151f4ecd98beb1b516688 dirty=1
 RUST rustc 1.100.1 (20ddd0171 2026-11-25) cargo 1.100.1 (3acc79c0c 2026-11-05)
 TOOLS gcc=13.3.0 cc=/usr/bin/cc cmake=/usr/bin/cmake nasm=none clang=none go=none perl=/usr/bin/perl
-    20:05:09 up 1 day,  8:26,  3 users,  load average: 3.05, 3.99, 3.73
+    load average: 3.05, 3.99, 3.73
 CRATES variant=base linux_x86_64=0 all_targets=0
 CRATES variant=ureq linux_x86_64=29 all_targets=32
 TREE variant=ureq aws-lc-rs v1.19.0
@@ -2077,5 +2077,5 @@ SIZE variant=ureq-ring bytes=3258472 stripped=2531768
 RUNS variant=ureq-ring output=200:OK:2519
 AWSLC builder=CC objects=393
 RING objects=30
-== depcost done at 2026-12-11T20:06:15+04:00
-== done at 2026-12-11T20:06:15+04:00
+== depcost done at 2026-12-11T16:06:15+00:00
+== done at 2026-12-11T16:06:15+00:00

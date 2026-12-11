@@ -4,10 +4,21 @@ Measurements that a work package of the [plan](plan.md) records (plan 2.1),
 with the machine, the data and the commands. Numbers are wall time on one
 machine; compare them only with numbers taken the same way.
 
+Times are UTC. `$LASR_RS_DATA` is the data directory of the plan (2.3).
+The committed logs of P0-4, P0-5 and P0-6 were written with local times,
+`uptime` lines and absolute paths; `spikes/scrub_logs.py` replaced them
+afterwards with UTC times, the load averages alone and `$LASR_RS_DATA`, in
+the logs and in this document. `spikes/tables.py` and
+`spikes/tables_p06.py` print the same tables from the cleaned logs as from
+the original ones, except the start times of their `loads` tables, which
+are now UTC, and the library paths of their `setup` output; neither is in
+this document. The scripts that write the logs now write UTC times, the
+load from `/proc/loadavg` and `$LASR_RS_DATA` themselves.
+
 ## P0-4 and P0-5: LAZ decoding and column layout
 
 Measured on 2026-12-11 in one complete run of `spikes/run.sh` from commit
-`d0c87d6`, 15:29 to 16:24. Its output is committed as
+`d0c87d6`, 11:29 to 12:24 UTC. Its output is committed as
 [spikes/results/p0-4-5.log](../spikes/results/p0-4-5.log); every number
 below is computed from it by `spikes/tables.py`. Each table names its
 argument: `python3 spikes/tables.py spikes/results/p0-4-5.log NAME` prints
@@ -38,7 +49,7 @@ Every timed run is pinned with `taskset`, lasR and Rust on the same sets:
 
 | | |
 |---|---|
-| File | `/home/alex/projects/lasr-rs-data/benchmark/USGS_LPC_CA_NorthCoastRanges_B23_502378.laz`, the first benchmark tile of plan 2.3, on an internal disk; the same bytes as `/mnt/external/lasR/benchmarks/copc/data/input.laz` |
+| File | `$LASR_RS_DATA/benchmark/USGS_LPC_CA_NorthCoastRanges_B23_502378.laz`, the first benchmark tile of plan 2.3, on an internal disk; the same bytes as `/mnt/external/lasR/benchmarks/copc/data/input.laz` |
 | Size | 228,213,464 bytes |
 | SHA-256 | `67f01dbd10aaf92f88b7c905e021e7c75fbc5192dbc7d7505109ddcf7718b60c` |
 | Points | 45,243,335 |
@@ -337,7 +348,7 @@ on the same CPUs (table `p04-rates`):
 | lasR, `nothing(stream = TRUE)` | 2.25 (2.90) | 10.55 (12.63) | 19.16 (21.85) | 21.88 (22.36) |  |
 | lasR, `summarise()` | 1.68 (2.14) | 7.45 (8.19) | 9.00 (9.95) | 8.99 (9.36) |  |
 
-The single-thread series of `laz` (15:32) and lasR (15:42) ran under
+The single-thread series of `laz` (11:32) and lasR (11:42) ran under
 time-sharing: the `laz` threads waited 3.4 s for a CPU in a 14 s run. Their
 rates understate both programs; for one thread, use the paired rounds
 below and the CPU times.
@@ -406,7 +417,7 @@ separate series, disturbed as said above, give 1.42 in wall time and 1.46
 in CPU time (21.0 s and 16.2 s against 14.7 s and 11.1 s).
 
 Separate single-thread series of the references, in a quiet stretch
-(16:07 and 16:10, load average about 4) (table `p04-references`):
+(12:07 and 12:10, load average about 4) (table `p04-references`):
 
 | Variant, one thread | Wall time, median (best) | CPU time, median |
 |---|---|---|
@@ -417,7 +428,7 @@ Separate single-thread series of the references, in a quiet stretch
 | `laz` `release-lto`, decode-load-all | 9.48 s (9.41 s) | 9.48 s |
 
 The link-time-optimised build decodes per chunk in 9.04 s, against 9.33 s
-for the default build in the series that followed (16:12, as quiet, table
+for the default build in the series that followed (12:12, as quiet, table
 below): 3 %, within what another moment gives.
 
 Decoding one chunk, the two ways, interleaved: wall time, median (best),
@@ -562,8 +573,8 @@ through LASzip and does nothing else. In the paired rounds `laz` runs at
 **1.05 times** LASzip's speed (wall time; 1.05 in CPU time too); its
 lowest round is 0.75, below the threshold, its highest 1.41: single rounds
 on this shared machine move by a quarter either way. In the quiet stretch
-of the run, `laszip -dry` took 9.71 s (16:10) and `laz` 9.33 s per chunk
-(16:12). A confirmation on a quiet machine is worth having. LAStools'
+of the run, `laszip -dry` took 9.71 s (12:10) and `laz` 9.33 s per chunk
+(12:12). A confirmation on a quiet machine is worth having. LAStools'
 LASzip is not lasR's copy of it: it is built with `-O3`, lasR's with `-O2`
 and R's hardening flags.
 
@@ -651,7 +662,7 @@ test (work package P1-1) scales with the offset.
 directory. lasR and LAStools as built here:
 
 ```sh
-REF=/home/alex/projects/lasr-rs-data/ref
+REF=$LASR_RS_DATA/ref
 mkdir -p $REF/src/lasR-d106d8a4 $REF/src/LAStools-c46290e $REF/rlib
 git -C ~/projects/lasR archive d106d8a45ef7 |
     tar -x -C $REF/src/lasR-d106d8a4
@@ -667,7 +678,7 @@ The data, on a memory file system:
 ```sh
 TILE=USGS_LPC_CA_NorthCoastRanges_B23_502378.laz
 mkdir -p /dev/shm/lasr-rs-bench
-cp /home/alex/projects/lasr-rs-data/benchmark/$TILE \
+cp $LASR_RS_DATA/benchmark/$TILE \
     /dev/shm/lasr-rs-bench/input.laz
 ```
 
@@ -1325,7 +1336,7 @@ lasR at the reference commit is the library of P0-4 (above). The branch
 `parallel-ept-acquisition`, in its own private library:
 
 ```sh
-REF=/home/alex/projects/lasr-rs-data/ref
+REF=$LASR_RS_DATA/ref
 mkdir -p $REF/src/lasR-pea-67b1cb14 $REF/rlib-pea
 git -C ~/projects/lasR archive 67b1cb14 |
     tar -x -C $REF/src/lasR-pea-67b1cb14
