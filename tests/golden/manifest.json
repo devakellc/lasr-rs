@@ -15725,6 +15725,7 @@
       "deviations": [
         {
           "ids": [
+            "V25",
             "OQ-19"
           ],
           "touches": "the CRS records of the written file: GDAL's WKT record in lasR, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
@@ -16306,7 +16307,36 @@
     "summarise_extrabytes_conditions": {
       "description": "One summarise per extra-bytes attribute of extrabytes/all_types.las, each keeping the points above the median value of the attribute: the counts show whether scale and offset are applied as the options say.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V46"
+          ],
+          "touches": "the summaries of t7_raw and t7_scaled, 7 and 0 points in lasR, which reads the unsigned 64-bit values as signed, 50 and 50 by DM-3",
+          "fields": [
+            "/12/summary/npoints",
+            "/12/summary/nsingle",
+            "/12/summary/nwithheld",
+            "/12/summary/nsynthetic",
+            "/12/summary/npoints_per_return",
+            "/12/summary/npoints_per_class",
+            "/12/summary/z_histogram",
+            "/12/summary/i_histogram",
+            "/12/summary/density",
+            "/12/summary/pulse_density",
+            "/13/summary/npoints",
+            "/13/summary/nsingle",
+            "/13/summary/nwithheld",
+            "/13/summary/nsynthetic",
+            "/13/summary/npoints_per_return",
+            "/13/summary/npoints_per_class",
+            "/13/summary/z_histogram",
+            "/13/summary/i_histogram",
+            "/13/summary/density",
+            "/13/summary/pulse_density"
+          ]
+        }
+      ],
       "files": [
         "result.json"
       ],

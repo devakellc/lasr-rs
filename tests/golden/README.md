@@ -60,7 +60,17 @@ works out from the CRS records of the sources what ST-3 and IO-56 give
 
 A test compares everything else exactly, or within the tolerances below, and
 checks the fields an entry names against the specification instead. An
-empty list means that lasr-rs must reproduce the golden result.
+empty list means that lasr-rs must reproduce the golden result. A generic
+helper that applies the entries must handle:
+
+- a file present on one side only: a field `<file>` names a file that one
+  side writes and the other does not (a file of 0 points, V35; a crash or
+  an error of lasR, V18, V31, V43);
+- arrays of different lengths under a named pointer (the metrics of
+  `summary`, the list of files of `write_las` or `rasterize`): compare
+  nothing below that pointer;
+- `cells` given as `"all"`: the band differs everywhere, and its grid may
+  differ too (the header fields named with it).
 
 The manifest also lists, per case, its description, whether it is
 hand-written, its golden files, the text files kept for reference only
@@ -73,11 +83,17 @@ placeholder (`@TESTDATA@/...`, `@DATA@/...`), its size and SHA-256; and
 Whatever the case, these fields come from GDAL or LASlib, or from the
 machine, and a test does not compare them:
 
-- `crs.wkt` of raster headers and of summaries: GDAL's text or the source's.
-  For a summary a test compares `crs.epsg` and whether `wkt` is empty; for a
-  raster it compares `crs.horizontal_epsg` and `crs.vertical_epsg`, the EPSG
-  codes of the horizontal and vertical parts GDAL reads, not `crs.epsg`,
-  the code of the root object, which GDAL gives no compound CRS.
+- `crs.wkt` and `crs.epsg` of raster headers: GDAL's reading of the file.
+  For a GeoTIFF a test compares `crs.horizontal_epsg` and
+  `crs.vertical_epsg`, which are the values of the GeoTIFF keys of the file:
+  key 3072, else key 2048, as the horizontal code, key 4096 as the vertical
+  one, none when the key is absent or holds 32767 (user-defined). A test
+  reads them from the key directory (TIFF tag 34735) without GDAL; GDAL 3.8
+  reports keys 3072 and 4096 as a projected CRS alone unless
+  `GTIFF_REPORT_COMPD_CS=YES` is set. For a VRT the two codes are those of
+  the horizontal and vertical parts of the CRS it carries.
+- `crs.wkt` of summaries: GDAL's text or the source's. A test compares
+  `crs.epsg` and whether `wkt` is empty.
 - `compression` of raster headers: lasR writes ZSTD, lasr-rs Deflate (V5).
 - `size` and `sha256` of a point cloud file, and the `sha256` and `length`
   of its LASzip record (`laszip encoded`): the bytes of a LAZ file depend on
