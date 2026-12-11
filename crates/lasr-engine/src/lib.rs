@@ -1,0 +1,37 @@
+//! Engine of lasr-rs: pipeline model, JSON format, planner, scheduler and
+//! stages.
+//!
+//! This crate depends on lasr-core, lasr-io and lasr-algo (AR-1). Its Cargo
+//! feature `remote`, on by default, turns on the one of lasr-io (AR-4).
+
+#![deny(unsafe_code)]
+
+// The only module of this crate allowed to contain `unsafe` code (AR-5,
+// QR-15).
+#[allow(unsafe_code)]
+mod platform;
+
+/// Version of lasr-rs. Every crate of the workspace has the same version.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Whether network access, the Cargo feature `remote`, is compiled in.
+pub const REMOTE: bool = lasr_io::REMOTE;
+
+#[cfg(test)]
+mod tests {
+    use super::{REMOTE, VERSION};
+
+    #[test]
+    fn versions_agree() {
+        assert_eq!(VERSION, lasr_core::VERSION);
+        assert_eq!(VERSION, lasr_io::VERSION);
+        assert_eq!(VERSION, lasr_algo::VERSION);
+    }
+
+    // Fails when the feature is not forwarded, or when lasr-io gets `remote`
+    // from its default features while this crate is built without it.
+    #[test]
+    fn remote_feature_matches_lasr_io() {
+        assert_eq!(REMOTE, cfg!(feature = "remote"));
+    }
+}

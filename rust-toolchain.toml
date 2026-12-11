@@ -1,0 +1,6 @@
+# The stable release current when phase 0 started (QR-10). Moving it is a
+# recorded decision. Only the Miri and fuzzing jobs use a nightly toolchain.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"
