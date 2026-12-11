@@ -131,10 +131,9 @@ for v in $VARIANTS; do
 done
 
 # What aws-lc-sys built with: its build script reports the builder.
-out=$(find "$DIR/ureq/target/release/build" -path '*aws-lc-sys*' -name stdout | head -n 1)
+out=$(find "$DIR/ureq/target/release/build/aws-lc-sys" -name stdout | head -n 1)
 echo "AWSLC builder=$(sed -n 's/^cargo:warning=Building with: //p' "$out")" \
-    "objects=$(find "$(dirname "$(dirname "$out")")/out" -name '*.o' | wc -l)" \
-    "assembly_objects=$(find "$(dirname "$(dirname "$out")")/out" -name '*-x86_64*.o' | wc -l)"
-out=$(find "$DIR/ureq-ring/target/release/build" -path '*ring*' -name stdout | head -n 1)
+    "objects=$(find "$(dirname "$(dirname "$out")")/out" -name '*.o' | wc -l)"
+out=$(find "$DIR/ureq-ring/target/release/build/ring" -name stdout | head -n 1)
 echo "RING objects=$(find "$(dirname "$(dirname "$out")")/out" -name '*.o' | wc -l)"
 echo "== depcost done at $(date -Is)"
