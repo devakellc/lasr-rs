@@ -15,6 +15,7 @@ import json
 import re
 import statistics
 import sys
+import textwrap
 
 POINTS = 58636837
 CONNS = [1, 2, 4, 8, 16, 32, 64]
@@ -89,6 +90,17 @@ def runs(sections):
     return out
 
 
+def say(text):
+    """A line of prose, wrapped at 76 characters."""
+    print(textwrap.fill(text, 76, break_long_words=False, break_on_hyphens=False))
+
+
+def bullet(text):
+    """An item of a list, wrapped at 76 characters."""
+    print(textwrap.fill(text, 76, initial_indent="- ", subsequent_indent="  ",
+                        break_long_words=False, break_on_hyphens=False))
+
+
 def table(header, rows):
     print("| " + " | ".join(header) + " |")
     print("|" + "---|" * len(header))
@@ -132,7 +144,7 @@ def t_link(sections):
         ["TLS handshake", mr([p["tls"] - p["connect"] for p in pings], "{:.3f}")],
         ["Request to first byte", mr([p["first_byte"] - p["tls"] for p in pings], "{:.3f}")],
     ]
-    print(f"{len(pings)} requests of ept.json with curl, seconds, median (lowest to highest):")
+    say(f"{len(pings)} requests of ept.json with curl, seconds, median (lowest to highest):")
     print()
     table(["Step", "Seconds"], rows)
 
@@ -173,24 +185,24 @@ def t_check(sections):
     c = next(r for r in rs if r["setting"] == "check")
     tiles, hier, ept, rect = tiles_of(sections)
     every = [r for r in rs if r["kind"] == "ept"]
-    print(f"Rectangle: {rect}; EPT cube: {ept}")
-    print(f"Hierarchy: {int(c['hier_files'])} files, {int(c['hier_bytes']):,} bytes, "
+    bullet(f"Rectangle: {rect}; EPT cube: {ept}")
+    bullet(f"Hierarchy: {int(c['hier_files'])} files, {int(c['hier_bytes']):,} bytes, "
           f"{int(c['hier_keys']):,} keys, {int(c['hier_rounds'])} rounds of requests")
-    print(f"Tiles touching the rectangle: {int(c['tiles']):,}, holding "
+    bullet(f"Tiles touching the rectangle: {int(c['tiles']):,}, holding "
           f"{int(c['points_hier']):,} points, {int(c['tile_bytes']):,} bytes")
-    print(f"Decoded: {int(c['decoded']):,}; inside, edges included: {int(c['inside']):,} "
+    bullet(f"Decoded: {int(c['decoded']):,}; inside, edges included: {int(c['inside']):,} "
           f"(expected {POINTS:,}); on the west or south edge {int(c['on_min_edge'])}, "
           f"on the east or north edge {int(c['on_max_edge'])}")
     checked = sum(1 for r in every if r.get("checked") == 1)
     decoded = [r for r in every if r.get("decode", 0) > 0]
-    print(f"Fetcher runs: {len(every)}, every one checked: {checked == len(every)}; "
+    bullet(f"Fetcher runs: {len(every)}, every one checked: {checked == len(every)}; "
           f"runs that decoded: {len(decoded)}, all with {POINTS:,} inside: "
           f"{all(int(r['inside']) == POINTS for r in decoded)}")
     pdal = [r for r in rs if r["kind"] == "pdal"]
-    print(f"PDAL runs: {len(pdal)}, all with {POINTS:,} points: "
+    bullet(f"PDAL runs: {len(pdal)}, all with {POINTS:,} points: "
           f"{all(int(r['npoints']) == POINTS for r in pdal)}")
     total = sum(r["bytes"] for r in every)
-    print(f"Bytes received by the fetcher in this log: {total / 1e9:.2f} GB in "
+    bullet(f"Bytes received by the fetcher in this log: {total / 1e9:.2f} GB in "
           f"{len(every)} passes")
     print()
     assert checked == len(every) and all(int(r["inside"]) == POINTS for r in decoded)
@@ -259,7 +271,7 @@ def t_requests(sections):
             f"{med([r['resolve_s'] / r['resolves'] * 1e3 for r in f]):.2f}",
             f"{med([r['last_start_s'] for r in f]):.1f} / {med([r['tiles_s'] for r in f]):.1f}",
         ])
-    print("Per tile request, seconds, median over the rounds of each quantile; the "
+    say("Per tile request, seconds, median over the rounds of each quantile; the "
           "maximum over all rounds:")
     print()
     table(["Connections", "To headers, p50", "Whole, p50", "p90", "p99", "Max",
@@ -333,7 +345,7 @@ def t_baselines(sections):
                      mr([POINTS / r["process_s"] / 1e6 for r in d], "{:.2f}"),
                      mr([r["puser_s"] + r["psys_s"] for r in d]),
                      f"{max(r['maxrss_kb'] for r in d) / 1024:.0f}", "", ""])
-    print("Process wall time, seconds; PDAL's time over the fetcher's in the same round, "
+    say("Process wall time, seconds; PDAL's time over the fetcher's in the same round, "
           "fetching only and decoding, at the same number of connections:")
     print()
     table(["Program", "Runs", "Wall (s)", "M points/s", "CPU (s)", "Peak memory (MiB)",
@@ -353,8 +365,13 @@ def network_stats(lines):
             "bytes": m.get("GET", {}).get("downloaded_bytes", 0), "files": files}
 
 
+def spread(counts):
+    """{requests: files} as 'n: files' pairs in the order of n."""
+    return ", ".join(f"{k}: {v}" for k, v in sorted(counts.items(), key=lambda x: int(x[0])))
+
+
 def t_lasr(sections):
-    rows = []
+    rows, per_file = [], []
     stats = {}
     for s in sections:
         if not s["label"].startswith("lasr "):
@@ -372,38 +389,47 @@ def t_lasr(sections):
             continue
         st, res, t = stats[label]
         w = stats[warm][0]
+        tiles = st["files"].get("tile", {})
+        hier = st["files"].get("hierarchy", {})
         rows.append([
-            name, f"{res['wall_s']:.1f}", f"{res['npoints'] / res['wall_s'] / 1e6:.2f}",
+            name, f"{res['wall_s']:.1f}", f"{float(t[1]):.1f}",
+            f"{res['npoints'] / res['wall_s'] / 1e6:.2f}",
             f"{int(res['npoints']):,}", f"{res['user_s'] + res['sys_s']:.1f}",
             f"{st['get'] - w['get']}", f"{st['head'] - w['head']}",
             f"{(st['bytes'] - w['bytes']) / 1e6:.1f}",
-            f"{int(t[4]) / 1024:.0f}", res["options"],
+            f"{tiles.get('get_bytes', 0) / 1e6:.1f}",
+            f"{sum(n for k, n in tiles.get('get', {}).items() if int(k) > 1)}",
+            f"{hier.get('files', 0)}",
+            f"{int(t[4]) / 1024:.0f}",
         ])
         for kind, f in sorted(st["files"].items()):
-            print(f"{label}, {kind} files: {f['files']}, GET per file {f['get']}, "
-                  f"HEAD per file {f['head']}, {f['get_bytes']:,} bytes")
-        print(f"{label}: process GET {st['get']}, HEAD {st['head']}, {st['bytes']:,} bytes; "
-              f"warm-up process GET {w['get']}, HEAD {w['head']}, {w['bytes']:,} bytes")
-    print()
-    print("Requests and bytes of the run: those of its process minus those of a process "
+            kinds = {"tile": "tiles", "hierarchy": "hierarchy", "other": "`ept.json`"}
+            per_file.append([name, kinds.get(kind, kind), f["files"], spread(f["get"]),
+                             f"{f['get_bytes']:,}"])
+    say("Requests and bytes of the run: those of its process minus those of a process "
           "that runs the warm-up alone:")
     print()
-    table(["lasR", "Wall (s)", "M points/s", "Points", "CPU (s)", "GET", "HEAD",
-           "MB downloaded", "Peak memory (MiB)", "Global strategy"], rows)
+    table(["lasR", "`exec()` (s)", "Process (s)", "M points/s", "Points", "CPU (s)", "GET",
+           "HEAD", "MB downloaded", "Of which tiles (MB)", "Tiles with more than one GET",
+           "Hierarchy files", "Peak memory (MiB)"], rows)
+    say("GET requests per file, for the whole process, warm-up included, as "
+        "requests: files with that number of requests:")
+    print()
+    table(["lasR", "Files", "Number", "GET per file", "Bytes"], per_file)
 
 
 def t_sizes(sections):
     tiles, hier, ept, rect = tiles_of(sections)
     sizes = sorted(t[5] for t in tiles)
     q = lambda p: sizes[max(0, min(len(sizes) - 1, round(p * (len(sizes) - 1))))]
-    print(f"{len(tiles)} tiles, {sum(sizes):,} bytes, {sum(t[4] for t in tiles):,} points: "
+    say(f"{len(tiles)} tiles, {sum(sizes):,} bytes, {sum(t[4] for t in tiles):,} points: "
           f"{sum(sizes) / sum(t[4] for t in tiles):.3f} bytes per point")
-    print(f"Tile sizes (kB): min {sizes[0] / 1e3:.1f}, p10 {q(0.1) / 1e3:.0f}, "
+    say(f"Tile sizes (kB): min {sizes[0] / 1e3:.1f}, p10 {q(0.1) / 1e3:.0f}, "
           f"p25 {q(0.25) / 1e3:.0f}, median {q(0.5) / 1e3:.0f}, p75 {q(0.75) / 1e3:.0f}, "
           f"p90 {q(0.9) / 1e3:.0f}, p99 {q(0.99) / 1e3:.0f}, max {sizes[-1] / 1e3:.0f}; "
           f"mean {statistics.mean(sizes) / 1e3:.0f}")
     over = [s for s in sizes if s > 8 * 2**20]
-    print(f"Tiles above 8 MiB: {len(over)}; above 1 MB: {sum(1 for s in sizes if s > 1e6)}")
+    say(f"Tiles above 8 MiB: {len(over)}; above 1 MB: {sum(1 for s in sizes if s > 1e6)}")
     print()
     rows = []
     for d in sorted({t[0] for t in tiles}):
@@ -413,7 +439,7 @@ def t_sizes(sections):
         rows.append([d, len(ts), f"{p:,}", f"{b:,}", f"{b / p:.2f}",
                      f"{statistics.median(t[5] for t in ts) / 1e3:.0f}"])
     table(["Depth", "Tiles", "Points", "Bytes", "Bytes per point", "Median tile (kB)"], rows)
-    print(f"Hierarchy files: {len(hier)}, {sum(h['bytes'] for h in hier):,.0f} bytes")
+    say(f"Hierarchy files: {len(hier)}, {sum(h['bytes'] for h in hier):,.0f} bytes")
     print()
 
 
@@ -471,18 +497,19 @@ def t_qr4(sections):
             union_bytes = sum(tiles[i][5] for i in count)
             everywhere = [i for i, c in count.items() if c == len(need)]
             if k > 1:
-                notes.append(
-                    f"{k} by {k}: {len(everywhere)} tiles needed by every chunk, depths "
-                    f"{sorted({tiles[i][0] for i in everywhere})}; shared tiles per depth "
-                    + str({d: sum(1 for i in shared if tiles[i][0] == d)
-                           for d in sorted({tiles[i][0] for i in shared})}))
+                depths = sorted({tiles[i][0] for i in shared})
+                notes.append([
+                    f"{k} by {k}", len(everywhere),
+                    ", ".join(str(d) for d in sorted({tiles[i][0] for i in everywhere})),
+                    ", ".join(f"{d}: {sum(1 for i in shared if tiles[i][0] == d)}"
+                              for d in depths)])
             rows.append([
                 f"{k} by {k}", len(count), fetches, extra,
                 f"{extra_bytes / 1e6:.1f}", f"{extra_bytes / union_bytes * 100:.1f} %",
                 len(shared), f"{sum(tiles[i][5] for i in shared) / 1e6:.1f}",
                 f"{peak / 1e6:.1f}",
             ])
-    print(f"One pass: {len(tiles)} tiles, {total / 1e6:.1f} MB. Chunks are the parts of the "
+    say(f"One pass: {len(tiles)} tiles, {total / 1e6:.1f} MB. Chunks are the parts of the "
           "rectangle, without buffer; a tile is needed by a chunk when its cube touches it "
           "(the closed test).")
     print()
@@ -490,17 +517,29 @@ def t_qr4(sections):
            "Fetches beyond the first", "Their MB", "Share of the bytes needed",
            "Tiles needed by several chunks", "Their MB", "Peak MB kept, row order (IO-12)"],
           rows)
-    for n in notes:
-        print(n)
-    print()
+    table(["Chunks", "Tiles needed by every chunk", "Their depths",
+           "Tiles needed by several chunks, per depth"], notes)
 
 
 def t_sign(sections):
     s = next(s for s in sections if s["label"] == "sign")
+    rows, info = [], []
     for line in s["lines"]:
-        if line.startswith(("IMAGE", "MINIO", "REQUEST", "RESULT", "CONTAINER")):
-            print(line)
-    print()
+        if line.startswith("REQUEST "):
+            parts = line.split()
+            v = kv(line)
+            rows.append([parts[1], f"`{parts[2]}`", v["signed"], v["range"],
+                         v["sent_range"], int(v["status"]), int(v["bytes"]),
+                         line.split("content_range=")[1]])
+        elif line.startswith(("IMAGE", "MINIO", "CONTAINER")):
+            key, _, rest = line.partition(" ")
+            info.append([key.capitalize(), rest])
+        elif line.startswith("RESULT s3sign"):
+            result = dict(re.findall(r"(\w+)=(\S+)", line))
+    table(["Item", "Value"], info)
+    table(["Method", "Path", "Signed", "Range signed", "Range sent", "Status", "Bytes",
+           "Content-Range"], rows)
+    table(["Check", "Result"], [[k, v] for k, v in result.items()])
 
 
 def t_depcost(sections):
@@ -521,10 +560,12 @@ def t_depcost(sections):
                      f"{sizes[v]['stripped'] / 1e6:.2f}"])
     table(["Binary", "Crates, Linux x86-64", "Crates, every target", "Clean release build (s)",
            "Binary (MB)", "Stripped (MB)"], rows)
+    info = []
     for l in lines:
         if l.startswith(("TOOLS", "AWSLC", "RING", "RUNS", "RUST")):
-            print(l)
-    print()
+            key, _, rest = l.partition(" ")
+            info.append([key, rest])
+    table(["Item", "Value"], info)
 
 
 def t_licenses(sections):
@@ -537,7 +578,7 @@ def t_licenses(sections):
             if m:
                 by_license.setdefault(m.group(2), []).append(m.group(1))
         tree = {l.split()[2] for l in lines if l.startswith(f"TREE variant={v} ")}
-        print(f"Licenses of the packages of `{v}` (cargo metadata; those built for Linux "
+        say(f"Licenses of the packages of `{v}` (cargo metadata; those built for Linux "
               f"x86-64 in bold):")
         print()
         rows = []
@@ -567,7 +608,7 @@ def t_budget(sections):
         ["lasR, warm-ups included", "", f"{lasr / 1e9:.2f}", "GDAL's statistics"],
         ["Total", "", f"{(fetcher + pdal * one + lasr) / 1e9:.2f}", ""],
     ]
-    print(f"One pass of the fetcher: {one:,.0f} bytes, metadata included.")
+    say(f"One pass of the fetcher: {one:,.0f} bytes, metadata included.")
     print()
     table(["Program", "Runs", "GB downloaded", "How"], rows)
 

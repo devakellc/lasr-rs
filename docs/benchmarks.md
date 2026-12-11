@@ -698,3 +698,669 @@ and the checks of lasR and PDAL, from the same directory:
 taskset -c 0,2,6,8 Rscript lasr/check.R $REF/rlib $F
 pdal info --stats $F
 ```
+
+## P0-6: the remote stack
+
+Measured on 2026-12-11 in one run of `spikes/run_p06.sh` from commit
+`82ae513`, 17:42 to 19:57. Its last part, the cost of the dependency,
+stopped on an error of its script at its start (the first `depcost`
+section of the log); it ran again from commit `e021978`, which fixes the
+script, at 20:04 (the second). The output is committed as
+[spikes/results/p0-6.log](../spikes/results/p0-6.log); every number below
+is computed from it by `spikes/tables_p06.py`:
+`python3 spikes/tables_p06.py spikes/results/p0-6.log NAME` prints table
+`NAME`. The `dirty=1` of the log is the log itself, written during the
+run. One change was made to the log after the run: GDAL's network
+statistics, which list every file and ran to 2.6 MB, were shortened to
+their totals and a summary per kind of file by `spikes/gdal_stats.py`,
+which `run_p06.sh` now applies itself; every other line is as written.
+The programs are in [spikes](../spikes/Cargo.toml), as for P0-4 and
+P0-5.
+
+### Host and network
+
+The machine of P0-4 and P0-5, as shared as then, though quieter during
+this run: the load average stayed between 0.6 and 5.3 during the sweep
+(table `loads`).
+Every program ran on the 16 efficiency cores, logical CPUs 16 to 31
+(`taskset -c 16-31`), which were busy 0 to 8 % before each run, and at
+niceness 10, which the run inherited from the session that started it.
+
+The machine reaches the internet over 2.5 Gb/s Ethernet behind a router.
+The endpoint, `s3-us-west-2.amazonaws.com`, is far from it: a TCP
+connection takes one round trip of about 0.26 s, the TLS handshake one
+more, and the first answer on a new connection comes 0.28 s after the
+handshake. S3 answers over HTTP/1.1 only. Table `link`:
+
+5 requests of ept.json with curl, seconds, median (lowest to highest):
+
+| Step | Seconds |
+|---|---|
+| TCP connection | 0.257 (0.256 to 0.258) |
+| TLS handshake | 0.261 (0.260 to 0.268) |
+| Request to first byte | 0.278 (0.275 to 0.287) |
+
+What limits the throughput between the endpoint and this host was not
+measured apart; at 64 connections the run did not reach a plateau
+(below).
+
+### Data and query
+
+| | |
+|---|---|
+| Dataset | USGS 3DEP `AZ_BrawleyRillito_TL_2018`, `https://s3-us-west-2.amazonaws.com/usgs-lidar-public/AZ_BrawleyRillito_TL_2018/ept.json`: EPT 1.1.0, `laszip` tiles, JSON hierarchy, 2,012,169,181 points, span 128, EPSG:3857 |
+| Cube (`bounds`) | X −12,468,418 to −12,358,244, Y 3,703,535 to 3,813,709, Z −53,762 to 56,412 |
+| Query | The rectangle of lasR's EPT benchmark (`benchmarks/ept/ept_parallel_acquisition.R` on lasR's branch `benchmark-ept-acqusition`): X −12,416,511.5 to −12,410,150.5, Y 3,755,441.5 to 3,761,802.5, 6,361 m by 6,361 m (10,000 acres) centred in `boundsConforming`; no bound in Z |
+| Answer | 58,636,837 points inside the rectangle, edges included |
+| Tiles | 1,592 touch the rectangle, depths 0 to 11, 390,893,192 bytes, 61,437,980 points; LAS 1.2, point format 1 with one extra byte (29-byte records), scale 0.001 |
+| Hierarchy | 9 files, 53,858 bytes: the root file and 8 of the 279 files its depth-6 keys point to |
+
+### What runs
+
+**The fetcher**, `spikes/src/bin/ept_fetch.rs` with `spikes/src/ept.rs`
+and `spikes/src/remote.rs`:
+
+- one `ureq` 3.6.0 agent, default features off and `rustls` on (rustls
+  0.23.48 with aws-lc-rs 1.19.0 and the roots of `webpki-roots`), shared by
+  N worker threads. Its idle pool holds 2N connections per host; it has the
+  timeouts of IO-8 (name resolution and connection 10 s, idle read 30 s);
+  it sends no `Accept-Encoding`; the program inspects the status codes.
+  The User-Agent is `ureq`'s own, `ureq/3.6.0`;
+- `ept.json`, then the hierarchy in rounds. Each file is read whole; every
+  key is a node, with no assumption that its parent or the root tile exists
+  (IO-39); a node is kept when its cube touches the rectangle in X and Y,
+  edges included (the closed test of IO-34); a count of −1 puts its file in
+  the next round, a count of 0 is skipped. The files of a round are fetched
+  concurrently by the same N workers;
+- the tiles in key order: each worker takes the next tile, GETs it whole
+  (IO-40) and reads its body to the end, so that the connection goes back
+  to the pool;
+- retries as IO-9: up to 5, transient failures only, back-off 0.2 s × 2^k
+  times a random factor from 0.5 to 1.5. The run stops after 20 answers 429
+  or 503;
+- counted per run: requests and bytes of `ept.json`, of hierarchy files and
+  of tiles apart; answers per status; retries; answers that carry
+  `Connection: close`; connections opened and the time to open them, by
+  wrapping `ureq`'s default connector, which its pool calls only when it
+  has no idle connection to give; name resolutions and their time, by
+  wrapping its resolver; the time of each request to its headers and to the
+  end of its body; the CPU time of the process;
+- **with decoding** (`--decode 16`), each body goes through a channel to a
+  rayon pool of 16 threads, which decodes the whole tile, all attributes,
+  with the sequential decompressor of `laz` 0.14.0 and counts the points
+  inside the rectangle, edges included, with coordinates computed as LASlib
+  and PDAL compute them (`scale × stored + offset` in `f64`). The bytes
+  received and not yet decoded are limited to 512 MiB as IO-14 says: a
+  worker waits before its next request while the limit is reached. Their
+  peak is recorded.
+
+Every run is checked: 1,592 tiles, each answered 200 with the length its
+`Content-Length` announced, each a LAS file whose header holds the point
+count the hierarchy gives; with decoding, also 61,437,980 points decoded
+and 58,636,837 inside. A run that fails a check stops the series.
+
+**PDAL** 2.9.0 runs the pipeline of lasR's benchmark
+(`benchmarks/ept/ept_pdal_compare.sh` on the same branch): `readers.ept`
+with the rectangle as `bounds` and `requests` 4 or 16, then
+`filters.stats`. The count of `filters.stats` is checked. PDAL picks its
+stream mode for this pipeline by itself.
+
+**lasR** runs `spikes/lasr/ept.R`: `reader_rectangles(...) + summarise()`
+as in lasR's benchmark, after its warm-up (`reader(depth = 0) +
+summarise()`, the root tile), checked on `npoints`:
+
+- the reference, 0.23.0 at `d106d8a45ef7`, with `exec()`'s default
+  strategy, `concurrent_points(half_cores())`, 15 threads here. Its EPT
+  reader reads one tile at a time through GDAL's `/vsicurl/`;
+- the branch `parallel-ept-acquisition` at `67b1cb14` (lasR 0.22.0), built
+  from `git archive` into its own private library, with
+  `concurrent_files(16)`. Its EPT reader fetches each tile whole into
+  memory, up to 4 tiles ahead (`LASR_EPT_PREFETCH`).
+
+GDAL counts the HEAD and GET requests and the bytes of its process and
+prints them when R exits (`CPL_VSIL_SHOW_NETWORK_STATS=YES`); the
+requests of a run are those of its process minus those of a process that
+runs the warm-up alone. In a test on a small rectangle, GDAL's debug log
+(`CPL_DEBUG` and `CPL_LOG`) held a size request for every tile but no line
+for their downloads, so it is not used.
+
+**Rounds.** The sweep has 3 rounds. Each runs once: the fetcher fetching
+only at 1, 2, 4, 8, 16, 32 and 64 connections, decoding at 16 and 64
+connections, and, in the first two rounds, PDAL at 4 and 16. The order
+turns by three places from one round to the next. A check run, decoding at
+16 connections, comes first. lasR runs once per build after the sweep: the
+reference takes 61 minutes.
+
+**Download.** One pass over the query is 390,893,192 bytes of tiles and
+56,377 bytes of metadata. The run made 28 passes with the fetcher, 4 with
+PDAL and 2 with lasR, table `budget`:
+
+One pass of the fetcher: 390,949,569 bytes, metadata included.
+
+| Program | Runs | GB downloaded | How |
+|---|---|---|---|
+| Fetcher | 28 | 10.95 | counted |
+| PDAL | 4 | 1.56 | one pass each, estimated |
+| lasR, warm-ups included |  | 0.96 | GDAL's statistics |
+| Total |  | 13.47 |  |
+
+With the tests before the run (one pass and a few small rectangles, about
+0.42 GB) and the two MinIO images pulled (one of them by mistake, removed
+at once), this work package downloaded about 14 GB.
+
+### Correctness
+
+From table `check`:
+
+- The fetcher selects 1,592 tiles, decodes their 61,437,980 points and
+  finds **58,636,837 inside the rectangle, edges included**: lasR's
+  number. 49 of them lie on the west or south edge, none on the east or
+  north edge, so a half-open test that keeps the west and south edges
+  gives the same count.
+- All 28 runs of the fetcher passed their checks; the 7 that decoded found
+  58,636,837 points each. The 4 runs of PDAL and the 2 runs of lasR
+  returned 58,636,837 points.
+- The walk read every key of every hierarchy file it loaded (2,351 keys),
+  with no assumption about parents; the root file of this dataset has a
+  root tile, so the case without one is covered only by the unit test of
+  `spikes/src/ept.rs`.
+
+### Results
+
+Fetching only, per number of connections; the rate is the tile bytes over
+the time of the tile phase, which starts after the hierarchy (about 2 s);
+medians of the rounds (lowest to highest round), table `fetch`:
+
+| Connections | Rounds | MB/s of tiles | Tile phase (s) | Whole run (s) | Connections opened | Requests per run | Retries, all rounds | 429 and 503, all rounds | Answers with `Connection: close` | Answers, all rounds | CPU (s) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 3 | 0.81 (0.71 to 0.81) | 484.0 (482.1 to 549.8) | 487.4 (485.5 to 553.2) | 17 (17 to 17) | 1602 | 0 | 0 | 16 (16 to 16) | 200: 4806 | 1.5 |
+| 2 | 3 | 1.61 (1.37 to 1.63) | 242.4 (239.8 to 285.5) | 244.9 (242.3 to 288.0) | 17 (17 to 17) | 1602 | 0 | 0 | 15 (15 to 15) | 200: 4806 | 1.5 |
+| 4 | 3 | 3.21 (2.94 to 3.22) | 121.7 (121.5 to 133.1) | 123.8 (123.7 to 135.3) | 19 (19 to 19) | 1602 | 0 | 0 | 15 (15 to 15) | 200: 4806 | 1.5 |
+| 8 | 3 | 6.39 (6.19 to 6.44) | 61.2 (60.7 to 63.2) | 63.1 (62.7 to 65.1) | 21 (19 to 22) | 1602 | 0 | 0 | 15 (14 to 15) | 200: 4806 | 1.4 |
+| 16 | 3 | 12.57 (12.55 to 12.70) | 31.1 (30.8 to 31.1) | 33.0 (32.7 to 33.1) | 24 (24 to 24) | 1602 | 0 | 0 | 11 (11 to 12) | 200: 4806 | 1.2 |
+| 32 | 3 | 24.85 (24.79 to 24.89) | 15.7 (15.7 to 15.8) | 17.7 (17.6 to 17.7) | 32 (32 to 32) | 1602 | 0 | 0 | 0 (0 to 0) | 200: 4806 | 1.2 |
+| 64 | 3 | 41.77 (39.16 to 43.19) | 9.4 (9.1 to 10.0) | 11.3 (11.0 to 11.9) | 64 (64 to 64) | 1602 | 0 | 0 | 0 (0 to 0) | 200: 4806 | 1.1 |
+
+The rate at twice the connections over the rate in the same round, and
+the rate over N times the rate at one connection in the same round
+(table `steps`):
+
+| Connections | Rate ratio, same round | Rate over N times the rate at 1 |
+|---|---|---|
+| 1 to 2 | 1.99 (1.93 to 2.02) | 0.99 (0.96 to 1.01) |
+| 2 to 4 | 1.99 (1.97 to 2.15) | 1.00 (0.99 to 1.03) |
+| 4 to 8 | 2.00 (1.99 to 2.11) | 1.00 (0.98 to 1.09) |
+| 8 to 16 | 1.99 (1.95 to 2.03) | 0.98 (0.97 to 1.11) |
+| 16 to 32 | 1.97 (1.96 to 1.98) | 0.96 (0.96 to 1.09) |
+| 32 to 64 | 1.69 (1.57 to 1.74) | 0.84 (0.75 to 0.92) |
+
+Per tile request, seconds, median over the rounds of each quantile; the
+maximum over all rounds:
+
+| Connections | To headers, p50 | Whole, p50 | p90 | p99 | Max | Opening a connection (s) | Name resolution per request (ms) | Last request issued / tile phase (s) |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 0.283 | 0.286 | 0.297 | 1.308 | 1.88 | 0.520 | 3.14 | 483.5 / 484.0 |
+| 2 | 0.283 | 0.286 | 0.300 | 1.126 | 1.96 | 0.521 | 2.74 | 242.1 / 242.4 |
+| 4 | 0.282 | 0.286 | 0.299 | 0.818 | 1.91 | 0.520 | 2.46 | 121.1 / 121.7 |
+| 8 | 0.282 | 0.285 | 0.298 | 0.794 | 1.90 | 0.519 | 2.27 | 60.3 / 61.2 |
+| 16 | 0.281 | 0.285 | 0.293 | 0.802 | 1.84 | 0.519 | 1.99 | 29.9 / 31.1 |
+| 32 | 0.281 | 0.284 | 0.295 | 1.060 | 2.08 | 0.525 | 1.80 | 15.4 / 15.7 |
+| 64 | 0.281 | 0.286 | 0.541 | 1.573 | 2.98 | 0.540 | 1.65 | 9.1 / 9.4 |
+
+The last column is when the last tile request was issued and when the tile
+phase ended: the tail after the last request is one request long.
+
+Fetching while decoding on 16 threads, against fetching only in the same
+round; points per second are the 58,636,837 points over the wall time of
+the run (table `decode`):
+
+| Connections | Rounds | Wall (s) | M points/s | MB/s of tiles | Tile phase over fetch only, same round | Peak bytes waiting (MB) | Waits on the 512 MiB limit | CPU (s) | Peak memory (MiB) |
+|---|---|---|---|---|---|---|---|---|---|
+| 16 | 3 | 33.3 (33.2 to 35.0) | 1.76 (1.67 to 1.77) | 12.5 (11.8 to 12.5) | 1.02 (1.01 to 1.06) | 2.6 | 0 | 21.8 (21.7 to 23.1) | 79 |
+| 64 | 3 | 11.3 (11.1 to 11.7) | 5.17 (5.01 to 5.30) | 41.5 (40.0 to 42.9) | 0.98 (0.97 to 1.04) | 5.9 | 0 | 21.8 (21.8 to 22.7) | 138 |
+| 16 (check run) | 1 | 39.4 | 1.49 | 10.4 |  | 2.1 | 0 | 21.6 | 75 |
+
+PDAL and the fetcher (table `baselines`):
+
+Process wall time, seconds; PDAL's time over the fetcher's in the same
+round, fetching only and decoding, at the same number of connections:
+
+| Program | Runs | Wall (s) | M points/s | CPU (s) | Peak memory (MiB) | Over fetch only | Over decoding |
+|---|---|---|---|---|---|---|---|
+| PDAL `requests` 4 | 2 | 268.3 (267.9 to 268.7) | 0.22 (0.22 to 0.22) | 319.5 (319.1 to 319.9) | 125 | 2.07 (1.99 to 2.16) |  |
+| PDAL `requests` 16 | 2 | 182.2 (181.3 to 183.0) | 0.32 (0.32 to 0.32) | 323.8 (322.8 to 324.9) | 319 | 5.55 (5.55 to 5.55) | 5.35 (5.23 to 5.47) |
+| fetcher, fetch only, 4 connections | 3 | 123.8 (123.7 to 135.2) | 0.47 (0.43 to 0.47) | 1.5 (1.4 to 1.5) | 12 |  |  |
+| fetcher, fetch only, 16 connections | 3 | 33.0 (32.7 to 33.1) | 1.78 (1.77 to 1.79) | 1.3 (1.2 to 1.3) | 27 |  |  |
+| fetcher, fetch only, 64 connections | 3 | 11.3 (11.0 to 11.9) | 5.21 (4.93 to 5.35) | 1.1 (1.1 to 1.2) | 89 |  |  |
+| fetcher, decoding, 16 connections | 3 | 33.3 (33.2 to 35.0) | 1.76 (1.67 to 1.77) | 21.8 (21.7 to 23.1) | 79 |  |  |
+| fetcher, decoding, 64 connections | 3 | 11.3 (11.1 to 11.7) | 5.17 (5.01 to 5.30) | 21.8 (21.8 to 22.7) | 138 |  |  |
+
+PDAL used about 320 s of CPU time at both settings. In a sample of 3 s
+during its second run at 16 requests (`top -H`, not in the log), its main
+thread was busy 100 % of the time and each worker 2 to 5 %.
+
+lasR (table `lasr`):
+
+Requests and bytes of the run: those of its process minus those of a process
+that runs the warm-up alone:
+
+| lasR | `exec()` (s) | Process (s) | M points/s | Points | CPU (s) | GET | HEAD | MB downloaded | Of which tiles (MB) | Tiles with more than one GET | Hierarchy files | Peak memory (MiB) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| lasR 0.23.0, reference, default strategy | 3662.4 | 3668.4 | 0.02 | 58,636,837 | 371.9 | 9698 | 1599 | 390.9 | 390.9 | 1586 | 9 | 232 |
+| lasR 0.22.0, `parallel-ept-acquisition`, `concurrent_files(16)` | 154.7 | 201.6 | 0.38 | 58,636,837 | 272.3 | 2520 | 2161 | 566.8 | 565.7 | 487 | 282 | 507 |
+
+GET requests per file, for the whole process, warm-up included, as requests:
+files with that number of requests:
+
+| lasR | Files | Number | GET per file | Bytes |
+|---|---|---|---|---|
+| lasR 0.23.0, reference, default strategy | hierarchy | 9 | 1: 9 | 53,858 |
+| lasR 0.23.0, reference, default strategy | `ept.json` | 1 | 1: 1 | 2,519 |
+| lasR 0.23.0, reference, default strategy | tiles | 1592 | 1: 6, 2: 10, 3: 11, 4: 9, 5: 374, 6: 556, 7: 617, 8: 9 | 390,893,192 |
+| lasR 0.22.0, `parallel-ept-acquisition`, `concurrent_files(16)` | hierarchy | 282 | 1: 282 | 1,161,032 |
+| lasR 0.22.0, `parallel-ept-acquisition`, `concurrent_files(16)` | `ept.json` | 1 | 1: 1 | 2,519 |
+| lasR 0.22.0, `parallel-ept-acquisition`, `concurrent_files(16)` | tiles | 1592 | 1: 1105, 2: 380, 3: 66, 4: 33, 5: 3, 6: 5 | 565,652,536 |
+
+Tiles and bytes per point (table `sizes`):
+
+1592 tiles, 390,893,192 bytes, 61,437,980 points: 6.362 bytes per point
+Tile sizes (kB): min 2.7, p10 117, p25 146, median 230, p75 336, p90 394,
+p99 510, max 708; mean 246
+Tiles above 8 MiB: 0; above 1 MB: 0
+
+| Depth | Tiles | Points | Bytes | Bytes per point | Median tile (kB) |
+|---|---|---|---|---|---|
+| 0 | 1 | 1,178 | 20,544 | 17.44 | 21 |
+| 1 | 6 | 4,853 | 82,359 | 16.97 | 10 |
+| 2 | 6 | 15,129 | 218,680 | 14.45 | 30 |
+| 3 | 6 | 50,762 | 654,833 | 12.90 | 88 |
+| 4 | 6 | 60,475 | 754,372 | 12.47 | 89 |
+| 5 | 4 | 31,955 | 400,676 | 12.54 | 94 |
+| 6 | 8 | 152,708 | 1,485,691 | 9.73 | 197 |
+| 7 | 23 | 431,377 | 4,219,951 | 9.78 | 160 |
+| 8 | 73 | 1,892,133 | 16,507,445 | 8.72 | 245 |
+| 9 | 182 | 7,286,263 | 54,489,764 | 7.48 | 293 |
+| 10 | 574 | 32,566,698 | 194,576,258 | 5.97 | 340 |
+| 11 | 703 | 18,944,449 | 117,482,619 | 6.20 | 152 |
+
+Hierarchy files: 9, 53,858 bytes
+
+### QR-4 on the real data
+
+The rectangle split into 2 by 2, 4 by 4 and 8 by 8 chunks, read as
+separate chunks with no cache shared between them: how many tiles would be
+fetched more than once, computed from the hierarchy and the tile sizes of
+the check run (table `qr4`). The last column is what IO-12 would keep
+with the chunks processed row by row, each shared tile kept from the first
+chunk that needs it to the last:
+
+One pass: 1592 tiles, 390.9 MB. Chunks are the parts of the rectangle,
+without buffer; a tile is needed by a chunk when its cube touches it (the
+closed test).
+
+| Chunks | Tiles needed | Fetches without a shared cache | Fetches beyond the first | Their MB | Share of the bytes needed | Tiles needed by several chunks | Their MB | Peak MB kept, row order (IO-12) |
+|---|---|---|---|---|---|---|---|---|
+| 1 by 1 | 1592 | 1592 | 0 | 0.0 | 0.0 % | 0 | 0.0 | 0.0 |
+| 2 by 2 | 1592 | 1753 | 161 | 27.2 | 7.0 % | 103 | 23.0 | 23.0 |
+| 4 by 4 | 1592 | 1986 | 394 | 59.0 | 15.1 % | 180 | 42.9 | 23.0 |
+| 8 by 8 | 1592 | 2817 | 1225 | 181.2 | 46.4 % | 399 | 102.6 | 25.9 |
+
+| Chunks | Tiles needed by every chunk | Their depths | Tiles needed by several chunks, per depth |
+|---|---|---|---|
+| 2 by 2 | 29 | 0, 1, 2, 3, 4, 5 | 0: 1, 1: 6, 2: 6, 3: 6, 4: 6, 5: 4, 6: 4, 7: 7, 8: 12, 9: 14, 10: 27, 11: 10 |
+| 4 by 4 | 1 | 0 | 0: 1, 1: 6, 2: 6, 3: 6, 4: 6, 5: 4, 6: 4, 7: 13, 8: 26, 9: 32, 10: 53, 11: 23 |
+| 8 by 8 | 1 | 0 | 0: 1, 1: 6, 2: 6, 3: 6, 4: 6, 5: 4, 6: 8, 7: 21, 8: 52, 9: 79, 10: 137, 11: 73 |
+
+The rectangle is centred on the centre of the EPT cube (X −12,413,331, Y
+3,758,622), so the central lines of the splits lie exactly on edges of cubes
+of every depth, and the closed test gives the tiles on both sides of such a
+line to the chunks of both sides: at 2 by 2 the 29 tiles of depths 0 to 5
+are needed by all four chunks; at 4 by 4 and 8 by 8, only the root tile is
+needed by every chunk.
+
+### Request signing
+
+`spikes/src/sigv4.rs` implements SHA-256, HMAC-SHA256 and Signature
+Version 4 without a crypto crate, as IO-18 says. Its unit tests check them
+against published vectors: SHA-256 against the examples of FIPS 180-2 (the
+empty message, `abc`, the 448- and 896-bit messages, a million `a`) and
+against itself fed in pieces; HMAC against RFC 4231 cases 1 to 4, 6 and
+7; Signature Version 4 against the four examples of the S3 API reference
+(GET object with a `Range` header, PUT object, GET bucket lifecycle, list
+objects; their canonical request and string to sign too for the first)
+and three cases of the AWS Signature Version 4 test suite (`get-vanilla`,
+`get-vanilla-query-order-key-case`, `post-x-www-form-urlencoded`, as
+shipped in `aws-sdk-ruby`). The S3 examples were also recomputed with
+Python's `hashlib` and `hmac`.
+
+`spikes/src/bin/s3_sign.rs` then runs against MinIO in a container: it
+creates a private bucket and a 1 MiB object with signed PUTs, and reads
+the bytes 100,000 to 165,535 back. MinIO's own images are no longer
+published on Docker Hub or quay.io (both refused the pull); the image is
+`bitnamilegacy/minio`, MinIO built by Bitnami (table `sign`):
+
+| Item | Value |
+|---|---|
+| Image | bitnamilegacy/minio@sha256:451fe6858cb770cc9d0e77ba811ce287420f781c7c1b806a386f6896471a349c |
+| Minio | minio version DEVELOPMENT.2025-05-24T17-08-30Z (commit-id=ecde75f9112f8410cb6cacb4b76193f1475b587e) |
+| Container | removed |
+
+| Method | Path | Signed | Range signed | Range sent | Status | Bytes | Content-Range |
+|---|---|---|---|---|---|---|---|
+| PUT | `/p06-private` | true | - | - | 200 | 0 | - |
+| PUT | `/p06-private/object.bin` | true | - | - | 200 | 0 | - |
+| GET | `/p06-private/object.bin` | false | bytes=100000-165535 | bytes=100000-165535 | 403 | 333 | - |
+| GET | `/p06-private/object.bin` | true | bytes=100000-165535 | bytes=100000-165535 | 206 | 65536 | bytes 100000-165535/1048576 |
+| GET | `/p06-private/object.bin` | true | bytes=100000-165535 | bytes=100000-165535 | 403 | 441 | - |
+| GET | `/p06-private/object.bin` | true | bytes=100000-165535 | bytes=0-65535 | 403 | 441 | - |
+| GET | `/p06-private/object.bin` | true | - | - | 200 | 1048576 | - |
+
+| Check | Result |
+|---|---|
+| bucket | 200 |
+| object | 200 |
+| unsigned | 403:AccessDenied |
+| signed | 206:65536 |
+| signed_bytes_equal | true |
+| wrong_secret | 403:SignatureDoesNotMatch |
+| range_changed | 403:SignatureDoesNotMatch |
+| whole | 200:1048576 |
+| empty_payload | true |
+| ok | true |
+
+The unsigned GET is refused (403 `AccessDenied`); the signed GET with a
+`Range` header answers **206 with the 65,536 bytes of the range**, equal
+to the object's; a wrong secret, and a range changed after signing, are
+refused (403 `SignatureDoesNotMatch`), which shows that the range is
+signed. The container was removed after the run.
+
+### The cost of the dependency
+
+`spikes/depcost.sh` makes three minimal binaries under
+`spikes/target/p06-depcost`: `base`, with no dependency; `ureq`, which
+GETs a URL with `ureq` 3.6.0, default features off, `rustls` on, as the
+fetcher does; `ureq-ring`, the same with `ureq`'s `rustls-no-provider` and
+`rustls-webpki-roots` and rustls with *ring*, for comparison. Crates are
+the packages of `cargo tree` for normal and build dependencies; the
+builds are clean release builds with every CPU of the machine, three
+rounds interleaved (table `depcost`):
+
+| Binary | Crates, Linux x86-64 | Crates, every target | Clean release build (s) | Binary (MB) | Stripped (MB) |
+|---|---|---|---|---|---|
+| base | 0 | 0 | 0.1 (0.1 to 0.1) | 0.45 | 0.34 |
+| ureq | 29 | 32 | 13.1 (12.6 to 13.8) | 5.47 | 4.63 |
+| ureq-ring | 25 | 36 | 7.2 (6.7 to 7.5) | 3.26 | 2.53 |
+
+| Item | Value |
+|---|---|
+| RUST | rustc 1.100.1 (20ddd0171 2026-11-25) cargo 1.100.1 (3acc79c0c 2026-11-05) |
+| TOOLS | gcc=13.3.0 cc=/usr/bin/cc cmake=/usr/bin/cmake nasm=none clang=none go=none perl=/usr/bin/perl |
+| RUNS | variant=base output=87 |
+| RUNS | variant=ureq output=200:OK:2519 |
+| RUNS | variant=ureq-ring output=200:OK:2519 |
+| AWSLC | builder=CC objects=393 |
+| RING | objects=30 |
+
+**The crypto provider.** `ureq`'s `rustls` feature is `rustls-no-provider`,
+`_aws-lc-rs` and `rustls-webpki-roots`: it builds **aws-lc-rs**, whose
+`aws-lc-sys` compiles AWS-LC, a C library with assembly. Here it needed a
+C compiler only: its build script reported the `cc` builder, not CMake,
+and GCC 13.3.0 compiled 393 objects, assembly files among them
+through the same compiler. CMake was installed but not used; NASM, Clang,
+Go and Perl were not needed. The documentation of aws-lc-rs 1.19.0
+(`README.md`, and its user guide,
+<https://aws.github.io/aws-lc-rs/requirements/>) says, for builds without
+FIPS:
+
+- macOS: a C compiler, the Command Line Tools for Xcode; CMake, Go and
+  bindgen never;
+- Windows x86-64: a C compiler (MSVC, or Clang) and NASM; CMake only for
+  FIPS. NASM can be replaced by prebuilt objects that the crate ships, used
+  when NASM is absent and the `prebuilt-nasm` feature is on. rustls's
+  `aws-lc-rs` feature turns that feature on, so with `ureq` a C compiler
+  is enough.
+
+This is the native code that decision D5 allows. *ring*, the alternative
+provider, also compiles C and assembly with the C compiler (30
+objects).
+
+**Licenses** (table `licenses`):
+
+Licenses of the packages of `ureq` (cargo metadata; those built for Linux
+x86-64 in bold):
+
+| License | Packages |
+|---|---|
+| Apache-2.0 AND ISC | ring |
+| Apache-2.0 OR ISC OR MIT | **rustls** |
+| Apache-2.0 OR MIT | **zeroize** |
+| Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | wasi |
+| BSD-3-Clause | **subtle** |
+| CC0-1.0 OR MIT-0 OR Apache-2.0 | **dunce** |
+| CDLA-Permissive-2.0 | **webpki-roots** |
+| ISC | **rustls-webpki**, **untrusted** |
+| ISC AND (Apache-2.0 OR ISC) | **aws-lc-rs** |
+| ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | **aws-lc-sys** |
+| MIT | **bytes**, **fs_extra** |
+| MIT OR Apache-2.0 | **base64**, **cc**, cfg-if, **cmake**, **find-msvc-tools**, getrandom, getrandom, **http**, **httparse**, **itoa**, **jobserver**, **libc**, **log**, **once_cell**, **percent-encoding**, **pkg-config**, **rustls-pki-types**, **shlex**, **ureq-proto**, **ureq**, **utf8-zero**, windows-sys, windows-targets, windows_aarch64_gnullvm, windows_aarch64_msvc, windows_i686_gnu, windows_i686_gnullvm, windows_i686_msvc, windows_x86_64_gnu, windows_x86_64_gnullvm, windows_x86_64_msvc |
+| MIT OR Apache-2.0 OR LGPL-2.1-or-later | r-efi |
+
+Licenses of the packages of `ureq-ring` (cargo metadata; those built for
+Linux x86-64 in bold):
+
+| License | Packages |
+|---|---|
+| Apache-2.0 AND ISC | **ring** |
+| Apache-2.0 OR ISC OR MIT | **rustls** |
+| Apache-2.0 OR MIT | **zeroize** |
+| Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | wasi |
+| BSD-3-Clause | **subtle** |
+| CDLA-Permissive-2.0 | **webpki-roots** |
+| ISC | **rustls-webpki**, **untrusted** |
+| MIT | **bytes** |
+| MIT OR Apache-2.0 | **base64**, **cc**, **cfg-if**, **find-msvc-tools**, **getrandom**, **http**, **httparse**, **itoa**, **libc**, **log**, **once_cell**, **percent-encoding**, **rustls-pki-types**, **shlex**, **ureq-proto**, **ureq**, **utf8-zero**, windows-sys, windows-targets, windows_aarch64_gnullvm, windows_aarch64_msvc, windows_i686_gnu, windows_i686_gnullvm, windows_i686_msvc, windows_x86_64_gnu, windows_x86_64_gnullvm, windows_x86_64_msvc |
+
+All are compatible with GPL-3: Apache-2.0, MIT, ISC, BSD-3-Clause and the
+alternatives offered as `OR`. AWS-LC's own `LICENSE` (in `aws-lc-sys`)
+states that its code derived from OpenSSL is under Apache-2.0, so no
+OpenSSL or SSLeay license remains. One is not a software license:
+**CDLA-Permissive-2.0**, of `webpki-roots`, the root certificates that
+IO-16 bundles. Its one condition is to make its text available with the
+data shared, a notice like MIT's; it puts no condition on results. The FSF
+has not classified it. I judged it compatible and added it to `deny.toml`
+with ISC and BSD-3-Clause, with a comment that says so;
+`cargo deny --manifest-path spikes/Cargo.toml check` passes.
+
+### What `ureq` does by default, against section 5.2
+
+The fetcher sets what it can; the engine will have to do the same. Read
+in the source of `ureq` 3.6.0 (`src/config.rs`, `src/run.rs`,
+`src/pool.rs`, `src/proxy.rs`, `src/body/mod.rs`, `src/tls/rustls.rs`)
+and seen in the runs:
+
+| Default of `ureq` 3.6.0 | Requirement | What the fetcher does |
+|---|---|---|
+| The idle pool keeps at most 3 connections per host and 10 in all (`max_idle_connections_per_host`, `max_idle_connections`): a connection that comes back beyond these is closed, so more than 3 concurrent requests to one host keep opening new connections | IO-7: at least the ceiling of IO-6 | Sets both to twice the workers |
+| No limit on connections: every request without an idle connection opens one | IO-6: the limit is the scheduler's | The number of workers is the limit |
+| No timeout of any kind | IO-8 | `timeout_resolve` and `timeout_connect` 10 s, `timeout_per_read` 30 s, which is an idle read timeout |
+| A 4xx or 5xx answer is returned as an error (`Error::StatusCode`) | IO-9, IO-15: the scheduler inspects status codes | `http_status_as_error(false)` |
+| With the default features, `Accept-Encoding: gzip` and transparent decoding | IO-15: no content encoding | Default features off; `accept_encoding("")` |
+| `read_to_vec` and `read_to_string` stop at 10 MB | IO-15: answers of any size | Reads with `as_reader()`, which has no limit |
+| Up to 10 redirects followed, for every request | IO-15: never for signed S3 requests | `max_redirects(0)` in the signing program |
+| Proxy from `ALL_PROXY`, else `HTTPS_PROXY`, else `HTTP_PROXY`, for every scheme; `NO_PROXY` honoured | IO-16: and never for the credential endpoints of IO-19 | Nothing (no proxy here); a per-request configuration without proxy would do for IO-19 |
+| Roots of `webpki-roots` only; `SSL_CERT_FILE` is not read | IO-16: plus `SSL_CERT_FILE` or `AWS_CA_BUNDLE` | Nothing. `TlsConfig` takes a list of roots (`RootCerts::Specific`) in place of the bundled ones, so the engine would pass the roots of `webpki-roots` and those of the bundle together |
+| The host name is resolved for every request, also when a pooled connection is then reused | Not required | Counted: 1.6 to 3.1 ms per request (table `requests`), 1 % of a request here |
+| Idle connections are dropped after 15 s | Fine for IO-7 | 60 s |
+| Connections opened are not counted; counting needs the `unversioned` transport API, outside `ureq`'s semver promise | IO-13 | Wraps the connector and the resolver of that API |
+
+### Outcomes
+
+These are the evidence, not decisions; the defaults belong to the
+specification (OQ-6).
+
+**Where the rate stops improving: not within 64 connections on this
+host.** From 1 to 32 connections each doubling doubled the rate (1.97 to
+2.00, medians of the per-round ratios): every tile request took about
+0.29 s whatever the number of connections, 0.28 s of it before the first
+byte, so N connections delivered about N × 0.8 MB/s. From 32 to 64 the
+rate grew 1.69 times (1.57 to 1.74 over the rounds), to 41.8 MB/s (39.2 to
+43.2), 5.2 million points per second. At 64 the 90th percentile of the
+request time rose from 0.30 to 0.54 s and the 99th from 1.06 to 1.57 s:
+requests began to wait somewhere, and where (this host's link, the path or
+S3) the run does not tell. No answer 429 or 503, no retry, no failed or
+reset connection in the 28 runs of the fetcher (44,856 requests); the 4
+runs at 16 connections with decoding, the setting of QR-5, all
+completed. S3 ended
+connections itself with `Connection: close`: 16 times per run at one
+connection, 11 at 16 connections and never at 32 and 64, which fits a
+limit of about 100 requests per connection (1,602 requests per run).
+
+**IO-6, start at 8, ceiling 32: low on this host.** 8 connections gave
+6.4 MB/s, 15 % of the 41.8 MB/s of 64; 32 gave 24.9 MB/s, 59 %. Here the
+transfer is bound by the time of a request, not by the bandwidth: what
+the rate depends on is the round-trip time and the size of the objects.
+lasR's results file reports the opposite on its host, a plateau at about
+4 concurrent fetches (PDAL 45 s at 4, 8 and 16 requests), so one fixed set
+of numbers cannot be right on both. On the adaptive rule, arithmetic from
+the measured request time, not a measurement: growing by one from 8 to 32
+takes 24 steps; if a step lasts about three request times (1 s) to see a
+change in the rate, the limit reaches 32 after about 24 s, by which time
+this query, at an average of about 20 connections, has fetched about
+370 MB of its 391 MB. Halving on throttling: no evidence, none was seen.
+The 64 of this package is a politeness limit, not something S3 imposed.
+
+**IO-10, merge gap 64 KiB, at most 8 MiB: no direct evidence.** EPT tiles
+are whole files, one request each, so there was nothing to merge. What the
+data shows: a request costs 0.28 s before its first byte, and the rest of
+a median tile (230 kB) arrives within about 3 ms after the headers. On
+this link a request that carries a few hundred kilobytes of unneeded gap
+still costs less than a second request; a 64 KiB gap is small against
+that. Nothing was learned about the 8 MiB maximum: the largest answer was
+0.71 MB.
+
+**IO-12, 256 MiB kept: high for this query, harmless.** With the query
+split in 2 by 2, 4 by 4 or 8 by 8 chunks processed row by row, the tiles
+needed by several chunks peak at 23.0, 23.0 and 25.9 MB held at once; all
+of them together are 23.0, 42.9 and 102.6 MB, the whole query 391 MB. The
+default is ten times what this query needs. The peak grows with the bytes
+of a row of chunks, so a much wider query would need more; this run gives
+no evidence there.
+
+**IO-14, 512 MiB waiting: never approached.** Decoding on 16 threads kept
+up with fetching: the bytes waiting peaked at 2.6 MB at 16 connections and
+5.9 MB at 64, the limit was never reached, and the tile phase took the time
+of fetching alone in the same round (1.02 and 0.98). Decoding all
+61.4 million points cost 21.8 s of CPU, about 2.8 million points per CPU
+second on these cores: 16 threads could decode about 45 million points
+per second, nine times the 5.2 million that 64 connections delivered. On
+this host the limit would matter only with a link about ten times faster
+or a much slower pipeline. No evidence that 512 MiB is too low.
+
+**IO-42, bytes per point of EPT tiles: 6.36 over the query**, from
+17.4 bytes per point for the root tile and 9.7 to 12.9 for depths 3 to 7
+down to 6.0 and 6.2 at depths 10 and 11, which hold 84 % of the points
+(table `sizes`; records of 29 bytes, so the compression is 4.6 to 1). An
+estimate from the tiles read first, the shallow ones in key order, would
+be two to three times too high for the deep tiles that hold the points;
+one per depth would not.
+
+**The fetcher against PDAL and lasR on this host.** At 16 connections the
+fetcher fetched and decoded the query in 33.3 s (1.76 million points per
+second); PDAL with `requests` 16 took 182.2 s, 5.35 times as long in the
+same rounds, and at `requests` 4 it took 268.3 s against 123.8 s for the
+fetcher fetching only at 4 connections. PDAL's time is not the network's: it
+used about 320 s of CPU at both settings and its main thread was busy all
+the time in the sample taken. lasR at the reference commit took 3,662 s (61
+minutes): it reads one tile at a time through GDAL, with 9,698 GET and 1,599
+HEAD requests (5 to 7 GETs for most tiles), and downloaded exactly the 390.9
+MB of the tiles. The branch `parallel-ept-acquisition` with
+`concurrent_files(16)` took 154.7 s in `exec()` (201.6 s for the process),
+4.6 times the fetcher's 33.3 s at 16 connections; it downloaded 566.8 MB:
+565.7 MB for tiles of 390.9 MB, 487 of them with more than one GET, and 282
+hierarchy files where the query needs 9. QR-5 asks for no more than lasR's
+best recorded time on the same host: here that is 154.7 s; the fetcher
+decoding at 16 connections took 33.3 s, and 11.3 s at 64.
+
+**Other findings.**
+
+- `ureq`'s defaults work against section 5.2 in the ways listed above; the
+  ones that would hurt silently are the pool of 3 idle connections per
+  host (IO-7), the absence of any timeout (IO-8), gzip with the default
+  features (IO-15), the 10 MB limit of `read_to_vec` (IO-15), and
+  redirects for signed requests (IO-15). Every one has a setting.
+- Counting connections (IO-13) needs `ureq`'s `unversioned` transport and
+  resolver API, which its semver promise does not cover.
+- Opening a connection costs 0.52 s here (TCP and TLS, two round trips);
+  with S3 closing connections every 100 requests or so, a run at one
+  connection spent 17 × 0.52 = 8.8 s opening connections, 2 % of it.
+- The selection of tiles and the count agree with lasR's number with the
+  closed test on X and Y; the half-open test of DM-21 that keeps the west
+  and south edges gives the same count here.
+
+### Not like for like
+
+- The fetcher's times in table `fetch` start at its first request; the
+  process times of table `baselines` differ from them by less than 10 ms.
+  PDAL's process times include its start. lasR's time is that of
+  `exec()`, after a warm-up, as in lasR's benchmark, that leaves
+  `ept.json` and the root hierarchy file in GDAL's cache.
+- PDAL's pipeline computes statistics on every dimension of every point;
+  the fetcher counts the points in the rectangle, and lasR's `summarise()`
+  computes counts and histograms.
+- The fetcher decodes every attribute of every tile, as PDAL does; it does
+  not build a point cloud, and lasR and PDAL do.
+- lasR's two builds differ by more than their EPT readers: the branch
+  `parallel-ept-acquisition` is based on lasR 0.22.0.
+- Every program ran on the 16 efficiency cores at niceness 10. PDAL's
+  main thread and lasR's would run faster on a performance core.
+- The bytes of PDAL were not counted: its HTTP client reads sockets with
+  `recv`, which the counters of `/proc` do not see. The budget assumes one
+  pass per run.
+- One network path, one time of day: at another distance from the bucket
+  the shape of table `fetch` changes (see IO-6 above).
+
+### Commands
+
+lasR at the reference commit is the library of P0-4 (above). The branch
+`parallel-ept-acquisition`, in its own private library:
+
+```sh
+REF=/home/alex/projects/lasr-rs-data/ref
+mkdir -p $REF/src/lasR-pea-67b1cb14 $REF/rlib-pea
+git -C ~/projects/lasR archive 67b1cb14 |
+    tar -x -C $REF/src/lasR-pea-67b1cb14
+R CMD INSTALL -l $REF/rlib-pea $REF/src/lasR-pea-67b1cb14
+```
+
+The MinIO image:
+
+```sh
+docker pull bitnamilegacy/minio:latest
+```
+
+The complete run (about 140 minutes, about 13 GB downloaded), then
+the tables:
+
+```sh
+spikes/run_p06.sh $REF/rlib $REF/rlib-pea > spikes/results/p0-6.log 2>&1
+python3 spikes/tables_p06.py spikes/results/p0-6.log all
+```
+
+`PARTS` selects some of the parts `setup`, `check`, `sweep`, `lasr`,
+`sign` and `depcost` (`setup` builds the programs); `REPS`, `PDAL_ROUNDS`
+and `CPUS` change the rounds and the CPUs. One run of the fetcher, from
+`spikes/`:
+
+```sh
+EPT=https://s3-us-west-2.amazonaws.com/usgs-lidar-public
+EPT=$EPT/AZ_BrawleyRillito_TL_2018/ept.json
+target/release/ept_fetch $EPT \
+    --rect -12416511.5,3755441.5,-12410150.5,3761802.5 \
+    --connections 16 --decode 16 --expect 58636837
+```
+
+The unit tests of the signer and of the hierarchy walk:
+
+```sh
+cargo test --manifest-path spikes/Cargo.toml --release
+```
