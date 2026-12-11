@@ -10,6 +10,9 @@ use std::ops::Range;
 use std::time::Instant;
 
 use laz::laszip::{ChunkTable, ChunkTableEntry};
+use laz::record::{
+    LayeredPointRecordDecompressor, RecordDecompressor, SequentialPointRecordDecompressor,
+};
 use laz::{DecompressionSelection, LasZipDecompressor, LazVlr};
 use rayon::prelude::*;
 
@@ -33,6 +36,16 @@ pub struct LazFile {
     /// Offset of the point data: where the 8-byte chunk table offset is.
     pub point_data: usize,
     pub chunks: Vec<Chunk>,
+}
+
+/// How a chunk is decoded.
+#[derive(Clone, Copy, Debug)]
+pub enum ChunkDecoder {
+    /// `laz::par_decompress_selective` on a table of one chunk.
+    OneChunkTable,
+    /// `laz::record::LayeredPointRecordDecompressor` (or the sequential one
+    /// for items before version 3) on a cursor over the chunk.
+    Records,
 }
 
 /// One LAZ chunk: its bytes in [`LazFile::data`] and its points.
@@ -160,13 +173,15 @@ impl LazFile {
             .expect("decompression failed");
     }
 
-    /// Decodes one chunk from memory into `out`, which holds its records.
+    /// Decodes one chunk from memory into `out`, which holds its records, with
+    /// `laz::par_decompress_selective` on a table of one chunk.
     pub fn decode_chunk(&self, chunk: &Chunk, selection: DecompressionSelection, out: &mut [u8]) {
         let entry = ChunkTableEntry {
             point_count: chunk.count as u64,
             byte_count: chunk.bytes.len() as u64,
         };
-        // A table of one chunk: `laz` decodes it on the calling thread.
+        // A table of one chunk: `laz` decodes it on the calling thread when
+        // that thread is in a rayon pool.
         laz::par_decompress_selective(
             &self.data[chunk.bytes.clone()],
             out,
@@ -177,9 +192,45 @@ impl LazFile {
         .expect("decompression failed");
     }
 
-    /// Decodes the whole file chunk by chunk on the current rayon pool, each
-    /// chunk into its part of `out` (IO-29).
-    pub fn decode_parallel(&self, selection: DecompressionSelection, out: &mut [u8]) {
+    /// The same with the public record decompressors of `laz`, on a cursor
+    /// over the bytes of the chunk: no rayon involved.
+    pub fn decode_chunk_records(
+        &self,
+        chunk: &Chunk,
+        selection: DecompressionSelection,
+        out: &mut [u8],
+    ) {
+        let input = Cursor::new(&self.data[chunk.bytes.clone()]);
+        let layered = self.vlr.items().iter().all(|item| item.version() >= 3);
+        let mut decompressor: Box<dyn RecordDecompressor<_>> = if layered {
+            Box::new(LayeredPointRecordDecompressor::new(input))
+        } else {
+            Box::new(SequentialPointRecordDecompressor::new(input))
+        };
+        decompressor
+            .set_fields_from(self.vlr.items())
+            .expect("unsupported LAZ items");
+        decompressor.set_selection(selection);
+        decompressor
+            .decompress_many(out)
+            .expect("decompression failed");
+    }
+
+    fn decode_chunk_with(
+        &self,
+        how: ChunkDecoder,
+        chunk: &Chunk,
+        selection: DecompressionSelection,
+        out: &mut [u8],
+    ) {
+        match how {
+            ChunkDecoder::OneChunkTable => self.decode_chunk(chunk, selection, out),
+            ChunkDecoder::Records => self.decode_chunk_records(chunk, selection, out),
+        }
+    }
+
+    /// Each chunk with its part of `out`, which holds the records of all.
+    fn jobs<'a>(&'a self, out: &'a mut [u8]) -> Vec<(&'a Chunk, &'a mut [u8])> {
         let mut jobs = Vec::with_capacity(self.chunks.len());
         let mut rest = out;
         for chunk in &self.chunks {
@@ -187,8 +238,32 @@ impl LazFile {
             jobs.push((chunk, head));
             rest = tail;
         }
-        jobs.into_par_iter()
-            .for_each(|(chunk, out)| self.decode_chunk(chunk, selection, out));
+        jobs
+    }
+
+    /// Decodes the whole file chunk by chunk on the current rayon pool, each
+    /// chunk into its part of `out` (IO-29).
+    pub fn decode_parallel(
+        &self,
+        how: ChunkDecoder,
+        selection: DecompressionSelection,
+        out: &mut [u8],
+    ) {
+        self.jobs(out)
+            .into_par_iter()
+            .for_each(|(chunk, out)| self.decode_chunk_with(how, chunk, selection, out));
+    }
+
+    /// Decodes the whole file chunk by chunk on the calling thread.
+    pub fn decode_loop(
+        &self,
+        how: ChunkDecoder,
+        selection: DecompressionSelection,
+        out: &mut [u8],
+    ) {
+        for (chunk, out) in self.jobs(out) {
+            self.decode_chunk_with(how, chunk, selection, out);
+        }
     }
 
     /// Decodes the whole file chunk by chunk on the current rayon pool and
@@ -536,6 +611,13 @@ impl std::fmt::Display for Checksum {
             classes.join(",")
         )
     }
+}
+
+/// FNV-1a of bytes, to compare decoded records.
+pub fn digest(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
 }
 
 /// The runs of one measurement, in seconds: wall time, time on a CPU of all

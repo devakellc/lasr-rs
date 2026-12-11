@@ -8,7 +8,7 @@
 # library holding lasR built at the reference commit. REPS rounds (default
 # 7) follow one untimed run of each variant. Set LASZIP to a LAStools
 # laszip binary to add it as a reference. PARTS selects the parts to run,
-# "p04 p05" by default.
+# "p04 chunkapi p05" by default.
 #
 # The CPU sets are those of the development machine, an i9-14900K on which
 # logical CPUs 0 to 15 are the performance cores (two per core) and 4 and 5
@@ -128,6 +128,19 @@ p04() {
     fi
 }
 
+# P0-4: the two ways of decoding one chunk, interleaved: through
+# laz::par_decompress_selective on a table of one chunk, and through the
+# public record decompressor of laz, on a pool and in a plain loop.
+chunkapi() {
+    header 1 "P0-4 single-chunk decoders"
+    taskset -c "$(cpus 1)" target/release/decode "$FILE" --threads 1 \
+        --reps "$REPS" --variants \
+        chunks-all,direct-all,directloop-all,chunks-zc,direct-zc,directloop-zc
+    header 16 "P0-4 single-chunk decoders"
+    taskset -c "$(cpus 16)" target/release/decode "$FILE" --threads 16 \
+        --reps "$REPS" --variants chunks-all,direct-all,chunks-zc,direct-zc
+}
+
 # P0-5: column layout, with both builds, three times over, since the
 # ratios of the kernels are close to the threshold of the rule.
 p05() {
@@ -142,6 +155,6 @@ p05() {
     done
 }
 
-for part in ${PARTS:-p04 p05}; do
+for part in ${PARTS:-p04 chunkapi p05}; do
     "$part"
 done

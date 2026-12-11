@@ -9,7 +9,13 @@
 //! - `seq`: the sequential decompressor of `laz` (`LasZipDecompressor`)
 //!   over the whole file, into one buffer of LAS records; it ignores N;
 //! - `chunks`: each LAZ chunk decoded from memory into its part of that
-//!   buffer, on a rayon pool of N threads (IO-29);
+//!   buffer, on a rayon pool of N threads (IO-29), with
+//!   `laz::par_decompress_selective` on a table of one chunk;
+//! - `direct`: the same with the public record decompressor of `laz`
+//!   (`laz::record::LayeredPointRecordDecompressor`) on a cursor over the
+//!   chunk;
+//! - `directloop`: as `direct`, the chunks one after the other on the
+//!   calling thread, without rayon; it ignores N;
 //! - `load`: as `chunks`, each chunk decoded into a scratch buffer of its
 //!   thread and unpacked into DM-2 columns. Allocating and freeing the
 //!   columns is timed, as lasR allocates and frees its point cloud inside
@@ -21,11 +27,16 @@
 //! The file is read whole before timing. Each variant runs W times untimed
 //! (default 1), then R rounds run each variant once, timed. The first untimed
 //! run of each variant computes a checksum of X, Y, Z and classification;
-//! the program stops if two variants differ. With W = 0 there is no check.
+//! the program stops if two variants differ. Variants that decode every
+//! attribute into LAS records must also give the same bytes. With W = 0 there
+//! is no check. Each variant's time is also given over the time of the first
+//! variant with the same selection, per round.
 
 use std::cell::RefCell;
 
-use lasr_spikes::{Args, Checksum, LazFile, measure_interleaved, pool, report};
+use lasr_spikes::{
+    Args, Checksum, ChunkDecoder, LazFile, digest, measure_interleaved, median, pool, report,
+};
 use laz::DecompressionSelection;
 
 fn main() {
@@ -62,6 +73,7 @@ fn main() {
     let pool = pool(threads);
     let records = RefCell::new(vec![0u8; file.points * file.record_len]);
     let checksums = RefCell::new(Vec::new());
+    let digests = RefCell::new(Vec::new());
 
     let mut runs: Vec<Box<dyn FnMut()>> = variants
         .iter()
@@ -76,20 +88,29 @@ fn main() {
                     .decompress_classification(),
                 other => panic!("unknown selection {other}"),
             };
-            let (file, pool, records, checksums) = (&file, &pool, &records, &checksums);
+            let (file, pool, records) = (&file, &pool, &records);
+            let (checksums, digests) = (&checksums, &digests);
             let mut first = warmup > 0;
             let run: Box<dyn FnMut()> = match mode {
-                "seq" | "chunks" => Box::new(move || {
+                "seq" | "chunks" | "direct" | "directloop" => Box::new(move || {
                     let mut out = records.borrow_mut();
                     let out: &mut [u8] = &mut out;
-                    if mode == "seq" {
-                        file.decode_sequential(selection, out);
-                    } else {
-                        pool.install(|| file.decode_parallel(selection, out));
+                    match mode {
+                        "seq" => file.decode_sequential(selection, out),
+                        "chunks" => pool.install(|| {
+                            file.decode_parallel(ChunkDecoder::OneChunkTable, selection, out)
+                        }),
+                        "direct" => pool.install(|| {
+                            file.decode_parallel(ChunkDecoder::Records, selection, out)
+                        }),
+                        _ => file.decode_loop(ChunkDecoder::Records, selection, out),
                     }
                     if std::mem::take(&mut first) {
                         let sum = Checksum::of_records(out, file.record_len);
                         checksums.borrow_mut().push((variant.clone(), sum));
+                        if select == "all" {
+                            digests.borrow_mut().push((variant.clone(), digest(out)));
+                        }
                     }
                 }),
                 "load" => Box::new(move || {
@@ -109,17 +130,47 @@ fn main() {
     let mut fs: Vec<&mut dyn FnMut()> = runs.iter_mut().map(|f| f.as_mut() as _).collect();
     let timings = measure_interleaved(warmup, reps, &mut fs);
     for (variant, timing) in variants.iter().zip(&timings) {
-        let threads = if variant.starts_with("seq") {
+        let threads = if variant.starts_with("seq") || variant.starts_with("directloop") {
             1
         } else {
             threads
         };
         report(&format!("decode-{variant}"), threads, file.points, timing);
     }
+    // The time of each variant over the time of the first variant with the
+    // same selection, in the same round.
+    for (i, variant) in variants.iter().enumerate() {
+        let select = variant.split_once('-').map(|(_, s)| s);
+        let Some(j) = (0..i).find(|&j| variants[j].split_once('-').map(|(_, s)| s) == select)
+        else {
+            continue;
+        };
+        let ratios: Vec<f64> = (timings[i].wall.iter())
+            .zip(&timings[j].wall)
+            .map(|(a, b)| a / b)
+            .collect();
+        let (low, high) = ratios
+            .iter()
+            .fold((f64::INFINITY, 0f64), |(l, h), &r| (l.min(r), h.max(r)));
+        println!(
+            "RATIO decode-{variant}/decode-{} threads={threads} median={:.3} min={low:.3} max={high:.3}",
+            variants[j],
+            median(&ratios)
+        );
+    }
     let checksums = checksums.borrow();
     for (variant, sum) in checksums.iter() {
         println!("CHECKSUM decode-{variant} {sum}");
     }
+    // Decoding every attribute, the records must be equal byte for byte.
+    let digests = digests.borrow();
+    for (variant, digest) in digests.iter() {
+        println!("RECORDS decode-{variant} digest={digest:016x}");
+    }
+    assert!(
+        digests.iter().all(|(_, d)| *d == digests[0].1),
+        "the variants decode different records"
+    );
     let Some((_, first)) = checksums.first() else {
         println!("CHECKSUM none: no untimed run");
         return;

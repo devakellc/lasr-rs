@@ -10,8 +10,9 @@
 //!   made in memory by appending a synthetic RGB to each record;
 //! - the highest Z per 1 m cell (DM-28, DM-29) with three layouts: scaled
 //!   `i32` columns converted to `f64` on the fly, `f64` columns, and lasR's
-//!   packed records read field by field per point; and a fourth variant,
-//!   `i32` columns with Z kept as an integer until the end;
+//!   packed records read field by field per point; and two more variants on
+//!   `i32` columns: Z kept as an integer until the end, and the cell also
+//!   computed on the integers (checked against the `f64` cell first);
 //! - `Classification == 2` into a bit mask, on a `u8` column and on packed
 //!   records.
 //!
@@ -25,9 +26,9 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use lasr_spikes::{
-    Args, Checksum, Columns, FORMAT6_LEN, FORMAT7_LEN, LASR_CLASSIFICATION, LASR_X, LASR_Y, LASR_Z,
-    LASR6_LEN, LazFile, PIECE, lasr_records, measure, measure_interleaved, median, pool, report,
-    unpack_parallel,
+    Args, Checksum, ChunkDecoder, Columns, FORMAT6_LEN, FORMAT7_LEN, LASR_CLASSIFICATION, LASR_X,
+    LASR_Y, LASR_Z, LASR6_LEN, LazFile, PIECE, lasr_records, measure, measure_interleaved, median,
+    pool, report, unpack_parallel,
 };
 use laz::DecompressionSelection;
 use rayon::prelude::*;
@@ -166,19 +167,196 @@ impl Layout for ScaledI32IntegerZ<'_> {
     }
 
     fn finish(&self, raster: Vec<i32>) -> Vec<f32> {
-        let (s, o) = (self.0.scale[2], self.0.offset[2]);
-        assert!(s > 0.0);
-        raster
-            .par_iter()
-            .map(|&z| {
-                if z == i32::MIN {
-                    f32::NEG_INFINITY
-                } else {
-                    (o + s * f64::from(z)) as f32
-                }
-            })
-            .collect()
+        z_raster(raster, self.0.scale[2], self.0.offset[2])
     }
+}
+
+/// The `f32` raster of a raster of stored Z.
+fn z_raster(raster: Vec<i32>, scale: f64, offset: f64) -> Vec<f32> {
+    assert!(scale > 0.0);
+    raster
+        .par_iter()
+        .map(|&z| {
+            if z == i32::MIN {
+                f32::NEG_INFINITY
+            } else {
+                (offset + scale * f64::from(z)) as f32
+            }
+        })
+        .collect()
+}
+
+/// The grid in stored integers, when the cell of DM-29 can be computed on
+/// them with the same result (DM-16): the resolution is a whole number `k`
+/// of units of the X and Y scale, and the edges of the grid are whole numbers
+/// of units from the offsets. Inside the grid, the exact quotient
+/// `(x - xmin) / res` is then a whole number or at least `1 / k` from one,
+/// far more than the rounding of the `f64` formula and its 1e-6 snap, so
+/// `floor` of the integer quotient is the cell that formula gives. On the
+/// outer edges the `f64` formula compares coordinates exactly, and a rounded
+/// `offset + scale × stored` may fall on either side: there the integer path
+/// hands the point to the `f64` formula.
+#[derive(Clone, Copy)]
+struct IntegerGrid {
+    xmin: i32,
+    xmax: i32,
+    ymin: i32,
+    ymax: i32,
+    k: u32,
+    ncols: usize,
+}
+
+impl IntegerGrid {
+    fn new(grid: &Grid, scale: [f64; 3], offset: [f64; 3]) -> Option<Self> {
+        let whole = |v: f64| {
+            let r = v.round();
+            ((v - r).abs() < 1e-9 && r.abs() < f64::from(i32::MAX)).then_some(r)
+        };
+        if scale[0] != scale[1] {
+            return None;
+        }
+        let k = whole(grid.res / scale[0])?;
+        if !(1.0..=1e5).contains(&k) {
+            return None;
+        }
+        let unit = |v: f64, axis: usize| whole((v - offset[axis]) / scale[axis]).map(|r| r as i32);
+        Some(Self {
+            xmin: unit(grid.xmin, 0)?,
+            xmax: unit(grid.xmax, 0)?,
+            ymin: unit(grid.ymin, 1)?,
+            ymax: unit(grid.ymax, 1)?,
+            k: k as u32,
+            ncols: grid.ncols,
+        })
+    }
+
+    /// The cell of a point strictly inside the grid; `None` for a point on or
+    /// beyond an outer edge. A point on a vertical cell line gets the column
+    /// east of it, on a horizontal line the row south of it (DM-29).
+    #[inline(always)]
+    fn inner_cell(&self, x: i32, y: i32) -> Option<usize> {
+        if x <= self.xmin || x >= self.xmax || y <= self.ymin || y >= self.ymax {
+            return None;
+        }
+        let col = x.wrapping_sub(self.xmin) as u32 / self.k;
+        let row = self.ymax.wrapping_sub(y) as u32 / self.k;
+        Some(row as usize * self.ncols + col as usize)
+    }
+
+    /// The cell of any point: the integer path inside, the `f64` formula on
+    /// and beyond the outer edges.
+    #[inline(always)]
+    fn cell(&self, x: i32, y: i32, grid: &Grid, s: [f64; 3], o: [f64; 3]) -> Option<usize> {
+        match self.inner_cell(x, y) {
+            Some(cell) => Some(cell),
+            None => edge_cell(x, y, grid, s, o),
+        }
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn edge_cell(x: i32, y: i32, grid: &Grid, s: [f64; 3], o: [f64; 3]) -> Option<usize> {
+    grid.cell(o[0] + s[0] * f64::from(x), o[1] + s[1] * f64::from(y))
+}
+
+/// Not one of the three layouts asked for: scaled `i32` columns with the
+/// cell computed on the stored integers ([`IntegerGrid`]) and Z compared as
+/// the stored integer, converted once per cell at the end: no conversion to
+/// `f64` per point.
+struct IntegerCell<'a> {
+    columns: ScaledI32<'a>,
+    grid: IntegerGrid,
+}
+
+impl Layout for IntegerCell<'_> {
+    type Cell = i32;
+    const EMPTY: i32 = i32::MIN;
+
+    fn max_z(&self, p: Range<usize>, grid: &Grid, raster: &mut [i32]) {
+        let (s, o) = (self.columns.scale, self.columns.offset);
+        let xs = &self.columns.x[p.clone()];
+        let ys = &self.columns.y[p.clone()];
+        let zs = &self.columns.z[p];
+        for ((&x, &y), &z) in xs.iter().zip(ys).zip(zs) {
+            keep_highest(raster, self.grid.cell(x, y, grid, s, o), z);
+        }
+    }
+
+    fn finish(&self, raster: Vec<i32>) -> Vec<f32> {
+        z_raster(raster, self.columns.scale[2], self.columns.offset[2])
+    }
+}
+
+/// Checks that the integer path gives the cell of the `f64` formula for
+/// every point of `columns` and for points on and next to every kind of
+/// line, and that a point on a cell line goes east or south (DM-29).
+fn check_integer_cells(columns: &ScaledI32<'_>, grid: &Grid, ig: &IntegerGrid) {
+    let (s, o) = (columns.scale, columns.offset);
+    let float_cell =
+        |x: i32, y: i32| grid.cell(o[0] + s[0] * f64::from(x), o[1] + s[1] * f64::from(y));
+    let k = ig.k as i32;
+    let (mut vertical, mut horizontal, mut edge) = (0u64, 0u64, 0u64);
+    for ((&x, &y), _) in columns.x.iter().zip(columns.y).zip(columns.z) {
+        assert_eq!(ig.cell(x, y, grid, s, o), float_cell(x, y), "point {x} {y}");
+        match ig.inner_cell(x, y) {
+            None => edge += 1,
+            Some(_) => {
+                vertical += u64::from((x - ig.xmin) % k == 0);
+                horizontal += u64::from((ig.ymax - y) % k == 0);
+            }
+        }
+    }
+    println!(
+        "CELLS points={} on_vertical_lines={vertical} on_horizontal_lines={horizontal} \
+         on_outer_edges={edge}: integer and f64 cells equal",
+        columns.x.len()
+    );
+
+    // Coordinates on, just before and just after the outer edges, every
+    // inner line near them and lines in the middle, and every pair of them.
+    let near = |low: i32, high: i32, cells: i32, from_low: bool| {
+        let mut v = Vec::new();
+        for m in [0, 1, 2, cells / 2, cells - 1, cells] {
+            let line = if from_low { low + m * k } else { high - m * k };
+            v.extend([line - 1, line, line + 1]);
+        }
+        v
+    };
+    let (ncols, nrows) = (grid.ncols as i32, grid.nrows as i32);
+    let xs = near(ig.xmin, ig.xmax, ncols, true);
+    let ys = near(ig.ymin, ig.ymax, nrows, false);
+    for &x in &xs {
+        for &y in &ys {
+            assert_eq!(ig.cell(x, y, grid, s, o), float_cell(x, y), "point {x} {y}");
+        }
+    }
+    // Lines: east and south of them; outer east and south edges: last
+    // column and row; beyond the edges: outside.
+    let (ymid, xmid) = (
+        ig.ymax - k / 2 - k * (nrows / 2),
+        ig.xmin + k / 2 + k * (ncols / 2),
+    );
+    let col_of = |x: i32| ig.cell(x, ymid, grid, s, o).map(|c| c % grid.ncols);
+    let row_of = |y: i32| ig.cell(xmid, y, grid, s, o).map(|c| c / grid.ncols);
+    for m in 1..ncols {
+        assert_eq!(col_of(ig.xmin + m * k), Some(m as usize));
+    }
+    for m in 1..nrows {
+        assert_eq!(row_of(ig.ymax - m * k), Some(m as usize));
+    }
+    assert_eq!(col_of(ig.xmin), Some(0));
+    assert_eq!(col_of(ig.xmax), Some(grid.ncols - 1));
+    assert_eq!(row_of(ig.ymax), Some(0));
+    assert_eq!(row_of(ig.ymin), Some(grid.nrows - 1));
+    assert_eq!(col_of(ig.xmin - 1), None);
+    assert_eq!(col_of(ig.xmax + 1), None);
+    assert_eq!(row_of(ig.ymax + 1), None);
+    assert_eq!(row_of(ig.ymin - 1), None);
+    println!(
+        "CELLS synthetic={}: integer and f64 cells equal; points on cell lines go east and south",
+        xs.len() * ys.len() + (ncols + nrows) as usize + 8
+    );
 }
 
 /// `f64` columns.
@@ -341,7 +519,13 @@ fn main() {
     let pool = pool(threads);
 
     let mut records = vec![0u8; n * FORMAT6_LEN];
-    pool.install(|| file.decode_parallel(DecompressionSelection::all(), &mut records));
+    pool.install(|| {
+        file.decode_parallel(
+            ChunkDecoder::OneChunkTable,
+            DecompressionSelection::all(),
+            &mut records,
+        )
+    });
     let checksum = Checksum::of_records(&records, FORMAT6_LEN);
     println!("CHECKSUM layout {checksum}");
 
@@ -402,12 +586,26 @@ fn main() {
     };
 
     // The kernels run interleaved, so that a change of load hits them all.
-    let names = ["maxz-i32", "maxz-f64", "maxz-packed", "maxz-i32-integer-z"];
-    let kernels: [&(dyn Fn() -> Vec<f32> + Sync); 4] = [
+    let integer_grid =
+        IntegerGrid::new(&grid, scale, offset).expect("the cells cannot be computed on integers");
+    check_integer_cells(&i32_layout, &grid, &integer_grid);
+    let integer_cell = IntegerCell {
+        columns: i32_layout,
+        grid: integer_grid,
+    };
+    let names = [
+        "maxz-i32",
+        "maxz-f64",
+        "maxz-packed",
+        "maxz-i32-integer-z",
+        "maxz-integer-cell",
+    ];
+    let kernels: [&(dyn Fn() -> Vec<f32> + Sync); 5] = [
         &|| max_z(&i32_layout, n, &grid),
         &|| max_z(&f64_layout, n, &grid),
         &|| max_z(&packed_layout, n, &grid),
         &|| max_z(&ScaledI32IntegerZ(i32_layout), n, &grid),
+        &|| max_z(&integer_cell, n, &grid),
     ];
     let rasters: Vec<RefCell<Vec<f32>>> = kernels.iter().map(|_| RefCell::default()).collect();
     let mut runs: Vec<Box<dyn FnMut() + '_>> = kernels
@@ -424,7 +622,7 @@ fn main() {
         report(name, threads, n, t);
     }
     // The time of each kernel over the time of the f64 one in the same round.
-    for k in [0, 2, 3] {
+    for k in [0, 2, 3, 4] {
         let ratios: Vec<f64> = (timings[k].wall.iter())
             .zip(&timings[1].wall)
             .map(|(a, b)| a / b)
