@@ -975,15 +975,19 @@ more (MB/s); median of the rounds (lowest to highest round):
 | 64 | 0.281 (0.280 to 0.281) | 0.290 (0.288 to 0.290) | 0.286 (0.285 to 0.286) | 0.541 (0.539 to 0.541) | 68.4 (62.8 to 71.0) | 1.14 (1.06 to 1.27) |
 
 Up to 32 connections the time to the headers and the whole request differ
-by a few milliseconds. At 64 the time to the headers is the same, but the
+by a few milliseconds in every run that only fetched. At 64 the time to
+the headers is the same, but the
 90th percentile of the whole request is 0.54 s and the slowest tenth of
 the bodies arrive at about 1.1 MB/s: at least a tenth of the bodies took
-about one more round trip after their headers.
+about one more round trip after their headers. One run below 64 shows
+the same pattern: the decoding run at 16 connections of round 1 (headers
+0.290 s and whole request 0.531 s at the 90th percentile, slowest tenth of
+the bodies at 1.56 MB/s); the two other rounds of that setting do not.
 
 The time to the headers drifted during the run (table `drift`): its median
 was 0.343 s in the check run and 0.316 to 0.332 s in the runs at 1, 2 and
-4 connections of round 1 (13:43 to 13:59), and 0.280 to 0.283 s in every
-later run, about 20 % less. This is why round 1 is the lowest round at 1,
+4 connections of round 1 (13:43 to 13:59), and 0.280 to 0.286 s in every
+later run, 11 to 18 % less. This is why round 1 is the lowest round at 1,
 2 and 4 connections in table `fetch` (0.71, 1.37 and 2.94 MB/s against
 medians of 0.81, 1.61 and 3.21).
 
@@ -1170,7 +1174,11 @@ more, and the table says little about a query whose points fill it. Table
 model of the rectangle filled at the same density, made by repeating the
 deep tiles of the populated column of depth-6 cubes in the three other
 columns the rectangle covers. The model is arithmetic on real tile sizes,
-not data:
+not data, and it is not gap-free: the deep tiles do not fill the populated
+column, so with their copies they cover 24 of the 30 columns of depth 9
+that the rectangle spans, 44 of 60 at depth 10 and 88 of 120 at depth 11
+(73 %), and leave empty runs of 538 m, one of them on the central vertical
+split line. Its chunks have no buffer:
 
 Tiles of depth 6 to 11: 1563 of 1592, holding 61,273,628 of 61,437,980
 points. Their cubes span X -12,416,773.9 to -12,415,052.5 (1,721 m) and Y
@@ -1188,9 +1196,10 @@ height of the rectangle, split the same way:
 | 4 by 4 | 1584 | 390.5 | 2500 | 916 | 197.1 | 50.5 % | 510 | 132.8 | 33.8 | 0 of 16 |
 | 8 by 8 | 1584 | 390.5 | 4059 | 2475 | 482.8 | 123.6 % | 856 | 226.2 | 26.8 | 0 of 64 |
 
-A model of the rectangle filled at the same density: the tiles of depth 6
-and more of column 30 repeated in columns [30, 31, 32, 33], the shallower
-tiles as they are: 6281 tiles, 1557.2 MB, 245,258,864 points in the tiles:
+A model of the rectangle at the same density, not gap-free (see above): the
+tiles of depth 6 and more of column 30 repeated in columns [30, 31, 32, 33],
+the shallower tiles as they are: 6281 tiles, 1557.2 MB, 245,258,864 points
+in the tiles:
 
 | Chunks | Tiles needed | Their MB | Fetches without a shared cache | Fetches beyond the first | Their MB | Share of the bytes needed | Tiles needed by several chunks | Their MB | Peak MB kept, row order (IO-12) | Chunks without a tile of depth 6 or more |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -1223,8 +1232,8 @@ with signed ListObjectsV2 requests whose `prefix` needs encoding. MinIO's
 own images are no longer published on Docker Hub or quay.io (both refused
 the pull); the image is `bitnamilegacy/minio`, MinIO built by Bitnami.
 Table `sign` is the second `sign` section of the log, run after the
-review; the first, which had the first two checks only, built its URLs
-from the unencoded path and carried a constant check named
+review; the first, which made the same checks on one key only, built its
+URLs from the unencoded path and carried a constant check named
 `empty_payload`, which the second drops:
 
 | Item | Value |
@@ -1420,9 +1429,11 @@ in the source of `ureq` 3.6.0 (`src/config.rs`, `src/run.rs`,
 only as a list that replaces the bundled ones (`RootCerts::Specific`, a
 list of certificates), and `webpki-roots`, which its `rustls` feature
 bundles, holds trust anchors that cannot be turned back into
-certificates. So the bundled roots and those of `SSL_CERT_FILE` or
-`AWS_CA_BUNDLE` together need one of three ways, each with a direct
-dependency outside the list of QR-12; the specification will choose:
+certificates. Three ways were looked at. The first and the third give
+the bundled roots and those of `SSL_CERT_FILE` or `AWS_CA_BUNDLE`
+together, as IO-16 asks; the second does not, and would fit only if IO-16
+asked for the trust store of the system. Each needs a direct dependency
+outside the list of QR-12; the specification will choose:
 
 - **`webpki-root-certs`**: the same roots as certificates; with those of
   the bundle, read with `ureq::tls::parse_pem`, they go to
@@ -1434,7 +1445,12 @@ dependency outside the list of QR-12; the specification will choose:
   `openssl-probe`), 6 on macOS, among them bindings to the Security and
   CoreFoundation frameworks, and 3 on Windows (`windows-sys` among them),
   all MIT OR Apache-2.0 or Apache-2.0 OR ISC OR MIT; it compiles no C
-  beyond aws-lc-sys, but binds those system libraries;
+  beyond aws-lc-sys, but binds those system libraries, against QR-11 and
+  D5. It replaces the bundled roots: on Linux the roots are those that
+  `rustls-native-certs` finds, and it fails when there are none; it reads
+  `SSL_CERT_FILE` only there, and then instead of the system's store; it
+  reads `AWS_CA_BUNDLE` nowhere; and through `ureq` no root can be added
+  to it;
 - **an own rustls configuration**, in a connector made with `ureq`'s
   `unversioned` transport API: a `RootCertStore` filled from
   `webpki-roots`' trust anchors and from the certificates of the bundle.
@@ -1491,9 +1507,10 @@ afternoon.
 
 **Where the rate stops improving: not within 64 connections on this
 host.** From 1 to 32 connections each doubling doubled the rate (1.97 to
-2.00, medians of the per-round ratios). Up to 32 every tile request waited
-about 0.28 s for its headers whatever the number of connections, and its
-body followed within a few milliseconds, so N connections delivered about
+2.00, medians of the per-round ratios). Up to 32, in the runs that only
+fetched, every tile request waited about 0.28 s for its headers whatever
+the number of connections, and its body followed within a few
+milliseconds, so N connections delivered about
 N × 0.8 MB/s: the rate was set by the time of a request, not by the
 bandwidth. From 32 to 64 the rate grew 1.69 times (1.57 to 1.74 over the
 rounds), to 41.8 MB/s (39.2 to 43.2), 5.2 million points per second. At 64
@@ -1522,9 +1539,10 @@ none was seen. The 64 of this package is a politeness limit, not something
 S3 imposed. lasR's results file (`ept_parallel_acquisition_results.md`, on
 another host) gives PDAL 44.9, 45.4 and 45.1 s at `requests` 4, 8 and 16,
 and the branch `parallel-ept-acquisition` 33.0, 31.0 and 27.5 s at
-`concurrent_files(4)`, `(8)` and `(16)`, each reader 4 tiles ahead; it does
-not say what limited PDAL there, and nothing here allows a comparison
-across the two hosts.
+`concurrent_files(4)`, `(8)` and `(16)`, each reader 4 tiles ahead. It
+attributes both to the network ("the AWS S3 outbound pipe to this host
+saturates at ~4 concurrent fetches") without a measurement of it, and
+nothing here allows a comparison across the two hosts.
 
 **IO-10, merge gap 64 KiB, at most 8 MiB: no direct evidence.** EPT tiles
 are whole files, one request each, so there was nothing to merge. What the
@@ -1544,11 +1562,15 @@ same density, 6,281 tiles and 1,557 MB, peaks at 85.5 MB for every split:
 the tiles on both sides of the central horizontal line, which lies on
 cube edges of every depth, are held from the first row of chunks to the
 second. So, as arithmetic on this model and not as a measurement: 256 MiB
-is about three times what a filled 10,000-acre rectangle of this density
-needs with chunks in row order. The peak grows with the width of the
-query (about 86 MB for these 6.4 km), so a query about three times as
-wide at this density would reach it. No evidence for other densities or
-orders.
+is about three times what the model needs with chunks in row order and no
+buffer. The model understates a filled rectangle: it covers 73 % of the
+width at the two deepest levels and has a gap on the central vertical
+line. The review's rough arithmetic on the same hierarchy, which is not in
+the log, gives about 106 MB for a gap-free width, and 107.5 and 122.0 MB
+for the 8 by 8 split with chunks grown by 20 and 50 m: a margin of about
+two to two and a half times. The peak grows with the width of the query,
+so a query two to three times as wide at this density would reach
+256 MiB. No evidence for other densities or orders.
 
 **IO-14, 512 MiB waiting: never approached.** Decoding on 16 threads kept
 up with fetching: the bytes waiting peaked at 2.6 MB at 16 connections and

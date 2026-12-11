@@ -636,7 +636,7 @@ def t_qr4(sections):
 
 def t_populated(sections):
     """Where the points of the query lie, the split of the populated part,
-    and a model of the rectangle filled at the same density."""
+    and a model of the rectangle at the same density, which is not gap-free."""
     tiles, hier, ept, rect = tiles_of(sections)
     deep = [t for t in tiles if t[0] >= 6]
     dc = [cube(ept, t) for t in deep]
@@ -673,7 +673,7 @@ def t_populated(sections):
     model = [model[i] for i in keep]
     mc = [mc[i] for i in keep]
     rows, _ = split_table(model, mc, rect, (1, 2, 4, 8))
-    say(f"A model of the rectangle filled at the same density: the tiles of depth 6 and "
+    say(f"A model of the rectangle at the same density, not gap-free (see above): the tiles of depth 6 and "
         f"more of column {cols[0]} repeated in columns {rect_cols}, the shallower tiles "
         f"as they are: {len(model)} tiles, {sum(t[5] for t in model) / 1e6:.1f} MB, "
         f"{sum(t[4] for t in model):,} points in the tiles:")

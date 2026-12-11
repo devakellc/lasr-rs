@@ -2,7 +2,7 @@
 """Removes local details from committed logs and documents, in place:
 
 - ISO 8601 times with a UTC offset become the same instant in UTC
-  (2026-12-11T17:42:40+04:00 becomes 2026-12-11T13:42:40+00:00);
+  (2026-01-02T15:04:05+02:00 becomes 2026-01-02T13:04:05+00:00);
 - lines of `uptime` keep only their load average (the local time, the time
   up and the number of users go);
 - the data directory becomes $LASR_RS_DATA and any other home directory
