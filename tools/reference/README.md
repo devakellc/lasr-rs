@@ -105,7 +105,7 @@ for `cells`, `tests/golden` for `golden`), the data directory read-only at
 `/data` and the runs at `/runs`.
 
 To add a case: write `tests/corpus/<id>.R`, then run `corpus`, `run <id>`,
-`cells` and `golden`, and commit the results. A full run of the 165 cases
+`cells` and `golden`, and commit the results. A full run of the 166 cases
 takes about 40 seconds.
 
 `golden --check` regenerates the golden files into
@@ -139,5 +139,5 @@ need an index that is missing (spec V4). So that it never writes into
 of symbolic links of its own, `<id>/in/`; what lasR adds there is listed in
 the manifest as `written_beside_inputs`.
 
-A run fails when a case does not give the outcome its header expects: five
+A run fails when a case does not give the outcome its header expects: six
 cases document an error of lasR, three a crash.

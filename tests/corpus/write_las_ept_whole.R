@@ -3,8 +3,9 @@
 # Covers: EPT source written whole (IO-37 to IO-42), points outside the
 # bounds of ept.json (DM-24, V28)
 # Golden: yes
-# Shows: the 73,403 points are written: with buffer 0 write_las keeps buffer
-# points (V2)
+# Shows: the 73,403 points are written: lasR takes the 7 points outside
+# boundsConforming for buffer points, which write_las keeps at buffer 0;
+# lasr-rs owns them (DM-24), so the file is the same
 # Deviations: V32: the WKT record, GDAL's from the code of srs in lasR, the
 # probe tile's in lasr-rs [ept_whole.laz#records,
 # ept_whole.laz#header:offset_to_point_data]; OQ-17: the liblas copy of the

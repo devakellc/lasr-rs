@@ -140,9 +140,26 @@ def parse_golden(value: str) -> dict:
     }
 
 
+# Every row of section 12 that a Shows line cites must be named by the
+# Deviations line, except those that leave no trace in the golden files (V4:
+# lasR writes .lax files beside its inputs, which the runner records apart).
+SIDE_EFFECTS = {"V4"}
+
+
 def entry(case_id: str, description: str, flags: dict, handwritten: bool) -> dict:
     if "deviations" not in flags:
         raise ValueError(f"{case_id}: the header has no Deviations line")
+    deviations = parse_deviations(flags["deviations"])
+    cited = set(re.findall(r"\bV\d+\b", flags.get("shows", "")))
+    named = {i for d in deviations for i in d["ids"]}
+    golden = parse_golden(flags.get("golden", "no"))["golden"]
+    # For a case with golden files, golden.py makes this check once it has
+    # derived the deviations of the CRS.
+    if not golden and cited - named - SIDE_EFFECTS:
+        raise ValueError(
+            f"{case_id}: the Shows line cites {sorted(cited - named - SIDE_EFFECTS)},"
+            " which the Deviations line does not name"
+        )
     return {
         "id": case_id,
         "file": f"tests/corpus/{'handwritten/' if handwritten else ''}{case_id}.json",
@@ -152,7 +169,7 @@ def entry(case_id: str, description: str, flags: dict, handwritten: bool) -> dic
         "shows": flags.get("shows", ""),
         **parse_golden(flags.get("golden", "no")),
         "expect": parse_expect(flags.get("expect", "ok")),
-        "deviations": parse_deviations(flags["deviations"]),
+        "deviations": deviations,
     }
 
 

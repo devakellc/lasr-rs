@@ -7,7 +7,16 @@
 # Shows: every attribute gives 50 points but those of type 7: unsigned 64-bit
 # values above 2^63 are read as negative (t7_raw: 7, t7_scaled: 0, V46);
 # t8_raw gives 49 because its median rounds to a value of the file
-# Deviations: none
+# Deviations: V46: the summaries of t7_raw and t7_scaled, 7 and 0 points in
+# lasR, which reads the unsigned 64-bit values as signed, 50 and 50 by DM-3
+# [/12/summary/npoints, /12/summary/nsingle, /12/summary/nwithheld,
+# /12/summary/nsynthetic, /12/summary/npoints_per_return,
+# /12/summary/npoints_per_class, /12/summary/z_histogram,
+# /12/summary/i_histogram, /12/summary/density, /12/summary/pulse_density,
+# /13/summary/npoints, /13/summary/nsingle, /13/summary/nwithheld,
+# /13/summary/nsynthetic, /13/summary/npoints_per_return,
+# /13/summary/npoints_per_class, /13/summary/z_histogram,
+# /13/summary/i_histogram, /13/summary/density, /13/summary/pulse_density]
 s <- function(f) summarise(zwbin = 100, iwbin = 100000, filter = f)
 pipeline <- reader() +
   s("t1_raw > 134.5") + s("t1_scaled > 1001") +

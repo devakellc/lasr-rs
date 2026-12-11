@@ -2530,6 +2530,7 @@
       "deviations": [
         {
           "ids": [
+            "V25",
             "OQ-19"
           ],
           "touches": "the CRS records of the written file: GDAL's WKT record in lasR, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
@@ -3138,7 +3139,36 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V46"
+          ],
+          "touches": "the summaries of t7_raw and t7_scaled, 7 and 0 points in lasR, which reads the unsigned 64-bit values as signed, 50 and 50 by DM-3",
+          "fields": [
+            "/12/summary/npoints",
+            "/12/summary/nsingle",
+            "/12/summary/nwithheld",
+            "/12/summary/nsynthetic",
+            "/12/summary/npoints_per_return",
+            "/12/summary/npoints_per_class",
+            "/12/summary/z_histogram",
+            "/12/summary/i_histogram",
+            "/12/summary/density",
+            "/12/summary/pulse_density",
+            "/13/summary/npoints",
+            "/13/summary/nsingle",
+            "/13/summary/nwithheld",
+            "/13/summary/nsynthetic",
+            "/13/summary/npoints_per_return",
+            "/13/summary/npoints_per_class",
+            "/13/summary/z_histogram",
+            "/13/summary/i_histogram",
+            "/13/summary/density",
+            "/13/summary/pulse_density"
+          ]
+        }
+      ]
     },
     {
       "id": "summarise_extrabytes_metrics",
@@ -3596,7 +3626,7 @@
       "handwritten": false,
       "description": "write_las of the whole ept-test-multi dataset into one LAZ file.",
       "covers": "EPT source written whole (IO-37 to IO-42), points outside the bounds of ept.json (DM-24, V28)",
-      "shows": "the 73,403 points are written: with buffer 0 write_las keeps buffer points (V2)",
+      "shows": "the 73,403 points are written: lasR takes the 7 points outside boundsConforming for buffer points, which write_las keeps at buffer 0; lasr-rs owns them (DM-24), so the file is the same",
       "golden": true,
       "golden_stdout": false,
       "expect": {
@@ -3632,7 +3662,7 @@
       "handwritten": false,
       "description": "write_las of extra_byte.las: extra-bytes attributes are carried.",
       "covers": "extra bytes read and written (DM-3, IO-26)",
-      "shows": "a CRS of user-defined GeoTIFF keys is reported with epsg 32767 and an empty WKT, and no WKT record is written (V25)",
+      "shows": "a CRS of user-defined GeoTIFF keys is reported with epsg 32767 and an empty WKT (V41); no WKT record is written, as IO-26 wants too",
       "golden": true,
       "golden_stdout": false,
       "expect": {
@@ -4006,6 +4036,32 @@
             "bcts_4_high.las#records",
             "bcts_4_high.las#header:number_of_vlrs",
             "bcts_4_high.las#header:offset_to_point_data"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "write_las_version_only",
+      "file": "tests/corpus/write_las_version_only.json",
+      "handwritten": false,
+      "description": "write_las of the synthetic dataset of format 6 with version 2 (LAS 1.2) and no pdrf: an explicit request for formats 0 to 5. Every value of the dataset fits format 1.",
+      "covers": "version without pdrf (IO-25)",
+      "shows": "lasR chooses format 6 from the attributes, then refuses the pair when it opens the file, after the run has started (V48)",
+      "golden": false,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "error",
+        "message": "pdrf > 5 is not compatible with version < 4"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V48"
+          ],
+          "touches": "lasR fails, lasr-rs writes LAS 1.2 of format 1 and drops ScannerChannel and Overlap with a warning",
+          "fields": [
+            "result.json",
+            "dataset_v12.las"
           ]
         }
       ]

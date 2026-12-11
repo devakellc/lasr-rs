@@ -70,7 +70,11 @@ value continuing on the next comment lines:
   `golden.py` derives those entries from the CRS records of the sources.
   Everything goes into `tests/golden/manifest.json`.
 - `Shows:` what lasR did that the specification describes otherwise or not
-  at all, as observed.
+  at all, as observed. Every row of section 12 it cites must also be named by
+  a deviation of the case, from the `Deviations:` line or derived by
+  `golden.py`; `corpus.py` and `golden.py` fail otherwise. V4 is the
+  exception: the `.lax` files lasR writes beside its inputs leave no trace in
+  the golden files.
 
 ## The JSON
 
@@ -101,7 +105,7 @@ regenerating changes nothing when nothing changed.
 
 ## What the corpus covers
 
-165 cases: 154 made by lasR and 11 hand-written; 157 have golden files, 8
+166 cases: 155 made by lasR and 11 hand-written; 157 have golden files, 9
 check an error or a crash.
 
 - The reader in its three forms (`reader_*`, `summarise_*`, `query_*`): by

@@ -40,6 +40,7 @@ import filecmp
 import hashlib
 import json
 import math
+import re
 import shutil
 import struct
 import subprocess
@@ -394,7 +395,8 @@ def raster(path: Path, target: Path, out_dir: Path) -> list:
         "extent": [gt[0], gt[3] + gt[5] * height, gt[0] + gt[1] * width, gt[3]],
         "crs": dict(
             {"wkt": srs.ExportToWkt() if srs is not None else "", "epsg": epsg},
-            **horizontal_vertical(srs),
+            **(geokey_codes(path) if path.suffix.lower() in (".tif", ".tiff")
+               else horizontal_vertical(srs)),
         ),
         "cells": path.name + ".f32",
         "cell_layout": "little-endian f32, band after band, rows from the"
@@ -409,6 +411,47 @@ def raster(path: Path, target: Path, out_dir: Path) -> list:
         (target / path.name).write_text(vrt, encoding="utf-8")
         files.append(target / path.name)
     return files
+
+
+def geokey_codes(path: Path) -> dict:
+    """EPSG codes of a GeoTIFF from its GeoKey directory (tag 34735): key 3072,
+    else 2048, as the horizontal code; key 4096 as the vertical one; 32767
+    (user-defined) and an absent key give none. Read from the file, not from
+    GDAL, which reports 3072 + 4096 as a plain projected CRS unless
+    GTIFF_REPORT_COMPD_CS is set."""
+    data = path.read_bytes()
+    end = "<" if data[:2] == b"II" else ">"
+    magic = struct.unpack_from(end + "H", data, 2)[0]
+    if magic == 43:  # BigTIFF
+        ifd = struct.unpack_from(end + "Q", data, 8)[0]
+        n = struct.unpack_from(end + "Q", data, ifd)[0]
+        entry, size, first, ofs = 20, 8, ifd + 8, "Q"
+    else:
+        ifd = struct.unpack_from(end + "I", data, 4)[0]
+        n = struct.unpack_from(end + "H", data, ifd)[0]
+        entry, size, first, ofs = 12, 4, ifd + 2, "I"
+    keys = {}
+    for k in range(n):
+        at = first + k * entry
+        tag, kind = struct.unpack_from(end + "HH", data, at)
+        if tag != 34735 or kind != 3:  # GeoKeyDirectoryTag, SHORT
+            continue
+        count = struct.unpack_from(end + ofs, data, at + 4)[0]
+        where = at + 4 + size
+        if count * 2 > size:
+            where = struct.unpack_from(end + ofs, data, where)[0]
+        values = struct.unpack_from(end + "H" * count, data, where)
+        for i in range(values[3]):
+            key, location, _, value = values[4 + 4 * i : 8 + 4 * i]
+            if location == 0:
+                keys[key] = value
+    def code(key):
+        v = keys.get(key)
+        return None if v in (None, 32767) else v
+    return {
+        "horizontal_epsg": code(3072) or code(2048),
+        "vertical_epsg": code(4096),
+    }
 
 
 def horizontal_vertical(srs) -> dict:
@@ -687,6 +730,12 @@ def convert(case: dict, runs: Path, target: Path, scratch: Path) -> dict:
             others.append({"path": p.name, "size": p.stat().st_size})
     deviations = [dict(d) for d in case["deviations"]] + crs_deviations(case, target)
     attach_cells(case_id, deviations)
+    # A row of section 12 cited by the Shows line of the case must be named by
+    # a deviation, header or derived (V4 leaves no trace in golden files).
+    cited = set(re.findall(r"\bV\d+\b", case["shows"]))
+    missing = cited - {i for d in deviations for i in d["ids"]} - {"V4"}
+    if missing:
+        raise SystemExit(f"{case_id}: Shows cites {sorted(missing)}, no deviation names it")
     names = [str(f.relative_to(target)) for f in files]
     return {
         "description": case["description"],
