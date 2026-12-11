@@ -459,7 +459,12 @@ def t_p05_grids(sections):
         m = re.match(r"^GRIDS scale=(\S+) offset=(\S+) accepted=(\S*) refused=(\S*) "
                      r"accepted_not_exact=(\d+)", line)
         if m:
-            refused = m.group(4).replace(",", ", ").replace(":", " ")
+            pairs = [r.split(":") for r in m.group(4).split(",") if r]
+            reasons = {why for _, why in pairs}
+            if not m.group(3) and len(reasons) == 1:
+                refused = f"all {len(pairs)}, {reasons.pop()}"
+            else:
+                refused = ", ".join(f"{res} {why}" for res, why in pairs)
             rows.append([m.group(1), m.group(2), m.group(3).replace(",", ", ") or "none",
                          refused or "none", m.group(5)])
     table(["Scale", "Offset", "Accepted (m)", "Refused (m, reason)", "Accepted, not exact"], rows)
