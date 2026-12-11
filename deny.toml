@@ -24,10 +24,20 @@ ignore = []
 # `cargo deny --manifest-path spikes/Cargo.toml check`. No workspace crate
 # uses them yet, so `cargo deny check` warns of an unmatched allowance until
 # lasr-io depends on laz in phase 1.
+# ISC, BSD-3-Clause and CDLA-Permissive-2.0 come with `ureq` and its
+# `rustls` feature (QR-12), measured in spikes/ by P0-6: ISC for rustls-webpki,
+# untrusted, aws-lc-rs and aws-lc-sys; BSD-3-Clause for subtle and parts of
+# aws-lc-sys; CDLA-Permissive-2.0 for webpki-roots, the bundled list of root
+# certificates (IO-16). CDLA-Permissive-2.0 is a data license whose one
+# condition is to make its text available with the data, a notice like
+# MIT's; the FSF has not classified it (docs/benchmarks.md, P0-6).
 allow = [
-    "GPL-3.0-only", # the crates of this workspace
-    "Apache-2.0",   # laz; rayon and its dependencies offer it or MIT
-    "MIT",          # rayon, crossbeam, either, num-traits, byteorder
+    "GPL-3.0-only",        # the crates of this workspace
+    "Apache-2.0",          # laz; rayon and its dependencies offer it or MIT
+    "MIT",                 # rayon, crossbeam, either, num-traits, byteorder
+    "ISC",                 # rustls-webpki, untrusted, aws-lc-rs, aws-lc-sys
+    "BSD-3-Clause",        # subtle, aws-lc-sys
+    "CDLA-Permissive-2.0", # webpki-roots
 ]
 confidence-threshold = 0.9
 
