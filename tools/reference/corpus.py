@@ -96,28 +96,36 @@ def parse_expect(value: str) -> dict:
     return expect
 
 
-def parse_deviations(value: str) -> list:
-    """`none`, or entries `<id>: <what it touches>` separated by `; `.
+ID = r"(?:V|[A-Z]{2}-)\d+"
 
-    An entry may name an output file (`name.tif`) and list raster cells as
-    `(row, column)`; both are copied as fields so that a test can use them.
+
+def parse_deviations(value: str) -> list:
+    """`none`, or entries separated by `; `, each `<ids>: <text> [<fields>]`.
+
+    <ids> is one identifier or several separated by `, ` (a row of section
+    12 of the specification such as V21, an open question such as OQ-16, a
+    requirement such as FX-5). <fields> lists, separated by `, `, what the
+    entry touches, in the forms of tests/corpus/README.md: JSON pointers
+    into result.json (`/0/summary/npoints`), and `<output file>#<part>` for
+    the outputs (`a.las#header:global_encoding`, `a.las#records`,
+    `a.las#attribute:ReturnNumber`, `a.las#points`, `a.tif#band:max`,
+    `a.tif#header:extent`, or the file name alone for the whole file).
     """
     value = value.strip()
     if value in ("", "none"):
         return []
     entries = []
     for part in value.split("; "):
-        m = re.fullmatch(r"((?:V|[A-Z]{2}-)\d+): (.+)", part.strip(), re.S)
+        m = re.fullmatch(rf"({ID}(?:, {ID})*): (.+) \[(.+)\]", part.strip(), re.S)
         if not m:
             raise ValueError(f"bad Deviations entry: {part!r}")
-        entry = {"id": m.group(1), "touches": m.group(2).strip()}
-        f = re.search(r"\b([\w{}*-]+\.(?:tif|vrt|las|laz))\b", m.group(2))
-        if f:
-            entry["file"] = f.group(1)
-        cells = re.findall(r"\((\d+), (\d+)\)", m.group(2))
-        if cells:
-            entry["cells"] = [[int(r), int(c)] for r, c in cells]
-        entries.append(entry)
+        entries.append(
+            {
+                "ids": m.group(1).split(", "),
+                "touches": m.group(2).strip(),
+                "fields": [f.strip() for f in m.group(3).split(", ")],
+            }
+        )
     return entries
 
 

@@ -43,9 +43,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Restored and saved in two steps, so that a built image is saved even
+      # when a check below fails.
       - name: Restore the reference image
         id: image
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: reference-image.tar.zst
           key: reference-image-${{ hashFiles('tools/reference/Dockerfile', 'tools/reference/lasr_run.py', 'tools/reference/versions.py') }}
@@ -57,11 +59,18 @@ jobs:
             JOBS=4 tools/reference/build.sh
             docker save lasr-rs-reference:d106d8a4 | zstd -T0 -3 > reference-image.tar.zst
           fi
+      - name: Save the reference image
+        if: always() && steps.image.outputs.cache-hit != 'true' && hashFiles('reference-image.tar.zst') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: reference-image.tar.zst
+          key: ${{ steps.image.outputs.cache-primary-key }}
       - name: Fetch lasR's large fixtures into data/
         run: python3 tools/data/fetch.py --group lasr
       - run: python3 tools/reference/check_keys.py --strict
       - run: tools/reference/run.sh corpus --check
       - run: tools/reference/run.sh run
+      - run: tools/reference/run.sh cells --check
       - run: tools/reference/run.sh golden --check
       - name: Keep the runs and the regenerated golden files
         if: always()

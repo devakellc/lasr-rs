@@ -13,7 +13,8 @@ without any tool (spec VF-1, VF-2).
 | [lasr_run.py](lasr_run.py) | The driver: runs one JSON pipeline, writes the result JSON |
 | [corpus.R](corpus.R), [corpus.py](corpus.py) | Write the JSON of the corpus with lasR's own functions |
 | [run_corpus.py](run_corpus.py) | Runs the corpus through lasR, with a manifest |
-| [golden.py](golden.py) | Converts the outputs of a run into `tests/golden` |
+| [deviation_cells.py](deviation_cells.py) | Lists the raster cells in which lasr-rs is expected to differ from lasR, into `tests/corpus/cells` |
+| [golden.py](golden.py) | Converts the outputs of a run into `tests/golden`, with the deviations of each case |
 | [check_keys.py](check_keys.py) | Compares the keys of the corpus with the spec (decision D8) |
 | [versions.py](versions.py) | Records the versions of the tools when the image is built |
 
@@ -85,6 +86,8 @@ tools/reference/run.sh corpus            # tests/corpus/*.json from the .R
 tools/reference/run.sh corpus --check    # fail if a JSON would change
 tools/reference/run.sh run               # run every case through lasR
 tools/reference/run.sh run summarise_bcts reader_flags   # some cases
+tools/reference/run.sh cells             # tests/corpus/cells from the run
+tools/reference/run.sh cells --check     # fail if a cell list would change
 tools/reference/run.sh golden            # tests/golden from the last run
 tools/reference/run.sh golden --check    # fail if a golden file would change
 python3 tools/reference/check_keys.py --strict   # decision D8, no image
@@ -97,19 +100,21 @@ LASR_RS_CPUS=0 tools/reference/run.sh run   # the run pinned to one CPU
 `LASR_RS_CPUS`, passed to `docker run --cpuset-cpus`. Nothing is pushed to a
 registry. Each step runs in a container that is removed when it exits, as
 the calling user, with the repository read-only at `/work` except the
-directory the step writes (`tests/corpus` for `corpus`, `tests/golden` for
-`golden`), the data directory read-only at `/data` and the runs at `/runs`.
+directory the step writes (`tests/corpus` for `corpus`, `tests/corpus/cells`
+for `cells`, `tests/golden` for `golden`), the data directory read-only at
+`/data` and the runs at `/runs`.
 
-To add a case: write `tests/corpus/<id>.R`, then run `corpus`, `run <id>` and
-`golden`, and commit the three results. A full run of the 157 cases takes
-about 40 seconds.
+To add a case: write `tests/corpus/<id>.R`, then run `corpus`, `run <id>`,
+`cells` and `golden`, and commit the results. A full run of the 165 cases
+takes about 40 seconds.
 
 `golden --check` regenerates the golden files into
 `$LASR_RS_RUNS/golden-check/golden` and lists the files that differ in
 `$LASR_RS_RUNS/golden-check/differences.txt`. It compares the numbers of
-`result.json` within a relative 1e-12, because lasR merges the areas of
-chunks in the order threads finish or files are listed; every other file is
-compared byte for byte. A run on one CPU and a run on 30 CPUs both pass it.
+`result.json` exactly but for `area`, `density` and `pulse_density`, within a
+relative 1e-12, because lasR merges the areas of chunks in the order threads
+finish or files are listed; every other file is compared byte for byte. A
+run on one CPU and a run on 30 CPUs both pass it.
 
 `check_keys.py` compares the keys of the corpus written by lasR with
 appendix B and EN-4 to EN-7 of the specification, and every value with the
@@ -134,5 +139,5 @@ need an index that is missing (spec V4). So that it never writes into
 of symbolic links of its own, `<id>/in/`; what lasR adds there is listed in
 the manifest as `written_beside_inputs`.
 
-A run fails when a case does not give the outcome its header expects: four
+A run fails when a case does not give the outcome its header expects: five
 cases document an error of lasR, three a crash.

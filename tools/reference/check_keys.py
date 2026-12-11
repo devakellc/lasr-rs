@@ -267,7 +267,11 @@ def report_results() -> None:
     spec_summary = {t for t in TICKS.findall(st3) if re.fullmatch(r"[a-z_]+", t)}
     cases = {p.stem for p in CORPUS.glob("*.R")}
     cases |= {p.stem for p in HANDWRITTEN.glob("*.json")}
-    spec_summary -= {"summarise"} | cases
+    # Not fields of the summary: algonames, and the key of ept.json that ST-3
+    # mentions.
+    algonames = {t for row in table_rows(section(spec, "## Appendix B.", "\nValue shapes."))
+                 for t in TICKS.findall(row[0])}
+    spec_summary -= {"summarise", "srs"} | cases | algonames
 
     result_keys = set()
     summary_keys = set()
