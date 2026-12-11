@@ -1153,8 +1153,9 @@ kind of source (section 12, V9).
 ### 7.3 Metrics
 
 - **FX-10.** A metric name is `attribute_function`, as in lasR
-  (`Metrics.cpp`), split at the first underscore. Without an underscore the
-  attribute is `Z`. Functions: `max`, `min`, `mean`, `median`, `sd`, `cv`,
+  (`Metrics.cpp`), split at the first underscore, so an attribute whose name
+  contains an underscore cannot be used in a metric (OQ-23). Without an
+  underscore the attribute is `Z`. Functions: `max`, `min`, `mean`, `median`, `sd`, `cv`,
   `sum`, `count`, `mode`, `pNN` (percentile, 0 to 100), `aboveNN`, `skew`,
   `kurt`.
 - **FX-11.** The formulas are lasR's: `sd` divides by n − 1 and is no-data
@@ -1567,6 +1568,7 @@ they stay cheap:
 | OQ-20 | The probe tile of an EPT source. lasR takes the first tile with points in the key order of each hierarchy page, which is lexicographic (`10-0-0-0` before `2-0-0-0`), visiting pages breadth first; IO-38 takes the lowest key by depth, then x, y, z. They differ when tiles disagree in schema, scale or CRS, which EPT forbids, and in what the probe tile supplies to outputs: the records lasR copies into written files (a `liblas` copy of the WKT record, OQ-17) and header fields such as the creation date. Options: (a) as lasR; (b) IO-38, with a deviation row. Recommendation: (b): the shallowest tile is the smallest. No corpus case shows it: the fixtures' tiles agree | Phase 1 (P1-8) |
 | OQ-21 | The `density` of the COPC writer when the key is absent: 128 in IO-64 (the experimental writer of `copc-stack`), 256 for lasR's default writer and `devel`. lasR's builder always writes the key, so only hand-written pipelines see the default. Options: (a) 256, as lasR's default writer; (b) 128, as the writer this engine ports (IO-63). Recommendation: (b), whose density has the meaning of that writer | Phase 5 |
 | OQ-22 | Rasters written one file per chunk. (a) As DM-29 and DM-33 say now: each file has the cells of its own window, as in lasR; a point on a shared chunk edge counts in two files by grid, and by file it falls in the last row or column of its own file; the mosaic of the files differs from the merged raster on those rows and columns. `rasterize_tags` and `rasterize_per_chunk` equal lasR's files (0 cells differ). (b) Each file is a window of the one grid of the merged raster, in one of two variants. (b1) Each chunk places its own points (DM-23, DM-25) on the merged grid and writes the cells of its window: by grid the mosaic equals the merged raster, but by file at a buffer of 0 a point on the south or east edge of its tile falls south or east of its own window and is in no file. 38 cells of `rasterize_tags` differ from lasR's; on the `bcts` tiles by file at 5 m, a `count` would change 51 cells and leave 83 points in no file. (b2) Each file is a crop of the merged raster: no point is lost and the mosaic equals the merged raster, but a file then depends on its neighbouring chunks, which must be read or finished first. 99 cells of `rasterize_tags` differ from lasR's, and 102 cells of the `bcts` count by file. Recommendation: (a) | Phase 2b (P2b-1) |
+| OQ-23 | Metric names and attributes whose name contains an underscore. lasR splits a metric name at its first underscore, so no such attribute can be used in a metric: every extra-byte attribute of `extrabytes/all_types.las` (`summarise_extrabytes_metrics` pins the error) and any other attribute or alias named that way. lasR also ignores the text that follows the number of a function: it reads `z_above820_5` as `z_above820` and `z_p99_junk` as `z_p99` (both run in the reference image). Options: (a) as lasR, which FX-10 states now; (b) split at the last underscore and refuse text after the number: every attribute can be used, and the names lasR accepts by ignoring their tail become errors. Recommendation: (b), with a deviation row and a corpus case for each side | Phase 2a |
 
 ## 15. References
 
@@ -1763,4 +1765,5 @@ A second review of the corpus then made the following changes:
 
 A third review made IO-25 apply its check of values to every output format,
 added V48 for an explicit version without `pdrf`, and corrected V21, V39,
-V47, DM-31, ST-4, OQ-20 and OQ-22.
+V47, DM-31, ST-4, OQ-20 and OQ-22. OQ-23 asks whether a metric name should
+be split at its last underscore.
