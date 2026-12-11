@@ -101,7 +101,7 @@ for v in $VARIANTS; do
     echo "CRATES variant=$v linux_x86_64=$n_linux all_targets=$n_all"
     (cd "$DIR/$v" && cargo tree -e normal,build --prefix none \
         --target x86_64-unknown-linux-gnu | sed 's/ (\*)$//; s/ (proc-macro)$//' |
-        sort -u | grep -v '^depcost-' | sed "s/^/TREE variant=$v /")
+        sort -u | { grep -v '^depcost-' || true; } | sed "s/^/TREE variant=$v /")
     (cd "$DIR/$v" && cargo metadata --format-version 1 --offline) |
         python3 -c '
 import json, sys

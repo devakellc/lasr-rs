@@ -100,12 +100,14 @@ print(m["stages"]["filters.stats"]["statistic"][0]["count"])' "$meta")
 }
 
 # lasR: $1 library, $2 strategy, $3 threads. GDAL prints its network
-# statistics, every request of the process, when R exits.
+# statistics, every request of the process, when R exits; gdal_stats.py
+# shortens them to their totals and a summary per kind of file.
 lasr_run() {
     local out
     out=$(CPL_VSIL_SHOW_NETWORK_STATS=YES taskset -c "$CPUS" \
         /usr/bin/time -f "TIME %e %U %S %M" \
-        Rscript lasr/ept.R "$1" "$URL" "$XMIN" "$YMIN" "$XMAX" "$YMAX" "$2" "$3" 2>&1)
+        Rscript lasr/ept.R "$1" "$URL" "$XMIN" "$YMIN" "$XMAX" "$YMAX" "$2" "$3" 2>&1 |
+        python3 -I gdal_stats.py)
     echo "$out"
     if [ "$2" != warmup ] && ! grep -q "^RESULT lasr .* npoints=$EXPECT " <<< "$out"; then
         echo "CHECK FAIL lasr $2 $3: not $EXPECT points"
