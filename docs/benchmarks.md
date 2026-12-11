@@ -6,9 +6,14 @@ machine; compare them only with numbers taken the same way.
 
 ## P0-4 and P0-5: LAZ decoding and column layout
 
-Measured on 2026-12-11. The programs are in [spikes](../spikes/Cargo.toml),
-a Cargo package outside the workspace. They are throwaway code; only the
-numbers and the way they were taken matter.
+Measured on 2026-12-11 in one complete run of `spikes/run.sh` from commit
+`36161c4`. Its output is committed as
+[spikes/results/p0-4-5.log](../spikes/results/p0-4-5.log); every number
+below is computed from it by `spikes/tables.py`. Each table names its
+argument: `python3 spikes/tables.py spikes/results/p0-4-5.log NAME` prints
+table `NAME`. The programs are in [spikes](../spikes/Cargo.toml), a Cargo package
+outside the workspace: throwaway code, whose numbers and method are what
+matter.
 
 ### Machine
 
@@ -18,7 +23,7 @@ numbers and the way they were taken matter.
 | State of the CPU | Logical CPUs 4 and 5, the third performance core, were offline: the performance cores offered 14 logical CPUs on 7 cores. Turbo on, `intel_pstate` governor `powersave` with energy preference `performance`; maximum 5.7 GHz, 6.0 GHz on CPUs 6 and 7 |
 | Memory | 64 GB |
 | System | Ubuntu 24.04.5, Linux 7.0.0-44-generic, transparent huge pages on `madvise` |
-| Load | Shared machine: other jobs ran on the performance cores during all the measurements (load average 8 to 22); the efficiency cores were mostly idle. Each series starts with the busy share of CPUs 0 to 15 over one second |
+| Load | Shared machine: other jobs ran on the performance cores during the whole run (C++ builds and Python processes). The load average at the start of the series went from 4.5 to 19.0 (table `loads` of the log). Each series starts with the busy share of CPUs 0 to 15 over one second; the efficiency cores were mostly idle |
 
 Every timed run is pinned with `taskset`, lasR and Rust on the same sets:
 
@@ -27,42 +32,46 @@ Every timed run is pinned with `taskset`, lasR and Rust on the same sets:
 | 1 | 0 | 1 | |
 | 4 | 0,2,6,8 | 4 | 0,2,4,6 was asked for; 4 is offline |
 | 8 | 0-2,6,8,10,12,14 | 7 | Two threads on core 0: only 7 performance cores are online |
-| 16 | 0-15 | 7 | 14 online logical CPUs. lasR caps its threads to the CPUs it may use and runs 14 (it warns); `laz` runs 16, and 14 as an extra row |
+| 16 | 0-15 | 7 | 14 online logical CPUs. lasR caps its threads to the CPUs it may use and runs 14 (it warns); `laz` runs 16, and 14 as an extra column |
 
 ### Data
 
 | | |
 |---|---|
-| File | `/mnt/external/lasR/benchmarks/copc/data/input.laz`, the first benchmark tile of plan 2.3 |
+| File | `/home/alex/projects/lasr-rs-data/benchmark/USGS_LPC_CA_NorthCoastRanges_B23_502378.laz`, the first benchmark tile of plan 2.3, on an internal disk; the same bytes as `/mnt/external/lasR/benchmarks/copc/data/input.laz` |
 | Size | 228,213,464 bytes |
 | SHA-256 | `67f01dbd10aaf92f88b7c905e021e7c75fbc5192dbc7d7505109ddcf7718b60c` |
 | Points | 45,243,335 |
 | Format | LAS 1.4, point format 6, 30-byte records, no extra bytes; scale 0.01, offset 0; X 502,500.01 to 503,500, Y 4,378,000 to 4,378,999.99 |
 | Compression | LASzip 3.4 revision 3 ("by laszip of LAStools (221128)"), layered chunked compressor, item `Point14` version 3, fixed chunks of 50,000 points: 905 chunks |
 
-The file is on a USB disk. For every run it was copied to a memory file
-system, `/dev/shm/lasr-rs-bench/input.laz`, whose SHA-256 is the same. The
-Rust programs read the whole file into memory before timing; lasR reads it
-from the memory file system.
+For the run the file was copied to a memory file system,
+`/dev/shm/lasr-rs-bench/input.laz` (same SHA-256), and LAStools `las2las`
+wrote its decompressed copy next to it, `input.las`: the reference records
+every decoder is checked against. The Rust programs read the whole file
+into memory before timing; lasR and LAStools read it from the memory file
+system. Both copies were deleted after the run.
 
-### Software
+### Software and how the references were built
 
 | | |
 |---|---|
-| Rust | 1.100.1; `laz` 0.14.0 with its `parallel` feature, `rayon` 1.12.0 (`rayon-core` 1.13.0); the rest of the lock file in `spikes/Cargo.lock` |
-| Rust build | The default `release` profile (opt-level 3, no link-time optimisation, 16 codegen units), baseline x86-64 target. Two extra builds as references: profile `release-lto` (fat LTO, 1 codegen unit), and `release` with `-C target-cpu=x86-64-v3` |
-| lasR | 0.23.0 built from the reference commit `d106d8a4` into a private library, with OpenMP; R 4.3.3, GCC 13.3.0 with R's default flags (`-O2`, `-fstack-protector-strong`, `-D_FORTIFY_SOURCE=3`, `-fcf-protection`), GDAL 3.8.4 |
-| LAStools | `laszip` version 260326, commit `c46290e`, built with `-O3`: a reference for LASzip outside lasR |
-| PDAL | 2.9.0, for the checks |
+| Rust | 1.100.1; `laz` 0.14.0 with its `parallel` feature, `rayon` 1.12.0 (`rayon-core` 1.13.0); the rest in `spikes/Cargo.lock` |
+| Rust builds | The default `release` profile (opt-level 3, no link-time optimisation, 16 codegen units), baseline x86-64 target, for every table unless named. As references: profile `release-lto` (fat LTO, 1 codegen unit), and `release` with `RUSTFLAGS="-C target-cpu=x86-64-v3"` ("v3") |
+| lasR | 0.23.0 from `git -C ~/projects/lasR archive origin/devel`, which is the reference commit `d106d8a45ef7`, installed with `R CMD INSTALL -l <private library>` (R 4.3.3, GCC 13.3.0, GDAL 3.8.4). Every source file, the vendored LASzip and LASlib included, is compiled with R's flags and lasR's Makevars: `-std=gnu++17 -fopenmp -fpic -g -O2 -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer -fstack-protector-strong -fstack-clash-protection -Wformat -Werror=format-security -fcf-protection -Wdate-time -D_FORTIFY_SOURCE=3 -DNDEBUG -DUSING_R -DUSING_GDAL -DHAVE_PROJ_H` (plus `-ffile-prefix-map` and `-I` options). The link line carries `-flto=auto -ffat-lto-objects` from R, but no object is compiled with `-flto`, so nothing is optimised at link time |
+| LAStools | `laszip` and `las2las` version 260326 from `git archive c46290ec393c` of a clone of github.com/LAStools/LAStools, built with its CMake files and no build type (`cmake -S <source> -B <build>`, then `cmake --build <build> --target laszip las2las`), which compiles with `-std=gnu++17 -O3 -Wall -Wno-strict-aliasing -Wno-unknown-pragmas -DNDEBUG -fPIC`: a reference for LASzip outside lasR, and the writer of the reference records |
+| PDAL | 2.9.0, as installed on the machine (`/usr/local/bin/pdal`), for the checks only |
 
 ### What is timed
 
 The Rust programs read the file into memory, parse the header and the chunk
 table, then run each variant once untimed and 7 rounds in which each variant
 runs once: the variants compared are interleaved, so that a change of the
-load of the machine falls on all of them. The tables give the median of the
-7 runs and, in parentheses, the best, as millions of points per second
-(45,243,335 points divided by the wall time).
+load of the machine falls on all of them. Every run, untimed or timed, is
+checked against the reference after it (see Correctness). The tables give
+the median of the 7 runs and, in parentheses, the best, as millions of
+points per second (45,243,335 points divided by the wall time); ratios are
+taken per round, between variants that ran in the same round.
 
 P0-4, `spikes/src/bin/decode.rs`:
 
@@ -71,35 +80,44 @@ P0-4, `spikes/src/bin/decode.rs`:
   buffer of LAS records;
 - **chunks**: each LAZ chunk decoded from its byte range into its part of
   that buffer, the chunks spread over a rayon pool of N threads (IO-29),
-  with `laz::par_decompress_selective` on a table of one chunk, which
-  decodes it on the calling thread of the pool;
+  with `laz::par_decompress_selective` on a table of one chunk;
 - **direct**: the same with the public record decompressor of `laz`,
   `laz::record::LayeredPointRecordDecompressor` with `set_fields_from`,
   `set_selection` and `decompress_many`, on a `Cursor<&[u8]>` over the
   bytes of the chunk; **direct, loop**: the chunks one after the other on
   the calling thread, without rayon;
-- **load**: as chunks, but each chunk is decoded into a scratch buffer of
-  its thread and unpacked into one column per attribute of DM-2 (`X`, `Y`,
-  `Z` as `i32`, the six flags in one `u8`): 32 bytes per point. Allocating
-  and freeing the columns is timed, as lasR allocates and frees its point
-  cloud inside `exec()`;
+- **load**: as direct, each chunk decoded into a scratch buffer of its
+  thread and unpacked into one column per attribute of DM-2 (`X`, `Y`, `Z`
+  as `i32`, the six flags in one `u8`): 32 bytes per point. Allocating the
+  columns is timed, as lasR allocates its point cloud inside `exec()`.
+  Freeing them is not; its time is reported apart;
 - **Z + classification**: the same with
   `DecompressionSelection::base().decompress_z().decompress_classification()`:
-  X, Y, return numbers and scanner channel are always decoded (IO-30). The
-  load variant still unpacks and allocates every column, so it is an upper
-  bound of a pruned load.
+  X, Y, the return numbers and the scanner channel are always decoded
+  (IO-30). Its load makes and fills only the columns it decodes: X, Y, Z,
+  return number, number of returns, scanner channel and classification,
+  16 bytes per point.
+
+Before each run of a mode that writes records, the buffer is filled with a
+sentinel, which also touches its pages before timing.
 
 lasR, `spikes/lasr/decode.R`, one R process per thread setting, timed with
-`system.time(exec(...))` inside R, each pipeline once untimed then 7 rounds:
+`system.time(exec(...))` inside R. Each pipeline first runs once, untimed,
+on lasR's small example file of format 6 (`las14_pdrf6.laz`), which loads
+and starts what the first `exec()` of a process starts; then once untimed
+on the tile, then 7 rounds:
 
 - **`reader() + nothing(read = TRUE)`**: the stage needs the points and does
   not stream, so lasR loads the whole file. With one thread LASzip decodes
-  point by point and lasR converts each point into its record
-  (`LASio::read_point`). With more threads `LazBlocks` decodes blocks of whole
-  chunks on worker threads, which also convert the points; the main thread
-  copies each record into the point cloud (`PointCloud::add_point`), then
-  reads every point once more for the bounding box
-  (`PointCloud::update_header`). lasR's record is 35 bytes per point;
+  point by point into a `LASpoint`, and lasR converts each point into its
+  35-byte record through one accessor per attribute (`LASio::read_point`),
+  then tests the point against the filter and the buffer, updates the
+  progress and copies the record into the point cloud
+  (`LASRlasreader::process`, `PointCloud::add_point`); after the last
+  point it reads every point once more for the bounding box
+  (`PointCloud::update_header`). With more threads `LazBlocks` decodes
+  blocks of whole chunks and converts the points on worker threads, and
+  the main thread does the rest;
 - **`reader() + nothing(stream = TRUE)`**: every point is decoded and
   converted, one at a time, and none is kept;
 - **`reader() + summarise()`**: streams, and counts per point.
@@ -108,385 +126,491 @@ P0-5, `spikes/src/bin/layout.rs`, on the points decoded once, untimed:
 
 - **unpack**: LAS records into the DM-2 columns, for format 6 and for
   format 7 (each record followed by a synthetic RGB), into columns allocated
-  and written once before timing; pieces of 65,536 points on the pool;
+  once and filled with a sentinel before each run; pieces of 65,536 points
+  on the pool;
 - **highest Z per 1 m cell**: the grid of DM-28 over the header bounds
-  (1,001 by 1,000 cells), the cell of DM-29 with lasR's `floor_snapped`, an
-  `f32` raster. Each thread of the pool takes pieces of 65,536 points from a
-  shared counter into its own raster; the rasters are then merged, cell
-  range by cell range, in parallel. Making the rasters and merging them is
-  timed. Layouts: scaled `i32` columns converted to `f64` per point; `f64`
-  columns (computed before timing as `offset + scale × stored`); lasR's
-  packed 35-byte records with `X`, `Y`, `Z` read as `i32` at their offsets
-  per point. Two more variants on the `i32` columns, which DM-16 allows
-  because they give the same raster: **Z as integer** keeps the stored `Z`
-  in the raster and converts once per cell at the end (with a positive
-  scale the conversion is monotonic); **integer cell** also computes the
-  cell on the stored integers, with no conversion per point. The resolution
-  is k = 100 units of the scale and the grid edges are whole numbers of
-  units, so the column is `(X − X0) / k` and the row `(Y0 − Y) / k` in
-  integer division, X0 the west edge and Y0 the north edge in stored units.
-  Inside the grid the exact quotient is a whole number or at least 1/k from
-  one, far more than the rounding of the `f64` formula and its 1e-6 snap,
-  so both give the same cell, and a point on a cell line goes east or south
-  as DM-29 says. On the outer edges lasR's formula compares coordinates
-  exactly, and `offset + scale × stored` may round to either side, so a
-  point on or beyond an outer edge takes the `f64` formula;
+  (1,001 by 1,000 cells), the cell of DM-29, an `f32` raster. Each thread of
+  the pool takes pieces of 65,536 points from a shared counter into its own
+  raster; the rasters are then merged, cell range by cell range, in
+  parallel. Making the rasters and merging them is timed. The kernels:
+  - `i32` columns converted to `f64` per point; `f64` columns (computed
+    before timing as `offset + scale × stored`); lasR's packed 35-byte
+    records with `X`, `Y`, `Z` read as `i32` at their offsets per point;
+    all three with lasR's `floor_snapped`, whose `round` and `floor` are,
+    in the default build, calls to software routines linked into the
+    program (no C mathematics library is linked);
+  - the same `i32` and `f64` columns with an inline `floor_snapped`: a
+    truncating conversion, and one comparison of `(f + 1) - q` with 1e-6,
+    `f` the floor of `q`. It takes the decisions of lasR's function: both
+    compare the same difference with 1e-6 when `q` is more than half a cell
+    above `f`, and return `f` otherwise;
+  - **Z as integer**: `i32` columns with X and Y converted per point and Z
+    compared as the stored integer, converted once per cell at the end;
+  - **integer cell**: `i32` columns with the cell also computed on the
+    stored integers, no conversion per point, under the conditions given
+    below;
 - **condition**: `Classification == 2` into a bit mask, 64 points per word,
   on the `u8` column and on the packed records.
 
-Every result line also gives the time the threads spent on a CPU and the
-time they waited for one while runnable, from the scheduler statistics of
-Linux (`/proc/self/task/*/schedstat` for Rust; for lasR, the CPU time of
-`system.time` and the wait of R's main thread). The wait shows how much of
-the machine the other jobs took. CPU time does not remove every effect of
-the load: a job on the other thread of the same core, or a lower clock when
-many cores are busy, makes the CPU time longer too.
+The kernels that keep Z as an integer use `i64` cells, so that the mark of
+an empty cell is outside the values a point can have.
 
-The single-thread comparison of the P0-4 rule is also measured in paired
-rounds: each round runs `laz` (sequential decoder and load), lasR (`read`
-and `stream`) and LAStools one after the other on CPU 0, without untimed
-runs, so that each round gives the speed ratios under one load. The table
-gives the median of the 7 per-round ratios.
+#### The integer cell (DM-16)
+
+With `s` the scale, `k` the cell size in units of the scale, and X0 and Y0
+the west and north edges in stored units, the column is `(X - X0) / k` and
+the row `(Y0 - Y) / k` in integer division. `IntegerGrid::new` takes this
+path only when, exactly:
+
+- X and Y have the same scale `s`;
+- `res = fl(k × s)` for a whole number `k` from 1 to 100,000;
+- each edge of the grid is `fl(offset + fl(s × n))` for an integer `n` that
+  fits in `i32` (tested by computing it, without tolerance), and the edges
+  are `ncols × k` and `nrows × k` units apart;
+- (largest |edge| + largest |offset|) / res ≤ 2²⁹.
+
+Why that gives lasR's cell for every point strictly inside the grid: with
+u = 2⁻⁵³ and A the sum in the last condition, the coordinate lasR computes,
+`offset + scale × X`, is within 2uA of its exact value, and so is the edge
+it is compared with; the subtraction adds at most 2uA, the division by
+`res` u|q|, and `res = fl(k × s)` u|q| more. With |q| ≤ 2A / res, lasR's
+quotient is within 10uA / res of the exact (X - X0) / k, so below 6e-7 when
+A / res ≤ 2²⁹. That exact quotient is a whole number or at least
+1/k ≥ 1e-5 from one; lasR's `floor_snapped` therefore returns its floor:
+a point on a cell line goes east or south, as DM-29 says. On the outer
+edges lasR compares coordinates exactly and a rounded coordinate may fall
+on either side, so a point on or beyond an outer edge takes lasR's formula.
+When a condition fails the kernel must convert per point. The 1 m grid of
+this tile with scale 0.01 meets them: k = 100, A / res = 4.4 × 10⁶.
+
+### Paired rounds and their biases
+
+The single-thread comparisons of P0-4 are also measured in paired rounds:
+each round runs, on CPU 0, a `laz` process (sequential decompressor, then
+load), an R process (`read`, then `stream`) and LAStools `laszip -dry`, one
+after the other, each without an untimed run on the tile, so that each
+round gives the speed ratios under one load. The tables give the median of
+the 7 per-round ratios. What remains cold in a round:
+
+- the `laz` process fills its record buffer with the sentinel before the
+  run, so the first touch of its pages is not timed; its load allocates
+  its columns inside the run, as lasR does;
+- the R process runs each pipeline once on the small example file first,
+  so library loading and the start of OpenMP are not timed; its first run
+  on the tile still makes its first large allocation inside the timing;
+- `laszip -dry` times its own read loop, after opening the file.
+
+### Correctness
+
+From the checks of the run (table `checks`):
+
+- **Every run is checked.** All 181 result lines of the log have every run,
+  untimed and timed, checked. Before a run the record buffer is filled with
+  a sentinel; after it, the records are compared with the reference written
+  by LAStools `las2las`: every byte when all attributes are decoded (a
+  digest of the 1.36 GB of records, `632262181c72e2b9`), the decoded fields
+  otherwise (X, Y, Z, the return numbers, the scanner channel and the
+  classification). The columns of a load are packed back into records to
+  be compared. A decoder that does nothing is stopped by these checks: the
+  run starts with that self-test.
+- So every `laz` path (sequential, per chunk through either function, on a
+  pool or not, loads) gives the records LAStools gives, byte for byte, with
+  all attributes; and the decoded fields with Z and classification only.
+- The reference itself: 45,243,335 points; sums of the stored integers
+  X = 2,275,817,981,736,912, Y = 19,809,897,841,194,231,
+  Z = 7,626,721,597,876; points per class 1: 29,982,925; 2: 15,258,972;
+  7: 69; 18: 1,369.
+- lasR agrees. `summarise()` gives 45,243,335 points and the same counts
+  per class. A `callback()` that sums the coordinates lasR hands to R gives
+  X 22,758,179,817,369.125, Y 198,098,978,411,942.34, Z 76,267,215,978.76;
+  the exact sums are 22,758,179,817,369.12, 198,098,978,411,942.31 and
+  76,267,215,978.76: lasR is within one unit in the last place of a
+  `double`.
+- PDAL's averages (10 significant digits) are X 503,017.2912,
+  Y 4,378,522.901, Z 1,685.71163, classification 1.337788074; the exact
+  means are 503,017.291218, 4,378,522.900930, 1,685.711630 and
+  1.3377880742.
+- The lasR pipeline decodes. With `verbose = TRUE` the reader prints
+  `Number of point read 45243335`, and with `concurrent_points(4)` also
+  `Decoding with 4 threads`. Without reading
+  (`reader() + nothing(read = FALSE)`) the run takes 0.001 s, against 17 s
+  with `read = TRUE`. With `concurrent_points(16)` lasR warns that only 14
+  cores are available and uses 14 (the warnings are in the log).
+- P0-5: every run of every kernel gives the reference raster, bit for bit
+  (1,000,048 cells of 1,001,000 filled, highest 1,806.35, digest
+  `0f9b3cb931f47e11`), in all 12 series. Every run of a mask equals the
+  mask of a plain loop (15,258,972 ones, the count of class 2). Every run
+  of an unpack packs back into the records it read.
+- P0-5, the cells: before timing, each of the 12 series computes the cell
+  of every point of the file three ways (lasR's formula, the inline
+  `floor_snapped`, the integer path) and stops if one differs: 463,200
+  points lie on a vertical cell line, 462,608 on a horizontal one and 467
+  on an outer edge; all agree. It also checks 324 synthetic points (every
+  pair of coordinates on, just before and just after each outer edge, the
+  lines next to it and lines in the middle), 1,999 points on inner lines,
+  each of which goes east or south as DM-29 says, and 8 points on and just
+  beyond the outer edges.
+- Unit tests of the spikes (`cargo test` in `spikes/`): the fine grid the
+  review found (scale 0.0001, cells of 0.1 and 0.2 mm near
+  y = 4,378,000) is refused, and without the bound on the span it gives
+  other cells than lasR's formula; a grid whose offsets (502,500.01 and
+  4,378,000.01) are not exact doubles is accepted and gives lasR's cells;
+  a point whose stored Z is the lowest `i32` keeps its cell in the integer
+  kernels as in the `f64` ones; the inline `floor_snapped` takes lasR's
+  decisions near whole numbers and halves; the digests do not depend on
+  how the records are cut, and columns pack back into their records.
+
+### P0-4 results
+
+Millions of points per second, median of 7 runs (best in parentheses).
+"16" is 16 threads on the 14 online logical CPUs of 0-15; lasR, asked for
+16, runs 14 decoding threads there. The column 14 is `laz` with 14 threads
+on the same CPUs (table `p04-rates`):
+
+| Variant | 1 | 4 | 8 | 16 | 14 |
+|---|---|---|---|---|---|
+| `laz`, sequential decompressor, all | 4.83 (4.94) |  |  |  |  |
+| `laz`, sequential decompressor, Z + classification | 7.60 (7.64) |  |  |  |  |
+| `laz`, chunks, all | 4.90 (4.92) | 13.42 (17.77) | 25.44 (34.70) | 28.98 (33.17) | 35.29 (37.23) |
+| `laz`, chunks, Z + classification | 7.61 (7.66) | 21.38 (27.90) | 45.11 (51.65) | 46.47 (58.82) | 59.36 (64.31) |
+| `laz`, load into columns, all | 4.72 (4.79) | 12.32 (17.05) | 24.13 (30.02) | 30.91 (32.85) | 32.80 (38.60) |
+| `laz`, load into pruned columns, Z + classification | 7.46 (7.47) | 19.60 (26.22) | 41.82 (45.15) | 44.10 (54.23) | 48.50 (55.23) |
+| lasR, `nothing(read = TRUE)` | 3.00 (3.11) | 8.79 (11.49) | 15.35 (16.35) | 15.44 (16.39) |  |
+| lasR, `nothing(stream = TRUE)` | 3.07 (3.26) | 11.29 (12.45) | 17.06 (21.40) | 17.35 (19.95) |  |
+| lasR, `summarise()` | 2.30 (2.43) | 6.70 (8.57) | 7.86 (9.49) | 8.24 (8.89) |  |
+
+Wall time, median, with the CPU time summed over the threads; then the CPU
+time of lasR's main thread; then the time to free the columns of a load,
+which the load's time does not include (table `p04-times`):
+
+| Variant | 1 | 4 | 8 | 16 |
+|---|---|---|---|---|
+| `laz`, chunks, all | 9.24 s (CPU 9.2) | 3.37 s (CPU 13.5) | 1.78 s (CPU 12.2) | 1.56 s (CPU 16.2) |
+| `laz`, load into columns, all | 9.58 s (CPU 9.6) | 3.67 s (CPU 13.2) | 1.88 s (CPU 12.4) | 1.46 s (CPU 15.6) |
+| lasR, `nothing(read = TRUE)` | 15.07 s (CPU 15.1) | 5.14 s (CPU 17.8) | 2.95 s (CPU 18.6) | 2.93 s (CPU 21.8) |
+| lasR, `nothing(stream = TRUE)` | 14.73 s (CPU 14.7) | 4.01 s (CPU 15.3) | 2.65 s (CPU 17.9) | 2.61 s (CPU 21.4) |
+
+lasR, CPU time of the main thread, median (share of the median wall time):
+
+| Pipeline | 1 | 4 | 8 | 16 |
+|---|---|---|---|---|
+| lasR, `nothing(read = TRUE)` | 15.11 s (1.00) | 2.15 s (0.42) | 2.31 s (0.78) | 2.41 s (0.82) |
+| lasR, `nothing(stream = TRUE)` | 14.77 s (1.00) | 1.26 s (0.31) | 1.44 s (0.54) | 1.61 s (0.62) |
+| lasR, `summarise()` | 19.73 s (1.00) | 4.46 s (0.66) | 4.50 s (0.78) | 5.47 s (1.00) |
+
+Freeing the columns of a load, not in its time:
+
+| Variant | Threads | Median |
+|---|---|---|
+| decode-load-all | 1 | 0.064 s |
+| decode-load-zc | 1 | 0.028 s |
+| decode-load-all | 4 | 0.066 s |
+| decode-load-zc | 4 | 0.039 s |
+| decode-load-all | 8 | 0.061 s |
+| decode-load-zc | 8 | 0.034 s |
+| decode-load-all | 16 | 0.082 s |
+| decode-load-zc | 16 | 0.036 s |
+| decode-load-all | 14 | 0.083 s |
+| decode-load-zc | 14 | 0.038 s |
+
+The paired single-thread rounds: the speed of the first over the speed of
+the second, median of the 7 per-round ratios (lowest to highest); then the
+time of each program, median and best over the rounds (table `p04-paired`):
+
+| Pair: speed of the first over the second | Wall time | CPU time | Rounds |
+|---|---|---|---|
+| `laz` sequential decompressor / LAStools `laszip -dry` | 1.014 (0.796 to 1.194) | 1.012 (0.795 to 1.193) | 7 |
+| `laz` load into columns / lasR `nothing(read = TRUE)` | 1.488 (1.112 to 1.532) | 1.488 (1.112 to 1.532) | 7 |
+| `laz` sequential decompressor / lasR `nothing(stream = TRUE)` | 1.412 (1.101 to 1.530) | 1.412 (1.101 to 1.530) | 7 |
+
+| Program | Wall, median | Wall, best | CPU, median |
+|---|---|---|---|
+| decode-seq-all | 9.81 s | 9.09 s | 9.81 s |
+| decode-load-all | 9.87 s | 9.59 s | 9.87 s |
+| lasr-read | 14.69 s | 14.24 s | 14.69 s |
+| lasr-stream | 13.86 s | 13.36 s | 13.86 s |
+| laszip-dry | 10.32 s | 9.68 s | 10.24 s |
+
+In the first version of this document the paired ratio of the load to
+lasR's `read` was 1.64, above the 1.40 of the separate series: each lasR
+run of a round was then the first `exec()` of a fresh R process. With the
+warm-up on the small file it is 1.49, and the separate series, which ran one
+after the other (14:15 and 14:21) under other loads, give 1.57 (15.07 s against
+9.58 s): the
+two agree within the spread of single rounds (1.11 to 1.53).
+
+Separate single-thread series of the references (table `p04-references`):
+
+| Variant, one thread | Wall time, median (best) | CPU time, median |
+|---|---|---|
+| LAStools `laszip -dry` | 11.96 s (11.17 s) | 11.95 s |
+| `laz` `release-lto`, decode-seq-all | 10.02 s (9.30 s) | 10.01 s |
+| `laz` `release-lto`, decode-chunks-all | 10.23 s (9.45 s) | 10.23 s |
+| `laz` `release-lto`, decode-load-all | 10.55 s (9.95 s) | 10.53 s |
+
+They ran at other moments than the default build (14:45 and 14:49, load average
+11 and 13): the link-time-optimised build shows no gain above the
+noise, and `laszip -dry` alone is slower than in the paired rounds.
+
+Decoding one chunk, the two ways, interleaved: wall time, median (best),
+and the time over `par_decompress_selective` in the same round
+(table `p04-chunkapi`):
+
+| Way | Threads | All | Ratio | Z + classification | Ratio |
+|---|---|---|---|---|---|
+| `par_decompress_selective`, one-chunk table, on the pool | 1 | 10.616 s (9.852) |  | 6.963 s (6.519) |  |
+| record decompressor, on the pool | 1 | 10.520 s (9.948) | 1.010 (0.977 to 1.141) | 6.664 s (6.530) | 0.963 (0.923 to 1.019) |
+| record decompressor, plain loop, no rayon | 1 | 10.350 s (9.885) | 0.975 (0.821 to 1.103) | 6.703 s (6.501) | 0.950 (0.931 to 1.028) |
+| `par_decompress_selective`, one-chunk table, on the pool | 16 | 1.405 s (1.379) |  | 0.883 s (0.748) |  |
+| record decompressor, on the pool | 16 | 1.326 s (1.266) | 0.925 (0.898 to 1.143) | 0.848 s (0.758) | 0.969 (0.853 to 1.142) |
+
+Gain of decoding Z and classification only (QR-2): the time of the mode
+decoding everything over the same mode decoding Z and classification, in
+the same round; median (lowest to highest) over 7 rounds (table `qr2`):
+
+| Mode | 1 | 4 | 8 | 16 | 14 |
+|---|---|---|---|---|---|
+| seq | 1.55 (1.49 to 1.65) |  |  |  |  |
+| chunks | 1.55 (1.55 to 1.60) | 1.59 (1.25 to 1.71) | 1.65 (1.33 to 1.88) | 1.60 (1.25 to 1.83) | 1.69 (1.20 to 1.82) |
+| load | 1.56 (1.53 to 1.67) | 1.60 (1.43 to 1.69) | 1.73 (1.31 to 1.85) | 1.60 (1.22 to 1.83) | 1.47 (1.27 to 1.79) |
+| direct, series of the single-chunk decoders, 1 threads | 1.59 (1.50 to 2.27) |  |  |  |  |
+| direct, series of the single-chunk decoders, 16 threads | 1.55 (1.32 to 1.91) |  |  |  |  |
+
+### P0-5 results
+
+Three series per build and thread count. Times are the median of the three
+series medians, then the rate and, in parentheses, the rate of the best
+run; rates in millions of points per second.
+
+Unpacking LAS records into DM-2 columns (table `p05-unpack`):
+
+| Records | 1 thread | 16 threads | 1 thread, v3 | 16 threads, v3 |
+|---|---|---|---|---|
+| Format 6, 30 bytes | 0.170 s, 266 (283) | 0.055 s, 829 (844) | 0.102 s, 445 (483) | 0.055 s, 829 (859) |
+| Format 7, 36 bytes | 0.215 s, 211 (219) | 0.066 s, 690 (714) | 0.220 s, 205 (218) | 0.068 s, 670 (715) |
+
+Highest Z per 1 m cell (1,001,000 cells), making and merging the
+per-thread rasters included (table `p05-kernels`):
+
+| Layout | 1 thread | 16 threads | 1 thread, v3 | 16 threads, v3 |
+|---|---|---|---|---|
+| `i32` columns, converted per point | 0.550 s, 82 (87) | 0.086 s, 529 (624) | 0.301 s, 150 (157) | 0.051 s, 882 (979) |
+| `f64` columns | 0.498 s, 91 (98) | 0.077 s, 585 (660) | 0.252 s, 180 (187) | 0.042 s, 1,067 (1,134) |
+| lasR's packed records | 0.543 s, 83 (91) | 0.082 s, 555 (634) | 0.305 s, 148 (156) | 0.051 s, 894 (1,005) |
+| `i32` columns, Z as integer | 0.537 s, 84 (90) | 0.088 s, 516 (601) | 0.281 s, 161 (169) | 0.051 s, 885 (999) |
+| `i32` columns, converted per point, inline rounding | 0.335 s, 135 (142) | 0.054 s, 833 (952) | 0.347 s, 130 (139) | 0.054 s, 838 (887) |
+| `f64` columns, inline rounding | 0.285 s, 159 (171) | 0.044 s, 1,035 (1,163) | 0.270 s, 168 (178) | 0.046 s, 977 (1,106) |
+| `i32` columns, integer cell | 0.145 s, 313 (336) | 0.025 s, 1,774 (1,942) | 0.142 s, 319 (334) | 0.026 s, 1,733 (1,893) |
+
+Merging the 16 rasters alone, median of the three series: 1.1 ms
+
+Time of a kernel over the time of another in the same round, median of the
+21 rounds of the three series (first to third quartile)
+(table `p05-ratios`):
+
+| Ratio of times | 1 thread | 16 threads | 1 thread, v3 | 16 threads, v3 |
+|---|---|---|---|---|
+| `i32` converted / `f64` | 1.118 (1.089 to 1.151) | 1.070 (1.021 to 1.126) | 1.189 (1.173 to 1.212) | 1.209 (1.159 to 1.249) |
+| lasR packed / `f64` | 1.090 (1.063 to 1.122) | 1.036 (0.999 to 1.084) | 1.221 (1.195 to 1.248) | 1.159 (1.126 to 1.208) |
+| `i32`, Z as integer / `f64` | 1.108 (1.059 to 1.142) | 1.119 (1.029 to 1.179) | 1.119 (1.102 to 1.137) | 1.188 (1.133 to 1.220) |
+| `i32`, integer cell / `f64` | 0.294 (0.275 to 0.312) | 0.329 (0.305 to 0.346) | 0.564 (0.550 to 0.576) | 0.595 (0.584 to 0.643) |
+| `i32` converted / `f64`, both inline rounding | 1.168 (1.150 to 1.193) | 1.209 (1.131 to 1.245) | 1.284 (1.260 to 1.321) | 1.239 (1.189 to 1.271) |
+| `i32`, integer cell / `f64`, inline rounding | 0.507 (0.499 to 0.516) | 0.564 (0.558 to 0.595) | 0.530 (0.524 to 0.546) | 0.568 (0.553 to 0.600) |
+
+Median of the 21 rounds of the three series (first to third quartile).
+
+In the default build, lasR's `floor_snapped` calls the out-of-line `round`
+and `floor` routines four times per point; inline, the `f64` kernel takes
+0.57 of the time. With x86-64-v3, `round` and `floor` compile to
+instructions and the inline variant is no faster. The integer cell needs
+neither the conversion nor the rounding, so it takes the same time in both
+builds.
+
+`Classification == 2` into a bit mask (table `p05-masks`):
+
+| Data | 1 thread | 16 threads | 1 thread, v3 | 16 threads, v3 |
+|---|---|---|---|---|
+| `u8` column | 0.023 s, 1,933 (2,104) | 0.004 s, 11,601 (12,927) | 0.006 s, 7,801 (8,226) | 0.001 s, 37,703 (45,243) |
+| lasR's packed records | 0.071 s, 635 (670) | 0.021 s, 2,144 (2,356) | 0.058 s, 781 (863) | 0.023 s, 1,976 (2,240) |
+
+Bytes per point (table `p05-bytes`):
+
+| Layout | Format 6, all | Format 7, all | X, Y, Z, classification |
+|---|---|---|---|
+| columns-i32 | 32 | 38 | 13 |
+| columns-i32-pruned | 16 | 16 | 13 |
+| columns-f64 | 44 | 50 | 25 |
+| lasr-packed | 35 | 41 | 35 |
+| las-records | 30 | 36 | 30 |
+
+`columns-i32-pruned` are the columns of a load of Z and classification
+only. lasR's records are 1 byte of internal flags, X, Y, Z as `i32`,
+intensity, return number, number of returns, classification, user data,
+point source, scan angle as `f32`, scanner channel, GPS time, and one byte
+for the six flag bits; RGB adds 6 bytes (`LASio.cpp`, `PointSchema.cpp` at
+the reference commit). The DM-2 columns do not count the `buffered` bit of
+DM-8.
+
+### What the `laz` crate does and does not do (IO-28 to IO-31)
+
+- IO-28: `laz` 0.14.0 decodes the file, sequentially and per chunk, into
+  the same records as LAStools.
+- IO-29: one chunk can be decoded on its own, from its own bytes, with the
+  public `laz::record` module: `LayeredPointRecordDecompressor` on a
+  `Cursor<&[u8]>` over the chunk, then the `RecordDecompressor` methods
+  `set_fields_from(vlr.items())`, `set_selection(...)` and
+  `decompress_many(...)`. It involves no rayon. The decompressor follows
+  the LAZ item version, not the point format: versions 1 and 2 are
+  point-wise (`SequentialPointRecordDecompressor`), 3 and 4 layered. Only
+  the helper of `laz` that picks one is private. The first version of this
+  document said that no public function decodes one chunk: that was wrong.
+  Its output is checked (above), and it runs at the speed of
+  `par_decompress_selective` on a one-chunk table, which builds the same
+  decompressor: that last point is read from the source of `laz`, not
+  measured.
+- IO-29, the point count: for fixed-size chunks `ChunkTable::read_from`
+  gives the chunk size as the count of the last chunk, as its documentation
+  says; the reader derives it from the header, as IO-29 requires. The
+  layered decompressor reads the point count stored at the start of each
+  chunk and discards it (`record.rs`), so a wrong derived count is not
+  detected by `laz`: it decodes as many points as it is asked for.
+- IO-30: selective decoding gives the same X, Y, Z, classification, return
+  numbers and scanner channel. The fields it skips are not zeroed: shown by
+  the program on the second chunk of the tile, every record of the chunk
+  holds the value of the first point of the chunk in intensity, the flag
+  bits, user data, scan angle, point source and GPS time, while the true
+  values differ for 49,974 of the 50,000 points in intensity, for example.
+  The byte that holds the flag bits also holds the scanner channel, which
+  is decoded. The engine must not expose an attribute it did not decode.
+- Not tested here: variable-size chunks (COPC), RGB, NIR and extra-byte
+  layers in a real file, point formats below 6, and the writer (IO-31).
+
+### Outcomes
+
+**P0-4 rule: `laz` at 80 % or more of LASzip's single-thread decoding
+speed. Yes, at about the same speed.** The rule is about the decoder, so
+the pair is decoder against decoder: the sequential decompressor of `laz`
+on all attributes against LAStools `laszip -dry`, which reads every point
+through LASzip and does nothing else. In the paired rounds `laz` runs at
+**1.01 times** LASzip's speed (wall time; CPU time 1.01); its lowest round
+is 0.80, at the threshold. On a shared machine a confirmation on a quiet
+one is worth having. LAStools' LASzip is not lasR's copy of it: it is built
+with `-O3`, lasR's with `-O2` and R's hardening flags.
+
+**QR-1 baseline: loading the tile.** `laz` loading the file into DM-2
+columns runs at **1.49 times** lasR's `reader() + nothing(read = TRUE)` on
+one thread (paired rounds; lowest round 1.11), and at 1.57 in the separate
+series. With threads, `laz` per chunk reaches 25 to 35 million points per
+second from 8 to 16 threads, and the load 24 to 33; lasR's `read` reaches
+15.4 (5.1 times its one-thread speed). At 8 and 16 threads lasR's main
+thread is busy 78 and 82 % of the wall time of `read`, and at 16 threads all of
+it for `summarise`: consistent with its main thread, which copies every point
+into the cloud, being the limit, though this run does not prove it.
+
+**P0-5 rule: `i32` kernel within 10 % of the `f64` kernel.** The evidence,
+per kernel, as time of the `i32` kernel over the `f64` one in the same
+round:
+
+- converting X, Y and Z per point, both with lasR's rounding, default build:
+  1.118 at 1 thread and 1.070 at 16, quartiles 1.089 to 1.151 and 1.021 to
+  1.126. Both straddle or touch 1.10 and the first version gave 1.127 and
+  1.054: **at the threshold, not decided on this machine**;
+- the same with the x86-64-v3 build: 1.189 and 1.209, quartiles 1.159 to
+  1.249: a clear no;
+- the same with the inline rounding, which an engine would use: 1.168 and
+  1.209 (default build), 1.284 and 1.239 (x86-64-v3): no;
+- the integer cell, where its conditions hold: 0.507 and 0.564 of the time
+  of `f64` columns with the inline rounding (default build), 0.530 and
+  0.568 (x86-64-v3): `i32` is about twice as fast. Against lasR's rounding
+  it is 0.294 and 0.329 (default) and 0.564 and 0.595 (x86-64-v3), but most
+  of that gap is the rounding, not the layout.
+
+So where the integer path applies, `i32` costs nothing and saves time;
+where it does not, converting per point costs 7 to 28 % on this kernel
+(the medians above). `i32` also uses 32 bytes per point against 44, and 13
+against 25 for X, Y, Z and classification. The decision on D9 belongs to
+the specification.
+
+**QR-2: 1.5 times faster when decoding Z and classification only.**
+
+- Decoding alone, per chunk: met with a small margin, 1.55 to 1.69 as the
+  medians over rounds at 1 to 16 threads, but single rounds go down to 1.20
+  under load.
+- The sequential decompressor: 1.55 (1.49 to 1.65): at the threshold.
+- A load into columns that makes and fills only the decoded columns (16
+  bytes per point): 1.47 to 1.73 as medians, single rounds down to 1.22:
+  met at most thread counts, not at 14 in this run.
+
+### Not like for like
+
+- The P0-4 rule pair: LAStools' LASzip, built with `-O3`, is not lasR's
+  copy, built with `-O2` and R's hardening flags; `laszip -dry` times its
+  read loop after opening the file, `laz` its decoding from memory.
+- lasR's `nothing(read = TRUE)` does more per point than decoding: it
+  converts each attribute into its record through an accessor (with
+  rounding and clamping), tests the point against the filter and the
+  buffer, updates the progress, copies the record into the cloud, and
+  reads every point again for the bounding box. The `laz` load decodes and
+  unpacks into columns. Its free is not timed (0.06 to 0.08 s, table
+  above); lasR's is.
+- lasR at "16" runs 14 decoding threads and its main thread; `laz` runs 16
+  threads. The 14-thread column of `laz` is the closer comparison there.
+- lasR reads the file from the memory file system through its own I/O; the
+  Rust programs read it into memory before timing.
+- With threads, lasR's `read` decodes on worker threads and stores on the
+  main thread, so its CPU set holds one thread more than it has CPUs.
 
 ### Commands
 
-`SRC` and `RLIB` are two new directories; `RLIB` is never the default R
-library. lasR at the reference commit, in that private library (once):
+`RLIB` (the private R library), `LASTOOLS` (the directory of `laszip64` and
+`las2las64`) and `FILE` must be absolute paths: `run.sh` works in its own
+directory. lasR and LAStools as built here:
 
 ```sh
-mkdir -p "$SRC" && git -C ~/projects/lasR archive d106d8a4 | tar -x -C "$SRC"
-R CMD INSTALL -l "$RLIB" "$SRC"
+REF=/home/alex/projects/lasr-rs-data/ref
+mkdir -p $REF/src/lasR-d106d8a4 $REF/src/LAStools-c46290e $REF/rlib
+git -C ~/projects/lasR archive d106d8a45ef7 |
+    tar -x -C $REF/src/lasR-d106d8a4
+R CMD INSTALL -l $REF/rlib $REF/src/lasR-d106d8a4
+git -C ~/src/LAStools archive c46290ec393c |
+    tar -x -C $REF/src/LAStools-c46290e
+cmake -S $REF/src/LAStools-c46290e -B $REF/build/LAStools-c46290e
+cmake --build $REF/build/LAStools-c46290e --target laszip las2las
 ```
 
 The data, on a memory file system:
 
 ```sh
+TILE=USGS_LPC_CA_NorthCoastRanges_B23_502378.laz
 mkdir -p /dev/shm/lasr-rs-bench
-cp /mnt/external/lasR/benchmarks/copc/data/input.laz /dev/shm/lasr-rs-bench/
-sha256sum /dev/shm/lasr-rs-bench/input.laz
+cp /home/alex/projects/lasr-rs-data/benchmark/$TILE \
+    /dev/shm/lasr-rs-bench/input.laz
 ```
 
-All the measurements, in the order of the tables below (about an hour;
-`PARTS` selects some of the parts `p04`, `chunkapi` and `p05`). The
-script builds the three Rust builds, prints the time, the load and the busy
-share of CPUs 0 to 15 before each series, and one `RESULT` line per
-variant:
+The complete run (about 75 minutes), then the tables:
 
 ```sh
-LASZIP=~/src/LAStools/bin64/laszip64 spikes/run.sh \
-    /dev/shm/lasr-rs-bench/input.laz "$RLIB" 7
+spikes/run.sh /dev/shm/lasr-rs-bench/input.laz $REF/rlib \
+    $REF/src/LAStools-c46290e/bin64 7 > spikes/results/p0-4-5.log 2>&1
+python3 spikes/tables.py spikes/results/p0-4-5.log all
 ```
 
-The series it runs, for example with one thread:
+`PARTS` selects some of the parts `setup`, `checks`, `p04`, `chunkapi` and
+`p05` (`setup` builds the programs and writes the reference records, which
+the others need). The series of one thread, for example, are:
 
 ```sh
 cd spikes
 F=/dev/shm/lasr-rs-bench/input.laz
-taskset -c 0 target/release/decode $F --threads 1 --reps 7
-taskset -c 0 Rscript lasr/decode.R "$RLIB" $F 1 7
+taskset -c 0 target/release/decode $F --reference ${F%.laz}.las \
+    --threads 1 --reps 7
+taskset -c 0 Rscript lasr/decode.R $REF/rlib $F 1 7
 taskset -c 0 target/release/layout $F --threads 1 --reps 7
 ```
 
-The checks of lasR and PDAL:
+and the checks of lasR and PDAL, from the same directory:
 
 ```sh
-taskset -c 0,2,6,8 Rscript spikes/lasr/check.R "$RLIB" $F
+taskset -c 0,2,6,8 Rscript lasr/check.R $REF/rlib $F
 pdal info --stats $F
 ```
-
-### Correctness
-
-- Every Rust variant, at every thread count, returns 45,243,335 points and
-  the same checksum: sums of the stored integers X = 2,275,817,981,736,912,
-  Y = 19,809,897,841,194,231, Z = 7,626,721,597,876 (as `i128`), and points
-  per class 1: 29,982,925; 2: 15,258,972; 7: 69; 18: 1,369. The programs
-  stop when two variants differ. The selective variants give the same sums.
-- lasR agrees. `summarise()` gives 45,243,335 points and the same counts
-  per class. A `callback()` that sums the coordinates lasR hands to R gives
-  X 22,758,179,817,369.125, Y 198,098,978,411,942.34, Z 76,267,215,978.76:
-  the exact sums (0.01 × the integer sums) are 22,758,179,817,369.12,
-  198,098,978,411,942.31 and 76,267,215,978.76, so lasR is within one unit
-  in the last place of a `double`.
-- PDAL's averages (10 significant digits) are X 503,017.2912,
-  Y 4,378,522.901, Z 1,685.71163, classification 1.337788074; the exact means
-  are 503,017.291218, 4,378,522.900930, 1,685.711630 and 1.3377880742.
-- The lasR pipeline decodes. With `verbose = TRUE` the reader prints
-  `Number of point read 45243335`, and with `concurrent_points(4)` also
-  `Decoding with 4 threads`. Without reading
-  (`reader() + nothing(read = FALSE)`) the run takes 0.001 s, against 18 s
-  with `read = TRUE`. With `concurrent_points(16)` lasR warns that 14 cores
-  are available and uses 14.
-- P0-4, single chunk: the record decompressor gives the same checksum as
-  the other paths, with and without selection, and, decoding every
-  attribute, the same records byte for byte (FNV-1a digest of the 1.36 GB
-  of records) as `par_decompress_selective` and the sequential
-  decompressor.
-- P0-5: the kernels give bit-identical rasters, at 1 and at 16 threads, in
-  both builds (1,000,048 cells of 1,001,000 filled, highest 1,806.35, same
-  digest in every series).
-- P0-5, integer cell: before timing, the program computes the cell of every
-  point of the file both ways and stops if one differs. 463,200 points lie
-  on a vertical cell line, 462,608 on a horizontal one and 467 on an outer
-  edge; all agree. It also checks 2,333 synthetic points: on, just before
-  and just after each outer edge and the cell lines next to them, every
-  pair of these; every inner vertical line gives the column east of it and
-  every inner horizontal line the row south of it; the east and south outer
-  edges give the last column and row; one unit beyond an edge is outside.
-- P0-5, the masks: the two masks are equal and hold 15,258,972 ones, the
-  count of class 2. The unpacked format 6 and format 7 columns give the
-  checksum above, and the RGB columns hold the synthetic values.
-
-### P0-4 results
-
-Series of `spikes/run.sh`, 2026-12-11 12:14 to 12:54, load average 14 to
-22. Millions of points per second, median of 7 runs (best in parentheses).
-"16" is 16 threads on the 14 online logical CPUs of 0-15; lasR, asked for
-16, runs 14 decoding threads there. The column 14 is `laz` with 14 threads
-on the same CPUs.
-
-| Variant | 1 | 4 | 8 | 16 | 14 |
-|---|---|---|---|---|---|
-| `laz`, sequential decompressor, all | 3.87 (4.34) | | | | |
-| `laz`, sequential decompressor, Z + classification | 5.83 (6.67) | | | | |
-| `laz`, chunks, all | 3.84 (4.36) | 14.58 (16.51) | 23.76 (25.68) | 34.51 (37.42) | 34.69 (39.08) |
-| `laz`, chunks, Z + classification | 6.44 (6.85) | 23.76 (25.18) | 38.24 (40.25) | 59.02 (61.67) | 55.54 (65.28) |
-| `laz`, load into columns, all | 3.76 (4.10) | 13.68 (14.54) | 22.13 (25.10) | 30.05 (32.60) | 29.90 (36.21) |
-| `laz`, load into columns, Z + classification | 5.40 (6.30) | 19.07 (21.91) | 33.36 (36.07) | 40.58 (49.16) | 49.25 (51.75) |
-| lasR, `nothing(read = TRUE)` | 2.68 (2.87) | 7.86 (9.41) | 12.43 (15.40) | 13.64 (15.14) | |
-| lasR, `nothing(stream = TRUE)` | 2.96 (2.98) | 9.87 (10.53) | 16.02 (17.14) | 17.52 (18.25) | |
-| lasR, `summarise()` | 2.11 (2.21) | 5.60 (6.13) | 6.28 (7.49) | 6.87 (7.40) | |
-
-The same as wall time in seconds, median, with the CPU time summed over the
-threads:
-
-| Variant | 1 | 4 | 8 | 16 |
-|---|---|---|---|---|
-| `laz`, chunks, all | 11.8 (CPU 11.8) | 3.10 (11.9) | 1.90 (14.5) | 1.31 (15.2) |
-| `laz`, load into columns, all | 12.0 (12.0) | 3.31 (12.6) | 2.04 (15.6) | 1.51 (17.0) |
-| lasR, `nothing(read = TRUE)` | 16.9 (16.9) | 5.75 (19.2) | 3.64 (22.0) | 3.32 (24.1) |
-
-With one thread the wait for a CPU was below 0.2 s in every series: the
-other jobs did not take CPU 0 from the measured thread, but they shared its
-core and the power of the chip, which shows in the CPU time. In a quieter
-moment of the same day (11:47 to 11:49, load average 5 to 8), single runs
-outside the series took 9.2 s for the `laz` sequential decompressor, 9.65 s
-for LAStools and 16.3 s for lasR `read`: the same order.
-
-Paired single-thread rounds, CPU 0 (12:40 to 12:49). Speed of the first
-over the speed of the second, median of the 7 per-round ratios (lowest and
-highest):
-
-| Pair | Wall time | CPU time |
-|---|---|---|
-| `laz` load into columns, all / lasR `nothing(read = TRUE)` | 1.64 (1.47 to 2.44) | 1.64 (1.47 to 2.38) |
-| `laz` sequential decompressor, all / lasR `nothing(stream = TRUE)` | 1.42 (1.09 to 2.10) | 1.42 (1.09 to 2.08) |
-| `laz` sequential decompressor, all / LAStools `laszip -dry` | 1.03 (0.80 to 1.87) | 1.03 (0.80 to 1.48) |
-
-References, one thread:
-
-| Variant | Wall time, median (best) | CPU time, median |
-|---|---|---|
-| LAStools `laszip -dry`, 12:54 | 11.89 s (11.12 s) | 11.88 s |
-| `laz`, `release-lto` profile, sequential decompressor, 12:49 | 13.11 s (10.75 s) | 13.06 s |
-| `laz`, `release-lto` profile, chunks | 12.27 s (10.65 s) | 12.26 s |
-| `laz`, `release-lto` profile, load into columns | 11.76 s (11.26 s) | 11.76 s |
-
-The LTO build ran at another moment than the default one and shows no gain
-above the noise.
-
-Decoding one chunk, the two ways, interleaved (`PARTS=chunkapi`, 13:11 to
-13:20, load average 12 to 22): wall time, median of 7 runs (best), and the
-median over the rounds of the time of each way over the time of
-`par_decompress_selective` in the same round (lowest to highest):
-
-| Way | Threads | All | Ratio | Z + classification | Ratio |
-|---|---|---|---|---|---|
-| `par_decompress_selective`, one-chunk table, on the pool | 1 | 10.86 s (10.22) | | 7.14 s (6.62) | |
-| Record decompressor, on the pool | 1 | 10.64 s (10.24) | 1.003 (0.958 to 1.038) | 6.79 s (6.49) | 0.974 (0.895 to 1.041) |
-| Record decompressor, plain loop, no rayon | 1 | 11.01 s (10.11) | 1.013 (0.959 to 1.409) | 6.83 s (6.32) | 0.948 (0.772 to 1.025) |
-| `par_decompress_selective`, one-chunk table, on the pool | 16 | 1.230 s (1.164) | | 0.738 s (0.690) | |
-| Record decompressor, on the pool | 16 | 1.214 s (1.133) | 0.981 (0.850 to 1.150) | 0.784 s (0.673) | 1.060 (0.936 to 1.135) |
-
-Gain of decoding Z and classification only (QR-2), ratio of the median
-times of the interleaved variants:
-
-| Variant | 1 | 4 | 8 | 16 | 14 |
-|---|---|---|---|---|---|
-| Sequential decompressor | 1.51 | | | | |
-| Chunks | 1.68 | 1.63 | 1.61 | 1.71 | 1.60 |
-| Load into columns (all columns still unpacked) | 1.43 | 1.39 | 1.51 | 1.35 | 1.65 |
-
-### P0-5 results
-
-Four series of `layout` per build and thread count: one in the run above
-(12:55) and three more (`PARTS=p05 spikes/run.sh ...`, 12:58 to 13:02,
-load average 18 to 22). Times are the median of the four series medians,
-with the best run of all; rates in millions of points per second. The
-default build first, then the build for x86-64-v3.
-
-Unpacking LAS records into DM-2 columns:
-
-| Records | 1 thread | 16 threads | 1 thread, v3 | 16 threads, v3 |
-|---|---|---|---|---|
-| Format 6, 30 bytes | 0.174 s, 261 (best 287) | 0.060 s, 759 (792) | 0.108 s, 419 (465) | 0.060 s, 752 (795) |
-| Format 7, 36 bytes | 0.231 s, 196 (226) | 0.072 s, 628 (661) | 0.222 s, 204 (216) | 0.073 s, 621 (666) |
-
-Highest Z per 1 m cell (1,001,000 cells), making and merging the per-thread
-rasters included:
-
-| Layout | 1 thread | 16 threads | 1 thread, v3 | 16 threads, v3 |
-|---|---|---|---|---|
-| `i32` columns, converted per point | 0.584 s, 78 (84) | 0.079 s, 571 (621) | 0.316 s, 143 (151) | 0.056 s, 811 (986) |
-| `f64` columns | 0.519 s, 87 (95) | 0.077 s, 589 (677) | 0.265 s, 171 (176) | 0.044 s, 1,021 (1,257) |
-| lasR's packed records | 0.539 s, 84 (89) | 0.082 s, 552 (641) | 0.323 s, 140 (144) | 0.053 s, 862 (1,055) |
-| `i32` columns, Z kept as integer (extra) | 0.562 s, 81 (87) | 0.083 s, 547 (633) | 0.291 s, 155 (158) | 0.053 s, 857 (1,072) |
-
-Merging 16 rasters takes 0.001 s of the 16-thread times.
-
-Time of each layout over the time of `f64` columns in the same round,
-median of the 28 rounds of the four series (first and third quartiles):
-
-| Layout | 1 thread | 16 threads | 1 thread, v3 | 16 threads, v3 |
-|---|---|---|---|---|
-| `i32` columns, converted per point | 1.127 (1.040 to 1.163) | 1.054 (0.989 to 1.113) | 1.180 (1.108 to 1.194) | 1.225 (1.176 to 1.306) |
-| lasR's packed records | 1.076 (0.955 to 1.093) | 0.999 (0.974 to 1.059) | 1.218 (1.195 to 1.231) | 1.201 (1.129 to 1.235) |
-| `i32` columns, Z kept as integer | 1.090 (0.938 to 1.128) | 1.057 (1.018 to 1.145) | 1.101 (1.090 to 1.175) | 1.154 (1.080 to 1.247) |
-
-The four series give, as ratio of their medians, 1.075 to 1.308 for `i32`
-at 1 thread and 1.026 to 1.133 at 16 threads with the default build; 1.171
-to 1.194 and 1.242 to 1.269 with x86-64-v3.
-
-In the default build, `f64::round` and `f64::floor` of DM-29 are calls to
-the C library, four per point; the x86-64-v3 build turns them into
-instructions. The kernel then takes half the time, and the conversion of
-the coordinates becomes a larger share of it.
-
-With the cell computed on integers: three more series with five kernels
-(`PARTS=p05 spikes/run.sh ...` after the kernel was added, 13:19 to 13:24,
-load average 12 to 22). Time, median of the three series medians, rate and
-best; then the time of each kernel over the time of `f64` columns in the
-same round, median of the 21 rounds (first and third quartiles):
-
-| Layout | 1 thread | 16 threads | 1 thread, v3 | 16 threads, v3 |
-|---|---|---|---|---|
-| `i32` columns, converted per point | 0.543 s, 83 (90) | 0.070 s, 649 (698) | 0.295 s, 153 (160) | 0.049 s, 920 (1,095) |
-| `f64` columns | 0.482 s, 94 (101) | 0.067 s, 676 (733) | 0.250 s, 181 (191) | 0.041 s, 1,117 (1,347) |
-| lasR's packed records | 0.511 s, 89 (94) | 0.070 s, 645 (722) | 0.293 s, 154 (157) | 0.048 s, 943 (1,145) |
-| `i32` columns, Z as integer | 0.531 s, 85 (91) | 0.071 s, 640 (700) | 0.268 s, 169 (173) | 0.044 s, 1,038 (1,200) |
-| `i32` columns, integer cell | 0.143 s, 317 (341) | 0.021 s, 2,124 (2,332) | 0.135 s, 335 (339) | 0.023 s, 1,976 (2,332) |
-
-| Layout, over `f64` columns | 1 thread | 16 threads | 1 thread, v3 | 16 threads, v3 |
-|---|---|---|---|---|
-| `i32` columns, converted per point | 1.123 (1.118 to 1.149) | 1.058 (1.037 to 1.080) | 1.194 (1.168 to 1.199) | 1.238 (1.203 to 1.275) |
-| lasR's packed records | 1.081 (1.069 to 1.097) | 1.031 (0.968 to 1.074) | 1.220 (1.158 to 1.224) | 1.178 (1.135 to 1.222) |
-| `i32` columns, Z as integer | 1.111 (1.096 to 1.131) | 1.057 (1.017 to 1.161) | 1.106 (1.020 to 1.110) | 1.130 (1.080 to 1.157) |
-| `i32` columns, integer cell | 0.296 (0.284 to 0.300) | 0.306 (0.294 to 0.335) | 0.560 (0.517 to 0.567) | 0.569 (0.562 to 0.593) |
-
-The integer cell needs neither the conversion nor the rounding functions,
-so it takes the same time in both builds: 3.4 times as fast as `f64`
-columns in the default build, 1.8 times with x86-64-v3. The ratios of the
-other kernels agree with the four earlier series.
-
-`Classification == 2` into a bit mask:
-
-| Data | 1 thread | 16 threads | 1 thread, v3 | 16 threads, v3 |
-|---|---|---|---|---|
-| `u8` column | 0.024 s, 1,862 | 0.004 s, 11,035 | 0.006 s, 7,417 | 0.001 s, 37,703 |
-| lasR's packed records | 0.082 s, 550 | 0.024 s, 1,893 | 0.066 s, 682 | 0.024 s, 1,893 |
-
-Bytes per point:
-
-| Layout | Format 6, all attributes | Format 7, all attributes | X, Y, Z and classification |
-|---|---|---|---|
-| DM-2 columns, coordinates `i32` | 32 | 38 | 13 |
-| The same, coordinates `f64` | 44 | 50 | 25 |
-| lasR's packed records | 35 | 41 | 35 (lasR loads every attribute) |
-| LAS records | 30 | 36 | 30 |
-
-lasR's records are 1 byte of internal flags, X, Y, Z as `i32`, intensity,
-return number, number of returns, classification, user data, point source,
-scan angle as `f32`, scanner channel, GPS time, and one byte for the six
-flag bits; RGB adds 6 bytes (`LASio.cpp`, `PointSchema.cpp` at the
-reference commit). The DM-2 columns do not count the `buffered` bit of
-DM-8.
-
-### What the `laz` crate does and does not do (IO-28 to IO-31)
-
-- IO-28: `laz` 0.14.0 decodes the file, sequentially and per chunk.
-- IO-29: one chunk can be decoded on its own, from its own bytes, with the
-  public `laz::record` module: `LayeredPointRecordDecompressor` (point
-  formats 6 and more; `SequentialPointRecordDecompressor` below 6) on a
-  `Cursor<&[u8]>` over the chunk, then the `RecordDecompressor` methods
-  `set_fields_from(vlr.items())`, `set_selection(...)` and
-  `decompress_many(...)`. It involves no rayon. It gives the same records,
-  byte for byte, as the sequential decompressor and as
-  `par_decompress_selective` on a table of one chunk, and the same checksum
-  with selective decoding; its speed is the same (P0-4 results). Only the
-  helper that picks the decompressor from the items is private. A first
-  version of this document said that no public function decodes one chunk:
-  that was wrong. For fixed-size chunks `ChunkTable::read_from` gives the
-  chunk size as the count of the last chunk, as its documentation says; the
-  count is derived from the header, as IO-29 requires.
-- IO-30: selective decoding works for format 6 and gives the same X, Y, Z
-  and classification. The fields it skips are not zeroed: every record of
-  a chunk holds the value of the first point of the chunk (checked on the
-  second chunk: intensity, the flag bits, user data, scan angle, point
-  source and GPS time are constant over its 50,000 records). The byte that
-  holds the flag bits also holds the scanner channel, which is decoded. The
-  engine must not expose an attribute it did not decode.
-- IO-31: the writer was not exercised by these measurements.
-
-### Outcomes
-
-**P0-4 rule: `laz` at 80 % or more of lasR's single-thread decoding speed.
-Yes.** The closest like-for-like pair is `laz` loading the file into DM-2
-columns on one thread against lasR's `reader() + nothing(read = TRUE)` with
-`sequential()`: both decode every attribute of every point and keep the
-whole cloud in memory, allocated and freed in the timed part. They are not
-identical: lasR builds 35-byte records, reads every point once more for the
-bounding box, and reads the file from a memory file system where `laz`
-reads it from memory. In paired rounds `laz` is **1.64 times** as fast
-(lowest round 1.47); from the medians of the two separate series, 1.40
-(12.0 s against 16.9 s). Decoding alone, without lasR's conversion and
-storage, the `laz` sequential decompressor runs at 1.03 times the speed of
-LAStools' `laszip -dry` (0.80 to 1.87 over the rounds): the same speed
-within the noise of this machine. With threads, `laz` per chunk reaches
-34.5 million points per second at 16 threads (9.0 times one thread) and the
-load 30.1; lasR's `read` reaches 13.6 (5.1 times one thread), limited by
-its main thread, which copies every point into the cloud.
-
-**P0-5 rule: `i32` kernel within 10 % of the `f64` kernel.** Converting
-the coordinates to `f64` per point, as the rule was written: with the
-default build **no at 1 thread** (the `i32` kernel takes 1.127 times the
-time of `f64` over the four first series, 1.123 over the three last),
-**yes at 16 threads** (1.054 and 1.058); with the x86-64-v3 build no at
-either (1.180 to 1.194 and 1.225 to 1.238). Keeping Z as an integer helps
-little (1.06 to 1.15). Computing the cell on the stored integers, which
-DM-16 allows because it gives the same raster, turns the result over: the
-`i32` kernel takes **0.296 of the `f64` time at 1 thread and 0.306 at 16**
-(default build), 0.560 and 0.569 (x86-64-v3). That path needs a resolution
-that is a whole number of units of the scale and grid edges on whole
-units, as here (scale 0.01, 1 m cells); otherwise the kernel must convert
-per point and the ratios above apply. Points on the outer edges take the
-`f64` formula in any case (467 points here). The `i32` layout also uses 32 bytes per point against 44, and 13
-against 25 for X, Y, Z and classification.
-
-**QR-2: 1.5 times faster when decoding Z and classification only.**
-Measured on decoding alone: 1.51 with the sequential decompressor, 1.60 to
-1.71 per chunk at 1 to 16 threads. When every column is still unpacked,
-1.35 to 1.65.
-
-### Not like for like
-
-- lasR at "16" runs 14 decoding threads and its main thread; `laz` runs
-  16 threads. The 14-thread column of `laz` is the closer comparison there,
-  and gives the same speed.
-- lasR is built with `-O2` and the hardening flags of R on Ubuntu, as its
-  users get it; the Rust programs with opt-level 3. LAStools is built with
-  `-O3`.
-- lasR reads the file from the memory file system through its own I/O; the
-  Rust programs read it into memory before timing.
-- The load of `laz` builds DM-2 columns, lasR's `read` its packed records
-  plus a bounding box pass.
-- With threads, lasR's `read` decodes on worker threads and stores on the
-  main thread, so its CPU set holds one thread more than it has CPUs.
