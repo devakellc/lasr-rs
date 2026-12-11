@@ -4,25 +4,38 @@
 # benchmark-ept-acqusition).
 #
 #   CPL_VSIL_SHOW_NETWORK_STATS=YES \
-#       Rscript lasr/ept.R RLIB URL XMIN YMIN XMAX YMAX [STRATEGY [N]]
+#       Rscript lasr/ept.R RLIB URL XMIN YMIN XMAX YMAX [STRATEGY [N [MODE]]]
 #
 # RLIB is the private library that holds the lasR to run. STRATEGY is
 # "default" (exec() without ncores), "sequential", "concurrent_files" or
-# "concurrent_points", with N threads; "warmup" runs the warm-up alone.
-# Prints one RESULT line. With CPL_VSIL_SHOW_NETWORK_STATS=YES, GDAL prints
-# the requests and bytes of the whole process as JSON when it exits.
+# "concurrent_points", with N threads. MODE "query" (the default) runs the
+# warm-up and then the query; "warmup" runs the warm-up alone, with the same
+# strategy, so that its requests can be subtracted from those of a query
+# process. STRATEGY "warmup" is the warm-up alone with the default strategy
+# (the first version of this script). Prints the thread counts lasR sees, a
+# WARMUP line and, for a query, one RESULT line. With
+# CPL_VSIL_SHOW_NETWORK_STATS=YES, GDAL prints the requests and bytes of the
+# whole process as JSON when it exits.
 args <- commandArgs(trailingOnly = TRUE)
 rlib <- args[1]
 url <- args[2]
 r <- as.numeric(args[3:6])
 strategy <- if (length(args) >= 7) args[7] else "default"
 n <- if (length(args) >= 8) as.integer(args[8]) else 1L
+mode <- if (length(args) >= 9) args[9] else "query"
+if (strategy == "warmup") {
+  strategy <- "default"
+  mode <- "warmup"
+}
 
 suppressMessages(library(lasR, lib.loc = rlib))
 
+# What lasR sees of the CPUs: the default strategy of exec() is
+# concurrent_points(half_cores()).
+cat(sprintf("THREADS ncores=%d half_cores=%d\n", lasR::ncores(), lasR::half_cores()))
+
 ncores <- switch(strategy,
   default = NULL,
-  warmup = NULL,
   sequential = sequential(),
   concurrent_files = concurrent_files(n),
   concurrent_points = concurrent_points(n),
@@ -33,12 +46,17 @@ run <- function(pipeline) {
   else exec(pipeline, on = url, ncores = ncores, progress = FALSE)
 }
 
-# Warm-up, as in lasR's benchmark: the root tile only. It loads what the
-# first exec() of a process loads; GDAL then also holds ept.json and the
-# root hierarchy file in its cache.
+# Warm-up: the root tile only, as in lasR's benchmark, but with the strategy
+# of the run, where lasR's benchmark uses sequential(). It loads what the
+# first exec() of a process loads; GDAL then also holds in its cache the
+# files the warm-up read.
+t0 <- Sys.time()
 w <- run(reader(depth = 0) + summarise())
-cat(sprintf("WARMUP npoints=%.0f\n", as.numeric(w$npoints)))
-if (strategy == "warmup") quit(save = "no")
+cat(sprintf(
+  "WARMUP strategy=%s n=%d mode=%s wall_s=%.3f npoints=%.0f\n", strategy, n, mode,
+  as.numeric(difftime(Sys.time(), t0, units = "secs")), as.numeric(w$npoints)
+))
+if (mode == "warmup") quit(save = "no")
 
 q <- reader_rectangles(r[1], r[2], r[3], r[4]) + summarise()
 invisible(gc(full = TRUE))

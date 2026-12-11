@@ -158,14 +158,20 @@ pub struct Run {
     pub throttled: AtomicU64,
     /// Answers with `Connection: close`: the server ends the connection.
     pub server_closes: AtomicU64,
-    /// Above this number of throttling answers (429, 503) the run stops.
+    /// At this number of throttling answers (429, 503) the run stops.
     pub throttle_limit: u64,
     pub stop: AtomicBool,
     pub error: Mutex<Option<String>>,
     seed: AtomicU64,
 }
 
-/// Retries after a transient failure (IO-9).
+/// A URL without its query string, for messages (IO-4).
+pub fn without_query(url: &str) -> &str {
+    url.split_once('?').map_or(url, |(u, _)| u)
+}
+
+/// Retries after a transient failure (IO-9). Every transport error counts as
+/// transient here; IO-9 lists connection errors and timeouts.
 const MAX_RETRIES: u32 = 5;
 
 fn transient(status: u16) -> bool {
@@ -248,19 +254,22 @@ impl Run {
                 Ok(_) => (transient(status), format!("HTTP {status}")),
                 Err(e) => (true, e),
             };
+            // IO-4: no query string in a message.
+            let shown = without_query(url);
+            let cause = cause.replace(url, shown);
             if status == 429 || status == 503 {
                 let n = self.throttled.fetch_add(1, Relaxed) + 1;
-                if n > self.throttle_limit {
+                if n >= self.throttle_limit {
                     let m = format!("stopped: {n} throttling answers");
                     self.fail(m.clone());
                     return Err(m);
                 }
             }
             if !transient_failure || attempt > MAX_RETRIES || self.stop.load(Relaxed) {
-                return Err(format!("{url}: {cause} after {attempt} attempts"));
+                return Err(format!("{shown}: {cause} after {attempt} attempts"));
             }
             self.retries.fetch_add(1, Relaxed);
-            eprintln!("RETRY {url}: {cause}, attempt {attempt}");
+            eprintln!("RETRY {shown}: {cause}, attempt {attempt}");
             let wait = 0.2 * f64::from(1u32 << (attempt - 1)) * self.jitter();
             std::thread::sleep(Duration::from_secs_f64(wait));
         }
@@ -375,6 +384,18 @@ mod tests {
         assert_eq!(quantile(&v, 0.9), 9.0);
         assert_eq!(quantile(&v, 1.0), 10.0);
         assert_eq!(quantile(&v, 0.0), 1.0);
+    }
+
+    #[test]
+    fn messages_have_no_query() {
+        assert_eq!(
+            without_query("https://h/a/ept.json?sig=x&t=1"),
+            "https://h/a/ept.json"
+        );
+        assert_eq!(
+            without_query("https://h/a/ept.json"),
+            "https://h/a/ept.json"
+        );
     }
 
     #[test]

@@ -68,7 +68,7 @@ impl EptInfo {
     /// The cube of a node: `bounds` cut in 2^depth along each axis.
     pub fn cube(&self, key: &Key) -> [f64; 6] {
         let b = &self.bounds;
-        let n = f64::from(1u32 << key.d);
+        let n = (1u64 << key.d) as f64;
         let side = [(b[3] - b[0]) / n, (b[4] - b[1]) / n, (b[5] - b[2]) / n];
         let at = [key.x as f64, key.y as f64, key.z as f64];
         [
@@ -105,7 +105,9 @@ impl Key {
         let x = it.next()?.parse().ok()?;
         let y = it.next()?.parse().ok()?;
         let z = it.next()?.parse().ok()?;
-        if it.next().is_some() || d > 40 {
+        // Depths above 31 do not occur in practice; the bound keeps the
+        // shifts below exact.
+        if it.next().is_some() || d > 31 {
             return None;
         }
         let n = 1u64 << d;
@@ -363,6 +365,9 @@ mod tests {
         assert!(Key::parse("2-4-0-0").is_none());
         assert!(Key::parse("1-0-0").is_none());
         assert!(Key::parse("1-0-0-0-0").is_none());
+        assert!(Key::parse("32-0-0-0").is_none());
+        let deep = Key::parse("31-2147483647-0-0").unwrap();
+        assert_eq!(info().cube(&deep)[3], 8.0);
         let mut v = [Key::parse("1-1-0-0").unwrap(), Key::ROOT, k];
         v.sort();
         assert_eq!(v[0], Key::ROOT);

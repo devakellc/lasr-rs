@@ -15,6 +15,10 @@
 # The CPU sets are those of the development machine, an i9-14900K on which
 # logical CPUs 0 to 15 are the performance cores (two per core) and 4 and 5
 # are offline: see docs/benchmarks.md before using them elsewhere.
+#
+# Times are written in UTC and the load from /proc/loadavg; paths under
+# $LASR_RS_DATA are printed as such. The committed log of the first run was
+# made before this and cleaned afterwards by spikes/scrub_logs.py.
 set -euo pipefail
 
 FILE=$1
@@ -47,9 +51,18 @@ header() {
                   100 * (busy - b0[c]) / (total - t0[c] + 1e-9)
               else { b0[c] = busy; t0[c] = total } }'
     )
-    echo "== $2 threads=$1 cpus=$(cpus "$1") at $(date -Is)"
-    echo "   $(uptime)"
+    echo "== $2 threads=$1 cpus=$(cpus "$1") at $(date -u -Is)"
+    echo "   load average: $(cut -d' ' -f1-3 /proc/loadavg | sed 's/ /, /g')"
     echo "   busy before: $load"
+}
+
+# A path with the data directory written as $LASR_RS_DATA.
+shown() {
+    if [ -n "${LASR_RS_DATA:-}" ]; then
+        echo "${1/#$LASR_RS_DATA/\$LASR_RS_DATA}"
+    else
+        echo "$1"
+    fi
 }
 
 decode() {
@@ -76,7 +89,7 @@ laszip_dry() {
 }
 
 setup() {
-    echo "== setup at $(date -Is)"
+    echo "== setup at $(date -u -Is)"
     echo "COMMIT $(git rev-parse HEAD) dirty=$(git status --porcelain | wc -l)"
     echo "CPU $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2)" \
         "online=$(cat /sys/devices/system/cpu/online)"
@@ -84,7 +97,7 @@ setup() {
     echo "RUST $(rustc -V)"
     echo "LAZ $(grep -A1 'name = "laz"' Cargo.lock | tail -n 1)"
     echo "R $(Rscript -e 'cat(R.version.string)')"
-    echo "LASR $(Rscript -e "cat(as.character(packageVersion('lasR', lib.loc = '$RLIB')))") in $RLIB"
+    echo "LASR $(Rscript -e "cat(as.character(packageVersion('lasR', lib.loc = '$RLIB')))") in $(shown "$RLIB")"
     echo "LASTOOLS $("$LASTOOLS/laszip64" -version 2>&1 | head -n 1)"
     echo "DATA $(sha256sum "$FILE")"
     cargo build --release --quiet
@@ -179,4 +192,4 @@ p05() {
 for part in ${PARTS:-setup checks p04 chunkapi p05}; do
     "$part"
 done
-echo "== done at $(date -Is)"
+echo "== done at $(date -u -Is)"

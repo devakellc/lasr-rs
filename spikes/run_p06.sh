@@ -10,6 +10,10 @@
 # parallel-ept-acquisition; both absolute paths, since the script works in
 # its own directory. PARTS selects the parts, "setup check sweep lasr sign
 # depcost" by default; setup builds the programs, which the others need.
+# The parts lasrwarm, edges, threads and tlsroots were added after the first
+# run, to answer a review (docs/benchmarks.md, P0-6); they are not in the
+# default list. Times are UTC; paths under $LASR_RS_DATA are printed as
+# such.
 # REPS rounds of the sweep (default 3); PDAL runs in the first PDAL_ROUNDS
 # (default 2). Every program runs on the CPUs of CPUS (default 16-31, the
 # efficiency cores of the development machine: see docs/benchmarks.md).
@@ -52,8 +56,10 @@ header() {
                   100 * (busy - b0[c]) / (total - t0[c] + 1e-9)
               else { b0[c] = busy; t0[c] = total } }'
     )
-    echo "== $1 at $(date -Is)"
-    echo "   $(uptime)"
+    echo "== $1 at $(date -u -Is)"
+    echo "   load average: $(cut -d' ' -f1-3 /proc/loadavg | sed 's/ /, /g')" \
+        "nice=$(ps -o ni= -p $$ | tr -d ' ')"
+    commit
     echo "   busy before: $load"
 }
 
@@ -99,24 +105,34 @@ print(m["stages"]["filters.stats"]["statistic"][0]["count"])' "$meta")
     fi
 }
 
-# lasR: $1 library, $2 strategy, $3 threads. GDAL prints its network
+# A path with the data directory written as $LASR_RS_DATA.
+shown() {
+    if [ -n "${LASR_RS_DATA:-}" ]; then
+        echo "${1/#$LASR_RS_DATA/\$LASR_RS_DATA}"
+    else
+        echo "$1"
+    fi
+}
+
+# lasR: $1 library, $2 strategy, $3 threads, $4 mode (query or warmup: the
+# warm-up alone, with the same strategy). GDAL prints its network
 # statistics, every request of the process, when R exits; gdal_stats.py
 # shortens them to their totals and a summary per kind of file.
 lasr_run() {
-    local out
+    local out mode=${4:-query}
     out=$(CPL_VSIL_SHOW_NETWORK_STATS=YES taskset -c "$CPUS" \
         /usr/bin/time -f "TIME %e %U %S %M" \
-        Rscript lasr/ept.R "$1" "$URL" "$XMIN" "$YMIN" "$XMAX" "$YMAX" "$2" "$3" 2>&1 |
+        Rscript lasr/ept.R "$1" "$URL" "$XMIN" "$YMIN" "$XMAX" "$YMAX" "$2" "$3" "$mode" 2>&1 |
         python3 -I gdal_stats.py)
     echo "$out"
-    if [ "$2" != warmup ] && ! grep -q "^RESULT lasr .* npoints=$EXPECT " <<< "$out"; then
+    if [ "$mode" = query ] && ! grep -q "^RESULT lasr .* npoints=$EXPECT " <<< "$out"; then
         echo "CHECK FAIL lasr $2 $3: not $EXPECT points"
         exit 2
     fi
 }
 
 setup() {
-    echo "== setup at $(date -Is)"
+    echo "== setup at $(date -u -Is)"
     echo "COMMIT $(git rev-parse HEAD) dirty=$(git status --porcelain | wc -l)"
     echo "CPU $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2)" \
         "online=$(cat /sys/devices/system/cpu/online)"
@@ -127,7 +143,7 @@ setup() {
     done
     echo "R $(Rscript -e 'cat(R.version.string)')"
     for lib in "$RLIB_REF" "$RLIB_PEA"; do
-        echo "LASR $(Rscript -e "cat(as.character(packageVersion('lasR', lib.loc = '$lib')))") in $lib"
+        echo "LASR $(Rscript -e "cat(as.character(packageVersion('lasR', lib.loc = '$lib')))") in $(shown "$lib")"
     done
     echo "GDAL $(gdal-config --version 2>/dev/null || echo unknown)"
     echo "PDAL $(pdal --version 2>&1 | grep -m1 pdal)"
@@ -174,19 +190,68 @@ sweep() {
     done
 }
 
+# Each query process is preceded by a process that runs its warm-up alone,
+# with the same strategy, whose requests are subtracted from the query's.
 lasr() {
-    header "lasr warmup ref"
-    lasr_run "$RLIB_REF" warmup 1
+    lasrwarm
     header "lasr ref default"
     lasr_run "$RLIB_REF" default 1
-    header "lasr warmup pea"
-    lasr_run "$RLIB_PEA" warmup 1
     header "lasr pea concurrent_files 16"
     lasr_run "$RLIB_PEA" concurrent_files 16
 }
 
+# The warm-ups alone, with the strategies of the query runs. The first run
+# of this script ran them with the default strategy ("lasr warmup ref" and
+# "lasr warmup pea" in its log), which is not the strategy of the branch's
+# query run.
+lasrwarm() {
+    header "lasr warmup ref default"
+    lasr_run "$RLIB_REF" default 1 warmup
+    header "lasr warmup pea concurrent_files 16"
+    lasr_run "$RLIB_PEA" concurrent_files 16 warmup
+}
+
+# The thread counts lasR sees on the CPUs of the runs and on all CPUs.
+threads() {
+    header "threads"
+    for lib in "$RLIB_REF" "$RLIB_PEA"; do
+        for cpus in "$CPUS" "$(cat /sys/devices/system/cpu/online)"; do
+            echo "THREADS lib=$(shown "$lib") cpus=$cpus $(taskset -c "$cpus" Rscript -e \
+                "suppressMessages(library(lasR, lib.loc = '$lib')); cat(sprintf('ncores=%d half_cores=%d', ncores(), half_cores()))")"
+        done
+    done
+}
+
+# The points on each edge of the rectangle: the fetcher decodes the tiles
+# that touch each edge, a degenerate rectangle, and counts the points on it
+# (edges included, so the corners count on two edges).
+edges() {
+    for edge in west south east north; do
+        case $edge in
+        west) r=$XMIN,$YMIN,$XMIN,$YMAX ;;
+        east) r=$XMAX,$YMIN,$XMAX,$YMAX ;;
+        south) r=$XMIN,$YMIN,$XMAX,$YMIN ;;
+        north) r=$XMIN,$YMAX,$XMAX,$YMAX ;;
+        esac
+        header "edge $edge"
+        taskset -c "$CPUS" /usr/bin/time -f "TIME %e %U %S %M" \
+            target/release/ept_fetch "$URL" --rect "$r" --connections 16 \
+            --decode 16 --label "edge-$edge" 2>&1
+    done
+}
+
+# What the alternatives for IO-16 (bundled roots and SSL_CERT_FILE) and the
+# minimal binaries pull in, per target, without building them.
+tlsroots() {
+    ./depcost.sh trees
+}
+
+commit() {
+    echo "COMMIT $(git rev-parse HEAD) dirty=$(git status --porcelain | wc -l)"
+}
+
 # Signature Version 4 against MinIO in a container: a private bucket, an
-# unsigned and a signed ranged GET.
+# unsigned and a signed ranged GET, keys that need encoding, signed lists.
 sign() {
     header "sign"
     local image=bitnamilegacy/minio:latest name=p06-minio
@@ -215,4 +280,4 @@ depcost() {
 for part in ${PARTS:-setup check sweep lasr sign depcost}; do
     "$part"
 done
-echo "== done at $(date -Is)"
+echo "== done at $(date -u -Is)"
