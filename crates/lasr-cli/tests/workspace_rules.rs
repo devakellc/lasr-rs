@@ -31,11 +31,12 @@ const UNSAFE_ALLOWED: &[&str] = &[
     "crates/lasr-engine/src/platform.rs",
 ];
 
-/// Directories, relative to the workspace root, that the checks do not read.
-/// `spikes` holds the throwaway measurement programs of phase 0: a package
-/// that the root manifest excludes from the workspace, with dependencies of
-/// its own. AR-1 does not apply to it, and its manifest forbids `unsafe`.
-const SKIPPED: &[&str] = &["spikes"];
+/// Directories, relative to the workspace root, whose manifests the AR-1
+/// check does not read. `spikes` holds the throwaway measurement programs of
+/// phase 0: a package that the root manifest excludes from the workspace,
+/// with dependencies of its own, to which AR-1 does not apply. Its sources
+/// are still scanned for `unsafe`.
+const NOT_IN_WORKSPACE: &[&str] = &["spikes"];
 
 const DEPENDENCY_TABLES: &[&str] = &["dependencies", "dev-dependencies", "build-dependencies"];
 
@@ -46,7 +47,7 @@ fn crates_depend_only_on_what_ar1_allows() {
     let aliases = workspace_aliases(&read(&root.join("Cargo.toml")));
 
     let mut packages = BTreeMap::new();
-    for manifest in files(&root, |name| name == "Cargo.toml") {
+    for manifest in files(&root, |name| name == "Cargo.toml", NOT_IN_WORKSPACE) {
         let text = read(&manifest);
         if let Some(name) = package_name(&text) {
             packages.insert(name, (relative(&root, &manifest), text));
@@ -86,7 +87,7 @@ fn unsafe_appears_only_in_the_allowed_modules() {
             violations.push(format!("{allowed}: listed in UNSAFE_ALLOWED but missing"));
         }
     }
-    let sources = files(&root, |name| name.ends_with(".rs"));
+    let sources = files(&root, |name| name.ends_with(".rs"), &[]);
     assert!(
         !sources.is_empty(),
         "no Rust source found under {}",
@@ -189,8 +190,9 @@ fn relative(root: &Path, path: &Path) -> String {
 }
 
 /// Files under `dir` whose name passes `keep`, skipping `target`, hidden
-/// directories and [`SKIPPED`], in a stable order.
-fn files(dir: &Path, keep: fn(&str) -> bool) -> Vec<PathBuf> {
+/// directories and the directories `skip` names relative to the workspace
+/// root, in a stable order.
+fn files(dir: &Path, keep: fn(&str) -> bool, skip: &[&str]) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut entries: Vec<_> = fs::read_dir(dir)
         .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
@@ -200,9 +202,9 @@ fn files(dir: &Path, keep: fn(&str) -> bool) -> Vec<PathBuf> {
     for path in entries {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         if path.is_dir() {
-            let skipped = SKIPPED.iter().any(|s| path == workspace_root().join(s));
+            let skipped = skip.iter().any(|s| path == workspace_root().join(s));
             if name != "target" && !name.starts_with('.') && !skipped {
-                found.extend(files(&path, keep));
+                found.extend(files(&path, keep, skip));
             }
         } else if keep(&name) {
             found.push(path);

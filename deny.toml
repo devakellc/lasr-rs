@@ -21,6 +21,8 @@ ignore = []
 # it, and never one that GPL-3 code cannot use.
 allow = [
     "GPL-3.0-only", # the crates of this workspace
+    "Apache-2.0",   # laz; rayon and its dependencies offer it or MIT
+    "MIT",          # rayon, crossbeam, either, num-traits, byteorder
 ]
 confidence-threshold = 0.9
 
