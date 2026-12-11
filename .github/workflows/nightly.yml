@@ -25,3 +25,25 @@ jobs:
       - run: rustup toolchain install nightly --profile minimal --component miri,rust-src
       # `+nightly` takes precedence over rust-toolchain.toml.
       - run: cargo +nightly miri test -p lasr-core
+
+  # The interoperability job of plan 2.4: builds the reference image (lasR at
+  # the reference commit, PDAL, GDAL) and runs the corpus through lasR. The
+  # checks fail when lasR no longer writes the committed corpus JSON, when a
+  # case does not give the outcome its header expects, or when the outputs no
+  # longer give the committed golden files.
+  reference:
+    name: Corpus through lasR
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch lasR's large fixtures into data/
+        run: python3 tools/data/fetch.py --group lasr
+      - name: Build the reference image
+        run: JOBS=4 tools/reference/build.sh
+      - run: tools/reference/run.sh corpus --check
+      - run: tools/reference/run.sh run
+      - run: tools/reference/run.sh golden --check
+      - run: python3 tools/reference/check_keys.py
