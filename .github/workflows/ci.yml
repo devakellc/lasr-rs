@@ -1,10 +1,12 @@
-# Continuous integration of plan 2.5, on every push and pull request. The
-# toolchain comes from rust-toolchain.toml, installed by the rustup of the
-# hosted runners.
+# Continuous integration of plan 2.5, on every pull request and on pushes to
+# main. A push to a branch with an open pull request would otherwise run
+# everything twice. The toolchain comes from rust-toolchain.toml, installed by
+# the rustup of the hosted runners.
 name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:

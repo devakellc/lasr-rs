@@ -107,11 +107,12 @@ Reference tooling under `tools/reference/`:
 
 GitHub Actions on `devakellc/lasr-rs`.
 
-- On every push: format, lints, tier 1 tests on Linux x86-64, macOS arm64 and
-  Windows x86-64; a compile check for Linux arm64 without the `remote`
-  feature; `cargo deny`.
+- On every pull request and on pushes to `main`: format, lints, tier 1 tests
+  on Linux x86-64, macOS arm64 and Windows x86-64; a compile check for Linux
+  arm64 without the `remote` feature; `cargo deny`.
 - Nightly or on request: the interoperability job in its image; Miri on the
-  column module; short runs of every fuzz target, with the nightly toolchain.
+  `cast` module of `lasr-core`; short runs of every fuzz target, with the
+  nightly toolchain.
 
 ## 3. Overview
 
@@ -144,7 +145,7 @@ machine.
 
 | ID | Work | Covers | Done when |
 |---|---|---|---|
-| P0-1 | Workspace: `rust-toolchain.toml`, the five crates and their dependency rule, lint settings, `unsafe` forbidden outside the two allowed modules, the continuous integration of 2.5, `cargo deny` with the license list | AR-1 to AR-4, QR-9 to QR-12, QR-14, QR-15 | Continuous integration is green with one trivial test per crate; `cargo deny check` passes; a crate that breaks AR-1 or contains `unsafe` outside the allowed modules does not build |
+| P0-1 | Workspace: `rust-toolchain.toml`, the five crates and their dependency rule, lint settings, `unsafe` forbidden outside the two allowed modules, the continuous integration of 2.5, `cargo deny` with the license list | AR-1 to AR-4, QR-9 to QR-12, QR-14, QR-15 | Continuous integration is green with one trivial test per crate; `cargo deny check` passes; a tier 1 test fails when a crate breaks AR-1, and `unsafe` outside the two allowed modules does not compile |
 | P0-2 | Reference tooling of 2.4: the image, the driver, the corpus, the converter | VF-1, VF-2 | The image builds lasR at the reference commit and runs a pipeline. A corpus of at least 30 pipelines for the phase 2 stages exists as JSON with placeholders. Golden files exist for six cases: `summarise` on `Example.las`, on the `bcts` tiles, on `example.copc.laz` and on `ept-test-multi`; `rasterize` max at 1 m on `bcts`, merged; a circle query with `write_las` on `Megaplot.las`. A script shows that every key of the corpus is in appendix B, which confirms D8 or corrects the appendix |
 | P0-3 | Fixtures of 2.3: the generator, the copies, the benchmark data | VF-7 | The generator writes: every LAS version and point format; the defects of IO-24; a CRS in an extended record; extra bytes with and without scale; two tiles that share an edge with points on it; points on cell lines; one dataset of format 6 stored as LAS, LAZ, COPC and EPT with the same scale; an EPT with a root tile and a hierarchy file reached through −1. Every fixture is listed with origin and license. The benchmark tiles are pinned and on an internal disk |
 | P0-4 | Measure LAZ decoding: a throwaway program decodes the 45-million-point tile with `laz`, sequentially, in parallel, and with attribute selection; lasR runs `nothing(read = TRUE)` on it with 1, 4 and 16 threads | Baseline of QR-1, QR-2 | Points per second recorded for both. Rule: at 80 % of LASzip's single-thread speed or more, go on. Below, profile first and decide whether to improve `laz` upstream or to revise QR-1 |
