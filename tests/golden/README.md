@@ -8,7 +8,7 @@ run of the corpus in the reference image; see
 They are a faithful record of lasR, never adjusted to the specification. Do
 not edit them by hand.
 
-They take about 3.5 MB: 150 cases, of which 1.6 MB of raster cells, most of
+They take about 3.9 MB: 157 cases, of which 1.6 MB of raster cells, most of
 it the 1 m raster of the `bcts` tiles.
 
 ## Layout
@@ -31,25 +31,41 @@ placeholder of the corpus.
 
 ## What lasr-rs is expected to produce differently
 
-`manifest.json` holds, per case, `deviations`: the list of differences
-between lasR and the specification that touch the golden result, from the
-`Deviations:` line of the case. Each entry has:
+`manifest.json` holds, per case, `deviations`: the differences between lasR
+and the specification that touch the golden result. They come from the
+`Deviations:` line of the case, from the cell lists of `tests/corpus/cells`,
+and, for the CRS of summaries and rasters, from `golden.py` itself, which
+works out from the CRS records of the sources what ST-3 and IO-56 give
+(entries marked `"derived": true`). Each entry has:
 
-- `id`: a deviation of section 12 of the specification (`V21`), an open
-  question of section 14 (`OQ-16`) whose answer decides the field, or a
-  requirement that makes lasr-rs refuse what lasR accepts (`FX-5`);
-- `touches`: the fields, cells or points concerned, in words;
-- `file`, when the entry is about one output file;
-- `cells`, when the entry lists raster cells: `[row, column]` pairs, from 0,
-  rows from the north.
+- `ids`: the deviations of section 12 of the specification (`V21`), the open
+  questions of section 14 (`OQ-16`) whose answer decides the fields, or a
+  requirement that makes lasr-rs refuse what lasR accepts (`V9` with FX-5);
+- `touches`: what differs, in words;
+- `fields`: what a test must not compare with the golden file, in these
+  forms:
+  - a JSON pointer into `result.json`, such as `/0/summary/npoints`, or
+    `result.json` for all of it;
+  - `<file>#header:<key>` for a key of the summary of a point cloud or of
+    the header of a raster (`crs.vertical_epsg` names a nested key), and
+    `<file>#header` for the whole header;
+  - `<file>#records` for the list of records, `<file>#attribute:<name>` for
+    one attribute of `points`, `<file>#points` for the count, the bounds and
+    the record digests, `<file>#extra_bytes` for the extra-bytes digests;
+  - `<file>#band:<name>` for cells of a band, with `cells`;
+  - `<file>` for the whole output, `stdout.txt` for the printed text;
+- `cells`, for each `#band:` field: the `[row, column]` pairs, from 0, rows
+  from the north, of the cells that differ, or `"all"` when the raster
+  lasr-rs writes has another grid (a VRT that lists other files).
 
-A test compares everything else exactly (or within the tolerances below) and,
-for the fields an entry names, checks the behaviour of the specification
-instead. An empty list means that lasr-rs must reproduce the golden result.
+A test compares everything else exactly, or within the tolerances below, and
+checks the fields an entry names against the specification instead. An
+empty list means that lasr-rs must reproduce the golden result.
 
 The manifest also lists, per case, its description, whether it is
-hand-written, its golden files and the other files it wrote; per input, with
-its placeholder (`@TESTDATA@/...`, `@DATA@/...`), its size and SHA-256; and
+hand-written, its golden files, the text files kept for reference only
+(`reference_only`, below) and the other files it wrote; per input, with its
+placeholder (`@TESTDATA@/...`, `@DATA@/...`), its size and SHA-256; and
 `run.cpus`, the CPUs of the machine that made the files.
 
 ## Fields that are not comparable
@@ -57,23 +73,43 @@ its placeholder (`@TESTDATA@/...`, `@DATA@/...`), its size and SHA-256; and
 Whatever the case, these fields come from GDAL or LASlib, or from the
 machine, and a test does not compare them:
 
-- `crs.wkt` of raster headers and of summaries: GDAL's text, which lasr-rs
-  cannot produce without a CRS database (decision D4). Compare `crs.epsg`
-  only. Where lasR makes the WKT of a summary from a code, the case names V30.
+- `crs.wkt` of raster headers and of summaries: GDAL's text or the source's.
+  For a summary a test compares `crs.epsg` and whether `wkt` is empty; for a
+  raster it compares `crs.horizontal_epsg` and `crs.vertical_epsg`, the EPSG
+  codes of the horizontal and vertical parts GDAL reads, not `crs.epsg`,
+  the code of the root object, which GDAL gives no compound CRS.
 - `compression` of raster headers: lasR writes ZSTD, lasr-rs Deflate (V5).
 - `size` and `sha256` of a point cloud file, and the `sha256` and `length`
   of its LASzip record (`laszip encoded`): the bytes of a LAZ file depend on
   the encoder.
 - `description` of variable-length records: LASlib writes its own.
 
+## Text kept for reference only
+
+`stdout.txt` of `info_example`, and `log.txt` and `profile.json` of
+`processing_log_files`, are listed in `reference_only`: a test reads them to
+see what lasR prints, not to compare. The specification requires less:
+
+- `info` (ST-2) prints the lines `Source`, `Size`, `Extent`, `Points`,
+  `Area`, `Density` and `Coord. ref.`, then one line per attribute of DM-2
+  with its name, type and description. The values of `Extent`, `Points`,
+  `Area` and `Density` must equal lasR's; the CRS name, lasR's internal
+  attribute `flags` and the layout of the lines need not.
+- `log.txt` (EN-48) holds the processing options and one line per chunk; its
+  text is not specified. `profile.json` holds timings.
+- `progress.txt` (EN-48) holds the percentage done, `100` at the end: it is
+  compared.
+
 ## Result JSON
 
 `result.json` is the array that lasR's `Engine::to_json` returned (spec
-EN-9), as pylasr gave it, indented by two spaces. Numbers are compared with a
-relative tolerance of 1e-12 (`result_tolerance` in the manifest), because
-lasR merges the areas of chunks in the order threads finish or files are
-listed: `area`, `density` and `pulse_density` of `summary` may differ in
-their last bits between runs (V19, V40). Every other number is exact.
+EN-9), as pylasr gave it, indented by two spaces. `area`, `density` and
+`pulse_density` of `summary` are compared with a relative tolerance of 1e-12
+(`result_tolerance` in the manifest), because lasR merges the areas of
+chunks in the order threads finish or files are listed, so that their last
+bits change between runs (V19, V40). Every other value is compared exactly,
+its type included: an integer never equals a floating-point number of the
+same value.
 
 ## Rasters
 
@@ -146,10 +182,21 @@ The digests of `points`:
   - `sha256`: the SHA-256 of the values in file order, each encoded as a
     little-endian 64-bit integer (`i64`), or for `gpstime` as a
     little-endian 64-bit float (`f64`), concatenated;
-  - `sha256_sorted`: the same over the values sorted in ascending numeric
-    order.
+  - `sha256_sorted`: the same over the values sorted in ascending order:
+    numeric for integers; for `gpstime`, the total order of IEEE 754
+    (Rust's `f64::total_cmp`: −NaN, −∞, negative values, −0.0, +0.0,
+    positive values, +∞, NaN).
 
   The per-attribute digests compare one attribute when others differ for a
   reason the deviations name (V15, V17, V29).
+
+The attributes of `attributes`, per point format: every format has `X`, `Y`,
+`Z`, `Intensity`, `ReturnNumber`, `NumberOfReturns`, `ScanDirectionFlag`,
+`EdgeOfFlightline`, `Classification`, `Synthetic`, `Keypoint`, `Withheld`,
+`ScanAngle`, `UserData` and `PointSourceID`. Formats 6 to 10 add `Overlap`
+and `ScannerChannel`. `gpstime` is in formats 1 and 3 to 10; `R`, `G`, `B`
+in formats 2, 3, 5, 7, 8 and 10; `NIR` in formats 8 and 10. Wave packets
+(formats 4, 5, 9, 10) and extra bytes are not attributes here: they are in
+the record digests, and extra bytes in the `extra_bytes_*` digests.
 
 The file itself is kept beside its summary when it is under 100 KB.

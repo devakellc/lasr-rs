@@ -160,50 +160,66 @@
         "epsg": 2949,
         "wkt": "PROJCRS[\"NAD83(CSRS) / MTM zone 7\",BASEGEOGCRS[\"NAD83(CSRS)\",DATUM[\"NAD83 Canadian Spatial Reference System\",ELLIPSOID[\"GRS 1980\",6378137,298.257222101,LENGTHUNIT[\"metre\",1]]],PRIMEM[\"Greenwich\",0,ANGLEUNIT[\"degree\",0.0174532925199433]],ID[\"EPSG\",4617]],CONVERSION[\"MTM zone 7\",METHOD[\"Transverse Mercator\",ID[\"EPSG\",9807]],PARAMETER[\"Latitude of natural origin\",0,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8801]],PARAMETER[\"Longitude of natural origin\",-70.5,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8802]],PARAMETER[\"Scale factor at natural origin\",0.9999,SCALEUNIT[\"unity\",1],ID[\"EPSG\",8805]],PARAMETER[\"False easting\",304800,LENGTHUNIT[\"metre\",1],ID[\"EPSG\",8806]],PARAMETER[\"False northing\",0,LENGTHUNIT[\"metre\",1],ID[\"EPSG\",8807]]],CS[Cartesian,2],AXIS[\"easting (E(X))\",east,ORDER[1],LENGTHUNIT[\"metre\",1]],AXIS[\"northing (N(Y))\",north,ORDER[2],LENGTHUNIT[\"metre\",1]],USAGE[SCOPE[\"Engineering survey, topographic mapping.\"],AREA[\"Canada - Quebec - between 72°W and 69°W.\"],BBOX[45.01,-72,61.8,-69]],ID[\"EPSG\",2949]]"
       },
-      "density": 0.032120941416991615,
+      "density": 0.261377729242156,
       "i_histogram": [
         {
           "bin": 0,
-          "count": 1301
+          "count": 8510
         },
         {
           "bin": 1,
-          "count": 1321
+          "count": 12820
+        },
+        {
+          "bin": 2,
+          "count": 6
         }
       ],
-      "npoints": 2622,
+      "npoints": 21336,
       "npoints_per_class": [
         [
           1,
-          2281
+          13640
         ],
         [
           2,
-          341
+          4190
+        ],
+        [
+          9,
+          3506
         ]
       ],
       "npoints_per_return": [
         [
           1,
-          1914
+          16119
         ],
         [
           2,
-          596
+          3968
         ],
         [
           3,
-          101
+          1074
         ],
         [
           4,
-          11
+          166
+        ],
+        [
+          5,
+          8
+        ],
+        [
+          6,
+          1
         ]
       ],
-      "nsingle": 1291,
+      "nsingle": 13086,
       "nsynthetic": 0,
       "nwithheld": 0,
-      "pulse_density": 0.02344755220141951,
+      "pulse_density": 0.19746661125113954,
       "z_histogram": [
         {
           "bin": 78,
@@ -212,6 +228,10 @@
         {
           "bin": 79,
           "count": 2537
+        },
+        {
+          "bin": 80,
+          "count": 18714
         }
       ]
     }
@@ -223,50 +243,66 @@
         "epsg": 2949,
         "wkt": "PROJCRS[\"NAD83(CSRS) / MTM zone 7\",BASEGEOGCRS[\"NAD83(CSRS)\",DATUM[\"NAD83 Canadian Spatial Reference System\",ELLIPSOID[\"GRS 1980\",6378137,298.257222101,LENGTHUNIT[\"metre\",1]]],PRIMEM[\"Greenwich\",0,ANGLEUNIT[\"degree\",0.0174532925199433]],ID[\"EPSG\",4617]],CONVERSION[\"MTM zone 7\",METHOD[\"Transverse Mercator\",ID[\"EPSG\",9807]],PARAMETER[\"Latitude of natural origin\",0,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8801]],PARAMETER[\"Longitude of natural origin\",-70.5,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8802]],PARAMETER[\"Scale factor at natural origin\",0.9999,SCALEUNIT[\"unity\",1],ID[\"EPSG\",8805]],PARAMETER[\"False easting\",304800,LENGTHUNIT[\"metre\",1],ID[\"EPSG\",8806]],PARAMETER[\"False northing\",0,LENGTHUNIT[\"metre\",1],ID[\"EPSG\",8807]]],CS[Cartesian,2],AXIS[\"easting (E(X))\",east,ORDER[1],LENGTHUNIT[\"metre\",1]],AXIS[\"northing (N(Y))\",north,ORDER[2],LENGTHUNIT[\"metre\",1]],USAGE[SCOPE[\"Engineering survey, topographic mapping.\"],AREA[\"Canada - Quebec - between 72°W and 69°W.\"],BBOX[45.01,-72,61.8,-69]],ID[\"EPSG\",2949]]"
       },
-      "density": 0.032120941416991615,
+      "density": 0.26114496879710536,
       "i_histogram": [
         {
           "bin": 0,
-          "count": 1301
+          "count": 8508
         },
         {
           "bin": 1,
-          "count": 1321
+          "count": 12803
+        },
+        {
+          "bin": 2,
+          "count": 6
         }
       ],
-      "npoints": 2622,
+      "npoints": 21317,
       "npoints_per_class": [
         [
           1,
-          2281
+          13639
         ],
         [
           2,
-          341
+          4189
+        ],
+        [
+          9,
+          3489
         ]
       ],
       "npoints_per_return": [
         [
           1,
-          1914
+          16101
         ],
         [
           2,
-          596
+          3967
         ],
         [
           3,
-          101
+          1074
         ],
         [
           4,
-          11
+          166
+        ],
+        [
+          5,
+          8
+        ],
+        [
+          6,
+          1
         ]
       ],
-      "nsingle": 1291,
+      "nsingle": 13068,
       "nsynthetic": 0,
       "nwithheld": 0,
-      "pulse_density": 0.02344755220141951,
+      "pulse_density": 0.19724610135582837,
       "z_histogram": [
         {
           "bin": 78,
@@ -275,6 +311,10 @@
         {
           "bin": 79,
           "count": 2537
+        },
+        {
+          "bin": 80,
+          "count": 18695
         }
       ]
     }

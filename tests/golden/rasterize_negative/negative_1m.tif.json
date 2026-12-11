@@ -48,7 +48,9 @@
   ],
   "crs": {
     "wkt": "",
-    "epsg": null
+    "epsg": null,
+    "horizontal_epsg": null,
+    "vertical_epsg": null
   },
   "cells": "negative_1m.tif.f32",
   "cell_layout": "little-endian f32, band after band, rows from the north, columns from the west"
