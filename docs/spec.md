@@ -1155,9 +1155,9 @@ kind of source (section 12, V9).
 - **FX-10.** A metric name is `attribute_function`, as in lasR
   (`Metrics.cpp`), split at the first underscore, so an attribute whose name
   contains an underscore cannot be used in a metric (OQ-23). Without an
-  underscore the attribute is `Z`. Functions: `max`, `min`, `mean`, `median`, `sd`, `cv`,
-  `sum`, `count`, `mode`, `pNN` (percentile, 0 to 100), `aboveNN`, `skew`,
-  `kurt`.
+  underscore the attribute is `Z`. Functions: `max`, `min`, `mean`, `median`,
+  `sd`, `cv`, `sum`, `count`, `mode`, `pNN` (percentile, 0 to 100),
+  `aboveNN`, `skew`, `kurt`.
 - **FX-11.** The formulas are lasR's: `sd` divides by n − 1 and is no-data
   under two points; `cv` is no-data when the mean is 0; `aboveNN` is the
   share of values strictly above NN; percentiles interpolate linearly;
