@@ -843,6 +843,8 @@ pub struct Timing {
     pub wall: Vec<f64>,
     pub cpu: Vec<f64>,
     pub wait: Vec<f64>,
+    /// Untimed runs before the timed ones.
+    pub untimed: usize,
     /// Runs, untimed and timed, whose result was checked.
     pub checked: usize,
 }
@@ -930,7 +932,13 @@ pub fn measure(reps: usize, f: impl FnMut()) -> Timing {
 /// machine over all the variants compared. Every run, untimed or timed, is
 /// prepared and checked.
 pub fn measure_variants(warmup: usize, reps: usize, variants: &mut [Variant<'_>]) -> Vec<Timing> {
-    let mut timings: Vec<Timing> = variants.iter().map(|_| Timing::default()).collect();
+    let mut timings: Vec<Timing> = variants
+        .iter()
+        .map(|_| Timing {
+            untimed: warmup,
+            ..Timing::default()
+        })
+        .collect();
     for round in 0..warmup + reps {
         for (v, timing) in variants.iter_mut().zip(&mut timings) {
             (v.prepare)();
@@ -988,13 +996,14 @@ pub fn report(name: &str, threads: usize, points: usize, t: &Timing) {
     println!(
         "RESULT {name} threads={threads} median_s={:.4} best_s={:.4} \
          median_mpts={:.2} best_mpts={:.2} cpu_s={cpu:.4} cpu_mpts={:.2} \
-         wait_s={:.4} checked={} runs=[{}]",
+         wait_s={:.4} untimed={} checked={} runs=[{}]",
         t.median(),
         t.best(),
         rate(t.median()),
         rate(t.best()),
         rate(cpu),
         median(&t.wait),
+        t.untimed,
         t.checked,
         runs.join(" ")
     );

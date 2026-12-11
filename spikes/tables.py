@@ -5,7 +5,7 @@
 
 TABLE is one of: setup, checks, loads, p04-rates, p04-times, p04-paired,
 p04-references, p04-chunkapi, qr2, p05-unpack, p05-kernels, p05-ratios,
-p05-masks, p05-bytes, or all. Medians are of the runs of a series; ratios
+p05-masks, p05-bytes, p05-grids, or all. Medians are of the runs of a series; ratios
 are taken per round, between variants that ran in the same round; quartiles
 are those of Python's statistics.quantiles (n = 4, exclusive method).
 Standard library only.
@@ -158,14 +158,15 @@ def t_checks(sections):
     for s in stats:
         if s["name"] in ("X", "Y", "Z", "Classification"):
             print(f"PDAL {s['name']}: count {s['count']}, average {s['average']}")
-    # Every run checked: untimed and timed.
+    # Every run checked, untimed and timed: the merge alone has no check.
     total = checked = 0
     for s in sections:
         for _, name, _, values, runs in results(s):
             if "checked" in values and not name.startswith("maxz-merge"):
                 total += 1
-                checked += values["checked"] >= len(runs)
-    print(f"result lines with every timed run checked: {checked} of {total}")
+                checked += values["checked"] == values["untimed"] + len(runs)
+    print(f"result lines with every untimed and timed run checked: {checked} of {total}")
+    assert checked == total
     seen = {}
     for s in sections:
         for line in s["lines"]:
@@ -254,18 +255,22 @@ def t_p04_times(sections):
 
 
 def paired(sections):
-    """Per round: name -> (wall, cpu)."""
+    """Per round: name -> (wall, cpu). For LAStools the wall time is its own
+    time of its read loop, and laszip-process is its process wall time."""
     rounds = {}
     for rnd, name, _, values, _ in results(one(sections, "P0-4 paired rounds", 1)):
         cpu = values.get("cpu_s", values.get("user_s", 0) + values.get("sys_s", 0))
         rounds.setdefault(rnd, {})[name] = (values["median_s"], cpu)
+        if "process_s" in values:
+            rounds[rnd]["laszip-process"] = (values["process_s"], cpu)
     return rounds
 
 
 def t_p04_paired(sections):
     rounds = paired(sections)
     pairs = [
-        ("decode-seq-all", "laszip-dry", "`laz` sequential decompressor / LAStools `laszip -dry`"),
+        ("decode-seq-all", "laszip-dry", "`laz` sequential decompressor / LAStools `laszip -dry`, its own time"),
+        ("decode-seq-all", "laszip-process", "`laz` sequential decompressor / LAStools `laszip -dry`, process time"),
         ("decode-load-all", "lasr-read", "`laz` load into columns / lasR `nothing(read = TRUE)`"),
         ("decode-seq-all", "lasr-stream", "`laz` sequential decompressor / lasR `nothing(stream = TRUE)`"),
     ]
@@ -279,7 +284,8 @@ def t_p04_paired(sections):
         rows.append(cells)
     table(["Pair: speed of the first over the second", "Wall time", "CPU time", "Rounds"], rows)
     rows = []
-    for name in ["decode-seq-all", "decode-load-all", "lasr-read", "lasr-stream", "laszip-dry"]:
+    for name in ["decode-seq-all", "decode-load-all", "lasr-read", "lasr-stream", "laszip-dry",
+                 "laszip-process"]:
         walls = [r[name][0] for r in rounds.values() if name in r]
         cpus = [r[name][1] for r in rounds.values() if name in r]
         rows.append([name, f"{statistics.median(walls):.2f} s", f"{min(walls):.2f} s",
@@ -291,9 +297,12 @@ def t_p04_references(sections):
     rows = []
     s = one(sections, "P0-4 LAStools laszip -dry", 1)
     walls = [v["median_s"] for _, _, _, v, _ in results(s)]
+    process = [v["process_s"] for _, _, _, v, _ in results(s)]
     cpus = [v["user_s"] + v["sys_s"] for _, _, _, v, _ in results(s)]
-    rows.append(["LAStools `laszip -dry`", f"{statistics.median(walls):.2f} s ({min(walls):.2f} s)",
-                 f"{statistics.median(cpus):.2f} s"])
+    rows.append(["LAStools `laszip -dry`, its own time", f"{statistics.median(walls):.2f} s ({min(walls):.2f} s)",
+                 f"{statistics.median(cpus):.2f} s (process)"])
+    rows.append(["LAStools `laszip -dry`, process time", f"{statistics.median(process):.2f} s ({min(process):.2f} s)",
+                 ""])
     s = one(sections, "P0-4 laz, release-lto profile", 1)
     for name, (values, _) in by_name(s).items():
         rows.append([f"`laz` `release-lto`, {name}",
@@ -342,11 +351,12 @@ def t_qr2(sections):
             r = ratios(s).get(f"decode-{mode}-all/decode-{mode}-zc")
             row.append(f"{statistics.median(r):.2f} ({min(r):.2f} to {max(r):.2f})" if r else "")
         rows.append(row)
-    for t in (1, 16):
-        s = one(sections, "P0-4 single-chunk decoders", t)
-        r = ratios(s).get("decode-direct-all/decode-direct-zc")
-        rows.append([f"direct, series of the single-chunk decoders, {t} threads",
-                     f"{statistics.median(r):.2f} ({min(r):.2f} to {max(r):.2f})"])
+    row = ["direct (series of the single-chunk decoders)"]
+    for t in THREADS + [14]:
+        found = find(sections, "P0-4 single-chunk decoders", t)
+        r = ratios(found[0]).get("decode-direct-all/decode-direct-zc") if found else None
+        row.append(f"{statistics.median(r):.2f} ({min(r):.2f} to {max(r):.2f})" if r else "")
+    rows.append(row)
     table(["Mode", "1", "4", "8", "16", "14"], rows)
 
 
@@ -442,6 +452,19 @@ def t_p05_bytes(sections):
     table(["Layout", "Format 6, all", "Format 7, all", "X, Y, Z, classification"], rows)
 
 
+def t_p05_grids(sections):
+    """Which resolutions take the integer path, from the first series."""
+    rows = []
+    for line in p05(sections, 1, "release")[0]["lines"]:
+        m = re.match(r"^GRIDS scale=(\S+) offset=(\S+) accepted=(\S*) refused=(\S*) "
+                     r"accepted_not_exact=(\d+)", line)
+        if m:
+            refused = m.group(4).replace(",", ", ").replace(":", " ")
+            rows.append([m.group(1), m.group(2), m.group(3).replace(",", ", ") or "none",
+                         refused or "none", m.group(5)])
+    table(["Scale", "Offset", "Accepted (m)", "Refused (m, reason)", "Accepted, not exact"], rows)
+
+
 TABLES = {
     "setup": t_setup,
     "checks": t_checks,
@@ -457,6 +480,7 @@ TABLES = {
     "p05-ratios": t_p05_ratios,
     "p05-masks": t_p05_masks,
     "p05-bytes": t_p05_bytes,
+    "p05-grids": t_p05_grids,
 }
 
 

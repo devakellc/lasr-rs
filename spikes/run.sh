@@ -63,6 +63,18 @@ lasr() {
     taskset -c "$(cpus "$1")" Rscript lasr/decode.R "$RLIB" "$FILE" "$@" 2>&1
 }
 
+# LAStools reading every point of the file on CPU 0. median_s is laszip's
+# own time of its read loop; process_s, user_s and sys_s are those of the
+# whole process (start, opening the file and exit included).
+laszip_dry() {
+    out=$(taskset -c "$(cpus 1)" /usr/bin/time -f "TIME %e %U %S" \
+        "$LASTOOLS/laszip64" -i "$FILE" -dry 2>&1)
+    needed=$(sed -n 's/^needed \([0-9.e+-]*\) secs.*/\1/p' <<< "$out")
+    read -r _ wall user sys <<< "$(grep '^TIME' <<< "$out")"
+    echo "RESULT laszip-dry threads=1 median_s=$needed process_s=$wall" \
+        "user_s=$user sys_s=$sys"
+}
+
 setup() {
     echo "== setup at $(date -Is)"
     echo "COMMIT $(git rev-parse HEAD) dirty=$(git status --porcelain | wc -l)"
@@ -85,11 +97,15 @@ setup() {
 
 checks() {
     header 16 "checks"
-    if decode 16 --reps 1 --warmup 0 --variants noop-all > /dev/null 2>&1; then
-        echo "SELFTEST a decoder that does nothing passed the checks"
+    # The decoder that does nothing must be stopped by the check of its
+    # records, not by anything else.
+    out=$(decode 16 --reps 1 --warmup 0 --variants noop-all 2>&1 || true)
+    if grep -q "noop-all: wrong records" <<< "$out"; then
+        echo "SELFTEST a decoder that does nothing is stopped by the checks"
+    else
+        echo "SELFTEST the decoder that does nothing was not stopped by the checks"
         exit 1
     fi
-    echo "SELFTEST a decoder that does nothing is stopped by the checks"
     taskset -c "$(cpus 4)" Rscript lasr/check.R "$RLIB" "$FILE" 2>&1
     echo "PDAL $(pdal --version 2>&1 | grep -m1 pdal)"
     echo "PDAL-STATS-BEGIN"
@@ -117,9 +133,7 @@ p04() {
         {
             decode 1 --reps 1 --warmup 0 --variants seq-all,load-all
             lasr 1 1 0 read,stream
-            taskset -c "$(cpus 1)" /usr/bin/time \
-                -f "RESULT laszip-dry threads=1 median_s=%e user_s=%U sys_s=%S" \
-                "$LASTOOLS/laszip64" -i "$FILE" -dry 2>&1
+            laszip_dry
         } | grep RESULT | sed "s/^/ROUND $i /"
         i=$((i + 1))
     done
@@ -132,9 +146,7 @@ p04() {
     header 1 "P0-4 LAStools laszip -dry"
     i=0
     while [ "$i" -lt "$REPS" ]; do
-        taskset -c "$(cpus 1)" /usr/bin/time \
-            -f "RESULT laszip-dry threads=1 median_s=%e user_s=%U sys_s=%S" \
-            "$LASTOOLS/laszip64" -i "$FILE" -dry 2>&1
+        laszip_dry
         i=$((i + 1))
     done
 }
