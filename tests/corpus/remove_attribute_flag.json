@@ -1,0 +1,55 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/synthetic/formats/las1.4_pdrf6.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "a1d360172fa4"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "0e86396d3b30"
+    },
+    {
+      "algoname": "remove_attribute",
+      "filter": [],
+      "name": "Withheld",
+      "output": "",
+      "uid": "d8dcc14f4c8f"
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/pdrf6_no_withheld.las",
+      "uid": "8bb1bf9f0e62"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

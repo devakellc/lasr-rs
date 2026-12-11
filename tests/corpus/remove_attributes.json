@@ -1,0 +1,60 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/lasr/Example.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "9b440b5ee9d6"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "a047b0c698e2"
+    },
+    {
+      "algoname": "remove_attributes",
+      "filter": [],
+      "names": [
+        "UserData",
+        "PointSourceID",
+        "Withheld",
+        "Unknown"
+      ],
+      "output": "",
+      "uid": "7974de8cd3f1"
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/example_removed.las",
+      "uid": "01aab5492b6f"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

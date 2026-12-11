@@ -1,0 +1,69 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/lasr/Example.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "8356f793ac6d"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "ca0d14f9ca3f"
+    },
+    {
+      "algoname": "add_attribute",
+      "data_type": "int",
+      "description": "Height in cm",
+      "filter": [],
+      "name": "Height",
+      "offset": 0.0,
+      "output": "",
+      "scale": 0.01,
+      "uid": "250c6ff1b3e1"
+    },
+    {
+      "algoname": "edit_attribute",
+      "attribute": "Height",
+      "filter": [
+        "Z > 975"
+      ],
+      "output": "",
+      "uid": "85db29a91a89",
+      "value": 12.5
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/example_extrabytes.las",
+      "uid": "f4f9a644bdfc"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

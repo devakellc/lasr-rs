@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Regenerate the JSON of the corpus pipelines with lasR (plan 2.4).
+
+Runs inside the reference image, from the root of the repository mounted at
+/work, with the data directory mounted at /data (see run.sh):
+
+    python3 tools/reference/corpus.py           # write tests/corpus/*.json
+    python3 tools/reference/corpus.py --check   # fail if a file would change
+
+For every tests/corpus/<id>.R, corpus.R writes the JSON lasR's exec() writes.
+This script then replaces the absolute paths of inputs and outputs by
+placeholders (PLACEHOLDERS below; the runner substitutes them back) and
+writes tests/corpus/<id>.json and tests/corpus/index.json.
+
+Apart from the placeholders the JSON is lasR's own output, byte for byte.
+lasR gives each stage a random `uid`, so two generations never give the same
+bytes: when the new JSON equals the committed one once uids are replaced by
+their position, the committed file is kept.
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+CORPUS = REPO / "tests" / "corpus"
+
+# Roots used while the JSON is generated, and their placeholders. TESTDATA is
+# tests/data of the repository; DATA is the data directory (LASR_RS_DATA);
+# OUT is the output directory of one case, made by the runner.
+TESTDATA_ROOT = str(REPO / "tests" / "data")
+DATA_ROOT = "/data"
+OUT_ROOT = "/lasr-rs-out"
+PLACEHOLDERS = [
+    (TESTDATA_ROOT, "@TESTDATA@"),
+    (DATA_ROOT, "@DATA@"),
+    (OUT_ROOT, "@OUT@"),
+]
+
+
+def substitute(text: str) -> str:
+    """Replace each root, at the start of a JSON string, by its placeholder."""
+    for root, placeholder in PLACEHOLDERS:
+        text = re.sub('(?<=")' + re.escape(root) + '(?=[/"])', placeholder, text)
+    return text
+
+
+def absolute_paths(value) -> list:
+    """Strings of a JSON value that still look like absolute paths."""
+    if isinstance(value, str):
+        return [value] if value.startswith("/") or "/tmp" in value else []
+    if isinstance(value, list):
+        return [p for v in value for p in absolute_paths(v)]
+    if isinstance(value, dict):
+        return [p for v in value.values() for p in absolute_paths(v)]
+    return []
+
+
+def without_uids(pipeline: dict) -> dict:
+    """The pipeline with every uid replaced by the position of its stage."""
+    names = {}
+    for i, stage in enumerate(pipeline["pipeline"]):
+        names[stage.get("uid")] = f"stage{i}"
+    out = json.loads(json.dumps(pipeline))
+    for stage in out["pipeline"]:
+        for key in ("uid", "connect", "connect1", "connect2"):
+            if key in stage and stage[key] in names:
+                stage[key] = names[stage[key]]
+    return out
+
+
+def header(path: Path) -> dict:
+    """Description and flags from the leading comment block of a case."""
+    lines = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.startswith("#"):
+            break
+        lines.append(line[1:].strip())
+    # A paragraph of text, then lines "Key: value"; a value may continue on
+    # the next lines until an empty line or another key.
+    flags = {}
+    text = []
+    current = None
+    for line in lines:
+        m = re.match(r"^(Golden|Covers|Shows|Expect): *(.*)$", line)
+        if m:
+            current = m.group(1).lower()
+            flags[current] = m.group(2)
+        elif current and line:
+            flags[current] += " " + line
+        else:
+            current = None
+            text.append(line)
+    description = " ".join(t for t in text if t).strip()
+    return {
+        "description": description,
+        "covers": flags.get("covers", ""),
+        "shows": flags.get("shows", ""),
+        "golden": flags.get("golden", "no").lower() == "yes",
+        "expect": flags.get("expect", "ok"),
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--check", action="store_true", help="change nothing")
+    args = parser.parse_args()
+
+    cases = sorted(CORPUS.glob("*.R"))
+    changed = []
+    with tempfile.TemporaryDirectory() as staging:
+        r = subprocess.run(
+            [
+                "Rscript",
+                str(REPO / "tools" / "reference" / "corpus.R"),
+                str(CORPUS),
+                TESTDATA_ROOT,
+                DATA_ROOT,
+                OUT_ROOT,
+                staging,
+            ]
+        )
+        if r.returncode != 0:
+            return 1
+
+        for case in cases:
+            case_id = case.stem
+            text = substitute(Path(staging, case_id + ".json").read_text("utf-8"))
+            new = json.loads(text)
+            leftover = absolute_paths(new)
+            if leftover:
+                print(f"{case_id}: absolute paths left: {leftover}", file=sys.stderr)
+                return 1
+            target = CORPUS / (case_id + ".json")
+            if target.exists():
+                old = json.loads(target.read_text("utf-8"))
+                if without_uids(old) == without_uids(new):
+                    continue
+            changed.append(case_id)
+            if not args.check:
+                target.write_text(text, encoding="utf-8")
+
+    stale = [p for p in CORPUS.glob("*.json") if p.name != "index.json"]
+    stale = [p for p in stale if not (CORPUS / (p.stem + ".R")).exists()]
+    index = {
+        "comment": "Written by tools/reference/corpus.py from the headers of"
+        " the cases. Do not edit.",
+        "placeholders": {
+            "@TESTDATA@": "tests/data of the repository",
+            "@DATA@": "the data directory, LASR_RS_DATA",
+            "@OUT@": "the output directory of the case",
+        },
+        "cases": [dict(id=c.stem, **header(c)) for c in cases],
+    }
+    index_text = json.dumps(index, indent=2) + "\n"
+    index_path = CORPUS / "index.json"
+    index_changed = (
+        not index_path.exists() or index_path.read_text("utf-8") != index_text
+    )
+
+    if args.check:
+        problems = changed + [p.name for p in stale]
+        if index_changed:
+            problems.append("index.json")
+        if problems:
+            print("out of date: " + ", ".join(problems), file=sys.stderr)
+            return 1
+        print(f"{len(cases)} cases up to date")
+        return 0
+
+    for p in stale:
+        p.unlink()
+    if index_changed:
+        index_path.write_text(index_text, encoding="utf-8")
+    print(f"{len(cases)} cases, {len(changed)} written: {', '.join(changed)}")
+    return 0
+
+
+if __name__ == "__main__":
+    os.umask(0o022)
+    sys.exit(main())

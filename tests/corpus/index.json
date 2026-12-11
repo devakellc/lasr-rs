@@ -1,0 +1,634 @@
+{
+  "comment": "Written by tools/reference/corpus.py from the headers of the cases. Do not edit.",
+  "placeholders": {
+    "@TESTDATA@": "tests/data of the repository",
+    "@DATA@": "the data directory, LASR_RS_DATA",
+    "@OUT@": "the output directory of the case"
+  },
+  "cases": [
+    {
+      "id": "add_attribute",
+      "description": "add_extrabytes adds a scaled extra-bytes attribute, edit_attribute fills it, write_las writes it.",
+      "covers": "add_attribute (ST-5), extra bytes written (IO-26)",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "add_rgb",
+      "description": "add_rgb on a file of format 1, then write_las.",
+      "covers": "add_rgb (ST-7), the format chosen by the writer (IO-25)",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "add_rgb_existing",
+      "description": "add_rgb on a file that has RGB already: nothing changes.",
+      "covers": "add_rgb when R, G, B exist (ST-7)",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "edit_attribute",
+      "description": "edit_attribute sets the class of the points above 820 m to 9.7.",
+      "covers": "edit_attribute with a filter and a value that is not an integer (ST-4, V17)",
+      "shows": "the value 9.7 is stored as 9 (V17)",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "filter_delete_points",
+      "description": "delete_points removes the ground points of Topography.las before summarise.",
+      "covers": "the stage filter, algoname \"filter\" (EN-29)",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "info_example",
+      "description": "info on Example.las: lasR prints the header and returns nothing.",
+      "covers": "info (ST-2), a stage that reads no point (EN-16)",
+      "shows": "",
+      "golden": false,
+      "expect": "ok"
+    },
+    {
+      "id": "keep_attributes",
+      "description": "keep_attributes keeps X, Y, Z and two attributes.",
+      "covers": "keep_attributes (ST-6), its JSON form",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "nothing_loop",
+      "description": "nothing(loop = TRUE): the points are loaded and visited one by one.",
+      "covers": "nothing (8.1), loop",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "nothing_read",
+      "description": "nothing(read = TRUE): the points are loaded and nothing is done.",
+      "covers": "nothing (8.1), loaded mode",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "nothing_stream",
+      "description": "nothing(stream = TRUE) on the four bcts tiles.",
+      "covers": "nothing (8.1), streaming mode (EN-16, EN-27)",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "processing_concurrent_files",
+      "description": "summarise with metrics on the bcts tiles, two files at a time.",
+      "covers": "strategy concurrent-files (EN-6), chunk order whatever the timing",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "processing_independent_files_query",
+      "description": "independent_files with a circle query: lasR refuses the combination when it parses the pipeline.",
+      "covers": "independent_files (EN-6), an error before reading (EN-10)",
+      "shows": "",
+      "golden": false,
+      "expect": "error"
+    },
+    {
+      "id": "processing_log_files",
+      "description": "summarise on Example.las with progress, verbose, a log file, a profile file and a progress file.",
+      "covers": "progress, verbose, log_file, profile_file, progress_file (EN-6, EN-48)",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "processing_nested",
+      "description": "rasterize one file per chunk on the bcts tiles with the nested strategy.",
+      "covers": "strategy nested and its two numbers (EN-6)",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "processing_noprocess",
+      "description": "summarise on the bcts tiles where the two middle tiles only serve as a buffer.",
+      "covers": "noprocess (EN-5, EN-7, DM-17)",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "rasterize_bcts_max_1m",
+      "description": "rasterize max at 1 m on the four bcts tiles, merged into one GeoTIFF.",
+      "covers": "streaming rasterize (FX-13), merged raster grid (DM-27, DM-28), ST-8",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "rasterize_circles_buffer",
+      "description": "rasterize z_mean at 1 m on two circles of Megaplot.las with a buffer of 10 m, merged.",
+      "covers": "circular queries in a raster (DM-27, DM-31), user buffer",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "rasterize_default_value",
+      "description": "rasterize z_mean of the ground points with default_value -1 on Topography.las.",
+      "covers": "default_value (FX-14), a stage filter on rasterize",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "rasterize_dsm",
+      "description": "dsm() at 2 m on MixedConifer.las, lasR's alias of rasterize max.",
+      "covers": "the dsm() and chm() helpers (section 8)",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "rasterize_ept_per_chunk",
+      "description": "rasterize one file per chunk on ept-test-multi: the chunk name of an EPT source.",
+      "covers": "chunk name of an EPT source (DM-17), per-chunk raster (EN-34)",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "rasterize_grid_chunks",
+      "description": "rasterize z_mean at 7 m on the bcts tiles cut into 100 m chunks, buffer 0.",
+      "covers": "chunked rasters (DM-29, DM-32, V8, V21), a resolution that does not divide the chunks",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "rasterize_metrics",
+      "description": "rasterize at 5 m with metrics that do not stream, merged, on the bcts tiles.",
+      "covers": "non-streaming metrics (FX-10, FX-11, FX-15), buffer need, DM-32, V8",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "rasterize_per_chunk",
+      "description": "rasterize max at 5 m on the bcts tiles, one file per chunk.",
+      "covers": "per-chunk outputs (EN-34, DM-30, DM-33), the order of the result",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "rasterize_per_chunk_empty",
+      "description": "rasterize one file per chunk on the bcts tiles after a reader filter that leaves three of the four chunks without points.",
+      "covers": "per-chunk rasters of empty chunks (EN-46, DM-33)",
+      "shows": "the four files are written, but the result lists bcts_1_high.tif, which holds only no-data, then three empty strings; bcts_4_high.tif, the file with cells, is not listed (EN-46)",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "rasterize_streaming_metrics",
+      "description": "rasterize at 5 m with the four metrics that stream, merged, on Topography.las.",
+      "covers": "streaming metrics (FX-13), band names, merged raster (DM-27, DM-32)",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "rasterize_tags",
+      "description": "rasterize with a name made of tags on the bcts tiles cut into 300 m chunks.",
+      "covers": "name tags {XCENTER} and {YMIN} (EN-34), by-grid chunks",
+      "shows": "each window has one row more to the north than its chunk, because the chunk edge lies on a cell line (DM-28)",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "rasterize_vrt",
+      "description": "rasterize z_mean at 5 m on the bcts tiles into a VRT.",
+      "covers": ".vrt output (IO-58, EN-9), non-streaming metric per chunk",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "rasterize_window",
+      "description": "rasterize at 5 m with a window of 11 m on Topography.las.",
+      "covers": "window (FX-15), buffer need of a window",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "reader_circles",
+      "description": "Three circles on Topography.las: one inside, one crossing the south edge, one outside the file.",
+      "covers": "reader_circles (DM-19, DM-22, V16), a query that meets no source",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "reader_condition",
+      "description": "A reader with two conditions, combined with \"and\", on Topography.las.",
+      "covers": "reader filter as conditions (ST-1, FX-1, FX-2, EN-29)",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "reader_copc_depth",
+      "description": "The synthetic COPC file read down to depth 0 only.",
+      "covers": "depth limit on COPC (FX-6, IO-35)",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "reader_ept_depth",
+      "description": "The synthetic EPT dataset read down to depth 1 only.",
+      "covers": "depth limit on EPT (FX-6, IO-35)",
+      "shows": "102 points, those of 0-0-0-0 and 1-0-0-0: node 1-1-0-0, whose count is -1 in the root hierarchy file, is not read under the depth limit, though a full read reads it",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "reader_flag_on_stage",
+      "description": "A LASlib flag given to summarise, which is not a reader.",
+      "covers": "flags outside the reader (FX-5, V9)",
+      "shows": "the flag is ignored: the 73,403 points are counted (V9)",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "reader_flags",
+      "description": "A reader with LASlib flags on Topography.las.",
+      "covers": "reader filter as flags (FX-5, FX-7)",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "reader_keep_every_nth",
+      "description": "-keep_every_nth 7 on the bcts tiles with a buffer: LASlib counts along the stream it reads, buffer files included.",
+      "covers": "FX-8, by-file chunks that read several files",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "reader_rectangles",
+      "description": "Two rectangles on Topography.las, the second crossing the east edge of the file.",
+      "covers": "reader_rectangles (DM-19, DM-22), area of a query (ST-3)",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "remove_attribute",
+      "description": "remove_attribute removes Intensity before write_las.",
+      "covers": "remove_attribute (ST-6), the schema of the written file",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "remove_attribute_flag",
+      "description": "remove_attribute of the Withheld flag on a synthetic file of format 6 whose flags are all varied.",
+      "covers": "removing one flag (ST-6, V17)",
+      "shows": "every flag goes and the file is written as LAS 1.2, format 1: return numbers above 7, classes above 31 and scan angles are truncated (V17, IO-25)",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "remove_attributes",
+      "description": "remove_attributes removes two attributes, a flag and an unknown name.",
+      "covers": "remove_attributes (ST-6), a flag removed (V17), unknown names",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "remove_rgb",
+      "description": "remove_rgb on a LAS 1.4 file of format 7, then write_las.",
+      "covers": "remove_rgb, the format chosen by the writer (IO-25)",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "set_crs_epsg",
+      "description": "set_crs with an EPSG code, then write_las and summarise.",
+      "covers": "set_crs by code (DM-37), the CRS records of a written file (V25)",
+      "shows": "only a WKT record is written, no GeoTIFF keys, and the global encoding of the LAS 1.2 file has the WKT bit set (IO-26, V25)",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "set_crs_wkt",
+      "description": "set_crs with a WKT string, then write_las of format 6 and summarise.",
+      "covers": "set_crs by WKT (DM-37, DM-38), CRS of a LAS 1.4 file",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "stop_if_chunk_id_below",
+      "description": "stop_if_chunk_id_below, an internal function of lasR, on the bcts tiles.",
+      "covers": "stop_if chunk_id_below (EN-47)",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "stop_if_outside",
+      "description": "stop_if_outside before the reader: only the chunk of bcts_2 meets the box, and summarise has metrics, so the pipeline is not streamed.",
+      "covers": "stop_if outside_bbox (EN-47), chunks not read",
+      "shows": "only bcts_2 is read and counted",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "stop_if_streaming",
+      "description": "stop_if_outside before the reader in a pipeline that streams (summarise without metrics). lasR crashes: the first chunk is outside the box, the reader of that chunk is never set up, and the streamed run reads through it.",
+      "covers": "stop_if in streaming mode (EN-47, V18)",
+      "shows": "",
+      "golden": false,
+      "expect": "crash"
+    },
+    {
+      "id": "stop_if_streaming_after_reader",
+      "description": "stop_if_outside after the reader in a pipeline that streams (summarise without metrics): the stopped chunks are still read and streamed through the stages that follow stop_if.",
+      "covers": "stop_if in streaming mode (EN-47, V18)",
+      "shows": "1,355,607 points, those of bcts_1 and bcts_2: stopped chunks are still read and streamed; the stages after stop_if keep the core box of the last chunk that was not stopped, so bcts_1 counts whole and bcts_3 and bcts_4 count as buffer (V18)",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "summarise_bcts",
+      "description": "summarise on the four bcts tiles, given as a list of files, by file.",
+      "covers": "by-file chunks over LAZ tiles with LAX (DM-17), summarise (ST-3)",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "summarise_bcts_directory",
+      "description": "summarise on the directory of the bcts tiles.",
+      "covers": "a directory as input, files in the order of the system (V19)",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "summarise_bcts_vpc",
+      "description": "summarise on bcts.vpc, the virtual point cloud of the four bcts tiles.",
+      "covers": "VPC source (IO-43 to IO-47, P1-9: same counts as the files)",
+      "shows": "the CRS is the one of the VPC (its proj:wkt2, a WKT 1 COMPD_CS) with epsg 0, not EPSG 3005 as read from the files",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "summarise_buffer",
+      "description": "summarise on the bcts tiles with a user buffer of 20 m: buffer points are not counted.",
+      "covers": "user buffer (EN-15), core points only (ST-3, DM-20, V13)",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "summarise_copc",
+      "description": "summarise on example.copc.laz, a COPC file read whole.",
+      "covers": "COPC source as one chunk (V12), summarise (ST-3)",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "summarise_copc_chunks",
+      "description": "summarise with metrics on the synthetic COPC file cut into 16 m chunks.",
+      "covers": "by-grid chunks on a COPC source (DM-18, V12)",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "summarise_edges_tiles",
+      "description": "summarise on the two synthetic tiles that share an edge, by file.",
+      "covers": "by-file ownership of points on and beyond a shared edge (DM-20, V13)",
+      "shows": "242 points for 225: the 17 points of each tile that lie in the closed box of the other are counted twice (V13)",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "summarise_edges_vpc",
+      "description": "summarise on the virtual point cloud of the two edge tiles.",
+      "covers": "VPC reading (IO-43 to IO-47), points beyond a declared box (V28)",
+      "shows": "234 points for 225: points beyond the declared boxes are dropped and those in both boxes counted twice (V13, V28)",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "summarise_ept",
+      "description": "summarise on ept-test-multi, an EPT dataset without a root tile.",
+      "covers": "EPT source (IO-37 to IO-42), chunk named ept (DM-17), summarise",
+      "shows": "73,396 points, not the 73,403 of the tiles: the 7 points outside boundsConforming, the core box of the chunk, are taken for buffer points and not counted (V28)",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "summarise_ept_chunks",
+      "description": "summarise with metrics on ept-test-multi cut into 100 m chunks.",
+      "covers": "by-grid chunks on an EPT source (DM-18, V3, V12)",
+      "shows": "73,409 points for 73,403: points on the edges of the chunks are counted twice (V1)",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "summarise_ept_synthetic",
+      "description": "summarise on the synthetic EPT dataset, which has a root tile and a hierarchy file reached through -1.",
+      "covers": "EPT hierarchy (IO-39), equivalence with the LAS twin (VF-4)",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "summarise_example_las",
+      "description": "summarise on Example.las, one LAS 1.2 file of format 1, by file.",
+      "covers": "reader by file, summarise without metrics (ST-3), result summary",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "summarise_filter_bins",
+      "description": "summarise with its own filter and histogram bin widths on Topography.las.",
+      "covers": "stage filter (EN-29), zwbin and iwbin (ST-3), Classification alias",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "summarise_formats",
+      "description": "summarise on every synthetic file of LAS 1.4, formats 0 to 10, by file.",
+      "covers": "point formats 0 to 10 read (IO-22, DM-2, DM-4), mixed formats in one catalog",
+      "shows": "11,665 points counted for 1,100: with buffer 0, each by-file chunk also reads the 10 other files, which cover the same box, and counts their points inside its box (V13, DM-25)",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "summarise_grid_chunks",
+      "description": "summarise with metrics on the bcts tiles cut into 250 m chunks.",
+      "covers": "by-grid chunks (DM-18, DM-21, V1), chunk order of the metrics",
+      "shows": "2,834,452 points for 2,834,350: points on the edges of the chunks are counted twice (V1)",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "summarise_independent_files",
+      "description": "summarise on the two edge tiles processed as independent files.",
+      "covers": "independent_files (EN-5, EN-6, EN-15)",
+      "shows": "225 points: each file alone, no point counted twice",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "summarise_metrics_bcts",
+      "description": "summarise with metrics on the bcts tiles: one value per chunk and metric.",
+      "covers": "summarise with metrics (ST-3, FX-10, FX-11), metrics in chunk order",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "summarise_metrics_empty_chunks",
+      "description": "summarise with metrics on the bcts tiles after a reader filter that leaves three of the four chunks without points.",
+      "covers": "metrics of empty chunks (ST-3, EN-46)",
+      "shows": "one value per chunk that has points: one value for four chunks",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "write_las_copc_query",
+      "description": "A circle on the synthetic COPC file written to LAS with buffer 0.",
+      "covers": "bounded COPC query and write_las (V2, IO-53)",
+      "shows": "exactly the 384 points of the disc are written",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "write_las_drop_buffer",
+      "description": "write_las of the edge tiles with a buffer of 5 m, buffer points dropped.",
+      "covers": "write_las without keep_buffer (ST-9, DM-23, V13)",
+      "shows": "121 points in each file, 242 for 225 (V13); lasR writes a .lax file beside each input (V4)",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "write_las_ept_query",
+      "description": "A rectangle on ept-test-multi written to LAS with buffer 0.",
+      "covers": "bounded EPT query and write_las (V2, IO-53)",
+      "shows": "the 73,403 points of the four tiles the rectangle touches are written, not the 2,101 inside it (V2)",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "write_las_ept_whole",
+      "description": "write_las of the whole ept-test-multi dataset into one LAZ file.",
+      "covers": "EPT source written whole (IO-37 to IO-42), points outside the bounds of ept.json (DM-24, V28)",
+      "shows": "the 73,403 points are written: with buffer 0 write_las keeps buffer points (V2)",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "write_las_extra_bytes",
+      "description": "write_las of extra_byte.las: extra-bytes attributes are carried.",
+      "covers": "extra bytes read and written (DM-3, IO-26)",
+      "shows": "a CRS of user-defined GeoTIFF keys is reported with epsg 32767 and an empty WKT, and no WKT record is written (V25)",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "write_las_filter",
+      "description": "write_las with its own filter, on Example.las, to LAZ.",
+      "covers": "a writer filter (EN-29), LAZ of format 1 (IO-31)",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "write_las_independent_files",
+      "description": "write_las one file per input with independent_files on the edge tiles.",
+      "covers": "independent_files with per-file outputs (EN-6), V13",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "write_las_keep_buffer",
+      "description": "write_las of the edge tiles with a buffer of 5 m, buffer points kept.",
+      "covers": "keep_buffer (ST-9, DM-23, V2), per-file outputs",
+      "shows": "lasR writes a .lax file beside each input (V4); the runner records them",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "write_las_megaplot_circle",
+      "description": "A circle query of radius 20 m on Megaplot.las written to one LAS file.",
+      "covers": "reader_circles (DM-19, DM-22), write_las merged (ST-9, IO-52)",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "write_las_merged_laz",
+      "description": "write_las of the bcts tiles into one merged LAZ file.",
+      "covers": "merged LAZ (IO-31, EN-38), streaming write",
+      "shows": "the liblas copy of the WKT record is kept beside the one lasR writes (IO-23)",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "write_las_pdrf6_laz",
+      "description": "write_las of las14_pdrf6.laz to LAZ: format 6 through lasR's writer.",
+      "covers": "LAZ of format 6 (IO-31), LAS 1.4 headers (IO-26)",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "write_las_per_chunk",
+      "description": "write_las of the bcts tiles cut into 300 m chunks, one LAZ file per chunk.",
+      "covers": "per-chunk LAZ (EN-34), chunk names (DM-18), V1",
+      "shows": "the liblas copy of the WKT record is kept beside the one lasR writes (IO-23)",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "write_las_per_chunk_empty",
+      "description": "write_las one file per chunk on the bcts tiles after a reader filter that leaves three of the four chunks without points.",
+      "covers": "no point cloud file for an empty chunk (EN-46, ST-9)",
+      "shows": "only bcts_4_high.las is written and listed",
+      "golden": true,
+      "expect": "ok"
+    },
+    {
+      "id": "write_las_version_pdrf",
+      "description": "write_las of Example.las as LAS 1.4, point format 6.",
+      "covers": "version and pdrf of write_las (IO-25)",
+      "shows": "",
+      "golden": true,
+      "expect": "ok"
+    }
+  ]
+}
