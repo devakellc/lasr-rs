@@ -32,6 +32,17 @@ cargo deny check               # needs cargo-deny 0.22
 Continuous integration runs these on Linux, macOS and Windows; see
 [.github/workflows/ci.yml](.github/workflows/ci.yml).
 
+## Test data
+
+Small fixtures are committed under `tests/data`; large ones and the
+benchmark tiles are fetched into a data directory. See
+[tests/data/README.md](tests/data/README.md).
+
+```sh
+python3 tools/fixtures/generate.py --check   # the synthetic fixtures
+python3 tools/data/fetch.py                  # the large files, into data/
+```
+
 ## License
 
 GPL-3, see [LICENSE](LICENSE). lasr-rs is a port of lasR, which is distributed

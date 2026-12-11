@@ -1,0 +1,193 @@
+{
+  "description": "Large test and benchmark files of lasr-rs, which are not committed. tools/data/fetch.py puts them in the data directory, $LASR_RS_DATA or else <repository>/data; 'path' is relative to it. lasR's files come from the public repository r-lidar/lasR at the reference commit of plan 2.2; the benchmark tiles are those of plan 2.3.",
+  "files": [
+    {
+      "path": "lasr/Megaplot.las",
+      "group": "lasr",
+      "size": 2284841,
+      "sha256": "c8923ae09aa94d7e41032f66906fc8b0487f3d5739ab0bc846c33311267b79d4",
+      "url": "https://raw.githubusercontent.com/r-lidar/lasR/d106d8a45ef7ce8892963ab710b122f2995ecff4/inst/extdata/Megaplot.las",
+      "origin": "lasR d106d8a4, inst/extdata/Megaplot.las",
+      "license": "GPL-3"
+    },
+    {
+      "path": "lasr/MixedConifer.las",
+      "group": "lasr",
+      "size": 1356219,
+      "sha256": "96b1ce893ca5d58c9ce68624b664877871297121b40a3a078fbc6e37484022da",
+      "url": "https://raw.githubusercontent.com/r-lidar/lasR/d106d8a45ef7ce8892963ab710b122f2995ecff4/inst/extdata/MixedConifer.las",
+      "origin": "lasR d106d8a4, inst/extdata/MixedConifer.las",
+      "license": "GPL-3"
+    },
+    {
+      "path": "lasr/Topography.las",
+      "group": "lasr",
+      "size": 2055581,
+      "sha256": "f29db39be955c2a1bf8533335c8d6f0cd43daba3b3148b05bc6b460bd1e0dbe7",
+      "url": "https://raw.githubusercontent.com/r-lidar/lasR/d106d8a45ef7ce8892963ab710b122f2995ecff4/inst/extdata/Topography.las",
+      "origin": "lasR d106d8a4, inst/extdata/Topography.las",
+      "license": "GPL-3"
+    },
+    {
+      "path": "lasr/bcts/bcts_1.laz",
+      "group": "lasr",
+      "size": 2227771,
+      "sha256": "626050b43123ca76f5ae15396ac58877cc04c80dd0377debe7df1de7350a9c8a",
+      "url": "https://raw.githubusercontent.com/r-lidar/lasR/d106d8a45ef7ce8892963ab710b122f2995ecff4/inst/extdata/bcts/bcts_1.laz",
+      "origin": "lasR d106d8a4, inst/extdata/bcts/bcts_1.laz",
+      "license": "GPL-3"
+    },
+    {
+      "path": "lasr/bcts/bcts_2.laz",
+      "group": "lasr",
+      "size": 3665273,
+      "sha256": "08c6e1037ee0f738e0f1fd9c9a7a4ac510bb296b3479201d60f4d04fb2ac6492",
+      "url": "https://raw.githubusercontent.com/r-lidar/lasR/d106d8a45ef7ce8892963ab710b122f2995ecff4/inst/extdata/bcts/bcts_2.laz",
+      "origin": "lasR d106d8a4, inst/extdata/bcts/bcts_2.laz",
+      "license": "GPL-3"
+    },
+    {
+      "path": "lasr/bcts/bcts_3.laz",
+      "group": "lasr",
+      "size": 3901708,
+      "sha256": "2b369ee0834b41fa7e4d5ea21dd5593536b9876f0698cbdfc8c042c6a60a4633",
+      "url": "https://raw.githubusercontent.com/r-lidar/lasR/d106d8a45ef7ce8892963ab710b122f2995ecff4/inst/extdata/bcts/bcts_3.laz",
+      "origin": "lasR d106d8a4, inst/extdata/bcts/bcts_3.laz",
+      "license": "GPL-3"
+    },
+    {
+      "path": "lasr/bcts/bcts_4.laz",
+      "group": "lasr",
+      "size": 2582126,
+      "sha256": "1dcac15bb8bab80fabd0391edd94dc1a7142e800486de0aa4751d323e046ef31",
+      "url": "https://raw.githubusercontent.com/r-lidar/lasR/d106d8a45ef7ce8892963ab710b122f2995ecff4/inst/extdata/bcts/bcts_4.laz",
+      "origin": "lasR d106d8a4, inst/extdata/bcts/bcts_4.laz",
+      "license": "GPL-3"
+    },
+    {
+      "path": "lasr/Megaplot.lax",
+      "group": "lasr",
+      "size": 616,
+      "sha256": "066cf763a6c0096f2a88e04c1b42cd408ca68701ef351b86bddff855c6f92490",
+      "url": "https://raw.githubusercontent.com/r-lidar/lasR/d106d8a45ef7ce8892963ab710b122f2995ecff4/inst/extdata/Megaplot.lax",
+      "origin": "lasR d106d8a4, inst/extdata/Megaplot.lax",
+      "license": "GPL-3",
+      "note": "Companion of the large files, also committed under tests/data/lasr; here so that the directory is complete"
+    },
+    {
+      "path": "lasr/MixedConifer.lax",
+      "group": "lasr",
+      "size": 1144,
+      "sha256": "80c39133842b7266a38b8650320a59c715883e49435db6983d45384b999a3b5e",
+      "url": "https://raw.githubusercontent.com/r-lidar/lasR/d106d8a45ef7ce8892963ab710b122f2995ecff4/inst/extdata/MixedConifer.lax",
+      "origin": "lasR d106d8a4, inst/extdata/MixedConifer.lax",
+      "license": "GPL-3",
+      "note": "Companion of the large files, also committed under tests/data/lasr; here so that the directory is complete"
+    },
+    {
+      "path": "lasr/Topography.lax",
+      "group": "lasr",
+      "size": 5056,
+      "sha256": "d4f7d5db44386a2e47dbb6d28e2ed572bd2ad4705c03eaa36a9f3a378997a9d6",
+      "url": "https://raw.githubusercontent.com/r-lidar/lasR/d106d8a45ef7ce8892963ab710b122f2995ecff4/inst/extdata/Topography.lax",
+      "origin": "lasR d106d8a4, inst/extdata/Topography.lax",
+      "license": "GPL-3",
+      "note": "Companion of the large files, also committed under tests/data/lasr; here so that the directory is complete"
+    },
+    {
+      "path": "lasr/bcts/bcts.vpc",
+      "group": "lasr",
+      "size": 19271,
+      "sha256": "40c57bfc2682876d9d7a680686c6ca72ce78f6746eae6759b41f7fc602081dca",
+      "url": "https://raw.githubusercontent.com/r-lidar/lasR/d106d8a45ef7ce8892963ab710b122f2995ecff4/inst/extdata/bcts/bcts.vpc",
+      "origin": "lasR d106d8a4, inst/extdata/bcts/bcts.vpc",
+      "license": "GPL-3",
+      "note": "Companion of the large files, also committed under tests/data/lasr; here so that the directory is complete"
+    },
+    {
+      "path": "lasr/bcts/bcts_1.lax",
+      "group": "lasr",
+      "size": 4396,
+      "sha256": "4802cdc41b9e4e9e303bd32eb246e8512c44b66718ee6532f419b4e4ebf0a814",
+      "url": "https://raw.githubusercontent.com/r-lidar/lasR/d106d8a45ef7ce8892963ab710b122f2995ecff4/inst/extdata/bcts/bcts_1.lax",
+      "origin": "lasR d106d8a4, inst/extdata/bcts/bcts_1.lax",
+      "license": "GPL-3",
+      "note": "Companion of the large files, also committed under tests/data/lasr; here so that the directory is complete"
+    },
+    {
+      "path": "lasr/bcts/bcts_2.lax",
+      "group": "lasr",
+      "size": 5824,
+      "sha256": "9c846daeb487b706d13794ebfbc36ab7a10f4f93723df9b3e6aebae1fb3e2200",
+      "url": "https://raw.githubusercontent.com/r-lidar/lasR/d106d8a45ef7ce8892963ab710b122f2995ecff4/inst/extdata/bcts/bcts_2.lax",
+      "origin": "lasR d106d8a4, inst/extdata/bcts/bcts_2.lax",
+      "license": "GPL-3",
+      "note": "Companion of the large files, also committed under tests/data/lasr; here so that the directory is complete"
+    },
+    {
+      "path": "lasr/bcts/bcts_3.lax",
+      "group": "lasr",
+      "size": 6840,
+      "sha256": "a21945ba77680413b9b2f912ef90015b2bc4e594b8f40d823598cba0f2a6dd35",
+      "url": "https://raw.githubusercontent.com/r-lidar/lasR/d106d8a45ef7ce8892963ab710b122f2995ecff4/inst/extdata/bcts/bcts_3.lax",
+      "origin": "lasR d106d8a4, inst/extdata/bcts/bcts_3.lax",
+      "license": "GPL-3",
+      "note": "Companion of the large files, also committed under tests/data/lasr; here so that the directory is complete"
+    },
+    {
+      "path": "lasr/bcts/bcts_4.lax",
+      "group": "lasr",
+      "size": 5188,
+      "sha256": "e290beac7924fa05e80ba6d5b28c4677a17da946735791f0b60ae9f08141d671",
+      "url": "https://raw.githubusercontent.com/r-lidar/lasR/d106d8a45ef7ce8892963ab710b122f2995ecff4/inst/extdata/bcts/bcts_4.lax",
+      "origin": "lasR d106d8a4, inst/extdata/bcts/bcts_4.lax",
+      "license": "GPL-3",
+      "note": "Companion of the large files, also committed under tests/data/lasr; here so that the directory is complete"
+    },
+    {
+      "path": "benchmark/USGS_LPC_CA_NorthCoastRanges_B23_502378.laz",
+      "group": "benchmark",
+      "size": 228213464,
+      "sha256": "67f01dbd10aaf92f88b7c905e021e7c75fbc5192dbc7d7505109ddcf7718b60c",
+      "url": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/CA_NorthCoastRanges_B23/CA_NorthCoastRanges_1_B23/LAZ/USGS_LPC_CA_NorthCoastRanges_B23_502378.laz",
+      "origin": "USGS 3D Elevation Program, project CA_NorthCoastRanges_B23",
+      "license": "Public domain (USGS)",
+      "note": "The 45,243,335-point tile, point format 6, of lasR's COPC benchmarks (plan 2.3)",
+      "point_count": 45243335,
+      "las": "LAS 1.4, point format 6, LAZ"
+    },
+    {
+      "path": "benchmark/USGS_LPC_CA_NorthCoastRanges_B23_502379.laz",
+      "group": "benchmark",
+      "size": 321544991,
+      "sha256": "1b62c8af8896bc00289e7cad786973611ea0f3966a4032bbebfbe9194093c59b",
+      "url": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/CA_NorthCoastRanges_B23/CA_NorthCoastRanges_1_B23/LAZ/USGS_LPC_CA_NorthCoastRanges_B23_502379.laz",
+      "origin": "USGS 3D Elevation Program, project CA_NorthCoastRanges_B23",
+      "license": "Public domain (USGS)",
+      "point_count": 59552763,
+      "las": "LAS 1.4, point format 6, LAZ"
+    },
+    {
+      "path": "benchmark/USGS_LPC_CA_NorthCoastRanges_B23_503378.laz",
+      "group": "benchmark",
+      "size": 222937866,
+      "sha256": "d3a33933bd3ffcf457a48cd3d3761e224f3b0386d05c64a32dddf9e38c375d04",
+      "url": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/CA_NorthCoastRanges_B23/CA_NorthCoastRanges_1_B23/LAZ/USGS_LPC_CA_NorthCoastRanges_B23_503378.laz",
+      "origin": "USGS 3D Elevation Program, project CA_NorthCoastRanges_B23",
+      "license": "Public domain (USGS)",
+      "point_count": 46207076,
+      "las": "LAS 1.4, point format 6, LAZ"
+    },
+    {
+      "path": "benchmark/USGS_LPC_CA_NorthCoastRanges_B23_503379.laz",
+      "group": "benchmark",
+      "size": 212291854,
+      "sha256": "a91ea968cc2375ba76c38f104376d3e0316ce4a93cda0bbc83f8b803677b2240",
+      "url": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/CA_NorthCoastRanges_B23/CA_NorthCoastRanges_1_B23/LAZ/USGS_LPC_CA_NorthCoastRanges_B23_503379.laz",
+      "origin": "USGS 3D Elevation Program, project CA_NorthCoastRanges_B23",
+      "license": "Public domain (USGS)",
+      "point_count": 44847974,
+      "las": "LAS 1.4, point format 6, LAZ"
+    }
+  ]
+}

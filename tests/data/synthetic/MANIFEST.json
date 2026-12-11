@@ -1,0 +1,3709 @@
+{
+  "description": "Synthetic fixtures of lasr-rs, made by tools/fixtures/generate.py (plan P0-3, VF-7). Bounds are [minx, miny, minz, maxx, maxy, maxz] of the points the file holds. 'crs' gives the record and the EPSG codes DM-36 extracts (null: none). 'pdal' is what `pdal info` read; 'lasr_observed' is what lasR 0.23.0 did.",
+  "generator": "tools/fixtures/generate.py",
+  "pdal_version": "2.9.0 (git-version: 84f13a)",
+  "files": {
+    "crs/geotiff_geographic.las": {
+      "bounds": [
+        499991.08,
+        4399990.91,
+        -41.25,
+        500009.39,
+        4400009.64,
+        196.32
+      ],
+      "crs": {
+        "record": "geotiff",
+        "root": null,
+        "horizontal": 4269,
+        "vertical": null,
+        "linear_unit": null
+      },
+      "las_version": "1.4",
+      "made_by": "generator",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 50,
+        "bounds": [
+          499991.08,
+          4399990.91,
+          -41.25,
+          500009.39,
+          4400009.64,
+          196.32
+        ],
+        "crs": {
+          "type": "GeographicCRS",
+          "horizontal": 4269,
+          "vertical": null
+        }
+      },
+      "point_count": 50,
+      "point_format": 1,
+      "purpose": "LAS 1.4, format 1, 50 points identical in every file of crs/. GeoTIFF keys only: geographic CRS code 4269 (key 2048), degree. The coordinates are those of the other files, not degrees",
+      "requirements": [
+        "DM-35",
+        "DM-36",
+        "IO-26",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "cb8068f0c9b58e8f95166bed9d7d5ad1beee25ec0994a9d75e5c0d3104c4a5f0",
+      "size": 1869
+    },
+    "crs/geotiff_projected.las": {
+      "bounds": [
+        499991.08,
+        4399990.91,
+        -41.25,
+        500009.39,
+        4400009.64,
+        196.32
+      ],
+      "crs": {
+        "record": "geotiff",
+        "root": null,
+        "horizontal": 26917,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.4",
+      "made_by": "generator",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 50,
+        "bounds": [
+          499991.08,
+          4399990.91,
+          -41.25,
+          500009.39,
+          4400009.64,
+          196.32
+        ],
+        "crs": {
+          "type": "ProjectedCRS",
+          "horizontal": 26917,
+          "vertical": null
+        }
+      },
+      "point_count": 50,
+      "point_format": 1,
+      "purpose": "LAS 1.4, format 1, 50 points identical in every file of crs/. GeoTIFF keys only: projected CRS code 26917 (key 3072), metre, a citation in the ASCII parameters",
+      "requirements": [
+        "DM-35",
+        "DM-36",
+        "IO-26",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "2b2ac6c409ca8805fbba64082b1facd3e84342e3e3a9d629a7b00b4c36f248cb",
+      "size": 1953
+    },
+    "crs/geotiff_projected_vertical.las": {
+      "bounds": [
+        499991.08,
+        4399990.91,
+        -41.25,
+        500009.39,
+        4400009.64,
+        196.32
+      ],
+      "crs": {
+        "record": "geotiff",
+        "root": null,
+        "horizontal": 26917,
+        "vertical": 5703,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.4",
+      "made_by": "generator",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 50,
+        "bounds": [
+          499991.08,
+          4399990.91,
+          -41.25,
+          500009.39,
+          4400009.64,
+          196.32
+        ],
+        "crs": {
+          "type": "CompoundCRS",
+          "horizontal": 26917,
+          "vertical": 5703
+        }
+      },
+      "point_count": 50,
+      "point_format": 1,
+      "purpose": "LAS 1.4, format 1, 50 points identical in every file of crs/. GeoTIFF keys only: projected code 26917 (key 3072) and vertical code 5703 (key 4096)",
+      "requirements": [
+        "DM-35",
+        "DM-36",
+        "IO-26",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "a65d9f8453dc6cae3c308f159b7cf7f6f0380c0adbe8f4703bd84dee385a6a51",
+      "size": 1885
+    },
+    "crs/geotiff_user_defined.las": {
+      "bounds": [
+        499991.08,
+        4399990.91,
+        -41.25,
+        500009.39,
+        4400009.64,
+        196.32
+      ],
+      "crs": {
+        "record": "geotiff",
+        "root": null,
+        "horizontal": null,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.4",
+      "made_by": "generator",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 50,
+        "bounds": [
+          499991.08,
+          4399990.91,
+          -41.25,
+          500009.39,
+          4400009.64,
+          196.32
+        ],
+        "crs": {
+          "type": "ProjectedCRS",
+          "horizontal": null,
+          "vertical": null
+        }
+      },
+      "point_count": 50,
+      "point_format": 1,
+      "purpose": "LAS 1.4, format 1, 50 points identical in every file of crs/. GeoTIFF keys only: a user-defined Transverse Mercator on a user-defined ellipsoid (keys 3072 and 2048 hold 32767), no code",
+      "requirements": [
+        "DM-35",
+        "DM-36",
+        "IO-26",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "475955d60d6f425e339c4502a5c34316dec0b56dc4c40c06e94b1f67d138def3",
+      "size": 2179
+    },
+    "crs/none.las": {
+      "bounds": [
+        499991.08,
+        4399990.91,
+        -41.25,
+        500009.39,
+        4400009.64,
+        196.32
+      ],
+      "crs": null,
+      "las_version": "1.4",
+      "made_by": "generator",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 50,
+        "bounds": [
+          499991.08,
+          4399990.91,
+          -41.25,
+          500009.39,
+          4400009.64,
+          196.32
+        ],
+        "crs": null
+      },
+      "point_count": 50,
+      "point_format": 1,
+      "purpose": "LAS 1.4, format 1, 50 points identical in every file of crs/. No CRS record at all",
+      "requirements": [
+        "DM-35",
+        "DM-36",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "562485aee847b52990d83446fd229fc5df38a3225d4e0d8b49ebaea1d60a9cb5",
+      "size": 1775
+    },
+    "crs/wkt1_compound.las": {
+      "bounds": [
+        499991.08,
+        4399990.91,
+        -41.25,
+        500009.39,
+        4400009.64,
+        196.32
+      ],
+      "crs": {
+        "record": "wkt-vlr",
+        "root": null,
+        "horizontal": 26917,
+        "vertical": 5703,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.4",
+      "made_by": "generator",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 50,
+        "bounds": [
+          499991.08,
+          4399990.91,
+          -41.25,
+          500009.39,
+          4400009.64,
+          196.32
+        ],
+        "crs": {
+          "type": "CompoundCRS",
+          "horizontal": 26917,
+          "vertical": 5703
+        }
+      },
+      "point_count": 50,
+      "point_format": 1,
+      "purpose": "LAS 1.4, format 1, 50 points identical in every file of crs/. Compound WKT 1 (COMPD_CS) of EPSG:26917 + EPSG:5703; the compound has no code of its own",
+      "requirements": [
+        "DM-35",
+        "DM-36",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "1f42a228cb17ff38f48af72aa29632a960cea1d80037045ac25ad7241db0e05b",
+      "size": 2698
+    },
+    "crs/wkt2_compound.las": {
+      "bounds": [
+        499991.08,
+        4399990.91,
+        -41.25,
+        500009.39,
+        4400009.64,
+        196.32
+      ],
+      "crs": {
+        "record": "wkt-vlr",
+        "root": null,
+        "horizontal": 26917,
+        "vertical": 5703,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.4",
+      "made_by": "generator",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 50,
+        "bounds": [
+          499991.08,
+          4399990.91,
+          -41.25,
+          500009.39,
+          4400009.64,
+          196.32
+        ],
+        "crs": {
+          "type": "CompoundCRS",
+          "horizontal": 26917,
+          "vertical": 5703
+        }
+      },
+      "point_count": 50,
+      "point_format": 1,
+      "purpose": "LAS 1.4, format 1, 50 points identical in every file of crs/. Compound WKT 2 (COMPOUNDCRS) of EPSG:26917 + EPSG:5703; the compound has no code of its own",
+      "requirements": [
+        "DM-35",
+        "DM-36",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "030575e9e7dd5640acd3efddb55d2eb110b3dc5f6613c4b55995d73fd8150121",
+      "size": 2901
+    },
+    "crs/wkt_and_geotiff.las": {
+      "bounds": [
+        499991.08,
+        4399990.91,
+        -41.25,
+        500009.39,
+        4400009.64,
+        196.32
+      ],
+      "crs": {
+        "record": "wkt-vlr",
+        "root": 26917,
+        "horizontal": 26917,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.4",
+      "made_by": "generator",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 50,
+        "bounds": [
+          499991.08,
+          4399990.91,
+          -41.25,
+          500009.39,
+          4400009.64,
+          196.32
+        ],
+        "crs": {
+          "type": "ProjectedCRS",
+          "horizontal": 26917,
+          "vertical": null
+        }
+      },
+      "point_count": 50,
+      "point_format": 1,
+      "purpose": "LAS 1.4, format 1, 50 points identical in every file of crs/. WKT 1 of EPSG:26917 and GeoTIFF keys of another CRS, EPSG:32617, with the WKT bit set: the WKT record wins (DM-35)",
+      "requirements": [
+        "DM-35",
+        "DM-36",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "828585d66e037a00168f66bd6cc32891e46e0b4183a95885fa2bfdb081b523fa",
+      "size": 2539
+    },
+    "crs/wkt_evlr.las": {
+      "bounds": [
+        499991.08,
+        4399990.91,
+        -41.25,
+        500009.39,
+        4400009.64,
+        196.32
+      ],
+      "crs": {
+        "record": "wkt-evlr",
+        "root": 26917,
+        "horizontal": 26917,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.4",
+      "made_by": "generator",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 50,
+        "bounds": [
+          499991.08,
+          4399990.91,
+          -41.25,
+          500009.39,
+          4400009.64,
+          196.32
+        ],
+        "crs": {
+          "type": "ProjectedCRS",
+          "horizontal": 26917,
+          "vertical": null
+        }
+      },
+      "point_count": 50,
+      "point_format": 1,
+      "purpose": "LAS 1.4, format 1, 50 points identical in every file of crs/. WKT 1 of EPSG:26917 in an extended variable length record, after the points",
+      "requirements": [
+        "DM-35",
+        "DM-36",
+        "IO-23",
+        "IO-33",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "67ff6c74a648798c882257653161ff65b867379db64f557488ed8af69bda5c8a",
+      "size": 2451
+    },
+    "crs/wkt_vlr.las": {
+      "bounds": [
+        499991.08,
+        4399990.91,
+        -41.25,
+        500009.39,
+        4400009.64,
+        196.32
+      ],
+      "crs": {
+        "record": "wkt-vlr",
+        "root": 26917,
+        "horizontal": 26917,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.4",
+      "made_by": "generator",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 50,
+        "bounds": [
+          499991.08,
+          4399990.91,
+          -41.25,
+          500009.39,
+          4400009.64,
+          196.32
+        ],
+        "crs": {
+          "type": "ProjectedCRS",
+          "horizontal": 26917,
+          "vertical": null
+        }
+      },
+      "point_count": 50,
+      "point_format": 1,
+      "purpose": "LAS 1.4, format 1, 50 points identical in every file of crs/. WKT 1 of EPSG:26917 in a variable length record",
+      "requirements": [
+        "DM-35",
+        "DM-36",
+        "IO-33",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "59ba3a793f75cc788f2472283aad2d32307aeef056b25dfdccb420b427993b36",
+      "size": 2445
+    },
+    "defects/count_larger_than_file.las": {
+      "bounds": [
+        299990.12,
+        4999990.06,
+        -47.86,
+        300009.8,
+        5000009.92,
+        198.4
+      ],
+      "crs": null,
+      "header_point_count": {
+        "legacy": 150
+      },
+      "las_version": "1.2",
+      "lasr_observed": {
+        "error": "'end-of-file' after 100 of 150 points for 'defects/count_larger_than_file.las'",
+        "note": "lasR fails: it does not tolerate this defect, which IO-24 says lasr-rs tolerates"
+      },
+      "made_by": "generator",
+      "offset": [
+        300000.0,
+        5000000.0,
+        0.0
+      ],
+      "pdal": {
+        "error": "PDAL: readers.las: Invalid point count: 150. Number of points too large for file size."
+      },
+      "point_count": 100,
+      "point_format": 1,
+      "purpose": "LAS 1.2, format 1: the header says 150 points, the file holds 100 complete records and ends there",
+      "requirements": [
+        "IO-24",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "c4fe18174793c3fa5737de30d0d020af4339a154517fa72b2f9d6eebce720ca6",
+      "size": 3027
+    },
+    "defects/count_smaller_than_file.las": {
+      "bounds": [
+        299990.12,
+        4999990.06,
+        -47.86,
+        300009.8,
+        5000009.92,
+        198.4
+      ],
+      "crs": null,
+      "header_point_count": {
+        "legacy": 60
+      },
+      "las_version": "1.2",
+      "lasr_observed": {
+        "points": 60
+      },
+      "made_by": "generator",
+      "offset": [
+        300000.0,
+        5000000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 60,
+        "bounds": [
+          299990.12,
+          4999990.06,
+          -47.86,
+          300009.8,
+          5000009.92,
+          192.82
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 1,
+      "purpose": "LAS 1.2, format 1: the header says 60 points, the file holds 100 records",
+      "requirements": [
+        "IO-24",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "b41088d60e2fd17f069802530cad529831971875b98f52739f6e13444a09d3b9",
+      "size": 3027
+    },
+    "defects/counts_legacy_larger.las": {
+      "bounds": [
+        299990.12,
+        4999990.06,
+        -47.86,
+        300009.8,
+        5000009.92,
+        198.4
+      ],
+      "crs": null,
+      "header_point_count": {
+        "legacy": 100,
+        "64bit": 60
+      },
+      "las_version": "1.4",
+      "lasr_observed": {
+        "points": 100,
+        "note": "LASlib reads the legacy count when it is not 0; PDAL reads the 64-bit count"
+      },
+      "made_by": "generator",
+      "offset": [
+        300000.0,
+        5000000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 60,
+        "bounds": [
+          299990.12,
+          4999990.06,
+          -47.86,
+          300009.8,
+          5000009.92,
+          192.82
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 1,
+      "purpose": "LAS 1.4, format 1, 100 points: the legacy point count says 100, the 64-bit count says 60",
+      "requirements": [
+        "IO-24",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "94c323d82de87d267ad8ae5130af74599373d83789587c305771d5611e2e7839",
+      "size": 3175
+    },
+    "defects/counts_legacy_smaller.las": {
+      "bounds": [
+        299990.12,
+        4999990.06,
+        -47.86,
+        300009.8,
+        5000009.92,
+        198.4
+      ],
+      "crs": null,
+      "header_point_count": {
+        "legacy": 60,
+        "64bit": 100
+      },
+      "las_version": "1.4",
+      "lasr_observed": {
+        "points": 60,
+        "note": "LASlib reads the legacy count when it is not 0; PDAL reads the 64-bit count"
+      },
+      "made_by": "generator",
+      "offset": [
+        300000.0,
+        5000000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 100,
+        "bounds": [
+          299990.12,
+          4999990.06,
+          -47.86,
+          300009.8,
+          5000009.92,
+          198.4
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 1,
+      "purpose": "LAS 1.4, format 1, 100 points: the legacy point count says 60, the 64-bit count says 100. LASlib reads the legacy count when it is not 0 and so returns 60 points; lasR's catalog takes the larger count",
+      "requirements": [
+        "IO-24",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "8b309a0d7c15a39fd67f2a15ad983f0ac4a5e3b938897092b2fd89564c48785e",
+      "size": 3175
+    },
+    "defects/extrabytes_bad_record_length.las": {
+      "bounds": [
+        299990.12,
+        4999990.06,
+        -47.86,
+        300009.8,
+        5000009.92,
+        198.4
+      ],
+      "crs": null,
+      "las_version": "1.2",
+      "lasr_observed": {
+        "points": 100
+      },
+      "made_by": "generator",
+      "offset": [
+        300000.0,
+        5000000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 100,
+        "bounds": [
+          299990.12,
+          4999990.06,
+          -47.86,
+          300009.8,
+          5000009.92,
+          198.4
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 1,
+      "purpose": "LAS 1.2, format 1: the extra-bytes record is 200 bytes long, one 192-byte descriptor (u16 'backed', present in every record) and 8 stray bytes",
+      "requirements": [
+        "IO-24",
+        "DM-3",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "572265ae9874c687d6dedb2736ea377242e9ef1da8410ebcdb35296145da89a8",
+      "size": 3481
+    },
+    "defects/extrabytes_unbacked.las": {
+      "bounds": [
+        299990.12,
+        4999990.06,
+        -47.86,
+        300009.8,
+        5000009.92,
+        198.4
+      ],
+      "crs": null,
+      "las_version": "1.2",
+      "lasr_observed": {
+        "points": 100,
+        "messages": [
+          "WARNING: Malformed file: the Extra Bytes VLR declares 6 byte(s) of extra attributes but each point record only reserves 2. Unbacked extra attributes are read as 0."
+        ]
+      },
+      "made_by": "generator",
+      "offset": [
+        300000.0,
+        5000000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 100,
+        "bounds": [
+          299990.12,
+          4999990.06,
+          -47.86,
+          300009.8,
+          5000009.92,
+          198.4
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 1,
+      "purpose": "LAS 1.2, format 1: the extra-bytes record declares a u16 'backed' and an i32 'unbacked' (6 bytes) but each record reserves 2 extra bytes, which hold 'backed'. The pattern of lasR's malformed_extrabytes.las (lasR issue 117)",
+      "requirements": [
+        "IO-24",
+        "DM-3",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "7f59d73392c405963042288fd2a0ece7ca055ef15bf08dcf73ffb0bd1f0da3ae",
+      "size": 3665
+    },
+    "defects/geokeys_count_too_large.las": {
+      "bounds": [
+        299990.12,
+        4999990.06,
+        -47.86,
+        300009.8,
+        5000009.92,
+        198.4
+      ],
+      "crs": {
+        "record": "geotiff",
+        "root": null,
+        "horizontal": 26917,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.2",
+      "lasr_observed": {
+        "points": 100,
+        "messages": [
+          "WARNING: GeoKeyDirectoryTag claims 8 keys but payload only has room for 4; truncating"
+        ]
+      },
+      "made_by": "generator",
+      "offset": [
+        300000.0,
+        5000000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 100,
+        "bounds": [
+          299990.12,
+          4999990.06,
+          -47.86,
+          300009.8,
+          5000009.92,
+          198.4
+        ],
+        "crs": null,
+        "messages": [
+          "(pdal info readers.las Warning) Geotiff directory contains key 49 with 0 count.",
+          "(pdal info readers.las Error) Geotiff directory contains key 49 with short entry and more than one value.",
+          "GEOTIFF Error: Key Unknown-49 of TIFFTagLocation=0 has count=0, whereas only 1 is legal.",
+          "(pdal info readers.las Error) Could not create an SRS: Couldn't create Geotiff tags from Geotiff definition.."
+        ]
+      },
+      "point_count": 100,
+      "point_format": 1,
+      "purpose": "LAS 1.2, format 1: the GeoTIFF key directory claims 8 keys, its payload holds 4 (EPSG:26917). LASlib truncates to the keys present",
+      "requirements": [
+        "IO-24",
+        "DM-36",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "f905935469bdb2f9a71883571b265c1e39e79e4d99af5cbac5bf4a08eebff18c",
+      "size": 3121
+    },
+    "defects/header_bounds_stale.las": {
+      "bounds": [
+        299990.12,
+        4999990.06,
+        -47.86,
+        300009.8,
+        5000009.92,
+        198.4
+      ],
+      "crs": null,
+      "header_bounds": [
+        299992.12,
+        4999992.06,
+        -47.86,
+        300007.8,
+        5000007.92,
+        198.4
+      ],
+      "las_version": "1.2",
+      "lasr_observed": {
+        "points": 64,
+        "note": "lasR drops the 36 points that lie outside the header bounds; DM-24 keeps them"
+      },
+      "made_by": "generator",
+      "offset": [
+        300000.0,
+        5000000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 100,
+        "bounds": [
+          299990.12,
+          4999990.06,
+          -47.86,
+          300009.8,
+          5000009.92,
+          198.4
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 1,
+      "purpose": "LAS 1.2, format 1: the header bounds are 2 m tighter in X and Y than the points; points lie outside the declared bounds",
+      "requirements": [
+        "DM-24",
+        "IO-24",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "0e158d727d7b56bc1363db69d6689076e19a3d86e136e5598e8bdc3c272d6cd0",
+      "size": 3027
+    },
+    "defects/truncated_last_record.las": {
+      "bounds": [
+        299990.12,
+        4999990.06,
+        -47.86,
+        300009.8,
+        5000009.92,
+        198.4
+      ],
+      "crs": null,
+      "header_point_count": {
+        "legacy": 100
+      },
+      "las_version": "1.2",
+      "lasr_observed": {
+        "error": "'end-of-file' after 99 of 100 points for 'defects/truncated_last_record.las'",
+        "note": "lasR fails on the partial record"
+      },
+      "made_by": "generator",
+      "offset": [
+        300000.0,
+        5000000.0,
+        0.0
+      ],
+      "pdal": {
+        "error": "PDAL: readers.las: Invalid point count: 100. Number of points too large for file size."
+      },
+      "point_count": 99,
+      "point_format": 1,
+      "purpose": "LAS 1.2, format 1: the header says 100 points, the file ends 14 bytes into the 100th record (99 complete records)",
+      "requirements": [
+        "IO-24",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "9cf04f178c252d0f0709da9034bbdc76892e451aeac8fcb14175e29ca79c8bf7",
+      "size": 3013
+    },
+    "defects/vlr_count_too_large.las": {
+      "bounds": [
+        299990.12,
+        4999990.06,
+        -47.86,
+        300009.8,
+        5000009.92,
+        198.4
+      ],
+      "crs": {
+        "record": "geotiff",
+        "root": null,
+        "horizontal": 26917,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.2",
+      "lasr_observed": {
+        "points": 100,
+        "messages": [
+          "WARNING: only 0 bytes until point block after reading 1 of 3 vlrs. skipping remaining vlrs ..."
+        ]
+      },
+      "made_by": "generator",
+      "offset": [
+        300000.0,
+        5000000.0,
+        0.0
+      ],
+      "pdal": {
+        "error": "PDAL: readers.las: VLR 2(/0) size too large -- flows into point data."
+      },
+      "point_count": 100,
+      "point_format": 1,
+      "purpose": "LAS 1.2, format 1: the header counts 3 variable length records, the file holds 1 (a GeoTIFF key directory for EPSG:26917) before the points. LASlib warns 'only 0 bytes until point block' and skips the missing ones",
+      "requirements": [
+        "IO-24",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "16fe3b08572292d9a34d5526efe8fb53776fe0974604b67e3738d84a37911f48",
+      "size": 3121
+    },
+    "edges/cell_lines.las": {
+      "bounds": [
+        700.0,
+        1400.0,
+        90.04,
+        770.0,
+        1470.0,
+        109.94
+      ],
+      "crs": null,
+      "intensity_legend": {
+        "1": "X on a 1 m line",
+        "2": "X on a 7 m line",
+        "4": "Y on a 1 m line",
+        "8": "Y on a 7 m line",
+        "16": "X one step (0.01) east of a 1 m line",
+        "32": "X one step west of a 1 m line",
+        "64": "Y one step north of a 1 m line",
+        "128": "Y one step south of a 1 m line"
+      },
+      "las_version": "1.2",
+      "made_by": "generator",
+      "offset": [
+        700.5,
+        1400.5,
+        0.0
+      ],
+      "pdal": {
+        "count": 161,
+        "bounds": [
+          700,
+          1400,
+          90.04,
+          770,
+          1470,
+          109.94
+        ],
+        "crs": null
+      },
+      "point_count": 161,
+      "point_format": 1,
+      "purpose": "Points exactly on the cell lines of a 1 m and a 7 m grid (lines at multiples of the resolution, DM-28), on their crossings, one scale step (0.01) to either side, and on the corners and edges of the bounding box [700, 770] x [1400, 1470], which lie on 7 m lines. The offset (700.5, 1400.5) is on no line; offset + 0.01 x stored is exact for every point on a line. Intensity is a bit mask of the lines a point is on or next to",
+      "requirements": [
+        "DM-16",
+        "DM-28",
+        "DM-29",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "920b73fbc35ca7f8ed5c3f4771a2d1315d9d55a742743abe4db6782235ba0fc0",
+      "size": 4735
+    },
+    "edges/negative.las": {
+      "bounds": [
+        -49.0,
+        -35.0,
+        -11.91,
+        21.0,
+        35.0,
+        3.0
+      ],
+      "crs": null,
+      "intensity_legend": {
+        "1": "X on a 1 m line",
+        "2": "X on a 7 m line",
+        "4": "Y on a 1 m line",
+        "8": "Y on a 7 m line",
+        "16": "X one step (0.01) east of a 1 m line",
+        "32": "X one step west of a 1 m line",
+        "64": "Y one step north of a 1 m line",
+        "128": "Y one step south of a 1 m line"
+      },
+      "las_version": "1.2",
+      "made_by": "generator",
+      "offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 161,
+        "bounds": [
+          -49,
+          -35,
+          -11.91,
+          21,
+          35,
+          3
+        ],
+        "crs": null
+      },
+      "point_count": 161,
+      "point_format": 1,
+      "purpose": "Negative coordinates: X in [-49, 21], Y in [-35, 35], Z in [-12, 3], stored integers negative, the lines x = 0 and y = 0 crossed, points on the 1 m and 7 m lines and one step to either side, as in cell_lines.las. Intensity is the same bit mask",
+      "requirements": [
+        "DM-14",
+        "DM-16",
+        "DM-28",
+        "DM-29",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "fa6fe4f504ec07c6c36eb7b735389ddc7930a184ca37dd52062be290bfb188b8",
+      "size": 4735
+    },
+    "edges/tiles.vpc": {
+      "format": "vpc",
+      "lasr_observed": {
+        "points": 234,
+        "note": "Each tile is read with the declared box of the VPC: lasR drops the 2 points of each tile beyond its declared box and counts the 13 points that lie in both declared boxes twice"
+      },
+      "made_by": "generator",
+      "point_count": 225,
+      "purpose": "Virtual point cloud of the two edge tiles. proj:bbox holds the nominal extents, so the west tile has points beyond its declared bounds (x = 1100.01); no CRS (neither proj:epsg nor proj:wkt2), null geometry",
+      "requirements": [
+        "IO-46",
+        "DM-24",
+        "VF-7"
+      ],
+      "sha256": "1843da3ba63a235e4ec7d54efc90d61af626fc1641f11b06f75e494a6b020fa6",
+      "size": 1579
+    },
+    "edges/tiles/east.las": {
+      "bounds": [
+        1099.99,
+        2000.0,
+        100.08,
+        1200.0,
+        2100.0,
+        120.0
+      ],
+      "crs": null,
+      "las_version": "1.2",
+      "lasr_observed": {
+        "points": 112,
+        "note": "Read alone. Read with the other tile (two files or the directory edges/tiles), lasR counts 242 points: the 17 points of each tile that lie in the closed box of the other are core points of both chunks (spec section 12, V13)"
+      },
+      "made_by": "generator",
+      "nominal_extent": [
+        1100.0,
+        2000.0,
+        1200.0,
+        2100.0
+      ],
+      "offset": [
+        1100.0,
+        2000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 112,
+        "bounds": [
+          1099.99,
+          2000,
+          100.08,
+          1200,
+          2100,
+          120
+        ],
+        "crs": null
+      },
+      "point_count": 112,
+      "point_format": 1,
+      "purpose": "The east tile of a pair that shares the edge x = 1100. Nominal extent [1100, 1200] x [2000, 2100]; 100 interior points on a 10 m lattice and points on, just inside and just outside the shared edge and on the outer edges. UserData holds the role of each point, PointSourceId the tile, GpsTime a unique id over both tiles. The points (1100, 2050) and (1100, 2100) are in both tiles",
+      "requirements": [
+        "DM-20",
+        "DM-21",
+        "DM-23",
+        "DM-24",
+        "IO-43",
+        "VF-4",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "57ce3be17c4a3417bcce54018af7d16f3b46771485c280496ff1600f2c61ad72",
+      "size": 3363,
+      "user_data_legend": {
+        "0": "interior",
+        "1": "on the shared edge x = 1100",
+        "2": "one scale step (0.01) inside its own tile",
+        "3": "one scale step outside its own tile, inside the other",
+        "4": "on an outer edge of the pair of tiles",
+        "5": "on the shared edge and an outer edge (corner)"
+      }
+    },
+    "edges/tiles/west.las": {
+      "bounds": [
+        1000.0,
+        2000.0,
+        100.35000000000001,
+        1100.01,
+        2100.0,
+        119.84
+      ],
+      "crs": null,
+      "las_version": "1.2",
+      "lasr_observed": {
+        "points": 113,
+        "note": "Read alone. Read with the other tile (two files or the directory edges/tiles), lasR counts 242 points: the 17 points of each tile that lie in the closed box of the other are core points of both chunks (spec section 12, V13)"
+      },
+      "made_by": "generator",
+      "nominal_extent": [
+        1000.0,
+        2000.0,
+        1100.0,
+        2100.0
+      ],
+      "offset": [
+        1100.0,
+        2000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 113,
+        "bounds": [
+          1000,
+          2000,
+          100.35,
+          1100.01,
+          2100,
+          119.84
+        ],
+        "crs": null
+      },
+      "point_count": 113,
+      "point_format": 1,
+      "purpose": "The west tile of a pair that shares the edge x = 1100. Nominal extent [1000, 1100] x [2000, 2100]; 100 interior points on a 10 m lattice and points on, just inside and just outside the shared edge and on the outer edges. UserData holds the role of each point, PointSourceId the tile, GpsTime a unique id over both tiles. The points (1100, 2050) and (1100, 2100) are in both tiles",
+      "requirements": [
+        "DM-20",
+        "DM-21",
+        "DM-23",
+        "DM-24",
+        "IO-43",
+        "VF-4",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "7741525881d5d4917c937d0b52a11007689f2d957133ed58dd16573b341cae66",
+      "size": 3391,
+      "user_data_legend": {
+        "0": "interior",
+        "1": "on the shared edge x = 1100",
+        "2": "one scale step (0.01) inside its own tile",
+        "3": "one scale step outside its own tile, inside the other",
+        "4": "on an outer edge of the pair of tiles",
+        "5": "on the shared edge and an outer edge (corner)"
+      }
+    },
+    "extrabytes/all_types.las": {
+      "bounds": [
+        400000.18,
+        3000000.1,
+        95.085,
+        400019.6,
+        3000019.96,
+        119.443
+      ],
+      "crs": null,
+      "extra_bytes": {
+        "descriptors": [
+          {
+            "name": "t1_raw",
+            "data_type": 1,
+            "options": 0,
+            "scale_field": 0.5,
+            "offset_field": 100.0
+          },
+          {
+            "name": "t1_scaled",
+            "data_type": 1,
+            "options": 24,
+            "scale_field": 0.01,
+            "offset_field": 1000.0
+          },
+          {
+            "name": "t2_raw",
+            "data_type": 2,
+            "options": 0,
+            "scale_field": 0.5,
+            "offset_field": 100.0
+          },
+          {
+            "name": "t2_scaled",
+            "data_type": 2,
+            "options": 24,
+            "scale_field": 0.01,
+            "offset_field": 1000.0
+          },
+          {
+            "name": "t3_raw",
+            "data_type": 3,
+            "options": 0,
+            "scale_field": 0.5,
+            "offset_field": 100.0
+          },
+          {
+            "name": "t3_scaled",
+            "data_type": 3,
+            "options": 24,
+            "scale_field": 0.01,
+            "offset_field": 1000.0
+          },
+          {
+            "name": "t4_raw",
+            "data_type": 4,
+            "options": 0,
+            "scale_field": 0.5,
+            "offset_field": 100.0
+          },
+          {
+            "name": "t4_scaled",
+            "data_type": 4,
+            "options": 24,
+            "scale_field": 0.01,
+            "offset_field": 1000.0
+          },
+          {
+            "name": "t5_raw",
+            "data_type": 5,
+            "options": 0,
+            "scale_field": 0.5,
+            "offset_field": 100.0
+          },
+          {
+            "name": "t5_scaled",
+            "data_type": 5,
+            "options": 24,
+            "scale_field": 0.01,
+            "offset_field": 1000.0
+          },
+          {
+            "name": "t6_raw",
+            "data_type": 6,
+            "options": 0,
+            "scale_field": 0.5,
+            "offset_field": 100.0
+          },
+          {
+            "name": "t6_scaled",
+            "data_type": 6,
+            "options": 24,
+            "scale_field": 0.01,
+            "offset_field": 1000.0
+          },
+          {
+            "name": "t7_raw",
+            "data_type": 7,
+            "options": 0,
+            "scale_field": 0.5,
+            "offset_field": 100.0
+          },
+          {
+            "name": "t7_scaled",
+            "data_type": 7,
+            "options": 24,
+            "scale_field": 0.01,
+            "offset_field": 1000.0
+          },
+          {
+            "name": "t8_raw",
+            "data_type": 8,
+            "options": 0,
+            "scale_field": 0.5,
+            "offset_field": 100.0
+          },
+          {
+            "name": "t8_scaled",
+            "data_type": 8,
+            "options": 24,
+            "scale_field": 0.01,
+            "offset_field": 1000.0
+          },
+          {
+            "name": "t9_raw",
+            "data_type": 9,
+            "options": 0,
+            "scale_field": 0.5,
+            "offset_field": 100.0
+          },
+          {
+            "name": "t9_scaled",
+            "data_type": 9,
+            "options": 24,
+            "scale_field": 0.01,
+            "offset_field": 1000.0
+          },
+          {
+            "name": "t10_raw",
+            "data_type": 10,
+            "options": 0,
+            "scale_field": 0.5,
+            "offset_field": 100.0
+          },
+          {
+            "name": "t10_scaled",
+            "data_type": 10,
+            "options": 24,
+            "scale_field": 0.01,
+            "offset_field": 1000.0
+          },
+          {
+            "name": "t4_scale_only",
+            "data_type": 4,
+            "options": 8,
+            "scale_field": 0.25,
+            "offset_field": 7.0
+          },
+          {
+            "name": "t4_offset_only",
+            "data_type": 4,
+            "options": 16,
+            "scale_field": 0.25,
+            "offset_field": 7.0
+          },
+          {
+            "name": "t6_nodata_min_max",
+            "data_type": 6,
+            "options": 7,
+            "scale_field": 0.0,
+            "offset_field": 0.0
+          },
+          {
+            "name": "t0_undocumented",
+            "data_type": 0,
+            "options": 3,
+            "scale_field": 0.0,
+            "offset_field": 0.0
+          },
+          {
+            "name": "t24_deprecated_i16x3",
+            "data_type": 24,
+            "options": 0,
+            "scale_field": 0.0,
+            "offset_field": 0.0
+          }
+        ],
+        "trailing_bytes": 5,
+        "raw_values_of_points_0_to_2": {
+          "t1_raw": [
+            0,
+            255,
+            0
+          ],
+          "t1_scaled": [
+            0,
+            255,
+            0
+          ],
+          "t2_raw": [
+            -128,
+            127,
+            0
+          ],
+          "t2_scaled": [
+            -128,
+            127,
+            0
+          ],
+          "t3_raw": [
+            0,
+            65535,
+            0
+          ],
+          "t3_scaled": [
+            0,
+            65535,
+            0
+          ],
+          "t4_raw": [
+            -32768,
+            32767,
+            0
+          ],
+          "t4_scaled": [
+            -32768,
+            32767,
+            0
+          ],
+          "t5_raw": [
+            0,
+            4294967295,
+            0
+          ],
+          "t5_scaled": [
+            0,
+            4294967295,
+            0
+          ],
+          "t6_raw": [
+            -2147483648,
+            2147483647,
+            0
+          ],
+          "t6_scaled": [
+            -2147483648,
+            2147483647,
+            0
+          ],
+          "t7_raw": [
+            0,
+            18446744073709551615,
+            0
+          ],
+          "t7_scaled": [
+            0,
+            18446744073709551615,
+            0
+          ],
+          "t8_raw": [
+            -9223372036854775808,
+            9223372036854775807,
+            0
+          ],
+          "t8_scaled": [
+            -9223372036854775808,
+            9223372036854775807,
+            0
+          ],
+          "t9_raw": [
+            -1048576.0,
+            1048575.875,
+            0.0
+          ],
+          "t9_scaled": [
+            -1048576.0,
+            1048575.875,
+            0.0
+          ],
+          "t10_raw": [
+            -1000000000000000.0,
+            1000000000000000.0,
+            0.0
+          ],
+          "t10_scaled": [
+            -1000000000000000.0,
+            1000000000000000.0,
+            0.0
+          ],
+          "t4_scale_only": [
+            -32768,
+            32767,
+            0
+          ],
+          "t4_offset_only": [
+            -32768,
+            32767,
+            0
+          ],
+          "t6_nodata_min_max": [
+            -2147483648,
+            2147483647,
+            0
+          ],
+          "t0_undocumented": [
+            "66e293",
+            "373839",
+            "cc7702"
+          ],
+          "t24_deprecated_i16x3": [
+            [
+              -32768,
+              -32768,
+              -32768
+            ],
+            [
+              32767,
+              32767,
+              32767
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ]
+        }
+      },
+      "las_version": "1.4",
+      "lasr_observed": {
+        "points": 100,
+        "messages": [
+          "WARNING: data type 24 of attribute 24 ('t24_deprecated_i16x3') is deprecated"
+        ]
+      },
+      "made_by": "generator",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "pdal": {
+        "count": 100,
+        "bounds": [
+          400000.18,
+          3000000.1,
+          95.085,
+          400019.6,
+          3000019.96,
+          119.443
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 6,
+      "purpose": "LAS 1.4, format 6, 100 points, 25 extra-bytes descriptors and 5 trailing bytes per record (106 extra bytes). Types 1 to 10 twice: '_raw' with options 0 but non-zero scale (0.5) and offset (100) fields that must be ignored, '_scaled' with bits 3 and 4 (scale 0.01, offset 1000); 't4_scale_only' and 't4_offset_only' set one bit each (scale 0.25, offset 7); 't6_nodata_min_max' sets bits 0 to 2; 't0_undocumented' is type 0 with 3 bytes; 't24_deprecated_i16x3' is the deprecated array type 24. Raw values: point 0 the minimum of the type, point 1 the maximum, point 2 zero",
+      "requirements": [
+        "DM-3",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "sha256": "ff8bd1859f08fe61da955e214f7ca0646c1b638e1768f67596cff7b26e5ec8f7",
+      "size": 18829
+    },
+    "formats/las1.0_pdrf0.las": {
+      "bounds": [
+        400000.02,
+        3000000.02,
+        95.862,
+        400019.88,
+        3000018.88,
+        119.844
+      ],
+      "crs": null,
+      "las_version": "1.0",
+      "made_by": "generator",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "pdal": {
+        "count": 100,
+        "bounds": [
+          400000.02,
+          3000000.02,
+          95.862,
+          400019.88,
+          3000018.88,
+          119.844
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 0,
+      "purpose": "LAS 1.0, point format 0: every field of the record takes varied values, the extremes included (point 0 holds the minima, point 1 the maxima); no CRS; LAS 1.0 defines no flag bits in the classification byte, they are set as later versions define them, which is how LASlib reads them",
+      "requirements": [
+        "IO-22",
+        "DM-2",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "sha256": "37b143570f376be703a83f0b541a973c18efe169a4f8476aaf423c1f2611f31f",
+      "size": 2227
+    },
+    "formats/las1.0_pdrf1.las": {
+      "bounds": [
+        400000.03,
+        3000000.02,
+        95.219,
+        400019.3,
+        3000019.92,
+        119.937
+      ],
+      "crs": null,
+      "las_version": "1.0",
+      "made_by": "generator",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "pdal": {
+        "count": 100,
+        "bounds": [
+          400000.03,
+          3000000.02,
+          95.219,
+          400019.3,
+          3000019.92,
+          119.937
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 1,
+      "purpose": "LAS 1.0, point format 1: every field of the record takes varied values, the extremes included (point 0 holds the minima, point 1 the maxima); no CRS; LAS 1.0 defines no flag bits in the classification byte, they are set as later versions define them, which is how LASlib reads them",
+      "requirements": [
+        "IO-22",
+        "DM-2",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "sha256": "93bbb92b78cbe44e01242c6347d65655fb027bf42f1a5bcc0c5c69e32439ccc1",
+      "size": 3027
+    },
+    "formats/las1.1_pdrf0.las": {
+      "bounds": [
+        400000.08,
+        3000000.04,
+        95.8,
+        400019.76,
+        3000019.99,
+        119.718
+      ],
+      "crs": null,
+      "las_version": "1.1",
+      "made_by": "generator",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "pdal": {
+        "count": 100,
+        "bounds": [
+          400000.08,
+          3000000.04,
+          95.8,
+          400019.76,
+          3000019.99,
+          119.718
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 0,
+      "purpose": "LAS 1.1, point format 0: every field of the record takes varied values, the extremes included (point 0 holds the minima, point 1 the maxima); no CRS",
+      "requirements": [
+        "IO-22",
+        "DM-2",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "sha256": "e1df7b71e9dc68c251c77cf681d58561ba36633a45b51d669d98d7da79856d53",
+      "size": 2227
+    },
+    "formats/las1.1_pdrf1.las": {
+      "bounds": [
+        400000.0,
+        3000000.24,
+        95.013,
+        400019.93,
+        3000019.87,
+        119.601
+      ],
+      "crs": null,
+      "las_version": "1.1",
+      "made_by": "generator",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "pdal": {
+        "count": 100,
+        "bounds": [
+          400000,
+          3000000.24,
+          95.013,
+          400019.93,
+          3000019.87,
+          119.601
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 1,
+      "purpose": "LAS 1.1, point format 1: every field of the record takes varied values, the extremes included (point 0 holds the minima, point 1 the maxima); no CRS",
+      "requirements": [
+        "IO-22",
+        "DM-2",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "sha256": "8f49f73c1c11cfdc4d2c3ee98e7e5d38bfd251ddd0d6a3a30f945e707c273ae6",
+      "size": 3027
+    },
+    "formats/las1.2_pdrf0.las": {
+      "bounds": [
+        400000.48,
+        3000000.14,
+        95.189,
+        400019.8,
+        3000019.74,
+        119.129
+      ],
+      "crs": null,
+      "las_version": "1.2",
+      "made_by": "generator",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "pdal": {
+        "count": 100,
+        "bounds": [
+          400000.48,
+          3000000.14,
+          95.189,
+          400019.8,
+          3000019.74,
+          119.129
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 0,
+      "purpose": "LAS 1.2, point format 0: every field of the record takes varied values, the extremes included (point 0 holds the minima, point 1 the maxima); no CRS",
+      "requirements": [
+        "IO-22",
+        "DM-2",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "sha256": "0b2086d5d9c82aba18bfe56bca43457dbab6f76d6d00cefa0a9546c53a3d9b00",
+      "size": 2227
+    },
+    "formats/las1.2_pdrf1.las": {
+      "bounds": [
+        400000.36,
+        3000000.24,
+        95.222,
+        400019.95,
+        3000020.0,
+        119.709
+      ],
+      "crs": null,
+      "las_version": "1.2",
+      "made_by": "generator",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "pdal": {
+        "count": 100,
+        "bounds": [
+          400000.36,
+          3000000.24,
+          95.222,
+          400019.95,
+          3000020,
+          119.709
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 1,
+      "purpose": "LAS 1.2, point format 1: every field of the record takes varied values, the extremes included (point 0 holds the minima, point 1 the maxima); no CRS",
+      "requirements": [
+        "IO-22",
+        "DM-2",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "sha256": "3a3e88934d0a9088bed84469eb8bd866d0b5acadfd6cecd78a887240a721270b",
+      "size": 3027
+    },
+    "formats/las1.2_pdrf2.las": {
+      "bounds": [
+        400000.09,
+        3000000.25,
+        95.139,
+        400020.0,
+        3000019.73,
+        119.973
+      ],
+      "crs": null,
+      "las_version": "1.2",
+      "made_by": "generator",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "pdal": {
+        "count": 100,
+        "bounds": [
+          400000.09,
+          3000000.25,
+          95.139,
+          400020,
+          3000019.73,
+          119.973
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 2,
+      "purpose": "LAS 1.2, point format 2: every field of the record takes varied values, the extremes included (point 0 holds the minima, point 1 the maxima); no CRS",
+      "requirements": [
+        "IO-22",
+        "DM-2",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "sha256": "b455559d6b5deab9f5b99fdc3feca2c03986151a4f1b05ba092666f9eb60210e",
+      "size": 2827
+    },
+    "formats/las1.2_pdrf3.las": {
+      "bounds": [
+        400000.5,
+        3000001.44,
+        95.362,
+        400019.95,
+        3000019.77,
+        119.209
+      ],
+      "crs": null,
+      "las_version": "1.2",
+      "made_by": "generator",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "pdal": {
+        "count": 100,
+        "bounds": [
+          400000.5,
+          3000001.44,
+          95.362,
+          400019.95,
+          3000019.77,
+          119.209
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 3,
+      "purpose": "LAS 1.2, point format 3: every field of the record takes varied values, the extremes included (point 0 holds the minima, point 1 the maxima); no CRS",
+      "requirements": [
+        "IO-22",
+        "DM-2",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "sha256": "e2bb7a00e613c0f6cdb678ea184051b72b36b285c590d0dbb8a76e7d8034c8f3",
+      "size": 3627
+    },
+    "formats/las1.3_pdrf0.las": {
+      "bounds": [
+        400000.01,
+        3000000.1,
+        95.339,
+        400019.96,
+        3000019.31,
+        119.408
+      ],
+      "crs": null,
+      "las_version": "1.3",
+      "made_by": "generator",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "pdal": {
+        "count": 100,
+        "bounds": [
+          400000.01,
+          3000000.1,
+          95.339,
+          400019.96,
+          3000019.31,
+          119.408
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 0,
+      "purpose": "LAS 1.3, point format 0: every field of the record takes varied values, the extremes included (point 0 holds the minima, point 1 the maxima); no CRS",
+      "requirements": [
+        "IO-22",
+        "DM-2",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "sha256": "a2026f2c407bb2396c960f21318f41ab8abcdea4e9e8fc10b8f780ab26c6b48d",
+      "size": 2235
+    },
+    "formats/las1.3_pdrf1.las": {
+      "bounds": [
+        400000.12,
+        3000000.11,
+        95.206,
+        400019.72,
+        3000019.95,
+        119.988
+      ],
+      "crs": null,
+      "las_version": "1.3",
+      "made_by": "generator",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "pdal": {
+        "count": 100,
+        "bounds": [
+          400000.12,
+          3000000.11,
+          95.206,
+          400019.72,
+          3000019.95,
+          119.988
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 1,
+      "purpose": "LAS 1.3, point format 1: every field of the record takes varied values, the extremes included (point 0 holds the minima, point 1 the maxima); no CRS",
+      "requirements": [
+        "IO-22",
+        "DM-2",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "sha256": "e4022a082a64faea4679a7f2dd1d2f5b955f3fdf8fe1dffce6ba1d31672e7d6f",
+      "size": 3035
+    },
+    "formats/las1.3_pdrf2.las": {
+      "bounds": [
+        400000.02,
+        3000001.48,
+        95.054,
+        400019.85,
+        3000019.85,
+        119.904
+      ],
+      "crs": null,
+      "las_version": "1.3",
+      "made_by": "generator",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "pdal": {
+        "count": 100,
+        "bounds": [
+          400000.02,
+          3000001.48,
+          95.054,
+          400019.85,
+          3000019.85,
+          119.904
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 2,
+      "purpose": "LAS 1.3, point format 2: every field of the record takes varied values, the extremes included (point 0 holds the minima, point 1 the maxima); no CRS",
+      "requirements": [
+        "IO-22",
+        "DM-2",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "sha256": "9210cf808f34b09f4b137a8e85761e785b50293fb9215c4b91dae924250b2d59",
+      "size": 2835
+    },
+    "formats/las1.3_pdrf3.las": {
+      "bounds": [
+        400000.46,
+        3000000.24,
+        95.261,
+        400019.54,
+        3000019.77,
+        119.983
+      ],
+      "crs": null,
+      "las_version": "1.3",
+      "made_by": "generator",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "pdal": {
+        "count": 100,
+        "bounds": [
+          400000.46,
+          3000000.24,
+          95.261,
+          400019.54,
+          3000019.77,
+          119.983
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 3,
+      "purpose": "LAS 1.3, point format 3: every field of the record takes varied values, the extremes included (point 0 holds the minima, point 1 the maxima); no CRS",
+      "requirements": [
+        "IO-22",
+        "DM-2",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "sha256": "334b7a7c83945c60b82c9a025b5fcb3397bb452d8b8bf55bfdf3a7fbeda109d0",
+      "size": 3635
+    },
+    "formats/las1.3_pdrf4.las": {
+      "bounds": [
+        400000.57,
+        3000000.11,
+        95.47,
+        400019.95,
+        3000019.77,
+        118.77
+      ],
+      "crs": null,
+      "las_version": "1.3",
+      "lasr_observed": {
+        "points": 100,
+        "note": "PDAL refuses formats with wave packets; lasR reads them as formats 1, 3, 6 and 8 (DM-4). Its bounds agree with the manifest to single precision (lasR's summarise metrics are f32)"
+      },
+      "made_by": "generator",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "pdal": {
+        "error": "PDAL: readers.las: Unsupported LAS input point format: 4."
+      },
+      "point_count": 100,
+      "point_format": 4,
+      "purpose": "LAS 1.3, point format 4: every field of the record takes varied values, the extremes included (point 0 holds the minima, point 1 the maxima); no CRS; wave packet fields hold varied values and point at descriptor 0 or 1, but the file has no waveform data",
+      "requirements": [
+        "IO-22",
+        "DM-2",
+        "DM-4",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "sha256": "82cf84e057ee4dfa4f70cf92b6660d28846d709517105b963e07119f5c766fa2",
+      "size": 6015
+    },
+    "formats/las1.3_pdrf5.las": {
+      "bounds": [
+        400000.01,
+        3000000.02,
+        95.211,
+        400019.96,
+        3000020.0,
+        119.894
+      ],
+      "crs": null,
+      "las_version": "1.3",
+      "lasr_observed": {
+        "points": 100,
+        "note": "PDAL refuses formats with wave packets; lasR reads them as formats 1, 3, 6 and 8 (DM-4). Its bounds agree with the manifest to single precision (lasR's summarise metrics are f32)"
+      },
+      "made_by": "generator",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "pdal": {
+        "error": "PDAL: readers.las: Unsupported LAS input point format: 5."
+      },
+      "point_count": 100,
+      "point_format": 5,
+      "purpose": "LAS 1.3, point format 5: every field of the record takes varied values, the extremes included (point 0 holds the minima, point 1 the maxima); no CRS; wave packet fields hold varied values and point at descriptor 0 or 1, but the file has no waveform data",
+      "requirements": [
+        "IO-22",
+        "DM-2",
+        "DM-4",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "sha256": "64283e3d2aada399f329b9be37f89148c59d8b07da63a3438ac7707a82867009",
+      "size": 6615
+    },
+    "formats/las1.4_pdrf0.las": {
+      "bounds": [
+        400000.03,
+        3000000.2,
+        95.069,
+        400019.57,
+        3000019.86,
+        119.732
+      ],
+      "crs": null,
+      "las_version": "1.4",
+      "made_by": "generator",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "pdal": {
+        "count": 100,
+        "bounds": [
+          400000.03,
+          3000000.2,
+          95.069,
+          400019.57,
+          3000019.86,
+          119.732
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 0,
+      "purpose": "LAS 1.4, point format 0: every field of the record takes varied values, the extremes included (point 0 holds the minima, point 1 the maxima); no CRS",
+      "requirements": [
+        "IO-22",
+        "DM-2",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "sha256": "63f83b5ffa3b79027b025f37c8e422902628367f97de916b72874e14091cd9e2",
+      "size": 2375
+    },
+    "formats/las1.4_pdrf1.las": {
+      "bounds": [
+        400000.45,
+        3000000.12,
+        95.707,
+        400019.65,
+        3000019.89,
+        119.807
+      ],
+      "crs": null,
+      "las_version": "1.4",
+      "made_by": "generator",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "pdal": {
+        "count": 100,
+        "bounds": [
+          400000.45,
+          3000000.12,
+          95.707,
+          400019.65,
+          3000019.89,
+          119.807
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 1,
+      "purpose": "LAS 1.4, point format 1: every field of the record takes varied values, the extremes included (point 0 holds the minima, point 1 the maxima); no CRS",
+      "requirements": [
+        "IO-22",
+        "DM-2",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "sha256": "90bd19ab315a8283f93812afde56b74c4c281df08927fa165292496d78826c72",
+      "size": 3175
+    },
+    "formats/las1.4_pdrf10.las": {
+      "bounds": [
+        400000.09,
+        3000000.03,
+        95.682,
+        400019.93,
+        3000019.97,
+        119.633
+      ],
+      "crs": null,
+      "las_version": "1.4",
+      "lasr_observed": {
+        "points": 100,
+        "note": "PDAL refuses formats with wave packets; lasR reads them as formats 1, 3, 6 and 8 (DM-4). Its bounds agree with the manifest to single precision (lasR's summarise metrics are f32)"
+      },
+      "made_by": "generator",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "pdal": {
+        "error": "PDAL: readers.las: Unsupported LAS input point format: 10."
+      },
+      "point_count": 100,
+      "point_format": 10,
+      "purpose": "LAS 1.4, point format 10: every field of the record takes varied values, the extremes included (point 0 holds the minima, point 1 the maxima); no CRS; wave packet fields hold varied values and point at descriptor 0 or 1, but the file has no waveform data",
+      "requirements": [
+        "IO-22",
+        "DM-2",
+        "DM-4",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "sha256": "f5c56832217e1f6fa900bf1e593e778edc055a401ea58bc0a5276d99c7401cc0",
+      "size": 7155
+    },
+    "formats/las1.4_pdrf2.las": {
+      "bounds": [
+        400000.62,
+        3000000.07,
+        95.587,
+        400019.51,
+        3000019.92,
+        119.211
+      ],
+      "crs": null,
+      "las_version": "1.4",
+      "made_by": "generator",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "pdal": {
+        "count": 100,
+        "bounds": [
+          400000.62,
+          3000000.07,
+          95.587,
+          400019.51,
+          3000019.92,
+          119.211
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 2,
+      "purpose": "LAS 1.4, point format 2: every field of the record takes varied values, the extremes included (point 0 holds the minima, point 1 the maxima); no CRS",
+      "requirements": [
+        "IO-22",
+        "DM-2",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "sha256": "36428fe5144771ad3691e2072c2499b7f0e18414cb9866fbcd990e8346aa9e16",
+      "size": 2975
+    },
+    "formats/las1.4_pdrf3.las": {
+      "bounds": [
+        400000.1,
+        3000000.76,
+        95.486,
+        400019.57,
+        3000019.98,
+        119.902
+      ],
+      "crs": null,
+      "las_version": "1.4",
+      "made_by": "generator",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "pdal": {
+        "count": 100,
+        "bounds": [
+          400000.1,
+          3000000.76,
+          95.486,
+          400019.57,
+          3000019.98,
+          119.902
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 3,
+      "purpose": "LAS 1.4, point format 3: every field of the record takes varied values, the extremes included (point 0 holds the minima, point 1 the maxima); no CRS",
+      "requirements": [
+        "IO-22",
+        "DM-2",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "sha256": "0b4cd1100131b2467f41c5b19e3ef66ca85409d761bf9b89804bc3814074ecf7",
+      "size": 3775
+    },
+    "formats/las1.4_pdrf4.las": {
+      "bounds": [
+        400000.27,
+        3000000.12,
+        95.009,
+        400019.91,
+        3000019.94,
+        119.918
+      ],
+      "crs": null,
+      "las_version": "1.4",
+      "lasr_observed": {
+        "points": 100,
+        "note": "PDAL refuses formats with wave packets; lasR reads them as formats 1, 3, 6 and 8 (DM-4). Its bounds agree with the manifest to single precision (lasR's summarise metrics are f32)"
+      },
+      "made_by": "generator",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "pdal": {
+        "error": "PDAL: readers.las: Unsupported LAS input point format: 4."
+      },
+      "point_count": 100,
+      "point_format": 4,
+      "purpose": "LAS 1.4, point format 4: every field of the record takes varied values, the extremes included (point 0 holds the minima, point 1 the maxima); no CRS; wave packet fields hold varied values and point at descriptor 0 or 1, but the file has no waveform data",
+      "requirements": [
+        "IO-22",
+        "DM-2",
+        "DM-4",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "sha256": "a20e8e493bbe6f4c13835713ac50341ffd8b6a22a30de2bd789fb3f05f0c2c96",
+      "size": 6155
+    },
+    "formats/las1.4_pdrf5.las": {
+      "bounds": [
+        400000.34,
+        3000000.05,
+        96.116,
+        400019.89,
+        3000019.77,
+        119.98400000000001
+      ],
+      "crs": null,
+      "las_version": "1.4",
+      "lasr_observed": {
+        "points": 100,
+        "note": "PDAL refuses formats with wave packets; lasR reads them as formats 1, 3, 6 and 8 (DM-4). Its bounds agree with the manifest to single precision (lasR's summarise metrics are f32)"
+      },
+      "made_by": "generator",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "pdal": {
+        "error": "PDAL: readers.las: Unsupported LAS input point format: 5."
+      },
+      "point_count": 100,
+      "point_format": 5,
+      "purpose": "LAS 1.4, point format 5: every field of the record takes varied values, the extremes included (point 0 holds the minima, point 1 the maxima); no CRS; wave packet fields hold varied values and point at descriptor 0 or 1, but the file has no waveform data",
+      "requirements": [
+        "IO-22",
+        "DM-2",
+        "DM-4",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "sha256": "3b91707ec15a8f74b6b1442e77acf3181494c4e5fce3d914a1d7f82b03630721",
+      "size": 6755
+    },
+    "formats/las1.4_pdrf6.las": {
+      "bounds": [
+        400000.24,
+        3000000.07,
+        95.029,
+        400019.68,
+        3000019.99,
+        119.733
+      ],
+      "crs": null,
+      "las_version": "1.4",
+      "made_by": "generator",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "pdal": {
+        "count": 100,
+        "bounds": [
+          400000.24,
+          3000000.07,
+          95.029,
+          400019.68,
+          3000019.99,
+          119.733
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 6,
+      "purpose": "LAS 1.4, point format 6: every field of the record takes varied values, the extremes included (point 0 holds the minima, point 1 the maxima); no CRS",
+      "requirements": [
+        "IO-22",
+        "DM-2",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "sha256": "48c305d443259620b6ce19bdbbadd53e63c3a596e6ec8800174d722eefdb7e9d",
+      "size": 3375
+    },
+    "formats/las1.4_pdrf7.las": {
+      "bounds": [
+        400000.03,
+        3000000.15,
+        95.014,
+        400020.0,
+        3000019.12,
+        119.588
+      ],
+      "crs": null,
+      "las_version": "1.4",
+      "made_by": "generator",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "pdal": {
+        "count": 100,
+        "bounds": [
+          400000.03,
+          3000000.15,
+          95.014,
+          400020,
+          3000019.12,
+          119.588
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 7,
+      "purpose": "LAS 1.4, point format 7: every field of the record takes varied values, the extremes included (point 0 holds the minima, point 1 the maxima); no CRS",
+      "requirements": [
+        "IO-22",
+        "DM-2",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "sha256": "90b26052ab1f4c3332e2c1acbcd7d5f3e11fd40785ce6fdf592454e963af7bc8",
+      "size": 3975
+    },
+    "formats/las1.4_pdrf8.las": {
+      "bounds": [
+        400000.17,
+        3000000.0,
+        95.195,
+        400019.93,
+        3000019.84,
+        119.938
+      ],
+      "crs": null,
+      "las_version": "1.4",
+      "made_by": "generator",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "pdal": {
+        "count": 100,
+        "bounds": [
+          400000.17,
+          3000000,
+          95.195,
+          400019.93,
+          3000019.84,
+          119.938
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 8,
+      "purpose": "LAS 1.4, point format 8: every field of the record takes varied values, the extremes included (point 0 holds the minima, point 1 the maxima); no CRS",
+      "requirements": [
+        "IO-22",
+        "DM-2",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "sha256": "e2550e21f193d4f961bfedcc5187d59c0694e118437e6715719046d00db75c73",
+      "size": 4175
+    },
+    "formats/las1.4_pdrf9.las": {
+      "bounds": [
+        400000.16,
+        3000000.04,
+        95.254,
+        400019.66,
+        3000019.93,
+        119.988
+      ],
+      "crs": null,
+      "las_version": "1.4",
+      "lasr_observed": {
+        "points": 100,
+        "note": "PDAL refuses formats with wave packets; lasR reads them as formats 1, 3, 6 and 8 (DM-4). Its bounds agree with the manifest to single precision (lasR's summarise metrics are f32)"
+      },
+      "made_by": "generator",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "pdal": {
+        "error": "PDAL: readers.las: Unsupported LAS input point format: 9."
+      },
+      "point_count": 100,
+      "point_format": 9,
+      "purpose": "LAS 1.4, point format 9: every field of the record takes varied values, the extremes included (point 0 holds the minima, point 1 the maxima); no CRS; wave packet fields hold varied values and point at descriptor 0 or 1, but the file has no waveform data",
+      "requirements": [
+        "IO-22",
+        "DM-2",
+        "DM-4",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "sha256": "3e5bbe49b3249137a9b75783090445ccd798ed7e5dcd3aad3cbfd17b82704068",
+      "size": 6355
+    },
+    "pdrf6/dataset.copc.laz": {
+      "bounds": [
+        500016.0,
+        4400000.02,
+        200.0,
+        500047.99,
+        4400031.99,
+        219.28
+      ],
+      "copc_hierarchy": {
+        "0-0-0-0": 2914,
+        "1-0-0-0": 22,
+        "1-0-1-0": 19,
+        "1-1-0-0": 20,
+        "1-1-1-0": 27
+      },
+      "crs": {
+        "record": "wkt-vlr",
+        "root": 26917,
+        "horizontal": 26917,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.4",
+      "lasr_observed": {
+        "points": 3002
+      },
+      "made_by": "pdal",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 3002,
+        "bounds": [
+          500016,
+          4400000.02,
+          200,
+          500047.99,
+          4400031.99,
+          219.28
+        ],
+        "crs": {
+          "type": "ProjectedCRS",
+          "horizontal": 26917,
+          "vertical": null
+        },
+        "same_points_as_las": true,
+        "sums_of_stored_xyz": [
+          9432679,
+          4679705,
+          60773657
+        ]
+      },
+      "point_count": 3002,
+      "point_format": 6,
+      "purpose": "One dataset stored four ways with the same scale and offset: dataset.las as COPC, made by PDAL (writers.copc, fixed seed, one thread)",
+      "records": [
+        "copc 1",
+        "laszip encoded 22204",
+        "LASF_Projection 2112",
+        "copc 1000"
+      ],
+      "requirements": [
+        "VF-4",
+        "VF-7",
+        "IO-32",
+        "IO-33",
+        "IO-34",
+        "IO-35",
+        "IO-36"
+      ],
+      "same_points_as": "pdrf6/dataset.las",
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "a80f8b71f8fd10a0181ba58de049634dd343f69fd892e95272050c878c2e9dbf",
+      "size": 30630,
+      "source_sha256": "ca509342f2b85436c8f8be08ed71c15badb1cad442dffc52900b5211628e75b4"
+    },
+    "pdrf6/dataset.las": {
+      "bounds": [
+        500016.0,
+        4400000.02,
+        200.0,
+        500047.99,
+        4400031.99,
+        219.28
+      ],
+      "crs": {
+        "record": "wkt-vlr",
+        "root": 26917,
+        "horizontal": 26917,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.4",
+      "lasr_observed": {
+        "points": 3002
+      },
+      "made_by": "generator",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 3002,
+        "bounds": [
+          500016,
+          4400000.02,
+          200,
+          500047.99,
+          4400031.99,
+          219.28
+        ],
+        "crs": {
+          "type": "ProjectedCRS",
+          "horizontal": 26917,
+          "vertical": null
+        },
+        "sums_of_stored_xyz": [
+          9432679,
+          4679705,
+          60773657
+        ]
+      },
+      "point_count": 3002,
+      "point_format": 6,
+      "purpose": "One dataset stored four ways with the same scale and offset: LAS 1.4, format 6, 3002 points, scale 0.01, WKT of EPSG:26917. Ground and five tree crowns, one to four returns per pulse, ordered by GPS time",
+      "requirements": [
+        "VF-4",
+        "VF-7",
+        "IO-22"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "ca509342f2b85436c8f8be08ed71c15badb1cad442dffc52900b5211628e75b4",
+      "size": 91105
+    },
+    "pdrf6/dataset.laz": {
+      "bounds": [
+        500016.0,
+        4400000.02,
+        200.0,
+        500047.99,
+        4400031.99,
+        219.28
+      ],
+      "crs": {
+        "record": "wkt-vlr",
+        "root": 26917,
+        "horizontal": 26917,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.4",
+      "lasr_observed": {
+        "points": 3002
+      },
+      "made_by": "pdal",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 3002,
+        "bounds": [
+          500016,
+          4400000.02,
+          200,
+          500047.99,
+          4400031.99,
+          219.28
+        ],
+        "crs": {
+          "type": "ProjectedCRS",
+          "horizontal": 26917,
+          "vertical": null
+        },
+        "same_points_as_las": true,
+        "sums_of_stored_xyz": [
+          9432679,
+          4679705,
+          60773657
+        ]
+      },
+      "point_count": 3002,
+      "point_format": 6,
+      "purpose": "One dataset stored four ways with the same scale and offset: dataset.las compressed to LAZ by PDAL (writers.las), so in chunks of 50,000 points: one chunk",
+      "records": [
+        "LASF_Projection 2112",
+        "liblas 2112",
+        "laszip encoded 22204"
+      ],
+      "requirements": [
+        "VF-4",
+        "VF-7",
+        "IO-28",
+        "IO-29"
+      ],
+      "same_points_as": "pdrf6/dataset.las",
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "7d820f3ae2cdf5a60999493c386a6f63d3ec9d94e7fe4e1876026a1439e7f4f1",
+      "size": 29400,
+      "source_sha256": "ca509342f2b85436c8f8be08ed71c15badb1cad442dffc52900b5211628e75b4"
+    },
+    "pdrf6/ept/ept-data/0-0-0-0.laz": {
+      "bounds": [
+        500016.45,
+        4400000.29,
+        200.05,
+        500044.72,
+        4400030.74,
+        218.09
+      ],
+      "crs": {
+        "record": "wkt-vlr",
+        "root": 26917,
+        "horizontal": 26917,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.4",
+      "made_by": "pdal",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 31,
+        "bounds": [
+          500016.45,
+          4400000.29,
+          200.05,
+          500044.72,
+          4400030.74,
+          218.09
+        ],
+        "crs": {
+          "type": "ProjectedCRS",
+          "horizontal": 26917,
+          "vertical": null
+        }
+      },
+      "point_count": 31,
+      "point_format": 6,
+      "purpose": "EPT tile 0-0-0-0: the 31 points of octree node 0-0-0-0, a LAS tile made by the generator and compressed by PDAL",
+      "records": [
+        "LASF_Projection 2112",
+        "liblas 2112",
+        "laszip encoded 22204"
+      ],
+      "requirements": [
+        "IO-40",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "71ec88bb3154ec0a795106d35199a864a96e46e83067ebe0c9cf7d30c3aa22af",
+      "size": 2353,
+      "source_sha256": "41ac2b4e8752d859de228896de33dbc010cdc6af3bc8878fe60677c8305486ed"
+    },
+    "pdrf6/ept/ept-data/1-0-0-0.laz": {
+      "bounds": [
+        500016.63,
+        4400000.12,
+        200.1,
+        500031.83,
+        4400030.61,
+        217.08
+      ],
+      "crs": {
+        "record": "wkt-vlr",
+        "root": 26917,
+        "horizontal": 26917,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.4",
+      "made_by": "pdal",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 71,
+        "bounds": [
+          500016.63,
+          4400000.12,
+          200.1,
+          500031.83,
+          4400030.61,
+          217.08
+        ],
+        "crs": {
+          "type": "ProjectedCRS",
+          "horizontal": 26917,
+          "vertical": null
+        }
+      },
+      "point_count": 71,
+      "point_format": 6,
+      "purpose": "EPT tile 1-0-0-0: the 71 points of octree node 1-0-0-0, a LAS tile made by the generator and compressed by PDAL",
+      "records": [
+        "LASF_Projection 2112",
+        "liblas 2112",
+        "laszip encoded 22204"
+      ],
+      "requirements": [
+        "IO-40",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "c231775b2de1ea30b303db822b41b4a3063783d5ec2b732b1a5dd47bf7005cd6",
+      "size": 2890,
+      "source_sha256": "6a5186bfc103b069fa8756b5fcee169540d59fcc98f15117c876772b2e750d7e"
+    },
+    "pdrf6/ept/ept-data/1-1-0-0.laz": {
+      "bounds": [
+        500032.09,
+        4400000.63,
+        200.61,
+        500047.96,
+        4400031.74,
+        216.36
+      ],
+      "crs": {
+        "record": "wkt-vlr",
+        "root": 26917,
+        "horizontal": 26917,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.4",
+      "made_by": "pdal",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 53,
+        "bounds": [
+          500032.09,
+          4400000.63,
+          200.61,
+          500047.96,
+          4400031.74,
+          216.36
+        ],
+        "crs": {
+          "type": "ProjectedCRS",
+          "horizontal": 26917,
+          "vertical": null
+        }
+      },
+      "point_count": 53,
+      "point_format": 6,
+      "purpose": "EPT tile 1-1-0-0: the 53 points of octree node 1-1-0-0, a LAS tile made by the generator and compressed by PDAL",
+      "records": [
+        "LASF_Projection 2112",
+        "liblas 2112",
+        "laszip encoded 22204"
+      ],
+      "requirements": [
+        "IO-40",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "67a0ec3684ed8dae7aac7078c4897b4794bbea7e6abec9a62e2e86264462dff7",
+      "size": 2663,
+      "source_sha256": "6cb0cc72d834af7cfca8fc6f720981135ab4f3f8ad69eeaffc7f266b8fd13f95"
+    },
+    "pdrf6/ept/ept-data/2-1-0-0.laz": {
+      "bounds": [
+        500016.0,
+        4400000.02,
+        200.0,
+        500031.96,
+        4400015.99,
+        211.93
+      ],
+      "crs": {
+        "record": "wkt-vlr",
+        "root": 26917,
+        "horizontal": 26917,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.4",
+      "made_by": "pdal",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 639,
+        "bounds": [
+          500016,
+          4400000.02,
+          200,
+          500031.96,
+          4400015.99,
+          211.93
+        ],
+        "crs": {
+          "type": "ProjectedCRS",
+          "horizontal": 26917,
+          "vertical": null
+        }
+      },
+      "point_count": 639,
+      "point_format": 6,
+      "purpose": "EPT tile 2-1-0-0: the 639 points of octree node 2-1-0-0, a LAS tile made by the generator and compressed by PDAL",
+      "records": [
+        "LASF_Projection 2112",
+        "liblas 2112",
+        "laszip encoded 22204"
+      ],
+      "requirements": [
+        "IO-40",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "25e596ea5986647ce60121adbc62292e84ebc6ca6fae2db60e0bac443e46dbf3",
+      "size": 9152,
+      "source_sha256": "c5ef74327b357456a6597a034872085f674ca4d426f34394baba6fc61228a873"
+    },
+    "pdrf6/ept/ept-data/2-1-0-1.laz": {
+      "bounds": [
+        500030.23,
+        4400004.22,
+        212.01,
+        500031.27,
+        4400005.48,
+        215.65
+      ],
+      "crs": {
+        "record": "wkt-vlr",
+        "root": 26917,
+        "horizontal": 26917,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.4",
+      "made_by": "pdal",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 7,
+        "bounds": [
+          500030.23,
+          4400004.22,
+          212.01,
+          500031.27,
+          4400005.48,
+          215.65
+        ],
+        "crs": {
+          "type": "ProjectedCRS",
+          "horizontal": 26917,
+          "vertical": null
+        }
+      },
+      "point_count": 7,
+      "point_format": 6,
+      "purpose": "EPT tile 2-1-0-1: the 7 points of octree node 2-1-0-1, a LAS tile made by the generator and compressed by PDAL",
+      "records": [
+        "LASF_Projection 2112",
+        "liblas 2112",
+        "laszip encoded 22204"
+      ],
+      "requirements": [
+        "IO-40",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "a58f93d58b8c530b6f5604ec689b43b24be8f344c05e157c72e897ad6d2d9485",
+      "size": 1992,
+      "source_sha256": "e81b5024c2f0e4cac728708b85d4f267af05cb16cad8211c2f85d9c83ebe1c05"
+    },
+    "pdrf6/ept/ept-data/2-1-1-0.laz": {
+      "bounds": [
+        500016.04,
+        4400016.01,
+        200.27,
+        500031.99,
+        4400031.99,
+        211.93
+      ],
+      "crs": {
+        "record": "wkt-vlr",
+        "root": 26917,
+        "horizontal": 26917,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.4",
+      "made_by": "pdal",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 847,
+        "bounds": [
+          500016.04,
+          4400016.01,
+          200.27,
+          500031.99,
+          4400031.99,
+          211.93
+        ],
+        "crs": {
+          "type": "ProjectedCRS",
+          "horizontal": 26917,
+          "vertical": null
+        }
+      },
+      "point_count": 847,
+      "point_format": 6,
+      "purpose": "EPT tile 2-1-1-0: the 847 points of octree node 2-1-1-0, a LAS tile made by the generator and compressed by PDAL",
+      "records": [
+        "LASF_Projection 2112",
+        "liblas 2112",
+        "laszip encoded 22204"
+      ],
+      "requirements": [
+        "IO-40",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "783ffea5159c9b07269c93c393e093cfc2f5d97828c9a049bc1263ea6c7b8e88",
+      "size": 10738,
+      "source_sha256": "e8c55e47f249e01c72f89342a23013dd802dfc8cac759a4a58a2732c03287cc8"
+    },
+    "pdrf6/ept/ept-data/2-1-1-1.laz": {
+      "bounds": [
+        500020.18,
+        4400016.44,
+        212.23000000000002,
+        500029.46,
+        4400025.38,
+        219.28
+      ],
+      "crs": {
+        "record": "wkt-vlr",
+        "root": 26917,
+        "horizontal": 26917,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.4",
+      "made_by": "pdal",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 53,
+        "bounds": [
+          500020.18,
+          4400016.44,
+          212.23,
+          500029.46,
+          4400025.38,
+          219.28
+        ],
+        "crs": {
+          "type": "ProjectedCRS",
+          "horizontal": 26917,
+          "vertical": null
+        }
+      },
+      "point_count": 53,
+      "point_format": 6,
+      "purpose": "EPT tile 2-1-1-1: the 53 points of octree node 2-1-1-1, a LAS tile made by the generator and compressed by PDAL",
+      "records": [
+        "LASF_Projection 2112",
+        "liblas 2112",
+        "laszip encoded 22204"
+      ],
+      "requirements": [
+        "IO-40",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "9aa7826bd89d464647b5b18810530b2fdb9079745c5a8a28aad2f5a6e2b48e54",
+      "size": 2623,
+      "source_sha256": "21c1c367f1e045b791b49cbdfe6ce322252417fe59456634f8b732705b9b20be"
+    },
+    "pdrf6/ept/ept-data/2-2-0-0.laz": {
+      "bounds": [
+        500032.02,
+        4400000.12,
+        200.48000000000002,
+        500047.99,
+        4400015.99,
+        211.8
+      ],
+      "crs": {
+        "record": "wkt-vlr",
+        "root": 26917,
+        "horizontal": 26917,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.4",
+      "made_by": "pdal",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 706,
+        "bounds": [
+          500032.02,
+          4400000.12,
+          200.48,
+          500047.99,
+          4400015.99,
+          211.8
+        ],
+        "crs": {
+          "type": "ProjectedCRS",
+          "horizontal": 26917,
+          "vertical": null
+        }
+      },
+      "point_count": 706,
+      "point_format": 6,
+      "purpose": "EPT tile 2-2-0-0: the 706 points of octree node 2-2-0-0, a LAS tile made by the generator and compressed by PDAL",
+      "records": [
+        "LASF_Projection 2112",
+        "liblas 2112",
+        "laszip encoded 22204"
+      ],
+      "requirements": [
+        "IO-40",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "47f57bdb4896f9b9f2ebd284605c89b78026cac15c01c7ddebcd39529cdedbff",
+      "size": 9801,
+      "source_sha256": "6d5048236154c04a8deb540f5718e4d04c64514910ae3ba1d81079dbf283530e"
+    },
+    "pdrf6/ept/ept-data/2-2-0-1.laz": {
+      "bounds": [
+        500032.03,
+        4400003.13,
+        212.15,
+        500038.99,
+        4400009.3,
+        218.33
+      ],
+      "crs": {
+        "record": "wkt-vlr",
+        "root": 26917,
+        "horizontal": 26917,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.4",
+      "made_by": "pdal",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 47,
+        "bounds": [
+          500032.03,
+          4400003.13,
+          212.15,
+          500038.99,
+          4400009.3,
+          218.33
+        ],
+        "crs": {
+          "type": "ProjectedCRS",
+          "horizontal": 26917,
+          "vertical": null
+        }
+      },
+      "point_count": 47,
+      "point_format": 6,
+      "purpose": "EPT tile 2-2-0-1: the 47 points of octree node 2-2-0-1, a LAS tile made by the generator and compressed by PDAL",
+      "records": [
+        "LASF_Projection 2112",
+        "liblas 2112",
+        "laszip encoded 22204"
+      ],
+      "requirements": [
+        "IO-40",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "182381dbed49b7874636257ce4842ee9a87c8235e131b0feb5deef5ca3c0b098",
+      "size": 2520,
+      "source_sha256": "10cceb3e0169205367e97ae076b0df2a271343ec823ba63150904e773d9b1bc6"
+    },
+    "pdrf6/ept/ept-data/2-2-1-0.laz": {
+      "bounds": [
+        500032.01,
+        4400016.02,
+        200.81,
+        500047.99,
+        4400031.99,
+        201.61
+      ],
+      "crs": {
+        "record": "wkt-vlr",
+        "root": 26917,
+        "horizontal": 26917,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.4",
+      "made_by": "pdal",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 548,
+        "bounds": [
+          500032.01,
+          4400016.02,
+          200.81,
+          500047.99,
+          4400031.99,
+          201.61
+        ],
+        "crs": {
+          "type": "ProjectedCRS",
+          "horizontal": 26917,
+          "vertical": null
+        }
+      },
+      "point_count": 548,
+      "point_format": 6,
+      "purpose": "EPT tile 2-2-1-0: the 548 points of octree node 2-2-1-0, a LAS tile made by the generator and compressed by PDAL",
+      "records": [
+        "LASF_Projection 2112",
+        "liblas 2112",
+        "laszip encoded 22204"
+      ],
+      "requirements": [
+        "IO-40",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "2723563243ffd0f0ec4688a0d0ed2d544a9d5817f0e606ec0aa483a189bafa22",
+      "size": 7974,
+      "source_sha256": "946654daf8e047c95706e51d9adb5380237a62371324a904ce86377b7a4c7122"
+    },
+    "pdrf6/ept/ept-hierarchy/0-0-0-0.json": {
+      "format": "ept-hierarchy",
+      "made_by": "generator",
+      "nodes": 7,
+      "point_count": 1648,
+      "purpose": "EPT hierarchy: the root hierarchy file; its -1 entry points to 1-1-0-0.json",
+      "requirements": [
+        "IO-39",
+        "VF-7"
+      ],
+      "sha256": "a65439aa51d0f6f6caecb1ee252a6dad1c3d72127a195f737f61f95e1721e387",
+      "size": 123
+    },
+    "pdrf6/ept/ept-hierarchy/1-1-0-0.json": {
+      "format": "ept-hierarchy",
+      "made_by": "generator",
+      "nodes": 4,
+      "point_count": 1354,
+      "purpose": "EPT hierarchy: the hierarchy file reached through the -1 entry of 0-0-0-0.json: the node and its subtree",
+      "requirements": [
+        "IO-39",
+        "VF-7"
+      ],
+      "sha256": "e56e271b18c670983ed72721ed124dfbf9b6b3e321c4c1cc442272b3d818d91f",
+      "size": 73
+    },
+    "pdrf6/ept/ept.json": {
+      "bounds": [
+        500016.0,
+        4400000.02,
+        200.0,
+        500047.99,
+        4400031.99,
+        219.28
+      ],
+      "crs": {
+        "record": "wkt-vlr",
+        "root": 26917,
+        "horizontal": 26917,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "format": "ept",
+      "las_version": "1.4",
+      "lasr_observed": {
+        "points": 3002
+      },
+      "made_by": "generator",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 3002,
+        "bounds": [
+          500016,
+          4400000.02,
+          200,
+          500047.99,
+          4400031.99,
+          219.28
+        ],
+        "crs": {
+          "type": "ProjectedCRS",
+          "horizontal": 26917,
+          "vertical": null
+        },
+        "same_points_as_las": true,
+        "sums_of_stored_xyz": [
+          9432679,
+          4679705,
+          60773657
+        ]
+      },
+      "point_count": 3002,
+      "point_format": 6,
+      "purpose": "One dataset stored four ways with the same scale and offset: EPT 1.0.0 (laszip tiles, json hierarchy), cube [500000.0, 4400000.0, 196.0, 500064.0, 4400064.0, 260.0], span 8, 10 tiles over depths 0 to 2, the root tile 0-0-0-0 holding points. The hierarchy is split: 0-0-0-0.json gives 1-1-0-0 the count -1, its subtree is in 1-1-0-0.json",
+      "requirements": [
+        "VF-4",
+        "VF-7",
+        "IO-37",
+        "IO-38",
+        "IO-39",
+        "IO-40",
+        "IO-41",
+        "IO-42",
+        "DM-35",
+        "IO-43"
+      ],
+      "same_points_as": "pdrf6/dataset.las",
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "ab948ce469017c04d5c84eed406f1634cd973f9de1911d618883f1384800ab51",
+      "size": 2699
+    }
+  }
+}
