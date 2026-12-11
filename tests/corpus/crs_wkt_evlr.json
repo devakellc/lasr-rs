@@ -1,0 +1,71 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/synthetic/crs/wkt_evlr.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "ae87cf1ffbd6"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "1d77eaa55308"
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        ""
+      ],
+      "iwbin": 50.0,
+      "output": "",
+      "uid": "d4dcc7312651",
+      "zwbin": 2.0
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/wkt_evlr.las",
+      "uid": "c5e992d52c98"
+    },
+    {
+      "algoname": "rasterize",
+      "filter": [
+        ""
+      ],
+      "method": [
+        "max"
+      ],
+      "output": "@OUT@/wkt_evlr.tif",
+      "res": 10.0,
+      "uid": "f5fb19c78e80",
+      "window": 10.0
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

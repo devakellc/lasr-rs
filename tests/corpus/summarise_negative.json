@@ -1,0 +1,59 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/synthetic/edges/negative.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "a978880a1f67"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "5e19ec250c28"
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        ""
+      ],
+      "iwbin": 1000.0,
+      "output": "",
+      "uid": "c0dd713ac975",
+      "zwbin": 1.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "|Z| < 5"
+      ],
+      "iwbin": 1000.0,
+      "output": "",
+      "uid": "60c9f07bd20e",
+      "zwbin": 1.0
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

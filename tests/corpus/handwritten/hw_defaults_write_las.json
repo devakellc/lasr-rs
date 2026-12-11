@@ -1,0 +1,36 @@
+{
+  "_comment": "Hand-written, not lasR's output: a pipeline that omits keys lasR's builders always write, to pin the defaults lasR takes (spec EN-4).",
+  "_description": "write_las with its output only: no keep_buffer, version or pdrf.",
+  "_covers": "EN-4, write_las defaults (IO-25)",
+  "_golden": "yes",
+  "_deviations": "V25: the WKT record (LASF_Projection 2112) lasR adds to the written file",
+  "processing": {
+    "ncores": [
+      1,
+      0
+    ],
+    "strategy": "sequential",
+    "progress": false
+  },
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "files": [
+        "@TESTDATA@/lasr/Example.las"
+      ],
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "independent_files": false,
+      "filter": [],
+      "output": "",
+      "uid": "hw_catalog"
+    },
+    {
+      "algoname": "reader"
+    },
+    {
+      "algoname": "write_las",
+      "output": "@OUT@/example_defaults.las"
+    }
+  ]
+}

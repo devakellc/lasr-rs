@@ -2,6 +2,7 @@
 #
 # Covers: window (FX-15), buffer need of a window
 # Golden: yes
+# Deviations: none
 pipeline <- reader() +
   rasterize(c(5, 11), "z_mean", ofile = out("topo_window.tif"))
 on <- large("lasr", "Topography.las")

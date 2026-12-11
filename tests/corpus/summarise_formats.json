@@ -5,6 +5,20 @@
       "buffer": 0.0,
       "chunk": 0.0,
       "files": [
+        "@TESTDATA@/synthetic/formats/las1.0_pdrf0.las",
+        "@TESTDATA@/synthetic/formats/las1.0_pdrf1.las",
+        "@TESTDATA@/synthetic/formats/las1.1_pdrf0.las",
+        "@TESTDATA@/synthetic/formats/las1.1_pdrf1.las",
+        "@TESTDATA@/synthetic/formats/las1.2_pdrf0.las",
+        "@TESTDATA@/synthetic/formats/las1.2_pdrf1.las",
+        "@TESTDATA@/synthetic/formats/las1.2_pdrf2.las",
+        "@TESTDATA@/synthetic/formats/las1.2_pdrf3.las",
+        "@TESTDATA@/synthetic/formats/las1.3_pdrf0.las",
+        "@TESTDATA@/synthetic/formats/las1.3_pdrf1.las",
+        "@TESTDATA@/synthetic/formats/las1.3_pdrf2.las",
+        "@TESTDATA@/synthetic/formats/las1.3_pdrf3.las",
+        "@TESTDATA@/synthetic/formats/las1.3_pdrf4.las",
+        "@TESTDATA@/synthetic/formats/las1.3_pdrf5.las",
         "@TESTDATA@/synthetic/formats/las1.4_pdrf0.las",
         "@TESTDATA@/synthetic/formats/las1.4_pdrf1.las",
         "@TESTDATA@/synthetic/formats/las1.4_pdrf2.las",
@@ -18,9 +32,9 @@
         "@TESTDATA@/synthetic/formats/las1.4_pdrf10.las"
       ],
       "filter": [],
-      "independent_files": false,
+      "independent_files": true,
       "output": "",
-      "uid": "8c1c674fe3a0"
+      "uid": "807fd01063ba"
     },
     {
       "algoname": "reader",
@@ -28,27 +42,31 @@
         ""
       ],
       "output": "",
-      "uid": "b7e8ff02712a"
+      "uid": "90766f59daa4"
     },
     {
       "algoname": "summarise",
       "filter": [
         ""
       ],
-      "iwbin": 50.0,
+      "iwbin": 10000.0,
       "metrics": [
         "count",
-        "i_max"
+        "i_max",
+        "r_max",
+        "n_max",
+        "c_max",
+        "t_max"
       ],
       "output": "",
-      "uid": "68696454c79a",
-      "zwbin": 2.0
+      "uid": "3be367befd9d",
+      "zwbin": 10.0
     }
   ],
   "processing": {
     "buffer": 0.0,
     "chunk": 0.0,
-    "independent_files": false,
+    "independent_files": true,
     "log_file": "",
     "ncores": [
       1,

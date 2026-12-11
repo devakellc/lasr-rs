@@ -1,0 +1,160 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@DATA@/lasr/Topography.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "606c21964341"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "bba9270b574d"
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Classification != 2"
+      ],
+      "iwbin": 1000.0,
+      "output": "",
+      "uid": "09774f790aeb",
+      "zwbin": 10.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Z >= 810"
+      ],
+      "iwbin": 1000.0,
+      "output": "",
+      "uid": "0934e43b07ab",
+      "zwbin": 10.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Z <= 800"
+      ],
+      "iwbin": 1000.0,
+      "output": "",
+      "uid": "46c378b9b3c9",
+      "zwbin": 10.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Z < 800"
+      ],
+      "iwbin": 1000.0,
+      "output": "",
+      "uid": "82a654b98b8f",
+      "zwbin": 10.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Intensity %in% 100 200 300"
+      ],
+      "iwbin": 1000.0,
+      "output": "",
+      "uid": "a3a91312c1f2",
+      "zwbin": 10.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "c %out% 1 2"
+      ],
+      "iwbin": 1000.0,
+      "output": "",
+      "uid": "9e80e7023f45",
+      "zwbin": 10.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Z %between% 800 810"
+      ],
+      "iwbin": 1000.0,
+      "output": "",
+      "uid": "8022a5dd4ebc",
+      "zwbin": 10.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Z %between% 810 800"
+      ],
+      "iwbin": 1000.0,
+      "output": "",
+      "uid": "01dce30191d8",
+      "zwbin": 10.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Z %outside% 800 810"
+      ],
+      "iwbin": 1000.0,
+      "output": "",
+      "uid": "7f6dec54b811",
+      "zwbin": 10.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Z > 800",
+        "i > 500"
+      ],
+      "iwbin": 1000.0,
+      "output": "",
+      "uid": "45d8bf15d8fe",
+      "zwbin": 10.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "return == 2"
+      ],
+      "iwbin": 1000.0,
+      "output": "",
+      "uid": "34cd81e82c7f",
+      "zwbin": 10.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "ReturnNumber > 1"
+      ],
+      "iwbin": 1000.0,
+      "output": "",
+      "uid": "14460611ba6a",
+      "zwbin": 10.0
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

@@ -10,7 +10,15 @@ Each case is two files:
 - `<id>.R`, which builds the pipeline with lasR's R functions;
 - `<id>.json`, the JSON lasR writes for it, generated: do not edit.
 
-[index.json](index.json) lists the cases with the text of their headers. It is
+[handwritten/](handwritten) holds a few pipelines written by hand, **not by
+lasR**, that omit keys lasR's builders always write, so that the defaults
+lasR takes for them are pinned (EN-4), and that use forms lasR's builders
+cannot write (a reader with circles and rectangles, `delete_points` without
+condition, the algonames `reader_las` and `keep_attributes`). Each says so in
+its `_comment` key; its other keys starting with `_` hold what the header of
+an R case holds, and lasR ignores them. They do not count for decision D8.
+
+[index.json](index.json) lists every case with the text of its header. It is
 generated too.
 
 ## Writing a case
@@ -21,10 +29,11 @@ example `stop_if_chunk_id_below`). It sets three variables, as they would be
 given to `lasR::exec(pipeline, on, with)`:
 
 ```r
-# summarise on Example.las, one LAS 1.2 file of format 1, by file.
+# summarise on Example.las, one LAS 1.0 file of format 1, by file.
 #
 # Covers: reader by file, summarise without metrics (ST-3)
 # Golden: yes
+# Deviations: V30: crs.wkt of the summary
 pipeline <- reader() + summarise()
 on <- fixture("lasr", "Example.las")
 with <- list(ncores = sequential())
@@ -42,12 +51,20 @@ helpers give paths:
 The header is a comment block: a description, then lines `Key: value`, a
 value continuing on the next comment lines:
 
-- `Covers:` the requirements of the specification the case exercises;
+- `Covers:` the requirements of the specification the case exercises.
 - `Golden: yes` when `tools/reference/golden.py` makes golden files of it;
-- `Expect: error` or `Expect: crash` when lasR is expected to fail (default
-  `ok`);
+  `Golden: yes, with standard output` keeps what lasR printed too.
+- `Expect:` the outcome of the run, checked by the runner: `ok` (the
+  default), `error, "<part of lasR's message>"`, or `crash, signal <n>`.
+- `Deviations:` required. `none`, or the differences between lasR and the
+  specification that touch the golden result, separated by `; `. Each is
+  `<id>: <what it touches>`, where the identifier is a row of section 12 of
+  the specification (`V21`), an open question of section 14 (`OQ-16`), or a
+  requirement that makes lasr-rs refuse what lasR accepts. An entry may name
+  an output file (`bcts_max_1m.tif`) and list raster cells as
+  `(row, column)`. They are copied into `tests/golden/manifest.json`.
 - `Shows:` what lasR did that the specification describes otherwise or not
-  at all, as observed when the case was added.
+  at all, as observed.
 
 ## The JSON
 
@@ -72,22 +89,30 @@ regenerating changes nothing when nothing changed.
 
 ## What the corpus covers
 
-78 cases, of which 75 have golden files:
+157 cases: 146 made by lasR and 11 hand-written; 150 have golden files, 7
+check an error or a crash.
 
-- the reader in its three forms (`reader_*`, `summarise_*`): by file, by grid
-  (`chunk`), by query with circles and rectangles; LAS, LAZ with LAX, COPC,
-  EPT, VPC and a directory; conditions and LASlib flags; depth limits;
-- `info`, `summarise` with and without metrics, histogram widths and a
-  filter, `delete_points` (algoname `filter`), `edit_attribute`,
+- The reader in its three forms (`reader_*`, `summarise_*`, `query_*`): by
+  file, by grid (`chunk`), by query with circles and rectangles, queries
+  over two tiles and over the edge of the catalog; LAS, LAZ with LAX, COPC,
+  EPT, VPC and a directory; conditions with every operator, `|Z|` and aliases
+  (`filter_operators`); every LASlib flag of FX-7 (`flag_*`); depth limits.
+- Every LAS version and point format read alone and written to LAS and LAZ
+  (`summarise_formats`, `formats_write_*`), extra bytes of every type, the
+  CRS fixtures (`crs_*`) and the defect fixtures (`defect_*`).
+- `info`, `summarise` with and without metrics, every metric function
+  (`summarise_all_metrics`, `rasterize_all_metrics`), histograms of negative
+  values, `delete_points` (algoname `filter`), `edit_attribute`,
   `add_extrabytes` (`add_attribute`), `remove_attribute(s)`,
   `keep_attributes`, `add_rgb`, `remove_rgb`, `set_crs` by code and by WKT,
-  `stop_if` in both forms and in both modes, `nothing` in its three forms;
+  `stop_if` in both forms and in both modes, `nothing` in its three forms.
 - `rasterize` without `connect`: metrics that stream and others, a window,
-  `default_value`, merged, per-chunk, tags and `.vrt` outputs, circles,
-  `dsm()`;
+  `default_value`, merged, per-chunk, tags and `.vrt` outputs, circles at
+  buffer 0 and 10, points on cell lines, negative coordinates, `dsm()`.
 - `write_las` to LAS and LAZ, merged and per chunk, with and without
-  `keep_buffer`, with `version` and `pdrf`, bounded COPC and EPT queries;
-- the processing options (`processing_*`): the four strategies, `buffer`,
+  `keep_buffer`, with `version` and `pdrf`, bounded COPC and EPT queries.
+- The processing options (`processing_*`): the four strategies, `buffer`,
   `chunk`, `independent_files`, `noprocess`, `progress`, `verbose` and the
-  three log files;
-- empty chunks, overlapping files, tiles that share an edge.
+  three log files.
+- Empty chunks and chunks with buffer points only, in every output;
+  overlapping files; tiles that share an edge.

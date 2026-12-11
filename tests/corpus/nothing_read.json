@@ -10,7 +10,7 @@
       "filter": [],
       "independent_files": false,
       "output": "",
-      "uid": "846fc82b767f"
+      "uid": "add6c702f7c4"
     },
     {
       "algoname": "reader",
@@ -18,7 +18,7 @@
         ""
       ],
       "output": "",
-      "uid": "4dded0d05223"
+      "uid": "d92e59bc2239"
     },
     {
       "algoname": "nothing",
@@ -27,7 +27,17 @@
       "output": "",
       "read": true,
       "stream": false,
-      "uid": "7104b58bc806"
+      "uid": "cbe9dd9a2ed9"
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        ""
+      ],
+      "iwbin": 50.0,
+      "output": "",
+      "uid": "c033cf116c5d",
+      "zwbin": 2.0
     }
   ],
   "processing": {

@@ -1,0 +1,52 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 35.0,
+      "files": [
+        "@TESTDATA@/synthetic/edges/cell_lines.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "55c262ca784d"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "28bf6ea7b0cd"
+    },
+    {
+      "algoname": "rasterize",
+      "filter": [
+        ""
+      ],
+      "method": [
+        "count"
+      ],
+      "output": "@OUT@/*_count.tif",
+      "res": 7.0,
+      "uid": "b1915e06821f",
+      "window": 7.0
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 35.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

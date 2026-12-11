@@ -1,0 +1,69 @@
+{
+  "_comment": "Hand-written, not lasR's output: a pipeline that omits keys lasR's builders always write, to pin the defaults lasR takes (spec EN-4).",
+  "_description": "One reader holding two circles and two rectangles, which lasR's builders cannot write, with summarise metrics per chunk.",
+  "_covers": "ST-1, DM-19 (circles first)",
+  "_golden": "yes",
+  "_deviations": "V30: crs.wkt of the summary, which lasR makes with GDAL from the EPSG code",
+  "processing": {
+    "ncores": [
+      1,
+      0
+    ],
+    "strategy": "sequential",
+    "progress": false
+  },
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "files": [
+        "@DATA@/lasr/Topography.las"
+      ],
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "independent_files": false,
+      "filter": [],
+      "output": "",
+      "uid": "hw_catalog"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "xcenter": [
+        273500.0,
+        273600.0
+      ],
+      "ycenter": [
+        5274500.0,
+        5274400.0
+      ],
+      "radius": [
+        20.0,
+        10.0
+      ],
+      "xmin": [
+        273400.0,
+        273450.0
+      ],
+      "ymin": [
+        5274600.0,
+        5274380.0
+      ],
+      "xmax": [
+        273420.0,
+        273470.0
+      ],
+      "ymax": [
+        5274620.0,
+        5274400.0
+      ]
+    },
+    {
+      "algoname": "summarise",
+      "metrics": [
+        "count"
+      ]
+    }
+  ]
+}

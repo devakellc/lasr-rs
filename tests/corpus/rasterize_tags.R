@@ -4,6 +4,7 @@
 # Golden: yes
 # Shows: each window has one row more to the north than its chunk, because the
 # chunk edge lies on a cell line (DM-28)
+# Deviations: none
 pipeline <- reader() +
   rasterize(10, "count", ofile = out("count_{XCENTER}_{YMIN}.tif"))
 on <- large("lasr", "bcts", paste0("bcts_", 1:4, ".laz"))

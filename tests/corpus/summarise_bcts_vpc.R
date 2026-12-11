@@ -4,6 +4,7 @@
 # Golden: yes
 # Shows: the CRS is the one of the VPC (its proj:wkt2, a WKT 1 COMPD_CS) with
 # epsg 0, not EPSG 3005 as read from the files
+# Deviations: none
 pipeline <- reader() + summarise()
 on <- large("lasr", "bcts", "bcts.vpc")
 with <- list(ncores = concurrent_points(2))

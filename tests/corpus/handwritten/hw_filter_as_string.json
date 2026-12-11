@@ -1,0 +1,37 @@
+{
+  "_comment": "Hand-written, not lasR's output: a pipeline that omits keys lasR's builders always write, to pin the defaults lasR takes (spec EN-4).",
+  "_description": "filter given as a plain string, on the reader (empty) and on summarise.",
+  "_covers": "EN-4: a string filter",
+  "_golden": "yes",
+  "_deviations": "V30: crs.wkt of the summary, which lasR makes with GDAL from the EPSG code",
+  "processing": {
+    "ncores": [
+      1,
+      0
+    ],
+    "strategy": "sequential",
+    "progress": false
+  },
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "files": [
+        "@DATA@/lasr/Topography.las"
+      ],
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "independent_files": false,
+      "filter": [],
+      "output": "",
+      "uid": "hw_catalog"
+    },
+    {
+      "algoname": "reader",
+      "filter": ""
+    },
+    {
+      "algoname": "summarise",
+      "filter": "Classification == 2"
+    }
+  ]
+}

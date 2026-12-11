@@ -1,11 +1,18 @@
-# summarise on every synthetic file of LAS 1.4, formats 0 to 10, by file.
+# summarise with metrics on the 25 synthetic files of every LAS version and
+# point format, each file processed alone.
 #
-# Covers: point formats 0 to 10 read (IO-22, DM-2, DM-4), mixed formats in
-# one catalog
+# Covers: LAS 1.0 to 1.4 and formats 0 to 10 read (IO-22, DM-2, DM-4), one
+# chunk per file (independent_files)
 # Golden: yes
-# Shows: 11,665 points counted for 1,100: with buffer 0, each by-file chunk
-# also reads the 10 other files, which cover the same box, and counts their
-# points inside its box (V13, DM-25)
-pipeline <- reader() + summarise(metrics = c("count", "i_max"))
-on <- fixture("synthetic", "formats", paste0("las1.4_pdrf", 0:10, ".las"))
-with <- list(ncores = sequential())
+# Shows: each file alone gives its 100 points; npoints_per_return and r_max
+# stop at 7 for formats 6 to 10 (V29)
+# Deviations: V29: npoints_per_return and the metric r_max of the files of
+# formats 6 to 10
+pipeline <- reader() +
+  summarise(zwbin = 10, iwbin = 10000,
+            metrics = c("count", "i_max", "r_max", "n_max", "c_max", "t_max"))
+on <- fixture("synthetic", "formats",
+  c(paste0("las1.0_pdrf", 0:1, ".las"), paste0("las1.1_pdrf", 0:1, ".las"),
+         paste0("las1.2_pdrf", 0:3, ".las"), paste0("las1.3_pdrf", 0:5, ".las"),
+         paste0("las1.4_pdrf", 0:10, ".las")))
+with <- list(ncores = sequential(), independent_files = TRUE)
