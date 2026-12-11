@@ -1,0 +1,39 @@
+# cargo-deny 0.22 configuration (QR-14). Run with `cargo deny check`.
+
+[graph]
+# The supported platforms (QR-9), with every feature on so that the
+# dependencies of `remote` are checked.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+]
+all-features = true
+
+[advisories]
+# Every advisory of the RustSec database is reported. An entry here needs a
+# reason.
+ignore = []
+
+[licenses]
+# Only licenses compatible with GPL-3. Add one only when a dependency needs
+# it, and never one that GPL-3 code cannot use.
+allow = [
+    "GPL-3.0-only", # the crates of this workspace
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+# Dependencies need a version requirement; the path dependencies between the
+# unpublished workspace crates are the exception.
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+# crates.io only: no other registry, no git dependency.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
