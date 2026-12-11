@@ -3,7 +3,7 @@
   "_description": "The stage filter (delete_points) with no condition, which lasR's builders refuse to write, then summarise.",
   "_covers": "EN-29: delete_points with no condition",
   "_golden": "yes",
-  "_deviations": "V30: crs.wkt of the summary, which lasR makes with GDAL from the EPSG code",
+  "_deviations": "none",
   "processing": {
     "ncores": [
       1,

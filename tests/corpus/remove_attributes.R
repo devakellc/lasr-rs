@@ -2,8 +2,11 @@
 #
 # Covers: remove_attributes (ST-6), a flag removed (V17), unknown names
 # Golden: yes
-# Deviations: V25: the WKT record (LASF_Projection 2112) lasR adds to the
-# written file
+# Deviations: V25: the WKT record lasR adds, and with it bit 4 of the global
+# encoding, the number of records and the offset to the point data
+# [example_removed.las#records, example_removed.las#header:global_encoding,
+# example_removed.las#header:number_of_vlrs,
+# example_removed.las#header:offset_to_point_data]
 pipeline <- reader() +
   remove_attributes(c("UserData", "PointSourceID", "Withheld", "Unknown")) +
   write_las(out("example_removed.las"))

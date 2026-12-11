@@ -3,9 +3,8 @@
 #
 # Covers: chunked rasters (DM-21, DM-29, DM-32, V1, V8, V21)
 # Golden: yes
-# Deviations: V8: 10 cells of cell_lines_grid.tif on the chunk line y = 1435,
-# no-data in lasR, (row, column): (5, 0) (5, 1) (5, 2) (5, 3) (5, 4) (5, 5)
-# (5, 6) (5, 7) (5, 8) (5, 9)
+# Deviations: V8: 10 cells on the chunk line y = 1435, no-data in lasR
+# [cell_lines_grid.tif#band:count]
 pipeline <- reader() + rasterize(7, "count", ofile = out("cell_lines_grid.tif"))
 on <- fixture("synthetic", "edges", "cell_lines.las")
 with <- list(ncores = sequential(), chunk = 35)

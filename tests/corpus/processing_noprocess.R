@@ -3,8 +3,8 @@
 #
 # Covers: noprocess (EN-5, EN-7, DM-17)
 # Golden: yes
-# Deviations: V30: crs.wkt of the summary, which lasR makes with GDAL from the
-# EPSG code; OQ-15: area, which leaves out the chunks flagged noprocess
+# Deviations: OQ-15: area, which leaves out the chunks flagged noprocess
+# [/0/summary/area, /0/summary/density, /0/summary/pulse_density]
 pipeline <- reader() + summarise(metrics = "count")
 on <- large("lasr", "bcts", paste0("bcts_", 1:4, ".laz"))
 with <- list(ncores = sequential(), buffer = 10,

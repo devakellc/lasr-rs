@@ -1,0 +1,53 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/synthetic/extrabytes/all_types.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "663cf6ff2bf7"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "10bd131597b1"
+    },
+    {
+      "algoname": "rasterize",
+      "filter": [
+        "t4_scaled > 994.57"
+      ],
+      "method": [
+        "count",
+        "max"
+      ],
+      "output": "@OUT@/all_types_filtered.tif",
+      "res": 5.0,
+      "uid": "c8ae2ee29368",
+      "window": 5.0
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

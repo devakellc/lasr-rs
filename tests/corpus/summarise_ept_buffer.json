@@ -1,0 +1,53 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 10.0,
+      "chunk": 100.0,
+      "files": [
+        "@TESTDATA@/lasr/ept-test-multi/ept.json"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "11eb78ce2e9c"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "5ccc652d57bf"
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        ""
+      ],
+      "iwbin": 50.0,
+      "metrics": [
+        "count",
+        "z_max"
+      ],
+      "output": "",
+      "uid": "e976c680355b",
+      "zwbin": 2.0
+    }
+  ],
+  "processing": {
+    "buffer": 10.0,
+    "chunk": 100.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

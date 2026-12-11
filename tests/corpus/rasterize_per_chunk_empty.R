@@ -7,7 +7,7 @@
 # which holds only no-data, then three empty strings; bcts_4_high.tif, the
 # file with cells, is not listed (EN-46)
 # Deviations: V34: the result, which lists bcts_1_high.tif and three empty
-# strings instead of the four files
+# strings instead of the four files [/0/rasterize]
 pipeline <- reader(filter = "Z > 410") +
   rasterize(10, "max", ofile = out("*_high.tif"))
 on <- large("lasr", "bcts", paste0("bcts_", 1:4, ".laz"))

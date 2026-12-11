@@ -2,8 +2,7 @@
 #
 # Covers: the stage filter, algoname "filter" (EN-29)
 # Golden: yes
-# Deviations: V30: crs.wkt of the summary, which lasR makes with GDAL from the
-# EPSG code
+# Deviations: none
 pipeline <- reader() + delete_points(keep_ground()) + summarise()
 on <- large("lasr", "Topography.las")
 with <- list(ncores = sequential())

@@ -1,0 +1,53 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@DATA@/lasr/Topography.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "379b3a03308c"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "d8a81909ba59"
+    },
+    {
+      "algoname": "rasterize",
+      "filter": [
+        "Classification == 2"
+      ],
+      "method": [
+        "max",
+        "count"
+      ],
+      "output": "@OUT@/topo_ground_max.tif",
+      "res": 5.0,
+      "uid": "d33bedc3eddf",
+      "window": 5.0
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

@@ -5,8 +5,7 @@
 # Golden: yes
 # Shows: the value 9.7 is stored as 9 (V17)
 # Deviations: V17: Classification of the edited points, 9.7 stored as 9
-# (npoints_per_class); V30: crs.wkt of the summary, which lasR makes with GDAL
-# from the EPSG code
+# [/0/summary/npoints_per_class]
 pipeline <- reader() +
   edit_attribute(filter = "Z > 820", attribute = "Classification", value = 9.7) +
   summarise()

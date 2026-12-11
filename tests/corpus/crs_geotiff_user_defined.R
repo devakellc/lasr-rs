@@ -5,8 +5,9 @@
 # GeoTIFF (IO-56)
 # Golden: yes
 # Shows: user-defined keys give epsg 32767 and an empty WKT (V41)
-# Deviations: V41: crs.epsg of the summary, 32767 in lasR; OQ-16: guid and
-# file_source_id of the written header, which lasR sets to 0
+# Deviations: OQ-16: guid and file_source_id, which lasR sets to 0
+# [geotiff_user_defined.las#header:guid,
+# geotiff_user_defined.las#header:file_source_id]
 pipeline <- reader() + summarise() + write_las(out("geotiff_user_defined.las")) +
   rasterize(10, "max", ofile = out("geotiff_user_defined.tif"))
 on <- fixture("synthetic", "crs", "geotiff_user_defined.las")

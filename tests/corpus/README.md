@@ -33,7 +33,7 @@ given to `lasR::exec(pipeline, on, with)`:
 #
 # Covers: reader by file, summarise without metrics (ST-3)
 # Golden: yes
-# Deviations: V30: crs.wkt of the summary
+# Deviations: none
 pipeline <- reader() + summarise()
 on <- fixture("lasr", "Example.las")
 with <- list(ncores = sequential())
@@ -58,11 +58,17 @@ value continuing on the next comment lines:
   default), `error, "<part of lasR's message>"`, or `crash, signal <n>`.
 - `Deviations:` required. `none`, or the differences between lasR and the
   specification that touch the golden result, separated by `; `. Each is
-  `<id>: <what it touches>`, where the identifier is a row of section 12 of
-  the specification (`V21`), an open question of section 14 (`OQ-16`), or a
-  requirement that makes lasr-rs refuse what lasR accepts. An entry may name
-  an output file (`bcts_max_1m.tif`) and list raster cells as
-  `(row, column)`. They are copied into `tests/golden/manifest.json`.
+  `<ids>: <what it touches> [<fields>]`: one identifier or several
+  separated by `,` (a row of section 12 of the specification such as `V21`,
+  an open question of section 14 such as `OQ-16`), a text, and between
+  brackets the fields a test must not compare, separated by `, `, in the
+  forms of [tests/golden/README.md](../golden/README.md) (JSON pointers into
+  `result.json`, `<file>#header:<key>`, `<file>#records`,
+  `<file>#attribute:<name>`, `<file>#points`, `<file>#band:<name>`). The
+  cells of a `#band:` field are not written here: `run.sh cells` computes
+  them (below). The CRS of summaries and rasters is not tagged here either:
+  `golden.py` derives those entries from the CRS records of the sources.
+  Everything goes into `tests/golden/manifest.json`.
 - `Shows:` what lasR did that the specification describes otherwise or not
   at all, as observed.
 
@@ -80,6 +86,12 @@ the placeholders above, which the runner replaces:
 - `@DATA@` by the data directory;
 - `@OUT@` by an empty directory made for the case, where its outputs go.
 
+[cells/](cells) holds, per raster case, the cells in which lasr-rs is
+expected to differ from lasR, per band, written by
+[deviation_cells.py](../../tools/reference/deviation_cells.py)
+(`run.sh cells`): it computes the raster the specification asks for from
+the input points and compares it with lasR's. Do not edit them.
+
 A placeholder only ever starts a JSON string. lasR's own name templates
 (`*`, `{CHUNKNAME}`, `{XCENTER}` and the like) are left as they are.
 
@@ -89,7 +101,7 @@ regenerating changes nothing when nothing changed.
 
 ## What the corpus covers
 
-157 cases: 146 made by lasR and 11 hand-written; 150 have golden files, 7
+165 cases: 154 made by lasR and 11 hand-written; 157 have golden files, 8
 check an error or a crash.
 
 - The reader in its three forms (`reader_*`, `summarise_*`, `query_*`): by

@@ -3,7 +3,7 @@
   "_description": "build_catalog with the key type, which lasR's builders never write.",
   "_covers": "EN-7: type",
   "_golden": "yes",
-  "_deviations": "V30: crs.wkt of the summary, which lasR makes with GDAL from the EPSG code",
+  "_deviations": "none",
   "processing": {
     "ncores": [
       1,

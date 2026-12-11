@@ -3,7 +3,7 @@
   "_description": "set_crs with only an epsg key, then summarise.",
   "_covers": "EN-4, set_crs defaults (DM-37)",
   "_golden": "yes",
-  "_deviations": "V30: crs.wkt of the summary, which lasR makes with GDAL from the EPSG code",
+  "_deviations": "none",
   "processing": {
     "ncores": [
       1,

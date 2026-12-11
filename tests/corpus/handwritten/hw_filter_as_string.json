@@ -3,7 +3,7 @@
   "_description": "filter given as a plain string, on the reader (empty) and on summarise.",
   "_covers": "EN-4: a string filter",
   "_golden": "yes",
-  "_deviations": "V30: crs.wkt of the summary, which lasR makes with GDAL from the EPSG code",
+  "_deviations": "none",
   "processing": {
     "ncores": [
       1,

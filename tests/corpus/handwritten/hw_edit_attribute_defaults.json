@@ -3,7 +3,7 @@
   "_description": "edit_attribute with an attribute and a filter but no value.",
   "_covers": "EN-4, edit_attribute defaults (ST-4)",
   "_golden": "yes",
-  "_deviations": "V30: crs.wkt of the summary, which lasR makes with GDAL from the EPSG code",
+  "_deviations": "none",
   "processing": {
     "ncores": [
       1,

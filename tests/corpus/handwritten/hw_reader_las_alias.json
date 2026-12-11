@@ -3,7 +3,7 @@
   "_description": "The old algoname reader_las for the reader.",
   "_covers": "ST-1: reader_las",
   "_golden": "yes",
-  "_deviations": "V30: crs.wkt of the summary, which lasR makes with GDAL from the EPSG code",
+  "_deviations": "none",
   "processing": {
     "ncores": [
       1,

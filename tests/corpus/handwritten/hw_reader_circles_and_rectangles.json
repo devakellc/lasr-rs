@@ -3,7 +3,7 @@
   "_description": "One reader holding two circles and two rectangles, which lasR's builders cannot write, with summarise metrics per chunk.",
   "_covers": "ST-1, DM-19 (circles first)",
   "_golden": "yes",
-  "_deviations": "V30: crs.wkt of the summary, which lasR makes with GDAL from the EPSG code",
+  "_deviations": "V45: the two rectangles, which lasR tests as their inscribed circles: 249 and 516 points instead of 317 and 654 [/0/summary/npoints, /0/summary/nsingle, /0/summary/nwithheld, /0/summary/nsynthetic, /0/summary/npoints_per_return, /0/summary/npoints_per_class, /0/summary/z_histogram, /0/summary/i_histogram, /0/summary/density, /0/summary/pulse_density, /0/summary/metrics/count/2, /0/summary/metrics/count/3]",
   "processing": {
     "ncores": [
       1,

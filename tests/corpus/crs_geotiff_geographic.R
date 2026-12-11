@@ -6,8 +6,9 @@
 # Golden: yes
 # Shows: a CRS in key 2048 alone is not read: no CRS in the summary or the
 # raster (V22)
-# Deviations: V22: crs of the summary (none in lasR) and of the raster (none);
-# OQ-16: guid and file_source_id of the written header, which lasR sets to 0
+# Deviations: OQ-16: guid and file_source_id, which lasR sets to 0
+# [geotiff_geographic.las#header:guid,
+# geotiff_geographic.las#header:file_source_id]
 pipeline <- reader() + summarise() + write_las(out("geotiff_geographic.las")) +
   rasterize(10, "max", ofile = out("geotiff_geographic.tif"))
 on <- fixture("synthetic", "crs", "geotiff_geographic.las")

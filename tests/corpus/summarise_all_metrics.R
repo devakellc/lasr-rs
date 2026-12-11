@@ -3,9 +3,11 @@
 #
 # Covers: metric names and functions (FX-10, FX-11), aliases (DM-5), ST-3
 # Golden: yes
-# Deviations: V26: z_mode, i_mode and c_mode where values tie; V44: z_skew and
-# z_kurt beyond a relative 1e-5; V30: crs.wkt of the summary, which lasR makes
-# with GDAL from the EPSG code
+# Deviations: V26: z_mode, i_mode and c_mode where values tie
+# [/0/summary/metrics/z_mode, /0/summary/metrics/i_mode,
+# /0/summary/metrics/c_mode]; V44: z_skew and z_kurt, which a test compares
+# with the moments computed in 64 bits [/0/summary/metrics/z_skew,
+# /0/summary/metrics/z_kurt]
 pipeline <- reader() +
   summarise(zwbin = 10, iwbin = 1000, metrics = c(
     "z_median", "z_cv", "z_sum", "z_mode", "z_skew", "z_kurt", "z_p10",

@@ -7,7 +7,8 @@
 # Shows: each file alone gives its 100 points; npoints_per_return and r_max
 # stop at 7 for formats 6 to 10 (V29)
 # Deviations: V29: npoints_per_return and the metric r_max of the files of
-# formats 6 to 10
+# formats 6 to 10 [/0/summary/npoints_per_return, /0/summary/metrics/r_max,
+# /0/summary/metrics/n_max]
 pipeline <- reader() +
   summarise(zwbin = 10, iwbin = 10000,
             metrics = c("count", "i_max", "r_max", "n_max", "c_max", "t_max"))

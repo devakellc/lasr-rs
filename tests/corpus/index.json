@@ -20,12 +20,27 @@
       },
       "deviations": [
         {
-          "id": "V17",
-          "touches": "Height, 12.5 stored as 12 (raw 1200)"
+          "ids": [
+            "V17"
+          ],
+          "touches": "Height, 12.5 stored as 12 (raw 1200)",
+          "fields": [
+            "example_extrabytes.las#attribute:Height",
+            "example_extrabytes.las#extra_bytes",
+            "example_extrabytes.las#points"
+          ]
         },
         {
-          "id": "V25",
-          "touches": "the WKT record (LASF_Projection 2112) lasR adds to the written file"
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "example_extrabytes.las#records",
+            "example_extrabytes.las#header:global_encoding",
+            "example_extrabytes.las#header:number_of_vlrs",
+            "example_extrabytes.las#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -58,8 +73,43 @@
       },
       "deviations": [
         {
-          "id": "V25",
-          "touches": "the WKT record (LASF_Projection 2112) lasR adds to the written file"
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "example_height.las#records",
+            "example_height.las#header:global_encoding",
+            "example_height.las#header:number_of_vlrs",
+            "example_height.las#header:offset_to_point_data"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "add_attribute_types",
+      "file": "tests/corpus/add_attribute_types.json",
+      "handwritten": false,
+      "description": "add_extrabytes with each data type that the other cases do not use, a value set in each, then write_las.",
+      "covers": "add_attribute types (ST-5), extra bytes written (DM-3, IO-26)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "example_types.las#records",
+            "example_types.las#header:global_encoding",
+            "example_types.las#header:number_of_vlrs",
+            "example_types.las#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -77,8 +127,16 @@
       },
       "deviations": [
         {
-          "id": "V25",
-          "touches": "the WKT record (LASF_Projection 2112) lasR adds to the written file"
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "example_rgb.las#records",
+            "example_rgb.las#header:global_encoding",
+            "example_rgb.las#header:number_of_vlrs",
+            "example_rgb.las#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -96,12 +154,26 @@
       },
       "deviations": [
         {
-          "id": "V38",
-          "touches": "R of every point, 0 in lasR's file instead of 300"
+          "ids": [
+            "V38"
+          ],
+          "touches": "R, 0 in lasR's file instead of 300",
+          "fields": [
+            "example_rgb_edited.las#attribute:R",
+            "example_rgb_edited.las#points"
+          ]
         },
         {
-          "id": "V25",
-          "touches": "the WKT record (LASF_Projection 2112) lasR adds to the written file"
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "example_rgb_edited.las#records",
+            "example_rgb_edited.las#header:global_encoding",
+            "example_rgb_edited.las#header:number_of_vlrs",
+            "example_rgb_edited.las#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -119,16 +191,35 @@
       },
       "deviations": [
         {
-          "id": "V29",
-          "touches": "ReturnNumber of 28 points and NumberOfReturns of 55 points"
+          "ids": [
+            "V29"
+          ],
+          "touches": "ReturnNumber of 28 points and NumberOfReturns of 55 points",
+          "fields": [
+            "pdrf7_rgb.las#attribute:ReturnNumber",
+            "pdrf7_rgb.las#attribute:NumberOfReturns",
+            "pdrf7_rgb.las#points"
+          ]
         },
         {
-          "id": "V15",
-          "touches": "PointSourceID of 43 points"
+          "ids": [
+            "V15"
+          ],
+          "touches": "PointSourceID of 43 points",
+          "fields": [
+            "pdrf7_rgb.las#attribute:PointSourceID",
+            "pdrf7_rgb.las#points"
+          ]
         },
         {
-          "id": "OQ-16",
-          "touches": "guid and file_source_id of the written header, which lasR sets to 0"
+          "ids": [
+            "OQ-16"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "pdrf7_rgb.las#header:guid",
+            "pdrf7_rgb.las#header:file_source_id"
+          ]
         }
       ]
     },
@@ -146,12 +237,14 @@
       },
       "deviations": [
         {
-          "id": "V22",
-          "touches": "crs of the summary (none in lasR) and of the raster (none)"
-        },
-        {
-          "id": "OQ-16",
-          "touches": "guid and file_source_id of the written header, which lasR sets to 0"
+          "ids": [
+            "OQ-16"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "geotiff_geographic.las#header:guid",
+            "geotiff_geographic.las#header:file_source_id"
+          ]
         }
       ]
     },
@@ -169,20 +262,35 @@
       },
       "deviations": [
         {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "geotiff_projected.las#records",
+            "geotiff_projected.las#header:global_encoding",
+            "geotiff_projected.las#header:number_of_vlrs",
+            "geotiff_projected.las#header:offset_to_point_data"
+          ]
         },
         {
-          "id": "V25",
-          "touches": "the WKT record (LASF_Projection 2112) lasR adds to the written file"
+          "ids": [
+            "OQ-16"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "geotiff_projected.las#header:guid",
+            "geotiff_projected.las#header:file_source_id"
+          ]
         },
         {
-          "id": "OQ-16",
-          "touches": "guid and file_source_id of the written header, which lasR sets to 0"
-        },
-        {
-          "id": "OQ-18",
-          "touches": "bit 4 of the global encoding of the written LAS 1.2 file"
+          "ids": [
+            "OQ-18"
+          ],
+          "touches": "bit 4 of the global encoding of a LAS 1.2 file",
+          "fields": [
+            "geotiff_projected.las#header:global_encoding"
+          ]
         }
       ]
     },
@@ -200,24 +308,35 @@
       },
       "deviations": [
         {
-          "id": "V22",
-          "touches": "the vertical part (key 4096) of the CRS of the summary and the raster"
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "geotiff_projected_vertical.las#records",
+            "geotiff_projected_vertical.las#header:global_encoding",
+            "geotiff_projected_vertical.las#header:number_of_vlrs",
+            "geotiff_projected_vertical.las#header:offset_to_point_data"
+          ]
         },
         {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
+          "ids": [
+            "OQ-16"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "geotiff_projected_vertical.las#header:guid",
+            "geotiff_projected_vertical.las#header:file_source_id"
+          ]
         },
         {
-          "id": "V25",
-          "touches": "the WKT record (LASF_Projection 2112) lasR adds to the written file"
-        },
-        {
-          "id": "OQ-16",
-          "touches": "guid and file_source_id of the written header, which lasR sets to 0"
-        },
-        {
-          "id": "OQ-18",
-          "touches": "bit 4 of the global encoding of the written LAS 1.2 file"
+          "ids": [
+            "OQ-18"
+          ],
+          "touches": "bit 4 of the global encoding of a LAS 1.2 file",
+          "fields": [
+            "geotiff_projected_vertical.las#header:global_encoding"
+          ]
         }
       ]
     },
@@ -235,12 +354,14 @@
       },
       "deviations": [
         {
-          "id": "V41",
-          "touches": "crs.epsg of the summary, 32767 in lasR"
-        },
-        {
-          "id": "OQ-16",
-          "touches": "guid and file_source_id of the written header, which lasR sets to 0"
+          "ids": [
+            "OQ-16"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "geotiff_user_defined.las#header:guid",
+            "geotiff_user_defined.las#header:file_source_id"
+          ]
         }
       ]
     },
@@ -258,8 +379,14 @@
       },
       "deviations": [
         {
-          "id": "OQ-16",
-          "touches": "guid and file_source_id of the written header, which lasR sets to 0"
+          "ids": [
+            "OQ-16"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "none.las#header:guid",
+            "none.las#header:file_source_id"
+          ]
         }
       ]
     },
@@ -277,12 +404,23 @@
       },
       "deviations": [
         {
-          "id": "OQ-16",
-          "touches": "guid and file_source_id of the written header, which lasR sets to 0"
+          "ids": [
+            "OQ-16"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "wkt1_compound.las#header:guid",
+            "wkt1_compound.las#header:file_source_id"
+          ]
         },
         {
-          "id": "OQ-18",
-          "touches": "bit 4 of the global encoding of the written LAS 1.2 file"
+          "ids": [
+            "OQ-18"
+          ],
+          "touches": "bit 4 of the global encoding of a LAS 1.2 file",
+          "fields": [
+            "wkt1_compound.las#header:global_encoding"
+          ]
         }
       ]
     },
@@ -300,12 +438,23 @@
       },
       "deviations": [
         {
-          "id": "OQ-16",
-          "touches": "guid and file_source_id of the written header, which lasR sets to 0"
+          "ids": [
+            "OQ-16"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "wkt2_compound.las#header:guid",
+            "wkt2_compound.las#header:file_source_id"
+          ]
         },
         {
-          "id": "OQ-18",
-          "touches": "bit 4 of the global encoding of the written LAS 1.2 file"
+          "ids": [
+            "OQ-18"
+          ],
+          "touches": "bit 4 of the global encoding of a LAS 1.2 file",
+          "fields": [
+            "wkt2_compound.las#header:global_encoding"
+          ]
         }
       ]
     },
@@ -323,12 +472,23 @@
       },
       "deviations": [
         {
-          "id": "OQ-16",
-          "touches": "guid and file_source_id of the written header, which lasR sets to 0"
+          "ids": [
+            "OQ-16"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "wkt_and_geotiff.las#header:guid",
+            "wkt_and_geotiff.las#header:file_source_id"
+          ]
         },
         {
-          "id": "OQ-18",
-          "touches": "bit 4 of the global encoding of the written LAS 1.2 file"
+          "ids": [
+            "OQ-18"
+          ],
+          "touches": "bit 4 of the global encoding of a LAS 1.2 file",
+          "fields": [
+            "wkt_and_geotiff.las#header:global_encoding"
+          ]
         }
       ]
     },
@@ -346,12 +506,23 @@
       },
       "deviations": [
         {
-          "id": "OQ-16",
-          "touches": "guid and file_source_id of the written header, which lasR sets to 0"
+          "ids": [
+            "OQ-16"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "wkt_evlr.las#header:guid",
+            "wkt_evlr.las#header:file_source_id"
+          ]
         },
         {
-          "id": "OQ-18",
-          "touches": "bit 4 of the global encoding of the written LAS 1.2 file"
+          "ids": [
+            "OQ-18"
+          ],
+          "touches": "bit 4 of the global encoding of a LAS 1.2 file",
+          "fields": [
+            "wkt_evlr.las#header:global_encoding"
+          ]
         }
       ]
     },
@@ -369,12 +540,23 @@
       },
       "deviations": [
         {
-          "id": "OQ-16",
-          "touches": "guid and file_source_id of the written header, which lasR sets to 0"
+          "ids": [
+            "OQ-16"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "wkt_vlr.las#header:guid",
+            "wkt_vlr.las#header:file_source_id"
+          ]
         },
         {
-          "id": "OQ-18",
-          "touches": "bit 4 of the global encoding of the written LAS 1.2 file"
+          "ids": [
+            "OQ-18"
+          ],
+          "touches": "bit 4 of the global encoding of a LAS 1.2 file",
+          "fields": [
+            "wkt_vlr.las#header:global_encoding"
+          ]
         }
       ]
     },
@@ -435,8 +617,22 @@
       },
       "deviations": [
         {
-          "id": "V27",
-          "touches": "the points counted, 60 in lasR, 100 in lasr-rs"
+          "ids": [
+            "V27"
+          ],
+          "touches": "the points counted, 60 in lasR, 100 in lasr-rs",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/nwithheld",
+            "/0/summary/nsynthetic",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density"
+          ]
         }
       ]
     },
@@ -480,12 +676,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "defect_header_bounds_stale",
@@ -501,13 +692,35 @@
       },
       "deviations": [
         {
-          "id": "V28",
-          "touches": "the 36 points outside the header box, dropped by lasR: npoints and every field of the summary, the points of stale_copy.las",
-          "file": "stale_copy.las"
+          "ids": [
+            "V28"
+          ],
+          "touches": "the 36 points outside the header box, dropped by lasR",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/nwithheld",
+            "/0/summary/nsynthetic",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density",
+            "/0/summary/area",
+            "stale_copy.las#points",
+            "stale_copy.las#header"
+          ]
         },
         {
-          "id": "OQ-16",
-          "touches": "guid and file_source_id of the written header, which lasR sets to 0"
+          "ids": [
+            "OQ-16"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "stale_copy.las#header:guid",
+            "stale_copy.las#header:file_source_id"
+          ]
         }
       ]
     },
@@ -552,12 +765,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "edit_attribute",
@@ -573,12 +781,13 @@
       },
       "deviations": [
         {
-          "id": "V17",
-          "touches": "Classification of the edited points, 9.7 stored as 9 (npoints_per_class)"
-        },
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
+          "ids": [
+            "V17"
+          ],
+          "touches": "Classification of the edited points, 9.7 stored as 9",
+          "fields": [
+            "/0/summary/npoints_per_class"
+          ]
         }
       ]
     },
@@ -611,8 +820,13 @@
       },
       "deviations": [
         {
-          "id": "V43",
-          "touches": "lasR aborts, lasr-rs writes the file"
+          "ids": [
+            "V43"
+          ],
+          "touches": "lasR aborts, lasr-rs writes the file",
+          "fields": [
+            "all_types.las"
+          ]
         }
       ]
     },
@@ -628,31 +842,21 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "filter_operators",
       "file": "tests/corpus/filter_operators.json",
       "handwritten": false,
-      "description": "One summarise per operator of the conditions, on Topography.las: !=, >=, <=, <, %in%, %out%, %between% at its bounds and with swapped bounds, %outside%, two conditions, aliases.",
-      "covers": "conditions (FX-1, FX-2, DM-5), on stages other than the reader (EN-29)",
+      "description": "One summarise per operator of the conditions, on Topography.las: !=, >=, <= and < at a value that 19 points hold, %in%, %out%, %between% at its bounds and with swapped bounds, %outside%, two conditions, aliases.",
+      "covers": "conditions (FX-1, FX-2, DM-5), on stages other than the reader (EN-29); 19 points have Z = 805.82 exactly, so <= and < differ",
       "shows": "",
       "golden": true,
       "golden_stdout": false,
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "flag_drop_class",
@@ -666,12 +870,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "flag_drop_overlap",
@@ -687,8 +886,13 @@
       },
       "deviations": [
         {
-          "id": "V29",
-          "touches": "npoints_per_return above 7"
+          "ids": [
+            "V29"
+          ],
+          "touches": "return numbers above 7, read as 6 or 7",
+          "fields": [
+            "/0/summary/npoints_per_return"
+          ]
         }
       ]
     },
@@ -704,12 +908,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "flag_drop_return",
@@ -723,12 +922,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "flag_drop_withheld",
@@ -744,8 +938,13 @@
       },
       "deviations": [
         {
-          "id": "V29",
-          "touches": "npoints_per_return above 7"
+          "ids": [
+            "V29"
+          ],
+          "touches": "return numbers above 7, read as 6 or 7",
+          "fields": [
+            "/0/summary/npoints_per_return"
+          ]
         }
       ]
     },
@@ -761,12 +960,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "flag_keep_class",
@@ -780,12 +974,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "flag_keep_intensity",
@@ -799,12 +988,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "flag_keep_intensity_above",
@@ -818,12 +1002,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "flag_keep_last",
@@ -837,12 +1016,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "flag_keep_point_source",
@@ -856,12 +1030,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "flag_keep_return",
@@ -875,12 +1044,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "flag_keep_scan_angle",
@@ -894,12 +1058,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "flag_keep_single",
@@ -913,12 +1072,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "flag_keep_z",
@@ -932,12 +1086,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "formats_write_las",
@@ -953,16 +1102,143 @@
       },
       "deviations": [
         {
-          "id": "V29",
-          "touches": "ReturnNumber and NumberOfReturns above 7 of the files of formats 6 to 10"
+          "ids": [
+            "V29"
+          ],
+          "touches": "ReturnNumber and NumberOfReturns above 7 of the files of formats 6 to 10",
+          "fields": [
+            "las1.4_pdrf10.las#attribute:ReturnNumber",
+            "las1.4_pdrf10.las#attribute:NumberOfReturns",
+            "las1.4_pdrf10.las#points",
+            "las1.4_pdrf6.las#attribute:ReturnNumber",
+            "las1.4_pdrf6.las#attribute:NumberOfReturns",
+            "las1.4_pdrf6.las#points",
+            "las1.4_pdrf7.las#attribute:ReturnNumber",
+            "las1.4_pdrf7.las#attribute:NumberOfReturns",
+            "las1.4_pdrf7.las#points",
+            "las1.4_pdrf8.las#attribute:ReturnNumber",
+            "las1.4_pdrf8.las#attribute:NumberOfReturns",
+            "las1.4_pdrf8.las#points",
+            "las1.4_pdrf9.las#attribute:ReturnNumber",
+            "las1.4_pdrf9.las#attribute:NumberOfReturns",
+            "las1.4_pdrf9.las#points"
+          ]
         },
         {
-          "id": "V15",
-          "touches": "PointSourceID above 32767 in every file"
+          "ids": [
+            "V15"
+          ],
+          "touches": "PointSourceID above 32767",
+          "fields": [
+            "las1.0_pdrf0.las#attribute:PointSourceID",
+            "las1.0_pdrf0.las#points",
+            "las1.0_pdrf1.las#attribute:PointSourceID",
+            "las1.0_pdrf1.las#points",
+            "las1.1_pdrf0.las#attribute:PointSourceID",
+            "las1.1_pdrf0.las#points",
+            "las1.1_pdrf1.las#attribute:PointSourceID",
+            "las1.1_pdrf1.las#points",
+            "las1.2_pdrf0.las#attribute:PointSourceID",
+            "las1.2_pdrf0.las#points",
+            "las1.2_pdrf1.las#attribute:PointSourceID",
+            "las1.2_pdrf1.las#points",
+            "las1.2_pdrf2.las#attribute:PointSourceID",
+            "las1.2_pdrf2.las#points",
+            "las1.2_pdrf3.las#attribute:PointSourceID",
+            "las1.2_pdrf3.las#points",
+            "las1.3_pdrf0.las#attribute:PointSourceID",
+            "las1.3_pdrf0.las#points",
+            "las1.3_pdrf1.las#attribute:PointSourceID",
+            "las1.3_pdrf1.las#points",
+            "las1.3_pdrf2.las#attribute:PointSourceID",
+            "las1.3_pdrf2.las#points",
+            "las1.3_pdrf3.las#attribute:PointSourceID",
+            "las1.3_pdrf3.las#points",
+            "las1.3_pdrf4.las#attribute:PointSourceID",
+            "las1.3_pdrf4.las#points",
+            "las1.3_pdrf5.las#attribute:PointSourceID",
+            "las1.3_pdrf5.las#points",
+            "las1.4_pdrf0.las#attribute:PointSourceID",
+            "las1.4_pdrf0.las#points",
+            "las1.4_pdrf1.las#attribute:PointSourceID",
+            "las1.4_pdrf1.las#points",
+            "las1.4_pdrf10.las#attribute:PointSourceID",
+            "las1.4_pdrf10.las#points",
+            "las1.4_pdrf2.las#attribute:PointSourceID",
+            "las1.4_pdrf2.las#points",
+            "las1.4_pdrf3.las#attribute:PointSourceID",
+            "las1.4_pdrf3.las#points",
+            "las1.4_pdrf4.las#attribute:PointSourceID",
+            "las1.4_pdrf4.las#points",
+            "las1.4_pdrf5.las#attribute:PointSourceID",
+            "las1.4_pdrf5.las#points",
+            "las1.4_pdrf6.las#attribute:PointSourceID",
+            "las1.4_pdrf6.las#points",
+            "las1.4_pdrf7.las#attribute:PointSourceID",
+            "las1.4_pdrf7.las#points",
+            "las1.4_pdrf8.las#attribute:PointSourceID",
+            "las1.4_pdrf8.las#points",
+            "las1.4_pdrf9.las#attribute:PointSourceID",
+            "las1.4_pdrf9.las#points"
+          ]
         },
         {
-          "id": "OQ-16",
-          "touches": "guid and file_source_id of the written header, which lasR sets to 0"
+          "ids": [
+            "OQ-16"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "las1.0_pdrf0.las#header:guid",
+            "las1.0_pdrf0.las#header:file_source_id",
+            "las1.0_pdrf1.las#header:guid",
+            "las1.0_pdrf1.las#header:file_source_id",
+            "las1.1_pdrf0.las#header:guid",
+            "las1.1_pdrf0.las#header:file_source_id",
+            "las1.1_pdrf1.las#header:guid",
+            "las1.1_pdrf1.las#header:file_source_id",
+            "las1.2_pdrf0.las#header:guid",
+            "las1.2_pdrf0.las#header:file_source_id",
+            "las1.2_pdrf1.las#header:guid",
+            "las1.2_pdrf1.las#header:file_source_id",
+            "las1.2_pdrf2.las#header:guid",
+            "las1.2_pdrf2.las#header:file_source_id",
+            "las1.2_pdrf3.las#header:guid",
+            "las1.2_pdrf3.las#header:file_source_id",
+            "las1.3_pdrf0.las#header:guid",
+            "las1.3_pdrf0.las#header:file_source_id",
+            "las1.3_pdrf1.las#header:guid",
+            "las1.3_pdrf1.las#header:file_source_id",
+            "las1.3_pdrf2.las#header:guid",
+            "las1.3_pdrf2.las#header:file_source_id",
+            "las1.3_pdrf3.las#header:guid",
+            "las1.3_pdrf3.las#header:file_source_id",
+            "las1.3_pdrf4.las#header:guid",
+            "las1.3_pdrf4.las#header:file_source_id",
+            "las1.3_pdrf5.las#header:guid",
+            "las1.3_pdrf5.las#header:file_source_id",
+            "las1.4_pdrf0.las#header:guid",
+            "las1.4_pdrf0.las#header:file_source_id",
+            "las1.4_pdrf1.las#header:guid",
+            "las1.4_pdrf1.las#header:file_source_id",
+            "las1.4_pdrf10.las#header:guid",
+            "las1.4_pdrf10.las#header:file_source_id",
+            "las1.4_pdrf2.las#header:guid",
+            "las1.4_pdrf2.las#header:file_source_id",
+            "las1.4_pdrf3.las#header:guid",
+            "las1.4_pdrf3.las#header:file_source_id",
+            "las1.4_pdrf4.las#header:guid",
+            "las1.4_pdrf4.las#header:file_source_id",
+            "las1.4_pdrf5.las#header:guid",
+            "las1.4_pdrf5.las#header:file_source_id",
+            "las1.4_pdrf6.las#header:guid",
+            "las1.4_pdrf6.las#header:file_source_id",
+            "las1.4_pdrf7.las#header:guid",
+            "las1.4_pdrf7.las#header:file_source_id",
+            "las1.4_pdrf8.las#header:guid",
+            "las1.4_pdrf8.las#header:file_source_id",
+            "las1.4_pdrf9.las#header:guid",
+            "las1.4_pdrf9.las#header:file_source_id"
+          ]
         }
       ]
     },
@@ -980,16 +1256,143 @@
       },
       "deviations": [
         {
-          "id": "V29",
-          "touches": "ReturnNumber and NumberOfReturns above 7 of the files of formats 6 to 10"
+          "ids": [
+            "V29"
+          ],
+          "touches": "ReturnNumber and NumberOfReturns above 7 of the files of formats 6 to 10",
+          "fields": [
+            "las1.4_pdrf10.laz#attribute:ReturnNumber",
+            "las1.4_pdrf10.laz#attribute:NumberOfReturns",
+            "las1.4_pdrf10.laz#points",
+            "las1.4_pdrf6.laz#attribute:ReturnNumber",
+            "las1.4_pdrf6.laz#attribute:NumberOfReturns",
+            "las1.4_pdrf6.laz#points",
+            "las1.4_pdrf7.laz#attribute:ReturnNumber",
+            "las1.4_pdrf7.laz#attribute:NumberOfReturns",
+            "las1.4_pdrf7.laz#points",
+            "las1.4_pdrf8.laz#attribute:ReturnNumber",
+            "las1.4_pdrf8.laz#attribute:NumberOfReturns",
+            "las1.4_pdrf8.laz#points",
+            "las1.4_pdrf9.laz#attribute:ReturnNumber",
+            "las1.4_pdrf9.laz#attribute:NumberOfReturns",
+            "las1.4_pdrf9.laz#points"
+          ]
         },
         {
-          "id": "V15",
-          "touches": "PointSourceID above 32767 in every file"
+          "ids": [
+            "V15"
+          ],
+          "touches": "PointSourceID above 32767",
+          "fields": [
+            "las1.0_pdrf0.laz#attribute:PointSourceID",
+            "las1.0_pdrf0.laz#points",
+            "las1.0_pdrf1.laz#attribute:PointSourceID",
+            "las1.0_pdrf1.laz#points",
+            "las1.1_pdrf0.laz#attribute:PointSourceID",
+            "las1.1_pdrf0.laz#points",
+            "las1.1_pdrf1.laz#attribute:PointSourceID",
+            "las1.1_pdrf1.laz#points",
+            "las1.2_pdrf0.laz#attribute:PointSourceID",
+            "las1.2_pdrf0.laz#points",
+            "las1.2_pdrf1.laz#attribute:PointSourceID",
+            "las1.2_pdrf1.laz#points",
+            "las1.2_pdrf2.laz#attribute:PointSourceID",
+            "las1.2_pdrf2.laz#points",
+            "las1.2_pdrf3.laz#attribute:PointSourceID",
+            "las1.2_pdrf3.laz#points",
+            "las1.3_pdrf0.laz#attribute:PointSourceID",
+            "las1.3_pdrf0.laz#points",
+            "las1.3_pdrf1.laz#attribute:PointSourceID",
+            "las1.3_pdrf1.laz#points",
+            "las1.3_pdrf2.laz#attribute:PointSourceID",
+            "las1.3_pdrf2.laz#points",
+            "las1.3_pdrf3.laz#attribute:PointSourceID",
+            "las1.3_pdrf3.laz#points",
+            "las1.3_pdrf4.laz#attribute:PointSourceID",
+            "las1.3_pdrf4.laz#points",
+            "las1.3_pdrf5.laz#attribute:PointSourceID",
+            "las1.3_pdrf5.laz#points",
+            "las1.4_pdrf0.laz#attribute:PointSourceID",
+            "las1.4_pdrf0.laz#points",
+            "las1.4_pdrf1.laz#attribute:PointSourceID",
+            "las1.4_pdrf1.laz#points",
+            "las1.4_pdrf10.laz#attribute:PointSourceID",
+            "las1.4_pdrf10.laz#points",
+            "las1.4_pdrf2.laz#attribute:PointSourceID",
+            "las1.4_pdrf2.laz#points",
+            "las1.4_pdrf3.laz#attribute:PointSourceID",
+            "las1.4_pdrf3.laz#points",
+            "las1.4_pdrf4.laz#attribute:PointSourceID",
+            "las1.4_pdrf4.laz#points",
+            "las1.4_pdrf5.laz#attribute:PointSourceID",
+            "las1.4_pdrf5.laz#points",
+            "las1.4_pdrf6.laz#attribute:PointSourceID",
+            "las1.4_pdrf6.laz#points",
+            "las1.4_pdrf7.laz#attribute:PointSourceID",
+            "las1.4_pdrf7.laz#points",
+            "las1.4_pdrf8.laz#attribute:PointSourceID",
+            "las1.4_pdrf8.laz#points",
+            "las1.4_pdrf9.laz#attribute:PointSourceID",
+            "las1.4_pdrf9.laz#points"
+          ]
         },
         {
-          "id": "OQ-16",
-          "touches": "guid and file_source_id of the written header, which lasR sets to 0"
+          "ids": [
+            "OQ-16"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "las1.0_pdrf0.laz#header:guid",
+            "las1.0_pdrf0.laz#header:file_source_id",
+            "las1.0_pdrf1.laz#header:guid",
+            "las1.0_pdrf1.laz#header:file_source_id",
+            "las1.1_pdrf0.laz#header:guid",
+            "las1.1_pdrf0.laz#header:file_source_id",
+            "las1.1_pdrf1.laz#header:guid",
+            "las1.1_pdrf1.laz#header:file_source_id",
+            "las1.2_pdrf0.laz#header:guid",
+            "las1.2_pdrf0.laz#header:file_source_id",
+            "las1.2_pdrf1.laz#header:guid",
+            "las1.2_pdrf1.laz#header:file_source_id",
+            "las1.2_pdrf2.laz#header:guid",
+            "las1.2_pdrf2.laz#header:file_source_id",
+            "las1.2_pdrf3.laz#header:guid",
+            "las1.2_pdrf3.laz#header:file_source_id",
+            "las1.3_pdrf0.laz#header:guid",
+            "las1.3_pdrf0.laz#header:file_source_id",
+            "las1.3_pdrf1.laz#header:guid",
+            "las1.3_pdrf1.laz#header:file_source_id",
+            "las1.3_pdrf2.laz#header:guid",
+            "las1.3_pdrf2.laz#header:file_source_id",
+            "las1.3_pdrf3.laz#header:guid",
+            "las1.3_pdrf3.laz#header:file_source_id",
+            "las1.3_pdrf4.laz#header:guid",
+            "las1.3_pdrf4.laz#header:file_source_id",
+            "las1.3_pdrf5.laz#header:guid",
+            "las1.3_pdrf5.laz#header:file_source_id",
+            "las1.4_pdrf0.laz#header:guid",
+            "las1.4_pdrf0.laz#header:file_source_id",
+            "las1.4_pdrf1.laz#header:guid",
+            "las1.4_pdrf1.laz#header:file_source_id",
+            "las1.4_pdrf10.laz#header:guid",
+            "las1.4_pdrf10.laz#header:file_source_id",
+            "las1.4_pdrf2.laz#header:guid",
+            "las1.4_pdrf2.laz#header:file_source_id",
+            "las1.4_pdrf3.laz#header:guid",
+            "las1.4_pdrf3.laz#header:file_source_id",
+            "las1.4_pdrf4.laz#header:guid",
+            "las1.4_pdrf4.laz#header:file_source_id",
+            "las1.4_pdrf5.laz#header:guid",
+            "las1.4_pdrf5.laz#header:file_source_id",
+            "las1.4_pdrf6.laz#header:guid",
+            "las1.4_pdrf6.laz#header:file_source_id",
+            "las1.4_pdrf7.laz#header:guid",
+            "las1.4_pdrf7.laz#header:file_source_id",
+            "las1.4_pdrf8.laz#header:guid",
+            "las1.4_pdrf8.laz#header:file_source_id",
+            "las1.4_pdrf9.laz#header:guid",
+            "las1.4_pdrf9.laz#header:file_source_id"
+          ]
         }
       ]
     },
@@ -1007,8 +1410,13 @@
       },
       "deviations": [
         {
-          "id": "V23",
-          "touches": "stdout.txt, which lasr-rs prints on standard error"
+          "ids": [
+            "V23"
+          ],
+          "touches": "the text of stdout.txt, which lasr-rs prints on standard error, as ST-2 requires",
+          "fields": [
+            "stdout.txt"
+          ]
         }
       ]
     },
@@ -1026,8 +1434,16 @@
       },
       "deviations": [
         {
-          "id": "V25",
-          "touches": "the WKT record (LASF_Projection 2112) lasR adds to the written file"
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "example_kept.las#records",
+            "example_kept.las#header:global_encoding",
+            "example_kept.las#header:number_of_vlrs",
+            "example_kept.las#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -1043,12 +1459,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "nothing_read",
@@ -1062,12 +1473,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "nothing_stream",
@@ -1081,12 +1487,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "processing_concurrent_files",
@@ -1102,12 +1503,15 @@
       },
       "deviations": [
         {
-          "id": "V40",
-          "touches": "the last bits of area, density and pulse_density"
-        },
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
+          "ids": [
+            "V40"
+          ],
+          "touches": "the last bits of area, density and pulse_density, within the tolerance of result.json",
+          "fields": [
+            "/0/summary/area",
+            "/0/summary/density",
+            "/0/summary/pulse_density"
+          ]
         }
       ]
     },
@@ -1138,12 +1542,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "processing_nested",
@@ -1173,12 +1572,15 @@
       },
       "deviations": [
         {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        },
-        {
-          "id": "OQ-15",
-          "touches": "area, which leaves out the chunks flagged noprocess"
+          "ids": [
+            "OQ-15"
+          ],
+          "touches": "area, which leaves out the chunks flagged noprocess",
+          "fields": [
+            "/0/summary/area",
+            "/0/summary/density",
+            "/0/summary/pulse_density"
+          ]
         }
       ]
     },
@@ -1196,16 +1598,27 @@
       },
       "deviations": [
         {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "bcts_3_0_circle.laz#records",
+            "bcts_3_0_circle.laz#header:global_encoding",
+            "bcts_3_0_circle.laz#header:number_of_vlrs",
+            "bcts_3_0_circle.laz#header:offset_to_point_data"
+          ]
         },
         {
-          "id": "V25",
-          "touches": "the WKT record (LASF_Projection 2112) lasR adds to the written file"
-        },
-        {
-          "id": "OQ-17",
-          "touches": "the liblas 2112 record lasR copies beside its own WKT record"
+          "ids": [
+            "OQ-17"
+          ],
+          "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
+          "fields": [
+            "bcts_3_0_circle.laz#records",
+            "bcts_3_0_circle.laz#header:number_of_vlrs",
+            "bcts_3_0_circle.laz#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -1223,16 +1636,27 @@
       },
       "deviations": [
         {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "bcts_4_0_rect.laz#records",
+            "bcts_4_0_rect.laz#header:global_encoding",
+            "bcts_4_0_rect.laz#header:number_of_vlrs",
+            "bcts_4_0_rect.laz#header:offset_to_point_data"
+          ]
         },
         {
-          "id": "V25",
-          "touches": "the WKT record (LASF_Projection 2112) lasR adds to the written file"
-        },
-        {
-          "id": "OQ-17",
-          "touches": "the liblas 2112 record lasR copies beside its own WKT record"
+          "ids": [
+            "OQ-17"
+          ],
+          "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
+          "fields": [
+            "bcts_4_0_rect.laz#records",
+            "bcts_4_0_rect.laz#header:number_of_vlrs",
+            "bcts_4_0_rect.laz#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -1250,12 +1674,25 @@
       },
       "deviations": [
         {
-          "id": "V26",
-          "touches": "cells of the bands z_mode (642), i_mode (500) and c_mode (3) where values tie"
+          "ids": [
+            "V26"
+          ],
+          "touches": "cells where values tie: 642 of z_mode, 500 of i_mode, 3 of c_mode",
+          "fields": [
+            "topo_metrics_10m.tif#band:z_mode",
+            "topo_metrics_10m.tif#band:i_mode",
+            "topo_metrics_10m.tif#band:c_mode"
+          ]
         },
         {
-          "id": "V44",
-          "touches": "cells of the bands z_skew (673) and z_kurt (167), beyond a relative 1e-5"
+          "ids": [
+            "V44"
+          ],
+          "touches": "cells of z_skew (673) and z_kurt (167) beyond a relative 1e-5, which a test compares with the moments computed in 64 bits",
+          "fields": [
+            "topo_metrics_10m.tif#band:z_skew",
+            "topo_metrics_10m.tif#band:z_kurt"
+          ]
         }
       ]
     },
@@ -1273,74 +1710,12 @@
       },
       "deviations": [
         {
-          "id": "V21",
-          "touches": "16 cells of bcts_max_1m.tif on the tile edges y = 630000, 629700 and 629400, (row, column): (219, 24) (220, 24) (220, 62) (220, 94) (220, 106) (220, 174) (519, 69) (519, 108) (520, 81) (520, 96) (520, 108) (520, 184) (520, 186) (819, 106) (819, 159) (820, 30)",
-          "file": "bcts_max_1m.tif",
-          "cells": [
-            [
-              219,
-              24
-            ],
-            [
-              220,
-              24
-            ],
-            [
-              220,
-              62
-            ],
-            [
-              220,
-              94
-            ],
-            [
-              220,
-              106
-            ],
-            [
-              220,
-              174
-            ],
-            [
-              519,
-              69
-            ],
-            [
-              519,
-              108
-            ],
-            [
-              520,
-              81
-            ],
-            [
-              520,
-              96
-            ],
-            [
-              520,
-              108
-            ],
-            [
-              520,
-              184
-            ],
-            [
-              520,
-              186
-            ],
-            [
-              819,
-              106
-            ],
-            [
-              819,
-              159
-            ],
-            [
-              820,
-              30
-            ]
+          "ids": [
+            "V21"
+          ],
+          "touches": "16 cells on the tile edges y = 630000, 629700 and 629400",
+          "fields": [
+            "bcts_max_1m.tif#band:max"
           ]
         }
       ]
@@ -1373,26 +1748,13 @@
       },
       "deviations": [
         {
-          "id": "V21",
-          "touches": "4 cells of cell_lines_7m.tif whose points lie on the south edge y = 1400, lost by lasR, (row, column): (10, 0) (10, 3) (10, 7) (10, 10)",
-          "file": "cell_lines_7m.tif",
-          "cells": [
-            [
-              10,
-              0
-            ],
-            [
-              10,
-              3
-            ],
-            [
-              10,
-              7
-            ],
-            [
-              10,
-              10
-            ]
+          "ids": [
+            "V21"
+          ],
+          "touches": "4 cells of the last row, whose points lie on the south edge y = 1400 and are lost by lasR",
+          "fields": [
+            "cell_lines_7m.tif#band:count",
+            "cell_lines_7m.tif#band:z_mean"
           ]
         }
       ]
@@ -1411,50 +1773,12 @@
       },
       "deviations": [
         {
-          "id": "V8",
-          "touches": "10 cells of cell_lines_grid.tif on the chunk line y = 1435, no-data in lasR, (row, column): (5, 0) (5, 1) (5, 2) (5, 3) (5, 4) (5, 5) (5, 6) (5, 7) (5, 8) (5, 9)",
-          "file": "cell_lines_grid.tif",
-          "cells": [
-            [
-              5,
-              0
-            ],
-            [
-              5,
-              1
-            ],
-            [
-              5,
-              2
-            ],
-            [
-              5,
-              3
-            ],
-            [
-              5,
-              4
-            ],
-            [
-              5,
-              5
-            ],
-            [
-              5,
-              6
-            ],
-            [
-              5,
-              7
-            ],
-            [
-              5,
-              8
-            ],
-            [
-              5,
-              9
-            ]
+          "ids": [
+            "V8"
+          ],
+          "touches": "10 cells on the chunk line y = 1435, no-data in lasR",
+          "fields": [
+            "cell_lines_grid.tif#band:count"
           ]
         }
       ]
@@ -1487,9 +1811,13 @@
       },
       "deviations": [
         {
-          "id": "V16",
-          "touches": "the cells of megaplot_circle_edge.tif, from a smaller circle in lasR",
-          "file": "megaplot_circle_edge.tif"
+          "ids": [
+            "V16"
+          ],
+          "touches": "84 cells: lasR masks with the circle of V16, lasr-rs with the disc of the whole circle (DM-31)",
+          "fields": [
+            "megaplot_circle_edge.tif#band:z_mean"
+          ]
         }
       ]
     },
@@ -1564,6 +1892,20 @@
       "deviations": []
     },
     {
+      "id": "rasterize_extrabytes_filter",
+      "file": "tests/corpus/rasterize_extrabytes_filter.json",
+      "handwritten": false,
+      "description": "rasterize count and max at 5 m on extrabytes/all_types.las with a stage filter on a scaled extra-bytes attribute: metrics that stream skip the points the filter rejects.",
+      "covers": "extra-bytes values in a condition (DM-3), streaming metrics with a stage filter (FX-13)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
       "id": "rasterize_grid_chunks",
       "file": "tests/corpus/rasterize_grid_chunks.json",
       "handwritten": false,
@@ -1591,17 +1933,16 @@
       },
       "deviations": [
         {
-          "id": "V1",
-          "touches": "points on the 100 m chunk lines, counted in two chunks"
-        },
-        {
-          "id": "V8",
-          "touches": "cells of bcts_grid_streaming.tif along the chunk lines, overwritten by the chunk written last: 311 cells of max, 592 of count, of which 57 are no-data in lasR",
-          "file": "bcts_grid_streaming.tif"
-        },
-        {
-          "id": "V21",
-          "touches": "points on the edges of the chunk windows, moved into their last row or column"
+          "ids": [
+            "V1",
+            "V8",
+            "V21"
+          ],
+          "touches": "cells along the 100 m chunk lines: points counted in two chunks, cells overwritten by the chunk written last, points moved into the last row or column of a window",
+          "fields": [
+            "bcts_grid_streaming.tif#band:max",
+            "bcts_grid_streaming.tif#band:count"
+          ]
         }
       ]
     },
@@ -1633,12 +1974,23 @@
       },
       "deviations": [
         {
-          "id": "V26",
-          "touches": "6 cells of the band z_mode where values tie"
+          "ids": [
+            "V26"
+          ],
+          "touches": "6 cells of z_mode where values tie",
+          "fields": [
+            "example_sparse.tif#band:z_mode"
+          ]
         },
         {
-          "id": "V44",
-          "touches": "7 cells of z_skew and 5 of z_kurt, beyond a relative 1e-5"
+          "ids": [
+            "V44"
+          ],
+          "touches": "7 cells of z_skew and 5 of z_kurt beyond a relative 1e-5, which a test compares with the moments computed in 64 bits",
+          "fields": [
+            "example_sparse.tif#band:z_skew",
+            "example_sparse.tif#band:z_kurt"
+          ]
         }
       ]
     },
@@ -1684,11 +2036,29 @@
       },
       "deviations": [
         {
-          "id": "V34",
+          "ids": [
+            "V34"
+          ],
           "touches": "the result, which lists bcts_1_high.tif and three empty strings instead of the four files",
-          "file": "bcts_1_high.tif"
+          "fields": [
+            "/0/rasterize"
+          ]
         }
       ]
+    },
+    {
+      "id": "rasterize_streaming_filter",
+      "file": "tests/corpus/rasterize_streaming_filter.json",
+      "handwritten": false,
+      "description": "rasterize max and count at 5 m on Topography.las with a stage filter that keeps the ground points.",
+      "covers": "streaming metrics with a stage filter (FX-13, EN-29)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
     },
     {
       "id": "rasterize_streaming_metrics",
@@ -1746,9 +2116,18 @@
       },
       "deviations": [
         {
-          "id": "V34",
-          "touches": "bcts_high.vrt, which lists the tiles of bcts_1 and bcts_2 (no data) instead of the four tiles, and its cells",
-          "file": "bcts_high.vrt"
+          "ids": [
+            "V34"
+          ],
+          "touches": "the VRT, which lists the tiles of bcts_1 and bcts_2 (no data) instead of the four: its grid and every cell",
+          "fields": [
+            "bcts_high.vrt",
+            "bcts_high.vrt#header:height",
+            "bcts_high.vrt#header:origin",
+            "bcts_high.vrt#header:extent",
+            "bcts_high.vrt#header:geotransform",
+            "bcts_high.vrt#band:max"
+          ]
         }
       ]
     },
@@ -1780,12 +2159,24 @@
       },
       "deviations": [
         {
-          "id": "V16",
-          "touches": "the points and the area of the second circle, 2,484 points in lasR, 2,308 in the disc"
-        },
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
+          "ids": [
+            "V16"
+          ],
+          "touches": "the second circle, 2,484 points in lasR, 2,308 in the disc, and its area",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/nwithheld",
+            "/0/summary/nsynthetic",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density",
+            "/0/summary/area",
+            "/0/summary/metrics/count/1"
+          ]
         }
       ]
     },
@@ -1801,12 +2192,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "reader_copc_depth",
@@ -1836,8 +2222,22 @@
       },
       "deviations": [
         {
-          "id": "V33",
-          "touches": "the 53 points of node 1-1-0-0, missing in lasR: npoints and every field of the summary"
+          "ids": [
+            "V33"
+          ],
+          "touches": "the 53 points of node 1-1-0-0, missing in lasR",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/nwithheld",
+            "/0/summary/nsynthetic",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density"
+          ]
         }
       ]
     },
@@ -1855,8 +2255,13 @@
       },
       "deviations": [
         {
-          "id": "V9",
-          "touches": "lasr-rs refuses the flag on summarise, which lasR ignores"
+          "ids": [
+            "V9"
+          ],
+          "touches": "lasr-rs refuses the flag on summarise, which lasR ignores",
+          "fields": [
+            "/0/summary"
+          ]
         }
       ]
     },
@@ -1872,12 +2277,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "reader_keep_every_nth",
@@ -1891,12 +2291,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "reader_keep_every_nth_query",
@@ -1912,12 +2307,23 @@
       },
       "deviations": [
         {
-          "id": "V42",
-          "touches": "the points kept, 1,730 in lasR, 1,745 by record number in each file"
-        },
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
+          "ids": [
+            "V42"
+          ],
+          "touches": "the points kept, 1,730 in lasR, 1,745 by record number in each file",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/nwithheld",
+            "/0/summary/nsynthetic",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density",
+            "/0/summary/metrics/count/0"
+          ]
         }
       ]
     },
@@ -1933,12 +2339,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "remove_attribute",
@@ -1954,8 +2355,16 @@
       },
       "deviations": [
         {
-          "id": "V25",
-          "touches": "the WKT record (LASF_Projection 2112) lasR adds to the written file"
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "example_no_intensity.las#records",
+            "example_no_intensity.las#header:global_encoding",
+            "example_no_intensity.las#header:number_of_vlrs",
+            "example_no_intensity.las#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -1973,24 +2382,63 @@
       },
       "deviations": [
         {
-          "id": "V17",
-          "touches": "every flag removed, so the file is written as LAS 1.2 of format 1, while lasr-rs keeps format 6"
+          "ids": [
+            "V17",
+            "V47"
+          ],
+          "touches": "every flag removed, so lasR writes LAS 1.2 of format 1, while lasr-rs keeps format 6 and its flags",
+          "fields": [
+            "pdrf6_no_withheld.las#header",
+            "pdrf6_no_withheld.las#points",
+            "pdrf6_no_withheld.las#attribute:Synthetic",
+            "pdrf6_no_withheld.las#attribute:Keypoint",
+            "pdrf6_no_withheld.las#attribute:Overlap",
+            "pdrf6_no_withheld.las#attribute:ScannerChannel",
+            "pdrf6_no_withheld.las#attribute:ScanDirectionFlag",
+            "pdrf6_no_withheld.las#attribute:EdgeOfFlightline",
+            "pdrf6_no_withheld.las#attribute:ScanAngle"
+          ]
         },
         {
-          "id": "V29",
-          "touches": "ReturnNumber and NumberOfReturns"
+          "ids": [
+            "V29"
+          ],
+          "touches": "ReturnNumber and NumberOfReturns above 7",
+          "fields": [
+            "pdrf6_no_withheld.las#attribute:ReturnNumber",
+            "pdrf6_no_withheld.las#attribute:NumberOfReturns",
+            "pdrf6_no_withheld.las#points"
+          ]
         },
         {
-          "id": "V39",
-          "touches": "Classification of the 87 points whose class is 32 or more"
+          "ids": [
+            "V39"
+          ],
+          "touches": "Classification of the 87 points whose class is 32 or more",
+          "fields": [
+            "pdrf6_no_withheld.las#attribute:Classification",
+            "pdrf6_no_withheld.las#points"
+          ]
         },
         {
-          "id": "V15",
-          "touches": "PointSourceID"
+          "ids": [
+            "V15"
+          ],
+          "touches": "PointSourceID above 32767",
+          "fields": [
+            "pdrf6_no_withheld.las#attribute:PointSourceID",
+            "pdrf6_no_withheld.las#points"
+          ]
         },
         {
-          "id": "OQ-16",
-          "touches": "guid and file_source_id of the written header, which lasR sets to 0"
+          "ids": [
+            "OQ-16"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "pdrf6_no_withheld.las#header:guid",
+            "pdrf6_no_withheld.las#header:file_source_id"
+          ]
         }
       ]
     },
@@ -2008,8 +2456,16 @@
       },
       "deviations": [
         {
-          "id": "V25",
-          "touches": "the WKT record (LASF_Projection 2112) lasR adds to the written file"
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "example_removed.las#records",
+            "example_removed.las#header:global_encoding",
+            "example_removed.las#header:number_of_vlrs",
+            "example_removed.las#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -2027,16 +2483,35 @@
       },
       "deviations": [
         {
-          "id": "V29",
-          "touches": "ReturnNumber and NumberOfReturns above 7 of the written points"
+          "ids": [
+            "V29"
+          ],
+          "touches": "ReturnNumber and NumberOfReturns above 7",
+          "fields": [
+            "pdrf7_no_rgb.las#attribute:ReturnNumber",
+            "pdrf7_no_rgb.las#attribute:NumberOfReturns",
+            "pdrf7_no_rgb.las#points"
+          ]
         },
         {
-          "id": "V15",
-          "touches": "PointSourceID above 32767 of the written points"
+          "ids": [
+            "V15"
+          ],
+          "touches": "PointSourceID above 32767",
+          "fields": [
+            "pdrf7_no_rgb.las#attribute:PointSourceID",
+            "pdrf7_no_rgb.las#points"
+          ]
         },
         {
-          "id": "OQ-16",
-          "touches": "guid and file_source_id of the written header, which lasR sets to 0"
+          "ids": [
+            "OQ-16"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "pdrf7_no_rgb.las#header:guid",
+            "pdrf7_no_rgb.las#header:file_source_id"
+          ]
         }
       ]
     },
@@ -2054,16 +2529,16 @@
       },
       "deviations": [
         {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        },
-        {
-          "id": "OQ-19",
-          "touches": "the CRS records of the written file, a GDAL WKT record in lasR"
-        },
-        {
-          "id": "OQ-18",
-          "touches": "bit 4 of the global encoding of the written LAS 1.2 file"
+          "ids": [
+            "OQ-19"
+          ],
+          "touches": "the CRS records of the written file: GDAL's WKT record in lasR, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "example_2949.las#records",
+            "example_2949.las#header:global_encoding",
+            "example_2949.las#header:number_of_vlrs",
+            "example_2949.las#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -2081,16 +2556,25 @@
       },
       "deviations": [
         {
-          "id": "V37",
-          "touches": "the GeoTIFF keys of the source (26917) that lasR keeps beside the new WKT"
+          "ids": [
+            "V37"
+          ],
+          "touches": "the GeoTIFF keys of the source (26917) that lasR keeps beside the new WKT",
+          "fields": [
+            "example_2949.las#records"
+          ]
         },
         {
-          "id": "OQ-19",
-          "touches": "the CRS records of the written file"
-        },
-        {
-          "id": "OQ-18",
-          "touches": "bit 4 of the global encoding of the written LAS 1.2 file"
+          "ids": [
+            "OQ-19"
+          ],
+          "touches": "the CRS records of the written file, and with them bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "example_2949.las#records",
+            "example_2949.las#header:global_encoding",
+            "example_2949.las#header:number_of_vlrs",
+            "example_2949.las#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -2108,8 +2592,14 @@
       },
       "deviations": [
         {
-          "id": "V25",
-          "touches": "the WKT record of the written file, which lasR copies with a NUL added"
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR copies with a NUL added, and the offset to the point data",
+          "fields": [
+            "las14_26917.las#records",
+            "las14_26917.las#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -2125,12 +2615,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "stop_if_outside",
@@ -2146,12 +2631,15 @@
       },
       "deviations": [
         {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        },
-        {
-          "id": "OQ-15",
-          "touches": "area, which leaves out the stopped chunks"
+          "ids": [
+            "OQ-15"
+          ],
+          "touches": "area, which leaves out the stopped chunks",
+          "fields": [
+            "/0/summary/area",
+            "/0/summary/density",
+            "/0/summary/pulse_density"
+          ]
         }
       ]
     },
@@ -2170,8 +2658,13 @@
       },
       "deviations": [
         {
-          "id": "V18",
-          "touches": "lasR crashes, lasr-rs counts the points of bcts_2"
+          "ids": [
+            "V18"
+          ],
+          "touches": "lasR crashes, lasr-rs counts the points of bcts_2",
+          "fields": [
+            "result.json"
+          ]
         }
       ]
     },
@@ -2189,14 +2682,39 @@
       },
       "deviations": [
         {
-          "id": "V18",
-          "touches": "npoints and every field of the summary, 1,355,607 points in lasR, 823,945 in lasr-rs"
-        },
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
+          "ids": [
+            "V18"
+          ],
+          "touches": "the summary, 1,355,607 points in lasR, 823,945 in lasr-rs",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/nwithheld",
+            "/0/summary/nsynthetic",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density",
+            "/0/summary/area"
+          ]
         }
       ]
+    },
+    {
+      "id": "stop_if_streaming_first_kept",
+      "file": "tests/corpus/stop_if_streaming_first_kept.json",
+      "handwritten": false,
+      "description": "stop_if_outside before the reader in a pipeline that streams, with a box that meets the first chunk only: the run completes.",
+      "covers": "stop_if in streaming mode (EN-47, V18)",
+      "shows": "531,662 points, those of bcts_1: the first chunk is read, and the stopped chunks after it read nothing; with the first chunk stopped, lasR crashes (stop_if_streaming)",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
     },
     {
       "id": "stop_if_streaming_rasterize",
@@ -2213,8 +2731,13 @@
       },
       "deviations": [
         {
-          "id": "V18",
-          "touches": "lasR crashes, lasr-rs writes the raster of bcts_2 and no file for the others"
+          "ids": [
+            "V18"
+          ],
+          "touches": "lasR crashes, lasr-rs writes the raster of bcts_2 and no file for the others",
+          "fields": [
+            "result.json"
+          ]
         }
       ]
     },
@@ -2232,16 +2755,25 @@
       },
       "deviations": [
         {
-          "id": "V26",
-          "touches": "z_mode, i_mode and c_mode where values tie"
+          "ids": [
+            "V26"
+          ],
+          "touches": "z_mode, i_mode and c_mode where values tie",
+          "fields": [
+            "/0/summary/metrics/z_mode",
+            "/0/summary/metrics/i_mode",
+            "/0/summary/metrics/c_mode"
+          ]
         },
         {
-          "id": "V44",
-          "touches": "z_skew and z_kurt beyond a relative 1e-5"
-        },
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
+          "ids": [
+            "V44"
+          ],
+          "touches": "z_skew and z_kurt, which a test compares with the moments computed in 64 bits",
+          "fields": [
+            "/0/summary/metrics/z_skew",
+            "/0/summary/metrics/z_kurt"
+          ]
         }
       ]
     },
@@ -2257,12 +2789,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "summarise_bcts_directory",
@@ -2278,12 +2805,15 @@
       },
       "deviations": [
         {
-          "id": "V19",
-          "touches": "the last bits of area, density and pulse_density"
-        },
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
+          "ids": [
+            "V19"
+          ],
+          "touches": "the last bits of area, density and pulse_density, within the tolerance of result.json",
+          "fields": [
+            "/0/summary/area",
+            "/0/summary/density",
+            "/0/summary/pulse_density"
+          ]
         }
       ]
     },
@@ -2313,12 +2843,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "summarise_copc",
@@ -2326,6 +2851,20 @@
       "handwritten": false,
       "description": "summarise on example.copc.laz, a COPC file read whole.",
       "covers": "COPC source as one chunk (V12), summarise (ST-3)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "summarise_copc_buffer",
+      "file": "tests/corpus/summarise_copc_buffer.json",
+      "handwritten": false,
+      "description": "summarise with metrics on the synthetic COPC file cut into 16 m chunks with a buffer of 2 m: an octree source with a buffer.",
+      "covers": "buffers on a COPC source (EN-15, DM-23, IO-34)",
       "shows": "",
       "golden": true,
       "golden_stdout": false,
@@ -2362,8 +2901,23 @@
       },
       "deviations": [
         {
-          "id": "V13",
-          "touches": "the 17 points of each tile in the closed box of the other, counted twice: npoints and the other fields"
+          "ids": [
+            "V13"
+          ],
+          "touches": "the 17 points of each tile in the closed box of the other, counted twice",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/nwithheld",
+            "/0/summary/nsynthetic",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density",
+            "/0/summary/metrics/count"
+          ]
         }
       ]
     },
@@ -2381,8 +2935,23 @@
       },
       "deviations": [
         {
-          "id": "V13",
-          "touches": "the 9 points on x = 1100, counted twice: npoints and the other fields"
+          "ids": [
+            "V13"
+          ],
+          "touches": "the 9 points on x = 1100, counted twice",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/nwithheld",
+            "/0/summary/nsynthetic",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density",
+            "/0/summary/metrics/count"
+          ]
         }
       ]
     },
@@ -2400,12 +2969,77 @@
       },
       "deviations": [
         {
-          "id": "V28",
-          "touches": "the 7 points outside boundsConforming, not counted by lasR: npoints and the other fields"
+          "ids": [
+            "V28"
+          ],
+          "touches": "the 7 points outside boundsConforming, not counted by lasR",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/nwithheld",
+            "/0/summary/nsynthetic",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "summarise_ept_buffer",
+      "file": "tests/corpus/summarise_ept_buffer.json",
+      "handwritten": false,
+      "description": "summarise with metrics on ept-test-multi cut into 100 m chunks with a buffer of 10 m: an octree source with a buffer.",
+      "covers": "buffers on an EPT source (EN-15, DM-23, IO-39)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V1"
+          ],
+          "touches": "13 points on chunk lines counted twice",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/nwithheld",
+            "/0/summary/nsynthetic",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density",
+            "/0/summary/metrics/count",
+            "/0/summary/metrics/z_max"
+          ]
         },
         {
-          "id": "V32",
-          "touches": "crs.wkt of the summary"
+          "ids": [
+            "V28"
+          ],
+          "touches": "7 points outside boundsConforming, not counted by lasR",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/nwithheld",
+            "/0/summary/nsynthetic",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density",
+            "/0/summary/metrics/count",
+            "/0/summary/metrics/z_max"
+          ]
         }
       ]
     },
@@ -2423,16 +3057,44 @@
       },
       "deviations": [
         {
-          "id": "V1",
-          "touches": "13 points on chunk lines counted twice"
+          "ids": [
+            "V1"
+          ],
+          "touches": "13 points on chunk lines counted twice",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/nwithheld",
+            "/0/summary/nsynthetic",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density",
+            "/0/summary/metrics/count",
+            "/0/summary/metrics/z_max"
+          ]
         },
         {
-          "id": "V28",
-          "touches": "7 points outside boundsConforming not counted"
-        },
-        {
-          "id": "V32",
-          "touches": "crs.wkt of the summary"
+          "ids": [
+            "V28"
+          ],
+          "touches": "7 points outside boundsConforming, not counted by lasR",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/nwithheld",
+            "/0/summary/nsynthetic",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density",
+            "/0/summary/metrics/count",
+            "/0/summary/metrics/z_max"
+          ]
         }
       ]
     },
@@ -2462,12 +3124,36 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
+    },
+    {
+      "id": "summarise_extrabytes_conditions",
+      "file": "tests/corpus/summarise_extrabytes_conditions.json",
+      "handwritten": false,
+      "description": "One summarise per extra-bytes attribute of extrabytes/all_types.las, each keeping the points above the median value of the attribute: the counts show whether scale and offset are applied as the options say.",
+      "covers": "extra-bytes values (DM-3), conditions on them (FX-1)",
+      "shows": "every attribute gives 50 points but those of type 7: unsigned 64-bit values above 2^63 are read as negative (t7_raw: 7, t7_scaled: 0, V46); t8_raw gives 49 because its median rounds to a value of the file",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "summarise_extrabytes_metrics",
+      "file": "tests/corpus/summarise_extrabytes_metrics.json",
+      "handwritten": false,
+      "description": "summarise with a metric on an extra-bytes attribute whose name holds an underscore: the name is split at its first underscore, so the attribute cannot be named in a metric.",
+      "covers": "metric names (FX-10) on extra-bytes attributes (DM-3)",
+      "shows": "",
+      "golden": false,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "error",
+        "message": "Invalid metric name"
+      },
+      "deviations": []
     },
     {
       "id": "summarise_filter_bins",
@@ -2481,12 +3167,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "summarise_formats",
@@ -2502,8 +3183,15 @@
       },
       "deviations": [
         {
-          "id": "V29",
-          "touches": "npoints_per_return and the metric r_max of the files of formats 6 to 10"
+          "ids": [
+            "V29"
+          ],
+          "touches": "npoints_per_return and the metric r_max of the files of formats 6 to 10",
+          "fields": [
+            "/0/summary/npoints_per_return",
+            "/0/summary/metrics/r_max",
+            "/0/summary/metrics/n_max"
+          ]
         }
       ]
     },
@@ -2521,12 +3209,24 @@
       },
       "deviations": [
         {
-          "id": "V1",
-          "touches": "102 points on chunk lines counted twice: npoints, the other fields and the metrics"
-        },
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
+          "ids": [
+            "V1"
+          ],
+          "touches": "102 points on chunk lines counted twice",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/nwithheld",
+            "/0/summary/nsynthetic",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density",
+            "/0/summary/metrics/count",
+            "/0/summary/metrics/z_max"
+          ]
         }
       ]
     },
@@ -2556,12 +3256,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "summarise_metrics_buffer_only",
@@ -2577,12 +3272,14 @@
       },
       "deviations": [
         {
-          "id": "V36",
-          "touches": "the second value of each metric, -9999 in lasR, while lasr-rs gives no value for a chunk without core points"
-        },
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
+          "ids": [
+            "V36"
+          ],
+          "touches": "the second value of each metric, -9999 in lasR, while lasr-rs gives no value for a chunk without core points",
+          "fields": [
+            "/0/summary/metrics/count",
+            "/0/summary/metrics/z_max"
+          ]
         }
       ]
     },
@@ -2600,12 +3297,15 @@
       },
       "deviations": [
         {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        },
-        {
-          "id": "OQ-15",
-          "touches": "area, which counts the chunks emptied by the filter"
+          "ids": [
+            "OQ-15"
+          ],
+          "touches": "area, which counts the chunks emptied by the filter",
+          "fields": [
+            "/0/summary/area",
+            "/0/summary/density",
+            "/0/summary/pulse_density"
+          ]
         }
       ]
     },
@@ -2637,12 +3337,33 @@
       },
       "deviations": [
         {
-          "id": "V13",
-          "touches": "the points of the other files inside the box of each chunk, counted by it: npoints, the other fields and the metrics"
+          "ids": [
+            "V13"
+          ],
+          "touches": "the points of the other files inside the box of each chunk, counted by it",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/nwithheld",
+            "/0/summary/nsynthetic",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density",
+            "/0/summary/metrics/count",
+            "/0/summary/metrics/i_max"
+          ]
         },
         {
-          "id": "V29",
-          "touches": "npoints_per_return above 7"
+          "ids": [
+            "V29"
+          ],
+          "touches": "npoints_per_return above 7",
+          "fields": [
+            "/0/summary/npoints_per_return"
+          ]
         }
       ]
     },
@@ -2660,17 +3381,44 @@
       },
       "deviations": [
         {
-          "id": "V35",
+          "ids": [
+            "V35"
+          ],
           "touches": "bcts_4_strip.las, a file of 0 points that lasr-rs does not write, and the result that lists it",
-          "file": "bcts_4_strip.las"
+          "fields": [
+            "bcts_4_strip.las",
+            "/0/write_las"
+          ]
         },
         {
-          "id": "V25",
-          "touches": "the WKT record (LASF_Projection 2112) lasR adds to the written file"
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "bcts_3_strip.las#records",
+            "bcts_3_strip.las#header:global_encoding",
+            "bcts_3_strip.las#header:number_of_vlrs",
+            "bcts_3_strip.las#header:offset_to_point_data",
+            "bcts_4_strip.las#records",
+            "bcts_4_strip.las#header:global_encoding",
+            "bcts_4_strip.las#header:number_of_vlrs",
+            "bcts_4_strip.las#header:offset_to_point_data"
+          ]
         },
         {
-          "id": "OQ-17",
-          "touches": "the liblas 2112 record lasR copies beside its own WKT record"
+          "ids": [
+            "OQ-17"
+          ],
+          "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
+          "fields": [
+            "bcts_3_strip.las#records",
+            "bcts_3_strip.las#header:number_of_vlrs",
+            "bcts_3_strip.las#header:offset_to_point_data",
+            "bcts_4_strip.las#records",
+            "bcts_4_strip.las#header:number_of_vlrs",
+            "bcts_4_strip.las#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -2688,16 +3436,37 @@
       },
       "deviations": [
         {
-          "id": "V16",
-          "touches": "the points written and the area, 113 points in lasR, 231 in the disc"
+          "ids": [
+            "V16"
+          ],
+          "touches": "the points written and the area, 113 points in lasR, 231 in the disc",
+          "fields": [
+            "megaplot_circle_edge.las#points",
+            "megaplot_circle_edge.las#header",
+            "/1/summary/npoints",
+            "/1/summary/nsingle",
+            "/1/summary/nwithheld",
+            "/1/summary/nsynthetic",
+            "/1/summary/npoints_per_return",
+            "/1/summary/npoints_per_class",
+            "/1/summary/z_histogram",
+            "/1/summary/i_histogram",
+            "/1/summary/density",
+            "/1/summary/pulse_density",
+            "/1/summary/area"
+          ]
         },
         {
-          "id": "V25",
-          "touches": "the WKT record (LASF_Projection 2112) lasR adds to the written file"
-        },
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "megaplot_circle_edge.las#records",
+            "megaplot_circle_edge.las#header:global_encoding",
+            "megaplot_circle_edge.las#header:number_of_vlrs",
+            "megaplot_circle_edge.las#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -2715,12 +3484,24 @@
       },
       "deviations": [
         {
-          "id": "V25",
-          "touches": "the WKT record of the written file, which lasR copies with a NUL added"
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR copies with a NUL added, and the offset to the point data",
+          "fields": [
+            "copc_circle.las#records",
+            "copc_circle.las#header:offset_to_point_data"
+          ]
         },
         {
-          "id": "OQ-16",
-          "touches": "guid and file_source_id of the written header, which lasR sets to 0"
+          "ids": [
+            "OQ-16"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "copc_circle.las#header:guid",
+            "copc_circle.las#header:file_source_id"
+          ]
         }
       ]
     },
@@ -2738,12 +3519,28 @@
       },
       "deviations": [
         {
-          "id": "V13",
-          "touches": "the points of the other tile inside the closed box, written in both files (121 each)"
+          "ids": [
+            "V13"
+          ],
+          "touches": "the points of the other tile inside the closed box, written in both files (121 each)",
+          "fields": [
+            "east_core.las#points",
+            "east_core.las#header",
+            "west_core.las#points",
+            "west_core.las#header"
+          ]
         },
         {
-          "id": "OQ-16",
-          "touches": "guid and file_source_id of the written header, which lasR sets to 0"
+          "ids": [
+            "OQ-16"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "east_core.las#header:guid",
+            "east_core.las#header:file_source_id",
+            "west_core.las#header:guid",
+            "west_core.las#header:file_source_id"
+          ]
         }
       ]
     },
@@ -2761,16 +3558,35 @@
       },
       "deviations": [
         {
-          "id": "V2",
-          "touches": "the 73,403 points written instead of the 2,102 in the rectangle"
+          "ids": [
+            "V2"
+          ],
+          "touches": "the 73,403 points written instead of the 2,102 in the rectangle",
+          "fields": [
+            "ept_rectangle.las#points",
+            "ept_rectangle.las#header"
+          ]
         },
         {
-          "id": "V32",
-          "touches": "the WKT record"
+          "ids": [
+            "V32"
+          ],
+          "touches": "the WKT record, GDAL's from the code of srs in lasR, the probe tile's in lasr-rs",
+          "fields": [
+            "ept_rectangle.las#records",
+            "ept_rectangle.las#header:offset_to_point_data"
+          ]
         },
         {
-          "id": "OQ-17",
-          "touches": "the liblas 2112 record lasR copies beside its own WKT record"
+          "ids": [
+            "OQ-17"
+          ],
+          "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
+          "fields": [
+            "ept_rectangle.las#records",
+            "ept_rectangle.las#header:number_of_vlrs",
+            "ept_rectangle.las#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -2788,12 +3604,25 @@
       },
       "deviations": [
         {
-          "id": "V32",
-          "touches": "the WKT record"
+          "ids": [
+            "V32"
+          ],
+          "touches": "the WKT record, GDAL's from the code of srs in lasR, the probe tile's in lasr-rs",
+          "fields": [
+            "ept_whole.laz#records",
+            "ept_whole.laz#header:offset_to_point_data"
+          ]
         },
         {
-          "id": "OQ-17",
-          "touches": "the liblas 2112 record lasR copies beside its own WKT record"
+          "ids": [
+            "OQ-17"
+          ],
+          "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
+          "fields": [
+            "ept_whole.laz#records",
+            "ept_whole.laz#header:number_of_vlrs",
+            "ept_whole.laz#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -2809,12 +3638,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V41",
-          "touches": "crs.epsg of the summary, 32767 in lasR"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "write_las_filter",
@@ -2830,8 +3654,16 @@
       },
       "deviations": [
         {
-          "id": "V25",
-          "touches": "the WKT record (LASF_Projection 2112) lasR adds to the written file"
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "example_first.laz#records",
+            "example_first.laz#header:global_encoding",
+            "example_first.laz#header:number_of_vlrs",
+            "example_first.laz#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -2849,8 +3681,16 @@
       },
       "deviations": [
         {
-          "id": "OQ-16",
-          "touches": "guid and file_source_id of the written header, which lasR sets to 0"
+          "ids": [
+            "OQ-16"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "east_alone.las#header:guid",
+            "east_alone.las#header:file_source_id",
+            "west_alone.las#header:guid",
+            "west_alone.las#header:file_source_id"
+          ]
         }
       ]
     },
@@ -2868,8 +3708,16 @@
       },
       "deviations": [
         {
-          "id": "OQ-16",
-          "touches": "guid and file_source_id of the written header, which lasR sets to 0"
+          "ids": [
+            "OQ-16"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "east_buffered.las#header:guid",
+            "east_buffered.las#header:file_source_id",
+            "west_buffered.las#header:guid",
+            "west_buffered.las#header:file_source_id"
+          ]
         }
       ]
     },
@@ -2887,8 +3735,16 @@
       },
       "deviations": [
         {
-          "id": "V25",
-          "touches": "the WKT record (LASF_Projection 2112) lasR adds to the written file"
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "megaplot_circle.las#records",
+            "megaplot_circle.las#header:global_encoding",
+            "megaplot_circle.las#header:number_of_vlrs",
+            "megaplot_circle.las#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -2906,12 +3762,27 @@
       },
       "deviations": [
         {
-          "id": "V25",
-          "touches": "the WKT record (LASF_Projection 2112) lasR adds to the written file"
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "bcts_merged_buffer.laz#records",
+            "bcts_merged_buffer.laz#header:global_encoding",
+            "bcts_merged_buffer.laz#header:number_of_vlrs",
+            "bcts_merged_buffer.laz#header:offset_to_point_data"
+          ]
         },
         {
-          "id": "OQ-17",
-          "touches": "the liblas 2112 record lasR copies beside its own WKT record"
+          "ids": [
+            "OQ-17"
+          ],
+          "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
+          "fields": [
+            "bcts_merged_buffer.laz#records",
+            "bcts_merged_buffer.laz#header:number_of_vlrs",
+            "bcts_merged_buffer.laz#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -2929,16 +3800,37 @@
       },
       "deviations": [
         {
-          "id": "V1",
-          "touches": "the points on chunk lines, written twice"
+          "ids": [
+            "V1"
+          ],
+          "touches": "the points on chunk lines, written twice",
+          "fields": [
+            "bcts_merged_chunks.laz#points",
+            "bcts_merged_chunks.laz#header"
+          ]
         },
         {
-          "id": "V25",
-          "touches": "the WKT record (LASF_Projection 2112) lasR adds to the written file"
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "bcts_merged_chunks.laz#records",
+            "bcts_merged_chunks.laz#header:global_encoding",
+            "bcts_merged_chunks.laz#header:number_of_vlrs",
+            "bcts_merged_chunks.laz#header:offset_to_point_data"
+          ]
         },
         {
-          "id": "OQ-17",
-          "touches": "the liblas 2112 record lasR copies beside its own WKT record"
+          "ids": [
+            "OQ-17"
+          ],
+          "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
+          "fields": [
+            "bcts_merged_chunks.laz#records",
+            "bcts_merged_chunks.laz#header:number_of_vlrs",
+            "bcts_merged_chunks.laz#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -2956,12 +3848,27 @@
       },
       "deviations": [
         {
-          "id": "V25",
-          "touches": "the WKT record (LASF_Projection 2112) lasR adds to the written file"
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "bcts_merged.laz#records",
+            "bcts_merged.laz#header:global_encoding",
+            "bcts_merged.laz#header:number_of_vlrs",
+            "bcts_merged.laz#header:offset_to_point_data"
+          ]
         },
         {
-          "id": "OQ-17",
-          "touches": "the liblas 2112 record lasR copies beside its own WKT record"
+          "ids": [
+            "OQ-17"
+          ],
+          "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
+          "fields": [
+            "bcts_merged.laz#records",
+            "bcts_merged.laz#header:number_of_vlrs",
+            "bcts_merged.laz#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -2979,8 +3886,14 @@
       },
       "deviations": [
         {
-          "id": "V25",
-          "touches": "the WKT record of the written file, which lasR copies with a NUL added"
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR copies with a NUL added, and the offset to the point data",
+          "fields": [
+            "las14_pdrf6_copy.laz#records",
+            "las14_pdrf6_copy.laz#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -2998,16 +3911,64 @@
       },
       "deviations": [
         {
-          "id": "V1",
-          "touches": "the points on chunk lines, written in two files"
+          "ids": [
+            "V1"
+          ],
+          "touches": "the points on chunk lines, written in two files",
+          "fields": [
+            "bcts_1_3.laz#points",
+            "bcts_1_3.laz#header",
+            "bcts_2_2.laz#points",
+            "bcts_2_2.laz#header",
+            "bcts_3_1.laz#points",
+            "bcts_3_1.laz#header",
+            "bcts_4_0.laz#points",
+            "bcts_4_0.laz#header"
+          ]
         },
         {
-          "id": "V25",
-          "touches": "the WKT record (LASF_Projection 2112) lasR adds to the written file"
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "bcts_1_3.laz#records",
+            "bcts_1_3.laz#header:global_encoding",
+            "bcts_1_3.laz#header:number_of_vlrs",
+            "bcts_1_3.laz#header:offset_to_point_data",
+            "bcts_2_2.laz#records",
+            "bcts_2_2.laz#header:global_encoding",
+            "bcts_2_2.laz#header:number_of_vlrs",
+            "bcts_2_2.laz#header:offset_to_point_data",
+            "bcts_3_1.laz#records",
+            "bcts_3_1.laz#header:global_encoding",
+            "bcts_3_1.laz#header:number_of_vlrs",
+            "bcts_3_1.laz#header:offset_to_point_data",
+            "bcts_4_0.laz#records",
+            "bcts_4_0.laz#header:global_encoding",
+            "bcts_4_0.laz#header:number_of_vlrs",
+            "bcts_4_0.laz#header:offset_to_point_data"
+          ]
         },
         {
-          "id": "OQ-17",
-          "touches": "the liblas 2112 record lasR copies beside its own WKT record"
+          "ids": [
+            "OQ-17"
+          ],
+          "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
+          "fields": [
+            "bcts_1_3.laz#records",
+            "bcts_1_3.laz#header:number_of_vlrs",
+            "bcts_1_3.laz#header:offset_to_point_data",
+            "bcts_2_2.laz#records",
+            "bcts_2_2.laz#header:number_of_vlrs",
+            "bcts_2_2.laz#header:offset_to_point_data",
+            "bcts_3_1.laz#records",
+            "bcts_3_1.laz#header:number_of_vlrs",
+            "bcts_3_1.laz#header:offset_to_point_data",
+            "bcts_4_0.laz#records",
+            "bcts_4_0.laz#header:number_of_vlrs",
+            "bcts_4_0.laz#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -3025,12 +3986,27 @@
       },
       "deviations": [
         {
-          "id": "V25",
-          "touches": "the WKT record (LASF_Projection 2112) lasR adds to the written file"
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "bcts_4_high.las#records",
+            "bcts_4_high.las#header:global_encoding",
+            "bcts_4_high.las#header:number_of_vlrs",
+            "bcts_4_high.las#header:offset_to_point_data"
+          ]
         },
         {
-          "id": "OQ-17",
-          "touches": "the liblas 2112 record lasR copies beside its own WKT record"
+          "ids": [
+            "OQ-17"
+          ],
+          "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
+          "fields": [
+            "bcts_4_high.las#records",
+            "bcts_4_high.las#header:number_of_vlrs",
+            "bcts_4_high.las#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -3048,9 +4024,14 @@
       },
       "deviations": [
         {
-          "id": "V31",
+          "ids": [
+            "V31"
+          ],
           "touches": "lasr-rs fails before reading: format 6 needs a WKT and Example.las has only GeoTIFF keys",
-          "file": "Example.las"
+          "fields": [
+            "result.json",
+            "example_14_6.las"
+          ]
         }
       ]
     },
@@ -3066,12 +4047,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "hw_defaults_rasterize",
@@ -3101,8 +4077,16 @@
       },
       "deviations": [
         {
-          "id": "V25",
-          "touches": "the WKT record (LASF_Projection 2112) lasR adds to the written file"
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "example_defaults.las#records",
+            "example_defaults.las#header:global_encoding",
+            "example_defaults.las#header:number_of_vlrs",
+            "example_defaults.las#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -3118,12 +4102,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "hw_edit_attribute_defaults",
@@ -3137,12 +4116,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "hw_filter_as_string",
@@ -3156,12 +4130,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "hw_keep_attributes_algoname",
@@ -3177,8 +4146,16 @@
       },
       "deviations": [
         {
-          "id": "V25",
-          "touches": "the WKT record (LASF_Projection 2112) lasR adds to the written file"
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "example_keep.las#records",
+            "example_keep.las#header:global_encoding",
+            "example_keep.las#header:number_of_vlrs",
+            "example_keep.las#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -3194,12 +4171,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "hw_reader_circles_and_rectangles",
@@ -3215,8 +4187,24 @@
       },
       "deviations": [
         {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
+          "ids": [
+            "V45"
+          ],
+          "touches": "the two rectangles, which lasR tests as their inscribed circles: 249 and 516 points instead of 317 and 654",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/nwithheld",
+            "/0/summary/nsynthetic",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density",
+            "/0/summary/metrics/count/2",
+            "/0/summary/metrics/count/3"
+          ]
         }
       ]
     },
@@ -3232,12 +4220,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "hw_set_crs_epsg_only",
@@ -3251,12 +4234,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "id": "V30",
-          "touches": "crs.wkt of the summary, which lasR makes with GDAL from the EPSG code"
-        }
-      ]
+      "deviations": []
     }
   ]
 }

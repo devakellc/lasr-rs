@@ -3,7 +3,7 @@
   "_description": "No build_catalog, no uid, filter or output, no processing option but files and buffer: lasR builds the catalog from processing.files and takes every default.",
   "_covers": "EN-4, EN-5, EN-6 defaults (ncores, strategy, progress), summarise defaults",
   "_golden": "yes",
-  "_deviations": "V30: crs.wkt of the summary, which lasR makes with GDAL from the EPSG code",
+  "_deviations": "none",
   "processing": {
     "files": [
       "@TESTDATA@/lasr/Example.las"

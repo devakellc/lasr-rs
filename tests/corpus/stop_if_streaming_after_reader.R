@@ -10,9 +10,12 @@
 # or the coverage box given at parse time before any; bcts_1 counts whole in
 # that coverage box, bcts_3 and bcts_4 fall outside the box of bcts_2 and
 # count as buffer (V18)
-# Deviations: V18: npoints and every field of the summary, 1,355,607 points in
-# lasR, 823,945 in lasr-rs; V30: crs.wkt of the summary, which lasR makes with
-# GDAL from the EPSG code
+# Deviations: V18: the summary, 1,355,607 points in lasR, 823,945 in lasr-rs
+# [/0/summary/npoints, /0/summary/nsingle, /0/summary/nwithheld,
+# /0/summary/nsynthetic, /0/summary/npoints_per_return,
+# /0/summary/npoints_per_class, /0/summary/z_histogram,
+# /0/summary/i_histogram, /0/summary/density, /0/summary/pulse_density,
+# /0/summary/area]
 pipeline <- reader() + stop_if_outside(885100, 629450, 885150, 629500) +
   summarise()
 on <- large("lasr", "bcts", paste0("bcts_", 1:4, ".laz"))

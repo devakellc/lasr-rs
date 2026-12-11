@@ -2,8 +2,7 @@
 #
 # Covers: header defects (IO-24, V27, V28), errors without a crash (EN-42)
 # Golden: yes
-# Deviations: V30: crs.wkt of the summary, which lasR makes with GDAL from the
-# EPSG code
+# Deviations: none
 pipeline <- reader() + summarise()
 on <- fixture("synthetic", "defects", "vlr_count_too_large.las")
 with <- list(ncores = sequential())

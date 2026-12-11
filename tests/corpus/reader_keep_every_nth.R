@@ -6,8 +6,7 @@
 # Shows: 404,905 points, the sum over the files of floor(n / 7): each chunk
 # reads its own file first, so counting along the stream and counting per file
 # keep the same points
-# Deviations: V30: crs.wkt of the summary, which lasR makes with GDAL from the
-# EPSG code
+# Deviations: none
 pipeline <- reader(filter = "-keep_every_nth 7") + summarise()
 on <- large("lasr", "bcts", paste0("bcts_", 1:4, ".laz"))
 with <- list(ncores = concurrent_points(2), buffer = 10)

@@ -3,8 +3,7 @@
 #
 # Covers: nothing (8.1), streaming mode (EN-16, EN-27)
 # Golden: yes
-# Deviations: V30: crs.wkt of the summary, which lasR makes with GDAL from the
-# EPSG code
+# Deviations: none
 pipeline <- reader() + nothing(stream = TRUE) + summarise()
 on <- large("lasr", "bcts", paste0("bcts_", 1:4, ".laz"))
 with <- list(ncores = concurrent_points(2))

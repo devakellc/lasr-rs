@@ -2,7 +2,8 @@
 #
 # Covers: reader flags (FX-7)
 # Golden: yes
-# Deviations: V29: npoints_per_return above 7
+# Deviations: V29: return numbers above 7, read as 6 or 7
+# [/0/summary/npoints_per_return]
 pipeline <- reader(filter = "-drop_overlap") + summarise(zwbin = 10, iwbin = 1000)
 on <- fixture("synthetic", "formats", "las1.4_pdrf6.las")
 with <- list(ncores = sequential())
