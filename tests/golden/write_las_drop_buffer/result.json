@@ -1,0 +1,8 @@
+[
+  {
+    "write_las": [
+      "@OUT@/west_core.las",
+      "@OUT@/east_core.las"
+    ]
+  }
+]

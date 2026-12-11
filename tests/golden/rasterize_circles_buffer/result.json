@@ -1,0 +1,7 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/megaplot_circles.tif"
+    ]
+  }
+]

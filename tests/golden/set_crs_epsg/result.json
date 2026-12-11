@@ -1,0 +1,74 @@
+[
+  {
+    "write_las": [
+      "@OUT@/example_2949.las"
+    ]
+  },
+  {
+    "summary": {
+      "area": 15.198160997447289,
+      "crs": {
+        "epsg": 2949,
+        "wkt": "PROJCRS[\"NAD83(CSRS) / MTM zone 7\",BASEGEOGCRS[\"NAD83(CSRS)\",DATUM[\"NAD83 Canadian Spatial Reference System\",ELLIPSOID[\"GRS 1980\",6378137,298.257222101,LENGTHUNIT[\"metre\",1]]],PRIMEM[\"Greenwich\",0,ANGLEUNIT[\"degree\",0.0174532925199433]],ID[\"EPSG\",4617]],CONVERSION[\"MTM zone 7\",METHOD[\"Transverse Mercator\",ID[\"EPSG\",9807]],PARAMETER[\"Latitude of natural origin\",0,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8801]],PARAMETER[\"Longitude of natural origin\",-70.5,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8802]],PARAMETER[\"Scale factor at natural origin\",0.9999,SCALEUNIT[\"unity\",1],ID[\"EPSG\",8805]],PARAMETER[\"False easting\",304800,LENGTHUNIT[\"metre\",1],ID[\"EPSG\",8806]],PARAMETER[\"False northing\",0,LENGTHUNIT[\"metre\",1],ID[\"EPSG\",8807]]],CS[Cartesian,2],AXIS[\"easting (E(X))\",east,ORDER[1],LENGTHUNIT[\"metre\",1]],AXIS[\"northing (N(Y))\",north,ORDER[2],LENGTHUNIT[\"metre\",1]],USAGE[SCOPE[\"Engineering survey, topographic mapping.\"],AREA[\"Canada - Quebec - between 72°W and 69°W.\"],BBOX[45.01,-72,61.8,-69]],ID[\"EPSG\",2949]]"
+      },
+      "density": 1.9739230295717263,
+      "i_histogram": [
+        {
+          "bin": 0,
+          "count": 3
+        },
+        {
+          "bin": 1,
+          "count": 22
+        },
+        {
+          "bin": 2,
+          "count": 5
+        }
+      ],
+      "npoints": 30,
+      "npoints_per_class": [
+        [
+          1,
+          27
+        ],
+        [
+          2,
+          3
+        ]
+      ],
+      "npoints_per_return": [
+        [
+          1,
+          26
+        ],
+        [
+          2,
+          4
+        ]
+      ],
+      "nsingle": 24,
+      "nsynthetic": 0,
+      "nwithheld": 0,
+      "pulse_density": 1.710733292295496,
+      "z_histogram": [
+        {
+          "bin": 486,
+          "count": 1
+        },
+        {
+          "bin": 487,
+          "count": 17
+        },
+        {
+          "bin": 488,
+          "count": 8
+        },
+        {
+          "bin": 489,
+          "count": 4
+        }
+      ]
+    }
+  }
+]

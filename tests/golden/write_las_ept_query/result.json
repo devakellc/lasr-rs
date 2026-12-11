@@ -1,0 +1,7 @@
+[
+  {
+    "write_las": [
+      "@OUT@/ept_rectangle.las"
+    ]
+  }
+]

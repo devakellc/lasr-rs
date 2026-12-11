@@ -1,0 +1,256 @@
+{
+  "source": "las14_pdrf6_copy.laz",
+  "size": 46728,
+  "sha256": "5d7997b8f4eac7e062fa591c9f469940a098e700e5f0b8d7f024233935e04f81",
+  "header": {
+    "version": "1.4",
+    "file_source_id": 0,
+    "global_encoding": 17,
+    "guid": "00000000000000000000000000000000",
+    "system_identifier": "",
+    "generating_software": "lasr with LASlib",
+    "creation_day": 12,
+    "creation_year": 2018,
+    "header_size": 375,
+    "offset_to_point_data": 44317,
+    "number_of_vlrs": 10,
+    "point_format_byte": 134,
+    "point_format": 6,
+    "compressed": true,
+    "point_record_length": 30,
+    "legacy_point_count": 0,
+    "legacy_points_by_return": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "scale": [
+      0.001,
+      0.001,
+      0.001
+    ],
+    "offset": [
+      487968.9,
+      5313450.5,
+      0.0
+    ],
+    "bounds": [
+      487805.976,
+      5313781.176,
+      680.724,
+      487842.961,
+      5313818.661,
+      697.797
+    ],
+    "start_of_waveform_data": 0,
+    "start_of_first_evlr": 0,
+    "number_of_evlrs": 0,
+    "point_count": 135,
+    "points_by_return": [
+      94,
+      32,
+      8,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "records": [
+    {
+      "kind": "vlr",
+      "user_id": "LeicaGeo",
+      "record_id": 1002,
+      "description": "MissionInfo",
+      "length": 22,
+      "sha256": "6c83d94322356ac42726b1d64909e9272d4e2c50969ef753524795aaf3d94773"
+    },
+    {
+      "kind": "vlr",
+      "user_id": "LeicaGeo",
+      "record_id": 1003,
+      "description": "UserInputs",
+      "length": 54,
+      "sha256": "b65fa05318f09d10939742bc41c93b58c082f8f5ddcbf8c19533e50af79ded49"
+    },
+    {
+      "kind": "vlr",
+      "user_id": "LeicaGeo",
+      "record_id": 1005,
+      "description": "IbrcInfo",
+      "length": 1536,
+      "sha256": "eb985ba4d7d2199ff2d7f96937b69920f5a68cb086557871415bfbed74152fc0"
+    },
+    {
+      "kind": "vlr",
+      "user_id": "LeicaGeo",
+      "record_id": 2001,
+      "description": "PulseWidthTable",
+      "length": 32,
+      "sha256": "f8c512ac4b41f02c3fb4f35c6a58ba58f6cfda1bf8655d73f995630c95d207fb"
+    },
+    {
+      "kind": "vlr",
+      "user_id": "LeicaGeo",
+      "record_id": 1008,
+      "description": "IntScaleAndOffset",
+      "length": 64,
+      "sha256": "7559012cb25316ff8189a650a4682019422044477245151fd48f7ec8d18536b9"
+    },
+    {
+      "kind": "vlr",
+      "user_id": "LeicaGeo",
+      "record_id": 1009,
+      "description": "Number of bits for the intensit",
+      "length": 1,
+      "sha256": "beead77994cf573341ec17b58bbf7eb34d2711c993c1d976b128b3188dc1829a"
+    },
+    {
+      "kind": "vlr",
+      "user_id": "LeicaGeo",
+      "record_id": 1001,
+      "description": "Intensity Histogram",
+      "length": 20480,
+      "sha256": "ba4e44e4615b56c33da4e006f9d3f0c371d7e43d1d522c417d31bbb30661382b"
+    },
+    {
+      "kind": "vlr",
+      "user_id": "LeicaGeo",
+      "record_id": 1101,
+      "description": "Corrected Intensity Histogram",
+      "length": 20480,
+      "sha256": "ba4e44e4615b56c33da4e006f9d3f0c371d7e43d1d522c417d31bbb30661382b"
+    },
+    {
+      "kind": "vlr",
+      "user_id": "LASF_Projection",
+      "record_id": 2112,
+      "description": "by LAStools of rapidlasso GmbH",
+      "length": 693,
+      "sha256": "0f45754b07746876fc5d7c9f653967c999834d9d85b5a513cfa91542bdc78071"
+    },
+    {
+      "kind": "vlr",
+      "user_id": "laszip encoded",
+      "record_id": 22204,
+      "description": "by laszip of LAStools (261023)",
+      "length": 40,
+      "sha256": "c902588949d3fda2c5679fee30bae52784b9c1d7e92f3f7d4ef6a074facc6d3d"
+    }
+  ],
+  "points": {
+    "count": 135,
+    "extra_bytes_per_record": 0,
+    "bounds": [
+      487805.976,
+      5313781.176,
+      680.724,
+      487842.961,
+      5313818.661,
+      697.797
+    ],
+    "attributes": {
+      "Classification": {
+        "sum": 2965,
+        "min": 1,
+        "max": 143
+      },
+      "EdgeOfFlightline": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "Intensity": {
+        "sum": 3726178,
+        "min": 155,
+        "max": 65535
+      },
+      "Keypoint": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "NumberOfReturns": {
+        "sum": 268,
+        "min": 1,
+        "max": 5
+      },
+      "Overlap": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "PointSourceID": {
+        "sum": 14580,
+        "min": 108,
+        "max": 108
+      },
+      "ReturnNumber": {
+        "sum": 186,
+        "min": 1,
+        "max": 4
+      },
+      "ScanAngle": {
+        "sum": -303792,
+        "min": -2526,
+        "max": -1941
+      },
+      "ScanDirectionFlag": {
+        "sum": 70,
+        "min": 0,
+        "max": 1
+      },
+      "ScannerChannel": {
+        "sum": 76,
+        "min": 0,
+        "max": 1
+      },
+      "Synthetic": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "UserData": {
+        "sum": 76,
+        "min": 0,
+        "max": 1
+      },
+      "Withheld": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "X": {
+        "sum": -19617430,
+        "min": -162924,
+        "max": -125939
+      },
+      "Y": {
+        "sum": 47446845,
+        "min": 330676,
+        "max": 368161
+      },
+      "Z": {
+        "sum": 93067351,
+        "min": 680724,
+        "max": 697797
+      },
+      "gpstime": {
+        "sum": 25575213164.205643,
+        "min": 189446023.0586853,
+        "max": 189446023.78854418
+      }
+    },
+    "records_sha256_sorted": "62d569be46a7406d5985c443fefdecc5f31f0da5c05c8f28a99cea161e0259bd"
+  }
+}

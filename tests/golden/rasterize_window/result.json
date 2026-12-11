@@ -1,0 +1,7 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/topo_window.tif"
+    ]
+  }
+]

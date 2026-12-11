@@ -1,0 +1,161 @@
+{
+  "source": "example_no_intensity.las",
+  "size": 2429,
+  "sha256": "e420d4ed74592db985e42af9cec92aba62d4a2d2a32f074152155941b84193dd",
+  "header": {
+    "version": "1.2",
+    "file_source_id": 0,
+    "global_encoding": 16,
+    "guid": "00000000000000000000000000000000",
+    "system_identifier": "",
+    "generating_software": "lasr with LASlib",
+    "creation_day": 343,
+    "creation_year": 2011,
+    "header_size": 227,
+    "offset_to_point_data": 1589,
+    "number_of_vlrs": 2,
+    "point_format_byte": 1,
+    "point_format": 1,
+    "compressed": false,
+    "point_record_length": 28,
+    "legacy_point_count": 30,
+    "legacy_points_by_return": [
+      26,
+      4,
+      0,
+      0,
+      0
+    ],
+    "scale": [
+      0.001,
+      0.001,
+      0.001
+    ],
+    "offset": [
+      600000.0,
+      6500000.0,
+      -0.0
+    ],
+    "bounds": [
+      339002.88899999997,
+      5248000.001,
+      973.145,
+      339015.11600000004,
+      5248001.244,
+      978.345
+    ]
+  },
+  "records": [
+    {
+      "kind": "vlr",
+      "user_id": "LASF_Projection",
+      "record_id": 34735,
+      "description": "by LAStools of rapidlasso GmbH",
+      "length": 40,
+      "sha256": "229846657cdbbe0b001a1fee063ac2cd6b257ce84b1341e20b632b54d4f55337"
+    },
+    {
+      "kind": "vlr",
+      "user_id": "LASF_Projection",
+      "record_id": 2112,
+      "description": "by LAStools of rapidlasso GmbH",
+      "length": 1214,
+      "sha256": "1dc648f32dc86e3565a4e814ef9dc1ba5d0e975bd55395c7606d2be6ec302e12"
+    }
+  ],
+  "points": {
+    "count": 30,
+    "extra_bytes_per_record": 0,
+    "bounds": [
+      339002.88899999997,
+      5248000.001,
+      973.145,
+      339015.11600000004,
+      5248001.244,
+      978.345
+    ],
+    "attributes": {
+      "Classification": {
+        "sum": 33,
+        "min": 1,
+        "max": 2
+      },
+      "EdgeOfFlightline": {
+        "sum": 6,
+        "min": 0,
+        "max": 1
+      },
+      "Intensity": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "Keypoint": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "NumberOfReturns": {
+        "sum": 36,
+        "min": 1,
+        "max": 2
+      },
+      "PointSourceID": {
+        "sum": 510,
+        "min": 17,
+        "max": 17
+      },
+      "ReturnNumber": {
+        "sum": 34,
+        "min": 1,
+        "max": 2
+      },
+      "ScanAngle": {
+        "sum": -650,
+        "min": -22,
+        "max": -21
+      },
+      "ScanDirectionFlag": {
+        "sum": 23,
+        "min": 0,
+        "max": 1
+      },
+      "Synthetic": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "UserData": {
+        "sum": 960,
+        "min": 32,
+        "max": 32
+      },
+      "Withheld": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "X": {
+        "sum": -7829758319,
+        "min": -260997111,
+        "max": -260984884
+      },
+      "Y": {
+        "sum": -37559989558,
+        "min": -1251999999,
+        "max": -1251998756
+      },
+      "Z": {
+        "sum": 29276972,
+        "min": 973145,
+        "max": 978345
+      },
+      "gpstime": {
+        "sum": 8080423.28877018,
+        "min": 269347.281418006,
+        "max": 269347.672878006
+      }
+    },
+    "records_sha256_sorted": "5e4b9f6481f4d2b0e4a5b8e063f0a73d06e9a0895ed4b08454419ddd31438912"
+  }
+}

@@ -1,0 +1,207 @@
+{
+  "source": "ept_rectangle.las",
+  "size": 2644670,
+  "sha256": "169d743498521daf06dcfb04ae1752af3623f9558d4c9ceef67896b0b740ab01",
+  "header": {
+    "version": "1.4",
+    "file_source_id": 0,
+    "global_encoding": 16,
+    "guid": "00000000000000000000000000000000",
+    "system_identifier": "",
+    "generating_software": "lasr with LASlib",
+    "creation_day": 100,
+    "creation_year": 2026,
+    "header_size": 375,
+    "offset_to_point_data": 2162,
+    "number_of_vlrs": 2,
+    "point_format_byte": 7,
+    "point_format": 7,
+    "compressed": false,
+    "point_record_length": 36,
+    "legacy_point_count": 0,
+    "legacy_points_by_return": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "scale": [
+      0.01,
+      0.01,
+      0.01
+    ],
+    "offset": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "bounds": [
+      273357.14,
+      5274357.14,
+      788.99,
+      273642.86,
+      5274642.850000001,
+      829.76
+    ],
+    "start_of_waveform_data": 0,
+    "start_of_first_evlr": 0,
+    "number_of_evlrs": 0,
+    "point_count": 73403,
+    "points_by_return": [
+      53538,
+      15828,
+      3569,
+      451,
+      16,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "records": [
+    {
+      "kind": "vlr",
+      "user_id": "LASF_Projection",
+      "record_id": 2112,
+      "description": "by LAStools of rapidlasso GmbH",
+      "length": 1038,
+      "sha256": "74dc579f30857209d7988e3ea0e5d3240e2721c2ad8b153d84df41acead7b6d6"
+    },
+    {
+      "kind": "vlr",
+      "user_id": "liblas",
+      "record_id": 2112,
+      "description": "OGR variant of OpenGIS WKT SRS",
+      "length": 641,
+      "sha256": "254fb126ce13bdfb5bfbf00585c43ed7144a35db1c0fe1f66c9278bf11c3f64d"
+    }
+  ],
+  "points": {
+    "count": 73403,
+    "extra_bytes_per_record": 0,
+    "bounds": [
+      273357.14,
+      5274357.14,
+      788.99,
+      273642.86,
+      5274642.850000001,
+      829.76
+    ],
+    "attributes": {
+      "B": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "Classification": {
+        "sum": 112738,
+        "min": 1,
+        "max": 9
+      },
+      "EdgeOfFlightline": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "G": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "Intensity": {
+        "sum": 63213441,
+        "min": 51,
+        "max": 2438
+      },
+      "Keypoint": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "NumberOfReturns": {
+        "sum": 134828,
+        "min": 1,
+        "max": 6
+      },
+      "Overlap": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "PointSourceID": {
+        "sum": 220209,
+        "min": 3,
+        "max": 3
+      },
+      "R": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "ReturnNumber": {
+        "sum": 97791,
+        "min": 1,
+        "max": 6
+      },
+      "ScanAngle": {
+        "sum": -28524947,
+        "min": -1000,
+        "max": 167
+      },
+      "ScanDirectionFlag": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "ScannerChannel": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "Synthetic": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "UserData": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "Withheld": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "X": {
+        "sum": 2007689431409,
+        "min": 27335714,
+        "max": 27364286
+      },
+      "Y": {
+        "sum": 38716380558558,
+        "min": 527435714,
+        "max": 527464285
+      },
+      "Z": {
+        "sum": 5938916540,
+        "min": 78899,
+        "max": 82976
+      },
+      "gpstime": {
+        "sum": 16175627009981.768,
+        "min": 220367380.8186882,
+        "max": 220367384.8800942
+      }
+    },
+    "records_sha256_sorted": "d62a676f78280e2ec5078e24733390df51588e4885d00fa0f34fe380671e0c3e"
+  }
+}

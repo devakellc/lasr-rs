@@ -1,0 +1,175 @@
+{
+  "source": "pdrf7_no_rgb.las",
+  "size": 3375,
+  "sha256": "51e18724164e87b0f66f4f5f78c75a6cae1ebe024aa933dd5ee52aa4393c28c2",
+  "header": {
+    "version": "1.4",
+    "file_source_id": 0,
+    "global_encoding": 1,
+    "guid": "00000000000000000000000000000000",
+    "system_identifier": "",
+    "generating_software": "lasr with LASlib",
+    "creation_day": 345,
+    "creation_year": 2026,
+    "header_size": 375,
+    "offset_to_point_data": 375,
+    "number_of_vlrs": 0,
+    "point_format_byte": 6,
+    "point_format": 6,
+    "compressed": false,
+    "point_record_length": 30,
+    "legacy_point_count": 0,
+    "legacy_points_by_return": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "scale": [
+      0.01,
+      0.01,
+      0.001
+    ],
+    "offset": [
+      400010.0,
+      3000010.0,
+      100.0
+    ],
+    "bounds": [
+      400000.03,
+      3000000.15,
+      95.014,
+      400020.0,
+      3000019.12,
+      119.588
+    ],
+    "start_of_waveform_data": 0,
+    "start_of_first_evlr": 0,
+    "number_of_evlrs": 0,
+    "point_count": 100,
+    "points_by_return": [
+      17,
+      20,
+      12,
+      7,
+      9,
+      23,
+      12,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "records": [],
+  "points": {
+    "count": 100,
+    "extra_bytes_per_record": 0,
+    "bounds": [
+      400000.03,
+      3000000.15,
+      95.014,
+      400020.0,
+      3000019.12,
+      119.588
+    ],
+    "attributes": {
+      "Classification": {
+        "sum": 12616,
+        "min": 0,
+        "max": 255
+      },
+      "EdgeOfFlightline": {
+        "sum": 48,
+        "min": 0,
+        "max": 1
+      },
+      "Intensity": {
+        "sum": 3119913,
+        "min": 0,
+        "max": 65535
+      },
+      "Keypoint": {
+        "sum": 49,
+        "min": 0,
+        "max": 1
+      },
+      "NumberOfReturns": {
+        "sum": 556,
+        "min": 1,
+        "max": 7
+      },
+      "Overlap": {
+        "sum": 44,
+        "min": 0,
+        "max": 1
+      },
+      "PointSourceID": {
+        "sum": 2420686,
+        "min": 0,
+        "max": 32767
+      },
+      "ReturnNumber": {
+        "sum": 388,
+        "min": 1,
+        "max": 7
+      },
+      "ScanAngle": {
+        "sum": 34692,
+        "min": -15000,
+        "max": 15000
+      },
+      "ScanDirectionFlag": {
+        "sum": 51,
+        "min": 0,
+        "max": 1
+      },
+      "ScannerChannel": {
+        "sum": 157,
+        "min": 0,
+        "max": 3
+      },
+      "Synthetic": {
+        "sum": 46,
+        "min": 0,
+        "max": 1
+      },
+      "UserData": {
+        "sum": 13523,
+        "min": 0,
+        "max": 255
+      },
+      "Withheld": {
+        "sum": 52,
+        "min": 0,
+        "max": 1
+      },
+      "X": {
+        "sum": 3656,
+        "min": -997,
+        "max": 1000
+      },
+      "Y": {
+        "sum": -21004,
+        "min": -985,
+        "max": 912
+      },
+      "Z": {
+        "sum": 730660,
+        "min": -4986,
+        "max": 19588
+      },
+      "gpstime": {
+        "sum": 30051564170.1049,
+        "min": 300017914.8534,
+        "max": 300985147.2667
+      }
+    },
+    "records_sha256_sorted": "ce726e5a1d5696d9dd829c5f8b8d2b71e89719b5c8c6d6a4fa4b6c94e20b115e"
+  }
+}

@@ -1,0 +1,7 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/mixedconifer_dsm.tif"
+    ]
+  }
+]

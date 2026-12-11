@@ -1,0 +1,7 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/bcts_metrics_5m.tif"
+    ]
+  }
+]

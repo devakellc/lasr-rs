@@ -1,0 +1,902 @@
+{
+  "comment": "Written by tools/reference/golden.py. Do not edit.",
+  "lasr_commit": "d106d8a45ef7ce8892963ab710b122f2995ecff4",
+  "image": "lasr-rs-reference:d106d8a4",
+  "versions": {
+    "lasr_commit": "d106d8a45ef7ce8892963ab710b122f2995ecff4",
+    "lasr_r_package": "0.23.0",
+    "pylasr_module_version": "0.17.4",
+    "pylasr_openmp": true,
+    "r": "R version 4.3.3 (2024-02-29)",
+    "rcpp": "1.0.12",
+    "gdal": "3.8.4",
+    "proj": "9.4.0",
+    "pdal": "2.9.0",
+    "lastools_commit": "c46290ec393c637d96508de5032681d40bb77672",
+    "python": "3.12.3",
+    "pybind11": "2.11.1-2",
+    "gcc": "13.3.0",
+    "ubuntu": "24.04.5 LTS (Noble Numbat)",
+    "ubuntu_snapshot": "20261201T000000Z"
+  },
+  "inputs": {
+    "@DATA@/lasr/Megaplot.las": {
+      "size": 2284841,
+      "sha256": "c8923ae09aa94d7e41032f66906fc8b0487f3d5739ab0bc846c33311267b79d4"
+    },
+    "@DATA@/lasr/Megaplot.lax": {
+      "size": 616,
+      "sha256": "066cf763a6c0096f2a88e04c1b42cd408ca68701ef351b86bddff855c6f92490"
+    },
+    "@DATA@/lasr/MixedConifer.las": {
+      "size": 1356219,
+      "sha256": "96b1ce893ca5d58c9ce68624b664877871297121b40a3a078fbc6e37484022da"
+    },
+    "@DATA@/lasr/MixedConifer.lax": {
+      "size": 1144,
+      "sha256": "80c39133842b7266a38b8650320a59c715883e49435db6983d45384b999a3b5e"
+    },
+    "@DATA@/lasr/Topography.las": {
+      "size": 2055581,
+      "sha256": "f29db39be955c2a1bf8533335c8d6f0cd43daba3b3148b05bc6b460bd1e0dbe7"
+    },
+    "@DATA@/lasr/Topography.lax": {
+      "size": 5056,
+      "sha256": "d4f7d5db44386a2e47dbb6d28e2ed572bd2ad4705c03eaa36a9f3a378997a9d6"
+    },
+    "@DATA@/lasr/bcts/bcts.vpc": {
+      "size": 19271,
+      "sha256": "40c57bfc2682876d9d7a680686c6ca72ce78f6746eae6759b41f7fc602081dca"
+    },
+    "@DATA@/lasr/bcts/bcts_1.lax": {
+      "size": 4396,
+      "sha256": "4802cdc41b9e4e9e303bd32eb246e8512c44b66718ee6532f419b4e4ebf0a814"
+    },
+    "@DATA@/lasr/bcts/bcts_1.laz": {
+      "size": 2227771,
+      "sha256": "626050b43123ca76f5ae15396ac58877cc04c80dd0377debe7df1de7350a9c8a"
+    },
+    "@DATA@/lasr/bcts/bcts_2.lax": {
+      "size": 5824,
+      "sha256": "9c846daeb487b706d13794ebfbc36ab7a10f4f93723df9b3e6aebae1fb3e2200"
+    },
+    "@DATA@/lasr/bcts/bcts_2.laz": {
+      "size": 3665273,
+      "sha256": "08c6e1037ee0f738e0f1fd9c9a7a4ac510bb296b3479201d60f4d04fb2ac6492"
+    },
+    "@DATA@/lasr/bcts/bcts_3.lax": {
+      "size": 6840,
+      "sha256": "a21945ba77680413b9b2f912ef90015b2bc4e594b8f40d823598cba0f2a6dd35"
+    },
+    "@DATA@/lasr/bcts/bcts_3.laz": {
+      "size": 3901708,
+      "sha256": "2b369ee0834b41fa7e4d5ea21dd5593536b9876f0698cbdfc8c042c6a60a4633"
+    },
+    "@DATA@/lasr/bcts/bcts_4.lax": {
+      "size": 5188,
+      "sha256": "e290beac7924fa05e80ba6d5b28c4677a17da946735791f0b60ae9f08141d671"
+    },
+    "@DATA@/lasr/bcts/bcts_4.laz": {
+      "size": 2582126,
+      "sha256": "1dcac15bb8bab80fabd0391edd94dc1a7142e800486de0aa4751d323e046ef31"
+    },
+    "@TESTDATA@/lasr/Example.las": {
+      "size": 1245,
+      "sha256": "245b87ae15ff9c5ef002b69da2dc44d9ca07cfa979b3db5b79d3afbdae7a0c0b"
+    },
+    "@TESTDATA@/lasr/Example.lax": {
+      "size": 104,
+      "sha256": "99795e744961eadc2d021d167526223249429069badf9d812f103703ded0366c"
+    },
+    "@TESTDATA@/lasr/Example.laz": {
+      "size": 849,
+      "sha256": "8905fab50dc5e280ab1356dd535a97af51ad0a871c6205973f26059f24415b1f"
+    },
+    "@TESTDATA@/lasr/ept-test-multi/ept-data/1-0-0-0.laz": {
+      "size": 93964,
+      "sha256": "f623242e40ad984702df87c138ed5f63163162d9bf23f2794e5148a3539dd016"
+    },
+    "@TESTDATA@/lasr/ept-test-multi/ept-data/1-0-1-0.laz": {
+      "size": 62426,
+      "sha256": "bf80a1358bc6657bbc3fb9159e068e51a686335e400173aebf4aa79ed7da6bef"
+    },
+    "@TESTDATA@/lasr/ept-test-multi/ept-data/1-1-0-0.laz": {
+      "size": 108398,
+      "sha256": "a612a0fe86244e426654d28a294ed5c8cbd8098e7151b88fb901c058f3d2e031"
+    },
+    "@TESTDATA@/lasr/ept-test-multi/ept-data/1-1-1-0.laz": {
+      "size": 126473,
+      "sha256": "720d198dff2b89801fccdad2df394a476b4d76d6c8a8677e66516fa6ea641bf4"
+    },
+    "@TESTDATA@/lasr/ept-test-multi/ept-hierarchy/0-0-0-0.json": {
+      "size": 73,
+      "sha256": "22e22f1f22fad5409ae469bcc53fb1c6102363510d1eac0454fec036bda546d2"
+    },
+    "@TESTDATA@/lasr/ept-test-multi/ept.json": {
+      "size": 1130,
+      "sha256": "0d68a82a13d799ea0e7485ea417499e3d8fdd4db903d69f5b2c715d80c68eeb8"
+    },
+    "@TESTDATA@/lasr/example.copc.laz": {
+      "size": 1974,
+      "sha256": "c03bce7436ed65f0eaa8c2f74cd24f73b5fcdacb2890b7e19b6e258748366fcf"
+    },
+    "@TESTDATA@/lasr/extra_byte.las": {
+      "size": 3101,
+      "sha256": "a437ac334bf50c6beb3e22d2cc19a116b4d036b9fe7dc91590b27007f1b36eac"
+    },
+    "@TESTDATA@/lasr/las14_pdrf6.laz": {
+      "size": 46728,
+      "sha256": "a0494843e2254b47abad050823be0d6a7d8cf19a55e24ff240bb162232aecaed"
+    },
+    "@TESTDATA@/lasr/nocrs.las": {
+      "size": 1151,
+      "sha256": "d18e02a7b5e8d78b6952d0b5ac0a5e018e2ecabecaadb8debef6c0c057d2c876"
+    },
+    "@TESTDATA@/synthetic/edges/tiles.vpc": {
+      "size": 1579,
+      "sha256": "1843da3ba63a235e4ec7d54efc90d61af626fc1641f11b06f75e494a6b020fa6"
+    },
+    "@TESTDATA@/synthetic/edges/tiles/east.las": {
+      "size": 3363,
+      "sha256": "57ce3be17c4a3417bcce54018af7d16f3b46771485c280496ff1600f2c61ad72"
+    },
+    "@TESTDATA@/synthetic/edges/tiles/west.las": {
+      "size": 3391,
+      "sha256": "7741525881d5d4917c937d0b52a11007689f2d957133ed58dd16573b341cae66"
+    },
+    "@TESTDATA@/synthetic/formats/las1.4_pdrf0.las": {
+      "size": 2375,
+      "sha256": "63f83b5ffa3b79027b025f37c8e422902628367f97de916b72874e14091cd9e2"
+    },
+    "@TESTDATA@/synthetic/formats/las1.4_pdrf1.las": {
+      "size": 3175,
+      "sha256": "90bd19ab315a8283f93812afde56b74c4c281df08927fa165292496d78826c72"
+    },
+    "@TESTDATA@/synthetic/formats/las1.4_pdrf10.las": {
+      "size": 7155,
+      "sha256": "f5c56832217e1f6fa900bf1e593e778edc055a401ea58bc0a5276d99c7401cc0"
+    },
+    "@TESTDATA@/synthetic/formats/las1.4_pdrf2.las": {
+      "size": 2975,
+      "sha256": "36428fe5144771ad3691e2072c2499b7f0e18414cb9866fbcd990e8346aa9e16"
+    },
+    "@TESTDATA@/synthetic/formats/las1.4_pdrf3.las": {
+      "size": 3775,
+      "sha256": "0b4cd1100131b2467f41c5b19e3ef66ca85409d761bf9b89804bc3814074ecf7"
+    },
+    "@TESTDATA@/synthetic/formats/las1.4_pdrf4.las": {
+      "size": 6155,
+      "sha256": "a20e8e493bbe6f4c13835713ac50341ffd8b6a22a30de2bd789fb3f05f0c2c96"
+    },
+    "@TESTDATA@/synthetic/formats/las1.4_pdrf5.las": {
+      "size": 6755,
+      "sha256": "3b91707ec15a8f74b6b1442e77acf3181494c4e5fce3d914a1d7f82b03630721"
+    },
+    "@TESTDATA@/synthetic/formats/las1.4_pdrf6.las": {
+      "size": 3375,
+      "sha256": "48c305d443259620b6ce19bdbbadd53e63c3a596e6ec8800174d722eefdb7e9d"
+    },
+    "@TESTDATA@/synthetic/formats/las1.4_pdrf7.las": {
+      "size": 3975,
+      "sha256": "90b26052ab1f4c3332e2c1acbcd7d5f3e11fd40785ce6fdf592454e963af7bc8"
+    },
+    "@TESTDATA@/synthetic/formats/las1.4_pdrf8.las": {
+      "size": 4175,
+      "sha256": "e2550e21f193d4f961bfedcc5187d59c0694e118437e6715719046d00db75c73"
+    },
+    "@TESTDATA@/synthetic/formats/las1.4_pdrf9.las": {
+      "size": 6355,
+      "sha256": "3e5bbe49b3249137a9b75783090445ccd798ed7e5dcd3aad3cbfd17b82704068"
+    },
+    "@TESTDATA@/synthetic/pdrf6/dataset.copc.laz": {
+      "size": 30630,
+      "sha256": "a80f8b71f8fd10a0181ba58de049634dd343f69fd892e95272050c878c2e9dbf"
+    },
+    "@TESTDATA@/synthetic/pdrf6/ept/ept-data/0-0-0-0.laz": {
+      "size": 2353,
+      "sha256": "71ec88bb3154ec0a795106d35199a864a96e46e83067ebe0c9cf7d30c3aa22af"
+    },
+    "@TESTDATA@/synthetic/pdrf6/ept/ept-data/1-0-0-0.laz": {
+      "size": 2890,
+      "sha256": "c231775b2de1ea30b303db822b41b4a3063783d5ec2b732b1a5dd47bf7005cd6"
+    },
+    "@TESTDATA@/synthetic/pdrf6/ept/ept-data/1-1-0-0.laz": {
+      "size": 2663,
+      "sha256": "67a0ec3684ed8dae7aac7078c4897b4794bbea7e6abec9a62e2e86264462dff7"
+    },
+    "@TESTDATA@/synthetic/pdrf6/ept/ept-data/2-1-0-0.laz": {
+      "size": 9152,
+      "sha256": "25e596ea5986647ce60121adbc62292e84ebc6ca6fae2db60e0bac443e46dbf3"
+    },
+    "@TESTDATA@/synthetic/pdrf6/ept/ept-data/2-1-0-1.laz": {
+      "size": 1992,
+      "sha256": "a58f93d58b8c530b6f5604ec689b43b24be8f344c05e157c72e897ad6d2d9485"
+    },
+    "@TESTDATA@/synthetic/pdrf6/ept/ept-data/2-1-1-0.laz": {
+      "size": 10738,
+      "sha256": "783ffea5159c9b07269c93c393e093cfc2f5d97828c9a049bc1263ea6c7b8e88"
+    },
+    "@TESTDATA@/synthetic/pdrf6/ept/ept-data/2-1-1-1.laz": {
+      "size": 2623,
+      "sha256": "9aa7826bd89d464647b5b18810530b2fdb9079745c5a8a28aad2f5a6e2b48e54"
+    },
+    "@TESTDATA@/synthetic/pdrf6/ept/ept-data/2-2-0-0.laz": {
+      "size": 9801,
+      "sha256": "47f57bdb4896f9b9f2ebd284605c89b78026cac15c01c7ddebcd39529cdedbff"
+    },
+    "@TESTDATA@/synthetic/pdrf6/ept/ept-data/2-2-0-1.laz": {
+      "size": 2520,
+      "sha256": "182381dbed49b7874636257ce4842ee9a87c8235e131b0feb5deef5ca3c0b098"
+    },
+    "@TESTDATA@/synthetic/pdrf6/ept/ept-data/2-2-1-0.laz": {
+      "size": 7974,
+      "sha256": "2723563243ffd0f0ec4688a0d0ed2d544a9d5817f0e606ec0aa483a189bafa22"
+    },
+    "@TESTDATA@/synthetic/pdrf6/ept/ept-hierarchy/0-0-0-0.json": {
+      "size": 123,
+      "sha256": "a65439aa51d0f6f6caecb1ee252a6dad1c3d72127a195f737f61f95e1721e387"
+    },
+    "@TESTDATA@/synthetic/pdrf6/ept/ept-hierarchy/1-1-0-0.json": {
+      "size": 73,
+      "sha256": "e56e271b18c670983ed72721ed124dfbf9b6b3e321c4c1cc442272b3d818d91f"
+    },
+    "@TESTDATA@/synthetic/pdrf6/ept/ept.json": {
+      "size": 2699,
+      "sha256": "ab948ce469017c04d5c84eed406f1634cd973f9de1911d618883f1384800ab51"
+    }
+  },
+  "cases": {
+    "add_attribute": {
+      "description": "add_extrabytes adds a scaled extra-bytes attribute, edit_attribute fills it, write_las writes it.",
+      "files": [
+        "result.json",
+        "example_extrabytes.las.json",
+        "example_extrabytes.las"
+      ],
+      "other_outputs": []
+    },
+    "add_rgb": {
+      "description": "add_rgb on a file of format 1, then write_las.",
+      "files": [
+        "result.json",
+        "example_rgb.las.json",
+        "example_rgb.las"
+      ],
+      "other_outputs": []
+    },
+    "add_rgb_existing": {
+      "description": "add_rgb on a file that has RGB already: nothing changes.",
+      "files": [
+        "result.json",
+        "pdrf7_rgb.las.json",
+        "pdrf7_rgb.las"
+      ],
+      "other_outputs": []
+    },
+    "edit_attribute": {
+      "description": "edit_attribute sets the class of the points above 820 m to 9.7.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "filter_delete_points": {
+      "description": "delete_points removes the ground points of Topography.las before summarise.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "keep_attributes": {
+      "description": "keep_attributes keeps X, Y, Z and two attributes.",
+      "files": [
+        "result.json",
+        "example_kept.las.json",
+        "example_kept.las"
+      ],
+      "other_outputs": []
+    },
+    "nothing_loop": {
+      "description": "nothing(loop = TRUE): the points are loaded and visited one by one.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "nothing_read": {
+      "description": "nothing(read = TRUE): the points are loaded and nothing is done.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "nothing_stream": {
+      "description": "nothing(stream = TRUE) on the four bcts tiles.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "processing_concurrent_files": {
+      "description": "summarise with metrics on the bcts tiles, two files at a time.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "processing_log_files": {
+      "description": "summarise on Example.las with progress, verbose, a log file, a profile file and a progress file.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": [
+        {
+          "path": "log.txt",
+          "size": 196
+        },
+        {
+          "path": "profile.json",
+          "size": 25
+        },
+        {
+          "path": "progress.txt",
+          "size": 3
+        }
+      ]
+    },
+    "processing_nested": {
+      "description": "rasterize one file per chunk on the bcts tiles with the nested strategy.",
+      "files": [
+        "result.json",
+        "bcts_1_mean.tif.json",
+        "bcts_1_mean.tif.f32",
+        "bcts_2_mean.tif.json",
+        "bcts_2_mean.tif.f32",
+        "bcts_3_mean.tif.json",
+        "bcts_3_mean.tif.f32",
+        "bcts_4_mean.tif.json",
+        "bcts_4_mean.tif.f32"
+      ],
+      "other_outputs": []
+    },
+    "processing_noprocess": {
+      "description": "summarise on the bcts tiles where the two middle tiles only serve as a buffer.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "rasterize_bcts_max_1m": {
+      "description": "rasterize max at 1 m on the four bcts tiles, merged into one GeoTIFF.",
+      "files": [
+        "result.json",
+        "bcts_max_1m.tif.json",
+        "bcts_max_1m.tif.f32"
+      ],
+      "other_outputs": []
+    },
+    "rasterize_circles_buffer": {
+      "description": "rasterize z_mean at 1 m on two circles of Megaplot.las with a buffer of 10 m, merged.",
+      "files": [
+        "result.json",
+        "megaplot_circles.tif.json",
+        "megaplot_circles.tif.f32"
+      ],
+      "other_outputs": []
+    },
+    "rasterize_default_value": {
+      "description": "rasterize z_mean of the ground points with default_value -1 on Topography.las.",
+      "files": [
+        "result.json",
+        "topo_ground_mean.tif.json",
+        "topo_ground_mean.tif.f32"
+      ],
+      "other_outputs": []
+    },
+    "rasterize_dsm": {
+      "description": "dsm() at 2 m on MixedConifer.las, lasR's alias of rasterize max.",
+      "files": [
+        "result.json",
+        "mixedconifer_dsm.tif.json",
+        "mixedconifer_dsm.tif.f32"
+      ],
+      "other_outputs": []
+    },
+    "rasterize_ept_per_chunk": {
+      "description": "rasterize one file per chunk on ept-test-multi: the chunk name of an EPT source.",
+      "files": [
+        "result.json",
+        "ept_max.tif.json",
+        "ept_max.tif.f32"
+      ],
+      "other_outputs": []
+    },
+    "rasterize_grid_chunks": {
+      "description": "rasterize z_mean at 7 m on the bcts tiles cut into 100 m chunks, buffer 0.",
+      "files": [
+        "result.json",
+        "bcts_grid_7m.tif.json",
+        "bcts_grid_7m.tif.f32"
+      ],
+      "other_outputs": []
+    },
+    "rasterize_metrics": {
+      "description": "rasterize at 5 m with metrics that do not stream, merged, on the bcts tiles.",
+      "files": [
+        "result.json",
+        "bcts_metrics_5m.tif.json",
+        "bcts_metrics_5m.tif.f32"
+      ],
+      "other_outputs": []
+    },
+    "rasterize_per_chunk": {
+      "description": "rasterize max at 5 m on the bcts tiles, one file per chunk.",
+      "files": [
+        "result.json",
+        "bcts_1_max.tif.json",
+        "bcts_1_max.tif.f32",
+        "bcts_2_max.tif.json",
+        "bcts_2_max.tif.f32",
+        "bcts_3_max.tif.json",
+        "bcts_3_max.tif.f32",
+        "bcts_4_max.tif.json",
+        "bcts_4_max.tif.f32"
+      ],
+      "other_outputs": []
+    },
+    "rasterize_per_chunk_empty": {
+      "description": "rasterize one file per chunk on the bcts tiles after a reader filter that leaves three of the four chunks without points.",
+      "files": [
+        "result.json",
+        "bcts_1_high.tif.json",
+        "bcts_1_high.tif.f32",
+        "bcts_2_high.tif.json",
+        "bcts_2_high.tif.f32",
+        "bcts_3_high.tif.json",
+        "bcts_3_high.tif.f32",
+        "bcts_4_high.tif.json",
+        "bcts_4_high.tif.f32"
+      ],
+      "other_outputs": []
+    },
+    "rasterize_streaming_metrics": {
+      "description": "rasterize at 5 m with the four metrics that stream, merged, on Topography.las.",
+      "files": [
+        "result.json",
+        "topo_5m.tif.json",
+        "topo_5m.tif.f32"
+      ],
+      "other_outputs": []
+    },
+    "rasterize_tags": {
+      "description": "rasterize with a name made of tags on the bcts tiles cut into 300 m chunks.",
+      "files": [
+        "result.json",
+        "count_885126_629157.tif.json",
+        "count_885126_629157.tif.f32",
+        "count_885126_629400.tif.json",
+        "count_885126_629400.tif.f32",
+        "count_885126_629700.tif.json",
+        "count_885126_629700.tif.f32",
+        "count_885126_630000.tif.json",
+        "count_885126_630000.tif.f32"
+      ],
+      "other_outputs": []
+    },
+    "rasterize_vrt": {
+      "description": "rasterize z_mean at 5 m on the bcts tiles into a VRT.",
+      "files": [
+        "result.json",
+        "bcts_1_bcts_mean.tif.json",
+        "bcts_1_bcts_mean.tif.f32",
+        "bcts_2_bcts_mean.tif.json",
+        "bcts_2_bcts_mean.tif.f32",
+        "bcts_3_bcts_mean.tif.json",
+        "bcts_3_bcts_mean.tif.f32",
+        "bcts_4_bcts_mean.tif.json",
+        "bcts_4_bcts_mean.tif.f32",
+        "bcts_mean.vrt.json",
+        "bcts_mean.vrt.f32",
+        "bcts_mean.vrt"
+      ],
+      "other_outputs": []
+    },
+    "rasterize_window": {
+      "description": "rasterize at 5 m with a window of 11 m on Topography.las.",
+      "files": [
+        "result.json",
+        "topo_window.tif.json",
+        "topo_window.tif.f32"
+      ],
+      "other_outputs": []
+    },
+    "reader_circles": {
+      "description": "Three circles on Topography.las: one inside, one crossing the south edge, one outside the file.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "reader_condition": {
+      "description": "A reader with two conditions, combined with \"and\", on Topography.las.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "reader_copc_depth": {
+      "description": "The synthetic COPC file read down to depth 0 only.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "reader_ept_depth": {
+      "description": "The synthetic EPT dataset read down to depth 1 only.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "reader_flag_on_stage": {
+      "description": "A LASlib flag given to summarise, which is not a reader.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "reader_flags": {
+      "description": "A reader with LASlib flags on Topography.las.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "reader_keep_every_nth": {
+      "description": "-keep_every_nth 7 on the bcts tiles with a buffer: LASlib counts along the stream it reads, buffer files included.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "reader_rectangles": {
+      "description": "Two rectangles on Topography.las, the second crossing the east edge of the file.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "remove_attribute": {
+      "description": "remove_attribute removes Intensity before write_las.",
+      "files": [
+        "result.json",
+        "example_no_intensity.las.json",
+        "example_no_intensity.las"
+      ],
+      "other_outputs": []
+    },
+    "remove_attribute_flag": {
+      "description": "remove_attribute of the Withheld flag on a synthetic file of format 6 whose flags are all varied.",
+      "files": [
+        "result.json",
+        "pdrf6_no_withheld.las.json",
+        "pdrf6_no_withheld.las"
+      ],
+      "other_outputs": []
+    },
+    "remove_attributes": {
+      "description": "remove_attributes removes two attributes, a flag and an unknown name.",
+      "files": [
+        "result.json",
+        "example_removed.las.json",
+        "example_removed.las"
+      ],
+      "other_outputs": []
+    },
+    "remove_rgb": {
+      "description": "remove_rgb on a LAS 1.4 file of format 7, then write_las.",
+      "files": [
+        "result.json",
+        "pdrf7_no_rgb.las.json",
+        "pdrf7_no_rgb.las"
+      ],
+      "other_outputs": []
+    },
+    "set_crs_epsg": {
+      "description": "set_crs with an EPSG code, then write_las and summarise.",
+      "files": [
+        "result.json",
+        "example_2949.las.json",
+        "example_2949.las"
+      ],
+      "other_outputs": []
+    },
+    "set_crs_wkt": {
+      "description": "set_crs with a WKT string, then write_las of format 6 and summarise.",
+      "files": [
+        "result.json",
+        "las14_26917.las.json",
+        "las14_26917.las"
+      ],
+      "other_outputs": []
+    },
+    "stop_if_chunk_id_below": {
+      "description": "stop_if_chunk_id_below, an internal function of lasR, on the bcts tiles.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "stop_if_outside": {
+      "description": "stop_if_outside before the reader: only the chunk of bcts_2 meets the box, and summarise has metrics, so the pipeline is not streamed.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "stop_if_streaming_after_reader": {
+      "description": "stop_if_outside after the reader in a pipeline that streams (summarise without metrics): the stopped chunks are still read and streamed through the stages that follow stop_if.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "summarise_bcts": {
+      "description": "summarise on the four bcts tiles, given as a list of files, by file.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "summarise_bcts_directory": {
+      "description": "summarise on the directory of the bcts tiles.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "summarise_bcts_vpc": {
+      "description": "summarise on bcts.vpc, the virtual point cloud of the four bcts tiles.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "summarise_buffer": {
+      "description": "summarise on the bcts tiles with a user buffer of 20 m: buffer points are not counted.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "summarise_copc": {
+      "description": "summarise on example.copc.laz, a COPC file read whole.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "summarise_copc_chunks": {
+      "description": "summarise with metrics on the synthetic COPC file cut into 16 m chunks.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "summarise_edges_tiles": {
+      "description": "summarise on the two synthetic tiles that share an edge, by file.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "summarise_edges_vpc": {
+      "description": "summarise on the virtual point cloud of the two edge tiles.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "summarise_ept": {
+      "description": "summarise on ept-test-multi, an EPT dataset without a root tile.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "summarise_ept_chunks": {
+      "description": "summarise with metrics on ept-test-multi cut into 100 m chunks.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "summarise_ept_synthetic": {
+      "description": "summarise on the synthetic EPT dataset, which has a root tile and a hierarchy file reached through -1.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "summarise_example_las": {
+      "description": "summarise on Example.las, one LAS 1.2 file of format 1, by file.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "summarise_filter_bins": {
+      "description": "summarise with its own filter and histogram bin widths on Topography.las.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "summarise_formats": {
+      "description": "summarise on every synthetic file of LAS 1.4, formats 0 to 10, by file.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "summarise_grid_chunks": {
+      "description": "summarise with metrics on the bcts tiles cut into 250 m chunks.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "summarise_independent_files": {
+      "description": "summarise on the two edge tiles processed as independent files.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "summarise_metrics_bcts": {
+      "description": "summarise with metrics on the bcts tiles: one value per chunk and metric.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "summarise_metrics_empty_chunks": {
+      "description": "summarise with metrics on the bcts tiles after a reader filter that leaves three of the four chunks without points.",
+      "files": [
+        "result.json"
+      ],
+      "other_outputs": []
+    },
+    "write_las_copc_query": {
+      "description": "A circle on the synthetic COPC file written to LAS with buffer 0.",
+      "files": [
+        "result.json",
+        "copc_circle.las.json",
+        "copc_circle.las"
+      ],
+      "other_outputs": []
+    },
+    "write_las_drop_buffer": {
+      "description": "write_las of the edge tiles with a buffer of 5 m, buffer points dropped.",
+      "files": [
+        "result.json",
+        "east_core.las.json",
+        "east_core.las",
+        "west_core.las.json",
+        "west_core.las"
+      ],
+      "other_outputs": []
+    },
+    "write_las_ept_query": {
+      "description": "A rectangle on ept-test-multi written to LAS with buffer 0.",
+      "files": [
+        "result.json",
+        "ept_rectangle.las.json"
+      ],
+      "other_outputs": []
+    },
+    "write_las_ept_whole": {
+      "description": "write_las of the whole ept-test-multi dataset into one LAZ file.",
+      "files": [
+        "result.json",
+        "ept_whole.laz.json"
+      ],
+      "other_outputs": []
+    },
+    "write_las_extra_bytes": {
+      "description": "write_las of extra_byte.las: extra-bytes attributes are carried.",
+      "files": [
+        "result.json",
+        "extra_byte_copy.las.json",
+        "extra_byte_copy.las"
+      ],
+      "other_outputs": []
+    },
+    "write_las_filter": {
+      "description": "write_las with its own filter, on Example.las, to LAZ.",
+      "files": [
+        "result.json",
+        "example_first.laz.json",
+        "example_first.laz"
+      ],
+      "other_outputs": []
+    },
+    "write_las_independent_files": {
+      "description": "write_las one file per input with independent_files on the edge tiles.",
+      "files": [
+        "result.json",
+        "east_alone.las.json",
+        "east_alone.las",
+        "west_alone.las.json",
+        "west_alone.las"
+      ],
+      "other_outputs": []
+    },
+    "write_las_keep_buffer": {
+      "description": "write_las of the edge tiles with a buffer of 5 m, buffer points kept.",
+      "files": [
+        "result.json",
+        "east_buffered.las.json",
+        "east_buffered.las",
+        "west_buffered.las.json",
+        "west_buffered.las"
+      ],
+      "other_outputs": []
+    },
+    "write_las_megaplot_circle": {
+      "description": "A circle query of radius 20 m on Megaplot.las written to one LAS file.",
+      "files": [
+        "result.json",
+        "megaplot_circle.las.json",
+        "megaplot_circle.las"
+      ],
+      "other_outputs": []
+    },
+    "write_las_merged_laz": {
+      "description": "write_las of the bcts tiles into one merged LAZ file.",
+      "files": [
+        "result.json",
+        "bcts_merged.laz.json"
+      ],
+      "other_outputs": []
+    },
+    "write_las_pdrf6_laz": {
+      "description": "write_las of las14_pdrf6.laz to LAZ: format 6 through lasR's writer.",
+      "files": [
+        "result.json",
+        "las14_pdrf6_copy.laz.json",
+        "las14_pdrf6_copy.laz"
+      ],
+      "other_outputs": []
+    },
+    "write_las_per_chunk": {
+      "description": "write_las of the bcts tiles cut into 300 m chunks, one LAZ file per chunk.",
+      "files": [
+        "result.json",
+        "bcts_1_3.laz.json",
+        "bcts_2_2.laz.json",
+        "bcts_3_1.laz.json",
+        "bcts_4_0.laz.json"
+      ],
+      "other_outputs": []
+    },
+    "write_las_per_chunk_empty": {
+      "description": "write_las one file per chunk on the bcts tiles after a reader filter that leaves three of the four chunks without points.",
+      "files": [
+        "result.json",
+        "bcts_4_high.las.json",
+        "bcts_4_high.las"
+      ],
+      "other_outputs": []
+    },
+    "write_las_version_pdrf": {
+      "description": "write_las of Example.las as LAS 1.4, point format 6.",
+      "files": [
+        "result.json",
+        "example_14_6.las.json",
+        "example_14_6.las"
+      ],
+      "other_outputs": []
+    }
+  }
+}

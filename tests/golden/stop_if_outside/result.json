@@ -1,0 +1,146 @@
+[
+  {
+    "summary": {
+      "area": 57898.0699999982,
+      "crs": {
+        "epsg": 3005,
+        "wkt": "PROJCRS[\"NAD83 / BC Albers\",BASEGEOGCRS[\"NAD83\",DATUM[\"North American Datum 1983\",ELLIPSOID[\"GRS 1980\",6378137,298.257222101,LENGTHUNIT[\"metre\",1]]],PRIMEM[\"Greenwich\",0,ANGLEUNIT[\"degree\",0.0174532925199433]],ID[\"EPSG\",4269]],CONVERSION[\"British Columbia Albers\",METHOD[\"Albers Equal Area\",ID[\"EPSG\",9822]],PARAMETER[\"Latitude of false origin\",45,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8821]],PARAMETER[\"Longitude of false origin\",-126,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8822]],PARAMETER[\"Latitude of 1st standard parallel\",50,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8823]],PARAMETER[\"Latitude of 2nd standard parallel\",58.5,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8824]],PARAMETER[\"Easting at false origin\",1000000,LENGTHUNIT[\"metre\",1],ID[\"EPSG\",8826]],PARAMETER[\"Northing at false origin\",0,LENGTHUNIT[\"metre\",1],ID[\"EPSG\",8827]]],CS[Cartesian,2],AXIS[\"(E)\",east,ORDER[1],LENGTHUNIT[\"metre\",1]],AXIS[\"(N)\",north,ORDER[2],LENGTHUNIT[\"metre\",1]],USAGE[SCOPE[\"Province-wide spatial data management.\"],AREA[\"Canada - British Columbia.\"],BBOX[48.25,-139.04,60.01,-114.08]],ID[\"EPSG\",3005]]"
+      },
+      "density": 14.230957957666389,
+      "i_histogram": [
+        {
+          "bin": 0,
+          "count": 675484
+        },
+        {
+          "bin": 1,
+          "count": 148437
+        },
+        {
+          "bin": 2,
+          "count": 23
+        },
+        {
+          "bin": 3,
+          "count": 1
+        }
+      ],
+      "metrics": {
+        "count": [
+          823945.0
+        ]
+      },
+      "npoints": 823945,
+      "npoints_per_class": [
+        [
+          1,
+          789085
+        ],
+        [
+          2,
+          34860
+        ]
+      ],
+      "npoints_per_return": [
+        [
+          1,
+          561164
+        ],
+        [
+          2,
+          228537
+        ],
+        [
+          3,
+          32819
+        ],
+        [
+          4,
+          1425
+        ]
+      ],
+      "nsingle": 332976,
+      "nsynthetic": 0,
+      "nwithheld": 0,
+      "pulse_density": 9.692274716584118,
+      "z_histogram": [
+        {
+          "bin": 162,
+          "count": 53
+        },
+        {
+          "bin": 163,
+          "count": 113908
+        },
+        {
+          "bin": 164,
+          "count": 157056
+        },
+        {
+          "bin": 165,
+          "count": 81158
+        },
+        {
+          "bin": 166,
+          "count": 64791
+        },
+        {
+          "bin": 167,
+          "count": 65212
+        },
+        {
+          "bin": 168,
+          "count": 63370
+        },
+        {
+          "bin": 169,
+          "count": 63054
+        },
+        {
+          "bin": 170,
+          "count": 60187
+        },
+        {
+          "bin": 171,
+          "count": 52480
+        },
+        {
+          "bin": 172,
+          "count": 40474
+        },
+        {
+          "bin": 173,
+          "count": 29279
+        },
+        {
+          "bin": 174,
+          "count": 17785
+        },
+        {
+          "bin": 175,
+          "count": 8839
+        },
+        {
+          "bin": 176,
+          "count": 4133
+        },
+        {
+          "bin": 177,
+          "count": 1478
+        },
+        {
+          "bin": 178,
+          "count": 524
+        },
+        {
+          "bin": 179,
+          "count": 157
+        },
+        {
+          "bin": 180,
+          "count": 7
+        }
+      ]
+    }
+  }
+]

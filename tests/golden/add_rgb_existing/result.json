@@ -1,0 +1,7 @@
+[
+  {
+    "write_las": [
+      "@OUT@/pdrf7_rgb.las"
+    ]
+  }
+]

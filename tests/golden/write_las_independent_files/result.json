@@ -1,0 +1,8 @@
+[
+  {
+    "write_las": [
+      "@OUT@/west_alone.las",
+      "@OUT@/east_alone.las"
+    ]
+  }
+]

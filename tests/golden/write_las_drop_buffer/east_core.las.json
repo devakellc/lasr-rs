@@ -1,0 +1,144 @@
+{
+  "source": "east_core.las",
+  "size": 3615,
+  "sha256": "372f751433c04e46f80e145baee32cec3e6110747f3a3b2e17c350efdd2f1d31",
+  "header": {
+    "version": "1.2",
+    "file_source_id": 0,
+    "global_encoding": 1,
+    "guid": "00000000000000000000000000000000",
+    "system_identifier": "",
+    "generating_software": "lasr with LASlib",
+    "creation_day": 345,
+    "creation_year": 2026,
+    "header_size": 227,
+    "offset_to_point_data": 227,
+    "number_of_vlrs": 0,
+    "point_format_byte": 1,
+    "point_format": 1,
+    "compressed": false,
+    "point_record_length": 28,
+    "legacy_point_count": 121,
+    "legacy_points_by_return": [
+      121,
+      0,
+      0,
+      0,
+      0
+    ],
+    "scale": [
+      0.01,
+      0.01,
+      0.01
+    ],
+    "offset": [
+      1100.0,
+      2000.0,
+      0.0
+    ],
+    "bounds": [
+      1099.99,
+      2000.0,
+      100.08,
+      1200.0,
+      2100.0,
+      120.0
+    ]
+  },
+  "records": [],
+  "points": {
+    "count": 121,
+    "extra_bytes_per_record": 0,
+    "bounds": [
+      1099.99,
+      2000.0,
+      100.08,
+      1200.0,
+      2100.0,
+      120.0
+    ],
+    "attributes": {
+      "Classification": {
+        "sum": 221,
+        "min": 1,
+        "max": 2
+      },
+      "EdgeOfFlightline": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "Intensity": {
+        "sum": 238042,
+        "min": 18,
+        "max": 3932
+      },
+      "Keypoint": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "NumberOfReturns": {
+        "sum": 121,
+        "min": 1,
+        "max": 1
+      },
+      "PointSourceID": {
+        "sum": 233,
+        "min": 1,
+        "max": 2
+      },
+      "ReturnNumber": {
+        "sum": 121,
+        "min": 1,
+        "max": 1
+      },
+      "ScanAngle": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "ScanDirectionFlag": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "Synthetic": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "UserData": {
+        "sum": 57,
+        "min": 0,
+        "max": 5
+      },
+      "Withheld": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "X": {
+        "sum": 530000,
+        "min": -1,
+        "max": 10000
+      },
+      "Y": {
+        "sum": 616277,
+        "min": 0,
+        "max": 10000
+      },
+      "Z": {
+        "sum": 1337395,
+        "min": 10008,
+        "max": 12000
+      },
+      "gpstime": {
+        "sum": 19808.0,
+        "min": 100.0,
+        "max": 224.0
+      }
+    },
+    "records_sha256_sorted": "c08479111c1652a376ac79b2809f02ffd1768a1e15e7ff804a6929e914217ba8"
+  }
+}

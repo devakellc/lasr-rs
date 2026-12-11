@@ -1,0 +1,10 @@
+[
+  {
+    "write_las": [
+      "@OUT@/bcts_4_0.laz",
+      "@OUT@/bcts_3_1.laz",
+      "@OUT@/bcts_2_2.laz",
+      "@OUT@/bcts_1_3.laz"
+    ]
+  }
+]

@@ -1,0 +1,185 @@
+{
+  "source": "bcts_4_0.laz",
+  "size": 2583311,
+  "sha256": "10c63fc6df4400a06fbe2f6af07e4c077c7a73f098a863cf2811e8e0debb1038",
+  "header": {
+    "version": "1.2",
+    "file_source_id": 0,
+    "global_encoding": 16,
+    "guid": "00000000000000000000000000000000",
+    "system_identifier": "",
+    "generating_software": "lasr with LASlib",
+    "creation_day": 0,
+    "creation_year": 0,
+    "header_size": 227,
+    "offset_to_point_data": 2572,
+    "number_of_vlrs": 5,
+    "point_format_byte": 129,
+    "point_format": 1,
+    "compressed": true,
+    "point_record_length": 28,
+    "legacy_point_count": 591489,
+    "legacy_points_by_return": [
+      402217,
+      167215,
+      21328,
+      729,
+      0
+    ],
+    "scale": [
+      0.01,
+      0.01,
+      0.01
+    ],
+    "offset": [
+      -0.0,
+      -0.0,
+      -0.0
+    ],
+    "bounds": [
+      885028.41,
+      630000.0,
+      342.08,
+      885228.88,
+      630219.48,
+      418.46000000000004
+    ]
+  },
+  "records": [
+    {
+      "kind": "vlr",
+      "user_id": "LASF_Projection",
+      "record_id": 34735,
+      "description": "GeoTIFF GeoKeyDirectoryTag",
+      "length": 88,
+      "sha256": "1fc613359d65cf4ee580bf3c268183d7e9ae1d321db744b822f2f10eba4bf218"
+    },
+    {
+      "kind": "vlr",
+      "user_id": "LASF_Projection",
+      "record_id": 34737,
+      "description": "GeoTIFF GeoAsciiParamsTag",
+      "length": 32,
+      "sha256": "67f8e62316c985db89fcb5fc142da0912cc7b70587fce78391bc41d6727d5ed7"
+    },
+    {
+      "kind": "vlr",
+      "user_id": "liblas",
+      "record_id": 2112,
+      "description": "OGR variant of OpenGIS WKT SRS",
+      "length": 778,
+      "sha256": "bf15246c81e9d7418e1cf883864e46ac0947e261eb8f75552feaa081d2548df0"
+    },
+    {
+      "kind": "vlr",
+      "user_id": "LASF_Projection",
+      "record_id": 2112,
+      "description": "by LAStools of rapidlasso GmbH",
+      "length": 1131,
+      "sha256": "1335750a7dd33acfd5e3bca1869f9ba7520e3d1c35458b0366284e9a32d260e2"
+    },
+    {
+      "kind": "vlr",
+      "user_id": "laszip encoded",
+      "record_id": 22204,
+      "description": "by laszip of LAStools (261023)",
+      "length": 46,
+      "sha256": "f0cb2e8e9fa79f0bfa3414ae8e9357ec768df68419d8d8628055a7a05f67f6b0"
+    }
+  ],
+  "points": {
+    "count": 591489,
+    "extra_bytes_per_record": 0,
+    "bounds": [
+      885028.41,
+      630000.0,
+      342.08,
+      885228.88,
+      630219.48,
+      418.46000000000004
+    ],
+    "attributes": {
+      "Classification": {
+        "sum": 619220,
+        "min": 1,
+        "max": 2
+      },
+      "EdgeOfFlightline": {
+        "sum": 721,
+        "min": 0,
+        "max": 1
+      },
+      "Intensity": {
+        "sum": 19620672,
+        "min": 1,
+        "max": 420
+      },
+      "Keypoint": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "NumberOfReturns": {
+        "sum": 1016160,
+        "min": 1,
+        "max": 4
+      },
+      "PointSourceID": {
+        "sum": 39667773,
+        "min": 66,
+        "max": 68
+      },
+      "ReturnNumber": {
+        "sum": 803547,
+        "min": 1,
+        "max": 4
+      },
+      "ScanAngle": {
+        "sum": 1019990,
+        "min": -15,
+        "max": 15
+      },
+      "ScanDirectionFlag": {
+        "sum": 295652,
+        "min": 0,
+        "max": 1
+      },
+      "Synthetic": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "UserData": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "Withheld": {
+        "sum": 0,
+        "min": 0,
+        "max": 0
+      },
+      "X": {
+        "sum": 52354364968624,
+        "min": 88502841,
+        "max": 88522888
+      },
+      "Y": {
+        "sum": 37270145250641,
+        "min": 63000000,
+        "max": 63021948
+      },
+      "Z": {
+        "sum": 22074467551,
+        "min": 34208,
+        "max": 41846
+      },
+      "gpstime": {
+        "sum": 205580592309.66855,
+        "min": 347080.1647619009,
+        "max": 347887.09161162376
+      }
+    },
+    "records_sha256_sorted": "93ef9e63015725e960873ef71933a4532ca19d43792a678f4fd861c6be6ea387"
+  }
+}

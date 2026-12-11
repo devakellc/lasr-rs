@@ -1,0 +1,10 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/bcts_1_max.tif",
+      "@OUT@/bcts_2_max.tif",
+      "@OUT@/bcts_3_max.tif",
+      "@OUT@/bcts_4_max.tif"
+    ]
+  }
+]
