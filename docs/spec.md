@@ -68,7 +68,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D5 | Native code | Allowed only for the TLS crypto provider | User |
 | D6 | GeoPackage | Not supported | User |
 | D7 | Documents | Markdown in this repository | User |
-| D8 | Pipeline format | lasR's JSON is accepted as is for supported stages | Proposed; phase 0 checks it on a corpus |
+| D8 | Pipeline format | lasR's JSON is accepted as is for supported stages | Confirmed by the corpus of phase 0 (`tests/corpus`, `tools/reference/check_keys.py`): the keys and value shapes of the 155 pipelines written by lasR are those of appendix B, once `processing.chunk` was added to EN-6 |
 | D9 | Coordinates in memory | Scaled 32-bit integers with a scale and offset per chunk | Confirmed by the phase 0 measurements (`docs/benchmarks.md`): half the memory for coordinates; raster cells computed from the stored integers take about half the time they take from `f64` columns; where that does not apply, converting each point costs 6 to 28 % |
 | D10 | Vector output | GeoJSON first, FlatGeobuf second | Proposed; phase 4 |
 | D11 | Remote back ends | HTTPS and S3 first | Confirmed by the phase 0 measurements (`docs/benchmarks.md`): `ureq` with rustls fetched the benchmark query on up to 64 connections without a throttling answer or a retry, and MinIO accepts ranged requests signed by the in-project signer |
