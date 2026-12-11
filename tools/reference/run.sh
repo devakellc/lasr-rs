@@ -6,11 +6,14 @@
 #   tools/reference/run.sh golden [--check]   regenerate tests/golden from a run
 #   tools/reference/run.sh shell              a shell in the image
 #
-# Mounts: the repository at /work, the data directory (LASR_RS_DATA, default
-# data/ in the repository) read-only at /data, and the directory of runs
-# (LASR_RS_RUNS, default <data directory>/reference/runs) at /runs. The
-# container runs as the calling user, so that the files it writes are theirs,
-# and is removed when it exits.
+# Mounts: the repository read-only at /work, except the directory the step
+# writes (tests/corpus for corpus, tests/golden for golden); the data
+# directory (LASR_RS_DATA, default data/ in the repository) read-only at
+# /data; the directory of runs (LASR_RS_RUNS, default <data
+# directory>/reference/runs) at /runs. The container runs as the calling
+# user, so that the files it writes are theirs, and is removed when it exits.
+# LASR_RS_CPUS, when set, is passed to --cpuset-cpus (for example 0 to pin
+# the run to one CPU).
 set -eu
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -25,30 +28,39 @@ fi
 step=$1
 shift
 
-# The repository is read-only for the run itself: lasR must not write in it.
-mode=rw
+writable=
 case $step in
-    corpus) cmd="python3 tools/reference/corpus.py" ;;
-    run) cmd="python3 tools/reference/run_corpus.py"; mode=ro ;;
-    golden) cmd="python3 tools/reference/golden.py" ;;
+    corpus) cmd="python3 tools/reference/corpus.py"; writable=tests/corpus ;;
+    run) cmd="python3 tools/reference/run_corpus.py" ;;
+    golden) cmd="python3 tools/reference/golden.py"; writable=tests/golden ;;
     shell) cmd="bash" ;;
     *) echo "unknown step: $step" >&2; exit 2 ;;
 esac
 
 mkdir -p "$runs"
 image_id=$(docker image inspect --format '{{.Id}}' "$image")
-tty=
-if [ -t 0 ] && [ -t 1 ]; then tty=-it; fi
 
-# shellcheck disable=SC2086 # $cmd and $tty are split on purpose
-exec docker run --rm $tty \
+# The arguments of the step are case identifiers and options: no spaces.
+args="$*"
+set -- -v "$repo:/work:ro"
+if [ -n "$writable" ]; then
+    set -- "$@" -v "$repo/$writable:/work/$writable"
+fi
+if [ -n "${LASR_RS_CPUS:-}" ]; then
+    set -- "$@" --cpuset-cpus "$LASR_RS_CPUS"
+fi
+if [ -t 0 ] && [ -t 1 ]; then
+    set -- "$@" -it
+fi
+
+# shellcheck disable=SC2086 # $cmd and $args are split on purpose
+exec docker run --rm --platform linux/amd64 "$@" \
     --name "lasr-rs-reference-$step-$$" \
     --user "$(id -u):$(id -g)" \
     -e HOME=/tmp \
     -e LASR_RS_REFERENCE_IMAGE="$image" \
     -e LASR_RS_REFERENCE_IMAGE_ID="$image_id" \
-    -v "$repo:/work:$mode" \
     -v "$data:/data:ro" \
     -v "$runs:/runs" \
     -w /work \
-    "$image" $cmd "$@"
+    "$image" $cmd $args

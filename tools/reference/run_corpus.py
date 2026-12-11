@@ -12,8 +12,8 @@ several queries need an index that is missing). So that it never writes into
 tests/data or the data directory, each case reads its inputs through a tree
 of symbolic links made for it, /runs/<id>/in, which mirrors tests/data
 (in/testdata) and the top directories of the data directory that the case
-uses (in/data). For each case <id> of tests/corpus, the placeholders of its
-JSON are replaced (@TESTDATA@ by /runs/<id>/in/testdata, @DATA@ by
+uses (in/data). For each case <id> of tests/corpus/index.json (the cases made by lasR and
+the hand-written ones), the placeholders of its JSON are replaced (@TESTDATA@ by /runs/<id>/in/testdata, @DATA@ by
 /runs/<id>/in/data, @OUT@ by /runs/<id>/out), the pipeline is written to
 /runs/<id>/pipeline.json and run with lasr-run, the driver of the image. Each
 case directory then holds:
@@ -21,13 +21,19 @@ case directory then holds:
     pipeline.json   the pipeline as run
     result.json     the result JSON lasR returned (absent on error)
     error.txt       lasR's error message (on error only)
-    log.txt         standard output and standard error of the run
+    stdout.txt      what lasR printed on standard output (info, for example)
+    stderr.txt      what it printed on standard error (warnings, progress)
     in/             the links to the inputs, and what lasR wrote beside them
     out/            the files the pipeline wrote
 
 /runs/manifest.json records the lasR commit, the image, the versions of the
-tools, the SHA-256 of every input and, per case, the exit status, the time
-and the files written. Running some cases only updates their entries.
+tools, the number of CPUs the run could use, the SHA-256 of every input and,
+per case, the exit status, the outcome and the expected one, the time and
+the files written. Running some cases only updates their entries.
+
+The script refuses to run when the image is stale: when the files of
+tools/reference the image was built from (Dockerfile, lasr_run.py,
+versions.py, whose SHA-256 the image records) differ from the repository.
 """
 
 import argparse
@@ -133,6 +139,33 @@ def with_placeholder(path: Path) -> str:
     return text
 
 
+def stale_sources() -> list:
+    """Files of tools/reference that differ from those the image was built from."""
+    versions = json.loads(Path("/opt/lasr/versions.json").read_text("utf-8"))
+    built = versions.get("reference_sources", {})
+    stale = []
+    for name in ("Dockerfile", "lasr_run.py", "versions.py"):
+        path = REPO / "tools" / "reference" / name
+        if built.get(name) != sha256(path):
+            stale.append(name)
+    return stale
+
+
+def cpus() -> dict:
+    return {"cpu_count": os.cpu_count(), "cpus_usable": len(os.sched_getaffinity(0))}
+
+
+def matches(entry: dict, expect: dict) -> bool:
+    """Whether the outcome of a case is the one its header expects."""
+    if entry["outcome"] != expect["outcome"]:
+        return False
+    if "message" in expect and expect["message"] not in entry.get("error", ""):
+        return False
+    if "signal" in expect and entry["status"] != -expect["signal"]:
+        return False
+    return True
+
+
 def outcome(status) -> str:
     """ok, error (lasR reported an error), crash (a signal) or timeout."""
     if status == "timeout":
@@ -144,14 +177,14 @@ def outcome(status) -> str:
     return "crash"
 
 
-def run_case(case_id: str, runs: Path, timeout: float) -> dict:
+def run_case(case_id: str, source: Path, runs: Path, timeout: float) -> dict:
     case_dir = runs / case_id
     if case_dir.exists():
         shutil.rmtree(case_dir)
     out = case_dir / "out"
     out.mkdir(parents=True)
 
-    text = (CORPUS / (case_id + ".json")).read_text("utf-8")
+    text = source.read_text("utf-8")
     inputs = case_dir / "in"
     mirror(Path(ROOTS["@TESTDATA@"]), inputs / "testdata")
     for top in sorted(set(re.findall(r'"@DATA@/([^/"]+)', text))):
@@ -165,7 +198,9 @@ def run_case(case_id: str, runs: Path, timeout: float) -> dict:
     pipeline_file.write_text(substitute(text, roots), encoding="utf-8")
 
     start = time.monotonic()
-    with open(case_dir / "log.txt", "wb") as log:
+    with open(case_dir / "stdout.txt", "wb") as so, open(
+        case_dir / "stderr.txt", "wb"
+    ) as se:
         try:
             proc = subprocess.run(
                 [
@@ -176,8 +211,8 @@ def run_case(case_id: str, runs: Path, timeout: float) -> dict:
                     "--error",
                     str(case_dir / "error.txt"),
                 ],
-                stdout=log,
-                stderr=subprocess.STDOUT,
+                stdout=so,
+                stderr=se,
                 timeout=timeout,
                 cwd=case_dir,
             )
@@ -213,8 +248,19 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    stale = stale_sources()
+    if stale:
+        print(
+            "the image is stale: rebuild it (tools/reference/build.sh), these"
+            " files changed since it was built: " + ", ".join(stale),
+            file=sys.stderr,
+        )
+        return 2
+
     runs = Path(args.runs)
-    all_cases = sorted(p.stem for p in CORPUS.glob("*.json") if p.name != "index.json")
+    index = json.loads((CORPUS / "index.json").read_text("utf-8"))
+    by_id = {c["id"]: c for c in index["cases"]}
+    all_cases = sorted(by_id)
     cases = args.cases or all_cases
     unknown = [c for c in cases if c not in all_cases]
     if unknown:
@@ -235,18 +281,17 @@ def main() -> int:
             "image": os.environ.get("LASR_RS_REFERENCE_IMAGE", ""),
             "image_id": os.environ.get("LASR_RS_REFERENCE_IMAGE_ID", ""),
             "versions": versions,
+            "cpus": cpus(),
             "date": datetime.datetime.now(datetime.timezone.utc).isoformat(
                 timespec="seconds"
             ),
         }
     )
 
-    index = json.loads((CORPUS / "index.json").read_text("utf-8"))
-    expected = {c["id"]: c["expect"] for c in index["cases"]}
-
     failures = 0
     for case_id in cases:
-        pipeline = json.loads((CORPUS / (case_id + ".json")).read_text("utf-8"))
+        source = REPO / by_id[case_id]["file"]
+        pipeline = json.loads(source.read_text("utf-8"))
         for path in inputs_of(pipeline):
             key = with_placeholder(path)
             if key not in manifest["inputs"]:
@@ -254,14 +299,15 @@ def main() -> int:
                     "size": path.stat().st_size,
                     "sha256": sha256(path),
                 }
-        entry = run_case(case_id, runs, args.timeout)
+        entry = run_case(case_id, source, runs, args.timeout)
         entry["inputs"] = sorted(with_placeholder(p) for p in inputs_of(pipeline))
         manifest["cases"][case_id] = entry
         entry["outcome"] = outcome(entry["status"])
-        entry["expected"] = expected.get(case_id, "ok")
+        entry["expected"] = by_id[case_id]["expect"]
+        entry["as_expected"] = matches(entry, entry["expected"])
         mark = entry["outcome"]
-        if entry["outcome"] != entry["expected"]:
-            mark += f" (expected {entry['expected']})"
+        if not entry["as_expected"]:
+            mark += f" (expected {entry['expected']['outcome']})"
             failures += 1
         detail = re.sub(r"\s+", " ", entry.get("error", ""))[:120]
         print(f"{case_id:36s} {mark:24s} {entry['seconds']:7.2f} s  {detail}")
@@ -270,7 +316,8 @@ def main() -> int:
     manifest["inputs"] = dict(sorted(manifest["inputs"].items()))
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     # A case whose outcome is not the one its header expects (Expect: ok,
-    # error or crash) fails the run.
+    # error with a part of its message, or crash with its signal) fails the
+    # run.
     if failures:
         print(f"{failures} cases did not give the expected outcome", file=sys.stderr)
     return 1 if failures else 0

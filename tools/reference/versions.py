@@ -6,10 +6,12 @@ which the runner copies into the manifest of every run.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import platform
 import subprocess
+from pathlib import Path
 
 
 def run(*cmd: str) -> str:
@@ -25,6 +27,9 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--ubuntu-snapshot", required=True)
     parser.add_argument("--lastools", required=True)
+    parser.add_argument(
+        "--sources", required=True, help="directory of the tools/reference files"
+    )
     args = parser.parse_args()
 
     r_versions = run(
@@ -52,6 +57,12 @@ def main() -> None:
         "gcc": run("gcc", "-dumpfullversion"),
         "ubuntu": run("sh", "-c", ". /etc/os-release && echo $VERSION"),
         "ubuntu_snapshot": args.ubuntu_snapshot,
+        "platform": f"{platform.system().lower()}/{platform.machine()}",
+        # SHA-256 of the files of tools/reference the image was built from.
+        "reference_sources": {
+            p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(Path(args.sources).iterdir())
+        },
     }
     print(json.dumps(versions, indent=2))
 

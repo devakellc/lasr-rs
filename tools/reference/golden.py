@@ -8,22 +8,31 @@ Runs inside the reference image (see run.sh), after run_corpus.py:
 
 For every case of tests/corpus/index.json marked "Golden: yes", it reads
 /runs/<id> and writes tests/golden/<id>/, in forms a Rust test reads with a
-few lines of code and no tool (tests/golden/README.md):
+few lines of code and no tool. tests/golden/README.md describes every file
+and every digest; in short:
 
 - result.json: the result JSON lasR returned, with the output directory of
   the run replaced by @OUT@;
+- stdout.txt, for cases marked "Golden: yes, with standard output";
 - <raster>.json and <raster>.f32 for each GeoTIFF or VRT: a header (grid,
   bands, no-data, CRS) and the cells as raw little-endian f32, band after
   band, rows from the north, columns from the west, read with GDAL;
 - <cloud>.json for each LAS or LAZ file: header fields, the list of records,
-  and digests of the points (count, bounds, per-attribute sums, SHA-256 of
-  the raw records sorted bytewise), the records of a LAZ file decompressed
-  with LAStools' laszip; plus the file itself when it is under 100 KB;
-- a VRT file is also kept as it is, with the output directory replaced.
+  and digests of the points (count, bounds, per-attribute sums and SHA-256 in
+  file order and sorted, SHA-256 of the raw records in file order and
+  sorted), the records of a LAZ file decompressed with LAStools' laszip;
+  plus the file itself when it is under 100 KB;
+- a VRT file kept as it is, and small text outputs (logs, profiles), with
+  the output directory replaced.
 
-Other outputs (logs, profiles) are only listed. tests/golden/manifest.json
-records the lasR commit, the image, the versions of the tools and the
-SHA-256 of the inputs of the golden cases.
+tests/golden/manifest.json records the lasR commit, the image, the versions
+of the tools, the CPUs of the run, the SHA-256 of the inputs of the golden
+cases and, per case, the deviations its header names.
+
+--check regenerates into /runs/golden-check/golden and compares with
+tests/golden: result.json numbers within RESULT_TOLERANCE, the manifest
+without its "run" block, every other file byte for byte. The differences are
+listed in /runs/golden-check/differences.txt.
 """
 
 import argparse
@@ -216,21 +225,38 @@ def unpack(points: np.ndarray, fmt: int) -> dict:
     return cols
 
 
-def sorted_records_sha256(raw: np.ndarray) -> str:
-    """SHA-256 of the raw records sorted bytewise, concatenated."""
+def sorted_rows(raw: np.ndarray) -> np.ndarray:
+    """The rows of a byte matrix sorted in bytewise (memcmp) order."""
     n, length = raw.shape
-    if n == 0:
-        return sha256_bytes(b"")
+    if n == 0 or length == 0:
+        return raw
     pad = (-length) % 8
     padded = np.zeros((n, length + pad), dtype=np.uint8)
     padded[:, :length] = raw
     keys = padded.view(">u8")  # bytewise order is big-endian integer order
     order = np.lexsort(keys.T[::-1])
-    return sha256_bytes(np.ascontiguousarray(raw[order]).tobytes())
+    return np.ascontiguousarray(raw[order])
+
+
+def values_sha256(values: np.ndarray) -> dict:
+    """SHA-256 of an attribute's values, in file order and sorted.
+
+    Integer attributes (bit fields included) are encoded as little-endian
+    i64, floating-point ones as little-endian f64, one value after the other.
+    Sorted means in ascending numeric order.
+    """
+    if values.dtype.kind == "f":
+        v = values.astype("<f8")
+    else:
+        v = values.astype("<i8")
+    return {
+        "sha256": sha256_bytes(v.tobytes()),
+        "sha256_sorted": sha256_bytes(np.sort(v, kind="stable").tobytes()),
+    }
 
 
 def point_digest(las: bytes, h: dict) -> dict:
-    """Count, bounds, per-attribute sums and the sorted-records digest."""
+    """Count, bounds, per-attribute sums and digests, record digests."""
     fmt = h["point_format"]
     length = h["point_record_length"]
     count = h.get("point_count") or h["legacy_point_count"]
@@ -270,12 +296,14 @@ def point_digest(las: bytes, h: dict) -> dict:
                 "min": int(values.min()) if count else None,
                 "max": int(values.max()) if count else None,
             }
+        attributes[name].update(values_sha256(values))
     digest["attributes"] = attributes
     if extra > 0:
-        digest["extra_bytes_sha256_sorted"] = sorted_records_sha256(
-            np.ascontiguousarray(raw[:, base:])
-        )
-    digest["records_sha256_sorted"] = sorted_records_sha256(raw)
+        eb = np.ascontiguousarray(raw[:, base:])
+        digest["extra_bytes_sha256"] = sha256_bytes(eb.tobytes())
+        digest["extra_bytes_sha256_sorted"] = sha256_bytes(sorted_rows(eb).tobytes())
+    digest["records_sha256"] = sha256_bytes(np.ascontiguousarray(raw).tobytes())
+    digest["records_sha256_sorted"] = sha256_bytes(sorted_rows(raw).tobytes())
     return digest
 
 
@@ -373,6 +401,9 @@ def write_json(path: Path, value) -> Path:
     return path
 
 
+TEXT_LIMIT = 16 * 1000  # other outputs under this size are kept as text
+
+
 def convert(case: dict, runs: Path, target: Path, scratch: Path) -> dict:
     case_id = case["id"]
     out_dir = runs / case_id / "out"
@@ -382,6 +413,12 @@ def convert(case: dict, runs: Path, target: Path, scratch: Path) -> dict:
         result.replace(str(out_dir), "@OUT@"), encoding="utf-8"
     )
     files = [target / "result.json"]
+    if case["golden_stdout"]:
+        stdout = (runs / case_id / "stdout.txt").read_text("utf-8")
+        (target / "stdout.txt").write_text(
+            stdout.replace(str(out_dir), "@OUT@"), encoding="utf-8"
+        )
+        files.append(target / "stdout.txt")
     others = []
     for p in sorted(out_dir.rglob("*")):
         if not p.is_file():
@@ -391,13 +428,57 @@ def convert(case: dict, runs: Path, target: Path, scratch: Path) -> dict:
             files += cloud(p, target, scratch)
         elif suffix in (".tif", ".tiff", ".vrt"):
             files += raster(p, target, out_dir)
+        elif p.stat().st_size < TEXT_LIMIT:
+            # Logs, profiles, progress files: kept as text.
+            text = p.read_text("utf-8").replace(str(out_dir), "@OUT@")
+            (target / p.name).write_text(text, encoding="utf-8")
+            files.append(target / p.name)
         else:
             others.append({"path": p.name, "size": p.stat().st_size})
     return {
         "description": case["description"],
+        "handwritten": case["handwritten"],
+        "deviations": case["deviations"],
         "files": [str(f.relative_to(target)) for f in files],
         "other_outputs": others,
     }
+
+
+def numbers_close(a, b, rel: float) -> bool:
+    """Equal JSON values, floating-point numbers within a relative tolerance."""
+    if isinstance(a, float) or isinstance(b, float):
+        if not isinstance(a, (int, float)) or not isinstance(b, (int, float)):
+            return False
+        return a == b or abs(a - b) <= rel * max(abs(a), abs(b))
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(numbers_close(a[k], b[k], rel) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(numbers_close(x, y, rel) for x, y in zip(a, b))
+    return a == b and type(a) is type(b)
+
+
+# result.json holds sums of floating-point values that lasR merges in the
+# order threads finish or files are listed (summarise's area, density and
+# pulse_density): they are compared within this relative tolerance. Every
+# other golden file is compared byte for byte, apart from the "run" block of
+# the manifest, which describes the machine of the run.
+RESULT_TOLERANCE = 1e-12
+
+
+def same_file(a: Path, b: Path, rel: Path) -> bool:
+    if a.name == "result.json":
+        return numbers_close(
+            json.loads(a.read_text("utf-8")),
+            json.loads(b.read_text("utf-8")),
+            RESULT_TOLERANCE,
+        )
+    if rel == Path("manifest.json"):
+        ma = json.loads(a.read_text("utf-8"))
+        mb = json.loads(b.read_text("utf-8"))
+        ma.pop("run", None)
+        mb.pop("run", None)
+        return ma == mb
+    return filecmp.cmp(a, b, shallow=False)
 
 
 def tree_equal(a: Path, b: Path) -> list:
@@ -406,7 +487,7 @@ def tree_equal(a: Path, b: Path) -> list:
     names_b = {p.relative_to(b) for p in b.rglob("*") if p.is_file()}
     diff = sorted(str(p) for p in names_a ^ names_b)
     for p in sorted(names_a & names_b):
-        if not filecmp.cmp(a / p, b / p, shallow=False):
+        if not same_file(a / p, b / p, p):
             diff.append(str(p))
     return diff
 
@@ -425,7 +506,8 @@ def main() -> int:
     missing = [
         c["id"]
         for c in cases
-        if run_manifest["cases"].get(c["id"], {}).get("outcome") != "ok"
+        if not run_manifest["cases"].get(c["id"], {}).get("as_expected")
+        or run_manifest["cases"][c["id"]]["outcome"] != "ok"
     ]
     if missing:
         print("not run, or not ok: " + ", ".join(missing), file=sys.stderr)
@@ -448,6 +530,8 @@ def main() -> int:
             "lasr_commit": run_manifest["lasr_commit"],
             "image": run_manifest["image"],
             "versions": run_manifest["versions"],
+            "run": {"cpus": run_manifest.get("cpus")},
+            "result_tolerance": RESULT_TOLERANCE,
             "inputs": {k: run_manifest["inputs"][k] for k in sorted(inputs)},
             "cases": entries,
         }
@@ -459,15 +543,28 @@ def main() -> int:
         size = sum(p.stat().st_size for p in staging.rglob("*") if p.is_file())
         if args.check:
             diff = tree_equal(staging, GOLDEN) if GOLDEN.exists() else ["*"]
+            # Leave what was compared in the runs, for inspection or upload.
+            check_dir = runs / "golden-check"
+            if check_dir.exists():
+                shutil.rmtree(check_dir)
+            shutil.copytree(staging, check_dir / "golden")
+            (check_dir / "differences.txt").write_text(
+                "".join(d + "\n" for d in diff), encoding="utf-8"
+            )
             if diff:
-                print("differs: " + ", ".join(diff[:50]), file=sys.stderr)
+                print(f"{len(diff)} files differ: " + ", ".join(diff[:50]), file=sys.stderr)
                 return 1
             print(f"{len(cases)} golden cases up to date, {size} bytes")
             return 0
 
-        if GOLDEN.exists():
-            shutil.rmtree(GOLDEN)
-        shutil.copytree(staging, GOLDEN)
+        # tests/golden may be a mount point: empty it rather than remove it.
+        GOLDEN.mkdir(exist_ok=True)
+        for child in GOLDEN.iterdir():
+            if child.is_dir():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
+        shutil.copytree(staging, GOLDEN, dirs_exist_ok=True)
         print(f"{len(cases)} golden cases written, {size} bytes")
     return 0
 

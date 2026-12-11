@@ -16,6 +16,11 @@ Apart from the placeholders the JSON is lasR's own output, byte for byte.
 lasR gives each stage a random `uid`, so two generations never give the same
 bytes: when the new JSON equals the committed one once uids are replaced by
 their position, the committed file is kept.
+
+tests/corpus/handwritten/<id>.json are pipelines written by hand, not by
+lasR, to pin the defaults of keys that lasR's builders always write. Their
+top-level keys starting with "_" hold what the header of an R case holds;
+lasR ignores them. index.json lists them with "handwritten": true.
 """
 
 import argparse
@@ -29,6 +34,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 CORPUS = REPO / "tests" / "corpus"
+HANDWRITTEN = CORPUS / "handwritten"
 
 # Roots used while the JSON is generated, and their placeholders. TESTDATA is
 # tests/data of the repository; DATA is the data directory (LASR_RS_DATA);
@@ -74,6 +80,74 @@ def without_uids(pipeline: dict) -> dict:
     return out
 
 
+KEYS = ("Golden", "Covers", "Shows", "Expect", "Deviations")
+
+
+def parse_expect(value: str) -> dict:
+    """`ok`, `error, "<part of the message>"` or `crash, signal <n>`."""
+    m = re.fullmatch(r'(ok|error|crash)(?:, *(?:"(.*)"|signal (\d+)))?', value.strip())
+    if not m:
+        raise ValueError(f"bad Expect: {value!r}")
+    expect = {"outcome": m.group(1)}
+    if m.group(2):
+        expect["message"] = m.group(2)
+    if m.group(3):
+        expect["signal"] = int(m.group(3))
+    return expect
+
+
+def parse_deviations(value: str) -> list:
+    """`none`, or entries `<id>: <what it touches>` separated by `; `.
+
+    An entry may name an output file (`name.tif`) and list raster cells as
+    `(row, column)`; both are copied as fields so that a test can use them.
+    """
+    value = value.strip()
+    if value in ("", "none"):
+        return []
+    entries = []
+    for part in value.split("; "):
+        m = re.fullmatch(r"((?:V|[A-Z]{2}-)\d+): (.+)", part.strip(), re.S)
+        if not m:
+            raise ValueError(f"bad Deviations entry: {part!r}")
+        entry = {"id": m.group(1), "touches": m.group(2).strip()}
+        f = re.search(r"\b([\w{}*-]+\.(?:tif|vrt|las|laz))\b", m.group(2))
+        if f:
+            entry["file"] = f.group(1)
+        cells = re.findall(r"\((\d+), (\d+)\)", m.group(2))
+        if cells:
+            entry["cells"] = [[int(r), int(c)] for r, c in cells]
+        entries.append(entry)
+    return entries
+
+
+def parse_golden(value: str) -> dict:
+    """`no`, `yes`, or `yes, with standard output`."""
+    value = value.strip().lower()
+    if value not in ("no", "yes", "yes, with standard output"):
+        raise ValueError(f"bad Golden: {value!r}")
+    return {
+        "golden": value.startswith("yes"),
+        "golden_stdout": value.endswith("standard output"),
+    }
+
+
+def entry(case_id: str, description: str, flags: dict, handwritten: bool) -> dict:
+    if "deviations" not in flags:
+        raise ValueError(f"{case_id}: the header has no Deviations line")
+    return {
+        "id": case_id,
+        "file": f"tests/corpus/{'handwritten/' if handwritten else ''}{case_id}.json",
+        "handwritten": handwritten,
+        "description": description,
+        "covers": flags.get("covers", ""),
+        "shows": flags.get("shows", ""),
+        **parse_golden(flags.get("golden", "no")),
+        "expect": parse_expect(flags.get("expect", "ok")),
+        "deviations": parse_deviations(flags["deviations"]),
+    }
+
+
 def header(path: Path) -> dict:
     """Description and flags from the leading comment block of a case."""
     lines = []
@@ -87,7 +161,7 @@ def header(path: Path) -> dict:
     text = []
     current = None
     for line in lines:
-        m = re.match(r"^(Golden|Covers|Shows|Expect): *(.*)$", line)
+        m = re.match(r"^(" + "|".join(KEYS) + r"): *(.*)$", line)
         if m:
             current = m.group(1).lower()
             flags[current] = m.group(2)
@@ -97,13 +171,16 @@ def header(path: Path) -> dict:
             current = None
             text.append(line)
     description = " ".join(t for t in text if t).strip()
-    return {
-        "description": description,
-        "covers": flags.get("covers", ""),
-        "shows": flags.get("shows", ""),
-        "golden": flags.get("golden", "no").lower() == "yes",
-        "expect": flags.get("expect", "ok"),
-    }
+    return entry(path.stem, description, flags, handwritten=False)
+
+
+def handwritten_header(path: Path) -> dict:
+    doc = json.loads(path.read_text("utf-8"))
+    label = doc.get("_comment", "")
+    if not label.startswith("Hand-written"):
+        raise ValueError(f"{path.name}: _comment must say it is hand-written")
+    flags = {k.lower(): doc["_" + k.lower()] for k in KEYS if "_" + k.lower() in doc}
+    return entry(path.stem, doc.get("_description", ""), flags, handwritten=True)
 
 
 def main() -> int:
@@ -155,8 +232,13 @@ def main() -> int:
             "@DATA@": "the data directory, LASR_RS_DATA",
             "@OUT@": "the output directory of the case",
         },
-        "cases": [dict(id=c.stem, **header(c)) for c in cases],
+        "cases": [header(c) for c in cases]
+        + [handwritten_header(p) for p in sorted(HANDWRITTEN.glob("*.json"))],
     }
+    ids = [c["id"] for c in index["cases"]]
+    if len(ids) != len(set(ids)):
+        print("two cases have the same identifier", file=sys.stderr)
+        return 1
     index_text = json.dumps(index, indent=2) + "\n"
     index_path = CORPUS / "index.json"
     index_changed = (
@@ -170,14 +252,15 @@ def main() -> int:
         if problems:
             print("out of date: " + ", ".join(problems), file=sys.stderr)
             return 1
-        print(f"{len(cases)} cases up to date")
+        print(f"{len(ids)} cases up to date ({len(cases)} made by lasR)")
         return 0
 
     for p in stale:
         p.unlink()
     if index_changed:
         index_path.write_text(index_text, encoding="utf-8")
-    print(f"{len(cases)} cases, {len(changed)} written: {', '.join(changed)}")
+    print(f"{len(ids)} cases ({len(cases)} made by lasR), {len(changed)} written:"
+          f" {', '.join(changed)}")
     return 0
 
 

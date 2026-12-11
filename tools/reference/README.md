@@ -22,8 +22,13 @@ and the golden files in [tests/golden/README.md](../../tests/golden/README.md).
 
 ## The image
 
-`lasr-rs-reference:d106d8a4`, built from `ubuntu:24.04` pinned by digest, with
-every Ubuntu package taken from the archive snapshot `20261201T000000Z`. It
+`lasr-rs-reference:d106d8a4`, for `linux/amd64` only (so that lasR's
+floating-point results do not depend on the machine that builds it), built
+from `ubuntu:24.04` pinned by digest, with every Ubuntu package taken from
+the archive snapshot `20261201T000000Z`. The snapshot is served over HTTPS
+and the base image has no CA certificates: a first stage installs
+`ca-certificates` at version `20240203`, from the release pocket of Ubuntu
+24.04, which never changes, and only its certificate bundle is copied. It
 holds:
 
 | Tool | Version | From |
@@ -38,13 +43,18 @@ holds:
 
 These are the versions of the lasR build measured in
 [docs/benchmarks.md](../../docs/benchmarks.md). `/opt/lasr/versions.json`
-records them; every run copies it into its manifest. lasR's source stays in
-the image, in `/opt/lasr/src`.
+records them, with the platform and the SHA-256 of the three files of this
+directory the image is built from (`Dockerfile`, `lasr_run.py`,
+`versions.py`); every run copies it into its manifest. `run_corpus.py`
+refuses to run when one of these files differs from the repository: the
+image is stale and must be rebuilt. lasR's source stays in the image, in
+`/opt/lasr/src`.
 
-The image is 1,453,738,536 bytes (1.45 GB). A build without cache took 310 s
-(5 min 10 s) on the development machine (30 logical CPUs, 8 compile jobs, the
-base image already pulled): 104 s for the Ubuntu packages, 89 s for PDAL,
-36 s for the R package, 49 s for pylasr, 17 s for LAStools.
+The image is 1,453,797,078 bytes (1.45 GB). A build without cache took 268 s
+(4 min 28 s) on the development machine (30 logical CPUs, 8 compile jobs, the
+base image already pulled): 94 s for the Ubuntu packages, 74 s for PDAL,
+28 s for the R package, 41 s for pylasr, 15 s for LAStools. BuildKit warns
+that `FROM --platform` uses a constant: that is the intent.
 
 ### The driver
 
@@ -77,29 +87,46 @@ tools/reference/run.sh run               # run every case through lasR
 tools/reference/run.sh run summarise_bcts reader_flags   # some cases
 tools/reference/run.sh golden            # tests/golden from the last run
 tools/reference/run.sh golden --check    # fail if a golden file would change
-python3 tools/reference/check_keys.py    # decision D8, needs no image
+python3 tools/reference/check_keys.py --strict   # decision D8, no image
 tools/reference/run.sh shell             # a shell in the image
+LASR_RS_CPUS=0 tools/reference/run.sh run   # the run pinned to one CPU
 ```
 
 `build.sh` takes `JOBS` (parallel compile jobs, default 8) and
-`LASR_RS_REFERENCE_IMAGE` (the tag); `run.sh` takes the same tag. Nothing is
-pushed to a registry. Each step runs in a container that is removed when it
-exits, as the calling user, with the repository at `/work` (read-only for
-`run`), the data directory read-only at `/data` and the runs at `/runs`.
+`LASR_RS_REFERENCE_IMAGE` (the tag); `run.sh` takes the same tag, and
+`LASR_RS_CPUS`, passed to `docker run --cpuset-cpus`. Nothing is pushed to a
+registry. Each step runs in a container that is removed when it exits, as
+the calling user, with the repository read-only at `/work` except the
+directory the step writes (`tests/corpus` for `corpus`, `tests/golden` for
+`golden`), the data directory read-only at `/data` and the runs at `/runs`.
 
 To add a case: write `tests/corpus/<id>.R`, then run `corpus`, `run <id>` and
-`golden`, and commit the three results. A full run of the 78 cases takes
-about 25 seconds.
+`golden`, and commit the three results. A full run of the 157 cases takes
+about 40 seconds.
+
+`golden --check` regenerates the golden files into
+`$LASR_RS_RUNS/golden-check/golden` and lists the files that differ in
+`$LASR_RS_RUNS/golden-check/differences.txt`. It compares the numbers of
+`result.json` within a relative 1e-12, because lasR merges the areas of
+chunks in the order threads finish or files are listed; every other file is
+compared byte for byte. A run on one CPU and a run on 30 CPUs both pass it.
+
+`check_keys.py` compares the keys of the corpus written by lasR with
+appendix B and EN-4 to EN-7 of the specification, and every value with the
+table of value shapes of appendix B. With `--strict` it fails when a key or a
+shape is not in the specification; the nightly job runs it so.
 
 ## What a run leaves
 
 `$LASR_RS_RUNS/manifest.json` records the lasR commit, the image tag and
-identifier, the versions of the tools, the SHA-256 and size of every input
-(with its placeholder), and per case: the exit status and its outcome (`ok`,
-`error` or `crash`), the outcome the case expects, the time, lasR's error
-message, the files written and the files lasR wrote beside its inputs.
-`$LASR_RS_RUNS/<id>/` holds the pipeline as run, `result.json`, `error.txt`,
-`log.txt` (standard output and error) and `out/`.
+identifier, the versions of the tools, the CPUs the run could use, the
+SHA-256 and size of every input (with its placeholder), and per case: the
+exit status, its outcome (`ok`, `error` or `crash`), the outcome its header
+expects (`Expect:`, with a part of the error message or the signal) and
+whether they match, the time, lasR's error message, the files written and
+the files lasR wrote beside its inputs. `$LASR_RS_RUNS/<id>/` holds the
+pipeline as run, `result.json`, `error.txt`, `stdout.txt`, `stderr.txt` and
+`out/`.
 
 lasR writes `.lax` files beside its inputs when a buffer or several queries
 need an index that is missing (spec V4). So that it never writes into
@@ -107,6 +134,5 @@ need an index that is missing (spec V4). So that it never writes into
 of symbolic links of its own, `<id>/in/`; what lasR adds there is listed in
 the manifest as `written_beside_inputs`.
 
-A run fails when a case does not give the outcome its header expects
-(`Expect:`, default `ok`): one case documents a crash of lasR, another an
-error.
+A run fails when a case does not give the outcome its header expects: four
+cases document an error of lasR, three a crash.

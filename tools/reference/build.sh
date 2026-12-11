@@ -14,7 +14,8 @@ tag=${LASR_RS_REFERENCE_IMAGE:-lasr-rs-reference:d106d8a4}
 jobs=${JOBS:-8}
 
 start=$(date +%s)
-docker build --progress=plain --build-arg JOBS="$jobs" -t "$tag" "$@" "$here"
+docker build --platform linux/amd64 --progress=plain --build-arg JOBS="$jobs" \
+    -t "$tag" "$@" "$here"
 end=$(date +%s)
 
 size=$(docker image inspect --format '{{.Size}}' "$tag")

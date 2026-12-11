@@ -3,20 +3,22 @@
 # the driver that returns the result JSON), PDAL, GDAL, and LAStools' laszip.
 # Build it with tools/reference/build.sh; see tools/reference/README.md.
 #
-# Everything is pinned: the base image by digest, Ubuntu packages by an
-# archive snapshot, lasR and LAStools by commit (git verifies the hash), PDAL
-# by the SHA-256 of its release tarball.
+# Everything is pinned: the platform (linux/amd64, so that lasR's floating
+# point results do not depend on the build machine), the base image by digest,
+# Ubuntu packages by an archive snapshot, lasR and LAStools by commit (git
+# verifies the hash), PDAL by the SHA-256 of its release tarball.
 
-# The snapshot archive is served over HTTPS and the base image has no CA
-# certificates. This stage installs them from the current archive, so that
-# the image proper can verify the snapshot server and take every package,
-# ca-certificates included, from the snapshot.
-FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS certificates
+# The snapshot archive is served over HTTPS (plain HTTP is redirected) and the
+# base image has no CA certificates. This stage installs them from the release
+# pocket of Ubuntu 24.04, whose version never changes, so that the image proper
+# can verify the snapshot server and take every package, ca-certificates
+# included, from the snapshot. Only the certificate bundle is copied.
+FROM --platform=linux/amd64 ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS certificates
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates \
+ && apt-get install -y --no-install-recommends ca-certificates=20240203 \
  && rm -rf /var/lib/apt/lists/*
 
-FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+FROM --platform=linux/amd64 ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 
 ARG UBUNTU_SNAPSHOT=20261201T000000Z
 ARG LASR_COMMIT=d106d8a45ef7ce8892963ab710b122f2995ecff4
@@ -102,12 +104,14 @@ ENV R_LIBS=/opt/lasr/rlib \
     PYTHONPATH=/opt/lasr/python \
     LASR_COMMIT=${LASR_COMMIT}
 
-COPY lasr_run.py /usr/local/bin/lasr-run
-COPY versions.py /opt/lasr/versions.py
-RUN chmod 755 /usr/local/bin/lasr-run \
- && python3 /opt/lasr/versions.py \
+# The files of tools/reference the image is built from. versions.py records
+# their SHA-256 in /opt/lasr/versions.json; run_corpus.py refuses to run when
+# they differ from the repository, that is when the image is stale.
+COPY Dockerfile lasr_run.py versions.py /opt/lasr/reference/
+RUN install -m 755 /opt/lasr/reference/lasr_run.py /usr/local/bin/lasr-run \
+ && python3 /opt/lasr/reference/versions.py \
       --ubuntu-snapshot "${UBUNTU_SNAPSHOT}" --lastools "${LASTOOLS_COMMIT}" \
-      > /opt/lasr/versions.json \
+      --sources /opt/lasr/reference > /opt/lasr/versions.json \
  && cat /opt/lasr/versions.json
 
 WORKDIR /work

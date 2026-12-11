@@ -3,21 +3,25 @@
 
     python3 tools/reference/check_keys.py [--strict]
 
-Reads docs/spec.md (appendix B; EN-4 to EN-7 of section 6.2; the phases of
-the stage catalogue, section 8) and the pipelines of tests/corpus, and
-prints:
+Reads docs/spec.md (appendix B with its table of value shapes; EN-4 to EN-7
+of section 6.2; the phases of the stage catalogue, section 8) and the
+pipelines of tests/corpus that lasR wrote, and prints:
 
 1. every key that appears in the corpus but that the specification does not
    list, per algoname, for build_catalog, for processing, and at the top
    level;
 2. every key that the specification lists for a phase 2 stage and that no
    corpus pipeline has (a token of appendix B also counts as present when it
-   is the value of a key, as `outside_bbox` is the value of `condition`);
-3. the same comparison for the result JSON of the golden files
+   is the value of a key, as `outside_bbox` is the value of `condition`),
+   saying when a hand-written pipeline (tests/corpus/handwritten) has it;
+3. every value whose shape differs from the table of value shapes, and every
+   key of the corpus whose shape the table does not give;
+4. the same comparison as 1 and 2 for the result JSON of the golden files
    (tests/golden/*/result.json) against EN-9 and ST-3.
 
-Needs Python 3 only. Exit status 0, or 1 with --strict when the corpus has a
-key that the specification does not list.
+The hand-written pipelines are not lasR's output: they do not count for 1
+and 3. Needs Python 3 only. Exit status 0, or 1 with --strict when 1 or 3
+finds anything.
 """
 
 import argparse
@@ -30,6 +34,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 SPEC = REPO / "docs" / "spec.md"
 CORPUS = REPO / "tests" / "corpus"
+HANDWRITTEN = CORPUS / "handwritten"
 GOLDEN = REPO / "tests" / "golden"
 
 TICKS = re.compile(r"`([^`]+)`")
@@ -60,17 +65,26 @@ def item(text: str, ident: str) -> str:
 
 def spec_keys(spec: str):
     """Keys per algoname, processing keys, top-level keys, phase 2 stages."""
-    appendix = section(spec, "## Appendix B.", "## Appendix C.")
+    appendix = section(spec, "## Appendix B.", "\nValue shapes.")
     per_stage = {}
-    for name_cell, keys_cell in table_rows(appendix):
+    rows = table_rows(appendix)
+    algonames = {n for name_cell, _ in rows for n in TICKS.findall(name_cell)}
+    for name_cell, keys_cell in rows:
         names = TICKS.findall(name_cell)
-        keys = set(TICKS.findall(keys_cell))
+        # Keys are identifiers; a token with a space is a value with a
+        # variable part (`-depth N`); algonames and literals are not keys.
+        keys = {
+            t
+            for t in TICKS.findall(keys_cell)
+            if (re.fullmatch(r"[a-z][a-z0-9_]*", t) and t not in algonames) or " " in t
+        }
         for name in names:
             per_stage[name] = keys
 
     json_format = section(spec, "### 6.2 JSON format", "### 6.3")
     common = set(TICKS.findall(item(json_format, "EN-4").split("Appendix B")[0]))
-    common -= {"processing", "pipeline", '""', "[]"}
+    common = {t for t in common if re.fullmatch(r"[a-z]+", t)}
+    common -= {"processing", "pipeline"}
     top = {"processing", "pipeline"}
     en6 = section(json_format, "**EN-6.**", "**EN-7.**")
     processing = set()
@@ -97,17 +111,17 @@ def spec_keys(spec: str):
     return per_stage, common, processing, top, phase2
 
 
-def corpus_keys():
+def corpus_keys(directory: Path):
     stage_keys = defaultdict(set)
     stage_values = defaultdict(set)
     processing = set()
     top = set()
     where = defaultdict(set)
-    for path in sorted(CORPUS.glob("*.json")):
+    for path in sorted(directory.glob("*.json")):
         if path.name == "index.json":
             continue
         doc = json.loads(path.read_text("utf-8"))
-        top |= set(doc)
+        top |= {k for k in doc if not k.startswith("_")}
         processing |= set(doc.get("processing", {}))
         for stage in doc.get("pipeline", []):
             name = stage["algoname"]
@@ -121,10 +135,72 @@ def corpus_keys():
     return stage_keys, stage_values, processing, top, where
 
 
+SHAPES = {
+    "string": lambda v: isinstance(v, str),
+    "boolean": lambda v: isinstance(v, bool),
+    "integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
+    "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
+}
+
+
+def check_shape(shape: str, value) -> bool:
+    if shape == "array of strings, or string":
+        return SHAPES["string"](value) or check_shape("array of strings", value)
+    if shape.startswith("array of "):
+        item = shape[len("array of ") :].rstrip("s")
+        return isinstance(value, list) and all(SHAPES[item](v) for v in value)
+    return SHAPES[shape](value)
+
+
+def spec_shapes(spec: str) -> dict:
+    """(algoname or None, key) -> shape, from the table of value shapes."""
+    table = section(spec, "\nValue shapes.", "## Appendix C.")
+    shapes = {}
+    for key_cell, shape_cell in table_rows(table):
+        stage = None
+        m = re.match(r"`(\w+)`: (.*)", key_cell)
+        if m:
+            stage, key_cell = m.group(1), m.group(2)
+        shape = shape_cell.split(".")[0].strip()
+        if shape not in ("array of strings, or string", "array of strings",
+                         "array of numbers", "array of booleans",
+                         "array of integers", *SHAPES):
+            raise ValueError(f"unknown shape: {shape!r}")
+        for key in TICKS.findall(key_cell):
+            shapes[(stage, key)] = shape
+    return shapes
+
+
+def report_shapes(spec: str) -> list:
+    shapes = spec_shapes(spec)
+    problems = []
+    unknown = set()
+    for path in sorted(CORPUS.glob("*.json")):
+        if path.name == "index.json":
+            continue
+        doc = json.loads(path.read_text("utf-8"))
+        items = [("processing", None, k, v) for k, v in doc["processing"].items()]
+        for stage in doc["pipeline"]:
+            name = stage["algoname"]
+            items += [("stage", name, k, v) for k, v in stage.items()]
+        for kind, name, key, value in items:
+            shape = shapes.get((name, key), shapes.get((None, key)))
+            if shape is None:
+                unknown.add(f"`{name or 'processing'}`: `{key}`")
+            elif not check_shape(shape, value):
+                problems.append(
+                    f"{path.stem}: `{name or 'processing'}`.`{key}` = "
+                    f"{json.dumps(value)[:40]} is not {shape}"
+                )
+    problems += [f"no shape for {u}" for u in sorted(unknown)]
+    return problems
+
+
 def report_pipeline(strict: bool) -> int:
     spec = SPEC.read_text("utf-8")
     per_stage, common, processing, top, phase2 = spec_keys(spec)
-    c_keys, c_values, c_processing, c_top, where = corpus_keys()
+    c_keys, c_values, c_processing, c_top, where = corpus_keys(CORPUS)
+    h_keys, h_values, h_processing, _, _ = corpus_keys(HANDWRITTEN)
 
     extra = []
     print("1. Keys of the corpus that the specification does not list")
@@ -146,13 +222,15 @@ def report_pipeline(strict: bool) -> int:
     print("\n".join("   " + e for e in extra) if extra else "   none")
 
     print("\n2. Keys the specification lists for a phase 2 stage that no corpus")
-    print("   pipeline has")
+    print("   pipeline written by lasR has")
     missing = []
+    hand = " (only in hand-written pipelines)"
     for name in sorted(phase2):
         listed = (per_stage.get(name, set()) | common) - phase2[name]
         present = c_keys.get(name, set()) | c_values.get(name, set())
         if name not in c_keys:
-            missing.append(f"`{name}`: no corpus pipeline has this algoname")
+            note = hand if name in h_keys else ""
+            missing.append(f"`{name}`: no corpus pipeline has this algoname{note}")
             continue
         for key in sorted(listed - present):
             if " " in key:
@@ -160,15 +238,21 @@ def report_pipeline(strict: bool) -> int:
                 pattern = re.escape(key).replace("N", "[0-9]+")
                 if any(re.fullmatch(pattern, v) for v in present):
                     continue
-            missing.append(f"`{name}`: `{key}`")
+            note = hand if key in h_keys.get(name, set()) | h_values.get(name, set()) else ""
+            missing.append(f"`{name}`: `{key}`{note}")
     for key in sorted(processing - c_processing):
-        missing.append(f"processing: `{key}`")
+        note = hand if key in h_processing else ""
+        missing.append(f"processing: `{key}`{note}")
     print("\n".join("   " + m for m in missing) if missing else "   none")
 
     others = sorted(set(c_keys) - set(phase2))
     print("\n   Algonames of the corpus that are not phase 2 stages: ", end="")
     print(", ".join(f"`{o}`" for o in others) if others else "none")
-    return 1 if (strict and extra) else 0
+
+    print("\n3. Values whose shape differs from appendix B")
+    shapes = report_shapes(spec)
+    print("\n".join("   " + p for p in shapes) if shapes else "   none")
+    return 1 if (strict and (extra or shapes)) else 0
 
 
 def report_results() -> None:
@@ -181,7 +265,9 @@ def report_results() -> None:
     st3 = item(spec, "ST-3")
     # Identifiers only: ST-3 also has notations such as `[key, count]`.
     spec_summary = {t for t in TICKS.findall(st3) if re.fullmatch(r"[a-z_]+", t)}
-    spec_summary -= {"summarise"}
+    cases = {p.stem for p in CORPUS.glob("*.R")}
+    cases |= {p.stem for p in HANDWRITTEN.glob("*.json")}
+    spec_summary -= {"summarise"} | cases
 
     result_keys = set()
     summary_keys = set()
@@ -193,7 +279,7 @@ def report_results() -> None:
                 summary_keys |= set(element["summary"])
                 crs_keys |= set(element["summary"].get("crs", {}))
 
-    print("\n3. Result JSON of the golden files against EN-9 and ST-3")
+    print("\n4. Result JSON of the golden files against EN-9 and ST-3")
     print("   result keys, golden only:", sorted(result_keys - spec_result_keys))
     print("   result keys, EN-9 only:", sorted(spec_result_keys - result_keys))
     summary_spec = spec_summary - {"wkt", "epsg", "bin", "count", "key"}
