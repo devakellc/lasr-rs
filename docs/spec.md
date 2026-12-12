@@ -1391,11 +1391,13 @@ same machine, same data, same threads. The data are pinned in the plan.
 - **QR-7.** Memory: on the four benchmark tiles with a budget of 4 GiB, the
   measured peak stays below the budget plus 15 %.
 
-Measured so far, on a shared machine (`docs/benchmarks.md`): `laz` decodes at
-1.05 times the speed of LASzip on one thread; loading the benchmark tile into
-columns is 1.51 times as fast as lasR's read on one thread and reaches 29 to
-33 million points per second from 8 to 16 threads; decoding only Z and
-classification is 1.5 to 1.9 times faster per chunk. The remote benchmark
+Measured so far (`docs/benchmarks.md`), on a quiet machine on 2026-12-12:
+`laz` decodes at 1.06 times the speed of LASzip on one thread (rounds 1.06 to
+1.09); loading the benchmark tile into columns is 1.51 times as fast as
+lasR's read on one thread and reaches 42 million points per second at 16
+threads, where lasR's read reaches 20; decoding only Z and classification is
+1.55 to 1.71 times faster (medians). The first run, on a shared machine, gave
+the same one-thread ratios. The remote benchmark
 query (1,592 tiles, 391 MB, 58,636,837 points) took lasR 154.7 s at best on
 this host (branch `parallel-ept-acquisition`, `concurrent_files(16)`) and
 3,662 s at the reference commit, and PDAL 182 s at `requests` 16; the
@@ -1798,4 +1800,5 @@ of IO-6 to 64 with growth by half, made the byte estimate of IO-42 per
 octree depth, corrected the opening of section 5.2, which had misread lasR's
 benchmark, added a note on the defaults of the HTTP client, and added OQ-24
 on the trusted roots. D13 records that the owner accepts the license of the
-bundled root certificates.
+bundled root certificates. A run on a quiet machine (P0-7) confirmed the
+decoding speed of `laz` and updated the measured baselines of section 10.1.
