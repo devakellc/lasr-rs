@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft 3, at the end of phase 0 |
+| Status | Draft 4, before phase 1 |
 | Date | 2026-12-12 |
 | Companion document | [spec.md](spec.md) |
 
@@ -83,7 +83,10 @@ should move, and a move is a recorded decision.
   directory, `LASR_RS_DATA`, on an internal disk.
 - **Remote benchmark.** The query of lasR's EPT benchmark: a 10,000-acre
   rectangle of the USGS 3DEP EPT `AZ_BrawleyRillito_TL_2018`, which returns
-  58,636,837 points.
+  58,636,837 points. P2a-4 records a replay of its traffic: `ept.json`, the
+  9 hierarchy files and the bodies of the 1,592 tiles of the query, about
+  391 MB, kept in `LASR_RS_DATA` with their checksums in
+  `tools/data/manifest.json`.
 - Tests that need the network are optional. They report requests and bytes,
   not wall time.
 
@@ -118,7 +121,9 @@ GitHub Actions on `devakellc/lasr-rs`.
 
 - On every pull request and on pushes to `main`: format, lints, tier 1 tests
   on Linux x86-64, macOS arm64 and Windows x86-64; a compile check for Linux
-  arm64 without the `remote` feature; `cargo deny`.
+  arm64 without the `remote` feature; `cargo deny`. The build for Linux
+  arm64 with `remote`, whose TLS crypto provider is native code, is checked
+  at each release (P2b-4, QR-9).
 - Nightly or on request: the interoperability job in its image; Miri on the
   `cast` module of `lasr-core`; short runs of every fuzz target, with the
   nightly toolchain.
@@ -136,7 +141,7 @@ GitHub Actions on `devakellc/lasr-rs`.
 | 3c | Classification and sampling | 4,000 | Phase 3a |
 | 4 | Trees and vectors: local maxima, region growing, hulls, GeoJSON | 4,000 | Phase 3b |
 | 5a | COPC writer, COG | 5,000 | Phase 2b; beside phases 3 and 4 if there is capacity |
-| 5b | FlatGeobuf, EPSG table, optional formats | 1,500 | Phase 4 |
+| 5b | FlatGeobuf, optional formats | 1,500 | Phase 4 |
 | 6 | Ready for bindings: stable API, C entry point | 1,000 | Phase 4 |
 
 Total: about 46,000 lines, against about 24,000 lines of C++ in lasR plus the
@@ -176,24 +181,30 @@ counts that match lasR and PDAL. `lasr info` works.
 | ID | Work | Covers | Done when |
 |---|---|---|---|
 | P1-1 | Core types: schema, attributes, columns, point cloud, coordinates, grid alignment and cell rule, CRS metadata, errors | DM-1, DM-2, DM-7, DM-8, DM-11, DM-13, DM-16, DM-26, DM-28, DM-29, DM-35, DM-36, BN-2 | Unit tests pass, including: grid alignment and the cell of a point on a table of cases computed by lasR's `Grid` in the image, with halves, negative coordinates and points on cell lines; EPSG codes and unit extracted from the CRS of every fixture that has them and from 20 real WKT strings, WKT 1 and WKT 2, simple and compound; no code for `extra_byte.las` and `nocrs.las`; the integer cell path with the conditions of `docs/benchmarks.md`, tested on the resolutions and offsets listed there and on offsets far from the data, which the phase 0 program still refuses |
-| P1-2 | LAS reader: headers 1.0 to 1.4, records, extra bytes, point formats 0 to 10 into columns, tolerance cases | IO-22 to IO-24, DM-3, DM-4 | Every synthetic fixture gives the counts, bounds and per-attribute sums PDAL gives, or those lasR gives for formats 4, 5, 9 and 10, which PDAL does not read; the lasR fixtures give those of the reference. `malformed_extrabytes.las` reads with a warning. A fuzz target for headers and records ran one hour with no finding Corpus cases: `summarise_formats`, `formats_write_las`, `extrabytes_all_types`, the `defect_*` and `crs_*` cases, with the deviations they name (V22, V27, V28, V29, V41) |
+| P1-2 | LAS reader: headers 1.0 to 1.4, records, extra bytes, point formats 0 to 10 into columns, tolerance cases | IO-22 to IO-24, DM-3, DM-4 | Every synthetic fixture gives the counts, bounds and per-attribute sums PDAL gives, or those lasR gives for formats 4, 5, 9 and 10, which PDAL does not read; the lasR fixtures give those of the reference. `malformed_extrabytes.las` reads with a warning. LAS 1.5 files, LAS and LAZ, made from the synthetic format 6 dataset by the pinned LAStools (`las2las64 -set_version 1.5`), and optionally the ASPRS sample file, are refused with the message of IO-22; P1-2 adds them to the outputs of the fixture generator, with their checksums. A LAZ file whose legacy and 64-bit point counts disagree, which P1-2 adds to the generator, reads with the count its chunk table allows (IO-24). A fuzz target for headers and records ran one hour with no finding Corpus cases: `summarise_formats`, `formats_write_las`, `extrabytes_all_types`, the `defect_*` and `crs_*` cases, with the deviations they name (V22, V27, V28, V29, V41) |
 | P1-3 | LAZ reader: chunk table, parallel decoding, attribute selection, scale and offset conversion, files without chunk table | IO-28 to IO-30, DM-14 | `Example.laz` equals `Example.las` point for point. The `bcts` tiles match the reference. Selected decoding equals full decoding on the selected attributes. A file without chunk table reads, with a warning. A fuzz target for chunk tables exists |
-| P1-4 | LAS and LAZ writer | IO-25 to IO-27, IO-31, DM-15 | Read, write, read gives the same points and records for every fixture. The format and version chosen equal lasR's on the corpus cases. lasR and PDAL read our LAZ with variable-size chunks for formats 1, 3, 6 and 7, or the fallback of IO-31 is adopted and recorded. Output bytes are the same with 1 and 8 threads Corpus cases: `formats_write_las`, `formats_write_laz`, `remove_rgb`, `add_rgb`, `keep_attributes`, `write_las_version_pdrf` (which must fail, V31), `remove_attribute_flag` (V47), `write_las_version_only` (V48), `add_attribute_types`, `set_crs_epsg`; OQ-16 to OQ-19 are answered first |
-| P1-5 | Byte sources and I/O scheduler: local, HTTP, limits, connections, timeouts, retries, merging, caches, counters, proxies, missing units | IO-1 to IO-11, IO-13, IO-15 to IO-17, VF-6 | Against the fault-injecting server: throttling lowers the limit and the read completes; a stalled connection times out; ranges merge as specified; counters are exact; no message contains a query string; a missing unit fails or is skipped as asked |
-| P1-6 | S3: request signing and credential chain | IO-18 to IO-21 | Signature examples kept in the repository pass, including a GET with a range; SHA-256 and HMAC pass their published vectors. The chain is tested with fake endpoints: the metadata probe gives up within 1.5 s, unsupported setups are named. The interoperability job reads from MinIO. One manual read of a private bucket is recorded |
+| P1-4 | LAS and LAZ writer | IO-25 to IO-27, IO-31, DM-15 | Read, write, read gives the same points, and the same records except those IO-23 rebuilds or drops, for every fixture. The writer is tested at its own level: for each corpus case below it is given the schema, the CRS and the options that the case's stages produce, and the format, version, header and records it writes are compared with the golden file under the case's deviations, D16 to D19 deciding the fields that were open. The boundary cases of IO-25 pass: version 1 with RGB (format 1, a warning), version 2 with NIR (format 3, a warning), an explicit version below 4 with a record that must be extended (an error), `pdrf` 4 (an error), scan angles of ±90 and ±91 degrees in format 1 and of ±30,000 and ±30,001 steps in format 6 (the first written, the second an error). lasR and PDAL read our LAZ with variable-size chunks for formats 1, 3, 6 and 7, or the fallback of IO-31 is adopted and recorded. Output bytes are the same with 1 and 8 threads Corpus cases, at the level of the writer: `formats_write_las`, `formats_write_laz`, `remove_rgb`, `add_rgb`, `keep_attributes`, `write_las_version_pdrf` (V31), `remove_attribute_flag` (V47), `write_las_version_only` (V48), `add_attribute_types`, `set_crs_epsg` (V30), `crs_wkt_and_geotiff` and `crs_wkt_and_geotiff_pdrf6` (V52). The pipeline runs of these cases, the refusals of DM-38 and the merged files of IO-27 belong to P2a-7 |
+| P1-5 | Byte sources and I/O scheduler: local, HTTP, limits, connections, timeouts, retries, merging, caches, counters, proxies, trusted roots, missing units | IO-1 to IO-11, IO-13, IO-15 to IO-17, VF-6 | Against the fault-injecting server: when it throttles, the limit follows IO-6 (halved, then held for 5 s; grown by half when the rate of an interval grew by 10 %) and the read completes; a stalled connection times out; retries wait as IO-9 says; ranges merge as specified; counters are exact, connections opened included; no message contains a query string; a missing unit fails or is skipped as asked. Proxies follow IO-16 for each variable, case and scheme, and never serve the credential endpoints. A server whose certificate comes from a private CA is reached with `SSL_CERT_FILE` and with `AWS_CA_BUNDLE`, and refused without either; a public server is reached without either. IO-6 and IO-10 are built with the values of the specification as settings (OQ-6) |
+| P1-6 | S3: request signing and credential chain | IO-18 to IO-21 | Signature examples kept in the repository pass, including a GET with a range; SHA-256 and HMAC pass their published vectors. The chain is tested with fake endpoints: the metadata probe gives up within 1.5 s, unsupported setups are named; the defaults of `AWS_HTTPS` and `AWS_VIRTUAL_HOSTING` are tested. The interoperability job reads from MinIO. One manual read of a private bucket is recorded, with static keys made for the test; failing that, the MinIO read stands in and the gap is recorded |
 | P1-7 | COPC reader | IO-32 to IO-36 | The format 6 dataset read as COPC equals its LAS twin as a multiset. A bounded query fetches only the nodes that touch it, checked with the counters. The depth limit works on a COPC file of at least three depths, added with this package because the one PDAL made has two. A fuzz target for the hierarchy exists Corpus cases: `summarise_copc`, `summarise_copc_chunks`, `reader_copc_depth` (lasR reads the 2,914 points of the root node at depth 0), `write_las_copc_query` (the 384 points of the disc) |
-| P1-8 | EPT reader | IO-37 to IO-42 | `ept-test-multi` gives its 73,403 points: lasR's `summarise` counts 73,396, leaving the 7 points outside `boundsConforming` as buffer points, and its `write_las` writes 73,403 (V28, `summarise_ept`, `write_las_ept_whole`). On the synthetic EPT, depth 1 reads the nodes of pages reached through −1: 155 points, where lasR reads 102 (V33, `reader_ept_depth`). The conforming fixture equals its LAS twin and PDAL's count. Schema, scale and CRS come from the probe tile. A bounded query replayed on the local server meets QR-4. A query string on the `ept.json` URL reaches every request. Fuzz targets for `ept.json` and hierarchy files exist |
-| P1-9 | Catalog: files, directories, EPT, VPC reading, parallel headers, order, checks | IO-43 to IO-47, DM-39 | The `bcts` folder and `bcts.vpc` give the same bounds, counts and index flags, and the same CRS codes: 3005 and the vertical 5713 (lasR reports EPSG 3005 alone for the files, V22, and the VPC's compound WKT with code 0: `summarise_bcts`, `summarise_bcts_vpc`, `summarise_bcts_directory`). Order follows IO-43. A file with zero points is left out with a warning. A thousand simulated remote files whose records fit in 64 KiB are catalogued with one request each, within the concurrency limit. A fuzz target for VPC exists |
+| P1-8 | EPT reader | IO-37 to IO-42 | `ept-test-multi` gives its 73,403 points: lasR's `summarise` counts 73,396, leaving the 7 points outside `boundsConforming` as buffer points, and its `write_las` writes 73,403 (V28, `summarise_ept`, `write_las_ept_whole`). On the synthetic EPT, depth 1 reads the nodes of pages reached through −1: 155 points, where lasR reads 102 (V33, `reader_ept_depth`). The conforming fixture equals its LAS twin and PDAL's count. Schema, point format, scale and offset come from the probe tile, chosen as IO-38 proposes (OQ-20); the CRS follows DM-35 (`srs.wkt` of the synthetic EPT). On a copy of the synthetic EPT (`tests/data/synthetic/pdrf6/ept`, whose root page points to `1-1-0-0` with −1), read locally and through the local test server: a missing tile and a missing page `1-1-0-0` fail the run, and with the option to allow missing units they are skipped and listed in the report, the tile with its point count and the page with its key and a null count; a missing root page fails the run, with the option or without it (IO-17). A query string on the `ept.json` URL reaches every request. Fuzz targets for `ept.json` and hierarchy files exist |
+| P1-9 | Catalog: files, directories, EPT, VPC reading, parallel headers, order, checks | IO-43 to IO-47, DM-39 | The `bcts` folder and `bcts.vpc` give the same bounds and counts, the same index flags where both sides have them (`bcts.vpc` has no `index:indexed`), and the same CRS codes: 3005 and the vertical 5713 (lasR reports EPSG 3005 alone for the files, V22, and the VPC's compound WKT with code 0: `summarise_bcts`, `summarise_bcts_vpc`, `summarise_bcts_directory`). Order follows IO-43. A file with zero points is left out with a warning. A thousand simulated remote files whose records fit in 64 KiB are catalogued with one request each, within the concurrency limit. A fuzz target for VPC exists |
 | P1-10 | LAX reader | IO-48 | For the `bcts` and benchmark tiles the intervals selected for a set of boxes equal those LASlib selects, computed in the image; a bounded read decodes only those intervals. A fuzz target exists |
-| P1-11 | `lasr info`, `lasr version` and a reader-level benchmark harness | QR-1, QR-2 | `lasr info --json` equals the golden file of each fixture, and its fields agree with `pdal info` in the image. QR-1 and QR-2 are measured with the harness and recorded |
+| P1-11 | `lasr info`, `lasr version` and a reader-level benchmark harness | CL-3, CL-4, QR-1, QR-2 | `lasr info --json` gives the fields of CL-4 for every fixture; its golden files are this project's own, reviewed when committed, and their counts, bounds, scales and offsets agree with `pdal info` in the image. `lasr version` prints what CL-3 says. QR-1 and QR-2 are measured with the harness and recorded |
+
+Open questions that block phase 1 packages:
+
+| Question | Package | What the package does until it is answered |
+|---|---|---|
+| OQ-6 | P1-5, for the defaults only | Builds IO-6 and IO-10 with the values of the specification as settings and tests them against the local server; P2b-4 confirms them on a second host |
+| OQ-20 | P1-8 | Builds IO-38 as proposed, option (b); the fixtures' tiles cannot tell (a) from (b) |
 
 **Exit.**
 
 - The equivalence and round-trip invariants of VF-4 pass at the level of
-  sources.
+  sources (round trip: the same points, and the same records except those
+  IO-23 rebuilds or drops).
 - QR-1 and QR-2 pass, or the gap and the decision about it are written down.
-- QR-4 passes on the replayed query.
-- OQ-6 is answered: the defaults of the I/O scheduler are the tuned ones.
 
 ## 6. Phase 2a: engine
 
@@ -206,13 +217,13 @@ do not depend on the thread count and memory stays within the budget.
 | ID | Work | Covers | Done when |
 |---|---|---|---|
 | P2a-1 | Pipeline model, JSON reader, result JSON, typed constructors | EN-1 to EN-9 | The corpus parses. Each unsupported stage gives its message. The result JSON equals the driver's for `summarise` and writers. A fuzz target for pipeline JSON exists |
-| P2a-2 | Conditions, reader flags, metrics | FX-1 to FX-12, DM-5, DM-6 | Table tests cover every operator, alias, absolute value, swapped bounds, and every flag of FX-7 to FX-9 with its outcome. Metrics match the reference. Fuzz targets for filter and metric strings exist Corpus cases: `filter_operators`, the `flag_*` cases, `reader_flag_on_stage` (an error here, V9), `reader_keep_every_nth_query` (V42), `summarise_all_metrics` (V26, V44), `summarise_extrabytes_conditions` (V46), `summarise_extrabytes_metrics`, `rasterize_extrabytes_filter`, `rasterize_streaming_filter` |
+| P2a-2 | Conditions, reader flags, metrics | FX-1 to FX-12, DM-5, DM-6 | Table tests cover every operator, alias, absolute value, swapped bounds, and every flag of FX-7 to FX-9 with its outcome. Metrics match the reference. Fuzz targets for filter and metric strings exist Corpus cases: `filter_operators`, the `flag_*` cases, `reader_flag_on_stage` (an error here, V9), `reader_keep_every_nth_query` (V42), `summarise_all_metrics` (V26, V44), `summarise_extrabytes_conditions` (V46), `summarise_extrabytes_metrics` |
 | P2a-3 | Planner: chunks and their order, names and ownership; buffers; read plans; the automatic split; estimates; attribute pruning; partial reads of plain files | EN-10 to EN-16, DM-9, DM-12, DM-17 to DM-25, IO-49 to IO-51 | The partition invariant holds for every mode and source kind, including tiles that share an edge and points outside declared bounds. Chunk order and names equal lasR's on the corpus. The split follows EN-12, including the cases where it is skipped. Decoded estimates are exact for octree sources; kept estimates are within 10 % for chunks above one million points. A hundred queries on one plain tile decode it once Corpus cases: `summarise_grid_chunks`, `summarise_copc_chunks`, `summarise_ept_chunks`, `summarise_edges_tiles`, `summarise_edges_vpc`, `summarise_overlapping_files`, `reader_circles`, `query_circle_two_tiles`, `query_rectangle_two_tiles`, `hw_reader_circles_and_rectangles` (V45), `processing_noprocess`, `summarise_ept_buffer`, `summarise_copc_buffer` |
-| P2a-4 | Scheduler and memory: the pool, coordinators, admission, loaded and streaming modes, read-ahead, the `platform` module. Tested with a test stage and a test sink | EN-18 to EN-28, IO-12, IO-14, AR-5, DM-10 | A run with remote reads and an ordered output completes on a pool of one thread. A panic in a job is reported as an error. Float reductions are equal with 1 and 8 threads. On the benchmark tiles with a budget of 4 GiB the peak meets QR-7. The limit of a control group is honoured on Linux |
-| P2a-5 | Stage contract, sinks and reducers, output files, errors, skipped chunks, progress and report | EN-29 to EN-31, EN-34 to EN-49 | Name collisions and outputs equal to inputs fail before reading. Files appear under their final name only when complete, on the three platforms. A cancelled run leaves the committed per-chunk files and nothing else. `--keep-going` records the failed chunk and exits with 1. `stop_if` gives the same result in both modes. The report holds the fields of EN-49 and no query string Corpus cases: `stop_if_*` (V18), `rasterize_per_chunk_empty` and `rasterize_vrt_empty` (V34), `write_las_per_chunk_empty` (no file for an empty chunk), `write_las_buffer_only_chunk` (V35), `summarise_metrics_buffer_only` (V36), `processing_log_files` (EN-48) |
-| P2a-6 | Point stages: reader variants, `info`, `summarise`, `filter`, `edit_attribute`, attribute add and remove, RGB add and remove, `set_crs`, `stop_if`, `nothing` | ST-1 to ST-7, DM-37, VF-3 | Each passes conformance on the corpus; every case that touches a deviation names it Corpus cases: every case of the corpus whose stages are all point stages, with `summarise_example_las`, `summarise_bcts`, `summarise_copc` and `summarise_ept` first |
-| P2a-7 | `write_las` for LAS and LAZ, merged and per chunk | IO-52, IO-53, ST-9, DM-38 | Conformance on the corpus. A bounded query on COPC and on EPT with buffer 0 writes only the points inside the query (V2). Tiles that share an edge are written without duplicates (V13). A merged LAZ is the same bytes with 1, 2 and 8 threads Corpus cases: the `write_las_*` cases; `write_las_merged_laz`, `write_las_merged_buffer` and `write_las_merged_chunks` check the order of the records by their digest in file order |
-| P2a-8 | `lasr run` and `lasr plan` | CL-1 to CL-3, EN-17 | Exit statuses, the options of section 9 and the split of standard output and standard error are tested; the output of `lasr plan` equals golden files |
+| P2a-4 | Scheduler and memory: the pool, coordinators, admission, loaded and streaming modes, read-ahead, the shared cache of read units, the `platform` module. Tested with a test stage and a test sink | EN-18 to EN-28, IO-12, IO-14, AR-5, DM-10, QR-4 | Before its tests, the package records the replay of the remote benchmark query of 2.3 (`ept.json`, the 9 hierarchy files and the tile bodies of the query, about 391 MB, in `LASR_RS_DATA` with checksums in `tools/data/manifest.json`). Served by the local test server, the query split into 4, 16 and 64 chunks fetches every tile once at the default limit of IO-12 and meets QR-4; with a small limit (16 MiB) tiles are dropped and fetched again, and the counter of IO-13 equals the number of fetches beyond the first. A run with remote reads and an ordered output completes on a pool of one thread. A panic in a job is reported as an error. Float reductions are equal with 1 and 8 threads. On the benchmark tiles with a budget of 4 GiB the peak meets QR-7. The limit of a control group is honoured on Linux |
+| P2a-5 | Stage contract, sinks and reducers, output files, errors, skipped chunks, progress and report | EN-29 to EN-31, EN-34 to EN-49 | Name collisions and outputs equal to inputs fail before reading. Files appear under their final name only when complete, on the three platforms. A cancelled run leaves the committed per-chunk files and nothing else. `--keep-going` records the failed chunk and exits with 1. `stop_if` gives the same result in both modes. The report holds the fields of EN-49 and no query string Corpus cases: `stop_if_*` (V18) but `stop_if_streaming_rasterize`, which P2b-2 runs, `write_las_per_chunk_empty` (no file for an empty chunk), `write_las_buffer_only_chunk` (V35), `summarise_metrics_buffer_only` (V36), `processing_log_files` (EN-48) |
+| P2a-6 | Point stages: reader variants, `info`, `summarise`, `filter`, `edit_attribute`, attribute add and remove, RGB add and remove, `set_crs` with the EPSG table, `stop_if`, `nothing` | ST-1 to ST-7, DM-37, DM-40, VF-3 | Each passes conformance on the corpus; every case that touches a deviation names it. The EPSG table gives the WKT and the kind that `crs-definitions` 0.6.0 holds for every code of the corpus and for a list of codes of each kind (projected, geographic, compound, geocentric, empty, absent, vertical); `set_crs` refuses a code outside the table at plan time (V58) Corpus cases: every case of the corpus whose stages are all point stages, with `summarise_example_las`, `summarise_bcts`, `summarise_copc` and `summarise_ept` first |
+| P2a-7 | `write_las` for LAS and LAZ, merged and per chunk | IO-52, IO-53, ST-9, DM-38 | Conformance on the corpus, the cases of P1-4 run as pipelines included, with the refusals of DM-38 before reading and the merged files of IO-27. A bounded query on COPC and on EPT with buffer 0 writes only the points inside the query (V2). Tiles that share an edge are written without duplicates (V13). A merged LAZ is the same bytes with 1, 2 and 8 threads Corpus cases: the `write_las_*` cases; `write_las_merged_laz`, `write_las_merged_buffer` and `write_las_merged_chunks` check the order of the records by their digest in file order |
+| P2a-8 | `lasr run` and `lasr plan` | CL-1, CL-2, EN-17 | Exit statuses, the options of section 9 and the split of standard output and standard error are tested; the output of `lasr plan` equals golden files |
 
 **Exit.** The partition and determinism invariants of VF-4 pass. `summarise`
 and `write_las` pass conformance from every source kind.
@@ -229,9 +240,9 @@ only when the input heights are already normalised, which needs phase 3.
 | ID | Work | Covers | Done when |
 |---|---|---|---|
 | P2b-1 | Raster model and store: grid of a run, windows, masks, merging of shared cells | DM-27, DM-30 to DM-33, IO-57 | At a resolution of 7 m, which does not divide the tile edges, the raster of the `bcts` tiles and of the benchmark tiles equals the raster of the same points in one chunk, for `max`, `min`, `count` and `mean`. The circular cases give lasR's cells at buffer 0 and at buffer 10. The store works from a scratch file within its memory limit Corpus cases: `rasterize_circles_buffer` and `rasterize_circles_buffer0`, `rasterize_circle_edge` (V16, DM-31: 84 cells), `rasterize_grid_chunks_streaming` (V1, V8, V21), `rasterize_cell_lines_*`, `rasterize_negative`, `rasterize_bcts_max_1m` (V21: 16 cells) |
-| P2b-2 | GeoTIFF writer and VRT | IO-55, IO-56, IO-58 | GDAL, with `GTIFF_REPORT_COMPD_CS=YES` (without it GDAL 3.8 reports keys 3072 and 4096 as a projected CRS alone), reads back the same values, the CRS in each of the three forms of IO-56, the band names and the no-data value. A file with omitted tiles and a BigTIFF file read correctly. Files are the same bytes for every thread count Corpus cases: `rasterize_vrt`, `rasterize_vrt_empty` (V34), `rasterize_per_chunk`, `rasterize_tags`, the `crs_*` cases for the CRS of rasters |
-| P2b-3 | `rasterize` with metrics | FX-13 to FX-15, ST-8 | Rasters equal lasR's cell for cell for `max`, `min` and `count`, and within 1e-5 relative for the other metrics, on the cases where lasR's result does not depend on V8 or V21; the other cases are compared with the single-chunk run Corpus cases: `rasterize_metrics`, `rasterize_all_metrics`, `rasterize_metrics_sparse`, `rasterize_window`, `rasterize_default_value`, `rasterize_streaming_metrics`, `rasterize_dsm` |
-| P2b-4 | Benchmarks, documentation, release | QR-3 to QR-7, VF-5 | The tile benchmark and the remote benchmark are recorded against lasR. The README covers installation and running a pipeline; a reference describes the JSON format for pipelines written by hand and the supported stages. Binaries are built for the supported platforms, with the license texts of the dependencies and a changelog. Version 0.1.0 is tagged A release binary built with the `remote` feature carries the third-party notices of its dependencies, the text of CDLA-Permissive-2.0 for the bundled root certificates included (D13) |
+| P2b-2 | GeoTIFF writer and VRT | IO-55, IO-56, IO-58 | GDAL, with `GTIFF_REPORT_COMPD_CS=YES` (without it GDAL 3.8 reports keys 3072 and 4096 as a projected CRS alone), reads back the same values, the CRS in each of the three forms of IO-56, the band names and the no-data value. A file with omitted tiles and a BigTIFF file read correctly. Files are the same bytes for every thread count Corpus cases: `rasterize_vrt`, `rasterize_vrt_empty` and `rasterize_per_chunk_empty` (V34), `rasterize_per_chunk`, `rasterize_tags`, `stop_if_streaming_rasterize` (V18, EN-47), the `crs_*` cases for the CRS of rasters |
+| P2b-3 | `rasterize` with metrics | FX-13 to FX-15, ST-8 | Rasters equal lasR's cell for cell for `max`, `min` and `count`, and within 1e-5 relative for the other metrics, on the cases where lasR's result does not depend on V8 or V21; the other cases are compared with the single-chunk run Corpus cases: `rasterize_metrics`, `rasterize_all_metrics`, `rasterize_metrics_sparse`, `rasterize_window`, `rasterize_default_value`, `rasterize_streaming_metrics`, `rasterize_dsm`, `rasterize_extrabytes_filter`, `rasterize_streaming_filter` |
+| P2b-4 | Benchmarks, documentation, release | QR-3, QR-5 to QR-7, VF-5 | The tile benchmark and the remote benchmark are recorded against lasR. The remote benchmark also runs at default settings on a second host that the owner names, which confirms or changes the defaults of the I/O scheduler (OQ-6). The release build for Linux arm64 with the `remote` feature is checked (QR-9). The README covers installation and running a pipeline; a reference describes the JSON format for pipelines written by hand and the supported stages. Binaries are built for the supported platforms, with the license texts of the dependencies and a changelog. Version 0.1.0 is tagged A release binary built with the `remote` feature carries the third-party notices of its dependencies, the text of CDLA-Permissive-2.0 for the bundled root certificates included (D13) |
 
 **Exit.** Every phase 2 stage passes conformance. QR-3 to QR-7 pass, or each
 miss has a recorded decision. Version 0.1.0 exists.
@@ -294,16 +305,16 @@ tops is recorded.
 
 **Goal.** Write the cloud-optimised formats.
 
-**First work package, P5-0.** Detail the phase. Answer OQ-3 (EPSG table),
-OQ-4 (FlatGeobuf) and OQ-10 (writing to S3). Write the list of structural
-assertions of IO-65.
+**First work package, P5-0.** Detail the phase. Answer OQ-4 (FlatGeobuf)
+and OQ-10 (writing to S3); OQ-3, the EPSG table, was answered by D19 and is
+built in P2a-6. Write the list of structural assertions of IO-65.
 
 Part 5a needs only phase 2b and can run beside phases 3 and 4 when a second
 stream of work and review is available: the COPC writer (IO-54, IO-63 to
 IO-69) and `write_cog` (IO-60).
 
-Part 5b needs the vector model of phase 4: FlatGeobuf; optionally `write_lax`,
-the EPSG table, and the EPT forms of OQ-14.
+Part 5b needs the vector model of phase 4: FlatGeobuf; optionally `write_lax`
+and the EPT forms of OQ-14.
 
 The COPC writer is tested as the lasR experiments taught (IO-67): on the
 benchmark tile, whose points are sorted from north to south, on a shuffled
@@ -348,11 +359,12 @@ exits.
 | DM-27, DM-30 to DM-33 | P2b-1 |
 | DM-34 | Phase 4 |
 | DM-35, DM-36 | P1-1 |
-| DM-37 | P2a-6 |
+| DM-37, DM-40 | P2a-6 |
 | DM-38 | P2a-7 |
 | DM-39 | P1-9 |
 | IO-1 to IO-11, IO-13, IO-15 to IO-17 | P1-5 |
 | IO-12, IO-14 | P2a-4 |
+| QR-4 | P2a-4 |
 | IO-18 to IO-21 | P1-6 |
 | IO-22 to IO-24 | P1-2 |
 | IO-25 to IO-27, IO-31 | P1-4 |
@@ -379,9 +391,10 @@ exits.
 | ST-1 to ST-7 | P2a-6 |
 | ST-8 | P2b-3 |
 | ST-9 | P2a-7 |
-| CL-1 to CL-3 | P2a-8 |
+| CL-1, CL-2 | P2a-8 |
+| CL-3, CL-4 | P1-11 |
 | QR-1, QR-2 | P1-11 |
-| QR-3 to QR-7 | P2b-4 |
+| QR-3, QR-5 to QR-7 | P2b-4 |
 | QR-8 | Each parser's work package |
 | QR-9 to QR-12, QR-14, QR-15 | P0-1 |
 | QR-13 | Phase 3b |

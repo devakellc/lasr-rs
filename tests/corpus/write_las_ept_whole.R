@@ -8,9 +8,9 @@
 # lasr-rs owns them (DM-24), so the file is the same
 # Deviations: V32: the WKT record, GDAL's from the code of srs in lasR, the
 # probe tile's in lasr-rs [ept_whole.laz#records,
-# ept_whole.laz#header:offset_to_point_data]; OQ-17: the liblas copy of the
-# WKT record lasR keeps, and the number of records and the offset to the point
-# data [ept_whole.laz#records, ept_whole.laz#header:number_of_vlrs,
+# ept_whole.laz#header:offset_to_point_data]; V50: the liblas copy of the WKT
+# record lasR keeps, and the number of records and the offset to the point data
+# [ept_whole.laz#records, ept_whole.laz#header:number_of_vlrs,
 # ept_whole.laz#header:offset_to_point_data]
 pipeline <- reader() + write_las(out("ept_whole.laz"))
 on <- fixture("lasr", "ept-test-multi", "ept.json")

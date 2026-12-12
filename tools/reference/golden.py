@@ -561,6 +561,26 @@ def source_crs(name: str) -> dict:
     return las_crs(path)
 
 
+# DM-40: whether the EPSG table of lasr-rs (the `crs-definitions` crate,
+# 0.6.0) holds a code, for the codes the corpus meets, checked against the
+# crate. A code not listed stops the script, so that it is checked too.
+EPSG_TABLE = {2949: True, 3005: True, 4269: True, 26912: True, 26917: True,
+              5703: False, 5713: False}
+
+
+def in_table(code: int) -> bool:
+    if code not in EPSG_TABLE:
+        raise SystemExit(f"EPSG {code}: check it against crs-definitions 0.6.0"
+                         " and add it to EPSG_TABLE")
+    return EPSG_TABLE[code]
+
+
+def table_wkt(horizontal, vertical) -> bool:
+    """ST-3 and DM-40: a CRS known by codes has a WKT when it is one code of
+    the table, with no vertical code beside it."""
+    return horizontal is not None and vertical is None and in_table(horizontal)
+
+
 def expected_crs(crs: dict) -> dict:
     """ST-3 and IO-56: the summary's epsg and whether its wkt is empty; the
     horizontal and vertical codes of a raster."""
@@ -587,9 +607,11 @@ def expected_crs(crs: dict) -> dict:
                 break
         if keys.get(4096, 32767) != 32767:
             out["vertical"] = keys[4096]
+        out["wkt"] = table_wkt(out["horizontal"], out["vertical"])
     elif "codes" in crs:
         out["epsg"] = out["horizontal"] = crs["codes"].get("horizontal")
         out["vertical"] = crs["codes"].get("vertical")
+        out["wkt"] = table_wkt(out["horizontal"], out["vertical"])
     return out
 
 
@@ -600,7 +622,9 @@ def crs_cause(crs: dict, what: str) -> str:
     if horizontal and all(v == 32767 for v in horizontal):
         return "V41"  # user-defined keys
     if what == "wkt" and ("keys" in crs or "codes" in crs):
-        return "V30"  # a CRS known by its code only
+        if expected_crs(crs)["wkt"]:
+            return "V22"  # the table's WKT; lasR reads key 3072 only
+        return "V30"  # codes for which the table gives no WKT
     if keys and (what == "vertical" or 3072 not in keys):
         return "V22"  # lasR reads key 3072 only
     raise SystemExit(f"a CRS difference no deviation explains: {what} of {crs}")
@@ -645,10 +669,13 @@ def crs_deviations(case: dict, target: Path) -> list:
                 f" {exp['epsg']} by ST-3",
                 "fields": [f"/{i}/summary/crs/epsg"]})
         if bool(got["wkt"]) != exp["wkt"]:
+            cause = crs_cause(at, "wkt")
             entries.append({
-                "ids": [crs_cause(at, "wkt")],
+                "ids": [cause],
                 "touches": "crs.wkt of the summary: GDAL's WKT made from the"
-                " code in lasR, empty by ST-3",
+                " code in lasR, empty by ST-3" if cause == "V30" else
+                "crs.wkt of the summary: empty in lasR, which reads key 3072"
+                " only; the WKT of the EPSG table (DM-40) by ST-3",
                 "fields": [f"/{i}/summary/crs/wkt"]})
     if len({json.dumps(r, sort_keys=True) for r in rasters}) > 1:
         raise SystemExit(f"{case['id']}: rasters with several CRS")

@@ -11,7 +11,7 @@
       "file": "tests/corpus/add_attribute.json",
       "handwritten": false,
       "description": "add_extrabytes adds a scaled extra-bytes attribute, edit_attribute fills it, write_las writes it.",
-      "covers": "add_attribute (ST-5), extra bytes written (IO-26)",
+      "covers": "add_attribute (ST-5), extra bytes written (IO-23, DM-3)",
       "shows": "",
       "golden": true,
       "golden_stdout": false,
@@ -91,7 +91,7 @@
       "file": "tests/corpus/add_attribute_types.json",
       "handwritten": false,
       "description": "add_extrabytes with each data type that the other cases do not use, a value set in each, then write_las.",
-      "covers": "add_attribute types (ST-5), extra bytes written (DM-3, IO-26)",
+      "covers": "add_attribute types (ST-5), extra bytes written (DM-3, IO-23)",
       "shows": "",
       "golden": true,
       "golden_stdout": false,
@@ -213,7 +213,7 @@
         },
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -238,7 +238,7 @@
       "deviations": [
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -275,21 +275,12 @@
         },
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
             "geotiff_projected.las#header:guid",
             "geotiff_projected.las#header:file_source_id"
-          ]
-        },
-        {
-          "ids": [
-            "OQ-18"
-          ],
-          "touches": "bit 4 of the global encoding of a LAS 1.2 file",
-          "fields": [
-            "geotiff_projected.las#header:global_encoding"
           ]
         }
       ]
@@ -321,21 +312,12 @@
         },
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
             "geotiff_projected_vertical.las#header:guid",
             "geotiff_projected_vertical.las#header:file_source_id"
-          ]
-        },
-        {
-          "ids": [
-            "OQ-18"
-          ],
-          "touches": "bit 4 of the global encoding of a LAS 1.2 file",
-          "fields": [
-            "geotiff_projected_vertical.las#header:global_encoding"
           ]
         }
       ]
@@ -355,7 +337,7 @@
       "deviations": [
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -380,7 +362,7 @@
       "deviations": [
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -405,7 +387,7 @@
       "deviations": [
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -415,7 +397,7 @@
         },
         {
           "ids": [
-            "OQ-18"
+            "V51"
           ],
           "touches": "bit 4 of the global encoding of a LAS 1.2 file",
           "fields": [
@@ -439,7 +421,7 @@
       "deviations": [
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -449,7 +431,7 @@
         },
         {
           "ids": [
-            "OQ-18"
+            "V51"
           ],
           "touches": "bit 4 of the global encoding of a LAS 1.2 file",
           "fields": [
@@ -464,7 +446,7 @@
       "handwritten": false,
       "description": "The synthetic file crs/wkt_and_geotiff.las through summarise, write_las and rasterize: the CRS each one reports or writes.",
       "covers": "CRS read (DM-35, DM-36, V22), written to LAS (IO-26, V25) and to GeoTIFF (IO-56)",
-      "shows": "",
+      "shows": "lasR writes the WKT record (26917) and copies the GeoTIFF keys (32617): the file carries two CRS (V52)",
       "golden": true,
       "golden_stdout": false,
       "expect": {
@@ -473,7 +455,18 @@
       "deviations": [
         {
           "ids": [
-            "OQ-16"
+            "V52"
+          ],
+          "touches": "the GeoTIFF keys of the source (32617), which lasR copies beside the WKT record",
+          "fields": [
+            "wkt_and_geotiff.las#records",
+            "wkt_and_geotiff.las#header:number_of_vlrs",
+            "wkt_and_geotiff.las#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -483,11 +476,47 @@
         },
         {
           "ids": [
-            "OQ-18"
+            "V51"
           ],
           "touches": "bit 4 of the global encoding of a LAS 1.2 file",
           "fields": [
             "wkt_and_geotiff.las#header:global_encoding"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "crs_wkt_and_geotiff_pdrf6",
+      "file": "tests/corpus/crs_wkt_and_geotiff_pdrf6.json",
+      "handwritten": false,
+      "description": "write_las of the synthetic file crs/wkt_and_geotiff.las, whose WKT record (26917) and GeoTIFF keys (32617) disagree, as point format 6.",
+      "covers": "the CRS of a written file of format 6 or more (IO-26, DM-38), pdrf of write_las (IO-25)",
+      "shows": "lasR writes the WKT record and copies the GeoTIFF keys into a file of format 6, which LAS 1.4 forbids (V52)",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V52"
+          ],
+          "touches": "the GeoTIFF keys of the source (32617), which lasR copies beside the WKT record",
+          "fields": [
+            "wkt_and_geotiff_6.las#records",
+            "wkt_and_geotiff_6.las#header:number_of_vlrs",
+            "wkt_and_geotiff_6.las#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V49"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "wkt_and_geotiff_6.las#header:guid",
+            "wkt_and_geotiff_6.las#header:file_source_id"
           ]
         }
       ]
@@ -507,7 +536,7 @@
       "deviations": [
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -517,7 +546,7 @@
         },
         {
           "ids": [
-            "OQ-18"
+            "V51"
           ],
           "touches": "bit 4 of the global encoding of a LAS 1.2 file",
           "fields": [
@@ -541,7 +570,7 @@
       "deviations": [
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -551,7 +580,7 @@
         },
         {
           "ids": [
-            "OQ-18"
+            "V51"
           ],
           "touches": "bit 4 of the global encoding of a LAS 1.2 file",
           "fields": [
@@ -714,7 +743,7 @@
         },
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -1184,7 +1213,7 @@
         },
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -1338,7 +1367,7 @@
         },
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -1608,17 +1637,6 @@
             "bcts_3_0_circle.laz#header:number_of_vlrs",
             "bcts_3_0_circle.laz#header:offset_to_point_data"
           ]
-        },
-        {
-          "ids": [
-            "OQ-17"
-          ],
-          "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
-          "fields": [
-            "bcts_3_0_circle.laz#records",
-            "bcts_3_0_circle.laz#header:number_of_vlrs",
-            "bcts_3_0_circle.laz#header:offset_to_point_data"
-          ]
         }
       ]
     },
@@ -1643,17 +1661,6 @@
           "fields": [
             "bcts_4_0_rect.laz#records",
             "bcts_4_0_rect.laz#header:global_encoding",
-            "bcts_4_0_rect.laz#header:number_of_vlrs",
-            "bcts_4_0_rect.laz#header:offset_to_point_data"
-          ]
-        },
-        {
-          "ids": [
-            "OQ-17"
-          ],
-          "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
-          "fields": [
-            "bcts_4_0_rect.laz#records",
             "bcts_4_0_rect.laz#header:number_of_vlrs",
             "bcts_4_0_rect.laz#header:offset_to_point_data"
           ]
@@ -2432,7 +2439,7 @@
         },
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -2505,7 +2512,7 @@
         },
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -2531,9 +2538,9 @@
         {
           "ids": [
             "V25",
-            "OQ-19"
+            "V30"
           ],
-          "touches": "the CRS records of the written file: GDAL's WKT record in lasR, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "touches": "the CRS records of the written file: GDAL's WKT record in lasR, GeoTIFF keys holding 2949 in lasr-rs (DM-40, IO-26), and with them bit 4 of the global encoding, the number of records and the offset to the point data",
           "fields": [
             "example_2949.las#records",
             "example_2949.las#header:global_encoding",
@@ -2567,9 +2574,9 @@
         },
         {
           "ids": [
-            "OQ-19"
+            "V30"
           ],
-          "touches": "the CRS records of the written file, and with them bit 4 of the global encoding, the number of records and the offset to the point data",
+          "touches": "the CRS records of the written file: GDAL's WKT record in lasR, GeoTIFF keys holding 2949 in lasr-rs (DM-40, IO-26), and with them bit 4 of the global encoding, the number of records and the offset to the point data",
           "fields": [
             "example_2949.las#records",
             "example_2949.las#header:global_encoding",
@@ -2591,18 +2598,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "ids": [
-            "V25"
-          ],
-          "touches": "the WKT record lasR copies with a NUL added, and the offset to the point data",
-          "fields": [
-            "las14_26917.las#records",
-            "las14_26917.las#header:offset_to_point_data"
-          ]
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "stop_if_chunk_id_below",
@@ -3435,20 +3431,6 @@
             "bcts_4_strip.las#header:number_of_vlrs",
             "bcts_4_strip.las#header:offset_to_point_data"
           ]
-        },
-        {
-          "ids": [
-            "OQ-17"
-          ],
-          "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
-          "fields": [
-            "bcts_3_strip.las#records",
-            "bcts_3_strip.las#header:number_of_vlrs",
-            "bcts_3_strip.las#header:offset_to_point_data",
-            "bcts_4_strip.las#records",
-            "bcts_4_strip.las#header:number_of_vlrs",
-            "bcts_4_strip.las#header:offset_to_point_data"
-          ]
         }
       ]
     },
@@ -3512,28 +3494,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "ids": [
-            "V25"
-          ],
-          "touches": "the WKT record lasR copies with a NUL added, and the offset to the point data",
-          "fields": [
-            "copc_circle.las#records",
-            "copc_circle.las#header:offset_to_point_data"
-          ]
-        },
-        {
-          "ids": [
-            "OQ-16"
-          ],
-          "touches": "guid and file_source_id, which lasR sets to 0",
-          "fields": [
-            "copc_circle.las#header:guid",
-            "copc_circle.las#header:file_source_id"
-          ]
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "write_las_drop_buffer",
@@ -3562,7 +3523,7 @@
         },
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -3609,7 +3570,7 @@
         },
         {
           "ids": [
-            "OQ-17"
+            "V50"
           ],
           "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
           "fields": [
@@ -3645,7 +3606,7 @@
         },
         {
           "ids": [
-            "OQ-17"
+            "V50"
           ],
           "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
           "fields": [
@@ -3661,7 +3622,7 @@
       "file": "tests/corpus/write_las_extra_bytes.json",
       "handwritten": false,
       "description": "write_las of extra_byte.las: extra-bytes attributes are carried.",
-      "covers": "extra bytes read and written (DM-3, IO-26)",
+      "covers": "extra bytes read and written (DM-3, IO-23)",
       "shows": "a CRS of user-defined GeoTIFF keys is reported with epsg 32767 and an empty WKT (V41); no WKT record is written, as IO-26 wants too",
       "golden": true,
       "golden_stdout": false,
@@ -3712,7 +3673,7 @@
       "deviations": [
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -3739,7 +3700,7 @@
       "deviations": [
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -3802,17 +3763,6 @@
             "bcts_merged_buffer.laz#header:number_of_vlrs",
             "bcts_merged_buffer.laz#header:offset_to_point_data"
           ]
-        },
-        {
-          "ids": [
-            "OQ-17"
-          ],
-          "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
-          "fields": [
-            "bcts_merged_buffer.laz#records",
-            "bcts_merged_buffer.laz#header:number_of_vlrs",
-            "bcts_merged_buffer.laz#header:offset_to_point_data"
-          ]
         }
       ]
     },
@@ -3850,17 +3800,6 @@
             "bcts_merged_chunks.laz#header:number_of_vlrs",
             "bcts_merged_chunks.laz#header:offset_to_point_data"
           ]
-        },
-        {
-          "ids": [
-            "OQ-17"
-          ],
-          "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
-          "fields": [
-            "bcts_merged_chunks.laz#records",
-            "bcts_merged_chunks.laz#header:number_of_vlrs",
-            "bcts_merged_chunks.laz#header:offset_to_point_data"
-          ]
         }
       ]
     },
@@ -3888,17 +3827,6 @@
             "bcts_merged.laz#header:number_of_vlrs",
             "bcts_merged.laz#header:offset_to_point_data"
           ]
-        },
-        {
-          "ids": [
-            "OQ-17"
-          ],
-          "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
-          "fields": [
-            "bcts_merged.laz#records",
-            "bcts_merged.laz#header:number_of_vlrs",
-            "bcts_merged.laz#header:offset_to_point_data"
-          ]
         }
       ]
     },
@@ -3914,18 +3842,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "ids": [
-            "V25"
-          ],
-          "touches": "the WKT record lasR copies with a NUL added, and the offset to the point data",
-          "fields": [
-            "las14_pdrf6_copy.laz#records",
-            "las14_pdrf6_copy.laz#header:offset_to_point_data"
-          ]
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "write_las_per_chunk",
@@ -3979,26 +3896,6 @@
             "bcts_4_0.laz#header:number_of_vlrs",
             "bcts_4_0.laz#header:offset_to_point_data"
           ]
-        },
-        {
-          "ids": [
-            "OQ-17"
-          ],
-          "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
-          "fields": [
-            "bcts_1_3.laz#records",
-            "bcts_1_3.laz#header:number_of_vlrs",
-            "bcts_1_3.laz#header:offset_to_point_data",
-            "bcts_2_2.laz#records",
-            "bcts_2_2.laz#header:number_of_vlrs",
-            "bcts_2_2.laz#header:offset_to_point_data",
-            "bcts_3_1.laz#records",
-            "bcts_3_1.laz#header:number_of_vlrs",
-            "bcts_3_1.laz#header:offset_to_point_data",
-            "bcts_4_0.laz#records",
-            "bcts_4_0.laz#header:number_of_vlrs",
-            "bcts_4_0.laz#header:offset_to_point_data"
-          ]
         }
       ]
     },
@@ -4023,17 +3920,6 @@
           "fields": [
             "bcts_4_high.las#records",
             "bcts_4_high.las#header:global_encoding",
-            "bcts_4_high.las#header:number_of_vlrs",
-            "bcts_4_high.las#header:offset_to_point_data"
-          ]
-        },
-        {
-          "ids": [
-            "OQ-17"
-          ],
-          "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
-          "fields": [
-            "bcts_4_high.las#records",
             "bcts_4_high.las#header:number_of_vlrs",
             "bcts_4_high.las#header:offset_to_point_data"
           ]
@@ -4083,10 +3969,11 @@
           "ids": [
             "V31"
           ],
-          "touches": "lasr-rs fails before reading: format 6 needs a WKT and Example.las has only GeoTIFF keys",
+          "touches": "the CRS records: lasR copies the GeoTIFF keys of Example.las (26917) and adds GDAL's WKT, lasr-rs writes the WKT that the table of DM-40 gives for 26917, alone",
           "fields": [
-            "result.json",
-            "example_14_6.las"
+            "example_14_6.las#records",
+            "example_14_6.las#header:number_of_vlrs",
+            "example_14_6.las#header:offset_to_point_data"
           ]
         }
       ]

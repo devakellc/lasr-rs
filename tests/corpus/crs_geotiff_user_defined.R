@@ -5,7 +5,7 @@
 # GeoTIFF (IO-56)
 # Golden: yes
 # Shows: user-defined keys give epsg 32767 and an empty WKT (V41)
-# Deviations: OQ-16: guid and file_source_id, which lasR sets to 0
+# Deviations: V49: guid and file_source_id, which lasR sets to 0
 # [geotiff_user_defined.las#header:guid,
 # geotiff_user_defined.las#header:file_source_id]
 pipeline <- reader() + summarise() + write_las(out("geotiff_user_defined.las")) +

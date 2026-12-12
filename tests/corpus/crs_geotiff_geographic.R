@@ -6,7 +6,7 @@
 # Golden: yes
 # Shows: a CRS in key 2048 alone is not read: no CRS in the summary or the
 # raster (V22)
-# Deviations: OQ-16: guid and file_source_id, which lasR sets to 0
+# Deviations: V49: guid and file_source_id, which lasR sets to 0
 # [geotiff_geographic.las#header:guid,
 # geotiff_geographic.las#header:file_source_id]
 pipeline <- reader() + summarise() + write_las(out("geotiff_geographic.las")) +

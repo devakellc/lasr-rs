@@ -1,7 +1,7 @@
 # add_extrabytes with each data type that the other cases do not use, a value
 # set in each, then write_las.
 #
-# Covers: add_attribute types (ST-5), extra bytes written (DM-3, IO-26)
+# Covers: add_attribute types (ST-5), extra bytes written (DM-3, IO-23)
 # Golden: yes
 # Deviations: V25: the WKT record lasR adds, and with it bit 4 of the global
 # encoding, the number of records and the offset to the point data

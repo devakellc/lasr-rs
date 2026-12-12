@@ -8,7 +8,7 @@ run of the corpus in the reference image; see
 They are a faithful record of lasR, never adjusted to the specification. Do
 not edit them by hand.
 
-They take about 3.9 MB: 157 cases, of which 1.6 MB of raster cells, most of
+They take about 3.9 MB: 158 cases, of which 1.6 MB of raster cells, most of
 it the 1 m raster of the `bcts` tiles.
 
 ## Layout
@@ -36,10 +36,14 @@ and the specification that touch the golden result. They come from the
 `Deviations:` line of the case, from the cell lists of `tests/corpus/cells`,
 and, for the CRS of summaries and rasters, from `golden.py` itself, which
 works out from the CRS records of the sources what ST-3 and IO-56 give
-(entries marked `"derived": true`). Each entry has:
+(entries marked `"derived": true`). For a CRS known by a code it needs to
+know whether the EPSG table of DM-40 holds the code: `EPSG_TABLE` in
+`golden.py` lists the codes of the corpus, checked against
+`crs-definitions` 0.6.0, and the script stops on any other code. Each entry
+has:
 
 - `ids`: the deviations of section 12 of the specification (`V21`), the open
-  questions of section 14 (`OQ-16`) whose answer decides the fields, or a
+  questions of section 14 (`OQ-15`) whose answer decides the fields, or a
   requirement that makes lasr-rs refuse what lasR accepts (`V9` with FX-5);
 - `touches`: what differs, in words;
 - `fields`: what a test must not compare with the golden file, in these
@@ -99,6 +103,9 @@ machine, and a test does not compare them:
   of its LASzip record (`laszip encoded`): the bytes of a LAZ file depend on
   the encoder.
 - `description` of variable-length records: LASlib writes its own.
+- `generating_software` and `system_identifier` of a point cloud header:
+  lasR writes `lasr with LASlib` and an empty identifier; lasr-rs writes
+  `lasr-rs <version>` and an empty identifier (spec IO-23).
 
 ## Text kept for reference only
 

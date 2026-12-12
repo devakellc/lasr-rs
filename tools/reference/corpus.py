@@ -103,7 +103,7 @@ def parse_deviations(value: str) -> list:
     """`none`, or entries separated by `; `, each `<ids>: <text> [<fields>]`.
 
     <ids> is one identifier or several separated by `, ` (a row of section
-    12 of the specification such as V21, an open question such as OQ-16, a
+    12 of the specification such as V21, an open question such as OQ-15, a
     requirement such as FX-5). <fields> lists, separated by `, `, what the
     entry touches, in the forms of tests/corpus/README.md: JSON pointers
     into result.json (`/0/summary/npoints`), and `<output file>#<part>` for

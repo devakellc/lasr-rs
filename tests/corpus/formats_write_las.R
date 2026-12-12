@@ -40,8 +40,8 @@
 # las1.4_pdrf6.las#points, las1.4_pdrf7.las#attribute:PointSourceID,
 # las1.4_pdrf7.las#points, las1.4_pdrf8.las#attribute:PointSourceID,
 # las1.4_pdrf8.las#points, las1.4_pdrf9.las#attribute:PointSourceID,
-# las1.4_pdrf9.las#points]; OQ-16: guid and file_source_id, which lasR sets to
-# 0 [las1.0_pdrf0.las#header:guid, las1.0_pdrf0.las#header:file_source_id,
+# las1.4_pdrf9.las#points]; V49: guid and file_source_id, which lasR sets to 0
+# [las1.0_pdrf0.las#header:guid, las1.0_pdrf0.las#header:file_source_id,
 # las1.0_pdrf1.las#header:guid, las1.0_pdrf1.las#header:file_source_id,
 # las1.1_pdrf0.las#header:guid, las1.1_pdrf0.las#header:file_source_id,
 # las1.1_pdrf1.las#header:guid, las1.1_pdrf1.las#header:file_source_id,

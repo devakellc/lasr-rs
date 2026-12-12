@@ -8,10 +8,6 @@
 # records and the offset to the point data [bcts_merged_chunks.laz#records,
 # bcts_merged_chunks.laz#header:global_encoding,
 # bcts_merged_chunks.laz#header:number_of_vlrs,
-# bcts_merged_chunks.laz#header:offset_to_point_data]; OQ-17: the liblas copy
-# of the WKT record lasR keeps, and the number of records and the offset to
-# the point data [bcts_merged_chunks.laz#records,
-# bcts_merged_chunks.laz#header:number_of_vlrs,
 # bcts_merged_chunks.laz#header:offset_to_point_data]
 pipeline <- reader() + write_las(out("bcts_merged_chunks.laz"))
 on <- large("lasr", "bcts", paste0("bcts_", 1:4, ".laz"))

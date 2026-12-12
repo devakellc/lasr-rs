@@ -583,7 +583,7 @@
         },
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -606,7 +606,7 @@
       "deviations": [
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -621,6 +621,16 @@
           "touches": "crs.epsg of the summary: 0 in lasR, 4269 by ST-3",
           "fields": [
             "/0/summary/crs/epsg"
+          ],
+          "derived": true
+        },
+        {
+          "ids": [
+            "V22"
+          ],
+          "touches": "crs.wkt of the summary: empty in lasR, which reads key 3072 only; the WKT of the EPSG table (DM-40) by ST-3",
+          "fields": [
+            "/0/summary/crs/wkt"
           ],
           "derived": true
         },
@@ -663,32 +673,13 @@
         },
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
             "geotiff_projected.las#header:guid",
             "geotiff_projected.las#header:file_source_id"
           ]
-        },
-        {
-          "ids": [
-            "OQ-18"
-          ],
-          "touches": "bit 4 of the global encoding of a LAS 1.2 file",
-          "fields": [
-            "geotiff_projected.las#header:global_encoding"
-          ]
-        },
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
         }
       ],
       "files": [
@@ -719,21 +710,12 @@
         },
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
             "geotiff_projected_vertical.las#header:guid",
             "geotiff_projected_vertical.las#header:file_source_id"
-          ]
-        },
-        {
-          "ids": [
-            "OQ-18"
-          ],
-          "touches": "bit 4 of the global encoding of a LAS 1.2 file",
-          "fields": [
-            "geotiff_projected_vertical.las#header:global_encoding"
           ]
         },
         {
@@ -773,7 +755,7 @@
       "deviations": [
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -808,7 +790,7 @@
       "deviations": [
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -833,7 +815,7 @@
       "deviations": [
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -843,7 +825,7 @@
         },
         {
           "ids": [
-            "OQ-18"
+            "V51"
           ],
           "touches": "bit 4 of the global encoding of a LAS 1.2 file",
           "fields": [
@@ -867,7 +849,7 @@
       "deviations": [
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -877,7 +859,7 @@
         },
         {
           "ids": [
-            "OQ-18"
+            "V51"
           ],
           "touches": "bit 4 of the global encoding of a LAS 1.2 file",
           "fields": [
@@ -901,7 +883,18 @@
       "deviations": [
         {
           "ids": [
-            "OQ-16"
+            "V52"
+          ],
+          "touches": "the GeoTIFF keys of the source (32617), which lasR copies beside the WKT record",
+          "fields": [
+            "wkt_and_geotiff.las#records",
+            "wkt_and_geotiff.las#header:number_of_vlrs",
+            "wkt_and_geotiff.las#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -911,7 +904,7 @@
         },
         {
           "ids": [
-            "OQ-18"
+            "V51"
           ],
           "touches": "bit 4 of the global encoding of a LAS 1.2 file",
           "fields": [
@@ -929,13 +922,47 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "crs_wkt_and_geotiff_pdrf6": {
+      "description": "write_las of the synthetic file crs/wkt_and_geotiff.las, whose WKT record (26917) and GeoTIFF keys (32617) disagree, as point format 6.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V52"
+          ],
+          "touches": "the GeoTIFF keys of the source (32617), which lasR copies beside the WKT record",
+          "fields": [
+            "wkt_and_geotiff_6.las#records",
+            "wkt_and_geotiff_6.las#header:number_of_vlrs",
+            "wkt_and_geotiff_6.las#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V49"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "wkt_and_geotiff_6.las#header:guid",
+            "wkt_and_geotiff_6.las#header:file_source_id"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "wkt_and_geotiff_6.las.json",
+        "wkt_and_geotiff_6.las"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "crs_wkt_evlr": {
       "description": "The synthetic file crs/wkt_evlr.las through summarise, write_las and rasterize: the CRS each one reports or writes.",
       "handwritten": false,
       "deviations": [
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -945,7 +972,7 @@
         },
         {
           "ids": [
-            "OQ-18"
+            "V51"
           ],
           "touches": "bit 4 of the global encoding of a LAS 1.2 file",
           "fields": [
@@ -969,7 +996,7 @@
       "deviations": [
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -979,7 +1006,7 @@
         },
         {
           "ids": [
-            "OQ-18"
+            "V51"
           ],
           "touches": "bit 4 of the global encoding of a LAS 1.2 file",
           "fields": [
@@ -1069,18 +1096,7 @@
     "defect_geokeys_count_too_large": {
       "description": "summarise on the synthetic file defects/geokeys_count_too_large.las.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -1114,7 +1130,7 @@
         },
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -1146,18 +1162,7 @@
     "defect_vlr_count_too_large": {
       "description": "summarise on the synthetic file defects/vlr_count_too_large.las.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -1176,16 +1181,6 @@
           "fields": [
             "/0/summary/npoints_per_class"
           ]
-        },
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
         }
       ],
       "files": [
@@ -1207,18 +1202,7 @@
     "filter_delete_points": {
       "description": "delete_points removes the ground points of Topography.las before summarise.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -1228,128 +1212,7 @@
     "filter_operators": {
       "description": "One summarise per operator of the conditions, on Topography.las: !=, >=, <= and < at a value that 19 points hold, %in%, %out%, %between% at its bounds and with swapped bounds, %outside%, two conditions, aliases.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        },
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/1/summary/crs/wkt"
-          ],
-          "derived": true
-        },
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/2/summary/crs/wkt"
-          ],
-          "derived": true
-        },
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/3/summary/crs/wkt"
-          ],
-          "derived": true
-        },
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/4/summary/crs/wkt"
-          ],
-          "derived": true
-        },
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/5/summary/crs/wkt"
-          ],
-          "derived": true
-        },
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/6/summary/crs/wkt"
-          ],
-          "derived": true
-        },
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/7/summary/crs/wkt"
-          ],
-          "derived": true
-        },
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/8/summary/crs/wkt"
-          ],
-          "derived": true
-        },
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/9/summary/crs/wkt"
-          ],
-          "derived": true
-        },
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/10/summary/crs/wkt"
-          ],
-          "derived": true
-        },
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/11/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -1359,18 +1222,7 @@
     "flag_drop_class": {
       "description": "The reader flag -drop_class 1 on Topography.las, then summarise.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -1400,18 +1252,7 @@
     "flag_drop_point_source": {
       "description": "The reader flag -drop_point_source 3 on Topography.las, then summarise.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -1421,18 +1262,7 @@
     "flag_drop_return": {
       "description": "The reader flag -drop_return 1 on Topography.las, then summarise.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -1462,18 +1292,7 @@
     "flag_drop_z_above": {
       "description": "The reader flag -drop_z_above 820 on Topography.las, then summarise.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -1483,18 +1302,7 @@
     "flag_keep_class": {
       "description": "The reader flag -keep_class 2 on Topography.las, then summarise.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -1504,18 +1312,7 @@
     "flag_keep_intensity": {
       "description": "The reader flag -keep_intensity 200 400 on Topography.las, then summarise.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -1525,18 +1322,7 @@
     "flag_keep_intensity_above": {
       "description": "The reader flag -keep_intensity_above 500 on Topography.las, then summarise.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -1546,18 +1332,7 @@
     "flag_keep_last": {
       "description": "The reader flag -keep_last on Topography.las, then summarise.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -1567,18 +1342,7 @@
     "flag_keep_point_source": {
       "description": "The reader flag -keep_point_source 3 on Topography.las, then summarise.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -1588,18 +1352,7 @@
     "flag_keep_return": {
       "description": "The reader flag -keep_return 2 on Topography.las, then summarise.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -1609,18 +1362,7 @@
     "flag_keep_scan_angle": {
       "description": "The reader flag -keep_scan_angle -5 5 on Topography.las, then summarise.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -1630,18 +1372,7 @@
     "flag_keep_single": {
       "description": "The reader flag -keep_single on Topography.las, then summarise.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -1651,18 +1382,7 @@
     "flag_keep_z": {
       "description": "The reader flag -keep_z 800 810 on Topography.las, then summarise.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -1756,7 +1476,7 @@
         },
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -1956,7 +1676,7 @@
         },
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -2120,18 +1840,7 @@
     "nothing_loop": {
       "description": "nothing(loop = TRUE): the points are loaded and visited one by one; then summarise counts them.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -2141,18 +1850,7 @@
     "nothing_read": {
       "description": "nothing(read = TRUE): the points are loaded and nothing is done; then summarise counts them.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -2215,18 +1913,7 @@
     "processing_log_files": {
       "description": "summarise on Example.las with progress, verbose, a log file, a profile file and a progress file.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json",
         "log.txt",
@@ -2348,17 +2035,6 @@
         },
         {
           "ids": [
-            "OQ-17"
-          ],
-          "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
-          "fields": [
-            "bcts_3_0_circle.laz#records",
-            "bcts_3_0_circle.laz#header:number_of_vlrs",
-            "bcts_3_0_circle.laz#header:offset_to_point_data"
-          ]
-        },
-        {
-          "ids": [
             "V30"
           ],
           "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
@@ -2388,17 +2064,6 @@
           "fields": [
             "bcts_4_0_rect.laz#records",
             "bcts_4_0_rect.laz#header:global_encoding",
-            "bcts_4_0_rect.laz#header:number_of_vlrs",
-            "bcts_4_0_rect.laz#header:offset_to_point_data"
-          ]
-        },
-        {
-          "ids": [
-            "OQ-17"
-          ],
-          "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
-          "fields": [
-            "bcts_4_0_rect.laz#records",
             "bcts_4_0_rect.laz#header:number_of_vlrs",
             "bcts_4_0_rect.laz#header:offset_to_point_data"
           ]
@@ -15342,16 +15007,6 @@
             "/0/summary/area",
             "/0/summary/metrics/count/1"
           ]
-        },
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
         }
       ],
       "files": [
@@ -15363,18 +15018,7 @@
     "reader_condition": {
       "description": "A reader with two conditions, combined with \"and\", on Topography.las.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -15432,16 +15076,6 @@
           "fields": [
             "/0/summary"
           ]
-        },
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
         }
       ],
       "files": [
@@ -15453,18 +15087,7 @@
     "reader_flags": {
       "description": "A reader with LASlib flags on Topography.las.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -15535,18 +15158,7 @@
     "reader_rectangles": {
       "description": "Two rectangles on Topography.las, the second crossing the east edge of the file.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -15633,7 +15245,7 @@
         },
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -15702,7 +15314,7 @@
         },
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -15726,25 +15338,15 @@
         {
           "ids": [
             "V25",
-            "OQ-19"
+            "V30"
           ],
-          "touches": "the CRS records of the written file: GDAL's WKT record in lasR, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "touches": "the CRS records of the written file: GDAL's WKT record in lasR, GeoTIFF keys holding 2949 in lasr-rs (DM-40, IO-26), and with them bit 4 of the global encoding, the number of records and the offset to the point data",
           "fields": [
             "example_2949.las#records",
             "example_2949.las#header:global_encoding",
             "example_2949.las#header:number_of_vlrs",
             "example_2949.las#header:offset_to_point_data"
           ]
-        },
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/1/summary/crs/wkt"
-          ],
-          "derived": true
         }
       ],
       "files": [
@@ -15770,9 +15372,9 @@
         },
         {
           "ids": [
-            "OQ-19"
+            "V30"
           ],
-          "touches": "the CRS records of the written file, and with them bit 4 of the global encoding, the number of records and the offset to the point data",
+          "touches": "the CRS records of the written file: GDAL's WKT record in lasR, GeoTIFF keys holding 2949 in lasr-rs (DM-40, IO-26), and with them bit 4 of the global encoding, the number of records and the offset to the point data",
           "fields": [
             "example_2949.las#records",
             "example_2949.las#header:global_encoding",
@@ -15792,18 +15394,7 @@
     "set_crs_wkt": {
       "description": "set_crs with a WKT string, then write_las of format 6 and summarise.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V25"
-          ],
-          "touches": "the WKT record lasR copies with a NUL added, and the offset to the point data",
-          "fields": [
-            "las14_26917.las#records",
-            "las14_26917.las#header:offset_to_point_data"
-          ]
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json",
         "las14_26917.las.json",
@@ -15950,16 +15541,6 @@
             "/0/summary/metrics/z_skew",
             "/0/summary/metrics/z_kurt"
           ]
-        },
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
         }
       ],
       "files": [
@@ -16286,18 +15867,7 @@
     "summarise_example_las": {
       "description": "summarise on Example.las, one LAS 1.0 file of format 1, by file.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -16346,18 +15916,7 @@
     "summarise_filter_bins": {
       "description": "summarise with its own filter and histogram bin widths on Topography.las.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -16600,20 +16159,6 @@
             "bcts_4_strip.las#header:number_of_vlrs",
             "bcts_4_strip.las#header:offset_to_point_data"
           ]
-        },
-        {
-          "ids": [
-            "OQ-17"
-          ],
-          "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
-          "fields": [
-            "bcts_3_strip.las#records",
-            "bcts_3_strip.las#header:number_of_vlrs",
-            "bcts_3_strip.las#header:offset_to_point_data",
-            "bcts_4_strip.las#records",
-            "bcts_4_strip.las#header:number_of_vlrs",
-            "bcts_4_strip.las#header:offset_to_point_data"
-          ]
         }
       ],
       "files": [
@@ -16661,16 +16206,6 @@
             "megaplot_circle_edge.las#header:number_of_vlrs",
             "megaplot_circle_edge.las#header:offset_to_point_data"
           ]
-        },
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/1/summary/crs/wkt"
-          ],
-          "derived": true
         }
       ],
       "files": [
@@ -16684,28 +16219,7 @@
     "write_las_copc_query": {
       "description": "A circle on the synthetic COPC file written to LAS with buffer 0.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V25"
-          ],
-          "touches": "the WKT record lasR copies with a NUL added, and the offset to the point data",
-          "fields": [
-            "copc_circle.las#records",
-            "copc_circle.las#header:offset_to_point_data"
-          ]
-        },
-        {
-          "ids": [
-            "OQ-16"
-          ],
-          "touches": "guid and file_source_id, which lasR sets to 0",
-          "fields": [
-            "copc_circle.las#header:guid",
-            "copc_circle.las#header:file_source_id"
-          ]
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json",
         "copc_circle.las.json",
@@ -16732,7 +16246,7 @@
         },
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -16779,7 +16293,7 @@
         },
         {
           "ids": [
-            "OQ-17"
+            "V50"
           ],
           "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
           "fields": [
@@ -16812,7 +16326,7 @@
         },
         {
           "ids": [
-            "OQ-17"
+            "V50"
           ],
           "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
           "fields": [
@@ -16883,7 +16397,7 @@
       "deviations": [
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -16910,7 +16424,7 @@
       "deviations": [
         {
           "ids": [
-            "OQ-16"
+            "V49"
           ],
           "touches": "guid and file_source_id, which lasR sets to 0",
           "fields": [
@@ -16971,17 +16485,6 @@
             "bcts_merged_buffer.laz#header:number_of_vlrs",
             "bcts_merged_buffer.laz#header:offset_to_point_data"
           ]
-        },
-        {
-          "ids": [
-            "OQ-17"
-          ],
-          "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
-          "fields": [
-            "bcts_merged_buffer.laz#records",
-            "bcts_merged_buffer.laz#header:number_of_vlrs",
-            "bcts_merged_buffer.laz#header:offset_to_point_data"
-          ]
         }
       ],
       "files": [
@@ -17016,17 +16519,6 @@
             "bcts_merged_chunks.laz#header:number_of_vlrs",
             "bcts_merged_chunks.laz#header:offset_to_point_data"
           ]
-        },
-        {
-          "ids": [
-            "OQ-17"
-          ],
-          "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
-          "fields": [
-            "bcts_merged_chunks.laz#records",
-            "bcts_merged_chunks.laz#header:number_of_vlrs",
-            "bcts_merged_chunks.laz#header:offset_to_point_data"
-          ]
         }
       ],
       "files": [
@@ -17051,17 +16543,6 @@
             "bcts_merged.laz#header:number_of_vlrs",
             "bcts_merged.laz#header:offset_to_point_data"
           ]
-        },
-        {
-          "ids": [
-            "OQ-17"
-          ],
-          "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
-          "fields": [
-            "bcts_merged.laz#records",
-            "bcts_merged.laz#header:number_of_vlrs",
-            "bcts_merged.laz#header:offset_to_point_data"
-          ]
         }
       ],
       "files": [
@@ -17074,18 +16555,7 @@
     "write_las_pdrf6_laz": {
       "description": "write_las of las14_pdrf6.laz to LAZ: format 6 through lasR's writer.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V25"
-          ],
-          "touches": "the WKT record lasR copies with a NUL added, and the offset to the point data",
-          "fields": [
-            "las14_pdrf6_copy.laz#records",
-            "las14_pdrf6_copy.laz#header:offset_to_point_data"
-          ]
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json",
         "las14_pdrf6_copy.laz.json",
@@ -17137,26 +16607,6 @@
             "bcts_4_0.laz#header:number_of_vlrs",
             "bcts_4_0.laz#header:offset_to_point_data"
           ]
-        },
-        {
-          "ids": [
-            "OQ-17"
-          ],
-          "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
-          "fields": [
-            "bcts_1_3.laz#records",
-            "bcts_1_3.laz#header:number_of_vlrs",
-            "bcts_1_3.laz#header:offset_to_point_data",
-            "bcts_2_2.laz#records",
-            "bcts_2_2.laz#header:number_of_vlrs",
-            "bcts_2_2.laz#header:offset_to_point_data",
-            "bcts_3_1.laz#records",
-            "bcts_3_1.laz#header:number_of_vlrs",
-            "bcts_3_1.laz#header:offset_to_point_data",
-            "bcts_4_0.laz#records",
-            "bcts_4_0.laz#header:number_of_vlrs",
-            "bcts_4_0.laz#header:offset_to_point_data"
-          ]
         }
       ],
       "files": [
@@ -17184,17 +16634,6 @@
             "bcts_4_high.las#header:number_of_vlrs",
             "bcts_4_high.las#header:offset_to_point_data"
           ]
-        },
-        {
-          "ids": [
-            "OQ-17"
-          ],
-          "touches": "the liblas copy of the WKT record lasR keeps, and the number of records and the offset to the point data",
-          "fields": [
-            "bcts_4_high.las#records",
-            "bcts_4_high.las#header:number_of_vlrs",
-            "bcts_4_high.las#header:offset_to_point_data"
-          ]
         }
       ],
       "files": [
@@ -17213,10 +16652,11 @@
           "ids": [
             "V31"
           ],
-          "touches": "lasr-rs fails before reading: format 6 needs a WKT and Example.las has only GeoTIFF keys",
+          "touches": "the CRS records: lasR copies the GeoTIFF keys of Example.las (26917) and adds GDAL's WKT, lasr-rs writes the WKT that the table of DM-40 gives for 26917, alone",
           "fields": [
-            "result.json",
-            "example_14_6.las"
+            "example_14_6.las#records",
+            "example_14_6.las#header:number_of_vlrs",
+            "example_14_6.las#header:offset_to_point_data"
           ]
         }
       ],
@@ -17231,18 +16671,7 @@
     "hw_build_catalog_type": {
       "description": "build_catalog with the key type, which lasR's builders never write.",
       "handwritten": true,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -17289,18 +16718,7 @@
     "hw_delete_points_no_condition": {
       "description": "The stage filter (delete_points) with no condition, which lasR's builders refuse to write, then summarise.",
       "handwritten": true,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -17310,18 +16728,7 @@
     "hw_edit_attribute_defaults": {
       "description": "edit_attribute with an attribute and a filter but no value.",
       "handwritten": true,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -17331,18 +16738,7 @@
     "hw_filter_as_string": {
       "description": "filter given as a plain string, on the reader (empty) and on summarise.",
       "handwritten": true,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -17377,18 +16773,7 @@
     "hw_minimal_keys": {
       "description": "No build_catalog, no uid, filter or output, no processing option but files and buffer: lasR builds the catalog from processing.files and takes every default.",
       "handwritten": true,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -17418,16 +16803,6 @@
             "/0/summary/metrics/count/2",
             "/0/summary/metrics/count/3"
           ]
-        },
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
         }
       ],
       "files": [
@@ -17439,18 +16814,7 @@
     "hw_reader_las_alias": {
       "description": "The old algoname reader_las for the reader.",
       "handwritten": true,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -17460,18 +16824,7 @@
     "hw_set_crs_epsg_only": {
       "description": "set_crs with only an epsg key, then summarise.",
       "handwritten": true,
-      "deviations": [
-        {
-          "ids": [
-            "V30"
-          ],
-          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
-          "fields": [
-            "/0/summary/crs/wkt"
-          ],
-          "derived": true
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json"
       ],

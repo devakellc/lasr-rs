@@ -60,7 +60,7 @@ value continuing on the next comment lines:
   specification that touch the golden result, separated by `; `. Each is
   `<ids>: <what it touches> [<fields>]`: one identifier or several
   separated by `,` (a row of section 12 of the specification such as `V21`,
-  an open question of section 14 such as `OQ-16`), a text, and between
+  an open question of section 14 such as `OQ-15`), a text, and between
   brackets the fields a test must not compare, separated by `, `, in the
   forms of [tests/golden/README.md](../golden/README.md) (JSON pointers into
   `result.json`, `<file>#header:<key>`, `<file>#records`,
@@ -105,7 +105,7 @@ regenerating changes nothing when nothing changed.
 
 ## What the corpus covers
 
-166 cases: 155 made by lasR and 11 hand-written; 157 have golden files, 9
+167 cases: 156 made by lasR and 11 hand-written; 158 have golden files, 9
 check an error or a crash.
 
 - The reader in its three forms (`reader_*`, `summarise_*`, `query_*`): by

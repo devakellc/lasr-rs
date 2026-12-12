@@ -8,8 +8,8 @@
 # rectangle [ept_rectangle.las#points, ept_rectangle.las#header]; V32: the WKT
 # record, GDAL's from the code of srs in lasR, the probe tile's in lasr-rs
 # [ept_rectangle.las#records, ept_rectangle.las#header:offset_to_point_data];
-# OQ-17: the liblas copy of the WKT record lasR keeps, and the number of
-# records and the offset to the point data [ept_rectangle.las#records,
+# V50: the liblas copy of the WKT record lasR keeps, and the number of records
+# and the offset to the point data [ept_rectangle.las#records,
 # ept_rectangle.las#header:number_of_vlrs,
 # ept_rectangle.las#header:offset_to_point_data]
 pipeline <- reader_rectangles(273450, 5274450, 273500, 5274500) +
