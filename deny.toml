@@ -30,7 +30,9 @@ ignore = []
 # aws-lc-sys; CDLA-Permissive-2.0 for webpki-roots, the bundled list of root
 # certificates (IO-16). CDLA-Permissive-2.0 is a data license whose one
 # condition is to make its text available with the data, a notice like
-# MIT's; the FSF has not classified it (docs/benchmarks.md, P0-6).
+# MIT's; the FSF has not classified it (docs/benchmarks.md, P0-6). The owner
+# accepted it on 2026-12-12 (docs/spec.md, D13): release binaries built with
+# the `remote` feature ship its text with the other third-party notices.
 allow = [
     "GPL-3.0-only",        # the crates of this workspace
     "Apache-2.0",          # laz; rayon and its dependencies offer it or MIT
