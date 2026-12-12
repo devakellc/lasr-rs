@@ -397,11 +397,13 @@
         },
         {
           "ids": [
-            "V51"
+            "V59"
           ],
-          "touches": "bit 4 of the global encoding of a LAS 1.2 file",
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, since a file of format 1 holds a WKT record only in LAS 1.4, and with it the header size and the offset to the point data",
           "fields": [
-            "wkt1_compound.las#header:global_encoding"
+            "wkt1_compound.las#header:version",
+            "wkt1_compound.las#header:header_size",
+            "wkt1_compound.las#header:offset_to_point_data"
           ]
         }
       ]
@@ -431,11 +433,13 @@
         },
         {
           "ids": [
-            "V51"
+            "V59"
           ],
-          "touches": "bit 4 of the global encoding of a LAS 1.2 file",
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, since a file of format 1 holds a WKT record only in LAS 1.4, and with it the header size and the offset to the point data",
           "fields": [
-            "wkt2_compound.las#header:global_encoding"
+            "wkt2_compound.las#header:version",
+            "wkt2_compound.las#header:header_size",
+            "wkt2_compound.las#header:offset_to_point_data"
           ]
         }
       ]
@@ -476,11 +480,13 @@
         },
         {
           "ids": [
-            "V51"
+            "V59"
           ],
-          "touches": "bit 4 of the global encoding of a LAS 1.2 file",
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, since a file of format 1 holds a WKT record only in LAS 1.4, and with it the header size and the offset to the point data",
           "fields": [
-            "wkt_and_geotiff.las#header:global_encoding"
+            "wkt_and_geotiff.las#header:version",
+            "wkt_and_geotiff.las#header:header_size",
+            "wkt_and_geotiff.las#header:offset_to_point_data"
           ]
         }
       ]
@@ -546,11 +552,13 @@
         },
         {
           "ids": [
-            "V51"
+            "V59"
           ],
-          "touches": "bit 4 of the global encoding of a LAS 1.2 file",
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, since a file of format 1 holds a WKT record only in LAS 1.4, and with it the header size and the offset to the point data",
           "fields": [
-            "wkt_evlr.las#header:global_encoding"
+            "wkt_evlr.las#header:version",
+            "wkt_evlr.las#header:header_size",
+            "wkt_evlr.las#header:offset_to_point_data"
           ]
         }
       ]
@@ -580,11 +588,13 @@
         },
         {
           "ids": [
-            "V51"
+            "V59"
           ],
-          "touches": "bit 4 of the global encoding of a LAS 1.2 file",
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, since a file of format 1 holds a WKT record only in LAS 1.4, and with it the header size and the offset to the point data",
           "fields": [
-            "wkt_vlr.las#header:global_encoding"
+            "wkt_vlr.las#header:version",
+            "wkt_vlr.las#header:header_size",
+            "wkt_vlr.las#header:offset_to_point_data"
           ]
         }
       ]
@@ -3494,7 +3504,18 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V49"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "copc_circle.las#header:guid",
+            "copc_circle.las#header:file_source_id"
+          ]
+        }
+      ]
     },
     {
       "id": "write_las_drop_buffer",
@@ -3560,9 +3581,9 @@
         },
         {
           "ids": [
-            "V32"
+            "V30"
           ],
-          "touches": "the WKT record, GDAL's from the code of srs in lasR, the probe tile's in lasr-rs",
+          "touches": "the WKT record, GDAL's WKT 2 for the code 2949 of srs in lasR, the WKT of the EPSG table for it in lasr-rs",
           "fields": [
             "ept_rectangle.las#records",
             "ept_rectangle.las#header:offset_to_point_data"
@@ -3596,9 +3617,9 @@
       "deviations": [
         {
           "ids": [
-            "V32"
+            "V30"
           ],
-          "touches": "the WKT record, GDAL's from the code of srs in lasR, the probe tile's in lasr-rs",
+          "touches": "the WKT record, GDAL's WKT 2 for the code 2949 of srs in lasR, the WKT of the EPSG table for it in lasr-rs",
           "fields": [
             "ept_whole.laz#records",
             "ept_whole.laz#header:offset_to_point_data"
@@ -3697,20 +3718,7 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": [
-        {
-          "ids": [
-            "V49"
-          ],
-          "touches": "guid and file_source_id, which lasR sets to 0",
-          "fields": [
-            "east_buffered.las#header:guid",
-            "east_buffered.las#header:file_source_id",
-            "west_buffered.las#header:guid",
-            "west_buffered.las#header:file_source_id"
-          ]
-        }
-      ]
+      "deviations": []
     },
     {
       "id": "write_las_megaplot_circle",
@@ -3944,7 +3952,7 @@
           "ids": [
             "V48"
           ],
-          "touches": "lasR fails, lasr-rs writes LAS 1.2 of format 1 and drops ScannerChannel and Overlap with a warning",
+          "touches": "lasR fails, lasr-rs writes LAS 1.2 of format 1, drops ScannerChannel and Overlap with a warning, and writes the CRS, a WKT whose root code is 26917, as GeoTIFF keys (IO-25)",
           "fields": [
             "result.json",
             "dataset_v12.las"

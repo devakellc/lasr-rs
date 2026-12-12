@@ -514,11 +514,19 @@ def las_crs(path: Path) -> dict:
 
 
 def ept_crs(path: Path) -> dict:
-    """DM-35 for EPT: srs.wkt, else the probe tile's CRS (IO-38), else codes."""
+    """DM-35 for EPT: srs.wkt, else the code of srs when the EPSG table gives
+    it a WKT (DM-40), else the probe tile's CRS (IO-38), else the codes."""
     doc = json.loads(path.read_text("utf-8"))
     srs = doc.get("srs", {})
     if srs.get("wkt"):
         return {"wkt": srs["wkt"]}
+    codes = {}
+    if srs.get("horizontal", "").isdigit():
+        codes["horizontal"] = int(srs["horizontal"])
+    if srs.get("vertical", "").isdigit():
+        codes["vertical"] = int(srs["vertical"])
+    if table_wkt(codes.get("horizontal"), codes.get("vertical")):
+        return {"codes": codes}
     nodes, pages = {}, ["0-0-0-0"]
     while pages:
         page = path.parent / "ept-hierarchy" / f"{pages.pop()}.json"
@@ -533,11 +541,6 @@ def ept_crs(path: Path) -> dict:
         crs = las_crs(path.parent / "ept-data" / f"{nodes[key]}.laz")
         if crs:
             return crs
-    codes = {}
-    if srs.get("horizontal", "").isdigit():
-        codes["horizontal"] = int(srs["horizontal"])
-    if srs.get("vertical", "").isdigit():
-        codes["vertical"] = int(srs["vertical"])
     return {"codes": codes} if codes else {}
 
 

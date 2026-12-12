@@ -4,9 +4,7 @@
 # Golden: yes
 # Shows: lasR writes a .lax file beside each input (V4); the runner records
 # them
-# Deviations: V49: guid and file_source_id, which lasR sets to 0
-# [east_buffered.las#header:guid, east_buffered.las#header:file_source_id,
-# west_buffered.las#header:guid, west_buffered.las#header:file_source_id]
+# Deviations: none
 pipeline <- reader() + write_las(out("*_buffered.las"), keep_buffer = TRUE)
 on <- fixture("synthetic", "edges", "tiles", c("west.las", "east.las"))
 with <- list(ncores = sequential(), buffer = 5)

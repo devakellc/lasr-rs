@@ -10,10 +10,12 @@
 # beside the WKT record [wkt_and_geotiff.las#records,
 # wkt_and_geotiff.las#header:number_of_vlrs,
 # wkt_and_geotiff.las#header:offset_to_point_data]; V49: guid and
-# file_source_id, which lasR sets to 0
-# [wkt_and_geotiff.las#header:guid, wkt_and_geotiff.las#header:file_source_id];
-# V51: bit 4 of the global encoding of a LAS 1.2 file
-# [wkt_and_geotiff.las#header:global_encoding]
+# file_source_id, which lasR sets to 0 [wkt_and_geotiff.las#header:guid,
+# wkt_and_geotiff.las#header:file_source_id]; V59: the version, LAS 1.2 in lasR
+# and 1.4 in lasr-rs, since a file of format 1 holds a WKT record only in LAS
+# 1.4, and with it the header size and the offset to the point data
+# [wkt_and_geotiff.las#header:version, wkt_and_geotiff.las#header:header_size,
+# wkt_and_geotiff.las#header:offset_to_point_data]
 pipeline <- reader() + summarise() + write_las(out("wkt_and_geotiff.las")) +
   rasterize(10, "max", ofile = out("wkt_and_geotiff.tif"))
 on <- fixture("synthetic", "crs", "wkt_and_geotiff.las")
