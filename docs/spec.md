@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | Draft 2, revised after an independent review of draft 1 |
-| Date | 2026-12-11 |
+| Status | Draft 3, at the end of phase 0: draft 2 with the findings of the phase 0 measurements and corpus, and the owner's decisions |
+| Date | 2026-12-12 |
 | Working name | `lasr-rs` (binary `lasr`) |
 | Reference implementation | lasR, branch `devel`, commit `d106d8a4` (2026-12-08) |
 | Reference for COPC writing | lasR, branch `copc-stack`, commit `4c33c16a` (2026-10-01) |
@@ -50,7 +50,7 @@ are not used.
 - PCD files, Google Cloud Storage and Azure Blob Storage (deferred, not
   rejected).
 - Waveform data. Wave packets are dropped when a file is read, as in lasR.
-- LAS 1.5 (OQ-5), EPT datasets stored as `binary` or `zstandard`, and EPT
+- LAS 1.5 (D14), EPT datasets stored as `binary` or `zstandard`, and EPT
   hierarchies stored as gzip.
 - AWS single sign-on, role assumption and web identity tokens (OQ-11).
 
@@ -74,6 +74,8 @@ a default that a later step must confirm with evidence; the step is named.
 | D11 | Remote back ends | HTTPS and S3 first | Confirmed by the phase 0 measurements (`docs/benchmarks.md`): `ureq` with rustls fetched the benchmark query on up to 64 connections without a throttling answer or a retry, and MinIO accepts ranged requests signed by the in-project signer |
 | D12 | Hosting | `devakellc/lasr-rs` on GitHub, private | User |
 | D13 | Root certificates | The list of trusted root certificates that the HTTP client bundles (`webpki-roots`, or `webpki-root-certs`, OQ-24) is under CDLA-Permissive-2.0, a data license whose one condition is to ship its text with the data. It is allowed (QR-14), and every binary built with the `remote` feature ships its text with the other third-party notices | User, 2026-12-12 |
+| D14 | LAS 1.5 | Refused in version 1 with a clear message. Neither lasR nor the reference tools write or check LAS 1.5, so a reader could be tested only against this project's own generator; revisited when LAS 1.5 data and a second reader to check against exist | User, 2026-12-12 |
+| D15 | Unreadable read units | A tile or hierarchy page that cannot be read fails the run; `--allow-missing` skips it with a warning and lists it in the run report (IO-17) | User, 2026-12-12 |
 
 ## 2. Terms
 
@@ -455,7 +457,7 @@ of tiles, 487 of the 1,592 tiles having more than one request
   units, it is skipped with a warning, and the run report lists every skipped
   unit with the point count its hierarchy gave. A hierarchy page other than
   the root is treated the same way; a missing root is always an error. lasR
-  always warns and continues (section 12, V14; OQ-13).
+  always warns and continues (section 12, V14; D15).
 
 Phase 0 found that several defaults of `ureq` 3.6 work against the
 requirements of this section, and `docs/benchmarks.md` lists them with what
@@ -500,7 +502,7 @@ the agent is built, and no `SSL_CERT_FILE` (IO-16).
 ### 5.4 LAS
 
 - **IO-22.** Read LAS 1.0 to 1.4, point formats 0 to 10 (wave packets dropped,
-  DM-4). LAS 1.5 is refused with a clear message (V20, OQ-5).
+  DM-4). LAS 1.5 is refused with a clear message (V20, D14).
 - **IO-23.** Records of the input are passed to the output unchanged, except:
   the records the writer rebuilds (LASzip, COPC, projection, extra bytes);
   the `LAStools` records with an identifier below 2000 and the `lastools
@@ -1365,45 +1367,52 @@ Options common to `run` and `plan`:
 
 ### 10.1 Performance targets
 
-These are initial targets. Phase 0 measures the baselines and they are revised
-once, in writing, at the end of phase 0. All comparisons are with lasR on the
-same machine, same data, same threads. The data are pinned in the plan.
+Phase 0 measured the baselines given beside each target (`docs/benchmarks.md`;
+the local ones on a quiet machine on 2026-12-12, the remote ones on
+2026-12-11). At the end of phase 0 the targets were reviewed and kept: none
+is out of reach, and those that the decoder alone meets with a margin must
+still hold for the whole engine. All comparisons are with lasR on the same
+machine, same data, same threads. The data are pinned in the plan.
 
 - **QR-1.** Decoding: reading and counting the points of the 45-million-point
   benchmark tile is at least as fast as lasR running `nothing(read = TRUE)`
-  on it.
+  on it. Baseline: the phase 0 decoder loads the tile into columns 1.51
+  times as fast as lasR on one thread, 1.53, 1.73 and 2.09 times at 4, 8 and
+  16 threads (42 against 20 million points per second at 16); `laz` alone
+  decodes at 1.06 times the speed of LASzip.
 - **QR-2.** Pruning: on the same tile, decoding only what a `max` raster with
   the filter `Classification == 2` needs is at least 1.5 times faster than
-  decoding every attribute.
+  decoding every attribute. Baseline: decoding Z and classification only is
+  1.55 to 1.71 times faster (medians at 1 to 16 threads; single rounds down
+  to 1.36 at 14 threads).
 - **QR-3.** Rasters: a 1 m `max` raster over the four benchmark tiles takes no
   more wall time and no more peak memory than lasR's best strategy.
+  Baseline: not measured in phase 0; P2b-4 records it.
 - **QR-4.** Remote: for a bounded query on a remote EPT dataset, every tile is
   fetched once per run, whatever the number of chunks; the bytes fetched as
   point data are at most 1.05 times the size of the tiles that touch the
   query grown by the buffer. Retries and metadata are reported apart.
+  Baseline: on the remote benchmark query, without a shared cache, 4, 16 and
+  64 chunks fetch 7, 15 and 46 % more bytes than the tiles, so the target
+  rests on IO-12; lasR's `parallel-ept-acquisition` branch fetched 566 MB
+  for 391 MB of tiles.
 - **QR-5.** Remote stability: the benchmark query of the plan completes five
   times out of five at default settings with 16 threads; retries stay below
   1 % of the requests; no request waits longer than the timeouts of IO-8; the
   wall time is no more than lasR's best recorded time on the same host.
+  Baseline on the development host: lasR's best is 154.7 s (branch
+  `parallel-ept-acquisition`, `concurrent_files(16)`; 3,662 s at the reference
+  commit); the phase 0 fetcher, decoding on 16 threads at a fixed 16
+  connections, took 33.3 s in four runs out of four without a retry.
 - **QR-6.** Scaling: a streaming pipeline on local files reaches, at 16
   threads, at least 70 % of the speed-up that a purely computational loop
-  reaches on the same 16 threads of the same machine.
+  reaches on the same 16 threads of the same machine. Baseline: not measured
+  as such in phase 0; `laz` decoding by chunk ran 9.0 times faster on 16
+  threads than on 1 (on 7 performance cores with two threads each).
 - **QR-7.** Memory: on the four benchmark tiles with a budget of 4 GiB, the
-  measured peak stays below the budget plus 15 %.
-
-Measured so far (`docs/benchmarks.md`), on a quiet machine on 2026-12-12:
-`laz` decodes at 1.06 times the speed of LASzip on one thread (rounds 1.06 to
-1.09); loading the benchmark tile into columns is 1.51 times as fast as
-lasR's read on one thread and reaches 42 million points per second at 16
-threads, where lasR's read reaches 20; decoding only Z and classification is
-1.55 to 1.71 times faster (medians). The first run, on a shared machine, gave
-the same one-thread ratios. The remote benchmark
-query (1,592 tiles, 391 MB, 58,636,837 points) took lasR 154.7 s at best on
-this host (branch `parallel-ept-acquisition`, `concurrent_files(16)`) and
-3,662 s at the reference commit, and PDAL 182 s at `requests` 16; the
-phase 0 fetcher, decoding on 16 threads, took 33.3 s at 16 connections and
-11.3 s at 64. Without a shared cache, splitting that query into 4, 16 and
-64 chunks fetches 7, 15 and 46 % more bytes, so QR-4 rests on IO-12.
+  measured peak stays below the budget plus 15 %. Baseline: not measured in
+  phase 0; points held as columns of scaled `i32` take 32 bytes each with
+  every attribute of point format 6, against 44 with `f64` coordinates.
 
 ### 10.2 Robustness and portability
 
@@ -1524,7 +1533,7 @@ phase 0 fetcher, decoding on 16 threads, took 33.3 s at 16 connections and
 | V17 | `edit_attribute` truncates `value` to an integer; removing one flag removes all flags of its byte | The real value; that flag only (ST-4, ST-6) | Defects |
 | V18 | `stop_if` stops a chunk only in loaded mode. When the pipeline streams, the stages before `stop_if` run on a stopped chunk and those after it are not set up for it: before the reader, `stop_if` crashes the run when the first chunk of a pipeline copy is stopped (`stop_if_streaming`); when it is not, the run completes and the later stopped chunks read nothing (`stop_if_streaming_first_kept`); after it, the stopped chunks are read and streamed into stages that keep the box of the last chunk not stopped, or the coverage box before any (`stop_if_streaming_after_reader`: 1,355,607 points for the 823,945 of the chunk kept), and a per-chunk `rasterize` crashes (`stop_if_streaming_rasterize`) | Honoured in both modes (EN-47) | Same result in both modes, no crash |
 | V19 | Files of a directory in the order of the operating system | In byte order of their names (IO-43) | Reproducible chunk indexes |
-| V20 | LAS 1.5 is accepted by LASlib | Refused (IO-22) | Not specified yet (OQ-5) |
+| V20 | LAS 1.5 is accepted by LASlib | Refused (IO-22) | No reader to check one against (D14) |
 | V21 | In a merged raster, a point on the edge of a chunk's raster window is moved into the last row or column of that window (`rasterize_bcts_max_1m`: 16 cells); when the window has buffer cells, a point on the south edge of the core region falls into a buffer row and is lost (`rasterize_cell_lines_7m`: 4 cells). For files written per chunk the specification follows lasR (DM-29) | One grid for the whole raster (DM-29) | A chunked run equals an unchunked one |
 | V22 | Only GeoTIFF key 3072 is read from LAS files: a CRS in key 2048 alone is lost (`crs_geotiff_geographic`), and the vertical key 4096 is dropped from summaries and rasters (`crs_geotiff_projected_vertical`, the rasters of the `bcts` tiles) | Keys 3072, 2048 and 4096 (DM-36): the summary's `epsg` from 3072, else 2048 (ST-3); rasters carry the keys of the source (IO-56) | Geographic and compound CRS |
 | V23 | `info` prints to standard output | Standard error (CL-2) | Standard output carries the result |
@@ -1576,7 +1585,7 @@ they stay cheap:
 | OQ-2 | Relationship with the lasR project: when to open the repository, shared issue tracker and test data | Before the first release |
 | OQ-3 | Embed an EPSG table (code to WKT) so that `set_crs` with a code can feed COPC and LAS 1.4 writers. The `crs-definitions` crate (CC0) has about 6,000 horizontal definitions and no vertical ones | Phase 5 |
 | OQ-4 | FlatGeobuf: the `flatgeobuf` crate and its dependencies, or a writer of our own without spatial index | Phase 5 |
-| OQ-5 | LAS 1.5 (approved in August 2025: a 393-byte header, formats 6 to 10 only, a new LAZ item version that `laz` supports): read it, and from when? | Phase 1 |
+| OQ-5 | LAS 1.5 (approved in August 2025: a 393-byte header, formats 6 to 10 only, a new LAZ item version that `laz` supports): read it, and from when? Answered on 2026-12-12: refused in version 1 (D14) | Answered |
 | OQ-6 | Defaults of the I/O scheduler (IO-6, IO-10, IO-12, IO-14): confirm with the phase 1 benchmark. Phase 0 measured one host and one dataset (`docs/benchmarks.md`): IO-6 now proposes a ceiling of 64 and growth by half; the limits of IO-12 and IO-14 were never approached (peaks of 26 MB kept and 6 MB waiting), and a model of a wider query needs about 100 MB kept; nothing was learned about IO-10 or about halving after throttling, which never occurred. Confirm on a second host and against a server that throttles | Phase 1 |
 | OQ-7 | The split target of EN-12 and the constants of the memory estimates. lasR's best result on a 58-million-point query was about 36 chunks, for a pipeline without buffer | Phase 2 |
 | OQ-8 | Triangulation: a port of lasR's patched delaunator and of its incremental code, or the `spade` crate for both | Phase 3 |
@@ -1584,7 +1593,7 @@ they stay cheap:
 | OQ-10 | Writing outputs directly to S3 | Phase 5 |
 | OQ-11 | AWS web identity tokens (EKS with IAM roles for service accounts), role profiles and single sign-on | When a deployment needs it |
 | OQ-12 | `write_vpc`: a WGS 84 footprint needs the inverse projection of the CRS. Bring a small projection engine for this one purpose, or wait for reprojection | With the CRS scope of version 2 |
-| OQ-13 | Default for unreadable tiles (IO-17): fail, as specified, or warn and continue, as lasR does | Phase 1 |
+| OQ-13 | Default for unreadable tiles (IO-17): fail, as specified, or warn and continue, as lasR does. Answered on 2026-12-12: fail unless `--allow-missing` is given (D15) | Answered |
 | OQ-14 | EPT stored as `zstandard` or `binary`, and gzip hierarchies | When a dataset needs it |
 | OQ-15 | Which chunks count in the `area` of `summarise`. lasR counts every chunk that was set up, emptied ones included (`summarise_metrics_empty_chunks`: the area of four tiles for 143 points in one), but not the chunks stopped by `stop_if` or flagged `noprocess` (`stop_if_outside`, `processing_noprocess`). Options: (a) as lasR; (b) the chunks that hold core points; (c) every chunk of the plan. Recommendation: (a), the area of the regions processed, which reproduces lasR's result | Phase 2 (P2a-6) |
 | OQ-16 | GUID and file source ID of a written LAS file. lasR writes 0 for both, whatever the source (`formats_write_las`). Options: (a) 0, as lasR; (b) the source's for a by-file chunk, 0 for merged and grid outputs. Recommendation: (b), with a deviation row: the file's values are kept. DM-8 states (b) as proposed | Phase 1 (P1-4) |
@@ -1802,3 +1811,9 @@ benchmark, added a note on the defaults of the HTTP client, and added OQ-24
 on the trusted roots. D13 records that the owner accepts the license of the
 bundled root certificates. A run on a quiet machine (P0-7) confirmed the
 decoding speed of `laz` and updated the measured baselines of section 10.1.
+
+Draft 3 closes phase 0. D8, D9 and D11 are confirmed by the corpus and the
+measurements; D13 to D15 record the owner's decisions on the license of the
+root certificates, LAS 1.5 (OQ-5) and unreadable read units (OQ-13); section
+10.1 gives the baseline measured beside each target, and the targets are
+kept.
