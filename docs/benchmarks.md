@@ -584,7 +584,12 @@ columns runs at **1.51 times** lasR's `reader() + nothing(read = TRUE)` on
 one thread (paired rounds; lowest round 1.36). With threads, `laz` per
 chunk reaches 31 to 33 million points per second from 8 to 16 threads, and
 the load 29 to 33; lasR's `read` reaches 16.9 at 16 threads, 5.4 times the
-3.11 of its paired one-thread time. At 8 and 16 threads lasR's main thread
+3.11 of its paired one-thread time. lasR, asked for 16 threads, capped
+itself at the 14 logical CPUs available (it warns) while `laz` ran 16
+workers on them: the load into columns is 1.98 times lasR's `read` at 16
+workers (33.45 against 16.87 million points per second) and 1.84 times at
+14, one worker per CPU (31.07); the quiet run of P0-7 gives 2.09 and 2.14.
+At 8 and 16 threads lasR's main thread
 is busy 70 and 90 % of the wall time of `read`, and 92 and 100 % of that of
 `summarise`: consistent with its main thread, which copies every point
 into the cloud, being the limit, though this run does not prove it.
@@ -774,7 +779,12 @@ one thread per online performance core), table `p04-rates`:
 
 `laz` per chunk reaches 44.5 million points per second at 16 threads and the
 load into columns 42.2, where the first run had 31 to 33 and 29 to 33 from 8 to
-16 threads; lasR's `read` reaches 20.2 (the first run: 16.9).
+16 threads; lasR's `read` reaches 20.2 (the first run: 16.9). At "16" lasR
+capped itself at the 14 logical CPUs available ("Number of cores requested 16
+but only 14 available", printed 27 times in the log) while `laz` ran 16
+workers on them. The load into columns is 2.09 times lasR's `read` at 16
+workers (42.23 against 20.17) and 2.14 times at 14 workers, one per CPU
+(43.18 against 20.17): the 14 column is the closer comparison.
 
 **QR-2, decoding Z and classification only.** Table `qr2`, the speed-up
 over decoding all attributes (median, range over the rounds):
@@ -1658,10 +1668,11 @@ that. Nothing was learned about the 8 MiB maximum: the largest answer was
 **IO-12, 256 MiB kept.** The points of this query lie in the western
 1,459 m of the rectangle, so its own split says little: 2 of 4, 12 of 16
 and 48 of 64 chunks need no tile of depth 6 or more, and the peaks held in
-row order are 23.0, 23.0 and 25.9 MB. Split alone, the populated part
-peaks at 36.2, 33.8 and 26.8 MB. The model of the rectangle filled at the
-same density, 6,281 tiles and 1,557 MB, peaks at 85.5 MB for every split:
-the tiles on both sides of the central horizontal line, which lies on
+row order, computed from the hierarchy, are 23.0, 23.0 and 25.9 MB.
+Split alone, the populated part peaks at 36.2, 33.8 and 26.8 MB. The model
+of the rectangle filled at the same density, 6,281 tiles and 1,557 MB,
+peaks at 85.5 MB for every split: the tiles on both sides of the central
+horizontal line, which lies on
 cube edges of every depth, are held from the first row of chunks to the
 second. So, as arithmetic on this model and not as a measurement: 256 MiB
 is about three times what the model needs with chunks in row order and no
@@ -1697,16 +1708,19 @@ single tiles vary about two times (10th percentile 6.1 to 6.7, median 7.8
 to 12.3); only depths 10 and 11 are tight (5.3 to 6.9 between the 10th and
 90th percentiles). This is one dataset.
 
-**QR-4 without a shared cache: broken from 4 chunks on.** The query as
-run fetches 7.0, 15.1 and 46.4 % more bytes with 4, 16 and 64 chunks; its
+**QR-4 without a shared cache: broken from 4 chunks on.** Computed from
+the hierarchy and the tile sizes, not measured: the query as run would
+fetch 7.0, 15.1 and 46.4 % more bytes with 4, 16 and 64 chunks; its
 populated part alone 17.6, 50.5 and 123.6 %; the filled model 7.0, 14.9
 and 40.6 %. All exceed the 5 % of QR-4.
 
 **The fetcher against PDAL and lasR on this host.** At 16 connections the
 fetcher fetched and decoded the query in 33.3 s (1.76 million points per
-second). PDAL with `requests` 16 took 182.2 s, 5.35 times as long in the
-same rounds; at `requests` 4 it took 268.3 s against 123.8 s for the
-fetcher fetching only at 4 connections. At `requests` 16 PDAL's time is not
+second), the median of three rounds (33.2 to 35.0 s); the check run took
+39.4 s, and none of the four runs had a retry. PDAL with `requests` 16
+took 182.2 s, 5.35 times as long in the same rounds; at `requests` 4 it
+took 268.3 s against 123.8 s for the fetcher fetching only at 4
+connections. At `requests` 16 PDAL's time is not
 set by the network: the fetcher fetched the same tiles at 16 connections
 in 33.0 s, and in the sample taken outside the log PDAL's main thread was
 busy all the time. At `requests` 4 the fetching counts too: from 4 to 16
