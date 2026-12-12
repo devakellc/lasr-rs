@@ -153,21 +153,27 @@ def check_shape(shape: str, value) -> bool:
 
 
 def spec_shapes(spec: str) -> dict:
-    """(algoname or None, key) -> shape, from the table of value shapes."""
+    """(algoname or None, key) -> shape, from the table of value shapes.
+
+    A row whose key cell starts with stages and a colon (`rasterize`: or
+    `sampling_voxel`, `sampling_pixel`:) gives the shape of its keys for
+    those stages only; a scoped shape wins over an unscoped one.
+    """
     table = section(spec, "\nValue shapes.", "## Appendix C.")
     shapes = {}
     for key_cell, shape_cell in table_rows(table):
-        stage = None
-        m = re.match(r"`(\w+)`: (.*)", key_cell)
+        stages = [None]
+        m = re.match(r"((?:`\w+`, )*`\w+`): (.*)", key_cell)
         if m:
-            stage, key_cell = m.group(1), m.group(2)
+            stages, key_cell = TICKS.findall(m.group(1)), m.group(2)
         shape = shape_cell.split(".")[0].strip()
         if shape not in ("array of strings, or string", "array of strings",
                          "array of numbers", "array of booleans",
                          "array of integers", *SHAPES):
             raise ValueError(f"unknown shape: {shape!r}")
-        for key in TICKS.findall(key_cell):
-            shapes[(stage, key)] = shape
+        for stage in stages:
+            for key in TICKS.findall(key_cell):
+                shapes[(stage, key)] = shape
     return shapes
 
 
