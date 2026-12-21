@@ -4,12 +4,20 @@
 //! This crate depends only on lasr-core (AR-1) and is usable on its own as a
 //! library (AR-3). Network access is behind the Cargo feature `remote`, on by
 //! default (AR-4).
+//!
+//! What is built so far: locations ([`Location`], IO-2 to IO-4).
 
 #![forbid(unsafe_code)]
+
+mod error;
+mod location;
 
 // Declared now so that the graph of AR-1 exists from the start; the code that
 // uses it comes with later work packages.
 use lasr_core as _;
+
+pub use error::{Error, Failure};
+pub use location::{Location, Url};
 
 /// Version of lasr-rs. Every crate of the workspace has the same version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
