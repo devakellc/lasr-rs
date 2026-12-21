@@ -70,7 +70,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D5 | Native code | Allowed only for the TLS crypto provider | User |
 | D6 | GeoPackage | Not supported | User |
 | D7 | Documents | Markdown in this repository | User |
-| D8 | Pipeline format | lasR's JSON is accepted as is for supported stages | Confirmed by the corpus of phase 0 (`tests/corpus`, `tools/reference/check_keys.py`): the keys and value shapes of the 156 pipelines written by lasR are those of appendix B, once `processing.chunk` was added to EN-6; the 172 pipelines that lasR v0.23 writes for the corpus of P1-0 pass the same check |
+| D8 | Pipeline format | lasR's JSON is accepted as is for supported stages | Confirmed by the corpus of phase 0 (`tests/corpus`, `tools/reference/check_keys.py`): the keys and value shapes of the 156 pipelines written by lasR are those of appendix B, once `processing.chunk` was added to EN-6; the 174 pipelines that lasR v0.23 writes for the corpus of P1-0 pass the same check |
 | D9 | Coordinates in memory | Scaled 32-bit integers with a scale and offset per chunk | Confirmed by the phase 0 measurements (`docs/benchmarks.md`): half the memory for coordinates; raster cells computed from the stored integers take about half the time they take from `f64` columns; where that does not apply, converting each point costs 6 to 28 % |
 | D10 | Vector output | GeoJSON first, FlatGeobuf second | Proposed; phase 4 |
 | D11 | Remote back ends | HTTPS and S3 first | Confirmed by the phase 0 measurements (`docs/benchmarks.md`): `ureq` with rustls fetched the benchmark query on up to 64 connections without a throttling answer or a retry, and MinIO accepts ranged requests signed by the in-project signer |
@@ -1381,7 +1381,8 @@ added (FX-16).
   added the filter (lasR issue 245) and counts the same way in both modes
   (`reader_head`, `reader_head_streaming`, `reader_head_condition`,
   `reader_head_flag`, `reader_head_tiles`: 100 points in each of four
-  chunks; that buffer points count is read from lasR's code). Its builder of
+  chunks; `reader_head_buffer`: 5 core points for `head 10`, the first 10
+  points read holding 5 buffer points). Its builder of
   the reader checks n and that of `write_las` refuses the filter, but its
   engine ignores it on another stage (`reader_head_on_stage`, built with
   `summarise`, whose builder does not check it) and on an EPT source
@@ -1428,9 +1429,9 @@ added (FX-16).
   418.4599914550781 for the `f32` nearest to 418.46
   (`summarise_grid_chunks`), 143.0 for a count of 143
   (`summarise_metrics_empty_chunks`). In `summarise` the no-data of FX-11
-  (`sd` of one point) is −9999, as lasR writes it (`MetricManager`, from
-  lasR's code; no corpus case has it), and a chunk without core points
-  gives `null` (ST-3).
+  is −9999, as lasR writes it, and a chunk without core points gives `null`
+  (ST-3): `summarise_metrics_one_point` gives a `z_sd` of −9999 to a chunk
+  of one point, and `null` to a chunk without points.
 - **FX-13.** A `rasterize` streams when all its metrics are among `max`,
   `min`, `count`, `z_max`, `z_min` and its `window` is not larger than `res`.
   These metrics skip the points the stage filter rejects.
@@ -2243,8 +2244,12 @@ issue 168), which no golden file holds. The changes:
   where it aborted before (`extrabytes_all_types_write`, and lasR's two new
   fixtures, read and written). DM-3 and V43 say so; OQ-28 asks whether
   lasr-rs should do the same. The fixtures are in `tests/data/lasr`.
+- Two statements that rested on lasR's code are now shown by cases: the
+  −9999 of a metric that needs two points on a chunk of one point (FX-12,
+  `summarise_metrics_one_point`), and the buffer points that `head n`
+  counts (FX-16, `reader_head_buffer`).
 - The reader filter `head n` (lasR issue 245) is new: FX-16 proposes it
-  (OQ-26), with seven cases.
+  (OQ-26), with eight cases.
 - `edit_attribute` of a missing attribute now fails in loaded mode too
   (lasR issue 243, ST-4, `edit_attribute_missing`); `add_attribute` refuses
   an attribute of another definition with a new message (lasR issue 332,

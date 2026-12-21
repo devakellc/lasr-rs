@@ -2422,6 +2422,20 @@
       "deviations": []
     },
     {
+      "id": "reader_head_buffer",
+      "file": "tests/corpus/reader_head_buffer.json",
+      "handwritten": false,
+      "description": "head n on a circle of radius 3 m on the synthetic format 6 dataset, with a buffer of 5 m: in file order, 5 of the first 10 points of the circle grown by the buffer are buffer points.",
+      "covers": "head n counts buffer points (FX-16, OQ-26)",
+      "shows": "summarise, which counts core points, counts 5: the 10 points of head are the first 10 that the chunk reads, core and buffer, in file order; the disc holds 124",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
       "id": "reader_head_condition",
       "file": "tests/corpus/reader_head_condition.json",
       "handwritten": false,
@@ -3588,6 +3602,20 @@
           ]
         }
       ]
+    },
+    {
+      "id": "summarise_metrics_one_point",
+      "file": "tests/corpus/summarise_metrics_one_point.json",
+      "handwritten": false,
+      "description": "summarise with metrics on three circles of the synthetic format 6 dataset: one that holds exactly one point, one inside the file that holds none, one that holds 124.",
+      "covers": "metrics that need two points on a chunk of one point, and on a chunk without points (FX-11, FX-12, ST-3, OQ-27)",
+      "shows": "the chunk of one point has a z_sd of -9999, lasR's no-data; the chunk without points has a count of 0 and null for z_mean and z_sd",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
     },
     {
       "id": "summarise_negative",

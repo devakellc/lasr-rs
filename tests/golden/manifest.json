@@ -364,6 +364,10 @@
       "size": 30630,
       "sha256": "a80f8b71f8fd10a0181ba58de049634dd343f69fd892e95272050c878c2e9dbf"
     },
+    "@TESTDATA@/synthetic/pdrf6/dataset.las": {
+      "size": 91105,
+      "sha256": "ca509342f2b85436c8f8be08ed71c15badb1cad442dffc52900b5211628e75b4"
+    },
     "@TESTDATA@/synthetic/pdrf6/ept/ept-data/0-0-0-0.laz": {
       "size": 2353,
       "sha256": "71ec88bb3154ec0a795106d35199a864a96e46e83067ebe0c9cf7d30c3aa22af"
@@ -14868,6 +14872,16 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "reader_head_buffer": {
+      "description": "head n on a circle of radius 3 m on the synthetic format 6 dataset, with a buffer of 5 m: in file order, 5 of the first 10 points of the circle grown by the buffer are buffer points.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "reader_head_condition": {
       "description": "head n with a condition on the reader: the first 1,000 ground points of Topography.las, in streaming mode.",
       "handwritten": false,
@@ -15950,6 +15964,16 @@
           "derived": true
         }
       ],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "summarise_metrics_one_point": {
+      "description": "summarise with metrics on three circles of the synthetic format 6 dataset: one that holds exactly one point, one inside the file that holds none, one that holds 124.",
+      "handwritten": false,
+      "deviations": [],
       "files": [
         "result.json"
       ],
