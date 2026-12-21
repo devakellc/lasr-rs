@@ -652,6 +652,16 @@
         },
         {
           "ids": [
+            "V15"
+          ],
+          "touches": "PointSourceID above 32767, which lasR clamps",
+          "fields": [
+            "geotiff_custom_projection.las#attribute:PointSourceID",
+            "geotiff_custom_projection.las#points"
+          ]
+        },
+        {
+          "ids": [
             "V41"
           ],
           "touches": "crs.epsg of the summary: 32767 in lasR, 0 by ST-3",
@@ -683,6 +693,16 @@
           "fields": [
             "geotiff_geographic.las#header:guid",
             "geotiff_geographic.las#header:file_source_id"
+          ]
+        },
+        {
+          "ids": [
+            "V15"
+          ],
+          "touches": "PointSourceID above 32767, which lasR clamps",
+          "fields": [
+            "geotiff_geographic.las#attribute:PointSourceID",
+            "geotiff_geographic.las#points"
           ]
         },
         {
@@ -751,6 +771,16 @@
             "geotiff_projected.las#header:guid",
             "geotiff_projected.las#header:file_source_id"
           ]
+        },
+        {
+          "ids": [
+            "V15"
+          ],
+          "touches": "PointSourceID above 32767, which lasR clamps",
+          "fields": [
+            "geotiff_projected.las#attribute:PointSourceID",
+            "geotiff_projected.las#points"
+          ]
         }
       ],
       "files": [
@@ -787,6 +817,16 @@
           "fields": [
             "geotiff_projected_vertical.las#header:guid",
             "geotiff_projected_vertical.las#header:file_source_id"
+          ]
+        },
+        {
+          "ids": [
+            "V15"
+          ],
+          "touches": "PointSourceID above 32767, which lasR clamps",
+          "fields": [
+            "geotiff_projected_vertical.las#attribute:PointSourceID",
+            "geotiff_projected_vertical.las#points"
           ]
         },
         {
@@ -836,6 +876,16 @@
         },
         {
           "ids": [
+            "V15"
+          ],
+          "touches": "PointSourceID above 32767, which lasR clamps",
+          "fields": [
+            "geotiff_user_defined.las#attribute:PointSourceID",
+            "geotiff_user_defined.las#points"
+          ]
+        },
+        {
+          "ids": [
             "V41"
           ],
           "touches": "crs.epsg of the summary: 32767 in lasR, 0 by ST-3",
@@ -867,6 +917,16 @@
           "fields": [
             "none.las#header:guid",
             "none.las#header:file_source_id"
+          ]
+        },
+        {
+          "ids": [
+            "V15"
+          ],
+          "touches": "PointSourceID above 32767, which lasR clamps",
+          "fields": [
+            "none.las#attribute:PointSourceID",
+            "none.las#points"
           ]
         }
       ],
@@ -904,6 +964,16 @@
             "wkt1_compound.las#header:header_size",
             "wkt1_compound.las#header:offset_to_point_data"
           ]
+        },
+        {
+          "ids": [
+            "V15"
+          ],
+          "touches": "PointSourceID above 32767, which lasR clamps",
+          "fields": [
+            "wkt1_compound.las#attribute:PointSourceID",
+            "wkt1_compound.las#points"
+          ]
         }
       ],
       "files": [
@@ -940,6 +1010,16 @@
             "wkt2_compound.las#header:header_size",
             "wkt2_compound.las#header:offset_to_point_data"
           ]
+        },
+        {
+          "ids": [
+            "V15"
+          ],
+          "touches": "PointSourceID above 32767, which lasR clamps",
+          "fields": [
+            "wkt2_compound.las#attribute:PointSourceID",
+            "wkt2_compound.las#points"
+          ]
         }
       ],
       "files": [
@@ -975,6 +1055,16 @@
             "wkt2_compound_root_code.las#header:version",
             "wkt2_compound_root_code.las#header:header_size",
             "wkt2_compound_root_code.las#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V15"
+          ],
+          "touches": "PointSourceID above 32767, which lasR clamps",
+          "fields": [
+            "wkt2_compound_root_code.las#attribute:PointSourceID",
+            "wkt2_compound_root_code.las#points"
           ]
         },
         {
@@ -1043,6 +1133,16 @@
             "wkt_and_geotiff.las#header:header_size",
             "wkt_and_geotiff.las#header:offset_to_point_data"
           ]
+        },
+        {
+          "ids": [
+            "V15"
+          ],
+          "touches": "PointSourceID above 32767, which lasR clamps",
+          "fields": [
+            "wkt_and_geotiff.las#attribute:PointSourceID",
+            "wkt_and_geotiff.las#points"
+          ]
         }
       ],
       "files": [
@@ -1079,6 +1179,16 @@
             "wkt_and_geotiff_6.las#header:guid",
             "wkt_and_geotiff_6.las#header:file_source_id"
           ]
+        },
+        {
+          "ids": [
+            "V15"
+          ],
+          "touches": "PointSourceID above 32767, which lasR clamps",
+          "fields": [
+            "wkt_and_geotiff_6.las#attribute:PointSourceID",
+            "wkt_and_geotiff_6.las#points"
+          ]
         }
       ],
       "files": [
@@ -1112,6 +1222,16 @@
             "wkt_bytes_after_nul.las#header:version",
             "wkt_bytes_after_nul.las#header:header_size",
             "wkt_bytes_after_nul.las#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V15"
+          ],
+          "touches": "PointSourceID above 32767, which lasR clamps",
+          "fields": [
+            "wkt_bytes_after_nul.las#attribute:PointSourceID",
+            "wkt_bytes_after_nul.las#points"
           ]
         }
       ],
@@ -1148,6 +1268,16 @@
             "wkt_empty_and_geotiff.las#records",
             "wkt_empty_and_geotiff.las#header:number_of_vlrs",
             "wkt_empty_and_geotiff.las#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V15"
+          ],
+          "touches": "PointSourceID above 32767, which lasR clamps",
+          "fields": [
+            "wkt_empty_and_geotiff.las#attribute:PointSourceID",
+            "wkt_empty_and_geotiff.las#points"
           ]
         },
         {
@@ -1218,6 +1348,16 @@
         },
         {
           "ids": [
+            "V15"
+          ],
+          "touches": "PointSourceID above 32767, which lasR clamps",
+          "fields": [
+            "wkt_esri_authority.las#attribute:PointSourceID",
+            "wkt_esri_authority.las#points"
+          ]
+        },
+        {
+          "ids": [
             "V62"
           ],
           "touches": "crs.epsg of the summary: 102100 in lasR, 0 by ST-3",
@@ -1260,6 +1400,16 @@
             "wkt_evlr.las#header:version",
             "wkt_evlr.las#header:header_size",
             "wkt_evlr.las#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V15"
+          ],
+          "touches": "PointSourceID above 32767, which lasR clamps",
+          "fields": [
+            "wkt_evlr.las#attribute:PointSourceID",
+            "wkt_evlr.las#points"
           ]
         }
       ],
@@ -1307,6 +1457,16 @@
             "wkt_evlr_and_geotiff.las#header:version",
             "wkt_evlr_and_geotiff.las#header:header_size",
             "wkt_evlr_and_geotiff.las#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V15"
+          ],
+          "touches": "PointSourceID above 32767, which lasR clamps",
+          "fields": [
+            "wkt_evlr_and_geotiff.las#attribute:PointSourceID",
+            "wkt_evlr_and_geotiff.las#points"
           ]
         },
         {
@@ -1363,6 +1523,16 @@
             "wkt_vlr.las#header:version",
             "wkt_vlr.las#header:header_size",
             "wkt_vlr.las#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V15"
+          ],
+          "touches": "PointSourceID above 32767, which lasR clamps",
+          "fields": [
+            "wkt_vlr.las#attribute:PointSourceID",
+            "wkt_vlr.las#points"
           ]
         }
       ],
@@ -1489,6 +1659,30 @@
             "stale_copy.las#header:guid",
             "stale_copy.las#header:file_source_id"
           ]
+        },
+        {
+          "ids": [
+            "V28"
+          ],
+          "touches": "the attributes of the 64 points lasR writes, without the 36 it drops",
+          "fields": [
+            "stale_copy.las#attribute:Classification",
+            "stale_copy.las#attribute:EdgeOfFlightline",
+            "stale_copy.las#attribute:Intensity",
+            "stale_copy.las#attribute:Keypoint",
+            "stale_copy.las#attribute:NumberOfReturns",
+            "stale_copy.las#attribute:PointSourceID",
+            "stale_copy.las#attribute:ReturnNumber",
+            "stale_copy.las#attribute:ScanAngle",
+            "stale_copy.las#attribute:ScanDirectionFlag",
+            "stale_copy.las#attribute:Synthetic",
+            "stale_copy.las#attribute:UserData",
+            "stale_copy.las#attribute:Withheld",
+            "stale_copy.las#attribute:X",
+            "stale_copy.las#attribute:Y",
+            "stale_copy.las#attribute:Z",
+            "stale_copy.las#attribute:gpstime"
+          ]
         }
       ],
       "files": [
@@ -1544,7 +1738,17 @@
     "extrabytes_all_types": {
       "description": "summarise on extrabytes/all_types.las: extra bytes of types 1 to 10, with and without scale and offset, type 0, a deprecated array type and trailing bytes.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V29"
+          ],
+          "touches": "the points of return numbers and numbers of returns above 7, counted as 6 or 7 by lasR",
+          "fields": [
+            "/0/summary/npoints_per_return"
+          ]
+        }
+      ],
       "files": [
         "result.json"
       ],
@@ -1565,6 +1769,25 @@
             "all_types.las#records",
             "all_types.las#points",
             "all_types.las#extra_bytes"
+          ]
+        },
+        {
+          "ids": [
+            "V29"
+          ],
+          "touches": "return numbers and numbers of returns above 7, written as 6 or 7 by lasR",
+          "fields": [
+            "all_types.las#attribute:ReturnNumber",
+            "all_types.las#attribute:NumberOfReturns"
+          ]
+        },
+        {
+          "ids": [
+            "V15"
+          ],
+          "touches": "PointSourceID above 32767, which lasR clamps",
+          "fields": [
+            "all_types.las#attribute:PointSourceID"
           ]
         }
       ],
@@ -16113,6 +16336,37 @@
             "/13/summary/i_histogram",
             "/13/summary/density",
             "/13/summary/pulse_density"
+          ]
+        },
+        {
+          "ids": [
+            "V29"
+          ],
+          "touches": "the points of return numbers above 7, counted as 6 or 7 by lasR",
+          "fields": [
+            "/0/summary/npoints_per_return",
+            "/1/summary/npoints_per_return",
+            "/2/summary/npoints_per_return",
+            "/3/summary/npoints_per_return",
+            "/4/summary/npoints_per_return",
+            "/5/summary/npoints_per_return",
+            "/6/summary/npoints_per_return",
+            "/7/summary/npoints_per_return",
+            "/8/summary/npoints_per_return",
+            "/9/summary/npoints_per_return",
+            "/10/summary/npoints_per_return",
+            "/11/summary/npoints_per_return",
+            "/12/summary/npoints_per_return",
+            "/13/summary/npoints_per_return",
+            "/14/summary/npoints_per_return",
+            "/15/summary/npoints_per_return",
+            "/16/summary/npoints_per_return",
+            "/17/summary/npoints_per_return",
+            "/18/summary/npoints_per_return",
+            "/19/summary/npoints_per_return",
+            "/20/summary/npoints_per_return",
+            "/21/summary/npoints_per_return",
+            "/22/summary/npoints_per_return"
           ]
         }
       ],

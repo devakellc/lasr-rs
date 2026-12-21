@@ -11,7 +11,9 @@
 # wkt_and_geotiff_6.las#header:number_of_vlrs,
 # wkt_and_geotiff_6.las#header:offset_to_point_data]; V49: guid and
 # file_source_id, which lasR sets to 0 [wkt_and_geotiff_6.las#header:guid,
-# wkt_and_geotiff_6.las#header:file_source_id]
+# wkt_and_geotiff_6.las#header:file_source_id]; V15: PointSourceID above 32767,
+# which lasR clamps [wkt_and_geotiff_6.las#attribute:PointSourceID,
+# wkt_and_geotiff_6.las#points]
 pipeline <- reader() + write_las(out("wkt_and_geotiff_6.las"), pdrf = 6)
 on <- fixture("synthetic", "crs", "wkt_and_geotiff.las")
 with <- list(ncores = sequential())
