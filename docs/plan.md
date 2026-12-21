@@ -1,0 +1,410 @@
+# lasr-rs implementation plan
+
+| | |
+|---|---|
+| Status | Draft 2, revised after an independent review of draft 1 |
+| Date | 2026-12-11 |
+| Companion document | [spec.md](spec.md) |
+
+This plan says in which order the specification is built and how each step is
+checked. Identifiers such as IO-6 or QR-3 point to requirements of the
+specification.
+
+## 1. How the plan is organised
+
+The work is cut into phases 0 to 6; phases 2, 3 and 5 have parts. A phase has
+a goal, an entry condition, work packages and exit criteria. A work package is
+a unit of review: one pull request when it is small, a short series when it is
+not. It names the requirements it covers and states when it is done, as tests
+that can be run.
+
+Phases 0 to 2 are planned in detail, because they lead to the first release.
+Phases 3 to 6 are outlined. Each of them starts with a work package that turns
+its outline into detailed work packages, using what the earlier phases taught.
+
+There are no calendar dates. Phase 0 measures how fast the work goes; dates
+can be added after it. The size column of the overview is a rough count of
+Rust lines, without tests. These counts are estimates made from the size of
+the matching lasR code. They serve to compare phases, not to schedule them.
+
+Section 12 maps every requirement of the specification to the work package
+that delivers it.
+
+## 2. Ground rules
+
+### 2.1 Definition of done
+
+A work package is done when all of this holds:
+
+- its tier 1 tests (VF-1) exist and pass in continuous integration on Linux,
+  macOS and Windows;
+- when its "Done when" names lasR, PDAL or GDAL, the interoperability job
+  passed on the commit and its golden files are committed;
+- `cargo fmt --check` and `cargo clippy -- -D warnings` pass;
+- public items have documentation comments;
+- no dependency was added outside the list of the specification (QR-12);
+- when it has a performance criterion, the measurement is recorded in
+  `docs/benchmarks.md` with the machine, the data and the command;
+- any difference with lasR found on the way is added to section 12 or 14 of
+  the specification in the same pull request.
+
+### 2.2 Porting from lasR
+
+Translating lasR code is allowed (decision D2). Each ported algorithm records
+its origin, as file and commit, and the license of that origin, in a comment
+at the top of the module and in `THIRD_PARTY.md`.
+
+Licenses of the origins: lasR itself and `chm_prep` are GPL-3; CSF and the
+vendored LASzip, which holds the LAX index code, are Apache-2.0; the
+incremental Delaunay code (`hporro`), `delaunator`, `ptd` and `spikefree` are
+MIT; LASlib is LGPL.
+
+The origins are pinned: lasR `devel` at `d106d8a4`, and for the COPC writer
+`copc-stack` at `4c33c16a`. Each phase starts by checking whether the pins
+should move, and a move is a recorded decision.
+
+### 2.3 Test data
+
+- **lasR fixtures.** Copied from `inst/extdata` at the reference commit, with
+  their origin and license listed in `tests/data/README.md`: `Example.las`,
+  `Example.laz`, `example.copc.laz`, `las14_pdrf6.laz`, `extra_byte.las`,
+  `malformed_extrabytes.las`, `nocrs.las`, `Megaplot.las`, `MixedConifer.las`,
+  `Topography.las`, the four `bcts` tiles with their `.lax` and `.vpc`, and
+  `ept-test-multi`. They cover LAS 1.0, 1.2 and 1.4 and point formats 0, 1, 6
+  and 7 only. `ept-test-multi` has no root tile, which PDAL does not read,
+  and is a requantised copy of `Topography.las`: it is compared with lasR's
+  counts only.
+- **Synthetic fixtures.** Made by a generator kept in the repository (P0-3),
+  for what the lasR fixtures do not cover (VF-7).
+- **Benchmark tiles.** Four USGS 3DEP tiles of `CA_NorthCoastRanges_B23`
+  (196 million points, 940 MB), the first of which is the
+  45,243,335-point tile, format 6, of lasR's COPC benchmarks. They are pinned
+  by URL and SHA-256 and kept on an internal disk; today they are on a
+  removable one.
+- **Remote benchmark.** The query of lasR's EPT benchmark: a 10,000-acre
+  rectangle of the USGS 3DEP EPT `AZ_BrawleyRillito_TL_2018`, which returns
+  58,636,837 points.
+- Tests that need the network are optional. They report requests and bytes,
+  not wall time.
+
+### 2.4 Reference outputs
+
+The interoperability image (VF-1) holds lasR built from the reference commit:
+the R package in a private library, and a driver that runs a JSON pipeline and
+returns `Engine::to_json` (pylasr or lasR's standalone executable), because R
+returns other structures. It also holds PDAL and GDAL.
+
+Reference tooling under `tools/reference/`:
+
+- builds each pipeline with lasR's R functions and saves the JSON lasR
+  generates, with placeholders in place of absolute paths;
+- runs it with the driver and stores outputs and result JSON with a manifest;
+- converts outputs to neutral golden files that tier 1 tests can read without
+  any tool: rasters re-encoded with Deflate, point clouds as sorted record
+  digests and summaries.
+
+### 2.5 Continuous integration
+
+GitHub Actions on `devakellc/lasr-rs`.
+
+- On every push: format, lints, tier 1 tests on Linux x86-64, macOS arm64 and
+  Windows x86-64; a compile check for Linux arm64 without the `remote`
+  feature; `cargo deny`.
+- Nightly or on request: the interoperability job in its image; Miri on the
+  column module; short runs of every fuzz target, with the nightly toolchain.
+
+## 3. Overview
+
+| Phase | Delivers | Size | Needs |
+|---|---|---|---|
+| 0 | Workspace, continuous integration, reference tooling, fixtures, measurements that confirm the proposed decisions | 2,000, tools and throwaway | Nothing |
+| 1 | I/O core: LAS, LAZ, LAX, COPC, EPT, local and remote, catalog, `lasr info` | 10,000 | Phase 0 |
+| 2a | Engine: JSON pipelines, planner, scheduler, output files, point stages, `summarise`, `write_las`, `lasr run` | 8,000 | Phase 1 |
+| 2b | Rasters: `rasterize`, raster store, GeoTIFF, VRT. First release | 4,000 | Phase 2a |
+| 3a | Spatial indexes, products, raster inputs | 3,000 | Phase 2b |
+| 3b | Terrain: triangulation, DTM, normalisation, pit filling | 4,000 | Phase 3a |
+| 3c | Classification and sampling | 4,000 | Phase 3a |
+| 4 | Trees and vectors: local maxima, region growing, hulls, GeoJSON | 4,000 | Phase 3b |
+| 5a | COPC writer, COG | 5,000 | Phase 2b; beside phases 3 and 4 if there is capacity |
+| 5b | FlatGeobuf, EPSG table, optional formats | 1,500 | Phase 4 |
+| 6 | Ready for bindings: stable API, C entry point | 1,000 | Phase 4 |
+
+Total: about 46,000 lines, against about 24,000 lines of C++ in lasR plus the
+parts of LASlib, LASzip and GDAL that are replaced.
+
+## 4. Phase 0: foundations and measurements
+
+**Goal.** A workspace that builds and tests on three platforms, the tooling
+that produces reference outputs, fixtures that cover the requirements, and
+numbers that confirm or replace the proposed decisions D8, D9 and D11 and the
+performance targets.
+
+**Entry.** None. Rust 1.100 and `cargo-deny` are installed on the development
+machine.
+
+| ID | Work | Covers | Done when |
+|---|---|---|---|
+| P0-1 | Workspace: `rust-toolchain.toml`, the five crates and their dependency rule, lint settings, `unsafe` forbidden outside the two allowed modules, the continuous integration of 2.5, `cargo deny` with the license list | AR-1 to AR-4, QR-9 to QR-12, QR-14, QR-15 | Continuous integration is green with one trivial test per crate; `cargo deny check` passes; a crate that breaks AR-1 or contains `unsafe` outside the allowed modules does not build |
+| P0-2 | Reference tooling of 2.4: the image, the driver, the corpus, the converter | VF-1, VF-2 | The image builds lasR at the reference commit and runs a pipeline. A corpus of at least 30 pipelines for the phase 2 stages exists as JSON with placeholders. Golden files exist for six cases: `summarise` on `Example.las`, on the `bcts` tiles, on `example.copc.laz` and on `ept-test-multi`; `rasterize` max at 1 m on `bcts`, merged; a circle query with `write_las` on `Megaplot.las`. A script shows that every key of the corpus is in appendix B, which confirms D8 or corrects the appendix |
+| P0-3 | Fixtures of 2.3: the generator, the copies, the benchmark data | VF-7 | The generator writes: every LAS version and point format; the defects of IO-24; a CRS in an extended record; extra bytes with and without scale; two tiles that share an edge with points on it; points on cell lines; one dataset of format 6 stored as LAS, LAZ, COPC and EPT with the same scale; an EPT with a root tile and a hierarchy file reached through −1. Every fixture is listed with origin and license. The benchmark tiles are pinned and on an internal disk |
+| P0-4 | Measure LAZ decoding: a throwaway program decodes the 45-million-point tile with `laz`, sequentially, in parallel, and with attribute selection; lasR runs `nothing(read = TRUE)` on it with 1, 4 and 16 threads | Baseline of QR-1, QR-2 | Points per second recorded for both. Rule: at 80 % of LASzip's single-thread speed or more, go on. Below, profile first and decide whether to improve `laz` upstream or to revise QR-1 |
+| P0-5 | Measure the column layout: unpacking LAS records into columns for point formats 6 and 7; a max-per-cell kernel on scaled `i32` and on `f64` coordinates; a condition on a `u8` column; bytes per point | D9 | Numbers recorded. Rule: keep `i32` when its kernel is within 10 % of the `f64` one |
+| P0-6 | Measure the remote stack on the remote benchmark of 2.3: a throwaway fetcher reads all the tiles of the query at 1, 2, 4, 8, 16, 32 and 64 connections, with and without decoding; lasR and PDAL run the same query on the same host. Sign requests against MinIO in a container | D11, baseline of IO-6, QR-4, QR-5 | Requests, bytes, connections and time recorded per setting, with the 58,636,837 points as the check. Crate count, clean build time and binary size recorded with the `remote` feature on and off, and the crypto provider that `ureq` bundles, with what it needs to build on the three platforms |
+| P0-7 | Close the phase | | Specification draft 3: D8, D9 and D11 are confirmed or replaced; section 10.1 holds measured baselines beside each target; OQ-5 and OQ-13 are answered |
+
+**Exit.** Draft 3 of the specification is committed. If P0-4 or P0-6 fails its
+rule, the phase ends with a written decision, not with a silent change of
+course.
+
+## 5. Phase 1: I/O core
+
+**Goal.** Read every supported format, local or remote, in parallel, with
+counts that match lasR and PDAL. `lasr info` works.
+
+**Entry.** Phase 0 exit.
+
+| ID | Work | Covers | Done when |
+|---|---|---|---|
+| P1-1 | Core types: schema, attributes, columns, point cloud, coordinates, grid alignment and cell rule, CRS metadata, errors | DM-1, DM-2, DM-7, DM-8, DM-11, DM-13, DM-16, DM-26, DM-28, DM-29, DM-35, DM-36, BN-2 | Unit tests pass, including: grid alignment and the cell of a point on a table of cases computed by lasR's `Grid` in the image, with halves, negative coordinates and points on cell lines; EPSG codes and unit extracted from the CRS of every fixture that has them and from 20 real WKT strings, WKT 1 and WKT 2, simple and compound; no code for `extra_byte.las` and `nocrs.las` |
+| P1-2 | LAS reader: headers 1.0 to 1.4, records, extra bytes, point formats 0 to 10 into columns, tolerance cases | IO-22 to IO-24, DM-3, DM-4 | Every synthetic fixture gives the counts, bounds and per-attribute sums PDAL gives; the lasR fixtures give those of the reference. `malformed_extrabytes.las` reads with a warning. A fuzz target for headers and records ran one hour with no finding |
+| P1-3 | LAZ reader: chunk table, parallel decoding, attribute selection, scale and offset conversion, files without chunk table | IO-28 to IO-30, DM-14 | `Example.laz` equals `Example.las` point for point. The `bcts` tiles match the reference. Selected decoding equals full decoding on the selected attributes. A file without chunk table reads, with a warning. A fuzz target for chunk tables exists |
+| P1-4 | LAS and LAZ writer | IO-25 to IO-27, IO-31, DM-15 | Read, write, read gives the same points and records for every fixture. The format and version chosen equal lasR's on the corpus cases. lasR and PDAL read our LAZ with variable-size chunks for formats 1, 3, 6 and 7, or the fallback of IO-31 is adopted and recorded. Output bytes are the same with 1 and 8 threads |
+| P1-5 | Byte sources and I/O scheduler: local, HTTP, limits, connections, timeouts, retries, merging, caches, counters, proxies, missing units | IO-1 to IO-11, IO-13, IO-15 to IO-17, VF-6 | Against the fault-injecting server: throttling lowers the limit and the read completes; a stalled connection times out; ranges merge as specified; counters are exact; no message contains a query string; a missing unit fails or is skipped as asked |
+| P1-6 | S3: request signing and credential chain | IO-18 to IO-21 | Signature examples kept in the repository pass, including a GET with a range; SHA-256 and HMAC pass their published vectors. The chain is tested with fake endpoints: the metadata probe gives up within 1.5 s, unsupported setups are named. The interoperability job reads from MinIO. One manual read of a private bucket is recorded |
+| P1-7 | COPC reader | IO-32 to IO-36 | The format 6 dataset read as COPC equals its LAS twin as a multiset. A bounded query fetches only the nodes that touch it, checked with the counters. The depth limit works. A fuzz target for the hierarchy exists |
+| P1-8 | EPT reader | IO-37 to IO-42 | `ept-test-multi` gives lasR's 73,403 points. The conforming fixture equals its LAS twin and PDAL's count. Schema, scale and CRS come from the probe tile. A bounded query replayed on the local server meets QR-4. A query string on the `ept.json` URL reaches every request. Fuzz targets for `ept.json` and hierarchy files exist |
+| P1-9 | Catalog: files, directories, EPT, VPC reading, parallel headers, order, checks | IO-43 to IO-47, DM-39 | The `bcts` folder and `bcts.vpc` give the same bounds, counts, CRS and index flags. Order follows IO-43. A file with zero points is left out with a warning. A thousand simulated remote files whose records fit in 64 KiB are catalogued with one request each, within the concurrency limit. A fuzz target for VPC exists |
+| P1-10 | LAX reader | IO-48 | For the `bcts` and benchmark tiles the intervals selected for a set of boxes equal those LASlib selects, computed in the image; a bounded read decodes only those intervals. A fuzz target exists |
+| P1-11 | `lasr info`, `lasr version` and a reader-level benchmark harness | QR-1, QR-2 | `lasr info --json` equals the golden file of each fixture, and its fields agree with `pdal info` in the image. QR-1 and QR-2 are measured with the harness and recorded |
+
+**Exit.**
+
+- The equivalence and round-trip invariants of VF-4 pass at the level of
+  sources.
+- QR-1 and QR-2 pass, or the gap and the decision about it are written down.
+- QR-4 passes on the replayed query.
+- OQ-6 is answered: the defaults of the I/O scheduler are the tuned ones.
+
+## 6. Phase 2a: engine
+
+**Goal.** Run lasR's JSON pipelines made of the point stages of phase 2, with
+`summarise` and `write_las`, on tiles, COPC and EPT, local or remote. Results
+do not depend on the thread count and memory stays within the budget.
+
+**Entry.** Phase 1 exit.
+
+| ID | Work | Covers | Done when |
+|---|---|---|---|
+| P2a-1 | Pipeline model, JSON reader, result JSON, typed constructors | EN-1 to EN-9 | The corpus parses. Each unsupported stage gives its message. The result JSON equals the driver's for `summarise` and writers. A fuzz target for pipeline JSON exists |
+| P2a-2 | Conditions, reader flags, metrics | FX-1 to FX-12, DM-5, DM-6 | Table tests cover every operator, alias, absolute value, swapped bounds, and every flag of FX-7 to FX-9 with its outcome. Metrics match the reference. Fuzz targets for filter and metric strings exist |
+| P2a-3 | Planner: chunks and their order, names and ownership; buffers; read plans; the automatic split; estimates; attribute pruning; partial reads of plain files | EN-10 to EN-16, DM-9, DM-12, DM-17 to DM-25, IO-49 to IO-51 | The partition invariant holds for every mode and source kind, including tiles that share an edge and points outside declared bounds. Chunk order and names equal lasR's on the corpus. The split follows EN-12, including the cases where it is skipped. Decoded estimates are exact for octree sources; kept estimates are within 10 % for chunks above one million points. A hundred queries on one plain tile decode it once |
+| P2a-4 | Scheduler and memory: the pool, coordinators, admission, loaded and streaming modes, read-ahead, the `platform` module. Tested with a test stage and a test sink | EN-18 to EN-28, IO-12, IO-14, AR-5, DM-10 | A run with remote reads and an ordered output completes on a pool of one thread. A panic in a job is reported as an error. Float reductions are equal with 1 and 8 threads. On the benchmark tiles with a budget of 4 GiB the peak meets QR-7. The limit of a control group is honoured on Linux |
+| P2a-5 | Stage contract, sinks and reducers, output files, errors, skipped chunks, progress and report | EN-29 to EN-31, EN-34 to EN-49 | Name collisions and outputs equal to inputs fail before reading. Files appear under their final name only when complete, on the three platforms. A cancelled run leaves the committed per-chunk files and nothing else. `--keep-going` records the failed chunk and exits with 1. `stop_if` gives the same result in both modes. The report holds the fields of EN-49 and no query string |
+| P2a-6 | Point stages: reader variants, `info`, `summarise`, `filter`, `edit_attribute`, attribute add and remove, RGB add and remove, `set_crs`, `stop_if`, `nothing` | ST-1 to ST-7, DM-37, VF-3 | Each passes conformance on the corpus; every case that touches a deviation names it |
+| P2a-7 | `write_las` for LAS and LAZ, merged and per chunk | IO-52, IO-53, ST-9, DM-38 | Conformance on the corpus. A bounded query on COPC and on EPT with buffer 0 writes only the points inside the query (V2). Tiles that share an edge are written without duplicates (V13). A merged LAZ is the same bytes with 1, 2 and 8 threads |
+| P2a-8 | `lasr run` and `lasr plan` | CL-1 to CL-3, EN-17 | Exit statuses, the options of section 9 and the split of standard output and standard error are tested; the output of `lasr plan` equals golden files |
+
+**Exit.** The partition and determinism invariants of VF-4 pass. `summarise`
+and `write_las` pass conformance from every source kind.
+
+## 7. Phase 2b: rasters and first release
+
+**Goal.** A raster of the highest points, or of any metric, from a folder of
+tiles and from a bounded area of a remote EPT or COPC source. This is the
+first release. The raster is a surface model; it is a canopy height model
+only when the input heights are already normalised, which needs phase 3.
+
+**Entry.** Phase 2a exit.
+
+| ID | Work | Covers | Done when |
+|---|---|---|---|
+| P2b-1 | Raster model and store: grid of a run, windows, masks, merging of shared cells | DM-27, DM-30 to DM-33, IO-57 | At a resolution of 7 m, which does not divide the tile edges, the raster of the `bcts` tiles and of the benchmark tiles equals the raster of the same points in one chunk, for `max`, `min`, `count` and `mean`. The circular cases give lasR's cells at buffer 0 and at buffer 10. The store works from a scratch file within its memory limit |
+| P2b-2 | GeoTIFF writer and VRT | IO-55, IO-56, IO-58 | GDAL reads back the same values, the CRS in each of the three forms of IO-56, the band names and the no-data value. A file with omitted tiles and a BigTIFF file read correctly. Files are the same bytes for every thread count |
+| P2b-3 | `rasterize` with metrics | FX-13 to FX-15, ST-8 | Rasters equal lasR's cell for cell for `max`, `min` and `count`, and within 1e-5 relative for the other metrics, on the cases where lasR's result does not depend on V8 or V21; the other cases are compared with the single-chunk run |
+| P2b-4 | Benchmarks, documentation, release | QR-3 to QR-7, VF-5 | The tile benchmark and the remote benchmark are recorded against lasR. The README covers installation and running a pipeline; a reference describes the JSON format for pipelines written by hand and the supported stages. Binaries are built for the supported platforms, with the license texts of the dependencies and a changelog. Version 0.1.0 is tagged |
+
+**Exit.** Every phase 2 stage passes conformance. QR-3 to QR-7 pass, or each
+miss has a recorded decision. Version 0.1.0 exists.
+
+## 8. Phase 3: terrain
+
+**Goal.** Digital terrain models, height normalisation, pit-free canopy
+models, ground and noise classification.
+
+**First work package, P3-0.** Turn this outline into detailed work packages.
+Settle by measurement: OQ-8, the triangulation (a port of lasR's patched code
+or `spade`), with the input that made lasR's unpatched triangulation loop for
+ever as a test with a time limit (QR-13); OQ-9, the edge-strip cache. Fix the
+tolerances of the exit criteria below.
+
+Part 3a, foundations:
+
+1. Spatial indexes in `lasr-algo`: a 2D grid partition and a 3D k-d tree,
+   replacing `GridPartition` and nanoflann. Built in parallel, queried from
+   many threads.
+2. Products and connections between stages (EN-32).
+3. `load_raster` with windowed reads (IO-59, EN-33); `load_matrix`.
+
+Part 3b, terrain:
+
+1. `triangulate`, then `rasterize` from a triangulation.
+2. `transform_with` for a raster, a triangulation and a matrix.
+3. `focal`, `pit_fill` (port of `chm_prep`), `spikefree`.
+
+Part 3c, classification and sampling:
+
+1. `filter_grid`, the three `sampling_*` stages (EN-41), `sort`.
+2. `classify_with_sor`, `classify_with_ipf`, `classify_with_ivf`.
+3. `classify_with_csf`, then `classify_with_ptd`.
+4. Applying the leading per-point stages of a loaded pipeline while batches
+   are decoded, so that deleted points never reach the chunk.
+
+**Exit.** The DTM, the normalised heights and the pit-free CHM of lasR's
+tutorial pipelines pass conformance within the tolerances fixed in P3-0.
+Ground classification agrees with lasR on the fixtures within the tolerance
+fixed in P3-0. The DTM pipeline takes no more wall time than lasR.
+
+## 9. Phase 4: trees and vectors
+
+**Goal.** Individual tree detection and segmentation, and vector outputs.
+
+**First work package, P4-0.** Detail the phase.
+
+Work: `local_maximum` on points and on a raster, with the variable window
+table; `region_growing`; `hulls`, with a ring assembly of our own in place of
+GDAL's polygonisation; `svd` with a 3 × 3 symmetric eigen solver of our own;
+`neighborhood_metrics`; the vector model and the GeoJSON writer (DM-34, IO-61,
+IO-62); vector output of `triangulate`.
+
+**Exit.** Tree tops equal lasR's on `MixedConifer.las` and `Megaplot.las`. The
+crown raster equals lasR's. A full pipeline from the remote benchmark to tree
+tops is recorded.
+
+## 10. Phase 5: cloud outputs
+
+**Goal.** Write the cloud-optimised formats.
+
+**First work package, P5-0.** Detail the phase. Answer OQ-3 (EPSG table),
+OQ-4 (FlatGeobuf) and OQ-10 (writing to S3). Write the list of structural
+assertions of IO-65.
+
+Part 5a needs only phase 2b and can run beside phases 3 and 4 when a second
+stream of work and review is available: the COPC writer (IO-54, IO-63 to
+IO-69) and `write_cog` (IO-60).
+
+Part 5b needs the vector model of phase 4: FlatGeobuf; optionally `write_lax`,
+the EPSG table, and the EPT forms of OQ-14.
+
+The COPC writer is tested as the lasR experiments taught (IO-67): on the
+benchmark tile, whose points are sorted from north to south, on a shuffled
+copy and on a copy sorted by GPS time, each with a tight memory budget.
+lasR's baselines for the target: 47.9 s and 595 MB for the 45-million-point
+tile; about 250 s and 740 MB for the four tiles merged.
+
+**Exit.** Written COPC files meet IO-65 and IO-67. Written COG files pass
+GDAL's validation script.
+
+## 11. Phase 6: ready for bindings
+
+**Goal.** Make it cheap to put R and Python front ends on the engine.
+
+Work: a stable library interface; the C function of BN-1; documented schemas
+of the result and report JSON. A trial in the lasR repository runs its R and
+Python test suites through this engine for the supported stages.
+
+**Exit.** The trial runs, and the list of failing tests is the list of
+unsupported stages and listed deviations, nothing else.
+
+## 12. Traceability
+
+Each requirement of the specification is delivered by one work package or
+phase. Fuzz targets (QR-8) and the invariants (VF-4) are spread over the work
+packages that own each parser and each mode; they are checked at the phase
+exits.
+
+| Requirements | Delivered by |
+|---|---|
+| AR-1 to AR-4 | P0-1 |
+| AR-5 | P2a-4 |
+| DM-1, DM-2, DM-7, DM-8, DM-11, DM-13, DM-16 | P1-1 |
+| DM-3, DM-4 | P1-2 |
+| DM-5, DM-6 | P2a-2 |
+| DM-9, DM-12 | P2a-3 |
+| DM-10 | P2a-4 |
+| DM-14 | P1-3 |
+| DM-15 | P1-4 |
+| DM-17 to DM-25 | P2a-3 |
+| DM-26, DM-28, DM-29 | P1-1 |
+| DM-27, DM-30 to DM-33 | P2b-1 |
+| DM-34 | Phase 4 |
+| DM-35, DM-36 | P1-1 |
+| DM-37 | P2a-6 |
+| DM-38 | P2a-7 |
+| DM-39 | P1-9 |
+| IO-1 to IO-11, IO-13, IO-15 to IO-17 | P1-5 |
+| IO-12, IO-14 | P2a-4 |
+| IO-18 to IO-21 | P1-6 |
+| IO-22 to IO-24 | P1-2 |
+| IO-25 to IO-27, IO-31 | P1-4 |
+| IO-28 to IO-30 | P1-3 |
+| IO-32 to IO-36 | P1-7 |
+| IO-37 to IO-42 | P1-8 |
+| IO-43 to IO-47 | P1-9 |
+| IO-48 | P1-10 |
+| IO-49 to IO-51 | P2a-3 |
+| IO-52, IO-53 | P2a-7 |
+| IO-54, IO-60, IO-63 to IO-69 | Phase 5a |
+| IO-55, IO-56, IO-58 | P2b-2 |
+| IO-57 | P2b-1 |
+| IO-59 | Phase 3a |
+| IO-61, IO-62 | Phase 4 |
+| EN-1 to EN-9 | P2a-1 |
+| EN-10 to EN-16 | P2a-3 |
+| EN-17 | P2a-8 |
+| EN-18 to EN-28 | P2a-4 |
+| EN-29 to EN-31, EN-34 to EN-49 | P2a-5 |
+| EN-32, EN-33 | Phase 3a |
+| FX-1 to FX-12 | P2a-2 |
+| FX-13 to FX-15 | P2b-3 |
+| ST-1 to ST-7 | P2a-6 |
+| ST-8 | P2b-3 |
+| ST-9 | P2a-7 |
+| CL-1 to CL-3 | P2a-8 |
+| QR-1, QR-2 | P1-11 |
+| QR-3 to QR-7 | P2b-4 |
+| QR-8 | Each parser's work package |
+| QR-9 to QR-12, QR-14, QR-15 | P0-1 |
+| QR-13 | Phase 3b |
+| VF-1, VF-2 | P0-2 |
+| VF-3 | P2a-6 |
+| VF-4 | Exits of phases 1, 2a and 2b |
+| VF-5 | P2b-4 |
+| VF-6 | P1-5 |
+| VF-7 | P0-3 |
+| BN-1 | Phase 6 |
+| BN-2 | P1-1 |
+
+## 13. Risks
+
+| Risk | Sign that it is happening | Response |
+|---|---|---|
+| `laz` decodes slower than LASzip | P0-4 below 80 % single-thread | Profile; improve upstream; rely on parallel and selective decoding; revise QR-1 in writing |
+| lasR behaviour is ambiguous or looks wrong | A conformance test fails and lasR's result is questionable | Reproduce by default; list the case as a deviation or an open question; never change silently |
+| Scope grows towards every lasR feature | Work starts on a stage outside the current phase | The catalogue of the specification is the gate; changes go through it |
+| The reference moves | A pinned lasR branch gets new commits | Pins are checked at each phase start (2.2); moving one is a decision |
+| Remote tests are flaky | Optional job fails without a code change | Assert on requests and bytes; replay recorded traffic on the local server; keep live tests optional |
+| Young dependencies change or stall | A needed fix is not released; `laz` 0.14, the minimum, dates from November 2026 | Few dependencies; pinned versions; format code is our own, so only `laz` is critical |
+| Platform differences | A test passes on Linux only; rasters of `sd`, `skew`, `kurt` differ in their last bits between systems | Three platforms in continuous integration from P0-1; EN-40 limits byte equality to one platform |
+| A chunk does not fit in memory | QR-7 fails; out-of-memory on large tiles | Admission control; the automatic split; the `chunk` option; a clear warning |
+| A pool thread blocks | A run hangs with few threads | EN-19; the one-thread test of P2a-4 |
+| Benchmarks are not comparable | Numbers move between runs | The machine has performance and efficiency cores: fix the thread set (QR-6); keep the data on an internal disk |
+| Private buckets cannot be tested | The only credentials at hand use single sign-on | Static keys or MinIO for tests; OQ-11 for the rest |
+| The triangulation is hard to get right | P3-0 finds `spade` unsuitable and the port large | Decide in P3-0 with a prototype of PTD on both, and the reproducer of QR-13 |
+| Little review capacity | Pull requests wait | Small work packages with tests as the acceptance; part 5a beside phase 3 only when a second reviewer exists |
+
+## 14. Tracking
+
+The status of each work package is kept in this file. When a work package is
+finished, the pull request that finishes it adds the date and the pull request
+number after its "Done when" text. Changes to the plan itself are made by
+editing this file, with the reason in the commit message.
