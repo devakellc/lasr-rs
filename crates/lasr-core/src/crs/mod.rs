@@ -135,6 +135,9 @@ impl fmt::Debug for CrsSource {
 pub struct Crs {
     source: CrsSource,
     info: CrsInfo,
+    /// For a CRS known by codes, the code whose WKT in the EPSG table is the
+    /// WKT of the CRS: its one code, when no vertical code stands beside it.
+    table_code: Option<u32>,
 }
 
 /// Two CRS are equal when they were read in the same form with the same
@@ -160,6 +163,7 @@ impl Crs {
         Self {
             source: CrsSource::Wkt(wkt),
             info,
+            table_code: None,
         }
     }
 
@@ -186,8 +190,10 @@ impl Crs {
             .find(|r| r.is(LASF_PROJECTION, GEOKEY_DIRECTORY))
             .and_then(|r| GeoKeyDirectory::parse(&r.payload).ok());
         let info = directory.as_ref().map(geokeys_info).unwrap_or_default();
+        let vertical_key = directory.and_then(|d| d.code(VERTICAL_CS_TYPE));
         Self {
             source: CrsSource::GeoKeys(records),
+            table_code: info.code.filter(|_| vertical_key.is_none()),
             info,
         }
     }
@@ -198,38 +204,14 @@ impl Crs {
     /// takes the codes of its parts from that WKT. With a vertical code
     /// too, the CRS is compound and has no WKT (DM-38, DM-40).
     pub fn from_codes(horizontal: Option<u32>, vertical: Option<u32>) -> Self {
-        let table = horizontal
-            .and_then(epsg::wkt_of)
-            .and_then(|w| wkt::info(w.as_bytes()).ok());
-        let info = match (horizontal, vertical, table) {
-            (Some(h), None, Some(t)) => CrsInfo {
-                code: Some(h),
-                horizontal: if t.kind == Some(CrsKind::Compound) {
-                    t.horizontal
-                } else {
-                    Some(h)
-                },
-                ..t
-            },
-            (Some(h), None, None) => CrsInfo {
-                code: Some(h),
-                horizontal: Some(h),
-                ..CrsInfo::default()
-            },
-            (Some(h), Some(v), t) => CrsInfo {
-                code: Some(h),
-                kind: Some(CrsKind::Compound),
-                horizontal: Some(h),
-                horizontal_kind: t.as_ref().and_then(|t| t.kind),
-                vertical: Some(v),
-                linear_unit: t.and_then(|t| t.linear_unit),
-            },
-            (None, Some(v), _) => CrsInfo {
+        let info = match (horizontal, vertical) {
+            (Some(h), v) => code_info(h, v, None),
+            (None, Some(v)) => CrsInfo {
                 kind: Some(CrsKind::Vertical),
                 vertical: Some(v),
                 ..CrsInfo::default()
             },
-            (None, None, _) => CrsInfo::default(),
+            (None, None) => CrsInfo::default(),
         };
         Self {
             source: CrsSource::Codes {
@@ -237,23 +219,38 @@ impl Crs {
                 vertical,
             },
             info,
+            table_code: horizontal.filter(|_| vertical.is_none()),
         }
     }
 
-    /// The CRS of a LAS file from its records, VLRs and EVLRs alike
-    /// (DM-35): the WKT record (`LASF_Projection` 2112), up to its first NUL
-    /// as lasR takes it (`strnlen` in `LASio.cpp`), when that holds more than
-    /// whitespace; else the GeoTIFF key records when there is a key
-    /// directory; else none. A WKT record empty before its first NUL thus
-    /// gives way to the key records, where lasR takes it for a CRS without
-    /// code or WKT (proposed, OQ-29, `crs/wkt_empty_and_geotiff.las`). Other
-    /// records, such as the `liblas` copy of the WKT record, are not read.
+    /// The CRS of a LAS file from its records, VLRs and EVLRs alike, each
+    /// kind in file order (DM-35, D30, D32):
+    ///
+    /// - the first WKT record (`LASF_Projection` 2112), ordinary records
+    ///   before extended ones, that holds more than whitespace before its
+    ///   first NUL, taken up to that NUL as lasR takes it (`strnlen` in
+    ///   `LASio.cpp`), and kept even when it cannot be parsed;
+    /// - else the GeoTIFF key records, when there is a key directory;
+    /// - else none.
+    ///
+    /// A WKT record empty before its first NUL thus gives way to the next
+    /// one, then to the key records, where lasR takes it for a CRS without
+    /// code or WKT (V64); and a WKT in an extended record comes before the
+    /// keys, where lasR reads it only when the keys and the ordinary records
+    /// give no valid CRS (V66). Other records, such as the `liblas` copy of
+    /// the WKT record, are not read.
     pub fn from_las_records(records: &[Record]) -> Option<Self> {
-        if let Some(record) = records.iter().find(|r| r.is(LASF_PROJECTION, WKT_RECORD)) {
-            let wkt = until_nul(&record.payload);
-            if !wkt.iter().all(u8::is_ascii_whitespace) {
-                return Some(Self::from_wkt(wkt));
-            }
+        let wkt_records = |extended: bool| {
+            records
+                .iter()
+                .filter(move |r| r.extended == extended && r.is(LASF_PROJECTION, WKT_RECORD))
+        };
+        let wkt = wkt_records(false)
+            .chain(wkt_records(true))
+            .map(|r| until_nul(&r.payload))
+            .find(|wkt| !wkt.iter().all(u8::is_ascii_whitespace));
+        if let Some(wkt) = wkt {
+            return Some(Self::from_wkt(wkt));
         }
         let keys: Vec<Record> = records
             .iter()
@@ -308,40 +305,45 @@ impl Crs {
     /// table gives that code; else none: a code the table lacks, a
     /// horizontal and a vertical code, user-defined keys (DM-38).
     pub fn wkt(&self) -> Option<&[u8]> {
-        let code = match &self.source {
-            CrsSource::Wkt(wkt) => return Some(wkt),
-            CrsSource::Codes {
-                horizontal: Some(h),
-                vertical: None,
-            } => Some(*h),
-            CrsSource::GeoKeys(_) if self.info.vertical.is_none() => self.info.code,
-            _ => None,
-        };
-        code.and_then(epsg::wkt_of).map(str::as_bytes)
+        match &self.source {
+            CrsSource::Wkt(wkt) => Some(wkt),
+            _ => self.table_code.and_then(epsg::wkt_of).map(str::as_bytes),
+        }
     }
 }
 
 /// DM-36 and ST-3 for a GeoTIFF key directory. The horizontal part, by the
-/// first of these rows that applies:
+/// first of these rows that applies, a code being a value from 1 to 32766:
 ///
-/// 1. key 3072 holds a code (1 to 32766): a projected CRS of that code,
-///    whatever key 1024 says;
-/// 2. key 3072 holds 32767 (user-defined), or key 1024 is 1: a projected CRS
-///    without a code, even when key 2048 holds one, which is then only the
-///    base of a user-defined projection;
-/// 3. key 2048 holds a code: a geographic CRS of that code;
+/// 1. key 3072 holds a code: a CRS of that code, whatever key 1024 says;
+/// 2. key 3072 holds another value than 0 (32767, user-defined, or a private
+///    value from 32768), or key 1024 is 1: a projected CRS without a code,
+///    even when key 2048 holds one, which is then only the base of a
+///    user-defined projection;
+/// 3. key 2048 holds a code: a CRS of that code;
 /// 4. no code, and the kind of key 1024 when it is 2 (geographic) or 3
 ///    (geocentric).
 ///
-/// Key 4096 gives the vertical part.
+/// The kind, the parts and the linear unit of a code that the EPSG table has
+/// are the table's ([`code_info`]), so that the kind agrees with the WKT the
+/// CRS gives. When the table lacks the code, it is projected in row 1, and
+/// in row 3 geocentric when key 1024 is 3, else geographic. Key 4096 gives
+/// the vertical part; the linear unit of a projected CRS that the table does
+/// not describe is that of key 3076.
 fn geokeys_info(directory: &GeoKeyDirectory) -> CrsInfo {
     let model = directory.short(MODEL_TYPE);
-    let (horizontal, horizontal_kind) = if let Some(code) = directory.code(PROJECTED_CS_TYPE) {
+    let projected = directory.short(PROJECTED_CS_TYPE);
+    let (code, kind) = if let Some(code) = directory.code(PROJECTED_CS_TYPE) {
         (Some(code), Some(CrsKind::Projected))
-    } else if directory.short(PROJECTED_CS_TYPE) == Some(USER_DEFINED) || model == Some(1) {
+    } else if projected.is_some_and(|v| v != 0) || model == Some(1) {
         (None, Some(CrsKind::Projected))
     } else if let Some(code) = directory.code(GEOGRAPHIC_TYPE) {
-        (Some(code), Some(CrsKind::Geographic))
+        let kind = if model == Some(3) {
+            CrsKind::Geocentric
+        } else {
+            CrsKind::Geographic
+        };
+        (Some(code), Some(kind))
     } else {
         let kind = match model {
             Some(2) => Some(CrsKind::Geographic),
@@ -351,30 +353,63 @@ fn geokeys_info(directory: &GeoKeyDirectory) -> CrsInfo {
         (None, kind)
     };
     let vertical = directory.code(VERTICAL_CS_TYPE);
-    let kind = match (horizontal_kind, vertical) {
-        (Some(_), Some(_)) => Some(CrsKind::Compound),
-        (Some(k), None) => Some(k),
-        (None, Some(_)) => Some(CrsKind::Vertical),
-        (None, None) => None,
+    let mut info = match code {
+        Some(code) => code_info(code, vertical, kind),
+        None => CrsInfo {
+            kind: match (kind, vertical) {
+                (Some(_), Some(_)) => Some(CrsKind::Compound),
+                (Some(k), None) => Some(k),
+                (None, Some(_)) => Some(CrsKind::Vertical),
+                (None, None) => None,
+            },
+            horizontal_kind: kind,
+            vertical,
+            ..CrsInfo::default()
+        },
     };
-    let table = horizontal
-        .and_then(epsg::wkt_of)
-        .and_then(|w| wkt::info(w.as_bytes()).ok());
-    let linear_unit = match table {
-        Some(t) => t.linear_unit,
-        None if horizontal_kind == Some(CrsKind::Projected) => directory
+    let described = code.and_then(epsg::wkt_of).is_some();
+    if !described && info.horizontal_kind == Some(CrsKind::Projected) {
+        info.linear_unit = directory
             .code(PROJ_LINEAR_UNITS)
-            .and_then(linear_unit_of_code),
-        None => None,
-    };
-    CrsInfo {
-        code: horizontal,
-        kind,
-        horizontal,
-        horizontal_kind,
-        vertical,
-        linear_unit,
+            .and_then(linear_unit_of_code);
     }
+    info
+}
+
+/// DM-36 for a CRS known by a horizontal code, and a vertical code beside
+/// it: the kind, the parts and the linear unit of the code's entry in the
+/// EPSG table, or, when the table lacks it, the kind given. A compound code
+/// gives the codes of its parts; a vertical code makes the CRS compound.
+/// The code of the CRS is the code given, whatever the table's WKT carries
+/// (ST-3).
+fn code_info(code: u32, vertical: Option<u32>, kind: Option<CrsKind>) -> CrsInfo {
+    let table = epsg::wkt_of(code).and_then(|w| wkt::info(w.as_bytes()).ok());
+    let mut info = match table {
+        Some(t) if t.kind == Some(CrsKind::Compound) => CrsInfo {
+            code: Some(code),
+            ..t
+        },
+        Some(t) => CrsInfo {
+            code: Some(code),
+            kind: t.kind,
+            horizontal: Some(code),
+            horizontal_kind: t.kind,
+            vertical: None,
+            linear_unit: t.linear_unit,
+        },
+        None => CrsInfo {
+            code: Some(code),
+            kind,
+            horizontal: Some(code),
+            horizontal_kind: kind,
+            ..CrsInfo::default()
+        },
+    };
+    if vertical.is_some() {
+        info.vertical = vertical;
+        info.kind = Some(CrsKind::Compound);
+    }
+    info
 }
 
 /// The linear units of EPSG that GeoTIFF keys name in LAS files.
@@ -524,11 +559,8 @@ mod tests {
         let geographic = (Some(4269), G, Some(4269), G, None, None, true);
         assert_eq!(facts(&[(GEOG, 4269)]), geographic);
         assert_eq!(facts(&[(MODEL, 2), (GEOG, 4269)]), geographic);
-        // A private value in 3072 is no code and not user-defined.
-        assert_eq!(
-            facts(&[(MODEL, 2), (GEOG, 4269), (PROJ, 40000)]),
-            geographic
-        );
+        // A value of 0 in 3072 is undefined, not user-defined.
+        assert_eq!(facts(&[(MODEL, 2), (GEOG, 4269), (PROJ, 0)]), geographic);
         assert_eq!(
             facts(&[(GEOG, 4269), (VERT, 5703)]),
             (
@@ -541,6 +573,119 @@ mod tests {
                 false
             )
         );
+    }
+
+    #[test]
+    fn geokeys_a_private_value_in_3072_is_a_projection_without_code() {
+        // GeoTIFF reserves 32768 to 65535 for private projected CRS: row 2,
+        // not the geographic CRS of key 2048 (R3a of the second review).
+        for value in [32768, 40000, 65535] {
+            assert_eq!(
+                facts(&[(MODEL, 2), (GEOG, 4269), (PROJ, value)]),
+                (None, P, None, P, None, None, false),
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn geokeys_the_kind_of_a_code_of_the_table_is_the_table_s() {
+        let gc = Some(CrsKind::Geocentric);
+        // Key 1024 = 3 with 4978 in key 2048: geocentric, as its GEOCCS.
+        assert_eq!(
+            facts(&[(MODEL, 3), (GEOG, 4978)]),
+            (Some(4978), gc, Some(4978), gc, None, metre(), true)
+        );
+        // The table's kind wins over the key that holds the code.
+        assert_eq!(
+            facts(&[(MODEL, 2), (GEOG, 4978)]),
+            (Some(4978), gc, Some(4978), gc, None, metre(), true)
+        );
+        assert_eq!(
+            facts(&[(PROJ, 4326)]),
+            (Some(4326), G, Some(4326), G, None, None, true)
+        );
+        assert_eq!(
+            facts(&[(GEOG, 26917)]),
+            (Some(26917), P, Some(26917), P, None, metre(), true)
+        );
+        // A compound code: the table's parts, and its WKT.
+        let c = Some(CrsKind::Compound);
+        assert_eq!(
+            facts(&[(PROJ, 7415)]),
+            (Some(7415), c, Some(28992), P, Some(5709), metre(), true)
+        );
+        // A vertical key beside it: compound, the key's vertical code, no WKT.
+        assert_eq!(
+            facts(&[(PROJ, 7415), (VERT, 5703)]),
+            (Some(7415), c, Some(28992), P, Some(5703), metre(), false)
+        );
+        // A code the table lacks: row 1 projected; row 3 geocentric when key
+        // 1024 is 3, else geographic.
+        assert_eq!(
+            facts(&[(GEOG, 20000), (MODEL, 3)]),
+            (Some(20000), gc, Some(20000), gc, None, None, false)
+        );
+        assert_eq!(
+            facts(&[(GEOG, 20000), (MODEL, 1), (PROJ, 20000)]),
+            (Some(20000), P, Some(20000), P, None, None, false)
+        );
+        assert_eq!(
+            facts(&[(GEOG, 20000)]),
+            (Some(20000), G, Some(20000), G, None, None, false)
+        );
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "slow under Miri")]
+    fn geokeys_every_combination_gives_a_kind_that_agrees_with_its_wkt() {
+        // Keys 1024, 2048, 3072 and 4096, each absent, 0, codes of every
+        // kind of the table and one it lacks, 32767 and a private value.
+        let model = [None, Some(0), Some(1), Some(2), Some(3), Some(32767)];
+        let codes = [26917, 4269, 4326, 4978, 7415, 20000];
+        let values: Vec<Option<u16>> = [None, Some(0), Some(32767), Some(40000)]
+            .into_iter()
+            .chain(codes.iter().map(|&c| Some(c)))
+            .collect();
+        let vertical = [None, Some(0), Some(5703), Some(32767), Some(40000)];
+        let mut checked = 0;
+        for m in model {
+            for g in &values {
+                for p in &values {
+                    for v in vertical {
+                        let pairs: Vec<(u16, u16)> =
+                            [(MODEL, m), (GEOG, *g), (PROJ, *p), (VERT, v)]
+                                .into_iter()
+                                .filter_map(|(key, value)| value.map(|value| (key, value)))
+                                .collect();
+                        let crs = Crs::from_geokeys(keys(&pairs));
+                        let i = crs.info();
+                        let what = format!("{pairs:?}: {i:?}");
+                        // The WKT the CRS gives is of its kind.
+                        if let Some(wkt) = crs.wkt() {
+                            assert_eq!(parse_wkt(wkt).unwrap().kind, i.kind, "{what}");
+                            checked += 1;
+                        }
+                        // A code of the table has the table's kind; the
+                        // horizontal part is of the kind DM-36 gives.
+                        if let Some(entry) = i.code.and_then(epsg::lookup) {
+                            let expected =
+                                if i.vertical.is_some() && entry.kind != CrsKind::Compound {
+                                    CrsKind::Compound
+                                } else {
+                                    entry.kind
+                                };
+                            assert_eq!(i.kind, Some(expected), "{what}");
+                        }
+                        // No code without a horizontal kind of row 2 or 4.
+                        if i.code.is_none() && i.horizontal.is_some() {
+                            panic!("{what}");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 500, "{checked}");
     }
 
     #[test]
@@ -608,7 +753,7 @@ mod tests {
         let crs = Crs::from_las_records(&[record(wkt)]).unwrap();
         assert_eq!(crs.source(), &CrsSource::Wkt(wkt.to_vec()));
         // A record that holds nothing before its first NUL, or only
-        // whitespace, gives way to the key records.
+        // whitespace, gives way to the key records (D30).
         let mut records = keys(&[(PROJ, 26917)]);
         for empty in [&b""[..], b"\0", b"\0PROJCS[\"x\"]", b" \n\0"] {
             records.insert(0, record(empty));
@@ -617,5 +762,36 @@ mod tests {
             records.remove(0);
         }
         assert_eq!(Crs::from_las_records(&[record(b"\0")]), None);
+    }
+
+    #[test]
+    fn the_first_wkt_record_that_holds_something_ordinary_before_extended() {
+        let wkt = |code: u32, extended: bool| {
+            let text = format!("PROJCS[\"x\",AUTHORITY[\"EPSG\",\"{code}\"]]\0");
+            Record::new(LASF_PROJECTION, WKT_RECORD, extended, text.into_bytes())
+        };
+        let empty = |extended: bool| Record::new(LASF_PROJECTION, WKT_RECORD, extended, vec![0; 8]);
+        let code = |records: &[Record]| Crs::from_las_records(records).and_then(|c| c.info().code);
+        let keys_32617 = keys(&[(PROJ, 32617)]);
+        // An extended WKT record comes before the key records (D32).
+        let mut records = keys_32617.clone();
+        records.push(wkt(26917, true));
+        assert_eq!(code(&records), Some(26917));
+        // An ordinary record before an extended one, whatever their order in
+        // the slice; each kind in its order.
+        assert_eq!(code(&[wkt(26917, true), wkt(32617, false)]), Some(32617));
+        assert_eq!(code(&[wkt(32617, false), wkt(26917, false)]), Some(32617));
+        // An empty record gives way to the next one, ordinary or extended.
+        assert_eq!(code(&[empty(false), wkt(26917, true)]), Some(26917));
+        assert_eq!(
+            code(&[empty(false), empty(true), wkt(26917, true)]),
+            Some(26917)
+        );
+        // A record that holds something is kept even when it cannot be
+        // parsed: no code, where lasR would take the extended record.
+        let garbage = Record::new(LASF_PROJECTION, WKT_RECORD, false, b"not a WKT\0".to_vec());
+        let crs = Crs::from_las_records(&[garbage, wkt(26917, true)]).unwrap();
+        assert_eq!(crs.source(), &CrsSource::Wkt(b"not a WKT".to_vec()));
+        assert_eq!(crs.info().code, None);
     }
 }

@@ -633,9 +633,10 @@ fn the_fixtures_of_lasr() {
     assert_eq!(extra.wkt(), None);
 
     // A compound WKT 1 written by Leica software whose brackets do not
-    // balance: a `]` closes the COMPD_CS before its VERT_CS, which then reads
-    // as a second root in ESRI's manner, and one more `]` follows it. GDAL
-    // 3.8.4 refuses it as well. It is kept as read, with nothing extracted.
+    // balance: a `]` closes the COMPD_CS after its PROJCS, before its
+    // VERT_CS. GDAL 3.8.4 refuses it ("compound CRS should have at least 2
+    // components"), and so does DM-36. It is kept as read, with nothing
+    // extracted.
     let leica = las("las14_pdrf6.laz").unwrap();
     let CrsSource::Wkt(text) = leica.source() else {
         panic!("{:?}", leica.source())
@@ -643,7 +644,7 @@ fn the_fixtures_of_lasr() {
     assert!(text.starts_with(b"COMPD_CS[\"Projected\", PROJCS[\"UTM_10N\", GEOGCS ["));
     assert_eq!(
         crs::parse_wkt(text).map_err(|e| e.to_string()),
-        Err("malformed WKT at byte 691: text after the end of the CRS".to_string())
+        Err("malformed WKT at byte 0: a compound CRS with fewer than two parts".to_string())
     );
     assert_eq!(leica.info(), &lasr_core::CrsInfo::default());
     assert_eq!(leica.wkt(), Some(&text[..]));

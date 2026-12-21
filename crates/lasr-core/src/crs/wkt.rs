@@ -6,9 +6,10 @@
 //! style is accepted, `[ ]` or `( )`, as long as a node closes with the
 //! bracket it opened with; a quote inside quoted text is written twice, as
 //! WKT 2 says; keywords are compared without regard to case; whitespace may
-//! surround every token. Trailing NULs and whitespace are ignored. ESRI's
-//! compound CRS, two roots separated by a comma, reads as a compound CRS of
-//! the two.
+//! surround every token. As GDAL 3.8.4 reads a WKT, and lasR reads every WKT
+//! through GDAL, whatever follows the first complete root is ignored, but
+//! for ESRI's compound CRS, a `PROJCS` or `GEOGCS` root, a comma and a
+//! `VERTCS` root, which reads as a compound CRS of the two ([`parse`]).
 //!
 //! Only an EPSG code is a code (DM-36, D27): `AUTHORITY["ESRI","102100"]`
 //! gives none, where lasR, through GDAL, reports 102100 (V62). A code must be
@@ -40,53 +41,78 @@ enum Child<'a> {
     Value(&'a [u8]),
 }
 
-/// What DM-36 extracts from a WKT string. A compound CRS whose root carries
-/// a code of the EPSG table and whose parts carry none (GDAL writes EPSG:7415
-/// so in WKT 2) takes the codes of its parts from the table's WKT of that
-/// code (decision D29): each part without a code takes the code of the same
-/// part there.
+/// What DM-36 extracts from a WKT string, with the part codes of D29.
 pub(crate) fn info(text: &[u8]) -> Result<CrsInfo, Error> {
-    let mut info = summarize(&parse(text)?);
-    if info.kind == Some(CrsKind::Compound)
-        && (info.horizontal.is_none() || info.vertical.is_none())
-        && let Some(table) = info.code.and_then(epsg::wkt_of)
-    {
-        // The compound entries of the table carry the codes of their parts,
-        // so its WKT needs no such filling (tested over the whole table).
-        let table = parse(table.as_bytes()).ok().map(|root| summarize(&root));
-        if let Some(table) = table.filter(|t| t.kind == Some(CrsKind::Compound)) {
-            info.horizontal = info.horizontal.or(table.horizontal);
-            info.vertical = info.vertical.or(table.vertical);
-        }
+    let root = parse(text)?;
+    let mut info = summarize(&root);
+    if let Some((horizontal, vertical)) = table_parts(&root, &info) {
+        info.horizontal = Some(horizontal);
+        info.vertical = Some(vertical);
     }
     Ok(info)
 }
 
-/// Parses a WKT string into its root node. ESRI writes a compound CRS as two
-/// roots separated by a comma, `PROJCS[...],VERTCS[...]`, which GDAL reads
-/// as a compound CRS: such a pair is returned as a `COMPD_CS` node of the
-/// two, without name or code.
+/// Decision D29: the codes of the parts of a compound CRS whose root carries
+/// a code of the EPSG table (GDAL writes every compound code of the table so
+/// in WKT 2, EPSG:7415 for one), taken from the table's WKT of that code,
+/// when the WKT has a horizontal and a vertical part, no part carries a code
+/// of any authority, and the horizontal part is of the kind of the table's;
+/// otherwise none.
+fn table_parts(root: &Node<'_>, info: &CrsInfo) -> Option<(u32, u32)> {
+    if info.kind != Some(CrsKind::Compound) {
+        return None;
+    }
+    let table = epsg::wkt_of(info.code?)?;
+    let parts: Vec<&Node<'_>> = crs_parts(root).collect();
+    let kinds: Vec<Option<CrsKind>> = parts.iter().map(|p| summarize(p).kind).collect();
+    let has_vertical = kinds.contains(&Some(CrsKind::Vertical));
+    if info.horizontal_kind.is_none() || !has_vertical || parts.iter().any(|p| p.carries_id()) {
+        return None;
+    }
+    // The compound entries of the table carry the codes of their parts
+    // (tested over the whole table): no filling there.
+    let table = summarize(&parse(table.as_bytes()).ok()?);
+    if table.kind != Some(CrsKind::Compound) || table.horizontal_kind != info.horizontal_kind {
+        return None;
+    }
+    Some((table.horizontal?, table.vertical?))
+}
+
+/// The parts of a compound CRS node: its children that are CRS.
+fn crs_parts<'n>(node: &'n Node<'_>) -> impl Iterator<Item = &'n Node<'n>> {
+    node.nodes()
+        .filter(|n| kind(n).is_some() || n.is(&["BOUNDCRS"]))
+}
+
+/// Parses a WKT string into its root node, as GDAL 3.8.4 reads it: whatever
+/// follows the first complete root is ignored, but for ESRI's form of a
+/// compound CRS, a `PROJCS` or `GEOGCS` root, a comma and a `VERTCS` root,
+/// which is returned as a `COMPD_CS` node of the two, without name or code
+/// (anything after it is ignored too). A `VERT_CS`, `VERTCRS` or any other
+/// second root, or a first root of another keyword, leaves the first root
+/// alone. A compound root with fewer than two parts is refused, as GDAL
+/// refuses it.
 pub(crate) fn parse(text: &[u8]) -> Result<Node<'_>, Error> {
     let mut parser = Parser { text, at: 0 };
     parser.skip_space();
     let mut root = parser.node(0)?;
     parser.skip_space();
-    if parser.peek() == Some(b',') {
+    if root.is(&["PROJCS", "GEOGCS"]) && parser.peek() == Some(b',') {
         parser.at += 1;
         parser.skip_space();
-        let second = parser.node(0)?;
-        root = Node {
-            keyword: b"COMPD_CS",
-            children: vec![Child::Node(root), Child::Node(second)],
-        };
-        parser.skip_space();
+        if parser.keyword_ahead().eq_ignore_ascii_case(b"VERTCS") {
+            let second = parser.node(0)?;
+            root = Node {
+                keyword: b"COMPD_CS",
+                children: vec![Child::Node(root), Child::Node(second)],
+            };
+        }
     }
-    while parser.peek() == Some(0) {
-        parser.at += 1;
-        parser.skip_space();
-    }
-    if parser.at < text.len() {
-        return Err(parser.error("text after the end of the CRS"));
+    if kind(&root) == Some(CrsKind::Compound) && crs_parts(&root).count() < 2 {
+        return Err(Error::Wkt {
+            position: 0,
+            reason: "a compound CRS with fewer than two parts",
+        });
     }
     Ok(root)
 }
@@ -106,6 +132,16 @@ impl<'a> Parser<'a> {
             position: self.at,
             reason,
         }
+    }
+
+    /// The keyword at the current position, without consuming it.
+    fn keyword_ahead(&self) -> &'a [u8] {
+        let rest = &self.text[self.at..];
+        let end = rest
+            .iter()
+            .position(|b| !(b.is_ascii_alphanumeric() || *b == b'_'))
+            .unwrap_or(rest.len());
+        &rest[..end]
     }
 
     fn skip_space(&mut self) {
@@ -249,6 +285,18 @@ impl Node<'_> {
             Child::Value(v) => Some(v),
             Child::Node(_) => None,
         }
+    }
+
+    /// Whether the node, or the source CRS of a `BOUNDCRS`, carries a code
+    /// of any authority (`AUTHORITY` or `ID`).
+    fn carries_id(&self) -> bool {
+        if self.is(&["BOUNDCRS"]) {
+            return self
+                .child_node(&["SOURCECRS"])
+                .and_then(|source| source.nodes().next())
+                .is_some_and(Node::carries_id);
+        }
+        self.nodes().any(|n| n.is(&["AUTHORITY", "ID"]))
     }
 
     /// The EPSG code of the node, from its first child
@@ -403,11 +451,16 @@ mod tests {
             err("PROJCS[\"a\" \"b\"]"),
             (11, "a comma or a closing bracket was expected")
         );
-        assert_eq!(
-            err("PROJCS[\"a\"] x"),
-            (12, "text after the end of the CRS")
-        );
         assert_eq!(err("1PROJCS[\"a\"]"), (0, "a keyword was expected"));
+        // GDAL refuses a compound CRS of one part, as in las14_pdrf6.laz.
+        assert_eq!(
+            err("COMPD_CS[\"c\",PROJCS[\"p\"]],VERT_CS[\"v\"]]"),
+            (0, "a compound CRS with fewer than two parts")
+        );
+        assert_eq!(
+            err("COMPOUNDCRS[\"c\",VERTCRS[\"v\"],ID[\"EPSG\",7415]]"),
+            (0, "a compound CRS with fewer than two parts")
+        );
         let deep = "A[".repeat(MAX_DEPTH + 1) + &"]".repeat(MAX_DEPTH + 1);
         assert_eq!(err(&deep).1, "nested too deeply");
     }
@@ -435,27 +488,76 @@ mod tests {
         assert_eq!(root.epsg(), Some(4326));
     }
 
+    /// The kind, the code, and the horizontal and vertical codes.
+    type Read = (Option<CrsKind>, Option<u32>, Option<u32>, Option<u32>);
+
+    /// What DM-36 extracts from a WKT, or why it cannot.
+    fn read(text: &str) -> Result<Read, &'static str> {
+        match info(text.as_bytes()) {
+            Ok(i) => Ok((i.kind, i.code, i.horizontal, i.vertical)),
+            Err(Error::Wkt { reason, .. }) => Err(reason),
+            Err(other) => panic!("{other}"),
+        }
+    }
+
     #[test]
-    fn esri_writes_a_compound_crs_as_two_roots() {
-        let text = b"PROJCS[\"p\",UNIT[\"Meter\",1.0]] , VERTCS[\"v\",UNIT[\"Meter\",1.0]]\0";
-        let i = info(text).unwrap();
-        assert_eq!(i.kind, Some(CrsKind::Compound));
+    fn what_follows_the_first_root_is_read_as_gdal_reads_it() {
+        // Each line was read by GDAL 3.8.4 in the reference image, with the
+        // projected root P (26917), the vertical root V (OGC VERT_CS, 5703),
+        // the ESRI vertical root EV (VERTCS, no code), and G (GEOGCS, 4326).
+        let p = "PROJCS[\"p\",AUTHORITY[\"EPSG\",\"26917\"]]";
+        let v = "VERT_CS[\"v\",AUTHORITY[\"EPSG\",\"5703\"]]";
+        let ev = "VERTCS[\"v\",UNIT[\"Meter\",1.0]]";
+        let g = "GEOGCS[\"g\",AUTHORITY[\"EPSG\",\"4326\"]]";
+        let gc = "GEOCCS[\"gc\",AUTHORITY[\"EPSG\",\"4978\"]]";
+        let p2 = "PROJCRS[\"p\",ID[\"EPSG\",26917]]";
+        let projected = Ok((Some(CrsKind::Projected), Some(26917), Some(26917), None));
+        let compound = |horizontal| Ok((Some(CrsKind::Compound), None, horizontal, None));
+        // The first root, whatever follows it.
+        for tail in [" garbage", "]", ",1", ",", ";x", "\0junk"] {
+            assert_eq!(read(&format!("{p}{tail}")), projected, "{tail:?}");
+        }
+        for second in [p, g, v, "VERTCRS[\"v\"]", "x[", &v[..v.len() - 1]] {
+            assert_eq!(read(&format!("{p},{second}")), projected, "{second}");
+        }
+        assert_eq!(read(&format!("{p} x,{ev}")), projected);
+        assert_eq!(
+            read(&format!("{p2},{ev}")),
+            Ok((Some(CrsKind::Projected), Some(26917), Some(26917), None))
+        );
+        assert_eq!(
+            read(&format!("{gc},{ev}")),
+            Ok((Some(CrsKind::Geocentric), Some(4978), Some(4978), None))
+        );
+        assert_eq!(
+            read(&format!("{v},{p}")),
+            Ok((Some(CrsKind::Vertical), Some(5703), None, Some(5703)))
+        );
+        // ESRI's compound: PROJCS or GEOGCS, a comma, VERTCS in any case,
+        // with whitespace around the comma; what follows is ignored.
+        for text in [
+            format!("{p},{ev}"),
+            format!("{p} ,\n {ev}"),
+            format!("{p},{}", ev.to_lowercase()),
+            format!("{p},{ev},{ev}"),
+            format!("{p},{ev} garbage"),
+        ] {
+            assert_eq!(read(&text), compound(Some(26917)), "{text}");
+        }
+        assert_eq!(read(&format!("{g},{ev}")), compound(Some(4326)));
+        let i = info(format!("{p},{ev}").as_bytes()).unwrap();
         assert_eq!(i.horizontal_kind, Some(CrsKind::Projected));
-        assert_eq!((i.code, i.horizontal, i.vertical), (None, None, None));
-        assert_eq!(i.linear_unit.unwrap().name, "Meter");
-        // The codes of the parts, when they have them.
-        let text = b"PROJCS[\"p\",AUTHORITY[\"EPSG\",\"26917\"]],VERTCS[\"v\",AUTHORITY[\"EPSG\",\"5703\"]]";
-        let i = info(text).unwrap();
+        // The VERTCS root must be complete, as GDAL says "missing ]".
         assert_eq!(
-            (i.code, i.horizontal, i.vertical),
-            (None, Some(26917), Some(5703))
+            read(&format!("{p},{}", &ev[..ev.len() - 1])),
+            Err("unterminated node")
         );
-        // Two roots only, and a comma must be followed by one.
+        // The parts' codes, when they have them.
+        let ev_code = "VERTCS[\"v\",AUTHORITY[\"EPSG\",\"5703\"]]";
         assert_eq!(
-            err("PROJCS[\"a\"],VERTCS[\"b\"],VERTCS[\"c\"]").1,
-            "text after the end of the CRS"
+            read(&format!("{p},{ev_code}")),
+            Ok((Some(CrsKind::Compound), None, Some(26917), Some(5703)))
         );
-        assert_eq!(err("PROJCS[\"a\"],").1, "a keyword was expected");
     }
 
     #[test]
@@ -500,53 +602,79 @@ mod tests {
 
     #[test]
     fn a_compound_with_a_root_code_only_takes_its_part_codes_from_the_table() {
-        let part = |code: &str| {
+        let id = |authority: &str, code: &str| {
             if code.is_empty() {
                 String::new()
             } else {
-                format!(",ID[\"EPSG\",{code}]")
+                format!(",ID[\"{authority}\",{code}]")
             }
         };
-        let compound = |root: &str, h: &str, v: &str| {
-            format!(
-                "COMPOUNDCRS[\"c\",PROJCRS[\"p\",LENGTHUNIT[\"metre\",1]{}],\
-                 VERTCRS[\"v\"{}]{}]",
-                part(h),
-                part(v),
-                part(root)
-            )
+        let projected =
+            |code: &str| format!("PROJCRS[\"p\",LENGTHUNIT[\"metre\",1]{}]", id("EPSG", code));
+        let geographic = "GEOGCRS[\"g\",CS[ellipsoidal,2]]".to_string();
+        let vertical = |code: &str| format!("VERTCRS[\"v\"{}]", id("EPSG", code));
+        let compound = |root: &str, parts: &[String]| {
+            format!("COMPOUNDCRS[\"c\",{}{}]", parts.join(","), id("EPSG", root))
         };
         let codes = |text: String| {
             let i = info(text.as_bytes()).unwrap();
             (i.code, i.horizontal, i.horizontal_kind, i.vertical)
         };
         let p = Some(CrsKind::Projected);
-        // 7415 is Amersfoort / RD New (28992) + NAP height (5709).
+        let g = Some(CrsKind::Geographic);
+        // 7415 is Amersfoort / RD New (28992) + NAP height (5709): both parts,
+        // no code, the horizontal part projected as the table's.
         assert_eq!(
-            codes(compound("7415", "", "")),
+            codes(compound("7415", &[projected(""), vertical("")])),
             (Some(7415), Some(28992), p, Some(5709))
         );
-        // A part with a code keeps it; only the other is taken.
+        // 5498 is NAD83 (4269, geographic) + NAVD88 height (5703).
         assert_eq!(
-            codes(compound("7415", "1", "")),
-            (Some(7415), Some(1), p, Some(5709))
+            codes(compound("5498", &[geographic.clone(), vertical("")])),
+            (Some(5498), Some(4269), g, Some(5703))
+        );
+        // Nothing is filled when a part carries a code, of any authority...
+        assert_eq!(
+            codes(compound("7415", &[projected("1"), vertical("")])),
+            (Some(7415), Some(1), p, None)
         );
         assert_eq!(
-            codes(compound("7415", "", "2")),
-            (Some(7415), Some(28992), p, Some(2))
+            codes(compound("7415", &[projected(""), vertical("2")])),
+            (Some(7415), None, p, Some(2))
         );
-        // A root code the table lacks, or whose entry is not compound: no
-        // part codes.
+        let esri = format!("PROJCRS[\"p\"{}]", id("ESRI", "102100"));
         assert_eq!(
-            codes(compound("999999", "", "")),
+            codes(compound("7415", &[esri, vertical("")])),
+            (Some(7415), None, p, None)
+        );
+        // ...when the horizontal part is of another kind than the table's...
+        assert_eq!(
+            codes(compound("5498", &[projected(""), vertical("")])),
+            (Some(5498), None, p, None)
+        );
+        // ...when the WKT lacks a part...
+        assert_eq!(
+            codes(compound("7415", &[vertical(""), vertical("")])),
+            (Some(7415), None, None, None)
+        );
+        assert_eq!(
+            codes(compound("7415", &[projected(""), geographic.clone()])),
+            (Some(7415), None, p, None)
+        );
+        // ...when the table lacks the root code, or its entry is not compound,
+        // or there is no root code.
+        assert_eq!(
+            codes(compound("999999", &[projected(""), vertical("")])),
             (Some(999_999), None, p, None)
         );
         assert_eq!(
-            codes(compound("26917", "", "")),
+            codes(compound("26917", &[projected(""), vertical("")])),
             (Some(26917), None, p, None)
         );
-        // No root code: nothing to look up.
-        assert_eq!(codes(compound("", "", "")), (None, None, p, None));
+        assert_eq!(
+            codes(compound("", &[projected(""), vertical("")])),
+            (None, None, p, None)
+        );
     }
 
     #[test]
