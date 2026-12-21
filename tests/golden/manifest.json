@@ -1,9 +1,9 @@
 {
   "comment": "Written by tools/reference/golden.py. Do not edit.",
-  "lasr_commit": "d106d8a45ef7ce8892963ab710b122f2995ecff4",
-  "image": "lasr-rs-reference:d106d8a4",
+  "lasr_commit": "c16f7aa913fdcdad23e0966850693570d5aaff7d",
+  "image": "lasr-rs-reference:c16f7aa9",
   "versions": {
-    "lasr_commit": "d106d8a45ef7ce8892963ab710b122f2995ecff4",
+    "lasr_commit": "c16f7aa913fdcdad23e0966850693570d5aaff7d",
     "lasr_r_package": "0.23.0",
     "pylasr_module_version": "0.17.4",
     "pylasr_openmp": true,
@@ -20,7 +20,7 @@
     "ubuntu_snapshot": "20261201T000000Z",
     "platform": "linux/x86_64",
     "reference_sources": {
-      "Dockerfile": "347ba305a31233e69d363d44d5cd1fea982c2bcf8fdbfd6a01879d9d119e3ada",
+      "Dockerfile": "73c5e3ad17c96ade004fc7b868ef3c7c7e92a3e5cafc54fc7d3c522af3637a70",
       "lasr_run.py": "20aba874e5d67411c44b4b53dc9868dd0ae3ed1b6b4b294b6e8e9a0e6638a98c",
       "versions.py": "1875c6a3aa91c00a19f91145fa4bc5081abb77fd60914394024aa4ad5e0fd949"
     }
@@ -143,6 +143,14 @@
     "@TESTDATA@/lasr/extra_byte.las": {
       "size": 3101,
       "sha256": "a437ac334bf50c6beb3e22d2cc19a116b4d036b9fe7dc91590b27007f1b36eac"
+    },
+    "@TESTDATA@/lasr/extra_byte_datatype0.las": {
+      "size": 945,
+      "sha256": "c6dcba0640c22eee9f3154435fbb9f3462446e3022913d2c8f096a66f72bf0c3"
+    },
+    "@TESTDATA@/lasr/extra_byte_deprecated.las": {
+      "size": 945,
+      "sha256": "43d712b4f90063baea7cccd16adcac37ccfb82adbe1aaccce09b96149abdc206"
     },
     "@TESTDATA@/lasr/las14_pdrf6.laz": {
       "size": 46728,
@@ -1205,6 +1213,101 @@
       "deviations": [],
       "files": [
         "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "extrabytes_all_types_write": {
+      "description": "write_las of extrabytes/all_types.las to LAS.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V43"
+          ],
+          "touches": "the descriptors of types 0 and 24 and the bytes lasR drops, which lasr-rs writes back",
+          "fields": [
+            "all_types.las#header",
+            "all_types.las#records",
+            "all_types.las#points",
+            "all_types.las#extra_bytes"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "all_types.las.json",
+        "all_types.las"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "extrabytes_datatype0": {
+      "description": "summarise on lasR's extra_byte_datatype0.las: an extra-bytes attribute of type 0 (4 opaque bytes) before a float Amplitude of 42.5.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "extrabytes_datatype0_write": {
+      "description": "write_las of lasR's extra_byte_datatype0.las: an extra-bytes attribute of type 0 before a float Amplitude.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V43"
+          ],
+          "touches": "the descriptor of type 0 and its bytes, which lasR drops and lasr-rs writes back",
+          "fields": [
+            "datatype0.las#header",
+            "datatype0.las#records",
+            "datatype0.las#points",
+            "datatype0.las#extra_bytes"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "datatype0.las.json",
+        "datatype0.las"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "extrabytes_deprecated": {
+      "description": "summarise on lasR's extra_byte_deprecated.las: an extra-bytes attribute of the deprecated type 13 (two 16-bit integers) before a float Amplitude of 42.5.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "extrabytes_deprecated_write": {
+      "description": "write_las of lasR's extra_byte_deprecated.las: an extra-bytes attribute of the deprecated type 13 before a float Amplitude.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V43"
+          ],
+          "touches": "the descriptor of type 13 and its bytes, which lasR drops and lasr-rs writes back",
+          "fields": [
+            "deprecated.las#header",
+            "deprecated.las#records",
+            "deprecated.las#points",
+            "deprecated.las#extra_bytes"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "deprecated.las.json",
+        "deprecated.las"
       ],
       "reference_only": [],
       "other_outputs": []
@@ -10352,360 +10455,22 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "rasterize_circle_covering": {
+      "description": "rasterize z_mean at 1 m on a circle of radius 163.5 m whose disc holds the whole box of Megaplot.las, with a buffer of 10 m.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "megaplot_circle_covering.tif.json",
+        "megaplot_circle_covering.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "rasterize_circle_edge": {
       "description": "rasterize z_mean at 1 m on a circle that crosses the west edge of Megaplot.las, with a buffer of 10 m.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V16"
-          ],
-          "touches": "84 cells: lasR masks with the circle of V16, lasr-rs with the disc of the whole circle (DM-31)",
-          "fields": [
-            "megaplot_circle_edge.tif#band:z_mean"
-          ],
-          "cells": {
-            "megaplot_circle_edge.tif#band:z_mean": [
-              [
-                1,
-                0
-              ],
-              [
-                1,
-                1
-              ],
-              [
-                1,
-                2
-              ],
-              [
-                1,
-                3
-              ],
-              [
-                1,
-                4
-              ],
-              [
-                1,
-                5
-              ],
-              [
-                1,
-                6
-              ],
-              [
-                1,
-                7
-              ],
-              [
-                1,
-                8
-              ],
-              [
-                1,
-                9
-              ],
-              [
-                2,
-                0
-              ],
-              [
-                2,
-                1
-              ],
-              [
-                2,
-                2
-              ],
-              [
-                2,
-                4
-              ],
-              [
-                2,
-                5
-              ],
-              [
-                2,
-                6
-              ],
-              [
-                2,
-                8
-              ],
-              [
-                2,
-                9
-              ],
-              [
-                2,
-                10
-              ],
-              [
-                2,
-                11
-              ],
-              [
-                2,
-                12
-              ],
-              [
-                3,
-                1
-              ],
-              [
-                3,
-                3
-              ],
-              [
-                3,
-                4
-              ],
-              [
-                3,
-                5
-              ],
-              [
-                3,
-                6
-              ],
-              [
-                3,
-                7
-              ],
-              [
-                3,
-                8
-              ],
-              [
-                3,
-                9
-              ],
-              [
-                3,
-                10
-              ],
-              [
-                3,
-                11
-              ],
-              [
-                3,
-                12
-              ],
-              [
-                3,
-                13
-              ],
-              [
-                4,
-                1
-              ],
-              [
-                4,
-                2
-              ],
-              [
-                4,
-                3
-              ],
-              [
-                4,
-                4
-              ],
-              [
-                4,
-                5
-              ],
-              [
-                4,
-                8
-              ],
-              [
-                4,
-                9
-              ],
-              [
-                4,
-                10
-              ],
-              [
-                4,
-                11
-              ],
-              [
-                4,
-                12
-              ],
-              [
-                4,
-                13
-              ],
-              [
-                4,
-                14
-              ],
-              [
-                5,
-                0
-              ],
-              [
-                5,
-                1
-              ],
-              [
-                5,
-                2
-              ],
-              [
-                5,
-                3
-              ],
-              [
-                5,
-                4
-              ],
-              [
-                5,
-                5
-              ],
-              [
-                5,
-                6
-              ],
-              [
-                5,
-                9
-              ],
-              [
-                5,
-                10
-              ],
-              [
-                5,
-                11
-              ],
-              [
-                5,
-                12
-              ],
-              [
-                5,
-                13
-              ],
-              [
-                5,
-                15
-              ],
-              [
-                6,
-                0
-              ],
-              [
-                6,
-                1
-              ],
-              [
-                6,
-                2
-              ],
-              [
-                6,
-                3
-              ],
-              [
-                6,
-                4
-              ],
-              [
-                6,
-                6
-              ],
-              [
-                6,
-                14
-              ],
-              [
-                6,
-                15
-              ],
-              [
-                6,
-                16
-              ],
-              [
-                7,
-                1
-              ],
-              [
-                7,
-                3
-              ],
-              [
-                7,
-                4
-              ],
-              [
-                7,
-                16
-              ],
-              [
-                7,
-                17
-              ],
-              [
-                8,
-                1
-              ],
-              [
-                8,
-                3
-              ],
-              [
-                8,
-                18
-              ],
-              [
-                9,
-                0
-              ],
-              [
-                9,
-                1
-              ],
-              [
-                9,
-                2
-              ],
-              [
-                10,
-                0
-              ],
-              [
-                11,
-                0
-              ],
-              [
-                11,
-                1
-              ],
-              [
-                14,
-                0
-              ],
-              [
-                22,
-                2
-              ],
-              [
-                28,
-                3
-              ]
-            ]
-          }
-        }
-      ],
+      "deviations": [],
       "files": [
         "result.json",
         "megaplot_circle_edge.tif.json",
@@ -14997,28 +14762,17 @@
     "reader_circles": {
       "description": "Three circles on Topography.las: one inside, one crossing the south edge, one outside the file.",
       "handwritten": false,
-      "deviations": [
-        {
-          "ids": [
-            "V16"
-          ],
-          "touches": "the second circle, 2,484 points in lasR, 2,308 in the disc, and its area",
-          "fields": [
-            "/0/summary/npoints",
-            "/0/summary/nsingle",
-            "/0/summary/nwithheld",
-            "/0/summary/nsynthetic",
-            "/0/summary/npoints_per_return",
-            "/0/summary/npoints_per_class",
-            "/0/summary/z_histogram",
-            "/0/summary/i_histogram",
-            "/0/summary/density",
-            "/0/summary/pulse_density",
-            "/0/summary/area",
-            "/0/summary/metrics/count/1"
-          ]
-        }
+      "deviations": [],
+      "files": [
+        "result.json"
       ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "reader_circles_covering": {
+      "description": "Two circles centred on Megaplot.las: one of radius 163.5 m, whose disc holds the whole box of the file, and one of radius 160 m, which crosses its four edges.",
+      "handwritten": false,
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -15098,6 +14852,107 @@
       "description": "A reader with LASlib flags on Topography.las.",
       "handwritten": false,
       "deviations": [],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "reader_head": {
+      "description": "A reader that keeps the first 1,000 points of Topography.las (\"head n\"), in a pipeline that loads the points.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "reader_head_condition": {
+      "description": "head n with a condition on the reader: the first 1,000 ground points of Topography.las, in streaming mode.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "reader_head_ept": {
+      "description": "head n on ept-test-multi: lasR's EPT reader does not implement it.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "OQ-26"
+          ],
+          "touches": "lasr-rs reads 100 points, the first of the tiles in the order of FX-16, which lasR ignores (proposed)",
+          "fields": [
+            "/0/summary"
+          ]
+        }
+      ],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "reader_head_flag": {
+      "description": "head n with a LASlib flag on the reader: the first 500 points of class 2 of Topography.las, in loaded mode.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "reader_head_on_stage": {
+      "description": "head n given to summarise, which is not a reader. lasR's builder of summarise does not check it, while that of write_las refuses it.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "OQ-26"
+          ],
+          "touches": "lasr-rs refuses head n outside the reader, which lasR ignores (proposed, FX-16)",
+          "fields": [
+            "/0/summary"
+          ]
+        }
+      ],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "reader_head_streaming": {
+      "description": "A reader that keeps the first 1,000 points of Topography.las (\"head n\"), in a pipeline that streams.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "reader_head_tiles": {
+      "description": "head n on the four bcts tiles with a buffer of 10 m: n counts per chunk.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V30"
+          ],
+          "touches": "crs.wkt of the summary: GDAL's WKT made from the code in lasR, empty by ST-3",
+          "fields": [
+            "/0/summary/crs/wkt"
+          ],
+          "derived": true
+        }
+      ],
       "files": [
         "result.json"
       ],
@@ -16033,12 +15888,13 @@
       "deviations": [
         {
           "ids": [
-            "V36"
+            "OQ-15"
           ],
-          "touches": "the second value of each metric, -9999 in lasR, while lasr-rs gives no value for a chunk without core points",
+          "touches": "area, which counts the chunks emptied by the filter",
           "fields": [
-            "/0/summary/metrics/count",
-            "/0/summary/metrics/z_max"
+            "/0/summary/area",
+            "/0/summary/density",
+            "/0/summary/pulse_density"
           ]
         },
         {
@@ -16052,6 +15908,16 @@
           "derived": true
         }
       ],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "summarise_metrics_emptied_chunk": {
+      "description": "summarise with metrics before and after a delete_points that empties the first of two circles on Topography.las (lasR's test of issue 249).",
+      "handwritten": false,
+      "deviations": [],
       "files": [
         "result.json"
       ],
@@ -16184,27 +16050,6 @@
       "description": "write_las of a circle that crosses the west edge of Megaplot.las, and summarise.",
       "handwritten": false,
       "deviations": [
-        {
-          "ids": [
-            "V16"
-          ],
-          "touches": "the points written and the area, 113 points in lasR, 231 in the disc",
-          "fields": [
-            "megaplot_circle_edge.las#points",
-            "megaplot_circle_edge.las#header",
-            "/1/summary/npoints",
-            "/1/summary/nsingle",
-            "/1/summary/nwithheld",
-            "/1/summary/nsynthetic",
-            "/1/summary/npoints_per_return",
-            "/1/summary/npoints_per_class",
-            "/1/summary/z_histogram",
-            "/1/summary/i_histogram",
-            "/1/summary/density",
-            "/1/summary/pulse_density",
-            "/1/summary/area"
-          ]
-        },
         {
           "ids": [
             "V25"

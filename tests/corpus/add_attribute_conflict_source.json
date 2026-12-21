@@ -1,0 +1,60 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/lasr/extra_byte.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "368ca2b06c79"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "4f82a42d0ba0"
+    },
+    {
+      "algoname": "add_attribute",
+      "data_type": "float",
+      "description": "Echo signal amplitude [dB]",
+      "filter": [],
+      "name": "Amplitude",
+      "offset": 0.0,
+      "output": "",
+      "scale": 1.0,
+      "uid": "13b288571bf2"
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        ""
+      ],
+      "iwbin": 50.0,
+      "output": "",
+      "uid": "46cbce01c8a6",
+      "zwbin": 2.0
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

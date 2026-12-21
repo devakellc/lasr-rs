@@ -1,0 +1,210 @@
+[
+  {
+    "summary": {
+      "area": 81628.98982197924,
+      "crs": {
+        "epsg": 2949,
+        "wkt": "PROJCRS[\"NAD83(CSRS) / MTM zone 7\",BASEGEOGCRS[\"NAD83(CSRS)\",DATUM[\"NAD83 Canadian Spatial Reference System\",ELLIPSOID[\"GRS 1980\",6378137,298.257222101,LENGTHUNIT[\"metre\",1]]],PRIMEM[\"Greenwich\",0,ANGLEUNIT[\"degree\",0.0174532925199433]],ID[\"EPSG\",4617]],CONVERSION[\"MTM zone 7\",METHOD[\"Transverse Mercator\",ID[\"EPSG\",9807]],PARAMETER[\"Latitude of natural origin\",0,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8801]],PARAMETER[\"Longitude of natural origin\",-70.5,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8802]],PARAMETER[\"Scale factor at natural origin\",0.9999,SCALEUNIT[\"unity\",1],ID[\"EPSG\",8805]],PARAMETER[\"False easting\",304800,LENGTHUNIT[\"metre\",1],ID[\"EPSG\",8806]],PARAMETER[\"False northing\",0,LENGTHUNIT[\"metre\",1],ID[\"EPSG\",8807]]],CS[Cartesian,2],AXIS[\"easting (E(X))\",east,ORDER[1],LENGTHUNIT[\"metre\",1]],AXIS[\"northing (N(Y))\",north,ORDER[2],LENGTHUNIT[\"metre\",1]],USAGE[SCOPE[\"Engineering survey, topographic mapping.\"],AREA[\"Canada - Quebec - between 72°W and 69°W.\"],BBOX[45.01,-72,61.8,-69]],ID[\"EPSG\",2949]]"
+      },
+      "density": 0.006125274869754313,
+      "i_histogram": [
+        {
+          "bin": 1,
+          "count": 1
+        },
+        {
+          "bin": 2,
+          "count": 2
+        },
+        {
+          "bin": 3,
+          "count": 6
+        },
+        {
+          "bin": 4,
+          "count": 6
+        },
+        {
+          "bin": 5,
+          "count": 11
+        },
+        {
+          "bin": 6,
+          "count": 6
+        },
+        {
+          "bin": 7,
+          "count": 3
+        },
+        {
+          "bin": 8,
+          "count": 4
+        },
+        {
+          "bin": 9,
+          "count": 10
+        },
+        {
+          "bin": 10,
+          "count": 4
+        },
+        {
+          "bin": 11,
+          "count": 4
+        },
+        {
+          "bin": 12,
+          "count": 12
+        },
+        {
+          "bin": 13,
+          "count": 7
+        },
+        {
+          "bin": 14,
+          "count": 7
+        },
+        {
+          "bin": 15,
+          "count": 7
+        },
+        {
+          "bin": 16,
+          "count": 14
+        },
+        {
+          "bin": 17,
+          "count": 9
+        },
+        {
+          "bin": 18,
+          "count": 11
+        },
+        {
+          "bin": 19,
+          "count": 9
+        },
+        {
+          "bin": 20,
+          "count": 15
+        },
+        {
+          "bin": 21,
+          "count": 12
+        },
+        {
+          "bin": 22,
+          "count": 18
+        },
+        {
+          "bin": 23,
+          "count": 18
+        },
+        {
+          "bin": 24,
+          "count": 31
+        },
+        {
+          "bin": 25,
+          "count": 29
+        },
+        {
+          "bin": 26,
+          "count": 68
+        },
+        {
+          "bin": 27,
+          "count": 88
+        },
+        {
+          "bin": 28,
+          "count": 59
+        },
+        {
+          "bin": 29,
+          "count": 25
+        },
+        {
+          "bin": 30,
+          "count": 1
+        },
+        {
+          "bin": 33,
+          "count": 1
+        },
+        {
+          "bin": 34,
+          "count": 1
+        },
+        {
+          "bin": 35,
+          "count": 1
+        }
+      ],
+      "metrics": {
+        "count": [
+          500.0
+        ]
+      },
+      "npoints": 500,
+      "npoints_per_class": [
+        [
+          2,
+          500
+        ]
+      ],
+      "npoints_per_return": [
+        [
+          1,
+          326
+        ],
+        [
+          2,
+          125
+        ],
+        [
+          3,
+          40
+        ],
+        [
+          4,
+          9
+        ]
+      ],
+      "nsingle": 326,
+      "nsynthetic": 0,
+      "nwithheld": 0,
+      "pulse_density": 0.003993679215079812,
+      "z_histogram": [
+        {
+          "bin": 400,
+          "count": 3
+        },
+        {
+          "bin": 401,
+          "count": 45
+        },
+        {
+          "bin": 402,
+          "count": 45
+        },
+        {
+          "bin": 403,
+          "count": 153
+        },
+        {
+          "bin": 404,
+          "count": 191
+        },
+        {
+          "bin": 405,
+          "count": 62
+        },
+        {
+          "bin": 406,
+          "count": 1
+        }
+      ]
+    }
+  }
+]

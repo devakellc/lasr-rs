@@ -2,21 +2,21 @@
   "source": "megaplot_circle_edge.tif",
   "driver": "GTiff",
   "compression": "ZSTD",
-  "width": 20,
+  "width": 31,
   "height": 31,
   "bands": [
     {
       "name": "z_mean",
       "data_type": "Float32",
       "nodata": -9999.0,
-      "valid_cells": 100,
+      "valid_cells": 184,
       "min": 0.0,
-      "max": 4.360000133514404,
-      "sum": 12.315000101923943
+      "max": 9.744999885559082,
+      "sum": 132.76833346486092
     }
   ],
   "origin": [
-    684766.0,
+    684755.0,
     5017916.0
   ],
   "resolution": [
@@ -24,7 +24,7 @@
     1.0
   ],
   "geotransform": [
-    684766.0,
+    684755.0,
     1.0,
     0.0,
     5017916.0,
@@ -32,7 +32,7 @@
     -1.0
   ],
   "extent": [
-    684766.0,
+    684755.0,
     5017885.0,
     684786.0,
     5017916.0

@@ -1,0 +1,452 @@
+[
+  {
+    "summary": {
+      "area": 2513.2741228718346,
+      "crs": {
+        "epsg": 2949,
+        "wkt": "PROJCRS[\"NAD83(CSRS) / MTM zone 7\",BASEGEOGCRS[\"NAD83(CSRS)\",DATUM[\"NAD83 Canadian Spatial Reference System\",ELLIPSOID[\"GRS 1980\",6378137,298.257222101,LENGTHUNIT[\"metre\",1]]],PRIMEM[\"Greenwich\",0,ANGLEUNIT[\"degree\",0.0174532925199433]],ID[\"EPSG\",4617]],CONVERSION[\"MTM zone 7\",METHOD[\"Transverse Mercator\",ID[\"EPSG\",9807]],PARAMETER[\"Latitude of natural origin\",0,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8801]],PARAMETER[\"Longitude of natural origin\",-70.5,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8802]],PARAMETER[\"Scale factor at natural origin\",0.9999,SCALEUNIT[\"unity\",1],ID[\"EPSG\",8805]],PARAMETER[\"False easting\",304800,LENGTHUNIT[\"metre\",1],ID[\"EPSG\",8806]],PARAMETER[\"False northing\",0,LENGTHUNIT[\"metre\",1],ID[\"EPSG\",8807]]],CS[Cartesian,2],AXIS[\"easting (E(X))\",east,ORDER[1],LENGTHUNIT[\"metre\",1]],AXIS[\"northing (N(Y))\",north,ORDER[2],LENGTHUNIT[\"metre\",1]],USAGE[SCOPE[\"Engineering survey, topographic mapping.\"],AREA[\"Canada - Quebec - between 72°W and 69°W.\"],BBOX[45.01,-72,61.8,-69]],ID[\"EPSG\",2949]]"
+      },
+      "density": 0.8021409131831525,
+      "i_histogram": [
+        {
+          "bin": 1,
+          "count": 7
+        },
+        {
+          "bin": 2,
+          "count": 15
+        },
+        {
+          "bin": 3,
+          "count": 33
+        },
+        {
+          "bin": 4,
+          "count": 63
+        },
+        {
+          "bin": 5,
+          "count": 72
+        },
+        {
+          "bin": 6,
+          "count": 68
+        },
+        {
+          "bin": 7,
+          "count": 63
+        },
+        {
+          "bin": 8,
+          "count": 63
+        },
+        {
+          "bin": 9,
+          "count": 63
+        },
+        {
+          "bin": 10,
+          "count": 75
+        },
+        {
+          "bin": 11,
+          "count": 66
+        },
+        {
+          "bin": 12,
+          "count": 80
+        },
+        {
+          "bin": 13,
+          "count": 71
+        },
+        {
+          "bin": 14,
+          "count": 76
+        },
+        {
+          "bin": 15,
+          "count": 60
+        },
+        {
+          "bin": 16,
+          "count": 87
+        },
+        {
+          "bin": 17,
+          "count": 64
+        },
+        {
+          "bin": 18,
+          "count": 92
+        },
+        {
+          "bin": 19,
+          "count": 88
+        },
+        {
+          "bin": 20,
+          "count": 86
+        },
+        {
+          "bin": 21,
+          "count": 84
+        },
+        {
+          "bin": 22,
+          "count": 97
+        },
+        {
+          "bin": 23,
+          "count": 70
+        },
+        {
+          "bin": 24,
+          "count": 64
+        },
+        {
+          "bin": 25,
+          "count": 60
+        },
+        {
+          "bin": 26,
+          "count": 97
+        },
+        {
+          "bin": 27,
+          "count": 120
+        },
+        {
+          "bin": 28,
+          "count": 102
+        },
+        {
+          "bin": 29,
+          "count": 29
+        },
+        {
+          "bin": 30,
+          "count": 1
+        }
+      ],
+      "metrics": {
+        "count": [
+          539.0,
+          1477.0
+        ],
+        "z_mean": [
+          810.58740234375,
+          808.8958129882812
+        ]
+      },
+      "npoints": 2016,
+      "npoints_per_class": [
+        [
+          1,
+          1750
+        ],
+        [
+          2,
+          262
+        ],
+        [
+          9,
+          4
+        ]
+      ],
+      "npoints_per_return": [
+        [
+          1,
+          1469
+        ],
+        [
+          2,
+          435
+        ],
+        [
+          3,
+          102
+        ],
+        [
+          4,
+          9
+        ],
+        [
+          5,
+          1
+        ]
+      ],
+      "nsingle": 856,
+      "nsynthetic": 0,
+      "nwithheld": 0,
+      "pulse_density": 0.5844965285049856,
+      "z_histogram": [
+        {
+          "bin": 400,
+          "count": 22
+        },
+        {
+          "bin": 401,
+          "count": 71
+        },
+        {
+          "bin": 402,
+          "count": 204
+        },
+        {
+          "bin": 403,
+          "count": 545
+        },
+        {
+          "bin": 404,
+          "count": 395
+        },
+        {
+          "bin": 405,
+          "count": 319
+        },
+        {
+          "bin": 406,
+          "count": 210
+        },
+        {
+          "bin": 407,
+          "count": 143
+        },
+        {
+          "bin": 408,
+          "count": 72
+        },
+        {
+          "bin": 409,
+          "count": 30
+        },
+        {
+          "bin": 410,
+          "count": 5
+        }
+      ]
+    }
+  },
+  {
+    "summary": {
+      "area": 2513.2741228718346,
+      "crs": {
+        "epsg": 2949,
+        "wkt": "PROJCRS[\"NAD83(CSRS) / MTM zone 7\",BASEGEOGCRS[\"NAD83(CSRS)\",DATUM[\"NAD83 Canadian Spatial Reference System\",ELLIPSOID[\"GRS 1980\",6378137,298.257222101,LENGTHUNIT[\"metre\",1]]],PRIMEM[\"Greenwich\",0,ANGLEUNIT[\"degree\",0.0174532925199433]],ID[\"EPSG\",4617]],CONVERSION[\"MTM zone 7\",METHOD[\"Transverse Mercator\",ID[\"EPSG\",9807]],PARAMETER[\"Latitude of natural origin\",0,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8801]],PARAMETER[\"Longitude of natural origin\",-70.5,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8802]],PARAMETER[\"Scale factor at natural origin\",0.9999,SCALEUNIT[\"unity\",1],ID[\"EPSG\",8805]],PARAMETER[\"False easting\",304800,LENGTHUNIT[\"metre\",1],ID[\"EPSG\",8806]],PARAMETER[\"False northing\",0,LENGTHUNIT[\"metre\",1],ID[\"EPSG\",8807]]],CS[Cartesian,2],AXIS[\"easting (E(X))\",east,ORDER[1],LENGTHUNIT[\"metre\",1]],AXIS[\"northing (N(Y))\",north,ORDER[2],LENGTHUNIT[\"metre\",1]],USAGE[SCOPE[\"Engineering survey, topographic mapping.\"],AREA[\"Canada - Quebec - between 72°W and 69°W.\"],BBOX[45.01,-72,61.8,-69]],ID[\"EPSG\",2949]]"
+      },
+      "density": 0.5876796273668236,
+      "i_histogram": [
+        {
+          "bin": 1,
+          "count": 5
+        },
+        {
+          "bin": 2,
+          "count": 15
+        },
+        {
+          "bin": 3,
+          "count": 26
+        },
+        {
+          "bin": 4,
+          "count": 43
+        },
+        {
+          "bin": 5,
+          "count": 56
+        },
+        {
+          "bin": 6,
+          "count": 46
+        },
+        {
+          "bin": 7,
+          "count": 49
+        },
+        {
+          "bin": 8,
+          "count": 51
+        },
+        {
+          "bin": 9,
+          "count": 48
+        },
+        {
+          "bin": 10,
+          "count": 57
+        },
+        {
+          "bin": 11,
+          "count": 44
+        },
+        {
+          "bin": 12,
+          "count": 61
+        },
+        {
+          "bin": 13,
+          "count": 54
+        },
+        {
+          "bin": 14,
+          "count": 62
+        },
+        {
+          "bin": 15,
+          "count": 41
+        },
+        {
+          "bin": 16,
+          "count": 71
+        },
+        {
+          "bin": 17,
+          "count": 52
+        },
+        {
+          "bin": 18,
+          "count": 64
+        },
+        {
+          "bin": 19,
+          "count": 66
+        },
+        {
+          "bin": 20,
+          "count": 61
+        },
+        {
+          "bin": 21,
+          "count": 62
+        },
+        {
+          "bin": 22,
+          "count": 72
+        },
+        {
+          "bin": 23,
+          "count": 50
+        },
+        {
+          "bin": 24,
+          "count": 47
+        },
+        {
+          "bin": 25,
+          "count": 51
+        },
+        {
+          "bin": 26,
+          "count": 69
+        },
+        {
+          "bin": 27,
+          "count": 85
+        },
+        {
+          "bin": 28,
+          "count": 59
+        },
+        {
+          "bin": 29,
+          "count": 10
+        }
+      ],
+      "metrics": {
+        "count": [
+          0.0,
+          1477.0
+        ],
+        "z_mean": [
+          null,
+          808.8958129882812
+        ]
+      },
+      "npoints": 1477,
+      "npoints_per_class": [
+        [
+          1,
+          1323
+        ],
+        [
+          2,
+          154
+        ]
+      ],
+      "npoints_per_return": [
+        [
+          1,
+          1041
+        ],
+        [
+          2,
+          340
+        ],
+        [
+          3,
+          87
+        ],
+        [
+          4,
+          8
+        ],
+        [
+          5,
+          1
+        ]
+      ],
+      "nsingle": 580,
+      "nsynthetic": 0,
+      "nwithheld": 0,
+      "pulse_density": 0.41420073939665764,
+      "z_histogram": [
+        {
+          "bin": 400,
+          "count": 22
+        },
+        {
+          "bin": 401,
+          "count": 71
+        },
+        {
+          "bin": 402,
+          "count": 192
+        },
+        {
+          "bin": 403,
+          "count": 404
+        },
+        {
+          "bin": 404,
+          "count": 286
+        },
+        {
+          "bin": 405,
+          "count": 212
+        },
+        {
+          "bin": 406,
+          "count": 138
+        },
+        {
+          "bin": 407,
+          "count": 96
+        },
+        {
+          "bin": 408,
+          "count": 39
+        },
+        {
+          "bin": 409,
+          "count": 16
+        },
+        {
+          "bin": 410,
+          "count": 1
+        }
+      ]
+    }
+  }
+]
