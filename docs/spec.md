@@ -578,15 +578,25 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   Other `/vsi…/` prefixes are an error that names the prefix, and so is a URL
   of another scheme (`gs://`, `ftp://`, `file://`) for its scheme. Spaces
   around a location are ignored. `http`, `https` or `s3` followed by `:` but
-  not `://` is an invalid location, not a local path, and its message shows
-  the scheme alone. A URL may carry user information (`user:password@host`),
-  which is sent, as HTTP basic authentication, and never printed (IO-4).
+  not `://`, or by `//` without `:`, is an invalid location, not a local
+  path, and its message shows the scheme alone; so is any other text that
+  holds `://`, such as a URL in quotes or after a byte-order mark. A URL may
+  carry user information (`user:password@host`), which is sent, as HTTP
+  basic authentication, and never printed (IO-4): it is what precedes the
+  last `@` before the host. An `@` after the host, in the path, the query
+  string or the fragment, makes the location invalid; it is written `%40`
+  there.
 - **IO-3.** The query string of a URL is sent with every request for that URL
   and for the URLs derived from it (IO-41), which is how signed URLs work.
 - **IO-4.** Query strings and credentials MUST NOT appear in errors, logs,
   progress or reports. A URL is printed without its query string and its user
-  information; a location that cannot be parsed is printed without any
-  character that could belong to either, whatever it holds. No logger may
+  information. Since no `@` may follow the host (IO-2), what is printed of a
+  URL that parses, its scheme, host, port and path, can never be part of a
+  password that holds `/`, `?` or `#`. A location that cannot be parsed is
+  printed without any character that could be user information (everything
+  up to its last `@`) or a query string (everything from its first `?` or
+  `#`), and with its scheme only when that has the characters of one. No
+  logger may
   enable the trace level of `ureq`, at which it prints the URLs it requests
   with their query string.
 - **IO-5.** Local files are read with positional reads from the calling
@@ -622,18 +632,27 @@ of tiles, 487 of the 1,592 tiles having more than one request
   through a proxy, the proxy resolves the name of the host, and the proxy's
   own name counts against the connection timeout); a connection timeout
   (10 s for TCP, the TLS handshake and a proxy's tunnel together, shared
-  among the addresses of the host); an idle timeout of 30 s on each read and
-  on each write; the headers of the answer within 30 s of the end of the
-  request; and a minimum rate of the body, 1 KiB/s over windows of 60 s that
-  follow each other from the end of the headers: a window in which fewer than
-  60 KiB arrive, the body not being complete, ends the request with a
-  timeout. The rate is checked when a read returns, which the idle timeout
-  ensures at least every 30 s, and it applies to the bodies that are only
-  drained (error pages, redirects) too. An attempt whose body has B bytes
-  therefore ends within 10 + 10 + 30 + 30 s before the body (the request, a
-  GET of a few hundred bytes, is written at once) and ⌈B / 60 KiB⌉ × 60 + 30 s
-  for the body: 2 h 19 min for 8 MiB. Each redirect followed (IO-15) and each
-  retry (IO-9) can add as much.
+  among the addresses of the host); an idle timeout of 30 s on each read
+  from and each write to the socket; the headers of the answer within 30 s
+  of the end of the request; and, from the end of the headers, a minimum
+  rate of 1 KiB/s over windows of 60 s that follow each other, counted on
+  the bytes that arrive from the network, below TLS: body, chunk framing,
+  trailers and TLS records alike. A window in which fewer than 60 KiB
+  arrive, the body not being complete, ends the attempt with a timeout. The
+  rate is checked after every read from the socket, which the idle timeout
+  ends at least every 30 s, whatever HTTP or TLS does with the bytes read.
+  Beyond its body an answer may send no more than 1 MiB (a setting) and a
+  quarter of its body (IO-15), and the body of an answer that is not used is
+  read only when its `Content-Length` announces at most 64 KiB, under the
+  same bounds. An attempt whose body has B bytes therefore ends within 80 s
+  before the body (10 + 10 s, then 30 s for the request, a GET of a few
+  hundred bytes written at once, and 30 s for the headers), and within
+  (1.25 B + 1.125 MiB) / (1 KiB/s) + 90 s for the body: at most 1.25 B +
+  1 MiB arrive, and one read of 128 KiB more before the check that ends the
+  attempt; every window that ended more than 30 s before the end brought
+  60 KiB; and the last window is not complete. That is 3 h 13 min for 8 MiB.
+  Each redirect followed (IO-15) adds at most 80 s and 22 min for its page,
+  and each retry (IO-9) as much as the attempt.
 - **IO-9.** A failed request is retried up to 5 times with exponential
   back-off and jitter when the failure is transient: connection errors,
   timeouts, HTTP 408, 429, 500, 502, 503, 504. Retry k, counted from 0, waits
@@ -669,9 +688,10 @@ of tiles, 487 of the 1,592 tiles having more than one request
   time. The bytes waiting to be decoded are limited (default 512 MiB); when
   the limit is reached no request is issued until decoding catches up.
 - **IO-15.** Requests ask for no content encoding: they send
-  `Accept-Encoding: identity`, and an answer with a `Content-Encoding` other
-  than `identity` is a final error that names the encoding, since its bytes
-  are not those of the object. lasr-rs itself inspects status codes. The
+  `Accept-Encoding: identity`, and an answer with any value of any
+  `Content-Encoding` header other than `identity`, or with a transfer coding
+  other than `chunked`, is a final error that names the coding, since its
+  bytes are not those of the object. lasr-rs itself inspects status codes. The
   answer to a ranged request is 206 with a `Content-Range` that starts where
   the range does and, when it gives the length of the object, ends where the
   range or the object ends; 416 with `bytes */length` for a range that starts
@@ -690,8 +710,16 @@ of tiles, 487 of the 1,592 tiles having more than one request
   signed S3 requests. The `Location` is resolved against the URL of the
   request as RFC 3986 section 5.2 says, dot segments removed; the redirected
   request keeps `Range` but not the other headers that a request adds, such
-  as a signature, and takes its own proxy (IO-16). Answers of any size are
-  accepted: the HTTP client's default body limit does not apply.
+  as a signature, and takes its own proxy (IO-16). The body of an answer that
+  is not used, an error page or a redirect, is read so that its connection
+  is reused only when its `Content-Length` announces at most 64 KiB; any
+  other is not read, and its connection is closed. Beyond its body, an
+  answer may send no more than 1 MiB (a setting) and a quarter of its body,
+  counted on the bytes that arrive from the network after the headers: chunk
+  framing, trailers, which HTTP lets go on without end, and TLS records.
+  Past it the request fails as final, with the bytes sent beyond the body.
+  Answers of any size are accepted: the HTTP client's default body limit
+  does not apply.
 - **IO-16.** Proxies come from the environment: `HTTPS_PROXY` for `https`
   URLs, `HTTP_PROXY` for `http` URLs, and `ALL_PROXY` for both when the
   variable of the scheme is absent. Lower-case names (`https_proxy`,
@@ -702,7 +730,11 @@ of tiles, 487 of the 1,592 tiles having more than one request
   or a network in CIDR form (`10.0.0.0/8`, `fd00::/8`), matches addresses
   only, since names are not resolved for it; any other entry is a name that
   matches that host and the hosts of its domain, with or without a leading
-  `.` or `*.`, case ignored; an entry with a port matches nothing. Only HTTP
+  `.` or `*.`, case ignored; an entry with a port matches nothing. The
+  prefix length of a network is digits only. An IPv4 address and an
+  IPv4-mapped IPv6 address (`::ffff:10.0.0.1`) are different addresses for
+  it, and a host with a zone identifier (`fe80::1%eth0`) is not an address
+  and is matched as a name. Only HTTP
   and HTTPS proxies are supported: a SOCKS proxy is an error that names its
   variable, not its value, which may hold credentials. Through an HTTP
   proxy, an `http` URL is requested in a `CONNECT` tunnel to its port, 80 by
@@ -731,11 +763,14 @@ compiled in, a body limit of 10 MB, and `Authorization` dropped on a redirect
 that is followed (IO-15); proxy variables applied to every scheme, read when
 the agent is built, and no `SSL_CERT_FILE` (IO-16). Building P1-5 found more,
 recorded there too: an idle pool of 10 connections in all besides the 3 per
-host; a read timeout that bounds each read but not the answer (D33); a body
-read to the end of its framing, whatever its `Content-Range`; a name that
-does not resolve reported as an I/O error of no kind; `CONNECT` for `http`
-URLs through a proxy; and URLs with their query string at the trace level of
-its logs (IO-4).
+host; a read timeout that bounds each read but not the answer (D33); reads
+that go on inside one call as long as the bytes give no body, trailers
+without end, chunk framing, a TLS record not yet complete, so that the
+bounds of IO-8 are measured below TLS; a body read to the end of its
+framing, whatever its `Content-Range`; a name that does not resolve
+reported as an I/O error of no kind; `CONNECT` for `http` URLs through a
+proxy; and URLs with their query string at the trace level of its logs
+(IO-4).
 
 ### 5.3 S3
 
@@ -2587,6 +2622,18 @@ server that injects faults, and an independent review. The changes:
   `lasr-io` build the TLS provider for their server whatever the features.
 - The closing paragraph of 5.2 lists what P1-5 learned of `ureq`'s defaults,
   which `docs/benchmarks.md` records after P0-6's table.
+- A second review found that a call could still go on without end: `ureq`
+  reads inside one call as long as the bytes give no body, so endless
+  trailers, slow chunk framing and a TLS record sent slowly put off a check
+  made on the body. IO-8 now counts the minimum rate on the bytes that
+  arrive from the network, below TLS, checked after every read from the
+  socket, and states the worst case that follows; IO-15 bounds what an
+  answer may send beyond its body, and reads an unused body only when it is
+  short and its length announced. IO-2 and IO-4 refuse an `@` after the
+  host, so that what is printed of a URL can never be part of a password,
+  and refuse other text around a URL; IO-15 reads every content coding and
+  every transfer coding; IO-16 says how `NO_PROXY` reads prefix lengths,
+  IPv4-mapped addresses and zones.
 
 P1-2 part 1, the reader of uncompressed LAS files, read every LAS fixture
 against what PDAL and lasR read from it, and the corpus cases of its row

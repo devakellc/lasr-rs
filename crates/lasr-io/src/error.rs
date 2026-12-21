@@ -126,8 +126,8 @@ pub enum Failure {
     /// A throttling answer, 429 or 503.
     Throttled,
     /// A timeout of IO-8: name resolution, connection, an idle read or
-    /// write, headers that did not arrive in time, or a body slower than the
-    /// minimum rate (D33).
+    /// write, headers that did not arrive in time, or an answer whose bytes
+    /// came from the network slower than the minimum rate (D33).
     Timeout,
     /// The connection was reset or closed before the answer was complete,
     /// a truncated body included.
@@ -143,7 +143,8 @@ pub enum Failure {
     NotFound,
     /// Any other failure: another status, a TLS or certificate error, a
     /// proxy that refuses the tunnel (4xx), an answer that breaks HTTP or
-    /// the rules of IO-15, an object whose length changed while it was read.
+    /// the rules of IO-15, among them one that sends too much beyond its
+    /// body, an object whose length changed while it was read.
     Final,
 }
 

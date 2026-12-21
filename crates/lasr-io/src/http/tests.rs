@@ -1,7 +1,6 @@
 //! Unit tests of the client: what the public API cannot reach, the options
 //! of P1-6 and the clock of the minimum rate.
 
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use super::test_server::{Fault, TestServer};
@@ -211,44 +210,4 @@ fn proxy_refusals_are_final_and_its_failures_transient() {
         assert_eq!(found, failure, "{reason}");
         assert!(text.contains(cause), "{reason}: {text}");
     }
-}
-
-/// A clock that moves `step` forward each time it is read, whatever the
-/// time it takes: what a test of the minimum rate controls.
-fn stepping(step: Duration) -> Clock {
-    let start = Instant::now();
-    let reads = Arc::new(AtomicU32::new(0));
-    Arc::new(move || start + step * reads.fetch_add(1, Ordering::SeqCst))
-}
-
-fn client_with_clock(clock: Clock) -> HttpClient {
-    HttpClient::with_clock(&HttpSettings::default(), &Environment::default(), clock).unwrap()
-}
-
-/// A body that comes a byte at a time fails at the end of the first window
-/// of the default minimum rate, 1 KiB/s over 60 s (D33), on a clock that
-/// moves a second per read: 60 bytes when 60 KiB were due. The same body
-/// on a clock that moves a millisecond per read stays within the window.
-#[test]
-fn a_body_slower_than_the_minimum_rate_times_out() {
-    let server = TestServer::start();
-    server.put("/tile.laz", vec![7; 300]);
-    let url = Url::parse(&server.url("/tile.laz")).unwrap();
-    let trickle = Fault::TrickleBody(Duration::from_millis(1));
-
-    server.faults("/tile.laz", [trickle.clone(), trickle.clone()]);
-    let slow = client_with_clock(stepping(Duration::from_secs(1)));
-    let error = slow.get(&url, Some(0..300)).unwrap_err();
-    assert_eq!(error.failure(), Some(Failure::Timeout), "{error}");
-    let message = error.to_string();
-    assert!(
-        message.contains("slower than 1024 bytes per second over 60 s"),
-        "{message}"
-    );
-    let error = slow.get(&url, None).unwrap_err();
-    assert_eq!(error.failure(), Some(Failure::Timeout), "{error}");
-
-    server.faults("/tile.laz", [trickle]);
-    let fast = client_with_clock(stepping(Duration::from_millis(1)));
-    assert_eq!(fast.get(&url, Some(0..300)).unwrap().bytes.len(), 300);
 }

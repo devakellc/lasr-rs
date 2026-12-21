@@ -223,14 +223,21 @@ What P1-5 part 1 leaves to the packages that build on it:
   client does not expose yet. The idle pool (`HttpSettings::idle_connections`)
   must follow the ceiling of IO-6. The growth test of IO-6 needs a server
   that limits its rate, which the test server does not offer yet: it
-  delays, holds, throttles and trickles.
-- P1-6, S3. The client has GET only, and the token of the EC2 metadata
-  service (IMDSv2) needs a PUT. An answer carries no headers, and IO-21 needs
-  `x-amz-bucket-region`. The bodies of error answers are drained, not kept,
-  and S3's error codes with them. S3 answers 403 for a missing key when the
-  caller may not list the bucket, which IO-17 must settle. Requests without
-  proxy, without redirect and with headers computed for each attempt exist
-  (`RequestOptions` of `lasr-io`, crate-private).
+  delays, holds, throttles and trickles. The minimum rate of D33 applies to
+  each request while up to 64 share a link: on a link slower than the limit
+  of requests in flight times 1 KiB/s, every request is cut until IO-6 has
+  halved the limit, and the five retries of IO-9 may run out first, which
+  the tests of part 2 should show.
+- P1-6, S3. Against an S3 base, a reference `//other/x` becomes the key
+  `other/x` of the same bucket, and a key that starts with `/` cannot be
+  written as a location (IO-41). The client has GET only, and the token of
+  the EC2 metadata service (IMDSv2) needs a PUT. An answer carries no
+  headers, and IO-21 needs `x-amz-bucket-region`. The bodies of error
+  answers are drained when short, never kept, and S3's error codes are lost
+  with them. S3 answers 403 for a missing key when the caller may not list
+  the bucket, which IO-17 must settle. Requests without proxy, without
+  redirect and with headers computed for each attempt exist (`RequestOptions`
+  of `lasr-io`, crate-private).
 - P2a-4. Its tests include the test server, `crates/lasr-io/tests/test_server`,
   with `#[path]`, and take `rustls` as a development dependency.
 

@@ -320,3 +320,66 @@ fn urls_with_typos_are_errors_that_hide_the_rest() {
         );
     }
 }
+
+/// A URL in which an `@` follows the host is refused, since what a message
+/// would show of it, its host and path, could be part of a password that
+/// holds `/`, `?` or `#`; `%40` writes an `@` there (C of the second review).
+#[test]
+fn an_at_sign_after_the_host_makes_an_invalid_location() {
+    for text in [
+        "https://user:1234/abcd@h.example/x",
+        "https://user:1234?SECRET@h.example/x",
+        "https://user:1234#SECRET@h.example/x",
+        "https://user:/abcd@h.example/x",
+        "https://h.example/x?email=a@b.example",
+        "/vsicurl/https://user:1234/abcd@h.example/x",
+    ] {
+        let error = Location::parse(text).unwrap_err();
+        assert!(
+            matches!(error, Error::InvalidLocation { .. }),
+            "{text}: {error:?}"
+        );
+        let message = error.to_string();
+        assert!(message.contains("%40"), "{message}");
+        for secret in ["1234", "abcd", "SECRET", "user", "email"] {
+            assert!(!message.contains(secret), "{secret} in {message}");
+        }
+    }
+    // An @ of the user information, before the host, is what it should be.
+    let url = Url::parse("https://user:p%40ss@h.example/x%40y").unwrap();
+    assert_eq!(url.to_string(), "https://h.example/x%40y");
+}
+
+/// Text before a scheme, or a known scheme whose `:` or `//` is missing,
+/// makes an invalid location whose message holds no query string, instead
+/// of a local path printed whole (D of the second review).
+#[test]
+fn text_around_a_url_makes_an_invalid_location() {
+    for text in [
+        "\"https://h.example/x.laz?X-Amz-Signature=SECRET\"",
+        "<https://h.example/x.laz?X-Amz-Signature=SECRET>",
+        "\u{feff}https://h.example/x.laz?X-Amz-Signature=SECRET",
+        "\u{200b}https://h.example/x.laz?X-Amz-Signature=SECRET",
+        "https//h.example/x.laz?X-Amz-Signature=SECRET",
+        "s3//bucket/key?SECRET",
+        "data/https://h.example/x?SECRET",
+    ] {
+        let error = Location::parse(text).unwrap_err();
+        assert!(
+            matches!(error, Error::InvalidLocation { .. }),
+            "{text:?}: {error:?}"
+        );
+        let message = error.to_string();
+        assert!(!message.contains("SECRET"), "{message}");
+    }
+    let error = Location::parse("https//h.example/x?sig=SECRET").unwrap_err();
+    assert!(error.to_string().contains("'https//...'"), "{error}");
+    // `Url::parse` prints a scheme only when it has the characters of one.
+    let error = Url::parse("https//h/x?sig=SECRET&next=https://o").unwrap_err();
+    assert!(matches!(error, Error::InvalidLocation { .. }), "{error:?}");
+    assert!(!error.to_string().contains("SECRET"), "{error}");
+    assert!(matches!(
+        Url::parse("ftp://h/x"),
+        Err(Error::UnsupportedScheme { scheme }) if scheme == "ftp"
+    ));
+}

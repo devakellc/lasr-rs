@@ -1744,6 +1744,16 @@ in the source of `ureq` 3.6.0 (`src/config.rs`, `src/run.rs`,
 - The framing of a body, `Content-Length` or chunks, bounds what is read,
   not `Content-Range`: a 206 for 10 bytes with a chunked body that never ends
   is read for ever.
+- Inside one call of the body reader, `ureq` reads from the socket for as
+  long as the bytes give no body (`src/run.rs`, the loop of `do_read`), and
+  each read starts the read timeout again: trailers, which `ureq-proto`
+  takes a line at a time without limit (`src/chunk.rs` of `ureq-proto`
+  0.7.2), chunk-size lines, and a TLS record, of which rustls gives no
+  plaintext before it is complete. The headers and the TLS handshake are
+  bounded as a whole, since `TransportAdapter` gives each read the budget
+  left; the body has no budget. `lasr-io` therefore measures the body on
+  the socket, below TLS, in a connector chain of its own made of `ureq`'s
+  public connectors (D33).
 - With a resolve timeout set, every request spawns a thread to resolve the
   name (`resolve_async`), and the name is resolved for every request, also
   when a pooled connection is then reused.

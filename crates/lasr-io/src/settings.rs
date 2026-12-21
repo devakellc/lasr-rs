@@ -10,8 +10,10 @@ use std::time::Duration;
 /// Together they bound every request in time (IO-8): name resolution and
 /// connection have their timeouts; then the headers of the answer must
 /// arrive within `headers_timeout`, no read may wait longer than
-/// `read_timeout`, and the body must keep up `min_body_rate` over each
-/// `body_rate_window`.
+/// `read_timeout`, and the bytes that arrive from the network for the body
+/// must keep up `min_body_rate` over each `body_rate_window`, while what the
+/// answer sends beyond its body stays within `answer_overhead` and a quarter
+/// of the body.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct HttpSettings {
@@ -30,13 +32,20 @@ pub struct HttpSettings {
     /// The longest wait for the whole headers of an answer, from the end of
     /// the request (D33). Default 30 s.
     pub headers_timeout: Duration,
-    /// The lowest rate of a body, in bytes per second (D33). Default 1,024:
-    /// a body that receives fewer than `min_body_rate` times the seconds of
+    /// The lowest rate of a body, in bytes per second (D33), counted on the
+    /// bytes that arrive from the network: chunk framing, trailers and TLS
+    /// records count, whether they give body or not. Default 1,024: a body
+    /// that receives fewer than `min_body_rate` times the seconds of
     /// `body_rate_window` bytes in one window fails with a timeout.
     pub min_body_rate: u64,
     /// The window over which the rate of a body is measured (D33). Default
     /// 60 s. The windows follow each other from the end of the headers.
     pub body_rate_window: Duration,
+    /// The bytes an answer may send beyond its body, besides a quarter of
+    /// the body (IO-15): chunk framing, trailers, TLS records, counted from
+    /// the end of the headers. Default 1 MiB, far above what an honest
+    /// answer sends; past it the request fails as final.
+    pub answer_overhead: u64,
     /// The idle connections kept open for reuse, per host and in all (IO-7).
     /// Default 64, the ceiling of the requests in flight of IO-6: no more
     /// connections than that are ever busy at once, so none is closed that
@@ -53,6 +62,7 @@ impl Default for HttpSettings {
             headers_timeout: Duration::from_secs(30),
             min_body_rate: 1024,
             body_rate_window: Duration::from_secs(60),
+            answer_overhead: 1 << 20,
             idle_connections: 64,
         }
     }

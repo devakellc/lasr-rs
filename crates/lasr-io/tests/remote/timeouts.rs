@@ -11,7 +11,7 @@ use std::time::Duration;
 use lasr_io::{ByteSource, Failure, HttpSettings};
 
 use crate::test_server::{Fault, TestServer};
-use crate::{ca_bundle, client_with, object, pattern};
+use crate::{ca_bundle, client_with, object, pattern, within};
 
 fn short(read: u64, connect: u64) -> HttpSettings {
     let mut settings = HttpSettings::default();
@@ -37,6 +37,28 @@ fn headers_that_trickle_time_out() {
     let error = object(&client, &server.url("/tile.laz"))
         .read(0..10)
         .unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::Timeout), "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("headers of the answer did not arrive"),
+        "{error}"
+    );
+}
+
+/// The same over TLS, the headers in one record sent a byte every 10 ms on
+/// the socket: rustls reads a record in many reads of the socket, and each
+/// is given what is left of the headers timeout, which still holds.
+#[test]
+fn headers_that_trickle_under_tls_time_out() {
+    let server = TestServer::start_tls();
+    server.put("/tile.laz", pattern(100));
+    server.faults("/tile.laz", [Fault::TrickleWire(Duration::from_millis(10))]);
+    let mut settings = short(10_000, 10_000);
+    settings.headers_timeout = Duration::from_millis(200);
+    let client = client_with(settings, &[("SSL_CERT_FILE", ca_bundle())]);
+    let tile = object(&client, &server.url("/tile.laz"));
+    let error = within(move || tile.read(0..10)).unwrap_err();
     assert_eq!(error.failure(), Some(Failure::Timeout), "{error}");
     assert!(
         error

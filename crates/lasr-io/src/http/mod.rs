@@ -1,8 +1,9 @@
 //! The HTTP client of remote byte sources, on `ureq` 3.6 (feature `remote`).
 //!
 //! It implements IO-7 (connections kept open and reused, an idle pool as
-//! large as the ceiling of IO-6), IO-8 with D33 (timeouts and the minimum
-//! rate of a body, in `body`), IO-15 (no content encoding, status codes
+//! large as the ceiling of IO-6), IO-8 with D33 (timeouts, and the bounds of
+//! a body measured on the network, in `meter`), IO-15 (no content encoding,
+//! status codes
 //! inspected here, `Range` checked, the body bounded by what was asked,
 //! redirects followed for plain URLs, no limit on the size of an answer),
 //! IO-16 (proxies and trusted roots, in submodules), the count of
@@ -25,6 +26,7 @@
 //! is not compiled in.
 
 mod body;
+mod meter;
 mod proxy;
 mod roots;
 
@@ -42,7 +44,7 @@ use ureq::http::{HeaderMap, StatusCode, Uri, header};
 use ureq::tls::TlsConfig;
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
 use ureq::unversioned::transport::{
-    ConnectionDetails, Connector, DefaultConnector, NextTimeout, Transport,
+    ConnectProxyConnector, ConnectionDetails, Connector, NextTimeout, RustlsConnector, TcpConnector,
 };
 
 use crate::env::Environment;
@@ -51,7 +53,7 @@ use crate::location::{Location, Url};
 use crate::settings::HttpSettings;
 use crate::source::ByteSource;
 
-use self::body::{BodyRules, Clock};
+use self::meter::{Call, Clock, Limits, MeteringConnector};
 use self::proxy::Proxies;
 
 #[cfg(test)]
@@ -109,8 +111,7 @@ pub struct HttpClient {
     proxies: Proxies,
     opened: Arc<Mutex<BTreeMap<String, u64>>>,
     clock: Clock,
-    min_body_rate: u64,
-    body_rate_window: std::time::Duration,
+    limits: Limits,
 }
 
 impl HttpClient {
@@ -119,15 +120,6 @@ impl HttpClient {
     /// bundles that `env` names; a bundle that cannot be read, or a proxy
     /// variable that does not hold a proxy URL, is an error that names it.
     pub fn new(settings: &HttpSettings, env: &Environment) -> Result<Self, Error> {
-        Self::with_clock(settings, env, Arc::new(Instant::now))
-    }
-
-    /// [`HttpClient::new`] with the clock that measures the rate of bodies.
-    pub(crate) fn with_clock(
-        settings: &HttpSettings,
-        env: &Environment,
-        clock: Clock,
-    ) -> Result<Self, Error> {
         let proxies = Proxies::from_env(env)?;
         let (roots, _) = roots::trusted_roots(env)?;
         // Building a configuration makes `ureq` read the proxy variables of
@@ -147,18 +139,31 @@ impl HttpClient {
             .max_idle_connections(settings.idle_connections)
             .max_idle_connections_per_host(settings.idle_connections)
             .build();
+        // The chain of `ureq`'s `DefaultConnector` (proxy tunnel, socket,
+        // TLS), with the meter of `meter` on the socket, below TLS. It leaves
+        // out the two links of that chain that only panic on what lasr-io
+        // never asks: a SOCKS proxy (refused in `proxy`) and TLS without its
+        // provider (rustls is always compiled with `remote`).
+        let chain =
+            ().chain(ConnectProxyConnector::default())
+                .chain(TcpConnector::default())
+                .chain(MeteringConnector)
+                .chain(RustlsConnector::default());
         let opened = Arc::new(Mutex::new(BTreeMap::new()));
         let connector = CountingConnector {
-            inner: DefaultConnector::default(),
+            inner: chain,
             opened: Arc::clone(&opened),
         };
         Ok(Self {
             agent: Agent::with_parts(config, connector, NamingResolver::default()),
             proxies,
             opened,
-            clock,
-            min_body_rate: settings.min_body_rate,
-            body_rate_window: settings.body_rate_window,
+            clock: Arc::new(Instant::now),
+            limits: Limits {
+                min_rate: settings.min_body_rate,
+                window: settings.body_rate_window,
+                overhead: settings.answer_overhead,
+            },
         })
     }
 
@@ -256,6 +261,7 @@ impl HttpClient {
         } else {
             None
         };
+        let call = Call::start(Arc::clone(&self.clock), self.limits);
         let response = match proxy {
             // A configuration for this request alone, a copy of the agent's
             // with a proxy. Its connections share the pool, where the proxy
@@ -265,25 +271,31 @@ impl HttpClient {
         }
         .map_err(classify)?;
 
+        call.body_starts();
         let status = response.status().as_u16();
         let head = Head::of(response.headers());
         let body = response.into_body();
-        let rules = BodyRules {
-            clock: &self.clock,
-            min_rate: self.min_body_rate,
-            window: self.body_rate_window,
-        };
+        let limits = &self.limits;
+        let read = |body, limit, expected| body::read(&call, limits, body, limit, expected);
+        let drain = |body| body::drain(&call, limits, body, head.content_length, MAX_DRAINED);
         let final_failure = |cause: &str| (Failure::Final, cause.to_string());
 
-        if matches!(status, 200 | 206)
-            && let Some(encoding) = &head.encoding
-        {
+        if matches!(status, 200 | 206) {
             // The body is not read: its bytes are not those of the object.
-            let cause = format!(
-                "the answer is encoded with {encoding}, which was not asked for: its bytes \
-                 are not those of the object"
-            );
-            return Err((Failure::Final, cause));
+            if let Some(encoding) = &head.content_coding {
+                let cause = format!(
+                    "the answer is encoded with {encoding}, which was not asked for: its \
+                     bytes are not those of the object"
+                );
+                return Err((Failure::Final, cause));
+            }
+            if let Some(coding) = &head.transfer_coding {
+                let cause = format!(
+                    "the answer is sent with the transfer coding {coding}: its bytes are \
+                     not those of the object"
+                );
+                return Err((Failure::Final, cause));
+            }
         }
         match (status, range) {
             (206, Some(range)) => {
@@ -317,7 +329,7 @@ impl HttpClient {
                 }
                 // One byte more than the range shows a body longer than it,
                 // without reading the rest, which may never end.
-                let bytes = rules.read(body, Some(length + 1), length)?;
+                let bytes = read(body, Some(length + 1), length)?;
                 let read = bytes.len() as u64;
                 if read > length {
                     let cause =
@@ -346,7 +358,7 @@ impl HttpClient {
             }
             (200, Some(range)) => match head.content_length {
                 Some(length) if range.start == 0 && length <= range.end => {
-                    let bytes = rules.read(body, Some(length + 1), length)?;
+                    let bytes = read(body, Some(length + 1), length)?;
                     Ok(Outcome::Answer(Answer {
                         length: Some(bytes.len() as u64),
                         bytes,
@@ -359,7 +371,7 @@ impl HttpClient {
                 )),
             },
             (416, Some(range)) => {
-                rules.drain(body, MAX_DRAINED);
+                drain(body);
                 match head.content_range.as_deref().and_then(ContentRange::parse) {
                     Some(ContentRange::Unsatisfied { total }) if range.start >= total => {
                         Ok(Outcome::Answer(Answer {
@@ -374,7 +386,7 @@ impl HttpClient {
                 }
             }
             (200, None) => {
-                let bytes = rules.read(body, None, head.content_length.unwrap_or(0))?;
+                let bytes = read(body, None, head.content_length.unwrap_or(0))?;
                 // Without Content-Length or chunks, the end of the body is the
                 // end of the connection, which a cut connection also is: the
                 // body is taken, but its length is not the object's.
@@ -383,11 +395,11 @@ impl HttpClient {
             }
             (206, None) => Err(final_failure("a 206 answer to a request without Range")),
             (301 | 302 | 303 | 307 | 308, _) => {
-                rules.drain(body, MAX_DRAINED);
+                drain(body);
                 Ok(Outcome::Redirect(status, head.location))
             }
             _ => {
-                rules.drain(body, MAX_DRAINED);
+                drain(body);
                 Err((
                     status_failure(status),
                     format!("the server answered {}", status_text(status)),
@@ -437,8 +449,13 @@ struct Head {
     content_length: Option<u64>,
     content_range: Option<String>,
     location: Option<String>,
-    /// A `Content-Encoding` other than `identity`.
-    encoding: Option<String>,
+    /// The first content coding other than `identity`, of any
+    /// `Content-Encoding` header.
+    content_coding: Option<String>,
+    /// The first transfer coding other than `chunked`, of any
+    /// `Transfer-Encoding` header: `ureq` removes the chunks and nothing
+    /// else, so the bytes would not be those of the object.
+    transfer_coding: Option<String>,
     /// Whether `Content-Length` or chunks mark the end of the body, so that
     /// a connection that ends early is told from a body that is complete.
     framed: bool,
@@ -452,20 +469,36 @@ impl Head {
                 .and_then(|value| value.to_str().ok())
                 .map(str::trim)
         };
-        let chunked = value(header::TRANSFER_ENCODING)
-            .is_some_and(|value| value.to_ascii_lowercase().contains("chunked"));
+        // Every value of every header of the name, split at its commas.
+        let codings = |name| -> Vec<String> {
+            headers
+                .get_all(name)
+                .iter()
+                .flat_map(|value| {
+                    String::from_utf8_lossy(value.as_bytes())
+                        .split(',')
+                        .map(|coding| coding.trim().to_ascii_lowercase())
+                        .filter(|coding| !coding.is_empty())
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        };
+        let transfer = codings(header::TRANSFER_ENCODING);
+        let chunked = transfer.iter().any(|coding| coding == "chunked");
         let content_length = value(header::CONTENT_LENGTH)
             .and_then(|value| value.parse::<u64>().ok())
             .filter(|_| !chunked);
-        let encoding = value(header::CONTENT_ENCODING)
-            .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("identity"))
-            .map(str::to_string);
         Self {
             framed: chunked || content_length.is_some(),
             content_length,
             content_range: value(header::CONTENT_RANGE).map(str::to_string),
             location: value(header::LOCATION).map(str::to_string),
-            encoding,
+            content_coding: codings(header::CONTENT_ENCODING)
+                .into_iter()
+                .find(|coding| coding != "identity"),
+            transfer_coding: transfer
+                .into_iter()
+                .find(|coding| coding != "chunked" && coding != "identity"),
         }
     }
 }
@@ -597,10 +630,13 @@ fn classify(error: ureq::Error) -> (Failure, String) {
     }
 }
 
-/// A proxy that did not open its tunnel. `ureq` describes it as "proxy
-/// server responded {status}/{reason}" or "proxy server did not respond".
-/// A refusal (4xx) is final, 407 asking for credentials; the statuses that
-/// IO-9 retries stay transient.
+/// A proxy that did not open its tunnel. `ureq` gives it only as text,
+/// "proxy server responded {status}/{reason}" or "proxy server did not
+/// respond" (`unversioned/transport/connect.rs` of `ureq` 3.6.0), which is
+/// read here: the pin of QR-12 keeps it, and
+/// `proxies::a_proxy_that_refuses_the_tunnel` of the remote tests, which a
+/// real proxy refuses, fails if it changes. A refusal (4xx) is final, 407
+/// asking for credentials; the statuses that IO-9 retries stay transient.
 fn proxy_failure(reason: &str) -> (Failure, String) {
     let status = reason
         .strip_prefix("proxy server responded ")
@@ -666,8 +702,8 @@ impl Resolver for NamingResolver {
 /// then carries the tunnel. Only the outer call is counted, so a connection
 /// through a proxy counts once, for the host it reaches.
 #[derive(Debug)]
-struct CountingConnector {
-    inner: DefaultConnector,
+struct CountingConnector<C> {
+    inner: C,
     opened: Arc<Mutex<BTreeMap<String, u64>>>,
 }
 
@@ -685,8 +721,8 @@ impl Drop for Leave {
     }
 }
 
-impl Connector<()> for CountingConnector {
-    type Out = Box<dyn Transport>;
+impl<C: Connector<()>> Connector<()> for CountingConnector<C> {
+    type Out = C::Out;
 
     fn connect(
         &self,
