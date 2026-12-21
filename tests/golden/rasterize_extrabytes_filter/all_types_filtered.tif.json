@@ -1,0 +1,57 @@
+{
+  "source": "all_types_filtered.tif",
+  "driver": "GTiff",
+  "compression": "ZSTD",
+  "width": 4,
+  "height": 4,
+  "bands": [
+    {
+      "name": "count",
+      "data_type": "Float32",
+      "nodata": -9999.0,
+      "valid_cells": 14,
+      "min": 1.0,
+      "max": 6.0,
+      "sum": 50.0
+    },
+    {
+      "name": "max",
+      "data_type": "Float32",
+      "nodata": -9999.0,
+      "valid_cells": 14,
+      "min": 99.34700012207031,
+      "max": 119.38800048828125,
+      "sum": 1575.4989852905273
+    }
+  ],
+  "origin": [
+    400000.0,
+    3000020.0
+  ],
+  "resolution": [
+    5.0,
+    5.0
+  ],
+  "geotransform": [
+    400000.0,
+    5.0,
+    0.0,
+    3000020.0,
+    0.0,
+    -5.0
+  ],
+  "extent": [
+    400000.0,
+    3000000.0,
+    400020.0,
+    3000020.0
+  ],
+  "crs": {
+    "wkt": "",
+    "epsg": null,
+    "horizontal_epsg": null,
+    "vertical_epsg": null
+  },
+  "cells": "all_types_filtered.tif.f32",
+  "cell_layout": "little-endian f32, band after band, rows from the north, columns from the west"
+}

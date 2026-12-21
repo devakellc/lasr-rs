@@ -1,0 +1,76 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@DATA@/lasr/bcts/bcts_1.laz",
+        "@DATA@/lasr/bcts/bcts_2.laz",
+        "@DATA@/lasr/bcts/bcts_3.laz",
+        "@DATA@/lasr/bcts/bcts_4.laz"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "c4b79f22408e"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "50c94f6710ee",
+      "xmax": [
+        885120.0
+      ],
+      "xmin": [
+        885100.0
+      ],
+      "ymax": [
+        630010.0
+      ],
+      "ymin": [
+        629990.0
+      ]
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/{CHUNKNAME}_rect.laz",
+      "uid": "f49e250b9fbc"
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        ""
+      ],
+      "iwbin": 50.0,
+      "metrics": [
+        "count"
+      ],
+      "output": "",
+      "uid": "47f160f6c25b",
+      "zwbin": 2.0
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

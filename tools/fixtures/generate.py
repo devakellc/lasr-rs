@@ -1549,11 +1549,13 @@ LASR_OBSERVED = {
     "edges/tiles/west.las": {"points": 113, "note": _PAIR},
     "edges/tiles/east.las": {"points": 112, "note": _PAIR},
     "edges/tiles.vpc": {
-        "points": 234, "note": "Each tile is read with the declared box of "
-                               "the VPC: lasR drops the 2 points of each "
-                               "tile beyond its declared box and counts the "
-                               "13 points that lie in both declared boxes "
-                               "twice"},
+        "points": 234, "note": "Each chunk is the declared box of a tile "
+                               "and reads both tiles: no point is dropped; "
+                               "the 2 points of each tile beyond its "
+                               "declared box are counted by the chunk of the "
+                               "other tile, and the 9 points on x = 1100, in "
+                               "both declared boxes, are counted twice "
+                               "(tests/corpus/summarise_edges_vpc)"},
     "pdrf6/dataset.las": {"points": 3002},
     "pdrf6/dataset.laz": {"points": 3002},
     "pdrf6/dataset.copc.laz": {"points": 3002},

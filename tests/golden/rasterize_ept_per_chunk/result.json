@@ -1,0 +1,7 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/ept_max.tif"
+    ]
+  }
+]

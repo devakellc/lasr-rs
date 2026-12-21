@@ -1,0 +1,7 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/negative_1m.tif"
+    ]
+  }
+]

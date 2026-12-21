@@ -1,0 +1,253 @@
+[
+  {
+    "summary": {
+      "area": 206788.11079995675,
+      "crs": {
+        "epsg": 3005,
+        "wkt": "PROJCRS[\"NAD83 / BC Albers\",BASEGEOGCRS[\"NAD83\",DATUM[\"North American Datum 1983\",ELLIPSOID[\"GRS 1980\",6378137,298.257222101,LENGTHUNIT[\"metre\",1]]],PRIMEM[\"Greenwich\",0,ANGLEUNIT[\"degree\",0.0174532925199433]],ID[\"EPSG\",4269]],CONVERSION[\"British Columbia Albers\",METHOD[\"Albers Equal Area\",ID[\"EPSG\",9822]],PARAMETER[\"Latitude of false origin\",45,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8821]],PARAMETER[\"Longitude of false origin\",-126,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8822]],PARAMETER[\"Latitude of 1st standard parallel\",50,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8823]],PARAMETER[\"Latitude of 2nd standard parallel\",58.5,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8824]],PARAMETER[\"Easting at false origin\",1000000,LENGTHUNIT[\"metre\",1],ID[\"EPSG\",8826]],PARAMETER[\"Northing at false origin\",0,LENGTHUNIT[\"metre\",1],ID[\"EPSG\",8827]]],CS[Cartesian,2],AXIS[\"(E)\",east,ORDER[1],LENGTHUNIT[\"metre\",1]],AXIS[\"(N)\",north,ORDER[2],LENGTHUNIT[\"metre\",1]],USAGE[SCOPE[\"Province-wide spatial data management.\"],AREA[\"Canada - British Columbia.\"],BBOX[48.25,-139.04,60.01,-114.08]],ID[\"EPSG\",3005]]"
+      },
+      "density": 1.9580671172710606,
+      "i_histogram": [
+        {
+          "bin": 0,
+          "count": 310204
+        },
+        {
+          "bin": 1,
+          "count": 94660
+        },
+        {
+          "bin": 2,
+          "count": 32
+        },
+        {
+          "bin": 3,
+          "count": 5
+        },
+        {
+          "bin": 4,
+          "count": 4
+        }
+      ],
+      "npoints": 404905,
+      "npoints_per_class": [
+        [
+          1,
+          383423
+        ],
+        [
+          2,
+          21482
+        ]
+      ],
+      "npoints_per_return": [
+        [
+          1,
+          283373
+        ],
+        [
+          2,
+          106475
+        ],
+        [
+          3,
+          14459
+        ],
+        [
+          4,
+          598
+        ]
+      ],
+      "nsingle": 176729,
+      "nsynthetic": 0,
+      "nwithheld": 0,
+      "pulse_density": 1.370354412078024,
+      "z_histogram": [
+        {
+          "bin": 162,
+          "count": 9
+        },
+        {
+          "bin": 163,
+          "count": 33155
+        },
+        {
+          "bin": 164,
+          "count": 40707
+        },
+        {
+          "bin": 165,
+          "count": 23608
+        },
+        {
+          "bin": 166,
+          "count": 18408
+        },
+        {
+          "bin": 167,
+          "count": 19048
+        },
+        {
+          "bin": 168,
+          "count": 17945
+        },
+        {
+          "bin": 169,
+          "count": 18019
+        },
+        {
+          "bin": 170,
+          "count": 18960
+        },
+        {
+          "bin": 171,
+          "count": 18402
+        },
+        {
+          "bin": 172,
+          "count": 15553
+        },
+        {
+          "bin": 173,
+          "count": 16976
+        },
+        {
+          "bin": 174,
+          "count": 12323
+        },
+        {
+          "bin": 175,
+          "count": 9844
+        },
+        {
+          "bin": 176,
+          "count": 9429
+        },
+        {
+          "bin": 177,
+          "count": 9485
+        },
+        {
+          "bin": 178,
+          "count": 8887
+        },
+        {
+          "bin": 179,
+          "count": 9331
+        },
+        {
+          "bin": 180,
+          "count": 9186
+        },
+        {
+          "bin": 181,
+          "count": 9243
+        },
+        {
+          "bin": 182,
+          "count": 9644
+        },
+        {
+          "bin": 183,
+          "count": 9039
+        },
+        {
+          "bin": 184,
+          "count": 8228
+        },
+        {
+          "bin": 185,
+          "count": 7997
+        },
+        {
+          "bin": 186,
+          "count": 7690
+        },
+        {
+          "bin": 187,
+          "count": 7357
+        },
+        {
+          "bin": 188,
+          "count": 6721
+        },
+        {
+          "bin": 189,
+          "count": 6093
+        },
+        {
+          "bin": 190,
+          "count": 4961
+        },
+        {
+          "bin": 191,
+          "count": 4088
+        },
+        {
+          "bin": 192,
+          "count": 3415
+        },
+        {
+          "bin": 193,
+          "count": 2931
+        },
+        {
+          "bin": 194,
+          "count": 2361
+        },
+        {
+          "bin": 195,
+          "count": 1669
+        },
+        {
+          "bin": 196,
+          "count": 1224
+        },
+        {
+          "bin": 197,
+          "count": 848
+        },
+        {
+          "bin": 198,
+          "count": 678
+        },
+        {
+          "bin": 199,
+          "count": 549
+        },
+        {
+          "bin": 200,
+          "count": 419
+        },
+        {
+          "bin": 201,
+          "count": 253
+        },
+        {
+          "bin": 202,
+          "count": 142
+        },
+        {
+          "bin": 203,
+          "count": 49
+        },
+        {
+          "bin": 204,
+          "count": 13
+        },
+        {
+          "bin": 205,
+          "count": 9
+        },
+        {
+          "bin": 206,
+          "count": 4
+        },
+        {
+          "bin": 207,
+          "count": 5
+        }
+      ]
+    }
+  }
+]

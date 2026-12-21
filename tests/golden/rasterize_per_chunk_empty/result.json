@@ -1,0 +1,10 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/bcts_1_high.tif",
+      "",
+      "",
+      ""
+    ]
+  }
+]

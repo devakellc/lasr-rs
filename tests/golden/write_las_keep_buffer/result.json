@@ -1,0 +1,8 @@
+[
+  {
+    "write_las": [
+      "@OUT@/west_buffered.las",
+      "@OUT@/east_buffered.las"
+    ]
+  }
+]

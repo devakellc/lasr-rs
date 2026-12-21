@@ -1,0 +1,7 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/bcts_mean.vrt"
+    ]
+  }
+]

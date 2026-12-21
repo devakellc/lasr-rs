@@ -1,0 +1,216 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/lasr/Example.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "095761475b0e"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "b591de55cddf"
+    },
+    {
+      "algoname": "add_attribute",
+      "data_type": "uchar",
+      "description": "type uchar",
+      "filter": [],
+      "name": "Auchar",
+      "offset": 0.0,
+      "output": "",
+      "scale": 1.0,
+      "uid": "bef0d7fa5201"
+    },
+    {
+      "algoname": "edit_attribute",
+      "attribute": "Auchar",
+      "filter": [
+        "Z > 975"
+      ],
+      "output": "",
+      "uid": "09b9c888ee6c",
+      "value": 7.0
+    },
+    {
+      "algoname": "add_attribute",
+      "data_type": "char",
+      "description": "type char",
+      "filter": [],
+      "name": "Achar",
+      "offset": 0.0,
+      "output": "",
+      "scale": 1.0,
+      "uid": "45d6d2fa3d74"
+    },
+    {
+      "algoname": "edit_attribute",
+      "attribute": "Achar",
+      "filter": [
+        "Z > 975"
+      ],
+      "output": "",
+      "uid": "d21ac97d8c9a",
+      "value": 7.0
+    },
+    {
+      "algoname": "add_attribute",
+      "data_type": "ushort",
+      "description": "type ushort",
+      "filter": [],
+      "name": "Aushort",
+      "offset": 0.0,
+      "output": "",
+      "scale": 1.0,
+      "uid": "f6ba4d920425"
+    },
+    {
+      "algoname": "edit_attribute",
+      "attribute": "Aushort",
+      "filter": [
+        "Z > 975"
+      ],
+      "output": "",
+      "uid": "b6e598047050",
+      "value": 7.0
+    },
+    {
+      "algoname": "add_attribute",
+      "data_type": "short",
+      "description": "type short",
+      "filter": [],
+      "name": "Ashort",
+      "offset": 0.0,
+      "output": "",
+      "scale": 1.0,
+      "uid": "3108064037fd"
+    },
+    {
+      "algoname": "edit_attribute",
+      "attribute": "Ashort",
+      "filter": [
+        "Z > 975"
+      ],
+      "output": "",
+      "uid": "492129ffda70",
+      "value": 7.0
+    },
+    {
+      "algoname": "add_attribute",
+      "data_type": "uint",
+      "description": "type uint",
+      "filter": [],
+      "name": "Auint",
+      "offset": 0.0,
+      "output": "",
+      "scale": 1.0,
+      "uid": "e3173668987b"
+    },
+    {
+      "algoname": "edit_attribute",
+      "attribute": "Auint",
+      "filter": [
+        "Z > 975"
+      ],
+      "output": "",
+      "uid": "50c41a8626c7",
+      "value": 7.0
+    },
+    {
+      "algoname": "add_attribute",
+      "data_type": "uint64",
+      "description": "type uint64",
+      "filter": [],
+      "name": "Auint64",
+      "offset": 0.0,
+      "output": "",
+      "scale": 1.0,
+      "uid": "a11349aefe35"
+    },
+    {
+      "algoname": "edit_attribute",
+      "attribute": "Auint64",
+      "filter": [
+        "Z > 975"
+      ],
+      "output": "",
+      "uid": "b4d184ef991c",
+      "value": 7.0
+    },
+    {
+      "algoname": "add_attribute",
+      "data_type": "int64",
+      "description": "type int64",
+      "filter": [],
+      "name": "Aint64",
+      "offset": 0.0,
+      "output": "",
+      "scale": 1.0,
+      "uid": "ca939a693745"
+    },
+    {
+      "algoname": "edit_attribute",
+      "attribute": "Aint64",
+      "filter": [
+        "Z > 975"
+      ],
+      "output": "",
+      "uid": "e87aac561985",
+      "value": 7.0
+    },
+    {
+      "algoname": "add_attribute",
+      "data_type": "double",
+      "description": "type double",
+      "filter": [],
+      "name": "Adouble",
+      "offset": 0.0,
+      "output": "",
+      "scale": 1.0,
+      "uid": "12c024824c82"
+    },
+    {
+      "algoname": "edit_attribute",
+      "attribute": "Adouble",
+      "filter": [
+        "Z > 975"
+      ],
+      "output": "",
+      "uid": "2a024b1129af",
+      "value": 7.0
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/example_types.las",
+      "uid": "4c474466ede7"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "_comment": "Hand-written, not lasR's output: a pipeline that omits keys lasR's builders always write, to pin the defaults lasR takes (spec EN-4).",
+  "_description": "rasterize with res, method and output only: no window, no default_value, no filter.",
+  "_covers": "EN-4, rasterize defaults (FX-14, FX-15)",
+  "_golden": "yes",
+  "_deviations": "none",
+  "processing": {
+    "ncores": [
+      1,
+      0
+    ],
+    "strategy": "sequential",
+    "progress": false
+  },
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "files": [
+        "@DATA@/lasr/Topography.las"
+      ],
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "independent_files": false,
+      "filter": [],
+      "output": "",
+      "uid": "hw_catalog"
+    },
+    {
+      "algoname": "reader"
+    },
+    {
+      "algoname": "rasterize",
+      "res": 5.0,
+      "method": [
+        "max",
+        "z_mean"
+      ],
+      "output": "@OUT@/topo_defaults.tif"
+    }
+  ]
+}

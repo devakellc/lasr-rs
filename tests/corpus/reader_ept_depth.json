@@ -1,0 +1,50 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/synthetic/pdrf6/ept/ept.json"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "9154d362914f"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        "",
+        "-depth 1"
+      ],
+      "output": "",
+      "uid": "619afd65dd1c"
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        ""
+      ],
+      "iwbin": 50.0,
+      "output": "",
+      "uid": "18c663d34cda",
+      "zwbin": 2.0
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

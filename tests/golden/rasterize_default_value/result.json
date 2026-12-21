@@ -1,0 +1,7 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/topo_ground_mean.tif"
+    ]
+  }
+]

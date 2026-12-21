@@ -1171,7 +1171,7 @@
       "format": "vpc",
       "lasr_observed": {
         "points": 234,
-        "note": "Each tile is read with the declared box of the VPC: lasR drops the 2 points of each tile beyond its declared box and counts the 13 points that lie in both declared boxes twice"
+        "note": "Each chunk is the declared box of a tile and reads both tiles: no point is dropped; the 2 points of each tile beyond its declared box are counted by the chunk of the other tile, and the 9 points on x = 1100, in both declared boxes, are counted twice (tests/corpus/summarise_edges_vpc)"
       },
       "made_by": "generator",
       "point_count": 225,

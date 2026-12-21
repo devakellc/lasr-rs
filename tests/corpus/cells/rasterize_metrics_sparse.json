@@ -1,0 +1,1 @@
+[{"ids": ["V44"], "field": "example_sparse.tif#band:z_skew", "cells": [[0, 16], [1, 13], [2, 0], [2, 2], [2, 13], [2, 14], [2, 25]]}, {"ids": ["V44"], "field": "example_sparse.tif#band:z_kurt", "cells": [[0, 16], [2, 0], [2, 2], [2, 13], [2, 14]]}, {"ids": ["V26"], "field": "example_sparse.tif#band:z_mode", "cells": [[1, 13], [2, 0], [2, 2], [2, 13], [2, 14], [2, 25]]}]

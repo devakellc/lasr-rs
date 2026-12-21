@@ -1,0 +1,10 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/count_885126_630000.tif",
+      "@OUT@/count_885126_629700.tif",
+      "@OUT@/count_885126_629400.tif",
+      "@OUT@/count_885126_629157.tif"
+    ]
+  }
+]

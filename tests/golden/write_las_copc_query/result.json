@@ -1,0 +1,7 @@
+[
+  {
+    "write_las": [
+      "@OUT@/copc_circle.las"
+    ]
+  }
+]

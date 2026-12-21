@@ -1,0 +1,49 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 5.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/synthetic/edges/tiles/west.las",
+        "@TESTDATA@/synthetic/edges/tiles/east.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "2573c411ebf2"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "74b8e6072143"
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": true,
+      "output": "@OUT@/*_buffered.las",
+      "uid": "824a7ce3c694"
+    }
+  ],
+  "processing": {
+    "buffer": 5.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

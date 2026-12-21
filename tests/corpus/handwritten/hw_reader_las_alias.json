@@ -1,0 +1,35 @@
+{
+  "_comment": "Hand-written, not lasR's output: a pipeline that omits keys lasR's builders always write, to pin the defaults lasR takes (spec EN-4).",
+  "_description": "The old algoname reader_las for the reader.",
+  "_covers": "ST-1: reader_las",
+  "_golden": "yes",
+  "_deviations": "none",
+  "processing": {
+    "ncores": [
+      1,
+      0
+    ],
+    "strategy": "sequential",
+    "progress": false
+  },
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "files": [
+        "@TESTDATA@/lasr/Example.las"
+      ],
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "independent_files": false,
+      "filter": [],
+      "output": "",
+      "uid": "hw_catalog"
+    },
+    {
+      "algoname": "reader_las"
+    },
+    {
+      "algoname": "summarise"
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/cell_lines_1m.tif"
+    ]
+  }
+]

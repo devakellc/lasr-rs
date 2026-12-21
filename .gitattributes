@@ -1,2 +1,5 @@
 # Fixtures are compared byte for byte (SHA-256): no end-of-line conversion.
 tests/data/** -text
+# Golden files and lasR's JSON are compared byte for byte as well.
+tests/golden/** -text
+tests/corpus/** -text

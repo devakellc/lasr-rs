@@ -1,0 +1,147 @@
+{
+  "source": "topo_metrics_10m.tif",
+  "driver": "GTiff",
+  "compression": "ZSTD",
+  "width": 30,
+  "height": 30,
+  "bands": [
+    {
+      "name": "z_median",
+      "data_type": "Float32",
+      "nodata": -9999.0,
+      "valid_cells": 848,
+      "min": 791.5946044921875,
+      "max": 822.2032470703125,
+      "sum": 685173.1334228516
+    },
+    {
+      "name": "z_cv",
+      "data_type": "Float32",
+      "nodata": -9999.0,
+      "valid_cells": 845,
+      "min": 7.458934760506963e-06,
+      "max": 0.008244538679718971,
+      "sum": 2.9907137356499334
+    },
+    {
+      "name": "z_sum",
+      "data_type": "Float32",
+      "nodata": -9999.0,
+      "valid_cells": 848,
+      "min": 800.2832641601562,
+      "max": 181082.65625,
+      "sum": 59389154.98547363
+    },
+    {
+      "name": "z_mode",
+      "data_type": "Float32",
+      "nodata": -9999.0,
+      "valid_cells": 848,
+      "min": 788.9932250976562,
+      "max": 823.8297729492188,
+      "sum": 684448.0083007812
+    },
+    {
+      "name": "z_skew",
+      "data_type": "Float32",
+      "nodata": -9999.0,
+      "valid_cells": 845,
+      "min": -5.567075729370117,
+      "max": 6.16892671585083,
+      "sum": 488.5781295809429
+    },
+    {
+      "name": "z_kurt",
+      "data_type": "Float32",
+      "nodata": -9999.0,
+      "valid_cells": 845,
+      "min": 1.0,
+      "max": 47.62351608276367,
+      "sum": 2752.6741040945053
+    },
+    {
+      "name": "z_p10",
+      "data_type": "Float32",
+      "nodata": -9999.0,
+      "valid_cells": 848,
+      "min": 789.1865234375,
+      "max": 814.4488525390625,
+      "sum": 682665.6382446289
+    },
+    {
+      "name": "i_median",
+      "data_type": "Float32",
+      "nodata": -9999.0,
+      "valid_cells": 848,
+      "min": 247.0,
+      "max": 1476.0,
+      "sum": 787196.0
+    },
+    {
+      "name": "i_sum",
+      "data_type": "Float32",
+      "nodata": -9999.0,
+      "valid_cells": 848,
+      "min": 247.0,
+      "max": 172125.0,
+      "sum": 63213441.0
+    },
+    {
+      "name": "i_mode",
+      "data_type": "Float32",
+      "nodata": -9999.0,
+      "valid_cells": 848,
+      "min": 66.0,
+      "max": 1945.0,
+      "sum": 809846.0
+    },
+    {
+      "name": "c_mode",
+      "data_type": "Float32",
+      "nodata": -9999.0,
+      "valid_cells": 848,
+      "min": 1.0,
+      "max": 9.0,
+      "sum": 1447.0
+    },
+    {
+      "name": "z_sd",
+      "data_type": "Float32",
+      "nodata": -9999.0,
+      "valid_cells": 845,
+      "min": 0.006010407581925392,
+      "max": 6.571261882781982,
+      "sum": 2420.1650965986773
+    }
+  ],
+  "origin": [
+    273350.0,
+    5274650.0
+  ],
+  "resolution": [
+    10.0,
+    10.0
+  ],
+  "geotransform": [
+    273350.0,
+    10.0,
+    0.0,
+    5274650.0,
+    0.0,
+    -10.0
+  ],
+  "extent": [
+    273350.0,
+    5274350.0,
+    273650.0,
+    5274650.0
+  ],
+  "crs": {
+    "wkt": "PROJCS[\"NAD83(CSRS) / MTM zone 7\",GEOGCS[\"NAD83(CSRS)\",DATUM[\"NAD83_Canadian_Spatial_Reference_System\",SPHEROID[\"GRS 1980\",6378137,298.257222101,AUTHORITY[\"EPSG\",\"7019\"]],AUTHORITY[\"EPSG\",\"6140\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4617\"]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"latitude_of_origin\",0],PARAMETER[\"central_meridian\",-70.5],PARAMETER[\"scale_factor\",0.9999],PARAMETER[\"false_easting\",304800],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"EPSG\",\"2949\"]]",
+    "epsg": 2949,
+    "horizontal_epsg": 2949,
+    "vertical_epsg": null
+  },
+  "cells": "topo_metrics_10m.tif.f32",
+  "cell_layout": "little-endian f32, band after band, rows from the north, columns from the west"
+}

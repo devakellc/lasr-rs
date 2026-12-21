@@ -1,0 +1,7 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/example_sparse.tif"
+    ]
+  }
+]
