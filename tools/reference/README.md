@@ -17,6 +17,7 @@ without any tool (spec VF-1, VF-2).
 | [golden.py](golden.py) | Converts the outputs of a run into `tests/golden`, with the deviations of each case |
 | [check_keys.py](check_keys.py) | Compares the keys of the corpus with the spec (decision D8) |
 | [grid_cases.cpp](grid_cases.cpp), [grid_cases.py](grid_cases.py) | Compute grid alignment and cells of points with lasR's own `Grid`, into `tests/golden/grid` |
+| [inputs.py](inputs.py) | Records what PDAL reads from every LAS fixture, into `tests/golden/inputs` |
 | [versions.py](versions.py) | Records the versions of the tools when the image is built |
 
 The corpus is described in [tests/corpus/README.md](../../tests/corpus/README.md)
@@ -107,6 +108,8 @@ tools/reference/run.sh golden            # tests/golden from the last run
 tools/reference/run.sh golden --check    # fail if a golden file would change
 tools/reference/run.sh grid              # tests/golden/grid from lasR's Grid
 tools/reference/run.sh grid --check      # fail if it would change
+tools/reference/run.sh inputs            # tests/golden/inputs from PDAL
+tools/reference/run.sh inputs --check    # fail if it would change
 python3 tools/reference/check_keys.py --strict   # decision D8, no image
 tools/reference/run.sh shell             # a shell in the image
 LASR_RS_CPUS=0 tools/reference/run.sh run   # the run pinned to one CPU
@@ -118,7 +121,8 @@ LASR_RS_CPUS=0 tools/reference/run.sh run   # the run pinned to one CPU
 registry. Each step runs in a container that is removed when it exits, as
 the calling user, with the repository read-only at `/work` except the
 directory the step writes (`tests/corpus` for `corpus`, `tests/corpus/cells`
-for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`),
+for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`,
+`tests/golden/inputs` for `inputs`),
 the data directory read-only at `/data` and the runs at `/runs`.
 
 To add a case: write `tests/corpus/<id>.R`, then run `corpus`, `run <id>`,
@@ -138,6 +142,15 @@ the image, with the compiler and flags R built lasR with (`R CMD config CXX`
 and `CXXFLAGS`), and writes the alignment of 26 grids and the cells of 3,196
 points that lasR computes (spec DM-28, DM-29); `golden.py` leaves that
 directory alone. It needs no run of the corpus and takes a few seconds.
+
+`inputs` has PDAL read every uncompressed LAS fixture of `tests/data`,
+synthetic and lasR's, and writes for each its point count, its bounds and
+the sums and digests of each attribute (spec IO-22 to IO-24, DM-2 to DM-4;
+the format is in [tests/golden/README.md](../../tests/golden/README.md)).
+PDAL refuses point formats 4, 5, 9 and 10, and reads two defect files
+otherwise than IO-24: it then reads a copy made the way the specification
+reads the file, which the entry names. It needs no run of the corpus and
+takes a few seconds.
 
 `check_keys.py` compares the keys of the corpus written by lasR with
 appendix B and EN-4 to EN-7 of the specification, and every value with the

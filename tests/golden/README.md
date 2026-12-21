@@ -9,7 +9,7 @@ They are a faithful record of lasR, never adjusted to the specification. Do
 not edit them by hand.
 
 They take about 4.3 MB: 181 cases, of which 1.8 MB of raster cells, most of
-it the 1 m raster of the `bcts` tiles.
+it the 1 m raster of the `bcts` tiles; `inputs/` takes 0.3 MB more.
 
 ## Layout
 
@@ -25,6 +25,7 @@ tests/golden/
   <case>/<name>.las        the file itself, when under 100 KB (also .laz)
   <case>/<name>.txt        a small text output (log, progress, profile)
   grid/cells.txt           grid alignment and cells of points, from lasR's Grid
+  inputs/<path>.json       what PDAL reads from the LAS fixture tests/data/<path>
 ```
 
 In every file the output directory of the run is written `@OUT@`, the
@@ -256,3 +257,41 @@ the number of cells, which no case reaches: both give the same file.
 
 The tier 1 test is `crates/lasr-core/tests/grid_golden.rs`: every aligned
 edge must equal lasR's to the bit, and every cell lasR's.
+
+## The fixtures as PDAL reads them
+
+`inputs/` is not made from a corpus run either:
+[inputs.py](../../tools/reference/inputs.py) has PDAL 2.9.0 of the reference
+image read every uncompressed LAS file of `tests/data`, the synthetic
+fixtures of `MANIFEST.json` and lasR's (`tools/reference/run.sh inputs`).
+`golden.py` neither compares nor removes the directory. `inputs/<path>.json`
+holds, for the file `tests/data/<path>`:
+
+- `source`, the path; `count` and `bounds` of the points PDAL read, the
+  bounds computed from the stored integers as above;
+- `attributes`: per attribute of DM-2, under its name there, and per typed
+  extra-bytes attribute (types 1 to 10) of DM-3, the five values of
+  "Point clouds" above and `kind`: `stored` for integers, the stored values
+  as `i64`, X, Y and Z and the scan angle of formats 6 to 10 recovered from
+  PDAL's values and checked to give them back; `value` for the values
+  `offset + scale × stored` as `f64` (GPS time, float extra bytes, and
+  64-bit integers too large for an `f64` to hold exactly). The six flags
+  are attributes, 0 or 1;
+- `copy`, when PDAL read a copy of the file made the way the specification
+  reads it: formats 4, 5, 9 and 10 relabelled 1, 3, 6 and 8 (DM-4), which
+  PDAL refuses; `defects/vlr_count_too_large.las` with the 1 record it holds
+  counted, which PDAL refuses; `defects/counts_legacy_larger.las` with the
+  64-bit count of the records it holds, where PDAL reads the 64-bit count
+  of 60 and IO-24 the legacy count of 100;
+- `error`, PDAL's message, for the files that it refuses and that IO-24
+  refuses too: a header that counts more records than the file holds.
+
+What PDAL reads differs from DM-2 in one way, which a test applies to the
+reader's values: in formats 0 to 5 it reads class 12 (overlap) as class 0
+with its `Overlap` flag set, so these formats have an `Overlap` attribute
+here. Extra bytes of files older than LAS 1.4, which PDAL does not read from
+their descriptors, are read through its option `extra_dims`, as stored
+numbers; type 0, the deprecated arrays and the bytes no descriptor covers,
+which the specification carries as opaque bytes, are not attributes here.
+`manifest.json` lists the files and the PDAL version. The tier 1 test is
+`crates/lasr-io/tests/las/fixtures.rs`.
