@@ -4,6 +4,10 @@ Measurements that a work package of the [plan](plan.md) records (plan 2.1),
 with the machine, the data and the commands. Numbers are wall time on one
 machine; compare them only with numbers taken the same way.
 
+The lasR figures of P0-4, P0-6 and P0-7 were measured with lasR at
+`d106d8a4`, the reference of phase 0. The reference moved to `v0.23` on
+2026-12-21; section P1-0 says how lasR's series are measured again.
+
 Times are UTC. `$LASR_RS_DATA` is the data directory of the plan (2.3).
 The committed logs of P0-4, P0-5 and P0-6 were written with local times,
 `uptime` lines and absolute paths; `spikes/scrub_logs.py` replaced them
@@ -821,6 +825,65 @@ with lasR's rounding in the default build (0.57 and 0.66 with x86-64-v3), and
 0.51 to 0.64 with inline rounding in both builds. This is the evidence on which
 D9 was confirmed: the integer path where the grid qualifies, conversion
 elsewhere.
+
+## P1-0: lasR at v0.23, to be measured
+
+The reference moved from `devel` at `d106d8a4` to the tag `v0.23` on
+2026-12-21 (plan 2.2). `v0.23` changed lasR's read loops: the progress is
+updated, and an interrupt checked, every 1,024 points instead of every point
+(lasR issue 371, in `Engine::run_streamed` and in the loaded loop of
+`LASRlasreader::process`); a streamed pipeline has its own progress bar
+(issue 168); `rasterize`, `local_maximum` and `triangulate` no longer update
+their progress in an OpenMP critical section (issue 379). lasR's `read`
+and `stream` may therefore be faster than in P0-4 and P0-7, and its series
+of P0-4 are measured again. Until then the lasR baselines of this document
+and of section 10.1 of the specification are those of `d106d8a4`.
+
+Nothing is timed yet: on 2026-12-21 the machine was compiling for another
+work package. lasR `v0.23` was built beside the build of `d106d8a4`, which
+stays in `rlib`, with the command of P0-4 (one compile job, 3 min 7 s); the
+two install logs show the same compile flags and the same link line:
+
+```sh
+REF=$LASR_RS_DATA/ref
+mkdir -p $REF/src/lasR-c16f7aa9 $REF/rlib-c16f7aa9
+git -C ~/projects/lasR archive c16f7aa913fd |
+    tar -x -C $REF/src/lasR-c16f7aa9
+R CMD INSTALL -l $REF/rlib-c16f7aa9 $REF/src/lasR-c16f7aa9
+```
+
+It loads, and `spikes/lasr/check.R` with this library gives on the
+benchmark tile the counts and sums of P0-4: 45,243,335 points; classes
+1, 2, 7 and 18 with 29,982,925, 15,258,972, 69 and 1,369 points; and the
+sums of the coordinates of the callback, 22,758,179,817,369.1250,
+198,098,978,411,942.3438 and 76,267,215,978.7600.
+
+The part `p04lasr` of `spikes/run.sh` runs the four lasR series of P0-4 (1,
+4, 8 and 16 threads) and its seven paired rounds against `laz` and
+LAStools, without the other `laz` series. With `setup` and `checks` it takes
+about 20 minutes (the same series took that long in P0-7). On a quiet
+machine:
+
+```sh
+REF=$LASR_RS_DATA/ref
+TILE=USGS_LPC_CA_NorthCoastRanges_B23_502378.laz
+mkdir -p /dev/shm/lasr-rs-bench
+cp $LASR_RS_DATA/benchmark/$TILE /dev/shm/lasr-rs-bench/input.laz
+PARTS="setup checks p04lasr" spikes/run.sh \
+    /dev/shm/lasr-rs-bench/input.laz $REF/rlib-c16f7aa9 \
+    $REF/src/LAStools-c46290e/bin64 7 \
+    > spikes/results/p1-0-lasr-v0.23.log 2>&1
+python3 spikes/tables.py spikes/results/p1-0-lasr-v0.23.log checks
+python3 spikes/tables.py spikes/results/p1-0-lasr-v0.23.log p04-rates
+python3 spikes/tables.py spikes/results/p1-0-lasr-v0.23.log p04-paired
+```
+
+`p04-rates` then has the lasR rows only; the `laz` rows to compare them
+with are those of P0-7. The ratios of `p04-paired` are taken within each
+round, as in P0-7. The remote figures of P0-6 are not measured again: lasR's
+best time there is that of the `parallel-ept-acquisition` branch, which did
+not move, and the 3,662 s of `d106d8a4` were spent reading one tile at a
+time through GDAL, which v0.23 does not change.
 
 ## P0-6: the remote stack
 

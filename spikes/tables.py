@@ -145,12 +145,14 @@ def t_checks(sections):
         for line in s["lines"]:
             if line.startswith("REFERENCE source="):
                 reference = line
-    print(reference)
-    m = re.search(r"sum_x=(\d+) sum_y=(\d+) sum_z=(\d+)", reference)
-    sums = [int(x) for x in m.groups()]
-    print("exact sums of the coordinates (0.01 x stored):",
-          ", ".join(f"{s // 100}.{s % 100:02d}" for s in sums))
-    print("exact means:", ", ".join(f"{s / 100 / POINTS:.6f}" for s in sums))
+    # A log of the part p04lasr has no laz series, which print the reference.
+    if reference is not None:
+        print(reference)
+        m = re.search(r"sum_x=(\d+) sum_y=(\d+) sum_z=(\d+)", reference)
+        sums = [int(x) for x in m.groups()]
+        print("exact sums of the coordinates (0.01 x stored):",
+              ", ".join(f"{s // 100}.{s % 100:02d}" for s in sums))
+        print("exact means:", ", ".join(f"{s / 100 / POINTS:.6f}" for s in sums))
     # PDAL.
     text = "\n".join(checks["lines"])
     m = re.search(r"PDAL-STATS-BEGIN\n(.*?)\nPDAL-STATS-END", text, re.S)
@@ -193,13 +195,19 @@ LASR_ROWS = [
 
 
 def series(sections, threads):
-    """Results of the laz and lasR series at a thread count, and of laz at 14."""
-    out = {}
+    """Results of the laz and lasR series at a thread count, and of laz at 14.
+    A series that the log does not hold gives nothing: a log of the part
+    p04lasr of run.sh has the lasR series only."""
     if threads == 14:
-        out.update(by_name(one(sections, "P0-4 laz, one thread per online CPU", 14)))
+        labels = ["P0-4 laz, one thread per online CPU"]
     else:
-        out.update(by_name(one(sections, "P0-4 laz", threads)))
-        out.update(by_name(one(sections, "P0-4 lasR", threads)))
+        labels = ["P0-4 laz", "P0-4 lasR"]
+    out = {}
+    for label in labels:
+        found = find(sections, label, threads)
+        assert len(found) <= 1, (label, threads, len(found))
+        if found:
+            out.update(by_name(found[0]))
     return out
 
 
