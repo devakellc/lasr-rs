@@ -8,7 +8,7 @@ run of the corpus in the reference image; see
 They are a faithful record of lasR, never adjusted to the specification. Do
 not edit them by hand.
 
-They take about 4.2 MB: 175 cases, of which 1.8 MB of raster cells, most of
+They take about 4.3 MB: 180 cases, of which 1.8 MB of raster cells, most of
 it the 1 m raster of the `bcts` tiles.
 
 ## Layout
@@ -90,9 +90,12 @@ machine, and a test does not compare them:
 
 - `crs.wkt` and `crs.epsg` of raster headers: GDAL's reading of the file.
   For a GeoTIFF a test compares `crs.horizontal_epsg` and
-  `crs.vertical_epsg`, which are the values of the GeoTIFF keys of the file:
-  key 3072, else key 2048, as the horizontal code, key 4096 as the vertical
-  one, none when the key is absent or holds 32767 (user-defined). A test
+  `crs.vertical_epsg`, which are the codes of the GeoTIFF keys of the file
+  as DM-36 reads them: key 3072 when it holds a code; none when key 3072
+  holds 32767 (user-defined) or key 1024 is 1, for a projection made of
+  user-defined keys whatever key 2048 holds; else key 2048 when it holds a
+  code; key 4096 as the vertical code. A code is a value from 1 to 32766. A
+  test
   reads them from the key directory (TIFF tag 34735) without GDAL; GDAL 3.8
   reports keys 3072 and 4096 as a projected CRS alone unless
   `GTIFF_REPORT_COMPD_CS=YES` is set. For a VRT the two codes are those of

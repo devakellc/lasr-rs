@@ -239,6 +239,31 @@
       ]
     },
     {
+      "id": "crs_geotiff_custom_projection",
+      "file": "tests/corpus/crs_geotiff_custom_projection.json",
+      "handwritten": false,
+      "description": "The synthetic file crs/geotiff_custom_projection.las through summarise, write_las and rasterize: the CRS each one reports or writes.",
+      "covers": "CRS read from user-defined keys on an EPSG geographic base (DM-35, DM-36, V41), written to LAS (IO-26) and to GeoTIFF (IO-56)",
+      "shows": "lasR reads key 3072 only: the projection of user-defined keys on the EPSG geographic CRS 4269 gives epsg 32767 and an empty WKT, as user-defined keys do (V41); lasR copies the three key records into the LAS file and writes no keys into the raster",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V49"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "geotiff_custom_projection.las#header:guid",
+            "geotiff_custom_projection.las#header:file_source_id"
+          ]
+        }
+      ]
+    },
+    {
       "id": "crs_geotiff_geographic",
       "file": "tests/corpus/crs_geotiff_geographic.json",
       "handwritten": false,
@@ -460,6 +485,42 @@
       ]
     },
     {
+      "id": "crs_wkt2_compound_root_code",
+      "file": "tests/corpus/crs_wkt2_compound_root_code.json",
+      "handwritten": false,
+      "description": "The synthetic file crs/wkt2_compound_root_code.las through summarise, write_las and rasterize: the CRS each one reports or writes.",
+      "covers": "a compound WKT 2 with a code on its root only (DM-36, D29, OQ-30), written to LAS (IO-26) and to GeoTIFF (IO-56)",
+      "shows": "lasR reports epsg 7415, as lasr-rs does; GDAL writes the CRS into the raster as user-defined keys (keys 3072 and 4096 hold 32767, key 2048 holds 4289), where IO-56 writes the codes the EPSG table gives its parts, 28992 and 5709 (OQ-30)",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V49"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "wkt2_compound_root_code.las#header:guid",
+            "wkt2_compound_root_code.las#header:file_source_id"
+          ]
+        },
+        {
+          "ids": [
+            "V59"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, since a file of format 1 holds a WKT record only in LAS 1.4, and with it the header size and the offset to the point data",
+          "fields": [
+            "wkt2_compound_root_code.las#header:version",
+            "wkt2_compound_root_code.las#header:header_size",
+            "wkt2_compound_root_code.las#header:offset_to_point_data"
+          ]
+        }
+      ]
+    },
+    {
       "id": "crs_wkt_and_geotiff",
       "file": "tests/corpus/crs_wkt_and_geotiff.json",
       "handwritten": false,
@@ -538,6 +599,114 @@
           "fields": [
             "wkt_and_geotiff_6.las#header:guid",
             "wkt_and_geotiff_6.las#header:file_source_id"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "crs_wkt_bytes_after_nul",
+      "file": "tests/corpus/crs_wkt_bytes_after_nul.json",
+      "handwritten": false,
+      "description": "The synthetic file crs/wkt_bytes_after_nul.las through summarise, write_las and rasterize: the CRS each one reports or writes.",
+      "covers": "a WKT record read up to its first NUL (DM-35), written to LAS (IO-26) and to GeoTIFF (IO-56)",
+      "shows": "lasR takes the record up to its first NUL (strnlen): epsg 26917, the WKT of 26917, and a WKT record of those bytes and one NUL in the LAS file",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V49"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "wkt_bytes_after_nul.las#header:guid",
+            "wkt_bytes_after_nul.las#header:file_source_id"
+          ]
+        },
+        {
+          "ids": [
+            "V59"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, since a file of format 1 holds a WKT record only in LAS 1.4, and with it the header size and the offset to the point data",
+          "fields": [
+            "wkt_bytes_after_nul.las#header:version",
+            "wkt_bytes_after_nul.las#header:header_size",
+            "wkt_bytes_after_nul.las#header:offset_to_point_data"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "crs_wkt_empty_and_geotiff",
+      "file": "tests/corpus/crs_wkt_empty_and_geotiff.json",
+      "handwritten": false,
+      "description": "The synthetic file crs/wkt_empty_and_geotiff.las through summarise, write_las and rasterize: the CRS each one reports or writes.",
+      "covers": "a WKT record of NULs only beside GeoTIFF key records (DM-35, OQ-29), written to LAS (IO-26) and to GeoTIFF (IO-56)",
+      "shows": "lasR takes the empty WKT record for the CRS, which then has neither code nor WKT: epsg 0, an empty WKT, no keys in the raster; it copies the empty WKT record and the key records into the LAS file",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V49"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "wkt_empty_and_geotiff.las#header:guid",
+            "wkt_empty_and_geotiff.las#header:file_source_id"
+          ]
+        },
+        {
+          "ids": [
+            "OQ-29"
+          ],
+          "touches": "the WKT record of 16 NULs that lasR copies beside the key records, where lasr-rs reads the CRS from the keys and writes their records only (IO-23, IO-26)",
+          "fields": [
+            "wkt_empty_and_geotiff.las#records",
+            "wkt_empty_and_geotiff.las#header:number_of_vlrs",
+            "wkt_empty_and_geotiff.las#header:offset_to_point_data"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "crs_wkt_esri_authority",
+      "file": "tests/corpus/crs_wkt_esri_authority.json",
+      "handwritten": false,
+      "description": "The synthetic file crs/wkt_esri_authority.las through summarise, write_las and rasterize: the CRS each one reports or writes.",
+      "covers": "a WKT whose root code is of the ESRI authority (DM-36, D27, V62), written to LAS (IO-26) and to GeoTIFF (IO-56)",
+      "shows": "lasR reports the code of the ESRI authority as the epsg of the summary, 102100 (V62); GDAL writes the CRS into the raster as user-defined keys",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V49"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "wkt_esri_authority.las#header:guid",
+            "wkt_esri_authority.las#header:file_source_id"
+          ]
+        },
+        {
+          "ids": [
+            "V59"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, since a file of format 1 holds a WKT record only in LAS 1.4, and with it the header size and the offset to the point data",
+          "fields": [
+            "wkt_esri_authority.las#header:version",
+            "wkt_esri_authority.las#header:header_size",
+            "wkt_esri_authority.las#header:offset_to_point_data"
           ]
         }
       ]

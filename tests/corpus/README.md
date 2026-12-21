@@ -105,7 +105,7 @@ regenerating changes nothing when nothing changed.
 
 ## What the corpus covers
 
-185 cases: 174 made by lasR and 11 hand-written; 175 have golden files, 10
+190 cases: 179 made by lasR and 11 hand-written; 180 have golden files, 10
 check an error or a crash.
 
 - The reader in its three forms (`reader_*`, `summarise_*`, `query_*`): by
@@ -118,7 +118,11 @@ check an error or a crash.
 - Every LAS version and point format read alone and written to LAS and LAZ
   (`summarise_formats`, `formats_write_*`), extra bytes of every type, read
   and written, with lasR's two fixtures of issue 320 (`extrabytes_*`), the
-  CRS fixtures (`crs_*`) and the defect fixtures (`defect_*`).
+  CRS fixtures (`crs_*`: every kind of CRS record, a projection of
+  user-defined keys on an EPSG geographic base, a WKT record with bytes after
+  its first NUL or with NULs only beside key records, a WKT of the ESRI
+  authority, a compound WKT 2 with a code on its root only) and the defect
+  fixtures (`defect_*`).
 - `info`, `summarise` with and without metrics, every metric function
   (`summarise_all_metrics`, `rasterize_all_metrics`), histograms of negative
   values, `delete_points` (algoname `filter`), `edit_attribute`,

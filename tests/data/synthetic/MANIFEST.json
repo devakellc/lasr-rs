@@ -20,6 +20,10 @@
         "linear_unit": "metre"
       },
       "las_version": "1.4",
+      "lasr_observed": {
+        "points": 50,
+        "note": "lasR reads key 3072 only: epsg 32767 and an empty WKT, as for user-defined keys (spec V41; tests/corpus/crs_geotiff_custom_projection)"
+      },
       "made_by": "generator",
       "offset": [
         500000.0,
@@ -456,6 +460,10 @@
         "linear_unit": "metre"
       },
       "las_version": "1.4",
+      "lasr_observed": {
+        "points": 50,
+        "note": "lasR reports epsg 7415; GDAL writes the CRS into lasR's rasters as user-defined keys (spec OQ-30; tests/corpus/crs_wkt2_compound_root_code)"
+      },
       "made_by": "generator",
       "offset": [
         500000.0,
@@ -566,6 +574,10 @@
         "linear_unit": "metre"
       },
       "las_version": "1.4",
+      "lasr_observed": {
+        "points": 50,
+        "note": "lasR reads the WKT record up to its first NUL: epsg 26917 and the 615 bytes of its WKT (tests/corpus/crs_wkt_bytes_after_nul)"
+      },
       "made_by": "generator",
       "offset": [
         500000.0,
@@ -622,6 +634,10 @@
         "linear_unit": "metre"
       },
       "las_version": "1.4",
+      "lasr_observed": {
+        "points": 50,
+        "note": "lasR takes the empty WKT record for the CRS: epsg 0 and an empty WKT, although the keys give 26917; it copies both records into the LAS files it writes (spec OQ-29; tests/corpus/crs_wkt_empty_and_geotiff)"
+      },
       "made_by": "generator",
       "offset": [
         500000.0,
@@ -678,6 +694,10 @@
         "linear_unit": "metre"
       },
       "las_version": "1.4",
+      "lasr_observed": {
+        "points": 50,
+        "note": "lasR reports the code of the ESRI authority as epsg: 102100 (spec V62; tests/corpus/crs_wkt_esri_authority)"
+      },
       "made_by": "generator",
       "offset": [
         500000.0,

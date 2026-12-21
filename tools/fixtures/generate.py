@@ -1629,6 +1629,31 @@ LASR_OBSERVED = {
                                "other tile, and the 9 points on x = 1100, in "
                                "both declared boxes, are counted twice "
                                "(tests/corpus/summarise_edges_vpc)"},
+    "crs/geotiff_custom_projection.las": {
+        "points": 50,
+        "note": "lasR reads key 3072 only: epsg 32767 and an empty WKT, as "
+                "for user-defined keys (spec V41; tests/corpus/"
+                "crs_geotiff_custom_projection)"},
+    "crs/wkt_bytes_after_nul.las": {
+        "points": 50,
+        "note": "lasR reads the WKT record up to its first NUL: epsg 26917 "
+                "and the 615 bytes of its WKT (tests/corpus/"
+                "crs_wkt_bytes_after_nul)"},
+    "crs/wkt_empty_and_geotiff.las": {
+        "points": 50,
+        "note": "lasR takes the empty WKT record for the CRS: epsg 0 and an "
+                "empty WKT, although the keys give 26917; it copies both "
+                "records into the LAS files it writes (spec OQ-29; "
+                "tests/corpus/crs_wkt_empty_and_geotiff)"},
+    "crs/wkt_esri_authority.las": {
+        "points": 50,
+        "note": "lasR reports the code of the ESRI authority as epsg: 102100 "
+                "(spec V62; tests/corpus/crs_wkt_esri_authority)"},
+    "crs/wkt2_compound_root_code.las": {
+        "points": 50,
+        "note": "lasR reports epsg 7415; GDAL writes the CRS into lasR's "
+                "rasters as user-defined keys (spec OQ-30; tests/corpus/"
+                "crs_wkt2_compound_root_code)"},
     "pdrf6/dataset.las": {"points": 3002},
     "pdrf6/dataset.laz": {"points": 3002},
     "pdrf6/dataset.copc.laz": {"points": 3002},
