@@ -187,7 +187,22 @@ type, a scale, an offset and a description. The value of an attribute is
   v0.23 lasR skips them when it reads (lasR issue 320) and writes neither
   the descriptors nor the bytes; until then it aborted (V43, D26). No-data
   values are not interpreted. An unsigned 64-bit value is read as `u64`
-  (lasR reads it as signed, V46).
+  (lasR reads it as signed, V46). As in lasR, the descriptors are those of
+  the extra-bytes records, several read one after the other, else, when no
+  variable-length record holds any, those of an extended record; they
+  follow one another from the first extra byte, each of the size LASzip
+  gives it (`LASattribute::get_size`): the options byte for type 0, two or
+  three elements of the type for 11 to 30, and the same rule for the
+  reserved types above 30, which are carried as opaque bytes too. A
+  descriptor of type 0 of no byte describes nothing and is left out with a
+  warning. A typed attribute that the records do not hold whole is kept and
+  reads as 0, as in lasR (IO-24, `malformed_extrabytes.las`); the bytes after
+  the last descriptor that the records hold whole are bytes that no
+  descriptor covers. An opaque attribute takes the name of its descriptor;
+  bytes that no descriptor covers take the name `extrabytes_<k>`, `k` their
+  first byte among the extra bytes, made unique with underscores. A typed
+  descriptor whose name is taken or whose scale makes no value is proposed
+  in OQ-32 and OQ-33.
 - **DM-4.** Wave packet fields are not read. A file of format 4, 5, 9 or 10 is
   read as format 1, 3, 6 or 8, as in lasR.
 - **DM-5.** lasR's aliases (appendix A) are accepted in conditions and in
@@ -760,7 +775,8 @@ its logs (IO-4).
 
 - **IO-22.** Read LAS 1.0 to 1.4, point formats 0 to 10 (wave packets dropped,
   DM-4). LAS 1.5 is refused with a message that names the file and says that
-  LAS 1.5 is not supported (V20, D14).
+  LAS 1.5 is not supported (V20, D14). Another version, and a point format
+  above 10, are refused with a message that names them (proposed, OQ-35).
 - **IO-23.** Records of the input are passed to the output unchanged and in
   their order, except: the records the writer rebuilds (LASzip, COPC,
   projection, extra bytes), each of which takes the place of the record of
@@ -793,11 +809,27 @@ its logs (IO-4).
   - the extra-bytes record is malformed or describes bytes the point records
     do not have (lasR issue 117);
   - the header counts more variable length records than are present, or a
-    GeoTIFF key directory counts more keys than it holds.
+    GeoTIFF key directory counts more keys than it holds;
+  - as LASlib tolerates them: a variable-length record whose payload runs
+    past the start of the point data, cut there; a header of LAS 1.3
+    shorter than 235 bytes, read without a start of waveform data;
+    extra-bytes records that are not a whole number of descriptors, whose
+    bytes after the last whole one are ignored.
 
-  A count larger than what the file holds, and a truncated last record, are
-  errors, as in lasR. A file that cannot be read safely is an error, never a
-  crash.
+  The records a file holds, for the first two, are the complete records
+  between the point data and the extended records or the waveform data,
+  when the header places these after the point data in the file, else the
+  end of the file. A count larger than the complete records before the end
+  of the file, and a truncated last record, are errors, as in lasR. So are
+  a header that contradicts itself or the file (an offset to the point data
+  below the header size or beyond the file, a header size below 227 bytes,
+  or below 375 in LAS 1.4), and, proposed: a scale of 0 or not finite, or
+  an offset not finite (OQ-33), and a point record length shorter than its
+  format needs (OQ-34). Extended records are listed when they are needed
+  (IO-33): a header that counts more extended records than the file holds,
+  or whose extended records run past its end, is an error then, where
+  LASlib fails when it opens the file. A file that cannot be read safely is
+  an error, never a crash.
 - **IO-25.** Output format and version follow lasR (`LASio.cpp`, `api.cpp`),
   with the changes below.
   - `version` is lasR's minor version, an integer from 0 to 4 (LAS 1.0 to
@@ -945,7 +977,12 @@ its logs (IO-4).
   setting). One more request is allowed when the header says the records
   extend further. Extended records, the LAZ chunk table and COPC hierarchy
   pages are fetched when a read needs them, never when the catalog is built,
-  unless the WKT record is an extended record.
+  unless the WKT record may be an extended record: the file has extended
+  records and no variable-length record holds a WKT that gives the CRS
+  (DM-35), so that only the extended records can say. Listing them reads
+  their headers, with one request for those that lie within 64 KiB of each
+  other, and the payloads of those that hold a CRS or extra-bytes
+  descriptors (DM-3); a writer reads the others (IO-23).
 - **IO-34.** The read units are the octree nodes. A node is selected when its
   cube touches the region asked for (a closed test) and its depth is at most
   the depth limit. Each node is one LAZ chunk with its own point count,
@@ -2137,6 +2174,10 @@ they stay cheap:
 | OQ-29 | A WKT record that holds nothing before its first NUL, beside GeoTIFF key records. lasR takes the empty record for the CRS, which then has neither code nor WKT: `summarise` reports `epsg` 0 and an empty WKT, its raster gets no keys, and `write_las` copies the empty record beside the key records (`crs_wkt_empty_and_geotiff`, whose keys give 26917). Options: (a) as lasR: such a record is a CRS without code or WKT, and the key records give nothing; (b) the record gives way to the key records, as DM-35 proposes and `lasr-core` does: the CRS of the keys, written as those records (IO-26), the empty record not written, since a writer rebuilds the projection records (IO-23); a deviation row then records lasR's behaviour. Recommendation: (b): the keys hold the CRS the file declares, and an empty record declares nothing Answered on 2026-12-21 (D30): (b), with V64 | Answered |
 | OQ-30 | The GeoTIFF keys of a compound CRS read as a WKT whose root carries a code of the EPSG table and whose parts carry none. With D29 its parts have the codes of the table, so IO-56 writes its second form: keys 3072 and 4096 with those codes (28992 and 5709 for `crs_wkt2_compound_root_code`). lasR has GDAL write the keys, and GDAL, which finds no code on the parts, writes user-defined keys: 3072 and 4096 hold 32767 and 2048 the code of the geographic base (4289). Options: (a) IO-56 as written, with the codes of D29, and a deviation row; (b) the form of IO-56 for a CRS without part codes, the WKT in `<name>.tif.aux.xml` and no keys, as lasR's reading of the WKT gives none. Recommendation: (a): the keys then name the CRS the source declares, which a reader of the raster can use Answered on 2026-12-21 (D31): (a), with V65 | Answered |
 | OQ-31 | Proxies that `ureq` 3.6 cannot use. Through an HTTP proxy it requests an `http` URL in a `CONNECT` tunnel to its port, 80 by default, never in absolute form (`GET http://host/path`); a proxy configured to allow `CONNECT` to port 443 only, as many are, refuses it, and the request fails as final (IO-16). SOCKS proxies need its feature `socks-proxy`, outside QR-12; lasr-rs refuses them with an error that names the variable. Options when a deployment needs either: (a) requests in absolute form for `http` URLs, which `ureq` 3.6 does not offer, so a transport of lasr-rs's own through the `unversioned` API; (b) the feature `socks-proxy`, a change of QR-12; (c) neither, and the user reaches `http` data through an `https` URL or without proxy. Recommendation: (c) until a deployment asks | When a deployment needs it |
+| OQ-32 | Extra-bytes attributes whose name is taken. lasR adds every typed descriptor to its schema under its own name, and its accessors find the first attribute of a name (`PointSchema.cpp`): two descriptors of one name give both columns the values of the second, those of the first lost; one named as a canonical attribute writes its values into it (`Intensity` reads 7 everywhere); one named as a flag of the format loses its values to the flag (`Withheld`). Run in the reference image on files made from the fixtures (`crates/lasr-io/tests/las/defects.rs`). Options: (a) as lasR; (b) as built in P1-2: the first attribute of a name is read; a later one, one named as a canonical attribute or a flag of the format, and one without a name are carried as opaque bytes with their descriptor (DM-3), under the name `extrabytes_<k>` of the bytes no descriptor covers, with a warning that names them, so that a written file keeps them; (c) refuse the file. Recommendation: (b): no value is lost, and the warning says where it went | Phase 2a (P1-4 writes them) |
+| OQ-33 | Scales that make no value. A header whose scale is 0: LASlib warns ("x scale factor is zero") and lasR reads every coordinate as the offset; an extra-bytes descriptor of type 1 to 10 whose option bit 3 gives a scale of 0: lasR reads every value as the offset. DM-13 and DM-14 divide by the scale, and `lasr-core` refuses one of 0. Options: (a) as lasR; (b) as built in P1-2: a scale of 0 or not finite, or an offset not finite, in the header is an error that names the field; in a descriptor, the attribute is carried as opaque bytes with its descriptor, with a warning. Recommendation: (b): the values of the file are not replaced by a constant | Phase 2a |
+| OQ-34 | A point record length shorter than the point format needs. LASlib warns ("point size 27 too small by 1 bytes for point type 1. assuming point_size of 28") and reads records of the size of the format: every point after the first is read from the wrong bytes, and a file of format 1 whose records are 20 bytes long fails after 71 of its 100 points ("end-of-file"), both run in the reference image. Options: (a) as lasR; (b) as built in P1-2: an error that names the length and the format. Recommendation: (b) | Phase 2a |
+| OQ-35 | LAS versions other than 1.0 to 1.5. LASlib warns ("unknown version 1.6") and reads the header of a later version as LAS 1.5: a header of 375 bytes is then refused ("header_size should at least be 393"), one of 393 read. Options: (a) as LASlib; (b) as built in P1-2: refused as LAS 1.5 is (IO-22), with a message that names the version, and so is a major version other than 1. Recommendation: (b): no such version exists, and D14 refuses 1.5 | Phase 2a |
 
 ## 15. References
 
@@ -2546,3 +2587,28 @@ server that injects faults, and an independent review. The changes:
   `lasr-io` build the TLS provider for their server whatever the features.
 - The closing paragraph of 5.2 lists what P1-5 learned of `ureq`'s defaults,
   which `docs/benchmarks.md` records after P0-6's table.
+
+P1-2 part 1, the reader of uncompressed LAS files, read every LAS fixture
+against what PDAL and lasR read from it, and the corpus cases of its row
+against their golden files. The changes:
+
+- DM-3 says, as lasR reads them, where the extra-bytes descriptors come
+  from (several records one after the other, else an extended record), the
+  size of a descriptor of type 0 and above 10, that a typed attribute the
+  records do not hold whole is kept and reads as 0, and how opaque
+  attributes are named. OQ-32 and OQ-33 ask what a taken name and a scale
+  of 0 do; as built, the bytes are carried unread with their descriptor,
+  where lasR loses or replaces the values.
+- IO-24 lists the defects LASlib tolerates besides those of draft 5, says
+  which records a file holds, and which headers are errors; OQ-33 and OQ-34
+  propose that a header scale of 0 and a record length too short for the
+  format are errors, where lasR reads constants or misaligned records.
+  IO-22 refuses the other versions as it refuses LAS 1.5 (OQ-35).
+- IO-33 says when building the catalog lists the extended records of a
+  file: whenever no variable-length record holds a WKT, since only then
+  can the WKT record be an extended one (DM-35, D32).
+- 21 cases of the corpus whose golden point clouds show V15, V28 or V29 did
+  not name them in their deviations (the 17 `crs_*` cases,
+  `defect_header_bounds_stale`, `extrabytes_all_types`,
+  `extrabytes_all_types_write`, `summarise_extrabytes_conditions`); they do
+  now (VF-3).
