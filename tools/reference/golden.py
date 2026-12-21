@@ -417,22 +417,29 @@ def raster(path: Path, target: Path, out_dir: Path) -> list:
 
 
 def keys_codes(keys: dict) -> dict:
-    """The horizontal and vertical EPSG codes of GeoTIFF keys (their short
-    values), as DM-36 reads them. The horizontal code: key 3072 when it holds
-    a code; none when key 3072 holds 32767 (user-defined) or key 1024 is 1,
-    for a projection of user-defined keys, whatever key 2048 says; else key
-    2048 when it holds a code. The vertical code: key 4096. A code is a value
-    from 1 to 32766."""
+    """The code and the horizontal and vertical EPSG codes of GeoTIFF keys
+    (their short values), as DM-36 reads them; a code is a value from 1 to
+    32766. The code: key 3072 when it holds a code; none when key 3072 holds
+    another value than 0 (32767, user-defined, or a private value) or key
+    1024 is 1, for a projection of user-defined keys whatever key 2048 says;
+    else key 2048 when it holds a code. The horizontal code is that code, or
+    for a compound code of the table the code of its horizontal part. The
+    vertical code: key 4096, else that of the vertical part of a compound
+    code."""
     def code(key):
         v = keys.get(key)
         return v if v is not None and 1 <= v <= 32766 else None
     if code(3072) is not None:
         horizontal = code(3072)
-    elif keys.get(3072) == 32767 or keys.get(1024) == 1:
+    elif keys.get(3072, 0) != 0 or keys.get(1024) == 1:
         horizontal = None
     else:
         horizontal = code(2048)
-    return {"horizontal_epsg": horizontal, "vertical_epsg": code(4096)}
+    vertical = code(4096)
+    parts = TABLE_COMPOUND_PARTS.get(horizontal)
+    return {"code": horizontal, "vertical_key": vertical,
+            "horizontal_epsg": parts[0] if parts else horizontal,
+            "vertical_epsg": vertical or (parts[1] if parts else None)}
 
 
 def geokey_codes(path: Path) -> dict:
@@ -466,7 +473,9 @@ def geokey_codes(path: Path) -> dict:
             key, location, _, value = values[4 + 4 * i : 8 + 4 * i]
             if location == 0:
                 keys[key] = value
-    return keys_codes(keys)
+    codes = keys_codes(keys)
+    return {"horizontal_epsg": codes["horizontal_epsg"],
+            "vertical_epsg": codes["vertical_epsg"]}
 
 
 def epsg_code(srs, node):
@@ -489,8 +498,10 @@ def horizontal_vertical(srs) -> dict:
         return epsg_code(srs, node)
 
     if srs.IsCompound():
-        # The parts from GDAL's PROJJSON: GetAuthorityCode("PROJCS") gives the
-        # code of the base geographic CRS when the projected part has none.
+        # The parts from GDAL's PROJJSON. GetAuthorityCode("PROJCS") gives
+        # nothing for a projected part without a code, and the fallback to
+        # GetAuthorityCode("GEOGCS") then took the code of its geographic
+        # base (4289 for the projected part of EPSG:7415).
         def part(node):
             ident = node.get("id") or (node.get("ids") or [{}])[0]
             if ident.get("authority") != "EPSG":
@@ -522,26 +533,30 @@ def las_crs(path: Path) -> dict:
         if pos + 54 > h["offset_to_point_data"]:
             break  # a header that counts more records than it holds (IO-24)
         user, rid, length = struct.unpack_from("<16sHH", data, pos + 2)
-        records.append((text(user), rid, data[pos + 54 : pos + 54 + length]))
+        records.append((text(user), rid, data[pos + 54 : pos + 54 + length], False))
         pos += 54 + length
     pos = h.get("start_of_first_evlr", 0)
     for _ in range(h.get("number_of_evlrs", 0)):
         if pos + 60 > len(data):
             break
         user, rid, length = struct.unpack_from("<16sHQ", data, pos + 2)
-        records.append((text(user), rid, data[pos + 60 : pos + 60 + length]))
+        records.append((text(user), rid, data[pos + 60 : pos + 60 + length], True))
         pos += 60 + length
-    # The WKT record up to its first NUL, as lasR takes it; one that holds
-    # nothing else gives way to the key records (proposed, OQ-29).
+    has_keys = any(u == "LASF_Projection" and r == 34735 for u, r, _, _ in records)
+    # The first WKT record, ordinary before extended, that holds something
+    # before its first NUL, taken up to it as lasR takes it (D30, D32).
     empty_wkt = False
-    for user, rid, payload in records:
-        if user == "LASF_Projection" and rid == 2112:
-            wkt = payload.split(b"\0", 1)[0]
-            if wkt.strip():
-                return {"wkt": wkt.decode("utf-8")}
-            empty_wkt = True
-            break
-    for user, rid, payload in records:
+    for extended in (False, True):
+        for user, rid, payload, ext in records:
+            if user == "LASF_Projection" and rid == 2112 and ext == extended:
+                wkt = payload.split(b"\0", 1)[0]
+                if wkt.strip():
+                    crs = {"wkt": wkt.decode("utf-8")}
+                    if extended and has_keys:
+                        crs["extended_beside_keys"] = True  # V66
+                    return crs
+                empty_wkt = True
+    for user, rid, payload, _ in records:
         if user == "LASF_Projection" and rid == 34735 and len(payload) >= 8:
             n = struct.unpack_from("<H", payload, 6)[0]
             keys = {}
@@ -654,8 +669,8 @@ def expected_crs(crs: dict) -> dict:
         codes = keys_codes(crs["keys"])
         out["horizontal"] = codes["horizontal_epsg"]
         out["vertical"] = codes["vertical_epsg"]
-        out["epsg"] = out["horizontal"] or 0
-        out["wkt"] = table_wkt(out["horizontal"], out["vertical"])
+        out["epsg"] = codes["code"] or 0
+        out["wkt"] = table_wkt(codes["code"], codes["vertical_key"])
     elif "codes" in crs:
         out["epsg"] = out["horizontal"] = crs["codes"].get("horizontal")
         out["vertical"] = crs["codes"].get("vertical")
@@ -679,12 +694,14 @@ def crs_cause(crs: dict, what: str) -> str:
     """The deviation that explains a difference of CRS; fails on another."""
     keys = crs.get("keys", {})
     if crs.get("empty_wkt"):
-        return "OQ-29"  # lasR takes the empty WKT record for the CRS
+        return "V64"  # lasR takes the empty WKT record for the CRS
+    if crs.get("extended_beside_keys"):
+        return "V66"  # lasR takes the keys before a WKT in an extended record
     if "wkt" in crs and what == "epsg" and other_authority(crs["wkt"]):
         return "V62"  # lasR reports the code of another authority
     if "wkt" in crs and what in ("horizontal", "vertical") and \
             expected_crs(crs)["epsg"] in TABLE_COMPOUND_PARTS:
-        return "OQ-30"  # part codes from the table; GDAL writes user-defined keys
+        return "V65"  # part codes from the table; GDAL writes user-defined keys
     horizontal = [v for k, v in keys.items() if k in (3072, 2048)]
     if keys.get(3072) == 32767 or (horizontal and all(v == 32767 for v in horizontal)):
         return "V41"  # user-defined keys: lasR reports key 3072, 32767
@@ -740,7 +757,7 @@ def crs_deviations(case: dict, target: Path) -> list:
             touches = {
                 "V30": "crs.wkt of the summary: GDAL's WKT made from the code"
                        " in lasR, empty by ST-3",
-                "OQ-29": "crs.wkt of the summary: empty in lasR, which takes"
+                "V64": "crs.wkt of the summary: empty in lasR, which takes"
                          " the empty WKT record for the CRS; the WKT of the"
                          " EPSG table for the code of the keys by ST-3",
             }.get(cause, "crs.wkt of the summary: empty in lasR, which reads"

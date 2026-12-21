@@ -220,6 +220,10 @@
       "size": 2451,
       "sha256": "67ff6c74a648798c882257653161ff65b867379db64f557488ed8af69bda5c8a"
     },
+    "@TESTDATA@/synthetic/crs/wkt_evlr_and_geotiff.las": {
+      "size": 2545,
+      "sha256": "4f2e44051164abda6fd1c1d735b83307b5eca42326a67c9d9e5b885182e52426"
+    },
     "@TESTDATA@/synthetic/crs/wkt_vlr.las": {
       "size": 2445,
       "sha256": "59ba3a793f75cc788f2472283aad2d32307aeef056b25dfdccb420b427993b36"
@@ -975,7 +979,7 @@
         },
         {
           "ids": [
-            "OQ-30"
+            "V65"
           ],
           "touches": "the horizontal code of the CRS of wkt2_compound_root_code.tif: none in lasR, 28992 by IO-56",
           "fields": [
@@ -985,7 +989,7 @@
         },
         {
           "ids": [
-            "OQ-30"
+            "V65"
           ],
           "touches": "the vertical code of the CRS of wkt2_compound_root_code.tif: none in lasR, 5709 by IO-56",
           "fields": [
@@ -1137,7 +1141,7 @@
         },
         {
           "ids": [
-            "OQ-29"
+            "V64"
           ],
           "touches": "the WKT record of 16 NULs that lasR copies beside the key records, where lasr-rs reads the CRS from the keys and writes their records only (IO-23, IO-26)",
           "fields": [
@@ -1148,7 +1152,7 @@
         },
         {
           "ids": [
-            "OQ-29"
+            "V64"
           ],
           "touches": "crs.epsg of the summary: 0 in lasR, 26917 by ST-3",
           "fields": [
@@ -1158,7 +1162,7 @@
         },
         {
           "ids": [
-            "OQ-29"
+            "V64"
           ],
           "touches": "crs.wkt of the summary: empty in lasR, which takes the empty WKT record for the CRS; the WKT of the EPSG table for the code of the keys by ST-3",
           "fields": [
@@ -1168,7 +1172,7 @@
         },
         {
           "ids": [
-            "OQ-29"
+            "V64"
           ],
           "touches": "the horizontal code of the CRS of wkt_empty_and_geotiff.tif: none in lasR, 26917 by IO-56",
           "fields": [
@@ -1265,6 +1269,73 @@
         "wkt_evlr.las",
         "wkt_evlr.tif.json",
         "wkt_evlr.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "crs_wkt_evlr_and_geotiff": {
+      "description": "The synthetic file crs/wkt_evlr_and_geotiff.las through summarise, write_las and rasterize: the CRS each one reports or writes.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V49"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "wkt_evlr_and_geotiff.las#header:guid",
+            "wkt_evlr_and_geotiff.las#header:file_source_id"
+          ]
+        },
+        {
+          "ids": [
+            "V66"
+          ],
+          "touches": "the CRS lasR writes, the key records of the source and GDAL's WKT of 32617, where lasr-rs writes the WKT record of 26917 alone",
+          "fields": [
+            "wkt_evlr_and_geotiff.las#records",
+            "wkt_evlr_and_geotiff.las#header:number_of_vlrs",
+            "wkt_evlr_and_geotiff.las#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V59"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, since a file of format 1 holds a WKT record only in LAS 1.4, and with it the header size and the offset to the point data",
+          "fields": [
+            "wkt_evlr_and_geotiff.las#header:version",
+            "wkt_evlr_and_geotiff.las#header:header_size",
+            "wkt_evlr_and_geotiff.las#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V66"
+          ],
+          "touches": "crs.epsg of the summary: 32617 in lasR, 26917 by ST-3",
+          "fields": [
+            "/0/summary/crs/epsg"
+          ],
+          "derived": true
+        },
+        {
+          "ids": [
+            "V66"
+          ],
+          "touches": "the horizontal code of the CRS of wkt_evlr_and_geotiff.tif: 32617 in lasR, 26917 by IO-56",
+          "fields": [
+            "wkt_evlr_and_geotiff.tif#header:crs.horizontal_epsg"
+          ],
+          "derived": true
+        }
+      ],
+      "files": [
+        "result.json",
+        "wkt_evlr_and_geotiff.las.json",
+        "wkt_evlr_and_geotiff.las",
+        "wkt_evlr_and_geotiff.tif.json",
+        "wkt_evlr_and_geotiff.tif.f32"
       ],
       "reference_only": [],
       "other_outputs": []

@@ -462,7 +462,7 @@
       "las_version": "1.4",
       "lasr_observed": {
         "points": 50,
-        "note": "lasR reports epsg 7415; GDAL writes the CRS into lasR's rasters as user-defined keys (spec OQ-30; tests/corpus/crs_wkt2_compound_root_code)"
+        "note": "lasR reports epsg 7415; GDAL writes the CRS into lasR's rasters as user-defined keys (spec V65; tests/corpus/crs_wkt2_compound_root_code)"
       },
       "made_by": "generator",
       "offset": [
@@ -636,7 +636,7 @@
       "las_version": "1.4",
       "lasr_observed": {
         "points": 50,
-        "note": "lasR takes the empty WKT record for the CRS: epsg 0 and an empty WKT, although the keys give 26917; it copies both records into the LAS files it writes (spec OQ-29; tests/corpus/crs_wkt_empty_and_geotiff)"
+        "note": "lasR takes the empty WKT record for the CRS: epsg 0 and an empty WKT, although the keys give 26917; it copies both records into the LAS files it writes (spec V64; tests/corpus/crs_wkt_empty_and_geotiff)"
       },
       "made_by": "generator",
       "offset": [
@@ -792,6 +792,66 @@
       ],
       "sha256": "67ff6c74a648798c882257653161ff65b867379db64f557488ed8af69bda5c8a",
       "size": 2451
+    },
+    "crs/wkt_evlr_and_geotiff.las": {
+      "bounds": [
+        499991.08,
+        4399990.91,
+        -41.25,
+        500009.39,
+        4400009.64,
+        196.32
+      ],
+      "crs": {
+        "record": "wkt-evlr",
+        "root": 26917,
+        "horizontal": 26917,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.4",
+      "lasr_observed": {
+        "points": 50,
+        "note": "lasR takes the keys, epsg 32617 with GDAL's WKT of 32617, and reads the WKT of the extended record only when the keys and the ordinary records give no valid CRS; its LAS files hold the keys and that WKT, not the extended record (spec V66; tests/corpus/crs_wkt_evlr_and_geotiff)"
+      },
+      "made_by": "generator",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 50,
+        "bounds": [
+          499991.08,
+          4399990.91,
+          -41.25,
+          500009.39,
+          4400009.64,
+          196.32
+        ],
+        "crs": {
+          "type": "ProjectedCRS",
+          "horizontal": 26917,
+          "vertical": null
+        }
+      },
+      "point_count": 50,
+      "point_format": 1,
+      "purpose": "LAS 1.4, format 1, 50 points identical in every file of crs/. GeoTIFF keys of EPSG:32617 in variable length records and the WKT 1 of EPSG:26917 in an extended record, with the WKT bit set: the WKT record wins wherever it sits (DM-35, D32), where lasR takes the keys",
+      "requirements": [
+        "DM-35",
+        "DM-36",
+        "IO-26",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "4f2e44051164abda6fd1c1d735b83307b5eca42326a67c9d9e5b885182e52426",
+      "size": 2545
     },
     "crs/wkt_vlr.las": {
       "bounds": [

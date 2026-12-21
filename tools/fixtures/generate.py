@@ -1000,11 +1000,24 @@ def make_crs(fx):
          "table (D29)",
          {"record": "wkt-vlr", "root": 7415, "horizontal": 28992,
           "vertical": 5709, "linear_unit": "metre"}, []),
+        ("wkt_evlr_and_geotiff.las",
+         geokeys({GT_MODEL_TYPE: 1, GT_RASTER_TYPE: 1,
+                  PROJECTED_CS_TYPE: 32617, PROJ_LINEAR_UNITS: 9001}),
+         [wkt_record(WKT1_26917)], True,
+         "GeoTIFF keys of EPSG:32617 in variable length records and the WKT 1 "
+         "of EPSG:26917 in an extended record, with the WKT bit set: the WKT "
+         "record wins wherever it sits (DM-35, D32), where lasR takes the "
+         "keys",
+         {"record": "wkt-evlr", "root": 26917, "horizontal": 26917,
+          "vertical": None, "linear_unit": "metre"}, ["IO-26"]),
     ]
     for name, vlrs, evlrs, wkt_bit, purpose, crs, extra_req in variants:
         if crs and crs["record"].startswith("wkt"):
-            # Up to the first NUL, as lasR reads the record (DM-35).
-            wkt = (vlrs + evlrs)[0][2].split(b"\0", 1)[0].decode("utf-8")
+            # The first WKT record, ordinary before extended, up to its
+            # first NUL, as DM-35 reads it.
+            wkt = next(r[2] for r in vlrs + evlrs if r[1] == 2112
+                       and r[2].split(b"\0", 1)[0].strip())
+            wkt = wkt.split(b"\0", 1)[0].decode("utf-8")
             codes = wkt_codes(wkt)
             assert all(codes[k] == crs[k] for k in codes), (name, codes)
         data, facts = build_las((1, 4), 1, pts, CRS_SCALE, CRS_OFFSET,
@@ -1643,7 +1656,7 @@ LASR_OBSERVED = {
         "points": 50,
         "note": "lasR takes the empty WKT record for the CRS: epsg 0 and an "
                 "empty WKT, although the keys give 26917; it copies both "
-                "records into the LAS files it writes (spec OQ-29; "
+                "records into the LAS files it writes (spec V64; "
                 "tests/corpus/crs_wkt_empty_and_geotiff)"},
     "crs/wkt_esri_authority.las": {
         "points": 50,
@@ -1652,8 +1665,15 @@ LASR_OBSERVED = {
     "crs/wkt2_compound_root_code.las": {
         "points": 50,
         "note": "lasR reports epsg 7415; GDAL writes the CRS into lasR's "
-                "rasters as user-defined keys (spec OQ-30; tests/corpus/"
+                "rasters as user-defined keys (spec V65; tests/corpus/"
                 "crs_wkt2_compound_root_code)"},
+    "crs/wkt_evlr_and_geotiff.las": {
+        "points": 50,
+        "note": "lasR takes the keys, epsg 32617 with GDAL's WKT of 32617, "
+                "and reads the WKT of the extended record only when the keys "
+                "and the ordinary records give no valid CRS; its LAS files "
+                "hold the keys and that WKT, not the extended record (spec "
+                "V66; tests/corpus/crs_wkt_evlr_and_geotiff)"},
     "pdrf6/dataset.las": {"points": 3002},
     "pdrf6/dataset.laz": {"points": 3002},
     "pdrf6/dataset.copc.laz": {"points": 3002},
