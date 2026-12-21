@@ -632,6 +632,22 @@ scale 0.01, for example) is refused although it qualifies. Realistic offsets
 are not affected, and the result is never wrong. The engine's version of the
 test (work package P1-1) scales with the offset.
 
+**Note of 2026-12-21, work package P1-1.** The engine's integer cell
+(`crates/lasr-core/src/grid/integer.rs`, spec DM-16) keeps the bound E of
+this section and drops the two tests that came before it: the resolution
+within one ulp of `fl(k × s)`, and each edge within 4 ulps of
+`fl(offset + fl(s × n))`. E already holds the distance of the resolution
+(`d_r`) and of the edges (`d_e`), and its rounding term grows with the
+offset through D; the separate edge test grew with the edge only. On this
+tile it refused the 0.1 m and 0.7 m grids at offsets of 9e6, −9e6, 5e6 and
+2e7 at scale 0.01, which the bound accepts and which give lasR's cell on
+every line and edge (the test `offsets_far_from_the_data_are_accepted`). The
+refusals now name the term of E that fails (`NotWholeUnits`,
+`EdgeNotOnUnit`) only when rounding cannot explain it, else `ErrorBound`.
+The engine's tests give the accepted and refused grids of the table
+`p05-grids` with the same reasons. The text above stays the record of
+phase 0.
+
 **QR-2: 1.5 times faster when decoding Z and classification only.**
 
 - Decoding alone, per chunk: met at 1, 4, 14 and 16 threads (medians 1.56
