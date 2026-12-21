@@ -10,7 +10,8 @@ golden.py:
 For each raster case of CASES, it computes the raster the specification
 asks for from the input points, on the grid of lasR's raster: one grid for
 the whole raster (DM-28, DM-29, DM-32), the metrics of FX-11, the mask of
-DM-31 for circles, a VRT that lists the file of every chunk (IO-58). It
+DM-31 for circles, unless the disc holds the box it is clipped to, which is
+then that box (DM-19), a VRT that lists the file of every chunk (IO-58). It
 compares that raster with lasR's (the file in /runs/<id>/out) and writes the
 cells that differ, per band, to tests/corpus/cells/<id>.json:
 
@@ -74,9 +75,6 @@ CASES = {
         "example_sparse.tif", [TESTDATA / "lasr" / "Example.las"],
         {"count": [], "z_mean": [], "z_sd": [], "z_cv": [], "z_skew": MOMENT,
          "z_kurt": MOMENT, "z_median": [], "z_mode": MODE}, "grid"),
-    "rasterize_circle_edge": (
-        "megaplot_circle_edge.tif", [DATA / "lasr" / "Megaplot.las"],
-        {"z_mean": ["V16"]}, ("circle", 684770.0, 5017900.0, 15.0, 10.0)),
     "rasterize_vrt_empty": ("bcts_high.vrt", BCTS, {"max": ["V34"]}, "vrt"),
     # Merged rasters where the specification and lasR agree.
     "rasterize_streaming_metrics": (
@@ -94,7 +92,39 @@ CASES = {
     "rasterize_negative": (
         "negative_1m.tif", [TESTDATA / "synthetic" / "edges" / "negative.las"],
         {"max": [], "count": []}, "grid"),
+    # Circles: one that crosses the box of the file (V16 until lasR v0.23),
+    # one whose disc holds that box.
+    "rasterize_circle_edge": (
+        "megaplot_circle_edge.tif", [DATA / "lasr" / "Megaplot.las"],
+        {"z_mean": []}, ("circle", 684770.0, 5017900.0, 15.0, 10.0)),
+    "rasterize_circle_covering": (
+        "megaplot_circle_covering.tif", [DATA / "lasr" / "Megaplot.las"],
+        {"z_mean": []}, ("circle", 684880.0, 5017890.0, 163.5, 10.0)),
 }
+
+
+def catalog_box(paths: list) -> tuple:
+    """xmin, ymin, xmax, ymax of the header bounds of the files."""
+    boxes = []
+    for path in paths:
+        with open(path, "rb") as f:
+            b = golden.las_header(f.read(375))["bounds"]
+        boxes.append((b[0], b[1], b[3], b[4]))
+    return (min(b[0] for b in boxes), min(b[1] for b in boxes),
+            max(b[2] for b in boxes), max(b[3] for b in boxes))
+
+
+def holds_clipped_box(circle, box) -> bool:
+    """DM-19, as lasR since v0.23 (issue 147): whether the four corners of
+    the box of the circle clipped to the catalog box lie strictly inside the
+    circle (lasR's Circle::contains)."""
+    _, xc, yc, radius, _ = circle
+    x0, y0 = max(xc - radius, box[0]), max(yc - radius, box[1])
+    x1, y1 = min(xc + radius, box[2]), min(yc + radius, box[3])
+    if not (x0 < x1 and y0 < y1):
+        return False
+    return all((x - xc) ** 2 + (y - yc) ** 2 < radius ** 2
+               for x in (x0, x1) for y in (y0, y1))
 
 
 def points(paths: list, scratch: Path) -> dict:
@@ -230,7 +260,8 @@ def expected_grid(gt, shape, bands: list, pts: dict, circle=None) -> list:
     out = [compute(b, row * w + col, sub, w * h).reshape(h, w) for b in bands]
     if circle:
         # DM-31: the window of the whole circle, without buffer cells and
-        # without the catalog; cells outside the catalog are not written.
+        # without the catalog; the grid of DM-27 holds the box of the whole
+        # circle, so cells outside the catalog are no-data.
         _, xc, yc, radius, _ = circle
         wx0 = golden_align(xc - radius, r)
         wy1 = golden_align(yc + radius, r, upper=True)
@@ -288,6 +319,8 @@ def case_cells(case_id: str, spec, runs: Path, scratch: Path) -> list:
     else:
         pts = points(inputs, scratch)
         circle = rule if isinstance(rule, tuple) else None
+        if circle and holds_clipped_box(circle, catalog_box(inputs)):
+            circle = None  # the clipped box, a rectangle: no mask (DM-19)
         mine = expected_grid(gt, shape, list(bands), pts, circle)
     entries = []
     for (band, ids), m, g in zip(bands.items(), mine, gold):

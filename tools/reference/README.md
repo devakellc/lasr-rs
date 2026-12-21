@@ -24,7 +24,7 @@ and the golden files in [tests/golden/README.md](../../tests/golden/README.md).
 
 ## The image
 
-`lasr-rs-reference:d106d8a4`, for `linux/amd64` only (so that lasR's
+`lasr-rs-reference:c16f7aa9`, for `linux/amd64` only (so that lasR's
 floating-point results do not depend on the machine that builds it), built
 from `ubuntu:24.04` pinned by digest, with every Ubuntu package taken from
 the archive snapshot `20261201T000000Z`. The snapshot is served over HTTPS
@@ -35,7 +35,7 @@ holds:
 
 | Tool | Version | From |
 |---|---|---|
-| lasR, R package | 0.23.0, commit `d106d8a45ef7` | `github.com/r-lidar/lasR`, fetched by commit; installed in the private library `/opt/lasr/rlib` |
+| lasR, R package | 0.23.0, commit `c16f7aa913fd`, the tag `v0.23` (2026-12-19) | `github.com/r-lidar/lasR`, fetched by commit; installed in the private library `/opt/lasr/rlib` |
 | pylasr, lasR's Python module | same commit (the module calls itself 0.17.4) | Built with lasR's own `python/CMakeLists.txt`, in `/opt/lasr/python` |
 | R, Rcpp | 4.3.3, 1.0.12 | Ubuntu |
 | GDAL, PROJ | 3.8.4, 9.4.0 | Ubuntu |
@@ -43,7 +43,7 @@ holds:
 | LAStools `laszip`, `lasinfo` | commit `c46290ec393c` | `github.com/LAStools/LAStools`, fetched by commit |
 | Python, numpy, GDAL bindings, pybind11, GCC | 3.12.3, Ubuntu's, 3.8.4, 2.11.1, 13.3.0 | Ubuntu |
 
-These are the versions of the lasR build measured in
+R, GCC and GDAL are those of the native lasR builds measured in
 [docs/benchmarks.md](../../docs/benchmarks.md). `/opt/lasr/versions.json`
 records them, with the platform and the SHA-256 of the three files of this
 directory the image is built from (`Dockerfile`, `lasr_run.py`,
@@ -52,11 +52,22 @@ refuses to run when one of these files differs from the repository: the
 image is stale and must be rebuilt. lasR's source stays in the image, in
 `/opt/lasr/src`.
 
-The image is 1,453,797,078 bytes (1.45 GB). A build without cache took 268 s
-(4 min 28 s) on the development machine (30 logical CPUs, 8 compile jobs, the
-base image already pulled): 94 s for the Ubuntu packages, 74 s for PDAL,
-28 s for the R package, 41 s for pylasr, 15 s for LAStools. BuildKit warns
-that `FROM --platform` uses a constant: that is the intent.
+The image is 1,456,316,979 bytes (1.46 GB). A build without cache took 281 s
+(4 min 41 s) on the development machine (30 logical CPUs, 8 compile jobs, the
+base image already pulled), while other compilations ran on it: 76 s for the
+Ubuntu packages, 93 s for PDAL, 33 s for the R package, 49 s for pylasr,
+15 s for LAStools. BuildKit warns that `FROM --platform` uses a constant:
+that is the intent.
+
+The reference moved from `devel` at `d106d8a4` to `v0.23` on 2026-12-21
+(plan 2.2, work package P1-0). The image of the old commit,
+`lasr-rs-reference:d106d8a4` (1,453,797,078 bytes), is kept on the
+development machine, with its run in `$LASR_RS_DATA/reference/runs`; the run
+of the new image is in `$LASR_RS_DATA/reference/runs-v0.23`. To move the
+reference again: change `LASR_COMMIT` in the `Dockerfile` and the default
+tag of `build.sh`, `run.sh` and the nightly workflow, build, run the corpus
+into a new `LASR_RS_RUNS`, compare the two manifests case by case, and
+explain every case whose outcome, result, outputs or cells changed.
 
 ### The driver
 
@@ -68,8 +79,11 @@ unchanged, while the executable does not build at the reference commit: the
 `Makefile` does not compile `src/LASRapi`, compiles `RcppExports.cpp`, which
 needs Rcpp, and `src/main.cpp` declares a global
 `execute(file, async_file)` that exists nowhere (the function is
-`api::execute(file)`). The executable would also print the result on
-standard output, mixed with what stages such as `info` print there.
+`api::execute(file)`). These files are the same at `d106d8a4` and at
+`v0.23`; `make` in the image stops earlier, at `FileCollection.cpp`, because
+the `Makefile` does not define `USING_GDAL`, without which `Header` has no
+`crs`. The executable would also print the result on standard output, mixed
+with what stages such as `info` print there.
 
 The R package is still needed: its functions build the pipelines.
 
@@ -108,7 +122,7 @@ for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`),
 the data directory read-only at `/data` and the runs at `/runs`.
 
 To add a case: write `tests/corpus/<id>.R`, then run `corpus`, `run <id>`,
-`cells` and `golden`, and commit the results. A full run of the 167 cases
+`cells` and `golden`, and commit the results. A full run of the 185 cases
 takes about 40 seconds.
 
 `golden --check` regenerates the golden files into
@@ -148,5 +162,5 @@ need an index that is missing (spec V4). So that it never writes into
 of symbolic links of its own, `<id>/in/`; what lasR adds there is listed in
 the manifest as `written_beside_inputs`.
 
-A run fails when a case does not give the outcome its header expects: six
-cases document an error of lasR, three a crash.
+A run fails when a case does not give the outcome its header expects: eight
+cases document an error of lasR, two a crash.

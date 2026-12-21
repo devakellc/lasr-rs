@@ -3,14 +3,14 @@
 #
 #   tools/reference/build.sh [extra docker build options]
 #
-# LASR_RS_REFERENCE_IMAGE sets the tag (default lasr-rs-reference:d106d8a4);
+# LASR_RS_REFERENCE_IMAGE sets the tag (default lasr-rs-reference:c16f7aa9);
 # JOBS the parallel compile jobs (default 8). The image is local: nothing is
 # pushed. The build log goes to standard error, then the elapsed time and the
 # size of the image are printed.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
-tag=${LASR_RS_REFERENCE_IMAGE:-lasr-rs-reference:d106d8a4}
+tag=${LASR_RS_REFERENCE_IMAGE:-lasr-rs-reference:c16f7aa9}
 jobs=${JOBS:-8}
 
 start=$(date +%s)

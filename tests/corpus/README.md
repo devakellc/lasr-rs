@@ -105,16 +105,19 @@ regenerating changes nothing when nothing changed.
 
 ## What the corpus covers
 
-167 cases: 156 made by lasR and 11 hand-written; 158 have golden files, 9
+185 cases: 174 made by lasR and 11 hand-written; 175 have golden files, 10
 check an error or a crash.
 
 - The reader in its three forms (`reader_*`, `summarise_*`, `query_*`): by
   file, by grid (`chunk`), by query with circles and rectangles, queries
-  over two tiles and over the edge of the catalog; LAS, LAZ with LAX, COPC,
-  EPT, VPC and a directory; conditions with every operator, `|Z|` and aliases
-  (`filter_operators`); every LASlib flag of FX-7 (`flag_*`); depth limits.
+  over two tiles and over the edge of the catalog, and circles that hold the
+  whole catalog box; LAS, LAZ with LAX, COPC, EPT, VPC and a directory;
+  conditions with every operator, `|Z|` and aliases (`filter_operators`);
+  every LASlib flag of FX-7 (`flag_*`); depth limits; the filter `head n`
+  of lasR 0.23 (`reader_head*`).
 - Every LAS version and point format read alone and written to LAS and LAZ
-  (`summarise_formats`, `formats_write_*`), extra bytes of every type, the
+  (`summarise_formats`, `formats_write_*`), extra bytes of every type, read
+  and written, with lasR's two fixtures of issue 320 (`extrabytes_*`), the
   CRS fixtures (`crs_*`) and the defect fixtures (`defect_*`).
 - `info`, `summarise` with and without metrics, every metric function
   (`summarise_all_metrics`, `rasterize_all_metrics`), histograms of negative
@@ -130,5 +133,5 @@ check an error or a crash.
 - The processing options (`processing_*`): the four strategies, `buffer`,
   `chunk`, `independent_files`, `noprocess`, `progress`, `verbose` and the
   three log files.
-- Empty chunks and chunks with buffer points only, in every output;
-  overlapping files; tiles that share an edge.
+- Empty chunks, chunks that a stage empties and chunks with buffer points
+  only, in every output; overlapping files; tiles that share an edge.

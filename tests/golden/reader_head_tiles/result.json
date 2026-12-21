@@ -1,0 +1,185 @@
+[
+  {
+    "summary": {
+      "area": 206788.11079995675,
+      "crs": {
+        "epsg": 3005,
+        "wkt": "PROJCRS[\"NAD83 / BC Albers\",BASEGEOGCRS[\"NAD83\",DATUM[\"North American Datum 1983\",ELLIPSOID[\"GRS 1980\",6378137,298.257222101,LENGTHUNIT[\"metre\",1]]],PRIMEM[\"Greenwich\",0,ANGLEUNIT[\"degree\",0.0174532925199433]],ID[\"EPSG\",4269]],CONVERSION[\"British Columbia Albers\",METHOD[\"Albers Equal Area\",ID[\"EPSG\",9822]],PARAMETER[\"Latitude of false origin\",45,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8821]],PARAMETER[\"Longitude of false origin\",-126,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8822]],PARAMETER[\"Latitude of 1st standard parallel\",50,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8823]],PARAMETER[\"Latitude of 2nd standard parallel\",58.5,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8824]],PARAMETER[\"Easting at false origin\",1000000,LENGTHUNIT[\"metre\",1],ID[\"EPSG\",8826]],PARAMETER[\"Northing at false origin\",0,LENGTHUNIT[\"metre\",1],ID[\"EPSG\",8827]]],CS[Cartesian,2],AXIS[\"(E)\",east,ORDER[1],LENGTHUNIT[\"metre\",1]],AXIS[\"(N)\",north,ORDER[2],LENGTHUNIT[\"metre\",1]],USAGE[SCOPE[\"Province-wide spatial data management.\"],AREA[\"Canada - British Columbia.\"],BBOX[48.25,-139.04,60.01,-114.08]],ID[\"EPSG\",3005]]"
+      },
+      "density": 0.001934347184916028,
+      "i_histogram": [
+        {
+          "bin": 0,
+          "count": 308
+        },
+        {
+          "bin": 1,
+          "count": 92
+        }
+      ],
+      "metrics": {
+        "count": [
+          100.0,
+          100.0,
+          100.0,
+          100.0
+        ]
+      },
+      "npoints": 400,
+      "npoints_per_class": [
+        [
+          1,
+          375
+        ],
+        [
+          2,
+          25
+        ]
+      ],
+      "npoints_per_return": [
+        [
+          1,
+          280
+        ],
+        [
+          2,
+          101
+        ],
+        [
+          3,
+          17
+        ],
+        [
+          4,
+          2
+        ]
+      ],
+      "nsingle": 196,
+      "nsynthetic": 0,
+      "nwithheld": 0,
+      "pulse_density": 0.0013540430294412195,
+      "z_histogram": [
+        {
+          "bin": 163,
+          "count": 109
+        },
+        {
+          "bin": 164,
+          "count": 37
+        },
+        {
+          "bin": 165,
+          "count": 10
+        },
+        {
+          "bin": 166,
+          "count": 11
+        },
+        {
+          "bin": 167,
+          "count": 14
+        },
+        {
+          "bin": 168,
+          "count": 20
+        },
+        {
+          "bin": 169,
+          "count": 14
+        },
+        {
+          "bin": 170,
+          "count": 21
+        },
+        {
+          "bin": 171,
+          "count": 21
+        },
+        {
+          "bin": 172,
+          "count": 10
+        },
+        {
+          "bin": 173,
+          "count": 14
+        },
+        {
+          "bin": 174,
+          "count": 7
+        },
+        {
+          "bin": 175,
+          "count": 2
+        },
+        {
+          "bin": 176,
+          "count": 5
+        },
+        {
+          "bin": 177,
+          "count": 4
+        },
+        {
+          "bin": 179,
+          "count": 1
+        },
+        {
+          "bin": 182,
+          "count": 8
+        },
+        {
+          "bin": 183,
+          "count": 22
+        },
+        {
+          "bin": 184,
+          "count": 10
+        },
+        {
+          "bin": 185,
+          "count": 8
+        },
+        {
+          "bin": 186,
+          "count": 9
+        },
+        {
+          "bin": 187,
+          "count": 9
+        },
+        {
+          "bin": 188,
+          "count": 7
+        },
+        {
+          "bin": 189,
+          "count": 3
+        },
+        {
+          "bin": 190,
+          "count": 3
+        },
+        {
+          "bin": 191,
+          "count": 3
+        },
+        {
+          "bin": 192,
+          "count": 8
+        },
+        {
+          "bin": 193,
+          "count": 6
+        },
+        {
+          "bin": 194,
+          "count": 2
+        },
+        {
+          "bin": 195,
+          "count": 2
+        }
+      ]
+    }
+  }
+]

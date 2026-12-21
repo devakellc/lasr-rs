@@ -1,12 +1,12 @@
 [
   {
     "summary": {
-      "area": 4519.326498470995,
+      "area": 4790.9287967244345,
       "crs": {
         "epsg": 2949,
         "wkt": "PROJCRS[\"NAD83(CSRS) / MTM zone 7\",BASEGEOGCRS[\"NAD83(CSRS)\",DATUM[\"NAD83 Canadian Spatial Reference System\",ELLIPSOID[\"GRS 1980\",6378137,298.257222101,LENGTHUNIT[\"metre\",1]]],PRIMEM[\"Greenwich\",0,ANGLEUNIT[\"degree\",0.0174532925199433]],ID[\"EPSG\",4617]],CONVERSION[\"MTM zone 7\",METHOD[\"Transverse Mercator\",ID[\"EPSG\",9807]],PARAMETER[\"Latitude of natural origin\",0,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8801]],PARAMETER[\"Longitude of natural origin\",-70.5,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8802]],PARAMETER[\"Scale factor at natural origin\",0.9999,SCALEUNIT[\"unity\",1],ID[\"EPSG\",8805]],PARAMETER[\"False easting\",304800,LENGTHUNIT[\"metre\",1],ID[\"EPSG\",8806]],PARAMETER[\"False northing\",0,LENGTHUNIT[\"metre\",1],ID[\"EPSG\",8807]]],CS[Cartesian,2],AXIS[\"easting (E(X))\",east,ORDER[1],LENGTHUNIT[\"metre\",1]],AXIS[\"northing (N(Y))\",north,ORDER[2],LENGTHUNIT[\"metre\",1]],USAGE[SCOPE[\"Engineering survey, topographic mapping.\"],AREA[\"Canada - Quebec - between 72°W and 69°W.\"],BBOX[45.01,-72,61.8,-69]],ID[\"EPSG\",2949]]"
       },
-      "density": 1.1037042802036032,
+      "density": 1.0043981457812463,
       "i_histogram": [
         {
           "bin": 1,
@@ -14,95 +14,95 @@
         },
         {
           "bin": 2,
-          "count": 61
+          "count": 59
         },
         {
           "bin": 3,
-          "count": 94
+          "count": 89
         },
         {
           "bin": 4,
-          "count": 184
-        },
-        {
-          "bin": 5,
-          "count": 214
-        },
-        {
-          "bin": 6,
-          "count": 180
-        },
-        {
-          "bin": 7,
-          "count": 154
-        },
-        {
-          "bin": 8,
-          "count": 156
-        },
-        {
-          "bin": 9,
-          "count": 206
-        },
-        {
-          "bin": 10,
-          "count": 190
-        },
-        {
-          "bin": 11,
-          "count": 167
-        },
-        {
-          "bin": 12,
           "count": 175
         },
         {
+          "bin": 5,
+          "count": 203
+        },
+        {
+          "bin": 6,
+          "count": 175
+        },
+        {
+          "bin": 7,
+          "count": 151
+        },
+        {
+          "bin": 8,
+          "count": 147
+        },
+        {
+          "bin": 9,
+          "count": 200
+        },
+        {
+          "bin": 10,
+          "count": 186
+        },
+        {
+          "bin": 11,
+          "count": 162
+        },
+        {
+          "bin": 12,
+          "count": 169
+        },
+        {
           "bin": 13,
-          "count": 172
+          "count": 162
         },
         {
           "bin": 14,
-          "count": 226
+          "count": 217
         },
         {
           "bin": 15,
-          "count": 179
+          "count": 177
         },
         {
           "bin": 16,
-          "count": 181
+          "count": 171
         },
         {
           "bin": 17,
-          "count": 222
+          "count": 213
         },
         {
           "bin": 18,
-          "count": 223
-        },
-        {
-          "bin": 19,
-          "count": 248
-        },
-        {
-          "bin": 20,
-          "count": 215
-        },
-        {
-          "bin": 21,
-          "count": 264
-        },
-        {
-          "bin": 22,
-          "count": 226
-        },
-        {
-          "bin": 23,
           "count": 214
         },
         {
+          "bin": 19,
+          "count": 243
+        },
+        {
+          "bin": 20,
+          "count": 206
+        },
+        {
+          "bin": 21,
+          "count": 245
+        },
+        {
+          "bin": 22,
+          "count": 212
+        },
+        {
+          "bin": 23,
+          "count": 208
+        },
+        {
           "bin": 24,
-          "count": 182
+          "count": 176
         },
         {
           "bin": 25,
@@ -118,7 +118,7 @@
         },
         {
           "bin": 28,
-          "count": 151
+          "count": 148
         },
         {
           "bin": 29,
@@ -128,46 +128,46 @@
       "metrics": {
         "count": [
           2504.0,
-          2484.0
+          2308.0
         ]
       },
-      "npoints": 4988,
+      "npoints": 4812,
       "npoints_per_class": [
         [
           1,
-          4503
+          4334
         ],
         [
           2,
-          485
+          478
         ]
       ],
       "npoints_per_return": [
         [
           1,
-          3439
+          3330
         ],
         [
           2,
-          1230
+          1178
         ],
         [
           3,
-          279
+          265
         ],
         [
           4,
-          39
+          38
         ],
         [
           5,
           1
         ]
       ],
-      "nsingle": 1722,
+      "nsingle": 1688,
       "nsynthetic": 0,
       "nwithheld": 0,
-      "pulse_density": 0.760954093749036,
+      "pulse_density": 0.6950635547488675,
       "z_histogram": [
         {
           "bin": 400,
@@ -179,39 +179,39 @@
         },
         {
           "bin": 402,
-          "count": 280
+          "count": 286
         },
         {
           "bin": 403,
-          "count": 593
-        },
-        {
-          "bin": 404,
-          "count": 1047
-        },
-        {
-          "bin": 405,
-          "count": 856
-        },
-        {
-          "bin": 406,
-          "count": 767
-        },
-        {
-          "bin": 407,
           "count": 573
         },
         {
+          "bin": 404,
+          "count": 1030
+        },
+        {
+          "bin": 405,
+          "count": 816
+        },
+        {
+          "bin": 406,
+          "count": 727
+        },
+        {
+          "bin": 407,
+          "count": 536
+        },
+        {
           "bin": 408,
-          "count": 370
+          "count": 349
         },
         {
           "bin": 409,
-          "count": 141
+          "count": 135
         },
         {
           "bin": 410,
-          "count": 35
+          "count": 34
         },
         {
           "bin": 411,
