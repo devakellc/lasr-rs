@@ -19,8 +19,15 @@ ignore = []
 [licenses]
 # Only licenses compatible with GPL-3. Add one only when a dependency needs
 # it, and never one that GPL-3 code cannot use.
+# Apache-2.0 and MIT are allowed for the dependencies of spikes/ (laz, and
+# rayon and its dependencies, which offer either), checked with
+# `cargo deny --manifest-path spikes/Cargo.toml check`. No workspace crate
+# uses them yet, so `cargo deny check` warns of an unmatched allowance until
+# lasr-io depends on laz in phase 1.
 allow = [
     "GPL-3.0-only", # the crates of this workspace
+    "Apache-2.0",   # laz; rayon and its dependencies offer it or MIT
+    "MIT",          # rayon, crossbeam, either, num-traits, byteorder
 ]
 confidence-threshold = 0.9
 

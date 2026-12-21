@@ -10,6 +10,9 @@ Status: design stage. Nothing is usable yet.
 - [Specification](docs/spec.md): what is built, as numbered requirements.
 - [Implementation plan](docs/plan.md): in which order, and how each step is
   checked.
+- [Benchmarks](docs/benchmarks.md): the measurements of the plan, with the
+  machine, the data and the commands. The programs of phase 0 that take them
+  are in `spikes/`, outside the workspace.
 
 ## Building
 
