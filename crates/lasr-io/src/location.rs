@@ -41,8 +41,11 @@ impl Location {
     /// GDAL prefixes `/vsicurl/` and `/vsis3/` map to the `http(s)://` and
     /// `s3://` forms; any other `/vsi…/` prefix is an error that names it,
     /// and so is a URL of another scheme. Spaces around the location are
-    /// ignored. `http`, `https` or `s3` followed by `:` but not `://` is an
-    /// error, whose message shows the scheme alone, rather than a local path.
+    /// ignored. `http`, `https` or `s3` followed by `:` but not `://`, or by
+    /// `//` without `:`, is an error, whose message shows the scheme alone,
+    /// rather than a local path; so is any other text that holds `://`. An
+    /// `http` or `https` URL with an `@` after its host is an error too
+    /// (see [`Url::parse`]).
     pub fn parse(text: &str) -> Result<Self, Error> {
         let text = text.trim();
         if text.is_empty() {
@@ -52,8 +55,8 @@ impl Location {
             });
         }
         if let Some(rest) = text.strip_prefix("/vsicurl/") {
-            if let Some(scheme) = broken_scheme(rest) {
-                return Err(broken(&format!("/vsicurl/{scheme}")));
+            if let Some(start) = broken_scheme(rest) {
+                return Err(broken(&format!("/vsicurl/{start}")));
             }
             return match url_scheme(rest) {
                 Some(scheme) if is_http(scheme) => Url::parse(rest).map(Self::Http),
@@ -63,8 +66,8 @@ impl Location {
                 }),
             };
         }
-        if let Some(scheme) = broken_scheme(text) {
-            return Err(broken(scheme));
+        if let Some(start) = broken_scheme(text) {
+            return Err(broken(start));
         }
         if let Some(rest) = text.strip_prefix("/vsis3/") {
             return s3(rest, text);
@@ -79,6 +82,12 @@ impl Location {
             Some(scheme) if scheme.eq_ignore_ascii_case("s3") => s3(&text[5..], text),
             Some(scheme) => Err(Error::UnsupportedScheme {
                 scheme: scheme.to_ascii_lowercase(),
+            }),
+            // Text before a URL, quotes or a byte-order mark, makes no
+            // local path either.
+            None if text.contains("://") => Err(Error::InvalidLocation {
+                location: redact(text),
+                reason: "a URL starts with http://, https:// or s3://, with nothing before it",
             }),
             None => Ok(Self::Local(PathBuf::from(text))),
         }
@@ -181,7 +190,10 @@ pub struct Url {
 
 impl Url {
     /// Parses an `http` or `https` URL, spaces around it ignored. A fragment
-    /// is dropped: it is never sent. The path is kept as given.
+    /// is dropped: it is never sent. The path is kept as given. User
+    /// information is what precedes the last `@` of the host part; an `@`
+    /// after the host, in the path, the query string or the fragment, makes
+    /// the URL invalid: it is written `%40` there (IO-2).
     pub fn parse(text: &str) -> Result<Self, Error> {
         let text = text.trim();
         let invalid = |reason| Error::InvalidLocation {
@@ -191,6 +203,19 @@ impl Url {
         let (scheme, rest) = text
             .split_once("://")
             .ok_or_else(|| invalid("a URL starts with http:// or https://"))?;
+        if !is_scheme(scheme) {
+            return Err(invalid("a URL starts with http:// or https://"));
+        }
+        // An @ after the host would make what a message shows of the URL,
+        // its host and path, part of user information that holds a / a ? or
+        // a #: such a URL is refused, so that none that parses can print it.
+        let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        if rest[host_end..].contains('@') {
+            return Err(invalid(
+                "an @ after the host, in the path, the query string or the fragment, is \
+                 written %40",
+            ));
+        }
         let https = if scheme.eq_ignore_ascii_case("https") {
             true
         } else if scheme.eq_ignore_ascii_case("http") {
@@ -363,11 +388,15 @@ impl fmt::Debug for Url {
 /// a fragment, whatever the input. User information ends at the last `@`,
 /// and may hold `/`, `?` and `#`; a query string starts at the first `?` or
 /// `#`, and may hold `@`. When an `@` follows a `?` or a `#`, nothing after
-/// the scheme can be told apart, and nothing after it is printed.
+/// the scheme can be told apart, and nothing after it is printed. A scheme
+/// is printed only when it has the characters of one.
 pub(crate) fn redact(text: &str) -> String {
-    let (head, rest) = match text.find("://") {
-        Some(at) => text.split_at(at + 3),
-        None => ("", text),
+    // The scheme is printed only when it has the characters of one, after
+    // a `/vsicurl/` if there is one: the first `://` may be in a query.
+    let prefix = if text.starts_with("/vsicurl/") { 9 } else { 0 };
+    let (head, rest) = match text[prefix..].find("://") {
+        Some(at) if is_scheme(&text[prefix..prefix + at]) => text.split_at(prefix + at + 3),
+        _ => ("", text),
     };
     let user_end = rest.rfind('@');
     let query_start = rest.find(['?', '#']);
@@ -382,23 +411,32 @@ pub(crate) fn redact(text: &str) -> String {
     format!("{head}{rest}")
 }
 
-/// The error of a location whose scheme is known but lacks its `//`. The
-/// rest is not shown: without `//` its parts cannot be told apart (IO-4).
-fn broken(scheme: &str) -> Error {
+/// The error of a location whose scheme is known but whose `://` is
+/// broken, given by its start. The rest is not shown: without `://` its
+/// parts cannot be told apart (IO-4).
+fn broken(start: &str) -> Error {
     Error::InvalidLocation {
-        location: format!("{scheme}:..."),
+        location: format!("{start}..."),
         reason: "a URL of this scheme starts with its name followed by ://",
     }
 }
 
-/// The scheme of `text` when it is `http`, `https` or `s3` followed by `:`
-/// but not by `://`, as in `https:/host/x`.
+/// The start of `text` when it is `http`, `https` or `s3` followed by `:`
+/// but not by `://`, as in `https:/host/x`, or by `//` without `:`, as in
+/// `https//host/x`: the scheme with its `:` or its `//`.
 fn broken_scheme(text: &str) -> Option<&str> {
-    let (scheme, rest) = text.split_once(':')?;
-    let known = ["http", "https", "s3"]
-        .iter()
-        .any(|known| scheme.eq_ignore_ascii_case(known));
-    (known && !rest.starts_with("//")).then_some(scheme)
+    ["https", "http", "s3"].iter().find_map(|known| {
+        let start = text.get(..known.len())?;
+        let rest = &text[known.len()..];
+        if !start.eq_ignore_ascii_case(known) {
+            return None;
+        }
+        if let Some(after) = rest.strip_prefix(':') {
+            (!after.starts_with("//")).then(|| &text[..=known.len()])
+        } else {
+            rest.starts_with("//").then(|| &text[..known.len() + 2])
+        }
+    })
 }
 
 /// Removes the dot segments of a path, as RFC 3986 section 5.2.4 does.
@@ -444,10 +482,16 @@ fn is_http(scheme: &str) -> bool {
 /// characters or more of RFC 3986 that start with a letter.
 fn url_scheme(text: &str) -> Option<&str> {
     let (scheme, _) = text.split_once("://")?;
-    let mut chars = scheme.chars();
+    is_scheme(scheme).then_some(scheme)
+}
+
+/// Whether `text` is a scheme of RFC 3986 of two characters or more: a
+/// letter, then letters, digits, `+`, `-` and `.`.
+fn is_scheme(text: &str) -> bool {
+    let mut chars = text.chars();
     let starts_with_letter = chars.next().is_some_and(|c| c.is_ascii_alphabetic());
     let rest_valid = chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
-    (scheme.len() >= 2 && starts_with_letter && rest_valid).then_some(scheme)
+    text.len() >= 2 && starts_with_letter && rest_valid
 }
 
 /// The prefix of a GDAL virtual file system, `/vsi` and a name, then `/` or
