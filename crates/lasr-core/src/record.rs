@@ -39,25 +39,29 @@ impl Record {
         }
     }
 
-    /// The user ID without its trailing NULs.
+    /// The user ID up to its first NUL, as LASlib and lasR compare it
+    /// (`strcmp`): the bytes after a NUL do not count. All 16 bytes when
+    /// there is no NUL.
     pub fn user(&self) -> &[u8] {
-        trim_nuls(&self.user_id)
+        until_nul(&self.user_id)
     }
 
-    /// Whether the record has this user ID and record ID.
+    /// Whether the record has this user ID, compared as [`user`](Self::user)
+    /// gives it, and this record ID.
     pub fn is(&self, user_id: &str, record_id: u16) -> bool {
         self.record_id == record_id && self.user() == user_id.as_bytes()
     }
 
-    /// The description without its trailing NULs.
+    /// The description up to its first NUL.
     pub fn description(&self) -> &[u8] {
-        trim_nuls(&self.description)
+        until_nul(&self.description)
     }
 }
 
-/// `bytes` without its trailing NULs.
-pub(crate) fn trim_nuls(bytes: &[u8]) -> &[u8] {
-    let end = bytes.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
+/// The bytes before the first NUL, all of them when there is none: a C
+/// string in a fixed field or a payload.
+pub(crate) fn until_nul(bytes: &[u8]) -> &[u8] {
+    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
     &bytes[..end]
 }
 
@@ -66,7 +70,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn user_id_and_description_without_their_padding() {
+    fn user_id_and_description_up_to_their_first_nul() {
         let mut r = Record::new("LASF_Projection", 2112, true, b"WKT\0".to_vec());
         assert!(r.is("LASF_Projection", 2112));
         assert!(!r.is("LASF_Projection", 34735));
@@ -76,11 +80,20 @@ mod tests {
         assert_eq!(r.description(), b"");
         r.description[..3].copy_from_slice(b"abc");
         assert_eq!(r.description(), b"abc");
+        r.description[4..7].copy_from_slice(b"xyz");
+        assert_eq!(r.description(), b"abc");
         assert!(r.extended);
+        // Bytes after the first NUL of a user ID do not count, as with
+        // strcmp: LASlib finds this record by "LASF_Spec".
+        let mut eb = Record::new("LASF_Spec", 4, false, vec![]);
+        eb.user_id[10..13].copy_from_slice(b"XYZ");
+        assert_eq!(eb.user(), b"LASF_Spec");
+        assert!(eb.is("LASF_Spec", 4));
         // A user ID of 16 characters has no NUL; a longer one is cut.
         let full = Record::new("0123456789abcdefXYZ", 1, false, vec![]);
         assert_eq!(full.user(), b"0123456789abcdef");
-        assert_eq!(trim_nuls(b"\0\0"), b"");
-        assert_eq!(trim_nuls(b"a\0b\0\0"), b"a\0b");
+        assert_eq!(until_nul(b"\0\0"), b"");
+        assert_eq!(until_nul(b"a\0b\0\0"), b"a");
+        assert_eq!(until_nul(b"ab"), b"ab");
     }
 }

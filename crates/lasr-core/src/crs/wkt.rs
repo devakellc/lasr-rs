@@ -6,7 +6,13 @@
 //! style is accepted, `[ ]` or `( )`, as long as a node closes with the
 //! bracket it opened with; a quote inside quoted text is written twice, as
 //! WKT 2 says; keywords are compared without regard to case; whitespace may
-//! surround every token. Trailing NULs and whitespace are ignored.
+//! surround every token. Trailing NULs and whitespace are ignored. ESRI's
+//! compound CRS, two roots separated by a comma, reads as a compound CRS of
+//! the two.
+//!
+//! Only an EPSG code is a code (DM-36): `AUTHORITY["ESRI","102100"]` gives
+//! none, where lasR, through GDAL, reports 102100. A code must be a whole
+//! number from 1; a unit factor a finite number above 0.
 
 use std::borrow::Cow;
 
@@ -39,12 +45,25 @@ pub(crate) fn info(text: &[u8]) -> Result<CrsInfo, Error> {
     Ok(summarize(&parse(text)?))
 }
 
-/// Parses a WKT string into its root node.
+/// Parses a WKT string into its root node. ESRI writes a compound CRS as two
+/// roots separated by a comma, `PROJCS[...],VERTCS[...]`, which GDAL reads
+/// as a compound CRS: such a pair is returned as a `COMPD_CS` node of the
+/// two, without name or code.
 pub(crate) fn parse(text: &[u8]) -> Result<Node<'_>, Error> {
     let mut parser = Parser { text, at: 0 };
     parser.skip_space();
-    let root = parser.node(0)?;
+    let mut root = parser.node(0)?;
     parser.skip_space();
+    if parser.peek() == Some(b',') {
+        parser.at += 1;
+        parser.skip_space();
+        let second = parser.node(0)?;
+        root = Node {
+            keyword: b"COMPD_CS",
+            children: vec![Child::Node(root), Child::Node(second)],
+        };
+        parser.skip_space();
+    }
     while parser.peek() == Some(0) {
         parser.at += 1;
         parser.skip_space();
@@ -215,18 +234,22 @@ impl Node<'_> {
         }
     }
 
-    /// The EPSG code of the node: its first `AUTHORITY["EPSG","code"]` (WKT
-    /// 1) or `ID["EPSG",code]` (WKT 2) child.
+    /// The EPSG code of the node, from its first child
+    /// `AUTHORITY["EPSG","code"]` of WKT 1 or `ID["EPSG",code]` of WKT 2,
+    /// when the code is a whole number from 1. Another authority gives no
+    /// code.
     fn epsg(&self) -> Option<u32> {
         self.nodes()
             .filter(|n| n.is(&["AUTHORITY", "ID"]))
             .find(|n| n.scalar(0).is_some_and(|a| a.eq_ignore_ascii_case(b"EPSG")))
             .and_then(|n| n.scalar(1))
             .and_then(|code| std::str::from_utf8(code).ok()?.trim().parse().ok())
+            .filter(|&code: &u32| code >= 1)
     }
 
     /// The linear unit of a CRS node: its `UNIT` or `LENGTHUNIT` child, else
-    /// the unit of its first axis that has one (WKT 2 puts units there).
+    /// the unit of its first axis that has one (WKT 2 puts units there). A
+    /// factor that is not a finite number above 0 gives no unit.
     fn linear_unit(&self) -> Option<LinearUnit> {
         const UNITS: &[&str] = &["UNIT", "LENGTHUNIT"];
         let unit = self.child_node(UNITS).or_else(|| {
@@ -235,12 +258,12 @@ impl Node<'_> {
                 .find_map(|axis| axis.child_node(UNITS))
         })?;
         let name = String::from_utf8_lossy(unit.scalar(0)?).into_owned();
-        let factor = std::str::from_utf8(unit.scalar(1)?)
+        let factor: f64 = std::str::from_utf8(unit.scalar(1)?)
             .ok()?
             .trim()
             .parse()
             .ok()?;
-        Some(LinearUnit { name, factor })
+        (factor.is_finite() && factor > 0.0).then_some(LinearUnit { name, factor })
     }
 }
 
@@ -393,6 +416,69 @@ mod tests {
         let root =
             parse(b"GEOGCS[\"x\",ID[\"ESRI\",104000],ID[\"EPSG\",4326,URI[\"u\"]]]").unwrap();
         assert_eq!(root.epsg(), Some(4326));
+    }
+
+    #[test]
+    fn esri_writes_a_compound_crs_as_two_roots() {
+        let text = b"PROJCS[\"p\",UNIT[\"Meter\",1.0]] , VERTCS[\"v\",UNIT[\"Meter\",1.0]]\0";
+        let i = info(text).unwrap();
+        assert_eq!(i.kind, Some(CrsKind::Compound));
+        assert_eq!(i.horizontal_kind, Some(CrsKind::Projected));
+        assert_eq!((i.code, i.horizontal, i.vertical), (None, None, None));
+        assert_eq!(i.linear_unit.unwrap().name, "Meter");
+        // The codes of the parts, when they have them.
+        let text = b"PROJCS[\"p\",AUTHORITY[\"EPSG\",\"26917\"]],VERTCS[\"v\",AUTHORITY[\"EPSG\",\"5703\"]]";
+        let i = info(text).unwrap();
+        assert_eq!(
+            (i.code, i.horizontal, i.vertical),
+            (None, Some(26917), Some(5703))
+        );
+        // Two roots only, and a comma must be followed by one.
+        assert_eq!(
+            err("PROJCS[\"a\"],VERTCS[\"b\"],VERTCS[\"c\"]").1,
+            "text after the end of the CRS"
+        );
+        assert_eq!(err("PROJCS[\"a\"],").1, "a keyword was expected");
+    }
+
+    #[test]
+    fn codes_that_are_not_whole_numbers_from_1_are_no_codes() {
+        let code = |value: &str| {
+            let text = format!("GEOGCS[\"x\",AUTHORITY[\"EPSG\",\"{value}\"]]");
+            parse(text.as_bytes()).unwrap().epsg()
+        };
+        assert_eq!(code("4326"), Some(4326));
+        assert_eq!(code(" 4326 "), Some(4326));
+        assert_eq!(code("1"), Some(1));
+        for bad in [
+            "0",
+            "00",
+            "-1",
+            "4326.5",
+            "4326.0",
+            "1e3",
+            "",
+            "x",
+            "4294967296",
+        ] {
+            assert_eq!(code(bad), None, "{bad}");
+        }
+        // As a WKT 2 number too.
+        let root = parse(b"GEOGCRS[\"x\",ID[\"EPSG\",0]]").unwrap();
+        assert_eq!(root.epsg(), None);
+    }
+
+    #[test]
+    fn unit_factors_that_are_not_finite_and_positive_give_no_unit() {
+        let unit = |factor: &str| {
+            let text = format!("PROJCS[\"x\",UNIT[\"metre\",{factor}]]");
+            parse(text.as_bytes()).unwrap().linear_unit()
+        };
+        assert_eq!(unit("1").map(|u| u.factor), Some(1.0));
+        assert_eq!(unit("1e-300").map(|u| u.factor), Some(1e-300));
+        for bad in ["nan", "NaN", "inf", "-inf", "1e400", "0", "-0", "-1", "x"] {
+            assert_eq!(unit(bad), None, "{bad}");
+        }
     }
 
     #[test]

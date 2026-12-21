@@ -376,6 +376,75 @@ fn real_wkt_strings() {
             "usgs_ca_northcoastranges_b23_502378.wkt",
             compound(None, Some(6339), Some(5703), Some(("meter", 1.0))),
         ),
+        // ESRI's compound CRS: two roots, horizontal then vertical, without
+        // codes; GDAL reads them as compound CRS with the unit of the
+        // horizontal part.
+        (
+            "gdal_7415_esri.wkt",
+            compound(None, None, None, Some(("Meter", 1.0))),
+        ),
+        (
+            "gdal_26917+5703_esri.wkt",
+            compound(None, None, None, Some(("Meter", 1.0))),
+        ),
+        (
+            "gdal_3005+5713_esri.wkt",
+            compound(None, None, None, Some(("Meter", 1.0))),
+        ),
+        (
+            "gdal_6339+5703_esri.wkt",
+            compound(None, None, None, Some(("Meter", 1.0))),
+        ),
+        (
+            "gdal_2263+6360_esri.wkt",
+            compound(None, None, None, US_FOOT),
+        ),
+        (
+            "gdal_5498_esri.wkt",
+            Expected {
+                code: None,
+                kind: C,
+                horizontal: None,
+                horizontal_kind: G,
+                vertical: None,
+                unit: None,
+            },
+        ),
+        // An authority other than EPSG gives no code (DM-36): see
+        // an_esri_code_is_not_an_epsg_code.
+        (
+            "gdal_esri102100_wkt1.wkt",
+            Expected {
+                code: None,
+                kind: P,
+                horizontal: None,
+                horizontal_kind: P,
+                vertical: None,
+                unit: METRE,
+            },
+        ),
+        (
+            "gdal_esri102100_wkt2_2019.wkt",
+            Expected {
+                code: None,
+                kind: P,
+                horizontal: None,
+                horizontal_kind: P,
+                vertical: None,
+                unit: METRE,
+            },
+        ),
+        (
+            "gdal_esri102003_wkt1.wkt",
+            Expected {
+                code: None,
+                kind: P,
+                horizontal: None,
+                horizontal_kind: P,
+                vertical: None,
+                unit: METRE,
+            },
+        ),
         // Derived, not real: no tool at hand writes parentheses.
         ("derived_26917_wkt1_parentheses.wkt", projected(26917)),
     ];
@@ -401,6 +470,35 @@ fn real_wkt_strings() {
     );
     assert!(real >= 20);
     assert!(names.iter().filter(|n| n.contains("wkt2")).count() >= 10);
+    assert!(
+        names
+            .iter()
+            .filter(|n| n.contains("+") && n.contains("esri"))
+            .count()
+            >= 4
+    );
+}
+
+#[test]
+fn an_esri_code_is_not_an_epsg_code() {
+    // DM-36 extracts EPSG codes only. lasR takes the code of whatever
+    // authority GDAL's GetAuthorityCode finds, and reports this CRS with the
+    // epsg 102100 (a deviation of lasr-rs).
+    let text = read(&repository(&[
+        "tests",
+        "data",
+        "wkt",
+        "gdal_esri102100_wkt1.wkt",
+    ]));
+    let end = b"AUTHORITY[\"ESRI\",\"102100\"]]";
+    assert!(text.ends_with(end));
+    let crs = Crs::from_wkt(text.clone());
+    assert_eq!(crs.info().code, None);
+    assert_eq!(crs.info().kind, P);
+    // The same CRS with an EPSG authority instead has its code.
+    let mut epsg = text[..text.len() - end.len()].to_vec();
+    epsg.extend(b"AUTHORITY[\"EPSG\",\"102100\"]]");
+    assert_eq!(Crs::from_wkt(epsg).info().code, Some(102_100));
 }
 
 #[test]
@@ -441,6 +539,22 @@ fn every_synthetic_fixture_gives_the_crs_of_its_manifest() {
         }
         assert_eq!(info.horizontal, code("horizontal"), "{name}");
         assert_eq!(info.vertical, code("vertical"), "{name}");
+        // The kind PDAL read from the file. PDAL read no CRS from the two
+        // defect files, whose keys are 1024 = 1 and 3072 = 26917.
+        let pdal = entry
+            .get("pdal")
+            .and_then(|p| p.get("crs"))
+            .and_then(|c| c.get("type"))
+            .and_then(Json::text);
+        let kind = match pdal {
+            Some("ProjectedCRS") => P,
+            Some("GeographicCRS") => G,
+            Some("CompoundCRS") => C,
+            Some(other) => panic!("{name}: {other}"),
+            None if name.starts_with("defects/") => P,
+            None => panic!("{name}: no CRS type from PDAL"),
+        };
+        assert_eq!(info.kind, kind, "{name}");
         match expected.get("linear_unit").and_then(Json::text) {
             Some(unit) => {
                 let found = info
@@ -472,14 +586,14 @@ fn every_synthetic_fixture_gives_the_crs_of_its_manifest() {
 fn the_fixtures_of_lasr() {
     let path = |name: &str| under(repository(&["tests", "data", "lasr"]), name);
     let las = |name: &str| Crs::from_las_records(&las_records(&path(name)));
-    let table_26917 = crs::epsg::lookup(26917).unwrap().wkt.as_bytes();
+    let table = |code: u16| crs_definitions::from_code(code).unwrap().wkt.as_bytes();
 
     for name in ["Example.las", "Example.laz"] {
         let crs = las(name).unwrap();
         assert!(matches!(crs.source(), CrsSource::GeoKeys(_)), "{name}");
         assert_facts(&crs, &projected(26917), name);
         // One code of the EPSG table: its WKT (ST-3).
-        assert_eq!(crs.wkt(), Some(table_26917), "{name}");
+        assert_eq!(crs.wkt(), Some(table(26917)), "{name}");
     }
 
     let copc = las("example.copc.laz").unwrap();
@@ -501,8 +615,9 @@ fn the_fixtures_of_lasr() {
     assert_eq!(extra.wkt(), None);
 
     // A compound WKT 1 written by Leica software whose brackets do not
-    // balance: a `]` closes the COMPD_CS before its VERT_CS. GDAL 3.8.4
-    // refuses it as well. It is kept as read, with nothing extracted.
+    // balance: a `]` closes the COMPD_CS before its VERT_CS, which then reads
+    // as a second root in ESRI's manner, and one more `]` follows it. GDAL
+    // 3.8.4 refuses it as well. It is kept as read, with nothing extracted.
     let leica = las("las14_pdrf6.laz").unwrap();
     let CrsSource::Wkt(text) = leica.source() else {
         panic!("{:?}", leica.source())
@@ -510,7 +625,7 @@ fn the_fixtures_of_lasr() {
     assert!(text.starts_with(b"COMPD_CS[\"Projected\", PROJCS[\"UTM_10N\", GEOGCS ["));
     assert_eq!(
         crs::parse_wkt(text).map_err(|e| e.to_string()),
-        Err("malformed WKT at byte 555: text after the end of the CRS".to_string())
+        Err("malformed WKT at byte 691: text after the end of the CRS".to_string())
     );
     assert_eq!(leica.info(), &lasr_core::CrsInfo::default());
     assert_eq!(leica.wkt(), Some(&text[..]));
@@ -529,10 +644,7 @@ fn the_fixtures_of_lasr() {
         }
     );
     assert_facts(&ept, &projected(2949), "ept-test-multi");
-    assert_eq!(
-        ept.wkt(),
-        Some(crs::epsg::lookup(2949).unwrap().wkt.as_bytes())
-    );
+    assert_eq!(ept.wkt(), Some(table(2949)));
 
     // bcts.vpc: every feature declares the compound WKT 1 of 3005 and 5713
     // (IO-46).
