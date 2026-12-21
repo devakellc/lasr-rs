@@ -1,0 +1,49 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/synthetic/crs/wkt_and_geotiff.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "b4e34b77d39f"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "0a4063090920"
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/wkt_and_geotiff_6.las",
+      "pdrf": 6,
+      "uid": "960f35ec1a1e"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

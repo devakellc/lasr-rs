@@ -2,9 +2,7 @@
 #
 # Covers: set_crs by WKT (DM-37, DM-38), CRS of a LAS 1.4 file
 # Golden: yes
-# Deviations: V25: the WKT record lasR copies with a NUL added, and the offset
-# to the point data [las14_26917.las#records,
-# las14_26917.las#header:offset_to_point_data]
+# Deviations: none
 wkt <- paste0(
   'PROJCS["NAD83 / UTM zone 17N",GEOGCS["NAD83",',
   'DATUM["North_American_Datum_1983",SPHEROID["GRS 1980",6378137,',

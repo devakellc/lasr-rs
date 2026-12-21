@@ -1,0 +1,997 @@
+== setup at 2026-12-12T05:26:01+00:00
+COMMIT d22f035b2dcc0d0c68a5c5e1df12d0d6408548cd dirty=0
+CPU  Intel(R) Core(TM) i9-14900K online=0-3,6-31
+SYSTEM Linux 7.0.0-44-generic memory_kb=65525392
+RUST rustc 1.100.1 (20ddd0171 2026-11-25)
+LAZ version = "0.14.0"
+R R version 4.3.3 (2024-02-29)
+LASR 0.23.0 in $LASR_RS_DATA/ref/rlib
+LASTOOLS LAStools laszip (by info@rapidlasso.de) version 260326
+DATA 67f01dbd10aaf92f88b7c905e021e7c75fbc5192dbc7d7505109ddcf7718b60c  /dev/shm/lasr-rs-bench/input.laz
+REFERENCE /dev/shm/lasr-rs-bench/input.las written by las2las64
+== checks threads=16 cpus=0-15 at 2026-12-12T05:26:57+00:00
+   load average: 2.66, 0.83, 0.95
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 
+SELFTEST a decoder that does nothing is stopped by the checks
+File processing options:
+  Read points: true
+  Streamable: false
+  Buffer: 0.0
+  Concurrent files: 1
+  Concurrent points: 1
+  Chunks: 1
+
+Processing chunk 1/1 in thread 0: input
+Stage: reader_las
+ Number of point read 45243335
+Building a spatial index
+Stage: nothing
+Chunk 1 completed
+CHECK read elapsed_s=14.438
+File processing options:
+  Read points: true
+  Streamable: false
+  Buffer: 0.0
+  Concurrent files: 1
+  Concurrent points: 4
+  Chunks: 1
+
+Processing chunk 1/1 in thread 0: input
+Stage: reader_las
+ Decoding with 4 threads
+ Number of point read 45243335
+Building a spatial index
+Stage: nothing
+Chunk 1 completed
+CHECK read elapsed_s=3.539
+CHECK no-read elapsed_s=0.001
+CHECK summarise npoints=45243335
+CHECK summarise classes=1:29982925,2:15258972,7:69,18:1369
+CHECK callback n=45243335 sum_x=22758179817369.1250 sum_y=198098978411942.3438 sum_z=76267215978.7600 class2=15258972
+PDAL pdal 2.9.0 (git-version: 84f13a)
+PDAL-STATS-BEGIN
+{
+  "file_size": 228213464,
+  "filename": "/dev/shm/lasr-rs-bench/input.laz",
+  "now": "2026-12-12T09:28:49+0400",
+  "pdal_version": "2.9.0 (git-version: 84f13a)",
+  "reader": "readers.las",
+  "stats":
+  {
+    "bbox":
+    {
+      "EPSG:4326":
+      {
+        "bbox":
+        {
+          "maxx": -122.9592569,
+          "maxy": 39.56068665,
+          "maxz": 1806.35,
+          "minx": -122.9709015,
+          "miny": 39.55167275,
+          "minz": 1511.39
+        },
+        "boundary": { "type": "Polygon", "coordinates": [ [ [ -122.970901461180489, 39.551676246313711, 1511.3900000000001 ], [ -122.97089769625471, 39.560686649105598, 1511.3900000000001 ], [ -122.959256940096878, 39.56068315129103, 1806.350000000000136 ], [ -122.959262210970692, 39.551672749612017, 1806.350000000000136 ], [ -122.970901461180489, 39.551676246313711, 1511.3900000000001 ] ] ] }
+      },
+      "native":
+      {
+        "bbox":
+        {
+          "maxx": 503500,
+          "maxy": 4378999.99,
+          "maxz": 1806.35,
+          "minx": 502500.01,
+          "miny": 4378000,
+          "minz": 1511.39
+        },
+        "boundary": { "type": "Polygon", "coordinates": [ [ [ 502500.01, 4378000.0, 1511.3900000000001 ], [ 502500.01, 4378999.990000000223517, 1511.3900000000001 ], [ 503500.0, 4378999.990000000223517, 1806.350000000000136 ], [ 503500.0, 4378000.0, 1806.350000000000136 ], [ 502500.01, 4378000.0, 1511.3900000000001 ] ] ] }
+      }
+    },
+    "statistic":
+    [
+      {
+        "average": 503017.2912,
+        "count": 45243335,
+        "maximum": 503500,
+        "minimum": 502500.01,
+        "name": "X",
+        "position": 0,
+        "stddev": 285.1219865,
+        "variance": 81294.54721
+      },
+      {
+        "average": 4378522.901,
+        "count": 45243335,
+        "maximum": 4378999.99,
+        "minimum": 4378000,
+        "name": "Y",
+        "position": 1,
+        "stddev": 285.8843857,
+        "variance": 81729.88197
+      },
+      {
+        "average": 1685.71163,
+        "count": 45243335,
+        "maximum": 1806.35,
+        "minimum": 1511.39,
+        "name": "Z",
+        "position": 2,
+        "stddev": 61.70613172,
+        "variance": 3807.646692
+      },
+      {
+        "average": 34148.54991,
+        "count": 45243335,
+        "maximum": 65535,
+        "minimum": 0,
+        "name": "Intensity",
+        "position": 3,
+        "stddev": 14820.15572,
+        "variance": 219637015.6
+      },
+      {
+        "average": 1.793601356,
+        "count": 45243335,
+        "maximum": 12,
+        "minimum": 1,
+        "name": "ReturnNumber",
+        "position": 4,
+        "stddev": 1.097314082,
+        "variance": 1.204098195
+      },
+      {
+        "average": 2.586535873,
+        "count": 45243335,
+        "maximum": 12,
+        "minimum": 1,
+        "name": "NumberOfReturns",
+        "position": 5,
+        "stddev": 1.479386972,
+        "variance": 2.188585814
+      },
+      {
+        "average": 0.4993197783,
+        "count": 45243335,
+        "maximum": 1,
+        "minimum": 0,
+        "name": "ScanDirectionFlag",
+        "position": 6,
+        "stddev": 0.4999995428,
+        "variance": 0.2499995428
+      },
+      {
+        "average": 0.0005150150845,
+        "count": 45243335,
+        "maximum": 1,
+        "minimum": 0,
+        "name": "EdgeOfFlightLine",
+        "position": 7,
+        "stddev": 0.02268809942,
+        "variance": 0.0005147498554
+      },
+      {
+        "average": 1.337788074,
+        "count": 45243335,
+        "maximum": 18,
+        "minimum": 1,
+        "name": "Classification",
+        "position": 8,
+        "stddev": 0.4816257761,
+        "variance": 0.2319633882
+      },
+      {
+        "average": 0.2730982172,
+        "count": 45243335,
+        "maximum": 29.66399956,
+        "minimum": -29.85000038,
+        "name": "ScanAngleRank",
+        "position": 9,
+        "stddev": 16.91290066,
+        "variance": 286.0462087
+      },
+      {
+        "average": 1.499319778,
+        "count": 45243335,
+        "maximum": 2,
+        "minimum": 1,
+        "name": "UserData",
+        "position": 10,
+        "stddev": 0.4999995428,
+        "variance": 0.2499995428
+      },
+      {
+        "average": 204.1096692,
+        "count": 45243335,
+        "maximum": 206,
+        "minimum": 202,
+        "name": "PointSourceId",
+        "position": 11,
+        "stddev": 0.9401139753,
+        "variance": 0.8838142866
+      },
+      {
+        "average": 384725711.2,
+        "count": 45243335,
+        "maximum": 384727059,
+        "minimum": 384724442.2,
+        "name": "GpsTime",
+        "position": 12,
+        "stddev": 628.5047617,
+        "variance": 395018.2355
+      },
+      {
+        "average": 1.499319778,
+        "count": 45243335,
+        "maximum": 2,
+        "minimum": 1,
+        "name": "ScanChannel",
+        "position": 13,
+        "stddev": 0.4999995428,
+        "variance": 0.2499995428
+      },
+      {
+        "average": 0,
+        "count": 45243335,
+        "maximum": 0,
+        "minimum": 0,
+        "name": "Synthetic",
+        "position": 14,
+        "stddev": 0,
+        "variance": 0
+      },
+      {
+        "average": 0,
+        "count": 45243335,
+        "maximum": 0,
+        "minimum": 0,
+        "name": "KeyPoint",
+        "position": 15,
+        "stddev": 0,
+        "variance": 0
+      },
+      {
+        "average": 3.178368703e-05,
+        "count": 45243335,
+        "maximum": 1,
+        "minimum": 0,
+        "name": "Withheld",
+        "position": 16,
+        "stddev": 0.005637612751,
+        "variance": 3.178267753e-05
+      },
+      {
+        "average": 0,
+        "count": 45243335,
+        "maximum": 0,
+        "minimum": 0,
+        "name": "Overlap",
+        "position": 17,
+        "stddev": 0,
+        "variance": 0
+      }
+    ]
+  }
+}
+PDAL-STATS-END
+== P0-4 laz threads=1 cpus=0 at 2026-12-12T05:28:50+00:00
+   load average: 1.44, 0.99, 1.00
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 
+FILE /dev/shm/lasr-rs-bench/input.laz bytes=228213464 points=45243335 format=6 record=30 chunks=905 chunk_size=50000 variable=false
+REFERENCE source=/dev/shm/lasr-rs-bench/input.las records_digest=632262181c72e2b9 decoded_digest=0819eab12f623ea5 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
+SKIPPED chunk=1 points=50000 intensity:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=49974 flag_bits:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=30645 user_data:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=30645 scan_angle:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=49229 point_source:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=30095 gps_time:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=49998
+RESULT decode-seq-all threads=1 median_s=9.1012 best_s=9.0822 median_mpts=4.97 best_mpts=4.98 cpu_s=9.0997 cpu_mpts=4.97 wait_s=0.0012 untimed=1 checked=8 runs=[9.0822 9.1012 9.1012 9.1021 9.1154 9.0978 9.1022]
+RESULT decode-seq-zc threads=1 median_s=5.8715 best_s=5.8682 median_mpts=7.71 best_mpts=7.71 cpu_s=5.8682 cpu_mpts=7.71 wait_s=0.0008 untimed=1 checked=8 runs=[5.8682 5.8727 5.8715 5.8694 5.8694 5.8910 5.8834]
+RESULT decode-chunks-all threads=1 median_s=9.1418 best_s=9.1068 median_mpts=4.95 best_mpts=4.97 cpu_s=9.1239 cpu_mpts=4.96 wait_s=0.0049 untimed=1 checked=8 runs=[9.1422 9.1418 9.1448 9.1429 9.1211 9.1068 9.1188]
+RESULT decode-chunks-zc threads=1 median_s=5.8777 best_s=5.8732 median_mpts=7.70 best_mpts=7.70 cpu_s=5.8778 cpu_mpts=7.70 wait_s=0.0040 untimed=1 checked=8 runs=[5.8777 5.8797 5.8779 5.8763 5.8786 5.8732 5.8762]
+RESULT decode-load-all threads=1 median_s=9.4461 best_s=9.4310 median_mpts=4.79 best_mpts=4.80 cpu_s=9.4299 cpu_mpts=4.80 wait_s=0.0223 untimed=1 checked=8 runs=[9.4461 9.4511 9.4480 9.4456 9.4495 9.4310 9.4455]
+RESULT decode-load-zc threads=1 median_s=6.0225 best_s=6.0191 median_mpts=7.51 best_mpts=7.52 cpu_s=6.0218 cpu_mpts=7.51 wait_s=0.0044 untimed=1 checked=8 runs=[6.0191 6.0268 6.0239 6.0245 6.0225 6.0212 6.0221]
+FREE decode-load-all threads=1 median_s=0.0307 runs=7
+FREE decode-load-zc threads=1 median_s=0.0174 runs=7
+RATIO decode-chunks-all/decode-seq-all threads=1 median=1.004 min=1.001 max=1.007 rounds=[1.0066 1.0045 1.0048 1.0045 1.0006 1.0010 1.0018]
+RATIO decode-chunks-zc/decode-seq-zc threads=1 median=1.001 min=0.997 max=1.002 rounds=[1.0016 1.0012 1.0011 1.0012 1.0016 0.9970 0.9988]
+RATIO decode-load-all/decode-seq-all threads=1 median=1.038 min=1.037 max=1.040 rounds=[1.0401 1.0384 1.0381 1.0377 1.0367 1.0366 1.0377]
+RATIO decode-load-zc/decode-seq-zc threads=1 median=1.026 min=1.022 max=1.026 rounds=[1.0257 1.0262 1.0260 1.0264 1.0261 1.0221 1.0236]
+RATIO decode-seq-all/decode-seq-zc threads=1 median=1.550 min=1.544 max=1.553 rounds=[1.5477 1.5497 1.5501 1.5508 1.5530 1.5443 1.5471]
+RATIO decode-chunks-all/decode-chunks-zc threads=1 median=1.555 min=1.551 max=1.556 rounds=[1.5554 1.5548 1.5558 1.5559 1.5516 1.5506 1.5518]
+RATIO decode-load-all/decode-load-zc threads=1 median=1.568 min=1.566 max=1.569 rounds=[1.5694 1.5682 1.5684 1.5679 1.5690 1.5663 1.5685]
+== P0-4 lasR threads=1 cpus=0 at 2026-12-12T05:35:04+00:00
+   load average: 1.04, 1.01, 1.00
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:1% 13:0% 14:0% 15:0% 
+RESULT lasr-read threads=1 median_s=14.1240 best_s=14.0210 median_mpts=3.20 best_mpts=3.23 cpu_s=14.1220 cpu_mpts=3.20 wait_s=0.0018 main_cpu_s=14.1674 runs=[14.1500 14.0210 14.1240 14.0510 14.1850 14.0910 14.1650]
+RESULT lasr-stream threads=1 median_s=13.4300 best_s=13.2460 median_mpts=3.37 best_mpts=3.42 cpu_s=13.4110 cpu_mpts=3.37 wait_s=0.0197 main_cpu_s=13.4577 runs=[13.4970 13.2460 13.4740 13.3210 13.4300 13.3870 13.5390]
+RESULT lasr-summarise threads=1 median_s=18.3380 best_s=18.1010 median_mpts=2.47 best_mpts=2.50 cpu_s=18.3160 cpu_mpts=2.47 wait_s=0.0212 main_cpu_s=18.3635 runs=[18.4730 18.3880 18.1010 18.3620 18.3190 18.3380 18.2320]
+== P0-4 laz threads=4 cpus=0,2,6,8 at 2026-12-12T05:41:16+00:00
+   load average: 1.04, 1.02, 1.00
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 
+FILE /dev/shm/lasr-rs-bench/input.laz bytes=228213464 points=45243335 format=6 record=30 chunks=905 chunk_size=50000 variable=false
+REFERENCE source=/dev/shm/lasr-rs-bench/input.las records_digest=632262181c72e2b9 decoded_digest=0819eab12f623ea5 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
+SKIPPED chunk=1 points=50000 intensity:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=49974 flag_bits:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=30645 user_data:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=30645 scan_angle:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=49229 point_source:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=30095 gps_time:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=49998
+RESULT decode-chunks-all threads=4 median_s=2.2940 best_s=2.2728 median_mpts=19.72 best_mpts=19.91 cpu_s=9.0791 cpu_mpts=4.98 wait_s=0.0004 untimed=1 checked=8 runs=[2.2940 2.3352 2.2838 2.3341 2.2742 2.2985 2.2728]
+RESULT decode-chunks-zc threads=4 median_s=1.4841 best_s=1.4621 median_mpts=30.48 best_mpts=30.94 cpu_s=5.8461 cpu_mpts=7.74 wait_s=0.0002 untimed=1 checked=8 runs=[1.4842 1.4841 1.4860 1.4621 1.4856 1.4760 1.4810]
+RESULT decode-load-all threads=4 median_s=2.3892 best_s=2.3587 median_mpts=18.94 best_mpts=19.18 cpu_s=9.5343 cpu_mpts=4.75 wait_s=0.0004 untimed=1 checked=8 runs=[2.3617 2.3892 2.4060 2.3587 2.4056 2.4137 2.3770]
+RESULT decode-load-zc threads=4 median_s=1.5153 best_s=1.5052 median_mpts=29.86 best_mpts=30.06 cpu_s=6.0148 cpu_mpts=7.52 wait_s=0.0003 untimed=1 checked=8 runs=[1.5052 1.5058 1.5088 1.5181 1.5950 1.5153 1.5317]
+FREE decode-load-all threads=4 median_s=0.0372 runs=7
+FREE decode-load-zc threads=4 median_s=0.0166 runs=7
+RATIO decode-load-all/decode-chunks-all threads=4 median=1.046 min=1.011 max=1.058 rounds=[1.0295 1.0232 1.0535 1.0105 1.0578 1.0501 1.0458]
+RATIO decode-load-zc/decode-chunks-zc threads=4 median=1.027 min=1.014 max=1.074 rounds=[1.0142 1.0146 1.0153 1.0383 1.0736 1.0266 1.0342]
+RATIO decode-chunks-all/decode-chunks-zc threads=4 median=1.546 min=1.531 max=1.596 rounds=[1.5456 1.5734 1.5368 1.5963 1.5308 1.5573 1.5346]
+RATIO decode-load-all/decode-load-zc threads=4 median=1.569 min=1.508 max=1.595 rounds=[1.5690 1.5867 1.5947 1.5537 1.5082 1.5929 1.5519]
+== P0-4 lasR threads=4 cpus=0,2,6,8 at 2026-12-12T05:42:25+00:00
+   load average: 2.76, 1.58, 1.20
+   busy before: 0:0% 1:0% 2:1% 3:0% 6:3% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 
+RESULT lasr-read threads=4 median_s=3.6650 best_s=3.6140 median_mpts=12.34 best_mpts=12.52 cpu_s=13.9570 cpu_mpts=3.24 wait_s=1.2720 main_cpu_s=1.7280 runs=[3.6870 3.6590 3.6890 3.6740 3.6140 3.6140 3.6650]
+RESULT lasr-stream threads=4 median_s=3.3310 best_s=3.3010 median_mpts=13.58 best_mpts=13.71 cpu_s=13.2490 cpu_mpts=3.41 wait_s=0.7796 main_cpu_s=1.1460 runs=[3.3470 3.3080 3.3420 3.3010 3.3370 3.3310 3.3160]
+RESULT lasr-summarise threads=4 median_s=4.1370 best_s=4.0580 median_mpts=10.94 best_mpts=11.15 cpu_s=16.1170 cpu_mpts=2.81 wait_s=0.0650 main_cpu_s=4.0685 runs=[4.0580 4.1320 4.2360 4.1370 4.2190 4.0770 4.1630]
+== P0-4 laz threads=8 cpus=0-2,6,8,10,12,14 at 2026-12-12T05:43:58+00:00
+   load average: 3.96, 2.32, 1.50
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 
+FILE /dev/shm/lasr-rs-bench/input.laz bytes=228213464 points=45243335 format=6 record=30 chunks=905 chunk_size=50000 variable=false
+REFERENCE source=/dev/shm/lasr-rs-bench/input.las records_digest=632262181c72e2b9 decoded_digest=0819eab12f623ea5 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
+SKIPPED chunk=1 points=50000 intensity:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=49974 flag_bits:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=30645 user_data:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=30645 scan_angle:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=49229 point_source:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=30095 gps_time:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=49998
+RESULT decode-chunks-all threads=8 median_s=1.3928 best_s=1.2771 median_mpts=32.48 best_mpts=35.43 cpu_s=10.9900 cpu_mpts=4.12 wait_s=0.0003 untimed=1 checked=8 runs=[1.2771 1.3521 1.3935 1.3789 1.3928 1.4468 1.4453]
+RESULT decode-chunks-zc threads=8 median_s=0.8119 best_s=0.8096 median_mpts=55.72 best_mpts=55.89 cpu_s=6.4619 cpu_mpts=7.00 wait_s=0.0001 untimed=1 checked=8 runs=[0.8121 0.8096 0.8131 0.8118 0.8119 0.8113 0.8121]
+RESULT decode-load-all threads=8 median_s=1.3350 best_s=1.3275 median_mpts=33.89 best_mpts=34.08 cpu_s=10.6227 cpu_mpts=4.26 wait_s=0.0004 untimed=1 checked=8 runs=[1.3480 1.3275 1.3300 1.3328 1.3350 1.3363 1.3640]
+RESULT decode-load-zc threads=8 median_s=0.8413 best_s=0.8367 median_mpts=53.78 best_mpts=54.07 cpu_s=6.6968 cpu_mpts=6.76 wait_s=0.0002 untimed=1 checked=8 runs=[0.8367 0.8393 0.8428 0.8434 0.8413 0.8401 0.8446]
+FREE decode-load-all threads=8 median_s=0.0395 runs=7
+FREE decode-load-zc threads=8 median_s=0.0171 runs=7
+RATIO decode-load-all/decode-chunks-all threads=8 median=0.958 min=0.924 max=1.055 rounds=[1.0555 0.9818 0.9545 0.9666 0.9585 0.9236 0.9438]
+RATIO decode-load-zc/decode-chunks-zc threads=8 median=1.036 min=1.030 max=1.040 rounds=[1.0304 1.0367 1.0365 1.0389 1.0361 1.0356 1.0401]
+RATIO decode-chunks-all/decode-chunks-zc threads=8 median=1.714 min=1.573 max=1.783 rounds=[1.5727 1.6702 1.7138 1.6986 1.7155 1.7835 1.7797]
+RATIO decode-load-all/decode-load-zc threads=8 median=1.587 min=1.578 max=1.615 rounds=[1.6110 1.5817 1.5782 1.5804 1.5869 1.5906 1.6149]
+== P0-4 lasR threads=8 cpus=0-2,6,8,10,12,14 at 2026-12-12T05:44:41+00:00
+   load average: 5.60, 2.98, 1.76
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 
+RESULT lasr-read threads=8 median_s=2.3120 best_s=2.1670 median_mpts=19.57 best_mpts=20.88 cpu_s=16.2720 cpu_mpts=2.78 wait_s=0.0673 main_cpu_s=2.0472 runs=[2.2660 2.3630 2.2750 2.3120 2.1670 2.3560 2.3220]
+RESULT lasr-stream threads=8 median_s=1.8770 best_s=1.8430 median_mpts=24.10 best_mpts=24.55 cpu_s=14.3250 cpu_mpts=3.16 wait_s=0.0842 main_cpu_s=1.3677 runs=[1.8600 1.8810 1.8430 1.9000 1.8810 1.8770 1.8760]
+RESULT lasr-summarise threads=8 median_s=4.0930 best_s=4.0040 median_mpts=11.05 best_mpts=11.30 cpu_s=17.2430 cpu_mpts=2.62 wait_s=0.0108 main_cpu_s=4.0699 runs=[4.0950 4.0560 4.0530 4.0040 4.0930 4.1310 4.1310]
+== P0-4 laz threads=16 cpus=0-15 at 2026-12-12T05:45:51+00:00
+   load average: 5.80, 3.61, 2.07
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 
+FILE /dev/shm/lasr-rs-bench/input.laz bytes=228213464 points=45243335 format=6 record=30 chunks=905 chunk_size=50000 variable=false
+REFERENCE source=/dev/shm/lasr-rs-bench/input.las records_digest=632262181c72e2b9 decoded_digest=0819eab12f623ea5 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
+SKIPPED chunk=1 points=50000 intensity:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=49974 flag_bits:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=30645 user_data:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=30645 scan_angle:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=49229 point_source:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=30095 gps_time:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=49998
+RESULT decode-chunks-all threads=16 median_s=1.0162 best_s=1.0118 median_mpts=44.52 best_mpts=44.71 cpu_s=14.1442 cpu_mpts=3.20 wait_s=2.0126 untimed=1 checked=8 runs=[1.0118 1.1202 1.1842 1.0162 1.0202 1.0146 1.0159]
+RESULT decode-chunks-zc threads=16 median_s=0.6136 best_s=0.6086 median_mpts=73.74 best_mpts=74.34 cpu_s=8.5276 cpu_mpts=5.31 wait_s=1.2118 untimed=1 checked=8 runs=[0.6116 0.6164 0.6086 0.6901 0.6123 0.6136 0.6148]
+RESULT decode-load-all threads=16 median_s=1.0714 best_s=1.0464 median_mpts=42.23 best_mpts=43.24 cpu_s=14.8951 cpu_mpts=3.04 wait_s=2.1150 untimed=1 checked=8 runs=[1.1328 1.0518 1.0714 1.0464 1.0536 1.3205 1.1138]
+RESULT decode-load-zc threads=16 median_s=0.6395 best_s=0.6349 median_mpts=70.75 best_mpts=71.26 cpu_s=8.8842 cpu_mpts=5.09 wait_s=1.2648 untimed=1 checked=8 runs=[0.7158 0.6363 0.6408 0.6387 0.6395 0.6349 0.7357]
+FREE decode-load-all threads=16 median_s=0.0384 runs=7
+FREE decode-load-zc threads=16 median_s=0.0170 runs=7
+RATIO decode-load-all/decode-chunks-all threads=16 median=1.033 min=0.905 max=1.301 rounds=[1.1196 0.9389 0.9047 1.0297 1.0328 1.3014 1.0964]
+RATIO decode-load-zc/decode-chunks-zc threads=16 median=1.044 min=0.925 max=1.197 rounds=[1.1705 1.0323 1.0528 0.9255 1.0444 1.0348 1.1967]
+RATIO decode-chunks-all/decode-chunks-zc threads=16 median=1.654 min=1.473 max=1.946 rounds=[1.6544 1.8174 1.9458 1.4725 1.6662 1.6536 1.6525]
+RATIO decode-load-all/decode-load-zc threads=16 median=1.648 min=1.514 max=2.080 rounds=[1.5825 1.6530 1.6721 1.6384 1.6476 2.0798 1.5140]
+== P0-4 lasR threads=16 cpus=0-15 at 2026-12-12T05:46:27+00:00
+   load average: 9.19, 4.75, 2.52
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 
+[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0mRESULT lasr-read threads=16 median_s=2.2430 best_s=2.1640 median_mpts=20.17 best_mpts=20.91 cpu_s=19.9990 cpu_mpts=2.26 wait_s=0.0138 main_cpu_s=2.2500 runs=[2.2430 2.3020 2.2390 2.3530 2.1920 2.3190 2.1640]
+RESULT lasr-stream threads=16 median_s=1.6080 best_s=1.5780 median_mpts=28.14 best_mpts=28.67 cpu_s=19.3380 cpu_mpts=2.34 wait_s=0.0894 main_cpu_s=1.4493 runs=[1.5830 1.6080 1.6280 1.6030 1.5780 1.6120 1.6130]
+RESULT lasr-summarise threads=16 median_s=4.3980 best_s=4.3720 median_mpts=10.29 best_mpts=10.35 cpu_s=18.5250 cpu_mpts=2.44 wait_s=0.0118 main_cpu_s=4.3984 runs=[4.3720 4.4000 4.3980 4.4360 4.3750 4.4940 4.3760]
+== P0-4 laz, one thread per online CPU threads=14 cpus=0-15 at 2026-12-12T05:47:37+00:00
+   load average: 8.33, 5.39, 2.90
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 
+FILE /dev/shm/lasr-rs-bench/input.laz bytes=228213464 points=45243335 format=6 record=30 chunks=905 chunk_size=50000 variable=false
+REFERENCE source=/dev/shm/lasr-rs-bench/input.las records_digest=632262181c72e2b9 decoded_digest=0819eab12f623ea5 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
+SKIPPED chunk=1 points=50000 intensity:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=49974 flag_bits:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=30645 user_data:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=30645 scan_angle:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=49229 point_source:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=30095 gps_time:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=49998
+RESULT decode-chunks-all threads=14 median_s=1.0398 best_s=1.0102 median_mpts=43.51 best_mpts=44.78 cpu_s=14.4649 cpu_mpts=3.13 wait_s=0.0004 untimed=1 checked=8 runs=[1.0132 1.1384 1.0938 1.0102 1.1947 1.0207 1.0398]
+RESULT decode-chunks-zc threads=14 median_s=0.6128 best_s=0.6080 median_mpts=73.83 best_mpts=74.42 cpu_s=8.5131 cpu_mpts=5.31 wait_s=0.0004 untimed=1 checked=8 runs=[0.6125 0.6098 0.6882 0.6128 0.6080 0.7479 0.6139]
+RESULT decode-load-all threads=14 median_s=1.0478 best_s=1.0451 median_mpts=43.18 best_mpts=43.29 cpu_s=14.5875 cpu_mpts=3.10 wait_s=0.0004 untimed=1 checked=8 runs=[1.0458 1.0478 1.1470 1.1703 1.0477 1.0451 1.2001]
+RESULT decode-load-zc threads=14 median_s=0.6338 best_s=0.6313 median_mpts=71.38 best_mpts=71.66 cpu_s=8.8235 cpu_mpts=5.13 wait_s=0.0003 untimed=1 checked=8 runs=[0.6713 0.6354 0.6333 0.6313 0.6359 0.6338 0.6324]
+FREE decode-load-all threads=14 median_s=0.0396 runs=7
+FREE decode-load-zc threads=14 median_s=0.0187 runs=7
+RATIO decode-load-all/decode-chunks-all threads=14 median=1.032 min=0.877 max=1.158 rounds=[1.0322 0.9204 1.0486 1.1585 0.8770 1.0239 1.1541]
+RATIO decode-load-zc/decode-chunks-zc threads=14 median=1.030 min=0.847 max=1.096 rounds=[1.0960 1.0419 0.9202 1.0303 1.0459 0.8474 1.0302]
+RATIO decode-chunks-all/decode-chunks-zc threads=14 median=1.654 min=1.365 max=1.965 rounds=[1.6541 1.8668 1.5893 1.6486 1.9650 1.3646 1.6938]
+RATIO decode-load-all/decode-load-zc threads=14 median=1.649 min=1.558 max=1.898 rounds=[1.5578 1.6490 1.8110 1.8538 1.6477 1.6488 1.8976]
+== P0-4 paired rounds threads=1 cpus=0 at 2026-12-12T05:48:13+00:00
+   load average: 10.21, 6.15, 3.25
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 
+ROUND 1 RESULT decode-seq-all threads=1 median_s=9.0715 best_s=9.0715 median_mpts=4.99 best_mpts=4.99 cpu_s=9.0697 cpu_mpts=4.99 wait_s=0.0012 untimed=0 checked=1 runs=[9.0715]
+ROUND 1 RESULT decode-load-all threads=1 median_s=9.4411 best_s=9.4411 median_mpts=4.79 best_mpts=4.79 cpu_s=9.4235 cpu_mpts=4.80 wait_s=0.0215 untimed=0 checked=1 runs=[9.4411]
+ROUND 1 RESULT lasr-read threads=1 median_s=13.9450 best_s=13.9450 median_mpts=3.24 best_mpts=3.24 cpu_s=13.9430 cpu_mpts=3.24 wait_s=0.0019 main_cpu_s=13.9852 runs=[13.9450]
+ROUND 1 RESULT lasr-stream threads=1 median_s=13.3400 best_s=13.3400 median_mpts=3.39 best_mpts=3.39 cpu_s=13.3210 cpu_mpts=3.40 wait_s=0.0188 main_cpu_s=13.3664 runs=[13.3400]
+ROUND 1 RESULT laszip-dry threads=1 median_s=9.65485 process_s=9.65 user_s=9.62 sys_s=0.02
+ROUND 2 RESULT decode-seq-all threads=1 median_s=9.1083 best_s=9.1083 median_mpts=4.97 best_mpts=4.97 cpu_s=9.1068 cpu_mpts=4.97 wait_s=0.0011 untimed=0 checked=1 runs=[9.1083]
+ROUND 2 RESULT decode-load-all threads=1 median_s=9.4342 best_s=9.4342 median_mpts=4.80 best_mpts=4.80 cpu_s=9.4333 cpu_mpts=4.80 wait_s=0.0048 untimed=0 checked=1 runs=[9.4342]
+ROUND 2 RESULT lasr-read threads=1 median_s=14.3870 best_s=14.3870 median_mpts=3.14 best_mpts=3.14 cpu_s=14.3680 cpu_mpts=3.15 wait_s=0.0194 main_cpu_s=14.4083 runs=[14.3870]
+ROUND 2 RESULT lasr-stream threads=1 median_s=13.5270 best_s=13.5270 median_mpts=3.34 best_mpts=3.34 cpu_s=13.5060 cpu_mpts=3.35 wait_s=0.0207 main_cpu_s=13.5489 runs=[13.5270]
+ROUND 2 RESULT laszip-dry threads=1 median_s=9.69418 process_s=9.69 user_s=9.66 sys_s=0.03
+ROUND 3 RESULT decode-seq-all threads=1 median_s=9.0980 best_s=9.0980 median_mpts=4.97 best_mpts=4.97 cpu_s=9.0782 cpu_mpts=4.98 wait_s=0.0197 untimed=0 checked=1 runs=[9.0980]
+ROUND 3 RESULT decode-load-all threads=1 median_s=9.4214 best_s=9.4214 median_mpts=4.80 best_mpts=4.80 cpu_s=9.4200 cpu_mpts=4.80 wait_s=0.0042 untimed=0 checked=1 runs=[9.4214]
+ROUND 3 RESULT lasr-read threads=1 median_s=14.2430 best_s=14.2430 median_mpts=3.18 best_mpts=3.18 cpu_s=14.2240 cpu_mpts=3.18 wait_s=0.0187 main_cpu_s=14.2657 runs=[14.2430]
+ROUND 3 RESULT lasr-stream threads=1 median_s=13.3710 best_s=13.3710 median_mpts=3.38 best_mpts=3.38 cpu_s=13.3680 cpu_mpts=3.38 wait_s=0.0026 main_cpu_s=13.4111 runs=[13.3710]
+ROUND 3 RESULT laszip-dry threads=1 median_s=9.66532 process_s=9.68 user_s=9.64 sys_s=0.02
+ROUND 4 RESULT decode-seq-all threads=1 median_s=9.1659 best_s=9.1659 median_mpts=4.94 best_mpts=4.94 cpu_s=9.1648 cpu_mpts=4.94 wait_s=0.0011 untimed=0 checked=1 runs=[9.1659]
+ROUND 4 RESULT decode-load-all threads=1 median_s=9.4475 best_s=9.4475 median_mpts=4.79 best_mpts=4.79 cpu_s=9.4285 cpu_mpts=4.80 wait_s=0.0218 untimed=0 checked=1 runs=[9.4475]
+ROUND 4 RESULT lasr-read threads=1 median_s=14.4630 best_s=14.4630 median_mpts=3.13 best_mpts=3.13 cpu_s=14.4610 cpu_mpts=3.13 wait_s=0.0020 main_cpu_s=14.5059 runs=[14.4630]
+ROUND 4 RESULT lasr-stream threads=1 median_s=13.4370 best_s=13.4370 median_mpts=3.37 best_mpts=3.37 cpu_s=13.4180 cpu_mpts=3.37 wait_s=0.0185 main_cpu_s=13.4637 runs=[13.4370]
+ROUND 4 RESULT laszip-dry threads=1 median_s=10.0162 process_s=10.01 user_s=10.00 sys_s=0.01
+ROUND 5 RESULT decode-seq-all threads=1 median_s=9.0972 best_s=9.0972 median_mpts=4.97 best_mpts=4.97 cpu_s=9.0779 cpu_mpts=4.98 wait_s=0.0190 untimed=0 checked=1 runs=[9.0972]
+ROUND 5 RESULT decode-load-all threads=1 median_s=9.6042 best_s=9.6042 median_mpts=4.71 best_mpts=4.71 cpu_s=9.6033 cpu_mpts=4.71 wait_s=0.0048 untimed=0 checked=1 runs=[9.6042]
+ROUND 5 RESULT lasr-read threads=1 median_s=14.2450 best_s=14.2450 median_mpts=3.18 best_mpts=3.18 cpu_s=14.2260 cpu_mpts=3.18 wait_s=0.0189 main_cpu_s=14.2716 runs=[14.2450]
+ROUND 5 RESULT lasr-stream threads=1 median_s=13.3380 best_s=13.3380 median_mpts=3.39 best_mpts=3.39 cpu_s=13.3190 cpu_mpts=3.40 wait_s=0.0197 main_cpu_s=13.3647 runs=[13.3380]
+ROUND 5 RESULT laszip-dry threads=1 median_s=9.7204 process_s=9.72 user_s=9.70 sys_s=0.02
+ROUND 6 RESULT decode-seq-all threads=1 median_s=9.0882 best_s=9.0882 median_mpts=4.98 best_mpts=4.98 cpu_s=9.0866 cpu_mpts=4.98 wait_s=0.0013 untimed=0 checked=1 runs=[9.0882]
+ROUND 6 RESULT decode-load-all threads=1 median_s=9.4585 best_s=9.4585 median_mpts=4.78 best_mpts=4.78 cpu_s=9.4397 cpu_mpts=4.79 wait_s=0.0227 untimed=0 checked=1 runs=[9.4585]
+ROUND 6 RESULT lasr-read threads=1 median_s=14.2370 best_s=14.2370 median_mpts=3.18 best_mpts=3.18 cpu_s=14.2340 cpu_mpts=3.18 wait_s=0.0019 main_cpu_s=14.2800 runs=[14.2370]
+ROUND 6 RESULT lasr-stream threads=1 median_s=13.3700 best_s=13.3700 median_mpts=3.38 best_mpts=3.38 cpu_s=13.3670 cpu_mpts=3.38 wait_s=0.0028 main_cpu_s=13.4131 runs=[13.3700]
+ROUND 6 RESULT laszip-dry threads=1 median_s=9.65899 process_s=9.67 user_s=9.63 sys_s=0.02
+ROUND 7 RESULT decode-seq-all threads=1 median_s=9.0947 best_s=9.0947 median_mpts=4.97 best_mpts=4.97 cpu_s=9.0937 cpu_mpts=4.98 wait_s=0.0012 untimed=0 checked=1 runs=[9.0947]
+ROUND 7 RESULT decode-load-all threads=1 median_s=9.4296 best_s=9.4296 median_mpts=4.80 best_mpts=4.80 cpu_s=9.4288 cpu_mpts=4.80 wait_s=0.0047 untimed=0 checked=1 runs=[9.4296]
+ROUND 7 RESULT lasr-read threads=1 median_s=14.1550 best_s=14.1550 median_mpts=3.20 best_mpts=3.20 cpu_s=14.1520 cpu_mpts=3.20 wait_s=0.0019 main_cpu_s=14.2002 runs=[14.1550]
+ROUND 7 RESULT lasr-stream threads=1 median_s=13.6340 best_s=13.6340 median_mpts=3.32 best_mpts=3.32 cpu_s=13.6130 cpu_mpts=3.32 wait_s=0.0199 main_cpu_s=13.6600 runs=[13.6340]
+ROUND 7 RESULT laszip-dry threads=1 median_s=9.73563 process_s=9.73 user_s=9.71 sys_s=0.02
+== P0-4 laz, release-lto profile threads=1 cpus=0 at 2026-12-12T05:55:15+00:00
+   load average: 1.04, 2.27, 2.42
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 
+FILE /dev/shm/lasr-rs-bench/input.laz bytes=228213464 points=45243335 format=6 record=30 chunks=905 chunk_size=50000 variable=false
+REFERENCE source=/dev/shm/lasr-rs-bench/input.las records_digest=632262181c72e2b9 decoded_digest=0819eab12f623ea5 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
+SKIPPED chunk=1 points=50000 intensity:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=49974 flag_bits:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=30645 user_data:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=30645 scan_angle:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=49229 point_source:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=30095 gps_time:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=49998
+RESULT decode-seq-all threads=1 median_s=8.9251 best_s=8.9133 median_mpts=5.07 best_mpts=5.08 cpu_s=8.9188 cpu_mpts=5.07 wait_s=0.0012 untimed=1 checked=8 runs=[8.9266 8.9204 8.9133 8.9168 8.9550 8.9251 8.9285]
+RESULT decode-chunks-all threads=1 median_s=8.9134 best_s=8.9037 median_mpts=5.08 best_mpts=5.08 cpu_s=8.9129 cpu_mpts=5.08 wait_s=0.0046 untimed=1 checked=8 runs=[8.9134 8.9113 8.9396 8.9328 8.9072 8.9264 8.9037]
+RESULT decode-load-all threads=1 median_s=9.2664 best_s=9.2535 median_mpts=4.88 best_mpts=4.89 cpu_s=9.2617 cpu_mpts=4.88 wait_s=0.0044 untimed=1 checked=8 runs=[9.2834 9.2796 9.2630 9.2535 9.2545 9.2791 9.2664]
+FREE decode-load-all threads=1 median_s=0.0333 runs=7
+RATIO decode-chunks-all/decode-seq-all threads=1 median=0.999 min=0.995 max=1.003 rounds=[0.9985 0.9990 1.0030 1.0018 0.9947 1.0001 0.9972]
+RATIO decode-load-all/decode-seq-all threads=1 median=1.039 min=1.033 max=1.040 rounds=[1.0400 1.0403 1.0392 1.0378 1.0334 1.0397 1.0379]
+== P0-4 LAStools laszip -dry threads=1 cpus=0 at 2026-12-12T05:58:59+00:00
+   load average: 1.10, 1.62, 2.12
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 
+RESULT laszip-dry threads=1 median_s=9.65659 process_s=9.65 user_s=9.63 sys_s=0.02
+RESULT laszip-dry threads=1 median_s=9.65908 process_s=9.68 user_s=9.63 sys_s=0.02
+RESULT laszip-dry threads=1 median_s=9.65985 process_s=9.66 user_s=9.63 sys_s=0.02
+RESULT laszip-dry threads=1 median_s=9.64973 process_s=9.67 user_s=9.62 sys_s=0.02
+RESULT laszip-dry threads=1 median_s=9.65245 process_s=9.65 user_s=9.63 sys_s=0.01
+RESULT laszip-dry threads=1 median_s=9.65004 process_s=9.65 user_s=9.63 sys_s=0.01
+RESULT laszip-dry threads=1 median_s=9.65 process_s=9.66 user_s=9.62 sys_s=0.02
+== P0-4 single-chunk decoders threads=1 cpus=0 at 2026-12-12T06:00:08+00:00
+   load average: 1.06, 1.50, 2.04
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:1% 15:0% 
+FILE /dev/shm/lasr-rs-bench/input.laz bytes=228213464 points=45243335 format=6 record=30 chunks=905 chunk_size=50000 variable=false
+REFERENCE source=/dev/shm/lasr-rs-bench/input.las records_digest=632262181c72e2b9 decoded_digest=0819eab12f623ea5 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
+SKIPPED chunk=1 points=50000 intensity:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=49974 flag_bits:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=30645 user_data:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=30645 scan_angle:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=49229 point_source:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=30095 gps_time:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=49998
+RESULT decode-chunks-all threads=1 median_s=9.1249 best_s=9.1205 median_mpts=4.96 best_mpts=4.96 cpu_s=9.1236 cpu_mpts=4.96 wait_s=0.0045 untimed=1 checked=8 runs=[9.1282 9.1205 9.1251 9.1249 9.1236 9.1256 9.1234]
+RESULT decode-direct-all threads=1 median_s=9.0742 best_s=9.0553 median_mpts=4.99 best_mpts=5.00 cpu_s=9.0549 cpu_mpts=5.00 wait_s=0.0219 untimed=1 checked=8 runs=[9.0742 9.0745 9.0755 9.0553 9.0728 9.0717 9.0752]
+RESULT decode-directloop-all threads=1 median_s=9.0564 best_s=9.0504 median_mpts=5.00 best_mpts=5.00 cpu_s=9.0548 cpu_mpts=5.00 wait_s=0.0012 untimed=1 checked=8 runs=[9.0562 9.0504 9.0624 9.0593 9.0515 9.0729 9.0564]
+RESULT decode-chunks-zc threads=1 median_s=5.8773 best_s=5.8630 median_mpts=7.70 best_mpts=7.72 cpu_s=5.8769 cpu_mpts=7.70 wait_s=0.0043 untimed=1 checked=8 runs=[5.8773 5.8715 5.8697 5.9002 5.8630 5.8787 5.8799]
+RESULT decode-direct-zc threads=1 median_s=5.8529 best_s=5.8326 median_mpts=7.73 best_mpts=7.76 cpu_s=5.8352 cpu_mpts=7.75 wait_s=0.0217 untimed=1 checked=8 runs=[5.8353 5.8560 5.8569 5.8326 5.8551 5.8470 5.8529]
+RESULT decode-directloop-zc threads=1 median_s=5.8368 best_s=5.8267 median_mpts=7.75 best_mpts=7.76 cpu_s=5.8362 cpu_mpts=7.75 wait_s=0.0008 untimed=1 checked=8 runs=[5.8368 5.8377 5.8386 5.8267 5.8288 5.8318 5.8464]
+RATIO decode-direct-all/decode-chunks-all threads=1 median=0.994 min=0.992 max=0.995 rounds=[0.9941 0.9950 0.9946 0.9924 0.9944 0.9941 0.9947]
+RATIO decode-directloop-all/decode-chunks-all threads=1 median=0.993 min=0.992 max=0.994 rounds=[0.9921 0.9923 0.9931 0.9928 0.9921 0.9942 0.9926]
+RATIO decode-direct-zc/decode-chunks-zc threads=1 median=0.995 min=0.989 max=0.999 rounds=[0.9929 0.9974 0.9978 0.9885 0.9986 0.9946 0.9954]
+RATIO decode-directloop-zc/decode-chunks-zc threads=1 median=0.994 min=0.988 max=0.995 rounds=[0.9931 0.9943 0.9947 0.9876 0.9942 0.9920 0.9943]
+RATIO decode-chunks-all/decode-chunks-zc threads=1 median=1.553 min=1.547 max=1.556 rounds=[1.5531 1.5534 1.5546 1.5466 1.5561 1.5523 1.5516]
+RATIO decode-direct-all/decode-direct-zc threads=1 median=1.551 min=1.550 max=1.555 rounds=[1.5550 1.5496 1.5495 1.5525 1.5495 1.5515 1.5505]
+RATIO decode-directloop-all/decode-directloop-zc threads=1 median=1.552 min=1.549 max=1.556 rounds=[1.5516 1.5503 1.5522 1.5548 1.5529 1.5558 1.5491]
+== P0-4 single-chunk decoders threads=16 cpus=0-15 at 2026-12-12T06:06:17+00:00
+   load average: 1.00, 1.14, 1.68
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:1% 15:0% 
+FILE /dev/shm/lasr-rs-bench/input.laz bytes=228213464 points=45243335 format=6 record=30 chunks=905 chunk_size=50000 variable=false
+REFERENCE source=/dev/shm/lasr-rs-bench/input.las records_digest=632262181c72e2b9 decoded_digest=0819eab12f623ea5 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
+SKIPPED chunk=1 points=50000 intensity:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=49974 flag_bits:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=30645 user_data:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=30645 scan_angle:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=49229 point_source:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=30095 gps_time:equal_to_first=50000,first_is_first_point=true,points_whose_value_differs=49998
+RESULT decode-chunks-all threads=16 median_s=1.0501 best_s=0.9859 median_mpts=43.08 best_mpts=45.89 cpu_s=14.5898 cpu_mpts=3.10 wait_s=2.0741 untimed=1 checked=8 runs=[0.9859 1.1430 1.0501 1.0021 1.1702 1.0915 1.0042]
+RESULT decode-direct-all threads=16 median_s=1.0849 best_s=0.9905 median_mpts=41.70 best_mpts=45.68 cpu_s=15.0898 cpu_mpts=3.00 wait_s=2.1412 untimed=1 checked=8 runs=[0.9905 0.9963 1.1045 1.0849 0.9956 1.0907 1.1281]
+RESULT decode-chunks-zc threads=16 median_s=0.6041 best_s=0.6005 median_mpts=74.90 best_mpts=75.35 cpu_s=8.3968 cpu_mpts=5.39 wait_s=1.1980 untimed=1 checked=8 runs=[0.6005 0.6031 0.6029 0.6964 0.6065 0.6058 0.6041]
+RESULT decode-direct-zc threads=16 median_s=0.6106 best_s=0.6056 median_mpts=74.09 best_mpts=74.71 cpu_s=8.4876 cpu_mpts=5.33 wait_s=1.2083 untimed=1 checked=8 runs=[0.6243 0.6056 0.6063 0.6602 0.6106 0.6108 0.6104]
+RATIO decode-direct-all/decode-chunks-all threads=16 median=1.005 min=0.851 max=1.123 rounds=[1.0046 0.8717 1.0517 1.0826 0.8508 0.9993 1.1234]
+RATIO decode-direct-zc/decode-chunks-zc threads=16 median=1.007 min=0.948 max=1.040 rounds=[1.0396 1.0042 1.0057 0.9480 1.0069 1.0083 1.0105]
+RATIO decode-chunks-all/decode-chunks-zc threads=16 median=1.742 min=1.439 max=1.930 rounds=[1.6419 1.8953 1.7418 1.4389 1.9296 1.8019 1.6624]
+RATIO decode-direct-all/decode-direct-zc threads=16 median=1.645 min=1.587 max=1.848 rounds=[1.5866 1.6451 1.8215 1.6433 1.6305 1.7858 1.8481]
+== P0-5 round 1, target/release threads=1 cpus=0 at 2026-12-12T06:06:51+00:00
+   load average: 5.53, 2.30, 2.05
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 
+CHECKSUM layout records_digest=632262181c72e2b9 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
+RESULT unpack-format6 threads=1 median_s=0.1550 best_s=0.1547 median_mpts=291.87 best_mpts=292.52 cpu_s=0.1554 cpu_mpts=291.11 wait_s=0.0032 untimed=1 checked=8 runs=[0.1552 0.1549 0.1552 0.1547 0.1550 0.1549 0.1553]
+RESULT unpack-format7 threads=1 median_s=0.1984 best_s=0.1976 median_mpts=227.99 best_mpts=228.93 cpu_s=0.1986 cpu_mpts=227.86 wait_s=0.0032 untimed=1 checked=8 runs=[0.1984 0.1981 0.1986 0.1976 0.1985 0.1984 0.1987]
+GRID xmin=502500 ymin=4378000 xmax=503501 ymax=4379000 ncols=1001 nrows=1000
+GRIDS scale=0.01 offset=zero accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.01 offset=data-minimum accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.01 offset=typed-decimal accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.001 offset=zero accepted= refused=0.001:EdgeOutOfRange,0.005:EdgeOutOfRange,0.01:EdgeOutOfRange,0.025:EdgeOutOfRange,0.05:EdgeOutOfRange,0.1:EdgeOutOfRange,0.125:EdgeOutOfRange,0.15:EdgeOutOfRange,0.2:EdgeOutOfRange,0.25:EdgeOutOfRange,0.3:EdgeOutOfRange,0.333:EdgeOutOfRange,0.35:EdgeOutOfRange,0.4:EdgeOutOfRange,0.45:EdgeOutOfRange,0.5:EdgeOutOfRange,0.55:EdgeOutOfRange,0.6:EdgeOutOfRange,0.65:EdgeOutOfRange,0.7:EdgeOutOfRange,0.75:EdgeOutOfRange,0.8:EdgeOutOfRange,0.9:EdgeOutOfRange,1:EdgeOutOfRange,1.5:EdgeOutOfRange,2:EdgeOutOfRange,2.5:EdgeOutOfRange,3:EdgeOutOfRange,5:EdgeOutOfRange,7:EdgeOutOfRange,10:EdgeOutOfRange,20:EdgeOutOfRange accepted_not_exact=0
+GRIDS scale=0.001 offset=data-minimum accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=12
+GRIDS scale=0.001 offset=typed-decimal accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=13
+GRIDS scale=0.0001 offset=zero accepted= refused=0.001:EdgeOutOfRange,0.005:EdgeOutOfRange,0.01:EdgeOutOfRange,0.025:EdgeOutOfRange,0.05:EdgeOutOfRange,0.1:EdgeOutOfRange,0.125:EdgeOutOfRange,0.15:EdgeOutOfRange,0.2:EdgeOutOfRange,0.25:EdgeOutOfRange,0.3:EdgeOutOfRange,0.333:EdgeOutOfRange,0.35:EdgeOutOfRange,0.4:EdgeOutOfRange,0.45:EdgeOutOfRange,0.5:EdgeOutOfRange,0.55:EdgeOutOfRange,0.6:EdgeOutOfRange,0.65:EdgeOutOfRange,0.7:EdgeOutOfRange,0.75:EdgeOutOfRange,0.8:EdgeOutOfRange,0.9:EdgeOutOfRange,1:EdgeOutOfRange,1.5:EdgeOutOfRange,2:EdgeOutOfRange,2.5:EdgeOutOfRange,3:EdgeOutOfRange,5:EdgeOutOfRange,7:EdgeOutOfRange,10:EdgeOutOfRange,20:EdgeOutOfRange accepted_not_exact=0
+GRIDS scale=0.0001 offset=data-minimum accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=12
+GRIDS scale=0.0001 offset=typed-decimal accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=13
+CELLS points=45243335 on_vertical_lines=463200 on_horizontal_lines=462608 on_outer_edges=467: the three ways give the same cell
+CELLS synthetic_pairs=324 line_points=1999 edge_points=8: the same cell; points on cell lines go east and south
+RESULT maxz-i32 threads=1 median_s=0.4991 best_s=0.4987 median_mpts=90.65 best_mpts=90.72 cpu_s=0.4992 cpu_mpts=90.62 wait_s=0.0004 untimed=1 checked=8 runs=[0.4987 0.4991 0.4991 0.4991 0.4987 0.4987 0.4993]
+RESULT maxz-f64 threads=1 median_s=0.4423 best_s=0.4418 median_mpts=102.28 best_mpts=102.40 cpu_s=0.4426 cpu_mpts=102.22 wait_s=0.0004 untimed=1 checked=8 runs=[0.4431 0.4427 0.4428 0.4421 0.4423 0.4420 0.4418]
+RESULT maxz-packed threads=1 median_s=0.4768 best_s=0.4756 median_mpts=94.90 best_mpts=95.14 cpu_s=0.4768 cpu_mpts=94.88 wait_s=0.0004 untimed=1 checked=8 runs=[0.4768 0.4766 0.4756 0.4768 0.4760 0.4769 0.4768]
+RESULT maxz-i32-integer-z threads=1 median_s=0.4849 best_s=0.4846 median_mpts=93.31 best_mpts=93.36 cpu_s=0.4851 cpu_mpts=93.27 wait_s=0.0004 untimed=1 checked=8 runs=[0.4865 0.4846 0.4851 0.4846 0.4847 0.4849 0.4849]
+RESULT maxz-i32-inline threads=1 median_s=0.3062 best_s=0.3057 median_mpts=147.74 best_mpts=148.01 cpu_s=0.3064 cpu_mpts=147.67 wait_s=0.0004 untimed=1 checked=8 runs=[0.3060 0.3064 0.3062 0.3064 0.3057 0.3065 0.3062]
+RESULT maxz-f64-inline threads=1 median_s=0.2617 best_s=0.2612 median_mpts=172.85 best_mpts=173.20 cpu_s=0.2618 cpu_mpts=172.83 wait_s=0.0004 untimed=1 checked=8 runs=[0.2612 0.2620 0.2626 0.2617 0.2621 0.2613 0.2616]
+RESULT maxz-integer-cell threads=1 median_s=0.1334 best_s=0.1332 median_mpts=339.06 best_mpts=339.69 cpu_s=0.1337 cpu_mpts=338.49 wait_s=0.0004 untimed=1 checked=8 runs=[0.1344 0.1334 0.1343 0.1332 0.1337 0.1333 0.1334]
+RATIO maxz-i32/maxz-f64 threads=1 median=1.127 min=1.125 max=1.130 rounds=[1.1255 1.1275 1.1271 1.1290 1.1275 1.1284 1.1300]
+RATIO maxz-packed/maxz-f64 threads=1 median=1.077 min=1.074 max=1.079 rounds=[1.0760 1.0766 1.0740 1.0785 1.0761 1.0790 1.0791]
+RATIO maxz-i32-integer-z/maxz-f64 threads=1 median=1.096 min=1.095 max=1.098 rounds=[1.0979 1.0947 1.0954 1.0961 1.0957 1.0971 1.0975]
+RATIO maxz-integer-cell/maxz-f64 threads=1 median=0.302 min=0.301 max=0.303 rounds=[0.3033 0.3014 0.3033 0.3013 0.3023 0.3016 0.3020]
+RATIO maxz-i32-inline/maxz-f64-inline threads=1 median=1.171 min=1.166 max=1.173 rounds=[1.1713 1.1692 1.1661 1.1706 1.1664 1.1730 1.1705]
+RATIO maxz-integer-cell/maxz-f64-inline threads=1 median=0.510 min=0.509 max=0.515 rounds=[0.5145 0.5091 0.5115 0.5089 0.5102 0.5102 0.5100]
+RASTER cells=1001000 filled=1000048 highest=1806.35 digest=0f9b3cb931f47e11
+RESULT maxz-merge threads=1 median_s=0.0000 best_s=0.0000 median_mpts=172141.01 best_mpts=173573.78 cpu_s=0.0000 cpu_mpts=67521.08 wait_s=0.0000 untimed=1 checked=0 runs=[0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000]
+RESULT mask-u8 threads=1 median_s=0.0214 best_s=0.0213 median_mpts=2114.50 best_mpts=2125.91 cpu_s=0.0217 cpu_mpts=2084.41 wait_s=0.0004 untimed=1 checked=8 runs=[0.0213 0.0215 0.0214 0.0213 0.0215 0.0213 0.0214]
+RESULT mask-packed threads=1 median_s=0.0625 best_s=0.0623 median_mpts=723.75 best_mpts=726.79 cpu_s=0.0629 cpu_mpts=719.15 wait_s=0.0004 untimed=1 checked=8 runs=[0.0626 0.0625 0.0623 0.0625 0.0627 0.0623 0.0626]
+MASK ones=15258972
+BYTES columns-i32 format6=32 format7=38 xyz_class=13
+BYTES columns-i32-pruned format6=16 format7=16 xyz_class=13
+BYTES columns-f64 format6=44 format7=50 xyz_class=25
+BYTES lasr-packed format6=35 format7=41 xyz_class=35
+BYTES las-records format6=30 format7=36 xyz_class=30
+== P0-5 round 1, target/x86-64-v3/release threads=1 cpus=0 at 2026-12-12T06:07:35+00:00
+   load average: 3.32, 2.13, 2.01
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 
+CHECKSUM layout records_digest=632262181c72e2b9 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
+RESULT unpack-format6 threads=1 median_s=0.0925 best_s=0.0924 median_mpts=489.20 best_mpts=489.69 cpu_s=0.0931 cpu_mpts=485.82 wait_s=0.0031 untimed=1 checked=8 runs=[0.0927 0.0924 0.0926 0.0925 0.0924 0.0924 0.0927]
+RESULT unpack-format7 threads=1 median_s=0.1979 best_s=0.1978 median_mpts=228.63 best_mpts=228.74 cpu_s=0.1987 cpu_mpts=227.65 wait_s=0.0033 untimed=1 checked=8 runs=[0.1978 0.1979 0.1979 0.1987 0.1981 0.1983 0.1979]
+GRID xmin=502500 ymin=4378000 xmax=503501 ymax=4379000 ncols=1001 nrows=1000
+GRIDS scale=0.01 offset=zero accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.01 offset=data-minimum accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.01 offset=typed-decimal accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.001 offset=zero accepted= refused=0.001:EdgeOutOfRange,0.005:EdgeOutOfRange,0.01:EdgeOutOfRange,0.025:EdgeOutOfRange,0.05:EdgeOutOfRange,0.1:EdgeOutOfRange,0.125:EdgeOutOfRange,0.15:EdgeOutOfRange,0.2:EdgeOutOfRange,0.25:EdgeOutOfRange,0.3:EdgeOutOfRange,0.333:EdgeOutOfRange,0.35:EdgeOutOfRange,0.4:EdgeOutOfRange,0.45:EdgeOutOfRange,0.5:EdgeOutOfRange,0.55:EdgeOutOfRange,0.6:EdgeOutOfRange,0.65:EdgeOutOfRange,0.7:EdgeOutOfRange,0.75:EdgeOutOfRange,0.8:EdgeOutOfRange,0.9:EdgeOutOfRange,1:EdgeOutOfRange,1.5:EdgeOutOfRange,2:EdgeOutOfRange,2.5:EdgeOutOfRange,3:EdgeOutOfRange,5:EdgeOutOfRange,7:EdgeOutOfRange,10:EdgeOutOfRange,20:EdgeOutOfRange accepted_not_exact=0
+GRIDS scale=0.001 offset=data-minimum accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=12
+GRIDS scale=0.001 offset=typed-decimal accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=13
+GRIDS scale=0.0001 offset=zero accepted= refused=0.001:EdgeOutOfRange,0.005:EdgeOutOfRange,0.01:EdgeOutOfRange,0.025:EdgeOutOfRange,0.05:EdgeOutOfRange,0.1:EdgeOutOfRange,0.125:EdgeOutOfRange,0.15:EdgeOutOfRange,0.2:EdgeOutOfRange,0.25:EdgeOutOfRange,0.3:EdgeOutOfRange,0.333:EdgeOutOfRange,0.35:EdgeOutOfRange,0.4:EdgeOutOfRange,0.45:EdgeOutOfRange,0.5:EdgeOutOfRange,0.55:EdgeOutOfRange,0.6:EdgeOutOfRange,0.65:EdgeOutOfRange,0.7:EdgeOutOfRange,0.75:EdgeOutOfRange,0.8:EdgeOutOfRange,0.9:EdgeOutOfRange,1:EdgeOutOfRange,1.5:EdgeOutOfRange,2:EdgeOutOfRange,2.5:EdgeOutOfRange,3:EdgeOutOfRange,5:EdgeOutOfRange,7:EdgeOutOfRange,10:EdgeOutOfRange,20:EdgeOutOfRange accepted_not_exact=0
+GRIDS scale=0.0001 offset=data-minimum accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=12
+GRIDS scale=0.0001 offset=typed-decimal accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=13
+CELLS points=45243335 on_vertical_lines=463200 on_horizontal_lines=462608 on_outer_edges=467: the three ways give the same cell
+CELLS synthetic_pairs=324 line_points=1999 edge_points=8: the same cell; points on cell lines go east and south
+RESULT maxz-i32 threads=1 median_s=0.2817 best_s=0.2811 median_mpts=160.63 best_mpts=160.95 cpu_s=0.2820 cpu_mpts=160.46 wait_s=0.0004 untimed=1 checked=8 runs=[0.2811 0.2817 0.2815 0.2819 0.2815 0.2817 0.2821]
+RESULT maxz-f64 threads=1 median_s=0.2366 best_s=0.2359 median_mpts=191.25 best_mpts=191.80 cpu_s=0.2369 cpu_mpts=190.99 wait_s=0.0004 untimed=1 checked=8 runs=[0.2366 0.2360 0.2363 0.2371 0.2367 0.2359 0.2367]
+RESULT maxz-packed threads=1 median_s=0.2882 best_s=0.2875 median_mpts=157.00 best_mpts=157.37 cpu_s=0.2885 cpu_mpts=156.81 wait_s=0.0004 untimed=1 checked=8 runs=[0.2887 0.2877 0.2875 0.2881 0.2887 0.2884 0.2882]
+RESULT maxz-i32-integer-z threads=1 median_s=0.2616 best_s=0.2611 median_mpts=172.98 best_mpts=173.30 cpu_s=0.2617 cpu_mpts=172.88 wait_s=0.0004 untimed=1 checked=8 runs=[0.2631 0.2616 0.2615 0.2611 0.2614 0.2621 0.2625]
+RESULT maxz-i32-inline threads=1 median_s=0.3250 best_s=0.3244 median_mpts=139.21 best_mpts=139.47 cpu_s=0.3251 cpu_mpts=139.16 wait_s=0.0004 untimed=1 checked=8 runs=[0.3245 0.3251 0.3258 0.3253 0.3250 0.3244 0.3247]
+RESULT maxz-f64-inline threads=1 median_s=0.2546 best_s=0.2544 median_mpts=177.71 best_mpts=177.87 cpu_s=0.2549 cpu_mpts=177.53 wait_s=0.0004 untimed=1 checked=8 runs=[0.2730 0.2546 0.2550 0.2547 0.2546 0.2544 0.2544]
+RESULT maxz-integer-cell threads=1 median_s=0.1339 best_s=0.1336 median_mpts=337.95 best_mpts=338.76 cpu_s=0.1342 cpu_mpts=337.14 wait_s=0.0004 untimed=1 checked=8 runs=[0.1348 0.1343 0.1350 0.1339 0.1337 0.1338 0.1336]
+RATIO maxz-i32/maxz-f64 threads=1 median=1.191 min=1.188 max=1.194 rounds=[1.1883 1.1936 1.1912 1.1891 1.1894 1.1940 1.1920]
+RATIO maxz-packed/maxz-f64 threads=1 median=1.219 min=1.215 max=1.223 rounds=[1.2204 1.2192 1.2166 1.2152 1.2197 1.2227 1.2175]
+RATIO maxz-i32-integer-z/maxz-f64 threads=1 median=1.108 min=1.101 max=1.112 rounds=[1.1121 1.1083 1.1065 1.1012 1.1043 1.1113 1.1090]
+RATIO maxz-integer-cell/maxz-f64 threads=1 median=0.567 min=0.564 max=0.571 rounds=[0.5698 0.5690 0.5713 0.5647 0.5647 0.5673 0.5642]
+RATIO maxz-i32-inline/maxz-f64-inline threads=1 median=1.277 min=1.189 max=1.277 rounds=[1.1889 1.2770 1.2773 1.2771 1.2766 1.2750 1.2767]
+RATIO maxz-integer-cell/maxz-f64-inline threads=1 median=0.526 min=0.494 max=0.529 rounds=[0.4938 0.5275 0.5293 0.5256 0.5250 0.5259 0.5250]
+RASTER cells=1001000 filled=1000048 highest=1806.35 digest=0f9b3cb931f47e11
+RESULT maxz-merge threads=1 median_s=0.0000 best_s=0.0000 median_mpts=179519.37 best_mpts=180198.02 cpu_s=0.0000 cpu_mpts=68561.64 wait_s=0.0000 untimed=1 checked=0 runs=[0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000]
+RESULT mask-u8 threads=1 median_s=0.0055 best_s=0.0054 median_mpts=8253.96 best_mpts=8310.77 cpu_s=0.0058 cpu_mpts=7749.66 wait_s=0.0004 untimed=1 checked=8 runs=[0.0054 0.0055 0.0055 0.0055 0.0055 0.0055 0.0056]
+RESULT mask-packed threads=1 median_s=0.0510 best_s=0.0508 median_mpts=887.52 best_mpts=890.34 cpu_s=0.0513 cpu_mpts=881.41 wait_s=0.0004 untimed=1 checked=8 runs=[0.0510 0.0509 0.0511 0.0508 0.0510 0.0513 0.0509]
+MASK ones=15258972
+BYTES columns-i32 format6=32 format7=38 xyz_class=13
+BYTES columns-i32-pruned format6=16 format7=16 xyz_class=13
+BYTES columns-f64 format6=44 format7=50 xyz_class=25
+BYTES lasr-packed format6=35 format7=41 xyz_class=35
+BYTES las-records format6=30 format7=36 xyz_class=30
+== P0-5 round 1, target/release threads=16 cpus=0-15 at 2026-12-12T06:08:11+00:00
+   load average: 2.11, 1.97, 1.96
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 
+CHECKSUM layout records_digest=632262181c72e2b9 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
+RESULT unpack-format6 threads=16 median_s=0.0516 best_s=0.0514 median_mpts=877.27 best_mpts=880.53 cpu_s=0.7113 cpu_mpts=63.61 wait_s=0.1018 untimed=1 checked=8 runs=[0.0515 0.0514 0.0515 0.0516 0.0516 0.0516 0.0518]
+RESULT unpack-format7 threads=16 median_s=0.0613 best_s=0.0613 median_mpts=737.85 best_mpts=738.39 cpu_s=0.8490 cpu_mpts=53.29 wait_s=0.1211 untimed=1 checked=8 runs=[0.0616 0.0613 0.0613 0.0613 0.0615 0.0613 0.0613]
+GRID xmin=502500 ymin=4378000 xmax=503501 ymax=4379000 ncols=1001 nrows=1000
+GRIDS scale=0.01 offset=zero accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.01 offset=data-minimum accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.01 offset=typed-decimal accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.001 offset=zero accepted= refused=0.001:EdgeOutOfRange,0.005:EdgeOutOfRange,0.01:EdgeOutOfRange,0.025:EdgeOutOfRange,0.05:EdgeOutOfRange,0.1:EdgeOutOfRange,0.125:EdgeOutOfRange,0.15:EdgeOutOfRange,0.2:EdgeOutOfRange,0.25:EdgeOutOfRange,0.3:EdgeOutOfRange,0.333:EdgeOutOfRange,0.35:EdgeOutOfRange,0.4:EdgeOutOfRange,0.45:EdgeOutOfRange,0.5:EdgeOutOfRange,0.55:EdgeOutOfRange,0.6:EdgeOutOfRange,0.65:EdgeOutOfRange,0.7:EdgeOutOfRange,0.75:EdgeOutOfRange,0.8:EdgeOutOfRange,0.9:EdgeOutOfRange,1:EdgeOutOfRange,1.5:EdgeOutOfRange,2:EdgeOutOfRange,2.5:EdgeOutOfRange,3:EdgeOutOfRange,5:EdgeOutOfRange,7:EdgeOutOfRange,10:EdgeOutOfRange,20:EdgeOutOfRange accepted_not_exact=0
+GRIDS scale=0.001 offset=data-minimum accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=12
+GRIDS scale=0.001 offset=typed-decimal accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=13
+GRIDS scale=0.0001 offset=zero accepted= refused=0.001:EdgeOutOfRange,0.005:EdgeOutOfRange,0.01:EdgeOutOfRange,0.025:EdgeOutOfRange,0.05:EdgeOutOfRange,0.1:EdgeOutOfRange,0.125:EdgeOutOfRange,0.15:EdgeOutOfRange,0.2:EdgeOutOfRange,0.25:EdgeOutOfRange,0.3:EdgeOutOfRange,0.333:EdgeOutOfRange,0.35:EdgeOutOfRange,0.4:EdgeOutOfRange,0.45:EdgeOutOfRange,0.5:EdgeOutOfRange,0.55:EdgeOutOfRange,0.6:EdgeOutOfRange,0.65:EdgeOutOfRange,0.7:EdgeOutOfRange,0.75:EdgeOutOfRange,0.8:EdgeOutOfRange,0.9:EdgeOutOfRange,1:EdgeOutOfRange,1.5:EdgeOutOfRange,2:EdgeOutOfRange,2.5:EdgeOutOfRange,3:EdgeOutOfRange,5:EdgeOutOfRange,7:EdgeOutOfRange,10:EdgeOutOfRange,20:EdgeOutOfRange accepted_not_exact=0
+GRIDS scale=0.0001 offset=data-minimum accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=12
+GRIDS scale=0.0001 offset=typed-decimal accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=13
+CELLS points=45243335 on_vertical_lines=463200 on_horizontal_lines=462608 on_outer_edges=467: the three ways give the same cell
+CELLS synthetic_pairs=324 line_points=1999 edge_points=8: the same cell; points on cell lines go east and south
+RESULT maxz-i32 threads=16 median_s=0.0608 best_s=0.0595 median_mpts=743.78 best_mpts=760.30 cpu_s=0.8354 cpu_mpts=54.16 wait_s=0.1194 untimed=1 checked=8 runs=[0.0595 0.0601 0.0608 0.0607 0.0612 0.0703 0.0699]
+RESULT maxz-f64 threads=16 median_s=0.0576 best_s=0.0566 median_mpts=785.92 best_mpts=798.69 cpu_s=0.7854 cpu_mpts=57.60 wait_s=0.1128 untimed=1 checked=8 runs=[0.0566 0.0569 0.0570 0.0576 0.0577 0.0667 0.0664]
+RESULT maxz-packed threads=16 median_s=0.0590 best_s=0.0582 median_mpts=766.46 best_mpts=777.78 cpu_s=0.8087 cpu_mpts=55.95 wait_s=0.1157 untimed=1 checked=8 runs=[0.0582 0.0583 0.0586 0.0593 0.0590 0.0688 0.0683]
+RESULT maxz-i32-integer-z threads=16 median_s=0.0617 best_s=0.0612 median_mpts=733.00 best_mpts=739.65 cpu_s=0.8465 cpu_mpts=53.45 wait_s=0.1216 untimed=1 checked=8 runs=[0.0612 0.0616 0.0617 0.0617 0.0624 0.0707 0.0699]
+RESULT maxz-i32-inline threads=16 median_s=0.0388 best_s=0.0385 median_mpts=1166.58 best_mpts=1175.03 cpu_s=0.5272 cpu_mpts=85.82 wait_s=0.0764 untimed=1 checked=8 runs=[0.0385 0.0388 0.0387 0.0388 0.0386 0.0428 0.0432]
+RESULT maxz-f64-inline threads=16 median_s=0.0317 best_s=0.0315 median_mpts=1428.53 best_mpts=1435.95 cpu_s=0.4295 cpu_mpts=105.33 wait_s=0.0620 untimed=1 checked=8 runs=[0.0315 0.0316 0.0317 0.0317 0.0348 0.0358 0.0354]
+RESULT maxz-integer-cell threads=16 median_s=0.0205 best_s=0.0202 median_mpts=2203.71 best_mpts=2236.27 cpu_s=0.2733 cpu_mpts=165.55 wait_s=0.0391 untimed=1 checked=8 runs=[0.0203 0.0205 0.0204 0.0202 0.0224 0.0221 0.0223]
+RATIO maxz-i32/maxz-f64 threads=16 median=1.054 min=1.050 max=1.068 rounds=[1.0505 1.0566 1.0679 1.0544 1.0616 1.0528 1.0523]
+RATIO maxz-packed/maxz-f64 threads=16 median=1.028 min=1.023 max=1.031 rounds=[1.0269 1.0249 1.0279 1.0294 1.0233 1.0311 1.0289]
+RATIO maxz-i32-integer-z/maxz-f64 threads=16 median=1.080 min=1.053 max=1.083 rounds=[1.0798 1.0823 1.0831 1.0722 1.0815 1.0596 1.0527]
+RATIO maxz-integer-cell/maxz-f64 threads=16 median=0.358 min=0.331 max=0.388 rounds=[0.3585 0.3610 0.3580 0.3514 0.3876 0.3313 0.3359]
+RATIO maxz-i32-inline/maxz-f64-inline threads=16 median=1.222 min=1.111 max=1.227 rounds=[1.2221 1.2266 1.2219 1.2247 1.1107 1.1977 1.2191]
+RATIO maxz-integer-cell/maxz-f64-inline threads=16 median=0.643 min=0.618 max=0.649 rounds=[0.6445 0.6493 0.6439 0.6389 0.6432 0.6184 0.6299]
+RASTER cells=1001000 filled=1000048 highest=1806.35 digest=0f9b3cb931f47e11
+RESULT maxz-merge threads=16 median_s=0.0008 best_s=0.0007 median_mpts=1195.72 best_mpts=1454.33 cpu_s=0.0073 cpu_mpts=137.90 wait_s=0.0010 untimed=1 checked=0 runs=[0.0011 0.0008 0.0009 0.0008 0.0007 0.0007 0.0007]
+RESULT mask-u8 threads=16 median_s=0.0032 best_s=0.0031 median_mpts=14290.05 best_mpts=14766.39 cpu_s=0.0430 cpu_mpts=1051.08 wait_s=0.0061 untimed=1 checked=8 runs=[0.0032 0.0031 0.0032 0.0034 0.0031 0.0036 0.0031]
+RESULT mask-packed threads=16 median_s=0.0181 best_s=0.0179 median_mpts=2498.17 best_mpts=2527.34 cpu_s=0.2510 cpu_mpts=180.28 wait_s=0.0363 untimed=1 checked=8 runs=[0.0185 0.0184 0.0181 0.0183 0.0179 0.0180 0.0181]
+MASK ones=15258972
+BYTES columns-i32 format6=32 format7=38 xyz_class=13
+BYTES columns-i32-pruned format6=16 format7=16 xyz_class=13
+BYTES columns-f64 format6=44 format7=50 xyz_class=25
+BYTES lasr-packed format6=35 format7=41 xyz_class=35
+BYTES las-records format6=30 format7=36 xyz_class=30
+== P0-5 round 1, target/x86-64-v3/release threads=16 cpus=0-15 at 2026-12-12T06:08:25+00:00
+   load average: 1.94, 1.94, 1.95
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 
+CHECKSUM layout records_digest=632262181c72e2b9 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
+RESULT unpack-format6 threads=16 median_s=0.0516 best_s=0.0513 median_mpts=877.47 best_mpts=881.52 cpu_s=0.7102 cpu_mpts=63.70 wait_s=0.1017 untimed=1 checked=8 runs=[0.0517 0.0516 0.0514 0.0515 0.0516 0.0513 0.0516]
+RESULT unpack-format7 threads=16 median_s=0.0615 best_s=0.0613 median_mpts=735.91 best_mpts=738.03 cpu_s=0.8489 cpu_mpts=53.29 wait_s=0.1216 untimed=1 checked=8 runs=[0.0616 0.0617 0.0616 0.0615 0.0613 0.0614 0.0614]
+GRID xmin=502500 ymin=4378000 xmax=503501 ymax=4379000 ncols=1001 nrows=1000
+GRIDS scale=0.01 offset=zero accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.01 offset=data-minimum accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.01 offset=typed-decimal accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.001 offset=zero accepted= refused=0.001:EdgeOutOfRange,0.005:EdgeOutOfRange,0.01:EdgeOutOfRange,0.025:EdgeOutOfRange,0.05:EdgeOutOfRange,0.1:EdgeOutOfRange,0.125:EdgeOutOfRange,0.15:EdgeOutOfRange,0.2:EdgeOutOfRange,0.25:EdgeOutOfRange,0.3:EdgeOutOfRange,0.333:EdgeOutOfRange,0.35:EdgeOutOfRange,0.4:EdgeOutOfRange,0.45:EdgeOutOfRange,0.5:EdgeOutOfRange,0.55:EdgeOutOfRange,0.6:EdgeOutOfRange,0.65:EdgeOutOfRange,0.7:EdgeOutOfRange,0.75:EdgeOutOfRange,0.8:EdgeOutOfRange,0.9:EdgeOutOfRange,1:EdgeOutOfRange,1.5:EdgeOutOfRange,2:EdgeOutOfRange,2.5:EdgeOutOfRange,3:EdgeOutOfRange,5:EdgeOutOfRange,7:EdgeOutOfRange,10:EdgeOutOfRange,20:EdgeOutOfRange accepted_not_exact=0
+GRIDS scale=0.001 offset=data-minimum accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=12
+GRIDS scale=0.001 offset=typed-decimal accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=13
+GRIDS scale=0.0001 offset=zero accepted= refused=0.001:EdgeOutOfRange,0.005:EdgeOutOfRange,0.01:EdgeOutOfRange,0.025:EdgeOutOfRange,0.05:EdgeOutOfRange,0.1:EdgeOutOfRange,0.125:EdgeOutOfRange,0.15:EdgeOutOfRange,0.2:EdgeOutOfRange,0.25:EdgeOutOfRange,0.3:EdgeOutOfRange,0.333:EdgeOutOfRange,0.35:EdgeOutOfRange,0.4:EdgeOutOfRange,0.45:EdgeOutOfRange,0.5:EdgeOutOfRange,0.55:EdgeOutOfRange,0.6:EdgeOutOfRange,0.65:EdgeOutOfRange,0.7:EdgeOutOfRange,0.75:EdgeOutOfRange,0.8:EdgeOutOfRange,0.9:EdgeOutOfRange,1:EdgeOutOfRange,1.5:EdgeOutOfRange,2:EdgeOutOfRange,2.5:EdgeOutOfRange,3:EdgeOutOfRange,5:EdgeOutOfRange,7:EdgeOutOfRange,10:EdgeOutOfRange,20:EdgeOutOfRange accepted_not_exact=0
+GRIDS scale=0.0001 offset=data-minimum accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=12
+GRIDS scale=0.0001 offset=typed-decimal accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=13
+CELLS points=45243335 on_vertical_lines=463200 on_horizontal_lines=462608 on_outer_edges=467: the three ways give the same cell
+CELLS synthetic_pairs=324 line_points=1999 edge_points=8: the same cell; points on cell lines go east and south
+RESULT maxz-i32 threads=16 median_s=0.0374 best_s=0.0371 median_mpts=1210.17 best_mpts=1218.95 cpu_s=0.5122 cpu_mpts=88.33 wait_s=0.0740 untimed=1 checked=8 runs=[0.0372 0.0373 0.0374 0.0371 0.0376 0.0451 0.0450]
+RESULT maxz-f64 threads=16 median_s=0.0306 best_s=0.0303 median_mpts=1479.29 best_mpts=1492.53 cpu_s=0.4156 cpu_mpts=108.86 wait_s=0.0598 untimed=1 checked=8 runs=[0.0306 0.0306 0.0304 0.0303 0.0306 0.0373 0.0369]
+RESULT maxz-packed threads=16 median_s=0.0362 best_s=0.0360 median_mpts=1248.26 best_mpts=1257.63 cpu_s=0.4951 cpu_mpts=91.38 wait_s=0.0707 untimed=1 checked=8 runs=[0.0360 0.0362 0.0362 0.0362 0.0415 0.0440 0.0441]
+RESULT maxz-i32-integer-z threads=16 median_s=0.0363 best_s=0.0360 median_mpts=1246.15 best_mpts=1257.23 cpu_s=0.4949 cpu_mpts=91.41 wait_s=0.0707 untimed=1 checked=8 runs=[0.0360 0.0361 0.0362 0.0363 0.0435 0.0432 0.0432]
+RESULT maxz-i32-inline threads=16 median_s=0.0407 best_s=0.0403 median_mpts=1111.53 best_mpts=1122.34 cpu_s=0.5596 cpu_mpts=80.85 wait_s=0.0801 untimed=1 checked=8 runs=[0.0404 0.0403 0.0407 0.0407 0.0491 0.0487 0.1058]
+RESULT maxz-f64-inline threads=16 median_s=0.0326 best_s=0.0321 median_mpts=1387.21 best_mpts=1408.92 cpu_s=0.4434 cpu_mpts=102.03 wait_s=0.0639 untimed=1 checked=8 runs=[0.0325 0.0321 0.0325 0.0326 0.0400 0.0398 0.0414]
+RESULT maxz-integer-cell threads=16 median_s=0.0203 best_s=0.0201 median_mpts=2230.54 best_mpts=2252.85 cpu_s=0.2715 cpu_mpts=166.64 wait_s=0.0392 untimed=1 checked=8 runs=[0.0201 0.0202 0.0203 0.0202 0.0233 0.0233 0.0203]
+RATIO maxz-i32/maxz-f64 threads=16 median=1.219 min=1.211 max=1.229 rounds=[1.2150 1.2188 1.2284 1.2244 1.2285 1.2112 1.2173]
+RATIO maxz-packed/maxz-f64 threads=16 median=1.191 min=1.175 max=1.357 rounds=[1.1753 1.1822 1.1909 1.1940 1.3566 1.1799 1.1939]
+RATIO maxz-i32-integer-z/maxz-f64 threads=16 median=1.182 min=1.161 max=1.421 rounds=[1.1757 1.1818 1.1904 1.1977 1.4207 1.1609 1.1694]
+RATIO maxz-integer-cell/maxz-f64 threads=16 median=0.660 min=0.549 max=0.763 rounds=[0.6561 0.6601 0.6670 0.6661 0.7626 0.6261 0.5490]
+RATIO maxz-i32-inline/maxz-f64-inline threads=16 median=1.248 min=1.224 max=2.557 rounds=[1.2416 1.2553 1.2519 1.2480 1.2282 1.2237 2.5571]
+RATIO maxz-integer-cell/maxz-f64-inline threads=16 median=0.617 min=0.490 max=0.629 rounds=[0.6173 0.6287 0.6252 0.6191 0.5830 0.5861 0.4904]
+RASTER cells=1001000 filled=1000048 highest=1806.35 digest=0f9b3cb931f47e11
+RESULT maxz-merge threads=16 median_s=0.0007 best_s=0.0005 median_mpts=1479.39 best_mpts=2061.04 cpu_s=0.0062 cpu_mpts=162.06 wait_s=0.0008 untimed=1 checked=0 runs=[0.0010 0.0009 0.0007 0.0007 0.0005 0.0005 0.0005]
+RESULT mask-u8 threads=16 median_s=0.0008 best_s=0.0008 median_mpts=54411.97 best_mpts=56014.61 cpu_s=0.0115 cpu_mpts=3919.84 wait_s=0.0016 untimed=1 checked=8 runs=[0.0009 0.0008 0.0008 0.0008 0.0009 0.0008 0.0009]
+RESULT mask-packed threads=16 median_s=0.0188 best_s=0.0186 median_mpts=2406.77 best_mpts=2429.10 cpu_s=0.2589 cpu_mpts=174.77 wait_s=0.0374 untimed=1 checked=8 runs=[0.0191 0.0187 0.0188 0.0188 0.0189 0.0188 0.0186]
+MASK ones=15258972
+BYTES columns-i32 format6=32 format7=38 xyz_class=13
+BYTES columns-i32-pruned format6=16 format7=16 xyz_class=13
+BYTES columns-f64 format6=44 format7=50 xyz_class=25
+BYTES lasr-packed format6=35 format7=41 xyz_class=35
+BYTES las-records format6=30 format7=36 xyz_class=30
+== P0-5 round 2, target/release threads=1 cpus=0 at 2026-12-12T06:08:38+00:00
+   load average: 3.95, 2.38, 2.09
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:1% 9:0% 10:0% 11:0% 12:0% 13:0% 14:1% 15:0% 
+CHECKSUM layout records_digest=632262181c72e2b9 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
+RESULT unpack-format6 threads=1 median_s=0.1544 best_s=0.1538 median_mpts=292.94 best_mpts=294.26 cpu_s=0.1550 cpu_mpts=291.83 wait_s=0.0033 untimed=1 checked=8 runs=[0.1548 0.1538 0.1544 0.1542 0.1550 0.1544 0.1544]
+RESULT unpack-format7 threads=1 median_s=0.1981 best_s=0.1976 median_mpts=228.40 best_mpts=228.94 cpu_s=0.1984 cpu_mpts=228.06 wait_s=0.0036 untimed=1 checked=8 runs=[0.1978 0.1981 0.1981 0.1978 0.1982 0.1976 0.1985]
+GRID xmin=502500 ymin=4378000 xmax=503501 ymax=4379000 ncols=1001 nrows=1000
+GRIDS scale=0.01 offset=zero accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.01 offset=data-minimum accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.01 offset=typed-decimal accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.001 offset=zero accepted= refused=0.001:EdgeOutOfRange,0.005:EdgeOutOfRange,0.01:EdgeOutOfRange,0.025:EdgeOutOfRange,0.05:EdgeOutOfRange,0.1:EdgeOutOfRange,0.125:EdgeOutOfRange,0.15:EdgeOutOfRange,0.2:EdgeOutOfRange,0.25:EdgeOutOfRange,0.3:EdgeOutOfRange,0.333:EdgeOutOfRange,0.35:EdgeOutOfRange,0.4:EdgeOutOfRange,0.45:EdgeOutOfRange,0.5:EdgeOutOfRange,0.55:EdgeOutOfRange,0.6:EdgeOutOfRange,0.65:EdgeOutOfRange,0.7:EdgeOutOfRange,0.75:EdgeOutOfRange,0.8:EdgeOutOfRange,0.9:EdgeOutOfRange,1:EdgeOutOfRange,1.5:EdgeOutOfRange,2:EdgeOutOfRange,2.5:EdgeOutOfRange,3:EdgeOutOfRange,5:EdgeOutOfRange,7:EdgeOutOfRange,10:EdgeOutOfRange,20:EdgeOutOfRange accepted_not_exact=0
+GRIDS scale=0.001 offset=data-minimum accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=12
+GRIDS scale=0.001 offset=typed-decimal accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=13
+GRIDS scale=0.0001 offset=zero accepted= refused=0.001:EdgeOutOfRange,0.005:EdgeOutOfRange,0.01:EdgeOutOfRange,0.025:EdgeOutOfRange,0.05:EdgeOutOfRange,0.1:EdgeOutOfRange,0.125:EdgeOutOfRange,0.15:EdgeOutOfRange,0.2:EdgeOutOfRange,0.25:EdgeOutOfRange,0.3:EdgeOutOfRange,0.333:EdgeOutOfRange,0.35:EdgeOutOfRange,0.4:EdgeOutOfRange,0.45:EdgeOutOfRange,0.5:EdgeOutOfRange,0.55:EdgeOutOfRange,0.6:EdgeOutOfRange,0.65:EdgeOutOfRange,0.7:EdgeOutOfRange,0.75:EdgeOutOfRange,0.8:EdgeOutOfRange,0.9:EdgeOutOfRange,1:EdgeOutOfRange,1.5:EdgeOutOfRange,2:EdgeOutOfRange,2.5:EdgeOutOfRange,3:EdgeOutOfRange,5:EdgeOutOfRange,7:EdgeOutOfRange,10:EdgeOutOfRange,20:EdgeOutOfRange accepted_not_exact=0
+GRIDS scale=0.0001 offset=data-minimum accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=12
+GRIDS scale=0.0001 offset=typed-decimal accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=13
+CELLS points=45243335 on_vertical_lines=463200 on_horizontal_lines=462608 on_outer_edges=467: the three ways give the same cell
+CELLS synthetic_pairs=324 line_points=1999 edge_points=8: the same cell; points on cell lines go east and south
+RESULT maxz-i32 threads=1 median_s=0.4990 best_s=0.4983 median_mpts=90.67 best_mpts=90.80 cpu_s=0.4992 cpu_mpts=90.63 wait_s=0.0004 untimed=1 checked=8 runs=[0.4990 0.4983 0.5182 0.4985 0.4994 0.4993 0.4987]
+RESULT maxz-f64 threads=1 median_s=0.4421 best_s=0.4410 median_mpts=102.35 best_mpts=102.60 cpu_s=0.4424 cpu_mpts=102.28 wait_s=0.0004 untimed=1 checked=8 runs=[0.4429 0.4419 0.4435 0.4410 0.4427 0.4420 0.4421]
+RESULT maxz-packed threads=1 median_s=0.4767 best_s=0.4752 median_mpts=94.92 best_mpts=95.20 cpu_s=0.4769 cpu_mpts=94.87 wait_s=0.0004 untimed=1 checked=8 runs=[0.4766 0.4752 0.4784 0.4770 0.4760 0.4767 0.4770]
+RESULT maxz-i32-integer-z threads=1 median_s=0.4853 best_s=0.4841 median_mpts=93.23 best_mpts=93.45 cpu_s=0.4856 cpu_mpts=93.16 wait_s=0.0004 untimed=1 checked=8 runs=[0.4858 0.4855 0.4853 0.4843 0.4855 0.4846 0.4841]
+RESULT maxz-i32-inline threads=1 median_s=0.3062 best_s=0.3051 median_mpts=147.75 best_mpts=148.27 cpu_s=0.3064 cpu_mpts=147.66 wait_s=0.0004 untimed=1 checked=8 runs=[0.3060 0.3063 0.3068 0.3066 0.3057 0.3062 0.3051]
+RESULT maxz-f64-inline threads=1 median_s=0.2617 best_s=0.2609 median_mpts=172.86 best_mpts=173.41 cpu_s=0.2621 cpu_mpts=172.65 wait_s=0.0004 untimed=1 checked=8 runs=[0.2617 0.2623 0.2615 0.2622 0.2609 0.2611 0.2625]
+RESULT maxz-integer-cell threads=1 median_s=0.1337 best_s=0.1330 median_mpts=338.40 best_mpts=340.13 cpu_s=0.1339 cpu_mpts=337.86 wait_s=0.0004 untimed=1 checked=8 runs=[0.1343 0.1340 0.1344 0.1336 0.1337 0.1330 0.1334]
+RATIO maxz-i32/maxz-f64 threads=1 median=1.128 min=1.127 max=1.168 rounds=[1.1268 1.1275 1.1684 1.1305 1.1282 1.1296 1.1282]
+RATIO maxz-packed/maxz-f64 threads=1 median=1.078 min=1.075 max=1.082 rounds=[1.0761 1.0754 1.0785 1.0818 1.0754 1.0784 1.0790]
+RATIO maxz-i32-integer-z/maxz-f64 threads=1 median=1.097 min=1.094 max=1.099 rounds=[1.0970 1.0985 1.0942 1.0983 1.0969 1.0964 1.0952]
+RATIO maxz-integer-cell/maxz-f64 threads=1 median=0.303 min=0.301 max=0.303 rounds=[0.3033 0.3032 0.3030 0.3030 0.3020 0.3009 0.3017]
+RATIO maxz-i32-inline/maxz-f64-inline threads=1 median=1.169 min=1.163 max=1.173 rounds=[1.1693 1.1677 1.1733 1.1695 1.1716 1.1727 1.1625]
+RATIO maxz-integer-cell/maxz-f64-inline threads=1 median=0.511 min=0.508 max=0.514 rounds=[0.5131 0.5109 0.5139 0.5096 0.5125 0.5094 0.5081]
+RASTER cells=1001000 filled=1000048 highest=1806.35 digest=0f9b3cb931f47e11
+RESULT maxz-merge threads=1 median_s=0.0000 best_s=0.0000 median_mpts=174969.41 best_mpts=177860.70 cpu_s=0.0000 cpu_mpts=68439.76 wait_s=0.0000 untimed=1 checked=0 runs=[0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000]
+RESULT mask-u8 threads=1 median_s=0.0213 best_s=0.0213 median_mpts=2125.99 best_mpts=2127.77 cpu_s=0.0217 cpu_mpts=2083.72 wait_s=0.0004 untimed=1 checked=8 runs=[0.0213 0.0213 0.0213 0.0213 0.0213 0.0214 0.0213]
+RESULT mask-packed threads=1 median_s=0.0627 best_s=0.0624 median_mpts=722.05 best_mpts=725.14 cpu_s=0.0631 cpu_mpts=717.49 wait_s=0.0004 untimed=1 checked=8 runs=[0.0629 0.0624 0.0627 0.0627 0.0624 0.0625 0.0627]
+MASK ones=15258972
+BYTES columns-i32 format6=32 format7=38 xyz_class=13
+BYTES columns-i32-pruned format6=16 format7=16 xyz_class=13
+BYTES columns-f64 format6=44 format7=50 xyz_class=25
+BYTES lasr-packed format6=35 format7=41 xyz_class=35
+BYTES las-records format6=30 format7=36 xyz_class=30
+== P0-5 round 2, target/x86-64-v3/release threads=1 cpus=0 at 2026-12-12T06:09:22+00:00
+   load average: 2.49, 2.22, 2.05
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 
+CHECKSUM layout records_digest=632262181c72e2b9 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
+RESULT unpack-format6 threads=1 median_s=0.0925 best_s=0.0923 median_mpts=489.33 best_mpts=490.21 cpu_s=0.0929 cpu_mpts=486.97 wait_s=0.0035 untimed=1 checked=8 runs=[0.0926 0.0924 0.0924 0.0925 0.0927 0.0925 0.0923]
+RESULT unpack-format7 threads=1 median_s=0.1977 best_s=0.1974 median_mpts=228.81 best_mpts=229.18 cpu_s=0.1981 cpu_mpts=228.40 wait_s=0.0033 untimed=1 checked=8 runs=[0.1985 0.1978 0.1980 0.1977 0.1975 0.1977 0.1974]
+GRID xmin=502500 ymin=4378000 xmax=503501 ymax=4379000 ncols=1001 nrows=1000
+GRIDS scale=0.01 offset=zero accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.01 offset=data-minimum accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.01 offset=typed-decimal accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.001 offset=zero accepted= refused=0.001:EdgeOutOfRange,0.005:EdgeOutOfRange,0.01:EdgeOutOfRange,0.025:EdgeOutOfRange,0.05:EdgeOutOfRange,0.1:EdgeOutOfRange,0.125:EdgeOutOfRange,0.15:EdgeOutOfRange,0.2:EdgeOutOfRange,0.25:EdgeOutOfRange,0.3:EdgeOutOfRange,0.333:EdgeOutOfRange,0.35:EdgeOutOfRange,0.4:EdgeOutOfRange,0.45:EdgeOutOfRange,0.5:EdgeOutOfRange,0.55:EdgeOutOfRange,0.6:EdgeOutOfRange,0.65:EdgeOutOfRange,0.7:EdgeOutOfRange,0.75:EdgeOutOfRange,0.8:EdgeOutOfRange,0.9:EdgeOutOfRange,1:EdgeOutOfRange,1.5:EdgeOutOfRange,2:EdgeOutOfRange,2.5:EdgeOutOfRange,3:EdgeOutOfRange,5:EdgeOutOfRange,7:EdgeOutOfRange,10:EdgeOutOfRange,20:EdgeOutOfRange accepted_not_exact=0
+GRIDS scale=0.001 offset=data-minimum accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=12
+GRIDS scale=0.001 offset=typed-decimal accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=13
+GRIDS scale=0.0001 offset=zero accepted= refused=0.001:EdgeOutOfRange,0.005:EdgeOutOfRange,0.01:EdgeOutOfRange,0.025:EdgeOutOfRange,0.05:EdgeOutOfRange,0.1:EdgeOutOfRange,0.125:EdgeOutOfRange,0.15:EdgeOutOfRange,0.2:EdgeOutOfRange,0.25:EdgeOutOfRange,0.3:EdgeOutOfRange,0.333:EdgeOutOfRange,0.35:EdgeOutOfRange,0.4:EdgeOutOfRange,0.45:EdgeOutOfRange,0.5:EdgeOutOfRange,0.55:EdgeOutOfRange,0.6:EdgeOutOfRange,0.65:EdgeOutOfRange,0.7:EdgeOutOfRange,0.75:EdgeOutOfRange,0.8:EdgeOutOfRange,0.9:EdgeOutOfRange,1:EdgeOutOfRange,1.5:EdgeOutOfRange,2:EdgeOutOfRange,2.5:EdgeOutOfRange,3:EdgeOutOfRange,5:EdgeOutOfRange,7:EdgeOutOfRange,10:EdgeOutOfRange,20:EdgeOutOfRange accepted_not_exact=0
+GRIDS scale=0.0001 offset=data-minimum accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=12
+GRIDS scale=0.0001 offset=typed-decimal accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=13
+CELLS points=45243335 on_vertical_lines=463200 on_horizontal_lines=462608 on_outer_edges=467: the three ways give the same cell
+CELLS synthetic_pairs=324 line_points=1999 edge_points=8: the same cell; points on cell lines go east and south
+RESULT maxz-i32 threads=1 median_s=0.2808 best_s=0.2801 median_mpts=161.12 best_mpts=161.52 cpu_s=0.2811 cpu_mpts=160.97 wait_s=0.0004 untimed=1 checked=8 runs=[0.2808 0.2813 0.2809 0.2801 0.2805 0.2807 0.2810]
+RESULT maxz-f64 threads=1 median_s=0.2358 best_s=0.2348 median_mpts=191.83 best_mpts=192.68 cpu_s=0.2359 cpu_mpts=191.77 wait_s=0.0004 untimed=1 checked=8 runs=[0.2359 0.2358 0.2366 0.2355 0.2348 0.2395 0.2353]
+RESULT maxz-packed threads=1 median_s=0.2873 best_s=0.2865 median_mpts=157.50 best_mpts=157.94 cpu_s=0.2874 cpu_mpts=157.43 wait_s=0.0004 untimed=1 checked=8 runs=[0.2873 0.2875 0.2885 0.2871 0.2869 0.3016 0.2865]
+RESULT maxz-i32-integer-z threads=1 median_s=0.2607 best_s=0.2603 median_mpts=173.57 best_mpts=173.83 cpu_s=0.2610 cpu_mpts=173.34 wait_s=0.0004 untimed=1 checked=8 runs=[0.2629 0.2606 0.2609 0.2603 0.2607 0.2614 0.2603]
+RESULT maxz-i32-inline threads=1 median_s=0.3240 best_s=0.3237 median_mpts=139.63 best_mpts=139.76 cpu_s=0.3243 cpu_mpts=139.49 wait_s=0.0004 untimed=1 checked=8 runs=[0.3253 0.3239 0.3246 0.3237 0.3239 0.3243 0.3240]
+RESULT maxz-f64-inline threads=1 median_s=0.2535 best_s=0.2532 median_mpts=178.46 best_mpts=178.71 cpu_s=0.2538 cpu_mpts=178.30 wait_s=0.0004 untimed=1 checked=8 runs=[0.2541 0.2532 0.2544 0.2537 0.2535 0.2533 0.2534]
+RESULT maxz-integer-cell threads=1 median_s=0.1333 best_s=0.1329 median_mpts=339.44 best_mpts=340.51 cpu_s=0.1336 cpu_mpts=338.64 wait_s=0.0004 untimed=1 checked=8 runs=[0.1345 0.1329 0.1342 0.1335 0.1332 0.1333 0.1332]
+RATIO maxz-i32/maxz-f64 threads=1 median=1.190 min=1.172 max=1.195 rounds=[1.1902 1.1929 1.1871 1.1895 1.1946 1.1721 1.1941]
+RATIO maxz-packed/maxz-f64 threads=1 median=1.219 min=1.217 max=1.259 rounds=[1.2175 1.2190 1.2191 1.2190 1.2217 1.2595 1.2174]
+RATIO maxz-i32-integer-z/maxz-f64 threads=1 median=1.105 min=1.091 max=1.114 rounds=[1.1141 1.1048 1.1025 1.1054 1.1101 1.0914 1.1061]
+RATIO maxz-integer-cell/maxz-f64 threads=1 median=0.567 min=0.557 max=0.570 rounds=[0.5702 0.5634 0.5673 0.5670 0.5674 0.5565 0.5661]
+RATIO maxz-i32-inline/maxz-f64-inline threads=1 median=1.278 min=1.276 max=1.280 rounds=[1.2803 1.2795 1.2759 1.2760 1.2778 1.2802 1.2785]
+RATIO maxz-integer-cell/maxz-f64-inline threads=1 median=0.526 min=0.525 max=0.530 rounds=[0.5295 0.5248 0.5276 0.5264 0.5255 0.5262 0.5256]
+RASTER cells=1001000 filled=1000048 highest=1806.35 digest=0f9b3cb931f47e11
+RESULT maxz-merge threads=1 median_s=0.0000 best_s=0.0000 median_mpts=175891.76 best_mpts=177136.79 cpu_s=0.0000 cpu_mpts=68360.31 wait_s=0.0000 untimed=1 checked=0 runs=[0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000]
+RESULT mask-u8 threads=1 median_s=0.0055 best_s=0.0054 median_mpts=8287.20 best_mpts=8302.78 cpu_s=0.0058 cpu_mpts=7784.51 wait_s=0.0004 untimed=1 checked=8 runs=[0.0055 0.0055 0.0054 0.0055 0.0055 0.0055 0.0055]
+RESULT mask-packed threads=1 median_s=0.0507 best_s=0.0506 median_mpts=892.51 best_mpts=893.86 cpu_s=0.0509 cpu_mpts=888.59 wait_s=0.0004 untimed=1 checked=8 runs=[0.0507 0.0507 0.0506 0.0506 0.0508 0.0507 0.0507]
+MASK ones=15258972
+BYTES columns-i32 format6=32 format7=38 xyz_class=13
+BYTES columns-i32-pruned format6=16 format7=16 xyz_class=13
+BYTES columns-f64 format6=44 format7=50 xyz_class=25
+BYTES lasr-packed format6=35 format7=41 xyz_class=35
+BYTES las-records format6=30 format7=36 xyz_class=30
+== P0-5 round 2, target/release threads=16 cpus=0-15 at 2026-12-12T06:09:58+00:00
+   load average: 1.89, 2.10, 2.01
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 
+CHECKSUM layout records_digest=632262181c72e2b9 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
+RESULT unpack-format6 threads=16 median_s=0.0515 best_s=0.0511 median_mpts=878.34 best_mpts=886.09 cpu_s=0.7110 cpu_mpts=63.63 wait_s=0.1017 untimed=1 checked=8 runs=[0.0515 0.0518 0.0516 0.0513 0.0513 0.0517 0.0511]
+RESULT unpack-format7 threads=16 median_s=0.0616 best_s=0.0613 median_mpts=734.49 best_mpts=737.82 cpu_s=0.8501 cpu_mpts=53.22 wait_s=0.1209 untimed=1 checked=8 runs=[0.0618 0.0613 0.0616 0.0616 0.0616 0.0614 0.0617]
+GRID xmin=502500 ymin=4378000 xmax=503501 ymax=4379000 ncols=1001 nrows=1000
+GRIDS scale=0.01 offset=zero accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.01 offset=data-minimum accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.01 offset=typed-decimal accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.001 offset=zero accepted= refused=0.001:EdgeOutOfRange,0.005:EdgeOutOfRange,0.01:EdgeOutOfRange,0.025:EdgeOutOfRange,0.05:EdgeOutOfRange,0.1:EdgeOutOfRange,0.125:EdgeOutOfRange,0.15:EdgeOutOfRange,0.2:EdgeOutOfRange,0.25:EdgeOutOfRange,0.3:EdgeOutOfRange,0.333:EdgeOutOfRange,0.35:EdgeOutOfRange,0.4:EdgeOutOfRange,0.45:EdgeOutOfRange,0.5:EdgeOutOfRange,0.55:EdgeOutOfRange,0.6:EdgeOutOfRange,0.65:EdgeOutOfRange,0.7:EdgeOutOfRange,0.75:EdgeOutOfRange,0.8:EdgeOutOfRange,0.9:EdgeOutOfRange,1:EdgeOutOfRange,1.5:EdgeOutOfRange,2:EdgeOutOfRange,2.5:EdgeOutOfRange,3:EdgeOutOfRange,5:EdgeOutOfRange,7:EdgeOutOfRange,10:EdgeOutOfRange,20:EdgeOutOfRange accepted_not_exact=0
+GRIDS scale=0.001 offset=data-minimum accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=12
+GRIDS scale=0.001 offset=typed-decimal accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=13
+GRIDS scale=0.0001 offset=zero accepted= refused=0.001:EdgeOutOfRange,0.005:EdgeOutOfRange,0.01:EdgeOutOfRange,0.025:EdgeOutOfRange,0.05:EdgeOutOfRange,0.1:EdgeOutOfRange,0.125:EdgeOutOfRange,0.15:EdgeOutOfRange,0.2:EdgeOutOfRange,0.25:EdgeOutOfRange,0.3:EdgeOutOfRange,0.333:EdgeOutOfRange,0.35:EdgeOutOfRange,0.4:EdgeOutOfRange,0.45:EdgeOutOfRange,0.5:EdgeOutOfRange,0.55:EdgeOutOfRange,0.6:EdgeOutOfRange,0.65:EdgeOutOfRange,0.7:EdgeOutOfRange,0.75:EdgeOutOfRange,0.8:EdgeOutOfRange,0.9:EdgeOutOfRange,1:EdgeOutOfRange,1.5:EdgeOutOfRange,2:EdgeOutOfRange,2.5:EdgeOutOfRange,3:EdgeOutOfRange,5:EdgeOutOfRange,7:EdgeOutOfRange,10:EdgeOutOfRange,20:EdgeOutOfRange accepted_not_exact=0
+GRIDS scale=0.0001 offset=data-minimum accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=12
+GRIDS scale=0.0001 offset=typed-decimal accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=13
+CELLS points=45243335 on_vertical_lines=463200 on_horizontal_lines=462608 on_outer_edges=467: the three ways give the same cell
+CELLS synthetic_pairs=324 line_points=1999 edge_points=8: the same cell; points on cell lines go east and south
+RESULT maxz-i32 threads=16 median_s=0.0622 best_s=0.0610 median_mpts=726.90 best_mpts=741.86 cpu_s=0.8533 cpu_mpts=53.02 wait_s=0.1221 untimed=1 checked=8 runs=[0.0617 0.0622 0.0623 0.0611 0.0610 0.0706 0.0734]
+RESULT maxz-f64 threads=16 median_s=0.0585 best_s=0.0571 median_mpts=773.90 best_mpts=792.35 cpu_s=0.7993 cpu_mpts=56.60 wait_s=0.1145 untimed=1 checked=8 runs=[0.0585 0.0593 0.0574 0.0573 0.0571 0.0702 0.0699]
+RESULT maxz-packed threads=16 median_s=0.0606 best_s=0.0590 median_mpts=746.49 best_mpts=766.38 cpu_s=0.8303 cpu_mpts=54.49 wait_s=0.1196 untimed=1 checked=8 runs=[0.0614 0.0606 0.0591 0.0590 0.0591 0.0721 0.0721]
+RESULT maxz-i32-integer-z threads=16 median_s=0.0640 best_s=0.0616 median_mpts=707.12 best_mpts=734.36 cpu_s=0.8489 cpu_mpts=53.29 wait_s=0.1233 untimed=1 checked=8 runs=[0.0640 0.0654 0.0620 0.0619 0.0616 0.0741 0.0737]
+RESULT maxz-i32-inline threads=16 median_s=0.0403 best_s=0.0385 median_mpts=1121.35 best_mpts=1175.63 cpu_s=0.5467 cpu_mpts=82.76 wait_s=0.0819 untimed=1 checked=8 runs=[0.0406 0.0403 0.0386 0.0387 0.0385 0.0454 0.0448]
+RESULT maxz-f64-inline threads=16 median_s=0.0331 best_s=0.0311 median_mpts=1367.08 best_mpts=1453.56 cpu_s=0.4298 cpu_mpts=105.27 wait_s=0.0618 untimed=1 checked=8 runs=[0.0338 0.0331 0.0316 0.0311 0.0318 0.0373 0.0374]
+RESULT maxz-integer-cell threads=16 median_s=0.0212 best_s=0.0205 median_mpts=2136.43 best_mpts=2203.81 cpu_s=0.2785 cpu_mpts=162.44 wait_s=0.0435 untimed=1 checked=8 runs=[0.0212 0.0214 0.0207 0.0205 0.0207 0.0232 0.0231]
+RATIO maxz-i32/maxz-f64 threads=16 median=1.056 min=1.005 max=1.085 rounds=[1.0557 1.0491 1.0846 1.0666 1.0681 1.0048 1.0513]
+RATIO maxz-packed/maxz-f64 threads=16 median=1.031 min=1.022 max=1.050 rounds=[1.0500 1.0216 1.0295 1.0305 1.0345 1.0271 1.0321]
+RATIO maxz-i32-integer-z/maxz-f64 threads=16 median=1.080 min=1.054 max=1.103 rounds=[1.0944 1.1025 1.0797 1.0807 1.0790 1.0554 1.0545]
+RATIO maxz-integer-cell/maxz-f64 threads=16 median=0.360 min=0.330 max=0.362 rounds=[0.3622 0.3613 0.3601 0.3584 0.3617 0.3305 0.3308]
+RATIO maxz-i32-inline/maxz-f64-inline threads=16 median=1.217 min=1.199 max=1.243 rounds=[1.2036 1.2191 1.2238 1.2430 1.2109 1.2166 1.1995]
+RATIO maxz-integer-cell/maxz-f64-inline threads=16 median=0.648 min=0.618 max=0.660 rounds=[0.6272 0.6478 0.6547 0.6596 0.6498 0.6224 0.6181]
+RASTER cells=1001000 filled=1000048 highest=1806.35 digest=0f9b3cb931f47e11
+RESULT maxz-merge threads=16 median_s=0.0008 best_s=0.0007 median_mpts=1326.00 best_mpts=1438.20 cpu_s=0.0071 cpu_mpts=141.85 wait_s=0.0010 untimed=1 checked=0 runs=[0.0011 0.0010 0.0008 0.0007 0.0008 0.0007 0.0007]
+RESULT mask-u8 threads=16 median_s=0.0034 best_s=0.0031 median_mpts=13130.12 best_mpts=14551.15 cpu_s=0.0470 cpu_mpts=962.76 wait_s=0.0068 untimed=1 checked=8 runs=[0.0031 0.0031 0.0034 0.0034 0.0162 0.0053 0.0036]
+RESULT mask-packed threads=16 median_s=0.0183 best_s=0.0181 median_mpts=2471.84 best_mpts=2496.05 cpu_s=0.2519 cpu_mpts=179.61 wait_s=0.0359 untimed=1 checked=8 runs=[0.0183 0.0183 0.0183 0.0181 0.0266 0.0186 0.0185]
+MASK ones=15258972
+BYTES columns-i32 format6=32 format7=38 xyz_class=13
+BYTES columns-i32-pruned format6=16 format7=16 xyz_class=13
+BYTES columns-f64 format6=44 format7=50 xyz_class=25
+BYTES lasr-packed format6=35 format7=41 xyz_class=35
+BYTES las-records format6=30 format7=36 xyz_class=30
+== P0-5 round 2, target/x86-64-v3/release threads=16 cpus=0-15 at 2026-12-12T06:10:12+00:00
+   load average: 2.89, 2.29, 2.08
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 
+CHECKSUM layout records_digest=632262181c72e2b9 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
+RESULT unpack-format6 threads=16 median_s=0.0516 best_s=0.0510 median_mpts=876.76 best_mpts=886.50 cpu_s=0.7106 cpu_mpts=63.67 wait_s=0.1014 untimed=1 checked=8 runs=[0.0517 0.0516 0.0517 0.0514 0.0516 0.0510 0.0516]
+RESULT unpack-format7 threads=16 median_s=0.0617 best_s=0.0614 median_mpts=733.13 best_mpts=737.09 cpu_s=0.8505 cpu_mpts=53.20 wait_s=0.1213 untimed=1 checked=8 runs=[0.0614 0.0618 0.0619 0.0617 0.0614 0.0619 0.0616]
+GRID xmin=502500 ymin=4378000 xmax=503501 ymax=4379000 ncols=1001 nrows=1000
+GRIDS scale=0.01 offset=zero accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.01 offset=data-minimum accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.01 offset=typed-decimal accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.001 offset=zero accepted= refused=0.001:EdgeOutOfRange,0.005:EdgeOutOfRange,0.01:EdgeOutOfRange,0.025:EdgeOutOfRange,0.05:EdgeOutOfRange,0.1:EdgeOutOfRange,0.125:EdgeOutOfRange,0.15:EdgeOutOfRange,0.2:EdgeOutOfRange,0.25:EdgeOutOfRange,0.3:EdgeOutOfRange,0.333:EdgeOutOfRange,0.35:EdgeOutOfRange,0.4:EdgeOutOfRange,0.45:EdgeOutOfRange,0.5:EdgeOutOfRange,0.55:EdgeOutOfRange,0.6:EdgeOutOfRange,0.65:EdgeOutOfRange,0.7:EdgeOutOfRange,0.75:EdgeOutOfRange,0.8:EdgeOutOfRange,0.9:EdgeOutOfRange,1:EdgeOutOfRange,1.5:EdgeOutOfRange,2:EdgeOutOfRange,2.5:EdgeOutOfRange,3:EdgeOutOfRange,5:EdgeOutOfRange,7:EdgeOutOfRange,10:EdgeOutOfRange,20:EdgeOutOfRange accepted_not_exact=0
+GRIDS scale=0.001 offset=data-minimum accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=12
+GRIDS scale=0.001 offset=typed-decimal accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=13
+GRIDS scale=0.0001 offset=zero accepted= refused=0.001:EdgeOutOfRange,0.005:EdgeOutOfRange,0.01:EdgeOutOfRange,0.025:EdgeOutOfRange,0.05:EdgeOutOfRange,0.1:EdgeOutOfRange,0.125:EdgeOutOfRange,0.15:EdgeOutOfRange,0.2:EdgeOutOfRange,0.25:EdgeOutOfRange,0.3:EdgeOutOfRange,0.333:EdgeOutOfRange,0.35:EdgeOutOfRange,0.4:EdgeOutOfRange,0.45:EdgeOutOfRange,0.5:EdgeOutOfRange,0.55:EdgeOutOfRange,0.6:EdgeOutOfRange,0.65:EdgeOutOfRange,0.7:EdgeOutOfRange,0.75:EdgeOutOfRange,0.8:EdgeOutOfRange,0.9:EdgeOutOfRange,1:EdgeOutOfRange,1.5:EdgeOutOfRange,2:EdgeOutOfRange,2.5:EdgeOutOfRange,3:EdgeOutOfRange,5:EdgeOutOfRange,7:EdgeOutOfRange,10:EdgeOutOfRange,20:EdgeOutOfRange accepted_not_exact=0
+GRIDS scale=0.0001 offset=data-minimum accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=12
+GRIDS scale=0.0001 offset=typed-decimal accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=13
+CELLS points=45243335 on_vertical_lines=463200 on_horizontal_lines=462608 on_outer_edges=467: the three ways give the same cell
+CELLS synthetic_pairs=324 line_points=1999 edge_points=8: the same cell; points on cell lines go east and south
+RESULT maxz-i32 threads=16 median_s=0.0375 best_s=0.0373 median_mpts=1204.99 best_mpts=1214.09 cpu_s=0.5133 cpu_mpts=88.14 wait_s=0.0734 untimed=1 checked=8 runs=[0.0373 0.0373 0.0374 0.0375 0.0376 0.0453 0.0448]
+RESULT maxz-f64 threads=16 median_s=0.0305 best_s=0.0303 median_mpts=1481.08 best_mpts=1491.26 cpu_s=0.4167 cpu_mpts=108.57 wait_s=0.0600 untimed=1 checked=8 runs=[0.0303 0.0305 0.0305 0.0310 0.0305 0.0368 0.0372]
+RESULT maxz-packed threads=16 median_s=0.0366 best_s=0.0361 median_mpts=1235.83 best_mpts=1252.74 cpu_s=0.4966 cpu_mpts=91.11 wait_s=0.0706 untimed=1 checked=8 runs=[0.0363 0.0361 0.0364 0.0366 0.0374 0.0439 0.0435]
+RESULT maxz-i32-integer-z threads=16 median_s=0.0363 best_s=0.0363 median_mpts=1244.73 best_mpts=1246.77 cpu_s=0.4961 cpu_mpts=91.20 wait_s=0.0718 untimed=1 checked=8 runs=[0.0363 0.0363 0.0363 0.0363 0.0435 0.0430 0.0427]
+RESULT maxz-i32-inline threads=16 median_s=0.0412 best_s=0.0406 median_mpts=1097.32 best_mpts=1113.34 cpu_s=0.5592 cpu_mpts=80.91 wait_s=0.0798 untimed=1 checked=8 runs=[0.0408 0.0407 0.0412 0.0406 0.0500 0.0490 0.0492]
+RESULT maxz-f64-inline threads=16 median_s=0.0327 best_s=0.0323 median_mpts=1383.73 best_mpts=1400.52 cpu_s=0.4458 cpu_mpts=101.48 wait_s=0.0635 untimed=1 checked=8 runs=[0.0323 0.0325 0.0327 0.0324 0.0401 0.0395 0.1016]
+RESULT maxz-integer-cell threads=16 median_s=0.0203 best_s=0.0199 median_mpts=2224.42 best_mpts=2269.85 cpu_s=0.2715 cpu_mpts=166.63 wait_s=0.0393 untimed=1 checked=8 runs=[0.0203 0.0199 0.0203 0.0202 0.0234 0.0234 0.0230]
+RATIO maxz-i32/maxz-f64 threads=16 median=1.225 min=1.203 max=1.233 rounds=[1.2310 1.2199 1.2252 1.2130 1.2334 1.2313 1.2026]
+RATIO maxz-packed/maxz-f64 threads=16 median=1.192 min=1.169 max=1.228 rounds=[1.1949 1.1823 1.1941 1.1827 1.2278 1.1918 1.1695]
+RATIO maxz-i32-integer-z/maxz-f64 threads=16 median=1.189 min=1.147 max=1.425 rounds=[1.1981 1.1889 1.1898 1.1724 1.4254 1.1685 1.1469]
+RATIO maxz-integer-cell/maxz-f64 threads=16 median=0.653 min=0.618 max=0.768 rounds=[0.6687 0.6525 0.6664 0.6512 0.7682 0.6363 0.6180]
+RATIO maxz-i32-inline/maxz-f64-inline threads=16 median=1.252 min=0.484 max=1.264 rounds=[1.2636 1.2516 1.2610 1.2541 1.2473 1.2393 0.4841]
+RATIO maxz-integer-cell/maxz-f64-inline threads=16 median=0.614 min=0.226 max=0.628 rounds=[0.6280 0.6136 0.6221 0.6221 0.5844 0.5932 0.2263]
+RASTER cells=1001000 filled=1000048 highest=1806.35 digest=0f9b3cb931f47e11
+RESULT maxz-merge threads=16 median_s=0.0006 best_s=0.0005 median_mpts=1775.67 best_mpts=1942.95 cpu_s=0.0056 cpu_mpts=178.23 wait_s=0.0008 untimed=1 checked=0 runs=[0.0007 0.0008 0.0006 0.0006 0.0006 0.0005 0.0005]
+RESULT mask-u8 threads=16 median_s=0.0009 best_s=0.0008 median_mpts=51934.47 best_mpts=54514.84 cpu_s=0.0115 cpu_mpts=3923.79 wait_s=0.0016 untimed=1 checked=8 runs=[0.0009 0.0008 0.0009 0.0009 0.0009 0.0009 0.0009]
+RESULT mask-packed threads=16 median_s=0.0189 best_s=0.0187 median_mpts=2391.17 best_mpts=2419.05 cpu_s=0.2593 cpu_mpts=174.49 wait_s=0.0374 untimed=1 checked=8 runs=[0.0189 0.0189 0.0189 0.0189 0.0190 0.0187 0.0192]
+MASK ones=15258972
+BYTES columns-i32 format6=32 format7=38 xyz_class=13
+BYTES columns-i32-pruned format6=16 format7=16 xyz_class=13
+BYTES columns-f64 format6=44 format7=50 xyz_class=25
+BYTES lasr-packed format6=35 format7=41 xyz_class=35
+BYTES las-records format6=30 format7=36 xyz_class=30
+== P0-5 round 3, target/release threads=1 cpus=0 at 2026-12-12T06:10:25+00:00
+   load average: 2.39, 2.21, 2.05
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 
+CHECKSUM layout records_digest=632262181c72e2b9 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
+RESULT unpack-format6 threads=1 median_s=0.1545 best_s=0.1538 median_mpts=292.91 best_mpts=294.11 cpu_s=0.1550 cpu_mpts=291.93 wait_s=0.0034 untimed=1 checked=8 runs=[0.1546 0.1542 0.1657 0.1538 0.1545 0.1547 0.1543]
+RESULT unpack-format7 threads=1 median_s=0.1983 best_s=0.1979 median_mpts=228.14 best_mpts=228.59 cpu_s=0.1989 cpu_mpts=227.52 wait_s=0.0035 untimed=1 checked=8 runs=[0.1982 0.1982 0.1988 0.1979 0.1990 0.1983 0.1989]
+GRID xmin=502500 ymin=4378000 xmax=503501 ymax=4379000 ncols=1001 nrows=1000
+GRIDS scale=0.01 offset=zero accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.01 offset=data-minimum accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.01 offset=typed-decimal accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.001 offset=zero accepted= refused=0.001:EdgeOutOfRange,0.005:EdgeOutOfRange,0.01:EdgeOutOfRange,0.025:EdgeOutOfRange,0.05:EdgeOutOfRange,0.1:EdgeOutOfRange,0.125:EdgeOutOfRange,0.15:EdgeOutOfRange,0.2:EdgeOutOfRange,0.25:EdgeOutOfRange,0.3:EdgeOutOfRange,0.333:EdgeOutOfRange,0.35:EdgeOutOfRange,0.4:EdgeOutOfRange,0.45:EdgeOutOfRange,0.5:EdgeOutOfRange,0.55:EdgeOutOfRange,0.6:EdgeOutOfRange,0.65:EdgeOutOfRange,0.7:EdgeOutOfRange,0.75:EdgeOutOfRange,0.8:EdgeOutOfRange,0.9:EdgeOutOfRange,1:EdgeOutOfRange,1.5:EdgeOutOfRange,2:EdgeOutOfRange,2.5:EdgeOutOfRange,3:EdgeOutOfRange,5:EdgeOutOfRange,7:EdgeOutOfRange,10:EdgeOutOfRange,20:EdgeOutOfRange accepted_not_exact=0
+GRIDS scale=0.001 offset=data-minimum accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=12
+GRIDS scale=0.001 offset=typed-decimal accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=13
+GRIDS scale=0.0001 offset=zero accepted= refused=0.001:EdgeOutOfRange,0.005:EdgeOutOfRange,0.01:EdgeOutOfRange,0.025:EdgeOutOfRange,0.05:EdgeOutOfRange,0.1:EdgeOutOfRange,0.125:EdgeOutOfRange,0.15:EdgeOutOfRange,0.2:EdgeOutOfRange,0.25:EdgeOutOfRange,0.3:EdgeOutOfRange,0.333:EdgeOutOfRange,0.35:EdgeOutOfRange,0.4:EdgeOutOfRange,0.45:EdgeOutOfRange,0.5:EdgeOutOfRange,0.55:EdgeOutOfRange,0.6:EdgeOutOfRange,0.65:EdgeOutOfRange,0.7:EdgeOutOfRange,0.75:EdgeOutOfRange,0.8:EdgeOutOfRange,0.9:EdgeOutOfRange,1:EdgeOutOfRange,1.5:EdgeOutOfRange,2:EdgeOutOfRange,2.5:EdgeOutOfRange,3:EdgeOutOfRange,5:EdgeOutOfRange,7:EdgeOutOfRange,10:EdgeOutOfRange,20:EdgeOutOfRange accepted_not_exact=0
+GRIDS scale=0.0001 offset=data-minimum accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=12
+GRIDS scale=0.0001 offset=typed-decimal accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=13
+CELLS points=45243335 on_vertical_lines=463200 on_horizontal_lines=462608 on_outer_edges=467: the three ways give the same cell
+CELLS synthetic_pairs=324 line_points=1999 edge_points=8: the same cell; points on cell lines go east and south
+RESULT maxz-i32 threads=1 median_s=0.4998 best_s=0.4993 median_mpts=90.53 best_mpts=90.61 cpu_s=0.5001 cpu_mpts=90.47 wait_s=0.0004 untimed=1 checked=8 runs=[0.5002 0.4993 0.4993 0.5006 0.4993 0.4998 0.4998]
+RESULT maxz-f64 threads=1 median_s=0.4436 best_s=0.4427 median_mpts=101.98 best_mpts=102.19 cpu_s=0.4439 cpu_mpts=101.92 wait_s=0.0004 untimed=1 checked=8 runs=[0.4439 0.4427 0.4436 0.4442 0.4621 0.4431 0.4429]
+RESULT maxz-packed threads=1 median_s=0.4769 best_s=0.4764 median_mpts=94.87 best_mpts=94.98 cpu_s=0.4771 cpu_mpts=94.84 wait_s=0.0004 untimed=1 checked=8 runs=[0.4769 0.4764 0.4768 0.4769 0.4774 0.4767 0.4776]
+RESULT maxz-i32-integer-z threads=1 median_s=0.4853 best_s=0.4850 median_mpts=93.23 best_mpts=93.29 cpu_s=0.4856 cpu_mpts=93.17 wait_s=0.0005 untimed=1 checked=8 runs=[0.4864 0.4850 0.4858 0.4850 0.4853 0.4857 0.4851]
+RESULT maxz-i32-inline threads=1 median_s=0.3066 best_s=0.3060 median_mpts=147.59 best_mpts=147.85 cpu_s=0.3069 cpu_mpts=147.41 wait_s=0.0004 untimed=1 checked=8 runs=[0.3065 0.3060 0.3078 0.3069 0.3061 0.3071 0.3066]
+RESULT maxz-f64-inline threads=1 median_s=0.2621 best_s=0.2619 median_mpts=172.61 best_mpts=172.73 cpu_s=0.2624 cpu_mpts=172.39 wait_s=0.0004 untimed=1 checked=8 runs=[0.2621 0.2635 0.2634 0.2619 0.2621 0.2620 0.2626]
+RESULT maxz-integer-cell threads=1 median_s=0.1339 best_s=0.1335 median_mpts=337.84 best_mpts=338.91 cpu_s=0.1342 cpu_mpts=337.04 wait_s=0.0004 untimed=1 checked=8 runs=[0.1340 0.1339 0.1350 0.1339 0.1341 0.1336 0.1335]
+RATIO maxz-i32/maxz-f64 threads=1 median=1.127 min=1.081 max=1.128 rounds=[1.1268 1.1278 1.1255 1.1269 1.0807 1.1279 1.1285]
+RATIO maxz-packed/maxz-f64 threads=1 median=1.075 min=1.033 max=1.078 rounds=[1.0743 1.0760 1.0747 1.0737 1.0332 1.0759 1.0784]
+RATIO maxz-i32-integer-z/maxz-f64 threads=1 median=1.095 min=1.050 max=1.096 rounds=[1.0957 1.0954 1.0951 1.0918 1.0502 1.0961 1.0951]
+RATIO maxz-integer-cell/maxz-f64 threads=1 median=0.301 min=0.290 max=0.304 rounds=[0.3020 0.3025 0.3042 0.3013 0.2901 0.3014 0.3014]
+RATIO maxz-i32-inline/maxz-f64-inline threads=1 median=1.169 min=1.161 max=1.172 rounds=[1.1695 1.1612 1.1686 1.1716 1.1680 1.1724 1.1673]
+RATIO maxz-integer-cell/maxz-f64-inline threads=1 median=0.511 min=0.508 max=0.513 rounds=[0.5114 0.5082 0.5125 0.5110 0.5116 0.5099 0.5083]
+RASTER cells=1001000 filled=1000048 highest=1806.35 digest=0f9b3cb931f47e11
+RESULT maxz-merge threads=1 median_s=0.0000 best_s=0.0000 median_mpts=178209.01 best_mpts=180914.51 cpu_s=0.0000 cpu_mpts=68393.00 wait_s=0.0000 untimed=1 checked=0 runs=[0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000]
+RESULT mask-u8 threads=1 median_s=0.0214 best_s=0.0214 median_mpts=2110.99 best_mpts=2118.62 cpu_s=0.0218 cpu_mpts=2071.60 wait_s=0.0004 untimed=1 checked=8 runs=[0.0217 0.0214 0.0214 0.0214 0.0217 0.0214 0.0216]
+RESULT mask-packed threads=1 median_s=0.0628 best_s=0.0627 median_mpts=720.73 best_mpts=721.94 cpu_s=0.0632 cpu_mpts=716.18 wait_s=0.0004 untimed=1 checked=8 runs=[0.0627 0.0627 0.0628 0.0631 0.0627 0.0629 0.0630]
+MASK ones=15258972
+BYTES columns-i32 format6=32 format7=38 xyz_class=13
+BYTES columns-i32-pruned format6=16 format7=16 xyz_class=13
+BYTES columns-f64 format6=44 format7=50 xyz_class=25
+BYTES lasr-packed format6=35 format7=41 xyz_class=35
+BYTES las-records format6=30 format7=36 xyz_class=30
+== P0-5 round 3, target/x86-64-v3/release threads=1 cpus=0 at 2026-12-12T06:11:09+00:00
+   load average: 1.71, 2.06, 2.01
+   busy before: 0:0% 1:0% 2:1% 3:0% 6:1% 7:0% 8:1% 9:0% 10:4% 11:0% 12:2% 13:0% 14:2% 15:0% 
+CHECKSUM layout records_digest=632262181c72e2b9 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
+RESULT unpack-format6 threads=1 median_s=0.0926 best_s=0.0923 median_mpts=488.42 best_mpts=490.19 cpu_s=0.0931 cpu_mpts=485.82 wait_s=0.0032 untimed=1 checked=8 runs=[0.0926 0.0926 0.0926 0.0929 0.0928 0.0927 0.0923]
+RESULT unpack-format7 threads=1 median_s=0.1976 best_s=0.1974 median_mpts=228.92 best_mpts=229.22 cpu_s=0.1982 cpu_mpts=228.30 wait_s=0.0034 untimed=1 checked=8 runs=[0.1980 0.1974 0.1976 0.1977 0.1976 0.1981 0.1976]
+GRID xmin=502500 ymin=4378000 xmax=503501 ymax=4379000 ncols=1001 nrows=1000
+GRIDS scale=0.01 offset=zero accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.01 offset=data-minimum accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.01 offset=typed-decimal accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.001 offset=zero accepted= refused=0.001:EdgeOutOfRange,0.005:EdgeOutOfRange,0.01:EdgeOutOfRange,0.025:EdgeOutOfRange,0.05:EdgeOutOfRange,0.1:EdgeOutOfRange,0.125:EdgeOutOfRange,0.15:EdgeOutOfRange,0.2:EdgeOutOfRange,0.25:EdgeOutOfRange,0.3:EdgeOutOfRange,0.333:EdgeOutOfRange,0.35:EdgeOutOfRange,0.4:EdgeOutOfRange,0.45:EdgeOutOfRange,0.5:EdgeOutOfRange,0.55:EdgeOutOfRange,0.6:EdgeOutOfRange,0.65:EdgeOutOfRange,0.7:EdgeOutOfRange,0.75:EdgeOutOfRange,0.8:EdgeOutOfRange,0.9:EdgeOutOfRange,1:EdgeOutOfRange,1.5:EdgeOutOfRange,2:EdgeOutOfRange,2.5:EdgeOutOfRange,3:EdgeOutOfRange,5:EdgeOutOfRange,7:EdgeOutOfRange,10:EdgeOutOfRange,20:EdgeOutOfRange accepted_not_exact=0
+GRIDS scale=0.001 offset=data-minimum accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=12
+GRIDS scale=0.001 offset=typed-decimal accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=13
+GRIDS scale=0.0001 offset=zero accepted= refused=0.001:EdgeOutOfRange,0.005:EdgeOutOfRange,0.01:EdgeOutOfRange,0.025:EdgeOutOfRange,0.05:EdgeOutOfRange,0.1:EdgeOutOfRange,0.125:EdgeOutOfRange,0.15:EdgeOutOfRange,0.2:EdgeOutOfRange,0.25:EdgeOutOfRange,0.3:EdgeOutOfRange,0.333:EdgeOutOfRange,0.35:EdgeOutOfRange,0.4:EdgeOutOfRange,0.45:EdgeOutOfRange,0.5:EdgeOutOfRange,0.55:EdgeOutOfRange,0.6:EdgeOutOfRange,0.65:EdgeOutOfRange,0.7:EdgeOutOfRange,0.75:EdgeOutOfRange,0.8:EdgeOutOfRange,0.9:EdgeOutOfRange,1:EdgeOutOfRange,1.5:EdgeOutOfRange,2:EdgeOutOfRange,2.5:EdgeOutOfRange,3:EdgeOutOfRange,5:EdgeOutOfRange,7:EdgeOutOfRange,10:EdgeOutOfRange,20:EdgeOutOfRange accepted_not_exact=0
+GRIDS scale=0.0001 offset=data-minimum accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=12
+GRIDS scale=0.0001 offset=typed-decimal accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=13
+CELLS points=45243335 on_vertical_lines=463200 on_horizontal_lines=462608 on_outer_edges=467: the three ways give the same cell
+CELLS synthetic_pairs=324 line_points=1999 edge_points=8: the same cell; points on cell lines go east and south
+RESULT maxz-i32 threads=1 median_s=0.2817 best_s=0.2811 median_mpts=160.63 best_mpts=160.94 cpu_s=0.2819 cpu_mpts=160.52 wait_s=0.0004 untimed=1 checked=8 runs=[0.2811 0.2817 0.2817 0.2815 0.2815 0.2817 0.2817]
+RESULT maxz-f64 threads=1 median_s=0.2363 best_s=0.2359 median_mpts=191.49 best_mpts=191.77 cpu_s=0.2364 cpu_mpts=191.37 wait_s=0.0004 untimed=1 checked=8 runs=[0.2363 0.2360 0.2365 0.2362 0.2363 0.2359 0.2363]
+RESULT maxz-packed threads=1 median_s=0.2881 best_s=0.2875 median_mpts=157.04 best_mpts=157.38 cpu_s=0.2884 cpu_mpts=156.90 wait_s=0.0004 untimed=1 checked=8 runs=[0.2889 0.2877 0.2875 0.2898 0.2881 0.2880 0.2882]
+RESULT maxz-i32-integer-z threads=1 median_s=0.2616 best_s=0.2611 median_mpts=172.94 best_mpts=173.28 cpu_s=0.2618 cpu_mpts=172.80 wait_s=0.0004 untimed=1 checked=8 runs=[0.2635 0.2613 0.2616 0.2611 0.2615 0.2618 0.2616]
+RESULT maxz-i32-inline threads=1 median_s=0.3250 best_s=0.3242 median_mpts=139.20 best_mpts=139.55 cpu_s=0.3251 cpu_mpts=139.18 wait_s=0.0004 untimed=1 checked=8 runs=[0.3252 0.3252 0.3250 0.3247 0.3248 0.3242 0.3250]
+RESULT maxz-f64-inline threads=1 median_s=0.2545 best_s=0.2541 median_mpts=177.80 best_mpts=178.03 cpu_s=0.2547 cpu_mpts=177.63 wait_s=0.0004 untimed=1 checked=8 runs=[0.2545 0.2541 0.2546 0.2549 0.2545 0.2543 0.2543]
+RESULT maxz-integer-cell threads=1 median_s=0.1339 best_s=0.1334 median_mpts=337.98 best_mpts=339.05 cpu_s=0.1342 cpu_mpts=337.24 wait_s=0.0004 untimed=1 checked=8 runs=[0.1346 0.1339 0.1344 0.1340 0.1337 0.1336 0.1334]
+RATIO maxz-i32/maxz-f64 threads=1 median=1.192 min=1.190 max=1.194 rounds=[1.1899 1.1937 1.1912 1.1919 1.1913 1.1939 1.1921]
+RATIO maxz-packed/maxz-f64 threads=1 median=1.219 min=1.216 max=1.227 rounds=[1.2227 1.2190 1.2158 1.2270 1.2192 1.2210 1.2193]
+RATIO maxz-i32-integer-z/maxz-f64 threads=1 median=1.107 min=1.106 max=1.115 rounds=[1.1153 1.1070 1.1064 1.1055 1.1067 1.1097 1.1070]
+RATIO maxz-integer-cell/maxz-f64 threads=1 median=0.567 min=0.565 max=0.570 rounds=[0.5698 0.5672 0.5684 0.5675 0.5656 0.5663 0.5646]
+RATIO maxz-i32-inline/maxz-f64-inline threads=1 median=1.277 min=1.274 max=1.280 rounds=[1.2775 1.2796 1.2764 1.2738 1.2766 1.2749 1.2781]
+RATIO maxz-integer-cell/maxz-f64-inline threads=1 median=0.526 min=0.525 max=0.529 rounds=[0.5289 0.5268 0.5278 0.5258 0.5253 0.5253 0.5248]
+RASTER cells=1001000 filled=1000048 highest=1806.35 digest=0f9b3cb931f47e11
+RESULT maxz-merge threads=1 median_s=0.0000 best_s=0.0000 median_mpts=172735.12 best_mpts=176232.39 cpu_s=0.0000 cpu_mpts=66498.37 wait_s=0.0000 untimed=1 checked=0 runs=[0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000]
+RESULT mask-u8 threads=1 median_s=0.0055 best_s=0.0055 median_mpts=8257.87 best_mpts=8284.16 cpu_s=0.0059 cpu_mpts=7715.39 wait_s=0.0004 untimed=1 checked=8 runs=[0.0056 0.0055 0.0055 0.0055 0.0055 0.0055 0.0056]
+RESULT mask-packed threads=1 median_s=0.0510 best_s=0.0508 median_mpts=887.94 best_mpts=891.47 cpu_s=0.0513 cpu_mpts=882.68 wait_s=0.0004 untimed=1 checked=8 runs=[0.0508 0.0509 0.0508 0.0510 0.0511 0.0510 0.0515]
+MASK ones=15258972
+BYTES columns-i32 format6=32 format7=38 xyz_class=13
+BYTES columns-i32-pruned format6=16 format7=16 xyz_class=13
+BYTES columns-f64 format6=44 format7=50 xyz_class=25
+BYTES lasr-packed format6=35 format7=41 xyz_class=35
+BYTES las-records format6=30 format7=36 xyz_class=30
+== P0-5 round 3, target/release threads=16 cpus=0-15 at 2026-12-12T06:11:45+00:00
+   load average: 1.40, 1.94, 1.97
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 
+CHECKSUM layout records_digest=632262181c72e2b9 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
+RESULT unpack-format6 threads=16 median_s=0.0515 best_s=0.0514 median_mpts=877.86 best_mpts=880.65 cpu_s=0.7108 cpu_mpts=63.65 wait_s=0.1016 untimed=1 checked=8 runs=[0.0516 0.0517 0.0515 0.0514 0.0514 0.0515 0.0515]
+RESULT unpack-format7 threads=16 median_s=0.0615 best_s=0.0611 median_mpts=735.88 best_mpts=740.05 cpu_s=0.8491 cpu_mpts=53.28 wait_s=0.1212 untimed=1 checked=8 runs=[0.0615 0.0615 0.0612 0.0616 0.0611 0.0617 0.0617]
+GRID xmin=502500 ymin=4378000 xmax=503501 ymax=4379000 ncols=1001 nrows=1000
+GRIDS scale=0.01 offset=zero accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.01 offset=data-minimum accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.01 offset=typed-decimal accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.001 offset=zero accepted= refused=0.001:EdgeOutOfRange,0.005:EdgeOutOfRange,0.01:EdgeOutOfRange,0.025:EdgeOutOfRange,0.05:EdgeOutOfRange,0.1:EdgeOutOfRange,0.125:EdgeOutOfRange,0.15:EdgeOutOfRange,0.2:EdgeOutOfRange,0.25:EdgeOutOfRange,0.3:EdgeOutOfRange,0.333:EdgeOutOfRange,0.35:EdgeOutOfRange,0.4:EdgeOutOfRange,0.45:EdgeOutOfRange,0.5:EdgeOutOfRange,0.55:EdgeOutOfRange,0.6:EdgeOutOfRange,0.65:EdgeOutOfRange,0.7:EdgeOutOfRange,0.75:EdgeOutOfRange,0.8:EdgeOutOfRange,0.9:EdgeOutOfRange,1:EdgeOutOfRange,1.5:EdgeOutOfRange,2:EdgeOutOfRange,2.5:EdgeOutOfRange,3:EdgeOutOfRange,5:EdgeOutOfRange,7:EdgeOutOfRange,10:EdgeOutOfRange,20:EdgeOutOfRange accepted_not_exact=0
+GRIDS scale=0.001 offset=data-minimum accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=12
+GRIDS scale=0.001 offset=typed-decimal accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=13
+GRIDS scale=0.0001 offset=zero accepted= refused=0.001:EdgeOutOfRange,0.005:EdgeOutOfRange,0.01:EdgeOutOfRange,0.025:EdgeOutOfRange,0.05:EdgeOutOfRange,0.1:EdgeOutOfRange,0.125:EdgeOutOfRange,0.15:EdgeOutOfRange,0.2:EdgeOutOfRange,0.25:EdgeOutOfRange,0.3:EdgeOutOfRange,0.333:EdgeOutOfRange,0.35:EdgeOutOfRange,0.4:EdgeOutOfRange,0.45:EdgeOutOfRange,0.5:EdgeOutOfRange,0.55:EdgeOutOfRange,0.6:EdgeOutOfRange,0.65:EdgeOutOfRange,0.7:EdgeOutOfRange,0.75:EdgeOutOfRange,0.8:EdgeOutOfRange,0.9:EdgeOutOfRange,1:EdgeOutOfRange,1.5:EdgeOutOfRange,2:EdgeOutOfRange,2.5:EdgeOutOfRange,3:EdgeOutOfRange,5:EdgeOutOfRange,7:EdgeOutOfRange,10:EdgeOutOfRange,20:EdgeOutOfRange accepted_not_exact=0
+GRIDS scale=0.0001 offset=data-minimum accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=12
+GRIDS scale=0.0001 offset=typed-decimal accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=13
+CELLS points=45243335 on_vertical_lines=463200 on_horizontal_lines=462608 on_outer_edges=467: the three ways give the same cell
+CELLS synthetic_pairs=324 line_points=1999 edge_points=8: the same cell; points on cell lines go east and south
+RESULT maxz-i32 threads=16 median_s=0.0609 best_s=0.0595 median_mpts=743.29 best_mpts=760.48 cpu_s=0.8370 cpu_mpts=54.05 wait_s=0.1189 untimed=1 checked=8 runs=[0.0595 0.0607 0.0609 0.0606 0.0610 0.0746 0.0740]
+RESULT maxz-f64 threads=16 median_s=0.0573 best_s=0.0566 median_mpts=789.57 best_mpts=799.56 cpu_s=0.7876 cpu_mpts=57.44 wait_s=0.1125 untimed=1 checked=8 runs=[0.0566 0.0570 0.0573 0.0573 0.0572 0.0711 0.0707]
+RESULT maxz-packed threads=16 median_s=0.0589 best_s=0.0583 median_mpts=767.66 best_mpts=776.11 cpu_s=0.8089 cpu_mpts=55.93 wait_s=0.1159 untimed=1 checked=8 runs=[0.0584 0.0583 0.0590 0.0589 0.0589 0.0727 0.0730]
+RESULT maxz-i32-integer-z threads=16 median_s=0.0619 best_s=0.0613 median_mpts=730.41 best_mpts=738.12 cpu_s=0.8468 cpu_mpts=53.43 wait_s=0.1209 untimed=1 checked=8 runs=[0.0615 0.0613 0.0615 0.0619 0.0621 0.0748 0.0743]
+RESULT maxz-i32-inline threads=16 median_s=0.0386 best_s=0.0384 median_mpts=1171.03 best_mpts=1178.08 cpu_s=0.5262 cpu_mpts=85.99 wait_s=0.0752 untimed=1 checked=8 runs=[0.0384 0.0385 0.0386 0.0387 0.0385 0.0456 0.0458]
+RESULT maxz-f64-inline threads=16 median_s=0.0318 best_s=0.0314 median_mpts=1423.60 best_mpts=1441.00 cpu_s=0.4296 cpu_mpts=105.32 wait_s=0.0612 untimed=1 checked=8 runs=[0.0315 0.0314 0.0314 0.0318 0.0339 0.0387 0.0378]
+RESULT maxz-integer-cell threads=16 median_s=0.0205 best_s=0.0201 median_mpts=2206.59 best_mpts=2246.59 cpu_s=0.2732 cpu_mpts=165.61 wait_s=0.0389 untimed=1 checked=8 runs=[0.0201 0.0203 0.0203 0.0205 0.0240 0.0232 0.0236]
+RATIO maxz-i32/maxz-f64 threads=16 median=1.057 min=1.047 max=1.067 rounds=[1.0514 1.0640 1.0615 1.0573 1.0672 1.0502 1.0465]
+RATIO maxz-packed/maxz-f64 threads=16 median=1.029 min=1.023 max=1.033 rounds=[1.0313 1.0226 1.0291 1.0285 1.0290 1.0233 1.0325]
+RATIO maxz-i32-integer-z/maxz-f64 threads=16 median=1.075 min=1.051 max=1.087 rounds=[1.0868 1.0752 1.0727 1.0810 1.0852 1.0533 1.0507]
+RATIO maxz-integer-cell/maxz-f64 threads=16 median=0.355 min=0.326 max=0.419 rounds=[0.3559 0.3554 0.3538 0.3578 0.4188 0.3264 0.3330]
+RATIO maxz-i32-inline/maxz-f64-inline threads=16 median=1.217 min=1.135 max=1.231 rounds=[1.2174 1.2273 1.2305 1.2167 1.1354 1.1798 1.2120]
+RATIO maxz-integer-cell/maxz-f64-inline threads=16 median=0.645 min=0.600 max=0.706 rounds=[0.6384 0.6452 0.6462 0.6452 0.7061 0.5997 0.6240]
+RASTER cells=1001000 filled=1000048 highest=1806.35 digest=0f9b3cb931f47e11
+RESULT maxz-merge threads=16 median_s=0.0008 best_s=0.0007 median_mpts=1280.87 best_mpts=1455.86 cpu_s=0.0072 cpu_mpts=139.42 wait_s=0.0010 untimed=1 checked=0 runs=[0.0011 0.0008 0.0009 0.0008 0.0007 0.0007 0.0007]
+RESULT mask-u8 threads=16 median_s=0.0031 best_s=0.0031 median_mpts=14372.93 best_mpts=14789.58 cpu_s=0.0430 cpu_mpts=1051.60 wait_s=0.0061 untimed=1 checked=8 runs=[0.0031 0.0031 0.0161 0.0050 0.0040 0.0031 0.0031]
+RESULT mask-packed threads=16 median_s=0.0185 best_s=0.0182 median_mpts=2448.46 best_mpts=2479.92 cpu_s=0.2528 cpu_mpts=178.96 wait_s=0.0363 untimed=1 checked=8 runs=[0.0187 0.0201 0.0239 0.0183 0.0182 0.0183 0.0185]
+MASK ones=15258972
+BYTES columns-i32 format6=32 format7=38 xyz_class=13
+BYTES columns-i32-pruned format6=16 format7=16 xyz_class=13
+BYTES columns-f64 format6=44 format7=50 xyz_class=25
+BYTES lasr-packed format6=35 format7=41 xyz_class=35
+BYTES las-records format6=30 format7=36 xyz_class=30
+== P0-5 round 3, target/x86-64-v3/release threads=16 cpus=0-15 at 2026-12-12T06:11:59+00:00
+   load average: 3.53, 2.38, 2.11
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 
+CHECKSUM layout records_digest=632262181c72e2b9 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
+RESULT unpack-format6 threads=16 median_s=0.0515 best_s=0.0511 median_mpts=878.84 best_mpts=886.07 cpu_s=0.7107 cpu_mpts=63.66 wait_s=0.1013 untimed=1 checked=8 runs=[0.0517 0.0515 0.0511 0.0513 0.0516 0.0516 0.0513]
+RESULT unpack-format7 threads=16 median_s=0.0615 best_s=0.0612 median_mpts=735.55 best_mpts=739.01 cpu_s=0.8495 cpu_mpts=53.26 wait_s=0.1210 untimed=1 checked=8 runs=[0.0617 0.0614 0.0613 0.0616 0.0612 0.0617 0.0615]
+GRID xmin=502500 ymin=4378000 xmax=503501 ymax=4379000 ncols=1001 nrows=1000
+GRIDS scale=0.01 offset=zero accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.01 offset=data-minimum accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.01 offset=typed-decimal accepted=0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:NotWholeUnits,0.005:NotWholeUnits,0.025:NotWholeUnits,0.125:NotWholeUnits,0.333:NotWholeUnits accepted_not_exact=11
+GRIDS scale=0.001 offset=zero accepted= refused=0.001:EdgeOutOfRange,0.005:EdgeOutOfRange,0.01:EdgeOutOfRange,0.025:EdgeOutOfRange,0.05:EdgeOutOfRange,0.1:EdgeOutOfRange,0.125:EdgeOutOfRange,0.15:EdgeOutOfRange,0.2:EdgeOutOfRange,0.25:EdgeOutOfRange,0.3:EdgeOutOfRange,0.333:EdgeOutOfRange,0.35:EdgeOutOfRange,0.4:EdgeOutOfRange,0.45:EdgeOutOfRange,0.5:EdgeOutOfRange,0.55:EdgeOutOfRange,0.6:EdgeOutOfRange,0.65:EdgeOutOfRange,0.7:EdgeOutOfRange,0.75:EdgeOutOfRange,0.8:EdgeOutOfRange,0.9:EdgeOutOfRange,1:EdgeOutOfRange,1.5:EdgeOutOfRange,2:EdgeOutOfRange,2.5:EdgeOutOfRange,3:EdgeOutOfRange,5:EdgeOutOfRange,7:EdgeOutOfRange,10:EdgeOutOfRange,20:EdgeOutOfRange accepted_not_exact=0
+GRIDS scale=0.001 offset=data-minimum accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=12
+GRIDS scale=0.001 offset=typed-decimal accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=13
+GRIDS scale=0.0001 offset=zero accepted= refused=0.001:EdgeOutOfRange,0.005:EdgeOutOfRange,0.01:EdgeOutOfRange,0.025:EdgeOutOfRange,0.05:EdgeOutOfRange,0.1:EdgeOutOfRange,0.125:EdgeOutOfRange,0.15:EdgeOutOfRange,0.2:EdgeOutOfRange,0.25:EdgeOutOfRange,0.3:EdgeOutOfRange,0.333:EdgeOutOfRange,0.35:EdgeOutOfRange,0.4:EdgeOutOfRange,0.45:EdgeOutOfRange,0.5:EdgeOutOfRange,0.55:EdgeOutOfRange,0.6:EdgeOutOfRange,0.65:EdgeOutOfRange,0.7:EdgeOutOfRange,0.75:EdgeOutOfRange,0.8:EdgeOutOfRange,0.9:EdgeOutOfRange,1:EdgeOutOfRange,1.5:EdgeOutOfRange,2:EdgeOutOfRange,2.5:EdgeOutOfRange,3:EdgeOutOfRange,5:EdgeOutOfRange,7:EdgeOutOfRange,10:EdgeOutOfRange,20:EdgeOutOfRange accepted_not_exact=0
+GRIDS scale=0.0001 offset=data-minimum accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=12
+GRIDS scale=0.0001 offset=typed-decimal accepted=0.005,0.01,0.025,0.05,0.1,0.125,0.15,0.2,0.25,0.3,0.333,0.35,0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.9,1,1.5,2,2.5,3,5,7,10,20 refused=0.001:ErrorBound accepted_not_exact=13
+CELLS points=45243335 on_vertical_lines=463200 on_horizontal_lines=462608 on_outer_edges=467: the three ways give the same cell
+CELLS synthetic_pairs=324 line_points=1999 edge_points=8: the same cell; points on cell lines go east and south
+RESULT maxz-i32 threads=16 median_s=0.0375 best_s=0.0370 median_mpts=1206.21 best_mpts=1224.14 cpu_s=0.5126 cpu_mpts=88.26 wait_s=0.0732 untimed=1 checked=8 runs=[0.0370 0.0376 0.0375 0.0375 0.0373 0.0419 0.0436]
+RESULT maxz-f64 threads=16 median_s=0.0307 best_s=0.0303 median_mpts=1473.30 best_mpts=1490.84 cpu_s=0.4156 cpu_mpts=108.87 wait_s=0.0596 untimed=1 checked=8 runs=[0.0305 0.0305 0.0307 0.0303 0.0307 0.0361 0.0362]
+RESULT maxz-packed threads=16 median_s=0.0362 best_s=0.0358 median_mpts=1250.29 best_mpts=1263.66 cpu_s=0.4954 cpu_mpts=91.32 wait_s=0.0707 untimed=1 checked=8 runs=[0.0358 0.0360 0.0361 0.0362 0.0362 0.0429 0.0426]
+RESULT maxz-i32-integer-z threads=16 median_s=0.0363 best_s=0.0362 median_mpts=1245.64 best_mpts=1251.53 cpu_s=0.4944 cpu_mpts=91.50 wait_s=0.0710 untimed=1 checked=8 runs=[0.0362 0.0363 0.0365 0.0363 0.0362 0.0420 0.0418]
+RESULT maxz-i32-inline threads=16 median_s=0.0407 best_s=0.0404 median_mpts=1112.15 best_mpts=1120.02 cpu_s=0.5581 cpu_mpts=81.06 wait_s=0.0795 untimed=1 checked=8 runs=[0.0404 0.0406 0.0407 0.0407 0.0407 0.0474 0.0472]
+RESULT maxz-f64-inline threads=16 median_s=0.0326 best_s=0.0321 median_mpts=1389.03 best_mpts=1409.10 cpu_s=0.4438 cpu_mpts=101.95 wait_s=0.0638 untimed=1 checked=8 runs=[0.0322 0.0321 0.0326 0.0328 0.0325 0.0388 0.0382]
+RESULT maxz-integer-cell threads=16 median_s=0.0202 best_s=0.0201 median_mpts=2243.42 best_mpts=2254.94 cpu_s=0.2706 cpu_mpts=167.17 wait_s=0.0389 untimed=1 checked=8 runs=[0.0202 0.0201 0.0203 0.0201 0.0201 0.0227 0.0227]
+RATIO maxz-i32/maxz-f64 threads=16 median=1.212 min=1.163 max=1.235 rounds=[1.2112 1.2319 1.2214 1.2352 1.2119 1.1628 1.2056]
+RATIO maxz-packed/maxz-f64 threads=16 median=1.178 min=1.173 max=1.193 rounds=[1.1733 1.1784 1.1755 1.1929 1.1770 1.1905 1.1780]
+RATIO maxz-i32-integer-z/maxz-f64 threads=16 median=1.185 min=1.156 max=1.197 rounds=[1.1847 1.1896 1.1877 1.1969 1.1780 1.1652 1.1564]
+RATIO maxz-integer-cell/maxz-f64 threads=16 median=0.657 min=0.628 max=0.663 rounds=[0.6609 0.6572 0.6610 0.6634 0.6553 0.6295 0.6285]
+RATIO maxz-i32-inline/maxz-f64-inline threads=16 median=1.249 min=1.222 max=1.266 rounds=[1.2530 1.2660 1.2490 1.2404 1.2532 1.2221 1.2349]
+RATIO maxz-integer-cell/maxz-f64-inline threads=16 median=0.620 min=0.586 max=0.626 rounds=[0.6256 0.6249 0.6232 0.6142 0.6197 0.5858 0.5954]
+RASTER cells=1001000 filled=1000048 highest=1806.35 digest=0f9b3cb931f47e11
+RESULT maxz-merge threads=16 median_s=0.0006 best_s=0.0005 median_mpts=1571.20 best_mpts=2035.99 cpu_s=0.0059 cpu_mpts=170.23 wait_s=0.0009 untimed=1 checked=0 runs=[0.0009 0.0007 0.0007 0.0006 0.0006 0.0005 0.0005]
+RESULT mask-u8 threads=16 median_s=0.0009 best_s=0.0008 median_mpts=52964.93 best_mpts=56116.74 cpu_s=0.0116 cpu_mpts=3913.84 wait_s=0.0017 untimed=1 checked=8 runs=[0.0009 0.0009 0.0008 0.0009 0.0008 0.0009 0.0009]
+RESULT mask-packed threads=16 median_s=0.0188 best_s=0.0185 median_mpts=2412.35 best_mpts=2439.80 cpu_s=0.2592 cpu_mpts=174.53 wait_s=0.0375 untimed=1 checked=8 runs=[0.0188 0.0186 0.0189 0.0191 0.0185 0.0189 0.0185]
+MASK ones=15258972
+BYTES columns-i32 format6=32 format7=38 xyz_class=13
+BYTES columns-i32-pruned format6=16 format7=16 xyz_class=13
+BYTES columns-f64 format6=44 format7=50 xyz_class=25
+BYTES lasr-packed format6=35 format7=41 xyz_class=35
+BYTES las-records format6=30 format7=36 xyz_class=30
+== done at 2026-12-12T06:12:11+00:00

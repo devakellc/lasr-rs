@@ -8,10 +8,10 @@
 # Deviations: V28: the 36 points outside the header box, dropped by lasR
 # [/0/summary/npoints, /0/summary/nsingle, /0/summary/nwithheld,
 # /0/summary/nsynthetic, /0/summary/npoints_per_return,
-# /0/summary/npoints_per_class, /0/summary/z_histogram,
-# /0/summary/i_histogram, /0/summary/density, /0/summary/pulse_density,
-# /0/summary/area, stale_copy.las#points, stale_copy.las#header]; OQ-16: guid
-# and file_source_id, which lasR sets to 0 [stale_copy.las#header:guid,
+# /0/summary/npoints_per_class, /0/summary/z_histogram, /0/summary/i_histogram,
+# /0/summary/density, /0/summary/pulse_density, /0/summary/area,
+# stale_copy.las#points, stale_copy.las#header]; V49: guid and file_source_id,
+# which lasR sets to 0 [stale_copy.las#header:guid,
 # stale_copy.las#header:file_source_id]
 pipeline <- reader() + summarise() + write_las(out("stale_copy.las"))
 on <- fixture("synthetic", "defects", "header_bounds_stale.las")

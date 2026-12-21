@@ -9,12 +9,10 @@
 # [geotiff_projected_vertical.las#records,
 # geotiff_projected_vertical.las#header:global_encoding,
 # geotiff_projected_vertical.las#header:number_of_vlrs,
-# geotiff_projected_vertical.las#header:offset_to_point_data]; OQ-16: guid and
+# geotiff_projected_vertical.las#header:offset_to_point_data]; V49: guid and
 # file_source_id, which lasR sets to 0
 # [geotiff_projected_vertical.las#header:guid,
-# geotiff_projected_vertical.las#header:file_source_id]; OQ-18: bit 4 of the
-# global encoding of a LAS 1.2 file
-# [geotiff_projected_vertical.las#header:global_encoding]
+# geotiff_projected_vertical.las#header:file_source_id]
 pipeline <- reader() + summarise() + write_las(out("geotiff_projected_vertical.las")) +
   rasterize(10, "max", ofile = out("geotiff_projected_vertical.tif"))
 on <- fixture("synthetic", "crs", "geotiff_projected_vertical.las")

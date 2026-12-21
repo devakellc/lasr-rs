@@ -1,7 +1,7 @@
 # add_extrabytes adds a scaled extra-bytes attribute, edit_attribute fills
 # it, write_las writes it.
 #
-# Covers: add_attribute (ST-5), extra bytes written (IO-26)
+# Covers: add_attribute (ST-5), extra bytes written (IO-23, DM-3)
 # Golden: yes
 # Deviations: V17: Height, 12.5 stored as 12 (raw 1200)
 # [example_extrabytes.las#attribute:Height,

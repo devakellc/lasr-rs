@@ -132,8 +132,11 @@ def snap(q: np.ndarray) -> np.ndarray:
 
 
 def percentile(v: np.ndarray, p: float) -> float:
+    """FX-11: linear between the sorted values around h = p / 100 × (n − 1),
+    with the rank computed in single precision, as lasR does."""
     v = np.sort(v)
-    rank = (p / 100.0) * (len(v) - 1) + 1
+    f32 = np.float32
+    rank = float(f32(f32(p) / f32(100)) * f32(len(v) - 1) + f32(1))
     lo, hi = int(math.floor(rank)) - 1, int(math.ceil(rank)) - 1
     return v[lo] + (v[hi] - v[lo]) * (rank - math.floor(rank))
 
@@ -167,6 +170,8 @@ def metric(name: str, v: np.ndarray) -> float:
     if name == "cv":
         m = v.mean()
         return None if m == 0 else v.std(ddof=1) / m
+    if v.min() == v.max():  # equal values: no-data (FX-11, V56)
+        return None
     d = v - v.mean()
     var = (d**2).mean()
     if name == "skew":

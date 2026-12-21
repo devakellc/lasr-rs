@@ -8,8 +8,8 @@
 # on read (V29); the 87 classes of 32 or more take the class of the point
 # before (V39); scan angles become whole degrees, as format 1 stores them;
 # PointSourceID above 32767 is clamped (V15)
-# Deviations: V17, V47: every flag removed, so lasR writes LAS 1.2 of format
-# 1, while lasr-rs keeps format 6 and its flags [pdrf6_no_withheld.las#header,
+# Deviations: V17, V47: every flag removed, so lasR writes LAS 1.2 of format 1,
+# while lasr-rs keeps format 6 and its flags [pdrf6_no_withheld.las#header,
 # pdrf6_no_withheld.las#points, pdrf6_no_withheld.las#attribute:Synthetic,
 # pdrf6_no_withheld.las#attribute:Keypoint,
 # pdrf6_no_withheld.las#attribute:Overlap,
@@ -23,8 +23,8 @@
 # class is 32 or more [pdrf6_no_withheld.las#attribute:Classification,
 # pdrf6_no_withheld.las#points]; V15: PointSourceID above 32767
 # [pdrf6_no_withheld.las#attribute:PointSourceID,
-# pdrf6_no_withheld.las#points]; OQ-16: guid and file_source_id, which lasR
-# sets to 0 [pdrf6_no_withheld.las#header:guid,
+# pdrf6_no_withheld.las#points]; V49: guid and file_source_id, which lasR sets
+# to 0 [pdrf6_no_withheld.las#header:guid,
 # pdrf6_no_withheld.las#header:file_source_id]
 pipeline <- reader() + remove_attribute("Withheld") +
   write_las(out("pdrf6_no_withheld.las"))
