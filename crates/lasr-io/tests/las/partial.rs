@@ -340,3 +340,47 @@ fn a_remote_header_is_one_request() {
         assert_eq!(cloud, read_all(&super::open(file)));
     }
 }
+
+/// Extended records beyond the window of 64 KiB read with their headers: a
+/// record of 100,000 bytes left in the file, then a WKT record of 70,000
+/// bytes, whose header and payload each cost one read more.
+#[test]
+fn extended_records_beyond_one_window() {
+    let file = "synthetic/crs/wkt_evlr.las";
+    let mut data = bytes(file);
+    let start = u64::from_le_bytes(data[235..243].try_into().unwrap()) as usize;
+    let wkt = data[start + 60..].to_vec();
+    data.truncate(start);
+    let evlr = |user: &[u8], id: u16, payload: &[u8]| {
+        let mut out = 0u16.to_le_bytes().to_vec();
+        let mut u = [0u8; 16];
+        u[..user.len()].copy_from_slice(user);
+        out.extend(u);
+        out.extend(id.to_le_bytes());
+        out.extend((payload.len() as u64).to_le_bytes());
+        out.extend([0u8; 32]);
+        out.extend(payload);
+        out
+    };
+    data.extend(evlr(b"big", 7, &vec![9u8; 100_000]));
+    let mut long = wkt.clone();
+    long.extend(vec![0u8; 70_000 - wkt.len()]);
+    data.extend(evlr(b"LASF_Projection", 2112, &long));
+    data[243..247].copy_from_slice(&2u32.to_le_bytes());
+    let source = Counting::new("windows.las", data);
+    let f = LasFile::open(source.clone()).unwrap();
+    assert_eq!(source.reads(), 1);
+    assert_eq!(f.crs().unwrap().unwrap().info().code, Some(26917));
+    // The window at the first record, one at the second, its payload.
+    assert_eq!(source.reads(), 4);
+    let records = f.extended_records().unwrap();
+    assert!(matches!(
+        records[0].payload,
+        lasr_core::record::Payload::Unread {
+            length: 100_000,
+            ..
+        }
+    ));
+    assert_eq!(records[1].payload.len(), 70_000);
+    assert_eq!(read_all(&f).len(), 50);
+}
