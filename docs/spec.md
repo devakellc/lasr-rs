@@ -570,20 +570,29 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   basic authentication, and never printed (IO-4): it is what precedes the
   last `@` before the host. An `@` after the host, in the path, the query
   string or the fragment, makes the location invalid; it is written `%40`
-  there.
+  there, and so a signed URL whose query string holds an `@`, as those of
+  Google's version 2 signing do, is given with `%40`. This rule holds for
+  the locations and proxy variables a user gives; the `Location` of a
+  redirect, which a server sends, is read by RFC 3986 alone (IO-15). The
+  bucket of an S3 location follows S3's rules for names: 3 to 63 lower-case
+  letters, digits, dots and hyphens, beginning and ending with a letter or a
+  digit, which leaves no room for user information. An S3 location takes no
+  query string and no fragment: a `?` or a `#` makes it invalid, its message
+  redacted and saying that a signed URL is an `https` URL, so that a key that
+  holds `?` or `#` cannot be named.
 - **IO-3.** The query string of a URL is sent with every request for that URL
   and for the URLs derived from it (IO-41), which is how signed URLs work.
 - **IO-4.** Query strings and credentials MUST NOT appear in errors, logs,
   progress or reports. A URL is printed without its query string and its user
-  information. Since no `@` may follow the host (IO-2), what is printed of a
-  URL that parses, its scheme, host, port and path, can never be part of a
-  password that holds `/`, `?` or `#`. A location that cannot be parsed is
-  printed without any character that could be user information (everything
-  up to its last `@`) or a query string (everything from its first `?` or
-  `#`), and with its scheme only when that has the characters of one. No
-  logger may
-  enable the trace level of `ureq`, at which it prints the URLs it requests
-  with their query string.
+  information. Since no `@` may follow the host of a URL a user gives (IO-2),
+  what is printed of such a URL, its scheme, host, port and path, can never be
+  part of a password that holds `/`, `?` or `#`; the target of a redirect, which
+  a server sends, is printed as RFC 3986 reads it. A location that cannot be
+  parsed is printed without any character that could be user information
+  (everything up to its last `@`) or a query string (everything from its first
+  `?` or `#`), and with its scheme only when that has the characters of one. No
+  logger may enable the trace level of `ureq`, at which it prints the URLs it
+  requests with their query string.
 - **IO-5.** Local files are read with positional reads from the calling
   thread. They do not go through the I/O scheduler.
 
@@ -633,9 +642,11 @@ of tiles, 487 of the 1,592 tiles having more than one request
   before the body (10 + 10 s, then 30 s for the request, a GET of a few
   hundred bytes written at once, and 30 s for the headers), and within
   (1.25 B + 1.125 MiB) / (1 KiB/s) + 90 s for the body: at most 1.25 B +
-  1 MiB arrive, and one read of 128 KiB more before the check that ends the
-  attempt; every window that ended more than 30 s before the end brought
-  60 KiB; and the last window is not complete. That is 3 h 13 min for 8 MiB.
+  1 MiB are counted, and one read of 128 KiB more before the check that ends
+  the attempt; every window that ended more than 30 s before the end brought
+  60 KiB; and the last window is not complete. The bytes of the read that
+  brought the end of the headers, up to 128 KiB, had arrived before the body
+  started and take none of its time. That is 3 h 13 min for 8 MiB.
   Each redirect followed (IO-15) adds at most 80 s and 22 min for its page,
   and each retry (IO-9) as much as the attempt.
 - **IO-9.** A failed request is retried up to 5 times with exponential
@@ -693,16 +704,27 @@ of tiles, 487 of the 1,592 tiles having more than one request
   from a cut connection, but it gives no length (IO-1). Redirects (301, 302,
   303, 307, 308) are followed for plain URLs, at most 10, and never for
   signed S3 requests. The `Location` is resolved against the URL of the
-  request as RFC 3986 section 5.2 says, dot segments removed; the redirected
+  request as RFC 3986 section 5.2 says, dot segments removed, and read by
+  that RFC alone: an `@` after its host is part of its path or query string,
+  which the rule of IO-2 for a URL a user gives would refuse; the redirected
   request keeps `Range` but not the other headers that a request adds, such
   as a signature, and takes its own proxy (IO-16). The body of an answer that
   is not used, an error page or a redirect, is read so that its connection
   is reused only when its `Content-Length` announces at most 64 KiB; any
   other is not read, and its connection is closed. Beyond its body, an
   answer may send no more than 1 MiB (a setting) and a quarter of its body,
-  counted on the bytes that arrive from the network after the headers: chunk
-  framing, trailers, which HTTP lets go on without end, and TLS records.
-  Past it the request fails as final, with the bytes sent beyond the body.
+  counted on the bytes that arrive from the network from the first read
+  from the socket after the headers: chunk framing, trailers, which HTTP
+  lets go on without end, and TLS records. The bytes that arrived in the
+  same read as the end of the headers, up to one read of 128 KiB, are not
+  counted, so an answer may send up to that much more. Past the allowance
+  the request fails as final, with the bytes sent beyond the body. Framing
+  that costs a quarter of what it frames or less always passes; framing that
+  costs a share s above a quarter is refused once the body passes
+  1 MiB / (s − 0.25): chunks of fewer than about 24 bytes (from 8 MiB for
+  chunks of 16 bytes) and TLS records of fewer than about 88 bytes (TLS 1.3)
+  or 116 bytes (TLS 1.2). Such answers are honest but rare; the allowance is
+  a setting for them.
   Answers of any size are accepted: the HTTP client's default body limit
   does not apply.
 - **IO-16.** Proxies come from the environment: `HTTPS_PROXY` for `https`
@@ -2593,3 +2615,9 @@ server that injects faults, and an independent review. The changes:
   and refuse other text around a URL; IO-15 reads every content coding and
   every transfer coding; IO-16 says how `NO_PROXY` reads prefix lengths,
   IPv4-mapped addresses and zones.
+- A third pass: IO-15 says that the read that brought the end of the
+  headers is not counted, and which honest framing the allowance refuses, a
+  setting; IO-2 makes S3 buckets follow S3's rules for names and refuses a
+  query string or fragment in an S3 location, says that a signed URL with an
+  `@` in its query string is given with `%40`, and keeps its `@` rule for
+  what users give, a redirect's `Location` being read by RFC 3986 alone.

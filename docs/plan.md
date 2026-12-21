@@ -227,7 +227,10 @@ What P1-5 part 1 leaves to the packages that build on it:
   each request while up to 64 share a link: on a link slower than the limit
   of requests in flight times 1 KiB/s, every request is cut until IO-6 has
   halved the limit, and the five retries of IO-9 may run out first, which
-  the tests of part 2 should show.
+  the tests of part 2 should show. The meter of a call is kept for its
+  thread, which is right only while a call reads its whole body on the
+  thread that made it, as the client does: if the scheduler ever hands a
+  body to another thread, that body is no longer metered.
 - P1-6, S3. Against an S3 base, a reference `//other/x` becomes the key
   `other/x` of the same bucket, and a key that starts with `/` cannot be
   written as a location (IO-41). The client has GET only, and the token of
