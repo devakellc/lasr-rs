@@ -20,10 +20,6 @@ mod header;
 mod records;
 mod unpack;
 
-pub use extra_bytes::DESCRIPTOR_SIZE;
 pub use file::{HEADER_READ, LasFile, Selection};
 pub use format::PointFormat;
-pub use header::{
-    HEADER_SIZE_12, HEADER_SIZE_13, HEADER_SIZE_14, Las14Fields, LasHeader, PointCounts,
-    ResolvedCount,
-};
+pub use header::{Las14Fields, LasHeader, PointCounts, ResolvedCount};

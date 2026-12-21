@@ -41,7 +41,7 @@ use super::format::Decode;
 use crate::warning::WarningKind;
 
 /// The bytes of one descriptor.
-pub const DESCRIPTOR_SIZE: usize = 192;
+pub(crate) const DESCRIPTOR_SIZE: usize = 192;
 
 /// An extra-bytes attribute and where its values are.
 #[derive(Clone, Debug, PartialEq)]

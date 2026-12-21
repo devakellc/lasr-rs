@@ -16,11 +16,11 @@ use lasr_core::attribute::Scaling;
 use super::format::PointFormat;
 
 /// The bytes of the header of LAS 1.0 to 1.2; LAS 1.3 and 1.4 add fields.
-pub const HEADER_SIZE_12: u16 = 227;
+pub(crate) const HEADER_SIZE_12: u16 = 227;
 /// The bytes of the header of LAS 1.3.
-pub const HEADER_SIZE_13: u16 = 235;
+pub(crate) const HEADER_SIZE_13: u16 = 235;
 /// The bytes of the header of LAS 1.4.
-pub const HEADER_SIZE_14: u16 = 375;
+pub(crate) const HEADER_SIZE_14: u16 = 375;
 
 /// The fields of LAS 1.4 that earlier versions lack.
 #[derive(Clone, Debug, PartialEq)]

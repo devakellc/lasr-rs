@@ -27,11 +27,6 @@ impl MemorySource {
             bytes: bytes.into(),
         }
     }
-
-    /// The bytes.
-    pub fn bytes(&self) -> &[u8] {
-        &self.bytes
-    }
 }
 
 impl ByteSource for MemorySource {
@@ -85,7 +80,6 @@ mod tests {
         let reversed = 50..10;
         assert!(source.read(reversed).unwrap().is_empty());
         assert_eq!(source.read_all().unwrap(), bytes);
-        assert_eq!(source.bytes(), &bytes[..]);
         let empty = MemorySource::new(Location::Local(PathBuf::from("empty")), Vec::new());
         assert_eq!(empty.length(), Some(0));
         assert!(empty.read(0..1).unwrap().is_empty());
