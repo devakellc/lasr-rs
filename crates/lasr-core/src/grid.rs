@@ -2,12 +2,16 @@
 //! cell computed on stored integers where it gives the same result
 //! ([`IntegerGrid`], DM-16).
 //!
-//! Ported from lasR at commit `d106d8a4` (GPL-3.0): `Grid::Grid` and
-//! `Grid::cell_from_xy` of `src/LASRcore/Grid.cpp`, `floor_snapped` of
-//! `src/LASRcore/Grid.h` and `ROUNDANY` of `src/LASRcore/macros.h`, operation
-//! for operation and in the same order, so that every result is lasR's to
-//! the bit (see `THIRD_PARTY.md`). The golden table
-//! `tests/golden/grid/cells.txt` holds the results of lasR's own code.
+//! Ported from lasR at the reference commit `c16f7aa9`, tag `v0.23`
+//! (GPL-3.0): `Grid::Grid` and `Grid::cell_from_xy` of
+//! `src/LASRcore/Grid.cpp`, `floor_snapped` of `src/LASRcore/Grid.h` and
+//! `ROUNDANY` of `src/LASRcore/macros.h`, operation for operation and in the
+//! same order, so that every result is lasR's to the bit (see
+//! `THIRD_PARTY.md`). The port was made at `d106d8a4`: `Grid.h` and
+//! `macros.h` are the same at both commits, and `Grid.cpp` differs only in
+//! the constructor's check of the number of cells, which is not ported
+//! (D28). The golden table `tests/golden/grid/cells.txt` holds the results
+//! of lasR's own code, the same at both commits.
 
 use crate::Error;
 
@@ -118,9 +122,9 @@ impl Grid {
     /// `round((xmax' − xmin') / res)` and `round((ymax' − ymin') / res)`.
     /// The resolution must be finite and positive; the aligned edges must be
     /// finite and at least one cell apart in `f64`; the columns and rows must
-    /// fit in `u32`. lasR at `c16f7aa9` also refuses a grid of more
-    /// than `INT_MAX` cells; the raster that holds the cells sets its own
-    /// limit ([`Raster::new`](crate::Raster::new)).
+    /// fit in `u32`. lasR also refuses a grid of more than `INT_MAX` cells;
+    /// lasr-rs does not (D28, V63): the raster that holds the cells sets its
+    /// own limit ([`Raster::new`](crate::Raster::new)).
     pub fn aligned(bbox: &BoundingBox, res: f64) -> Result<Self, Error> {
         if !(res.is_finite() && res > 0.0) {
             return Err(Error::InvalidResolution { resolution: res });

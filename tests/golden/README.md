@@ -245,8 +245,10 @@ cover halves, negative coordinates, points on cell lines and within a few
 millionths of a cell of them, on and beyond each outer edge, resolutions that
 do and do not divide the box, and coordinates of UTM northings up to
 9,991,000. The file names no lasR commit: it changes only when lasR's results
-change. It was made at `d106d8a4`, and `Grid.cpp` of `c16f7aa9` gives the
-same file.
+change. It is checked in the image of the reference commit `c16f7aa9`
+(`v0.23`). It was first made at `d106d8a4`, whose `Grid.h` and `macros.h`
+are the same and whose `Grid.cpp` differs only in the constructor's check of
+the number of cells, which no case reaches: both give the same file.
 
 The tier 1 test is `crates/lasr-core/tests/grid_golden.rs`: every aligned
 edge must equal lasR's to the bit, and every cell lasR's.
