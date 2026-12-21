@@ -1,5 +1,5 @@
 {
-  "description": "Synthetic fixtures of lasr-rs, made by tools/fixtures/generate.py (plan P0-3, VF-7). Bounds are [minx, miny, minz, maxx, maxy, maxz] of the points the file holds. 'crs' gives the record and the EPSG codes DM-36 extracts (null: none). 'pdal' is what `pdal info` read; 'lasr_observed' is what lasR 0.23.0 did.",
+  "description": "Synthetic fixtures of lasr-rs, made by tools/fixtures/generate.py (plan P0-3, VF-7). Bounds are [minx, miny, minz, maxx, maxy, maxz] of the points the file holds. 'crs' gives the record and the EPSG codes DM-36 extracts (null: none). 'pdal' is what `pdal info` read; 'lasr_observed' is what lasR did, at commit c16f7aa9 (v0.23) as at d106d8a4.",
   "generator": "tools/fixtures/generate.py",
   "pdal_version": "2.9.0 (git-version: 84f13a)",
   "files": {

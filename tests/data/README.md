@@ -22,8 +22,9 @@ EPT octree, its tiles before compression, `ept.json` and the hierarchy.
 [MANIFEST.json](synthetic/MANIFEST.json) lists every file with its purpose,
 the requirements of the specification it serves, its LAS version, point
 format, point count, bounds, scale, offset, CRS codes and SHA-256, and what
-PDAL read from it (`pdal`). For some files it also records what lasR 0.23.0
-did with them (`lasr_observed`).
+PDAL read from it (`pdal`). For some files it also records what lasR did
+with them (`lasr_observed`): observed at `d106d8a4` when the fixtures were
+made, and again at `v0.23`, which gave the same points, messages and errors.
 
 | Directory | Files | What for |
 |---|---|---|
@@ -42,7 +43,7 @@ points of `dataset.las`.
 
 What PDAL and lasR do with the defect files, as recorded in the manifest:
 
-| File | PDAL 2.9.0 | lasR 0.23.0 |
+| File | PDAL 2.9.0 | lasR `v0.23` |
 |---|---|---|
 | `counts_legacy_smaller.las` (legacy 60, 64-bit 100, 100 held) | 100 points | 60 points |
 | `counts_legacy_larger.las` (legacy 100, 64-bit 60, 100 held) | 60 points | 100 points |
