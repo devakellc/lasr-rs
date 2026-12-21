@@ -1,7 +1,7 @@
 # Three circles on Topography.las: one inside, one crossing the south edge,
 # one outside the file.
 #
-# Covers: reader_circles (DM-19, DM-22, ST-3, OQ-25), a query that meets no
+# Covers: reader_circles (DM-19, DM-22, ST-3, D23), a query that meets no
 # source
 # Golden: yes
 # Shows: the circle that crosses the south edge keeps its centre and radius

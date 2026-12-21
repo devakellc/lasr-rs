@@ -2,7 +2,7 @@
 # filter that keeps a 5 m strip of bcts_3 along bcts_4: the chunk of bcts_4
 # reads only buffer points.
 #
-# Covers: metrics of a chunk with buffer points only (ST-3, EN-46, OQ-27)
+# Covers: metrics of a chunk with buffer points only (ST-3, EN-46, D25)
 # Golden: yes
 # Shows: one row of metrics per chunk (lasR issue 249, v0.23): the chunks of
 # bcts_1 and bcts_2, which the filter empties, and that of bcts_4, which

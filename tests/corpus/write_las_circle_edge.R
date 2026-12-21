@@ -1,7 +1,7 @@
 # write_las of a circle that crosses the west edge of Megaplot.las, and
 # summarise.
 #
-# Covers: a circle crossing the catalog box (DM-19, DM-22, OQ-25), area (ST-3)
+# Covers: a circle crossing the catalog box (DM-19, DM-22, D23), area (ST-3)
 # Golden: yes
 # Shows: the circle that crosses the west edge keeps its centre and radius
 # (lasR issue 147, v0.23): the 231 points of the disc, and the area of the

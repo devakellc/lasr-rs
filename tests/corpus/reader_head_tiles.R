@@ -1,6 +1,6 @@
 # head n on the four bcts tiles with a buffer of 10 m: n counts per chunk.
 #
-# Covers: head n per chunk (FX-16, OQ-26)
+# Covers: head n per chunk (FX-16, D24)
 # Golden: yes
 # Shows: 100 points in each of the four chunks, 400 in all: lasR counts the
 # points each chunk reads, and a by-file chunk reads its own file first

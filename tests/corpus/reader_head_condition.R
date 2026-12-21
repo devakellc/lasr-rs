@@ -2,7 +2,7 @@
 # Topography.las, in streaming mode.
 #
 # Covers: head n counts the points that pass the other filters of the reader
-# (7.2, FX-16, OQ-26)
+# (7.2, FX-16, D24)
 # Golden: yes
 # Shows: 1,000 points, all of class 2
 # Deviations: none

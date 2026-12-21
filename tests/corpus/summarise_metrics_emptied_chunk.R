@@ -1,7 +1,7 @@
 # summarise with metrics before and after a delete_points that empties the
 # first of two circles on Topography.las (lasR's test of issue 249).
 #
-# Covers: metrics of a chunk that a stage empties (ST-3, EN-46, OQ-27)
+# Covers: metrics of a chunk that a stage empties (ST-3, EN-46, D25)
 # Golden: yes
 # Shows: both summarise give two rows; the second gives the emptied chunk a
 # count of 0 and z_mean null

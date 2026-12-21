@@ -1,7 +1,7 @@
 # summarise with metrics on the bcts tiles after a reader filter that leaves
 # three of the four chunks without points.
 #
-# Covers: metrics of empty chunks (ST-3, EN-46, OQ-27)
+# Covers: metrics of empty chunks (ST-3, EN-46, D25)
 # Golden: yes
 # Shows: one row of metrics per chunk (lasR issue 249, v0.23): the three
 # emptied chunks have a count of 0 and z_max null. Before v0.23 lasR gave one

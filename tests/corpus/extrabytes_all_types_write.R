@@ -1,6 +1,6 @@
 # write_las of extrabytes/all_types.las to LAS.
 #
-# Covers: extra bytes written (DM-3, IO-23, OQ-28)
+# Covers: extra bytes written (DM-3, IO-23, D26)
 # Golden: yes
 # Shows: since v0.23 lasR skips the descriptors of types 0 and 24 when it
 # reads (lasR issue 320) and writes neither them nor their bytes, nor the 5

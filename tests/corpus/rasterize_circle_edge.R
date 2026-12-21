@@ -1,7 +1,7 @@
 # rasterize z_mean at 1 m on a circle that crosses the west edge of
 # Megaplot.las, with a buffer of 10 m.
 #
-# Covers: a circle crossing the catalog box (DM-19, DM-27, DM-31, OQ-25)
+# Covers: a circle crossing the catalog box (DM-19, DM-27, DM-31, D23)
 # Golden: yes
 # Shows: the grid covers the box of the whole circle, 31 by 31 cells, the 11
 # columns west of the file included, and the cells are masked with the whole

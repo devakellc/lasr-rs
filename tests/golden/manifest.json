@@ -14898,9 +14898,9 @@
       "deviations": [
         {
           "ids": [
-            "OQ-26"
+            "V61"
           ],
-          "touches": "lasr-rs reads 100 points, the first of the tiles in the order of FX-16, which lasR ignores (proposed)",
+          "touches": "lasr-rs keeps 100 points, the first of the tiles in the order of FX-16, where lasR ignores head n",
           "fields": [
             "/0/summary"
           ]
@@ -14928,9 +14928,9 @@
       "deviations": [
         {
           "ids": [
-            "OQ-26"
+            "V61"
           ],
-          "touches": "lasr-rs refuses head n outside the reader, which lasR ignores (proposed, FX-16)",
+          "touches": "lasr-rs refuses head n outside the reader at plan time (FX-16), where lasR ignores it",
           "fields": [
             "/0/summary"
           ]

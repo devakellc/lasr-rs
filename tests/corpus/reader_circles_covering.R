@@ -3,7 +3,7 @@
 # four edges.
 #
 # Covers: a circle that holds the box it is clipped to becomes that box; one
-# that crosses the box keeps its centre and radius (DM-19, ST-3, OQ-25)
+# that crosses the box keeps its centre and radius (DM-19, ST-3, D23)
 # Golden: yes
 # Shows: the first chunk counts every point and has the area of the box of
 # the file; the second counts the points of its disc and has the area of the

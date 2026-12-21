@@ -3,7 +3,7 @@
 # that holds 124.
 #
 # Covers: metrics that need two points on a chunk of one point, and on a
-# chunk without points (FX-11, FX-12, ST-3, OQ-27)
+# chunk without points (FX-11, FX-12, ST-3, D25)
 # Golden: yes
 # Shows: the chunk of one point has a z_sd of -9999, lasR's no-data; the chunk
 # without points has a count of 0 and null for z_mean and z_sd

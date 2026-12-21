@@ -1,7 +1,7 @@
 # write_las of lasR's extra_byte_deprecated.las: an extra-bytes attribute of
 # the deprecated type 13 before a float Amplitude.
 #
-# Covers: extra bytes of a deprecated type written (DM-3, IO-23, OQ-28)
+# Covers: extra bytes of a deprecated type written (DM-3, IO-23, D26)
 # Golden: yes
 # Shows: lasR skips the attribute of type 13 when it reads (lasR issue 320,
 # v0.23), with a warning, and writes neither its descriptor nor its 4 bytes:
