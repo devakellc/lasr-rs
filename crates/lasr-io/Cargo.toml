@@ -1,0 +1,20 @@
+[package]
+name = "lasr-io"
+description = "Byte sources, I/O scheduler, point formats, GeoTIFF and vectors of lasr-rs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = ["remote"]
+# Network access: HTTPS and S3 sources (AR-4). Gates nothing yet.
+remote = []
+
+[dependencies]
+lasr-core = { path = "../lasr-core" }
+
+[lints]
+workspace = true

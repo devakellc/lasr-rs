@@ -1,0 +1,33 @@
+[workspace]
+resolver = "3"
+# The five crates of AR-1. Which may depend on which is checked by
+# crates/lasr-cli/tests/workspace_rules.rs.
+members = [
+    "crates/lasr-core",
+    "crates/lasr-io",
+    "crates/lasr-algo",
+    "crates/lasr-engine",
+    "crates/lasr-cli",
+]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-only"
+repository = "https://github.com/devakellc/lasr-rs"
+publish = false
+
+# Lints shared by every crate. Continuous integration runs clippy with
+# `-D warnings`, so a lint at "warn" fails the lint run; lints about unsafe
+# code are at "deny" and fail any build.
+[workspace.lints.rust]
+missing_docs = "warn"
+# lasr-core and lasr-engine allow `unsafe` in one module each; the other
+# crates forbid it at their root (QR-15).
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"

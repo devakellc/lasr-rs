@@ -1,0 +1,24 @@
+[package]
+name = "lasr-engine"
+description = "Pipeline model, JSON format, planner, scheduler and stages of lasr-rs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = ["remote"]
+# Network access (AR-4), forwarded to lasr-io.
+remote = ["lasr-io/remote"]
+
+[dependencies]
+lasr-core = { path = "../lasr-core" }
+# Without its default features, so that `--no-default-features` turns
+# `remote` off in lasr-io too.
+lasr-io = { path = "../lasr-io", default-features = false }
+lasr-algo = { path = "../lasr-algo" }
+
+[lints]
+workspace = true

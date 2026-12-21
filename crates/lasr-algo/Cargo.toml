@@ -1,0 +1,15 @@
+[package]
+name = "lasr-algo"
+description = "Algorithms and spatial indexes of lasr-rs, working on columns"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+lasr-core = { path = "../lasr-core" }
+
+[lints]
+workspace = true
