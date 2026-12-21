@@ -111,8 +111,10 @@ fn choose(env: &Environment, names: &[&'static str]) -> Result<Option<Chosen>, E
 /// any other entry is a name, which matches the host it names and the hosts
 /// of its domain, with or without a leading `.` or `*.`, case ignored. A
 /// host given as an IP address is matched against the addresses only, as
-/// names are not resolved. A port is not understood: such an entry matches
-/// nothing.
+/// names are not resolved; an IPv4 address and an IPv4-mapped IPv6 address
+/// (`::ffff:10.0.0.1`) are different addresses, and a host with a zone
+/// (`fe80::1%eth0`) is not an address and is matched as a name. A port is
+/// not understood: such an entry matches nothing.
 #[derive(Debug, Default)]
 struct NoProxy {
     all: bool,
@@ -131,6 +133,7 @@ impl NoProxy {
             } else {
                 let name = entry.trim_start_matches('*').trim_start_matches('.');
                 let name = name.trim_end_matches('.');
+                let name = name.trim_start_matches('[').trim_end_matches(']');
                 if !name.is_empty() {
                     no_proxy.names.push(name.to_ascii_lowercase());
                 }
@@ -144,11 +147,8 @@ impl NoProxy {
             return true;
         }
         let host = host.trim_end_matches('.');
-        if let Ok(address) = host
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .parse::<IpAddr>()
-        {
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        if let Ok(address) = host.parse::<IpAddr>() {
             return self
                 .networks
                 .iter()
@@ -180,7 +180,11 @@ fn network(entry: &str) -> Option<Option<(IpAddr, u8)>> {
     let max = if address.is_ipv4() { 32 } else { 128 };
     let bits = match bits {
         None => Some(max),
-        Some(bits) => bits.parse::<u8>().ok().filter(|&bits| bits <= max),
+        // Digits only: `parse` would take `+8` for 8.
+        Some(bits) if !bits.is_empty() && bits.bytes().all(|b| b.is_ascii_digit()) => {
+            bits.parse::<u8>().ok().filter(|&bits| bits <= max)
+        }
+        Some(_) => None,
     };
     Some(bits.map(|bits| (address, bits)))
 }
@@ -386,6 +390,12 @@ mod tests {
         assert!(NoProxy::parse("10.1.2.3/32").matches("10.1.2.3"));
         assert!(!NoProxy::parse("10.1.2.3/33").matches("10.1.2.3"));
         assert!(!NoProxy::parse("10.1.2.3/x").matches("10.1.2.3"));
+        for entry in ["127.0.0.0/+8", "127.0.0.0/ 8", "127.0.0.0/", "127.0.0.0/-8"] {
+            assert!(!NoProxy::parse(entry).matches("127.0.0.1"), "{entry}");
+        }
+        // An IPv4-mapped entry is not the IPv4 address; a zone makes a name.
+        assert!(!NoProxy::parse("::ffff:10.0.0.1").matches("10.0.0.1"));
+        assert!(NoProxy::parse("fe80::1%25eth0").matches("[fe80::1%25eth0]"));
     }
 
     #[test]

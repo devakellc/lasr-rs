@@ -4,14 +4,13 @@
 //! IO-17 tell apart.
 
 use std::net::TcpListener;
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
 
 use lasr_io::{ByteSource, ByteSources, Environment, Error, Failure, HttpSettings, Location};
 
 use crate::test_server::{Fault, TestServer};
-use crate::{client, object, pattern};
+use crate::{client, object, pattern, within};
 
 /// The length is learned from the first ranged answer, never from a request
 /// of its own (IO-1).
@@ -201,6 +200,29 @@ fn an_encoded_answer_is_refused() {
     for seen in server.seen() {
         assert_eq!(seen.header("accept-encoding"), Some("identity"));
     }
+    // Every value of every header counts, and a transfer coding other than
+    // chunked is refused too: `ureq` would remove the chunks only.
+    let pair = |name: &str, value: &str| (name.to_string(), value.to_string());
+    server.faults(
+        "/hierarchy.json",
+        [
+            Fault::Headers(vec![
+                pair("Content-Encoding", "identity"),
+                pair("Content-Encoding", "gzip"),
+            ]),
+            Fault::Header("Content-Encoding".into(), "identity, br".into()),
+            Fault::Header("Transfer-Encoding".into(), "gzip, chunked".into()),
+        ],
+    );
+    for coding in [
+        "encoded with gzip",
+        "encoded with br",
+        "transfer coding gzip",
+    ] {
+        let error = hierarchy.read_all().unwrap_err();
+        assert_eq!(error.failure(), Some(Failure::Final), "{error}");
+        assert!(error.to_string().contains(coding), "{coding}: {error}");
+    }
 }
 
 /// The body of a 206 is bounded by its `Content-Range`: no more than one
@@ -247,18 +269,13 @@ fn the_body_of_a_range_is_bounded_by_its_content_range() {
             "connection ended before",
         ),
     ];
-    // An unbounded read of the endless body would never return: the read
-    // runs on its own thread, and a minute without an answer fails the test.
+    // An unbounded read of the endless body would never return: each read
+    // runs under the watchdog of `within`.
     let tile = Arc::new(tile);
     for (fault, failure, cause) in cases {
         server.faults("/tile.laz", [fault.clone()]);
-        let (sender, receiver) = mpsc::channel();
         let reader = Arc::clone(&tile);
-        thread::spawn(move || sender.send(reader.read(0..10)));
-        let read = receiver
-            .recv_timeout(Duration::from_secs(60))
-            .unwrap_or_else(|_| panic!("{fault:?}: the read did not end"));
-        let error = read.unwrap_err();
+        let error = within(move || reader.read(0..10)).unwrap_err();
         assert_eq!(error.failure(), Some(failure), "{fault:?}: {error}");
         assert!(error.to_string().contains(cause), "{fault:?}: {error}");
     }

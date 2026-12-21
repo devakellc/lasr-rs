@@ -12,6 +12,7 @@
 #[path = "../test_server/mod.rs"]
 mod test_server;
 
+mod bounds;
 mod certificates;
 mod connections;
 mod proxies;
@@ -19,7 +20,9 @@ mod requests;
 mod timeouts;
 
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, mpsc};
+use std::thread;
+use std::time::Duration;
 
 use lasr_io::{Environment, HttpClient, HttpObject, HttpSettings, Url};
 
@@ -69,4 +72,18 @@ fn ca_bundle() -> &'static str {
 /// The key of a host in the counts of connections opened.
 fn host_key(server: &test_server::TestServer) -> String {
     format!("127.0.0.1:{}", server.addr().port())
+}
+
+/// Runs `call` on its own thread and returns what it returns, or fails the
+/// test when it has not returned within a minute: a bound that does not hold
+/// fails the test instead of hanging the suite. Each bound tested ends a
+/// call far sooner.
+fn within<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> T {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = sender.send(call());
+    });
+    receiver
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the call did not return within a minute, or it panicked")
 }

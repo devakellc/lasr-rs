@@ -78,6 +78,9 @@ pub enum Fault {
     Redirect(u16, String),
     /// Answer plainly, with this header added.
     Header(String, String),
+    /// Answer plainly, with these headers added, in order; a name may come
+    /// more than once.
+    Headers(Vec<(String, String)>),
     /// Answer plainly with `Connection: close`, then close the connection.
     Close,
     /// Send the headers a byte at a time, one every this long, then the
@@ -98,6 +101,31 @@ pub enum Fault {
     /// Send neither `Content-Length` nor chunks, so that the body ends when
     /// the connection closes: after this many bytes, or the whole body.
     Unframed(Option<usize>),
+    /// Frame the body with chunks, end them, then send a trailer line every
+    /// `every` (`Duration::ZERO`: as fast as the connection takes them) and
+    /// never end the trailers. With a status, answer it instead of the
+    /// object, with a short page as the body, and `Location: /moved` for a
+    /// redirect.
+    EndlessTrailers {
+        /// The status of the answer, the object's when `None`.
+        status: Option<u16>,
+        /// The time between two trailer lines.
+        every: Duration,
+    },
+    /// Frame the body with chunks, the first one announced by a size line
+    /// whose extension of 1,000 bytes is sent a byte every this long.
+    TrickleFraming(Duration),
+    /// Answer with this status and a page of 1,000 bytes, announced by its
+    /// `Content-Length` and sent a byte every `every`.
+    TricklePage {
+        /// The status of the answer.
+        status: u16,
+        /// The time between two bytes of the page.
+        every: Duration,
+    },
+    /// Write the whole answer to the socket a byte every this long, below
+    /// TLS on an HTTPS server, so that a TLS record arrives slowly.
+    TrickleWire(Duration),
 }
 
 /// A request as the server received it.
@@ -373,6 +401,37 @@ fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>, mode: &Mode) {
     }
 }
 
+/// The socket of a connection, whose writes [`Fault::TrickleWire`] slows to
+/// a byte at a time, below TLS on an HTTPS server.
+struct Wire {
+    stream: TcpStream,
+    every: Arc<Mutex<Option<Duration>>>,
+}
+
+impl Read for Wire {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.stream.read(buf)
+    }
+}
+
+impl Write for Wire {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let every = *self.every.lock().unwrap_or_else(PoisonError::into_inner);
+        match every {
+            Some(every) if !buf.is_empty() => {
+                self.stream.write_all(&buf[..1])?;
+                thread::sleep(every);
+                Ok(1)
+            }
+            _ => self.stream.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
+
 /// Removes the sockets of a connection from the state when it ends.
 struct Unregister<'a> {
     shared: &'a Shared,
@@ -395,16 +454,29 @@ fn handle(shared: &Shared, index: usize, stream: TcpStream, mode: &Mode) {
             let mut stream = stream;
             read_until_closed(&mut stream);
         }
-        Mode::Http => serve(shared, index, stream, &raw, false),
+        Mode::Http => {
+            let every = Arc::new(Mutex::new(None));
+            let wire = Wire {
+                stream,
+                every: Arc::clone(&every),
+            };
+            serve(shared, index, wire, &raw, &every, false);
+        }
         Mode::Https(config) => {
             let Ok(connection) = rustls::ServerConnection::new(Arc::clone(config)) else {
                 return;
             };
+            let every = Arc::new(Mutex::new(None));
+            let wire = Wire {
+                stream,
+                every: Arc::clone(&every),
+            };
             serve(
                 shared,
                 index,
-                rustls::StreamOwned::new(connection, stream),
+                rustls::StreamOwned::new(connection, wire),
                 &raw,
+                &every,
                 true,
             );
         }
@@ -418,6 +490,7 @@ fn serve(
     index: usize,
     mut stream: impl Read + Write,
     raw: &TcpStream,
+    wire: &Mutex<Option<Duration>>,
     https: bool,
 ) {
     loop {
@@ -458,7 +531,7 @@ fn serve(
             return;
         }
         let keep_open = if method == "GET" {
-            answer(shared, &mut stream, &path, &headers, fault)
+            answer(shared, &mut stream, wire, &path, &headers, fault)
         } else {
             write_head(&mut stream, 405, &[], Some(0)).is_ok()
         };
@@ -472,6 +545,7 @@ fn serve(
 fn answer(
     shared: &Shared,
     stream: &mut (impl Read + Write),
+    wire: &Mutex<Option<Duration>>,
     path: &str,
     request: &[(String, String)],
     fault: Option<Fault>,
@@ -479,6 +553,34 @@ fn answer(
     let mut extra = Vec::new();
     let mut ignore_range = false;
     match &fault {
+        Some(Fault::EndlessTrailers {
+            status: Some(status),
+            every,
+        }) => {
+            // The connection is closed after the answer, and says so.
+            let mut headers = vec![
+                ("Transfer-Encoding".to_string(), "chunked".to_string()),
+                ("Connection".to_string(), "close".to_string()),
+            ];
+            if (300..400).contains(status) {
+                headers.push(("Location".to_string(), "/moved".to_string()));
+            }
+            let written = write_head(stream, *status, &headers, None)
+                .and_then(|()| write_chunk(stream, b"not the object"))
+                .and_then(|()| endless_trailers(stream, *every));
+            let _ = written;
+            return false;
+        }
+        Some(Fault::TricklePage { status, every }) => {
+            let page = [b'p'; 1000];
+            let close = [("Connection".to_string(), "close".to_string())];
+            let _ = write_head(stream, *status, &close, Some(page.len() as u64))
+                .and_then(|()| write_trickle(stream, &page, *every));
+            return false;
+        }
+        Some(Fault::TrickleWire(every)) => {
+            *wire.lock().unwrap_or_else(PoisonError::into_inner) = Some(*every);
+        }
         Some(Fault::Status(status)) => return write_head(stream, *status, &[], Some(0)).is_ok(),
         Some(Fault::Delay(delay)) => thread::sleep(*delay),
         Some(Fault::Hold(count)) => {
@@ -497,11 +599,16 @@ fn answer(
             return write_head(stream, *status, &headers, Some(0)).is_ok();
         }
         Some(Fault::Header(name, value)) => extra.push((name.clone(), value.clone())),
+        Some(Fault::Headers(headers)) => extra.extend(headers.iter().cloned()),
         Some(Fault::Close | Fault::Unframed(_)) => {
             extra.push(("Connection".to_string(), "close".to_string()));
         }
-        Some(Fault::Chunked(_) | Fault::Endless) => {
+        Some(Fault::Chunked(_) | Fault::Endless | Fault::TrickleFraming(_)) => {
             extra.push(("Transfer-Encoding".to_string(), "chunked".to_string()));
+        }
+        Some(Fault::EndlessTrailers { .. }) => {
+            extra.push(("Transfer-Encoding".to_string(), "chunked".to_string()));
+            extra.push(("Connection".to_string(), "close".to_string()));
         }
         _ => {}
     }
@@ -526,7 +633,13 @@ fn answer(
         _ => (200, &object[..]),
     };
     let content_length = match &fault {
-        Some(Fault::Chunked(_) | Fault::Endless | Fault::Unframed(_)) => None,
+        Some(
+            Fault::Chunked(_)
+            | Fault::Endless
+            | Fault::Unframed(_)
+            | Fault::EndlessTrailers { .. }
+            | Fault::TrickleFraming(_),
+        ) => None,
         Some(Fault::ContentLength(announced)) => Some(*announced),
         _ => Some(body.len() as u64),
     };
@@ -546,6 +659,15 @@ fn answer(
         Some(Fault::Unframed(bytes)) => stream.write_all(cut(bytes.unwrap_or(body.len()))),
         Some(Fault::Chunked(bytes)) => write_chunk(stream, cut(bytes.unwrap_or(body.len())))
             .and_then(|()| stream.write_all(b"0\r\n\r\n")),
+        Some(Fault::EndlessTrailers { every, .. }) => {
+            write_chunk(stream, body).and_then(|()| endless_trailers(stream, *every))
+        }
+        Some(Fault::TrickleFraming(every)) => {
+            let size = format!("{:x};ext={}\r\n", body.len(), "e".repeat(1000));
+            write_trickle(stream, size.as_bytes(), *every)
+                .and_then(|()| stream.write_all(body))
+                .and_then(|()| stream.write_all(b"\r\n0\r\n\r\n"))
+        }
         Some(Fault::Endless) => {
             let zeros = [0; 16 << 10];
             let mut written = write_chunk(stream, body);
@@ -568,7 +690,9 @@ fn answer(
         }
         _ => stream.write_all(body),
     };
-    if written.and_then(|()| stream.flush()).is_err() {
+    let written = written.and_then(|()| stream.flush());
+    *wire.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    if written.is_err() {
         return false;
     }
     match fault {
@@ -576,7 +700,13 @@ fn answer(
             read_until_closed(stream);
             false
         }
-        Some(Fault::Truncate(_) | Fault::Close | Fault::Unframed(_) | Fault::Endless) => false,
+        Some(
+            Fault::Truncate(_)
+            | Fault::Close
+            | Fault::Unframed(_)
+            | Fault::Endless
+            | Fault::EndlessTrailers { .. },
+        ) => false,
         _ => true,
     }
 }
@@ -684,6 +814,20 @@ fn write_trickle(stream: &mut impl Write, bytes: &[u8], every: Duration) -> io::
         thread::sleep(every);
     }
     Ok(())
+}
+
+/// Ends a chunked body with its last chunk, then sends trailer lines of 100
+/// bytes, one every `every`, until the client closes the connection.
+fn endless_trailers(stream: &mut impl Write, every: Duration) -> io::Result<()> {
+    stream.write_all(b"0\r\n")?;
+    let line = format!("x-trailer: {}\r\n", "t".repeat(87));
+    loop {
+        stream.write_all(line.as_bytes())?;
+        stream.flush()?;
+        if !every.is_zero() {
+            thread::sleep(every);
+        }
+    }
 }
 
 /// Writes one chunk of a chunked body; an empty one is skipped, since it
