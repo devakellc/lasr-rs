@@ -1,12 +1,13 @@
 # Test data
 
-The fixtures of lasr-rs (plan 2.3, work package P0-3). Three groups, each
+The fixtures of lasr-rs (plan 2.3, work package P0-3). Four groups, each
 with its own origin and license:
 
 | Where | What | Origin | License |
 |---|---|---|---|
 | `tests/data/synthetic/` | Synthetic LAS, LAZ, COPC and EPT files | Made by [generate.py](../../tools/fixtures/generate.py) | GPL-3, as this repository |
 | `tests/data/lasr/` | lasR's fixtures of at most 256 KB | lasR, `inst/extdata` at commit `d106d8a4` | GPL-3 |
+| `tests/data/wkt/` | 28 WKT strings for CRS extraction (P1-1) | GDAL 3.8.4 of the reference image; lasR's fixtures and results; a USGS 3DEP tile | See [WKT strings](#wkt-strings) |
 | Data directory, not committed | lasR's larger fixtures and four benchmark tiles | lasR at `d106d8a4`; USGS 3D Elevation Program | GPL-3; public domain |
 
 Everything committed under `tests/data` takes about 1 MB.
@@ -99,6 +100,26 @@ Known limits (plan 2.3): lasR's fixtures cover LAS 1.0, 1.2 and 1.4 and point
 formats 0, 1, 6 and 7 only. `ept-test-multi` has no root tile, which PDAL
 does not read, and is a requantised copy of `Topography.las`: it is compared
 with lasR's counts only.
+
+## WKT strings
+
+`tests/data/wkt/` holds CRS as WKT strings, one per file, without a trailing
+NUL or newline, for the tests of DM-36 in `crates/lasr-core/tests/crs.rs`.
+All but the last are real: written by a tool or found in a file.
+
+| File | Origin |
+|---|---|
+| `gdal_<srs>_<format>.wkt` | `gdalsrsinfo --single-line -o <format> EPSG:<srs>` with GDAL 3.8.4 and PROJ 9.4.0 in the reference image, the trailing newline removed: WKT 1 (`wkt1`), WKT 2 of 2015 and 2019 (`wkt2_2015`, `wkt2_2019`) and ESRI's (`esri`, `-o wkt_esri`), of projected CRS in metres (26917), US survey feet (2263) and feet (2222), geographic (4326), geocentric (4978), vertical (5703, 6360) and compound (`26917+5703`, 7415) CRS |
+| `gdal_2949_boundcrs_wkt2_2019.wkt` | `gdalsrsinfo --single-line -o wkt2_2019` of the WKT 1 that `crs-definitions` 0.6.0 holds for EPSG:2949, whose `TOWGS84` clause GDAL writes as a `BOUNDCRS` |
+| `gdal_quoted_wkt1.wkt`, `gdal_quoted_wkt2_2019.wkt` | `gdalsrsinfo --single-line` (`-o wkt1`, `-o wkt2_2019`) of GDAL's WKT 2 of EPSG:26917 with its name changed by hand to `NAD83 / UTM zone 17N "survey" [site (A)]`, which WKT writes with doubled quotes |
+| `lasr_bcts_liblas.wkt` | The `liblas` copy of the WKT record of lasR's `bcts/bcts_1.laz` (the four tiles hold the same) |
+| `lasr_gdal_2949_wkt2.wkt`, `lasr_gdal_3005_wkt2.wkt` | `crs.wkt` of lasR's `summarise` in `tests/golden/edit_attribute` and `tests/golden/nothing_stream`: the WKT 2 GDAL made for lasR from an EPSG code |
+| `usgs_ca_northcoastranges_b23_502378.wkt` | The WKT record, an extended record, of the first benchmark tile |
+| `derived_26917_wkt1_parentheses.wkt` | Not real: `gdal_26917_wkt1.wkt` with parentheses for brackets, which WKT 1 allows and no tool at hand writes |
+
+The strings of GDAL describe CRS of the EPSG Geodetic Parameter Dataset,
+held by PROJ's database and distributed under the EPSG terms of use; those of
+lasR come with lasR (GPL-3); the USGS tile is public domain.
 
 ## Large files and benchmark tiles
 
