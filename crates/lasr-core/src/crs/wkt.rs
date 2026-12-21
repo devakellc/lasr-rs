@@ -10,9 +10,9 @@
 //! compound CRS, two roots separated by a comma, reads as a compound CRS of
 //! the two.
 //!
-//! Only an EPSG code is a code (DM-36): `AUTHORITY["ESRI","102100"]` gives
-//! none, where lasR, through GDAL, reports 102100. A code must be a whole
-//! number from 1; a unit factor a finite number above 0.
+//! Only an EPSG code is a code (DM-36, D27): `AUTHORITY["ESRI","102100"]`
+//! gives none, where lasR, through GDAL, reports 102100 (V62). A code must be
+//! a whole number from 1; a unit factor a finite number above 0.
 
 use std::borrow::Cow;
 

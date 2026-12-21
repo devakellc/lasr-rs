@@ -244,8 +244,10 @@ impl Crs {
     /// (DM-35): the WKT record (`LASF_Projection` 2112), up to its first NUL
     /// as lasR takes it (`strnlen` in `LASio.cpp`), when that holds more than
     /// whitespace; else the GeoTIFF key records when there is a key
-    /// directory; else none. Other records, such as the `liblas` copy of the
-    /// WKT record, are not read.
+    /// directory; else none. A WKT record empty before its first NUL thus
+    /// gives way to the key records, where lasR takes it for a CRS without
+    /// code or WKT (proposed, OQ-29, `crs/wkt_empty_and_geotiff.las`). Other
+    /// records, such as the `liblas` copy of the WKT record, are not read.
     pub fn from_las_records(records: &[Record]) -> Option<Self> {
         if let Some(record) = records.iter().find(|r| r.is(LASF_PROJECTION, WKT_RECORD)) {
             let wkt = until_nul(&record.payload);
