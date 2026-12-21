@@ -35,9 +35,12 @@ pub struct Header {
     pub guid: [u8; 16],
     /// The file source ID.
     pub file_source_id: u16,
-    /// The records passed through to the outputs (IO-23), shared by the
-    /// chunks of a source. The records that hold the CRS are in the
-    /// [`Crs`].
+    /// Every variable-length and extended record of the source, in file
+    /// order, the records that hold the CRS included, shared by the chunks
+    /// of the source. A writer passes them through, and puts a record it
+    /// rebuilds (projection, extra bytes, LASzip, COPC) in the place of the
+    /// record of the source it replaces (IO-23), so it must know where those
+    /// were. The [`Crs`] keeps its own copy of the records it was read from.
     pub records: Arc<[Record]>,
 }
 
@@ -447,16 +450,37 @@ mod tests {
 
     #[test]
     fn the_cloud_carries_its_crs_and_header() {
+        // The records of a source in file order: the key directory of its
+        // CRS between two others.
+        let keys: Vec<u8> = [1u16, 1, 0, 1, 3072, 0, 1, 26917]
+            .iter()
+            .flat_map(|w| w.to_le_bytes())
+            .collect();
+        let records = vec![
+            Record::new("LASF_Spec", 4, false, vec![0; 192]),
+            Record::new(
+                crate::crs::LASF_PROJECTION,
+                crate::crs::GEOKEY_DIRECTORY,
+                false,
+                keys,
+            ),
+            Record::new("LAStools", 10, false, vec![1]),
+        ];
         let mut cloud = PointCloud::new(schema(), 1);
-        cloud.set_crs(Some(Crs::from_codes(Some(26917), None)));
+        cloud.set_crs(Crs::from_las_records(&records));
         cloud.header_mut().guid = [7; 16];
         cloud.header_mut().file_source_id = 42;
         cloud.header_mut().gps_time_type = GpsTimeType::AdjustedStandard;
-        cloud.header_mut().records = vec![Record::new("LAStools", 10, false, vec![1])].into();
+        cloud.header_mut().records = records.clone().into();
         let copy = cloud.clone();
         assert_eq!(copy.crs().unwrap().info().code, Some(26917));
         assert_eq!(copy.header().guid, [7; 16]);
-        assert_eq!(copy.header().records.len(), 1);
+        // Every record, the CRS record in its place; the CRS has its copy.
+        assert_eq!(&copy.header().records[..], &records[..]);
+        assert_eq!(
+            copy.crs().unwrap().source(),
+            &crate::crs::CrsSource::GeoKeys(vec![records[1].clone()])
+        );
         // The records are shared, not copied, between clouds.
         assert!(Arc::ptr_eq(&copy.header().records, &cloud.header().records));
     }
