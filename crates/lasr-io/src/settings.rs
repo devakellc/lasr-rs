@@ -43,8 +43,11 @@ pub struct HttpSettings {
     pub body_rate_window: Duration,
     /// The bytes an answer may send beyond its body, besides a quarter of
     /// the body (IO-15): chunk framing, trailers, TLS records, counted from
-    /// the end of the headers. Default 1 MiB, far above what an honest
-    /// answer sends; past it the request fails as final.
+    /// the first read from the socket after the headers. Default 1 MiB, past
+    /// which the request fails as final. Framing that costs a quarter of
+    /// what it frames or less always passes; on large bodies, chunks of
+    /// fewer than about 24 bytes and TLS records of fewer than about 88
+    /// bytes cost more and are refused, which a larger value allows.
     pub answer_overhead: u64,
     /// The idle connections kept open for reuse, per host and in all (IO-7).
     /// Default 64, the ceiling of the requests in flight of IO-6: no more

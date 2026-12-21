@@ -122,8 +122,16 @@ impl Location {
             return Self::parse(reference);
         }
         match self {
-            Self::Http(url) => url.resolve_reference(reference, true).map(Self::Http),
+            Self::Http(url) => url
+                .resolve_reference(reference, Strictness::Given)
+                .map(Self::Http),
             Self::S3 { bucket, key } => {
+                if reference.contains(['?', '#']) {
+                    return Err(Error::InvalidLocation {
+                        location: format!("s3://{bucket}/..."),
+                        reason: "an S3 location takes no query string or fragment",
+                    });
+                }
                 let path = if reference.starts_with('/') {
                     remove_dot_segments(reference)
                 } else {
@@ -195,6 +203,12 @@ impl Url {
     /// after the host, in the path, the query string or the fragment, makes
     /// the URL invalid: it is written `%40` there (IO-2).
     pub fn parse(text: &str) -> Result<Self, Error> {
+        Self::parse_with(text, Strictness::Given)
+    }
+
+    /// [`Url::parse`], with the `@` rule of a URL a user gives, or without
+    /// it for a URL a server sends.
+    fn parse_with(text: &str, strictness: Strictness) -> Result<Self, Error> {
         let text = text.trim();
         let invalid = |reason| Error::InvalidLocation {
             location: redact(text),
@@ -209,8 +223,7 @@ impl Url {
         // An @ after the host would make what a message shows of the URL,
         // its host and path, part of user information that holds a / a ? or
         // a #: such a URL is refused, so that none that parses can print it.
-        let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-        if rest[host_end..].contains('@') {
+        if strictness == Strictness::Given && at_after_host(rest) {
             return Err(invalid(
                 "an @ after the host, in the path, the query string or the fragment, is \
                  written %40",
@@ -294,21 +307,26 @@ impl Url {
     /// when it has neither path nor query string.
     #[cfg_attr(not(feature = "remote"), allow(dead_code))]
     pub(crate) fn redirect(&self, location: &str) -> Result<Self, Error> {
-        self.resolve_reference(location.trim(), false)
+        self.resolve_reference(location.trim(), Strictness::Sent)
     }
 
     /// Resolves a reference against this URL (RFC 3986, section 5.2.2), the
-    /// fragment dropped and dot segments removed. With `inherit`, a
-    /// reference without scheme or host that brings no query string takes
-    /// this URL's (IO-3); without, only an empty path does, as the RFC says.
-    fn resolve_reference(&self, reference: &str, inherit: bool) -> Result<Self, Error> {
+    /// fragment dropped and dot segments removed. A reference that a user
+    /// gives, such as the files of an EPT dataset (IO-41), takes this URL's
+    /// query string when, without scheme or host, it brings none (IO-3), and
+    /// follows the `@` rule of [`Url::parse`]; a `Location` that a server
+    /// sends follows RFC 3986 alone: only an empty path takes this URL's
+    /// query string, and an `@` after the host is part of the path or the
+    /// query string.
+    fn resolve_reference(&self, reference: &str, strictness: Strictness) -> Result<Self, Error> {
+        let inherit = strictness == Strictness::Given;
         let reference = reference.split('#').next().unwrap_or_default();
         if url_scheme(reference).is_some() || reference.starts_with("//") {
             let absolute = if reference.starts_with("//") {
                 let scheme = if self.https { "https:" } else { "http:" };
-                Self::parse(&format!("{scheme}{reference}"))?
+                Self::parse_with(&format!("{scheme}{reference}"), strictness)?
             } else {
-                Self::parse(reference)?
+                Self::parse_with(reference, strictness)?
             };
             return Ok(Self {
                 path: remove_dot_segments(&absolute.path),
@@ -474,6 +492,23 @@ fn remove_dot_segments(path: &str) -> String {
     output
 }
 
+/// Who wrote a URL: a user, whose URL follows the `@` rule of
+/// [`Url::parse`], or a server, whose `Location` follows RFC 3986 alone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Strictness {
+    Given,
+    Sent,
+}
+
+/// Whether an `@` follows the host of a URL given without its scheme: in
+/// the path, the query string or the fragment (IO-2).
+pub(crate) fn at_after_host(after_scheme: &str) -> bool {
+    let host_end = after_scheme
+        .find(['/', '?', '#'])
+        .unwrap_or(after_scheme.len());
+    after_scheme[host_end..].contains('@')
+}
+
 fn is_http(scheme: &str) -> bool {
     scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
 }
@@ -507,25 +542,57 @@ fn vsi_prefix(text: &str) -> Option<&str> {
     }
 }
 
-/// An S3 location from `bucket/key`, the rest of `s3://` or `/vsis3/`.
+/// An S3 location from `bucket/key`, the rest of `s3://` or `/vsis3/`
+/// (IO-2). The bucket follows S3's rules for names, which leave no room for
+/// user information; a `?` or a `#` is refused, since an S3 location takes
+/// no query string and a signed URL is an `https` URL. A key that holds
+/// either cannot be named.
 fn s3(rest: &str, text: &str) -> Result<Location, Error> {
-    let invalid = |reason| Error::InvalidLocation {
-        location: redact(text),
+    let prefix = &text[..text.len() - rest.len()];
+    // Nothing of the rest is shown while it may hold anything.
+    let hidden = |reason| Error::InvalidLocation {
+        location: format!("{prefix}..."),
         reason,
     };
+    if rest.contains(['?', '#']) {
+        return Err(Error::InvalidLocation {
+            location: redact(text),
+            reason: "an S3 location takes no query string or fragment: a signed URL is an \
+                     https URL",
+        });
+    }
     let (bucket, key) = rest
         .split_once('/')
-        .ok_or_else(|| invalid("an S3 location needs a bucket and a key"))?;
-    if bucket.is_empty() {
-        return Err(invalid("the S3 location has no bucket"));
+        .ok_or_else(|| hidden("an S3 location needs a bucket and a key"))?;
+    if !is_bucket(bucket) {
+        return Err(hidden(
+            "an S3 bucket is named by 3 to 63 lower-case letters, digits, dots and hyphens, \
+             beginning and ending with a letter or a digit",
+        ));
     }
     if key.is_empty() {
-        return Err(invalid("the S3 location has no key"));
+        return Err(Error::InvalidLocation {
+            location: redact(text),
+            reason: "the S3 location has no key",
+        });
     }
     Ok(Location::S3 {
         bucket: bucket.to_string(),
         key: key.to_string(),
     })
+}
+
+/// Whether `name` follows S3's rules for the name of a bucket: 3 to 63
+/// lower-case letters, digits, dots and hyphens, beginning and ending with a
+/// letter or a digit.
+fn is_bucket(name: &str) -> bool {
+    let edge = |c: Option<char>| c.is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+    (3..=63).contains(&name.len())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-')
+        && edge(name.chars().next())
+        && edge(name.chars().last())
 }
 
 #[cfg(test)]
@@ -661,6 +728,31 @@ mod tests {
         assert_eq!(
             base.redirect("//cdn.example/x").unwrap().request_uri(),
             "https://cdn.example/x"
+        );
+    }
+
+    /// A `Location` that a server sends follows RFC 3986 alone: an `@` after
+    /// the host is part of the path or the query string, where a URL that a
+    /// user gives is refused for it.
+    #[test]
+    fn a_redirect_may_hold_an_at_sign_after_the_host() {
+        let base = Url::parse("https://h.example/a/ept.json").unwrap();
+        for (location, expected) in [
+            (
+                "https://o.example/p@q/x.laz?id=sa@proj",
+                "https://o.example/p@q/x.laz?id=sa@proj",
+            ),
+            ("//o.example/p@q", "https://o.example/p@q"),
+            ("/p@q.json?u=a@b", "https://h.example/p@q.json?u=a@b"),
+        ] {
+            assert_eq!(base.redirect(location).unwrap().request_uri(), expected);
+        }
+        assert!(Url::parse("https://o.example/p@q/x.laz").is_err());
+        assert!(
+            Location::parse("https://h.example/a/ept.json")
+                .unwrap()
+                .resolve("//o.example/p@q")
+                .is_err()
         );
     }
 }

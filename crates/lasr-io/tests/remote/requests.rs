@@ -140,6 +140,19 @@ fn redirects_are_followed_for_plain_urls() {
             "/a/b/ept.json?v=2"
         ]
     );
+    // A Location with an @ after the host, as a server may send it, is
+    // followed: only a URL that a user gives is refused for it.
+    server.put("/u@v/x.laz", pattern(10));
+    let target = format!(
+        "{}?GoogleAccessId=sa@proj&Signature=s",
+        server.url("/u@v/x.laz")
+    );
+    server.faults("/signed.laz", [Fault::Redirect(302, target)]);
+    let signed = object(&client, &server.url("/signed.laz"));
+    assert_eq!(signed.read_all().unwrap(), pattern(10));
+    let last = server.seen().pop().unwrap();
+    assert_eq!(last.target, "/u@v/x.laz?GoogleAccessId=sa@proj&Signature=s");
+    assert!(lasr_io::Url::parse(&server.url("/u@v/x.laz")).is_err());
     // A loop of redirects ends with an error.
     server.faults("/loop", vec![Fault::Redirect(301, "/loop".into()); 20]);
     let error = object(&client, &server.url("/loop"))

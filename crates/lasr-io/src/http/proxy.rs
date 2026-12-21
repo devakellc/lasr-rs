@@ -91,6 +91,16 @@ fn choose(env: &Environment, names: &[&'static str]) -> Result<Option<Chosen>, E
     let Some((variable, value)) = env.first_set(names) else {
         return Ok(None);
     };
+    // The rule of a URL given by a user (IO-2): an @ after the host would
+    // make what is shown of the proxy, its host and port, part of a
+    // password that holds a /, a ? or a #.
+    let after_scheme = value.split_once("://").map_or(value, |(_, rest)| rest);
+    if crate::location::at_after_host(after_scheme) {
+        return Err(Error::Proxy {
+            variable,
+            reason: "an @ after the host is written %40",
+        });
+    }
     let proxy = Proxy::new(value).map_err(|_| Error::Proxy {
         variable,
         reason: "the value is not a proxy URL",
@@ -404,6 +414,8 @@ mod tests {
             ("HTTPS_PROXY", "socks5://user:secret@h:1080", "only HTTP"),
             ("all_proxy", "ftp://user:secret@h", "not a proxy URL"),
             ("HTTP_PROXY", "http://user:secret@", "not a proxy URL"),
+            ("HTTPS_PROXY", "http://user:1234/secret@proxy:3128", "%40"),
+            ("https_proxy", "user:1234?secret@proxy:3128", "%40"),
         ] {
             let env = Environment::from_pairs([(name, value)]);
             let error = Proxies::from_env(&env).unwrap_err();
