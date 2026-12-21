@@ -1727,6 +1727,33 @@ in the source of `ureq` 3.6.0 (`src/config.rs`, `src/run.rs`,
 | Idle connections are dropped after 15 s | Fine for IO-7 | 60 s |
 | Connections opened are not counted; counting needs the `unversioned` transport API, outside `ureq`'s semver promise | IO-13 | Wraps the connector and the resolver of that API |
 
+**Learned since, building P1-5 (2026-12-21).** Read in the source of `ureq`
+3.6.0 and seen in the tests of `lasr-io` against its local server:
+
+- Through an HTTP proxy, an `http` URL is requested in a `CONNECT` tunnel to
+  its port, never in absolute form (`src/unversioned/transport/connect.rs`):
+  a proxy that allows `CONNECT` to port 443 only refuses it (OQ-31 of the
+  specification).
+- A name that does not resolve comes back as an I/O error of no kind, the
+  standard library's, not as `Error::HostNotFound`, which only an empty list
+  of addresses gives (`src/unversioned/resolver.rs`).
+- The read timeout bounds each read, not the answer: a server that sends a
+  byte now and then keeps a request alive without limit.
+  `timeout_recv_response` bounds the headers; nothing bounds a body, whose
+  rate `lasr-io` measures itself (D33).
+- The framing of a body, `Content-Length` or chunks, bounds what is read,
+  not `Content-Range`: a 206 for 10 bytes with a chunked body that never ends
+  is read for ever.
+- With a resolve timeout set, every request spawns a thread to resolve the
+  name (`resolve_async`), and the name is resolved for every request, also
+  when a pooled connection is then reused.
+- The feature `rustls` also links `webpki-roots`, unused once the roots are
+  given as certificates (D20). rustls drops a root certificate it cannot
+  parse without a word (`RootCertStore::add_parsable_certificates`).
+- At the trace level of the `log` crate, `ureq` prints the URLs it requests
+  with their query string (`DebugUri`): no logger may enable that level for
+  `ureq` (IO-4).
+
 **IO-16: the bundled roots and `SSL_CERT_FILE`.** `ureq` takes extra roots
 only as a list that replaces the bundled ones (`RootCerts::Specific`, a
 list of certificates), and `webpki-roots`, which its `rustls` feature
