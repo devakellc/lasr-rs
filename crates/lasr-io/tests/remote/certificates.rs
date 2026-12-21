@@ -58,7 +58,31 @@ fn a_private_ca_is_refused_without_bundle() {
         let message = error.to_string();
         assert!(message.contains("certificate"), "{message}");
         assert!(server.seen().is_empty(), "the request was sent: {message}");
+        assert!(client.connections_opened().is_empty());
     }
+}
+
+/// A certificate from the trusted CA that does not name the host is
+/// refused, and the connection, accepted by the server but never
+/// established, is not counted (F7 of the review).
+#[test]
+fn a_certificate_for_another_name_is_refused() {
+    let server = TestServer::start_tls_other_name();
+    server.put("/tile.laz", pattern(100));
+    let client = client(&[("SSL_CERT_FILE", ca_bundle())]);
+    let error = object(&client, &server.url("/tile.laz"))
+        .read(0..10)
+        .unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::Final), "{error}");
+    let message = error.to_string();
+    assert!(
+        message.contains("TLS: invalid peer certificate"),
+        "{message}"
+    );
+    assert!(message.contains("not valid for name"), "{message}");
+    assert!(server.seen().is_empty());
+    assert_eq!(server.connections(), 1);
+    assert!(client.connections_opened().is_empty());
 }
 
 /// Needs the network: reads the start of a public object over HTTPS, with

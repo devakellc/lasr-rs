@@ -94,22 +94,25 @@ pub enum Error {
 pub enum Failure {
     /// A throttling answer, 429 or 503.
     Throttled,
-    /// A timeout of IO-8: name resolution, connection, or an idle read or
-    /// write.
+    /// A timeout of IO-8: name resolution, connection, an idle read or
+    /// write, headers that did not arrive in time, or a body slower than the
+    /// minimum rate (D33).
     Timeout,
     /// The connection was reset or closed before the answer was complete,
     /// a truncated body included.
     ConnectionLost,
-    /// No connection could be opened: the name was not resolved, the
-    /// connection was refused or the host is unreachable, or a proxy refused
-    /// the tunnel.
+    /// No connection could be opened: the name of the host could not be
+    /// resolved, the connection was refused or the host is unreachable, or a
+    /// proxy could not open the tunnel (500, 502, 503 or 504) or closed the
+    /// connection without answering.
     ConnectFailed,
     /// Another transient status: 408, 500, 502 or 504.
     TransientStatus,
     /// The object does not exist: 404 or 410 (IO-17).
     NotFound,
-    /// Any other failure: another status, a certificate that is not
-    /// trusted, an answer that breaks HTTP or the rules of IO-15.
+    /// Any other failure: another status, a TLS or certificate error, a
+    /// proxy that refuses the tunnel (4xx), an answer that breaks HTTP or
+    /// the rules of IO-15, an object whose length changed while it was read.
     Final,
 }
 

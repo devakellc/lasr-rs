@@ -12,6 +12,8 @@
 //! one per request here; a request that must never use a proxy, such as one
 //! for the credential endpoints of S3 (IO-19), asks for none.
 
+use std::net::IpAddr;
+
 use ureq::{Proxy, ProxyProtocol};
 
 use crate::env::Environment;
@@ -102,15 +104,20 @@ fn choose(env: &Environment, names: &[&'static str]) -> Result<Option<Chosen>, E
     }
 }
 
-/// The hosts of `NO_PROXY`, matched as curl matches them, which is what lasR
-/// does through GDAL: `*` matches every host; any other entry matches the
-/// host it names and the hosts of its domain, with or without a leading `.`
-/// or `*.`; case does not matter. IP addresses are compared as text. Ports
-/// and address ranges are not understood: such an entry matches nothing.
+/// The hosts of `NO_PROXY`, matched as curl (7.86 and later) matches them,
+/// which is what lasR does through GDAL: `*` matches every host; an IP
+/// address matches that address, and an address with a prefix length in
+/// CIDR form, `10.0.0.0/8` or `fd00::/8`, the addresses of that network;
+/// any other entry is a name, which matches the host it names and the hosts
+/// of its domain, with or without a leading `.` or `*.`, case ignored. A
+/// host given as an IP address is matched against the addresses only, as
+/// names are not resolved. A port is not understood: such an entry matches
+/// nothing.
 #[derive(Debug, Default)]
 struct NoProxy {
     all: bool,
     names: Vec<String>,
+    networks: Vec<(IpAddr, u8)>,
 }
 
 impl NoProxy {
@@ -119,10 +126,11 @@ impl NoProxy {
         for entry in value.split(',').map(str::trim).filter(|e| !e.is_empty()) {
             if entry == "*" {
                 no_proxy.all = true;
+            } else if let Some(network) = network(entry) {
+                no_proxy.networks.extend(network);
             } else {
                 let name = entry.trim_start_matches('*').trim_start_matches('.');
                 let name = name.trim_end_matches('.');
-                let name = name.trim_start_matches('[').trim_end_matches(']');
                 if !name.is_empty() {
                     no_proxy.names.push(name.to_ascii_lowercase());
                 }
@@ -132,16 +140,63 @@ impl NoProxy {
     }
 
     fn matches(&self, host: &str) -> bool {
+        if self.all {
+            return true;
+        }
         let host = host.trim_end_matches('.');
-        let host = host.trim_start_matches('[').trim_end_matches(']');
+        if let Ok(address) = host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<IpAddr>()
+        {
+            return self
+                .networks
+                .iter()
+                .any(|&(network, bits)| contains(network, bits, address));
+        }
         let host = host.to_ascii_lowercase();
-        self.all
-            || self.names.iter().any(|name| {
-                host == *name
-                    || host
-                        .strip_suffix(name.as_str())
-                        .is_some_and(|rest| rest.ends_with('.'))
-            })
+        self.names.iter().any(|name| {
+            host == *name
+                || host
+                    .strip_suffix(name.as_str())
+                    .is_some_and(|rest| rest.ends_with('.'))
+        })
+    }
+}
+
+/// An entry that is an IP address, alone or with a prefix length: `Some`
+/// with the network, or `Some(None)` for an address with a prefix length
+/// too long, which matches nothing; `None` for a name.
+fn network(entry: &str) -> Option<Option<(IpAddr, u8)>> {
+    let (address, bits) = match entry.split_once('/') {
+        Some((address, bits)) => (address, Some(bits)),
+        None => (entry, None),
+    };
+    let address: IpAddr = address
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse()
+        .ok()?;
+    let max = if address.is_ipv4() { 32 } else { 128 };
+    let bits = match bits {
+        None => Some(max),
+        Some(bits) => bits.parse::<u8>().ok().filter(|&bits| bits <= max),
+    };
+    Some(bits.map(|bits| (address, bits)))
+}
+
+/// Whether `address` lies in the network of `bits` bits at `network`.
+fn contains(network: IpAddr, bits: u8, address: IpAddr) -> bool {
+    match (network, address) {
+        (IpAddr::V4(network), IpAddr::V4(address)) => {
+            let mask = u32::MAX.checked_shl(32 - u32::from(bits)).unwrap_or(0);
+            u32::from(network) & mask == u32::from(address) & mask
+        }
+        (IpAddr::V6(network), IpAddr::V6(address)) => {
+            let mask = u128::MAX.checked_shl(128 - u32::from(bits)).unwrap_or(0);
+            u128::from(network) & mask == u128::from(address) & mask
+        }
+        _ => false,
     }
 }
 
@@ -291,13 +346,46 @@ mod tests {
             "example.com.evil",
             "example.org",
             "10.0.0.10",
+            "110.0.0.1",
             "localhost2",
+            "[::2]",
         ] {
             assert!(!no_proxy.matches(host), "{host}");
         }
         assert!(NoProxy::parse("*").matches("anything"));
         assert!(!NoProxy::parse("").matches("anything"));
         assert!(!NoProxy::parse("host:8080").matches("host"));
+        // A name entry never matches an address by its text.
+        assert!(!NoProxy::parse("0.0.1").matches("10.0.0.1"));
+    }
+
+    #[test]
+    fn no_proxy_matches_networks_in_cidr_form() {
+        let no_proxy = NoProxy::parse("127.0.0.0/8, 192.168.1.0/24, fd00::/8, [2001:db8::]/32");
+        for host in [
+            "127.0.0.1",
+            "127.255.0.9",
+            "192.168.1.200",
+            "[fd12::1]",
+            "[2001:db8:ffff::1]",
+        ] {
+            assert!(no_proxy.matches(host), "{host}");
+        }
+        for host in [
+            "128.0.0.1",
+            "192.168.2.1",
+            "[fe80::1]",
+            "[2001:db9::1]",
+            "localhost",
+        ] {
+            assert!(!no_proxy.matches(host), "{host}");
+        }
+        assert!(NoProxy::parse("0.0.0.0/0").matches("8.8.8.8"));
+        assert!(NoProxy::parse("::/0").matches("[2001::1]"));
+        assert!(!NoProxy::parse("0.0.0.0/0").matches("[::1]"));
+        assert!(NoProxy::parse("10.1.2.3/32").matches("10.1.2.3"));
+        assert!(!NoProxy::parse("10.1.2.3/33").matches("10.1.2.3"));
+        assert!(!NoProxy::parse("10.1.2.3/x").matches("10.1.2.3"));
     }
 
     #[test]

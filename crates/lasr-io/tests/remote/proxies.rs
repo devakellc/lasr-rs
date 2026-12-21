@@ -164,10 +164,60 @@ fn proxy_credentials_reach_the_proxy_only() {
         &server.url("/tile.laz"),
     );
     let error = other.read(0..10).unwrap_err();
-    assert_eq!(error.failure(), Some(Failure::ConnectFailed), "{error}");
+    assert_eq!(error.failure(), Some(Failure::Final), "{error}");
     let shown = format!("{error} {error:?}");
     assert!(
         !shown.contains("s3cret") && !shown.contains("bGFzcjpzM2NyZXQ"),
         "{shown}"
+    );
+}
+
+/// A proxy that refuses the tunnel with a 4xx is final, 407 saying that it
+/// asks for authentication; a 502, 503 or 504 of the proxy is transient (F6
+/// of the review). No connection is counted: none was established (F7).
+#[test]
+fn a_proxy_that_refuses_the_tunnel() {
+    let server = TestServer::start();
+    server.put("/tile.laz", pattern(100));
+    let proxy = TestServer::start();
+    let target = server.addr().to_string();
+    let proxy_url = proxy.url("");
+    let client = client(&[("HTTP_PROXY", proxy_url.as_str())]);
+    let tile = object(&client, &server.url("/tile.laz"));
+    for (status, failure, cause) in [
+        (407, Failure::Final, "the proxy asks for authentication"),
+        (
+            403,
+            Failure::Final,
+            "the proxy refused the tunnel (403 Forbidden)",
+        ),
+        (
+            502,
+            Failure::ConnectFailed,
+            "could not open the tunnel (502 Bad Gateway)",
+        ),
+        (
+            503,
+            Failure::ConnectFailed,
+            "could not open the tunnel (503",
+        ),
+        (
+            504,
+            Failure::ConnectFailed,
+            "could not open the tunnel (504",
+        ),
+    ] {
+        proxy.faults(&target, [Fault::Status(status)]);
+        let error = tile.read(0..10).unwrap_err();
+        assert_eq!(error.failure(), Some(failure), "{status}: {error}");
+        assert!(error.to_string().contains(cause), "{status}: {error}");
+    }
+    assert_eq!(server.connections(), 0);
+    assert!(client.connections_opened().is_empty());
+    // Once the proxy opens it, the tunnel is one connection.
+    tile.read(0..10).unwrap();
+    assert_eq!(
+        client.connections_opened(),
+        BTreeMap::from([(host_key(&server), 1)])
     );
 }

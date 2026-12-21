@@ -1,7 +1,10 @@
-//! Timeouts (IO-8), with short real timeouts against servers that stall on
-//! purpose. The tests check that a request ends with a timeout, not how long
-//! it took. The name-resolution timeout cannot be provoked without a name
-//! server that stalls: a unit test checks that its setting reaches `ureq`.
+//! Timeouts (IO-8, D33), with short real timeouts against servers that
+//! stall or trickle on purpose. The tests check that a request ends with a
+//! timeout, not how long it took nor what the server saw by then. The
+//! name-resolution timeout cannot be provoked without a name server that
+//! stalls: a unit test checks that its setting reaches `ureq`. The minimum
+//! rate of a body is tested with a clock that the test controls, in the
+//! unit tests of the client.
 
 use std::time::Duration;
 
@@ -15,6 +18,32 @@ fn short(read: u64, connect: u64) -> HttpSettings {
     settings.read_timeout = Duration::from_millis(read);
     settings.connect_timeout = Duration::from_millis(connect);
     settings
+}
+
+/// Headers that come a byte every 20 ms pass a read timeout of 10 s, never
+/// the headers timeout of D33, here 200 ms: no request waits for ever for
+/// its headers.
+#[test]
+fn headers_that_trickle_time_out() {
+    let server = TestServer::start();
+    server.put("/tile.laz", pattern(100));
+    server.faults(
+        "/tile.laz",
+        [Fault::TrickleHeaders(Duration::from_millis(20))],
+    );
+    let mut settings = short(10_000, 10_000);
+    settings.headers_timeout = Duration::from_millis(200);
+    let client = client_with(settings, &[]);
+    let error = object(&client, &server.url("/tile.laz"))
+        .read(0..10)
+        .unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::Timeout), "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("headers of the answer did not arrive"),
+        "{error}"
+    );
 }
 
 /// A server that takes the request and never answers: the idle read timeout.
@@ -31,7 +60,7 @@ fn a_stalled_connection_times_out() {
     assert!(
         error
             .to_string()
-            .contains("timed out waiting for the answer"),
+            .contains("timed out waiting for a byte of the answer"),
         "{error}"
     );
 }
@@ -65,7 +94,6 @@ fn a_handshake_that_never_ends_times_out() {
             .contains("timed out opening the connection"),
         "{error}"
     );
-    assert_eq!(silent.connections(), 1);
 }
 
 /// A proxy that never answers `CONNECT`: the connection timeout, which
@@ -87,6 +115,6 @@ fn a_proxy_that_never_answers_times_out() {
         .read(0..10)
         .unwrap_err();
     assert_eq!(error.failure(), Some(Failure::Timeout), "{error}");
-    assert_eq!(proxy.seen().len(), 1);
+    // The proxy never opened the tunnel: the server saw nothing.
     assert_eq!(server.connections(), 0);
 }

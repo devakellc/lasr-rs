@@ -1,11 +1,12 @@
 //! The HTTP client of remote byte sources, on `ureq` 3.6 (feature `remote`).
 //!
 //! It implements IO-7 (connections kept open and reused, an idle pool as
-//! large as the ceiling of IO-6), IO-8 (timeouts), IO-15 (no content
-//! encoding, status codes inspected here, `Range` checked, redirects
-//! followed for plain URLs, no limit on the size of an answer), IO-16
-//! (proxies and trusted roots, in submodules), the count of connections
-//! opened of IO-13, and the URLs of IO-3 and IO-4.
+//! large as the ceiling of IO-6), IO-8 with D33 (timeouts and the minimum
+//! rate of a body, in `body`), IO-15 (no content encoding, status codes
+//! inspected here, `Range` checked, the body bounded by what was asked,
+//! redirects followed for plain URLs, no limit on the size of an answer),
+//! IO-16 (proxies and trusted roots, in submodules), the count of
+//! connections opened of IO-13, and the URLs of IO-1, IO-3 and IO-4.
 //!
 //! A request blocks the thread that makes it and is tried once: the I/O
 //! threads, the limit of requests in flight, the retries and the counters
@@ -17,27 +18,32 @@
 //! `ureq` 3.6.0 (`docs/benchmarks.md`, P0-6): an idle pool of 3 connections
 //! per host and 10 in all; no timeout; 4xx and 5xx turned into errors; up to
 //! 10 redirects followed with one proxy chosen for the first URL; one proxy
-//! from the environment for every scheme; the roots of `webpki-roots` only.
-//! The 10 MB limit of `read_to_vec` is avoided by reading the body as a
-//! stream, and the `gzip` feature, which would decode answers whatever was
-//! asked, is not compiled in.
+//! from the environment for every scheme; the roots of `webpki-roots` only;
+//! a name that does not resolve reported as an I/O error of no kind. The
+//! 10 MB limit of `read_to_vec` is avoided by reading the body as a stream,
+//! and the `gzip` feature, which would decode answers whatever was asked,
+//! is not compiled in.
 
+mod body;
 mod proxy;
 mod roots;
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fmt;
-use std::io::{self, Read};
+use std::io;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::Instant;
 
 use ureq::Agent;
 use ureq::config::Config;
-use ureq::http::{StatusCode, Uri, header};
+use ureq::http::{HeaderMap, StatusCode, Uri, header};
 use ureq::tls::TlsConfig;
-use ureq::unversioned::resolver::DefaultResolver;
-use ureq::unversioned::transport::{ConnectionDetails, Connector, DefaultConnector, Transport};
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{
+    ConnectionDetails, Connector, DefaultConnector, NextTimeout, Transport,
+};
 
 use crate::env::Environment;
 use crate::error::{Error, Failure};
@@ -45,6 +51,7 @@ use crate::location::{Location, Url};
 use crate::settings::HttpSettings;
 use crate::source::ByteSource;
 
+use self::body::{BodyRules, Clock};
 use self::proxy::Proxies;
 
 #[cfg(test)]
@@ -53,10 +60,6 @@ mod test_server;
 
 /// The most redirects followed for one request. `ureq`'s default.
 const MAX_REDIRECTS: u32 = 10;
-
-/// The most bytes reserved ahead of an answer, whatever its headers
-/// announce; a longer body grows the buffer as it arrives.
-const MAX_RESERVED: u64 = 64 << 20;
 
 /// The most bytes of an answer that is not used, such as an error page,
 /// read so that its connection can be reused; a longer one closes it.
@@ -67,8 +70,10 @@ const MAX_DRAINED: u64 = 64 << 10;
 pub struct Answer {
     /// The bytes asked for, clamped to the end of the object.
     pub bytes: Vec<u8>,
-    /// The length of the object, from `Content-Range` or from the body of
-    /// a whole object, when the server gave it (IO-1).
+    /// The length of the object when the answer gives it (IO-1): the total
+    /// of `Content-Range`, or the length of a whole object whose end the
+    /// answer marks with `Content-Length` or chunks. A whole object whose
+    /// end is only the end of the connection gives none (IO-15).
     pub length: Option<u64>,
 }
 
@@ -103,6 +108,9 @@ pub struct HttpClient {
     agent: Agent,
     proxies: Proxies,
     opened: Arc<Mutex<BTreeMap<String, u64>>>,
+    clock: Clock,
+    min_body_rate: u64,
+    body_rate_window: std::time::Duration,
 }
 
 impl HttpClient {
@@ -111,6 +119,15 @@ impl HttpClient {
     /// bundles that `env` names; a bundle that cannot be read, or a proxy
     /// variable that does not hold a proxy URL, is an error that names it.
     pub fn new(settings: &HttpSettings, env: &Environment) -> Result<Self, Error> {
+        Self::with_clock(settings, env, Arc::new(Instant::now))
+    }
+
+    /// [`HttpClient::new`] with the clock that measures the rate of bodies.
+    pub(crate) fn with_clock(
+        settings: &HttpSettings,
+        env: &Environment,
+        clock: Clock,
+    ) -> Result<Self, Error> {
         let proxies = Proxies::from_env(env)?;
         let (roots, _) = roots::trusted_roots(env)?;
         // Building a configuration makes `ureq` read the proxy variables of
@@ -126,6 +143,7 @@ impl HttpClient {
             .timeout_connect(Some(settings.connect_timeout))
             .timeout_per_read(Some(settings.read_timeout))
             .timeout_per_write(Some(settings.read_timeout))
+            .timeout_recv_response(Some(settings.headers_timeout))
             .max_idle_connections(settings.idle_connections)
             .max_idle_connections_per_host(settings.idle_connections)
             .build();
@@ -135,9 +153,12 @@ impl HttpClient {
             opened: Arc::clone(&opened),
         };
         Ok(Self {
-            agent: Agent::with_parts(config, connector, DefaultResolver::default()),
+            agent: Agent::with_parts(config, connector, NamingResolver::default()),
             proxies,
             opened,
+            clock,
+            min_body_rate: settings.min_body_rate,
+            body_rate_window: settings.body_rate_window,
         })
     }
 
@@ -145,11 +166,13 @@ impl HttpClient {
     /// in one attempt. An empty range makes no request.
     ///
     /// The answer to a ranged request must be 206 with a `Content-Range`
-    /// that starts where the range does; a range that runs past the end of
-    /// the object is answered up to the end, and one that starts at or after
-    /// it with no bytes (416). A 200 answer to a ranged request is accepted
-    /// only when the range starts at 0 and the whole object, of a known
-    /// length, fits in it: the whole object was then asked for (IO-15).
+    /// that starts where the range does, and a body of that length, of which
+    /// no more is read; a range that runs past the end of the object is
+    /// answered up to the end, and one that starts at or after it with no
+    /// bytes (416). A 200 answer to a ranged request is accepted only when
+    /// the range starts at 0 and the whole object, of a known length, fits
+    /// in it: the whole object was then asked for. An answer encoded with a
+    /// `Content-Encoding` other than `identity` is refused (IO-15).
     pub fn get(&self, url: &Url, range: Option<Range<u64>>) -> Result<Answer, Error> {
         self.get_with(url, range, &RequestOptions::default())
     }
@@ -243,17 +266,29 @@ impl HttpClient {
         .map_err(classify)?;
 
         let status = response.status().as_u16();
-        let headers = response.headers();
-        let content_length = header_value(headers, header::CONTENT_LENGTH)
-            .and_then(|value| value.trim().parse::<u64>().ok());
-        let content_range = header_value(headers, header::CONTENT_RANGE).map(str::to_string);
-        let location = header_value(headers, header::LOCATION).map(str::to_string);
+        let head = Head::of(response.headers());
         let body = response.into_body();
+        let rules = BodyRules {
+            clock: &self.clock,
+            min_rate: self.min_body_rate,
+            window: self.body_rate_window,
+        };
         let final_failure = |cause: &str| (Failure::Final, cause.to_string());
 
+        if matches!(status, 200 | 206)
+            && let Some(encoding) = &head.encoding
+        {
+            // The body is not read: its bytes are not those of the object.
+            let cause = format!(
+                "the answer is encoded with {encoding}, which was not asked for: its bytes \
+                 are not those of the object"
+            );
+            return Err((Failure::Final, cause));
+        }
         match (status, range) {
             (206, Some(range)) => {
-                let content_range = content_range
+                let content_range = head
+                    .content_range
                     .as_deref()
                     .and_then(ContentRange::parse)
                     .ok_or_else(|| final_failure("a 206 answer without a valid Content-Range"))?;
@@ -270,21 +305,48 @@ impl HttpClient {
                         "the server answered another range than asked",
                     ));
                 }
-                let bytes = read_body(body, last - first + 1)?;
-                if bytes.len() as u64 != last - first + 1 {
-                    return Err((
-                        Failure::ConnectionLost,
-                        "the answer is shorter than its Content-Range".to_string(),
-                    ));
+                let length = last - first + 1;
+                if let Some(content_length) = head.content_length
+                    && content_length != length
+                {
+                    let cause = format!(
+                        "the answer's Content-Length, {content_length} bytes, contradicts its \
+                         Content-Range, {length} bytes"
+                    );
+                    return Err((Failure::Final, cause));
+                }
+                // One byte more than the range shows a body longer than it,
+                // without reading the rest, which may never end.
+                let bytes = rules.read(body, Some(length + 1), length)?;
+                let read = bytes.len() as u64;
+                if read > length {
+                    let cause =
+                        format!("the body is longer than its Content-Range, {length} bytes");
+                    return Err((Failure::Final, cause));
+                }
+                if read < length {
+                    return Err(if head.framed {
+                        let cause = format!(
+                            "the body ends after {read} bytes, short of its Content-Range, \
+                             {length} bytes"
+                        );
+                        (Failure::Final, cause)
+                    } else {
+                        let cause = format!(
+                            "the connection ended after {read} bytes of the {length} of the \
+                             Content-Range"
+                        );
+                        (Failure::ConnectionLost, cause)
+                    });
                 }
                 Ok(Outcome::Answer(Answer {
                     bytes,
                     length: total,
                 }))
             }
-            (200, Some(range)) => match content_length {
+            (200, Some(range)) => match head.content_length {
                 Some(length) if range.start == 0 && length <= range.end => {
-                    let bytes = read_body(body, length)?;
+                    let bytes = rules.read(body, Some(length + 1), length)?;
                     Ok(Outcome::Answer(Answer {
                         length: Some(bytes.len() as u64),
                         bytes,
@@ -297,8 +359,8 @@ impl HttpClient {
                 )),
             },
             (416, Some(range)) => {
-                drain(body);
-                match content_range.as_deref().and_then(ContentRange::parse) {
+                rules.drain(body, MAX_DRAINED);
+                match head.content_range.as_deref().and_then(ContentRange::parse) {
                     Some(ContentRange::Unsatisfied { total }) if range.start >= total => {
                         Ok(Outcome::Answer(Answer {
                             bytes: Vec::new(),
@@ -312,19 +374,20 @@ impl HttpClient {
                 }
             }
             (200, None) => {
-                let bytes = read_body(body, content_length.unwrap_or(0))?;
-                Ok(Outcome::Answer(Answer {
-                    length: Some(bytes.len() as u64),
-                    bytes,
-                }))
+                let bytes = rules.read(body, None, head.content_length.unwrap_or(0))?;
+                // Without Content-Length or chunks, the end of the body is the
+                // end of the connection, which a cut connection also is: the
+                // body is taken, but its length is not the object's.
+                let length = head.framed.then_some(bytes.len() as u64);
+                Ok(Outcome::Answer(Answer { bytes, length }))
             }
             (206, None) => Err(final_failure("a 206 answer to a request without Range")),
             (301 | 302 | 303 | 307 | 308, _) => {
-                drain(body);
-                Ok(Outcome::Redirect(status, location))
+                rules.drain(body, MAX_DRAINED);
+                Ok(Outcome::Redirect(status, head.location))
             }
             _ => {
-                drain(body);
+                rules.drain(body, MAX_DRAINED);
                 Err((
                     status_failure(status),
                     format!("the server answered {}", status_text(status)),
@@ -333,8 +396,11 @@ impl HttpClient {
         }
     }
 
-    /// The connections opened so far, per host and port, `host:port`; the
-    /// connection to a proxy is counted for the host it reaches (IO-13).
+    /// The connections opened so far, per host and port, `host:port`: those
+    /// established and ready for requests, TCP, then TLS and a proxy's
+    /// tunnel when there are. A connection whose handshake or tunnel failed
+    /// is not counted, and one through a proxy counts for the host it
+    /// reaches (IO-13).
     pub fn connections_opened(&self) -> BTreeMap<String, u64> {
         self.opened
             .lock()
@@ -363,6 +429,45 @@ enum Outcome {
     Answer(Answer),
     /// A redirect status and its `Location`.
     Redirect(u16, Option<String>),
+}
+
+/// The headers of an answer that the client reads.
+struct Head {
+    /// `Content-Length`, unless chunks frame the body.
+    content_length: Option<u64>,
+    content_range: Option<String>,
+    location: Option<String>,
+    /// A `Content-Encoding` other than `identity`.
+    encoding: Option<String>,
+    /// Whether `Content-Length` or chunks mark the end of the body, so that
+    /// a connection that ends early is told from a body that is complete.
+    framed: bool,
+}
+
+impl Head {
+    fn of(headers: &HeaderMap) -> Self {
+        let value = |name| {
+            headers
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .map(str::trim)
+        };
+        let chunked = value(header::TRANSFER_ENCODING)
+            .is_some_and(|value| value.to_ascii_lowercase().contains("chunked"));
+        let content_length = value(header::CONTENT_LENGTH)
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|_| !chunked);
+        let encoding = value(header::CONTENT_ENCODING)
+            .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("identity"))
+            .map(str::to_string);
+        Self {
+            framed: chunked || content_length.is_some(),
+            content_length,
+            content_range: value(header::CONTENT_RANGE).map(str::to_string),
+            location: value(header::LOCATION).map(str::to_string),
+            encoding,
+        }
+    }
 }
 
 /// A `Content-Range` header of RFC 9110: `bytes first-last/total`, the total
@@ -397,26 +502,6 @@ impl ContentRange {
     }
 }
 
-fn header_value(headers: &ureq::http::HeaderMap, name: header::HeaderName) -> Option<&str> {
-    headers.get(name).and_then(|value| value.to_str().ok())
-}
-
-/// Reads a body to its end, with no limit on its size (IO-15). `expected`
-/// only sizes the buffer.
-fn read_body(body: ureq::Body, expected: u64) -> Result<Vec<u8>, (Failure, String)> {
-    let reserved = usize::try_from(expected.min(MAX_RESERVED)).unwrap_or(0);
-    let mut bytes = Vec::with_capacity(reserved);
-    body.into_reader()
-        .read_to_end(&mut bytes)
-        .map_err(|error| classify(ureq::Error::from(error)))?;
-    Ok(bytes)
-}
-
-/// Reads a short unused body so that its connection goes back to the pool.
-fn drain(body: ureq::Body) {
-    let _ = io::copy(&mut body.into_reader().take(MAX_DRAINED), &mut io::sink());
-}
-
 /// The kind of failure of a status that is not a success (IO-9, IO-17).
 fn status_failure(status: u16) -> Failure {
     match status {
@@ -444,15 +529,16 @@ fn classify(error: ureq::Error) -> (Failure, String) {
     use ureq::Error as E;
     match error {
         E::Timeout(timeout) => {
-            let phase = match timeout {
-                ureq::Timeout::Resolve => "resolving the host name",
-                ureq::Timeout::Connect => "opening the connection",
+            let cause = match timeout {
+                ureq::Timeout::Resolve => "timed out resolving the name of the host",
+                ureq::Timeout::Connect => "timed out opening the connection",
+                ureq::Timeout::RecvResponse => "the headers of the answer did not arrive in time",
                 ureq::Timeout::PerWrite | ureq::Timeout::SendRequest | ureq::Timeout::SendBody => {
-                    "sending the request"
+                    "timed out sending the request"
                 }
-                _ => "waiting for the answer",
+                _ => "timed out waiting for a byte of the answer",
             };
-            (Failure::Timeout, format!("timed out {phase}"))
+            (Failure::Timeout, cause.to_string())
         }
         // rustls reports a failed handshake, a certificate that is not
         // trusted among them, as invalid data wrapping its own error, whose
@@ -464,25 +550,38 @@ fn classify(error: ureq::Error) -> (Failure, String) {
             (Failure::Final, format!("TLS: {cause}"))
         }
         E::Io(error) => {
-            let failure = match error.kind() {
-                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => Failure::Timeout,
-                io::ErrorKind::ConnectionRefused
-                | io::ErrorKind::HostUnreachable
-                | io::ErrorKind::NetworkUnreachable
-                | io::ErrorKind::NetworkDown
-                | io::ErrorKind::AddrNotAvailable => Failure::ConnectFailed,
-                _ => Failure::ConnectionLost,
+            use io::ErrorKind as K;
+            let (failure, what) = match error.kind() {
+                K::TimedOut | K::WouldBlock => (Failure::Timeout, "the connection timed out"),
+                K::ConnectionRefused => (Failure::ConnectFailed, "the connection was refused"),
+                K::HostUnreachable | K::NetworkUnreachable | K::NetworkDown => {
+                    (Failure::ConnectFailed, "the host cannot be reached")
+                }
+                K::AddrNotAvailable => (Failure::ConnectFailed, "the address is not available"),
+                K::ConnectionReset => (Failure::ConnectionLost, "the connection was reset"),
+                K::ConnectionAborted => (Failure::ConnectionLost, "the connection was aborted"),
+                K::UnexpectedEof => (
+                    Failure::ConnectionLost,
+                    "the connection ended before the answer was complete",
+                ),
+                K::BrokenPipe => (
+                    Failure::ConnectionLost,
+                    "the connection was closed while the request was sent",
+                ),
+                _ => (Failure::ConnectionLost, "the connection failed"),
             };
             let cause = match error.raw_os_error() {
-                Some(code) => format!("{} (os error {code})", error.kind()),
-                None => error.kind().to_string(),
+                Some(code) => format!("{what} (os error {code})"),
+                None => what.to_string(),
             };
             (failure, cause)
         }
-        E::HostNotFound => (Failure::ConnectFailed, "the host name was not found".into()),
+        E::HostNotFound => (
+            Failure::ConnectFailed,
+            "the name of the host could not be resolved".into(),
+        ),
         E::ConnectionFailed => (Failure::ConnectFailed, "the connection failed".into()),
-        // Its text is fixed by `ureq` and holds the status of the proxy only.
-        E::ConnectProxyFailed(reason) => (Failure::ConnectFailed, reason),
+        E::ConnectProxyFailed(reason) => proxy_failure(&reason),
         E::BodyStalled => (Failure::ConnectionLost, "the answer stalled".into()),
         E::Rustls(error) => (Failure::Final, format!("TLS: {error}")),
         E::Tls(reason) => (Failure::Final, format!("TLS: {reason}")),
@@ -498,9 +597,69 @@ fn classify(error: ureq::Error) -> (Failure, String) {
     }
 }
 
+/// A proxy that did not open its tunnel. `ureq` describes it as "proxy
+/// server responded {status}/{reason}" or "proxy server did not respond".
+/// A refusal (4xx) is final, 407 asking for credentials; the statuses that
+/// IO-9 retries stay transient.
+fn proxy_failure(reason: &str) -> (Failure, String) {
+    let status = reason
+        .strip_prefix("proxy server responded ")
+        .and_then(|rest| rest.split('/').next())
+        .and_then(|status| status.parse::<u16>().ok());
+    match status {
+        Some(407) => (
+            Failure::Final,
+            "the proxy asks for authentication (407 Proxy Authentication Required)".into(),
+        ),
+        Some(status @ 400..=499) => (
+            Failure::Final,
+            format!("the proxy refused the tunnel ({})", status_text(status)),
+        ),
+        Some(status @ (500 | 502 | 503 | 504)) => (
+            Failure::ConnectFailed,
+            format!(
+                "the proxy could not open the tunnel ({})",
+                status_text(status)
+            ),
+        ),
+        Some(status) => (
+            Failure::Final,
+            format!(
+                "the proxy did not open the tunnel ({})",
+                status_text(status)
+            ),
+        ),
+        None => (
+            Failure::ConnectFailed,
+            "the proxy closed the connection without answering".into(),
+        ),
+    }
+}
+
+/// `ureq`'s resolver, whose failures to resolve a name are reported as such.
+/// The standard library gives them as I/O errors of no kind, which would
+/// read as a lost connection.
+#[derive(Debug, Default)]
+struct NamingResolver(DefaultResolver);
+
+impl Resolver for NamingResolver {
+    fn resolve(
+        &self,
+        uri: &Uri,
+        config: &Config,
+        timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        match self.0.resolve(uri, config, timeout) {
+            Err(ureq::Error::Io(_)) => Err(ureq::Error::HostNotFound),
+            resolved => resolved,
+        }
+    }
+}
+
 /// `ureq`'s connector, counting the connections it opens. `ureq` calls the
 /// connector only when its pool has no idle connection for the request, so
-/// each transport it returns is a new connection.
+/// each transport it returns is a new connection, established: TCP, then
+/// TLS and a proxy's tunnel when there are.
 ///
 /// To reach a CONNECT proxy, `ureq` calls the connector again from inside
 /// that call, on the same thread, for the connection to the proxy, which
@@ -568,7 +727,8 @@ fn host_key(uri: &Uri) -> String {
 
 /// An `http` or `https` object, read through the HTTP client (IO-1). Each
 /// read is one request; its length is learned from the first answer that
-/// gives it, never from a request of its own.
+/// gives it, never from a request of its own, and an answer that gives
+/// another length later is an error: the object changed while it was read.
 pub struct HttpObject {
     client: Arc<HttpClient>,
     location: Location,
@@ -587,10 +747,25 @@ impl HttpObject {
         }
     }
 
-    fn learn(&self, length: Option<u64>) {
-        if let Some(length) = length {
-            let _ = self.length.set(length);
+    /// Learns the length an answer gives, or fails when it differs from
+    /// the one learned before.
+    fn learn(&self, answer: &Answer, range: Option<Range<u64>>) -> Result<(), Error> {
+        let Some(length) = answer.length else {
+            return Ok(());
+        };
+        let known = *self.length.get_or_init(|| length);
+        if known == length {
+            return Ok(());
         }
+        Err(Error::Request {
+            url: Box::new(self.url.clone()),
+            range,
+            failure: Failure::Final,
+            cause: format!(
+                "the object changed while it was read: it was {known} bytes long and is now \
+                 {length}"
+            ),
+        })
     }
 }
 
@@ -612,14 +787,14 @@ impl ByteSource for HttpObject {
         if range.end <= range.start {
             return Ok(Vec::new());
         }
-        let answer = self.client.get(&self.url, Some(range))?;
-        self.learn(answer.length);
+        let answer = self.client.get(&self.url, Some(range.clone()))?;
+        self.learn(&answer, Some(range))?;
         Ok(answer.bytes)
     }
 
     fn read_all(&self) -> Result<Vec<u8>, Error> {
         let answer = self.client.get(&self.url, None)?;
-        self.learn(answer.length);
+        self.learn(&answer, None)?;
         Ok(answer.bytes)
     }
 }
@@ -634,158 +809,4 @@ impl fmt::Debug for HttpObject {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::test_server::{Fault, TestServer};
-    use super::*;
-
-    fn client(env: &[(&str, &str)]) -> HttpClient {
-        HttpClient::new(
-            &HttpSettings::default(),
-            &Environment::from_pairs(env.iter().copied()),
-        )
-        .unwrap()
-    }
-
-    #[test]
-    fn content_range_headers() {
-        let cases = [
-            (
-                "bytes 0-99/1000",
-                Some(ContentRange::Bytes {
-                    first: 0,
-                    last: 99,
-                    total: Some(1000),
-                }),
-            ),
-            (
-                "bytes 5-5/*",
-                Some(ContentRange::Bytes {
-                    first: 5,
-                    last: 5,
-                    total: None,
-                }),
-            ),
-            (
-                "bytes */1000",
-                Some(ContentRange::Unsatisfied { total: 1000 }),
-            ),
-            ("bytes 10-5/100", None),
-            ("bytes 0-100/100", None),
-            ("bytes */*", None),
-            ("items 0-1/2", None),
-            ("bytes 0-x/2", None),
-        ];
-        for (value, expected) in cases {
-            assert_eq!(ContentRange::parse(value), expected, "{value}");
-        }
-    }
-
-    #[test]
-    fn statuses_are_classified_as_io9_and_io17_need() {
-        for (status, failure) in [
-            (429, Failure::Throttled),
-            (503, Failure::Throttled),
-            (408, Failure::TransientStatus),
-            (500, Failure::TransientStatus),
-            (502, Failure::TransientStatus),
-            (504, Failure::TransientStatus),
-            (404, Failure::NotFound),
-            (410, Failure::NotFound),
-            (400, Failure::Final),
-            (403, Failure::Final),
-            (501, Failure::Final),
-        ] {
-            assert_eq!(status_failure(status), failure, "{status}");
-        }
-    }
-
-    #[test]
-    fn settings_reach_the_agent() {
-        let settings = HttpSettings {
-            resolve_timeout: std::time::Duration::from_secs(1),
-            connect_timeout: std::time::Duration::from_secs(2),
-            read_timeout: std::time::Duration::from_secs(3),
-            idle_connections: 5,
-        };
-        let client = HttpClient::new(&settings, &Environment::default()).unwrap();
-        let config = client.agent.config();
-        let timeouts = config.timeouts();
-        assert_eq!(timeouts.resolve, Some(settings.resolve_timeout));
-        assert_eq!(timeouts.connect, Some(settings.connect_timeout));
-        assert_eq!(config.timeout_per_read(), Some(settings.read_timeout));
-        assert_eq!(config.timeout_per_write(), Some(settings.read_timeout));
-        assert_eq!(config.max_idle_connections(), 5);
-        assert_eq!(config.max_idle_connections_per_host(), 5);
-        assert_eq!(config.max_redirects(), 0);
-        assert!(!config.http_status_as_error());
-        assert!(config.proxy().is_none());
-    }
-
-    /// The credential endpoints of IO-19 are asked for without proxy: with a
-    /// proxy for every scheme, such a request goes straight to the server
-    /// and the proxy sees nothing.
-    #[test]
-    fn requests_without_proxy_never_reach_the_proxy() {
-        let server = TestServer::start();
-        server.put("/credentials", b"{}".to_vec());
-        let proxy = TestServer::start();
-        let proxy_url = proxy.url("");
-        let client = client(&[("ALL_PROXY", proxy_url.as_str())]);
-        let url = Url::parse(&server.url("/credentials")).unwrap();
-        assert_eq!(client.proxy_variable(&url), Some("ALL_PROXY"));
-        let direct = RequestOptions {
-            use_proxy: false,
-            ..RequestOptions::default()
-        };
-        let answer = client.get_with(&url, None, &direct).unwrap();
-        assert_eq!(answer.bytes, b"{}");
-        assert_eq!(proxy.connections(), 0);
-        assert!(proxy.seen().is_empty());
-        assert_eq!(server.seen().len(), 1);
-        // The same request with the proxy goes through it.
-        client.get(&url, None).unwrap();
-        assert_eq!(proxy.seen().len(), 1);
-        assert_eq!(proxy.seen()[0].method, "CONNECT");
-    }
-
-    /// A signed request is never redirected (IO-15): the redirect is an error
-    /// that says so, and the target is not asked for. Its headers are sent.
-    #[test]
-    fn signed_requests_do_not_follow_redirects() {
-        let server = TestServer::start();
-        server.put("/moved", b"x".to_vec());
-        server.faults("/object", [Fault::Redirect(307, "/moved".into())]);
-        let client = client(&[]);
-        let url = Url::parse(&server.url("/object")).unwrap();
-        let signed = RequestOptions {
-            follow_redirects: false,
-            headers: vec![("Authorization".into(), "AWS4-HMAC-SHA256 x".into())],
-            ..RequestOptions::default()
-        };
-        let error = client.get_with(&url, Some(0..1), &signed).unwrap_err();
-        assert_eq!(error.failure(), Some(Failure::Final));
-        assert!(error.to_string().contains("redirected"), "{error}");
-        let seen = server.seen();
-        assert_eq!(seen.len(), 1);
-        assert_eq!(seen[0].header("authorization"), Some("AWS4-HMAC-SHA256 x"));
-    }
-
-    /// Extra headers are not sent again to the target of a redirect.
-    #[test]
-    fn extra_headers_are_not_sent_after_a_redirect() {
-        let server = TestServer::start();
-        server.put("/moved", b"x".to_vec());
-        server.faults("/object", [Fault::Redirect(302, "/moved".into())]);
-        let client = client(&[]);
-        let url = Url::parse(&server.url("/object")).unwrap();
-        let options = RequestOptions {
-            headers: vec![("X-Secret".into(), "1".into())],
-            ..RequestOptions::default()
-        };
-        client.get_with(&url, None, &options).unwrap();
-        let seen = server.seen();
-        assert_eq!(seen.len(), 2);
-        assert_eq!(seen[0].header("x-secret"), Some("1"));
-        assert_eq!(seen[1].header("x-secret"), None);
-    }
-}
+mod tests;

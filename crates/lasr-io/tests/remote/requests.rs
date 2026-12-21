@@ -4,8 +4,9 @@
 //! IO-17 tell apart.
 
 use std::net::TcpListener;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::thread;
+use std::time::Duration;
 
 use lasr_io::{ByteSource, ByteSources, Environment, Error, Failure, HttpSettings, Location};
 
@@ -167,22 +168,176 @@ fn answers_larger_than_the_default_body_limit() {
 }
 
 /// Requests ask for no content encoding, and an answer that has one anyway
-/// is returned as its bytes, not decoded (IO-15).
+/// is refused: its bytes are not those of the object (IO-15).
 #[test]
-fn no_content_encoding_is_asked_and_none_is_decoded() {
+fn an_encoded_answer_is_refused() {
     let server = TestServer::start();
-    // The start of a gzip stream, which a decoder would reject.
-    let bytes = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3, 1, 2, 3];
+    let bytes = pattern(100);
     server.put("/hierarchy.json", bytes.clone());
-    let gzip = Fault::Header("Content-Encoding".into(), "gzip".into());
-    server.faults("/hierarchy.json", [gzip.clone(), gzip]);
+    let encoded = |value: &str| Fault::Header("Content-Encoding".into(), value.into());
+    server.faults(
+        "/hierarchy.json",
+        [
+            encoded("gzip"),
+            encoded("br"),
+            encoded("identity"),
+            encoded("Identity"),
+        ],
+    );
     let client = client(&[]);
     let hierarchy = object(&client, &server.url("/hierarchy.json"));
+    for encoding in ["gzip", "br"] {
+        let error = hierarchy.read_all().unwrap_err();
+        assert_eq!(error.failure(), Some(Failure::Final), "{error}");
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("encoded with {encoding}")),
+            "{error}"
+        );
+    }
     assert_eq!(hierarchy.read_all().unwrap(), bytes);
     assert_eq!(hierarchy.read(0..4).unwrap(), &bytes[..4]);
     for seen in server.seen() {
         assert_eq!(seen.header("accept-encoding"), Some("identity"));
     }
+}
+
+/// The body of a 206 is bounded by its `Content-Range`: no more than one
+/// byte past it is read, a body longer than the range or a `Content-Length`
+/// that contradicts it is final, and only a connection that ended early is
+/// a lost connection (F1 of the review).
+#[test]
+fn the_body_of_a_range_is_bounded_by_its_content_range() {
+    let server = TestServer::start();
+    let bytes = pattern(1000);
+    server.put("/tile.laz", bytes.clone());
+    let client = client(&[]);
+    let tile = object(&client, &server.url("/tile.laz"));
+    let cases = [
+        // A chunked body that never ends: it would never return.
+        (
+            Fault::Endless,
+            Failure::Final,
+            "longer than its Content-Range, 10 bytes",
+        ),
+        (
+            Fault::ContentLength(40 << 20),
+            Failure::Final,
+            "Content-Length, 41943040 bytes, contradicts its Content-Range, 10 bytes",
+        ),
+        (
+            Fault::ContentLength(5),
+            Failure::Final,
+            "contradicts its Content-Range",
+        ),
+        (
+            Fault::Chunked(Some(5)),
+            Failure::Final,
+            "ends after 5 bytes, short of",
+        ),
+        (
+            Fault::Unframed(Some(5)),
+            Failure::ConnectionLost,
+            "connection ended after 5 bytes",
+        ),
+        (
+            Fault::Truncate(5),
+            Failure::ConnectionLost,
+            "connection ended before",
+        ),
+    ];
+    // An unbounded read of the endless body would never return: the read
+    // runs on its own thread, and a minute without an answer fails the test.
+    let tile = Arc::new(tile);
+    for (fault, failure, cause) in cases {
+        server.faults("/tile.laz", [fault.clone()]);
+        let (sender, receiver) = mpsc::channel();
+        let reader = Arc::clone(&tile);
+        thread::spawn(move || sender.send(reader.read(0..10)));
+        let read = receiver
+            .recv_timeout(Duration::from_secs(60))
+            .unwrap_or_else(|_| panic!("{fault:?}: the read did not end"));
+        let error = read.unwrap_err();
+        assert_eq!(error.failure(), Some(failure), "{fault:?}: {error}");
+        assert!(error.to_string().contains(cause), "{fault:?}: {error}");
+    }
+    // Framed with chunks, or not at all, a complete body is taken.
+    server.faults("/tile.laz", [Fault::Chunked(None), Fault::Unframed(None)]);
+    assert_eq!(tile.read(0..10).unwrap(), &bytes[..10]);
+    assert_eq!(tile.read(10..20).unwrap(), &bytes[10..20]);
+}
+
+/// A whole object whose end is only the end of the connection is taken, but
+/// it does not give the length of the object, since a cut connection looks
+/// the same (F10 of the review).
+#[test]
+fn an_unframed_whole_object_gives_no_length() {
+    let server = TestServer::start();
+    let bytes = pattern(1000);
+    server.put("/ept.json", bytes.clone());
+    server.faults(
+        "/ept.json",
+        [
+            Fault::Unframed(Some(500)),
+            Fault::Unframed(None),
+            Fault::Chunked(None),
+        ],
+    );
+    let client = client(&[]);
+    let cut = object(&client, &server.url("/ept.json"));
+    assert_eq!(cut.read_all().unwrap(), &bytes[..500]);
+    assert_eq!(cut.length(), None);
+    let whole = object(&client, &server.url("/ept.json"));
+    assert_eq!(whole.read_all().unwrap(), bytes);
+    assert_eq!(whole.length(), None);
+    let chunked = object(&client, &server.url("/ept.json"));
+    assert_eq!(chunked.read_all().unwrap(), bytes);
+    assert_eq!(chunked.length(), Some(1000));
+}
+
+/// An answer that gives another length than the one learned is final: the
+/// object changed while it was read (F9 of the review).
+#[test]
+fn an_object_that_changes_while_it_is_read() {
+    let server = TestServer::start();
+    server.put("/tile.laz", pattern(1000));
+    let client = client(&[]);
+    let tile = object(&client, &server.url("/tile.laz"));
+    tile.read(0..100).unwrap();
+    assert_eq!(tile.length(), Some(1000));
+    // The object grows: a read across the old end must not return new bytes.
+    server.put("/tile.laz", pattern(2000));
+    let error = tile.read(900..2000).unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::Final), "{error}");
+    let message = error.to_string();
+    assert!(message.contains("changed while it was read"), "{message}");
+    assert!(
+        message.contains("1000 bytes long and is now 2000"),
+        "{message}"
+    );
+    // It shrinks.
+    server.put("/tile.laz", pattern(500));
+    let error = tile.read(0..10).unwrap_err();
+    assert!(error.to_string().contains("is now 500"), "{error}");
+    let error = tile.read_all().unwrap_err();
+    assert!(error.to_string().contains("is now 500"), "{error}");
+    assert_eq!(tile.length(), Some(1000));
+}
+
+/// A name that does not resolve is a connection that could not be opened,
+/// and says so (F5 of the review). `.invalid` never resolves (RFC 6761).
+#[test]
+fn a_name_that_does_not_resolve() {
+    let client = client(&[]);
+    let error = object(&client, "http://lasr-rs-test.invalid/x.laz")
+        .read(0..10)
+        .unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::ConnectFailed), "{error}");
+    assert!(
+        error.to_string().contains("could not be resolved"),
+        "{error}"
+    );
 }
 
 /// The query string is sent with every request for a URL and for the URLs
@@ -199,8 +354,9 @@ fn the_query_string_is_sent_with_every_request() {
     let hierarchy = ept.resolve("ept-hierarchy/0-0-0-0.json").unwrap();
     let hierarchy = sources.open(&hierarchy).unwrap();
     hierarchy.read_all().unwrap();
-    let tile = ept.resolve("ept-data/0-0-0-0.laz").unwrap();
-    let tile = sources.open(&tile).unwrap();
+    let tile = sources
+        .open(&ept.resolve("ept-data/0-0-0-0.laz").unwrap())
+        .unwrap();
     tile.read(0..10).unwrap();
     tile.read_all().unwrap();
     let targets: Vec<_> = server.seen().into_iter().map(|s| s.target).collect();

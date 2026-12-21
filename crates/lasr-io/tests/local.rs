@@ -8,9 +8,10 @@ use std::thread;
 use lasr_io::{ByteSource, ByteSources, Environment, Error, HttpSettings, LocalFile, Location};
 
 /// A file of `length` bytes, byte `i` being `i * 7 % 251`, in a directory of
-/// this test target.
+/// this test process: two runs of the tests at once do not share it.
 fn pattern_file(name: &str, length: usize) -> (PathBuf, Vec<u8>) {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("lasr-io-local");
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("lasr-io-local-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let bytes: Vec<u8> = (0..length).map(|i| (i * 7 % 251) as u8).collect();
     let path = dir.join(name);

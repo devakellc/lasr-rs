@@ -1,6 +1,9 @@
 //! Connections kept open and reused, the size of the idle pool (IO-7), and
-//! the count of connections opened (IO-13), which must equal what the server
-//! accepted.
+//! the count of connections opened (IO-13): those established and ready for
+//! requests. When every connection the server accepts is established, as
+//! here, the count equals what the server accepted; a connection whose TLS
+//! handshake or tunnel fails is not counted (tests of the certificates and
+//! the proxies).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

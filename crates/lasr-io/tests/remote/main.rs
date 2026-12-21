@@ -47,10 +47,12 @@ fn pattern(length: usize) -> Vec<u8> {
     (0..length).map(|i| (i * 7 % 251) as u8).collect()
 }
 
-/// A file of this test target's directory holding `bytes`, by its path. Each
-/// test gives its own name: tests run at once.
+/// A file holding `bytes`, by its path, in a directory of this test process:
+/// two runs of the tests at once do not share it. Each test gives its own
+/// name, since tests run at once.
 fn temp_file(name: &str, bytes: &[u8]) -> String {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("lasr-io-remote");
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("lasr-io-remote-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(name);
     std::fs::write(&path, bytes).unwrap();

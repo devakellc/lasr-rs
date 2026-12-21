@@ -18,7 +18,8 @@
 //! which a test target that includes it takes as a development dependency.
 //!
 //! Its certificate for 127.0.0.1 and `localhost` comes from a private CA
-//! whose certificate is [`CA_PEM`]; `tls/make.sh` made both. Bind and
+//! whose certificate is [`CA_PEM`]; so does one for `other.example`, which
+//! [`TestServer::start_tls_other_name`] presents; `tls/make.sh` made them. Bind and
 //! connect use 127.0.0.1 with ephemeral ports, which works the same on Linux,
 //! macOS and Windows.
 
@@ -38,6 +39,7 @@ use std::time::Duration;
 /// as PEM: the bundle that `SSL_CERT_FILE` or `AWS_CA_BUNDLE` names.
 pub const CA_PEM: &[u8] = include_bytes!("tls/ca.pem");
 const SERVER_PEM: &[u8] = include_bytes!("tls/server.pem");
+const OTHER_NAME_PEM: &[u8] = include_bytes!("tls/other-name.pem");
 const SERVER_KEY: &[u8] = include_bytes!("tls/server-key.pem");
 
 /// The longest request line or header line read.
@@ -78,6 +80,24 @@ pub enum Fault {
     Header(String, String),
     /// Answer plainly with `Connection: close`, then close the connection.
     Close,
+    /// Send the headers a byte at a time, one every this long, then the
+    /// body.
+    TrickleHeaders(Duration),
+    /// Send the headers, then the body a byte at a time, one every this
+    /// long.
+    TrickleBody(Duration),
+    /// Frame the body with chunks instead of `Content-Length`; with a
+    /// number, end the chunks properly after that many bytes of the body.
+    Chunked(Option<usize>),
+    /// Frame the body with chunks and never end it: the body, then zeros,
+    /// until the client closes the connection.
+    Endless,
+    /// Announce this `Content-Length` instead of the body's, and send that
+    /// many bytes: the body, cut or followed by zeros.
+    ContentLength(u64),
+    /// Send neither `Content-Length` nor chunks, so that the body ends when
+    /// the connection closes: after this many bytes, or the whole body.
+    Unframed(Option<usize>),
 }
 
 /// A request as the server received it.
@@ -158,7 +178,13 @@ impl TestServer {
     /// An HTTPS server whose certificate, for 127.0.0.1, comes from the
     /// private CA of [`CA_PEM`].
     pub fn start_tls() -> Self {
-        Self::spawn(Mode::Https(Arc::new(tls_config())))
+        Self::spawn(Mode::Https(Arc::new(tls_config(SERVER_PEM))))
+    }
+
+    /// An HTTPS server whose certificate, from the same CA, is for
+    /// `other.example` only: not for the host a client reaches it by.
+    pub fn start_tls_other_name() -> Self {
+        Self::spawn(Mode::Https(Arc::new(tls_config(OTHER_NAME_PEM))))
     }
 
     /// A server that accepts connections and never writes a byte: a TLS
@@ -434,7 +460,7 @@ fn serve(
         let keep_open = if method == "GET" {
             answer(shared, &mut stream, &path, &headers, fault)
         } else {
-            write_head(&mut stream, 405, &[], 0).is_ok()
+            write_head(&mut stream, 405, &[], Some(0)).is_ok()
         };
         if !keep_open || client_closes {
             return;
@@ -452,10 +478,8 @@ fn answer(
 ) -> bool {
     let mut extra = Vec::new();
     let mut ignore_range = false;
-    let mut cut = None;
     match &fault {
-        None | Some(Fault::Pass) => {}
-        Some(Fault::Status(status)) => return write_head(stream, *status, &[], 0).is_ok(),
+        Some(Fault::Status(status)) => return write_head(stream, *status, &[], Some(0)).is_ok(),
         Some(Fault::Delay(delay)) => thread::sleep(*delay),
         Some(Fault::Hold(count)) => {
             if !shared.hold(*count) {
@@ -470,14 +494,19 @@ fn answer(
         Some(Fault::IgnoreRange) => ignore_range = true,
         Some(Fault::Redirect(status, location)) => {
             let headers = [("Location".to_string(), location.clone())];
-            return write_head(stream, *status, &headers, 0).is_ok();
+            return write_head(stream, *status, &headers, Some(0)).is_ok();
         }
         Some(Fault::Header(name, value)) => extra.push((name.clone(), value.clone())),
-        Some(Fault::Close) => extra.push(("Connection".to_string(), "close".to_string())),
-        Some(Fault::StallBody(bytes) | Fault::Truncate(bytes)) => cut = Some(*bytes),
+        Some(Fault::Close | Fault::Unframed(_)) => {
+            extra.push(("Connection".to_string(), "close".to_string()));
+        }
+        Some(Fault::Chunked(_) | Fault::Endless) => {
+            extra.push(("Transfer-Encoding".to_string(), "chunked".to_string()));
+        }
+        _ => {}
     }
     let Some(object) = shared.object(path) else {
-        return write_head(stream, 404, &extra, 0).is_ok();
+        return write_head(stream, 404, &extra, Some(0)).is_ok();
     };
     let length = object.len() as u64;
     let range = header(request, "range").and_then(parse_range);
@@ -486,7 +515,7 @@ fn answer(
             let last = last.map_or(length.saturating_sub(1), |last| last.min(length - 1));
             if first >= length || last < first {
                 extra.push(("Content-Range".to_string(), format!("bytes */{length}")));
-                return write_head(stream, 416, &extra, 0).is_ok();
+                return write_head(stream, 416, &extra, Some(0)).is_ok();
             }
             extra.push((
                 "Content-Range".to_string(),
@@ -496,11 +525,50 @@ fn answer(
         }
         _ => (200, &object[..]),
     };
-    let sent = cut.map_or(body.len(), |cut| cut.min(body.len()));
-    let written = write_head(stream, status, &extra, body.len())
-        .and_then(|()| stream.write_all(&body[..sent]))
-        .and_then(|()| stream.flush());
-    if written.is_err() {
+    let content_length = match &fault {
+        Some(Fault::Chunked(_) | Fault::Endless | Fault::Unframed(_)) => None,
+        Some(Fault::ContentLength(announced)) => Some(*announced),
+        _ => Some(body.len() as u64),
+    };
+    let head = match &fault {
+        Some(Fault::TrickleHeaders(every)) => {
+            write_trickle(stream, &head_text(status, &extra, content_length), *every)
+        }
+        _ => write_head(stream, status, &extra, content_length),
+    };
+    if head.is_err() {
+        return false;
+    }
+    let cut = |bytes: usize| &body[..bytes.min(body.len())];
+    let written = match &fault {
+        Some(Fault::TrickleBody(every)) => write_trickle(stream, body, *every),
+        Some(Fault::StallBody(bytes) | Fault::Truncate(bytes)) => stream.write_all(cut(*bytes)),
+        Some(Fault::Unframed(bytes)) => stream.write_all(cut(bytes.unwrap_or(body.len()))),
+        Some(Fault::Chunked(bytes)) => write_chunk(stream, cut(bytes.unwrap_or(body.len())))
+            .and_then(|()| stream.write_all(b"0\r\n\r\n")),
+        Some(Fault::Endless) => {
+            let zeros = [0; 16 << 10];
+            let mut written = write_chunk(stream, body);
+            while written.is_ok() {
+                written = write_chunk(stream, &zeros);
+            }
+            written
+        }
+        Some(Fault::ContentLength(announced)) => {
+            let announced = usize::try_from(*announced).unwrap_or(usize::MAX);
+            let mut written = stream.write_all(cut(announced));
+            let mut left = announced.saturating_sub(body.len());
+            let zeros = [0; 16 << 10];
+            while written.is_ok() && left > 0 {
+                let block = left.min(zeros.len());
+                written = stream.write_all(&zeros[..block]);
+                left -= block;
+            }
+            written
+        }
+        _ => stream.write_all(body),
+    };
+    if written.and_then(|()| stream.flush()).is_err() {
         return false;
     }
     match fault {
@@ -508,7 +576,7 @@ fn answer(
             read_until_closed(stream);
             false
         }
-        Some(Fault::Truncate(_) | Fault::Close) => false,
+        Some(Fault::Truncate(_) | Fault::Close | Fault::Unframed(_) | Fault::Endless) => false,
         _ => true,
     }
 }
@@ -523,13 +591,13 @@ fn tunnel(shared: &Shared, index: usize, client: &TcpStream, target: &str, fault
     match fault {
         Some(Fault::Stall) => return read_until_closed(&mut client),
         Some(Fault::Status(status)) => {
-            let _ = write_head(&mut client, status, &[], 0);
+            let _ = write_head(&mut client, status, &[], Some(0));
             return;
         }
         _ => {}
     }
     let Ok(upstream) = TcpStream::connect(target) else {
-        let _ = write_head(&mut client, 502, &[], 0);
+        let _ = write_head(&mut client, 502, &[], Some(0));
         return;
     };
     if let Ok(clone) = upstream.try_clone() {
@@ -571,12 +639,9 @@ fn parse_range(value: &str) -> Option<(u64, Option<u64>)> {
     Some((first, last))
 }
 
-fn write_head(
-    stream: &mut impl Write,
-    status: u16,
-    headers: &[(String, String)],
-    content_length: usize,
-) -> io::Result<()> {
+/// The status line and headers of an answer, with `Content-Length` when
+/// it is given.
+fn head_text(status: u16, headers: &[(String, String)], content_length: Option<u64>) -> Vec<u8> {
     let reason = match status {
         200 => "OK",
         206 => "Partial Content",
@@ -584,18 +649,52 @@ fn write_head(
         302 => "Found",
         307 => "Temporary Redirect",
         404 => "Not Found",
+        407 => "Proxy Authentication Required",
         416 => "Range Not Satisfiable",
         429 => "Too Many Requests",
         503 => "Service Unavailable",
         _ => "Status",
     };
-    let mut head = format!("HTTP/1.1 {status} {reason}\r\nContent-Length: {content_length}\r\n");
+    let mut head = format!("HTTP/1.1 {status} {reason}\r\n");
+    if let Some(length) = content_length {
+        head.push_str(&format!("Content-Length: {length}\r\n"));
+    }
     for (name, value) in headers {
         head.push_str(&format!("{name}: {value}\r\n"));
     }
     head.push_str("\r\n");
-    stream.write_all(head.as_bytes())?;
+    head.into_bytes()
+}
+
+fn write_head(
+    stream: &mut impl Write,
+    status: u16,
+    headers: &[(String, String)],
+    content_length: Option<u64>,
+) -> io::Result<()> {
+    stream.write_all(&head_text(status, headers, content_length))?;
     stream.flush()
+}
+
+/// Writes `bytes` one at a time, one every `every`.
+fn write_trickle(stream: &mut impl Write, bytes: &[u8], every: Duration) -> io::Result<()> {
+    for byte in bytes {
+        stream.write_all(&[*byte])?;
+        stream.flush()?;
+        thread::sleep(every);
+    }
+    Ok(())
+}
+
+/// Writes one chunk of a chunked body; an empty one is skipped, since it
+/// would end the body.
+fn write_chunk(stream: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
+    if bytes.is_empty() {
+        return Ok(());
+    }
+    stream.write_all(format!("{:x}\r\n", bytes.len()).as_bytes())?;
+    stream.write_all(bytes)?;
+    stream.write_all(b"\r\n")
 }
 
 /// Reads a line ending in CRLF, a byte at a time so that nothing after it is
@@ -648,10 +747,10 @@ fn read_until_closed(stream: &mut impl Read) {
     while matches!(stream.read(&mut buf), Ok(n) if n > 0) {}
 }
 
-fn tls_config() -> rustls::ServerConfig {
+fn tls_config(certificate: &[u8]) -> rustls::ServerConfig {
     use rustls::pki_types::pem::PemObject;
     use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-    let certificates = CertificateDer::pem_slice_iter(SERVER_PEM)
+    let certificates = CertificateDer::pem_slice_iter(certificate)
         .collect::<Result<Vec<_>, _>>()
         .expect("the test server's certificate");
     let key = PrivateKeyDer::from_pem_slice(SERVER_KEY).expect("the test server's key");

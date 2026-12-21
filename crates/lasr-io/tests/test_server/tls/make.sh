@@ -1,7 +1,9 @@
 #!/bin/sh
 # Makes the certificates of the test server (crates/lasr-io/tests/test_server):
 # a private CA, ca.pem, and a certificate for 127.0.0.1 and localhost that it
-# signs, server.pem, with its key, server-key.pem. Both are valid from
+# signs, server.pem, with its key, server-key.pem; and other-name.pem, which
+# the CA signs for other.example only, with the same key, for a test of a
+# certificate that does not name the host. All are valid from
 # 2026-01-01 to 2126-12-31, so that a clock running late does not see them as
 # not yet valid. The CA's key is thrown away: nothing else is ever signed with
 # it. Made with OpenSSL 3.0.13; run from this directory.
@@ -35,6 +37,13 @@ extendedKeyUsage = serverAuth
 subjectAltName = IP:127.0.0.1,DNS:localhost
 authorityKeyIdentifier = keyid
 subjectKeyIdentifier = hash
+[other_ext]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:other.example
+authorityKeyIdentifier = keyid
+subjectKeyIdentifier = hash
 EOF
 here=$(pwd)
 cd "$work"
@@ -49,5 +58,9 @@ openssl req -new -key server-key.pem -subj "/CN=127.0.0.1" -out server.csr
 # shellcheck disable=SC2086
 openssl ca -batch -config ca.cnf -cert ca.pem -keyfile ca-key.pem -in server.csr \
     -extensions server_ext $dates -notext -out server.pem
-openssl verify -CAfile ca.pem server.pem
-cp ca.pem server.pem server-key.pem "$here/"
+openssl req -new -key server-key.pem -subj "/CN=other.example" -out other.csr
+# shellcheck disable=SC2086
+openssl ca -batch -config ca.cnf -cert ca.pem -keyfile ca-key.pem -in other.csr \
+    -extensions other_ext $dates -notext -out other-name.pem
+openssl verify -CAfile ca.pem server.pem other-name.pem
+cp ca.pem server.pem server-key.pem other-name.pem "$here/"
