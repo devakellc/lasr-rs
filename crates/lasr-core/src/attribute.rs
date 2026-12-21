@@ -148,13 +148,21 @@ impl Scaling {
 /// An attribute: a name, a storage type, a scale and offset, and a
 /// description (4.1). Its value is `offset + scale × stored`; the scaling of
 /// opaque bytes is not used.
+///
+/// An attribute of opaque bytes read from the extra bytes of LAS records
+/// keeps the extra-bytes descriptor that described them, if one did, so
+/// that a writer writes it back unchanged (DM-3, IO-23, D26).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Attribute {
     name: Cow<'static, str>,
     storage: StorageType,
     scaling: Scaling,
     description: Cow<'static, str>,
+    descriptor: Option<Box<[u8; EXTRA_BYTES_DESCRIPTOR]>>,
 }
+
+/// The bytes of a LAS extra-bytes descriptor (record 4 of `LASF_Spec`).
+pub const EXTRA_BYTES_DESCRIPTOR: usize = 192;
 
 impl Attribute {
     /// An attribute.
@@ -169,6 +177,26 @@ impl Attribute {
             storage,
             scaling,
             description: description.into(),
+            descriptor: None,
+        }
+    }
+
+    /// An attribute of `width` opaque bytes read from the extra bytes of
+    /// LAS records (DM-3), with the extra-bytes descriptor that described
+    /// them, or none for bytes that no descriptor covers. Its scaling is the
+    /// identity, and unused.
+    pub fn extra_bytes(
+        name: impl Into<Cow<'static, str>>,
+        width: NonZeroU16,
+        descriptor: Option<[u8; EXTRA_BYTES_DESCRIPTOR]>,
+        description: impl Into<Cow<'static, str>>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            storage: StorageType::Bytes(width),
+            scaling: Scaling::IDENTITY,
+            description: description.into(),
+            descriptor: descriptor.map(Box::new),
         }
     }
 
@@ -184,6 +212,7 @@ impl Attribute {
             storage,
             scaling: Scaling { scale, offset: 0.0 },
             description: Cow::Borrowed(description),
+            descriptor: None,
         }
     }
 
@@ -205,6 +234,12 @@ impl Attribute {
     /// The description.
     pub fn description(&self) -> &str {
         &self.description
+    }
+
+    /// The extra-bytes descriptor of an attribute of opaque bytes read from
+    /// LAS records, as the file held it.
+    pub fn descriptor(&self) -> Option<&[u8; EXTRA_BYTES_DESCRIPTOR]> {
+        self.descriptor.as_deref()
     }
 }
 
@@ -414,6 +449,27 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn opaque_extra_bytes_keep_their_descriptor() {
+        let mut descriptor = [0u8; EXTRA_BYTES_DESCRIPTOR];
+        descriptor[2] = 0;
+        descriptor[3] = 3;
+        let width = NonZeroU16::new(3).unwrap();
+        let raw = Attribute::extra_bytes("raw", width, Some(descriptor), "undocumented");
+        assert_eq!(raw.storage(), StorageType::Bytes(width));
+        assert_eq!(raw.scaling(), Scaling::IDENTITY);
+        assert_eq!(raw.descriptor(), Some(&descriptor));
+        assert_eq!(raw.description(), "undocumented");
+        let trailing = Attribute::extra_bytes("extrabytes_9", width, None, "");
+        assert_eq!(trailing.descriptor(), None);
+        // The descriptor is part of the attribute.
+        assert_ne!(
+            raw,
+            Attribute::extra_bytes("raw", width, None, "undocumented")
+        );
+        assert_eq!(canonical::INTENSITY.descriptor(), None);
     }
 
     #[test]

@@ -17,13 +17,73 @@ pub struct Record {
     pub description: [u8; 32],
     /// Whether the record is an extended one, after the points.
     pub extended: bool,
-    /// The data that follows the record header.
-    pub payload: Vec<u8>,
+    /// The data that follows the record header, or where it is when it was
+    /// not read.
+    pub payload: Payload,
+}
+
+/// The data of a record: read, or left in the source.
+///
+/// IO-23 reads the payload of an extended record only when a writer needs
+/// it: a reader that lists the extended records of a file reads their
+/// headers and leaves most payloads where they are, so that a record of
+/// gigabytes (waveform data, a COPC hierarchy) costs nothing until it is
+/// written. The payloads of the records that hold a CRS are always read
+/// ([`Crs::from_las_records`](crate::Crs::from_las_records) needs them).
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub enum Payload {
+    /// The bytes, read.
+    Bytes(Vec<u8>),
+    /// Not read: the payload is the `length` bytes at `offset` of the
+    /// source the record was read from.
+    Unread {
+        /// Byte offset of the payload in its source.
+        offset: u64,
+        /// Length of the payload in bytes.
+        length: u64,
+    },
+}
+
+impl Payload {
+    /// The bytes, when they were read.
+    pub fn bytes(&self) -> Option<&[u8]> {
+        match self {
+            Self::Bytes(bytes) => Some(bytes),
+            Self::Unread { .. } => None,
+        }
+    }
+
+    /// The length of the payload in bytes, read or not.
+    pub fn len(&self) -> u64 {
+        match self {
+            // A Vec never holds more than isize::MAX bytes.
+            Self::Bytes(bytes) => bytes.len() as u64,
+            Self::Unread { length, .. } => *length,
+        }
+    }
+
+    /// Whether the payload has no byte.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// The bytes of a payload are not printed: they can be large, and the
+/// fields of a record say what it is.
+impl std::fmt::Debug for Payload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Bytes(bytes) => write!(f, "Bytes({} bytes)", bytes.len()),
+            Self::Unread { offset, length } => {
+                write!(f, "Unread {{ offset: {offset}, length: {length} }}")
+            }
+        }
+    }
 }
 
 impl Record {
-    /// A record with a reserved field of 0 and an empty description. The
-    /// user ID is cut to 16 bytes.
+    /// A record with a reserved field of 0, an empty description and a
+    /// payload that was read. The user ID is cut to 16 bytes.
     pub fn new(user_id: &str, record_id: u16, extended: bool, payload: Vec<u8>) -> Self {
         let mut id = [0; 16];
         let bytes = user_id.as_bytes();
@@ -35,7 +95,7 @@ impl Record {
             record_id,
             description: [0; 32],
             extended,
-            payload,
+            payload: Payload::Bytes(payload),
         }
     }
 
@@ -95,5 +155,33 @@ mod tests {
         assert_eq!(until_nul(b"\0\0"), b"");
         assert_eq!(until_nul(b"a\0b\0\0"), b"a");
         assert_eq!(until_nul(b"ab"), b"ab");
+    }
+
+    #[test]
+    fn a_payload_read_or_left_in_its_source() {
+        let read = Payload::Bytes(vec![1, 2, 3]);
+        assert_eq!(read.bytes(), Some(&[1u8, 2, 3][..]));
+        assert_eq!(read.len(), 3);
+        assert!(!read.is_empty());
+        let unread = Payload::Unread {
+            offset: 1 << 40,
+            length: 5_000_000_000,
+        };
+        assert_eq!(unread.bytes(), None);
+        assert_eq!(unread.len(), 5_000_000_000);
+        assert!(
+            Payload::Unread {
+                offset: 7,
+                length: 0
+            }
+            .is_empty()
+        );
+        assert_eq!(format!("{read:?}"), "Bytes(3 bytes)");
+        assert_eq!(
+            format!("{unread:?}"),
+            "Unread { offset: 1099511627776, length: 5000000000 }"
+        );
+        let record = Record::new("LASF_Spec", 4, false, vec![9; 192]);
+        assert_eq!(record.payload.len(), 192);
     }
 }

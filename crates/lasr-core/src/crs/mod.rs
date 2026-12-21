@@ -182,13 +182,13 @@ impl Crs {
     ///
     /// The linear unit is that of the EPSG table's WKT for the code, else,
     /// for a projected CRS, that of key 3076 (metre, foot, US survey foot).
-    /// Records without a key directory, or with one that cannot be read,
-    /// give nothing.
+    /// Records without a key directory, or with one that cannot be read or
+    /// whose payload was not read, give nothing.
     pub fn from_geokeys(records: Vec<Record>) -> Self {
         let directory = records
             .iter()
             .find(|r| r.is(LASF_PROJECTION, GEOKEY_DIRECTORY))
-            .and_then(|r| GeoKeyDirectory::parse(&r.payload).ok());
+            .and_then(|r| GeoKeyDirectory::parse(r.payload.bytes()?).ok());
         let info = directory.as_ref().map(geokeys_info).unwrap_or_default();
         let vertical_key = directory.and_then(|d| d.code(VERTICAL_CS_TYPE));
         Self {
@@ -239,6 +239,12 @@ impl Crs {
     /// keys, where lasR reads it only when the keys and the ordinary records
     /// give no valid CRS (V66). Other records, such as the `liblas` copy of
     /// the WKT record, are not read.
+    ///
+    /// The payloads of the `LASF_Projection` records must have been read: a
+    /// record whose payload was left in its source ([`Payload::Unread`]) is
+    /// passed over. The LAS reader of lasr-io reads them all.
+    ///
+    /// [`Payload::Unread`]: crate::record::Payload::Unread
     pub fn from_las_records(records: &[Record]) -> Option<Self> {
         let wkt_records = |extended: bool| {
             records
@@ -247,7 +253,7 @@ impl Crs {
         };
         let wkt = wkt_records(false)
             .chain(wkt_records(true))
-            .map(|r| until_nul(&r.payload))
+            .filter_map(|r| r.payload.bytes().map(until_nul))
             .find(|wkt| !wkt.iter().all(u8::is_ascii_whitespace));
         if let Some(wkt) = wkt {
             return Some(Self::from_wkt(wkt));
@@ -793,5 +799,25 @@ mod tests {
         let crs = Crs::from_las_records(&[garbage, wkt(26917, true)]).unwrap();
         assert_eq!(crs.source(), &CrsSource::Wkt(b"not a WKT".to_vec()));
         assert_eq!(crs.info().code, None);
+    }
+
+    #[test]
+    fn records_whose_payload_was_not_read_are_passed_over() {
+        use crate::record::Payload;
+        let unread = |record_id: u16| {
+            let mut r = Record::new(LASF_PROJECTION, record_id, true, vec![]);
+            r.payload = Payload::Unread {
+                offset: 1_000,
+                length: 500,
+            };
+            r
+        };
+        let mut records = keys(&[(PROJ, 32617)]);
+        records.push(unread(WKT_RECORD));
+        let crs = Crs::from_las_records(&records).unwrap();
+        assert_eq!(crs.info().code, Some(32617));
+        assert_eq!(Crs::from_las_records(&[unread(WKT_RECORD)]), None);
+        let crs = Crs::from_las_records(&[unread(GEOKEY_DIRECTORY)]).unwrap();
+        assert_eq!(crs.info(), &CrsInfo::default());
     }
 }
