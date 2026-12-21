@@ -1,0 +1,67 @@
+//! The LAS reader (IO-22 to IO-24, DM-2 to DM-4), against what PDAL and
+//! lasR read from the same files, never against values the reader computed:
+//!
+//! - `fixtures`: every LAS fixture against `tests/golden/inputs` (PDAL, in
+//!   the reference image), the manifest of the synthetic fixtures, and
+//!   lasR's reading of the formats PDAL does not read;
+//! - `cases`: the corpus cases of the plan's P1-2 row at the level of the
+//!   reader, against their golden files and deviations;
+//! - `defects`: the tolerated and refused defects of IO-24 and LAS 1.5;
+//! - `hostile`: truncations, extreme header fields and mutations, in bounded
+//!   time;
+//! - `partial`: ranges of records, selections of attributes, threads, and
+//!   the requests a header costs.
+
+// Miri isolates the tests from the file system.
+#![cfg(not(miri))]
+
+#[path = "../golden/mod.rs"]
+mod golden;
+
+#[cfg(feature = "remote")]
+#[path = "../test_server/mod.rs"]
+mod test_server;
+
+mod cases;
+mod defects;
+mod fixtures;
+mod hostile;
+mod partial;
+
+use std::sync::Arc;
+
+use lasr_core::cloud::PointCloud;
+use lasr_io::las::{LasFile, Selection};
+use lasr_io::{ByteSource, Error, LocalFile, Location, MemorySource};
+
+/// The file at `relative` under `tests/data`, opened.
+fn open(relative: &str) -> LasFile {
+    try_open(relative).unwrap_or_else(|e| panic!("{relative}: {e}"))
+}
+
+/// The file at `relative` under `tests/data`, opened or refused.
+fn try_open(relative: &str) -> Result<LasFile, Error> {
+    let path = golden::path(&format!("tests/data/{relative}"));
+    LasFile::open(Arc::new(LocalFile::open(path)?))
+}
+
+/// The bytes of the file at `relative` under `tests/data`.
+fn bytes(relative: &str) -> Vec<u8> {
+    let path = golden::path(&format!("tests/data/{relative}"));
+    std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// A file made of `bytes`, opened from memory under the name `name`.
+fn open_bytes(name: &str, bytes: Vec<u8>) -> Result<LasFile, Error> {
+    let source: Arc<dyn ByteSource> = Arc::new(MemorySource::new(
+        Location::Local(std::path::PathBuf::from(name)),
+        bytes,
+    ));
+    LasFile::open(source)
+}
+
+/// Every point of a file, every attribute.
+fn read_all(file: &LasFile) -> PointCloud {
+    file.read(0..file.point_count(), &Selection::all())
+        .unwrap_or_else(|e| panic!("{e}"))
+}
