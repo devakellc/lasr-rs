@@ -76,13 +76,23 @@ pub enum Error {
         /// The resolution given.
         resolution: f64,
     },
-    /// A grid whose columns or rows do not fit in `u32`, or whose edges are
-    /// not finite.
-    GridTooLarge {
-        /// The number of columns, as computed.
-        ncols: f64,
-        /// The number of rows, as computed.
-        nrows: f64,
+    /// A box and a resolution that make no usable grid: the aligned edges
+    /// overflow `f64`, the resolution is too fine for coordinates so large
+    /// that `f64` cannot tell the edges of a cell apart, or the grid would
+    /// have more columns or rows than `u32` holds.
+    InvalidGrid {
+        /// West edge of the box.
+        xmin: f64,
+        /// South edge of the box.
+        ymin: f64,
+        /// East edge of the box.
+        xmax: f64,
+        /// North edge of the box.
+        ymax: f64,
+        /// The resolution given.
+        resolution: f64,
+        /// What is wrong.
+        reason: &'static str,
     },
     /// A raster whose cells cannot be held in memory on this platform.
     RasterTooLarge {
@@ -165,9 +175,17 @@ impl fmt::Display for Error {
                 f,
                 "invalid resolution {resolution}: a resolution must be finite and positive"
             ),
-            Self::GridTooLarge { ncols, nrows } => {
-                write!(f, "a grid of {ncols} columns and {nrows} rows is too large")
-            }
+            Self::InvalidGrid {
+                xmin,
+                ymin,
+                xmax,
+                ymax,
+                resolution,
+                reason,
+            } => write!(
+                f,
+                "no grid of resolution {resolution} over [{xmin}, {ymin}, {xmax}, {ymax}]: {reason}"
+            ),
             Self::RasterTooLarge { ncols, nrows } => write!(
                 f,
                 "a raster of {ncols} columns and {nrows} rows does not fit in memory"

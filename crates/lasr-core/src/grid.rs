@@ -116,8 +116,9 @@ impl Grid {
     ///
     /// and the same for Y; the numbers of columns and rows are
     /// `round((xmax' − xmin') / res)` and `round((ymax' − ymin') / res)`.
-    /// The resolution must be finite and positive, and the columns and rows
-    /// must fit in `u32`. lasR at `c16f7aa9` also refuses a grid of more
+    /// The resolution must be finite and positive; the aligned edges must be
+    /// finite and at least one cell apart in `f64`; the columns and rows must
+    /// fit in `u32`. lasR at `c16f7aa9` also refuses a grid of more
     /// than `INT_MAX` cells; the raster that holds the cells sets its own
     /// limit ([`Raster::new`](crate::Raster::new)).
     pub fn aligned(bbox: &BoundingBox, res: f64) -> Result<Self, Error> {
@@ -130,10 +131,29 @@ impl Grid {
         let ymax = round_any(bbox.ymax - 0.5 * res, res) + res;
         let ncols = ((xmax - xmin) / res).round();
         let nrows = ((ymax - ymin) / res).round();
-        let fits = |n: f64| (1.0..=f64::from(u32::MAX)).contains(&n);
-        let finite = [xmin, ymin, xmax, ymax].iter().all(|v| v.is_finite());
-        if !(finite && fits(ncols) && fits(nrows)) {
-            return Err(Error::GridTooLarge { ncols, nrows });
+        let invalid = |reason| Error::InvalidGrid {
+            xmin: bbox.xmin,
+            ymin: bbox.ymin,
+            xmax: bbox.xmax,
+            ymax: bbox.ymax,
+            resolution: res,
+            reason,
+        };
+        if ![xmin, ymin, xmax, ymax].iter().all(|v| v.is_finite()) {
+            return Err(invalid("its aligned edges overflow f64"));
+        }
+        // An edge plus the resolution rounds back to the edge: the cells
+        // would have no width in f64 (lasR's arithmetic gives 0 columns).
+        if ncols < 1.0 || nrows < 1.0 {
+            return Err(invalid(
+                "the resolution is too fine for coordinates this large: f64 cannot tell \
+                 the edges of a cell apart",
+            ));
+        }
+        if ncols > f64::from(u32::MAX) || nrows > f64::from(u32::MAX) {
+            return Err(invalid(
+                "it would have more than 4,294,967,295 columns or rows",
+            ));
         }
         Ok(Self {
             xmin,
@@ -253,13 +273,31 @@ mod tests {
                 Err(Error::InvalidResolution { resolution: res }.to_string())
             );
         }
-        let huge = BoundingBox::new(0.0, 0.0, 1e12, 1.0).unwrap();
-        assert!(matches!(
-            Grid::aligned(&huge, 1e-3),
-            Err(Error::GridTooLarge { .. })
-        ));
-        let edge = BoundingBox::new(-f64::MAX, 0.0, f64::MAX, 1.0).unwrap();
-        assert!(Grid::aligned(&edge, f64::MAX).is_err());
+    }
+
+    #[test]
+    fn grids_that_cannot_be_made_say_why() {
+        let message = |bbox: [f64; 4], res: f64| {
+            let b = BoundingBox::new(bbox[0], bbox[1], bbox[2], bbox[3]).unwrap();
+            Grid::aligned(&b, res).unwrap_err().to_string()
+        };
+        assert_eq!(
+            message([0.0, 0.0, 1e12, 1.0], 1e-3),
+            "no grid of resolution 0.001 over [0, 0, 1000000000000, 1]: it would have more \
+             than 4,294,967,295 columns or rows"
+        );
+        // At 1e17 the spacing of f64 is 16: an edge plus 1 is the edge.
+        assert_eq!(
+            message([1e17, 0.0, 1e17, 0.0], 1.0),
+            "no grid of resolution 1 over [100000000000000000, 0, 100000000000000000, 0]: the \
+             resolution is too fine for coordinates this large: f64 cannot tell the edges of \
+             a cell apart"
+        );
+        assert!(message([0.0, 1e17, 1.0, 1e17], 1.0).contains("too fine"));
+        assert!(
+            message([-f64::MAX, 0.0, f64::MAX, 1.0], f64::MAX)
+                .ends_with("its aligned edges overflow f64")
+        );
     }
 
     #[test]
