@@ -329,3 +329,198 @@ fn ranges_beyond_the_records_are_errors() {
     assert!(f.read(reversed, &all).is_err());
     assert_eq!(f.read(100..100, &all).unwrap().len(), 0);
 }
+
+/// A descriptor of the extra-bytes record: type, options, name, scale and
+/// offset in their first slots.
+fn descriptor(data_type: u8, options: u8, name: &str, scale: f64, offset: f64) -> Vec<u8> {
+    let mut d = vec![0u8; 192];
+    d[2] = data_type;
+    d[3] = options;
+    d[4..4 + name.len()].copy_from_slice(name.as_bytes());
+    d[112..120].copy_from_slice(&scale.to_le_bytes());
+    d[136..144].copy_from_slice(&offset.to_le_bytes());
+    d
+}
+
+/// `formats/las1.2_pdrf1.las` with these extra-bytes records before its
+/// points and `extra(i)` after the 28 bytes of point `i`.
+fn with_extra_bytes(records: &[Vec<u8>], extra: &dyn Fn(usize) -> Vec<u8>) -> Vec<u8> {
+    let src = bytes("synthetic/formats/las1.2_pdrf1.las");
+    let header = 227;
+    let mut vlrs = Vec::new();
+    for payload in records {
+        vlrs.extend(0u16.to_le_bytes());
+        vlrs.extend(b"LASF_Spec\0\0\0\0\0\0\0");
+        vlrs.extend(4u16.to_le_bytes());
+        vlrs.extend((payload.len() as u16).to_le_bytes());
+        vlrs.extend([0u8; 32]);
+        vlrs.extend(payload);
+    }
+    let width = extra(0).len();
+    let mut out = src[..header].to_vec();
+    out[96..100].copy_from_slice(&(header as u32 + vlrs.len() as u32).to_le_bytes());
+    out[100..104].copy_from_slice(&(records.len() as u32).to_le_bytes());
+    out[105..107].copy_from_slice(&(28 + width as u16).to_le_bytes());
+    out.extend(vlrs);
+    for i in 0..100 {
+        out.extend(&src[header + 28 * i..header + 28 * (i + 1)]);
+        out.extend(extra(i));
+    }
+    out
+}
+
+fn column<T: lasr_core::Element + Copy>(file: &LasFile, name: &str) -> Vec<T> {
+    let cloud = read_all(file);
+    let AttributeId::Column(i) = cloud.schema().find(name).unwrap() else {
+        panic!("{name} is a column")
+    };
+    cloud.columns()[i].get::<T>().unwrap().to_vec()
+}
+
+/// The points where the specification is silent, as this reader takes them
+/// (proposals of section 12). lasR's behaviour on the same files, run in the
+/// reference image, is given beside each.
+#[test]
+fn extra_bytes_where_the_specification_is_silent() {
+    let u16s = |a: u16, b: u16| [a.to_le_bytes(), b.to_le_bytes()].concat();
+    // Two attributes of one name. lasR gives both columns the values of the
+    // second and loses those of the first; here the first is read, the
+    // second carried unread with its descriptor.
+    let data = with_extra_bytes(
+        &[[
+            descriptor(3, 0, "a", 0.0, 0.0),
+            descriptor(3, 0, "a", 0.0, 0.0),
+        ]
+        .concat()],
+        &|i| u16s(i as u16, 1000 + i as u16),
+    );
+    let f = open_bytes("duplicate.las", data).unwrap();
+    assert_eq!(column::<u16>(&f, "a")[..3], [0, 1, 2]);
+    let carried = read_all(&f);
+    let AttributeId::Column(c) = carried.schema().find("extrabytes_2").unwrap() else {
+        panic!("a column")
+    };
+    let attribute = &carried.schema().attributes()[c];
+    assert_eq!(attribute.descriptor().unwrap()[4], b'a');
+    assert_eq!(
+        carried.columns()[c].as_bytes()[..4],
+        [0xE8, 0x03, 0xE9, 0x03]
+    );
+    assert_eq!(
+        f.warnings()[0].kind,
+        WarningKind::ExtraBytesRenamed {
+            name: "a".into(),
+            carried_as: "extrabytes_2".into()
+        }
+    );
+    // An attribute named as a canonical one: lasR writes its values into
+    // the canonical attribute (Intensity 7 everywhere); here the canonical
+    // one is kept and the bytes carried.
+    let data = with_extra_bytes(&[descriptor(3, 0, "Intensity", 0.0, 0.0)], &|_| {
+        7u16.to_le_bytes().to_vec()
+    });
+    let f = open_bytes("intensity.las", data).unwrap();
+    let intensity = column::<u16>(&f, "Intensity");
+    assert_eq!(intensity[..2], [0, 65535]);
+    assert!(f.schema().find("extrabytes_0").is_some());
+    // A scale of 0 with option bit 3: lasR reads every value as the offset
+    // (5 here); here the bytes are carried unread, with their descriptor.
+    let data = with_extra_bytes(&[descriptor(3, 0x18, "zero_scale", 0.0, 5.0)], &|i| {
+        (i as u16).to_le_bytes().to_vec()
+    });
+    let f = open_bytes("descriptor_scale0.las", data).unwrap();
+    let cloud = read_all(&f);
+    let AttributeId::Column(z) = cloud.schema().find("zero_scale").unwrap() else {
+        panic!("a column")
+    };
+    assert!(!cloud.schema().attributes()[z].storage().is_numeric());
+    assert!(matches!(
+        f.warnings()[0].kind,
+        WarningKind::ExtraBytesScaling { .. }
+    ));
+    // Several extra-bytes records are read one after the other, as LASlib
+    // reads them (lasR: p and q).
+    let data = with_extra_bytes(
+        &[
+            descriptor(3, 0, "p", 0.0, 0.0),
+            descriptor(3, 0, "q", 0.0, 0.0),
+        ],
+        &|i| u16s(i as u16, 500 + i as u16),
+    );
+    let f = open_bytes("two_records.las", data).unwrap();
+    assert_eq!(column::<u16>(&f, "q")[..2], [500, 501]);
+    // A reserved type above 30 has LASzip's size, 4 bytes for 31, so that
+    // the next attribute is where lasR reads it; a type 0 of 0 bytes
+    // describes nothing (lasR: 'after' read in both).
+    let data = with_extra_bytes(
+        &[[
+            descriptor(31, 0, "reserved", 0.0, 0.0),
+            descriptor(0, 0, "empty", 0.0, 0.0),
+            descriptor(3, 0, "after", 0.0, 0.0),
+        ]
+        .concat()],
+        &|i| {
+            [
+                0xDEAD_BEEFu32.to_le_bytes().to_vec(),
+                (i as u16).to_le_bytes().to_vec(),
+            ]
+            .concat()
+        },
+    );
+    let f = open_bytes("reserved.las", data).unwrap();
+    assert_eq!(column::<u16>(&f, "after")[..3], [0, 1, 2]);
+    assert!(f.schema().find("reserved").is_some());
+    assert!(f.schema().find("empty").is_none());
+}
+
+/// Extra-bytes descriptors in an extended record, which no ordinary record
+/// holds, are read when the file is opened, as LASlib reads them (lasR:
+/// `in_evlr`).
+#[test]
+fn extra_bytes_descriptors_in_an_extended_record() {
+    let src = bytes("synthetic/formats/las1.4_pdrf6.las");
+    let at = u32::from_le_bytes(src[96..100].try_into().unwrap()) as usize;
+    let mut data = src[..at].to_vec();
+    data[105..107].copy_from_slice(&32u16.to_le_bytes());
+    for i in 0..100 {
+        data.extend(&src[at + 30 * i..at + 30 * (i + 1)]);
+        data.extend((7000 + i as u16).to_le_bytes());
+    }
+    let start = data.len() as u64;
+    data.extend(0u16.to_le_bytes());
+    data.extend(b"LASF_Spec\0\0\0\0\0\0\0");
+    data.extend(4u16.to_le_bytes());
+    data.extend(192u64.to_le_bytes());
+    data.extend([0u8; 32]);
+    data.extend(descriptor(3, 0, "in_evlr", 0.0, 0.0));
+    data[235..243].copy_from_slice(&start.to_le_bytes());
+    data[243..247].copy_from_slice(&1u32.to_le_bytes());
+    let f = open_bytes("eb_evlr.las", data).unwrap();
+    assert_eq!(column::<u16>(&f, "in_evlr")[..2], [7000, 7001]);
+    assert!(f.warnings().is_empty());
+}
+
+/// A LAS 1.3 header of 227 bytes, which LASlib reads with a warning, and a
+/// header that counts more extended records than the file holds, which
+/// LASlib refuses when it opens the file and this reader when it lists the
+/// records.
+#[test]
+fn headers_where_the_specification_is_silent() {
+    let src = bytes("synthetic/formats/las1.3_pdrf1.las");
+    let offset = u32::from_le_bytes(src[96..100].try_into().unwrap());
+    let mut data = src[..227].to_vec();
+    data.extend(&src[235..]);
+    data[94..96].copy_from_slice(&227u16.to_le_bytes());
+    data[96..100].copy_from_slice(&(offset - 8).to_le_bytes());
+    let f = open_bytes("las13_short.las", data).unwrap();
+    assert_eq!(f.warnings()[0].kind, WarningKind::ShortHeader { size: 227 });
+    assert_eq!(read_all(&f).len(), 100);
+    let mut data = bytes("synthetic/crs/wkt_evlr.las");
+    data[243..247].copy_from_slice(&5u32.to_le_bytes());
+    let f = open_bytes("evlr_count.las", data).unwrap();
+    let e = f.crs().unwrap_err().to_string();
+    assert!(
+        e.contains("the header counts 5 extended records; record 1"),
+        "{e}"
+    );
+}
