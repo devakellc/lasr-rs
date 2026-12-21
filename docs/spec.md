@@ -68,11 +68,12 @@ a default that a later step must confirm with evidence; the step is named.
 | D5 | Native code | Allowed only for the TLS crypto provider | User |
 | D6 | GeoPackage | Not supported | User |
 | D7 | Documents | Markdown in this repository | User |
-| D8 | Pipeline format | lasR's JSON is accepted as is for supported stages | Proposed; phase 0 checks it on a corpus |
+| D8 | Pipeline format | lasR's JSON is accepted as is for supported stages | Confirmed by the corpus of phase 0 (`tests/corpus`, `tools/reference/check_keys.py`): the keys and value shapes of the 155 pipelines written by lasR are those of appendix B, once `processing.chunk` was added to EN-6 |
 | D9 | Coordinates in memory | Scaled 32-bit integers with a scale and offset per chunk | Confirmed by the phase 0 measurements (`docs/benchmarks.md`): half the memory for coordinates; raster cells computed from the stored integers take about half the time they take from `f64` columns; where that does not apply, converting each point costs 6 to 28 % |
 | D10 | Vector output | GeoJSON first, FlatGeobuf second | Proposed; phase 4 |
-| D11 | Remote back ends | HTTPS and S3 first | Proposed; phase 0 measures the stack |
+| D11 | Remote back ends | HTTPS and S3 first | Confirmed by the phase 0 measurements (`docs/benchmarks.md`): `ureq` with rustls fetched the benchmark query on up to 64 connections without a throttling answer or a retry, and MinIO accepts ranged requests signed by the in-project signer |
 | D12 | Hosting | `devakellc/lasr-rs` on GitHub, private | User |
+| D13 | Root certificates | The list of trusted root certificates that the HTTP client bundles (`webpki-roots`, or `webpki-root-certs`, OQ-24) is under CDLA-Permissive-2.0, a data license whose one condition is to ship its text with the data. It is allowed (QR-14), and every binary built with the `remote` feature ships its text with the other third-party notices | User, 2026-12-12 |
 
 ## 2. Terms
 
@@ -401,15 +402,20 @@ Version 1 carries the CRS and never transforms coordinates (D4).
 One scheduler serves every remote request of a run. In lasR each reader owns
 its downloads, so the number of connections is the product of the readers and
 the per-reader prefetch depth (16 × 4 = 64 on the `parallel-ept-acquisition`
-branch), while its own benchmark shows the transfer rate of one host levelling
-off at about 4 concurrent downloads.
+branch). In the phase 0 benchmark that branch downloaded 566 MB for 391 MB
+of tiles, 487 of the 1,592 tiles having more than one request
+(`docs/benchmarks.md`).
 
 - **IO-6.** The number of requests in flight is limited globally, not per
-  reader. The limit adapts: it starts at 8; it grows by one while the bytes
-  received per second keep improving, up to a ceiling of 32; it halves on a
-  throttling answer (HTTP 429 or 503), a timeout, or a reset connection. The
-  start value and the ceiling are settings. These numbers are initial
-  defaults that phase 1 tunes (OQ-6).
+  reader. The limit adapts: it starts at 8; it grows by half its value while
+  the bytes received per second keep improving, up to a ceiling of 64; it
+  halves on a throttling answer (HTTP 429 or 503), a timeout, or a reset
+  connection. The start value and the ceiling are settings. Phase 0 measured
+  one host and one dataset: the rate was proportional to the number of
+  connections up to 32 and grew 1.69 times from 32 to 64, without a
+  throttling answer, and growing by one would have reached 32 only when the
+  benchmark query was nearly fetched. These numbers are defaults that
+  phase 1 confirms on other hosts (OQ-6).
 - **IO-7.** Connections are kept open and reused. The pool of idle
   connections per host is at least as large as the ceiling of IO-6.
 - **IO-8.** Every request has a name-resolution timeout, a connection timeout
@@ -443,13 +449,21 @@ off at about 4 concurrent downloads.
 - **IO-16.** The proxy settings of the environment (`HTTPS_PROXY`,
   `HTTP_PROXY`, `NO_PROXY`) are honoured, except for the credential endpoints
   of IO-19. Server certificates are checked against the bundled public roots
-  plus the bundle named by `SSL_CERT_FILE` or `AWS_CA_BUNDLE`.
+  plus the bundle named by `SSL_CERT_FILE` or `AWS_CA_BUNDLE` (how: OQ-24).
 - **IO-17.** A read unit that a hierarchy lists and that cannot be fetched
   after the retries of IO-9 fails the run. With the option to allow missing
   units, it is skipped with a warning, and the run report lists every skipped
   unit with the point count its hierarchy gave. A hierarchy page other than
   the root is treated the same way; a missing root is always an error. lasR
   always warns and continues (section 12, V14; OQ-13).
+
+Phase 0 found that several defaults of `ureq` 3.6 work against the
+requirements of this section, and `docs/benchmarks.md` lists them with what
+the engine must set: 3 idle connections kept per host (IO-7); no timeout
+(IO-8); answers decoded as gzip whatever was asked when the `gzip` feature is
+compiled in, a body limit of 10 MB, and `Authorization` dropped on a redirect
+that is followed (IO-15); proxy variables applied to every scheme, read when
+the agent is built, and no `SSL_CERT_FILE` (IO-16).
 
 ### 5.3 S3
 
@@ -639,7 +653,11 @@ off at about 4 concurrent downloads.
 - **IO-42.** The declared bounds of the source are `boundsConforming` when
   present, else `bounds`; its point count is `points`. The hierarchy gives
   point counts but no byte sizes; bytes are estimated from the points and the
-  bytes per point seen so far in the run.
+  bytes per point of the tiles decoded so far at the same octree depth, or at
+  the nearest depth decoded. On the phase 0 benchmark the bytes per point
+  fall from 17 at the root to 6 at the two deepest levels, which hold 84 % of
+  the points: one figure for all depths would be two to three times too high
+  at the start of a run.
 
 ### 5.8 Catalog and VPC
 
@@ -1377,7 +1395,13 @@ Measured so far, on a shared machine (`docs/benchmarks.md`): `laz` decodes at
 1.05 times the speed of LASzip on one thread; loading the benchmark tile into
 columns is 1.51 times as fast as lasR's read on one thread and reaches 29 to
 33 million points per second from 8 to 16 threads; decoding only Z and
-classification is 1.5 to 1.9 times faster per chunk.
+classification is 1.5 to 1.9 times faster per chunk. The remote benchmark
+query (1,592 tiles, 391 MB, 58,636,837 points) took lasR 154.7 s at best on
+this host (branch `parallel-ept-acquisition`, `concurrent_files(16)`) and
+3,662 s at the reference commit, and PDAL 182 s at `requests` 16; the
+phase 0 fetcher, decoding on 16 threads, took 33.3 s at 16 connections and
+11.3 s at 64. Without a shared cache, splitting that query into 4, 16 and
+64 chunks fetches 7, 15 and 46 % more bytes, so QR-4 rests on IO-12.
 
 ### 10.2 Robustness and portability
 
@@ -1551,7 +1575,7 @@ they stay cheap:
 | OQ-3 | Embed an EPSG table (code to WKT) so that `set_crs` with a code can feed COPC and LAS 1.4 writers. The `crs-definitions` crate (CC0) has about 6,000 horizontal definitions and no vertical ones | Phase 5 |
 | OQ-4 | FlatGeobuf: the `flatgeobuf` crate and its dependencies, or a writer of our own without spatial index | Phase 5 |
 | OQ-5 | LAS 1.5 (approved in August 2025: a 393-byte header, formats 6 to 10 only, a new LAZ item version that `laz` supports): read it, and from when? | Phase 1 |
-| OQ-6 | Defaults of the I/O scheduler (IO-6, IO-10, IO-12, IO-14): confirm with the phase 1 benchmark | Phase 1 |
+| OQ-6 | Defaults of the I/O scheduler (IO-6, IO-10, IO-12, IO-14): confirm with the phase 1 benchmark. Phase 0 measured one host and one dataset (`docs/benchmarks.md`): IO-6 now proposes a ceiling of 64 and growth by half; the limits of IO-12 and IO-14 were never approached (peaks of 26 MB kept and 6 MB waiting), and a model of a wider query needs about 100 MB kept; nothing was learned about IO-10 or about halving after throttling, which never occurred. Confirm on a second host and against a server that throttles | Phase 1 |
 | OQ-7 | The split target of EN-12 and the constants of the memory estimates. lasR's best result on a 58-million-point query was about 36 chunks, for a pipeline without buffer | Phase 2 |
 | OQ-8 | Triangulation: a port of lasR's patched delaunator and of its incremental code, or the `spade` crate for both | Phase 3 |
 | OQ-9 | Edge-strip cache so each plain file is decoded once per run (5.9): worth its complexity? | Phase 3 |
@@ -1569,6 +1593,7 @@ they stay cheap:
 | OQ-21 | The `density` of the COPC writer when the key is absent: 128 in IO-64 (the experimental writer of `copc-stack`), 256 for lasR's default writer and `devel`. lasR's builder always writes the key, so only hand-written pipelines see the default. Options: (a) 256, as lasR's default writer; (b) 128, as the writer this engine ports (IO-63). Recommendation: (b), whose density has the meaning of that writer | Phase 5 |
 | OQ-22 | Rasters written one file per chunk. (a) As DM-29 and DM-33 say now: each file has the cells of its own window, as in lasR; a point on a shared chunk edge counts in two files by grid, and by file it falls in the last row or column of its own file; the mosaic of the files differs from the merged raster on those rows and columns. `rasterize_tags` and `rasterize_per_chunk` equal lasR's files (0 cells differ). (b) Each file is a window of the one grid of the merged raster, in one of two variants. (b1) Each chunk places its own points (DM-23, DM-25) on the merged grid and writes the cells of its window: by grid the mosaic equals the merged raster, but by file at a buffer of 0 a point on the south or east edge of its tile falls south or east of its own window and is in no file. 38 cells of `rasterize_tags` differ from lasR's; on the `bcts` tiles by file at 5 m, a `count` would change 51 cells and leave 83 points in no file. (b2) Each file is a crop of the merged raster: no point is lost and the mosaic equals the merged raster, but a file then depends on its neighbouring chunks, which must be read or finished first. 99 cells of `rasterize_tags` differ from lasR's, and 102 cells of the `bcts` count by file. Recommendation: (a) | Phase 2b (P2b-1) |
 | OQ-23 | Metric names and attributes whose name contains an underscore. lasR splits a metric name at its first underscore, so no such attribute can be used in a metric: every extra-byte attribute of `extrabytes/all_types.las` (`summarise_extrabytes_metrics` pins the error) and any other attribute or alias named that way. lasR also ignores the text that follows the number of a function: it reads `z_above820_5` as `z_above820` and `z_p99_junk` as `z_p99` (both run in the reference image). Options: (a) as lasR, which FX-10 states now; (b) split at the last underscore and refuse text after the number: every attribute can be used, and the names lasR accepts by ignoring their tail become errors. Recommendation: (b), with a deviation row and a corpus case for each side | Phase 2a |
+| OQ-24 | How server certificates are checked against the bundled roots plus `SSL_CERT_FILE` or `AWS_CA_BUNDLE` (IO-16). `ureq` takes extra roots only as a list that replaces the bundled ones, and the roots its `rustls` feature bundles (`webpki-roots`) are trust anchors that cannot be turned back into certificates. Options: (a) the `webpki-root-certs` crate, the same roots as certificates, passed together with the user's bundle: one more crate, CDLA-Permissive-2.0 like `webpki-roots`, no native code; (b) an own rustls configuration through `ureq`'s `unversioned` connector API: no new crate, but an API outside `ureq`'s semver promise, and the TLS transport must be rewritten; (c) change IO-16 to the trust store of the system (`ureq`'s `platform-verifier` feature): it binds system libraries on macOS and Windows (QR-11, D5), fails on Linux without a certificate store, and reads `AWS_CA_BUNDLE` nowhere. With (a) or (b) the binaries embed roots under CDLA-Permissive-2.0 and must ship its text, which D13 allows. Recommendation: (a) | Phase 1 |
 
 ## 15. References
 
@@ -1767,3 +1792,10 @@ A third review made IO-25 apply its check of values to every output format,
 added V48 for an explicit version without `pdrf`, and corrected V21, V39,
 V47, DM-31, ST-4, OQ-20 and OQ-22. OQ-23 asks whether a metric name should
 be split at its last underscore.
+
+The remote measurements of phase 0 (P0-6) confirmed D11, raised the ceiling
+of IO-6 to 64 with growth by half, made the byte estimate of IO-42 per
+octree depth, corrected the opening of section 5.2, which had misread lasR's
+benchmark, added a note on the defaults of the HTTP client, and added OQ-24
+on the trusted roots. D13 records that the owner accepts the license of the
+bundled root certificates.

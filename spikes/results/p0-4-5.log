@@ -1,16 +1,16 @@
-== setup at 2026-12-11T15:29:40+04:00
+== setup at 2026-12-11T11:29:40+00:00
 COMMIT d0c87d6eadba9dee37f8a57ee8e54e720bc06f38 dirty=0
 CPU  Intel(R) Core(TM) i9-14900K online=0-3,6-31
 SYSTEM Linux 7.0.0-44-generic memory_kb=65525392
 RUST rustc 1.100.1 (20ddd0171 2026-11-25)
 LAZ version = "0.14.0"
 R R version 4.3.3 (2024-02-29)
-LASR 0.23.0 in /home/alex/projects/lasr-rs-data/ref/rlib
+LASR 0.23.0 in $LASR_RS_DATA/ref/rlib
 LASTOOLS LAStools laszip (by info@rapidlasso.de) version 260326
 DATA 67f01dbd10aaf92f88b7c905e021e7c75fbc5192dbc7d7505109ddcf7718b60c  /dev/shm/lasr-rs-bench/input.laz
 REFERENCE /dev/shm/lasr-rs-bench/input.las written by las2las64
-== checks threads=16 cpus=0-15 at 2026-12-11T15:30:02+04:00
-    15:30:02 up 1 day,  3:51,  3 users,  load average: 9.07, 10.51, 10.66
+== checks threads=16 cpus=0-15 at 2026-12-11T11:30:02+00:00
+    load average: 9.07, 10.51, 10.66
    busy before: 0:89% 1:6% 2:3% 3:92% 6:90% 7:5% 8:3% 9:94% 10:41% 11:58% 12:38% 13:60% 14:0% 15:99% 
 SELFTEST a decoder that does nothing is stopped by the checks
 File processing options:
@@ -273,8 +273,8 @@ PDAL-STATS-BEGIN
   }
 }
 PDAL-STATS-END
-== P0-4 laz threads=1 cpus=0 at 2026-12-11T15:32:50+04:00
-    15:32:50 up 1 day,  3:54,  3 users,  load average: 12.20, 11.12, 10.86
+== P0-4 laz threads=1 cpus=0 at 2026-12-11T11:32:50+00:00
+    load average: 12.20, 11.12, 10.86
    busy before: 0:84% 1:1% 2:89% 3:0% 6:36% 7:62% 8:92% 9:0% 10:86% 11:0% 12:85% 13:0% 14:99% 15:0% 
 FILE /dev/shm/lasr-rs-bench/input.laz bytes=228213464 points=45243335 format=6 record=30 chunks=905 chunk_size=50000 variable=false
 REFERENCE source=/dev/shm/lasr-rs-bench/input.las records_digest=632262181c72e2b9 decoded_digest=0819eab12f623ea5 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
@@ -294,14 +294,14 @@ RATIO decode-load-zc/decode-seq-zc threads=1 median=1.046 min=0.976 max=1.133 ro
 RATIO decode-seq-all/decode-seq-zc threads=1 median=1.534 min=1.492 max=1.584 rounds=[1.4973 1.5200 1.5749 1.5343 1.5499 1.4924 1.5840]
 RATIO decode-chunks-all/decode-chunks-zc threads=1 median=1.559 min=1.498 max=1.797 rounds=[1.5739 1.5434 1.5848 1.5592 1.4983 1.7975 1.5548]
 RATIO decode-load-all/decode-load-zc threads=1 median=1.562 min=1.533 max=1.616 rounds=[1.5673 1.6158 1.5616 1.5552 1.5331 1.5505 1.5985]
-== P0-4 lasR threads=1 cpus=0 at 2026-12-11T15:42:01+04:00
-    15:42:01 up 1 day,  4:03,  3 users,  load average: 9.25, 10.21, 10.59
+== P0-4 lasR threads=1 cpus=0 at 2026-12-11T11:42:01+00:00
+    load average: 9.25, 10.21, 10.59
    busy before: 0:99% 1:1% 2:52% 3:24% 6:99% 7:0% 8:60% 9:22% 10:99% 11:0% 12:99% 13:0% 14:99% 15:0% 
 RESULT lasr-read threads=1 median_s=20.9880 best_s=16.2220 median_mpts=2.16 best_mpts=2.79 cpu_s=16.2200 cpu_mpts=2.79 wait_s=5.2052 main_cpu_s=16.2639 runs=[21.4180 21.5020 20.9880 21.7830 16.3770 16.2220 16.9900]
 RESULT lasr-stream threads=1 median_s=20.0910 best_s=15.6220 median_mpts=2.25 best_mpts=2.90 cpu_s=15.6170 cpu_mpts=2.90 wait_s=4.9833 main_cpu_s=15.6654 runs=[20.0910 20.6460 20.3020 20.8380 16.4080 15.6220 16.1880]
 RESULT lasr-summarise threads=1 median_s=26.9960 best_s=21.1090 median_mpts=1.68 best_mpts=2.14 cpu_s=21.0840 cpu_mpts=2.15 wait_s=5.4500 main_cpu_s=21.1267 runs=[27.7690 27.4930 27.1010 26.9960 21.2400 21.1090 21.5430]
-== P0-4 laz threads=4 cpus=0,2,6,8 at 2026-12-11T15:50:34+04:00
-    15:50:34 up 1 day,  4:12,  3 users,  load average: 10.75, 9.69, 10.08
+== P0-4 laz threads=4 cpus=0,2,6,8 at 2026-12-11T11:50:34+00:00
+    load average: 10.75, 9.69, 10.08
    busy before: 0:64% 1:22% 2:98% 3:0% 6:89% 7:0% 8:99% 9:0% 10:99% 11:0% 12:0% 13:99% 14:11% 15:84% 
 FILE /dev/shm/lasr-rs-bench/input.laz bytes=228213464 points=45243335 format=6 record=30 chunks=905 chunk_size=50000 variable=false
 REFERENCE source=/dev/shm/lasr-rs-bench/input.las records_digest=632262181c72e2b9 decoded_digest=0819eab12f623ea5 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
@@ -316,14 +316,14 @@ RATIO decode-load-all/decode-chunks-all threads=4 median=0.936 min=0.820 max=1.0
 RATIO decode-load-zc/decode-chunks-zc threads=4 median=1.029 min=0.742 max=1.346 rounds=[0.9984 0.9501 1.0316 1.0285 1.3463 0.7421 1.1079]
 RATIO decode-chunks-all/decode-chunks-zc threads=4 median=1.636 min=1.385 max=1.971 rounds=[1.8131 1.4924 1.7156 1.5701 1.9714 1.3845 1.6361]
 RATIO decode-load-all/decode-load-zc threads=4 median=1.569 min=1.201 max=1.909 rounds=[1.5979 1.4695 1.5424 1.5847 1.2011 1.9085 1.5689]
-== P0-4 lasR threads=4 cpus=0,2,6,8 at 2026-12-11T15:52:12+04:00
-    15:52:12 up 1 day,  4:13,  3 users,  load average: 11.77, 10.26, 10.24
+== P0-4 lasR threads=4 cpus=0,2,6,8 at 2026-12-11T11:52:12+00:00
+    load average: 11.77, 10.26, 10.24
    busy before: 0:91% 1:1% 2:25% 3:3% 6:88% 7:0% 8:19% 9:0% 10:11% 11:9% 12:81% 13:0% 14:26% 15:0% 
 RESULT lasr-read threads=4 median_s=4.2680 best_s=3.9450 median_mpts=10.60 best_mpts=11.47 cpu_s=15.3250 cpu_mpts=2.95 wait_s=1.3285 main_cpu_s=1.9447 runs=[4.1200 4.4510 5.5790 4.2680 3.9450 4.0220 4.8580]
 RESULT lasr-stream threads=4 median_s=4.2880 best_s=3.5830 median_mpts=10.55 best_mpts=12.63 cpu_s=14.7120 cpu_mpts=3.08 wait_s=0.8808 main_cpu_s=1.2602 runs=[3.6640 4.4640 5.0500 4.2880 3.5830 4.6300 3.8650]
 RESULT lasr-summarise threads=4 median_s=6.0770 best_s=5.5240 median_mpts=7.45 best_mpts=8.19 cpu_s=17.8070 cpu_mpts=2.54 wait_s=1.3961 main_cpu_s=4.4285 runs=[6.3320 7.7960 6.1340 5.6270 5.5240 6.0770 5.9190]
-== P0-4 laz threads=8 cpus=0-2,6,8,10,12,14 at 2026-12-11T15:54:15+04:00
-    15:54:15 up 1 day,  4:15,  3 users,  load average: 9.74, 10.30, 10.26
+== P0-4 laz threads=8 cpus=0-2,6,8,10,12,14 at 2026-12-11T11:54:15+00:00
+    load average: 9.74, 10.30, 10.26
    busy before: 0:0% 1:23% 2:22% 3:0% 6:95% 7:0% 8:27% 9:0% 10:0% 11:23% 12:0% 13:23% 14:1% 15:23% 
 FILE /dev/shm/lasr-rs-bench/input.laz bytes=228213464 points=45243335 format=6 record=30 chunks=905 chunk_size=50000 variable=false
 REFERENCE source=/dev/shm/lasr-rs-bench/input.las records_digest=632262181c72e2b9 decoded_digest=0819eab12f623ea5 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
@@ -338,14 +338,14 @@ RATIO decode-load-all/decode-chunks-all threads=8 median=1.120 min=1.016 max=1.2
 RATIO decode-load-zc/decode-chunks-zc threads=8 median=0.963 min=0.898 max=1.011 rounds=[0.9846 0.9161 0.9431 1.0015 0.8979 1.0111 0.9635]
 RATIO decode-chunks-all/decode-chunks-zc threads=8 median=1.481 min=1.397 max=1.572 rounds=[1.5716 1.3980 1.4814 1.5351 1.3971 1.4061 1.5331]
 RATIO decode-load-all/decode-load-zc threads=8 median=1.717 min=1.550 max=1.897 rounds=[1.6999 1.5504 1.7601 1.7170 1.8966 1.7376 1.7013]
-== P0-4 lasR threads=8 cpus=0-2,6,8,10,12,14 at 2026-12-11T15:55:03+04:00
-    15:55:03 up 1 day,  4:16,  3 users,  load average: 9.80, 10.24, 10.25
+== P0-4 lasR threads=8 cpus=0-2,6,8,10,12,14 at 2026-12-11T11:55:03+00:00
+    load average: 9.80, 10.24, 10.25
    busy before: 0:27% 1:0% 2:29% 3:0% 6:3% 7:96% 8:22% 9:0% 10:2% 11:23% 12:3% 13:23% 14:0% 15:22% 
 RESULT lasr-read threads=8 median_s=3.3130 best_s=2.5300 median_mpts=13.66 best_mpts=17.88 cpu_s=18.4640 cpu_mpts=2.45 wait_s=0.7097 main_cpu_s=2.3276 runs=[2.5300 2.6280 2.6570 3.6730 3.7590 3.4000 3.3130]
 RESULT lasr-stream threads=8 median_s=2.3610 best_s=2.0710 median_mpts=19.16 best_mpts=21.85 cpu_s=16.8550 cpu_mpts=2.68 wait_s=0.4065 main_cpu_s=1.4767 runs=[2.0820 2.0730 2.0710 2.8980 3.5430 2.4390 2.3610]
 RESULT lasr-summarise threads=8 median_s=5.0280 best_s=4.5490 median_mpts=9.00 best_mpts=9.95 cpu_s=19.0910 cpu_mpts=2.37 wait_s=0.3232 main_cpu_s=4.6343 runs=[4.5490 4.5600 4.8160 7.2630 6.9370 5.6130 5.0280]
-== P0-4 laz threads=16 cpus=0-15 at 2026-12-11T15:56:34+04:00
-    15:56:34 up 1 day,  4:18,  3 users,  load average: 10.82, 10.36, 10.28
+== P0-4 laz threads=16 cpus=0-15 at 2026-12-11T11:56:34+00:00
+    load average: 10.82, 10.36, 10.28
    busy before: 0:55% 1:11% 2:19% 3:21% 6:95% 7:26% 8:14% 9:25% 10:39% 11:0% 12:35% 13:0% 14:81% 15:0% 
 FILE /dev/shm/lasr-rs-bench/input.laz bytes=228213464 points=45243335 format=6 record=30 chunks=905 chunk_size=50000 variable=false
 REFERENCE source=/dev/shm/lasr-rs-bench/input.las records_digest=632262181c72e2b9 decoded_digest=0819eab12f623ea5 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
@@ -360,8 +360,8 @@ RATIO decode-load-all/decode-chunks-all threads=16 median=0.937 min=0.857 max=1.
 RATIO decode-load-zc/decode-chunks-zc threads=16 median=1.132 min=0.990 max=1.279 rounds=[0.9903 1.2790 1.1846 0.9910 1.1089 1.1319 1.2687]
 RATIO decode-chunks-all/decode-chunks-zc threads=16 median=1.878 min=1.693 max=2.034 rounds=[1.8576 2.0345 1.9752 1.7155 1.9132 1.6930 1.8775]
 RATIO decode-load-all/decode-load-zc threads=16 median=1.562 min=1.423 max=1.669 rounds=[1.6072 1.4721 1.5623 1.5962 1.6687 1.5481 1.4233]
-== P0-4 lasR threads=16 cpus=0-15 at 2026-12-11T15:57:18+04:00
-    15:57:18 up 1 day,  4:18,  3 users,  load average: 14.37, 11.43, 10.65
+== P0-4 lasR threads=16 cpus=0-15 at 2026-12-11T11:57:18+00:00
+    load average: 14.37, 11.43, 10.65
    busy before: 0:47% 1:40% 2:21% 3:0% 6:99% 7:0% 8:26% 9:45% 10:6% 11:20% 12:20% 13:0% 14:0% 15:99% 
 [38;5;208mWARNING: Number of cores requested 16 but only 14 available
 [0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
@@ -393,8 +393,8 @@ RATIO decode-load-all/decode-load-zc threads=16 median=1.562 min=1.423 max=1.669
 [0mRESULT lasr-read threads=16 median_s=2.6820 best_s=2.3580 median_mpts=16.87 best_mpts=19.19 cpu_s=21.6850 cpu_mpts=2.09 wait_s=0.1507 main_cpu_s=2.4032 runs=[2.6740 2.7660 2.7790 2.6760 2.3580 2.6820 2.7310]
 RESULT lasr-stream threads=16 median_s=2.0680 best_s=2.0230 median_mpts=21.88 best_mpts=22.36 cpu_s=20.7730 cpu_mpts=2.18 wait_s=0.3368 main_cpu_s=1.5684 runs=[2.0680 2.3170 2.0960 2.1190 2.0430 2.0490 2.0230]
 RESULT lasr-summarise threads=16 median_s=5.0300 best_s=4.8350 median_mpts=8.99 best_mpts=9.36 cpu_s=20.7520 cpu_mpts=2.18 wait_s=0.0115 main_cpu_s=5.0103 runs=[5.1430 5.3870 4.9420 5.0300 4.8350 4.9550 5.0780]
-== P0-4 laz, one thread per online CPU threads=14 cpus=0-15 at 2026-12-11T15:58:41+04:00
-    15:58:41 up 1 day,  4:20,  3 users,  load average: 10.99, 11.14, 10.62
+== P0-4 laz, one thread per online CPU threads=14 cpus=0-15 at 2026-12-11T11:58:41+00:00
+    load average: 10.99, 11.14, 10.62
    busy before: 0:23% 1:0% 2:0% 3:24% 6:99% 7:0% 8:16% 9:0% 10:19% 11:0% 12:0% 13:99% 14:15% 15:0% 
 FILE /dev/shm/lasr-rs-bench/input.laz bytes=228213464 points=45243335 format=6 record=30 chunks=905 chunk_size=50000 variable=false
 REFERENCE source=/dev/shm/lasr-rs-bench/input.las records_digest=632262181c72e2b9 decoded_digest=0819eab12f623ea5 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
@@ -409,8 +409,8 @@ RATIO decode-load-all/decode-chunks-all threads=14 median=1.000 min=0.885 max=1.
 RATIO decode-load-zc/decode-chunks-zc threads=14 median=1.079 min=0.758 max=1.305 rounds=[1.3052 1.2344 0.7581 1.0103 1.0559 1.1371 1.0790]
 RATIO decode-chunks-all/decode-chunks-zc threads=14 median=1.667 min=1.561 max=2.222 rounds=[1.5609 1.6262 1.6667 2.2217 1.8744 1.6104 1.7976]
 RATIO decode-load-all/decode-load-zc threads=14 median=1.854 min=1.196 max=2.005 rounds=[1.1958 1.5014 2.0055 1.9455 1.8698 1.8537 1.5232]
-== P0-4 paired rounds threads=1 cpus=0 at 2026-12-11T15:59:25+04:00
-    15:59:25 up 1 day,  4:20,  3 users,  load average: 13.15, 11.68, 10.83
+== P0-4 paired rounds threads=1 cpus=0 at 2026-12-11T11:59:25+00:00
+    load average: 13.15, 11.68, 10.83
    busy before: 0:21% 1:0% 2:0% 3:0% 6:0% 7:99% 8:48% 9:0% 10:44% 11:0% 12:19% 13:1% 14:15% 15:0% 
 ROUND 1 RESULT decode-seq-all threads=1 median_s=9.3566 best_s=9.3566 median_mpts=4.84 best_mpts=4.84 cpu_s=9.3548 cpu_mpts=4.84 wait_s=0.0011 untimed=0 checked=1 runs=[9.3566]
 ROUND 1 RESULT decode-load-all threads=1 median_s=9.6983 best_s=9.6983 median_mpts=4.67 best_mpts=4.67 cpu_s=9.6974 cpu_mpts=4.67 wait_s=0.0047 untimed=0 checked=1 runs=[9.6983]
@@ -447,8 +447,8 @@ ROUND 7 RESULT decode-load-all threads=1 median_s=10.5313 best_s=10.5313 median_
 ROUND 7 RESULT lasr-read threads=1 median_s=14.2650 best_s=14.2650 median_mpts=3.17 best_mpts=3.17 cpu_s=14.2610 cpu_mpts=3.17 wait_s=0.0021 main_cpu_s=14.3002 runs=[14.2650]
 ROUND 7 RESULT lasr-stream threads=1 median_s=13.5520 best_s=13.5520 median_mpts=3.34 best_mpts=3.34 cpu_s=13.5310 cpu_mpts=3.34 wait_s=0.0215 main_cpu_s=13.5695 runs=[13.5520]
 ROUND 7 RESULT laszip-dry threads=1 median_s=9.94545 process_s=9.94 user_s=9.92 sys_s=0.02
-== P0-4 laz, release-lto profile threads=1 cpus=0 at 2026-12-11T16:07:02+04:00
-    16:07:02 up 1 day,  4:28,  3 users,  load average: 4.23, 6.12, 8.44
+== P0-4 laz, release-lto profile threads=1 cpus=0 at 2026-12-11T12:07:02+00:00
+    load average: 4.23, 6.12, 8.44
    busy before: 0:99% 1:0% 2:92% 3:0% 6:0% 7:99% 8:78% 9:15% 10:94% 11:0% 12:2% 13:91% 14:96% 15:0% 
 FILE /dev/shm/lasr-rs-bench/input.laz bytes=228213464 points=45243335 format=6 record=30 chunks=905 chunk_size=50000 variable=false
 REFERENCE source=/dev/shm/lasr-rs-bench/input.las records_digest=632262181c72e2b9 decoded_digest=0819eab12f623ea5 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
@@ -459,8 +459,8 @@ RESULT decode-load-all threads=1 median_s=9.4766 best_s=9.4148 median_mpts=4.77 
 FREE decode-load-all threads=1 median_s=0.0618 runs=7
 RATIO decode-chunks-all/decode-seq-all threads=1 median=0.996 min=0.975 max=1.000 rounds=[0.9964 0.9749 0.9758 0.9931 0.9977 1.0005 0.9980]
 RATIO decode-load-all/decode-seq-all threads=1 median=1.040 min=1.019 max=1.055 rounds=[1.0453 1.0218 1.0404 1.0186 1.0394 1.0439 1.0549]
-== P0-4 LAStools laszip -dry threads=1 cpus=0 at 2026-12-11T16:10:53+04:00
-    16:10:53 up 1 day,  4:32,  3 users,  load average: 4.35, 5.44, 7.67
+== P0-4 LAStools laszip -dry threads=1 cpus=0 at 2026-12-11T12:10:53+00:00
+    load average: 4.35, 5.44, 7.67
    busy before: 0:10% 1:0% 2:0% 3:22% 6:0% 7:99% 8:32% 9:0% 10:0% 11:21% 12:26% 13:0% 14:66% 15:0% 
 RESULT laszip-dry threads=1 median_s=9.72868 process_s=9.73 user_s=9.70 sys_s=0.02
 RESULT laszip-dry threads=1 median_s=9.71385 process_s=9.71 user_s=9.68 sys_s=0.02
@@ -469,8 +469,8 @@ RESULT laszip-dry threads=1 median_s=9.6529 process_s=9.65 user_s=9.63 sys_s=0.0
 RESULT laszip-dry threads=1 median_s=9.71569 process_s=9.73 user_s=9.68 sys_s=0.02
 RESULT laszip-dry threads=1 median_s=9.65644 process_s=9.65 user_s=9.62 sys_s=0.02
 RESULT laszip-dry threads=1 median_s=9.71208 process_s=9.71 user_s=9.68 sys_s=0.02
-== P0-4 single-chunk decoders threads=1 cpus=0 at 2026-12-11T16:12:02+04:00
-    16:12:02 up 1 day,  4:33,  3 users,  load average: 3.56, 4.92, 7.32
+== P0-4 single-chunk decoders threads=1 cpus=0 at 2026-12-11T12:12:02+00:00
+    load average: 3.56, 4.92, 7.32
    busy before: 0:32% 1:0% 2:5% 3:23% 6:89% 7:10% 8:34% 9:2% 10:5% 11:23% 12:1% 13:22% 14:2% 15:23% 
 FILE /dev/shm/lasr-rs-bench/input.laz bytes=228213464 points=45243335 format=6 record=30 chunks=905 chunk_size=50000 variable=false
 REFERENCE source=/dev/shm/lasr-rs-bench/input.las records_digest=632262181c72e2b9 decoded_digest=0819eab12f623ea5 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
@@ -488,8 +488,8 @@ RATIO decode-directloop-zc/decode-chunks-zc threads=1 median=0.994 min=0.966 max
 RATIO decode-chunks-all/decode-chunks-zc threads=1 median=1.534 min=1.496 max=1.573 rounds=[1.5261 1.5678 1.5338 1.5735 1.5473 1.5196 1.4960]
 RATIO decode-direct-all/decode-direct-zc threads=1 median=1.556 min=1.467 max=1.572 rounds=[1.5561 1.5607 1.5442 1.5561 1.5307 1.5724 1.4667]
 RATIO decode-directloop-all/decode-directloop-zc threads=1 median=1.556 min=1.424 max=1.652 rounds=[1.5455 1.5622 1.6515 1.5560 1.5396 1.5741 1.4238]
-== P0-4 single-chunk decoders threads=16 cpus=0-15 at 2026-12-11T16:18:23+04:00
-    16:18:23 up 1 day,  4:39,  3 users,  load average: 5.51, 4.90, 6.50
+== P0-4 single-chunk decoders threads=16 cpus=0-15 at 2026-12-11T12:18:23+00:00
+    load average: 5.51, 4.90, 6.50
    busy before: 0:96% 1:0% 2:99% 3:0% 6:99% 7:0% 8:93% 9:2% 10:0% 11:99% 12:99% 13:0% 14:93% 15:0% 
 FILE /dev/shm/lasr-rs-bench/input.laz bytes=228213464 points=45243335 format=6 record=30 chunks=905 chunk_size=50000 variable=false
 REFERENCE source=/dev/shm/lasr-rs-bench/input.las records_digest=632262181c72e2b9 decoded_digest=0819eab12f623ea5 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
@@ -502,8 +502,8 @@ RATIO decode-direct-all/decode-chunks-all threads=16 median=0.949 min=0.840 max=
 RATIO decode-direct-zc/decode-chunks-zc threads=16 median=1.025 min=0.772 max=1.291 rounds=[1.0247 1.2914 1.1433 0.9265 0.7721 0.9940 1.0565]
 RATIO decode-chunks-all/decode-chunks-zc threads=16 median=1.683 min=1.253 max=1.990 rounds=[1.5947 1.8022 1.5209 1.6829 1.2528 1.7998 1.9901]
 RATIO decode-direct-all/decode-direct-zc threads=16 median=1.583 min=1.259 max=1.837 rounds=[1.4775 1.2589 1.3411 1.8368 1.6362 1.6791 1.5828]
-== P0-5 round 1, target/release threads=1 cpus=0 at 2026-12-11T16:19:07+04:00
-    16:19:07 up 1 day,  4:40,  3 users,  load average: 13.44, 7.09, 7.17
+== P0-5 round 1, target/release threads=1 cpus=0 at 2026-12-11T12:19:07+00:00
+    load average: 13.44, 7.09, 7.17
    busy before: 0:22% 1:0% 2:23% 3:0% 6:96% 7:0% 8:23% 9:7% 10:33% 11:0% 12:22% 13:8% 14:23% 15:2% 
 CHECKSUM layout records_digest=632262181c72e2b9 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
 RESULT unpack-format6 threads=1 median_s=0.1553 best_s=0.1551 median_mpts=291.42 best_mpts=291.62 cpu_s=0.1561 cpu_mpts=289.81 wait_s=0.0032 untimed=1 checked=8 runs=[0.1619 0.1637 0.1601 0.1552 0.1553 0.1551 0.1552]
@@ -543,8 +543,8 @@ BYTES columns-i32-pruned format6=16 format7=16 xyz_class=13
 BYTES columns-f64 format6=44 format7=50 xyz_class=25
 BYTES lasr-packed format6=35 format7=41 xyz_class=35
 BYTES las-records format6=30 format7=36 xyz_class=30
-== P0-5 round 1, target/x86-64-v3/release threads=1 cpus=0 at 2026-12-11T16:19:52+04:00
-    16:19:52 up 1 day,  4:41,  3 users,  load average: 9.10, 6.81, 7.07
+== P0-5 round 1, target/x86-64-v3/release threads=1 cpus=0 at 2026-12-11T12:19:52+00:00
+    load average: 9.10, 6.81, 7.07
    busy before: 0:0% 1:0% 2:0% 3:0% 6:99% 7:0% 8:0% 9:0% 10:0% 11:0% 12:1% 13:0% 14:0% 15:0% 
 CHECKSUM layout records_digest=632262181c72e2b9 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
 RESULT unpack-format6 threads=1 median_s=0.1054 best_s=0.0994 median_mpts=429.28 best_mpts=455.26 cpu_s=0.1059 cpu_mpts=427.10 wait_s=0.0036 untimed=1 checked=8 runs=[0.1077 0.1077 0.1027 0.1054 0.1089 0.0994 0.1050]
@@ -584,8 +584,8 @@ BYTES columns-i32-pruned format6=16 format7=16 xyz_class=13
 BYTES columns-f64 format6=44 format7=50 xyz_class=25
 BYTES lasr-packed format6=35 format7=41 xyz_class=35
 BYTES las-records format6=30 format7=36 xyz_class=30
-== P0-5 round 1, target/release threads=16 cpus=0-15 at 2026-12-11T16:20:31+04:00
-    16:20:31 up 1 day,  4:42,  3 users,  load average: 9.87, 7.29, 7.22
+== P0-5 round 1, target/release threads=16 cpus=0-15 at 2026-12-11T12:20:31+00:00
+    load average: 9.87, 7.29, 7.22
    busy before: 0:2% 1:24% 2:99% 3:0% 6:0% 7:99% 8:73% 9:0% 10:8% 11:8% 12:62% 13:0% 14:23% 15:0% 
 CHECKSUM layout records_digest=632262181c72e2b9 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
 RESULT unpack-format6 threads=16 median_s=0.0531 best_s=0.0525 median_mpts=852.05 best_mpts=862.02 cpu_s=0.6288 cpu_mpts=71.95 wait_s=0.2101 untimed=1 checked=8 runs=[0.0532 0.0530 0.0545 0.0529 0.0525 0.0538 0.0531]
@@ -625,8 +625,8 @@ BYTES columns-i32-pruned format6=16 format7=16 xyz_class=13
 BYTES columns-f64 format6=44 format7=50 xyz_class=25
 BYTES lasr-packed format6=35 format7=41 xyz_class=35
 BYTES las-records format6=30 format7=36 xyz_class=30
-== P0-5 round 1, target/x86-64-v3/release threads=16 cpus=0-15 at 2026-12-11T16:20:47+04:00
-    16:20:47 up 1 day,  4:42,  3 users,  load average: 9.97, 7.43, 7.27
+== P0-5 round 1, target/x86-64-v3/release threads=16 cpus=0-15 at 2026-12-11T12:20:47+00:00
+    load average: 9.97, 7.43, 7.27
    busy before: 0:17% 1:0% 2:27% 3:0% 6:0% 7:99% 8:19% 9:6% 10:10% 11:20% 12:15% 13:6% 14:11% 15:77% 
 CHECKSUM layout records_digest=632262181c72e2b9 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
 RESULT unpack-format6 threads=16 median_s=0.0533 best_s=0.0529 median_mpts=848.98 best_mpts=855.33 cpu_s=0.6312 cpu_mpts=71.67 wait_s=0.2098 untimed=1 checked=8 runs=[0.0529 0.0530 0.0534 0.0534 0.0533 0.0534 0.0533]
@@ -666,8 +666,8 @@ BYTES columns-i32-pruned format6=16 format7=16 xyz_class=13
 BYTES columns-f64 format6=44 format7=50 xyz_class=25
 BYTES lasr-packed format6=35 format7=41 xyz_class=35
 BYTES las-records format6=30 format7=36 xyz_class=30
-== P0-5 round 2, target/release threads=1 cpus=0 at 2026-12-11T16:21:01+04:00
-    16:21:01 up 1 day,  4:42,  3 users,  load average: 10.94, 7.77, 7.38
+== P0-5 round 2, target/release threads=1 cpus=0 at 2026-12-11T12:21:01+00:00
+    load average: 10.94, 7.77, 7.38
    busy before: 0:23% 1:0% 2:0% 3:99% 6:56% 7:0% 8:29% 9:0% 10:18% 11:0% 12:22% 13:0% 14:24% 15:7% 
 CHECKSUM layout records_digest=632262181c72e2b9 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
 RESULT unpack-format6 threads=1 median_s=0.1562 best_s=0.1553 median_mpts=289.63 best_mpts=291.29 cpu_s=0.1567 cpu_mpts=288.64 wait_s=0.0031 untimed=1 checked=8 runs=[0.1553 0.1564 0.1559 0.1565 0.1598 0.1562 0.1556]
@@ -707,8 +707,8 @@ BYTES columns-i32-pruned format6=16 format7=16 xyz_class=13
 BYTES columns-f64 format6=44 format7=50 xyz_class=25
 BYTES lasr-packed format6=35 format7=41 xyz_class=35
 BYTES las-records format6=30 format7=36 xyz_class=30
-== P0-5 round 2, target/x86-64-v3/release threads=1 cpus=0 at 2026-12-11T16:21:46+04:00
-    16:21:46 up 1 day,  4:43,  3 users,  load average: 6.85, 7.13, 7.18
+== P0-5 round 2, target/x86-64-v3/release threads=1 cpus=0 at 2026-12-11T12:21:46+00:00
+    load average: 6.85, 7.13, 7.18
    busy before: 0:7% 1:0% 2:24% 3:0% 6:79% 7:20% 8:34% 9:0% 10:41% 11:0% 12:33% 13:0% 14:26% 15:0% 
 CHECKSUM layout records_digest=632262181c72e2b9 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
 RESULT unpack-format6 threads=1 median_s=0.0941 best_s=0.0919 median_mpts=480.91 best_mpts=492.09 cpu_s=0.0942 cpu_mpts=480.39 wait_s=0.0030 untimed=1 checked=8 runs=[0.0953 0.1006 0.0941 0.0923 0.0944 0.0922 0.0919]
@@ -748,8 +748,8 @@ BYTES columns-i32-pruned format6=16 format7=16 xyz_class=13
 BYTES columns-f64 format6=44 format7=50 xyz_class=25
 BYTES lasr-packed format6=35 format7=41 xyz_class=35
 BYTES las-records format6=30 format7=36 xyz_class=30
-== P0-5 round 2, target/release threads=16 cpus=0-15 at 2026-12-11T16:22:23+04:00
-    16:22:23 up 1 day,  4:43,  3 users,  load average: 5.50, 6.75, 7.05
+== P0-5 round 2, target/release threads=16 cpus=0-15 at 2026-12-11T12:22:23+00:00
+    load average: 5.50, 6.75, 7.05
    busy before: 0:21% 1:0% 2:9% 3:14% 6:99% 7:0% 8:0% 9:23% 10:23% 11:0% 12:99% 13:0% 14:25% 15:0% 
 CHECKSUM layout records_digest=632262181c72e2b9 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
 RESULT unpack-format6 threads=16 median_s=0.0526 best_s=0.0521 median_mpts=860.52 best_mpts=868.80 cpu_s=0.6355 cpu_mpts=71.20 wait_s=0.2082 untimed=1 checked=8 runs=[0.0527 0.0526 0.0525 0.0535 0.0533 0.0523 0.0521]
@@ -789,8 +789,8 @@ BYTES columns-i32-pruned format6=16 format7=16 xyz_class=13
 BYTES columns-f64 format6=44 format7=50 xyz_class=25
 BYTES lasr-packed format6=35 format7=41 xyz_class=35
 BYTES las-records format6=30 format7=36 xyz_class=30
-== P0-5 round 2, target/x86-64-v3/release threads=16 cpus=0-15 at 2026-12-11T16:22:38+04:00
-    16:22:38 up 1 day,  4:44,  3 users,  load average: 4.80, 6.53, 6.98
+== P0-5 round 2, target/x86-64-v3/release threads=16 cpus=0-15 at 2026-12-11T12:22:38+00:00
+    load average: 4.80, 6.53, 6.98
    busy before: 0:0% 1:22% 2:1% 3:24% 6:97% 7:0% 8:22% 9:0% 10:22% 11:0% 12:20% 13:0% 14:0% 15:22% 
 CHECKSUM layout records_digest=632262181c72e2b9 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
 RESULT unpack-format6 threads=16 median_s=0.0523 best_s=0.0519 median_mpts=865.70 best_mpts=871.44 cpu_s=0.6699 cpu_mpts=67.54 wait_s=0.1550 untimed=1 checked=8 runs=[0.0526 0.0522 0.0522 0.0526 0.0523 0.0519 0.0523]
@@ -830,8 +830,8 @@ BYTES columns-i32-pruned format6=16 format7=16 xyz_class=13
 BYTES columns-f64 format6=44 format7=50 xyz_class=25
 BYTES lasr-packed format6=35 format7=41 xyz_class=35
 BYTES las-records format6=30 format7=36 xyz_class=30
-== P0-5 round 3, target/release threads=1 cpus=0 at 2026-12-11T16:22:52+04:00
-    16:22:52 up 1 day,  4:44,  3 users,  load average: 4.10, 6.29, 6.89
+== P0-5 round 3, target/release threads=1 cpus=0 at 2026-12-11T12:22:52+00:00
+    load average: 4.10, 6.29, 6.89
    busy before: 0:20% 1:0% 2:23% 3:0% 6:0% 7:99% 8:19% 9:0% 10:15% 11:0% 12:14% 13:0% 14:16% 15:0% 
 CHECKSUM layout records_digest=632262181c72e2b9 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
 RESULT unpack-format6 threads=1 median_s=0.1547 best_s=0.1545 median_mpts=292.44 best_mpts=292.81 cpu_s=0.1553 cpu_mpts=291.36 wait_s=0.0034 untimed=1 checked=8 runs=[0.1550 0.1552 0.1550 0.1547 0.1546 0.1545 0.1545]
@@ -871,8 +871,8 @@ BYTES columns-i32-pruned format6=16 format7=16 xyz_class=13
 BYTES columns-f64 format6=44 format7=50 xyz_class=25
 BYTES lasr-packed format6=35 format7=41 xyz_class=35
 BYTES las-records format6=30 format7=36 xyz_class=30
-== P0-5 round 3, target/x86-64-v3/release threads=1 cpus=0 at 2026-12-11T16:23:37+04:00
-    16:23:37 up 1 day,  4:45,  3 users,  load average: 4.25, 6.02, 6.77
+== P0-5 round 3, target/x86-64-v3/release threads=1 cpus=0 at 2026-12-11T12:23:37+00:00
+    load average: 4.25, 6.02, 6.77
    busy before: 0:20% 1:0% 2:18% 3:6% 6:69% 7:30% 8:6% 9:17% 10:0% 11:23% 12:6% 13:17% 14:0% 15:24% 
 CHECKSUM layout records_digest=632262181c72e2b9 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
 RESULT unpack-format6 threads=1 median_s=0.0918 best_s=0.0915 median_mpts=492.95 best_mpts=494.40 cpu_s=0.0922 cpu_mpts=490.67 wait_s=0.0031 untimed=1 checked=8 runs=[0.0918 0.0920 0.0918 0.0915 0.0915 0.0916 0.0919]
@@ -912,8 +912,8 @@ BYTES columns-i32-pruned format6=16 format7=16 xyz_class=13
 BYTES columns-f64 format6=44 format7=50 xyz_class=25
 BYTES lasr-packed format6=35 format7=41 xyz_class=35
 BYTES las-records format6=30 format7=36 xyz_class=30
-== P0-5 round 3, target/release threads=16 cpus=0-15 at 2026-12-11T16:24:14+04:00
-    16:24:14 up 1 day,  4:45,  3 users,  load average: 4.47, 5.89, 6.70
+== P0-5 round 3, target/release threads=16 cpus=0-15 at 2026-12-11T12:24:14+00:00
+    load average: 4.47, 5.89, 6.70
    busy before: 0:25% 1:0% 2:23% 3:0% 6:0% 7:99% 8:1% 9:24% 10:1% 11:24% 12:0% 13:24% 14:0% 15:23% 
 CHECKSUM layout records_digest=632262181c72e2b9 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
 RESULT unpack-format6 threads=16 median_s=0.0524 best_s=0.0523 median_mpts=862.71 best_mpts=864.64 cpu_s=0.6715 cpu_mpts=67.38 wait_s=0.1547 untimed=1 checked=8 runs=[0.0530 0.0525 0.0524 0.0523 0.0526 0.0524 0.0524]
@@ -953,8 +953,8 @@ BYTES columns-i32-pruned format6=16 format7=16 xyz_class=13
 BYTES columns-f64 format6=44 format7=50 xyz_class=25
 BYTES lasr-packed format6=35 format7=41 xyz_class=35
 BYTES las-records format6=30 format7=36 xyz_class=30
-== P0-5 round 3, target/x86-64-v3/release threads=16 cpus=0-15 at 2026-12-11T16:24:29+04:00
-    16:24:29 up 1 day,  4:46,  3 users,  load average: 5.60, 6.06, 6.74
+== P0-5 round 3, target/x86-64-v3/release threads=16 cpus=0-15 at 2026-12-11T12:24:29+00:00
+    load average: 5.60, 6.06, 6.74
    busy before: 0:23% 1:0% 2:26% 3:0% 6:95% 7:0% 8:16% 9:7% 10:4% 11:16% 12:24% 13:0% 14:24% 15:0% 
 CHECKSUM layout records_digest=632262181c72e2b9 points=45243335 sum_x=2275817981736912 sum_y=19809897841194231 sum_z=7626721597876 classes=1:29982925,2:15258972,7:69,18:1369
 RESULT unpack-format6 threads=16 median_s=0.0524 best_s=0.0522 median_mpts=862.74 best_mpts=866.98 cpu_s=0.6702 cpu_mpts=67.51 wait_s=0.1576 untimed=1 checked=8 runs=[0.0524 0.0523 0.0536 0.0536 0.0522 0.0524 0.0537]
@@ -994,5 +994,5 @@ BYTES columns-i32-pruned format6=16 format7=16 xyz_class=13
 BYTES columns-f64 format6=44 format7=50 xyz_class=25
 BYTES lasr-packed format6=35 format7=41 xyz_class=35
 BYTES las-records format6=30 format7=36 xyz_class=30
-== done at 2026-12-11T16:24:42+04:00
+== done at 2026-12-11T12:24:42+00:00
 exit=0
