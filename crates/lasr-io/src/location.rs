@@ -1,8 +1,8 @@
 //! Locations of sources (IO-2), and URLs that keep their query string and
 //! their credentials to the requests (IO-3, IO-4).
 //!
-//! A [`Url`] holds the query string and the user information it was given,
-//! to be sent with every request (IO-3), including those for the URLs
+//! A [`Url`] holds the query string and the user information it was given
+//! and sends them with every request (IO-3), including those for the URLs
 //! derived from it with [`Url::resolve`] (IO-41); its `Display` and `Debug`
 //! print neither (IO-4). Parsing does not depend on the feature `remote`: a
 //! build without network access still recognises a remote location and
@@ -225,6 +225,55 @@ impl Url {
         }
     }
 
+    /// The URL of a redirect's `Location`: absolute, relative to the scheme,
+    /// to the host or to the directory of this URL. It carries its own query
+    /// string, not this URL's. Dot segments are not removed.
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
+    pub(crate) fn redirect(&self, location: &str) -> Result<Self, Error> {
+        if url_scheme(location).is_some() {
+            return Self::parse(location);
+        }
+        let scheme = if self.https { "https:" } else { "http:" };
+        if location.starts_with("//") {
+            return Self::parse(&format!("{scheme}{location}"));
+        }
+        let location = location
+            .split_once('#')
+            .map_or(location, |(before, _)| before);
+        let (path, query) = match location.split_once('?') {
+            Some((path, query)) => (path, Some(query.to_string())),
+            None => (location, None),
+        };
+        let path = if path.starts_with('/') {
+            path.to_string()
+        } else {
+            let directory = self.path.rfind('/').map_or("/", |at| &self.path[..=at]);
+            format!("{directory}{path}")
+        };
+        Ok(Self {
+            path,
+            query,
+            ..self.clone()
+        })
+    }
+
+    /// The URL as it is requested: with user information and query string.
+    /// Never to be printed.
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
+    pub(crate) fn request_uri(&self) -> String {
+        let mut uri = String::from(if self.https { "https://" } else { "http://" });
+        if let Some(userinfo) = &self.userinfo {
+            uri.push_str(userinfo);
+            uri.push('@');
+        }
+        self.push_host_and_path(&mut uri);
+        if let Some(query) = &self.query {
+            uri.push('?');
+            uri.push_str(query);
+        }
+        uri
+    }
+
     fn push_host_and_path(&self, out: &mut String) {
         out.push_str(&self.host);
         if let Some(port) = self.port {
@@ -358,5 +407,20 @@ mod tests {
         assert_eq!(redact("https://h/p@q?x=1"), "https://h/p@q");
         assert_eq!(redact("/vsicurl/ftp://u:secret@h/x"), "/vsicurl/ftp://h/x");
         assert_eq!(redact("plain/path"), "plain/path");
+    }
+
+    #[test]
+    fn redirect_locations_are_resolved_against_the_url() {
+        let base = Url::parse("https://u:p@h:8443/a/b/ept.json?sig=1").unwrap();
+        let cases = [
+            ("http://other/x?y=2", "http://other/x?y=2"),
+            ("//cdn.example/x", "https://cdn.example/x"),
+            ("/root?q", "https://u:p@h:8443/root?q"),
+            ("c.json", "https://u:p@h:8443/a/b/c.json"),
+            ("c.json#frag", "https://u:p@h:8443/a/b/c.json"),
+        ];
+        for (location, expected) in cases {
+            assert_eq!(base.redirect(location).unwrap().request_uri(), expected);
+        }
     }
 }

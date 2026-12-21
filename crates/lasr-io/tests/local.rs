@@ -1,10 +1,11 @@
-//! Local byte sources (IO-1, IO-5).
+//! Local byte sources (IO-1, IO-5) and the opening of locations, with and
+//! without the feature `remote` (AR-4). No network is used.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
 
-use lasr_io::{ByteSource, Error, LocalFile, Location};
+use lasr_io::{ByteSource, ByteSources, Environment, Error, HttpSettings, LocalFile, Location};
 
 /// A file of `length` bytes, byte `i` being `i * 7 % 251`, in a directory of
 /// this test target.
@@ -15,6 +16,10 @@ fn pattern_file(name: &str, length: usize) -> (PathBuf, Vec<u8>) {
     let path = dir.join(name);
     std::fs::write(&path, &bytes).unwrap();
     (path, bytes)
+}
+
+fn sources() -> ByteSources {
+    ByteSources::new(HttpSettings::default(), Environment::default())
 }
 
 #[test]
@@ -56,7 +61,7 @@ fn an_empty_file() {
 #[test]
 fn reads_from_many_threads_at_once() {
     let (path, bytes) = pattern_file("threads.bin", 1 << 20);
-    let file: Arc<dyn ByteSource> = Arc::new(LocalFile::open(path).unwrap());
+    let file: Arc<dyn ByteSource> = sources().open(&Location::Local(path)).unwrap();
     let bytes = Arc::new(bytes);
     let threads: Vec<_> = (0..8u64)
         .map(|t| {
@@ -81,7 +86,7 @@ fn reads_from_many_threads_at_once() {
 #[test]
 fn a_missing_file_is_not_found() {
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("lasr-io-no-such-file.las");
-    let error = LocalFile::open(&path).unwrap_err();
+    let error = sources().open(&Location::Local(path.clone())).unwrap_err();
     assert!(error.is_not_found(), "{error:?}");
     assert_eq!(error.failure(), None);
     let message = error.to_string();
@@ -96,4 +101,58 @@ fn a_directory_is_not_a_file() {
         matches!(error, Error::File { range: None, .. }),
         "{error:?}"
     );
+}
+
+/// Without the feature `remote`, a remote location is an error that says
+/// the build has no network access (AR-4).
+#[cfg(not(feature = "remote"))]
+#[test]
+fn remote_locations_need_the_feature_remote() {
+    for text in [
+        "https://h/x.laz?sig=secret",
+        "/vsicurl/http://h/x.laz",
+        "s3://bucket/x.laz",
+        "/vsis3/bucket/x.laz",
+    ] {
+        let location = Location::parse(text).unwrap();
+        let error = sources().open(&location).unwrap_err();
+        assert!(
+            matches!(error, Error::NoNetwork { .. }),
+            "{text}: {error:?}"
+        );
+        let message = error.to_string();
+        assert!(message.contains("no network access"), "{message}");
+        assert!(message.contains("remote"), "{message}");
+        assert!(!message.contains("secret"), "{message}");
+    }
+}
+
+/// S3 locations are parsed, and opening one is an error until signed
+/// requests are built (P1-6).
+#[cfg(feature = "remote")]
+#[test]
+fn s3_locations_are_not_built_yet() {
+    for text in ["s3://bucket/a/x.laz", "/vsis3/bucket/a/x.laz"] {
+        let location = Location::parse(text).unwrap();
+        let error = sources().open(&location).unwrap_err();
+        assert!(
+            matches!(error, Error::S3NotBuilt { .. }),
+            "{text}: {error:?}"
+        );
+        let message = error.to_string();
+        assert!(message.contains("s3://bucket/a/x.laz"), "{message}");
+        assert!(message.contains("S3 access is not built yet"), "{message}");
+    }
+}
+
+/// A run over local files never makes the HTTP client, so a certificate
+/// bundle that cannot be read does not stop it (IO-16 reads bundles for
+/// remote access only).
+#[test]
+fn local_files_open_whatever_the_bundles() {
+    let (path, bytes) = pattern_file("bundles.bin", 10);
+    let env = Environment::from_pairs([("SSL_CERT_FILE", "/no/such/bundle.pem")]);
+    let sources = ByteSources::new(HttpSettings::default(), env);
+    let file = sources.open(&Location::Local(path)).unwrap();
+    assert_eq!(file.read_all().unwrap(), bytes);
 }

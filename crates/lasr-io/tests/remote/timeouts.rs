@@ -1,0 +1,92 @@
+//! Timeouts (IO-8), with short real timeouts against servers that stall on
+//! purpose. The tests check that a request ends with a timeout, not how long
+//! it took. The name-resolution timeout cannot be provoked without a name
+//! server that stalls: a unit test checks that its setting reaches `ureq`.
+
+use std::time::Duration;
+
+use lasr_io::{ByteSource, Failure, HttpSettings};
+
+use crate::test_server::{Fault, TestServer};
+use crate::{ca_bundle, client_with, object, pattern};
+
+fn short(read: u64, connect: u64) -> HttpSettings {
+    let mut settings = HttpSettings::default();
+    settings.read_timeout = Duration::from_millis(read);
+    settings.connect_timeout = Duration::from_millis(connect);
+    settings
+}
+
+/// A server that takes the request and never answers: the idle read timeout.
+#[test]
+fn a_stalled_connection_times_out() {
+    let server = TestServer::start();
+    server.put("/tile.laz", pattern(1000));
+    server.faults("/tile.laz", [Fault::Stall]);
+    let client = client_with(short(200, 10_000), &[]);
+    let error = object(&client, &server.url("/tile.laz"))
+        .read(0..10)
+        .unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::Timeout), "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("timed out waiting for the answer"),
+        "{error}"
+    );
+}
+
+/// A body that stops coming: the idle read timeout, within the body.
+#[test]
+fn a_body_that_stops_times_out() {
+    let server = TestServer::start();
+    server.put("/tile.laz", pattern(1000));
+    server.faults("/tile.laz", [Fault::StallBody(100), Fault::StallBody(100)]);
+    let client = client_with(short(200, 10_000), &[]);
+    let tile = object(&client, &server.url("/tile.laz"));
+    let error = tile.read(0..1000).unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::Timeout), "{error}");
+    let error = tile.read_all().unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::Timeout), "{error}");
+}
+
+/// A connection whose TLS handshake is never answered: the connection
+/// timeout, which covers the handshake.
+#[test]
+fn a_handshake_that_never_ends_times_out() {
+    let silent = TestServer::start_silent();
+    let client = client_with(short(10_000, 200), &[]);
+    let url = format!("https://{}/tile.laz", silent.addr());
+    let error = object(&client, &url).read(0..10).unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::Timeout), "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("timed out opening the connection"),
+        "{error}"
+    );
+    assert_eq!(silent.connections(), 1);
+}
+
+/// A proxy that never answers `CONNECT`: the connection timeout, which
+/// covers the tunnel.
+#[test]
+fn a_proxy_that_never_answers_times_out() {
+    let server = TestServer::start_tls();
+    server.put("/tile.laz", pattern(100));
+    let proxy = TestServer::start();
+    let target = server.addr().to_string();
+    proxy.faults(&target, [Fault::Stall]);
+    let proxy_url = proxy.url("");
+    let env = [
+        ("HTTPS_PROXY", proxy_url.as_str()),
+        ("SSL_CERT_FILE", ca_bundle()),
+    ];
+    let client = client_with(short(10_000, 200), &env);
+    let error = object(&client, &server.url("/tile.laz"))
+        .read(0..10)
+        .unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::Timeout), "{error}");
+    assert_eq!(proxy.seen().len(), 1);
+    assert_eq!(server.connections(), 0);
+}

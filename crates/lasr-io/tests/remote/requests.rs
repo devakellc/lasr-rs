@@ -1,0 +1,373 @@
+//! Requests and answers: the length of an object (IO-1), the query string
+//! (IO-3), messages (IO-4), status codes, `Range`, redirects, encodings and
+//! the size of answers (IO-15), and the kinds of failure that IO-6, IO-9 and
+//! IO-17 tell apart.
+
+use std::net::TcpListener;
+use std::sync::Arc;
+use std::thread;
+
+use lasr_io::{ByteSource, ByteSources, Environment, Error, Failure, HttpSettings, Location};
+
+use crate::test_server::{Fault, TestServer};
+use crate::{client, object, pattern};
+
+/// The length is learned from the first ranged answer, never from a request
+/// of its own (IO-1).
+#[test]
+fn the_length_comes_from_the_first_ranged_answer() {
+    let server = TestServer::start();
+    let bytes = pattern(1000);
+    server.put("/tile.laz", bytes.clone());
+    let client = client(&[]);
+    let tile = object(&client, &server.url("/tile.laz"));
+    assert_eq!(tile.length(), None);
+    assert_eq!(tile.read(0..100).unwrap(), &bytes[..100]);
+    assert_eq!(tile.length(), Some(1000));
+    let seen = server.seen();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].method, "GET");
+    assert_eq!(seen[0].header("range"), Some("bytes=0-99"));
+}
+
+#[test]
+fn ranges_past_the_end_are_clamped() {
+    let server = TestServer::start();
+    let bytes = pattern(1000);
+    server.put("/tile.laz", bytes.clone());
+    let client = client(&[]);
+    // A range that runs past the end is answered up to the end.
+    let tile = object(&client, &server.url("/tile.laz"));
+    assert_eq!(tile.read(990..1010).unwrap(), &bytes[990..]);
+    assert_eq!(tile.length(), Some(1000));
+    // A range past the end, with the length unknown: 416, no bytes, and the
+    // length from `Content-Range: bytes */1000`.
+    let fresh = object(&client, &server.url("/tile.laz"));
+    assert!(fresh.read(1000..1100).unwrap().is_empty());
+    assert_eq!(fresh.length(), Some(1000));
+    // With the length known, nothing past the end is asked for.
+    let before = server.seen().len();
+    assert!(fresh.read(2000..3000).unwrap().is_empty());
+    assert_eq!(fresh.read(900..2000).unwrap(), &bytes[900..]);
+    let seen = server.seen();
+    assert_eq!(seen.len(), before + 1);
+    assert_eq!(seen[before].header("range"), Some("bytes=900-999"));
+    // An empty range makes no request.
+    assert!(fresh.read(10..10).unwrap().is_empty());
+    assert_eq!(server.seen().len(), before + 1);
+}
+
+/// A whole object is one request without `Range`, as an EPT tile is (IO-40).
+#[test]
+fn a_whole_object_is_one_request_without_range() {
+    let server = TestServer::start();
+    let bytes = pattern(5000);
+    server.put("/ept-data/0-0-0-0.laz", bytes.clone());
+    let client = client(&[]);
+    let tile = object(&client, &server.url("/ept-data/0-0-0-0.laz"));
+    assert_eq!(tile.read_all().unwrap(), bytes);
+    assert_eq!(tile.length(), Some(5000));
+    let seen = server.seen();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].header("range"), None);
+}
+
+/// A 200 answer to a ranged request is an error, except when the whole
+/// object was asked for (IO-15).
+#[test]
+fn a_server_that_ignores_range() {
+    let server = TestServer::start();
+    let bytes = pattern(1000);
+    server.put("/tile.laz", bytes.clone());
+    server.faults("/tile.laz", vec![Fault::IgnoreRange; 4]);
+    let client = client(&[]);
+    let tile = object(&client, &server.url("/tile.laz"));
+    let error = tile.read(100..200).unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::Final));
+    assert!(error.to_string().contains("ignores Range"), "{error}");
+    assert_eq!(tile.length(), None);
+    // A range from 0 that holds the whole object asked for the whole object.
+    assert_eq!(tile.read(0..1000).unwrap(), bytes);
+    assert_eq!(tile.read(0..65536).unwrap(), bytes);
+    assert_eq!(tile.length(), Some(1000));
+    // A request for the whole object asks for no range.
+    assert_eq!(tile.read_all().unwrap(), bytes);
+}
+
+/// Redirects are followed for plain URLs, and the range is asked of the new
+/// URL (IO-15).
+#[test]
+fn redirects_are_followed_for_plain_urls() {
+    let server = TestServer::start();
+    let bytes = pattern(1000);
+    server.put("/store/tile.laz", bytes.clone());
+    server.faults("/tile.laz", [Fault::Redirect(302, "/hop".into())]);
+    let absolute = server.url("/store/tile.laz");
+    server.faults("/hop", [Fault::Redirect(307, absolute)]);
+    let client = client(&[]);
+    let tile = object(&client, &server.url("/tile.laz"));
+    assert_eq!(tile.read(10..20).unwrap(), &bytes[10..20]);
+    let seen = server.seen();
+    let paths: Vec<_> = seen.iter().map(|s| s.path().to_string()).collect();
+    assert_eq!(paths, ["/tile.laz", "/hop", "/store/tile.laz"]);
+    assert!(
+        seen.iter()
+            .all(|s| s.header("range") == Some("bytes=10-19"))
+    );
+    // A loop of redirects ends with an error.
+    server.faults("/loop", vec![Fault::Redirect(301, "/loop".into()); 20]);
+    let error = object(&client, &server.url("/loop"))
+        .read(0..1)
+        .unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::Final));
+    assert!(
+        error.to_string().contains("more than 10 redirects"),
+        "{error}"
+    );
+}
+
+/// `ureq` stops `read_to_vec` at 10 MB; answers of any size are accepted
+/// (IO-15).
+#[test]
+fn answers_larger_than_the_default_body_limit() {
+    let server = TestServer::start();
+    let bytes = pattern(12 << 20);
+    server.put("/big.laz", bytes.clone());
+    let client = client(&[]);
+    let big = object(&client, &server.url("/big.laz"));
+    assert_eq!(big.read_all().unwrap().len(), bytes.len());
+    let range = 1..(12 << 20) as u64;
+    assert!(big.read(range).unwrap() == bytes[1..]);
+}
+
+/// Requests ask for no content encoding, and an answer that has one anyway
+/// is returned as its bytes, not decoded (IO-15).
+#[test]
+fn no_content_encoding_is_asked_and_none_is_decoded() {
+    let server = TestServer::start();
+    // The start of a gzip stream, which a decoder would reject.
+    let bytes = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3, 1, 2, 3];
+    server.put("/hierarchy.json", bytes.clone());
+    let gzip = Fault::Header("Content-Encoding".into(), "gzip".into());
+    server.faults("/hierarchy.json", [gzip.clone(), gzip]);
+    let client = client(&[]);
+    let hierarchy = object(&client, &server.url("/hierarchy.json"));
+    assert_eq!(hierarchy.read_all().unwrap(), bytes);
+    assert_eq!(hierarchy.read(0..4).unwrap(), &bytes[..4]);
+    for seen in server.seen() {
+        assert_eq!(seen.header("accept-encoding"), Some("identity"));
+    }
+}
+
+/// The query string is sent with every request for a URL and for the URLs
+/// derived from it (IO-3, IO-41).
+#[test]
+fn the_query_string_is_sent_with_every_request() {
+    let server = TestServer::start();
+    server.put("/data/ept.json", b"{}".to_vec());
+    server.put("/data/ept-hierarchy/0-0-0-0.json", b"{}".to_vec());
+    server.put("/data/ept-data/0-0-0-0.laz", pattern(100));
+    let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+    let ept = Location::parse(&server.url("/data/ept.json?sig=abc&t=1")).unwrap();
+    sources.open(&ept).unwrap().read_all().unwrap();
+    let hierarchy = sources
+        .open(&ept.resolve("ept-hierarchy/0-0-0-0.json"))
+        .unwrap();
+    hierarchy.read_all().unwrap();
+    let tile = sources.open(&ept.resolve("ept-data/0-0-0-0.laz")).unwrap();
+    tile.read(0..10).unwrap();
+    tile.read_all().unwrap();
+    let targets: Vec<_> = server.seen().into_iter().map(|s| s.target).collect();
+    assert_eq!(
+        targets,
+        [
+            "/data/ept.json?sig=abc&t=1",
+            "/data/ept-hierarchy/0-0-0-0.json?sig=abc&t=1",
+            "/data/ept-data/0-0-0-0.laz?sig=abc&t=1",
+            "/data/ept-data/0-0-0-0.laz?sig=abc&t=1",
+        ]
+    );
+}
+
+/// Each way a request fails gives the kind of failure that the retries
+/// (IO-9) and the limit of requests in flight (IO-6) need, and a missing
+/// object is not found (IO-17).
+#[test]
+fn failures_are_classified() {
+    let server = TestServer::start();
+    server.put("/tile.laz", pattern(1000));
+    let cases = [
+        (Fault::Status(429), Failure::Throttled),
+        (Fault::Status(503), Failure::Throttled),
+        (Fault::Status(408), Failure::TransientStatus),
+        (Fault::Status(500), Failure::TransientStatus),
+        (Fault::Status(502), Failure::TransientStatus),
+        (Fault::Status(504), Failure::TransientStatus),
+        (Fault::Status(404), Failure::NotFound),
+        (Fault::Status(410), Failure::NotFound),
+        (Fault::Status(403), Failure::Final),
+        (Fault::Status(400), Failure::Final),
+        (Fault::Drop, Failure::ConnectionLost),
+        (Fault::Reset, Failure::ConnectionLost),
+        (Fault::Truncate(10), Failure::ConnectionLost),
+    ];
+    let client = client(&[]);
+    let tile = object(&client, &server.url("/tile.laz"));
+    for (fault, failure) in cases {
+        server.faults("/tile.laz", [fault.clone()]);
+        let error = tile.read(0..100).unwrap_err();
+        assert_eq!(error.failure(), Some(failure), "{fault:?}: {error}");
+        assert_eq!(error.is_not_found(), failure == Failure::NotFound);
+        assert_eq!(
+            error.failure().unwrap().is_transient(),
+            !matches!(failure, Failure::NotFound | Failure::Final)
+        );
+        let message = error.to_string();
+        assert!(message.contains("bytes 0-99"), "{message}");
+        assert!(message.contains(&server.url("/tile.laz")), "{message}");
+    }
+    // A missing object.
+    let missing = object(&client, &server.url("/missing.laz"))
+        .read_all()
+        .unwrap_err();
+    assert!(missing.is_not_found(), "{missing}");
+    assert!(missing.to_string().contains("404 Not Found"), "{missing}");
+    // A port where nothing listens.
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let refused = object(&client, &format!("http://127.0.0.1:{port}/x"))
+        .read(0..1)
+        .unwrap_err();
+    assert_eq!(refused.failure(), Some(Failure::ConnectFailed), "{refused}");
+}
+
+/// A throttling answer leaves its connection open for the next request.
+#[test]
+fn error_answers_keep_their_connection() {
+    let server = TestServer::start();
+    server.put("/tile.laz", pattern(100));
+    server.faults(
+        "/tile.laz",
+        [Fault::Status(503), Fault::Status(500), Fault::Status(404)],
+    );
+    let client = client(&[]);
+    let tile = object(&client, &server.url("/tile.laz"));
+    for _ in 0..3 {
+        assert!(tile.read(0..10).is_err());
+    }
+    assert_eq!(tile.read(0..10).unwrap().len(), 10);
+    assert_eq!(server.connections(), 1);
+}
+
+/// No message holds the query string or the credentials of a URL (IO-4),
+/// whatever the failure.
+#[test]
+fn no_message_contains_a_query_string() {
+    let server = TestServer::start();
+    server.put("/tile.laz", pattern(1000));
+    let faults = [
+        Fault::Status(503),
+        Fault::Status(403),
+        Fault::Drop,
+        Fault::Truncate(5),
+        Fault::IgnoreRange,
+        Fault::Redirect(302, "/elsewhere?X-Amz-Signature=secret2".into()),
+    ];
+    let client = client(&[]);
+    let query = "?X-Amz-Signature=secret&X-Amz-Credential=key";
+    let target = format!("http://user:password@{}/tile.laz{query}", server.addr());
+    let tile = object(&client, &target);
+    let mut errors: Vec<Error> = Vec::new();
+    for fault in faults {
+        server.faults("/tile.laz", [fault]);
+        errors.push(tile.read(100..200).unwrap_err());
+    }
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let refused = format!("http://user:password@127.0.0.1:{port}/x{query}");
+    errors.push(object(&client, &refused).read(0..1).unwrap_err());
+    for error in &errors {
+        for shown in [error.to_string(), format!("{error:?}")] {
+            for secret in ["secret", "password", "user:", "X-Amz", "?"] {
+                assert!(!shown.contains(secret), "{secret} in {shown}");
+            }
+        }
+        assert!(error.to_string().contains("bytes "), "{error}");
+    }
+    assert!(errors[0].to_string().contains(&server.url("/tile.laz")));
+    // The query and the credentials did reach the server.
+    let seen = server.seen();
+    assert!(seen[0].target.ends_with(query), "{}", seen[0].target);
+    assert!(
+        seen[0]
+            .header("authorization")
+            .is_some_and(|v| v.starts_with("Basic "))
+    );
+    assert!(format!("{tile:?}").contains("/tile.laz"));
+    assert!(!format!("{tile:?}").contains("secret"));
+}
+
+/// One client serves many threads at once.
+#[test]
+fn many_threads_share_a_client() {
+    let server = TestServer::start();
+    let bytes = Arc::new(pattern(64 << 10));
+    server.put("/tile.laz", bytes.to_vec());
+    let client = client(&[]);
+    let tile = Arc::new(object(&client, &server.url("/tile.laz")));
+    let threads: Vec<_> = (0..16u64)
+        .map(|t| {
+            let tile = Arc::clone(&tile);
+            let bytes = Arc::clone(&bytes);
+            thread::spawn(move || {
+                for i in 0..20u64 {
+                    let start = (t * 4099 + i * 1013) % (64 << 10);
+                    let end = start + 1 + (t * 31 + i * 17) % 4000;
+                    let read = tile.read(start..end).unwrap();
+                    let end = end.min(64 << 10);
+                    assert_eq!(read, &bytes[start as usize..end as usize]);
+                }
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    assert_eq!(server.seen().len(), 16 * 20);
+}
+
+/// Opening a remote location makes the client once, from the settings and
+/// the environment, and an unreadable bundle is an error that names it.
+#[test]
+fn byte_sources_open_urls_with_one_client() {
+    let server = TestServer::start();
+    server.put("/a.laz", pattern(10));
+    server.put("/b.laz", pattern(20));
+    let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+    let a = sources
+        .open(&Location::parse(&server.url("/a.laz")).unwrap())
+        .unwrap();
+    let b = sources
+        .open(&Location::parse(&server.url("/b.laz")).unwrap())
+        .unwrap();
+    assert_eq!(a.read_all().unwrap().len(), 10);
+    assert_eq!(b.read_all().unwrap().len(), 20);
+    assert_eq!(server.connections(), 1);
+    let client = sources.http_client().unwrap();
+    assert_eq!(client.connections_opened().values().sum::<u64>(), 1);
+
+    let env = Environment::from_pairs([("AWS_CA_BUNDLE", "/no/such/bundle.pem")]);
+    let broken = ByteSources::new(HttpSettings::default(), env);
+    let error = broken
+        .open(&Location::parse(&server.url("/a.laz")).unwrap())
+        .unwrap_err();
+    let message = error.to_string();
+    assert!(message.contains("AWS_CA_BUNDLE"), "{message}");
+    assert!(message.contains("bundle.pem"), "{message}");
+}

@@ -3,3 +3,5 @@ tests/data/** -text
 # Golden files and lasR's JSON are compared byte for byte as well.
 tests/golden/** -text
 tests/corpus/** -text
+# The certificates of the test server and the script that makes them.
+crates/lasr-io/tests/test_server/tls/** -text

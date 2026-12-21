@@ -7,9 +7,12 @@ use std::fs::File;
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use crate::env::Environment;
 use crate::error::Error;
 use crate::location::Location;
+use crate::settings::HttpSettings;
 
 /// An object that answers "read this range" (IO-1). Readers work on byte
 /// sources only and never assume a file system. A source is shared by the
@@ -143,5 +146,87 @@ impl fmt::Debug for LocalFile {
             .field("path", &self.path)
             .field("length", &self.length)
             .finish()
+    }
+}
+
+/// Opens locations as byte sources: local files directly, `http` and `https`
+/// URLs through one HTTP client shared by every source it opens. The client
+/// is made when the first remote location is opened, so that a run over
+/// local files never reads the certificate bundles of IO-16.
+///
+/// Without the feature `remote`, a remote location is an error that says the
+/// build has no network access (AR-4). S3 locations are an error until
+/// signed requests are built (P1-6).
+pub struct ByteSources {
+    #[cfg(feature = "remote")]
+    settings: HttpSettings,
+    #[cfg(feature = "remote")]
+    env: Environment,
+    #[cfg(feature = "remote")]
+    client: std::sync::Mutex<Option<Arc<crate::http::HttpClient>>>,
+}
+
+impl ByteSources {
+    /// Byte sources whose remote objects are read with `settings`, and with
+    /// the proxies and trusted certificates that `env` gives (IO-16).
+    pub fn new(settings: HttpSettings, env: Environment) -> Self {
+        #[cfg(not(feature = "remote"))]
+        let _ = (settings, env);
+        Self {
+            #[cfg(feature = "remote")]
+            settings,
+            #[cfg(feature = "remote")]
+            env,
+            #[cfg(feature = "remote")]
+            client: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// Opens a location.
+    pub fn open(&self, location: &Location) -> Result<Arc<dyn ByteSource>, Error> {
+        match location {
+            Location::Local(path) => Ok(Arc::new(LocalFile::open(path)?)),
+            #[cfg(feature = "remote")]
+            Location::Http(url) => Ok(Arc::new(crate::http::HttpObject::new(
+                self.http_client()?,
+                url.clone(),
+            ))),
+            #[cfg(feature = "remote")]
+            Location::S3 { .. } => Err(Error::S3NotBuilt {
+                location: location.to_string(),
+            }),
+            #[cfg(not(feature = "remote"))]
+            Location::Http(_) | Location::S3 { .. } => Err(Error::NoNetwork {
+                location: location.to_string(),
+            }),
+        }
+    }
+
+    /// The HTTP client of these sources, made on first use. Making it reads
+    /// the certificate bundles named by the environment; when that fails,
+    /// the next call tries again.
+    #[cfg(feature = "remote")]
+    pub fn http_client(&self) -> Result<Arc<crate::http::HttpClient>, Error> {
+        let mut client = self
+            .client
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(client) = client.as_ref() {
+            return Ok(Arc::clone(client));
+        }
+        let made = Arc::new(crate::http::HttpClient::new(&self.settings, &self.env)?);
+        *client = Some(Arc::clone(&made));
+        Ok(made)
+    }
+}
+
+impl fmt::Debug for ByteSources {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut debug = f.debug_struct("ByteSources");
+        #[cfg(feature = "remote")]
+        debug
+            .field("settings", &self.settings)
+            .field("env", &self.env);
+        debug.finish_non_exhaustive()
     }
 }
