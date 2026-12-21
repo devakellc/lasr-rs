@@ -5,7 +5,7 @@
 #   spikes/run.sh FILE RLIB LASTOOLS [REPS] > spikes/results/NAME.log 2>&1
 #
 # FILE is the LAZ file, best on a memory file system; RLIB the private R
-# library holding lasR built at the reference commit; LASTOOLS the directory
+# library holding the lasR build to measure; LASTOOLS the directory
 # of the LAStools binaries laszip64 and las2las64; all three as absolute
 # paths, since the script works in its own directory. The
 # reference records are written next to FILE, with the extension .las. REPS

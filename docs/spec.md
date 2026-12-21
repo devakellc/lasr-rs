@@ -1668,31 +1668,40 @@ Options common to `run` and `plan`:
 
 Phase 0 measured the baselines given beside each target (`docs/benchmarks.md`;
 the local ones on a quiet machine on 2026-12-12, the remote ones on
-2026-12-11). At the end of phase 0 the targets were reviewed and kept: none
-of those that phase 0 measured (QR-1, QR-2, QR-4, QR-5) is out of reach;
-QR-3, QR-6 and QR-7 were not measured. Those that the decoder alone meets
+2026-12-11); P1-0 measured lasR's part of QR-1 again at the reference,
+v0.23, on a quiet machine on 2026-12-21. At the end of phase 0 the targets
+were reviewed and kept: none of those that phase 0 measured (QR-1, QR-2,
+QR-4, QR-5) is out of reach; QR-3, QR-6 and QR-7 were not measured, and
+QR-1 still holds for the decoder at v0.23. Those that the decoder alone meets
 with a margin must still hold for the whole engine. All comparisons are with
 lasR on the same machine, same data, same threads. The data are pinned in
 the plan.
 
-The lasR baselines below and in `docs/benchmarks.md` were measured with lasR
-at `d106d8a4`, the reference of phase 0. lasR v0.23 changed its read loops:
-the progress is updated, and an interrupt checked, every 1,024 points instead
-of every point, and a streamed pipeline has its own progress bar (lasR
-issues 371, 168 and 379). The lasR series are being re-measured at v0.23 on
-a quiet machine (plan P1-0); until then the figures are those of
-`d106d8a4`.
+Phase 0 measured lasR at `d106d8a4`, the reference of phase 0. lasR v0.23
+changed its read loops: the progress is updated, and an interrupt checked,
+every 1,024 points instead of every point, and a streamed pipeline has its
+own progress bar (lasR issues 371, 168 and 379). P1-0 measured lasR's series
+of P0-4 at v0.23 and at `d106d8a4` in one session (`docs/benchmarks.md`,
+section P1-0): v0.23's `read` is 3 % faster on one thread and 21 % faster
+at 16 threads, its `stream` 9 % faster at 16, and `summarise()` did not
+change. QR-1 gives the baseline at v0.23, with that of phase 0. The other
+lasR figures of this section are remote (QR-5) and were not measured again:
+v0.23 did not change how lasR reads EPT tiles.
 
 - **QR-1.** Decoding: reading and counting the points of the 45-million-point
   benchmark tile is at least as fast as lasR running `nothing(read = TRUE)`
-  on it. Baseline, lasR at `d106d8a4`: the phase 0 decoder loads the tile
-  into columns 1.51
-  times as fast as lasR on one thread, 1.53, 1.73 and 2.09 times at 4, 8 and
-  16 threads (42 against 20 million points per second at 16). At "16
+  on it. Baseline at the reference, lasR v0.23 (P1-0): the phase 0 decoder
+  loads the tile into columns 1.45 times as fast as lasR on one thread
+  (paired rounds, 1.448 to 1.468), 1.44, 1.61 and 1.69 times at 4, 8 and 16
+  threads (42.23 against 25.05 million points per second at 16). At "16
   threads" lasR capped itself at the 14 logical CPUs available (it warns)
   while `laz` ran 16 workers on them; with 14 workers, one per CPU, `laz` is
-  2.14 times as fast (43.18 against 20.17 million points per second). `laz`
-  alone decodes at 1.06 times the speed of LASzip.
+  1.72 times as fast. With threads these ratios divide the `laz` rates of
+  2026-12-12 by lasR's of 2026-12-21; lasR at `d106d8a4`, measured on both
+  days, agrees within 3 %. Phase 0 measured, with lasR at `d106d8a4`, 1.51,
+  1.53, 1.73 and 2.09 times, and 2.14 with 14 workers (43.18 against 20.17
+  million points per second). `laz` alone decodes at 1.06 times the speed
+  of LASzip.
 - **QR-2.** Pruning: on the same tile, decoding only what a `max` raster with
   the filter `Classification == 2` needs is at least 1.5 times faster than
   decoding every attribute. Baseline: decoding Z and classification only is
@@ -2268,9 +2277,12 @@ issue 168), which no golden file holds. The changes:
   ST-5, `add_attribute_conflict_source`); `write_vpc` declares version 2.0.0
   of the pointcloud extension and `pc:count` is read as a 64-bit number
   (lasR issue 336, IO-46).
-- Section 10.1 says that the lasR baselines were measured at `d106d8a4` and
-  are being re-measured at v0.23, whose read loops changed (lasR issues 371,
-  168 and 379).
+- QR-1's baseline is given at v0.23, measured on a quiet machine in P1-0
+  beside `d106d8a4` in the same session. lasR's read loops changed (lasR
+  issues 371, 168 and 379): `read` is 3 % faster on one thread and 21 %
+  faster at 16, so `laz` loads the tile 1.44 to 1.72 times as fast as
+  lasR's `read`, against 1.51 to 2.14 in phase 0. QR-5's figures are remote
+  and were not measured again.
 
 The other changes of v0.23 concern stages of later phases and change no
 statement of this document: sampling, `filter_with_grid` and

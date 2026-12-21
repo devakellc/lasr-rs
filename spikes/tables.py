@@ -2,10 +2,14 @@
 """The tables of docs/benchmarks.md, computed from a log of spikes/run.sh.
 
     python3 spikes/tables.py LOG TABLE
+    python3 spikes/tables.py LOG pins OLD_LOG REFERENCE_LOG
 
 TABLE is one of: setup, checks, loads, p04-rates, p04-times, p04-paired,
 p04-references, p04-chunkapi, qr2, p05-unpack, p05-kernels, p05-ratios,
-p05-masks, p05-bytes, p05-grids, or all. Medians are of the runs of a series; ratios
+p05-masks, p05-bytes, p05-grids, or all. pins compares two lasR builds (P1-0):
+LOG and OLD_LOG are logs of the part p04lasr, the first with the new build,
+the second with the old one, and REFERENCE_LOG a complete run that has the laz
+series and lasR at the old build (P0-7). Medians are of the runs of a series; ratios
 are taken per round, between variants that ran in the same round; quartiles
 are those of Python's statistics.quantiles (n = 4, exclusive method).
 Standard library only.
@@ -478,6 +482,68 @@ def t_p05_grids(sections):
     table(["Scale", "Offset", "Accepted (m)", "Refused (m, reason)", "Accepted, not exact"], rows)
 
 
+def lasr_series(sections):
+    """{(name, threads): (median_mpts, slowest_mpts, fastest_mpts, main_cpu_s)}
+    of the lasR series of P0-4 in a log."""
+    out = {}
+    for s in find(sections, "P0-4 lasR"):
+        for _, name, threads, values, runs in results(s):
+            out[(name, threads)] = (values["median_mpts"], rate(max(runs)),
+                                    rate(min(runs)), values["main_cpu_s"])
+    return out
+
+
+def t_pins(new, old, reference):
+    """lasR at two commits: the rates of the same session, those of the old
+    commit in the reference run, and laz over the new commit."""
+    a, b, c = lasr_series(new), lasr_series(old), lasr_series(reference)
+    rows = []
+    for name, label in LASR_ROWS:
+        for t in THREADS:
+            cells = [f"{label}, {t}"]
+            for d in (a, b, c):
+                m, lo, hi = d[(name, t)][:3]
+                cells.append(f"{m:.2f} ({lo:.2f} to {hi:.2f})")
+            cells.append(f"{a[(name, t)][0] / b[(name, t)][0]:.3f}")
+            cells.append(f"{b[(name, t)][0] / c[(name, t)][0]:.3f}")
+            rows.append(cells)
+    print("Million points per second, median (slowest to fastest run):")
+    print()
+    table(["lasR, threads", "New", "Old, same session", "Old, reference run",
+           "New / old", "Old / reference run"], rows)
+    rows = []
+    for name, label in LASR_ROWS[:2]:
+        rows.append([label] + [f"{a[(name, t)][3]:.2f} s / {b[(name, t)][3]:.2f} s"
+                               for t in THREADS])
+    print("CPU time of lasR's main thread, median, new / old (same session):")
+    print()
+    table(["Pipeline", "1", "4", "8", "16"], rows)
+    # laz load into columns over lasR read: paired rounds on one thread; at
+    # more threads, the laz rates of the reference run over the lasR rates.
+    laz = {t: by_name(one(reference, "P0-4 laz", t))["decode-load-all"][0]["median_mpts"]
+           for t in THREADS[1:]}
+    laz[14] = by_name(one(reference, "P0-4 laz, one thread per online CPU", 14))[
+        "decode-load-all"][0]["median_mpts"]
+    rows = []
+    for label, d, log in (("New", a, new), ("Old, same session", b, old),
+                          ("Old, reference run", c, reference)):
+        rounds = paired(log)
+        v = [r["lasr-read"][0] / r["decode-load-all"][0] for r in rounds.values()]
+        cells = [label, f"{statistics.median(v):.3f} ({min(v):.3f} to {max(v):.3f})"]
+        for t in THREADS[1:]:
+            cells.append(f"{laz[t] / d[('lasr-read', t)][0]:.2f}")
+        cells.append(f"{laz[14] / d[('lasr-read', 16)][0]:.2f}")
+        rows.append(cells)
+    print("`laz` load into columns over lasR `nothing(read = TRUE)`: paired rounds")
+    print("on one thread (median, range); at 4, 8 and 16 threads the `laz` rates of")
+    print("the reference run over the lasR rates; 14: `laz` with 14 workers over")
+    print("lasR at 16:")
+    print()
+    table(["lasR", "1, paired", "4", "8", "16", "14"], rows)
+
+
+COMPARISONS = {"pins": t_pins}
+
 TABLES = {
     "setup": t_setup,
     "checks": t_checks,
@@ -498,6 +564,10 @@ TABLES = {
 
 
 def main():
+    if len(sys.argv) == 5 and sys.argv[2] in COMPARISONS:
+        print(f"## {sys.argv[2]}\n")
+        COMPARISONS[sys.argv[2]](*(parse(p) for p in (sys.argv[1], *sys.argv[3:])))
+        return
     if len(sys.argv) != 3 or (sys.argv[2] not in TABLES and sys.argv[2] != "all"):
         sys.exit(__doc__)
     sections = parse(sys.argv[1])
