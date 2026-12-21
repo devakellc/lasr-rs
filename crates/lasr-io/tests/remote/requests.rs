@@ -114,6 +114,32 @@ fn redirects_are_followed_for_plain_urls() {
         seen.iter()
             .all(|s| s.header("range") == Some("bytes=10-19"))
     );
+    // A relative Location is resolved as RFC 3986 says: dot segments
+    // removed, and a query string alone replaces the request's (F8 of the
+    // review).
+    server.put("/a/c.json", b"{}".to_vec());
+    server.put("/a/b/ept.json", b"[]".to_vec());
+    server.faults("/a/b/ept.json", [Fault::Redirect(302, "../c.json".into())]);
+    let ept = object(&client, &server.url("/a/b/ept.json?v=1"));
+    assert_eq!(ept.read_all().unwrap(), b"{}");
+    server.faults("/a/b/ept.json", [Fault::Redirect(302, "?v=2".into())]);
+    let ept = object(&client, &server.url("/a/b/ept.json?v=1"));
+    assert_eq!(ept.read_all().unwrap(), b"[]");
+    let targets: Vec<_> = server
+        .seen()
+        .into_iter()
+        .skip(3)
+        .map(|s| s.target)
+        .collect();
+    assert_eq!(
+        targets,
+        [
+            "/a/b/ept.json?v=1",
+            "/a/c.json",
+            "/a/b/ept.json?v=1",
+            "/a/b/ept.json?v=2"
+        ]
+    );
     // A loop of redirects ends with an error.
     server.faults("/loop", vec![Fault::Redirect(301, "/loop".into()); 20]);
     let error = object(&client, &server.url("/loop"))
@@ -170,11 +196,11 @@ fn the_query_string_is_sent_with_every_request() {
     let sources = ByteSources::new(HttpSettings::default(), Environment::default());
     let ept = Location::parse(&server.url("/data/ept.json?sig=abc&t=1")).unwrap();
     sources.open(&ept).unwrap().read_all().unwrap();
-    let hierarchy = sources
-        .open(&ept.resolve("ept-hierarchy/0-0-0-0.json"))
-        .unwrap();
+    let hierarchy = ept.resolve("ept-hierarchy/0-0-0-0.json").unwrap();
+    let hierarchy = sources.open(&hierarchy).unwrap();
     hierarchy.read_all().unwrap();
-    let tile = sources.open(&ept.resolve("ept-data/0-0-0-0.laz")).unwrap();
+    let tile = ept.resolve("ept-data/0-0-0-0.laz").unwrap();
+    let tile = sources.open(&tile).unwrap();
     tile.read(0..10).unwrap();
     tile.read_all().unwrap();
     let targets: Vec<_> = server.seen().into_iter().map(|s| s.target).collect();

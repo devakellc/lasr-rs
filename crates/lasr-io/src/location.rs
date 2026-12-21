@@ -2,14 +2,16 @@
 //! their credentials to the requests (IO-3, IO-4).
 //!
 //! A [`Url`] holds the query string and the user information it was given
-//! and sends them with every request (IO-3), including those for the URLs
-//! derived from it with [`Url::resolve`] (IO-41); its `Display` and `Debug`
-//! print neither (IO-4). Parsing does not depend on the feature `remote`: a
-//! build without network access still recognises a remote location and
-//! refuses to open it.
+//! and sends them with every request (IO-3), including those for the
+//! locations derived from it with [`Location::resolve`] (IO-41); its
+//! `Display` and `Debug` print neither (IO-4), and a location that cannot be
+//! parsed is printed without any character that could belong to either.
+//! References are resolved as RFC 3986 section 5.2 says, dot segments
+//! removed. Parsing does not depend on the feature `remote`: a build without
+//! network access still recognises a remote location and refuses to open it.
 
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::error::Error;
 
@@ -38,8 +40,11 @@ impl Location {
     /// `://`, so that Windows paths such as `C:\data` stay local paths. The
     /// GDAL prefixes `/vsicurl/` and `/vsis3/` map to the `http(s)://` and
     /// `s3://` forms; any other `/vsi…/` prefix is an error that names it,
-    /// and so is a URL of another scheme.
+    /// and so is a URL of another scheme. Spaces around the location are
+    /// ignored. `http`, `https` or `s3` followed by `:` but not `://` is an
+    /// error, whose message shows the scheme alone, rather than a local path.
     pub fn parse(text: &str) -> Result<Self, Error> {
+        let text = text.trim();
         if text.is_empty() {
             return Err(Error::InvalidLocation {
                 location: String::new(),
@@ -47,6 +52,9 @@ impl Location {
             });
         }
         if let Some(rest) = text.strip_prefix("/vsicurl/") {
+            if let Some(scheme) = broken_scheme(rest) {
+                return Err(broken(&format!("/vsicurl/{scheme}")));
+            }
             return match url_scheme(rest) {
                 Some(scheme) if is_http(scheme) => Url::parse(rest).map(Self::Http),
                 _ => Err(Error::InvalidLocation {
@@ -54,6 +62,9 @@ impl Location {
                     reason: "/vsicurl/ must be followed by an http or https URL",
                 }),
             };
+        }
+        if let Some(scheme) = broken_scheme(text) {
+            return Err(broken(scheme));
         }
         if let Some(rest) = text.strip_prefix("/vsis3/") {
             return s3(rest, text);
@@ -78,25 +89,63 @@ impl Location {
         !matches!(self, Self::Local(_))
     }
 
-    /// The location of `relative`, a path with `/` separators taken from the
-    /// directory of this location, as the files of an EPT dataset are found
-    /// from its `ept.json` (IO-41). A URL keeps its query string (IO-3).
-    pub fn resolve(&self, relative: &str) -> Self {
+    /// The location of `reference` taken from this one, as the files of an
+    /// EPT dataset are found from its `ept.json` and those of a virtual point
+    /// cloud from its hrefs (IO-41).
+    ///
+    /// A full URL, `s3://` location or `/vsi…/` location is itself. Any
+    /// other reference is resolved against this location as RFC 3986 section
+    /// 5.2 resolves it, dot segments removed: from the root of the host, the
+    /// bucket or the file system when it starts with `/` (on a local path,
+    /// any absolute path is itself), else from the directory of this
+    /// location. A URL keeps its query string when the reference, being
+    /// neither a full URL nor `//host`, brings none, and never doubles it
+    /// (IO-3). An empty reference is this location.
+    pub fn resolve(&self, reference: &str) -> Result<Self, Error> {
+        let reference = reference.trim();
+        if reference.is_empty() {
+            return Ok(self.clone());
+        }
+        if url_scheme(reference).is_some()
+            || broken_scheme(reference).is_some()
+            || vsi_prefix(reference).is_some()
+        {
+            return Self::parse(reference);
+        }
         match self {
-            Self::Local(path) => {
-                let mut resolved = path.parent().map(Path::to_path_buf).unwrap_or_default();
-                for part in relative.split('/').filter(|part| !part.is_empty()) {
-                    resolved.push(part);
-                }
-                Self::Local(resolved)
-            }
-            Self::Http(url) => Self::Http(url.resolve(relative)),
+            Self::Http(url) => url.resolve_reference(reference, true).map(Self::Http),
             Self::S3 { bucket, key } => {
-                let directory = key.rfind('/').map_or("", |at| &key[..=at]);
-                Self::S3 {
+                let path = if reference.starts_with('/') {
+                    remove_dot_segments(reference)
+                } else {
+                    let directory = key.rfind('/').map_or("", |at| &key[..=at]);
+                    remove_dot_segments(&format!("/{directory}{reference}"))
+                };
+                Ok(Self::S3 {
                     bucket: bucket.clone(),
-                    key: format!("{directory}{relative}"),
+                    key: path.trim_start_matches('/').to_string(),
+                })
+            }
+            Self::Local(path) => {
+                if Path::new(reference).has_root() {
+                    return Ok(Self::Local(PathBuf::from(reference)));
                 }
+                let mut resolved = path.parent().map(Path::to_path_buf).unwrap_or_default();
+                let separators: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
+                for part in reference.split(separators) {
+                    match part {
+                        "" | "." => {}
+                        ".." => match resolved.components().next_back() {
+                            Some(Component::Normal(_)) => {
+                                resolved.pop();
+                            }
+                            Some(Component::RootDir | Component::Prefix(_)) => {}
+                            _ => resolved.push(".."),
+                        },
+                        name => resolved.push(name),
+                    }
+                }
+                Ok(Self::Local(resolved))
             }
         }
     }
@@ -131,9 +180,10 @@ pub struct Url {
 }
 
 impl Url {
-    /// Parses an `http` or `https` URL. A fragment is dropped: it is never
-    /// sent.
+    /// Parses an `http` or `https` URL, spaces around it ignored. A fragment
+    /// is dropped: it is never sent. The path is kept as given.
     pub fn parse(text: &str) -> Result<Self, Error> {
+        let text = text.trim();
         let invalid = |reason| Error::InvalidLocation {
             location: redact(text),
             reason,
@@ -214,41 +264,47 @@ impl Url {
         self.query.is_some()
     }
 
-    /// The URL of `relative`, a path with `/` separators taken from the
-    /// directory of this URL, with the query string of this URL (IO-3,
-    /// IO-41). Names are derived from the path alone.
-    pub fn resolve(&self, relative: &str) -> Self {
-        let directory = self.path.rfind('/').map_or("/", |at| &self.path[..=at]);
-        Self {
-            path: format!("{directory}{}", relative.trim_start_matches('/')),
-            ..self.clone()
-        }
-    }
-
-    /// The URL of a redirect's `Location`: absolute, relative to the scheme,
-    /// to the host or to the directory of this URL. It carries its own query
-    /// string, not this URL's. Dot segments are not removed.
+    /// The URL of a redirect's `Location`, resolved against this URL as RFC
+    /// 3986 section 5.2 says: it carries its own query string, or this URL's
+    /// when it has neither path nor query string.
     #[cfg_attr(not(feature = "remote"), allow(dead_code))]
     pub(crate) fn redirect(&self, location: &str) -> Result<Self, Error> {
-        if url_scheme(location).is_some() {
-            return Self::parse(location);
+        self.resolve_reference(location.trim(), false)
+    }
+
+    /// Resolves a reference against this URL (RFC 3986, section 5.2.2), the
+    /// fragment dropped and dot segments removed. With `inherit`, a
+    /// reference without scheme or host that brings no query string takes
+    /// this URL's (IO-3); without, only an empty path does, as the RFC says.
+    fn resolve_reference(&self, reference: &str, inherit: bool) -> Result<Self, Error> {
+        let reference = reference.split('#').next().unwrap_or_default();
+        if url_scheme(reference).is_some() || reference.starts_with("//") {
+            let absolute = if reference.starts_with("//") {
+                let scheme = if self.https { "https:" } else { "http:" };
+                Self::parse(&format!("{scheme}{reference}"))?
+            } else {
+                Self::parse(reference)?
+            };
+            return Ok(Self {
+                path: remove_dot_segments(&absolute.path),
+                ..absolute
+            });
         }
-        let scheme = if self.https { "https:" } else { "http:" };
-        if location.starts_with("//") {
-            return Self::parse(&format!("{scheme}{location}"));
-        }
-        let location = location
-            .split_once('#')
-            .map_or(location, |(before, _)| before);
-        let (path, query) = match location.split_once('?') {
+        let (path, query) = match reference.split_once('?') {
             Some((path, query)) => (path, Some(query.to_string())),
-            None => (location, None),
+            None => (reference, None),
         };
-        let path = if path.starts_with('/') {
-            path.to_string()
+        let (path, query) = if path.is_empty() {
+            (self.path.clone(), query.or_else(|| self.query.clone()))
         } else {
-            let directory = self.path.rfind('/').map_or("/", |at| &self.path[..=at]);
-            format!("{directory}{path}")
+            let query = query.or_else(|| self.query.clone().filter(|_| inherit));
+            let merged = if path.starts_with('/') {
+                path.to_string()
+            } else {
+                let directory = self.path.rfind('/').map_or("/", |at| &self.path[..=at]);
+                format!("{directory}{path}")
+            };
+            (remove_dot_segments(&merged), query)
         };
         Ok(Self {
             path,
@@ -302,25 +358,82 @@ impl fmt::Debug for Url {
     }
 }
 
-/// Removes the query string, the fragment and the user information of a
-/// location that could not be parsed, for a message (IO-4).
+/// A location that could not be parsed, as a message may show it (IO-4):
+/// without any character that could be user information, a query string or
+/// a fragment, whatever the input. User information ends at the last `@`,
+/// and may hold `/`, `?` and `#`; a query string starts at the first `?` or
+/// `#`, and may hold `@`. When an `@` follows a `?` or a `#`, nothing after
+/// the scheme can be told apart, and nothing after it is printed.
 pub(crate) fn redact(text: &str) -> String {
-    let text = text.split(['?', '#']).next().unwrap_or_default();
-    let Some(at) = text.find("://") else {
-        return text.to_string();
+    let (head, rest) = match text.find("://") {
+        Some(at) => text.split_at(at + 3),
+        None => ("", text),
     };
-    let authority_start = at + 3;
-    let authority_end = text[authority_start..]
-        .find('/')
-        .map_or(text.len(), |end| authority_start + end);
-    match text[authority_start..authority_end].rfind('@') {
-        Some(user_end) => format!(
-            "{}{}",
-            &text[..authority_start],
-            &text[authority_start + user_end + 1..]
-        ),
-        None => text.to_string(),
+    let user_end = rest.rfind('@');
+    let query_start = rest.find(['?', '#']);
+    let rest = match (user_end, query_start) {
+        (Some(user_end), Some(query_start)) if query_start < user_end => {
+            return format!("{head}...");
+        }
+        (Some(user_end), _) => &rest[user_end + 1..],
+        (None, _) => rest,
+    };
+    let rest = rest.split(['?', '#']).next().unwrap_or_default();
+    format!("{head}{rest}")
+}
+
+/// The error of a location whose scheme is known but lacks its `//`. The
+/// rest is not shown: without `//` its parts cannot be told apart (IO-4).
+fn broken(scheme: &str) -> Error {
+    Error::InvalidLocation {
+        location: format!("{scheme}:..."),
+        reason: "a URL of this scheme starts with its name followed by ://",
     }
+}
+
+/// The scheme of `text` when it is `http`, `https` or `s3` followed by `:`
+/// but not by `://`, as in `https:/host/x`.
+fn broken_scheme(text: &str) -> Option<&str> {
+    let (scheme, rest) = text.split_once(':')?;
+    let known = ["http", "https", "s3"]
+        .iter()
+        .any(|known| scheme.eq_ignore_ascii_case(known));
+    (known && !rest.starts_with("//")).then_some(scheme)
+}
+
+/// Removes the dot segments of a path, as RFC 3986 section 5.2.4 does.
+fn remove_dot_segments(path: &str) -> String {
+    let mut input = path.to_string();
+    let mut output = String::new();
+    let pop = |output: &mut String| match output.rfind('/') {
+        Some(at) => output.truncate(at),
+        None => output.clear(),
+    };
+    while !input.is_empty() {
+        if input.starts_with("../") {
+            input.drain(..3);
+        } else if input.starts_with("./") {
+            input.drain(..2);
+        } else if input.starts_with("/./") {
+            input.replace_range(..3, "/");
+        } else if input == "/." {
+            input = "/".to_string();
+        } else if input.starts_with("/../") {
+            input.replace_range(..4, "/");
+            pop(&mut output);
+        } else if input == "/.." {
+            input = "/".to_string();
+            pop(&mut output);
+        } else if input == "." || input == ".." {
+            input.clear();
+        } else {
+            let from = usize::from(input.starts_with('/'));
+            let end = input[from..].find('/').map_or(input.len(), |at| from + at);
+            output.push_str(&input[..end]);
+            input.drain(..end);
+        }
+    }
+    output
 }
 
 fn is_http(scheme: &str) -> bool {
@@ -399,28 +512,111 @@ mod tests {
     }
 
     #[test]
-    fn redaction_removes_query_fragment_and_credentials() {
-        assert_eq!(
-            redact("https://user:secret@h:8/p/a.las?sig=secret#frag"),
-            "https://h:8/p/a.las"
-        );
-        assert_eq!(redact("https://h/p@q?x=1"), "https://h/p@q");
-        assert_eq!(redact("/vsicurl/ftp://u:secret@h/x"), "/vsicurl/ftp://h/x");
-        assert_eq!(redact("plain/path"), "plain/path");
+    fn redaction_leaves_nothing_of_user_information_or_query() {
+        let cases = [
+            (
+                "https://user:secret@h:8/p/a.las?sig=secret#frag",
+                "https://h:8/p/a.las",
+            ),
+            (
+                "https://user:wJalrXUtnFEMI/K7MDENG@h.example/x",
+                "https://h.example/x",
+            ),
+            ("https://user:pa#ss@h/x", "https://..."),
+            ("https://user:pa?ss@h/x", "https://..."),
+            ("https://h/p?email=a@b.c", "https://..."),
+            ("https://h/p#a@b", "https://..."),
+            ("https://h/p@q?x=1", "https://q"),
+            ("/vsicurl/ftp://u:secret@h/x", "/vsicurl/ftp://h/x"),
+            ("plain/path?x", "plain/path"),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(redact(text), expected, "{text}");
+        }
     }
 
     #[test]
-    fn redirect_locations_are_resolved_against_the_url() {
-        let base = Url::parse("https://u:p@h:8443/a/b/ept.json?sig=1").unwrap();
+    fn dot_segments_are_removed_as_rfc_3986_says() {
+        for (path, expected) in [
+            ("/a/b/c/./../../g", "/a/g"),
+            ("mid/content=5/../6", "mid/6"),
+            ("/a/b/../../../g", "/g"),
+            ("/a/./b/", "/a/b/"),
+            ("/a/b/..", "/a/"),
+            ("/a/b/.", "/a/b/"),
+            ("../x", "x"),
+            ("/", "/"),
+            ("", ""),
+        ] {
+            assert_eq!(remove_dot_segments(path), expected, "{path}");
+        }
+    }
+
+    /// The examples of RFC 3986, section 5.4, but `g:h` and those with
+    /// another scheme. Fragments are dropped: they are never sent.
+    #[test]
+    fn redirects_resolve_as_rfc_3986_says() {
+        let base = Url::parse("http://a/b/c/d;p?q").unwrap();
         let cases = [
-            ("http://other/x?y=2", "http://other/x?y=2"),
-            ("//cdn.example/x", "https://cdn.example/x"),
-            ("/root?q", "https://u:p@h:8443/root?q"),
-            ("c.json", "https://u:p@h:8443/a/b/c.json"),
-            ("c.json#frag", "https://u:p@h:8443/a/b/c.json"),
+            ("g", "http://a/b/c/g"),
+            ("./g", "http://a/b/c/g"),
+            ("g/", "http://a/b/c/g/"),
+            ("/g", "http://a/g"),
+            ("//g", "http://g"),
+            ("?y", "http://a/b/c/d;p?y"),
+            ("g?y", "http://a/b/c/g?y"),
+            ("#s", "http://a/b/c/d;p?q"),
+            ("g#s", "http://a/b/c/g"),
+            ("g?y#s", "http://a/b/c/g?y"),
+            (";x", "http://a/b/c/;x"),
+            ("g;x", "http://a/b/c/g;x"),
+            ("g;x?y#s", "http://a/b/c/g;x?y"),
+            ("", "http://a/b/c/d;p?q"),
+            (".", "http://a/b/c/"),
+            ("./", "http://a/b/c/"),
+            ("..", "http://a/b/"),
+            ("../", "http://a/b/"),
+            ("../g", "http://a/b/g"),
+            ("../..", "http://a/"),
+            ("../../", "http://a/"),
+            ("../../g", "http://a/g"),
+            ("../../../g", "http://a/g"),
+            ("../../../../g", "http://a/g"),
+            ("/./g", "http://a/g"),
+            ("/../g", "http://a/g"),
+            ("g.", "http://a/b/c/g."),
+            (".g", "http://a/b/c/.g"),
+            ("g..", "http://a/b/c/g.."),
+            ("..g", "http://a/b/c/..g"),
+            ("./../g", "http://a/b/g"),
+            ("./g/.", "http://a/b/c/g/"),
+            ("g/./h", "http://a/b/c/g/h"),
+            ("g/../h", "http://a/b/c/h"),
+            ("g;x=1/./y", "http://a/b/c/g;x=1/y"),
+            ("g;x=1/../y", "http://a/b/c/y"),
+            ("g?y/./x", "http://a/b/c/g?y/./x"),
+            ("g?y/../x", "http://a/b/c/g?y/../x"),
+            ("g#s/./x", "http://a/b/c/g"),
+            ("g#s/../x", "http://a/b/c/g"),
+            ("http://other/x/../y?z", "http://other/y?z"),
         ];
         for (location, expected) in cases {
-            assert_eq!(base.redirect(location).unwrap().request_uri(), expected);
+            let resolved = base.redirect(location).unwrap();
+            assert_eq!(resolved.request_uri(), expected, "{location}");
         }
+        // The user information stays with the host, never goes to another.
+        let base = Url::parse("https://u:p@h:8443/a/b/ept.json?sig=1").unwrap();
+        assert_eq!(
+            base.redirect("c.json").unwrap().request_uri(),
+            "https://u:p@h:8443/a/b/c.json"
+        );
+        assert_eq!(
+            base.redirect("?v=2").unwrap().request_uri(),
+            "https://u:p@h:8443/a/b/ept.json?v=2"
+        );
+        assert_eq!(
+            base.redirect("//cdn.example/x").unwrap().request_uri(),
+            "https://cdn.example/x"
+        );
     }
 }

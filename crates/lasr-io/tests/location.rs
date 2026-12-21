@@ -170,46 +170,153 @@ fn query_strings_and_credentials_are_never_printed() {
     }
 }
 
-/// The URLs derived from an `ept.json` URL keep its query string (IO-41).
-/// `Url` equality compares the query string, which is never printed.
+/// Locations derived from a base (IO-41): the files of an EPT dataset from
+/// its `ept.json`, the hrefs of a virtual point cloud. `Url` equality
+/// compares the query string, which is never printed.
 #[test]
-fn derived_locations_keep_the_query_string() {
-    let ept = Location::parse("https://h/data/ept.json?sig=1").unwrap();
-    assert_eq!(
-        ept.resolve("ept-hierarchy/0-0-0-0.json"),
-        Location::Http(url("https://h/data/ept-hierarchy/0-0-0-0.json?sig=1"))
-    );
+fn derived_locations_follow_rfc_3986_and_keep_the_query_string() {
+    let ept = Location::parse("https://h/data/ept/ept.json?sig=1").unwrap();
+    let http = |text: &str| Location::Http(url(text));
+    let cases = [
+        (
+            "ept-hierarchy/0-0-0-0.json",
+            http("https://h/data/ept/ept-hierarchy/0-0-0-0.json?sig=1"),
+        ),
+        (
+            "ept-data/0-0-0-0.laz",
+            http("https://h/data/ept/ept-data/0-0-0-0.laz?sig=1"),
+        ),
+        ("./x.copc.laz", http("https://h/data/ept/x.copc.laz?sig=1")),
+        ("../c.json", http("https://h/data/c.json?sig=1")),
+        ("../../../../c.json", http("https://h/c.json?sig=1")),
+        ("a/./b/../c.json", http("https://h/data/ept/a/c.json?sig=1")),
+        ("/c.json", http("https://h/c.json?sig=1")),
+        // A reference with its own query string keeps it, never doubled.
+        ("name.json?v=2", http("https://h/data/ept/name.json?v=2")),
+        ("?v=2", http("https://h/data/ept/ept.json?v=2")),
+        // A full URL, or one of another host, is itself: the query string
+        // of this host is never sent to another.
+        ("https://other/x.laz", http("https://other/x.laz")),
+        ("//other/x.laz", http("https://other/x.laz")),
+        ("/vsicurl/http://other/x.laz", http("http://other/x.laz")),
+        ("s3://b/k.laz", s3("b", "k.laz")),
+        ("", ept.clone()),
+        ("#fragment", ept.clone()),
+    ];
+    for (reference, expected) in cases {
+        assert_eq!(ept.resolve(reference).unwrap(), expected, "{reference}");
+    }
     assert_ne!(
-        ept.resolve("ept-data/0-0-0-0.laz"),
-        Location::Http(url("https://h/data/ept-data/0-0-0-0.laz"))
+        ept.resolve("ept-data/0-0-0-0.laz").unwrap(),
+        http("https://h/data/ept/ept-data/0-0-0-0.laz")
     );
     let bare = Location::parse("https://h").unwrap();
     assert_eq!(
-        bare.resolve("ept-data/1-0-0-0.laz"),
-        Location::Http(url("https://h/ept-data/1-0-0-0.laz"))
+        bare.resolve("ept-data/1-0-0-0.laz").unwrap(),
+        http("https://h/ept-data/1-0-0-0.laz")
     );
-    let local = Location::parse("data/ept/ept.json").unwrap();
-    let expected: PathBuf = ["data", "ept", "ept-data", "0-0-0-0.laz"].iter().collect();
+
+    let path = |parts: &[&str]| -> Location { Location::Local(parts.iter().collect()) };
+    let vpc = Location::parse("data/vpc/catalog.vpc").unwrap();
+    for (reference, expected) in [
+        ("./x.copc.laz", path(&["data", "vpc", "x.copc.laz"])),
+        ("tiles/y.laz", path(&["data", "vpc", "tiles", "y.laz"])),
+        ("../y.laz", path(&["data", "y.laz"])),
+        ("../../../y.laz", path(&["..", "y.laz"])),
+        ("a/../b/./c.laz", path(&["data", "vpc", "b", "c.laz"])),
+    ] {
+        assert_eq!(vpc.resolve(reference).unwrap(), expected, "{reference}");
+    }
+    let absolute = if cfg!(windows) {
+        r"C:\abs\z.laz"
+    } else {
+        "/abs/z.laz"
+    };
     assert_eq!(
-        local.resolve("ept-data/0-0-0-0.laz"),
-        Location::Local(expected)
+        vpc.resolve(absolute).unwrap(),
+        Location::Local(PathBuf::from(absolute))
+    );
+    assert_eq!(
+        vpc.resolve("https://h/x.laz").unwrap(),
+        http("https://h/x.laz")
     );
     let alone = Location::parse("ept.json").unwrap();
-    let expected: PathBuf = ["ept-hierarchy", "0-0-0-0.json"].iter().collect();
     assert_eq!(
-        alone.resolve("ept-hierarchy/0-0-0-0.json"),
-        Location::Local(expected)
+        alone.resolve("ept-hierarchy/0-0-0-0.json").unwrap(),
+        path(&["ept-hierarchy", "0-0-0-0.json"])
     );
-    assert_eq!(
-        Location::parse("s3://b/a/ept.json")
-            .unwrap()
-            .resolve("ept-data/x.laz"),
-        s3("b", "a/ept-data/x.laz")
-    );
+
+    let bucket = Location::parse("s3://b/a/ept.json").unwrap();
+    for (reference, expected) in [
+        ("ept-data/x.laz", s3("b", "a/ept-data/x.laz")),
+        ("./x.laz", s3("b", "a/x.laz")),
+        ("../x.laz", s3("b", "x.laz")),
+        ("/root/k.laz", s3("b", "root/k.laz")),
+    ] {
+        assert_eq!(bucket.resolve(reference).unwrap(), expected, "{reference}");
+    }
     assert_eq!(
         Location::parse("s3://b/ept.json")
             .unwrap()
-            .resolve("ept-data/x.laz"),
+            .resolve("ept-data/x.laz")
+            .unwrap(),
         s3("b", "ept-data/x.laz")
     );
+}
+
+/// A location that cannot be parsed prints no character of its user
+/// information or query string, whatever they hold (F3 of the review).
+#[test]
+fn an_invalid_url_prints_no_password_and_no_query() {
+    for text in [
+        "https://user:wJalrXUtnFEMI/K7MDENG@h.example/x",
+        "https://user:wJalrXUtnFEMI#K7MDENG@h.example:port/x",
+        "https://user:wJalrXUtnFEMI?K7MDENG@h.example:port/x",
+        "https://user:wJalrXUtnFEMI@/x",
+        "/vsicurl/https://user:wJalrXUtnFEMI/K7MDENG@h.example/x",
+        "/vsicurl/ftp://user:wJalrXUtnFEMI@h.example/x",
+        "https://h.example:port/x?X-Amz-Signature=wJalrXUtnFEMI@K7MDENG",
+        "https://h.example:port/x#wJalrXUtnFEMI@K7MDENG",
+    ] {
+        let error = Location::parse(text).unwrap_err();
+        for shown in [error.to_string(), format!("{error:?}")] {
+            for secret in ["wJalrXUtnFEMI", "K7MDENG", "user"] {
+                assert!(!shown.contains(secret), "{secret} in {shown}");
+            }
+        }
+    }
+}
+
+/// A URL with a typo is neither taken for a local path nor printed whole
+/// (F4 of the review).
+#[test]
+fn urls_with_typos_are_errors_that_hide_the_rest() {
+    for text in [" https://h/x.laz?sig=1", "\thttps://h/x.laz\n"] {
+        assert!(
+            matches!(Location::parse(text), Ok(Location::Http(_))),
+            "{text:?}"
+        );
+    }
+    for (text, shown) in [
+        ("https:/h.example/x?X-Amz-Signature=secret", "'https:...'"),
+        ("http:h.example/x?sig=secret", "'http:...'"),
+        ("HTTPS:\\\\h.example\\x", "'HTTPS:...'"),
+        ("s3:bucket/key?secret", "'s3:...'"),
+        (
+            "/vsicurl/https:/h.example/x?sig=secret",
+            "'/vsicurl/https:...'",
+        ),
+    ] {
+        let error = Location::parse(text).unwrap_err();
+        assert!(
+            matches!(error, Error::InvalidLocation { .. }),
+            "{text}: {error:?}"
+        );
+        let message = error.to_string();
+        assert!(message.contains(shown), "{message}");
+        assert!(
+            !message.contains("h.example") && !message.contains("secret"),
+            "{message}"
+        );
+    }
 }
