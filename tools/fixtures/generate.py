@@ -1489,10 +1489,12 @@ def build_all():
 # PDAL
 # ---------------------------------------------------------------------------
 
-# What lasR 0.23.0, built from d106d8a4, did with some of the files when
-# P0-3 was written: `exec(summarise(), on = file)` with one core. Recorded as
-# facts for later tests; the generator does not run lasR. Messages are as
-# lasR printed them, with the path made relative.
+# What lasR did with some of the files: `exec(summarise(), on = file)` with
+# one core. Observed with lasR 0.23.0 built from d106d8a4 when P0-3 was
+# written, and again with lasR v0.23, commit c16f7aa9, in the reference
+# image of P1-0, which gave the same points, messages and errors for every
+# file. Recorded as facts for later tests; the generator does not run lasR.
+# Messages are as lasR printed them, with the path made relative.
 _WAVE = {"points": 100, "note": "PDAL refuses formats with wave packets; "
          "lasR reads them as formats 1, 3, 6 and 8 (DM-4). Its bounds agree "
          "with the manifest to single precision (lasR's summarise metrics "
@@ -1750,7 +1752,8 @@ def manifest_bytes(fx, file_bytes, pdal_ver):
             "(plan P0-3, VF-7). Bounds are [minx, miny, minz, maxx, maxy, "
             "maxz] of the points the file holds. 'crs' gives the record and "
             "the EPSG codes DM-36 extracts (null: none). 'pdal' is what "
-            "`pdal info` read; 'lasr_observed' is what lasR 0.23.0 did."),
+            "`pdal info` read; 'lasr_observed' is what lasR did, at commit "
+            "c16f7aa9 (v0.23) as at d106d8a4."),
         "generator": "tools/fixtures/generate.py",
         "pdal_version": pdal_ver,
         "files": files,

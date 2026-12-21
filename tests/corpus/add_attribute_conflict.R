@@ -1,8 +1,8 @@
 # add_extrabytes twice with the same name and two types: lasR refuses the
-# second.
+# second, with the message of lasR issue 332 since v0.23.
 #
 # Covers: adding an attribute that exists already with another type (ST-5)
-# Expect: error, "Cannot add a second attribute 'Height'"
+# Expect: error, "attribute 'Height' with a different definition"
 # Deviations: none
 pipeline <- reader() +
   add_extrabytes("float", "Height", "Height above ground") +

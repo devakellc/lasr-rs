@@ -19,7 +19,7 @@
 set -eu
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-image=${LASR_RS_REFERENCE_IMAGE:-lasr-rs-reference:d106d8a4}
+image=${LASR_RS_REFERENCE_IMAGE:-lasr-rs-reference:c16f7aa9}
 data=${LASR_RS_DATA:-$repo/data}
 runs=${LASR_RS_RUNS:-$data/reference/runs}
 

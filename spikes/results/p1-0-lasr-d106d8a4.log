@@ -1,0 +1,101 @@
+== setup at 2026-12-21T11:31:59+00:00
+COMMIT 83e71e484504f63998c99600c21b9d9a610f21c1 dirty=0
+CPU  Intel(R) Core(TM) i9-14900K online=0-3,6-31
+SYSTEM Linux 7.0.0-44-generic memory_kb=65525400
+RUST rustc 1.100.1 (20ddd0171 2026-11-25)
+LAZ version = "0.14.0"
+R R version 4.3.3 (2024-02-29)
+LASR 0.23.0 in $LASR_RS_DATA/ref/rlib
+LASTOOLS LAStools laszip (by info@rapidlasso.de) version 260326
+DATA 67f01dbd10aaf92f88b7c905e021e7c75fbc5192dbc7d7505109ddcf7718b60c  /dev/shm/lasr-rs-bench/input.laz
+REFERENCE /dev/shm/lasr-rs-bench/input.las written by las2las64
+== P0-4 lasR threads=1 cpus=0 at 2026-12-21T11:32:10+00:00
+   load average: 1.00, 1.67, 1.54
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 
+RESULT lasr-read threads=1 median_s=14.1210 best_s=13.9960 median_mpts=3.20 best_mpts=3.23 cpu_s=14.1010 cpu_mpts=3.21 wait_s=0.0196 main_cpu_s=14.1420 runs=[14.1290 14.0900 14.1270 14.1210 14.0330 13.9960 14.1410]
+RESULT lasr-stream threads=1 median_s=13.3580 best_s=13.2880 median_mpts=3.39 best_mpts=3.40 cpu_s=13.3560 cpu_mpts=3.39 wait_s=0.0022 main_cpu_s=13.3974 runs=[13.2880 13.3500 13.3310 13.4870 13.3580 13.4580 13.4850]
+RESULT lasr-summarise threads=1 median_s=18.2310 best_s=18.1660 median_mpts=2.48 best_mpts=2.49 cpu_s=18.2120 cpu_mpts=2.48 wait_s=0.0200 main_cpu_s=18.2519 runs=[18.1660 18.2520 18.2310 18.2110 18.1930 18.2430 18.2340]
+== P0-4 lasR threads=4 cpus=0,2,6,8 at 2026-12-21T11:38:20+00:00
+   load average: 0.92, 1.18, 1.35
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 
+RESULT lasr-read threads=4 median_s=3.6040 best_s=3.5570 median_mpts=12.55 best_mpts=12.72 cpu_s=13.7110 cpu_mpts=3.30 wait_s=1.2458 main_cpu_s=1.7031 runs=[3.5570 3.5690 3.6040 3.6710 3.6600 3.5960 3.6490]
+RESULT lasr-stream threads=4 median_s=3.2610 best_s=3.2410 median_mpts=13.87 best_mpts=13.96 cpu_s=13.0230 cpu_mpts=3.47 wait_s=0.7748 main_cpu_s=1.1347 runs=[3.2410 3.2610 3.2990 3.2500 3.2480 3.3050 3.2940]
+RESULT lasr-summarise threads=4 median_s=4.0660 best_s=4.0180 median_mpts=11.13 best_mpts=11.26 cpu_s=15.8130 cpu_mpts=2.86 wait_s=0.0776 main_cpu_s=3.9932 runs=[4.0430 4.0660 4.0350 4.1240 4.0180 4.1200 4.1060]
+== P0-4 lasR threads=8 cpus=0-2,6,8,10,12,14 at 2026-12-21T11:39:52+00:00
+   load average: 4.00, 2.15, 1.68
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 
+RESULT lasr-read threads=8 median_s=2.2820 best_s=2.2010 median_mpts=19.83 best_mpts=20.56 cpu_s=16.1310 cpu_mpts=2.80 wait_s=0.0562 main_cpu_s=2.0644 runs=[2.2010 2.2820 2.3260 2.3100 2.2110 2.2620 2.3050]
+RESULT lasr-stream threads=8 median_s=1.8580 best_s=1.8470 median_mpts=24.35 best_mpts=24.50 cpu_s=14.1910 cpu_mpts=3.19 wait_s=0.1085 main_cpu_s=1.3454 runs=[1.8620 1.8470 1.8560 1.8520 1.8700 1.8580 1.8670]
+RESULT lasr-summarise threads=8 median_s=4.0490 best_s=4.0000 median_mpts=11.17 best_mpts=11.31 cpu_s=17.1940 cpu_mpts=2.63 wait_s=0.0148 main_cpu_s=4.0545 runs=[4.0410 4.0000 4.0830 4.0060 4.1590 4.1560 4.0490]
+== P0-4 lasR threads=16 cpus=0-15 at 2026-12-21T11:41:02+00:00
+   load average: 6.02, 3.16, 2.07
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 
+[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0m[38;5;208mWARNING: Number of cores requested 16 but only 14 available
+[0mRESULT lasr-read threads=16 median_s=2.1780 best_s=2.1550 median_mpts=20.77 best_mpts=20.99 cpu_s=20.2820 cpu_mpts=2.23 wait_s=0.0162 main_cpu_s=2.1602 runs=[2.1740 2.1550 2.1780 2.1760 2.1880 2.1890 2.1950]
+RESULT lasr-stream threads=16 median_s=1.5880 best_s=1.5590 median_mpts=28.49 best_mpts=29.02 cpu_s=19.2820 cpu_mpts=2.35 wait_s=0.0823 main_cpu_s=1.4356 runs=[1.5880 1.5840 1.5640 1.5590 1.5990 1.6020 1.6110]
+RESULT lasr-summarise threads=16 median_s=4.3760 best_s=4.3230 median_mpts=10.34 best_mpts=10.47 cpu_s=18.4310 cpu_mpts=2.45 wait_s=0.0112 main_cpu_s=4.3852 runs=[4.5220 4.4800 4.6410 4.3470 4.3490 4.3760 4.3230]
+== P0-4 paired rounds threads=1 cpus=0 at 2026-12-21T11:42:11+00:00
+   load average: 6.65, 3.99, 2.44
+   busy before: 0:0% 1:0% 2:0% 3:0% 6:0% 7:0% 8:0% 9:0% 10:0% 11:0% 12:0% 13:0% 14:0% 15:0% 
+ROUND 1 RESULT decode-seq-all threads=1 median_s=9.0979 best_s=9.0979 median_mpts=4.97 best_mpts=4.97 cpu_s=9.0799 cpu_mpts=4.98 wait_s=0.0180 untimed=0 checked=1 runs=[9.0979]
+ROUND 1 RESULT decode-load-all threads=1 median_s=9.4133 best_s=9.4133 median_mpts=4.81 best_mpts=4.81 cpu_s=9.4127 cpu_mpts=4.81 wait_s=0.0044 untimed=0 checked=1 runs=[9.4133]
+ROUND 1 RESULT lasr-read threads=1 median_s=14.1230 best_s=14.1230 median_mpts=3.20 best_mpts=3.20 cpu_s=14.1040 cpu_mpts=3.21 wait_s=0.0189 main_cpu_s=14.1451 runs=[14.1230]
+ROUND 1 RESULT lasr-stream threads=1 median_s=13.3780 best_s=13.3780 median_mpts=3.38 best_mpts=3.38 cpu_s=13.3760 cpu_mpts=3.38 wait_s=0.0024 main_cpu_s=13.4184 runs=[13.3780]
+ROUND 1 RESULT laszip-dry threads=1 median_s=9.65434 process_s=9.67 user_s=9.63 sys_s=0.01
+ROUND 2 RESULT decode-seq-all threads=1 median_s=9.0746 best_s=9.0746 median_mpts=4.99 best_mpts=4.99 cpu_s=9.0737 cpu_mpts=4.99 wait_s=0.0012 untimed=0 checked=1 runs=[9.0746]
+ROUND 2 RESULT decode-load-all threads=1 median_s=9.4272 best_s=9.4272 median_mpts=4.80 best_mpts=4.80 cpu_s=9.4091 cpu_mpts=4.81 wait_s=0.0220 untimed=0 checked=1 runs=[9.4272]
+ROUND 2 RESULT lasr-read threads=1 median_s=14.1350 best_s=14.1350 median_mpts=3.20 best_mpts=3.20 cpu_s=14.1330 cpu_mpts=3.20 wait_s=0.0018 main_cpu_s=14.1774 runs=[14.1350]
+ROUND 2 RESULT lasr-stream threads=1 median_s=13.3500 best_s=13.3500 median_mpts=3.39 best_mpts=3.39 cpu_s=13.3470 cpu_mpts=3.39 wait_s=0.0024 main_cpu_s=13.3917 runs=[13.3500]
+ROUND 2 RESULT laszip-dry threads=1 median_s=9.64343 process_s=9.64 user_s=9.62 sys_s=0.02
+ROUND 3 RESULT decode-seq-all threads=1 median_s=9.0918 best_s=9.0918 median_mpts=4.98 best_mpts=4.98 cpu_s=9.0711 cpu_mpts=4.99 wait_s=0.0208 untimed=0 checked=1 runs=[9.0918]
+ROUND 3 RESULT decode-load-all threads=1 median_s=9.4161 best_s=9.4161 median_mpts=4.80 best_mpts=4.80 cpu_s=9.4158 cpu_mpts=4.81 wait_s=0.0042 untimed=0 checked=1 runs=[9.4161]
+ROUND 3 RESULT lasr-read threads=1 median_s=14.1870 best_s=14.1870 median_mpts=3.19 best_mpts=3.19 cpu_s=14.1650 cpu_mpts=3.19 wait_s=0.0202 main_cpu_s=14.2110 runs=[14.1870]
+ROUND 3 RESULT lasr-stream threads=1 median_s=13.6250 best_s=13.6250 median_mpts=3.32 best_mpts=3.32 cpu_s=13.6050 cpu_mpts=3.33 wait_s=0.0198 main_cpu_s=13.6516 runs=[13.6250]
+ROUND 3 RESULT laszip-dry threads=1 median_s=9.63987 process_s=9.64 user_s=9.61 sys_s=0.02
+ROUND 4 RESULT decode-seq-all threads=1 median_s=9.0615 best_s=9.0615 median_mpts=4.99 best_mpts=4.99 cpu_s=9.0598 cpu_mpts=4.99 wait_s=0.0011 untimed=0 checked=1 runs=[9.0615]
+ROUND 4 RESULT decode-load-all threads=1 median_s=9.4417 best_s=9.4417 median_mpts=4.79 best_mpts=4.79 cpu_s=9.4233 cpu_mpts=4.80 wait_s=0.0213 untimed=0 checked=1 runs=[9.4417]
+ROUND 4 RESULT lasr-read threads=1 median_s=14.1940 best_s=14.1940 median_mpts=3.19 best_mpts=3.19 cpu_s=14.1740 cpu_mpts=3.19 wait_s=0.0198 main_cpu_s=14.2196 runs=[14.1940]
+ROUND 4 RESULT lasr-stream threads=1 median_s=13.5930 best_s=13.5930 median_mpts=3.33 best_mpts=3.33 cpu_s=13.5900 cpu_mpts=3.33 wait_s=0.0026 main_cpu_s=13.6367 runs=[13.5930]
+ROUND 4 RESULT laszip-dry threads=1 median_s=9.81748 process_s=9.83 user_s=9.78 sys_s=0.03
+ROUND 5 RESULT decode-seq-all threads=1 median_s=9.0734 best_s=9.0734 median_mpts=4.99 best_mpts=4.99 cpu_s=9.0727 cpu_mpts=4.99 wait_s=0.0012 untimed=0 checked=1 runs=[9.0734]
+ROUND 5 RESULT decode-load-all threads=1 median_s=9.4234 best_s=9.4234 median_mpts=4.80 best_mpts=4.80 cpu_s=9.4224 cpu_mpts=4.80 wait_s=0.0049 untimed=0 checked=1 runs=[9.4234]
+ROUND 5 RESULT lasr-read threads=1 median_s=14.1940 best_s=14.1940 median_mpts=3.19 best_mpts=3.19 cpu_s=14.1910 cpu_mpts=3.19 wait_s=0.0018 main_cpu_s=14.2373 runs=[14.1940]
+ROUND 5 RESULT lasr-stream threads=1 median_s=13.3190 best_s=13.3190 median_mpts=3.40 best_mpts=3.40 cpu_s=13.2990 cpu_mpts=3.40 wait_s=0.0202 main_cpu_s=13.3446 runs=[13.3190]
+ROUND 5 RESULT laszip-dry threads=1 median_s=9.63053 process_s=9.63 user_s=9.60 sys_s=0.02
+ROUND 6 RESULT decode-seq-all threads=1 median_s=9.1007 best_s=9.1007 median_mpts=4.97 best_mpts=4.97 cpu_s=9.0812 cpu_mpts=4.98 wait_s=0.0197 untimed=0 checked=1 runs=[9.1007]
+ROUND 6 RESULT decode-load-all threads=1 median_s=9.4061 best_s=9.4061 median_mpts=4.81 best_mpts=4.81 cpu_s=9.4053 cpu_mpts=4.81 wait_s=0.0047 untimed=0 checked=1 runs=[9.4061]
+ROUND 6 RESULT lasr-read threads=1 median_s=14.0370 best_s=14.0370 median_mpts=3.22 best_mpts=3.22 cpu_s=14.0180 cpu_mpts=3.23 wait_s=0.0194 main_cpu_s=14.0634 runs=[14.0370]
+ROUND 6 RESULT lasr-stream threads=1 median_s=13.3300 best_s=13.3300 median_mpts=3.39 best_mpts=3.39 cpu_s=13.3270 cpu_mpts=3.39 wait_s=0.0025 main_cpu_s=13.3735 runs=[13.3300]
+ROUND 6 RESULT laszip-dry threads=1 median_s=9.64215 process_s=9.66 user_s=9.61 sys_s=0.03
+ROUND 7 RESULT decode-seq-all threads=1 median_s=9.0594 best_s=9.0594 median_mpts=4.99 best_mpts=4.99 cpu_s=9.0578 cpu_mpts=4.99 wait_s=0.0011 untimed=0 checked=1 runs=[9.0594]
+ROUND 7 RESULT decode-load-all threads=1 median_s=9.4391 best_s=9.4391 median_mpts=4.79 best_mpts=4.79 cpu_s=9.4208 cpu_mpts=4.80 wait_s=0.0222 untimed=0 checked=1 runs=[9.4391]
+ROUND 7 RESULT lasr-read threads=1 median_s=14.0450 best_s=14.0450 median_mpts=3.22 best_mpts=3.22 cpu_s=14.0420 cpu_mpts=3.22 wait_s=0.0018 main_cpu_s=14.0882 runs=[14.0450]
+ROUND 7 RESULT lasr-stream threads=1 median_s=13.6260 best_s=13.6260 median_mpts=3.32 best_mpts=3.32 cpu_s=13.6060 cpu_mpts=3.33 wait_s=0.0197 main_cpu_s=13.6522 runs=[13.6260]
+ROUND 7 RESULT laszip-dry threads=1 median_s=9.64563 process_s=9.66 user_s=9.62 sys_s=0.02
+== done at 2026-12-21T11:49:10+00:00

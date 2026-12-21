@@ -1,0 +1,61 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 5.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/synthetic/pdrf6/dataset.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "e696d770dff8"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        "head 10"
+      ],
+      "output": "",
+      "radius": [
+        3.0
+      ],
+      "uid": "c81422804395",
+      "xcenter": [
+        500022.0
+      ],
+      "ycenter": [
+        4400016.0
+      ]
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        ""
+      ],
+      "iwbin": 50.0,
+      "metrics": [
+        "count"
+      ],
+      "output": "",
+      "uid": "882acebf2355",
+      "zwbin": 2.0
+    }
+  ],
+  "processing": {
+    "buffer": 5.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

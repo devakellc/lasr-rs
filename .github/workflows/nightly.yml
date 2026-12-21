@@ -57,7 +57,7 @@ jobs:
             zstd -dc reference-image.tar.zst | docker load
           else
             JOBS=4 tools/reference/build.sh
-            docker save lasr-rs-reference:d106d8a4 | zstd -T0 -3 > reference-image.tar.zst
+            docker save lasr-rs-reference:c16f7aa9 | zstd -T0 -3 > reference-image.tar.zst
           fi
       - name: Save the reference image
         if: always() && steps.image.outputs.cache-hit != 'true' && hashFiles('reference-image.tar.zst') != ''

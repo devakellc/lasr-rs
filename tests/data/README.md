@@ -6,8 +6,8 @@ with its own origin and license:
 | Where | What | Origin | License |
 |---|---|---|---|
 | `tests/data/synthetic/` | Synthetic LAS, LAZ, COPC and EPT files | Made by [generate.py](../../tools/fixtures/generate.py) | GPL-3, as this repository |
-| `tests/data/lasr/` | lasR's fixtures of at most 256 KB | lasR, `inst/extdata` at commit `d106d8a4` | GPL-3 |
-| Data directory, not committed | lasR's larger fixtures and four benchmark tiles | lasR at `d106d8a4`; USGS 3D Elevation Program | GPL-3; public domain |
+| `tests/data/lasr/` | lasR's fixtures of at most 256 KB | lasR, `inst/extdata` at commit `c16f7aa9` (`v0.23`) | GPL-3 |
+| Data directory, not committed | lasR's larger fixtures and four benchmark tiles | lasR at `c16f7aa9` (`v0.23`); USGS 3D Elevation Program | GPL-3; public domain |
 
 Everything committed under `tests/data` takes about 1 MB.
 
@@ -22,8 +22,9 @@ EPT octree, its tiles before compression, `ept.json` and the hierarchy.
 [MANIFEST.json](synthetic/MANIFEST.json) lists every file with its purpose,
 the requirements of the specification it serves, its LAS version, point
 format, point count, bounds, scale, offset, CRS codes and SHA-256, and what
-PDAL read from it (`pdal`). For some files it also records what lasR 0.23.0
-did with them (`lasr_observed`).
+PDAL read from it (`pdal`). For some files it also records what lasR did
+with them (`lasr_observed`): observed at `d106d8a4` when the fixtures were
+made, and again at `v0.23`, which gave the same points, messages and errors.
 
 | Directory | Files | What for |
 |---|---|---|
@@ -42,7 +43,7 @@ points of `dataset.las`.
 
 What PDAL and lasR do with the defect files, as recorded in the manifest:
 
-| File | PDAL 2.9.0 | lasR 0.23.0 |
+| File | PDAL 2.9.0 | lasR `v0.23` |
 |---|---|---|
 | `counts_legacy_smaller.las` (legacy 60, 64-bit 100, 100 held) | 100 points | 60 points |
 | `counts_legacy_larger.las` (legacy 100, 64-bit 60, 100 held) | 60 points | 100 points |
@@ -76,14 +77,19 @@ and CRS of the manifest.
 ## lasR's fixtures
 
 Copied from lasR's repository, directory `inst/extdata`, at the reference
-commit `d106d8a45ef7ce8892963ab710b122f2995ecff4` (plan 2.2), with
-`git show <commit>:inst/extdata/<path>`. lasR is GPL-3. The files of at most
-256 KB are committed in `tests/data/lasr/` with the layout of `inst/extdata`;
-[SHA256SUMS](lasr/SHA256SUMS) lists them.
+commit `c16f7aa913fdcdad23e0966850693570d5aaff7d`, the tag `v0.23` (plan
+2.2), with `git show <commit>:inst/extdata/<path>`. lasR is GPL-3. The files
+of at most 256 KB are committed in `tests/data/lasr/` with the layout of
+`inst/extdata`; [SHA256SUMS](lasr/SHA256SUMS) lists them. They were first
+copied at the earlier reference commit `d106d8a4`; every file of that copy
+has the same bytes at `v0.23`, which adds the two files of lasR issue 320.
 
 - Committed: `Example.las`, `Example.laz`, `Example.lax`, `example.copc.laz`,
   `las14_pdrf6.laz`, `extra_byte.las`, `malformed_extrabytes.las`,
-  `nocrs.las`, the `.lax` files of `Megaplot`, `MixedConifer` and
+  `extra_byte_datatype0.las` and `extra_byte_deprecated.las` (10 points of
+  format 0 each, an extra-bytes attribute of type 0 or of the deprecated
+  type 13 before a float `Amplitude` of 42.5; added in `v0.23` for lasR issue
+  320), `nocrs.las`, the `.lax` files of `Megaplot`, `MixedConifer` and
   `Topography`, `bcts/bcts.vpc`, the four `bcts/bcts_N.lax`,
   `bcts/bcts_dsm_5m.tif` (lasR's `load_raster` test), and `ept-test-multi`.
 - Not committed, fetched into the data directory: `Megaplot.las`,

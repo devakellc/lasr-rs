@@ -8,7 +8,7 @@ run of the corpus in the reference image; see
 They are a faithful record of lasR, never adjusted to the specification. Do
 not edit them by hand.
 
-They take about 3.9 MB: 158 cases, of which 1.6 MB of raster cells, most of
+They take about 4.2 MB: 175 cases, of which 1.8 MB of raster cells, most of
 it the 1 m raster of the `bcts` tiles.
 
 ## Layout
@@ -69,7 +69,7 @@ helper that applies the entries must handle:
 
 - a file present on one side only: a field `<file>` names a file that one
   side writes and the other does not (a file of 0 points, V35; a crash or
-  an error of lasR, V18, V31, V43);
+  an error of lasR, V18, V31);
 - arrays of different lengths under a named pointer (the metrics of
   `summary`, the list of files of `write_las` or `rasterize`): compare
   nothing below that pointer;

@@ -5,12 +5,15 @@
 #   spikes/run.sh FILE RLIB LASTOOLS [REPS] > spikes/results/NAME.log 2>&1
 #
 # FILE is the LAZ file, best on a memory file system; RLIB the private R
-# library holding lasR built at the reference commit; LASTOOLS the directory
+# library holding the lasR build to measure; LASTOOLS the directory
 # of the LAStools binaries laszip64 and las2las64; all three as absolute
 # paths, since the script works in its own directory. The
 # reference records are written next to FILE, with the extension .las. REPS
 # rounds (default 7) follow the untimed runs. PARTS selects the parts to run,
 # "setup checks p04 chunkapi p05" by default; setup is needed by the others.
+# The part p04lasr, not run by default, runs the lasR series of p04 and its
+# paired rounds only: with RLIB the library of another lasR commit, it
+# measures lasR again without the other series.
 #
 # The CPU sets are those of the development machine, an i9-14900K on which
 # logical CPUs 0 to 15 are the performance cores (two per core) and 4 and 5
@@ -126,6 +129,31 @@ checks() {
     echo "PDAL-STATS-END"
 }
 
+# One thread, paired: each round runs laz, lasR and LAStools one after the
+# other, without untimed runs on the file, so that each round gives the
+# speed ratios under the same load.
+p04paired() {
+    header 1 "P0-4 paired rounds"
+    i=1
+    while [ "$i" -le "$REPS" ]; do
+        {
+            decode 1 --reps 1 --warmup 0 --variants seq-all,load-all
+            lasr 1 1 0 read,stream
+            laszip_dry
+        } | grep RESULT | sed "s/^/ROUND $i /"
+        i=$((i + 1))
+    done
+}
+
+# The lasR series of p04 and the paired rounds, without the laz series.
+p04lasr() {
+    for t in 1 4 8 16; do
+        header "$t" "P0-4 lasR"
+        lasr "$t" "$REPS"
+    done
+    p04paired
+}
+
 p04() {
     # Decoding, laz and lasR on the same CPU sets.
     for t in 1 4 8 16; do
@@ -137,19 +165,7 @@ p04() {
     header 14 "P0-4 laz, one thread per online CPU"
     decode 14 --reps "$REPS" --variants chunks-all,chunks-zc,load-all,load-zc
 
-    # One thread, paired: each round runs laz, lasR and LAStools one after the
-    # other, without untimed runs on the file, so that each round gives the
-    # speed ratios under the same load.
-    header 1 "P0-4 paired rounds"
-    i=1
-    while [ "$i" -le "$REPS" ]; do
-        {
-            decode 1 --reps 1 --warmup 0 --variants seq-all,load-all
-            lasr 1 1 0 read,stream
-            laszip_dry
-        } | grep RESULT | sed "s/^/ROUND $i /"
-        i=$((i + 1))
-    done
+    p04paired
 
     # References: link-time optimisation, LAStools.
     header 1 "P0-4 laz, release-lto profile"

@@ -4,6 +4,12 @@ Measurements that a work package of the [plan](plan.md) records (plan 2.1),
 with the machine, the data and the commands. Numbers are wall time on one
 machine; compare them only with numbers taken the same way.
 
+The lasR figures of P0-4, P0-6 and P0-7 were measured with lasR at
+`d106d8a4`, the reference of phase 0. The reference moved to `v0.23` on
+2026-12-21; section P1-0 measures lasR's series of P0-4 again, at `v0.23`
+and at `d106d8a4` in the same session: `v0.23` reads 3 % faster on one
+thread and 21 % faster at 16.
+
 Times are UTC. `$LASR_RS_DATA` is the data directory of the plan (2.3).
 The committed logs of P0-4, P0-5 and P0-6 were written with local times,
 `uptime` lines and absolute paths; `spikes/scrub_logs.py` replaced them
@@ -69,7 +75,7 @@ system. Both copies were deleted after the run.
 |---|---|
 | Rust | 1.100.1; `laz` 0.14.0 with its `parallel` feature, `rayon` 1.12.0 (`rayon-core` 1.13.0); the rest in `spikes/Cargo.lock` |
 | Rust builds | The default `release` profile (opt-level 3, no link-time optimisation, 16 codegen units), baseline x86-64 target, for every table unless named. As references: profile `release-lto` (fat LTO, 1 codegen unit), and `release` with `RUSTFLAGS="-C target-cpu=x86-64-v3"` ("v3") |
-| lasR | 0.23.0 from `git -C ~/projects/lasR archive origin/devel`, which is the reference commit `d106d8a45ef7`, installed with `R CMD INSTALL -l <private library>` (R 4.3.3, GCC 13.3.0, GDAL 3.8.4). Every source file, the vendored LASzip and LASlib included, is compiled with R's flags and lasR's Makevars: `-std=gnu++17 -fopenmp -fpic -g -O2 -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer -fstack-protector-strong -fstack-clash-protection -Wformat -Werror=format-security -fcf-protection -Wdate-time -D_FORTIFY_SOURCE=3 -DNDEBUG -DUSING_R -DUSING_GDAL -DHAVE_PROJ_H` (plus `-ffile-prefix-map` and `-I` options). The link line carries `-flto=auto -ffat-lto-objects` from R, but no object is compiled with `-flto`, so nothing is optimised at link time |
+| lasR | 0.23.0 from `git -C ~/projects/lasR archive origin/devel`, which was then the reference commit `d106d8a45ef7`, installed with `R CMD INSTALL -l <private library>` (R 4.3.3, GCC 13.3.0, GDAL 3.8.4). Every source file, the vendored LASzip and LASlib included, is compiled with R's flags and lasR's Makevars: `-std=gnu++17 -fopenmp -fpic -g -O2 -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer -fstack-protector-strong -fstack-clash-protection -Wformat -Werror=format-security -fcf-protection -Wdate-time -D_FORTIFY_SOURCE=3 -DNDEBUG -DUSING_R -DUSING_GDAL -DHAVE_PROJ_H` (plus `-ffile-prefix-map` and `-I` options). The link line carries `-flto=auto -ffat-lto-objects` from R, but no object is compiled with `-flto`, so nothing is optimised at link time |
 | LAStools | `laszip` and `las2las` version 260326 from `git archive c46290ec393c` of a clone of github.com/LAStools/LAStools, built with its CMake files and no build type (`cmake -S <source> -B <build>`, then `cmake --build <build> --target laszip las2las`), which compiles with `-std=gnu++17 -O3 -Wall -Wno-strict-aliasing -Wno-unknown-pragmas -DNDEBUG -fPIC`: a reference for LASzip outside lasR, and the writer of the reference records |
 | PDAL | 2.9.0, as installed on the machine (`/usr/local/bin/pdal`), for the checks only |
 
@@ -821,6 +827,174 @@ with lasR's rounding in the default build (0.57 and 0.66 with x86-64-v3), and
 0.51 to 0.64 with inline rounding in both builds. This is the evidence on which
 D9 was confirmed: the integer path where the grid qualifies, conversion
 elsewhere.
+
+## P1-0: lasR at v0.23
+
+The reference moved from `devel` at `d106d8a4` to the tag `v0.23` on
+2026-12-21 (plan 2.2). `v0.23` changed lasR's read loops: the progress is
+updated, and an interrupt checked, every 1,024 points instead of every point
+(lasR issue 371, in `Engine::run_streamed` and in the loaded loop of
+`LASRlasreader::process`); a streamed pipeline has its own progress bar
+(issue 168); `rasterize`, `local_maximum` and `triangulate` no longer update
+their progress in an OpenMP critical section (issue 379). The lasR series of
+P0-4 were therefore measured again.
+
+Measured on 2026-12-21 from commit `83e71e4` (no uncommitted change), on the
+machine of P0-4 with the same file, `laz` 0.14.0 and the same LAStools build,
+in two runs of `spikes/run.sh` one after the other, 11:12 to 11:49 UTC:
+
+- lasR `v0.23` (`rlib-c16f7aa9`), `PARTS="setup checks p04lasr"`, 11:12 to
+  11:32, committed as
+  [spikes/results/p1-0-lasr-v0.23.log](../spikes/results/p1-0-lasr-v0.23.log);
+- lasR `d106d8a4` (`rlib`, the build of P0-4), `PARTS="setup p04lasr"`,
+  11:32 to 11:49, committed as
+  [spikes/results/p1-0-lasr-d106d8a4.log](../spikes/results/p1-0-lasr-d106d8a4.log).
+
+The second run was added to the command first planned here, so that both
+pins are measured in the same session. In the second before each of the 10
+series, no performance core was more than 1 % busy; the load averages rise
+during the series of 8 and 16 threads, which keep that many threads busy,
+as in P0-7 (table `loads` of each log). The checks of the first run give
+the counts and sums of P0-4 and P0-7 (table `checks`; its text equals that
+of P0-7 except the times).
+
+### Build
+
+lasR `v0.23` was built beside the build of `d106d8a4`, which stays in
+`rlib`, with the command of P0-4 (one compile job, 3 min 7 s); the two
+install logs show the same compile flags and the same link line:
+
+```sh
+REF=$LASR_RS_DATA/ref
+mkdir -p $REF/src/lasR-c16f7aa9 $REF/rlib-c16f7aa9
+git -C ~/projects/lasR archive c16f7aa913fd |
+    tar -x -C $REF/src/lasR-c16f7aa9
+R CMD INSTALL -l $REF/rlib-c16f7aa9 $REF/src/lasR-c16f7aa9
+```
+
+### Results
+
+Every table below is `python3 spikes/tables.py
+spikes/results/p1-0-lasr-v0.23.log pins spikes/results/p1-0-lasr-d106d8a4.log
+spikes/results/p0-7-quiet.log`, where "new" is `v0.23`, "old" `d106d8a4`
+and the reference run P0-7, except the last, which is table `p04-paired` of
+the first log.
+
+**lasR reads faster with threads.** `nothing(read = TRUE)` is 3.1 % faster
+on one thread, 4.5 % at 4 threads, 6.0 % at 8 and **20.6 % at 16** (25.05
+against 20.77 million points per second); `nothing(stream = TRUE)` is 1.2 %
+slower on one thread, within the spread of its rounds, and 2.0, 4.6 and
+9.1 % faster at 4, 8 and 16 threads; `summarise()` does not move (from 1.3 %
+slower to 2.1 % faster). The old pin measured on the two days agrees within
+3.0 % at every point (last column), so the two days can be compared:
+
+| lasR, threads | New | Old, same session | Old, reference run | New / old | Old / reference run |
+|---|---|---|---|---|---|
+| lasR, `nothing(read = TRUE)`, 1 | 3.30 (3.27 to 3.33) | 3.20 (3.20 to 3.23) | 3.20 (3.19 to 3.23) | 1.031 | 1.000 |
+| lasR, `nothing(read = TRUE)`, 4 | 13.11 (12.90 to 13.30) | 12.55 (12.32 to 12.72) | 12.34 (12.26 to 12.52) | 1.045 | 1.017 |
+| lasR, `nothing(read = TRUE)`, 8 | 21.02 (20.48 to 21.49) | 19.83 (19.45 to 20.56) | 19.57 (19.15 to 20.88) | 1.060 | 1.013 |
+| lasR, `nothing(read = TRUE)`, 16 | 25.05 (24.18 to 25.97) | 20.77 (20.61 to 20.99) | 20.17 (19.23 to 20.91) | 1.206 | 1.030 |
+| lasR, `nothing(stream = TRUE)`, 1 | 3.35 (3.32 to 3.37) | 3.39 (3.35 to 3.40) | 3.37 (3.34 to 3.42) | 0.988 | 1.006 |
+| lasR, `nothing(stream = TRUE)`, 4 | 14.15 (13.92 to 14.36) | 13.87 (13.69 to 13.96) | 13.58 (13.52 to 13.71) | 1.020 | 1.021 |
+| lasR, `nothing(stream = TRUE)`, 8 | 25.46 (23.37 to 25.62) | 24.35 (24.19 to 24.50) | 24.10 (23.81 to 24.55) | 1.046 | 1.010 |
+| lasR, `nothing(stream = TRUE)`, 16 | 31.07 (27.67 to 31.40) | 28.49 (28.08 to 29.02) | 28.14 (27.79 to 28.67) | 1.091 | 1.012 |
+| lasR, `summarise()`, 1 | 2.47 (2.46 to 2.49) | 2.48 (2.48 to 2.49) | 2.47 (2.45 to 2.50) | 0.996 | 1.004 |
+| lasR, `summarise()`, 4 | 10.98 (10.86 to 11.12) | 11.13 (10.97 to 11.26) | 10.94 (10.68 to 11.15) | 0.987 | 1.017 |
+| lasR, `summarise()`, 8 | 11.40 (11.19 to 11.63) | 11.17 (10.88 to 11.31) | 11.05 (10.95 to 11.30) | 1.021 | 1.011 |
+| lasR, `summarise()`, 16 | 10.24 (10.03 to 10.73) | 10.34 (9.75 to 10.47) | 10.29 (10.07 to 10.35) | 0.990 | 1.005 |
+
+Million points per second: the median of the seven runs, then the slowest
+and the fastest run. The ratios are of medians.
+
+**Where the time went: the main thread.** With threads, lasR decodes on
+worker threads and stores the points, and updated its progress, on the main
+thread (P0-4). With `v0.23` the CPU time of that thread falls by 35 to 55 %
+at 4, 8 and 16 threads, which is what issue 371 removes:
+
+| Pipeline | 1 | 4 | 8 | 16 |
+|---|---|---|---|---|
+| lasR, `nothing(read = TRUE)` | 13.76 s / 14.14 s | 0.98 s / 1.70 s | 1.07 s / 2.06 s | 1.41 s / 2.16 s |
+| lasR, `nothing(stream = TRUE)` | 13.51 s / 13.40 s | 0.59 s / 1.13 s | 0.61 s / 1.35 s | 0.90 s / 1.44 s |
+
+CPU time of lasR's main thread, median, new / old, same session.
+
+**QR-1 baseline at the reference.** `laz` loading the tile into columns
+against lasR `v0.23`'s `read`. On one thread the ratio is paired: each round
+runs both, and the ratio is taken within the round (median and range of the
+seven rounds). At 4, 8 and 16 threads it divides the `laz` rates of P0-7
+(2026-12-12) by the lasR rates of 2026-12-21, which no round pairs: the
+agreement of the old pin across the two days, within 3 %, bounds what the
+change of day adds. The column 14 divides `laz` with 14 workers, one per
+online performance core, by lasR at "16", which caps itself at 14 CPUs and
+warns:
+
+| lasR | 1, paired | 4 | 8 | 16 | 14 |
+|---|---|---|---|---|---|
+| New | 1.454 (1.448 to 1.468) | 1.44 | 1.61 | 1.69 | 1.72 |
+| Old, same session | 1.500 (1.488 to 1.507) | 1.51 | 1.71 | 2.03 | 2.08 |
+| Old, reference run | 1.505 (1.477 to 1.531) | 1.53 | 1.73 | 2.09 | 2.14 |
+
+`laz` stays ahead of lasR at every thread count, by 1.44 to 1.72 times
+instead of 1.51 to 2.14: the baseline of QR-1 keeps a smaller margin. The
+paired rounds of the `v0.23` run (table `p04-paired`) also show that the
+`laz` side did not move: its sequential decompressor is 1.065 times LAStools'
+`laszip -dry` (P0-7: 1.064):
+
+| Pair: speed of the first over the second | Wall time | CPU time | Rounds |
+|---|---|---|---|
+| `laz` sequential decompressor / LAStools `laszip -dry`, its own time | 1.065 (1.061 to 1.072) | 1.065 (1.062 to 1.072) | 7 |
+| `laz` sequential decompressor / LAStools `laszip -dry`, process time | 1.065 (1.062 to 1.072) | 1.065 (1.062 to 1.072) | 7 |
+| `laz` load into columns / lasR `nothing(read = TRUE)` | 1.454 (1.448 to 1.468) | 1.457 (1.448 to 1.466) | 7 |
+| `laz` sequential decompressor / lasR `nothing(stream = TRUE)` | 1.468 (1.457 to 1.492) | 1.469 (1.460 to 1.490) | 7 |
+
+In the `d106d8a4` run the same pairs give 1.061 (1.059 to 1.083), 1.062
+(1.060 to 1.085), 1.500 (1.488 to 1.507) and 1.471 (1.465 to 1.504).
+
+**Runs apart from the others.** None changes a conclusion, but they widen
+the ranges above:
+
+- `v0.23`, `stream` at 16 threads: three runs took 1.63 to 1.64 s and four
+  1.44 to 1.46 s. The median lies in the faster group; on the slowest run
+  the rate would be 2.9 % below the old pin's median instead of 9.1 % above
+  it.
+- `v0.23`, `stream` at 8 threads: the first run took 1.94 s, the other six
+  1.77 to 1.80 s.
+- `d106d8a4`, paired rounds: `stream` took 13.59 to 13.63 s in rounds 3, 4
+  and 7 against 13.32 to 13.38 s in the others, and `laszip -dry` 9.82 s in
+  round 4 against 9.63 to 9.65 s; `summarise()` at 16 threads ranged from
+  4.32 to 4.64 s.
+- Each log holds the warning "Number of cores requested 16 but only 14
+  available" 27 times, as P0-7 does; there is no other warning.
+
+The remote figures of P0-6 are not measured again: lasR's best time there
+is that of the `parallel-ept-acquisition` branch, which did not move, and
+the 3,662 s of `d106d8a4` were spent reading one tile at a time through
+GDAL, which v0.23 does not change.
+
+### Commands
+
+The data as in P0-4 (on `/dev/shm`), then the two runs and the tables:
+
+```sh
+REF=$LASR_RS_DATA/ref
+F=/dev/shm/lasr-rs-bench/input.laz
+LASTOOLS=$REF/src/LAStools-c46290e/bin64
+PARTS="setup checks p04lasr" spikes/run.sh $F $REF/rlib-c16f7aa9 \
+    $LASTOOLS 7 > spikes/results/p1-0-lasr-v0.23.log 2>&1
+PARTS="setup p04lasr" spikes/run.sh $F $REF/rlib \
+    $LASTOOLS 7 > spikes/results/p1-0-lasr-d106d8a4.log 2>&1
+python3 spikes/tables.py spikes/results/p1-0-lasr-v0.23.log checks
+python3 spikes/tables.py spikes/results/p1-0-lasr-v0.23.log loads
+python3 spikes/tables.py spikes/results/p1-0-lasr-d106d8a4.log loads
+python3 spikes/tables.py spikes/results/p1-0-lasr-v0.23.log p04-paired
+python3 spikes/tables.py spikes/results/p1-0-lasr-d106d8a4.log p04-paired
+python3 spikes/tables.py spikes/results/p1-0-lasr-v0.23.log pins \
+    spikes/results/p1-0-lasr-d106d8a4.log spikes/results/p0-7-quiet.log
+```
+
+The part `p04lasr` of `spikes/run.sh` runs the four lasR series of P0-4 and
+its seven paired rounds against `laz` and LAStools, without the other `laz`
+series; `p04-rates` of such a log has lasR rows only.
 
 ## P0-6: the remote stack
 
@@ -1725,10 +1899,10 @@ set by the network: the fetcher fetched the same tiles at 16 connections
 in 33.0 s, and in the sample taken outside the log PDAL's main thread was
 busy all the time. At `requests` 4 the fetching counts too: from 4 to 16
 requests its wall time fell by a third while its CPU time did not change.
-lasR at the reference commit took 3,662 s (61 minutes): it reads one tile
-at a time through GDAL, with 9,698 GET and 1,599 HEAD requests for the
-query (5 to 7 GETs for most tiles), and downloaded exactly the 390.9 MB of
-the tiles. The branch `parallel-ept-acquisition` with
+lasR at `d106d8a4`, then the reference commit, took 3,662 s (61 minutes):
+it reads one tile at a time through GDAL, with 9,698 GET and 1,599 HEAD
+requests for the query (5 to 7 GETs for most tiles), and downloaded exactly
+the 390.9 MB of the tiles. The branch `parallel-ept-acquisition` with
 `concurrent_files(16)` took 154.7 s in `exec()`, 4.6 times the fetcher's
 33.3 s at 16 connections; its query made 2,239 GET and 1,880 HEAD
 requests and downloaded 565.6 MB, all of it tiles of 390.9 MB: 487 tiles
@@ -1789,7 +1963,8 @@ all).
 
 ### Commands
 
-lasR at the reference commit is the library of P0-4 (above). The branch
+lasR at `d106d8a4`, then the reference commit, is the library of P0-4
+(above). The branch
 `parallel-ept-acquisition`, in its own private library:
 
 ```sh
