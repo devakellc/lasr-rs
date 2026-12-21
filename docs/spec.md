@@ -1945,8 +1945,7 @@ they stay cheap:
   drafts 1 to 4 followed `devel` at `d106d8a45ef7ce8892963ab710b122f2995ecff4`.
 - lasR, `copc-stack`, commit `4c33c16a`: the head of lasR pull request 341,
   closed without merging on 2026-12-11. The branch is deleted; the commit is
-  reachable as `refs/pull/341/head` of `r-lidar/lasR` and in the owner's
-  fork.
+  reachable as `refs/pull/341/head` of `r-lidar/lasR`.
 - ASPRS LAS specification 1.4, revision 16 (revision 15 for the ranges of
   scan angles of IO-25 and the WKT record of IO-26, in the same words), and
   1.5, revision 00: <https://github.com/ASPRSorg/LAS>.

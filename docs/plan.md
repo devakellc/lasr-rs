@@ -69,8 +69,7 @@ At the start of phase 1 the owner moved the lasR pin from `devel` at
 golden files (2026-12-21, decision D22 of the specification, P1-0). The
 `copc-stack` pin is unchanged, but upstream closed its pull request 341
 without merging it on 2026-12-11 and deleted the branch: the commit is
-reachable only as `refs/pull/341/head` of `r-lidar/lasR` and in the owner's
-fork.
+reachable as `refs/pull/341/head` of `r-lidar/lasR`.
 
 ### 2.3 Test data
 
