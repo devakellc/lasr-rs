@@ -1,0 +1,463 @@
+//! The point cloud of one chunk (4.2): one column per attribute, the flags
+//! column, and what it carries beside its columns (DM-8).
+
+use std::sync::Arc;
+
+use crate::Error;
+use crate::column::{Column, Values, ValuesMut};
+use crate::crs::Crs;
+use crate::flags::{self, Flag};
+use crate::record::Record;
+use crate::schema::{AttributeId, Schema};
+
+/// The meaning of the GPS times of a LAS file: bit 0 of its global
+/// encoding.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum GpsTimeType {
+    /// GPS week time, bit 0 clear.
+    #[default]
+    Week,
+    /// Adjusted standard GPS time, bit 0 set.
+    AdjustedStandard,
+}
+
+/// The header fields of the source that a writer needs to write the points
+/// back (DM-8): they are written as read when the plan says so (D16, IO-23).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Header {
+    /// The GPS time type.
+    pub gps_time_type: GpsTimeType,
+    /// The day of the year of the creation date, as in the file.
+    pub creation_day: u16,
+    /// The year of the creation date, as in the file.
+    pub creation_year: u16,
+    /// The project identifier (GUID), the 16 bytes of the file.
+    pub guid: [u8; 16],
+    /// The file source ID.
+    pub file_source_id: u16,
+    /// The records passed through to the outputs (IO-23), shared by the
+    /// chunks of a source. The records that hold the CRS are in the
+    /// [`Crs`].
+    pub records: Arc<[Record]>,
+}
+
+/// The points of one chunk, as one column per attribute (4.2).
+///
+/// Invariants (DM-7): the schema starts with `X`, `Y` and `Z` as `i32`; there
+/// is one column per attribute of [`Schema::attributes`], at the same index
+/// and of its storage type; the flags column ([`crate::flags`]) is always
+/// present; every column has [`len`](Self::len) values. The methods that
+/// give mutable access to the values cannot change a length.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PointCloud {
+    schema: Schema,
+    columns: Vec<Column>,
+    flags: Vec<u8>,
+    len: usize,
+    crs: Option<Crs>,
+    header: Header,
+}
+
+/// Mutable access to every column of a cloud at once, for the code that
+/// fills them.
+#[derive(Debug)]
+pub struct PartsMut<'a> {
+    /// The columns, in the order of [`Schema::attributes`].
+    pub columns: Vec<ValuesMut<'a>>,
+    /// The flags column.
+    pub flags: &'a mut [u8],
+}
+
+impl PointCloud {
+    /// A cloud of `len` points whose values are all 0, without CRS and with
+    /// default header fields.
+    pub fn new(schema: Schema, len: usize) -> Self {
+        let columns = schema
+            .attributes()
+            .iter()
+            .map(|a| Column::zeros(a.storage(), len))
+            .collect();
+        Self {
+            schema,
+            columns,
+            flags: vec![0; len],
+            len,
+            crs: None,
+            header: Header::default(),
+        }
+    }
+
+    /// A cloud from its columns, one per attribute of the schema in its
+    /// order, and its flags column, without CRS and with default header
+    /// fields. The columns must match the schema and have the length of the
+    /// flags column (DM-7).
+    pub fn from_columns(
+        schema: Schema,
+        columns: Vec<Column>,
+        flags: Vec<u8>,
+    ) -> Result<Self, Error> {
+        let attributes = schema.attributes();
+        if columns.len() != attributes.len() {
+            return Err(Error::ColumnCount {
+                expected: attributes.len(),
+                found: columns.len(),
+            });
+        }
+        let len = flags.len();
+        for (attribute, column) in attributes.iter().zip(&columns) {
+            if column.storage() != attribute.storage() {
+                return Err(Error::ColumnStorage {
+                    attribute: attribute.name().to_owned(),
+                    expected: attribute.storage(),
+                    found: column.storage(),
+                });
+            }
+            if column.len() != len {
+                return Err(Error::ColumnLength {
+                    attribute: attribute.name().to_owned(),
+                    expected: len,
+                    found: column.len(),
+                });
+            }
+        }
+        Ok(Self {
+            schema,
+            columns,
+            flags,
+            len,
+            crs: None,
+            header: Header::default(),
+        })
+    }
+
+    /// The number of points.
+    pub const fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Whether the cloud has no point.
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// The schema.
+    pub const fn schema(&self) -> &Schema {
+        &self.schema
+    }
+
+    /// The columns, in the order of [`Schema::attributes`].
+    pub fn columns(&self) -> &[Column] {
+        &self.columns
+    }
+
+    /// The values of the column of attribute `index`, mutable.
+    ///
+    /// # Panics
+    ///
+    /// When `index` is not that of an attribute of the schema.
+    pub fn values_mut(&mut self, index: usize) -> ValuesMut<'_> {
+        self.columns[index].values_mut()
+    }
+
+    /// Every column and the flags column, mutable at once.
+    pub fn parts_mut(&mut self) -> PartsMut<'_> {
+        PartsMut {
+            columns: self.columns.iter_mut().map(Column::values_mut).collect(),
+            flags: &mut self.flags,
+        }
+    }
+
+    fn coordinate(&self, index: usize) -> &[i32] {
+        match self.columns[index].values() {
+            Values::I32(v) => v,
+            // The schema makes X, Y and Z i32 and the constructors check the
+            // columns against it.
+            other => unreachable!("coordinate column of {other:?}"),
+        }
+    }
+
+    /// The stored X coordinates (DM-13).
+    pub fn x(&self) -> &[i32] {
+        self.coordinate(0)
+    }
+
+    /// The stored Y coordinates (DM-13).
+    pub fn y(&self) -> &[i32] {
+        self.coordinate(1)
+    }
+
+    /// The stored Z coordinates (DM-13).
+    pub fn z(&self) -> &[i32] {
+        self.coordinate(2)
+    }
+
+    /// The flags column ([`crate::flags`]).
+    pub fn flags(&self) -> &[u8] {
+        &self.flags
+    }
+
+    /// The flags column, mutable.
+    pub fn flags_mut(&mut self) -> &mut [u8] {
+        &mut self.flags
+    }
+
+    /// Whether a point is a buffer point of its chunk (DM-8).
+    ///
+    /// # Panics
+    ///
+    /// When `point` is not below [`len`](Self::len).
+    pub fn is_buffered(&self, point: usize) -> bool {
+        self.flags[point] & flags::BUFFERED != 0
+    }
+
+    /// The CRS (4.7).
+    pub const fn crs(&self) -> Option<&Crs> {
+        self.crs.as_ref()
+    }
+
+    /// Replaces the CRS.
+    pub fn set_crs(&mut self, crs: Option<Crs>) {
+        self.crs = crs;
+    }
+
+    /// The header fields of the source (DM-8).
+    pub const fn header(&self) -> &Header {
+        &self.header
+    }
+
+    /// The header fields of the source, mutable.
+    pub fn header_mut(&mut self) -> &mut Header {
+        &mut self.header
+    }
+
+    /// The values of an attribute for the points `start..start + out.len()`
+    /// as `f64`, `offset + scale × stored` (DM-11): one dispatch on the
+    /// storage type per call, then one loop of one type. A flag reads as 0
+    /// or 1. Algorithms that need a generic attribute call this with blocks
+    /// of a few thousand points.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NotNumeric`] for an attribute of opaque bytes.
+    ///
+    /// # Panics
+    ///
+    /// When the range is beyond the cloud or the index beyond the schema.
+    pub fn read_f64(&self, id: AttributeId, start: usize, out: &mut [f64]) -> Result<(), Error> {
+        match id {
+            AttributeId::Column(index) => {
+                let attribute = &self.schema.attributes()[index];
+                if self.columns[index].read_f64(start, attribute.scaling(), out) {
+                    Ok(())
+                } else {
+                    Err(Error::NotNumeric {
+                        attribute: attribute.name().to_owned(),
+                    })
+                }
+            }
+            AttributeId::Flag(flag) => {
+                let bits = &self.flags[start..start + out.len()];
+                read_flag(bits, flag, out);
+                Ok(())
+            }
+        }
+    }
+}
+
+/// The monomorphic loop of a flag: 0 or 1 per point.
+fn read_flag(bits: &[u8], flag: Flag, out: &mut [f64]) {
+    for (out, &b) in out.iter_mut().zip(bits) {
+        *out = f64::from(u8::from(flag.is_set(b)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::attribute::canonical::{CLASSIFICATION, GPS_TIME, INTENSITY, SCAN_ANGLE};
+    use crate::attribute::{Attribute, Scaling, StorageType};
+    use std::num::NonZeroU16;
+
+    fn schema() -> Schema {
+        let mut s = Schema::new(
+            Scaling::new(0.01, 500_000.0).unwrap(),
+            Scaling::new(0.01, 4_400_000.0).unwrap(),
+            Scaling::new(0.01, 0.0).unwrap(),
+        );
+        s.push(INTENSITY).unwrap();
+        s.push(CLASSIFICATION).unwrap();
+        s.push(SCAN_ANGLE).unwrap();
+        s.push(GPS_TIME).unwrap();
+        let width = NonZeroU16::new(3).unwrap();
+        s.push(Attribute::new(
+            "opaque",
+            StorageType::Bytes(width),
+            Scaling::IDENTITY,
+            "",
+        ))
+        .unwrap();
+        s.add_flag(Flag::Withheld).unwrap();
+        s
+    }
+
+    #[test]
+    fn a_new_cloud_has_a_zero_column_per_attribute_and_the_flags() {
+        let cloud = PointCloud::new(schema(), 4);
+        assert_eq!(cloud.len(), 4);
+        assert_eq!(cloud.columns().len(), 8);
+        for (a, c) in cloud.schema().attributes().iter().zip(cloud.columns()) {
+            assert_eq!(c.storage(), a.storage());
+            assert_eq!(c.len(), 4);
+        }
+        assert_eq!(cloud.x(), [0; 4]);
+        assert_eq!(cloud.flags(), [0; 4]);
+        assert!(cloud.crs().is_none());
+        assert_eq!(cloud.header(), &Header::default());
+        assert!(PointCloud::new(schema(), 0).is_empty());
+    }
+
+    #[test]
+    fn from_columns_checks_the_invariants_of_dm7() {
+        let s = schema();
+        let width = NonZeroU16::new(3).unwrap();
+        let good = || -> Vec<Column> {
+            vec![
+                vec![1i32, 2].into(),
+                vec![3i32, 4].into(),
+                vec![5i32, 6].into(),
+                vec![7u16, 8].into(),
+                vec![2u8, 6].into(),
+                vec![-1i16, 30_000].into(),
+                vec![0.5f64, 1.5].into(),
+                Column::from_bytes(width, vec![1, 2, 3, 4, 5, 6]).unwrap(),
+            ]
+        };
+        let cloud = PointCloud::from_columns(s.clone(), good(), vec![0, flags::BUFFERED]).unwrap();
+        assert_eq!(
+            (cloud.x(), cloud.y(), cloud.z()),
+            (&[1, 2][..], &[3, 4][..], &[5, 6][..])
+        );
+        assert!(!cloud.is_buffered(0));
+        assert!(cloud.is_buffered(1));
+
+        let mut short = good();
+        short.pop();
+        assert_eq!(
+            PointCloud::from_columns(s.clone(), short, vec![0; 2]),
+            Err(Error::ColumnCount {
+                expected: 8,
+                found: 7
+            })
+        );
+        let mut wrong = good();
+        wrong[3] = vec![7u32, 8].into();
+        assert_eq!(
+            PointCloud::from_columns(s.clone(), wrong, vec![0; 2]),
+            Err(Error::ColumnStorage {
+                attribute: "Intensity".into(),
+                expected: StorageType::U16,
+                found: StorageType::U32
+            })
+        );
+        let mut long = good();
+        long[1] = vec![3i32, 4, 5].into();
+        assert_eq!(
+            PointCloud::from_columns(s.clone(), long, vec![0; 2]),
+            Err(Error::ColumnLength {
+                attribute: "Y".into(),
+                expected: 2,
+                found: 3
+            })
+        );
+        assert_eq!(
+            PointCloud::from_columns(s, good(), vec![0; 3]),
+            Err(Error::ColumnLength {
+                attribute: "X".into(),
+                expected: 3,
+                found: 2
+            })
+        );
+    }
+
+    #[test]
+    fn mutable_access_keeps_the_lengths() {
+        let mut cloud = PointCloud::new(schema(), 3);
+        {
+            let parts = cloud.parts_mut();
+            let mut columns = parts.columns.into_iter();
+            let Some(ValuesMut::I32(x)) = columns.next() else {
+                panic!("X")
+            };
+            x.copy_from_slice(&[10, 20, 30]);
+            parts.flags[2] = Flag::Withheld.mask() | flags::BUFFERED;
+        }
+        if let ValuesMut::U16(intensity) = cloud.values_mut(3) {
+            intensity[1] = 500;
+        }
+        assert_eq!(cloud.x(), [10, 20, 30]);
+        assert_eq!(cloud.columns()[3].get::<u16>(), Some(&[0u16, 500, 0][..]));
+        assert!(cloud.is_buffered(2));
+        cloud.flags_mut()[2] &= !flags::BUFFERED;
+        assert!(!cloud.is_buffered(2));
+        assert!(Flag::Withheld.is_set(cloud.flags()[2]));
+    }
+
+    #[test]
+    fn read_f64_converts_any_attribute_in_blocks() {
+        let mut cloud = PointCloud::new(schema(), 5);
+        {
+            let parts = cloud.parts_mut();
+            let mut columns = parts.columns;
+            if let ValuesMut::I32(x) = &mut columns[0] {
+                x.copy_from_slice(&[-1, 0, 1, 150, i32::MAX]);
+            }
+            if let ValuesMut::I16(angle) = &mut columns[5] {
+                angle.copy_from_slice(&[-30_000, -1, 0, 1, 30_000]);
+            }
+            parts
+                .flags
+                .copy_from_slice(&[0, 4, 4 | flags::BUFFERED, 0xFF, 0]);
+        }
+        let s = cloud.schema().clone();
+        let mut out = [0.0; 5];
+        cloud.read_f64(s.find("X").unwrap(), 0, &mut out).unwrap();
+        let x = Scaling::new(0.01, 500_000.0).unwrap();
+        assert_eq!(out, [-1, 0, 1, 150, i32::MAX].map(|v| x.coordinate(v)));
+        cloud
+            .read_f64(s.find("ScanAngle").unwrap(), 0, &mut out)
+            .unwrap();
+        assert_eq!(out, [-180.0, -0.006, 0.0, 0.006, 180.0]);
+        cloud
+            .read_f64(s.find("Withheld").unwrap(), 0, &mut out)
+            .unwrap();
+        assert_eq!(out, [0.0, 1.0, 1.0, 1.0, 0.0]);
+        // A flag that the schema lacks reads from its bit all the same.
+        let mut two = [0.0; 2];
+        cloud
+            .read_f64(AttributeId::Flag(Flag::Overlap), 2, &mut two)
+            .unwrap();
+        assert_eq!(two, [0.0, 1.0]);
+        assert_eq!(
+            cloud.read_f64(s.find("opaque").unwrap(), 0, &mut two),
+            Err(Error::NotNumeric {
+                attribute: "opaque".into()
+            })
+        );
+    }
+
+    #[test]
+    fn the_cloud_carries_its_crs_and_header() {
+        let mut cloud = PointCloud::new(schema(), 1);
+        cloud.set_crs(Some(Crs::from_codes(Some(26917), None)));
+        cloud.header_mut().guid = [7; 16];
+        cloud.header_mut().file_source_id = 42;
+        cloud.header_mut().gps_time_type = GpsTimeType::AdjustedStandard;
+        cloud.header_mut().records = vec![Record::new("LAStools", 10, false, vec![1])].into();
+        let copy = cloud.clone();
+        assert_eq!(copy.crs().unwrap().info().code, Some(26917));
+        assert_eq!(copy.header().guid, [7; 16]);
+        assert_eq!(copy.header().records.len(), 1);
+        // The records are shared, not copied, between clouds.
+        assert!(Arc::ptr_eq(&copy.header().records, &cloud.header().records));
+    }
+}
