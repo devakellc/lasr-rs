@@ -1,0 +1,124 @@
+# Test data
+
+The fixtures of lasr-rs (plan 2.3, work package P0-3). Three groups, each
+with its own origin and license:
+
+| Where | What | Origin | License |
+|---|---|---|---|
+| `tests/data/synthetic/` | Synthetic LAS, LAZ, COPC and EPT files | Made by [generate.py](../../tools/fixtures/generate.py) | GPL-3, as this repository |
+| `tests/data/lasr/` | lasR's fixtures of at most 256 KB | lasR, `inst/extdata` at commit `d106d8a4` | GPL-3 |
+| Data directory, not committed | lasR's larger fixtures and four benchmark tiles | lasR at `d106d8a4`; USGS 3D Elevation Program | GPL-3; public domain |
+
+Everything committed under `tests/data` takes about 1 MB.
+
+## Synthetic fixtures
+
+[generate.py](../../tools/fixtures/generate.py) writes them with the Python
+standard library, byte by byte: a fixed seed, a fixed creation date (day 345
+of 2026) and no timestamp, so that two runs give the same bytes. PDAL
+compresses the LAZ files and writes the COPC file; the generator makes the
+EPT octree, its tiles before compression, `ept.json` and the hierarchy.
+
+[MANIFEST.json](synthetic/MANIFEST.json) lists every file with its purpose,
+the requirements of the specification it serves, its LAS version, point
+format, point count, bounds, scale, offset, CRS codes and SHA-256, and what
+PDAL read from it (`pdal`). For some files it also records what lasR 0.23.0
+did with them (`lasr_observed`).
+
+| Directory | Files | What for |
+|---|---|---|
+| `formats/` | 25 | Every valid pair of LAS version and point format: 1.0 and 1.1 with formats 0 and 1, 1.2 with 0 to 3, 1.3 with 0 to 5, 1.4 with 0 to 10. 100 points, every field varied, the extremes included (IO-22, DM-2, DM-4) |
+| `defects/` | 10 | Header defects a tolerant reader must survive (IO-24), and stale header bounds (DM-24) |
+| `crs/` | 10 | The same 50 points with each kind of CRS record (DM-35, DM-36) |
+| `extrabytes/` | 1 | Extra-bytes descriptors of types 1 to 10 with and without scale and offset, type 0, a deprecated array type, trailing bytes (DM-3) |
+| `edges/` | 5 | Two tiles sharing an edge and their VPC, points on 1 m and 7 m cell lines, negative coordinates (DM-20, DM-21, DM-28, DM-29) |
+| `pdrf6/` | 16 | One format 6 dataset as LAS, LAZ, COPC and EPT with the same scale and offset (VF-4) |
+
+The EPT dataset `pdrf6/ept` has a root tile `0-0-0-0` that holds points,
+three depths, and a hierarchy in two files: `0-0-0-0.json` gives node
+`1-1-0-0` the count −1, and `1-1-0-0.json` holds that node and its subtree.
+PDAL reads the EPT, the COPC and the LAZ copies and returns exactly the
+points of `dataset.las`.
+
+What PDAL and lasR do with the defect files, as recorded in the manifest:
+
+| File | PDAL 2.9.0 | lasR 0.23.0 |
+|---|---|---|
+| `counts_legacy_smaller.las` (legacy 60, 64-bit 100, 100 held) | 100 points | 60 points |
+| `counts_legacy_larger.las` (legacy 100, 64-bit 60, 100 held) | 60 points | 100 points |
+| `count_larger_than_file.las` (150 said, 100 held) | Fails: invalid point count | Fails: end-of-file after 100 of 150 points |
+| `count_smaller_than_file.las` (60 said, 100 held) | 60 points | 60 points |
+| `truncated_last_record.las` (100 said, 99 and a part held) | Fails: invalid point count | Fails: end-of-file after 99 of 100 points |
+| `extrabytes_unbacked.las` | 100 points | 100 points, a warning |
+| `extrabytes_bad_record_length.las` | 100 points | 100 points |
+| `vlr_count_too_large.las` | Fails: VLR flows into point data | 100 points, a warning |
+| `geokeys_count_too_large.las` | 100 points, GeoTIFF errors, no CRS | 100 points, a warning |
+| `header_bounds_stale.las` | 100 points | 64 points: drops those outside the header bounds |
+
+PDAL does not read point formats 4, 5, 9 and 10 at all ("Unsupported LAS
+input point format"); lasR reads them.
+
+Regenerate, or check that the committed files are what the generator makes:
+
+```sh
+python3 tools/fixtures/generate.py           # needs PDAL on PATH
+python3 tools/fixtures/generate.py --check   # no PDAL needed, run by CI
+python3 tools/fixtures/generate.py --no-pdal # keep the PDAL-made files
+```
+
+`--check` regenerates the files the generator writes itself in a temporary
+directory and compares them byte for byte, with the manifest. It does not
+remake the PDAL-made files, whose bytes depend on the PDAL version; it checks
+their SHA-256 against the manifest. A full run validates every file with
+`pdal info` and fails when a well-formed file does not give the count, bounds
+and CRS of the manifest.
+
+## lasR's fixtures
+
+Copied from lasR's repository, directory `inst/extdata`, at the reference
+commit `d106d8a45ef7ce8892963ab710b122f2995ecff4` (plan 2.2), with
+`git show <commit>:inst/extdata/<path>`. lasR is GPL-3. The files of at most
+256 KB are committed in `tests/data/lasr/` with the layout of `inst/extdata`;
+[SHA256SUMS](lasr/SHA256SUMS) lists them.
+
+- Committed: `Example.las`, `Example.laz`, `Example.lax`, `example.copc.laz`,
+  `las14_pdrf6.laz`, `extra_byte.las`, `malformed_extrabytes.las`,
+  `nocrs.las`, the `.lax` files of `Megaplot`, `MixedConifer` and
+  `Topography`, `bcts/bcts.vpc`, the four `bcts/bcts_N.lax`,
+  `bcts/bcts_dsm_5m.tif` (lasR's `load_raster` test), and `ept-test-multi`.
+- Not committed, fetched into the data directory: `Megaplot.las`,
+  `MixedConifer.las`, `Topography.las` and the four `bcts/bcts_N.laz`. Their
+  companions (`.lax`, `bcts.vpc`) are fetched beside them as well, so that
+  `<data>/lasr/bcts` is a complete catalog.
+- Not copied: the PCD files and their `.bbox`, `bcts/bcts.gpkg`,
+  `Example.rds`, `benchmarks/` and `ui/`. PCD and GeoPackage are out of scope
+  for version 1 (spec 1.2); the others are R objects, benchmark records and
+  web assets.
+
+Known limits (plan 2.3): lasR's fixtures cover LAS 1.0, 1.2 and 1.4 and point
+formats 0, 1, 6 and 7 only. `ept-test-multi` has no root tile, which PDAL
+does not read, and is a requantised copy of `Topography.las`: it is compared
+with lasR's counts only.
+
+## Large files and benchmark tiles
+
+[fetch.py](../../tools/data/fetch.py) puts the files listed in
+[manifest.json](../../tools/data/manifest.json) into the data directory:
+`$LASR_RS_DATA` when it is set, else `data/` at the root of the repository,
+which git ignores. It checks the size and SHA-256 of every file and skips
+those already present and correct.
+
+```sh
+python3 tools/data/fetch.py                  # everything, from the URLs
+python3 tools/data/fetch.py --group lasr     # lasR's files only
+python3 tools/data/fetch.py --group benchmark --from-dir /path/to/tiles
+python3 tools/data/fetch.py --list           # what is present
+```
+
+The `lasr` group (18 MB) comes from the raw files of the public repository
+`r-lidar/lasR` at the reference commit. The `benchmark` group is four USGS
+3DEP tiles of the project `CA_NorthCoastRanges_B23` (196 million points,
+940 MB, LAS 1.4, point format 6), public domain data of the USGS 3D Elevation
+Program. The first, `USGS_LPC_CA_NorthCoastRanges_B23_502378.laz`, is the
+45,243,335-point tile of lasR's COPC benchmarks. The USGS server answers
+HTTP 429 to bursts of requests; the script retries with pauses.

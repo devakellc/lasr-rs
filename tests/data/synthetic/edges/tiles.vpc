@@ -1,0 +1,71 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "stac_version": "1.0.0",
+      "stac_extensions": [
+        "https://stac-extensions.github.io/pointcloud/v1.0.0/schema.json",
+        "https://stac-extensions.github.io/projection/v1.1.0/schema.json"
+      ],
+      "id": "west",
+      "geometry": null,
+      "properties": {
+        "datetime": "2026-12-11T00:00:00Z",
+        "pc:count": 113,
+        "pc:encoding": "?",
+        "pc:type": "lidar",
+        "proj:bbox": [
+          1000.0,
+          2000.0,
+          100.35000000000001,
+          1100.0,
+          2100.0,
+          119.84
+        ]
+      },
+      "links": [],
+      "assets": {
+        "data": {
+          "href": "./tiles/west.las",
+          "roles": [
+            "data"
+          ]
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "stac_version": "1.0.0",
+      "stac_extensions": [
+        "https://stac-extensions.github.io/pointcloud/v1.0.0/schema.json",
+        "https://stac-extensions.github.io/projection/v1.1.0/schema.json"
+      ],
+      "id": "east",
+      "geometry": null,
+      "properties": {
+        "datetime": "2026-12-11T00:00:00Z",
+        "pc:count": 112,
+        "pc:encoding": "?",
+        "pc:type": "lidar",
+        "proj:bbox": [
+          1100.0,
+          2000.0,
+          100.08,
+          1200.0,
+          2100.0,
+          120.0
+        ]
+      },
+      "links": [],
+      "assets": {
+        "data": {
+          "href": "./tiles/east.las",
+          "roles": [
+            "data"
+          ]
+        }
+      }
+    }
+  ]
+}

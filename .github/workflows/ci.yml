@@ -45,6 +45,14 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo clippy --workspace --all-targets --no-default-features -- -D warnings
 
+  fixtures:
+    name: Synthetic fixtures
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - run: python3 tools/fixtures/generate.py --check
+
   test:
     name: Test on ${{ matrix.name }}
     strategy:
