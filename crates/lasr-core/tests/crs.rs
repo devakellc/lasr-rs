@@ -356,10 +356,22 @@ fn real_wkt_strings() {
             "gdal_7415_wkt1.wkt",
             compound(Some(7415), Some(28992), Some(5709), METRE),
         ),
-        // GDAL writes the parts of this compound CRS without their codes.
+        // GDAL writes the parts of this compound CRS without their codes:
+        // they come from the EPSG table's WKT of its root code (D29).
         (
             "gdal_7415_wkt2_2019.wkt",
-            compound(Some(7415), None, None, METRE),
+            compound(Some(7415), Some(28992), Some(5709), METRE),
+        ),
+        (
+            "gdal_5498_wkt2_2019.wkt",
+            Expected {
+                code: Some(5498),
+                kind: C,
+                horizontal: Some(4269),
+                horizontal_kind: G,
+                vertical: Some(5703),
+                unit: None,
+            },
         ),
         // A BOUNDCRS takes the code and the kind of its source CRS (DM-36).
         ("gdal_2949_boundcrs_wkt2_2019.wkt", projected(2949)),

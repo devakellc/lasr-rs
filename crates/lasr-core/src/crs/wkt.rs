@@ -16,7 +16,7 @@
 
 use std::borrow::Cow;
 
-use super::{CrsInfo, CrsKind, LinearUnit};
+use super::{CrsInfo, CrsKind, LinearUnit, epsg};
 use crate::Error;
 
 /// Nesting deeper than this is refused, so that a hostile string cannot
@@ -40,9 +40,26 @@ enum Child<'a> {
     Value(&'a [u8]),
 }
 
-/// What DM-36 extracts from a WKT string.
+/// What DM-36 extracts from a WKT string. A compound CRS whose root carries
+/// a code of the EPSG table and whose parts carry none (GDAL writes EPSG:7415
+/// so in WKT 2) takes the codes of its parts from the table's WKT of that
+/// code (decision D29): each part without a code takes the code of the same
+/// part there.
 pub(crate) fn info(text: &[u8]) -> Result<CrsInfo, Error> {
-    Ok(summarize(&parse(text)?))
+    let mut info = summarize(&parse(text)?);
+    if info.kind == Some(CrsKind::Compound)
+        && (info.horizontal.is_none() || info.vertical.is_none())
+        && let Some(table) = info.code.and_then(epsg::wkt_of)
+    {
+        // The compound entries of the table carry the codes of their parts,
+        // so its WKT needs no such filling (tested over the whole table).
+        let table = parse(table.as_bytes()).ok().map(|root| summarize(&root));
+        if let Some(table) = table.filter(|t| t.kind == Some(CrsKind::Compound)) {
+            info.horizontal = info.horizontal.or(table.horizontal);
+            info.vertical = info.vertical.or(table.vertical);
+        }
+    }
+    Ok(info)
 }
 
 /// Parses a WKT string into its root node. ESRI writes a compound CRS as two
@@ -479,6 +496,57 @@ mod tests {
         for bad in ["nan", "NaN", "inf", "-inf", "1e400", "0", "-0", "-1", "x"] {
             assert_eq!(unit(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_compound_with_a_root_code_only_takes_its_part_codes_from_the_table() {
+        let part = |code: &str| {
+            if code.is_empty() {
+                String::new()
+            } else {
+                format!(",ID[\"EPSG\",{code}]")
+            }
+        };
+        let compound = |root: &str, h: &str, v: &str| {
+            format!(
+                "COMPOUNDCRS[\"c\",PROJCRS[\"p\",LENGTHUNIT[\"metre\",1]{}],\
+                 VERTCRS[\"v\"{}]{}]",
+                part(h),
+                part(v),
+                part(root)
+            )
+        };
+        let codes = |text: String| {
+            let i = info(text.as_bytes()).unwrap();
+            (i.code, i.horizontal, i.horizontal_kind, i.vertical)
+        };
+        let p = Some(CrsKind::Projected);
+        // 7415 is Amersfoort / RD New (28992) + NAP height (5709).
+        assert_eq!(
+            codes(compound("7415", "", "")),
+            (Some(7415), Some(28992), p, Some(5709))
+        );
+        // A part with a code keeps it; only the other is taken.
+        assert_eq!(
+            codes(compound("7415", "1", "")),
+            (Some(7415), Some(1), p, Some(5709))
+        );
+        assert_eq!(
+            codes(compound("7415", "", "2")),
+            (Some(7415), Some(28992), p, Some(2))
+        );
+        // A root code the table lacks, or whose entry is not compound: no
+        // part codes.
+        assert_eq!(
+            codes(compound("999999", "", "")),
+            (Some(999_999), None, p, None)
+        );
+        assert_eq!(
+            codes(compound("26917", "", "")),
+            (Some(26917), None, p, None)
+        );
+        // No root code: nothing to look up.
+        assert_eq!(codes(compound("", "", "")), (None, None, p, None));
     }
 
     #[test]

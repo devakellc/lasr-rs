@@ -93,6 +93,14 @@ fn every_entry_parses_and_gives_its_kind() {
             CrsKind::Geocentric => 3,
             other => panic!("{code}: {other:?}"),
         }] += 1;
+        // A compound entry carries the codes of both its parts, so that D29
+        // can take them from it.
+        if entry.kind == CrsKind::Compound {
+            assert!(
+                info.horizontal.is_some() && info.vertical.is_some(),
+                "{code}"
+            );
+        }
         // Every entry names a linear unit, but a geographic one.
         assert_eq!(
             info.linear_unit.is_some(),

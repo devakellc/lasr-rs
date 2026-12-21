@@ -7,7 +7,7 @@ with its own origin and license:
 |---|---|---|---|
 | `tests/data/synthetic/` | Synthetic LAS, LAZ, COPC and EPT files | Made by [generate.py](../../tools/fixtures/generate.py) | GPL-3, as this repository |
 | `tests/data/lasr/` | lasR's fixtures of at most 256 KB | lasR, `inst/extdata` at commit `c16f7aa9` (`v0.23`) | GPL-3 |
-| `tests/data/wkt/` | 37 WKT strings for CRS extraction (P1-1) | GDAL 3.8.4 of the reference image; lasR's fixtures and results; a USGS 3DEP tile | See [WKT strings](#wkt-strings) |
+| `tests/data/wkt/` | 38 WKT strings for CRS extraction (P1-1) | GDAL 3.8.4 of the reference image; lasR's fixtures and results; a USGS 3DEP tile | See [WKT strings](#wkt-strings) |
 | Data directory, not committed | lasR's larger fixtures and four benchmark tiles | lasR at `c16f7aa9` (`v0.23`); USGS 3D Elevation Program | GPL-3; public domain |
 
 Everything committed under `tests/data` takes about 1 MB.
@@ -115,7 +115,7 @@ All but the last are real: written by a tool or found in a file.
 
 | File | Origin |
 |---|---|
-| `gdal_<srs>_<format>.wkt` | `gdalsrsinfo --single-line -o <format> EPSG:<srs>` with GDAL 3.8.4 and PROJ 9.4.0 in the reference image, the trailing newline removed: WKT 1 (`wkt1`), WKT 2 of 2015 and 2019 (`wkt2_2015`, `wkt2_2019`) and ESRI's (`esri`, `-o wkt_esri`), of projected CRS in metres (26917), US survey feet (2263) and feet (2222), geographic (4326), geocentric (4978), vertical (5703, 6360) and compound (`26917+5703`, 7415) CRS. ESRI's form of a compound CRS is two roots separated by a comma (`7415`, `5498`, `26917+5703`, `2263+6360`, `3005+5713`, `6339+5703`) |
+| `gdal_<srs>_<format>.wkt` | `gdalsrsinfo --single-line -o <format> EPSG:<srs>` with GDAL 3.8.4 and PROJ 9.4.0 in the reference image, the trailing newline removed: WKT 1 (`wkt1`), WKT 2 of 2015 and 2019 (`wkt2_2015`, `wkt2_2019`) and ESRI's (`esri`, `-o wkt_esri`), of projected CRS in metres (26917), US survey feet (2263) and feet (2222), geographic (4326), geocentric (4978), vertical (5703, 6360) and compound (`26917+5703`, 7415, 5498) CRS. In WKT 2 GDAL gives a compound EPSG code its code on the root only (7415, 5498), as it does for all 277 compound codes of the EPSG table. ESRI's form of a compound CRS is two roots separated by a comma (`7415`, `5498`, `26917+5703`, `2263+6360`, `3005+5713`, `6339+5703`) |
 | `gdal_esri<code>_<format>.wkt` | The same for `ESRI:<code>` (102100, 102003): CRS whose authority is ESRI, not EPSG |
 | `gdal_2949_boundcrs_wkt2_2019.wkt` | `gdalsrsinfo --single-line -o wkt2_2019` of the WKT 1 that `crs-definitions` 0.6.0 holds for EPSG:2949, whose `TOWGS84` clause GDAL writes as a `BOUNDCRS` |
 | `gdal_quoted_wkt1.wkt`, `gdal_quoted_wkt2_2019.wkt` | `gdalsrsinfo --single-line` (`-o wkt1`, `-o wkt2_2019`) of GDAL's WKT 2 of EPSG:26917 with its name changed by hand to `NAD83 / UTM zone 17N "survey" [site (A)]`, which WKT writes with doubled quotes |
