@@ -24,6 +24,7 @@ tests/golden/
   <case>/<name>.las.json   summary of a point cloud output (also .laz.json)
   <case>/<name>.las        the file itself, when under 100 KB (also .laz)
   <case>/<name>.txt        a small text output (log, progress, profile)
+  grid/cells.txt           grid alignment and cells of points, from lasR's Grid
 ```
 
 In every file the output directory of the run is written `@OUT@`, the
@@ -223,3 +224,29 @@ in formats 2, 3, 5, 7, 8 and 10; `NIR` in formats 8 and 10. Wave packets
 the record digests, and extra bytes in the `extra_bytes_*` digests.
 
 The file itself is kept beside its summary when it is under 100 KB.
+
+## Grid alignment and cells
+
+`grid/cells.txt` is not made from a corpus run:
+[grid_cases.py](../../tools/reference/grid_cases.py) compiles
+[grid_cases.cpp](../../tools/reference/grid_cases.cpp) in the reference image
+against lasR's own `src/LASRcore/Grid.cpp`, with the compiler and the flags R
+built lasR with, and runs it (`tools/reference/run.sh grid`). `golden.py`
+neither compares nor removes the directory.
+
+The file holds 26 grids and 3,196 points: for each grid, a line
+`G <grid> <xmin> <ymin> <xmax> <ymax> <res> <xmin'> <ymin'> <xmax'> <ymax'>
+<ncols> <nrows>` with the box and resolution given to lasR's
+`Grid(xmin, ymin, xmax, ymax, res)` and the edges and size it aligned (spec
+DM-28); then lines `P <grid> <x> <y> <cell>` with the cell
+`Grid::cell_from_xy` returns, `row × ncols + col`, or -1 outside the grid
+(DM-29). Numbers have 17 significant digits and read back exactly. The cases
+cover halves, negative coordinates, points on cell lines and within a few
+millionths of a cell of them, on and beyond each outer edge, resolutions that
+do and do not divide the box, and coordinates of UTM northings up to
+9,991,000. The file names no lasR commit: it changes only when lasR's results
+change. It was made at `d106d8a4`, and `Grid.cpp` of `c16f7aa9` gives the
+same file.
+
+The tier 1 test is `crates/lasr-core/tests/grid_golden.rs`: every aligned
+edge must equal lasR's to the bit, and every cell lasR's.

@@ -57,7 +57,10 @@ REPO = Path(__file__).resolve().parents[2]
 CORPUS = REPO / "tests" / "corpus"
 CELLS = CORPUS / "cells"
 GOLDEN = REPO / "tests" / "golden"
-ROOTS = {"@TESTDATA@": REPO / "tests" / "data", "@DATA@": Path("/data")}
+# Directories of tests/golden that other steps write (grid: grid_cases.py).
+# This script neither compares nor removes them.
+OTHER_STEPS = ("grid",)
+ROOTS ={"@TESTDATA@": REPO / "tests" / "data", "@DATA@": Path("/data")}
 # Text outputs kept for reference only: a test does not compare them (their
 # required lines are given in tests/golden/README.md).
 REFERENCE_ONLY = ("stdout.txt", "log.txt", "profile.json")
@@ -814,9 +817,12 @@ def same_file(a: Path, b: Path, rel: Path) -> bool:
 
 
 def tree_equal(a: Path, b: Path) -> list:
-    """Paths that differ between two directory trees."""
-    names_a = {p.relative_to(a) for p in a.rglob("*") if p.is_file()}
-    names_b = {p.relative_to(b) for p in b.rglob("*") if p.is_file()}
+    """Paths that differ between two directory trees, outside OTHER_STEPS."""
+    def names(root: Path) -> set:
+        return {p.relative_to(root) for p in root.rglob("*")
+                if p.is_file() and p.relative_to(root).parts[0] not in OTHER_STEPS}
+    names_a = names(a)
+    names_b = names(b)
     diff = sorted(str(p) for p in names_a ^ names_b)
     for p in sorted(names_a & names_b):
         if not same_file(a / p, b / p, p):
@@ -892,6 +898,8 @@ def main() -> int:
         # tests/golden may be a mount point: empty it rather than remove it.
         GOLDEN.mkdir(exist_ok=True)
         for child in GOLDEN.iterdir():
+            if child.name in OTHER_STEPS:
+                continue
             if child.is_dir():
                 shutil.rmtree(child)
             else:

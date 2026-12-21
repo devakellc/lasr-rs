@@ -16,6 +16,7 @@ without any tool (spec VF-1, VF-2).
 | [deviation_cells.py](deviation_cells.py) | Lists the raster cells in which lasr-rs is expected to differ from lasR, into `tests/corpus/cells` |
 | [golden.py](golden.py) | Converts the outputs of a run into `tests/golden`, with the deviations of each case |
 | [check_keys.py](check_keys.py) | Compares the keys of the corpus with the spec (decision D8) |
+| [grid_cases.cpp](grid_cases.cpp), [grid_cases.py](grid_cases.py) | Compute grid alignment and cells of points with lasR's own `Grid`, into `tests/golden/grid` |
 | [versions.py](versions.py) | Records the versions of the tools when the image is built |
 
 The corpus is described in [tests/corpus/README.md](../../tests/corpus/README.md)
@@ -90,6 +91,8 @@ tools/reference/run.sh cells             # tests/corpus/cells from the run
 tools/reference/run.sh cells --check     # fail if a cell list would change
 tools/reference/run.sh golden            # tests/golden from the last run
 tools/reference/run.sh golden --check    # fail if a golden file would change
+tools/reference/run.sh grid              # tests/golden/grid from lasR's Grid
+tools/reference/run.sh grid --check      # fail if it would change
 python3 tools/reference/check_keys.py --strict   # decision D8, no image
 tools/reference/run.sh shell             # a shell in the image
 LASR_RS_CPUS=0 tools/reference/run.sh run   # the run pinned to one CPU
@@ -101,8 +104,8 @@ LASR_RS_CPUS=0 tools/reference/run.sh run   # the run pinned to one CPU
 registry. Each step runs in a container that is removed when it exits, as
 the calling user, with the repository read-only at `/work` except the
 directory the step writes (`tests/corpus` for `corpus`, `tests/corpus/cells`
-for `cells`, `tests/golden` for `golden`), the data directory read-only at
-`/data` and the runs at `/runs`.
+for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`),
+the data directory read-only at `/data` and the runs at `/runs`.
 
 To add a case: write `tests/corpus/<id>.R`, then run `corpus`, `run <id>`,
 `cells` and `golden`, and commit the results. A full run of the 167 cases
@@ -115,6 +118,12 @@ takes about 40 seconds.
 relative 1e-12, because lasR merges the areas of chunks in the order threads
 finish or files are listed; every other file is compared byte for byte. A
 run on one CPU and a run on 30 CPUs both pass it.
+
+`grid` compiles `grid_cases.cpp` against lasR's `src/LASRcore/Grid.cpp` in
+the image, with the compiler and flags R built lasR with (`R CMD config CXX`
+and `CXXFLAGS`), and writes the alignment of 26 grids and the cells of 3,196
+points that lasR computes (spec DM-28, DM-29); `golden.py` leaves that
+directory alone. It needs no run of the corpus and takes a few seconds.
 
 `check_keys.py` compares the keys of the corpus written by lasR with
 appendix B and EN-4 to EN-7 of the specification, and every value with the
