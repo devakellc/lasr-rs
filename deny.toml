@@ -33,6 +33,9 @@ ignore = []
 # MIT's; the FSF has not classified it (docs/benchmarks.md, P0-6). The owner
 # accepted it on 2026-12-12 (docs/spec.md, D13): release binaries built with
 # the `remote` feature ship its text with the other third-party notices.
+# CC0-1.0 comes with crs-definitions, the EPSG table of lasr-core (QR-12,
+# decision D19): a dedication to the public domain, with a fallback license
+# that sets no condition; the FSF lists it as compatible with the GPL.
 allow = [
     "GPL-3.0-only",        # the crates of this workspace
     "Apache-2.0",          # laz; rayon and its dependencies offer it or MIT
@@ -40,6 +43,7 @@ allow = [
     "ISC",                 # rustls-webpki, untrusted, aws-lc-rs, aws-lc-sys
     "BSD-3-Clause",        # subtle, aws-lc-sys
     "CDLA-Permissive-2.0", # webpki-roots
+    "CC0-1.0",             # crs-definitions
 ]
 confidence-threshold = 0.9
 

@@ -416,6 +416,22 @@ WKT2_COMPOUND = (
 )
 
 
+def committed_wkt(name):
+    """A WKT string of tests/data/wkt, as GDAL 3.8.4 wrote it (origins in
+    tests/data/README.md)."""
+    return (REPO / "tests" / "data" / "wkt" / name).read_text("utf-8")
+
+
+# The codes of the parts of a compound EPSG code, as the WKT of the EPSG
+# table of lasr-rs (crs-definitions 0.6.0) gives them. DM-36 takes the codes
+# of the parts of a compound WKT whose root carries such a code and whose
+# parts carry none from there (decision D29).
+TABLE_COMPOUND_PARTS = {7415: (28992, 5709)}
+
+# The files whose part codes come from that table: PDAL reads them without.
+PDAL_PARTS_WITHOUT_CODES = {"crs/wkt2_compound_root_code.las"}
+
+
 def wkt_record(wkt):
     """Payload of the OGC coordinate system WKT record (LASF_Projection,
     2112): the string with its terminating NUL."""
@@ -476,6 +492,10 @@ def wkt_codes(wkt):
         vertical = code(root)
     else:
         horizontal = code(root)
+    parts = TABLE_COMPOUND_PARTS.get(code(root))
+    if parts and root[0] in ("COMPD_CS", "COMPOUNDCRS"):
+        horizontal = horizontal or parts[0]
+        vertical = vertical or parts[1]
     return {"root": code(root), "horizontal": horizontal, "vertical": vertical}
 
 
@@ -930,10 +950,74 @@ def make_crs(fx):
          "with the WKT bit set: the WKT record wins (DM-35)",
          {"record": "wkt-vlr", "root": 26917, "horizontal": 26917,
           "vertical": None, "linear_unit": "metre"}, []),
+        ("geotiff_custom_projection.las",
+         geokeys({GT_MODEL_TYPE: 1, GT_RASTER_TYPE: 1,
+                  GT_CITATION: ("ascii", 0, 36),
+                  GEOGRAPHIC_TYPE: 4269, GEOG_ANGULAR_UNITS: 9102,
+                  PROJECTED_CS_TYPE: USER_DEFINED, PROJECTION: USER_DEFINED,
+                  PROJ_COORD_TRANS: 1, PROJ_LINEAR_UNITS: 9001,
+                  PROJ_NAT_ORIGIN_LONG: ("double", 0),
+                  PROJ_NAT_ORIGIN_LAT: ("double", 1),
+                  PROJ_FALSE_EASTING: ("double", 2),
+                  PROJ_FALSE_NORTHING: ("double", 3),
+                  PROJ_SCALE_AT_NAT_ORIGIN: ("double", 4)},
+                 doubles=(-81.5, 0.0, 500000.0, 0.0, 0.9996),
+                 ascii_params="custom Transverse Mercator on NAD83|"),
+         [], False,
+         "GeoTIFF keys only: a user-defined Transverse Mercator (keys 3072 "
+         "and 3074 hold 32767) on the EPSG geographic CRS 4269 (key 2048), "
+         "metre: the ordinary encoding of a custom projection, a projected "
+         "CRS without code (DM-36)",
+         {"record": "geotiff", "root": None, "horizontal": None,
+          "vertical": None, "linear_unit": "metre"}, ["DM-38", "IO-26"]),
+        ("wkt_bytes_after_nul.las",
+         [("LASF_Projection", 2112,
+           WKT1_26917.encode("utf-8") + b"\0" + WKT1_COMPOUND.encode("utf-8")
+           + b"\0", "OGC WKT")], [], True,
+         "WKT 1 of EPSG:26917, a NUL, then other bytes (the compound WKT of "
+         "wkt1_compound.las and a NUL): the record is read up to its first "
+         "NUL, as lasR reads it",
+         {"record": "wkt-vlr", "root": 26917, "horizontal": 26917,
+          "vertical": None, "linear_unit": "metre"}, ["IO-26"]),
+        ("wkt_empty_and_geotiff.las",
+         [("LASF_Projection", 2112, b"\0" * 16, "OGC WKT")]
+         + geokeys(projected, ascii_params=citation), [], False,
+         "A WKT record of 16 NULs beside the GeoTIFF keys of EPSG:26917, "
+         "without the WKT bit: the WKT record is empty and the keys give the "
+         "CRS",
+         {"record": "geotiff", "root": None, "horizontal": 26917,
+          "vertical": None, "linear_unit": "metre"}, ["IO-26"]),
+        ("wkt_esri_authority.las",
+         [wkt_record(committed_wkt("gdal_esri102100_wkt1.wkt"))], [], True,
+         "WKT 1 of ESRI:102100 as GDAL writes it: its root code is of the "
+         "ESRI authority, which gives no code (D27)",
+         {"record": "wkt-vlr", "root": None, "horizontal": None,
+          "vertical": None, "linear_unit": "metre"}, []),
+        ("wkt2_compound_root_code.las",
+         [wkt_record(committed_wkt("gdal_7415_wkt2_2019.wkt"))], [], True,
+         "Compound WKT 2 of EPSG:7415 (28992 + 5709) as GDAL writes it, with "
+         "a code on its root only: the parts take their codes from the EPSG "
+         "table (D29)",
+         {"record": "wkt-vlr", "root": 7415, "horizontal": 28992,
+          "vertical": 5709, "linear_unit": "metre"}, []),
+        ("wkt_evlr_and_geotiff.las",
+         geokeys({GT_MODEL_TYPE: 1, GT_RASTER_TYPE: 1,
+                  PROJECTED_CS_TYPE: 32617, PROJ_LINEAR_UNITS: 9001}),
+         [wkt_record(WKT1_26917)], True,
+         "GeoTIFF keys of EPSG:32617 in variable length records and the WKT 1 "
+         "of EPSG:26917 in an extended record, with the WKT bit set: the WKT "
+         "record wins wherever it sits (DM-35, D32), where lasR takes the "
+         "keys",
+         {"record": "wkt-evlr", "root": 26917, "horizontal": 26917,
+          "vertical": None, "linear_unit": "metre"}, ["IO-26"]),
     ]
     for name, vlrs, evlrs, wkt_bit, purpose, crs, extra_req in variants:
         if crs and crs["record"].startswith("wkt"):
-            wkt = (vlrs + evlrs)[0][2].rstrip(b"\0").decode("utf-8")
+            # The first WKT record, ordinary before extended, up to its
+            # first NUL, as DM-35 reads it.
+            wkt = next(r[2] for r in vlrs + evlrs if r[1] == 2112
+                       and r[2].split(b"\0", 1)[0].strip())
+            wkt = wkt.split(b"\0", 1)[0].decode("utf-8")
             codes = wkt_codes(wkt)
             assert all(codes[k] == crs[k] for k in codes), (name, codes)
         data, facts = build_las((1, 4), 1, pts, CRS_SCALE, CRS_OFFSET,
@@ -1558,6 +1642,38 @@ LASR_OBSERVED = {
                                "other tile, and the 9 points on x = 1100, in "
                                "both declared boxes, are counted twice "
                                "(tests/corpus/summarise_edges_vpc)"},
+    "crs/geotiff_custom_projection.las": {
+        "points": 50,
+        "note": "lasR reads key 3072 only: epsg 32767 and an empty WKT, as "
+                "for user-defined keys (spec V41; tests/corpus/"
+                "crs_geotiff_custom_projection)"},
+    "crs/wkt_bytes_after_nul.las": {
+        "points": 50,
+        "note": "lasR reads the WKT record up to its first NUL: epsg 26917 "
+                "and the 615 bytes of its WKT (tests/corpus/"
+                "crs_wkt_bytes_after_nul)"},
+    "crs/wkt_empty_and_geotiff.las": {
+        "points": 50,
+        "note": "lasR takes the empty WKT record for the CRS: epsg 0 and an "
+                "empty WKT, although the keys give 26917; it copies both "
+                "records into the LAS files it writes (spec V64; "
+                "tests/corpus/crs_wkt_empty_and_geotiff)"},
+    "crs/wkt_esri_authority.las": {
+        "points": 50,
+        "note": "lasR reports the code of the ESRI authority as epsg: 102100 "
+                "(spec V62; tests/corpus/crs_wkt_esri_authority)"},
+    "crs/wkt2_compound_root_code.las": {
+        "points": 50,
+        "note": "lasR reports epsg 7415; GDAL writes the CRS into lasR's "
+                "rasters as user-defined keys (spec V65; tests/corpus/"
+                "crs_wkt2_compound_root_code)"},
+    "crs/wkt_evlr_and_geotiff.las": {
+        "points": 50,
+        "note": "lasR takes the keys, epsg 32617 with GDAL's WKT of 32617, "
+                "and reads the WKT of the extended record only when the keys "
+                "and the ordinary records give no valid CRS; its LAS files "
+                "hold the keys and that WKT, not the extended record (spec "
+                "V66; tests/corpus/crs_wkt_evlr_and_geotiff)"},
     "pdrf6/dataset.las": {"points": 3002},
     "pdrf6/dataset.laz": {"points": 3002},
     "pdrf6/dataset.copc.laz": {"points": 3002},
@@ -1699,6 +1815,10 @@ def validate(fx, out_dir):
                             f"manifest says {meta['bounds']}")
         expected = meta.get("crs")
         got = fact.get("crs")
+        if path in PDAL_PARTS_WITHOUT_CODES:
+            # PDAL reads the codes the parts carry, none: it takes nothing
+            # from a table, where DM-36 does (D29).
+            expected = dict(expected, horizontal=None, vertical=None)
         if expected is None and got is not None:
             failures.append(f"{path}: PDAL finds a CRS, {got}")
         elif expected is not None and (got is None or any(

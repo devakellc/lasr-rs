@@ -1,0 +1,48 @@
+{
+  "source": "wkt_empty_and_geotiff.tif",
+  "driver": "GTiff",
+  "compression": "ZSTD",
+  "width": 2,
+  "height": 2,
+  "bands": [
+    {
+      "name": "max",
+      "data_type": "Float32",
+      "nodata": -9999.0,
+      "valid_cells": 4,
+      "min": 181.92999267578125,
+      "max": 196.32000732421875,
+      "sum": 762.7299957275391
+    }
+  ],
+  "origin": [
+    499990.0,
+    4400010.0
+  ],
+  "resolution": [
+    10.0,
+    10.0
+  ],
+  "geotransform": [
+    499990.0,
+    10.0,
+    0.0,
+    4400010.0,
+    0.0,
+    -10.0
+  ],
+  "extent": [
+    499990.0,
+    4399990.0,
+    500010.0,
+    4400010.0
+  ],
+  "crs": {
+    "wkt": "",
+    "epsg": null,
+    "horizontal_epsg": null,
+    "vertical_epsg": null
+  },
+  "cells": "wkt_empty_and_geotiff.tif.f32",
+  "cell_layout": "little-endian f32, band after band, rows from the north, columns from the west"
+}
