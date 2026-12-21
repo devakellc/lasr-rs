@@ -1,8 +1,65 @@
 {
   "description": "Synthetic fixtures of lasr-rs, made by tools/fixtures/generate.py (plan P0-3, VF-7). Bounds are [minx, miny, minz, maxx, maxy, maxz] of the points the file holds. 'crs' gives the record and the EPSG codes DM-36 extracts (null: none). 'pdal' is what `pdal info` read; 'lasr_observed' is what lasR did, at commit c16f7aa9 (v0.23) as at d106d8a4.",
   "generator": "tools/fixtures/generate.py",
-  "pdal_version": "2.9.0 (git-version: 84f13a)",
+  "pdal_version": "2.9.0 (git-version: Release)",
   "files": {
+    "crs/geotiff_custom_projection.las": {
+      "bounds": [
+        499991.08,
+        4399990.91,
+        -41.25,
+        500009.39,
+        4400009.64,
+        196.32
+      ],
+      "crs": {
+        "record": "geotiff",
+        "root": null,
+        "horizontal": null,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.4",
+      "made_by": "generator",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 50,
+        "bounds": [
+          499991.08,
+          4399990.91,
+          -41.25,
+          500009.39,
+          4400009.64,
+          196.32
+        ],
+        "crs": {
+          "type": "ProjectedCRS",
+          "horizontal": null,
+          "vertical": null
+        }
+      },
+      "point_count": 50,
+      "point_format": 1,
+      "purpose": "LAS 1.4, format 1, 50 points identical in every file of crs/. GeoTIFF keys only: a user-defined Transverse Mercator (keys 3072 and 3074 hold 32767) on the EPSG geographic CRS 4269 (key 2048), metre: the ordinary encoding of a custom projection, a projected CRS without code (DM-36)",
+      "requirements": [
+        "DM-35",
+        "DM-36",
+        "DM-38",
+        "IO-26",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "1fce3209c0d28d69f1a224dd5099e195cfcd74e6db9904f78634848cc8242ef0",
+      "size": 2134
+    },
     "crs/geotiff_geographic.las": {
       "bounds": [
         499991.08,
@@ -382,6 +439,61 @@
       "sha256": "030575e9e7dd5640acd3efddb55d2eb110b3dc5f6613c4b55995d73fd8150121",
       "size": 2901
     },
+    "crs/wkt2_compound_root_code.las": {
+      "bounds": [
+        499991.08,
+        4399990.91,
+        -41.25,
+        500009.39,
+        4400009.64,
+        196.32
+      ],
+      "crs": {
+        "record": "wkt-vlr",
+        "root": 7415,
+        "horizontal": 28992,
+        "vertical": 5709,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.4",
+      "made_by": "generator",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 50,
+        "bounds": [
+          499991.08,
+          4399990.91,
+          -41.25,
+          500009.39,
+          4400009.64,
+          196.32
+        ],
+        "crs": {
+          "type": "CompoundCRS",
+          "horizontal": null,
+          "vertical": null
+        }
+      },
+      "point_count": 50,
+      "point_format": 1,
+      "purpose": "LAS 1.4, format 1, 50 points identical in every file of crs/. Compound WKT 2 of EPSG:7415 (28992 + 5709) as GDAL writes it, with a code on its root only: the parts take their codes from the EPSG table (D29)",
+      "requirements": [
+        "DM-35",
+        "DM-36",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "9014cd27950f41b16ebcc549bf1f12185f445207772f5be65c7b8bc78f345b1c",
+      "size": 3100
+    },
     "crs/wkt_and_geotiff.las": {
       "bounds": [
         499991.08,
@@ -436,6 +548,173 @@
       ],
       "sha256": "828585d66e037a00168f66bd6cc32891e46e0b4183a95885fa2bfdb081b523fa",
       "size": 2539
+    },
+    "crs/wkt_bytes_after_nul.las": {
+      "bounds": [
+        499991.08,
+        4399990.91,
+        -41.25,
+        500009.39,
+        4400009.64,
+        196.32
+      ],
+      "crs": {
+        "record": "wkt-vlr",
+        "root": 26917,
+        "horizontal": 26917,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.4",
+      "made_by": "generator",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 50,
+        "bounds": [
+          499991.08,
+          4399990.91,
+          -41.25,
+          500009.39,
+          4400009.64,
+          196.32
+        ],
+        "crs": {
+          "type": "ProjectedCRS",
+          "horizontal": 26917,
+          "vertical": null
+        }
+      },
+      "point_count": 50,
+      "point_format": 1,
+      "purpose": "LAS 1.4, format 1, 50 points identical in every file of crs/. WKT 1 of EPSG:26917, a NUL, then other bytes (the compound WKT of wkt1_compound.las and a NUL): the record is read up to its first NUL, as lasR reads it",
+      "requirements": [
+        "DM-35",
+        "DM-36",
+        "IO-26",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "5bf0030654612f8c439629c931a5c664fe088d375f70bec8fa0d504c680f01af",
+      "size": 3314
+    },
+    "crs/wkt_empty_and_geotiff.las": {
+      "bounds": [
+        499991.08,
+        4399990.91,
+        -41.25,
+        500009.39,
+        4400009.64,
+        196.32
+      ],
+      "crs": {
+        "record": "geotiff",
+        "root": null,
+        "horizontal": 26917,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.4",
+      "made_by": "generator",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 50,
+        "bounds": [
+          499991.08,
+          4399990.91,
+          -41.25,
+          500009.39,
+          4400009.64,
+          196.32
+        ],
+        "crs": {
+          "type": "ProjectedCRS",
+          "horizontal": 26917,
+          "vertical": null
+        }
+      },
+      "point_count": 50,
+      "point_format": 1,
+      "purpose": "LAS 1.4, format 1, 50 points identical in every file of crs/. A WKT record of 16 NULs beside the GeoTIFF keys of EPSG:26917, without the WKT bit: the WKT record is empty and the keys give the CRS",
+      "requirements": [
+        "DM-35",
+        "DM-36",
+        "IO-26",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "7bac965682a3abe9300c63c677046e9bfd562f8e4bab3272d0532d575acd7a52",
+      "size": 2023
+    },
+    "crs/wkt_esri_authority.las": {
+      "bounds": [
+        499991.08,
+        4399990.91,
+        -41.25,
+        500009.39,
+        4400009.64,
+        196.32
+      ],
+      "crs": {
+        "record": "wkt-vlr",
+        "root": null,
+        "horizontal": null,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.4",
+      "made_by": "generator",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 50,
+        "bounds": [
+          499991.08,
+          4399990.91,
+          -41.25,
+          500009.39,
+          4400009.64,
+          196.32
+        ],
+        "crs": {
+          "type": "ProjectedCRS",
+          "horizontal": null,
+          "vertical": null
+        }
+      },
+      "point_count": 50,
+      "point_format": 1,
+      "purpose": "LAS 1.4, format 1, 50 points identical in every file of crs/. WKT 1 of ESRI:102100 as GDAL writes it: its root code is of the ESRI authority, which gives no code (D27)",
+      "requirements": [
+        "DM-35",
+        "DM-36",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "dcfdd221dfff01a812ca1f486c43272ff692e4246d87d52de2c05056c058e357",
+      "size": 2465
     },
     "crs/wkt_evlr.las": {
       "bounds": [
@@ -888,6 +1167,8 @@
         "messages": [
           "(pdal info readers.las Warning) Geotiff directory contains key 49 with 0 count.",
           "(pdal info readers.las Error) Geotiff directory contains key 49 with short entry and more than one value.",
+          "(pdal info readers.las Warning) Geotiff directory contains key 3121 with 0 count.",
+          "(pdal info readers.las Error) Geotiff directory contains key 3121 with short entry and more than one value.",
           "GEOTIFF Error: Key Unknown-49 of TIFFTagLocation=0 has count=0, whereas only 1 is legal.",
           "(pdal info readers.las Error) Could not create an SRS: Couldn't create Geotiff tags from Geotiff definition.."
         ]

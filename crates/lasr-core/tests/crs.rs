@@ -567,6 +567,12 @@ fn every_synthetic_fixture_gives_the_crs_of_its_manifest() {
             None => panic!("{name}: no CRS type from PDAL"),
         };
         assert_eq!(info.kind, kind, "{name}");
+        // Keys without a horizontal code give no WKT (DM-38): user-defined
+        // keys, and the user-defined projection on the EPSG geographic base
+        // of crs/geotiff_custom_projection.las.
+        if record == "geotiff" && code("horizontal").is_none() {
+            assert_eq!(crs.wkt(), None, "{name}");
+        }
         match expected.get("linear_unit").and_then(Json::text) {
             Some(unit) => {
                 let found = info
@@ -586,9 +592,9 @@ fn every_synthetic_fixture_gives_the_crs_of_its_manifest() {
         }
         with_crs += 1;
     }
-    // Nine files of crs/ (none.las has none), two defects, the LAS, LAZ and
+    // 14 files of crs/ (none.las has none), two defects, the LAS, LAZ and
     // COPC copies of the format 6 dataset, its ten EPT tiles and ept.json.
-    assert_eq!(with_crs, 25);
+    assert_eq!(with_crs, 30);
     // The 25 files of formats/, 8 defects, the 4 LAS files of edges/,
     // all_types.las and crs/none.las.
     assert_eq!(without, 39);
