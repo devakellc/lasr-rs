@@ -72,6 +72,8 @@ jobs:
       - run: tools/reference/run.sh run
       - run: tools/reference/run.sh cells --check
       - run: tools/reference/run.sh golden --check
+      # Grid alignment and cells computed by lasR's own Grid (DM-28, DM-29).
+      - run: tools/reference/run.sh grid --check
       - name: Keep the runs and the regenerated golden files
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

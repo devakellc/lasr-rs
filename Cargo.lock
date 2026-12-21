@@ -64,6 +64,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "crs-definitions"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ed764c927c2a19ec1cb85deb88e93560872c04653b0e9e63fbdf6a8edf968bcb"
+
+[[package]]
 name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -146,6 +152,9 @@ dependencies = [
 [[package]]
 name = "lasr-core"
 version = "0.0.0"
+dependencies = [
+ "crs-definitions",
+]
 
 [[package]]
 name = "lasr-engine"

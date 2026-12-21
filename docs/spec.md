@@ -89,6 +89,12 @@ a default that a later step must confirm with evidence; the step is named.
 | D24 | Reader filter `head n` | Supported on every kind of source, with the reading order of FX-16; an error at plan time on another stage. lasR ignores it on an EPT source and on other stages (V61). Answers OQ-26 with option (a) | User, 2026-12-21 |
 | D25 | `summarise` metrics of a chunk without core points | One row per chunk whose area counts, in chunk order: 0 for a metric whose function is `count`, `null` for the others, as lasR since v0.23 (ST-3, EN-44, EN-46). Replaces the choice recorded in draft 4, no value for such a chunk, so V36 is no longer a deviation. Answers OQ-27 with option (a) | User, 2026-12-21 |
 | D26 | Extra bytes that are not typed attributes | Descriptors of type 0 and 11 to 30, and bytes that no descriptor covers, are carried as opaque bytes and written back with their descriptors (DM-3, IO-23). lasR v0.23 drops them (V43). Answers OQ-28 with option (b) | User, 2026-12-21 |
+| D27 | Codes of other authorities | Only a code whose authority is EPSG is the code of a CRS (DM-36): a WKT whose root carries `AUTHORITY["ESRI","102100"]` has no code, and `summarise` reports `epsg` 0. lasR reports the code of any authority, which it takes from GDAL's `GetAuthorityCode` (V62, `crs_wkt_esri_authority`: 102100) | User, 2026-12-21 |
+| D28 | Size of a grid | lasr-rs does not refuse a grid of more than 2,147,483,647 cells, as lasR does since v0.23: the columns and the rows of a grid each fit in 32 bits (DM-28), and a raster is limited by the memory it needs and, later, by the raster store (DM-26, IO-57). V63 records the difference; no corpus case reaches the limit | User, 2026-12-21 |
+| D29 | Part codes of a compound WKT | When a compound CRS read as a WKT carries on its root a code that the EPSG table has, has a horizontal and a vertical part, none of which carries a code of any authority, and its horizontal part is of the kind of the table's, its two parts take the codes of the parts of the table's WKT of that code (DM-36); otherwise no part code is taken. GDAL writes every compound code of the table so in WKT 2, EPSG:7415 for one: a code on the root, none on its parts, which the table gives as 28992 and 5709 (`crs_wkt2_compound_root_code`). Of GDAL's WKT 2 of the 277 compound codes, 266 keep their root code and read back with the table's part codes; 11 deprecated codes are replaced by their successors. Without this, `lasr info` would report no part codes for files that lasR writes from a compound code | User, 2026-12-21 |
+| D30 | An empty WKT record beside key records | A WKT record that holds nothing but whitespace before its first NUL gives way to the next WKT record, then to the GeoTIFF key records: the CRS of the keys, written as those records in formats 0 to 5 (IO-26), the empty record not written (IO-23). lasR takes the empty record for the CRS, which then has neither code nor WKT, and copies it beside the keys (V64, `crs_wkt_empty_and_geotiff`). Answers OQ-29 with option (b) | User, 2026-12-21 |
+| D31 | GeoTIFF keys of a compound WKT with a code on its root only | A raster whose CRS is a compound WKT whose parts take their codes from the EPSG table (D29) gets the GeoTIFF keys of those codes, the second form of IO-56 (28992 and 5709 for `crs_wkt2_compound_root_code`). GDAL, which lasR lets write the keys, finds no code on the parts and writes user-defined keys (V65). Answers OQ-30 with option (a) | User, 2026-12-21 |
+| D32 | A WKT in an extended record beside key records | The WKT record is the CRS wherever it sits, in a variable-length or an extended record, before the GeoTIFF key records (DM-35). lasR v0.23 sets the CRS from key 3072, then from the WKT of an ordinary record, and reads a WKT in an extended record only when the CRS is not valid by then (`LASio.cpp`): with valid keys it takes the keys (V66, `crs_wkt_evlr_and_geotiff`) | User, 2026-12-21 |
 
 ## 2. Terms
 
@@ -233,11 +239,23 @@ A point cloud holds the points of one chunk as one column per attribute.
 - **DM-16.** Conditions, cell indexes and ownership tests are defined on the
   `f64` value `offset + scale × stored`. An implementation may work on the
   stored integers only where it gives the same result for every input. For
-  raster cells it does so wherever the grid qualifies: equal X and Y scales,
-  a resolution and edges that are whole multiples of the scale within
-  rounding error, and an error bound that keeps lasR's formula within half
-  its snap. Phase 0 established these conditions and their proof
-  (`docs/benchmarks.md`); on other grids each point is converted.
+  raster cells it does so wherever the grid qualifies: X and Y have the same
+  scale `s > 0`; the resolution is `k = round(res / s)` units, `k` from 1 to
+  500,000; each edge, rounded to the nearest whole number of units from the
+  offset, fits in `i32`, and the edges are `ncols × k` and `nrows × k` units
+  apart; and a bound of the error of lasR's quotient, computed from the
+  distance of the resolution to `fl(k × s)`, the distance of each edge to
+  the coordinate of its number of units, the size of the coordinates and
+  their distance to the offset, and the number of cells, is at most 5e-7,
+  half lasR's snap: the edges then lie on whole numbers of units within
+  that bound. Points
+  on and beyond the outer edges of the grid are converted. The conditions
+  and their proof are in `crates/lasr-core/src/grid/integer.rs`. Phase 0
+  established them (`docs/benchmarks.md`) with two more tests, of the
+  resolution within one ulp of `fl(k × s)` and of each edge within 4 ulps of
+  its coordinate, which the bound makes unnecessary and which refused grids
+  whose offset is far from the data although they qualify. On other grids
+  each point is converted.
 
 Rationale: 12 bytes per point instead of 24, and a lossless round trip. Phase 0
 measures the cost of the conversion in the algorithms (D9).
@@ -331,8 +349,10 @@ Ownership decides which chunk a point is a core point of.
   aligned catalog box when no query meets it. This is lasR's
   rule (`parser.cpp`).
 - **DM-28.** Grid alignment follows lasR (`Grid.cpp`, `ROUNDANY` in
-  `macros.h`). For a box and a resolution `r`, with `round` rounding halves
-  away from zero:
+  `macros.h`), each operation rounded in its order: lasR's results are those
+  of its amd64 build, whose operations are not fused, which the reference
+  image pins (`tests/golden/grid`, made by lasR's own `Grid`). For a box and
+  a resolution `r`, with `round` rounding halves away from zero:
 
 ```text
 xmin' = round((xmin − r/2) / r) × r
@@ -341,17 +361,24 @@ ymin' = round((ymin − r/2) / r) × r
 ymax' = round((ymax − r/2) / r) × r + r
 ```
 
+  The grid has `round((xmax' − xmin') / r)` columns and
+  `round((ymax' − ymin') / r)` rows, each at most 4,294,967,295. lasR also
+  refuses a grid of more than 2,147,483,647 cells; lasr-rs does not (D28,
+  V63). A box and a resolution whose aligned edges overflow, or whose
+  coordinates are too large for `f64` to tell the edges of a cell apart
+  (no column or no row), make no grid.
+
 - **DM-29.** The cell of a point follows lasR (`Grid::cell_from_xy`):
   `col = snap((x − xmin') / r)` and `row = snap((ymax' − y) / r)`, rows
   counted from the north, where `snap(q)` is the nearest integer when `q` is
-  within 1e-6 of it and `floor(q)` otherwise. A point on a vertical cell line
-  therefore falls in the cell east of it and a point on a horizontal line in
-  the cell south of it. A point on the east or south outer edge of the raster
-  falls in the last column or row. For a merged raster the edges are those of
-  the whole grid, never those of a chunk (V21). For a file written per chunk
-  they are the edges of that file's window (DM-30), as in lasR: a point on the
-  south or east edge of the window falls in its last row or column
-  (`rasterize_tags`, `rasterize_per_chunk`; proposed, OQ-22).
+  less than 1e-6 from it (lasR's `<`) and `floor(q)` otherwise. A point on a
+  vertical cell line therefore falls in the cell east of it and a point on a
+  horizontal line in the cell south of it. A point on the east or south outer
+  edge of the raster falls in the last column or row. For a merged raster the
+  edges are those of the whole grid, never those of a chunk (V21). For a file
+  written per chunk they are the edges of that file's window (DM-30), as in
+  lasR: a point on the south or east edge of the window falls in its last row or
+  column (`rasterize_tags`, `rasterize_per_chunk`; proposed, OQ-22).
 - **DM-30.** The raster window of a chunk is the aligned core region grown by
   `ceil(buffer / r)` cells on each side. Only the cells of the aligned core
   region are written.
@@ -401,25 +428,75 @@ ymax' = round((ymax − r/2) / r) × r + r
 Version 1 carries the CRS and never transforms coordinates (D4).
 
 - **DM-35.** The CRS of a LAS source is read from its WKT record (user
-  `LASF_Projection`, record 2112, variable length or extended), else from its
-  GeoTIFF key records. The CRS of an EPT source is, as in lasR: `srs.wkt`;
-  else the code of `srs`, when the EPSG table gives it a WKT (DM-40; lasR
-  has GDAL make one); else the CRS of the probe tile (IO-38); else the codes
-  of `srs`. A missing or empty `srs` is accepted. V32 records that lasR's
-  order was once a deviation. Whatever was read is kept unchanged. A
-  source of a VPC has the CRS the VPC declares (IO-46), as in lasR
+  `LASF_Projection`, record 2112), else from its GeoTIFF key records. When
+  a file holds several WKT records, the WKT record is the first, the
+  variable-length records before the extended ones and each kind in file
+  order, that holds more than whitespace before its first NUL; it is taken
+  up to that NUL as lasR takes it (`strnlen`, `crs_wkt_bytes_after_nul`)
+  and kept even when it cannot be parsed. A record's user ID is compared up
+  to its first NUL, as LASlib compares it (`strcmp`). A WKT record that holds
+  nothing but whitespace before its first NUL thus gives way to the next
+  one, then to the key records (D30; lasR takes it for the CRS, which then
+  has neither code nor WKT, V64), and a WKT in an extended record comes
+  before the key records (D32; lasR reads it only when the keys and the
+  WKT of an ordinary record give no valid CRS, V66). The CRS of an EPT source
+  is, as in lasR: `srs.wkt`; else the code of `srs`, when the EPSG table gives
+  it a WKT (DM-40; lasR has GDAL make one); else the CRS of the probe tile
+  (IO-38); else the codes of `srs`. A missing or empty `srs` is accepted. V32
+  records that lasR's order was once a deviation. Whatever was read is kept
+  unchanged. A source of a VPC has the CRS the VPC declares (IO-46), as in lasR
   (`summarise_bcts_vpc`).
-- **DM-36.** The CRS module extracts, without a CRS database: from a WKT
-  string, the EPSG code of the root object when it carries one, the kind of
-  the root object (projected, geographic, compound or other), the codes of
-  the horizontal and vertical parts of a compound CRS and the kind of its
-  horizontal part, and the linear unit of the horizontal part, which
-  `lasr info --json` reports (CL-4); from GeoTIFF keys, the codes of keys
-  3072, 2048 and 4096. A `BOUNDCRS` takes the code and the kind of its
-  source CRS. WKT 1 and WKT 2 are both accepted. A CRS made of user-defined
-  keys yields no code; lasR reports 32767, the GeoTIFF value for
-  user-defined (V41). A CRS known only by codes
-  takes its WKT and its kind from the EPSG table (DM-40).
+- **DM-36.** The CRS module extracts, without a CRS database:
+  - from a WKT string, WKT 1 or WKT 2: the EPSG code of the root object when
+    it carries one; the kind of the root object: projected, geographic,
+    geocentric, vertical, compound or other (a WKT 2 `GEODCRS` is geographic
+    or geocentric by its coordinate system, ellipsoidal or Cartesian; CL-4
+    and IO-26 need a vertical CRS alone and a geocentric one told apart);
+    the codes of the horizontal and vertical parts of a compound CRS, its
+    first part that is not vertical being the horizontal one, and the kind
+    of its horizontal part; and the linear unit of the horizontal part, its
+    name as written and its factor to metres, which `lasr info --json`
+    reports (CL-4); a geographic CRS has none. A `BOUNDCRS` takes the code
+    and the kind of its source CRS. The string is read as GDAL 3.8.4 reads
+    it, since lasR reads every WKT through GDAL: whatever follows the first
+    complete root is ignored, but for ESRI's form of a compound CRS, a
+    `PROJCS` or `GEOGCS` root, a comma and a `VERTCS` root (in any case,
+    whitespace allowed around the comma), which is a compound CRS of the two;
+    a `VERT_CS`, a `VERTCRS` or any other second root, or a first root of
+    another keyword, leaves the first root alone, and a compound root of
+    fewer than two parts is refused (`las14_pdrf6.laz`). Only a code whose
+    authority is EPSG is a code (D27; lasR reports the code of any
+    authority, V62); a code is a whole number from 1 and a unit factor a
+    finite number above 0, else there is none. When the root of a compound
+    CRS carries a code that the EPSG table has, the WKT has a horizontal and
+    a vertical part, no part carries a code of any authority, and the
+    horizontal part is of the kind of the horizontal part of the table's WKT
+    of that code, the two parts take the codes of the parts of that WKT
+    (D29); otherwise no part code is taken. A string that cannot be parsed
+    is kept (DM-35) with nothing extracted;
+  - from GeoTIFF keys, the code of the CRS by the first of these rows that
+    applies, a code being a value from 1 to 32766: key 3072 holds a code:
+    that code, whatever key 1024 says; key 3072 holds another value than 0
+    (32767, user-defined, or a private value from 32768), or key 1024 is 1
+    (projected): a projected CRS of user-defined keys, without code,
+    whatever key 2048 holds (a user-defined projection on an EPSG
+    geographic base, `crs_geotiff_custom_projection`); key 2048 holds a
+    code: that code; else no code, and the kind key 1024 gives when it is 2
+    (geographic) or 3 (geocentric). The kind, the parts and the linear unit
+    of a code that the EPSG table has are the table's, as for a CRS known by
+    codes, so that the kind agrees with the WKT the CRS gives: a compound
+    code gives the codes of its parts, and 4978 in key 2048 is geocentric.
+    When the table lacks the code, the CRS is projected in the first row,
+    and in the third geocentric when key 1024 is 3, else geographic. Key
+    4096 gives the vertical code, which makes the CRS compound. A CRS made
+    of user-defined keys is one whose horizontal part has no code by these
+    rows; it yields no code, where lasR reports key 3072, 32767 (V41). The
+    linear unit of a projected CRS that the table does not describe is that
+    of key 3076 when it holds 9001 (metre), 9002 (foot) or 9003 (US survey
+    foot).
+
+  A CRS known only by codes takes its WKT and its kind from the EPSG table
+  (DM-40).
 - **DM-37.** `set_crs` replaces the CRS of the pipeline from that stage on,
   with an EPSG code or a WKT string, as in lasR. A code must be in the EPSG
   table (DM-40): any other code, a vertical one included, is an error at plan
@@ -432,7 +509,9 @@ Version 1 carries the CRS and never transforms coordinates (D4).
 - **DM-38.** A writer that needs a WKT string (a LAS file of format 6 or more,
   a COPC file) when none is known MUST fail before reading with a message
   that says so and asks for `set_crs` with WKT. No WKT is known for a CRS
-  made of user-defined GeoTIFF keys, for a code that the EPSG table lacks,
+  made of user-defined GeoTIFF keys (DM-36, a projection of user-defined
+  keys on an EPSG geographic base among them), for a code that the EPSG
+  table lacks,
   and for a horizontal and a vertical code (GeoTIFF keys 3072 or 2048 with
   4096, EPT `srs` with both); a single code of the table gives its WKT
   (DM-40).
@@ -443,8 +522,11 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   a non-empty entry in the table gives its WKT and its kind, the root of
   that WKT: projected (`PROJCS`), geographic (`GEOGCS`, `GEOGCRS`, or a
   `BOUNDCRS` whose source is one), compound (`COMPD_CS`, whose parts give
-  the codes of DM-36) or other (`GEOCCS`). Any other code, vertical codes
-  included, is absent. The WKT is written as the table holds it: WKT 1 for
+  the codes of DM-36) or other (`GEOCCS`). Of the 6,176 non-empty entries,
+  4,963 are projected, 740 geographic (545 `GEOGCS`, 79 `GEOGCRS` and 116
+  `BOUNDCRS`, all of a `GEOGCRS`), 277 compound, each with the codes of both
+  its parts, and 196 geocentric. Any other code, vertical codes included,
+  is absent. The WKT is written as the table holds it: WKT 1 for
   5,981 codes and WKT 2 for 195 (79 `GEOGCRS`, 116 `BOUNDCRS`), although
   LAS 1.4 R15 defines the WKT of its records as the OGC text of 2001,
   WKT 1; lasR writes the WKT 2 that GDAL makes for every code. The table
@@ -725,18 +807,18 @@ the agent is built, and no `SSL_CERT_FILE` (IO-16).
 
   The WKT record ends with one NUL, as the LAS standard asks (LAS 1.4 R15,
   "OGC Coordinate System WKT Record": "shall be a null-terminated string"):
-  a WKT read from a source is written without its trailing NULs, followed
-  by one NUL, as lasR does. It is a variable-length record when its payload
-  fits in 65,535 bytes, else an extended record, which makes the version 1.4
-  (IO-25). lasR writes it as a variable-length record, into a LAS 1.2 file
-  too, when the source held it in an extended record (`crs_wkt_evlr`). Bit 4
-  of the global encoding is set when a WKT record is written into a LAS 1.4
-  file, never in an older version (D18; lasR sets it in LAS 1.2 files too,
-  V51). lasR writes a WKT record whenever it has a WKT: the source's, or the
-  WKT 2 that GDAL makes from an EPSG code (GeoTIFF keys, `set_crs` by code,
-  EPT `srs`); it writes none for user-defined keys or no CRS (V25, V30). It
-  never writes GeoTIFF keys of its own, and copies the source's whatever the
-  format, also after `set_crs` (V31, V37, V52).
+  a WKT read from a source is written as DM-35 read it, up to its first
+  NUL, followed by one NUL, as lasR does (`crs_wkt_bytes_after_nul`). It is a
+  variable-length record when its payload fits in 65,535 bytes, else an extended
+  record, which makes the version 1.4 (IO-25). lasR writes it as a
+  variable-length record, into a LAS 1.2 file too, when the source held it in an
+  extended record (`crs_wkt_evlr`). Bit 4 of the global encoding is set when a
+  WKT record is written into a LAS 1.4 file, never in an older version (D18;
+  lasR sets it in LAS 1.2 files too, V51). lasR writes a WKT record whenever it
+  has a WKT: the source's, or the WKT 2 that GDAL makes from an EPSG code
+  (GeoTIFF keys, `set_crs` by code, EPT `srs`); it writes none for user-defined
+  keys or no CRS (V25, V30). It never writes GeoTIFF keys of its own, and copies
+  the source's whatever the format, also after `set_crs` (V31, V37, V52).
 - **IO-27.** Bounds and point counts in a written header are computed from
   the points written. A merged file takes its scale, offset and schema from
   chunk 0, the first chunk of the plan, whatever the chunk that writes
@@ -905,10 +987,12 @@ file is decoded once per run even with buffers (OQ-9).
   1. the GeoTIFF key records of the source, copied as they are, when the CRS
      came from LAS GeoTIFF keys and was not replaced;
   2. GeoKeys holding the EPSG codes, when the horizontal code and its kind
-     are known, from the root of a WKT (DM-36) or from the EPSG table
-     (DM-40): key 3072 for a projected CRS or 2048 for a geographic one, and
-     key 4096 for the vertical part of a compound CRS, in which case the key
-     directory is written at revision 1.1.1;
+     are known, from a WKT (DM-36) or from the EPSG table (DM-40): key 3072
+     for a projected CRS or 2048 for a geographic one, and key 4096 for the
+     vertical part of a compound CRS, in which case the key directory is
+     written at revision 1.1.1. The codes of the parts of a compound WKT
+     that D29 takes from the table are written so too (D31; GDAL writes
+     user-defined keys for lasR, V65);
   3. no keys, a warning, and the WKT in a file `<name>.tif.aux.xml` beside the
      raster, in the form GDAL reads, when a WKT is known (read, or from the
      EPSG table);
@@ -1553,12 +1637,15 @@ is an execution detail and does not change results.
   horizontal and a vertical code, user-defined keys (V30); `epsg` is, for a
   CRS read as a WKT, the code of its root object (of the source CRS for a
   `BOUNDCRS`, DM-36), or 0 when it has none (0 for a compound CRS without a
-  root code, `crs_wkt1_compound`), as in lasR, or the code `set_crs` gave
+  root code, `crs_wkt1_compound`), as in lasR, or for a root code of another
+  authority than EPSG (lasR reports it, V62), or the code `set_crs` gave
   with it (DM-37); for a CRS known only by codes, that code, never one read
   from the WKT of the EPSG table (DM-40): the code `set_crs` gave or the
   horizontal code of EPT `srs` (a compound code for a compound CRS), or,
-  from GeoTIFF keys, key 3072 when present, else key 2048, else 0, a value
-  of 32767 (user-defined) counting as absent and the vertical key 4096 not
+  from GeoTIFF keys, the code that the rows of DM-36 give, else 0: key 3072
+  when it holds a code; 0 for a projection of user-defined keys (key 3072
+  holds another value than 0 that is not a code, or key 1024 is 1),
+  whatever key 2048 holds; else key 2048; the vertical key 4096 not
   changing it (lasR reads key 3072 only, V22, and reports 32767, V41);
   `area`, the sum
   of the areas of the core regions of the chunks processed (DM-19: for a
@@ -1649,12 +1736,12 @@ Options common to `run` and `plan`:
     `point_count`; `bounds` (`[xmin, ymin, zmin, xmax, ymax, zmax]`, as
     declared); `scale` and `offset` (three numbers each); `crs`, with
     `wkt` (empty when none is known), `horizontal_epsg` and `vertical_epsg`
-    (DM-36, DM-40; null when absent) and `linear_unit` (the name and the
-    factor to metres of the linear unit of the horizontal part, null when
-    unknown); `index` (`none`, `lax`, `copc` or `ept`); and `records`, one
-    object per variable-length or extended record with its `user_id`,
-    `record_id`, `description` and `length` (for EPT, those of the probe
-    tile, IO-38);
+    (DM-36, DM-40; null when absent) and `linear_unit` (the name, as the
+    CRS writes it, and the factor to metres of the linear unit of the
+    horizontal part, null when unknown); `index` (`none`, `lax`, `copc` or
+    `ept`); and `records`, one object per variable-length or extended record
+    with its `user_id`, `record_id`, `description` and `length` (for EPT, those
+    of the probe tile, IO-38);
   - `catalog`: `sources`, the number of sources; `point_count`, their sum;
     `bounds`, the union of their bounds; and `crs`, the CRS that DM-39
     selects, in the form above.
@@ -1868,7 +1955,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V19 | Files of a directory in the order of the operating system | In byte order of their names (IO-43) | Reproducible chunk indexes |
 | V20 | LAS 1.5 is accepted by LASlib | Refused (IO-22) | A decision on the scope of version 1 (D14) |
 | V21 | In a merged raster, a point on the edge of a chunk's raster window is moved into the last row or column of that window (`rasterize_bcts_max_1m`: 16 cells); when the window has buffer cells, a point on the south edge of the core region falls into a buffer row and is lost (`rasterize_cell_lines_7m`: 4 cells). For files written per chunk the specification follows lasR (DM-29) | One grid for the whole raster (DM-29) | A chunked run equals an unchunked one |
-| V22 | Only GeoTIFF key 3072 is read from LAS files: a CRS in key 2048 alone is lost (`crs_geotiff_geographic`), and the vertical key 4096 is dropped from summaries and rasters (`crs_geotiff_projected_vertical`, the rasters of the `bcts` tiles) | Keys 3072, 2048 and 4096 (DM-36): the summary's `epsg` from 3072, else 2048 (ST-3); rasters carry the keys of the source (IO-56) | Geographic and compound CRS |
+| V22 | Only GeoTIFF key 3072 is read from LAS files: a CRS in key 2048 alone is lost (`crs_geotiff_geographic`), and the vertical key 4096 is dropped from summaries and rasters (`crs_geotiff_projected_vertical`, the rasters of the `bcts` tiles) | Keys 3072, 2048 and 4096 (DM-36): the summary's `epsg` by the rows of DM-36 (ST-3); rasters carry the keys of the source (IO-56) | Geographic and compound CRS |
 | V23 | `info` prints to standard output | Standard error (CL-2) | Standard output carries the result |
 | V24 | Output files are created when the pipeline is parsed and partial files stay after a failure | Temporary names and commit (6.7) | No half-written outputs |
 | V25 | A written LAS file gets a WKT record whenever lasR has a WKT: the source's, or the WKT 2 that GDAL makes from an EPSG code (GeoTIFF keys, `set_crs` by code, EPT `srs`). No record for user-defined keys or no CRS (`crs_*`, `write_las_extra_bytes`). With the record, bit 4 of the global encoding is set and the number of records and the offset to the point data change (`write_las_merged_laz` and the other cases tagged V25). The record ends with one NUL, which lasR adds when the source's has none | One CRS per file, in one form (IO-26): in formats 0 to 5, a CRS that came from GeoTIFF key records keeps those records and gets no WKT record. The WKT record ends with one NUL, as lasR's | One CRS in one form: LAS 1.4 lets formats 0 to 5 use "either GeoTIFF or WKT, but not both" |
@@ -1887,7 +1974,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V38 | `add_rgb` creates `R`, `G`, `B` as 16-bit signed integers with a scale of 0: values set later are written 0 (`add_rgb_edit`) | `u16` with a scale of 1 (DM-2, ST-7) | Values are kept |
 | V39 | A class of 32 or more written into formats 0 to 5 is replaced by the class of the point before it (LASlib) (`remove_attribute_flag`) | Format 6 or more when a source has it (IO-25, V47); otherwise, as for every value that does not fit its field, an error that names the attribute and the value when the point is written | No silent change |
 | V40 | Partial floating-point results of chunks, such as the `area` of `summarise`, are merged in the order threads finish: their last bits depend on the threads (`processing_concurrent_files`) | Merged in chunk order (EN-21, EN-31) | Same result for any thread count |
-| V41 | A CRS made of user-defined GeoTIFF keys is reported with the code 32767 and an empty WKT (`crs_geotiff_user_defined`, `write_las_extra_bytes`) | No code (DM-36) | 32767 is not an EPSG code |
+| V41 | A CRS made of user-defined GeoTIFF keys is reported with the code 32767 and an empty WKT (`crs_geotiff_user_defined`, `write_las_extra_bytes`), also when key 2048 holds the EPSG code of its geographic base (`crs_geotiff_custom_projection`: keys 3072 = 32767 and 2048 = 4269) | No code (DM-36) | 32767 is not an EPSG code |
 | V42 | `-keep_every_nth` counts along the stream LASlib reads: in a chunk that reads several files, the points kept depend on the order of the files (`reader_keep_every_nth_query`: 1,730 points for 1,745) | By record number in each source (FX-8) | Independent of the order of reading |
 | V43 | Until v0.23, `write_las` aborted the process on the extra bytes of `extrabytes/all_types.las`, which hold types 0 and 24: LASlib's attribute constructor throws a bare `throw` for them; it also aborted on lasR's fixture of type 0 and crashed when it read the one of type 13 (lasR issue 320, run at `d106d8a4`). Since v0.23 (lasR issue 320) lasR skips the descriptors of types 0 and 11 to 30 when it reads, and writes neither them nor their bytes, nor the bytes that no descriptor covers: 122 bytes per record instead of 136 (`extrabytes_all_types_write`), 24 instead of 28 for its own fixtures of the issue (`extrabytes_datatype0_write`, `extrabytes_deprecated_write`) | Writes them as opaque bytes with their descriptors unchanged (DM-3, IO-23, D26) | No bytes of a source are lost silently |
 | V44 | `skew` and `kurt` are computed from deviations to a mean rounded to 32 bits: `skew` differs from the moment by up to 0.0084, and cells whose true `skew` is 0 get up to ±0.0055; `kurt` by up to 0.016 (`rasterize_all_metrics`: 673 cells of `z_skew` and 167 of `z_kurt` beyond a relative 1e-5; `rasterize_metrics_sparse`) | Mean and moments in 64 bits, the result rounded to `f32` (FX-11, FX-12). Tests compare these bands with that computation in the cells listed, not with lasR's values | The moments are correct |
@@ -1908,6 +1995,11 @@ v0.23 did not change how lasR reads EPT tiles.
 | V59 | A CRS known as a WKT is written into a file of format 0 to 5 as a WKT record in a LAS 1.2 file, which LAS 1.2 does not define: PDAL 2.9 of the reference image reads no CRS from lasR's `wkt_vlr.las` (`crs_wkt_vlr`), with or without bit 4, and the same holds for the other cases tagged V59 | LAS 1.4, where formats 0 to 5 hold a WKT CRS with the WKT bit (IO-25, IO-26); with an explicit `version` below 4, GeoTIFF keys of the code that the WKT carries when the EPSG table knows it, else a refusal at plan time | The CRS can be read back (LAS 1.4 R15, "Coordinate Reference System Information") |
 | V60 | The probe tile of an EPT source is the first tile with points in the key order of each hierarchy page, which is lexicographic (`10-0-0-0` before `2-0-0-0`), the pages visited breadth first. No corpus case shows it: the tiles of the fixtures agree | The tile with the lowest key, by depth, then x, y, z (IO-38, D21) | The shallowest tile is the smallest, and the order does not depend on how keys are written |
 | V61 | The reader filter `head n` is ignored on an EPT source and on every stage other than the reader: lasR's EPT reader does not implement it, and its engine parses it as no condition on other stages, whose R builders refuse it only for `write_las` (`reader_head_ept`: 73,396 points for `head 100`; `reader_head_on_stage`: 73,403 points for `summarise` with `head 10`) | Kept as FX-16 says on every kind of source; an error at plan time on another stage (D24) | The same pipeline keeps the same points from every source; no filter is ignored without a word |
+| V62 | The code of the root of a WKT is reported as `epsg` whatever its authority, as GDAL's `GetAuthorityCode` gives it: `AUTHORITY["ESRI","102100"]` gives 102100 (`crs_wkt_esri_authority`) | Only a code whose authority is EPSG is a code (DM-36, D27): `epsg` 0 | `epsg` names an EPSG code; the code of another authority would pass for one |
+| V63 | A grid of more than 2,147,483,647 cells is refused ("Too many cells in this grid", `Grid.cpp` since v0.23), its cells being numbered with a C `int`. No corpus case reaches it | No such limit: columns and rows fit in 32 bits each (DM-28); a raster is limited by memory and by the raster store (DM-26, IO-57, D28) | A raster that the store can hold is not refused for the width of an index |
+| V64 | A WKT record that holds nothing before its first NUL is taken for the CRS, also beside GeoTIFF key records that hold one: the CRS has neither code nor WKT, `summarise` reports `epsg` 0 and an empty WKT, the raster gets no keys, and `write_las` copies the empty record beside the key records (`crs_wkt_empty_and_geotiff`, whose keys give 26917) | The record gives way to the key records: `epsg` 26917, the WKT of the EPSG table, the keys in the raster; the empty record is not written (DM-35, IO-23, IO-26, D30) | An empty record declares nothing; the keys hold the CRS the file declares |
+| V65 | A raster whose CRS is a compound WKT with a code on its root only gets the GeoTIFF keys GDAL writes, which find no code on the parts: keys 3072 and 4096 hold 32767 and key 2048 the code of the geographic base (`crs_wkt2_compound_root_code`: 4289) | The codes of the parts that the EPSG table gives (D29), as keys 3072 and 4096 (28992 and 5709; IO-56, D31) | The keys name the CRS the source declares |
+| V66 | The CRS is set from GeoTIFF key 3072, then from the WKT of an ordinary record; a WKT in an extended record is read only when the CRS is not valid by then (`LASio.cpp`). So with valid keys and an extended WKT record lasR takes the keys (`crs_wkt_evlr_and_geotiff`: `epsg` 32617, GDAL's WKT of 32617, the raster's key 3072 = 32617, a written file with the key records and that WKT, without the extended record), and with an ordinary WKT record that GDAL cannot read and an extended one that it can, lasR takes the extended one (read in lasR's code; no corpus case) | The first WKT record that holds something before its first NUL, ordinary before extended, kept even when it cannot be parsed, before the key records (DM-35, D32): 26917 for `crs_wkt_evlr_and_geotiff`, and no code for the other file | The WKT record is the CRS a LAS 1.4 file declares, wherever it sits |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -1955,6 +2047,8 @@ they stay cheap:
 | OQ-26 | The reader filter `head n`, new in lasR 0.23 (lasR issue 245): each chunk keeps the first n points that pass the other filters of the reader, in reading order, buffer points included; lasR ignores it on an EPT source and on stages other than the reader, and its builders refuse it on `write_las` only (FX-16, `reader_head*`). Options: (a) support it as FX-16 proposes, on every kind of source, and refuse it on another stage at plan time; `reader_head_ept` and `reader_head_on_stage` then differ from lasR and need a deviation row; (b) as (a), but ignore it with a warning on an EPT source and on another stage, as lasR ignores it; (c) refuse it in version 1 with a clear message. Recommendation: (a): it is cheap, since reading stops early, deterministic in the order of FX-16, and its two differences follow the rules of FX-5 and V9 for flags. Answered on 2026-12-21 (D24): (a), with V61 | Answered |
 | OQ-27 | The `summarise` metrics of a chunk without core points. Draft 4 decided, as the owner asked, that such a chunk gives no value (V36), so that the arrays do not line up with the chunks. Since v0.23 (lasR issue 249) lasR gives every chunk whose area counts (OQ-15) one row, sorted by chunk: 0 for a metric whose function is `count`, `null` for the others, its NaN becoming `null` in its JSON (`summarise_metrics_empty_chunks`: four rows for one chunk with points; `summarise_metrics_buffer_only`; `summarise_metrics_emptied_chunk`, a chunk emptied by `delete_points`). Options: (a) as lasR v0.23, which ST-3 now proposes: V36 is no longer a deviation, the arrays line up with the chunks, and a chunk that fails under `--keep-going` gives the row of a chunk without core points (EN-44); (b) keep draft 4: no value for a chunk without core points, V36 recording the difference. Recommendation: (a), so the decision of draft 4 should be revisited: its reason, lasR's −9999 for a count, is gone, and arrays that line up with the chunks tell which chunk a value belongs to, which draft 4 could not. Answered on 2026-12-21 (D25): (a) | Answered |
 | OQ-28 | Extra bytes that are not typed attributes, when a file is written: descriptors of type 0 and 11 to 30, and bytes that no descriptor covers. Until v0.23 lasR aborted when it wrote them; since v0.23 (lasR issue 320) it skips them when it reads and drops them, descriptors and bytes, from what it writes, with a warning for the deprecated types only (`extrabytes_all_types_write`: 122 bytes per record instead of 136; `extrabytes_datatype0_write` and `extrabytes_deprecated_write`: 24 instead of 28). Options: (a) as lasR v0.23: drop them, with a warning that names them; V43 is then no longer a deviation; (b) keep DM-3: write them back as opaque bytes with their descriptors, V43 recording the difference. Recommendation: (b): a copy that drops bytes of its source loses data without saying so, and LAS 1.4 gives a descriptor of type 0 the size of its bytes so that they can be carried without being understood. Answered on 2026-12-21 (D26): (b), with V43 | Answered |
+| OQ-29 | A WKT record that holds nothing before its first NUL, beside GeoTIFF key records. lasR takes the empty record for the CRS, which then has neither code nor WKT: `summarise` reports `epsg` 0 and an empty WKT, its raster gets no keys, and `write_las` copies the empty record beside the key records (`crs_wkt_empty_and_geotiff`, whose keys give 26917). Options: (a) as lasR: such a record is a CRS without code or WKT, and the key records give nothing; (b) the record gives way to the key records, as DM-35 proposes and `lasr-core` does: the CRS of the keys, written as those records (IO-26), the empty record not written, since a writer rebuilds the projection records (IO-23); a deviation row then records lasR's behaviour. Recommendation: (b): the keys hold the CRS the file declares, and an empty record declares nothing Answered on 2026-12-21 (D30): (b), with V64 | Answered |
+| OQ-30 | The GeoTIFF keys of a compound CRS read as a WKT whose root carries a code of the EPSG table and whose parts carry none. With D29 its parts have the codes of the table, so IO-56 writes its second form: keys 3072 and 4096 with those codes (28992 and 5709 for `crs_wkt2_compound_root_code`). lasR has GDAL write the keys, and GDAL, which finds no code on the parts, writes user-defined keys: 3072 and 4096 hold 32767 and 2048 the code of the geographic base (4289). Options: (a) IO-56 as written, with the codes of D29, and a deviation row; (b) the form of IO-56 for a CRS without part codes, the WKT in `<name>.tif.aux.xml` and no keys, as lasR's reading of the WKT gives none. Recommendation: (a): the keys then name the CRS the source declares, which a reader of the raster can use Answered on 2026-12-21 (D31): (a), with V65 | Answered |
 
 ## 15. References
 
@@ -2292,3 +2386,42 @@ the value of the nearest point or cell instead of dropping them (lasR issue
 270), a grid of more than 2,147,483,647 cells is refused ("Too many cells in
 this grid"), and an error message names missing cloud credentials (lasR
 issue 380).
+
+P1-1, the core types, checked the statements of this document on the CRS
+and on grids against its code, two reviews and six new fixtures and corpus
+cases run through lasR v0.23 (`crs_geotiff_custom_projection`,
+`crs_wkt_bytes_after_nul`, `crs_wkt_empty_and_geotiff`,
+`crs_wkt_esri_authority`, `crs_wkt2_compound_root_code`,
+`crs_wkt_evlr_and_geotiff`). The changes:
+
+- D27 to D32 record the owner's decisions of 2026-12-21: only an EPSG code
+  is the code of a CRS (V62); no limit of 2,147,483,647 cells on a grid
+  (V63); the parts of a compound WKT that carry no code take those of the
+  EPSG table for its root code, under the conditions D29 states, and a
+  raster gets their keys (D31, V65, answering OQ-30); an empty WKT record
+  gives way to the key records (D30, V64, answering OQ-29); and the WKT
+  record comes before the keys wherever it sits (D32, V66).
+- DM-36 and ST-3 read GeoTIFF keys by four rows in order: "key 3072, else
+  key 2048, 32767 counting as absent" reported a projection of user-defined
+  keys on an EPSG geographic base (keys 1024 = 1, 2048 = 4269, 3072 =
+  32767) as that geographic CRS, with its WKT. Every value of key 3072 other
+  than 0 that is not a code makes such a projection, and the kind of a code
+  of the EPSG table is the table's, so that it agrees with the WKT the CRS
+  gives. DM-36 defines the CRS made of user-defined keys that DM-38
+  refuses, gives the linear unit of keys, lists the kinds that CL-4 and
+  IO-26 tell apart, reads a WKT as GDAL does (what follows the first root
+  is ignored, but for ESRI's compound form; a compound of fewer than two
+  parts is refused), and refuses codes below 1 and unit factors that are
+  not finite and positive; CL-4 reports unit names as written. DM-40 gives
+  its counts by kind.
+- DM-35 says which WKT record is the CRS of a file that holds several, and
+  takes it up to its first NUL, as lasR does, where IO-26 spoke of trailing
+  NULs; user IDs are compared as LASlib compares them.
+- DM-16 states the conditions of the integer cell path as P1-1 applies them
+  (`crates/lasr-core/src/grid/integer.rs`): the bound of phase 0 without its
+  two separate tests of the resolution and the edges, which refused grids
+  whose offset is far from the data although they qualify;
+  `docs/benchmarks.md` records the change. DM-28 says that lasR's results
+  are those of its amd64 build, without fused operations, gives the size of
+  a grid and when none can be made; DM-29 says that lasR's snap compares
+  with `<`.

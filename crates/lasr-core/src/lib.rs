@@ -1,13 +1,47 @@
-//! Core types of lasr-rs: schema, columns, point cloud, regions, raster grid,
-//! CRS metadata and errors.
+//! Core types of lasr-rs: schema, attributes, columns, point cloud,
+//! coordinates, raster grid, CRS metadata and errors (section 4 of the
+//! specification).
+//!
+//! | Module | Content |
+//! |---|---|
+//! | [`attribute`] | Storage types (DM-1), the value of a stored number (DM-13), the canonical attributes (DM-2) |
+//! | [`flags`] | The flags column: the six LAS flags and the engine's marks, one byte per point |
+//! | [`schema`] | The ordered attributes of a point cloud |
+//! | [`column`](mod@column) | Columns as contiguous typed arrays (DM-11, BN-2) |
+//! | [`cloud`] | The point cloud of a chunk and what it carries (DM-7, DM-8) |
+//! | [`record`] | LAS records, as read |
+//! | [`grid`] | Grid alignment (DM-28), the cell of a point (DM-29), the integer cell path (DM-16) |
+//! | [`raster`] | Rasters (DM-26) |
+//! | [`crs`] | CRS metadata (DM-35, DM-36) and the EPSG table (DM-40) |
 //!
 //! This crate depends on no other crate of the workspace (AR-1).
 
 #![deny(unsafe_code)]
 
+pub mod attribute;
 // The only module of this crate allowed to contain `unsafe` code (QR-15).
 #[allow(unsafe_code)]
 mod cast;
+pub mod cloud;
+pub mod column;
+pub mod crs;
+mod error;
+pub mod flags;
+pub mod grid;
+pub mod raster;
+pub mod record;
+pub mod schema;
+
+pub use attribute::{Attribute, Scaling, StorageType};
+pub use cloud::{GpsTimeType, Header, PointCloud};
+pub use column::{Column, Element, Values, ValuesMut};
+pub use crs::{Crs, CrsInfo, CrsKind, CrsSource, LinearUnit};
+pub use error::Error;
+pub use flags::Flag;
+pub use grid::{BoundingBox, Cell, Grid, IntegerGrid, Refusal};
+pub use raster::{Band, NODATA, Raster};
+pub use record::Record;
+pub use schema::{AttributeId, Schema};
 
 /// Version of lasr-rs. Every crate of the workspace has the same version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

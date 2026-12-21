@@ -5,11 +5,12 @@
 #   tools/reference/run.sh run [case ...]     run the corpus through lasR
 #   tools/reference/run.sh cells [--check]    list the cells lasr-rs changes
 #   tools/reference/run.sh golden [--check]   regenerate tests/golden from a run
+#   tools/reference/run.sh grid [--check]     tests/golden/grid from lasR's Grid
 #   tools/reference/run.sh shell              a shell in the image
 #
 # Mounts: the repository read-only at /work, except the directory the step
 # writes (tests/corpus for corpus, tests/corpus/cells for cells, tests/golden
-# for golden); the data
+# for golden, tests/golden/grid for grid); the data
 # directory (LASR_RS_DATA, default data/ in the repository) read-only at
 # /data; the directory of runs (LASR_RS_RUNS, default <data
 # directory>/reference/runs) at /runs. The container runs as the calling
@@ -24,7 +25,7 @@ data=${LASR_RS_DATA:-$repo/data}
 runs=${LASR_RS_RUNS:-$data/reference/runs}
 
 if [ $# -lt 1 ]; then
-    sed -n '2,8p' "$0" >&2
+    sed -n '2,9p' "$0" >&2
     exit 2
 fi
 step=$1
@@ -36,6 +37,7 @@ case $step in
     run) cmd="python3 tools/reference/run_corpus.py" ;;
     cells) cmd="python3 tools/reference/deviation_cells.py"; writable=tests/corpus/cells ;;
     golden) cmd="python3 tools/reference/golden.py"; writable=tests/golden ;;
+    grid) cmd="python3 tools/reference/grid_cases.py"; writable=tests/golden/grid ;;
     shell) cmd="bash" ;;
     *) echo "unknown step: $step" >&2; exit 2 ;;
 esac
