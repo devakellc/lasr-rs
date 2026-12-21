@@ -60,7 +60,7 @@ GOLDEN = REPO / "tests" / "golden"
 # Directories of tests/golden that other steps write (grid: grid_cases.py).
 # This script neither compares nor removes them.
 OTHER_STEPS = ("grid",)
-ROOTS ={"@TESTDATA@": REPO / "tests" / "data", "@DATA@": Path("/data")}
+ROOTS = {"@TESTDATA@": REPO / "tests" / "data", "@DATA@": Path("/data")}
 # Text outputs kept for reference only: a test does not compare them (their
 # required lines are given in tests/golden/README.md).
 REFERENCE_ONLY = ("stdout.txt", "log.txt", "profile.json")
