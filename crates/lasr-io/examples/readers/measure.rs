@@ -148,11 +148,16 @@ impl Checksum {
         }
     }
 
-    /// Whether what a run read is what the reference holds: its points, and
-    /// the columns it read, `columns` of them at least.
-    pub fn is_of(&self, reference: &Self, columns: usize) -> bool {
+    /// Whether what a run read of a selection ([`selection`]) is what the
+    /// reference holds: its points, and every column of the selection and no
+    /// other, which is not asked of the reader, that could leave one out.
+    pub fn is_of(&self, reference: &Self, select: &str) -> bool {
+        let read = self.columns.keys();
         self.points == reference.points
-            && self.columns.len() >= columns
+            && match select {
+                "all" => read.eq(reference.columns.keys()),
+                _ => read.eq(["Classification", "X", "Y", "Z"]),
+            }
             && (self.columns.iter()).all(|(name, sum)| reference.columns.get(name) == Some(sum))
     }
 }

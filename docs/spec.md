@@ -668,9 +668,14 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   logger may enable the trace level of `ureq`, at which it prints the URLs it
   requests with their query string, and every byte it sends and receives, the
   signatures and the credentials of section 5.3 included. A local path that
-  cannot be opened may be a URL that lost its scheme: it is printed as a
-  location that cannot be parsed is, and the message says so when a part was
-  left out. What stands for the port of a URL and is not a number is not
+  a user or a VPC gives and that is not there may be a URL that lost its scheme:
+  it is printed as a location that cannot be parsed is, and the message says so
+  when a part was left out. A file that is there is no URL, and is named whole
+  when it cannot be opened (IO-44): one that the user may not read, that is not
+  a regular file, or that a directory holds, a link to nothing among them. A URL
+  that is malformed twice over is not told from a name: without its scheme and
+  with a query string that starts with `&` or `%3F`, or with a password and no
+  `@`, it is printed. What stands for the port of a URL and is not a number is not
   printed.
 - **IO-5.** Local files are read with positional reads from the calling
   thread. They do not go through the I/O scheduler.
@@ -2401,17 +2406,26 @@ Options common to `run` and `plan`:
   Every file is opened once, so that what is told of a source is told of one
   file, though another may take its place meanwhile.
 
-  A file that cannot be read does not hide the others (D104, built in the second
+  A file of a directory or of a VPC that cannot be read, or that is not there,
+  does not hide the others (D104, built in the second
   half of P1-11; until then the first one ends the command). The sources that
   can be read are printed, each other one is named on standard error with its
   error, and the exit status is 1. The JSON object then has a third member,
   `unreadable`, always there and empty when every source was read: one object
-  per source that could not be, in catalog order, with `location`, as in
-  `sources`, and `error`, the message. `catalog` counts, adds up and joins the
-  sources of `sources` alone; with none, its `sources` and `point_count` are 0,
-  its `bounds` `null` and its `crs` that of a source without CRS. What concerns
-  no single source still ends the command with nothing printed: inputs that do
-  not mix, a `.vpc` file that cannot be parsed, one file reached twice.
+  per source that could not be, in catalog order, with `location` and `error`,
+  the message; both show the name as the message on standard error does, by the
+  rule of IO-4. `catalog` counts, adds up and joins the sources of `sources`
+  alone, so that its totals are short whenever `unreadable` is not empty; for a
+  VPC this drops the count and the box that the VPC declares for the tile too.
+  When no source is left, because each is unreadable or, beside an unreadable
+  one, holds zero points, `sources` is empty, `sources` and `point_count` of
+  `catalog` are 0, its `bounds` `null` and its `crs` that of a source without
+  CRS; inputs that are all read and hold no point stay an error (IO-43). What
+  concerns no single file still ends the command with nothing printed: inputs
+  that do not mix, one of an unknown kind (`README.md`), an `ept.json` or a
+  remote input while those are not built, a `.vpc` file that cannot be parsed,
+  one file reached twice. Whether a file that the command line names itself is
+  one of the unreadable is asked in OQ-90; until then it ends the command.
 
   A source that the catalog leaves out (IO-44) is not in either. The count,
   the bounds and the CRS of a source of a VPC are those the VPC declares, the
@@ -2839,6 +2853,7 @@ they stay cheap:
 | OQ-69 | The exit status of `lasr info` when a source cannot be read. CL-1 gives 2 to an invalid command line and to "every refusal at plan time (EN-10)", which for `lasr run` includes everything found while the catalog is built, a missing or damaged file among them; `lasr info` builds a catalog and has no plan. Options: (a) as built in P1-11: 2 when the words of the command line are refused before any source is looked at (an unknown command or option, no source, a location that cannot be parsed), 1 when a source is missing, damaged or of an unknown kind, or the inputs make no catalog; a script can tell its own mistake from a bad file, but the same missing file gives 1 from `info` and 2 from `run`; (b) the letter of CL-1 for both: 2 for all of these, and 1 only when the result cannot be written; the two commands agree, and 2 says little. The implementer and the reviewer of P1-11 recommended (a). Answered by the owner on 2026-12-22: (a), as D101 | Answered |
 | OQ-70 | The stream of the text of `lasr info` and of `lasr version`. CL-2 says that nothing but the result JSON goes to standard output; CL-4 names standard output for `--json` only, and CL-3 says "prints". Options: (a) as built in P1-11: what a command is asked for goes to standard output, whatever its form, so that `lasr info tiles \| less` and `lasr version > file` work as they do for other programs; warnings and errors go to standard error; (b) the letter of CL-2: the text goes to standard error, and only JSON is ever on standard output, which protects a script that forgot `--json` from parsing text, and gives it nothing. CL-2 was written for `lasr run`, whose `info` stages print to standard error (V23) in both options. The implementer and the reviewer of P1-11 recommended (a). Answered by the owner on 2026-12-22: (a), as D102 | Answered |
 | OQ-71 | `lasr info` on a file whose extended records cannot be listed: the header counts records that the file does not hold. A run reads its points when an ordinary record gives the CRS; otherwise building the catalog lists the extended records too (IO-33), and a run fails as `info` does. CL-4 prints the records. Options: (a) as built in P1-11: an error that names the file, exit status 1, and nothing is printed, as for any source that cannot be read (IO-44); the person who runs `info` to learn what is wrong gets the message and not the header; (b) the source is printed with the records that could be listed, with a warning; a script that reads the JSON cannot tell that the list is short unless a member says so. The implementer and the reviewer of P1-11 recommended (a), since a list that is silently short is worse than none. Answered by the owner on 2026-12-22: (a), as D103 | Answered |
+| OQ-90 | `lasr info a.las b.las mistyped.las`: a file given one by one that is missing or cannot be read. D104 was decided for a file of a directory or of a VPC. Options: (a) the same for a file that the command line names: the others are printed, this one is listed as unreadable, exit status 1; a long list of files made by a shell (`tiles/*.las`) then behaves as the directory does, and a mistyped name among several no longer stops the command; (b) it ends the command with nothing printed, as built: a mistake in the command line is seen at once, but `tiles/*.las` with one damaged file hides all the others. The implementer proposed (a), and the reviewer would choose it | P1-11, second half, when D104 is built |
 
 ## 15. References
 
@@ -3644,3 +3659,11 @@ The review of that half (2026-12-22) and the owner's answers changed:
 - `lasr info` opened each file twice, and mixed two files when one took the
   place of the other between: it opens them once, through the catalog, whose
   bound on warnings now holds for those of extended records too.
+
+The second pass of the review (2026-12-22) changed:
+
+- IO-4 names a file that is there whole when it cannot be opened, where the
+  first fix cut the names of files that a directory holds.
+- CL-4 gives the names in `unreadable` the rule of the message, says which
+  failures still end the command and that the totals are then short. OQ-90 asks
+  about files that the command line names.

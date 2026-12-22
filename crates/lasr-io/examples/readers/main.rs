@@ -101,12 +101,12 @@ fn measure(options: &Options) -> Result<bool, Error> {
     for name in &options.variants {
         let parsed = name
             .split_once('-')
-            .and_then(|(mode, select)| Some((Mode::parse(mode)?, selection(select)?)));
-        let Some((mode, selection)) = parsed else {
+            .and_then(|(mode, select)| Some((Mode::parse(mode)?, select, selection(select)?)));
+        let Some((mode, select, selection)) = parsed else {
             eprintln!("unknown variant {name}\n{USAGE}");
             return Ok(false);
         };
-        variants.push((name, mode, selection));
+        variants.push((name, mode, select, selection));
     }
     let threads = options.threads;
     let path = Path::new(&options.file);
@@ -154,11 +154,14 @@ fn measure(options: &Options) -> Result<bool, Error> {
 
     let mut times: Vec<Vec<Times>> = vec![Vec::new(); variants.len()];
     for round in 0..options.warmup + options.reps {
-        for ((name, mode, selection), times) in variants.iter().zip(&mut times) {
+        for ((name, mode, select, selection), times) in variants.iter().zip(&mut times) {
             let (time, checksum) = subject.run(*mode, selection, threads, batch)?;
-            let columns = file.select(selection).schema().attributes().len();
-            let columns = if *mode == Mode::Stream { 0 } else { columns };
-            if !checksum.is_of(&reference, columns) {
+            let right = match mode {
+                // Counted now, summed after the last round.
+                Mode::Stream => checksum.points == reference.points,
+                _ => checksum.is_of(&reference, select),
+            };
+            if !right {
                 eprintln!(
                     "{name}: wrong points: {} read, {} in the reference, columns {:x?}",
                     checksum.points, reference.points, checksum.columns
@@ -171,11 +174,10 @@ fn measure(options: &Options) -> Result<bool, Error> {
         }
     }
 
-    for (name, mode, selection) in &variants {
+    for (name, mode, select, selection) in &variants {
         if *mode == Mode::Stream {
             let checksum = subject.streamed(selection, threads, batch)?;
-            let columns = file.select(selection).schema().attributes().len();
-            if !checksum.is_of(&reference, columns) {
+            if !checksum.is_of(&reference, select) {
                 eprintln!("{name}: wrong points: columns {:x?}", checksum.columns);
                 return Ok(false);
             }

@@ -325,7 +325,8 @@ What the first half of P1-11 leaves:
   opened, and for `fill_all`. A run keeps `Catalog::build`, which stops at the
   first. `read_all` is what the second half of P1-9 rewrites, so D104 comes
   after it. The test `one_unreadable_file_hides_the_others_until_d104_is_built`
-  pins what is built today, and is changed with it.
+  pins what is built today, and is changed with it. OQ-90, whether a file that
+  the command line names is treated so too, is to be answered before.
 - Its second half, the record of QR-1 and QR-2: the commands are in section
   P1-11 of `docs/benchmarks.md`. The harness measures the size of a batch of
   an uncompressed file too, for EN-40.

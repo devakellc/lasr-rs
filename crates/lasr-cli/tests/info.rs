@@ -411,6 +411,66 @@ fn a_name_is_cut_only_when_the_file_cannot_be_opened() {
     );
 }
 
+/// A file that is there is no URL without its scheme: it is named whole when it
+/// cannot be opened, so that it can be found among thousands (IO-44). So is a
+/// link to nothing that a directory holds.
+#[cfg(unix)]
+#[test]
+fn a_file_that_is_there_is_named_whole() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = Scratch::new();
+    let run = dir.0.join("run #3@x");
+    fs::create_dir(&run).unwrap();
+    dir.changed("synthetic/crs/none.las", "run #3@x/tile?1.las", |_| {});
+    let error = |source: &str| {
+        let output = lasr(&dir.0, &["info", source]);
+        assert_eq!(output.status.code(), Some(1), "{source}");
+        String::from_utf8(output.stderr).unwrap()
+    };
+    symlink("gone", run.join("tile#7?.las")).unwrap();
+    let message = error("run #3@x");
+    assert!(
+        message.contains("cannot open run #3@x/tile#7?.las: No such"),
+        "{message}"
+    );
+    assert!(!message.contains("a part of the name"), "{message}");
+    fs::remove_file(run.join("tile#7?.las")).unwrap();
+    // Not a regular file, named by a VPC.
+    fs::create_dir(run.join("d?.las")).unwrap();
+    dir.vpc("a.vpc", "run #3@x/d?.las", "");
+    let message = error("a.vpc");
+    assert!(
+        message.contains("cannot open run #3@x/d?.las: it is not"),
+        "{message}"
+    );
+    // Not allowed; who runs the tests as root may read it all the same.
+    let closed = run.join("b?.las");
+    fs::copy(run.join("tile?1.las"), &closed).unwrap();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0)).unwrap();
+    if fs::File::open(&closed).is_err() {
+        for source in ["run #3@x", "run #3@x/b?.las"] {
+            let message = error(source);
+            assert!(
+                message.contains("cannot open run #3@x/b?.las: Permission"),
+                "{message}"
+            );
+            assert!(!message.contains("a part of the name"), "{message}");
+        }
+    }
+    // One that is typed and is not there is cut, as is a name too long for
+    // one, which a signed URL often is.
+    let long = format!("h/a.laz?sig=secret{}", "x".repeat(300));
+    for typed in [
+        "run #3@x/no.las?secret",
+        "run #3@x/tile?1.las/secret",
+        &long,
+    ] {
+        let message = error(typed);
+        assert!(message.contains("a part of the name"), "{message}");
+        assert!(!message.contains("secret"), "{message}");
+    }
+}
+
 /// A scratch directory, removed when it is dropped.
 struct Scratch(PathBuf);
 

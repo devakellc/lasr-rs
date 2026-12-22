@@ -26,7 +26,7 @@ mod header;
 mod json;
 pub mod vpc;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -191,17 +191,30 @@ impl Catalog {
             return Self::from_vpc(path, sources, records);
         }
         let mut files = Vec::new();
+        // Those that a directory holds, whose names are no one's typing.
+        let mut listed = HashSet::new();
         for (location, kind) in inputs.iter().zip(&kinds) {
             match (kind, location) {
                 (Input::Directory, Location::Local(path)) => {
-                    files.extend(list(path)?.into_iter().map(Location::Local));
+                    let found = list(path)?;
+                    listed.extend(found.iter().cloned());
+                    files.extend(found.into_iter().map(Location::Local));
                 }
                 (Input::File, _) => files.push(location.clone()),
                 _ => {}
             }
         }
-        check_distinct(files.iter())?;
-        let headers = header::read_all(sources, &files.iter().collect::<Vec<_>>(), records)?;
+        let of_listed = |error| match error {
+            Error::File {
+                path,
+                range: None,
+                error,
+            } if listed.contains(&path) => Error::Listed { path, error },
+            error => error,
+        };
+        check_distinct(files.iter()).map_err(of_listed)?;
+        let headers = header::read_all(sources, &files.iter().collect::<Vec<_>>(), records)
+            .map_err(of_listed)?;
         let mut builder = Builder::default();
         for (location, header) in files.into_iter().zip(headers) {
             builder.push(location, header.point_count, |location| {

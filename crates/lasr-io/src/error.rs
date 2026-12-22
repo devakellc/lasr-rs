@@ -77,6 +77,16 @@ pub enum Error {
         /// The cause.
         error: io::Error,
     },
+    /// A file found by listing a directory that cannot be opened, such as a
+    /// link to nothing. Its name is one of the file system and no URL: the
+    /// message gives it whole, where that of [`File`](Self::File) may leave out
+    /// what could be a secret.
+    Listed {
+        /// The path.
+        path: PathBuf,
+        /// The cause.
+        error: io::Error,
+    },
     /// A remote request that failed.
     Request {
         /// The URL asked for, boxed to keep the error small.
@@ -264,7 +274,9 @@ impl Error {
     pub fn is_not_found(&self) -> bool {
         match self {
             Self::Request { failure, .. } => *failure == Failure::NotFound,
-            Self::File { error, .. } => error.kind() == io::ErrorKind::NotFound,
+            Self::File { error, .. } | Self::Listed { error, .. } => {
+                error.kind() == io::ErrorKind::NotFound
+            }
             _ => false,
         }
     }
@@ -321,10 +333,19 @@ impl fmt::Display for Error {
                 range: None,
                 error,
             } => {
-                // What a user typed may be a URL that lost its scheme, whose
-                // signature or password must not be shown (IO-4).
+                // What a user typed, or a VPC names, may be a URL that lost its
+                // scheme, whose signature or password must not be shown
+                // (IO-4). A path at which there is something is none: it is
+                // not allowed, or is refused by the catalog, whose error has a
+                // text of its own, for not being a regular file.
                 let whole = path.to_string_lossy();
-                let shown = redact(&whole);
+                let is_there = error.kind() == io::ErrorKind::PermissionDenied
+                    || (error.kind() == io::ErrorKind::InvalidInput && error.get_ref().is_some());
+                let shown = if is_there {
+                    whole.to_string()
+                } else {
+                    redact(&whole)
+                };
                 write!(f, "cannot open {shown}: {error}")?;
                 if shown != whole {
                     write!(
@@ -334,6 +355,9 @@ impl fmt::Display for Error {
                     )?;
                 }
                 Ok(())
+            }
+            Self::Listed { path, error } => {
+                write!(f, "cannot open {}: {error}", path.display())
             }
             Self::File { path, range, error } => write!(
                 f,

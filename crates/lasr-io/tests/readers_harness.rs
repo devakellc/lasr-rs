@@ -59,11 +59,14 @@ fn every_mode_reads_the_points_of_the_reference() {
                 for mode in [Mode::Load, Mode::Memory] {
                     let all = read(name, mode, "all", threads, batch);
                     assert_eq!(all, expected, "{name} {mode:?} {threads} {batch}");
-                    assert!(all.is_of(&expected, expected.columns.len()));
+                    assert!(all.is_of(&expected, "all"));
                     let zc = read(name, mode, "zc", threads, batch);
                     let columns: Vec<&String> = zc.columns.keys().collect();
                     assert_eq!(columns, ["Classification", "X", "Y", "Z"]);
-                    assert!(zc.is_of(&expected, 4), "{name} {mode:?} {threads} {batch}");
+                    assert!(
+                        zc.is_of(&expected, "zc"),
+                        "{name} {mode:?} {threads} {batch}"
+                    );
                 }
                 let streamed = read(name, Mode::Stream, "all", threads, batch);
                 assert_eq!(streamed.points, expected.points);
@@ -111,21 +114,33 @@ fn the_checks_see_what_is_wrong() {
     let expected = reference(LAS);
     // Nothing read.
     let nothing = read(LAS, Mode::Noop, "all", 1, 1);
-    assert!(!nothing.is_of(&expected, 0));
+    assert!(!nothing.is_of(&expected, "all"));
     // Columns missing.
     let zc = read(LAS, Mode::Load, "zc", 1, 100);
-    assert!(!zc.is_of(&expected, 5));
+    assert!(!zc.is_of(&expected, "all"));
+    // Any column left out, or one too many.
+    for name in expected.columns.keys() {
+        let mut short = expected.clone();
+        short.columns.remove(name);
+        assert!(!short.is_of(&expected, "all"), "{name}");
+    }
+    assert!(expected.is_of(&expected, "all") && !expected.is_of(&expected, "zc"));
+    for name in ["X", "Classification"] {
+        let mut short = zc.clone();
+        short.columns.remove(name);
+        assert!(zc.is_of(&expected, "zc") && !short.is_of(&expected, "zc"));
+    }
     // One value of one column, one point, or two points that changed places.
     let mut wrong = expected.clone();
     *wrong.columns.get_mut("Z").unwrap() ^= 1;
-    assert!(!wrong.is_of(&expected, 4));
+    assert!(!wrong.is_of(&expected, "all"));
     wrong = expected.clone();
     wrong.points -= 1;
-    assert!(!wrong.is_of(&expected, 4));
+    assert!(!wrong.is_of(&expected, "all"));
     // The points of the COPC file are those of the LAS file in another order.
     let copc = streamed("synthetic/pdrf6/dataset.copc.laz");
     assert_eq!(copc.points, expected.points);
-    assert!(!copc.is_of(&expected, 0));
+    assert!(!copc.is_of(&expected, "all"));
 }
 
 #[test]
