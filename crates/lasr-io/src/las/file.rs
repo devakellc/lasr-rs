@@ -674,7 +674,11 @@ impl LasFile {
                     &|o, r| self.invalid(o, r),
                     "the compressed points",
                 )?;
-                let mut records = Vec::new();
+                // Not allocated: the count may lie.
+                let asked = usize::try_from(range.end - range.start)
+                    .ok()
+                    .and_then(|n| n.checked_mul(laz.record_size()));
+                let mut records = laz::Records::new(asked.unwrap_or(usize::MAX));
                 for unit in span {
                     // Of the first unit the records from the start of the
                     // range, of the last those to its end.
@@ -695,8 +699,8 @@ impl LasFile {
                     laz.decode_unit(unit, bytes, wanted, selected.layers, &mut records)
                         .map_err(|f| self.invalid(Some(at.start + f.at as u64), f.reason))?;
                 }
-                let expected = (range.end - range.start).checked_mul(laz.record_size() as u64);
-                if expected != Some(records.len() as u64) {
+                let records = records.kept;
+                if asked != Some(records.len()) {
                     return Err(self.invalid(
                         Some(base),
                         format!(
@@ -762,10 +766,13 @@ impl LasFile {
                 if let Some(reason) = unit.too_dense() {
                     return Err(self.invalid(Some(at.start), reason));
                 }
-                let mut records = Vec::new();
+                let asked = usize::try_from(unit.len())
+                    .unwrap_or(usize::MAX)
+                    .saturating_mul(laz.record_size());
+                let mut records = laz::Records::new(asked);
                 laz.decode_unit(unit, bytes, 0..unit.len(), selected.layers, &mut records)
                     .map_err(|f| self.invalid(Some(at.start + f.at as u64), f.reason))?;
-                records
+                records.kept
             }
         };
         self.columns(Decoded { records, selected })

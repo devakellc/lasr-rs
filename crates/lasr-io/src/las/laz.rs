@@ -175,6 +175,41 @@ fn is_decoded(item: &LazItem) -> bool {
     }
 }
 
+/// The records a read decodes, from one unit or several.
+#[derive(Debug, Default)]
+pub(crate) struct Records {
+    /// Those asked for, one after the other.
+    pub(crate) kept: Vec<u8>,
+    /// The bytes the read asks for, at most.
+    most: usize,
+    /// The last block of records decoded and not kept.
+    skipped: Vec<u8>,
+}
+
+impl Records {
+    /// For a read that asks for `most` bytes of records. Nothing is
+    /// allocated: `most` may come from a count of the file.
+    pub(crate) fn new(most: usize) -> Self {
+        Self {
+            most,
+            ..Self::default()
+        }
+    }
+
+    /// `bytes` more bytes at the end of the records kept. The buffer at most
+    /// doubles, so that it follows what was decoded, and does not grow
+    /// beyond what the read asks for.
+    fn grow(&mut self, bytes: usize) -> &mut [u8] {
+        let at = self.kept.len();
+        if self.kept.capacity() - at < bytes {
+            let left = self.most.saturating_sub(at);
+            self.kept.reserve_exact(at.min(left).max(bytes));
+        }
+        self.kept.resize(at + bytes, 0);
+        &mut self.kept[at..]
+    }
+}
+
 impl Laz {
     /// Reads the payload of the LASzip record of a file of point format
     /// `format` whose records are `record_length` bytes long, and checks it:
@@ -318,9 +353,9 @@ impl Laz {
     }
 
     /// Decodes the points `wanted` of one chunk that starts at `bytes[0]`,
-    /// numbered from 0 in it, appending their records to `out`. A chunk
-    /// decodes only from its first point: the records before `wanted.start`
-    /// are decoded into `scratch`, one block over the other, and not kept.
+    /// numbered from 0 in it, appending their records to those of `out`. A
+    /// chunk decodes only from its first point: the records before
+    /// `wanted.start` are decoded one block over the other, and not kept.
     /// `held` says how many points the chunk holds. Returns the bytes the
     /// chunk took, when they are known: for a layered chunk once its first
     /// point is decoded, for a point-wise chunk when all its points were.
@@ -330,8 +365,7 @@ impl Laz {
         held: Held,
         wanted: Range<u64>,
         selection: DecompressionSelection,
-        scratch: &mut Vec<u8>,
-        out: &mut Vec<u8>,
+        out: &mut Records,
     ) -> Result<Option<usize>, Fault> {
         let take = wanted.end;
         let size = self.record_size;
@@ -393,12 +427,10 @@ impl Laz {
             let until = if skipped { wanted.start } else { take };
             let n = (until - done).min((BLOCK / size).max(1) as u64) as usize;
             let block = if skipped {
-                scratch.resize(n * size, 0);
-                &mut scratch[..]
+                out.skipped.resize(n * size, 0);
+                &mut out.skipped[..]
             } else {
-                let at = out.len();
-                out.resize(at + n * size, 0);
-                &mut out[at..]
+                out.grow(n * size)
             };
             for record in block.chunks_exact_mut(size) {
                 if let Err(e) = d.decompress_next(record) {
@@ -422,7 +454,8 @@ impl Laz {
     }
 
     /// Decodes the points `wanted` of a unit from `bytes`, its bytes,
-    /// numbered from 0 in the unit, appending their records to `out`. The
+    /// numbered from 0 in the unit, appending their records to those of
+    /// `out`. The
     /// points before them are decoded and not kept: what a read holds
     /// follows the points asked for, not where they are in the unit. After
     /// an error `out` holds a part of them.
@@ -432,13 +465,11 @@ impl Laz {
         bytes: &[u8],
         wanted: Range<u64>,
         selection: DecompressionSelection,
-        out: &mut Vec<u8>,
+        out: &mut Records,
     ) -> Result<(), Fault> {
-        let mut scratch = Vec::new();
         match unit.coding {
             Coding::Chunk(held) => {
-                let consumed =
-                    self.decode_chunk(bytes, held, wanted, selection, &mut scratch, out)?;
+                let consumed = self.decode_chunk(bytes, held, wanted, selection, out)?;
                 if let Some(c) = consumed
                     && c != bytes.len()
                 {
@@ -470,7 +501,7 @@ impl Laz {
                     let n = count.min(take - first);
                     let from = wanted.start.saturating_sub(first).min(n);
                     let consumed = self
-                        .decode_chunk(&bytes[at..], held, from..n, selection, &mut scratch, out)
+                        .decode_chunk(&bytes[at..], held, from..n, selection, out)
                         .map_err(|f| Fault::at(at + f.at, f.reason))?;
                     first += n;
                     // A layered chunk skips the layers that are not
@@ -1052,12 +1083,13 @@ mod tests {
         type S = DecompressionSelection;
         let (records, laz, chunk) = format_8_chunk();
         let unit = Unit::chunk(0..100, 0..chunk.len() as u64);
-        let mut out = vec![0xAA; 77];
+        let mut out = Records::new(77 + records.len());
+        out.kept = vec![0xAA; 77];
         let z_only = DecompressionSelection(S::Z);
         laz.decode_unit(&unit, &chunk, 0..100, z_only, &mut out)
             .unwrap();
-        assert_eq!(out[..77], [0xAA; 77]);
-        let decoded = &out[77..];
+        assert_eq!(out.kept[..77], [0xAA; 77]);
+        let decoded = &out.kept[77..];
         assert_eq!(decoded.len(), records.len());
         let field = |r: &[u8], i: usize, range: Range<usize>| r[i * 38..][range].to_vec();
         let mut stale = 0;
@@ -1074,15 +1106,36 @@ mod tests {
         }
         assert!(stale > 300, "{stale} stale fields");
         // Every layer: the records.
-        let mut out = vec![0x55; 3];
+        let mut out = Records::new(3 + records.len());
+        out.kept = vec![0x55; 3];
         laz.decode_unit(&unit, &chunk, 0..100, S::all(), &mut out)
             .unwrap();
-        assert_eq!(out[3..], records[..]);
+        assert_eq!(out.kept[3..], records[..]);
         // The first 7 only.
-        let mut out = Vec::new();
+        let mut out = Records::new(7 * 38);
         laz.decode_unit(&unit, &chunk, 0..7, S::all(), &mut out)
             .unwrap();
-        assert_eq!(out[..], records[..7 * 38]);
+        assert_eq!(out.kept[..], records[..7 * 38]);
+    }
+
+    /// The buffer of the records at most doubles as they are decoded, never
+    /// taking what the read asks for at once, and ends no larger than that.
+    #[test]
+    fn records_grow_by_what_was_decoded_up_to_what_is_asked_for() {
+        let (block, most) = (1 << 20, (5 << 20) + 7);
+        let mut records = Records::new(most);
+        assert_eq!(records.kept.capacity(), 0);
+        while records.kept.len() < most {
+            let decoded = records.kept.len();
+            records.grow(block.min(most - decoded)).fill(1);
+            assert!(records.kept.capacity() <= (2 * decoded).max(block));
+            assert!(records.kept.capacity() <= most);
+        }
+        assert_eq!(records.kept, vec![1; most]);
+        // Asked for by a header that lies: one block.
+        let mut records = Records::new(usize::MAX);
+        records.grow(block);
+        assert_eq!(records.kept.capacity(), block);
     }
 
     #[test]
