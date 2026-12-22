@@ -339,12 +339,12 @@ fn an_index_of_the_same_points_in_another_order() {
         Err(Error::IndexMismatch { .. })
     ));
     // Along each axis and each way. The cell of this region is a square of
-    // 2 m from (4, 4), and its records go from the point (4, 4) to the
-    // point (5.9, 5.9). One stored unit beyond an edge, by the rounding of
+    // 2 m from (4, 4), and its records go from the point (4.005, 4.005) to
+    // the point (5.905, 5.905). One stored unit beyond an edge, by the rounding of
     // whoever made the index, is not out of place; two are.
     let region = rectangle(5.0, 5.0, 5.5, 5.5);
     let read = |stored: &[(i32, i32)]| {
-        let file = open(las(stored, [0.0, 0.0], bounds));
+        let file = open(las(stored, [0.005, 0.005], bounds));
         let candidates = index.candidates(&region);
         let [r] = candidates.intervals() else {
             panic!("{candidates:?}")
@@ -353,7 +353,7 @@ fn an_index_of_the_same_points_in_another_order() {
         let selected = file.select(&Selection::of(["Intensity"]));
         file.read_candidates(r.clone(), &candidates, &selected)
     };
-    for (near, far) in [(-1, -2), (10, 12)] {
+    for (near, far) in [(-1, -2), (10, 11)] {
         assert!(read(&moved(near, near)).is_ok(), "{near}");
         for (dx, dy) in [(far, 0), (0, far)] {
             assert!(read(&moved(dx, dy)).is_err(), "{dx} {dy}");

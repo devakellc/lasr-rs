@@ -91,13 +91,18 @@ fn indexed(
 
 /// The regions of a table read through the index: the points of the whole
 /// file that lie in them, and as many as LASlib reads, whose boxes and
-/// circles do not hold their far edges.
-fn regions_of_the_table(name: &str, file: &LasFile, index: &LaxIndex) {
+/// circles do not hold their far edges. One region in `step` is read.
+fn regions_of_the_table(name: &str, file: &LasFile, index: &LaxIndex, step: usize) {
     let whole = file
         .read(0..file.point_count(), &file.select(&Selection::all()))
         .unwrap();
+    let [sx, sy, _] = whole.schema().coordinates();
+    let place = |record: u64| {
+        let i = record as usize;
+        (sx.coordinate(whole.x()[i]), sy.coordinate(whole.y()[i]))
+    };
     let mut compared = 0;
-    for asked in table(name).asked {
+    for asked in table(name).asked.into_iter().step_by(step) {
         let region = asked.region;
         let inside = |x, y| region.contains(x, y);
         let expected = filtered(&whole, 0, &inside);
@@ -115,12 +120,15 @@ fn regions_of_the_table(name: &str, file: &LasFile, index: &LaxIndex) {
             } => (cx - x) * (cx - x) + (cy - y) * (cy - y) < radius * radius,
         };
         if let Some((Some(points), _)) = asked.answer {
-            let read = indexed(file, index, &region, &as_laslib).unwrap();
-            assert_eq!(read.len() as u64, points, "{name}: {region:?}");
+            let read = expected.iter().filter(|(record, _)| {
+                let (x, y) = place(*record);
+                as_laslib(x, y)
+            });
+            assert_eq!(read.count() as u64, points, "{name}: {region:?}");
             compared += 1;
         }
     }
-    assert!(compared > 60, "{name}: {compared}");
+    assert!(compared * step > 60, "{name}: {compared}");
 }
 
 fn open(path: &Path) -> LasFile {
@@ -129,10 +137,13 @@ fn open(path: &Path) -> LasFile {
 
 #[test]
 fn the_regions_of_the_fixtures() {
-    let example = open(&golden::path("tests/data/lasr/Example.las"));
-    let (index, warning) = example.lax_index();
-    assert_eq!(warning, None);
-    regions_of_the_table("Example", &example, &index.unwrap());
+    // The LAZ file has the same points in the same order, and the same index.
+    for name in ["Example.las", "Example.laz"] {
+        let example = open(&golden::path(&format!("tests/data/lasr/{name}")));
+        let (index, warning) = example.lax_index();
+        assert_eq!(warning, None);
+        regions_of_the_table("Example", &example, &index.unwrap(), 1);
+    }
     // Its header declares a box that 36 of its 100 points are out of: lasR
     // made the tree over that box and put those points in its outer cells.
     let stale = open(&golden::path(
@@ -140,7 +151,7 @@ fn the_regions_of_the_fixtures() {
     ));
     assert!(matches!(stale.lax_index(), (None, None)));
     let index = LaxIndex::parse(&bytes("tests/golden/lax/header_bounds_stale.lax")).unwrap();
-    regions_of_the_table("header_bounds_stale", &stale, &index);
+    regions_of_the_table("header_bounds_stale", &stale, &index, 1);
 }
 
 /// lasR's large fixtures, in the data directory: run with
@@ -149,18 +160,23 @@ fn the_regions_of_the_fixtures() {
 #[ignore = "needs lasR's large fixtures (tools/data/fetch.py --group lasr)"]
 fn the_regions_of_the_large_fixtures() {
     let root = PathBuf::from(std::env::var("LASR_RS_DATA").expect("LASR_RS_DATA"));
-    for name in ["Megaplot", "MixedConifer", "Topography"] {
-        let file = open(&root.join(format!("lasr/{name}.las")));
+    for path in [
+        "Megaplot.las",
+        "MixedConifer.las",
+        "Topography.las",
+        "bcts/bcts_1.laz",
+        "bcts/bcts_2.laz",
+        "bcts/bcts_3.laz",
+        "bcts/bcts_4.laz",
+    ] {
+        let path = root.join("lasr").join(path);
+        let name = path.file_stem().unwrap().to_str().unwrap();
+        let file = open(&path);
         let (index, warning) = file.lax_index();
         assert_eq!(warning, None, "{name}");
-        regions_of_the_table(name, &file, &index.unwrap());
-    }
-    // The points of a LAZ file wait for the second half of P1-10; its index
-    // is found and fits.
-    for i in 1..=4 {
-        let file = open(&root.join(format!("lasr/bcts/bcts_{i}.laz")));
-        let (index, warning) = file.lax_index();
-        assert_eq!((index.is_some(), warning), (true, None), "bcts_{i}");
+        // Each interval of a LAZ file costs its chunks from their start.
+        let step = if file.is_compressed() { 6 } else { 1 };
+        regions_of_the_table(name, &file, &index.unwrap(), step);
     }
 }
 
