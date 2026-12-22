@@ -18,13 +18,19 @@ does not find from those in a run of minutes, or at all.
   without bytes, times points, as fit in it: without the limit
   las::MAX_ZERO_ATTRIBUTES its points take 34 bytes per byte of file.
 
-  `budget_*.las` are not seeds: they cost the most memory for their size, of
+  The fourth, `long_wkt_64k.las`, holds in an extended record a WKT of
+  131,076 bytes, twice what is parsed (crs::MAX_PARSED_WKT, D75), of values
+  of 2 bytes each: parsed, it would take 61 times its length. The seed
+  `crs/long.wkt` is that text for the target `crs`, whose other seeds here,
+  `crs/*.keys`, are the key directories of the synthetic fixtures.
+
+  `budget_*` are not seeds: they cost the most memory for their size, of
   the files known, and the budgets of src/las.rs stand on them. The tests of
   the fuzz package run them. They take 10 to 30 ms a run under libFuzzer,
   against 1 ms for most seeds, and the inputs it makes of them would take
   most of its time.
 
-Every file opens, and its points read. They are made from the headers and
+Every LAS file opens, and its points read. They are made from the headers and
 points of two synthetic fixtures, byte by byte.
 """
 
@@ -34,7 +40,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SEEDS = ROOT / "fuzz" / "seeds"
-FORMATS = ROOT / "tests" / "data" / "synthetic" / "formats"
+SYNTHETIC = ROOT / "tests" / "data" / "synthetic"
+FORMATS = SYNTHETIC / "formats"
 WINDOW = 64 << 10
 PROJECTION = b"LASF_Projection"
 SPEC = b"LASF_Spec"
@@ -81,6 +88,26 @@ def las(fixture: str, vlrs: list, points: int, extra: int = 0,
     return bytes(out + b"".join(evlrs))
 
 
+def values_wkt(count: int) -> bytes:
+    """A WKT node of `count` children of one digit, 2 bytes of text each."""
+    return b"A[" + b"1," * (count - 1) + b"1]"
+
+
+def key_directories() -> dict:
+    """The GeoTIFF key directories of the CRS fixtures, by their names."""
+    found = {}
+    for path in sorted((SYNTHETIC / "crs").glob("*.las")):
+        data = path.read_bytes()
+        at = struct.unpack_from("<H", data, 94)[0]
+        for _ in range(struct.unpack_from("<I", data, 100)[0]):
+            record_id, length = struct.unpack_from("<HH", data, at + 18)
+            keys = data[at + 54:at + 54 + length]
+            if record_id == 34735 and keys not in found.values():
+                found[f"crs/{path.stem}.keys"] = keys
+            at += 54 + length
+    return found
+
+
 def seeds() -> dict:
     las12, las14 = "las1.2_pdrf0.las", "las1.4_pdrf6.las"
     amplitude = descriptor(b"Amplitude", 3)
@@ -108,6 +135,19 @@ def seeds() -> dict:
              evlr(PROJECTION, 2112, WKT.ljust(600, b" ")),
              evlr(SPEC, 4, amplitude)]),
         "zero_columns_64k.las": las(las12, records, room // 20),
+        # Children one more than a power of two, here and below: the list of
+        # them has just grown, and its old block is still there.
+        "long_wkt_64k.las": las(
+            las14, [], 10, 0, [evlr(PROJECTION, 2112, values_wkt(65537))]),
+        "crs/long.wkt": values_wkt(65537),
+        **key_directories(),
+        # The most for its size, and the most of all that are parsed: nodes
+        # in nodes, 40 bytes each in a list of four for 3 bytes of text, then
+        # as many values as make the list of the root grow at the end.
+        "crs/budget_values.wkt": values_wkt(16385),
+        "crs/budget_nodes.wkt":
+            b"A[" + (b"A[" * 62 + b"1" + b"]" * 62 + b",") * 174
+            + b"1," * 16384 + b"1]",
         "budget_descriptors.las": las(las12, descriptors(opaque), 1,
                                       len(opaque)),
         # Points that cost the most under that limit: records of 20 bytes
@@ -115,9 +155,8 @@ def seeds() -> dict:
         "budget_points.las": las(
             las12, descriptors(unbacked[:16]),
             (WINDOW - 227 - 54 - 16 * 192) // 20),
-        # A child of a WKT node in 2 bytes, one more than a power of two.
         "budget_wkt.las": las(
-            las12, [vlr(PROJECTION, 2112, b"A[" + b"1," * 16384 + b"1]")], 1),
+            las12, [vlr(PROJECTION, 2112, values_wkt(16385))], 1),
     }
 
 
@@ -126,10 +165,11 @@ def main() -> int:
         sys.exit(__doc__)
     made = seeds()
     if not sys.argv[1:]:
-        SEEDS.mkdir(exist_ok=True)
+        (SEEDS / "crs").mkdir(parents=True, exist_ok=True)
         for name, data in made.items():
             (SEEDS / name).write_bytes(data)
-    there = {p.name: p.read_bytes() for p in SEEDS.glob("*")}
+    there = {p.relative_to(SEEDS).as_posix(): p.read_bytes()
+             for p in SEEDS.rglob("*") if p.is_file()}
     wrong = sorted(n for n in made.keys() | there.keys()
                    if made.get(n) != there.get(n))
     if wrong:

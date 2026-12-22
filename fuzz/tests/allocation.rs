@@ -1,6 +1,7 @@
 //! The bodies of the fuzz targets with the counting allocator of this
 //! package, on stable, without libFuzzer: the budgets hold for every seed,
-//! and what they are for goes beyond them.
+//! and what they are for goes beyond them. Every body runs on every file,
+//! those of the other targets included: none may fail, whatever the bytes.
 //!
 //! An input that a run of a target failed on, copied to
 //! `fuzz/artifacts/<target>/`, is run here too.
@@ -10,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lasr_fuzz::budget::{Budget, Meter};
-use lasr_fuzz::{las, meter};
+use lasr_fuzz::{crs, las, meter};
 
 /// The meter counts what every thread allocates: one test at a time.
 fn alone() -> MutexGuard<'static, ()> {
@@ -40,10 +41,11 @@ fn files(dir: &str) -> Vec<PathBuf> {
 fn the_seeds_stay_within_the_budgets() {
     let _alone = alone();
     let made = files("fuzz/seeds");
-    assert!(made.len() >= 6, "{made:?}");
-    let fixtures = files("tests/data")
-        .into_iter()
-        .filter(|p| p.extension().is_some_and(|e| e == "las" || e == "laz"));
+    assert!(made.len() >= 16, "{made:?}");
+    let fixtures = files("tests/data").into_iter().filter(|p| {
+        p.extension()
+            .is_some_and(|e| e == "las" || e == "laz" || e == "wkt")
+    });
     for path in made
         .into_iter()
         .chain(fixtures)
@@ -54,6 +56,7 @@ fn the_seeds_stay_within_the_budgets() {
         let data = std::fs::read(&path).expect("a seed");
         las::open(&data, meter::peak);
         las::read(&data, meter::peak);
+        crs::read(&data, meter::peak);
     }
 }
 
@@ -93,10 +96,9 @@ fn the_meter_counts_what_is_held_at_once() {
 #[should_panic(expected = "allocation out of proportion to the input: the work held")]
 fn work_beyond_its_budget_fails() {
     let _alone = alone();
-    let budget = Budget {
-        per_byte: 10,
-        fixed: 1000,
-    };
-    budget.run(meter::peak, "the work", 100, || vec![0u8; 1500]);
-    budget.run(meter::peak, "the work", 100, || vec![0u8; 10_000]);
+    let budget = Budget::new(10).and_first(20, 100);
+    let allowed = (64 << 10) + 10 * 1000 + 20 * 100;
+    assert_eq!(budget.bytes(1000), allowed);
+    budget.run(meter::peak, "the work", 1000, || vec![0u8; allowed - 8192]);
+    budget.run(meter::peak, "the work", 1000, || vec![0u8; allowed + 8192]);
 }
