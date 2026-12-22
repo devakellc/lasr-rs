@@ -96,6 +96,8 @@ jobs:
       # LAZ files made by laszip and PDAL, and what laszip decompresses from
       # every LAZ file of the tests (IO-28 to IO-30).
       - run: tools/reference/run.sh laz --check
+      # What lasR, PDAL and LAStools read from files that lasr-rs wrote.
+      - run: tools/reference/run.sh written --check
       # The tests that need lasR's large fixtures, fetched above, and not
       # those that need the network.
       - run: cargo test --workspace -- --ignored large_fixtures

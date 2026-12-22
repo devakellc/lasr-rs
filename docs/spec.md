@@ -1015,7 +1015,14 @@ proxy; and URLs with their query string at the trace level of its logs
   first of their three slots, the other slots, and the slots of an option
   not set, holding 1 for scales and 0 for offsets; no-data, minimum and
   maximum cleared with their option bits; every reserved byte 0. Opaque
-  descriptors are copied (DM-3).
+  descriptors are copied (DM-3). Bytes that no descriptor covers come last in
+  a record, after an attribute that a stage added. A name or a description
+  that the source gave in bytes that are not UTF-8 is written back as those
+  bytes. A name longer than the 32 bytes of its field is cut to 31 at most, at
+  a character, with a warning, and two names that then are the same are an
+  error at plan time (V90, OQ-46); a longer description is cut. More than the
+  341 descriptors that one record holds go into several, one after the other
+  (V91).
 - **IO-24.** The header reader tolerates the defects below; each produces a
   warning that names the file:
   - the legacy and the 64-bit point counts disagree: the count that matches
@@ -1101,15 +1108,15 @@ proxy; and URLs with their query string at the trace level of its logs
   - Without `pdrf`, the format is always chosen among those legal for the
     version, as the first of 0, 1, 2, 3, 6, 7, 8 that fits the attributes of
     the file. With `version` 4, or without `version`, NIR needs 8,
-    `Overlap` needs 6 or more, `gpstime` excludes 0 and 2, RGB excludes 0, 1
-    and 6, and the format is 6 or more when a source whose points the file
-    receives has format 6 or more; a source read only for the buffer counts
-    only when its points are written (`keep_buffer`). This is known at plan
-    time (lasR falls back to formats 0 to 5, V47). With an explicit `version`
-    below 4,
-    fitting considers `gpstime` and RGB only, and with version 0 or 1 the
-    format is 0 or 1 (lasR fails when the format it infers is not legal for
-    the version, V48).
+    `Overlap` needs 6 or more, `gpstime` excludes 0 and 2, RGB (any of `R`,
+    `G` and `B`, the others written 0: V92, OQ-49) excludes 0, 1 and 6, and
+    the format is 6 or more when a source whose points the file receives has
+    format 6 or more; a source read only for the buffer counts only when its
+    points are written (`keep_buffer`). This is known at plan time (lasR falls
+    back to formats 0 to 5, V47). With an explicit `version` below 4, fitting
+    considers `gpstime` and RGB only, and with version 0 or 1 the format is 0
+    or 1 (lasR fails when the format it infers is not legal for the version,
+    V48).
   - Every attribute that the chosen or given format has no field for is then
     dropped with a warning at plan time: `gpstime` in formats 0 and 2; `R`,
     `G`, `B` in formats 0, 1 and 6; `NIR` in formats other than 8;
@@ -1124,7 +1131,8 @@ proxy; and URLs with their query string at the trace level of its logs
   - With an explicit `version` below 4, a CRS known as a WKT is written as
     the GeoTIFF keys of the second form of IO-56 when DM-36 finds in the WKT
     a horizontal code that the EPSG table knows (its kind from the table,
-    key 4096 for the code of a vertical part); otherwise the run is refused
+    key 4096 for the code of a vertical part, a warning when that part has
+    no code: OQ-48); otherwise the run is refused
     at plan time with a message that asks for `version` 4 or for `set_crs`
     with a code. A record that must be an extended record (a WKT record over
     65,535 bytes, or a record that a source holds only as an extended record
@@ -1132,6 +1140,10 @@ proxy; and URLs with their query string at the trace level of its logs
     time with such a version. lasR fails when the file is opened for a
     record of a source (V48), and writes a WKT longer than 65,535 bytes as a
     variable-length record whose length it cuts to 16 bits (V53).
+  - A version below 1.4 counts at most 2³² − 1 points: one more is an error
+    when it is written, which asks for `version` 4 (OQ-47).
+  - A LAZ file whose points would carry more than 4,096 extra bytes, which
+    lasr-rs does not read (D48), is refused at plan time.
   - A merged file takes its attributes from the schema of chunk 0 (IO-27),
     and its format from these rules applied to that schema and to the
     formats of all its sources.
@@ -1171,6 +1183,12 @@ proxy; and URLs with their query string at the trace level of its logs
     record of the table, in LAS 1.4, and codes whose kind is unknown (an EPT
     `srs` code that the table lacks) are not written, with a warning.
   - No CRS: no record.
+
+  GeoTIFF keys written here have the revision 1.0 in their directory, with a
+  vertical key too: LAS 1.4 R15 gives its minor revision as always 0, and
+  LAStools' `lasinfo` warns of another, where IO-56 writes 1.1.1 in a GeoTIFF
+  file. Key records that a source holds in extended records are written as
+  ordinary ones when they fit, as a WKT is.
 
   The WKT record ends with one NUL, as the LAS standard asks (LAS 1.4 R15,
   "OGC Coordinate System WKT Record": "shall be a null-terminated string"):
@@ -1275,12 +1293,16 @@ proxy; and URLs with their query string at the trace level of its logs
   exposed: decoded records are unpacked only into the columns of the
   selection whose layers were decoded.
 - **IO-31.** The writer compresses each piece on its own, in runs of at most
-  50,000 points, and records the result in a variable-size chunk table.
-  Pieces are compressed in parallel and written in order (EN-30). A given
-  sequence of pieces produces the same bytes whatever the number of threads.
-  Phase 1 checks that lasR and PDAL read such files for formats below 6 and
-  from 6; if one of them cannot, fixed-size chunks written in sequence are
-  the fallback.
+  50,000 points, and of at most 16 MiB of point records unless one record is
+  longer, and records the result in a variable-size chunk table. Pieces are
+  compressed in parallel and written in order (EN-30). A given sequence of
+  pieces produces the same bytes whatever the number of threads. lasR, PDAL
+  and LAStools' `laszip` read such files in every point format that is
+  written, 0 to 3 and 6 to 8, with chunks from 1 to 50,000 points
+  (`tests/golden/written`, `tools/reference/run.sh written`), although
+  LASlib no longer writes them below format 6 ("adaptive chunking is
+  depricated"): the fallback once foreseen, chunks of a fixed size written in
+  sequence, is not needed.
 
 ### 5.6 COPC, reading
 
@@ -2501,6 +2523,9 @@ v0.23 did not change how lasR reads EPT tiles.
 | V75 | A LAZ file of formats 6 to 10 whose items are of version 2, which LASzip calls that of its prototype (`lasreadpoint.cpp`), is read as version 3 (run in the reference image on a copy of `tests/golden/laz/made/laszip-chunk30/formats_las1.4_pdrf8.laz` relabelled 2) | Refused when it is opened, with an error that lists the items (IO-29, D47) | `laz` has no such version, LASzip has no encoder for it, and no such file is known to check a reader on |
 | V76 | A LAZ file of formats 4 and 5 whose WAVEPACKET13 item is of version 2 is refused: "WAVEPACKET13 has version > 1" (run in the reference image on a copy of `tests/golden/laz/made/laszip-chunk30/formats_las1.3_pdrf5.laz` relabelled 2) | Read as version 1, which it is (IO-29, D47; `laz_limits.rs`, `wave_packets_that_the_laz_crate_labels_version_2_are_read`; `laszip` gives back the records of the source from copies of `tests/data/laz-crate` relabelled 1) | The encoder of `laz` writes this label, so files that programs built on it wrote exist, and their values are read exactly |
 | V77 | A LAZ file whose points carry any number of extra bytes, up to the 65,535 bytes of a record, is read (LASzip checks no limit, `LASzip::check` in `laszip.cpp`; `laszip` wrote and read files of 60,000 in the review) | Refused when it is opened above 4,096 extra bytes (IO-29, D48; `laz_limits.rs`, `more_than_4096_extra_bytes_of_a_laz_file_are_refused`); an uncompressed file has no such limit | The decoder holds models for each extra byte on each thread: a file of 4.8 MB took 8.8 GB on 16 threads |
+| V90 | The name of an extra-bytes attribute is cut to 31 bytes without a word (`strncpy_las` in `LASattribute`), also when two names become the same (run in the reference image on `formats/las1.2_pdrf3.las`; no corpus case) | A name of 32 bytes is written whole; a longer one is cut with a warning, and two that become the same are an error at plan time (IO-23) | No attribute is lost or hidden silently |
+| V91 | More than 341 extra-bytes attributes are written without any descriptor: `update_extra_bytes_vlr` gives up when they do not fit in one record, and `LASio::init` does not look (run in the reference image on `formats/las1.2_pdrf3.las`; no corpus case) | Several extra-bytes records, which lasR and PDAL read (IO-23; `extra_342_attributes.las` of `tests/golden/written`) | The attributes keep their names and types |
+| V92 | Only `R` decides whether a format with colours is chosen: a file whose `R` was removed loses `G` and `B` (`LASio::init`, run in the reference image on `formats/las1.2_pdrf3.las`; no corpus case) | Any of `R`, `G` and `B` (IO-25) | No silent loss of values |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -2558,6 +2583,10 @@ they stay cheap:
 | OQ-36 | Extra-bytes attributes named as an alias of appendix A. D34 reserves the canonical names of DM-2, compared exactly, so an extra-bytes attribute may be named `z`, `intensity`, `class`, `Red`, `nir` or `x`, and is read under that name. lasR reads it too, but in conditions and metrics the alias wins: an extra byte `z` of 7 gives a `z_max` of 119.709, which is Z. Its `add_attribute` refuses such names as reserved words, and `flags` and `ScanAngleRank` break or hide in its callback (run in the reference image by the reviewer of P1-2). With DM-5, which accepts the aliases in conditions and metrics, such an attribute cannot be reached there; stage parameters, which take the exact name, reach it. Options: (a) reserve the aliases too, as D34 reserves the canonical names: the attribute is carried as opaque bytes under `extrabytes_<k>`, kept but unreadable; (b) as lasR: the attribute is read and reachable by its exact name in stage parameters only, an alias in a condition or a metric naming the canonical attribute, with one warning per run and attribute when a schema holds an attribute named as an alias; (c) as (a), but carried as a typed attribute under `extrabytes_<k>`, so that its values stay reachable under that name. Recommendation: (c): no alias becomes ambiguous, and the values stay readable; the warning of D34 says where they went | Phase 2a (P2a-2, which builds the aliases) |
 | OQ-37 | The rule of the limit of IO-6, as first specified. P1-5 built it and found three flaws, in a simulation that drives the rules of the scheduler and the minimum rate of IO-8 (D33) with the defaults in virtual time (`crates/lasr-io/src/scheduler/sim.rs`, a fluid model, not a measurement; its tables are printed by the ignored test `tables`, with the rules not chosen kept in `candidates.rs`), and on the scheduler itself at settings ten times faster: (1) on a steady server the bytes of an interval no longer grow once the limit stops, so one wave of throttling answers, which halves it once per answer, leaves it at 1 for the rest of the run (1,200 reads of a server answering in 20 ms: 120 s, against 1.9 s at a fixed 64; on the scheduler at scaled settings, 2.8 s, against 0.7 s with candidates D and E below); a server that throttles above 20 requests in flight leaves it at 1 too (263 s instead of 15 s at a fixed 24); (2) an interval without bytes is a baseline, so bursts of 40 reads 2 s apart ratchet it to 64 whatever the link; (3) a run completes on a steady slow link only while the bytes of an interval vary by less than the threshold: at 4 or 16 KiB/s varying by 10 % or 30 % from one second to the next, 34 to 40 of 40 reads of 200 KiB run out of retries, the limit climbing back to the ceiling within 30 s of each halving and the minimum rate cutting every body once a minute. Candidates, compared on 15 cases (fast links, a link limited in total, throttling, bursts, slow links steady and varying, a link that falls from fast to slow): (A) IO-6 as first specified: the limit grows by half at the end of each interval whose bytes grew by 10 % over those of the interval before, whether or not requests waited, and each throttling answer, timeout or lost connection halves it and holds it for 5 s; (B) a cap of the limit at the rate measured in an interval in which requests waited, over twice the minimum rate, and growth by probing: when requests waited, raise by half and keep the raise only if the bytes of the next interval rose by the threshold, else step back and pause five intervals, intervals without demand being no baseline; (C) the same cap, and growth by half each interval in which requests waited and nothing failed; (D) C with at most one halving per interval, since the answers of requests sent together tell one state of the server, as TCP takes one decrease per round trip; (E) B with the halving of D. B to E complete every read of every case; A fails 34 to 40 of 40 on the slow varying links. They are within 1.11 of the best fixed limit everywhere but after throttling, where D and E end sooner: 1.46 against a server throttling above 20, with 20 throttling answers in 3,000 requests, against 4.06 and 35 for B and C; after one wave, on a job of 2 s at best, 6 times the best for D and E and 7 times for B and C, the hold of 5 s costing most. E opens no more requests than bring bytes (27 on a link limited to 10 MB/s, where C and D open 64; 8 to 12 for bursts, where D opens 41), at up to 8 % more time where more requests would have helped. Options: (a) keep A and say what it does; (b) to (e) as above. Recommendation: (e), B with one halving per interval: every read completes, throttling is recovered from quickly, and no more connections are opened than bring bytes, which a ceiling that is a politeness limit (OQ-6) asks for; (d) if the owner prefers the simpler rule. What only a real second host can settle (P2b-4, OQ-6): the margin of the cap (twice the minimum rate), the pause after a probe that brought nothing, the hold, whether one halving per interval is enough against a real server's throttling, whether a probe's gain is visible through real variation, and how S3 and others answer 64 connections Answered on 2026-12-22 (D40): (e); IO-6 states the rule as built, and what only a real second host can settle stays with P2b-4 under OQ-6 | Answered |
 | OQ-38 | The rule of the limit of IO-6, again: rule E (D40), which the pull request that built it merges with (D49), falls to one request at a time in ordinary use. Its cap divides the bytes of an interval in which requests waited by twice the minimum rate, whatever kept them low, and its comparison (OQ-37) had no such case: it handed reads over at the start of an interval, read 10 KB or more at a time and had the headers within 0.3 s. Every read completes in all that follows, and no body was in danger in these three cases. (1) Many small reads: a few requests of 375 bytes, the header of a LAS file, bring few bytes, the limit falls, fewer requests bring fewer, down to 1 for as long as the reads are small. (2) A server whose headers take longer than an interval: an interval that receives nothing caps at 1. (3) A batch that starts with less than one header latency left in the interval: what is left brings nothing, and the limit falls to 1 at once. This is common, not special: with 0.28 s to headers it takes 7 of 20 hand-over phases, and it strikes in mid-run too (in 20 bursts of 200 tiles the limit fell from 41 or 62 to 1 several times). **Measured** on the real scheduler, with the product's defaults, against the local test server, which delays its headers, one run each, by the second review: 2,000 reads of 375 bytes, 0.28 s to headers: 549.6 s with E, 12.5 s with A (the rule first specified), 12.5 s with a prototype of F, 9.0 s at a fixed 64. 200 tiles of 250 KB, 1.5 s to headers: 246 s with E, 24.5 s with F, 6.5 s at a fixed 64. 200 tiles, 0.28 s: 4.0 s with E when handed over 0.1 s into an interval, 14.5 s when 0.85 s into it. 600 tiles, 1.5 s to headers: 71.0 s with F, 20.5 s with A, 15.5 s at a fixed 64. **Simulated**, not measured: the same small reads, 691 s with E, 14.5 s with A and F, 11 s at a fixed 64; 1,000 tiles, 1.5 s to headers, 1,588 s with E, 36 s with A, 39 s with F, 30 s at a fixed 64; 1,000 tiles handed over 0.1 s before the end of an interval, 25 s with E, 14 s with F, 11 s at a fixed 64 (`where_the_cap_misjudges` and the last cases of `tables`); the 7 of 20 phases, 200 tiles taking about 16.5 s instead of 5.2 to 5.7 s, and the bursts, in the reviewer's own model. There, without any cap, 3 to 37 reads fail in seven of nine slow links whose rate varies at random: a cap must stay, or something in its place. Candidates. (a) E as it is. (b) F: an interval caps only when the body of a request flowed through the whole of it; in the simulation it completes every read of the 15 cases of OQ-37 in the same time to 0.1 %, with 12 bodies cut instead of 8 of 40 on the links of 4 KiB/s. The client must tell when each body starts, a small change. It leaves three gaps: one slow body among small reads holds the limit at 3 or 4 while it lasts (simulated, a body at 5 KB/s); one stalled body takes it lower still, down to 1 (simulated), and the reads beside it wait (measured, 1,000 small reads: 46.8 s with F, 16.6 s with A, 5.1 s at a fixed 64); and headers slower than an interval, a fault of the probe that E shares, which judges a raise on an interval that the requests it started cannot have reached (measured, the 600 tiles above, the limit staying at 12 to 18; the simulated 39 s flatters F). (c) No cap in an interval that receives nothing: the smallest change, which cures cases 2 and 3 in the simulation, not the small reads. (d) G, proposed by the reviewer: an interval caps only when the bodies that flowed through the whole of it received on average less than their share, 2 KiB/s. In the simulation, the only place it was run, it closes the first gap of F, not the other two, and equals F on the slow links; it needs the bytes of each body. (e) A simpler rule without probing, to be drawn up. With (b), (c) or (d), the reviewer proposes to judge a raise only once requests started after it could have answered: with an interval of 5 s in place of 1 s, F takes 70 s instead of 351 s for 1,000 tiles at 3 s to headers, but 27 s instead of 14 s at 0.28 s (simulated), so that the wait should follow the latency. The author recommends (b) and the reviewer (d), (b) being a fair first step; neither has compared all of them on the real scheduler. P1-5c does (the plan), and the owner decides with its table. Until then the product runs (a), slow in these cases but safe, and nothing reads remote catalogs, or remote data in earnest | P1-5c, directly after the pull request of P1-5 part 2 |
+| OQ-46 | Names of extra-bytes attributes longer than the 32 bytes of their field, which `add_extrabytes` accepts. lasR cuts them to 31 without a word (V90). (a) Cut, with a warning, and an error at plan time when two become the same. (b) An error at plan time. P1-4 built (a) and recommends it: the file is written, and the warning names what it holds | P2a-7 |
+| OQ-47 | More than 2³² − 1 points in a file of formats 0 to 5 without `version`, a merged file of a large catalog. IO-25 chooses LAS 1.2, which cannot count them. (a) An error when the point is written, after hours of work. (b) The plan is told the most points the file may receive, which the catalog gives, and chooses LAS 1.4 when they may be too many. P1-4 built (a), the only one it can decide alone, and recommends (b), in P2a-7 | P2a-7 |
+| OQ-48 | A compound WKT whose horizontal part has a code and whose vertical part has none, written with `version` below 4. IO-25 writes keys when the horizontal code is known, and says nothing of the other part. (a) The horizontal key alone, with a warning. (b) A refusal that asks for `version` 4. P1-4 built (a), the text of IO-25, and recommends it: the user asked for the version, and is told | P2a-7 |
+| OQ-49 | Points with one or two of `R`, `G` and `B`. lasR looks at `R` alone (V92). (a) Any of them asks for a format with colours, the others written 0. (b) As lasR. P1-4 built (a) and recommends it | P2a-7 |
 
 ## 15. References
 
@@ -3206,3 +3235,22 @@ The fuzz target of the LAZ reader (2026-12-22) changed:
   of some hundred bytes whose counts disagree, 93 % of it held by one of 526
   bytes: opening a LAZ file has 128 KiB beside its 16 `n`, as listing the
   units has (`fuzz/seeds/laz_counts_disagree.laz`).
+
+P1-4, the LAS and LAZ writer, compared what it writes with the files of
+lasR's corpus and had lasR, PDAL, `laszip` and `lasinfo` read 41 files it wrote
+(2026-12-22). The changes:
+
+- IO-31 adopts chunks of variable size for every format, which the three
+  programs read, and bounds a run by its bytes too, so that what a thread
+  holds does not follow the extra bytes of a schema.
+- IO-23 says where bytes without descriptor go, what becomes of names that
+  are not UTF-8 or too long, and of more descriptors than a record holds
+  (V90, V91, OQ-46).
+- IO-25 says that any colour asks for a format with colours (V92, OQ-49),
+  what happens to more points than a version counts (OQ-47) and to more extra
+  bytes than lasr-rs reads in a LAZ file (D48), and to a vertical part
+  without a code (OQ-48).
+- IO-26 gives the revision of the key directory in a LAS file, and writes key
+  records from extended records as ordinary ones.
+- The deviation V29 of four corpus cases now names the counts by return of
+  the header, which follow the return numbers lasR clamps.

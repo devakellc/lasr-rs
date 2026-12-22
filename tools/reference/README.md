@@ -20,6 +20,7 @@ without any tool (spec VF-1, VF-2).
 | [inputs.py](inputs.py) | Records what PDAL reads from every LAS fixture, into `tests/golden/inputs` |
 | [laz.py](laz.py) | Makes LAZ files with LAStools' `laszip` and PDAL from the synthetic LAS fixtures, and records what `laszip` decompresses from them and from every LAZ fixture, into `tests/golden/laz` |
 | [laz_items.cpp](laz_items.cpp) | Compresses a LAS file with LASzip's own encoder and given item versions, for `laz.py` |
+| [written.py](written.py) | Records what lasR, PDAL and LAStools read from LAS and LAZ files that lasr-rs wrote, into `tests/golden/written` |
 | [versions.py](versions.py) | Records the versions of the tools when the image is built |
 
 The corpus is described in [tests/corpus/README.md](../../tests/corpus/README.md)
@@ -116,6 +117,8 @@ tools/reference/run.sh inputs            # tests/golden/inputs from PDAL
 tools/reference/run.sh inputs --check    # fail if it would change
 tools/reference/run.sh laz               # tests/golden/laz from laszip and PDAL
 tools/reference/run.sh laz --check       # fail if it would change
+tools/reference/run.sh written           # what other programs read of our files
+tools/reference/run.sh written --check   # fail if it would change
 tools/reference/run.sh fixtures          # tests/data/synthetic, PDAL, LAStools
 python3 tools/reference/check_keys.py --strict   # decision D8, no image
 tools/reference/run.sh shell             # a shell in the image
@@ -129,7 +132,8 @@ registry. Each step runs in a container that is removed when it exits, as
 the calling user, with the repository read-only at `/work` except the
 directory the step writes (`tests/corpus` for `corpus`, `tests/corpus/cells`
 for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`,
-`tests/golden/inputs` for `inputs`, `tests/golden/laz` for `laz`, `tests/data`
+`tests/golden/inputs` for `inputs`, `tests/golden/laz` for `laz`,
+`tests/golden/written` for `written`, `tests/data`
 for `fixtures`),
 the data directory read-only at `/data` and the runs at `/runs`.
 
@@ -175,6 +179,12 @@ exits with status 1 after a warning, which the step accepts when every line
 it printed is a warning. It needs no run of the corpus and takes a few
 seconds; without the data directory, `--check` leaves the summaries of the
 `bcts` tiles out.
+
+`written` has lasR, PDAL, `laszip` and `lasinfo` read the files of
+`tests/golden/written`, which the writer of lasr-rs wrote (spec IO-31), and
+records what they find. It does not make those files, since the image has no
+Rust: `cargo test -p lasr-io --test las -- --ignored write_the_written_files`
+does. It needs no run of the corpus and takes about 20 seconds.
 
 `fixtures` runs [generate.py](../fixtures/generate.py) of the synthetic
 fixtures with the PDAL and the LAStools of the image, which make the LAZ,

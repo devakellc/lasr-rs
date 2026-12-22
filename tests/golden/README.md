@@ -9,7 +9,8 @@ They are a faithful record of lasR, never adjusted to the specification. Do
 not edit them by hand.
 
 They take about 4.3 MB: 181 cases, of which 1.8 MB of raster cells, most of
-it the 1 m raster of the `bcts` tiles; `inputs/` takes 0.3 MB more.
+it the 1 m raster of the `bcts` tiles; `inputs/` takes 0.3 MB more and
+`written/` 1.4 MB.
 
 ## Layout
 
@@ -30,6 +31,8 @@ tests/golden/
   laz/made/<writer>/<name>.laz.json  its summary, as for <case>/<name>.laz.json
   laz/data/<path>.json     the summary of the LAZ fixture tests/data/<path>
   laz/large/<path>.json    that of a LAZ file of the data directory (bcts)
+  written/<name>.las, .laz a file that the writer of lasr-rs wrote
+  written/<name>.json      what lasR, PDAL and LAStools read from it (written.py)
 ```
 
 The summaries of `laz/` are those of the point clouds of a case: the points
@@ -44,6 +47,13 @@ say whether `laszip` gives back the records of the source byte for byte
 order than the order of its chunks in the file, which PDAL's `readers.las`
 and lasr-rs follow: a test compares the points of a COPC file as a
 multiset.
+
+The files of `written/` are not lasR's: a test of `lasr-io`
+(`writer_files.rs`) writes them, and checks that the writer still writes the
+same bytes and that what the programs read is what it was given. Their JSON
+holds `laszip` (header, records and points, as in a summary), `lasinfo` (its
+warnings), `pdal` (as in `inputs/`, with the codes of the CRS) and `lasr` (the
+points of a file lasR wrote from it, and the `epsg` of `summarise`).
 
 In every file the output directory of the run is written `@OUT@`, the
 placeholder of the corpus.
