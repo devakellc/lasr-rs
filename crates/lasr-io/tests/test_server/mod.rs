@@ -68,12 +68,25 @@ pub enum Fault {
     /// Answer with this status and an empty body: 429 or 503 to throttle,
     /// 500 for a transient failure, 404 for a missing object.
     Status(u16),
+    /// Answer with this status, these headers and this body, framed with
+    /// chunks as S3 frames its errors.
+    Refuse {
+        /// The status.
+        status: u16,
+        /// Headers besides those of the framing.
+        headers: Vec<(String, String)>,
+        /// The body.
+        body: String,
+    },
     /// Wait this long, then answer plainly.
     Delay(Duration),
     /// Wait until this many requests with a `Hold` of the same count wait,
     /// then answer them all plainly. With `n` requests held, `n` connections
     /// are open at once, whatever the speed of the threads.
     Hold(usize),
+    /// [`Fault::Hold`], then answer as this one says, one of those that
+    /// answer at once.
+    HoldThen(usize, Box<Fault>),
     /// Never answer, and keep the connection open until the client closes it.
     Stall,
     /// Send the headers and this many bytes of the body, then stall.
@@ -819,6 +832,15 @@ fn answer(
     request: &[(String, String)],
     fault: Option<Fault>,
 ) -> bool {
+    let fault = match fault {
+        Some(Fault::HoldThen(count, then)) => {
+            if !shared.hold(count) {
+                return false;
+            }
+            Some(*then)
+        }
+        other => other,
+    };
     let mut extra = Vec::new();
     let mut ignore_range = false;
     match &fault {
@@ -851,6 +873,19 @@ fn answer(
             *wire.lock().unwrap_or_else(PoisonError::into_inner) = Some(*every);
         }
         Some(Fault::Status(status)) => return write_head(stream, *status, &[], Some(0)).is_ok(),
+        Some(Fault::Refuse {
+            status,
+            headers,
+            body,
+        }) => {
+            let mut headers = headers.clone();
+            headers.push(("Transfer-Encoding".to_string(), "chunked".to_string()));
+            return write_head(stream, *status, &headers, None)
+                .and_then(|()| write_chunk(stream, body.as_bytes()))
+                .and_then(|()| stream.write_all(b"0\r\n\r\n"))
+                .and_then(|()| stream.flush())
+                .is_ok();
+        }
         Some(Fault::Delay(delay)) => thread::sleep(*delay),
         Some(Fault::Hold(count)) => {
             if !shared.hold(*count) {
@@ -888,7 +923,9 @@ fn answer(
     let range = header(request, "range").and_then(parse_range);
     let (status, body) = match range {
         Some((first, last)) if !ignore_range => {
-            let last = last.map_or(length.saturating_sub(1), |last| last.min(length - 1));
+            let last = last.map_or(length.saturating_sub(1), |last| {
+                last.min(length.saturating_sub(1))
+            });
             if first >= length || last < first {
                 extra.push(("Content-Range".to_string(), format!("bytes */{length}")));
                 return write_head(stream, 416, &extra, Some(0)).is_ok();

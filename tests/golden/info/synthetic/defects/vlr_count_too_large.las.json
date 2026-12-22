@@ -1,0 +1,68 @@
+{
+  "catalog": {
+    "bounds": [
+      299990.12,
+      4999990.06,
+      -47.86,
+      300009.8,
+      5000009.92,
+      198.4
+    ],
+    "crs": {
+      "horizontal_epsg": 26917,
+      "linear_unit": {
+        "factor": 1.0,
+        "name": "metre"
+      },
+      "vertical_epsg": null,
+      "wkt": "PROJCS[\"NAD83 / UTM zone 17N\",GEOGCS[\"NAD83\",DATUM[\"North_American_Datum_1983\",SPHEROID[\"GRS 1980\",6378137,298.257222101,AUTHORITY[\"EPSG\",\"7019\"]],TOWGS84[0,0,0,0,0,0,0],AUTHORITY[\"EPSG\",\"6269\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4269\"]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"latitude_of_origin\",0],PARAMETER[\"central_meridian\",-81],PARAMETER[\"scale_factor\",0.9996],PARAMETER[\"false_easting\",500000],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"EPSG\",\"26917\"]]"
+    },
+    "point_count": 100,
+    "sources": 1
+  },
+  "sources": [
+    {
+      "bounds": [
+        299990.12,
+        4999990.06,
+        -47.86,
+        300009.8,
+        5000009.92,
+        198.4
+      ],
+      "crs": {
+        "horizontal_epsg": 26917,
+        "linear_unit": {
+          "factor": 1.0,
+          "name": "metre"
+        },
+        "vertical_epsg": null,
+        "wkt": "PROJCS[\"NAD83 / UTM zone 17N\",GEOGCS[\"NAD83\",DATUM[\"North_American_Datum_1983\",SPHEROID[\"GRS 1980\",6378137,298.257222101,AUTHORITY[\"EPSG\",\"7019\"]],TOWGS84[0,0,0,0,0,0,0],AUTHORITY[\"EPSG\",\"6269\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4269\"]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"latitude_of_origin\",0],PARAMETER[\"central_meridian\",-81],PARAMETER[\"scale_factor\",0.9996],PARAMETER[\"false_easting\",500000],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"EPSG\",\"26917\"]]"
+      },
+      "index": "none",
+      "kind": "las",
+      "location": "synthetic/defects/vlr_count_too_large.las",
+      "offset": [
+        300000.0,
+        5000000.0,
+        0.0
+      ],
+      "point_count": 100,
+      "point_format": 1,
+      "records": [
+        {
+          "description": "GeoKeyDirectoryTag",
+          "length": 40,
+          "record_id": 34735,
+          "user_id": "LASF_Projection"
+        }
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "version": "1.2"
+    }
+  ]
+}

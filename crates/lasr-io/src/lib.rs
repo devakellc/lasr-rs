@@ -40,7 +40,7 @@ mod source;
 mod warning;
 
 pub use batch::{Asked, Batch, BatchRead, ReadKind};
-pub use catalog::{Catalog, CatalogSource, SourceKind, SpatialIndex};
+pub use catalog::{Catalog, CatalogSource, RecordHeader, SourceKind, SpatialIndex};
 pub use counters::{Counts, HostCounts, IoCounts};
 pub use env::Environment;
 pub use error::{Error, Failure};

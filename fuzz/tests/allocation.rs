@@ -59,7 +59,7 @@ fn the_seeds_stay_within_the_budgets() {
         // What a run failed on has no extension: through every body.
         let any = path.extension().is_none() && path.iter().any(|p| p == "artifacts");
         // The other JSON files are not answers of a credential endpoint.
-        let of_s3 = has(&["aws", "json"]) && path.iter().any(|p| p == "seeds");
+        let of_s3 = has(&["aws", "json", "xml"]) && path.iter().any(|p| p == "seeds");
         let of_crs = has(&["wkt", "keys"]);
         // Shown when a body fails.
         println!("{}", path.display());
@@ -74,11 +74,15 @@ fn the_seeds_stay_within_the_budgets() {
         if any || of_s3 {
             let file = s3::shared_file(&data, meter::peak);
             let answer = s3::credentials(&data, meter::peak);
+            let refusal = s3::refusal(&data, meter::peak);
             // Every seed of S3 is read but the answers that must be refused.
             if of_s3 {
                 assert_eq!(file, name.ends_with(".aws"), "{name}");
                 let good = name.ends_with(".json") && !name.contains("refused");
                 assert_eq!(answer, good, "{name}");
+                let known = name.ends_with(".xml")
+                    && !matches!(&*name, "s3_past_64k.xml" | "s3_unknown_region.xml");
+                assert_eq!(refusal, known, "{name}");
                 seen_s3 += 1;
             }
         }
@@ -112,7 +116,7 @@ fn the_seeds_stay_within_the_budgets() {
     }
     assert!(points >= 90 && indexes >= 18, "{points} {indexes}");
     assert_eq!(seen, 8, "seeds of the LAZ reader");
-    assert_eq!(seen_s3, 10, "seeds of S3 access");
+    assert_eq!(seen_s3, 15, "seeds of S3 access");
     assert!(seen_crs >= 47, "{seen_crs} seeds of the CRS");
 }
 

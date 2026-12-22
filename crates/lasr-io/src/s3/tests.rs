@@ -13,7 +13,13 @@ use crate::env::Environment;
 use crate::error::Error;
 use crate::http::test_server::{Fault as ServerFault, Seen, TestServer};
 use crate::http::{HttpClient, RequestOptions};
-use crate::{EndpointClient, HttpSettings, Url};
+use crate::location::Location;
+use crate::{Batch, BatchRead, ByteSources, EndpointClient, HttpSettings, ReadKind, Url};
+
+/// The most bytes that these tests read of a whole object.
+const MOST: u64 = 64 << 20;
+/// A whole object, as these tests ask for one.
+const WHOLE: Asked = Asked::Whole { most: MOST };
 
 const ID: &str = "AKIDEXAMPLE";
 const SECRET: &str = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY";
@@ -100,13 +106,12 @@ fn check_signature(seen: &Seen, region: &str) {
 /// Sends a request as the byte source of the second half of P1-6 will.
 fn send(request: S3Request) -> Result<Vec<u8>, Error> {
     let client = HttpClient::new(&HttpSettings::default(), &Environment::default()).unwrap();
-    let (url, range) = (request.url().clone(), request.range());
+    let (url, asked) = (request.url().clone(), request.asked().clone());
     let options = RequestOptions {
         follow_redirects: false,
         headers: request.into_headers(),
         ..RequestOptions::default()
     };
-    let asked = range.map_or(Asked::Whole { most: 1000 }, Asked::Range);
     Ok(client.get_with(&url, &asked, &options)?.bytes)
 }
 
@@ -129,17 +134,15 @@ fn what_the_client_sends_is_what_was_signed() {
         ("AWS_REQUEST_PAYER", "requester"),
     ]))
     .unwrap();
-    for (range, sent) in [
-        (Some(10..20), Some("bytes=10-19")),
-        (Some(0..1), Some("bytes=0-0")),
-        (None, None),
+    for (asked, sent) in [
+        (Asked::Range(10..20), Some("bytes=10-19")),
+        (Asked::Range(0..1), Some("bytes=0-0")),
+        (WHOLE, None),
     ] {
-        let request = access
-            .get("data.bucket", key, range.as_ref(), None)
-            .unwrap();
+        let request = access.get("data.bucket", key, &asked, None).unwrap();
         assert_eq!(request.url().host(), "127.0.0.1");
         let bytes = send(request).unwrap();
-        let range = range.unwrap_or(0..100);
+        let range = asked.range().unwrap_or(0..100);
         assert_eq!(
             bytes,
             (range.start as u8..range.end as u8).collect::<Vec<_>>()
@@ -153,6 +156,49 @@ fn what_the_client_sends_is_what_was_signed() {
         assert_eq!(seen.header("x-amz-security-token"), Some(SESSION));
         assert_eq!(seen.header("x-amz-request-payer"), Some("requester"));
         check_signature(&seen, "eu-west-1");
+    }
+}
+
+/// Through the scheduler, each request is signed for what it asks: ranges
+/// that are merged for the merged range, those that are not for their own,
+/// and the whole object for none (IO-10, IO-18).
+#[test]
+fn the_requests_of_the_scheduler_are_signed_for_their_ranges() {
+    let server = TestServer::start();
+    let data: Vec<u8> = (0..400_000u32).map(|i| (i % 251) as u8).collect();
+    server.put("/bucket/key", data.clone());
+    let sources = ByteSources::with_outside(
+        HttpSettings::default(),
+        outside(&[
+            ("AWS_ENDPOINT_URL", &server.url("")),
+            ("AWS_REGION", "eu-west-1"),
+            ("AWS_ACCESS_KEY_ID", ID),
+            ("AWS_SECRET_ACCESS_KEY", SECRET),
+            ("AWS_SESSION_TOKEN", SESSION),
+        ]),
+    );
+    let source = sources
+        .open(&Location::parse("s3://bucket/key").unwrap())
+        .unwrap();
+    // The first three are near each other, the last is far.
+    let ranges = [0..100, 200..300, 60_000..60_100, 300_000..300_050];
+    let reads = ranges
+        .iter()
+        .map(|range| BatchRead::range(Arc::clone(&source), range.clone(), ReadKind::Points));
+    for (index, read) in Batch::new(reads.collect::<Vec<_>>()) {
+        let range = ranges[index].start as usize..ranges[index].end as usize;
+        assert_eq!(read.unwrap(), &data[range]);
+    }
+    assert_eq!(source.read_all(MOST).unwrap(), data);
+    let seen = server.seen();
+    let mut sent: Vec<_> = seen.iter().map(|request| request.header("range")).collect();
+    sent.sort_unstable();
+    assert_eq!(
+        sent,
+        [None, Some("bytes=0-60099"), Some("bytes=300000-300049")]
+    );
+    for request in &seen {
+        check_signature(request, "eu-west-1");
     }
 }
 
@@ -180,7 +226,7 @@ fn the_host_that_is_signed_is_the_host_of_the_url() {
         ),
     ] {
         let access = S3Access::new(outside(&[&keys[..], &env].concat())).unwrap();
-        let request = access.get("bucket", "key", None, None).unwrap();
+        let request = access.get("bucket", "key", &WHOLE, None).unwrap();
         let mut headers = vec![("host".to_string(), host.to_string())];
         headers.extend(request.headers().iter().cloned());
         let seen = Seen {
@@ -204,7 +250,7 @@ fn a_request_without_credentials_has_no_signature() {
         ("AWS_SECRET_ACCESS_KEY", SECRET),
     ]))
     .unwrap();
-    let request = access.get("bucket", "key", None, None).unwrap();
+    let request = access.get("bucket", "key", &WHOLE, None).unwrap();
     assert!(request.headers().is_empty());
     assert_eq!(send(request).unwrap(), b"x");
     let seen = server.seen().pop().unwrap();
@@ -285,7 +331,9 @@ fn no_secret_is_logged_or_printed() {
     let outside = outside(&environment);
     assert_no_secret("Outside", &format!("{outside:?}"));
     let access = S3Access::new(outside.clone()).unwrap();
-    let request = access.get("bucket", "key", Some(&(0..1)), None).unwrap();
+    let request = access
+        .get("bucket", "key", &Asked::Range(0..1), None)
+        .unwrap();
     // The secrets are there.
     let sent = format!("{:?}", request.headers());
     for secret in ["SECRETID-4711", "SECRETSESSION-4711", "Signature="] {
@@ -318,13 +366,15 @@ fn no_secret_is_logged_or_printed() {
 
     assert_eq!(send(request).unwrap(), b"x");
     server.faults(&object, [ServerFault::Status(403)]);
-    let request = access.get("bucket", "key", Some(&(0..1)), None).unwrap();
+    let request = access
+        .get("bucket", "key", &Asked::Range(0..1), None)
+        .unwrap();
     let error = send(request).unwrap_err();
     assert_no_secret("the error of S3", &format!("{error} {error:?}"));
 
     server.put(&path, credentials[..100].to_vec());
     let failing = S3Access::new(outside).unwrap();
-    let error = failing.get("bucket", "key", None, None).unwrap_err();
+    let error = failing.get("bucket", "key", &WHOLE, None).unwrap_err();
     let shown = format!("{error} {error:?}");
     assert!(shown.contains("not a JSON object"), "{shown}");
     assert_no_secret("the error of the endpoint", &shown);

@@ -22,9 +22,11 @@ mod fuzz_s3;
 mod access;
 mod chain;
 mod endpoints;
+mod example;
 mod hostile;
 mod messages;
 mod renewal;
+mod sources;
 
 use std::collections::BTreeMap;
 use std::io;
@@ -37,6 +39,11 @@ use lasr_io::s3::{
     CredentialChain, Credentials, EndpointAnswer, EndpointFailure, EndpointRequest, Endpoints,
     Files, Method, Outside,
 };
+
+/// The most bytes that these tests read of a whole object.
+const MOST: u64 = 64 << 20;
+/// A whole object, as these tests ask for one.
+const WHOLE: lasr_io::Asked = lasr_io::Asked::Whole { most: MOST };
 
 /// A request that a fake endpoint received.
 #[derive(Clone, Debug)]

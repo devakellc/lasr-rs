@@ -134,24 +134,6 @@ fn remote_locations_need_the_feature_remote() {
     }
 }
 
-/// S3 locations are parsed, and opening one is an error until signed
-/// requests are built (P1-6).
-#[cfg(feature = "remote")]
-#[test]
-fn s3_locations_are_not_built_yet() {
-    for text in ["s3://bucket/a/x.laz", "/vsis3/bucket/a/x.laz"] {
-        let location = Location::parse(text).unwrap();
-        let error = sources().open(&location).unwrap_err();
-        assert!(
-            matches!(error, Error::S3NotBuilt { .. }),
-            "{text}: {error:?}"
-        );
-        let message = error.to_string();
-        assert!(message.contains("s3://bucket/a/x.laz"), "{message}");
-        assert!(message.contains("S3 access is not built yet"), "{message}");
-    }
-}
-
 /// A run over local files never makes the HTTP client, so a certificate
 /// bundle that cannot be read does not stop it (IO-16 reads bundles for
 /// remote access only).

@@ -99,6 +99,7 @@ use crate::counters::{HostCounts, IoCounts};
 use crate::error::{Error, Failure};
 use crate::http::{Answer, HttpClient, Observer, RequestOptions, learn};
 use crate::location::{Location, Url};
+use crate::s3::S3Object;
 use crate::settings::{HttpSettings, SchedulerSettings};
 use crate::source::ByteSource;
 
@@ -106,6 +107,8 @@ use crate::source::ByteSource;
 /// length once an answer gave it (IO-1). Shared by the reads of a source.
 pub(crate) struct Object {
     url: Url,
+    /// What signs its requests, for an object of S3.
+    s3: Option<S3Object>,
     /// `host:port`, as the counters name hosts.
     host: Arc<str>,
     length: OnceLock<u64>,
@@ -116,8 +119,23 @@ impl Object {
         Self {
             host: Arc::from(format!("{}:{}", url.host(), url.port())),
             url,
+            s3: None,
             length: OnceLock::new(),
         }
+    }
+
+    fn of_s3(s3: S3Object) -> Self {
+        let url = s3.url().clone();
+        Self {
+            s3: Some(s3),
+            ..Self::new(url)
+        }
+    }
+
+    /// Learns the length an answer gives, or fails when the answer contradicts
+    /// the one learned before ([`learn`], IO-1).
+    fn learn(&self, answer: &Answer, range: &Option<Range<u64>>) -> Result<(), Error> {
+        learn(&self.url, &self.length, answer, range.clone())
     }
 
     /// What is asked of it, a range clamped to the length, when that is known:
@@ -1124,20 +1142,30 @@ impl Shared {
         // The client reads the body to its end inside this call, on this
         // thread, and the meter that bounds the call in time (D33) is kept
         // for the thread: a body handed to another thread before it is
-        // complete would no longer be bounded. P1-6 computes the headers of
-        // a signed request here, for each attempt.
-        let answer = self.client.get_observed(
-            &data.object.url,
-            &data.asked,
-            &RequestOptions::default(),
-            &observer,
-        )?;
-        learn(
-            &data.object.url,
-            &data.object.length,
-            &answer,
-            data.asked.range(),
-        )?;
+        // complete would no longer be bounded.
+        let answer = match &data.object.s3 {
+            None => self.client.get_observed(
+                &data.object.url,
+                &data.asked,
+                &RequestOptions::default(),
+                &observer,
+            )?,
+            // Signed here, for each attempt and what the request asks for, a
+            // range merged or not. It may wait for a credential endpoint,
+            // some seconds at most (IO-19).
+            Some(s3) => s3.attempt(&data.asked, |request| {
+                let url = request.url().clone();
+                let asked = request.asked().clone();
+                let options = RequestOptions {
+                    follow_redirects: false,
+                    keep_refusals: true,
+                    headers: request.into_headers(),
+                    ..RequestOptions::default()
+                };
+                self.client.request(&url, &asked, &options, &observer)
+            })?,
+        };
+        data.object.learn(&answer, &data.asked.range())?;
         Ok(answer)
     }
 
@@ -1159,6 +1187,13 @@ impl Shared {
         }
         match (outcome, result) {
             (Outcome::Done(job), Ok(answer)) => self.deliver(state, job, answer),
+            // What S3 access is set up with is wrong, or a credential endpoint
+            // failed, which had its own attempts (IO-19): the error is that of
+            // the run, not of the request, and each read gets it as it is.
+            (
+                Outcome::Failed { data, .. },
+                Err(error @ (Error::S3Setup { .. } | Error::S3Unsupported { .. })),
+            ) => self.fail_with(state, &data, &|| s3_error(&error)),
             (Outcome::Failed { data, attempts }, Err(error)) => {
                 let (failure, cause) = match error {
                     Error::Request { failure, cause, .. } => (failure, cause),
@@ -1221,12 +1256,42 @@ impl Shared {
             failure,
             cause: cause.to_string(),
         };
+        self.fail_with(state, &job, &error);
+    }
+
+    /// Gives each read of `job` an error that `error` makes.
+    fn fail_with(&self, state: &mut State, job: &Job, error: &dyn Fn() -> Error) {
         for part in &job.parts {
             match &part.to {
                 To::Read(delivery) => delivery.send(Err(error())),
-                To::Cache(key) => state.cache.fail(key, &error),
+                To::Cache(key) => state.cache.fail(key, error),
             }
         }
+    }
+}
+
+/// The same error once more, for each read that a request serves: errors of
+/// S3 access hold text alone.
+fn s3_error(error: &Error) -> Error {
+    match error {
+        Error::S3Setup {
+            place,
+            reason,
+            transient,
+        } => Error::S3Setup {
+            place: place.clone(),
+            reason: reason.clone(),
+            transient: *transient,
+        },
+        Error::S3Unsupported { setup, instead } => Error::S3Unsupported {
+            setup: setup.clone(),
+            instead,
+        },
+        other => Error::S3Setup {
+            place: "S3".to_string(),
+            reason: other.to_string(),
+            transient: false,
+        },
     }
 }
 
@@ -1336,6 +1401,16 @@ impl ScheduledObject {
             scheduler,
             location: Location::Http(url.clone()),
             object: Arc::new(Object::new(url)),
+        }
+    }
+
+    /// An object of S3 at `location`, read through `scheduler` by signed
+    /// requests. Nothing is requested yet.
+    pub(crate) fn of_s3(scheduler: Arc<Scheduler>, location: Location, s3: S3Object) -> Self {
+        Self {
+            scheduler,
+            location,
+            object: Arc::new(Object::of_s3(s3)),
         }
     }
 

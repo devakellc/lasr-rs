@@ -19,6 +19,8 @@ lasr-core = { path = "../lasr-core" }
 # `remote` off in lasr-io too.
 lasr-io = { path = "../lasr-io", default-features = false }
 lasr-algo = { path = "../lasr-algo" }
+# QR-12: the JSON of `lasr info` (CL-4), with the features lasr-io asks for.
+serde_json = { version = "1.0.157", features = ["float_roundtrip", "raw_value"] }
 
 [lints]
 workspace = true

@@ -1,0 +1,62 @@
+{
+  "catalog": {
+    "bounds": [
+      0.0,
+      0.0,
+      0.0,
+      9.0,
+      9.0,
+      0.9
+    ],
+    "crs": {
+      "horizontal_epsg": null,
+      "linear_unit": null,
+      "vertical_epsg": null,
+      "wkt": ""
+    },
+    "point_count": 10,
+    "sources": 1
+  },
+  "sources": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        0.0,
+        9.0,
+        9.0,
+        0.9
+      ],
+      "crs": {
+        "horizontal_epsg": null,
+        "linear_unit": null,
+        "vertical_epsg": null,
+        "wkt": ""
+      },
+      "index": "none",
+      "kind": "las",
+      "location": "lasr/extra_byte_deprecated.las",
+      "offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "point_count": 10,
+      "point_format": 0,
+      "records": [
+        {
+          "description": "repro #320 extra bytes",
+          "length": 384,
+          "record_id": 4,
+          "user_id": "LASF_Spec"
+        }
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "version": "1.2"
+    }
+  ]
+}
