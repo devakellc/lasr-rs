@@ -18,11 +18,30 @@ does not find from those in a run of minutes, or at all.
   without bytes, times points, as fit in it: without the limit
   las::MAX_ZERO_ATTRIBUTES its points take 34 bytes per byte of file.
 
-  `budget_*.las` are not seeds: they cost the most memory for their size, of
+  `laz_*.laz` are for the target of the LAZ reader. Their chunks are zeros
+  after the first point, which decode to the same point again and again,
+  hundreds a byte: `laz_deep.laz` holds more points in a chunk than the body
+  reaches into, in records long enough that keeping those before a range is
+  seen, `laz_deep_no_table.laz` the same without a chunk table.
+  `laz_table_past_64k.laz` has a chunk table longer than the 64 KiB that the
+  reader asks for at once (file.rs, TABLE_READ): as the point data hold 20
+  bytes at least for each chunk, no such file is shorter than 400 KB.
+  `laz_extra_60000.laz` has more extra bytes a point than are read, and is
+  refused: without the limit it takes 139 MB to read one point.
+  `laz_counts_disagree.laz`, of one point, has a legacy count of 2: opening it
+  reads its chunk table, whose models take more than all else of so small a
+  file, so that it is the nearest here to the budget of opening.
+  `laz_items_65535.laz`, whose LASzip record counts items that it does not
+  hold, is refused before the crate `laz` makes room for them.
+
+  `budget_*` are not seeds: they cost the most memory for their size, of
   the files known, and the budgets of src/las.rs stand on them. The tests of
   the fuzz package run them. They take 10 to 30 ms a run under libFuzzer,
-  against 1 ms for most seeds, and the inputs it makes of them would take
-  most of its time.
+  against 1 ms for most LAS seeds, and the inputs it makes of them would take
+  most of its time. `budget_laz_extra.laz` has the most extra bytes a point
+  that are read, and noise that meets the four scanner channels, for each of
+  which the decoder makes its models; `budget_laz_units.laz` has the most
+  chunks for its size.
 
   The `*.vpc` files are those of the target of virtual point clouds, and
   every one is read: every form of what is read; many values that are not,
@@ -30,10 +49,12 @@ does not find from those in a run of minutes, or at all.
   that are parsed; and, not seeds, the WKT and the features that cost the
   most.
 
-Every LAS file opens, and its points read. They are made from the headers and
-points of two synthetic fixtures, byte by byte.
+Every LAS and LAZ file opens, and its points read, but for the two that are
+refused. They are made from the headers and points of two synthetic fixtures, byte by byte,
+and the chunk tables with the arithmetic coder of LASzip (`Encoder`).
 """
 
+import random
 import struct
 import sys
 from pathlib import Path
@@ -149,6 +170,196 @@ def clouds() -> dict:
     }
 
 
+class Model:
+    """An adaptive model of LASzip's arithmetic coder
+    (`ArithmeticModel::update` in arithmeticmodel.cpp)."""
+
+    def __init__(self, symbols: int):
+        self.count = [1] * symbols
+        self.total, self.cycle = 0, symbols
+        self.update()
+        self.left = self.cycle = (symbols + 6) >> 1
+
+    def update(self):
+        self.total += self.cycle
+        if self.total > 1 << 15:
+            self.count = [(c + 1) >> 1 for c in self.count]
+            self.total = sum(self.count)
+        scale, low, self.start = (1 << 31) // self.total, 0, []
+        for c in self.count:
+            self.start.append((scale * low) >> 16)
+            low += c
+        self.left = self.cycle = min((5 * self.cycle) >> 2,
+                                     (len(self.count) + 6) << 3)
+
+
+class Encoder:
+    """LASzip's arithmetic coder and its compressor of 32-bit integers
+    (arithmeticencoder.cpp, integercompressor.cpp), for chunk tables."""
+
+    def __init__(self, contexts: int):
+        self.out, self.base, self.length = bytearray(), 0, (1 << 32) - 1
+        self.k = [Model(33) for _ in range(contexts)]
+        self.high = [Model(1 << min(k, 8)) for k in range(1, 33)]
+        # The model of one bit: zeros, bits, bits to its update, its cycle.
+        self.zeros, self.seen, self.left, self.cycle = 1, 2, 4, 4
+        self.probability = 1 << 12
+
+    def narrow(self, low: int, length: int):
+        """The interval becomes the `length` from `low` in it."""
+        self.base, self.length = self.base + low, length
+        if self.base >> 32:
+            self.base &= (1 << 32) - 1
+            at = len(self.out) - 1
+            while self.out[at] == 255:
+                self.out[at] = 0
+                at -= 1
+            self.out[at] += 1
+        while self.length < 1 << 24:
+            self.out.append(self.base >> 24)
+            self.base = (self.base << 8) & ((1 << 32) - 1)
+            self.length = (self.length << 8) & ((1 << 32) - 1)
+
+    def symbol(self, model: Model, s: int):
+        if s == len(model.count) - 1:
+            low = model.start[s] * (self.length >> 15)
+            self.narrow(low, self.length - low)
+        else:
+            step = self.length >> 15
+            low = model.start[s] * step
+            self.narrow(low, model.start[s + 1] * step - low)
+        model.count[s] += 1
+        model.left -= 1
+        if model.left == 0:
+            model.update()
+
+    def bits(self, n: int, value: int):
+        if n > 19:
+            step = self.length >> 16
+            self.narrow((value & 0xFFFF) * step, step)
+            n, value = n - 16, value >> 16
+        step = self.length >> n
+        self.narrow(value * step, step)
+
+    def bit_0(self):
+        """A bit 0 with its model (`ArithmeticBitModel::update`)."""
+        self.narrow(0, self.probability * (self.length >> 13))
+        self.zeros += 1
+        self.left -= 1
+        if self.left:
+            return
+        self.seen += self.cycle
+        if self.seen > 1 << 13:
+            self.seen, self.zeros = (self.seen + 1) >> 1, (self.zeros + 1) >> 1
+            self.seen += self.zeros == self.seen
+        self.probability = (self.zeros * ((1 << 31) // self.seen)) >> 18
+        self.left = self.cycle = min((5 * self.cycle) >> 2, 64)
+
+    def integer(self, before: int, value: int, context: int):
+        c = (value - before + (1 << 31)) % (1 << 32) - (1 << 31)
+        k = (-c if c <= 0 else c - 1).bit_length()
+        self.symbol(self.k[context], k)
+        if k == 0:
+            # A bit with a model of its own, which keeps the first half of
+            # the interval for 0: only a run of equal sizes is written here.
+            assert c == 0
+            self.bit_0()
+        if k in (0, 32):
+            return
+        c = c - 1 if c >= 0 else c + (1 << k) - 1
+        low = max(k - 8, 0)
+        self.symbol(self.high[k - 1], c >> low)
+        if low:
+            self.bits(low, c & ((1 << low) - 1))
+
+    def done(self) -> bytes:
+        if self.length > 1 << 25:
+            self.narrow(1 << 24, 1 << 23)
+            return bytes(self.out) + bytes(3)
+        self.narrow(1 << 23, 1 << 15)
+        return bytes(self.out) + bytes(2)
+
+
+def chunk_table(chunks: list, variable: bool) -> bytes:
+    """The chunk table of these (points, bytes)."""
+    encoder, before = Encoder(2), (0, 0)
+    for chunk in chunks:
+        if variable:
+            encoder.integer(before[0], chunk[0], 0)
+        encoder.integer(before[1], chunk[1], 1)
+        before = chunk
+    return struct.pack("<II", 0, len(chunks)) + encoder.done()
+
+
+def laz(fixture: str, extra: int, chunk_size: int, points: int,
+        chunks: list, table: bool = True) -> bytes:
+    """A LAZ file of point format 0 or 6 with the header of a synthetic
+    fixture, whose chunks are these (points, bytes); without `table`, that
+    of a compressor that was interrupted."""
+    layered = fixture.endswith("pdrf6.las")
+    items = [(10, 30, 3), (14, extra, 3)] if layered else [(6, 20, 2),
+                                                           (0, extra, 2)]
+    items = items[:2 if extra else 1]
+    record = struct.pack("<HHBBHIIqqH", 3 if layered else 2, 0, 3, 4, 3, 0,
+                         chunk_size, -1, -1, len(items))
+    record += b"".join(struct.pack("<HHH", *item) for item in items)
+    out = bytearray(las(fixture, [vlr(b"laszip encoded", 22204, record)], 0,
+                        extra))
+    out[104] |= 0x80
+    if layered:
+        struct.pack_into("<Q", out, 247, points)
+    else:
+        struct.pack_into("<I", out, 107, points)
+    start, data = len(out), b"".join(c[1] for c in chunks)
+    end = start + 8 + len(data)
+    out += struct.pack("<q", end if table else start) + data
+    if table:
+        out += chunk_table([(n, len(c)) for n, c in chunks],
+                           chunk_size == 0xFFFFFFFF)
+    return bytes(out)
+
+
+def layered(points: int, extra: int, xy: bytes) -> bytes:
+    """A layered chunk of format 6: a point of zeros raw, the count, the
+    sizes of the layers, and the first alone, of the changes, X and Y."""
+    return (bytes(30 + extra) + struct.pack("<II", points, len(xy))
+            + bytes(4 * (8 + extra)) + xy)
+
+
+def laz_seeds() -> dict:
+    las12, las14 = "las1.2_pdrf0.las", "las1.4_pdrf6.las"
+    random.seed(6)
+    noise = random.randbytes(400)
+    # Chunks of 20 or 22 bytes: a point raw and nothing, but for the first,
+    # which holds the 10 points that the header counts. The points of the
+    # others, any number, are what makes the table long.
+    many = [(1000, bytes(64))] + [
+        (random.randrange(1 << 31), bytes(20 + 2 * (i % 2)))
+        for i in range(17_000)]
+    long_table = laz(las12, 0, 0xFFFFFFFF, 10, many)
+    assert len(chunk_table([(n, len(c)) for n, c in many], True)) > WINDOW
+    items = bytearray(laz(las12, 0, 1000, 1, [(1, bytes(24))]))
+    struct.pack_into("<H", items, 227 + 54 + 32, 65535)
+    disagree = bytearray(laz(las14, 0, 1000, 1, [(1, layered(1, 0, bytes(8)))]))
+    struct.pack_into("<I", disagree, 107, 2)
+    return {
+        "laz_deep.laz": laz(las14, 256, 200_000, 100_000, [
+            (100_000, layered(100_000, 256, bytes(1024)))]),
+        "laz_deep_no_table.laz": laz(las12, 0, 50_000, 120_000, [
+            (0, bytes(8192))], table=False),
+        "laz_table_past_64k.laz": long_table,
+        "laz_items_65535.laz": bytes(items),
+        "laz_counts_disagree.laz": bytes(disagree),
+        "laz_extra_60000.laz": laz(las12, 60_000, 1000, 1, [
+            (1, bytes(60_020 + 64))]),
+        "budget_laz_extra.laz": laz(las14, 4096, 1000, 30, [
+            (30, layered(30, 4096, noise))]),
+        # One more chunk than a size at which the list of units grows.
+        "budget_laz_units.laz": laz(las12, 0, 1, 8193, [
+            (1, bytes(24))] * 8193),
+    }
+
+
 def seeds() -> dict:
     las12, las14 = "las1.2_pdrf0.las", "las1.4_pdrf6.las"
     amplitude = descriptor(b"Amplitude", 3)
@@ -186,6 +397,7 @@ def seeds() -> dict:
         # A child of a WKT node in 2 bytes, one more than a power of two.
         "budget_wkt.las": las(
             las12, [vlr(PROJECTION, 2112, b"A[" + b"1," * 16384 + b"1]")], 1),
+        **laz_seeds(),
     }
 
 

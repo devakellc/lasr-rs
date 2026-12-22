@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lasr_fuzz::budget::{Budget, Meter};
-use lasr_fuzz::{las, meter, vpc};
+use lasr_fuzz::{las, laz, meter, vpc};
 
 /// The meter counts what every thread allocates: one test at a time.
 fn alone() -> MutexGuard<'static, ()> {
@@ -40,11 +40,12 @@ fn files(dir: &str) -> Vec<PathBuf> {
 fn the_seeds_stay_within_the_budgets() {
     let _alone = alone();
     let made = files("fuzz/seeds");
-    assert!(made.len() >= 11, "{made:?}");
+    assert!(made.len() >= 20, "{made:?}");
     let fixtures = files("tests/data").into_iter().filter(|p| {
         p.extension()
             .is_some_and(|e| e == "las" || e == "laz" || e == "vpc")
     });
+    let mut seen = 0;
     for path in made
         .into_iter()
         .chain(fixtures)
@@ -58,11 +59,32 @@ fn the_seeds_stay_within_the_budgets() {
         if extension.is_none_or(|e| e == "vpc") {
             vpc::parse(&data, meter::peak);
         }
-        if extension.is_none_or(|e| e != "vpc") {
-            las::open(&data, meter::peak);
-            las::read(&data, meter::peak);
+        if extension.is_some_and(|e| e == "vpc") {
+            continue;
+        }
+        las::open(&data, meter::peak);
+        las::read(&data, meter::peak);
+        let read = laz::read(&data, meter::peak);
+        // A seed that no longer reads has lost its purpose.
+        let name = path.file_name().expect("a name").to_string_lossy();
+        match &*name {
+            "laz_deep.laz"
+            | "laz_deep_no_table.laz"
+            | "laz_table_past_64k.laz"
+            | "laz_counts_disagree.laz"
+            | "budget_laz_extra.laz"
+            | "budget_laz_units.laz" => {
+                assert!(read, "{name} does not read");
+                seen += 1;
+            }
+            "laz_extra_60000.laz" | "laz_items_65535.laz" => {
+                assert!(!read, "{name} reads");
+                seen += 1;
+            }
+            _ => {}
         }
     }
+    assert_eq!(seen, 8, "seeds of the LAZ reader");
 }
 
 /// The most bytes held at once while `work` runs.

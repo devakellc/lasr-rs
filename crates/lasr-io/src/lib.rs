@@ -12,10 +12,11 @@
 //! ([`Batch`]), bytes in memory read as a source ([`MemorySource`]), and,
 //! with `remote`, the I/O scheduler that every remote read of a run goes
 //! through (IO-6, IO-9 to IO-11, IO-13, IO-17), on the HTTP client
-//! (`HttpClient`, IO-7, IO-8, IO-15, IO-16); and the LAS reader of section
-//! 5.4 ([`las`], IO-22 to IO-24), whose tolerances come back to the caller
-//! as [`Warning`]s; and the catalog of the sources of a run ([`catalog`],
-//! IO-43 to IO-47), for local files, directories and virtual point clouds.
+//! (`HttpClient`, IO-7, IO-8, IO-15, IO-16); and the LAS and LAZ reader of
+//! sections 5.4 and 5.5 ([`las`], IO-22 to IO-24, IO-28 to IO-30), whose
+//! tolerances come back to the caller as [`Warning`]s; and the catalog of
+//! the sources of a run ([`catalog`], IO-43 to IO-47), for local files,
+//! directories and virtual point clouds.
 
 #![forbid(unsafe_code)]
 
