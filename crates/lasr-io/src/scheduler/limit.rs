@@ -53,6 +53,24 @@ impl Limit {
         self.value
     }
 
+    /// The highest limit.
+    pub(crate) fn ceiling(&self) -> usize {
+        self.ceiling
+    }
+
+    /// When the interval open now ends; `None` when the limit never grows.
+    pub(crate) fn next_end(&self) -> Option<Instant> {
+        if self.interval.is_zero() {
+            return None;
+        }
+        self.start.checked_add(self.interval)
+    }
+
+    /// `bytes` received in the interval open now.
+    pub(crate) fn add(&mut self, bytes: u64) {
+        self.current = self.current.saturating_add(bytes);
+    }
+
     /// Closes the intervals that ended by `now`. At the end of each, the
     /// limit grows when its bytes grew enough over those of the interval
     /// before, unless it was halved less than the hold before that end.
@@ -119,9 +137,10 @@ impl Limit {
 
     /// `bytes` received at `now`. Returns whether the limit changed, which
     /// it does only when an interval ended before them.
+    #[cfg(test)]
     pub(crate) fn received(&mut self, now: Instant, bytes: u64) -> bool {
         let changed = self.tick(now);
-        self.current = self.current.saturating_add(bytes);
+        self.add(bytes);
         changed
     }
 

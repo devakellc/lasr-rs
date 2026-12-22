@@ -518,8 +518,9 @@ fn metadata_is_cached_and_point_data_is_not() {
     assert_eq!((counts.metadata.requests, counts.points.requests), (3, 2));
     assert_eq!(counts.metadata.bytes, 1000 + 200 + 10);
     assert_eq!(counts.points.bytes, 200);
-    // The second read of the same point data is a unit fetched again.
-    assert_eq!(counts.points.refetched, 1);
+    // Reading the same point data again is not a unit fetched again: only
+    // the cache of read units, which dropped it, can say so.
+    assert_eq!(counts.points.refetched, 0);
 
     // Two reads at once: the second joins the request of the first, which
     // waits at the server until both are in.
@@ -654,12 +655,14 @@ fn merged_requests_are_split_back() {
         .collect();
     asked.sort();
     assert_eq!(asked, ["bytes=0-5999", "bytes=900000-1099999"]);
-    // The range read twice was fetched once, in one request.
+    // A unit fetched again is counted when the cache of read units says so,
+    // for the host of its source.
     assert_eq!(rig.scheduler.counts().total.points.refetched, 0);
-    // Read again in a batch of its own, it is fetched again.
-    let again = Batch::new([BatchRead::range(source, 5000..6000, ReadKind::Points)]);
-    assert_eq!(again.count(), 1);
-    assert_eq!(rig.scheduler.counts().total.points.refetched, 1);
+    let (scheduler, object) = scheduled(&source).unwrap();
+    scheduler.refetched(&object);
+    let counts = rig.scheduler.counts();
+    let host = format!("127.0.0.1:{}", rig.server.addr().port());
+    assert_eq!(counts.hosts[&host].points.refetched, 1);
 }
 
 /// A panic in an attempt, a defect, ends that request with a final error
@@ -713,4 +716,82 @@ fn a_panic_in_an_attempt_fails_its_request_and_nothing_else() {
     rig.server.grant(1 << 20, None);
     assert_eq!(within(&next).unwrap(), pattern(100, 1)[10..20]);
     assert_eq!(rig.scheduler.limit(), 1);
+}
+
+/// The point data that readers have not taken is bounded (IO-14): with a
+/// limit of 4 MiB and reads of 1 MiB, four requests start, and one more each
+/// time the reader takes a result; dropping the batch releases what it held
+/// and its reads that had not started are never requested.
+#[test]
+fn bytes_not_taken_hold_back_new_requests() {
+    let settings = SchedulerSettings {
+        max_held_bytes: 4 << 20,
+        ..SchedulerSettings::default()
+    };
+    let rig = Rig::new(settings, Jitter::fixed([1.0]));
+    let size = 1 << 20;
+    let paths = rig.objects(12, size);
+    let reads: Vec<BatchRead> = paths
+        .iter()
+        .map(|path| BatchRead::range(rig.source(path), 0..size as u64, ReadKind::Points))
+        .collect();
+    let mut batch = Batch::new(reads);
+    let quiet = || wait_for("no request in flight", || rig.scheduler.in_flight() == 0);
+    quiet();
+    assert_eq!(
+        (rig.server.seen().len(), rig.scheduler.held()),
+        (4, 4 << 20)
+    );
+    for taken in 1..=4 {
+        let (index, read) = batch.next().unwrap();
+        assert_eq!(read.unwrap(), pattern(size, index));
+        quiet();
+        assert_eq!(rig.server.seen().len(), 4 + taken);
+        assert_eq!(rig.scheduler.held(), 4 << 20);
+    }
+    drop(batch);
+    quiet();
+    assert_eq!(rig.scheduler.held(), 0);
+    assert_eq!(rig.scheduler.waiting(), 0);
+    assert_eq!(rig.server.seen().len(), 8);
+}
+
+/// A batch never waits for ever on the bytes of another: with a limit of
+/// 2 MiB held by a batch nobody reads, a second batch still gets its reads,
+/// one request at a time, and metadata is never held back.
+#[test]
+fn a_reader_goes_on_while_another_batch_holds_the_bytes() {
+    let settings = SchedulerSettings {
+        max_held_bytes: 2 << 20,
+        ..SchedulerSettings::default()
+    };
+    let rig = Rig::new(settings, Jitter::fixed([1.0]));
+    let size = 1 << 20;
+    let paths = rig.objects(10, size);
+    let reads = |range: std::ops::Range<usize>| -> Vec<BatchRead> {
+        paths[range]
+            .iter()
+            .map(|path| BatchRead::range(rig.source(path), 0..size as u64, ReadKind::Points))
+            .collect()
+    };
+    let held = Batch::new(reads(0..5));
+    wait_for("no request in flight", || rig.scheduler.in_flight() == 0);
+    assert_eq!(rig.scheduler.held(), 2 << 20);
+    let other = Batch::new(reads(5..10));
+    let read = within(&background(move || {
+        other
+            .map(|(index, read)| (index, read.unwrap()))
+            .collect::<Vec<_>>()
+    }));
+    assert_eq!(read.len(), 5);
+    for (index, bytes) in read {
+        assert_eq!(bytes, pattern(size, 5 + index));
+    }
+    rig.server.put("/ept.json", pattern(100, 7));
+    assert_eq!(
+        rig.source("/ept.json").read_metadata(None).unwrap(),
+        pattern(100, 7)
+    );
+    drop(held);
+    wait_for("nothing held", || rig.scheduler.held() == 0);
 }

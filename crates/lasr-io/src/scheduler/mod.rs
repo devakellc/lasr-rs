@@ -16,11 +16,24 @@
 //! Requests. A batch hands over its reads at once ([`Pending`]): the reads
 //! of point data of one object are merged into requests, those of metadata
 //! are served from the cache, or join a request on its way for the same
-//! bytes, or become requests that fill the cache. Each request is a job of
-//! `core`, queued in the order of need, which is the order of submission;
-//! the cache of read units and the read-ahead of P2a-4 (IO-12, IO-14) will
-//! order jobs by chunk and hold new ones back when too many bytes wait for
-//! decoding, in `Core::start`.
+//! bytes, or become requests that fill the cache. An object is what one
+//! open of a location made ([`ScheduledObject`]): two opens of one URL are
+//! two objects, whose ranges are never merged with each other and whose
+//! lengths are learned apart; the cache of metadata is shared by URL. Each
+//! request is a job of `core`, queued in the order of need, which is the
+//! order of submission; the cache of read units of P2a-4 (IO-12) will order
+//! jobs by chunk.
+//!
+//! Bytes held for readers (IO-14). The point data received that a reader
+//! has not taken from its batch is held by the scheduler. While what is
+//! held, with the known sizes of the requests in flight, would pass
+//! `max_held_bytes`, no request of point data starts: the workers, which
+//! hold connections, are never blocked, and a reader that takes its results
+//! lets requests start again. A batch that holds nothing and has nothing in
+//! flight may still start one request, so that a reader that waits on one
+//! batch while another holds the bytes always goes on. Metadata is never
+//! held back. P2a-4 extends what is held to the bytes taken and not yet
+//! decoded.
 //!
 //! Threads. Whenever something changes (a submission, the end of an
 //! attempt, the end of an interval, the end of a back-off), every job that
@@ -35,6 +48,12 @@
 //!
 //! The rate of IO-6 is measured on the bytes of bodies as each read of a
 //! body returns, which the client tells as the call runs ([`Observer`]).
+//! They are counted without the lock of the state, on atomic counters, and
+//! moved into the interval open now at each event; the end of an interval
+//! is an event of its own, at which a worker wakes while requests wait for
+//! a place under a limit that can still grow. Bytes that arrive after the
+//! end of an interval and before that worker takes them count in the
+//! interval that ends: the latency of a wake-up.
 //!
 //! Cancelling (EN-43, EN-45). No job starts or is retried any more; every
 //! batch that waits is told at once, and gives [`Error::Cancelled`] for each
@@ -55,18 +74,17 @@ mod tests;
 
 use std::any::Any;
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt;
-use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::thread;
 
 use self::clock::{Clock, Listener};
-use self::core::{Core, Job as Queued, Outcome};
+use self::core::{Core, Gate, Job as Queued, Outcome};
 use self::merge::merge;
 use self::retry::Jitter;
 use crate::batch::ReadKind;
@@ -128,18 +146,28 @@ impl Object {
 
 /// What a batch is told.
 enum Message {
-    /// The bytes or the error of its read of this index.
-    Read(usize, Result<Vec<u8>, Error>),
+    /// The bytes or the error of its read of this index, and the bytes of
+    /// point data held for it until it is taken (IO-14).
+    Read(usize, Result<Vec<u8>, Error>, u64),
     /// The run was cancelled.
     Cancelled,
 }
 
-/// The way back to a batch, shared by its reads: its channel, and whether
-/// the batch was dropped. When every read is done with it, the channel
-/// closes.
+/// What the scheduler knows of a batch, shared with it: whether it was
+/// dropped, the bytes of point data it holds that its reader has not
+/// taken, and its requests in flight.
+#[derive(Default)]
+struct BatchState {
+    abandoned: AtomicBool,
+    held: AtomicU64,
+    in_flight: AtomicUsize,
+}
+
+/// The way back to a batch, shared by its reads: its channel and its state.
+/// When every read is done with it, the channel closes.
 struct Link {
     sender: Sender<Message>,
-    abandoned: Arc<AtomicBool>,
+    batch: Arc<BatchState>,
 }
 
 /// Where the bytes of one read go.
@@ -150,12 +178,22 @@ struct Delivery {
 
 impl Delivery {
     fn send(&self, result: Result<Vec<u8>, Error>) {
-        // A batch that was dropped no longer listens.
-        let _ = self.link.sender.send(Message::Read(self.index, result));
+        self.send_held(result, 0);
+    }
+
+    /// Sends a result whose `held` bytes are held until the reader takes
+    /// it.
+    fn send_held(&self, result: Result<Vec<u8>, Error>, held: u64) {
+        // A batch that was dropped no longer listens; what it held is
+        // released when it is dropped.
+        let _ = self
+            .link
+            .sender
+            .send(Message::Read(self.index, result, held));
     }
 
     fn wanted(&self) -> bool {
-        !self.link.abandoned.load(Ordering::Relaxed)
+        !self.link.batch.abandoned.load(Ordering::Relaxed)
     }
 }
 
@@ -165,6 +203,11 @@ struct Job {
     object: Arc<Object>,
     range: Option<Range<u64>>,
     parts: Vec<Part>,
+    /// The bytes of bodies received for its host and kind (IO-13).
+    received: Arc<AtomicU64>,
+    /// The batch whose point data it fetches; none for metadata, which is
+    /// never held back.
+    batch: Option<Arc<BatchState>>,
 }
 
 impl Job {
@@ -174,6 +217,14 @@ impl Job {
             To::Read(delivery) => delivery.wanted(),
             To::Cache(_) => true,
         })
+    }
+
+    /// The bytes it asks for, when its range says so: none known for a
+    /// whole object.
+    fn size(&self) -> u64 {
+        self.range
+            .as_ref()
+            .map_or(0, |range| range.end - range.start)
     }
 }
 
@@ -297,6 +348,9 @@ struct Shared {
     settings: SchedulerSettings,
     state: Mutex<State>,
     wake: Condvar,
+    /// Bytes of bodies received since the last event, for the rate of IO-6;
+    /// counted without the lock of the state.
+    arrived: AtomicU64,
     /// Makes the attempts of a URL whose path ends so panic: a fault for
     /// the tests of what a panic does (EN-43).
     #[cfg(test)]
@@ -312,9 +366,13 @@ struct State {
     workers: usize,
     idle: usize,
     cache: Cache,
-    /// The reads of point data received so far, by a hash of their URL and
-    /// range: one received again is a read unit fetched again (IO-13).
-    fetched: HashSet<u64>,
+    /// The bytes of bodies received, per host and kind (IO-13), counted by
+    /// the observers of the calls without the lock of the state.
+    received: HashMap<(Arc<str>, ReadKind), Arc<AtomicU64>>,
+    /// Point data received that readers have not taken, and the known sizes
+    /// of the requests of point data in flight (IO-14).
+    held: u64,
+    reserved: u64,
     /// The batches that may wait, told when the run is cancelled.
     links: Vec<Weak<Link>>,
     cancelled: bool,
@@ -349,12 +407,15 @@ impl Scheduler {
                 workers: 0,
                 idle: 0,
                 cache: Cache::default(),
-                fetched: HashSet::new(),
+                received: HashMap::new(),
+                held: 0,
+                reserved: 0,
                 links: Vec::new(),
                 cancelled: false,
                 closing: false,
             }),
             wake: Condvar::new(),
+            arrived: AtomicU64::new(0),
             #[cfg(test)]
             panic_on: Mutex::new(None),
         });
@@ -417,7 +478,14 @@ impl Scheduler {
         }
         let mut jobs: Vec<(usize, ReadKind, Job)> = Vec::new();
         for group in groups {
-            jobs.extend(group.into_jobs(&shared.settings));
+            let received = Arc::clone(
+                state
+                    .received
+                    .entry((Arc::clone(&group.object.host), group.kind))
+                    .or_default(),
+            );
+            let batch = (group.kind == ReadKind::Points).then(|| Arc::clone(&link.batch));
+            jobs.extend(group.into_jobs(&shared.settings, &received, batch.as_ref()));
         }
         // The order of need: that of the first read each request serves.
         jobs.sort_by_key(|(first, _, _)| *first);
@@ -437,7 +505,8 @@ impl Scheduler {
                 return;
             }
             state.cancelled = true;
-            drop(state.core.cancel());
+            let now = self.shared.clock.now();
+            drop(state.core.cancel(now));
             state.release_handoff();
             state.cache.pending.clear();
             std::mem::take(&mut state.links)
@@ -451,19 +520,30 @@ impl Scheduler {
 
     /// The counters of IO-13, with the connections the client opened.
     pub(crate) fn counts(&self) -> IoCounts {
-        let hosts: Vec<_> = self
-            .shared
-            .lock()
-            .core
-            .hosts()
-            .iter()
-            .map(|(host, kinds)| (host.to_string(), *kinds))
-            .collect();
+        let (hosts, received) = {
+            let state = self.shared.lock();
+            let now = self.shared.clock.now();
+            let received: Vec<_> = state
+                .received
+                .iter()
+                .map(|((host, kind), bytes)| {
+                    (host.to_string(), *kind, bytes.load(Ordering::Relaxed))
+                })
+                .collect();
+            (state.core.hosts_at(now), received)
+        };
         let mut counts = IoCounts::default();
         for (host, kinds) in hosts {
-            let entry = counts.hosts.entry(host).or_default();
+            let entry = counts.hosts.entry(host.to_string()).or_default();
             entry.metadata = kinds.metadata;
             entry.points = kinds.points;
+        }
+        for (host, kind, bytes) in received {
+            let entry = counts.hosts.entry(host).or_default();
+            match kind {
+                ReadKind::Metadata => entry.metadata.bytes = bytes,
+                ReadKind::Points => entry.points.bytes = bytes,
+            }
         }
         for (host, opened) in self.shared.client.connections_opened() {
             counts.hosts.entry(host).or_default().connections = opened;
@@ -476,6 +556,36 @@ impl Scheduler {
         }
         counts.total = total;
         counts
+    }
+}
+
+impl Scheduler {
+    /// Counts a read unit of `object` fetched again (IO-13): the cache of
+    /// read units, which alone knows that it dropped one, says so.
+    pub(crate) fn refetched(&self, object: &Object) {
+        self.shared
+            .lock()
+            .core
+            .refetched(&object.host, ReadKind::Points);
+    }
+
+    /// A reader took `bytes` of point data of `batch`: they are no longer
+    /// held, and requests held back may start.
+    fn release(&self, batch: &BatchState, bytes: u64) {
+        let mut state = self.shared.lock();
+        state.held = state.held.saturating_sub(bytes);
+        batch.held.fetch_sub(bytes, Ordering::Relaxed);
+        self.shared.dispatch(&mut state);
+    }
+
+    /// A batch was dropped: what it held is released, and its reads that
+    /// have not started are dropped as their turn comes.
+    fn abandon(&self, batch: &BatchState) {
+        let mut state = self.shared.lock();
+        batch.abandoned.store(true, Ordering::Relaxed);
+        let held = batch.held.swap(0, Ordering::Relaxed);
+        state.held = state.held.saturating_sub(held);
+        self.shared.dispatch(&mut state);
     }
 }
 
@@ -509,6 +619,11 @@ impl Scheduler {
         self.shared.lock().core.deadlines()
     }
 
+    /// Point data received that readers have not taken.
+    fn held(&self) -> u64 {
+        self.shared.lock().held
+    }
+
     /// Reads of metadata that wait for a request on its way.
     fn metadata_waiting(&self) -> usize {
         self.shared
@@ -525,7 +640,8 @@ impl Drop for Scheduler {
     fn drop(&mut self) {
         let mut state = self.shared.lock();
         state.closing = true;
-        drop(state.core.cancel());
+        let now = self.shared.clock.now();
+        drop(state.core.cancel(now));
         state.release_handoff();
         state.cache = Cache::default();
         drop(state);
@@ -552,7 +668,12 @@ impl Group {
     /// The requests that serve these reads, each with the index of the
     /// first read it serves: the reads of the whole object in one, and the
     /// ranges merged (IO-10).
-    fn into_jobs(self, settings: &SchedulerSettings) -> Vec<(usize, ReadKind, Job)> {
+    fn into_jobs(
+        self,
+        settings: &SchedulerSettings,
+        received: &Arc<AtomicU64>,
+        batch: Option<&Arc<BatchState>>,
+    ) -> Vec<(usize, ReadKind, Job)> {
         let (whole, ranged): (Vec<_>, Vec<_>) = self
             .parts
             .into_iter()
@@ -566,6 +687,8 @@ impl Group {
                     object: Arc::clone(&self.object),
                     range: None,
                     parts: whole.into_iter().map(|(_, part)| part).collect(),
+                    received: Arc::clone(received),
+                    batch: batch.cloned(),
                 },
             ));
         }
@@ -588,6 +711,8 @@ impl Group {
                     object: Arc::clone(&self.object),
                     range: Some(merged.range),
                     parts: parts.into_iter().map(|(_, part)| part).collect(),
+                    received: Arc::clone(received),
+                    batch: batch.cloned(),
                 },
             ));
         }
@@ -599,7 +724,60 @@ impl State {
     /// Gives back to `core` the jobs started that no worker took.
     fn release_handoff(&mut self) {
         for job in std::mem::take(&mut self.handoff) {
+            self.ended(&job);
             drop(self.core.release(job));
+        }
+    }
+
+    /// A job starts: its batch has one more request in flight, and its
+    /// known size is reserved.
+    fn started(&mut self, job: &Queued<Job>) {
+        if let Some(batch) = &job.data.batch {
+            batch.in_flight.fetch_add(1, Ordering::Relaxed);
+            self.reserved += job.data.size();
+        }
+    }
+
+    /// A job is no longer in flight.
+    fn ended(&mut self, job: &Queued<Job>) {
+        if let Some(batch) = &job.data.batch {
+            batch.in_flight.fetch_sub(1, Ordering::Relaxed);
+            self.reserved = self.reserved.saturating_sub(job.data.size());
+        }
+    }
+}
+
+/// What decides whether a job may start once the limit leaves room for it:
+/// the bytes held for readers and reserved by requests in flight (IO-14).
+struct GateView {
+    held: u64,
+    reserved: u64,
+    max_held: u64,
+}
+
+impl GateView {
+    /// Drop a job nobody waits for; start one of metadata; start one of
+    /// point data when its known size fits under `max_held` with what is
+    /// held and reserved, or when its batch holds nothing and has nothing
+    /// in flight; else hold it.
+    fn gate(&self, job: &Job) -> Gate {
+        if !job.wanted() {
+            return Gate::Drop;
+        }
+        let Some(batch) = &job.batch else {
+            return Gate::Start;
+        };
+        let fits = self
+            .held
+            .saturating_add(self.reserved)
+            .saturating_add(job.size())
+            <= self.max_held;
+        let idle =
+            batch.held.load(Ordering::Relaxed) == 0 && batch.in_flight.load(Ordering::Relaxed) == 0;
+        if fits || idle {
+            Gate::Start
+        } else {
+            Gate::Hold
         }
     }
 }
@@ -610,21 +788,30 @@ impl Shared {
     }
 
     /// Starts every job that the limit lets start now and hands them to the
-    /// workers: one per job, up to the ceiling, and one that waits for the
-    /// end of a back-off when retries wait while the limit leaves room for
-    /// them.
+    /// workers: one per job, up to the ceiling, and one more that waits for
+    /// the clock when something is due later.
     fn dispatch(&self, state: &mut State) {
         if state.cancelled || state.closing {
             return;
         }
+        self.take_arrived(state);
         let now = self.clock.now();
-        while let Some(job) = state.core.start(now, Job::wanted) {
+        let max_held = self.settings.max_held_bytes;
+        while let Some(job) = {
+            let view = GateView {
+                held: state.held,
+                reserved: state.reserved,
+                max_held,
+            };
+            state.core.start(now, |job| view.gate(job))
+        } {
+            state.started(&job);
             state.handoff.push_back(job);
         }
-        let mut needed = state.handoff.len();
-        if needed == 0 && state.core.retries_due_later() {
-            needed = 1;
-        }
+        // One worker per job handed out, and one more that waits for the
+        // clock when something is due later: the end of a back-off, or the
+        // end of the interval while requests wait for a place.
+        let needed = state.handoff.len() + usize::from(state.core.next_wake().is_some());
         if needed == 0 {
             return;
         }
@@ -651,14 +838,24 @@ impl Shared {
         self.wake.notify_all();
     }
 
+    /// Moves the bytes received since the last event into the interval of
+    /// IO-6 open now.
+    fn take_arrived(&self, state: &mut State) {
+        let arrived = self.arrived.swap(0, Ordering::Relaxed);
+        state.core.add_bytes(arrived);
+    }
+
     /// No worker could be started and none runs: the reads that wait fail.
     fn no_worker(&self, state: &mut State, error: &std::io::Error) {
         let cause = format!("no thread could be started for remote reads: {error}");
-        let handed: Vec<Job> = std::mem::take(&mut state.handoff)
-            .into_iter()
-            .map(|job| state.core.release(job))
-            .collect();
-        for job in handed.into_iter().chain(state.core.take_waiting()) {
+        let mut jobs = Vec::new();
+        for job in std::mem::take(&mut state.handoff) {
+            state.ended(&job);
+            jobs.push(state.core.release(job));
+        }
+        let now = self.clock.now();
+        jobs.extend(state.core.take_waiting(now));
+        for job in jobs {
             self.fail(state, job, Failure::Final, &cause);
         }
     }
@@ -701,6 +898,7 @@ impl Shared {
             shared: self,
             host: job.host(),
             kind: job.kind(),
+            received: &job.data.received,
         };
         let data = &job.data;
         // The client reads the body to its end inside this call, on this
@@ -721,9 +919,9 @@ impl Shared {
     /// The attempt of `job` ended: `core` decides what follows, and the
     /// reads get their bytes or their error when the request is over.
     fn finish(&self, state: &mut State, job: Queued<Job>, result: Result<Answer, Error>) {
+        self.take_arrived(state);
+        state.ended(&job);
         let now = self.clock.now();
-        let host = Arc::clone(job.host());
-        let kind = job.kind();
         let failure = result
             .as_ref()
             .err()
@@ -735,7 +933,7 @@ impl Shared {
             return;
         }
         match (outcome, result) {
-            (Outcome::Done(job), Ok(answer)) => self.deliver(state, job, &host, kind, answer),
+            (Outcome::Done(job), Ok(answer)) => self.deliver(state, job, answer),
             (Outcome::Failed { data, attempts }, Err(error)) => {
                 let (failure, cause) = match error {
                     Error::Request { failure, cause, .. } => (failure, cause),
@@ -753,20 +951,12 @@ impl Shared {
     }
 
     /// Gives each read of `job` its bytes, cut from those of the answer.
-    fn deliver(
-        &self,
-        state: &mut State,
-        job: Job,
-        host: &Arc<str>,
-        kind: ReadKind,
-        answer: Answer,
-    ) {
+    /// The point data given to a batch is held until its reader takes it
+    /// (IO-14); that of a batch dropped is not given.
+    fn deliver(&self, state: &mut State, job: Job, answer: Answer) {
         let start = job.range.as_ref().map_or(0, |range| range.start);
         let alone = job.parts.len() == 1;
         let mut bytes = Some(answer.bytes);
-        // Reads of the same bytes served by this one request are fetched
-        // once.
-        let mut units = HashSet::new();
         for part in job.parts {
             let read = match bytes.take() {
                 Some(all) if alone && part.range == job.range => all,
@@ -777,12 +967,16 @@ impl Shared {
                 }
                 None => Vec::new(),
             };
-            let key = unit(&job.object.url, &part.range);
-            if kind == ReadKind::Points && units.insert(key) && !state.fetched.insert(key) {
-                state.core.refetched(host, kind);
-            }
             match part.to {
-                To::Read(delivery) => delivery.send(Ok(read)),
+                To::Read(delivery) => {
+                    if !delivery.wanted() {
+                        continue;
+                    }
+                    let size = read.len() as u64;
+                    state.held += size;
+                    delivery.link.batch.held.fetch_add(size, Ordering::Relaxed);
+                    delivery.send_held(Ok(read), size);
+                }
                 To::Cache(key) => state.cache.resolve(key, read),
             }
         }
@@ -805,11 +999,6 @@ impl Shared {
             }
         }
     }
-}
-
-/// A key for a read of point data: a hash of its URL and range.
-fn unit(url: &Url, range: &Option<Range<u64>>) -> u64 {
-    BuildHasherDefault::<DefaultHasher>::default().hash_one((url, range))
 }
 
 impl Listener for Shared {
@@ -843,7 +1032,7 @@ fn work(shared: &Arc<Shared>) {
         if !state.handoff.is_empty() {
             continue;
         }
-        state = match shared.clock.timeout(state.core.next_deadline()) {
+        state = match shared.clock.timeout(state.core.next_wake()) {
             Some(timeout) => {
                 shared
                     .wake
@@ -862,11 +1051,13 @@ fn work(shared: &Arc<Shared>) {
 }
 
 /// What the client tells of a call: counted for the host and kind of its
-/// job, and the bytes moved into the rate of IO-6 as they arrive.
+/// job, and the bytes added to the rate of IO-6 as they arrive, without the
+/// lock of the state: a body is read some 64 times a MiB over TLS.
 struct Observing<'a> {
     shared: &'a Shared,
     host: &'a Arc<str>,
     kind: ReadKind,
+    received: &'a AtomicU64,
 }
 
 impl Observer for Observing<'_> {
@@ -875,11 +1066,8 @@ impl Observer for Observing<'_> {
     }
 
     fn received(&self, bytes: u64) {
-        let mut state = self.shared.lock();
-        let now = self.shared.clock.now();
-        if state.core.received(now, self.host, self.kind, bytes) {
-            self.shared.dispatch(&mut state);
-        }
+        self.received.fetch_add(bytes, Ordering::Relaxed);
+        self.shared.arrived.fetch_add(bytes, Ordering::Relaxed);
     }
 }
 
@@ -964,44 +1152,45 @@ pub(crate) fn scheduled(source: &Arc<dyn ByteSource>) -> Option<Target> {
 /// The remote reads of a batch, as their results arrive.
 pub(crate) struct Pending {
     receiver: Receiver<Message>,
-    abandoned: Arc<AtomicBool>,
-    /// The reads not given yet, by index, with what a cancelled one names.
-    waiting: BTreeMap<usize, (Url, Option<Range<u64>>)>,
+    /// Each scheduler the batch uses, with what it knows of the batch.
+    groups: Vec<(Arc<Scheduler>, Arc<BatchState>)>,
+    /// The reads not given yet, by index: what a cancelled one names, and
+    /// its group.
+    waiting: BTreeMap<usize, (Url, Option<Range<u64>>, usize)>,
     cancelled: bool,
-    /// Keeps the schedulers alive while the batch may wait for them.
-    _schedulers: Vec<Arc<Scheduler>>,
 }
 
 impl Pending {
     /// Hands `reads` to the schedulers that serve them.
     pub(crate) fn start(reads: Vec<(usize, Target, Option<Range<u64>>, ReadKind)>) -> Self {
         let (sender, receiver) = mpsc::channel();
-        let abandoned = Arc::new(AtomicBool::new(false));
-        let link = Arc::new(Link {
-            sender,
-            abandoned: Arc::clone(&abandoned),
-        });
         let mut waiting = BTreeMap::new();
-        let mut groups: Vec<(Arc<Scheduler>, Vec<_>)> = Vec::new();
+        let mut groups: Vec<(Arc<Scheduler>, Arc<BatchState>)> = Vec::new();
+        let mut reads_of: Vec<Vec<Read>> = Vec::new();
         for (index, (scheduler, object), range, kind) in reads {
-            waiting.insert(index, (object.url.clone(), range.clone()));
-            let read = (index, object, range, kind);
-            match groups.iter_mut().find(|(s, _)| Arc::ptr_eq(s, &scheduler)) {
-                Some((_, reads)) => reads.push(read),
-                None => groups.push((scheduler, vec![read])),
-            }
+            let group = match groups.iter().position(|(s, _)| Arc::ptr_eq(s, &scheduler)) {
+                Some(group) => group,
+                None => {
+                    groups.push((scheduler, Arc::new(BatchState::default())));
+                    reads_of.push(Vec::new());
+                    groups.len() - 1
+                }
+            };
+            waiting.insert(index, (object.url.clone(), range.clone(), group));
+            reads_of[group].push((index, object, range, kind));
         }
-        let mut schedulers = Vec::new();
-        for (scheduler, reads) in groups {
+        for ((scheduler, batch), reads) in groups.iter().zip(reads_of) {
+            let link = Arc::new(Link {
+                sender: sender.clone(),
+                batch: Arc::clone(batch),
+            });
             scheduler.submit(reads, &link);
-            schedulers.push(scheduler);
         }
         Self {
             receiver,
-            abandoned,
+            groups,
             waiting,
             cancelled: false,
-            _schedulers: schedulers,
         }
     }
 
@@ -1049,9 +1238,18 @@ impl Pending {
         }
     }
 
+    /// A message taken from the channel: a read is given, and the point
+    /// data it holds is no longer held by its scheduler (IO-14).
     fn take(&mut self, message: Message) -> Option<(usize, Result<Vec<u8>, Error>)> {
         match message {
-            Message::Read(index, result) => self.waiting.remove(&index).map(|_| (index, result)),
+            Message::Read(index, result, held) => {
+                let (_, _, group) = self.waiting.remove(&index)?;
+                if held > 0 {
+                    let (scheduler, batch) = &self.groups[group];
+                    scheduler.release(batch, held);
+                }
+                Some((index, result))
+            }
             Message::Cancelled => {
                 self.cancelled = true;
                 None
@@ -1060,7 +1258,7 @@ impl Pending {
     }
 
     fn cancelled_read(&mut self) -> Option<(usize, Result<Vec<u8>, Error>)> {
-        let (index, (url, range)) = self.waiting.pop_first()?;
+        let (index, (url, range, _)) = self.waiting.pop_first()?;
         Some((
             index,
             Err(Error::Cancelled {
@@ -1071,8 +1269,12 @@ impl Pending {
     }
 }
 
+/// A batch dropped: its schedulers release what it held, and drop its
+/// reads that have not started.
 impl Drop for Pending {
     fn drop(&mut self) {
-        self.abandoned.store(true, Ordering::Relaxed);
+        for (scheduler, batch) in &self.groups {
+            scheduler.abandon(batch);
+        }
     }
 }

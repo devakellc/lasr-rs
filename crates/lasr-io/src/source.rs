@@ -211,7 +211,10 @@ impl ByteSources {
         }
     }
 
-    /// Opens a location. Nothing is requested yet.
+    /// Opens a location. Nothing is requested yet. Each open makes a new
+    /// source: two opens of one URL are two objects, whose ranges a batch
+    /// never merges with each other and whose lengths are learned apart
+    /// (IO-1, IO-10); the metadata they read is kept once, by URL (IO-11).
     pub fn open(&self, location: &Location) -> Result<Arc<dyn ByteSource>, Error> {
         match location {
             Location::Local(path) => Ok(Arc::new(LocalFile::open(path)?)),
@@ -289,6 +292,20 @@ impl ByteSources {
         {
             scheduler.cancel();
         }
+    }
+
+    /// Counts a read unit of `source` fetched again after the cache of read
+    /// units dropped it (IO-12, IO-13): only that cache knows it did, and
+    /// it says so here when it asks for the unit again. A source that the
+    /// scheduler of these sources does not serve, a local file among them,
+    /// is not counted.
+    pub fn fetched_again(&self, source: &Arc<dyn ByteSource>) {
+        #[cfg(feature = "remote")]
+        if let Some((scheduler, object)) = crate::scheduler::scheduled(source) {
+            scheduler.refetched(&object);
+        }
+        #[cfg(not(feature = "remote"))]
+        let _ = source;
     }
 
     /// The I/O counters of the run so far (IO-13), empty until a remote

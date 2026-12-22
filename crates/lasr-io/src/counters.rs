@@ -12,26 +12,36 @@ pub struct Counts {
     /// HTTP requests sent: every attempt, first or retried, and every
     /// redirect followed. A request may carry several ranges merged into one
     /// (IO-10), and is counted once. An attempt counts when it is made,
-    /// whether or not it reached the server.
+    /// whether or not it reached the server: this can exceed what servers
+    /// saw by the attempts that could not connect and those still on their
+    /// way when the counts are read.
     pub requests: u64,
     /// Bytes of the bodies of answers, counted as each read of a body
     /// returns: the bytes of the object, those of attempts that failed
     /// later, the gaps between merged ranges, and the short pages of error
     /// answers and redirects that are read so that their connection is
-    /// reused. Headers, chunk framing and TLS records are not counted.
+    /// reused. Headers, chunk framing and TLS records are not counted, nor
+    /// a body the client does not read (an answer refused before its body,
+    /// an unused page longer than 64 KiB, whose connection is closed): this
+    /// can be less than what servers sent, by such bodies and by bytes
+    /// still on their way when the counts are read.
     pub bytes: u64,
     /// Attempts made after a transient failure (IO-9): the attempts of each
     /// read beyond its first.
     pub retries: u64,
     /// Throttling answers: 429 and 503 (IO-6).
     pub throttled: u64,
-    /// Reads of point data whose bytes this run had already received once:
-    /// read units fetched again, as when the cache of IO-12 drops them.
+    /// Read units fetched again after the cache of read units dropped them
+    /// (IO-12), as that cache tells with `ByteSources::fetched_again`.
     pub refetched: u64,
     /// The time requests waited in the scheduler without being in flight,
     /// summed over requests: for a place under the limit of requests in
-    /// flight (IO-6), and for the back-off before a retry (IO-9). A wait is
-    /// counted when the attempt it precedes starts.
+    /// flight (IO-6), for the back-off before a retry (IO-9), and while the
+    /// bytes not taken by readers held them back (IO-14). A wait ends when
+    /// the attempt it precedes starts, or when the request is dropped,
+    /// nobody waiting for it any more, or cancelled; the counts also hold
+    /// the waits still going on, up to the moment they are read. This is
+    /// not the time of a request in flight, which the bounds of IO-8 limit.
     pub waiting: Duration,
 }
 

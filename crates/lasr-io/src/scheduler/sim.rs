@@ -23,7 +23,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::core::{Core, Job, Outcome};
+use super::core::{Core, Gate, Job, Outcome};
 use crate::batch::ReadKind;
 use crate::error::Failure;
 use crate::http::RateGuard;
@@ -107,7 +107,7 @@ fn run(
     let mut step = 0;
     while report.done + report.failed < sizes.len() && step * STEP_MS < horizon * 1000 {
         let now = at(step);
-        while let Some(job) = core.start(now, |_| true) {
+        while let Some(job) = core.start(now, |_| Gate::Start) {
             core.sent(&host, ReadKind::Points);
             report.most_attempts = report.most_attempts.max(job.attempts());
             in_flight.push(Attempt {
@@ -160,7 +160,7 @@ fn run(
             report.limits.push(core.limit());
         }
     }
-    report.retries = core.hosts()[&host].points.retries;
+    report.retries = core.hosts_at(at(step))[&host].points.retries;
     report
 }
 

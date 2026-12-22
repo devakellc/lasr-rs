@@ -409,3 +409,58 @@ fn local_files_count_nothing() {
     assert_eq!(batch.count(), 2);
     assert_eq!(sources.counts(), lasr_io::IoCounts::default());
 }
+
+/// On the system clock, the end of an interval is an event of its own: a
+/// limit that grows starts the requests that wait at once, with no other
+/// event (IO-6). Here the bytes of one grant grow the limit at the end of
+/// the interval of 100 ms that holds them, and more requests reach the
+/// server without anything else happening.
+#[test]
+fn the_limit_grows_at_the_end_of_an_interval_without_another_event() {
+    let server = TestServer::start();
+    server.limit_rate();
+    // Nothing else may happen: no read times out while the test waits.
+    let mut settings = quick();
+    settings.scheduler.interval = Duration::from_millis(100);
+    settings.read_timeout = Duration::from_secs(3600);
+    settings.headers_timeout = Duration::from_secs(3600);
+    let sources = sources(settings);
+    let reads: Vec<BatchRead> = (0..40)
+        .map(|i| {
+            let path = format!("/t/{i}");
+            server.put(&path, pattern(10_000));
+            BatchRead::whole(open(&sources, &server.url(&path)), ReadKind::Points)
+        })
+        .collect();
+    let batch = Batch::new(reads);
+    let waiting = |count: usize| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while server.waiting() != count {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{} waiting",
+                server.waiting()
+            );
+            thread::sleep(Duration::from_millis(1));
+        }
+    };
+    waiting(8);
+    server.grant(10, None);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    // 12, or 18 if the bytes fell in two intervals that each grew.
+    while server.waiting() < 12 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the limit did not grow"
+        );
+        thread::sleep(Duration::from_millis(1));
+    }
+
+    // Let every body go, so that the batch ends.
+    let reader = thread::spawn(move || batch.count());
+    while !reader.is_finished() {
+        server.grant(1 << 20, None);
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(reader.join().unwrap(), 40);
+}

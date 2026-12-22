@@ -122,6 +122,15 @@ pub struct SchedulerSettings {
     /// The largest request, in bytes, that merged ranges make (IO-10).
     /// Default 8 MiB. A single range larger than this is asked for alone.
     pub merge_max: u64,
+    /// The bytes of point data received that the scheduler holds for
+    /// readers that have not taken them from their batch, past which no
+    /// request of point data starts (IO-14): requests in flight are not
+    /// stopped, and their known sizes count. Default 512 MiB, the limit of
+    /// IO-14. A batch that holds nothing and has nothing in flight may
+    /// still start one request, so that no reader waits for ever; metadata
+    /// is never held back. The cache of read units of P2a-4 counts bytes
+    /// until they are decoded.
+    pub max_held_bytes: u64,
 }
 
 impl Default for SchedulerSettings {
@@ -138,6 +147,7 @@ impl Default for SchedulerSettings {
             max_backoff: Duration::from_secs(20),
             merge_gap: 64 << 10,
             merge_max: 8 << 20,
+            max_held_bytes: 512 << 20,
         }
     }
 }
