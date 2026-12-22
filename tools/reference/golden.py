@@ -58,8 +58,8 @@ CORPUS = REPO / "tests" / "corpus"
 CELLS = CORPUS / "cells"
 GOLDEN = REPO / "tests" / "golden"
 # Directories of tests/golden that other steps write (grid: grid_cases.py;
-# inputs: inputs.py). This script neither compares nor removes them.
-OTHER_STEPS = ("grid", "inputs")
+# inputs: inputs.py; lax: lax.py). This script neither compares nor removes them.
+OTHER_STEPS = ("grid", "inputs", "lax")
 ROOTS = {"@TESTDATA@": REPO / "tests" / "data", "@DATA@": Path("/data")}
 # Text outputs kept for reference only: a test does not compare them (their
 # required lines are given in tests/golden/README.md).
