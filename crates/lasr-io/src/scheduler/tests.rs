@@ -20,7 +20,7 @@ use super::clock::ManualClock;
 use super::*;
 use crate::batch::{Batch, BatchRead};
 use crate::env::Environment;
-use crate::http::test_server::{Fault, TestServer};
+use crate::http::test_server::{CLOSED_PORT, Fault, TestServer};
 use crate::settings::HttpSettings;
 
 const KIB: usize = 1 << 10;
@@ -592,11 +592,7 @@ fn every_kind_of_failure_through_the_retries() {
         assert_eq!(rig.scheduler.limit(), 8, "{fault:?}");
     }
     let rig = Rig::with_http(&http, Jitter::fixed([1.0]));
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = CLOSED_PORT;
     let url = Url::parse(&format!("http://127.0.0.1:{port}/x")).unwrap();
     let refused = ScheduledObject::new(Arc::clone(&rig.scheduler), url);
     let error = refused.read(0..10).unwrap_err();

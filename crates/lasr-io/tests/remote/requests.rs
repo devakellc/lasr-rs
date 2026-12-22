@@ -3,13 +3,12 @@
 //! the size of answers (IO-15), and the kinds of failure that IO-6, IO-9 and
 //! IO-17 tell apart.
 
-use std::net::TcpListener;
 use std::sync::Arc;
 use std::thread;
 
 use lasr_io::{ByteSource, ByteSources, Environment, Error, Failure, HttpSettings, Location};
 
-use crate::test_server::{Fault, TestServer};
+use crate::test_server::{CLOSED_PORT, Fault, TestServer};
 use crate::{client, object, pattern, within};
 
 /// The length is learned from the first ranged answer, never from a request
@@ -445,11 +444,7 @@ fn failures_are_classified() {
     assert!(missing.is_not_found(), "{missing}");
     assert!(missing.to_string().contains("404 Not Found"), "{missing}");
     // A port where nothing listens.
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = CLOSED_PORT;
     let refused = object(&client, &format!("http://127.0.0.1:{port}/x"))
         .read(0..1)
         .unwrap_err();
@@ -497,11 +492,7 @@ fn no_message_contains_a_query_string() {
         server.faults("/tile.laz", [fault]);
         errors.push(tile.read(100..200).unwrap_err());
     }
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = CLOSED_PORT;
     let refused = format!("http://user:password@127.0.0.1:{port}/x{query}");
     errors.push(object(&client, &refused).read(0..1).unwrap_err());
     for error in &errors {

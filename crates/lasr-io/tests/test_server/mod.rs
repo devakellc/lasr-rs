@@ -46,6 +46,12 @@ const SERVER_PEM: &[u8] = include_bytes!("tls/server.pem");
 const OTHER_NAME_PEM: &[u8] = include_bytes!("tls/other-name.pem");
 const SERVER_KEY: &[u8] = include_bytes!("tls/server-key.pem");
 
+/// A port of 127.0.0.1 where nothing listens, for tests of a host that
+/// refuses connections. A port taken from the system and given back would
+/// not do: the next server to start may get it, of another test or another
+/// run of the tests, and answer. The system never gives this one.
+pub const CLOSED_PORT: u16 = 1;
+
 /// The longest request line or header line read.
 const MAX_LINE: usize = 16 << 10;
 
