@@ -358,8 +358,7 @@ What P1-8 leaves to the packages that build on it:
 - P1-9, second half. `EptInfo::read` reads `ept.json` alone, for its point
   count (IO-44: 0, or not given) before `EptDataset::open`, which needs a tile
   with points. The bounds, count, schema, CRS and kind of the source come from
-  the dataset. A remote `.vpc` file is read whole too:
-  `ByteSources::open_whole` gives it a maximum (OQ-89).
+  the dataset.
 - P1-7. `MissingUnits`, `SkippedUnit` and the warning `UnitSkipped` are IO-17
   for EPT; a COPC file has nodes for tiles and may share them.
 - P2a-3. `EptDataset::nodes_scaled` takes the region of a chunk with its buffer

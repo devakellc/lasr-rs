@@ -44,7 +44,7 @@ impl<'s> Reads<'s> {
         }
         let reads = locations
             .iter()
-            .map(|location| Ok(BatchRead::whole(sources.open_whole(location, most)?, kind)))
+            .map(|location| Ok(BatchRead::whole(sources.open(location)?, kind, most)))
             .collect::<Result<Vec<_>, Error>>()?;
         Ok(Self::Remote(Batch::new(reads)))
     }
@@ -64,10 +64,10 @@ impl Iterator for Reads<'_> {
             } => {
                 let (index, location) = left.next()?;
                 let read = sources
-                    .open_whole(&location, *most)
+                    .open(&location)
                     .and_then(|source| match kind {
-                        ReadKind::Metadata => source.read_metadata(None),
-                        ReadKind::Points => source.read_all(),
+                        ReadKind::Metadata => source.read_all_metadata(*most),
+                        ReadKind::Points => source.read_all(*most),
                     });
                 Some((index, read))
             }

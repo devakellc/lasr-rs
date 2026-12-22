@@ -120,8 +120,8 @@ impl EptInfo {
     /// A file that cannot be read; those of [`parse`](Self::parse).
     pub fn read(sources: &ByteSources, location: &Location) -> Result<Self, Error> {
         let bytes = sources
-            .open_whole(location, MAX_INFO)?
-            .read_metadata(None)?;
+            .open(location)?
+            .read_all_metadata(MAX_INFO)?;
         Self::parse(&bytes).map_err(|fault| {
             let location = location.to_string();
             match fault {
@@ -463,8 +463,8 @@ fn find_probe(
         match step {
             Step::Page(key) => {
                 let read = sources
-                    .open_whole(&policy.locate(EptUnit::Page, key)?, MAX_PAGE)
-                    .and_then(|source| source.read_metadata(None))
+                    .open(&policy.locate(EptUnit::Page, key)?)
+                    .and_then(|source| source.read_all_metadata(MAX_PAGE))
                     .and_then(|bytes| {
                         search
                             .page(key, &bytes)
@@ -484,8 +484,8 @@ fn find_probe(
                 (tried, last) = (tried + 1, Some(node.key));
                 let location = policy.locate(EptUnit::Tile, node.key)?;
                 let opened = sources
-                    .open_whole(&location, MAX_TILE)
-                    .and_then(|source| source.read_all())
+                    .open(&location)
+                    .and_then(|source| source.read_all(MAX_TILE))
                     .and_then(|bytes| {
                         let size = bytes.len() as u64;
                         let source = Arc::new(MemorySource::new(location, bytes));
