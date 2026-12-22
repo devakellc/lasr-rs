@@ -105,7 +105,8 @@ impl Scratch {
 
     /// Writes a file, in directories made as needed, and gives its path.
     fn write(&self, name: &str, bytes: impl AsRef<[u8]>) -> PathBuf {
-        let path = self.0.join(name);
+        // By parts: a path that is shown has the separators of the system.
+        let path = name.split('/').fold(self.0.clone(), |p, part| p.join(part));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, bytes).unwrap();
         path
