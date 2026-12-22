@@ -1587,9 +1587,10 @@ proxy; and URLs with their query string at the trace level of its logs
   accepted and a malformed `datetime` is ignored. Version 1.0.0 and 2.0.0 of
   the pointcloud extension are both read: lasR's `write_vpc` declares the
   second since v0.23 (lasR issue 336). `pc:count` is read as an unsigned
-  64-bit number, as lasR reads it since v0.23 (a 32-bit integer before); a
-  whole number written as `113.0` is read too, a negative or a fractional one
-  is an error.
+  64-bit number, as lasR reads it since v0.23 (a 32-bit integer before). It is
+  read from its digits, exactly: a whole number up to 2^64 − 1 is the same
+  number written as `113`, `113.0` or `1.13e2`, and a negative one, one beyond
+  that range or one with a fraction, however small, is an error.
   - A property that is absent or `null` is not supplied; one that is there
     with a value of another type is an error, which gives the number of the
     feature and quotes nothing of the file, whose hrefs may be signed (IO-4).
