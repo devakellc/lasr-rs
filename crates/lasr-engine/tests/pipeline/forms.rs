@@ -314,6 +314,32 @@ fn forms_that_lasr_reads() {
     assert_eq!(warnings(&commented), [""; 0]);
 }
 
+/// The types of `add_attribute`, those of `LASRaddattribute::set_parameters`.
+#[test]
+fn types_of_attributes() {
+    for (data_type, storage) in [
+        ("uchar", "u8"),
+        ("char", "i8"),
+        ("ushort", "u16"),
+        ("short", "i16"),
+        ("uint", "u32"),
+        ("int", "i32"),
+        ("uint64", "u64"),
+        ("int64", "i64"),
+        ("float", "f32"),
+        ("double", "f64"),
+    ] {
+        let mut stage = json!({"algoname": "add_attribute", "name": "A", "description": "d"});
+        stage["data_type"] = data_type.into();
+        let made = pipeline(&after_reader(stage));
+        let Operation::AddAttribute(attribute) = made.stages()[1].operation() else {
+            panic!()
+        };
+        assert_eq!(attribute.storage().to_string(), storage);
+        assert_eq!(attribute.scaling(), lasr_core::Scaling::IDENTITY);
+    }
+}
+
 /// Values that lasR takes for something else than they say, or passes over
 /// (V140 to V144), and those it refuses as well.
 #[test]
@@ -419,6 +445,10 @@ fn values_that_are_refused() {
         (
             json!({"algoname": "stop_if", "condition": "foo"}),
             "`condition` must be `outside_bbox` or `chunk_id_below`, and is 'foo'",
+        ),
+        (
+            json!({"algoname": "stop_if", "condition": "chunk_id_below", "index": 1e17}),
+            "`index` must be an integer, and is another number",
         ),
         (
             json!({"algoname": "stop_if", "condition": "chunk_id_below"}),
