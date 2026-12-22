@@ -209,10 +209,11 @@ fn catalog(
                 no_effect("chunk", DECLARED);
             }
             made.independent_files = independent.unwrap_or(made.independent_files);
-            // No name of a stage and no filter has a meaning here.
-            for key in ["uid", "output", "filter"] {
-                object.take(key);
-            }
+            // It is no stage of the pipeline: its identifier names nothing.
+            object.text("uid").map_err(refused)?;
+            let output = object.text("output").map_err(refused)?;
+            let filter = object.filter().map_err(refused)?;
+            warnings.unused(&stage, &output.unwrap_or_default(), &filter);
             warnings.unknown(Some(&stage), object);
             made
         }
@@ -279,17 +280,16 @@ fn stage(number: usize, raw: &RawValue, warnings: &mut Warnings) -> Result<Stage
         ))
     })();
     let (uid, output, filter) = common.map_err(|reason: String| refused(reason.into()))?;
-    let without = |key| PipelineWarning::NoEffect {
-        stage: Some(stage_name.clone()),
-        key,
-        reason: "the stage does not use it",
-    };
-    if !output.is_empty() && !operation.takes_output() {
-        warnings.push(without("output"));
-    }
-    if filter.iter().any(|text| !text.is_empty()) && !operation.takes_filter() {
-        warnings.push(without("filter"));
-    }
+    let output_used = operation.takes_output() || output.is_empty();
+    warnings.unused(
+        &stage_name,
+        if output_used { "" } else { &output },
+        if operation.takes_filter() {
+            &[]
+        } else {
+            &filter
+        },
+    );
     warnings.unknown(Some(&stage_name), object);
     let stage = Stage::new(operation, filter, &output).map_err(|error| match error {
         PipelineError::Stage { reason, .. } => refused(reason.into()),
@@ -685,6 +685,20 @@ impl Warnings {
             self.kept.push(warning);
         } else {
             self.omitted += 1;
+        }
+    }
+
+    /// The output and the filter of a stage that uses neither.
+    fn unused(&mut self, stage: &StageName, output: &str, filter: &[String]) {
+        let has_condition = filter.iter().any(|text| !text.is_empty());
+        for (key, is_there) in [("output", !output.is_empty()), ("filter", has_condition)] {
+            if is_there {
+                self.push(PipelineWarning::NoEffect {
+                    stage: Some(stage.clone()),
+                    key,
+                    reason: "the stage does not use it",
+                });
+            }
         }
     }
 

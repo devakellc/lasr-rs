@@ -593,6 +593,11 @@ fn filters_and_outputs_without_effect() {
             "stage 2, 'add_rgb': the key 'foo' is unknown and is ignored",
         ]
     );
+    let keys = json!({"filter": "Z > 1", "output": "", "uid": "a"});
+    assert_eq!(
+        warnings(&cataloged(&keys, json!({}))),
+        ["stage 1, 'build_catalog': the key 'filter' has no effect: the stage does not use it"]
+    );
     let used = json!({"algoname": "rasterize", "res": 1, "method": "max", "filter": "Z > 1"});
     let made = pipeline(&after_reader(used));
     let raster = &made.stages()[1];

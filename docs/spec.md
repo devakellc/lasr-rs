@@ -1773,9 +1773,10 @@ and optional connections to earlier stages by identifier.
   An unknown key of a supported stage produces a warning, and so does an
   unknown key of `processing`; an unknown top-level key is ignored (EN-4). A
   known key that has no effect where it is produces a warning too: a `filter`
-  that holds a condition or an `output` on a stage that uses neither (V144),
-  and the `files`, `buffer` and `chunk` of `processing` when EN-5 takes other
-  values. The warnings on one document are bounded, those left out counted.
+  that holds a condition or an `output` on a stage that uses neither (V144);
+  in `processing`, `files` beside a `build_catalog`, `buffer` and `chunk` when
+  the `build_catalog` gives other values, and `chunk` without one (EN-5). The
+  warnings on one document are bounded, those left out counted.
 - **EN-50.** Documents are also written by hand, and by other programs than
   lasR's builders. What of them is read, beyond the shapes of appendix B:
   - a list of one element may be given as the element alone, and `null` as a

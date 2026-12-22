@@ -248,9 +248,7 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
                 .filter(|w| !matches!(*w, "filter" | "connect" | "keep_attributes"))
                 .filter(|w| !matches!(*w, "outside_bbox" | "chunk_id_below" | "remove_attributes"))
                 .collect();
-            if stage != "build_catalog" {
-                keys.extend(["uid", "output", "filter"]);
-            }
+            keys.extend(["uid", "output", "filter"]);
             for key in keys {
                 let mut one = least(stage);
                 if stage == "stop_if" && key.starts_with(['x', 'y']) {
