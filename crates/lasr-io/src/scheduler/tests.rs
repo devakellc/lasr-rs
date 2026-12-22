@@ -98,13 +98,27 @@ impl Rig {
     }
 
     fn with_http(http: &HttpSettings, jitter: Jitter) -> Self {
-        let server = TestServer::start();
         let clock = ManualClock::new();
+        Self::with_clocks(http, jitter, Clock::Manual(Arc::clone(&clock)), clock)
+    }
+
+    /// On the clock given: with the system's, the rig's own moves nothing.
+    fn with_clock(http: &HttpSettings, jitter: Jitter, clock: Clock) -> Self {
+        Self::with_clocks(http, jitter, clock, ManualClock::new())
+    }
+
+    fn with_clocks(
+        http: &HttpSettings,
+        jitter: Jitter,
+        given: Clock,
+        clock: Arc<ManualClock>,
+    ) -> Self {
+        let server = TestServer::start();
         let client = Arc::new(HttpClient::new(http, &Environment::default()).unwrap());
         let scheduler = Arc::new(Scheduler::with_parts(
             client,
             &http.scheduler,
-            Clock::Manual(Arc::clone(&clock)),
+            given,
             jitter,
         ));
         Self {
@@ -716,6 +730,53 @@ fn a_panic_in_an_attempt_fails_its_request_and_nothing_else() {
     rig.server.grant(1 << 20, None);
     assert_eq!(within(&next).unwrap(), pattern(100, 1)[10..20]);
     assert_eq!(rig.scheduler.limit(), 1);
+}
+
+/// Workers without a request sleep while nothing happens, also while a
+/// request waits for a place and a retry for its time, on the system's
+/// clock: one of them wakes for the next deadline, and none wakes the
+/// others. They once woke each other without end, which on Windows left the
+/// lock to a worker that ended a request only after 0.2 s on average (CI of
+/// pull request 12). The wait here can only miss such a loop on a stopped
+/// machine, never report one that is not there: each worker may still look
+/// a few times for what happened before.
+#[test]
+fn idle_workers_sleep_while_nothing_happens() {
+    let hour = Duration::from_secs(3600);
+    let http = HttpSettings {
+        read_timeout: hour,
+        headers_timeout: hour,
+        scheduler: SchedulerSettings {
+            interval: hour,
+            backoff: hour,
+            max_backoff: hour,
+            ..SchedulerSettings::default()
+        },
+        ..HttpSettings::default()
+    };
+    let rig = Rig::with_clock(&http, Jitter::fixed([1.0]), Clock::System);
+    let paths = rig.objects(12, 100);
+    // Eight requests at once start eight workers. Seven are throttled, wait
+    // an hour for their retry and leave a limit of 1; the last one stalls,
+    // and the four that came after wait for a place.
+    rig.server.faults("/o/0", [Fault::Stall]);
+    for path in &paths[1..8] {
+        rig.server.faults(path, [Fault::Status(503)]);
+    }
+    let reads = rig.read_all(&paths);
+    let settled = || {
+        rig.scheduler.in_flight() == 1
+            && rig.scheduler.deadlines().len() == 7
+            && rig.scheduler.waiting() == 11
+    };
+    wait_for("one request in flight, seven retries waiting", settled);
+    let before = rig.scheduler.shared.looks.load(Ordering::Relaxed);
+    thread::sleep(Duration::from_millis(200));
+    let looks = rig.scheduler.shared.looks.load(Ordering::Relaxed) - before;
+    assert!(settled());
+    assert!(looks <= 40, "idle workers looked {looks} times in 0.2 s");
+    rig.scheduler.cancel();
+    assert!(within(&reads).iter().all(Result::is_err));
 }
 
 /// The point data that readers have not taken is bounded (IO-14): with a

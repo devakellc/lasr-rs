@@ -43,8 +43,11 @@
 //! attempt with the client, blocking, and hands its outcome to `core`,
 //! which retries it later or ends it. Workers are started as jobs are
 //! handed out, up to the ceiling of IO-6, and wait on a condition variable
-//! for a job or for the end of a back-off. The caller of a batch waits on a
-//! channel for its results.
+//! for a job. One of those that wait, no more, watches the clock: it wakes
+//! at the end of the next back-off or interval. An event wakes as many
+//! workers as it hands out jobs, and one more when the watch must be taken
+//! or its time brought forward; a worker that finds nothing to do wakes no
+//! other. The caller of a batch waits on a channel for its results.
 //!
 //! The rate of IO-6 is measured on the bytes of bodies as each read of a
 //! body returns, which the client tells as the call runs ([`Observer`]).
@@ -84,6 +87,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::thread;
+use std::time::Instant;
 
 use self::clock::{Clock, Listener};
 use self::core::{Core, Gate, Job as Queued, Outcome};
@@ -357,6 +361,10 @@ struct Shared {
     /// the tests of what a panic does (EN-43).
     #[cfg(test)]
     panic_on: Mutex<Option<String>>,
+    /// How often an idle worker looked at the state, for the test that they
+    /// sleep while nothing happens.
+    #[cfg(test)]
+    looks: AtomicU64,
 }
 
 struct State {
@@ -367,6 +375,8 @@ struct State {
     /// Worker threads, and those of them not making a request.
     workers: usize,
     idle: usize,
+    /// When the worker that watches the clock wakes; `None` when none does.
+    watch: Option<Instant>,
     cache: Cache,
     /// The bytes of bodies received, per host and kind (IO-13), counted by
     /// the observers of the calls without the lock of the state.
@@ -437,6 +447,7 @@ impl Scheduler {
                 jitter,
                 workers: 0,
                 idle: 0,
+                watch: None,
                 cache: Cache::default(),
                 received: HashMap::new(),
                 held: 0,
@@ -449,6 +460,8 @@ impl Scheduler {
             arrived: AtomicU64::new(0),
             #[cfg(test)]
             panic_on: Mutex::new(None),
+            #[cfg(test)]
+            looks: AtomicU64::new(0),
         });
         let listener: Weak<dyn Listener> = Arc::downgrade(&shared) as Weak<dyn Listener>;
         clock.listen(listener);
@@ -646,7 +659,7 @@ impl Scheduler {
     }
 
     /// The ends of the waits of the retries, in order.
-    fn deadlines(&self) -> Vec<std::time::Instant> {
+    fn deadlines(&self) -> Vec<Instant> {
         self.shared.lock().core.deadlines()
     }
 
@@ -784,6 +797,13 @@ impl State {
         }
     }
 
+    /// The time that a worker must watch for: the next event of `core`,
+    /// when no worker wakes by then.
+    fn unwatched(&self) -> Option<Instant> {
+        let next = self.core.next_wake()?;
+        self.watch.is_none_or(|watch| next < watch).then_some(next)
+    }
+
     /// A job is no longer in flight.
     fn ended(&mut self, job: &Queued<Job>) {
         if let Some(batch) = &job.data.batch {
@@ -881,7 +901,11 @@ impl Shared {
                 }
             }
         }
-        self.wake.notify_all();
+        // As many as have something to do: workers that woke each other for
+        // nothing would keep the lock from those that end a request.
+        for _ in 0..state.handoff.len() + usize::from(state.unwatched().is_some()) {
+            self.wake.notify_one();
+        }
     }
 
     /// Moves the bytes received since the last event into the interval of
@@ -1058,7 +1082,8 @@ impl Listener for Shared {
 
 /// The loop of a worker thread: take a job handed out, make one attempt,
 /// hand over its outcome; else look at the clock for retries that are due,
-/// and wait.
+/// and wait, until the next event of `core` when no other worker watches for
+/// it.
 fn work(shared: &Arc<Shared>) {
     let mut state = shared.lock();
     loop {
@@ -1067,6 +1092,10 @@ fn work(shared: &Arc<Shared>) {
         }
         if let Some(job) = state.handoff.pop_front() {
             state.idle -= 1;
+            // This worker may have been the one that watches the clock.
+            if state.unwatched().is_some() {
+                shared.wake.notify_one();
+            }
             drop(state);
             let result = shared.attempt_caught(&job);
             state = shared.lock();
@@ -1074,11 +1103,17 @@ fn work(shared: &Arc<Shared>) {
             shared.finish(&mut state, job, result);
             continue;
         }
+        #[cfg(test)]
+        shared.looks.fetch_add(1, Ordering::Relaxed);
         shared.dispatch(&mut state);
         if !state.handoff.is_empty() {
             continue;
         }
-        state = match shared.clock.timeout(state.core.next_wake()) {
+        let watched = state.unwatched();
+        if watched.is_some() {
+            state.watch = watched;
+        }
+        state = match shared.clock.timeout(watched) {
             Some(timeout) => {
                 shared
                     .wake
@@ -1091,6 +1126,10 @@ fn work(shared: &Arc<Shared>) {
                 .wait(state)
                 .unwrap_or_else(PoisonError::into_inner),
         };
+        // Unless another worker has taken the watch for an earlier time.
+        if watched.is_some() && state.watch == watched {
+            state.watch = None;
+        }
     }
     state.workers -= 1;
     state.idle -= 1;
