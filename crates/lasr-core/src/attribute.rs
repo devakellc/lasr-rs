@@ -236,9 +236,9 @@ impl Attribute {
     }
 
     /// The attribute carried under another name, `name`: an extra-bytes
-    /// attribute named as an alias of a canonical attribute (DM-3, D120). It
-    /// keeps the name it has in its file, under which a writer writes it
-    /// back ([`name_in_file`](Self::name_in_file)).
+    /// attribute whose own cannot be used, being that of a canonical attribute
+    /// or of one read before it, an alias, or none (DM-3, D34, D120). It keeps
+    /// the name it has in its file ([`name_in_file`](Self::name_in_file)).
     pub fn carried_as(self, name: impl Into<Cow<'static, str>>) -> Self {
         let own = self.name_in_file.unwrap_or(self.name);
         Self {
@@ -270,10 +270,14 @@ impl Attribute {
         &self.name
     }
 
-    /// The name of the attribute in a file: its name, or the one it was read
-    /// under when it is [carried under another](Self::carried_as). An
-    /// attribute of opaque bytes with a descriptor is written with that
-    /// descriptor, which holds its name.
+    /// The name of the attribute in its file: its name, or its own when it is
+    /// [carried under another](Self::carried_as), empty for a descriptor
+    /// without name. A writer gives a typed attribute this name, and the
+    /// attributes of several files are matched by it (D125). An attribute of
+    /// opaque bytes with a descriptor is written with that descriptor, which
+    /// holds the same name. Bytes that no descriptor covers have none: this
+    /// is then the generated one, and there is no
+    /// [`descriptor`](Self::descriptor).
     pub fn name_in_file(&self) -> &str {
         self.name_in_file.as_ref().unwrap_or(&self.name)
     }

@@ -8,6 +8,8 @@
 -keep_intensity_above 200
 -keep_point_source 0 1 2
 -drop_point_source 3
+-drop_z_below -inf -drop_z_above .5e1
+-keep_class 1 -keep_first -keep_class 1
 -keep_every_nth 2
 -depth 3
 head 5

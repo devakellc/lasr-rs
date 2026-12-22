@@ -38,7 +38,12 @@
 //! warning, but keeps its type and its values (D120): an alias then always
 //! means the canonical attribute, and conditions and metrics reach the values
 //! under the name given. It keeps its own name for a writer, as those carried
-//! as opaque bytes keep theirs in their descriptor.
+//! as opaque bytes keep theirs in their descriptor. Two attributes of one
+//! alias both keep their values (D127).
+//!
+//! A generated name is none that a descriptor of the file has, whether it
+//! stands before or after, so that it never takes the name of an attribute
+//! that has one.
 
 use std::collections::HashSet;
 use std::num::NonZeroU16;
@@ -49,7 +54,7 @@ use lasr_core::attribute::{
 };
 
 use super::format::Decode;
-use crate::warning::{Collector, WarningKind};
+use crate::warning::{AliasRenamed, Collector, WarningKind};
 
 /// The bytes of one descriptor.
 pub(crate) const DESCRIPTOR_SIZE: usize = EXTRA_BYTES_DESCRIPTOR;
@@ -128,6 +133,16 @@ pub(crate) fn layout(
     let is_taken = |name: &str, names: &HashSet<String>| {
         name.is_empty() || taken(name) || names.contains(name)
     };
+    // The names of the file itself, which no generated name takes. A name in
+    // a descriptor has at most 32 bytes, which bounds the underscores tried.
+    let own: HashSet<String> = records
+        .iter()
+        .flat_map(|record| record.as_chunks::<DESCRIPTOR_SIZE>().0)
+        .map(|d| text(&d[4..36]))
+        .filter(|name| name.starts_with(GENERATED))
+        .collect();
+    let is_used = |name: &str, names: &HashSet<String>| own.contains(name) || is_taken(name, names);
+    let mut aliases: Vec<AliasRenamed> = Vec::new();
     // The descriptors follow one another from the first extra byte:
     // `described` is the end of the bytes they describe, whether the records
     // hold them or not, and `covered` the end of those held whole.
@@ -176,8 +191,8 @@ pub(crate) fn layout(
                 // that are not there are nothing to carry.
                 match typed.filter(|_| !is_taken(&name, &names)) {
                     Some(attribute) if zero.len() < MAX_ZERO_ATTRIBUTES => {
-                        let (attribute, name) = unaliased(attribute, name, warnings, &|| {
-                            fallback(at, &names, &is_taken)
+                        let (attribute, name) = unaliased(attribute, name, &mut aliases, &|| {
+                            fallback(at, &names, &is_used)
                         });
                         names.insert(name.clone());
                         zero.push(name);
@@ -198,8 +213,8 @@ pub(crate) fn layout(
             covered = described;
             let offset = start + at;
             if let Some(attribute) = typed.filter(|_| !is_taken(&name, &names)) {
-                let (attribute, name) = unaliased(attribute, name, warnings, &|| {
-                    fallback(at, &names, &is_taken)
+                let (attribute, name) = unaliased(attribute, name, &mut aliases, &|| {
+                    fallback(at, &names, &is_used)
                 });
                 out.push(ExtraAttribute {
                     decode: typed_decode(attribute.storage(), offset),
@@ -209,25 +224,34 @@ pub(crate) fn layout(
                 continue;
             }
             let carried = if let Some(canonical) = canonical_of_alias(&name) {
-                // Opaque bytes: their descriptor keeps the name.
-                let carried = fallback(at, &names, &is_taken);
-                warnings.push(aliased(name, &carried, canonical));
-                carried
+                let carried_as = fallback(at, &names, &is_used);
+                aliases.push(AliasRenamed {
+                    name: name.clone(),
+                    carried_as: carried_as.clone(),
+                    canonical,
+                });
+                carried_as
             } else if is_taken(&name, &names) {
-                let carried = fallback(at, &names, &is_taken);
+                let carried = fallback(at, &names, &is_used);
                 warnings.push(WarningKind::ExtraBytesRenamed {
-                    name,
+                    name: name.clone(),
                     carried_as: carried.clone(),
                 });
                 carried
             } else {
-                name
+                name.clone()
             };
-            if let Some(e) = opaque(&carried, offset, size, Some(d), text(&d[160..192])) {
+            if let Some(mut e) = opaque(&name, offset, size, Some(d), text(&d[160..192])) {
+                if carried != name {
+                    e.attribute = e.attribute.carried_as(carried.clone());
+                }
                 names.insert(carried);
                 out.push(e);
             }
         }
+    }
+    if !aliases.is_empty() {
+        warnings.push(WarningKind::ExtraBytesAliases { renamed: aliases });
     }
     if !zero.is_empty() || dropped_count > 0 {
         warnings.push(WarningKind::ExtraBytesUnbacked {
@@ -239,7 +263,7 @@ pub(crate) fn layout(
         });
     }
     if covered < held {
-        let name = fallback(covered, &names, &is_taken);
+        let name = fallback(covered, &names, &is_used);
         out.extend(opaque(
             &name,
             start + covered,
@@ -252,40 +276,38 @@ pub(crate) fn layout(
 }
 
 /// A typed attribute and the name it is read under: its own, or `free()`,
-/// with a warning, when its own is an alias (D120). An alias is no reserved
+/// noted in `aliases`, when its own is an alias (D120). An alias is no reserved
 /// name and no attribute is ever read under one, so it is never taken: two
 /// attributes of one alias both keep their values.
 fn unaliased(
     attribute: Attribute,
     name: String,
-    warnings: &mut Collector,
+    aliases: &mut Vec<AliasRenamed>,
     free: &dyn Fn() -> String,
 ) -> (Attribute, String) {
     let Some(canonical) = canonical_of_alias(&name) else {
         return (attribute, name);
     };
-    let carried = free();
-    warnings.push(aliased(name, &carried, canonical));
-    (attribute.carried_as(carried.clone()), carried)
+    let carried_as = free();
+    aliases.push(AliasRenamed {
+        name,
+        carried_as: carried_as.clone(),
+        canonical,
+    });
+    (attribute.carried_as(carried_as.clone()), carried_as)
 }
 
-/// The warning of an attribute named as an alias of `canonical` (D120).
-fn aliased(name: String, carried_as: &str, canonical: &'static str) -> WarningKind {
-    WarningKind::ExtraBytesAlias {
-        name,
-        carried_as: carried_as.to_owned(),
-        canonical,
-    }
-}
+/// How a generated name starts.
+const GENERATED: &str = "extrabytes_";
 
 /// `extrabytes_<at>`, made unique with underscores.
 fn fallback(
     at: usize,
     names: &HashSet<String>,
-    is_taken: &dyn Fn(&str, &HashSet<String>) -> bool,
+    is_used: &dyn Fn(&str, &HashSet<String>) -> bool,
 ) -> String {
-    let mut name = format!("extrabytes_{at}");
-    while is_taken(&name, names) {
+    let mut name = format!("{GENERATED}{at}");
+    while is_used(&name, names) {
         name.push('_');
     }
     name
@@ -618,12 +640,13 @@ mod tests {
         assert_eq!(z.name_in_file(), "z");
         assert_eq!(l[5].attribute.name_in_file(), "Red");
         assert_eq!(l[2].attribute.descriptor().unwrap()[..], d[384..576]);
+        assert_eq!(l[2].attribute.name_in_file(), "intensity");
         assert_eq!(l[4].attribute.name_in_file(), "extrabytes_12");
         assert!(
             l.iter()
                 .all(|e| canonical_of_alias(e.attribute.name()).is_none())
         );
-        let alias = |name: &str, carried: &str, canonical| WarningKind::ExtraBytesAlias {
+        let alias = |name: &str, carried: &str, canonical| AliasRenamed {
             name: name.into(),
             carried_as: carried.into(),
             canonical,
@@ -631,15 +654,22 @@ mod tests {
         assert_eq!(
             kinds(warnings),
             [
-                alias("z", "extrabytes_0", "Z"),
-                alias("z", "extrabytes_4", "Z"),
-                alias("intensity", "extrabytes_6", "Intensity"),
                 WarningKind::ExtraBytesScaling {
                     name: "class".into(),
                     scale: 0f64.to_bits(),
                     offset: 0f64.to_bits()
                 },
-                alias("class", "extrabytes_9", "Classification"),
+                // Every one, whatever their number.
+                WarningKind::ExtraBytesAliases {
+                    renamed: vec![
+                        alias("z", "extrabytes_0", "Z"),
+                        alias("z", "extrabytes_4", "Z"),
+                        alias("intensity", "extrabytes_6", "Intensity"),
+                        alias("class", "extrabytes_9", "Classification"),
+                        alias("Red", "extrabytes_12_", "R"),
+                        alias("nir", "extrabytes_13", "NIR"),
+                    ]
+                },
                 WarningKind::ExtraBytesUnbacked {
                     described: 21,
                     held: 14,
@@ -647,12 +677,48 @@ mod tests {
                     dropped: vec![],
                     dropped_count: 0,
                 },
-                WarningKind::Omitted {
-                    kind: "ExtraBytesAlias",
-                    count: 2
-                },
             ]
         );
+    }
+
+    /// A generated name displaces no attribute that the file names so,
+    /// before or after, whoever takes the generated one: an alias, a name of
+    /// LAS, no name, or bytes that no descriptor covers.
+    #[test]
+    fn generated_names_give_way_to_those_of_the_file() {
+        for first in ["z", "Intensity", ""] {
+            let mut d = descriptor(1, 0, first, 0.0, 0.0);
+            d.extend(descriptor(3, 0, "extrabytes_0", 0.0, 0.0));
+            d.extend(descriptor(1, 0, "extrabytes_0_", 0.0, 0.0));
+            d.extend(descriptor(1, 0, "extrabytes_5", 0.0, 0.0));
+            let mut warnings = Collector::default();
+            let whole = layout(&[&d], 20, 7, &|n| n == "Intensity", &mut warnings);
+            let l = names(&whole);
+            assert_eq!(l[0].0, "extrabytes_0__", "{first}");
+            assert_eq!(
+                l[1..4],
+                [
+                    ("extrabytes_0", Decode::U16(21)),
+                    ("extrabytes_0_", Decode::U8(23)),
+                    ("extrabytes_5", Decode::U8(24)),
+                ]
+            );
+            assert_eq!(l[4].0, "extrabytes_5_");
+            assert_eq!(whole[0].attribute.name_in_file(), first);
+            assert_eq!(kinds(warnings).len(), 1);
+        }
+    }
+
+    /// Names are compared exactly: these are none of lasR's.
+    #[test]
+    fn names_near_an_alias_are_kept() {
+        for name in ["INTENSITY", "Class", "Z ", "zz", "Nir", "Time"] {
+            let mut warnings = Collector::default();
+            let d = descriptor(1, 0, name, 0.0, 0.0);
+            let l = layout(&[&d], 20, 1, &|_| false, &mut warnings);
+            assert_eq!(names(&l), [(name, Decode::U8(20))]);
+            assert!(kinds(warnings).is_empty());
+        }
     }
 
     /// Many descriptors make a layout in time linear in their number, and

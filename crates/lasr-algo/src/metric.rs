@@ -14,7 +14,7 @@
 //!
 //! A value that is not a number, which an attribute stored as a float may
 //! hold, is passed over by `max`, `min`, `mode` and `above`, as in lasR, and
-//! makes the other functions but `count` give one (OQ-81).
+//! makes the other functions but `count` give one (V156).
 
 use std::fmt;
 
@@ -85,7 +85,7 @@ impl Metric {
     /// The name is split at its last underscore, since no function holds
     /// one, so that an attribute whose name does can be used; lasR splits it
     /// at the first, and ignores the text after the number of `p` and
-    /// `above` (V150, OQ-23).
+    /// `above` (V150, D123).
     ///
     /// # Errors
     ///
@@ -313,8 +313,7 @@ impl Sample {
     /// No-data under two values and when they are all equal.
     fn moment(&mut self, power: impl Fn(f64, f64) -> (f64, f64)) -> f32 {
         let first = self.values[0];
-        // Under two values, they are all equal.
-        if self.values.iter().all(|&x| x == first) {
+        if self.values.len() < 2 || self.values.iter().all(|&x| x == first) {
             return NODATA;
         }
         let n = self.values.len() as f64;
@@ -569,7 +568,7 @@ mod tests {
         assert_eq!(sample.evaluate(Function::Above(1.0)), Some(1.0 / n as f32));
     }
 
-    /// OQ-81. lasR gives the same but for the functions that sort, where
+    /// V156. lasR gives the same but for the functions that sort, where
     /// what it gives depends on where the value stands.
     #[test]
     fn values_that_are_not_numbers() {
@@ -590,6 +589,11 @@ mod tests {
         }
         for function in ["max", "min", "mode"] {
             assert!(of(function, &[f64::NAN]).is_nan(), "{function}");
+        }
+        // One value is under two, whatever it is, as in lasR.
+        for function in ["sd", "skew", "kurt", "cv"] {
+            assert_eq!(of(function, &[f64::NAN]), NODATA, "{function}");
+            assert!(of(function, &[f64::NAN; 2]).is_nan(), "{function}");
         }
     }
 

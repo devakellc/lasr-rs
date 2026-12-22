@@ -5,8 +5,13 @@
 //! The property is that nothing panics, hangs or allocates out of
 //! proportion to the input; that an error is one short line; that what is
 //! read, written back as text, reads the same; and that a filter keeps, and
-//! a metric gives, on whole columns what the texts say of each point, worked
-//! out here one point at a time and otherwise than in the product.
+//! a metric gives, on whole columns what the texts of the input say of each
+//! point. That is worked out here from the input itself, one point at a time
+//! and with nothing of `lasr-algo`: how conditions, flags and names are cut,
+//! which attribute an alias names, how flags combine, and what each keeps
+//! ([`kept_by`], [`given_by`]). Two readings of one text that agree are not
+//! the reference; the golden files are (`crates/lasr-engine/tests/points`).
+//! Inputs longer than [`COMPARED`] are not compared, for time.
 //!
 //! This file is the body of the targets `filter_parse` and `metric_parse` of
 //! the fuzz package, and it is compiled into the tests of `lasr-algo` on
@@ -50,6 +55,9 @@ const REST: Budget = Budget {
     fixed: 16 << 10,
 };
 
+/// The longest input whose results are compared with those worked out here.
+const COMPARED: usize = 4 << 10;
+
 /// The points that filters and metrics are evaluated on: two words of a mask
 /// and a little.
 const POINTS: usize = 130;
@@ -82,46 +90,34 @@ fn cloud() -> &'static PointCloud {
         for flag in Flag::ALL {
             schema.add_flag(flag).expect("a new name");
         }
-        // A sequence without pattern.
+        // A sequence without pattern, of few values, so that the numbers of an
+        // input often are at the bound of what a point holds.
         let n = |i: usize, most: usize| (i * 7919 + 13) % most;
         let all = 0..POINTS;
+        let i32s = |of: &dyn Fn(usize) -> i32| all.clone().map(of).collect::<Vec<_>>();
+        let u16s = |of: &dyn Fn(usize) -> u16| all.clone().map(of).collect::<Vec<_>>();
+        let u8s = |of: &dyn Fn(usize) -> u8| all.clone().map(of).collect::<Vec<_>>();
         let columns = vec![
+            i32s(&|i| 100 * n(i, 50) as i32).into(),
+            i32s(&|i| 100 * n(i, 7) as i32).into(),
+            // -2 to 7.5 by halves.
+            i32s(&|i| 50 * n(i, 20) as i32 - 200).into(),
+            u16s(&|i| if i % 5 == 0 { 65_535 } else { n(i, 12) as u16 }).into(),
+            u8s(&|i| n(i, 6) as u8).into(),
+            u8s(&|i| n(i, 5) as u8).into(),
+            u8s(&|i| if i % 7 == 0 { 40 } else { n(i, 9) as u8 }).into(),
+            // -3 to 3 degrees by halves, and the angles of one step to 11.
             all.clone()
-                .map(|i| n(i, 5000) as i32)
-                .collect::<Vec<_>>()
+                .map(|i| {
+                    if i % 3 == 0 {
+                        n(i / 3, 12) as i16
+                    } else {
+                        83 * (n(i, 13) as i16 - 6)
+                    }
+                })
+                .collect::<Vec<i16>>()
                 .into(),
-            all.clone()
-                .map(|i| n(i, 700) as i32)
-                .collect::<Vec<_>>()
-                .into(),
-            all.clone()
-                .map(|i| n(i, 900) as i32 - 100)
-                .collect::<Vec<_>>()
-                .into(),
-            all.clone()
-                .map(|i| n(i, 65_536) as u16)
-                .collect::<Vec<_>>()
-                .into(),
-            all.clone()
-                .map(|i| n(i, 6) as u8)
-                .collect::<Vec<_>>()
-                .into(),
-            all.clone()
-                .map(|i| n(i, 5) as u8)
-                .collect::<Vec<_>>()
-                .into(),
-            all.clone()
-                .map(|i| n(i, 41) as u8)
-                .collect::<Vec<_>>()
-                .into(),
-            all.clone()
-                .map(|i| n(i, 6000) as i16 - 3000)
-                .collect::<Vec<_>>()
-                .into(),
-            all.clone()
-                .map(|i| n(i, 4) as u16)
-                .collect::<Vec<_>>()
-                .into(),
+            u16s(&|i| n(i, 4) as u16).into(),
             all.clone()
                 .map(|i| {
                     if i % 9 == 0 {
@@ -138,16 +134,43 @@ fn cloud() -> &'static PointCloud {
     })
 }
 
-/// The values of an attribute as a text names it, `|name|` or `name`, exact.
+/// The canonical attribute that lasR gives an alias to (appendix A), for the
+/// attributes of [`cloud`]; the others are not there under any name.
+fn attribute(name: &str) -> &str {
+    match name {
+        "x" => "X",
+        "y" => "Y",
+        "z" => "Z",
+        "i" | "intensity" => "Intensity",
+        "r" | "return" | "Return" | "return_number" => "ReturnNumber",
+        "n" | "NumberReturns" | "numberofreturns" => "NumberOfReturns",
+        "c" | "class" | "classification" => "Classification",
+        "s" | "synthetic" | "Synthetic_flag" => "Synthetic",
+        "k" | "keypoint" | "Keypoint_flag" => "Keypoint",
+        "w" | "Withheld_flag" => "Withheld",
+        "o" | "overlap" | "Overlap_flag" => "Overlap",
+        "p" | "psid" | "point_source" | "point_source_id" | "pointsourceid" => "PointSourceID",
+        "e" | "edgeofflightline" => "EdgeOfFlightline",
+        "d" | "scandirectionflag" => "ScanDirectionFlag",
+        "a" | "angle" | "Angle" | "ScanAngleRank" | "scananglerank" | "scan_angle" => "ScanAngle",
+        other => other,
+    }
+}
+
+/// The values of an attribute as an input names it, `|name|` or `name`: 0
+/// everywhere for one that is not there.
 fn values(operand: &str) -> Vec<f64> {
-    let inner = operand
-        .strip_prefix('|')
-        .and_then(|inner| inner.strip_suffix('|'));
+    let is_absolute = operand.len() > 1 && operand.starts_with('|') && operand.ends_with('|');
+    let name = if is_absolute {
+        &operand[1..operand.len() - 1]
+    } else {
+        operand
+    };
     let mut values = vec![0.0; POINTS];
-    if let Some(id) = cloud().schema().find(inner.unwrap_or(operand)) {
+    if let Some(id) = cloud().schema().find(attribute(name)) {
         cloud().read_f64(id, 0, &mut values).expect("a number");
     }
-    if inner.is_some() {
+    if is_absolute {
         values.iter_mut().for_each(|v| *v = v.abs());
     }
     values
@@ -186,8 +209,10 @@ pub fn filter(data: &[u8], meter: Meter) -> bool {
             return false;
         }
     };
+    // The points are records from here on of their source.
+    let first = len as u64 % 7;
     let masks = REST.run(meter, "evaluating", len, || {
-        let mut mask = reader.evaluate(cloud(), 0);
+        let mut mask = reader.evaluate(cloud(), first);
         let before = mask.clone();
         reader.start_head().take(&mut mask);
         (before, mask)
@@ -202,6 +227,15 @@ pub fn filter(data: &[u8], meter: Meter) -> bool {
     });
     assert!(masks.1.iter().eq(masks.0.iter().take(head)), "head n");
 
+    if len <= COMPARED {
+        let expected = kept_by(&texts, first);
+        assert_eq!(
+            masks.0,
+            Mask::from_fn(POINTS, |i| expected[i]),
+            "the points kept"
+        );
+    }
+
     let texts = reader.texts();
     assert_eq!(
         ReaderFilter::parse(&texts).as_ref(),
@@ -212,26 +246,149 @@ pub fn filter(data: &[u8], meter: Meter) -> bool {
         assert_eq!(stage.texts(), texts);
         assert_eq!(stage.evaluate(cloud()), masks.0);
     }
-    // The conditions of the text written back, one point at a time.
-    let conditions: Vec<_> = texts
-        .iter()
-        .filter(|t| !t.starts_with('-') && !t.starts_with("head "))
-        .collect();
-    if reader.is_empty() {
-        assert_eq!(masks.0.count(), POINTS);
-    } else if stage.is_ok() && conditions.len() <= 20 {
-        let mut expected = [true; POINTS];
-        for condition in conditions {
-            for (kept, keep) in expected.iter_mut().zip(meets(condition)) {
-                *kept &= keep;
-            }
-        }
-        assert_eq!(masks.0, Mask::from_fn(POINTS, |i| expected[i]), "{texts:?}");
-    }
     true
 }
 
-/// The points that meet a condition written as `StageFilter::texts` does.
+/// The points that the texts of a filter keep, `head n` left out. The product
+/// takes the texts: what is wrong in them is not looked for.
+fn kept_by(texts: &[&str], first: u64) -> [bool; POINTS] {
+    let mut kept = [true; POINTS];
+    let mut and = |keep: &dyn Fn(usize) -> bool| {
+        for (i, kept) in kept.iter_mut().enumerate() {
+            *kept &= keep(i);
+        }
+    };
+    // Each flag with its arguments, those of all the texts one after another.
+    let mut flags: Vec<(&str, Vec<&str>)> = Vec::new();
+    for text in texts {
+        let mut words = text.split_ascii_whitespace();
+        match words.next() {
+            None | Some("head") => {}
+            Some(word) if word.starts_with('-') => {
+                for word in text.split_ascii_whitespace() {
+                    let letters = word.trim_start_matches('-');
+                    let is_flag = letters != word
+                        && letters.starts_with(|c: char| c.is_ascii_alphabetic())
+                        && !["inf", "infinity"].contains(&&*letters.to_ascii_lowercase());
+                    if is_flag {
+                        flags.push((word, Vec::new()));
+                    } else {
+                        flags.last_mut().expect("a flag").1.push(word);
+                    }
+                }
+            }
+            Some(_) => {
+                let met = meets(text);
+                and(&|i| met[i]);
+            }
+        }
+    }
+    flags.retain(|(flag, _)| *flag != "-depth");
+    // One of these after another of the same adds to it.
+    let mut joined: Vec<(&str, Vec<&str>)> = Vec::new();
+    for (flag, arguments) in flags {
+        match joined.last_mut() {
+            Some((last, all))
+                if *last == flag && ["-keep_class", "-keep_return"].contains(&flag) =>
+            {
+                all.extend(arguments);
+            }
+            _ => joined.push((flag, arguments)),
+        }
+    }
+    for (flag, arguments) in joined {
+        let numbers: Vec<f64> = arguments.iter().map(|n| number(n)).collect();
+        let is_one_of = |name: &str| {
+            let values = values(name);
+            values
+                .iter()
+                .map(|v| numbers.contains(v))
+                .collect::<Vec<_>>()
+        };
+        let value = |name: &str| values(name);
+        match flag {
+            "-keep_first" => {
+                let r = value("ReturnNumber");
+                and(&|i| r[i] == 0.0 || r[i] == 1.0);
+            }
+            "-keep_last" => {
+                let (r, n) = (value("ReturnNumber"), value("NumberOfReturns"));
+                and(&|i| r[i] == n[i] || r[i] > n[i]);
+            }
+            "-keep_single" => {
+                let n = value("NumberOfReturns");
+                and(&|i| n[i] == 1.0);
+            }
+            "-keep_class" | "-keep_return" | "-keep_point_source" | "-drop_class"
+            | "-drop_return" | "-drop_point_source" => {
+                let found = is_one_of(match &flag[5..] {
+                    "_class" => "Classification",
+                    "_return" => "ReturnNumber",
+                    _ => "PointSourceID",
+                });
+                and(&|i| found[i] == flag.starts_with("-keep"));
+            }
+            "-keep_z" => {
+                let z = value("Z");
+                and(&|i| numbers[0] <= z[i] && z[i] < numbers[1]);
+            }
+            "-drop_z_below" => {
+                let z = value("Z");
+                and(&|i| numbers[0] <= z[i]);
+            }
+            "-drop_z_above" => {
+                let z = value("Z");
+                and(&|i| numbers[0] > z[i]);
+            }
+            "-drop_withheld" | "-drop_overlap" => {
+                let is_withheld = flag == "-drop_withheld";
+                let set = value(if is_withheld { "Withheld" } else { "Overlap" });
+                and(&|i| set[i] == 0.0);
+            }
+            "-keep_scan_angle" => {
+                let angle = value("ScanAngle");
+                let bounds: Vec<f32> = arguments.iter().map(|n| n.parse().expect("f32")).collect();
+                let (low, high) = (bounds[0].min(bounds[1]), bounds[0].max(bounds[1]));
+                and(&|i| {
+                    let steps = (angle[i] / 0.006).round() as f32;
+                    (low..=high).contains(&(0.006f32 * steps))
+                });
+            }
+            "-keep_intensity" => {
+                let v = value("Intensity");
+                and(&|i| numbers[0] <= v[i] && v[i] <= numbers[1]);
+            }
+            "-keep_intensity_above" => {
+                let v = value("Intensity");
+                and(&|i| numbers[0] < v[i]);
+            }
+            "-keep_every_nth" => {
+                // Counting, as the flag is worded.
+                let nth = numbers[0] as u64;
+                let mut count = first % nth;
+                let mut every = [false; POINTS];
+                for every in &mut every {
+                    count += 1;
+                    if count == nth {
+                        *every = true;
+                        count = 0;
+                    }
+                }
+                and(&|i| every[i]);
+            }
+            other => panic!("the product takes the flag {other}"),
+        }
+    }
+    kept
+}
+
+/// A number of an input that the product took.
+fn number(text: &str) -> f64 {
+    text.parse()
+        .unwrap_or_else(|_| panic!("the product takes the number {text}"))
+}
+
+/// The points that meet a condition, from its text.
 fn meets(condition: &str) -> Vec<bool> {
     // In the order of FX-1.
     let operators = [
@@ -251,26 +408,25 @@ fn meets(condition: &str) -> Vec<bool> {
         .find_map(|op| Some((condition.find(op)?, *op)))
         .expect("an operator");
     let numbers: Vec<f64> = condition[at + operator.len()..]
-        .split_whitespace()
-        .map(|n| n.parse().expect("a number"))
+        .split_ascii_whitespace()
+        .map(number)
         .collect();
-    let name = condition[..at]
-        .strip_suffix(' ')
-        .unwrap_or(&condition[..at]);
-    let first = numbers[0];
-    let dropped = |v: f64| match operator {
-        "%between%" => v < first || v >= numbers[1],
-        "%outside%" => v >= first && v <= numbers[1],
-        "%in%" => numbers.iter().all(|&n| n != v),
-        "%out%" => numbers.contains(&v),
-        "==" => v != first,
-        "!=" => v == first,
-        ">=" => v < first,
-        "<=" => v > first,
-        ">" => v <= first,
-        _ => v >= first,
+    let smallest = numbers.iter().copied().fold(f64::INFINITY, f64::min);
+    let largest = numbers.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let is_met = |v: f64| match operator {
+        "%between%" => smallest <= v && v < largest,
+        "%outside%" => v < smallest || v > largest,
+        "%in%" | "==" => numbers.contains(&v),
+        "%out%" | "!=" => !numbers.contains(&v),
+        ">=" => smallest <= v,
+        "<=" => v <= smallest,
+        ">" => smallest < v,
+        _ => v < smallest,
     };
-    values(name).into_iter().map(|v| !dropped(v)).collect()
+    values(condition[..at].trim_ascii())
+        .into_iter()
+        .map(|v| !v.is_nan() && is_met(v))
+        .collect()
 }
 
 /// Reads `data` as names of metrics, one a line. Returns whether all are
@@ -303,15 +459,10 @@ pub fn metrics(data: &[u8], meter: Meter) -> bool {
     let shown: Vec<String> = set.metrics().iter().map(ToString::to_string).collect();
     assert_eq!(MetricSet::parse(&shown).as_ref(), Ok(&set), "{shown:?}");
     // The first ones alone: the target is to parse many inputs.
-    for (name, result) in shown.iter().zip(&results).take(20) {
+    let compared = if len <= COMPARED { 20 } else { 0 };
+    for (name, result) in names.iter().zip(&results).take(compared) {
         let found = result.expect("there are points");
-        let (attribute, function) = name.rsplit_once('_').expect("an attribute");
-        let values: Vec<f64> = values(attribute)
-            .into_iter()
-            .enumerate()
-            .filter_map(|(i, v)| mask.contains(i).then_some(v))
-            .collect();
-        let expected = expected(function, &values);
+        let expected = given_by(name, |i| i % 3 != 0);
         let near = (found - expected).abs() <= 1e-3 * expected.abs().max(1e-3);
         assert!(
             near || found == expected || (found.is_nan() && expected.is_nan()),
@@ -322,6 +473,20 @@ pub fn metrics(data: &[u8], meter: Meter) -> bool {
     let empty = set.evaluate(cloud(), &nothing, &mut Sample::new());
     assert!(empty.iter().all(|v| v.is_none_or(|v| v == 0.0)));
     true
+}
+
+/// What a metric gives for some of the points, from its name.
+fn given_by(name: &str, is_kept: impl Fn(usize) -> bool) -> f32 {
+    // The attribute is all that stands before the last underscore.
+    let (operand, function) = match name.rfind('_') {
+        Some(at) => (&name[..at], &name[at + 1..]),
+        None => ("Z", name),
+    };
+    let values: Vec<f64> = (0..POINTS)
+        .zip(values(operand))
+        .filter_map(|(i, v)| is_kept(i).then_some(v))
+        .collect();
+    expected(function, &values)
 }
 
 /// A function of values, from its definition in FX-11.

@@ -1,8 +1,8 @@
 //! Hostile texts for the parsers of filters and metrics, in bounded time:
 //! texts cut and joined from the tokens of both by a deterministic loop, and
 //! the seeds of the fuzz targets with bytes changed, through the bodies of
-//! those targets (`fuzz/src/filter.rs`, QR-8), which also work out what each
-//! filter keeps and each metric gives one point at a time.
+//! those targets (`fuzz/src/filter.rs`, QR-8), which also work out from each
+//! text what a filter keeps and a metric gives, one point at a time.
 
 // Miri isolates the tests from the file system.
 #![cfg(not(miri))]
@@ -33,24 +33,34 @@ impl Random {
     }
 }
 
-const ATTRIBUTES: [&str; 14] = [
+const ATTRIBUTES: [&str; 24] = [
     "Z",
     "z",
     "|z|",
     "i",
+    "intensity",
     "class",
+    "c",
     "r",
+    "return_number",
     "n",
     "|ScanAngle|",
+    "scan_angle",
     "a",
     "psid",
+    "point_source_id",
     "t_x",
     "|t_x|",
     "foo",
     "w",
+    "o",
+    "Overlap_flag",
+    "x",
+    "Y",
+    "Echo Width",
 ];
 const NUMBERS: [&str; 14] = [
-    "0", "1", "2", "3", "-1", "0.5", "2.5", "-4.5", "400", "1e3", "Inf", "-inf", "0.018", "7.99",
+    "0", "1", "2", "3", "-1", "0.5", "2.5", "-4.5", "400", "1e3", "Inf", "-inf", "0.03", "7.5",
 ];
 const OPERATORS: [&str; 10] = [
     "%between%",
@@ -64,27 +74,28 @@ const OPERATORS: [&str; 10] = [
     ">",
     "<",
 ];
-const FLAGS: [&str; 20] = [
-    "-keep_first",
-    "-keep_last",
-    "-keep_single",
-    "-keep_class",
-    "-drop_class",
-    "-keep_return",
-    "-drop_return",
-    "-keep_z",
-    "-drop_z_below",
-    "-drop_z_above",
-    "-drop_withheld",
-    "-drop_overlap",
-    "-keep_scan_angle",
-    "-keep_intensity",
-    "-keep_intensity_above",
-    "-keep_point_source",
-    "-drop_point_source",
-    "-keep_every_nth",
-    "-depth",
-    "-foo",
+/// The flags, each with how many arguments it takes at least and at most.
+const FLAGS: [(&str, usize, usize); 20] = [
+    ("-keep_first", 0, 0),
+    ("-keep_last", 0, 0),
+    ("-keep_single", 0, 0),
+    ("-keep_class", 1, 4),
+    ("-drop_class", 1, 4),
+    ("-keep_return", 1, 4),
+    ("-drop_return", 1, 4),
+    ("-keep_z", 2, 2),
+    ("-drop_z_below", 1, 1),
+    ("-drop_z_above", 1, 1),
+    ("-drop_withheld", 0, 0),
+    ("-drop_overlap", 0, 0),
+    ("-keep_scan_angle", 2, 2),
+    ("-keep_intensity", 2, 2),
+    ("-keep_intensity_above", 1, 1),
+    ("-keep_point_source", 1, 4),
+    ("-drop_point_source", 1, 4),
+    ("-keep_every_nth", 1, 1),
+    ("-depth", 1, 1),
+    ("-foo", 0, 0),
 ];
 const FUNCTIONS: [&str; 16] = [
     "max", "min", "mean", "median", "sd", "cv", "sum", "count", "mode", "skew", "kurt", "p50",
@@ -111,9 +122,14 @@ fn line(r: &mut Random) -> String {
         1..=3 => {
             let mut words = Vec::new();
             for _ in 0..=r.below(3) {
-                words.push(r.of(&FLAGS));
-                for _ in 0..r.below(3) {
-                    words.push(r.of(&NUMBERS));
+                let (flag, least, most) = FLAGS[r.below(FLAGS.len())];
+                words.push(flag);
+                // One too many now and then.
+                let more = r.below(most - least + 1) + usize::from(r.below(30) == 0);
+                for _ in 0..least + more {
+                    // Whole numbers for most: `-keep_z` takes any.
+                    let any = flag == "-keep_scan_angle" || r.below(4) == 0;
+                    words.push(r.of(if any { &NUMBERS } else { &NUMBERS[..4] }));
                 }
             }
             words.join(" ")
@@ -185,5 +201,5 @@ fn seeds_cut_and_changed() {
             both(&data);
         }
     }
-    assert_eq!(seen, 30);
+    assert_eq!(seen, 33);
 }

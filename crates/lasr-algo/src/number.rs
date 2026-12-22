@@ -3,8 +3,8 @@
 //! lasR reads them with `std::stod`, `std::stof` and `sscanf`, which stop at
 //! the first character that is not part of a number and ignore the rest: it
 //! reads `805 & Z < 810` as 805 and drops the second condition without a
-//! word. Here the whole text is the number, or it is an error (V151, OQ-80,
-//! OQ-23).
+//! word. Here the whole text is the number, or it is an error (V151, D124,
+//! D123).
 
 /// What [`f64`](fn@f64) reads, in words.
 pub(crate) const KIND: &str = "a decimal number";

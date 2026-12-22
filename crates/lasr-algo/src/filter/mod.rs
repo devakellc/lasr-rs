@@ -149,7 +149,7 @@ impl ReaderFilter {
     /// Those of [`Condition::parse`]; a flag that is not supported or whose
     /// arguments are wrong (FX-7 to FX-9); `head` followed by anything but a
     /// whole number above 0 (FX-16); `head n` or `-depth` given twice, of
-    /// which lasR takes the last (V151).
+    /// which lasR takes the last (V151, D124).
     pub fn parse<S: AsRef<str>>(texts: &[S]) -> Result<Self, Error> {
         let mut filter = Self::default();
         for text in texts {
@@ -200,10 +200,27 @@ impl ReaderFilter {
         unread(&self.attributes(), schema)
     }
 
+    /// Whether it tests the number of a record in its read unit or its file,
+    /// as `-keep_every_nth` does: the reader must then read every record of a
+    /// unit from its first, whatever a query needs of it, and give
+    /// [`evaluate`](Self::evaluate) their numbers (FX-8, D122).
+    pub fn needs_record_numbers(&self) -> bool {
+        let is_nth = |test: &flags::FlagTest| matches!(test, flags::FlagTest::KeepEveryNth(_));
+        self.flags.tests.iter().any(is_nth)
+    }
+
+    /// Whether the points kept depend on those read before them, as with
+    /// `head n`: the batches of a chunk must then go through its [`Head`] in
+    /// the reading order of FX-16.
+    pub fn needs_reading_order(&self) -> bool {
+        self.head.is_some()
+    }
+
     /// The points of a batch that meet every condition and flag; `head n` is
     /// applied after, with [`Head::take`]. The points are consecutive records
-    /// of one source, the first of which is its record `first`, counted from
-    /// 0 (FX-8).
+    /// of one read unit, a COPC node or an EPT tile, or of one LAS or LAZ
+    /// file, the first of which is its record `first`, counted from 0 (FX-8,
+    /// D122).
     pub fn evaluate(&self, batch: &PointCloud, first: u64) -> Mask {
         let mut mask = Mask::all(batch.len());
         for test in &self.flags.tests {
@@ -354,6 +371,24 @@ mod tests {
         // Odd Z, not a multiple of 3, from 4 to below 20.
         let all: Vec<usize> = filter.evaluate(&cloud(40), 0).iter().collect();
         assert_eq!(all, [5, 13, 17, 19]);
+    }
+
+    /// What a planner needs beyond the attributes.
+    #[test]
+    fn a_filter_says_what_it_depends_on() {
+        for (texts, numbers, order, empty) in [
+            (&[][..], false, false, true),
+            (&["-depth 3"], false, false, true),
+            (&["Z > 2", "-keep_first"], false, false, false),
+            (&["-keep_first -keep_every_nth 2"], true, false, false),
+            (&["head 5"], false, true, false),
+            (&["head 5", "-keep_every_nth 2"], true, true, false),
+        ] {
+            let filter = ReaderFilter::parse(texts).unwrap();
+            assert_eq!(filter.needs_record_numbers(), numbers, "{texts:?}");
+            assert_eq!(filter.needs_reading_order(), order, "{texts:?}");
+            assert_eq!(filter.is_empty(), empty, "{texts:?}");
+        }
     }
 
     /// FX-16: the batches of a chunk, whatever their sizes, give the points

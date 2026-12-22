@@ -10,7 +10,7 @@
       "filter": [],
       "independent_files": false,
       "output": "",
-      "uid": "fbc68b46f2da"
+      "uid": "a2dbae8961d9"
     },
     {
       "algoname": "reader",
@@ -18,7 +18,7 @@
         ""
       ],
       "output": "",
-      "uid": "ea99beedd290"
+      "uid": "530ce5ef74a3"
     },
     {
       "algoname": "summarise",
@@ -27,7 +27,7 @@
       ],
       "iwbin": 50.0,
       "output": "",
-      "uid": "d5138b08cdb2",
+      "uid": "f6ec93d4fa94",
       "zwbin": 2.0
     },
     {
@@ -37,7 +37,7 @@
       ],
       "iwbin": 50.0,
       "output": "",
-      "uid": "01a10389291d",
+      "uid": "57a0281adbe4",
       "zwbin": 2.0
     },
     {
@@ -47,7 +47,37 @@
       ],
       "iwbin": 50.0,
       "output": "",
-      "uid": "21a81342db9e",
+      "uid": "ac6a456cda50",
+      "zwbin": 2.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Z < 210 & Z >= -5"
+      ],
+      "iwbin": 50.0,
+      "output": "",
+      "uid": "0d7a728c9e99",
+      "zwbin": 2.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "205 < Z <= 210"
+      ],
+      "iwbin": 50.0,
+      "output": "",
+      "uid": "29ea005ffafc",
+      "zwbin": 2.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Z => 205"
+      ],
+      "iwbin": 50.0,
+      "output": "",
+      "uid": "adea58ef4598",
       "zwbin": 2.0
     },
     {
@@ -57,7 +87,7 @@
       ],
       "iwbin": 50.0,
       "output": "",
-      "uid": "7ed6c1574efc",
+      "uid": "c6d343fbd6c4",
       "zwbin": 2.0
     }
   ],

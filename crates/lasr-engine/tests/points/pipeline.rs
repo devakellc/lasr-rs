@@ -24,7 +24,9 @@ const BATCH: u64 = 10_007;
 
 /// A corpus case, from its JSON.
 pub struct Pipeline {
-    pub files: Vec<PathBuf>,
+    /// As the corpus names them, with placeholders: a case is refused, or its
+    /// filters looked at, without the data directory.
+    files: Vec<String>,
     pub reader: ReaderFilter,
     /// The attributes that read as 0, as a run warns of them (DM-6).
     pub warned: Vec<String>,
@@ -92,7 +94,7 @@ impl Pipeline {
             };
             match stage["algoname"].as_str().unwrap() {
                 "build_catalog" => {
-                    pipeline.files = strings(&stage["files"]).iter().map(|f| input(f)).collect();
+                    pipeline.files = strings(&stage["files"]);
                     pipeline.buffer = stage["buffer"].as_f64().unwrap();
                     pipeline.chunk = stage["chunk"].as_f64().unwrap();
                 }
@@ -124,7 +126,7 @@ impl Pipeline {
         let files: Vec<LasFile> = self
             .files
             .iter()
-            .map(|p| LasFile::open(Arc::new(LocalFile::open(p).unwrap())).unwrap())
+            .map(|name| LasFile::open(Arc::new(LocalFile::open(input(name)).unwrap())).unwrap())
             .collect();
         self.run_on(&files)
     }
@@ -165,6 +167,20 @@ impl Pipeline {
                     let last = count.min(first + BATCH);
                     let batch = files[file].read(first..last, &selected).unwrap();
                     let mut kept = self.reader.evaluate(&batch, first);
+                    // The attributes that a filter names are all it reads.
+                    if count <= BATCH {
+                        let read = |names: Vec<String>| {
+                            let named = files[file].select(&Selection::of(names));
+                            files[file].read(first..last, &named).unwrap()
+                        };
+                        let narrow = read(self.reader.attributes());
+                        assert_eq!(self.reader.evaluate(&narrow, first), kept);
+                        for stage in &self.stages {
+                            let narrow = read(stage.filter.attributes());
+                            let whole = stage.filter.evaluate(&batch);
+                            assert_eq!(stage.filter.evaluate(&narrow), whole);
+                        }
+                    }
                     let (core, read) = chunk.region.masks(&batch);
                     kept.and(&read);
                     head.take(&mut kept);

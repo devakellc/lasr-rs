@@ -5,8 +5,8 @@
 //! are those of `LASfilter::parse` and of the criteria of
 //! `src/vendor/LASlib/lasfilter.cpp` of lasR at the reference commit
 //! `c16f7aa9`, tag `v0.23` (LGPL-2.1, `THIRD_PARTY.md`), but for the return
-//! numbers above 7 (V29), `-keep_every_nth` (FX-8, V42, V150) and texts that
-//! LASlib passes over in silence (V9, V151).
+//! numbers above 7 (V29), `-keep_every_nth` (FX-8, V42, V153) and texts that
+//! LASlib passes over in silence (V9, V151, D124).
 
 use std::fmt;
 use std::num::NonZeroU32;
@@ -92,13 +92,12 @@ pub(crate) struct Flags {
     pub(crate) depth: Option<u32>,
 }
 
-/// A word that starts a flag; `-5` and `-.5` are arguments.
+/// A word that starts a flag; `-5`, `-.5`, `-5x` and `-inf` are arguments.
 fn is_flag(word: &str) -> bool {
-    let mut bytes = word.bytes();
-    bytes.next() == Some(b'-')
-        && !bytes
-            .next()
-            .is_some_and(|b| b.is_ascii_digit() || b == b'.')
+    let Some(rest) = word.strip_prefix('-') else {
+        return false;
+    };
+    !rest.starts_with(|c: char| c.is_ascii_digit() || c == '.') && number::f64(word).is_none()
 }
 
 /// The arguments of a flag that has been read, up to the next flag.
@@ -512,6 +511,27 @@ mod tests {
         cloud_of(&ROWS, canonical::SCAN_ANGLE, angles.into())
     }
 
+    /// The cloud that a reader makes of `cloud` for a selection: X, Y, Z and
+    /// the attributes and flags of these names.
+    fn selected(cloud: &PointCloud, names: &[String]) -> PointCloud {
+        let is_named = |name: &str| names.iter().any(|n| n == name);
+        let [x, y, z] = cloud.schema().coordinates();
+        let mut schema = Schema::new(x, y, z);
+        let mut columns = cloud.columns()[..3].to_vec();
+        let attributes = cloud.schema().attributes().iter().zip(cloud.columns());
+        for (attribute, column) in attributes.skip(3).filter(|(a, _)| is_named(a.name())) {
+            schema.push(attribute.clone()).unwrap();
+            columns.push(column.clone());
+        }
+        let mut mask = 0;
+        for flag in Flag::ALL.into_iter().filter(|f| is_named(f.name())) {
+            schema.add_flag(flag).unwrap();
+            mask |= flag.mask();
+        }
+        let flags = cloud.flags().iter().map(|f| f & mask).collect();
+        PointCloud::from_columns(schema, columns, flags).unwrap()
+    }
+
     fn parse(text: &str) -> Result<Flags, Error> {
         let mut flags = Flags::default();
         flags.parse(text).map(|()| flags)
@@ -547,6 +567,9 @@ mod tests {
             // Not swapped, unlike a condition.
             ("-keep_z 810 800", &[]),
             ("-drop_z_below 800", &[0, 1, 2, 3, 4]),
+            ("-drop_z_below -.5", &[0, 1, 2, 3, 4, 5, 6]),
+            ("-drop_z_below -inf", &[0, 1, 2, 3, 4, 5, 6, 7]),
+            ("-keep_z -Inf 0", &[7]),
             ("-drop_z_above 810", &[0, 1, 5, 6, 7]),
             ("-drop_withheld", &[0, 2, 3, 4, 5, 6]),
             ("-drop_overlap", &[0, 1, 3, 4, 5, 6]),
@@ -570,6 +593,12 @@ mod tests {
         let cloud = cloud();
         for (text, expected) in table {
             assert_eq!(&kept_from(text, &cloud, 0), expected, "{text}");
+            // A read that selects what the flag says it reads, and nothing
+            // else but the coordinates, gives the same.
+            let filter = crate::ReaderFilter::parse(&[text]).unwrap();
+            let read = selected(&cloud, &filter.attributes());
+            assert_eq!(filter.unread(read.schema()), [], "{text}");
+            assert_eq!(&kept_from(text, &read, 0), expected, "{text}: selected");
             let parsed = parse(text).unwrap();
             let shown = parsed.tests[0].to_string();
             assert_eq!(parse(&shown), Ok(parsed), "{text}: {shown}");
@@ -661,8 +690,10 @@ mod tests {
     fn the_depth_is_no_test() {
         let flags = parse("-keep_first -depth 0").unwrap();
         assert_eq!((flags.tests.len(), flags.depth), (1, Some(0)));
-        let e = parse("-depth 1 -depth 2").unwrap_err();
-        assert_eq!(e, Error::Repeated { what: "-depth" });
+        for text in ["-depth 1 -depth 2", "-depth 3 -depth 3"] {
+            let e = parse(text).unwrap_err();
+            assert_eq!(e, Error::Repeated { what: "-depth" }, "{text}");
+        }
     }
 
     /// FX-9, and every other flag of LASlib: an error that names the flag.

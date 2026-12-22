@@ -122,17 +122,14 @@ pub enum WarningKind {
         /// The name it is carried under.
         carried_as: String,
     },
-    /// An extra-bytes attribute named as an alias of a canonical attribute
+    /// Extra-bytes attributes named as aliases of canonical attributes
     /// (appendix A of the specification), which conditions and metrics read
-    /// as that attribute: it is carried under another name, with its type and
-    /// its values (DM-3, D120).
-    ExtraBytesAlias {
-        /// The name of its descriptor.
-        name: String,
-        /// The name it is carried under.
-        carried_as: String,
-        /// The attribute that its name is an alias of.
-        canonical: &'static str,
+    /// as those attributes: they are carried under other names, with their
+    /// types and their values (DM-3, D120). One warning says where all of them
+    /// went.
+    ExtraBytesAliases {
+        /// Every one of them, in the order of the descriptors.
+        renamed: Vec<AliasRenamed>,
     },
     /// An extra-bytes descriptor of type 1 to 10 whose scale is 0 or not
     /// finite, or whose offset is not finite: its bytes are carried unread,
@@ -305,6 +302,18 @@ pub enum WarningKind {
     },
 }
 
+/// An extra-bytes attribute carried under another name because its own is an
+/// alias ([`WarningKind::ExtraBytesAliases`]).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct AliasRenamed {
+    /// The name of its descriptor.
+    pub name: String,
+    /// The name it is carried under.
+    pub carried_as: String,
+    /// The attribute that its name is an alias of.
+    pub canonical: &'static str,
+}
+
 impl WarningKind {
     /// The name of the kind, as its variant is named.
     pub fn name(&self) -> &'static str {
@@ -318,7 +327,7 @@ impl WarningKind {
             Self::RecordCut { .. } => "RecordCut",
             Self::ExtraBytesEmpty { .. } => "ExtraBytesEmpty",
             Self::ExtraBytesRenamed { .. } => "ExtraBytesRenamed",
-            Self::ExtraBytesAlias { .. } => "ExtraBytesAlias",
+            Self::ExtraBytesAliases { .. } => "ExtraBytesAliases",
             Self::ExtraBytesScaling { .. } => "ExtraBytesScaling",
             Self::ShortHeader { .. } => "ShortHeader",
             Self::RecordLengthShort { .. } => "RecordLengthShort",
@@ -520,15 +529,22 @@ impl fmt::Display for Warning {
                  or of an attribute of LAS, or none; its bytes are carried unread as \
                  '{carried_as}'"
             ),
-            WarningKind::ExtraBytesAlias {
-                name,
-                carried_as,
-                canonical,
-            } => write!(
-                f,
-                "the extra-bytes attribute '{name}' has a name that conditions and metrics read \
-                 as '{canonical}'; it is carried as '{carried_as}', the name to use for it"
-            ),
+            WarningKind::ExtraBytesAliases { renamed } => {
+                f.write_str(
+                    "conditions and metrics give the names of these extra-bytes attributes to \
+                     attributes of LAS, so they are carried under others, the names to use for \
+                     them:",
+                )?;
+                for (i, r) in renamed.iter().enumerate() {
+                    let comma = if i == 0 { "" } else { "," };
+                    write!(
+                        f,
+                        "{comma} '{}' (read as '{}') as '{}'",
+                        r.name, r.canonical, r.carried_as
+                    )?;
+                }
+                Ok(())
+            }
             WarningKind::ExtraBytesScaling {
                 name,
                 scale,

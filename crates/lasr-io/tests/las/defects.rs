@@ -806,10 +806,12 @@ fn names_of_aliases_give_way_and_keep_their_values() {
             assert_eq!(warnings.len(), 1, "{warnings:?}");
             assert_eq!(
                 warnings[0].kind,
-                WarningKind::ExtraBytesAlias {
-                    name: alias.into(),
-                    carried_as: "extrabytes_2".into(),
-                    canonical,
+                WarningKind::ExtraBytesAliases {
+                    renamed: vec![lasr_io::AliasRenamed {
+                        name: alias.into(),
+                        carried_as: "extrabytes_2".into(),
+                        canonical,
+                    }],
                 }
             );
             let text = warnings[0].to_string();

@@ -23,6 +23,14 @@ pub enum Error {
         /// The condition.
         condition: String,
     },
+    /// A condition whose text before the operator holds another operator, or
+    /// a character of one (D124).
+    NotAnAttribute {
+        /// The condition.
+        condition: String,
+        /// The text before the operator.
+        attribute: String,
+    },
     /// A condition whose operator takes another number of values.
     ValueCount {
         /// The condition.
@@ -133,6 +141,15 @@ impl fmt::Display for Error {
                     "the filter '{condition}' has no attribute before its operator"
                 )
             }
+            Self::NotAnAttribute {
+                condition,
+                attribute,
+            } => write!(
+                f,
+                "the filter '{condition}' is not a condition: '{attribute}' is not the name of an \
+                 attribute; give several conditions as several filters, and write the operators \
+                 as ==, !=, >= and <="
+            ),
             Self::ValueCount {
                 condition,
                 operator,
@@ -144,7 +161,8 @@ impl fmt::Display for Error {
             ),
             Self::Value { condition, value } => write!(
                 f,
-                "the filter '{condition}' is not a condition: '{value}' is not {}",
+                "the filter '{condition}' is not a condition: '{value}' is not {}; give several \
+                 conditions as several filters",
                 number::KIND
             ),
             Self::UnsupportedFlag { flag, reason } => {

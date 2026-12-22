@@ -1955,18 +1955,21 @@
       "other_outputs": []
     },
     "filter_text_after_number": {
-      "description": "Conditions with text after a number, on the synthetic format 6 dataset: two conditions joined by \"&\", a unit, a range written as in mathematics.",
+      "description": "Conditions of which lasR reads a part, on the synthetic format 6 dataset: two conditions joined by \"&\", in both orders of the operators, a unit, ranges written as in mathematics, and an operator written the wrong way round.",
       "handwritten": false,
       "deviations": [
         {
           "ids": [
             "V151"
           ],
-          "touches": "lasr-rs refuses the first three conditions, and gives the last",
+          "touches": "lasr-rs refuses the first six conditions, and gives the last",
           "fields": [
             "/0/summary",
             "/1/summary",
-            "/2/summary"
+            "/2/summary",
+            "/3/summary",
+            "/4/summary",
+            "/5/summary"
           ]
         }
       ],
@@ -16450,7 +16453,7 @@
           "ids": [
             "V46"
           ],
-          "touches": "the summaries of t7_raw and t7_scaled, 7 and 0 points in lasR, which reads the unsigned 64-bit values as signed, 50 and 50 by DM-3",
+          "touches": "the summaries of t7_raw and t7_scaled, 7 and 0 points in lasR, which reads unsigned values above 2^63 as 0, 50 and 50 by DM-3",
           "fields": [
             "/12/summary/npoints",
             "/12/summary/nsingle",

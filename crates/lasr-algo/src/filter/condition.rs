@@ -2,9 +2,12 @@
 //!
 //! The grammar, the order in which operators are looked for and the points
 //! each keeps are those of `src/LASRcore/PointFilter.cpp` of lasR at the
-//! reference commit `c16f7aa9`, tag `v0.23` (GPL-3.0, `THIRD_PARTY.md`), whose
-//! conditions say which points are dropped. So a value that is not a number
-//! is kept by every operator but `==` and `%in%`, as in lasR (OQ-81).
+//! reference commit `c16f7aa9`, tag `v0.23` (GPL-3.0, `THIRD_PARTY.md`), but for
+//! two things. A text of which lasR reads a part is an error (D124, V151). And
+//! lasR says which points are dropped, so that it keeps a value that is not a
+//! number with every operator but `==` and `%in%`; here no condition is true
+//! for such a value, `!=` and `%out%` included, and the point is dropped (D121,
+//! V158).
 
 use std::fmt;
 
@@ -29,6 +32,11 @@ pub(crate) const OPERATORS: [&str; 10] = [
     ">",
     "<",
 ];
+
+/// The characters that an attribute cannot have in a condition: a text before
+/// the operator that holds one is another condition, or an operator written
+/// otherwise (D124). The operators in `%` are looked for as they are.
+const OF_OPERATORS: [char; 5] = ['<', '>', '=', '!', '&'];
 
 /// The values of `%in%` or `%out%`: sorted, each once.
 #[derive(Clone, Debug, PartialEq)]
@@ -84,9 +92,12 @@ impl Condition {
     ///
     /// # Errors
     ///
-    /// When there is no operator or no attribute, when the operator takes
-    /// another number of values, and when a value is not a number, whole:
-    /// lasR ignores the text after a number (V151).
+    /// When there is no operator or no attribute; when the text before the
+    /// operator holds another operator or a character of one, as in
+    /// `5 < Z <= 10` and `Z < 10 & Z >= 5`, which lasR takes for the name of an
+    /// attribute that is not there; when the operator takes another number of
+    /// values; and when a value is not a number, whole, where lasR ignores the
+    /// text after it (D124, V151).
     pub fn parse(text: &str) -> Result<Self, Error> {
         let text = text.trim_ascii();
         let condition = || quote(text);
@@ -96,10 +107,16 @@ impl Condition {
             .ok_or_else(|| Error::NoOperator {
                 condition: condition(),
             })?;
-        let operand =
-            Operand::parse(text[..at].trim_ascii()).ok_or_else(|| Error::NoAttribute {
+        let attribute = text[..at].trim_ascii();
+        if attribute.contains(OF_OPERATORS) || OPERATORS.iter().any(|op| attribute.contains(op)) {
+            return Err(Error::NotAnAttribute {
                 condition: condition(),
-            })?;
+                attribute: quote(attribute),
+            });
+        }
+        let operand = Operand::parse(attribute).ok_or_else(|| Error::NoAttribute {
+            condition: condition(),
+        })?;
         let values = text[at + operator.len()..].trim_ascii();
         let number = |value: &str| {
             number::f64(value.trim_matches('\t')).ok_or_else(|| Error::Value {
@@ -161,24 +178,25 @@ impl Condition {
     /// When the mask is not of as many points as the cloud.
     pub fn apply(&self, cloud: &PointCloud, mask: &mut Mask) {
         let one = [&self.operand];
-        // One loop per operator, whose comparison the compiler sees. Each is
-        // the negation of the comparison by which lasR drops a point, which
-        // is not the opposite comparison for a value that is not a number.
-        #[allow(clippy::neg_cmp_op_on_partial_ord)]
+        // One loop per operator, whose comparison the compiler sees. None is
+        // true for a value that is not a number (D121), which `!=` and the
+        // absence from a list are in Rust.
         match &self.test {
             Test::Equal(a) => retain(cloud, mask, one, |[v]| v == *a),
-            Test::NotEqual(a) => retain(cloud, mask, one, |[v]| v != *a),
-            Test::AtLeast(a) => retain(cloud, mask, one, |[v]| !(v < *a)),
-            Test::AtMost(a) => retain(cloud, mask, one, |[v]| !(v > *a)),
-            Test::Above(a) => retain(cloud, mask, one, |[v]| !(v <= *a)),
-            Test::Below(a) => retain(cloud, mask, one, |[v]| !(v >= *a)),
+            Test::NotEqual(a) => retain(cloud, mask, one, |[v]| !v.is_nan() && v != *a),
+            Test::AtLeast(a) => retain(cloud, mask, one, |[v]| v >= *a),
+            Test::AtMost(a) => retain(cloud, mask, one, |[v]| v <= *a),
+            Test::Above(a) => retain(cloud, mask, one, |[v]| v > *a),
+            Test::Below(a) => retain(cloud, mask, one, |[v]| v < *a),
             Test::In(list) => retain(cloud, mask, one, |[v]| list.contains(v)),
-            Test::Out(list) => retain(cloud, mask, one, |[v]| !list.contains(v)),
+            Test::Out(list) => {
+                retain(cloud, mask, one, |[v]| !v.is_nan() && !list.contains(v));
+            }
             Test::Between(low, high) => {
-                retain(cloud, mask, one, |[v]| !(v < *low || v >= *high));
+                retain(cloud, mask, one, |[v]| v >= *low && v < *high);
             }
             Test::Outside(low, high) => {
-                retain(cloud, mask, one, |[v]| !(v >= *low && v <= *high));
+                retain(cloud, mask, one, |[v]| v < *low || v > *high);
             }
         }
     }
@@ -326,15 +344,10 @@ mod tests {
         assert_eq!(kept("t %in% 1 \t2", &[1.0, 2.0, 3.0]), [1.0, 2.0]);
     }
 
-    /// The operators are looked for in the order of FX-1, wherever they are.
     #[test]
-    fn the_operator_is_the_first_of_the_list() {
+    fn the_operator_is_found_and_written_back() {
         for (text, shown) in [
-            ("a<b == 5", "a<b == 5"),
-            ("a> >= 5", "a> >= 5"),
-            ("x=>5", "x= > 5"),
             ("Echo Width<5", "Echo Width < 5"),
-            ("a!==5", "a! == 5"),
             ("t %between% 3 1", "gpstime %between% 1 3"),
             ("i %in% 3 1 3 2", "Intensity %in% 1 2 3"),
             ("|z|>805.82", "|Z| > 805.82"),
@@ -385,29 +398,70 @@ mod tests {
         }
     }
 
-    /// lasR drops a point when a comparison with its value is true, and none
-    /// is with a value that is not a number (OQ-81): run in the reference
-    /// image, `t9_raw > 122426.75` keeps the points without a number.
+    /// D124: the text before the operator is one attribute. lasR takes these
+    /// for the names of attributes that are not there, which read as 0, and
+    /// keeps every point or none (V151).
     #[test]
-    fn a_value_that_is_not_a_number_is_kept_as_in_lasr() {
-        let v = [1.0, f64::NAN, 3.0];
-        for (condition, nan) in [
-            ("t > 2", true),
-            ("t >= 2", true),
-            ("t < 2", true),
-            ("t <= 2", true),
-            ("t != 2", true),
-            ("t %out% 1 2", true),
-            ("t %between% 0 2", true),
-            ("t %outside% 0 2", true),
-            ("t == 1", false),
-            ("t %in% 1 2", false),
-            ("t %in% 1 2 3 4 5 6 7 8 9 10", false),
-            ("|t| > 2", true),
+    fn an_operator_in_the_attribute_is_an_error() {
+        for (text, attribute) in [
+            ("Z < 10 & Z >= -5", "Z < 10 & Z"),
+            ("Z > 5 & class != 2", "Z > 5 & class"),
+            ("Z > 5 & class == 2", "Z > 5 & class"),
+            ("5 < Z <= 10", "5 < Z"),
+            ("Z =< 5", "Z ="),
+            ("Z => 5", "Z ="),
+            ("a!==5", "a!"),
+            ("a & b > 5", "a & b"),
+            ("Z %in% 1 2, class %between% 1 3", "Z %in% 1 2, class"),
         ] {
-            let found = kept(condition, &v).iter().any(|v| v.is_nan());
-            assert_eq!(found, nan, "{condition}");
+            let e = Condition::parse(text).unwrap_err();
+            assert!(
+                matches!(&e, Error::NotAnAttribute { attribute: a, .. } if a == attribute),
+                "{text}: {e:?}"
+            );
+            let e = e.to_string();
+            assert!(
+                e.contains("give several conditions as several filters"),
+                "{e}"
+            );
         }
+        // Other signs are for names.
+        for name in ["Echo Width", "% cover", "a-b", "(x)", "a|b", "Größe"] {
+            let condition = Condition::parse(&format!("{name} > 5")).unwrap();
+            assert_eq!(condition.operand().name(), name);
+        }
+    }
+
+    /// D121: no condition is true for a value that is not a number, `!=`
+    /// and `%out%` included, where lasR keeps the point with every operator
+    /// but `==` and `%in%` (V158).
+    #[test]
+    fn a_value_that_is_not_a_number_meets_no_condition() {
+        let v = [1.0, f64::NAN, 3.0, -f64::NAN];
+        for condition in [
+            "t > 2",
+            "t >= 2",
+            "t < 2",
+            "t <= 2",
+            "t != 2",
+            "t %out% 1 2",
+            "t %between% 0 2",
+            "t %outside% 0 2",
+            "t == 1",
+            "t %in% 1 2",
+            "t %in% 1 2 3 4 5 6 7 8 9 10",
+            "|t| > 2",
+        ] {
+            assert!(
+                !kept(condition, &v).iter().any(|v| v.is_nan()),
+                "{condition}"
+            );
+        }
+        // The other points are not touched.
+        assert_eq!(kept("t != 1", &v), [3.0]);
+        assert_eq!(kept("t %out% 1 2", &v), [3.0]);
+        assert_eq!(kept("t < Inf", &v), [1.0, 3.0]);
+        assert_eq!(kept("t != 7", &[f64::INFINITY]), [f64::INFINITY]);
     }
 
     #[test]

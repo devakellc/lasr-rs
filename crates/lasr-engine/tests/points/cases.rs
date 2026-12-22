@@ -188,16 +188,16 @@ fn refused_cases_name_what_is_wrong() {
         let e = Pipeline::load(id).map(|_| ()).unwrap_err().to_string();
         assert!(e.contains(text), "{id}: {e}");
     }
-    // Each of the three conditions, and the fourth is one.
+    // Each condition but the last, which is one.
     let stages: Vec<Value> = stages("filter_text_after_number");
     let parsed: Vec<bool> = stages
         .iter()
         .filter(|s| s["algoname"] == "summarise")
         .map(|s| match StageFilter::parse(&filter(s)) {
             Ok(_) => true,
-            Err(Error::Value { .. }) => false,
+            Err(Error::Value { .. } | Error::NotAnAttribute { .. }) => false,
             Err(e) => panic!("{e}"),
         })
         .collect();
-    assert_eq!(parsed, [false, false, false, true]);
+    assert_eq!(parsed, [false, false, false, false, false, false, true]);
 }
