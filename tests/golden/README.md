@@ -10,7 +10,7 @@ not edit them by hand.
 
 They take about 4.3 MB: 181 cases, of which 1.8 MB of raster cells, most of
 it the 1 m raster of the `bcts` tiles; `inputs/` takes 0.3 MB more and
-`written/` 1.4 MB.
+`written/` 1.5 MB.
 
 ## Layout
 
@@ -52,7 +52,8 @@ The files of `written/` are not lasR's: a test of `lasr-io`
 (`writer_files.rs`) writes them, and checks that the writer still writes the
 same bytes and that what the programs read is what it was given. Their JSON
 holds `laszip` (header, records and points, as in a summary), `lasinfo` (its
-warnings), `pdal` (as in `inputs/`, with the codes of the CRS) and `lasr` (the
+warnings), `pdal` (as in `inputs/`, with the codes of the CRS and
+`extra_dimensions`, the extra bytes PDAL shows by itself) and `lasr` (the
 points of a file lasR wrote from it, and the `epsg` of `summarise`).
 
 In every file the output directory of the run is written `@OUT@`, the
