@@ -1,0 +1,1 @@
+{"type":"FeatureCollection","features":[{"type":"Feature","stac_version":"1.0","assets":{"b":{"href":"x","roles":["data"]},"b":{"href":"y"}},"properties":{"pc:count":1,"proj:bbox":[0,0,1,1]}}]}

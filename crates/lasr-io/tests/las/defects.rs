@@ -4,7 +4,7 @@
 
 use lasr_core::crs::Crs;
 use lasr_core::schema::AttributeId;
-use lasr_io::las::LasFile;
+use lasr_io::las::{LasFile, Selection};
 use lasr_io::{Error, WarningKind};
 
 use super::{bytes, open, open_bytes, open_unsized, read_all, try_open};
@@ -203,39 +203,50 @@ fn las_1_5_files_of_lastools_are_refused() {
 }
 
 /// The LAZ files whose legacy and 64-bit point counts disagree, in the two
-/// directions of the LAS files (IO-24, V27): they open, with the counts of
-/// the manifest and a warning that names the file. Their chunk table, 10
-/// chunks of 10 points, allows 100 points and not 60, so that IO-24 reads
-/// 100 from both; reading them through the chunk table is for the LAZ reader
-/// of work package P1-3, which gives `PointCounts::resolve` what the table
-/// allows, and tests it.
+/// directions of the LAS files (IO-24, V27), 100 points in 10 chunks of 10:
+/// the chunk table allows a count above 90 and at most 100, so that both
+/// read the points of their LAS twins, 100, with a warning, whichever of the
+/// two counts it is. PDAL reads the 64-bit count and lasR the legacy one,
+/// each the first points of the file (the manifest; the corpus cases
+/// `defect_counts_legacy_*_laz` compare lasR's `summarise`).
 #[test]
-fn laz_files_whose_counts_disagree_open_with_a_warning() {
+fn laz_files_whose_counts_disagree_read_what_the_chunk_table_allows() {
     let manifest = super::golden::json(&super::golden::path("tests/data/synthetic/MANIFEST.json"));
-    for (name, legacy, extended) in [
-        ("counts_legacy_smaller.laz", 60, 100),
-        ("counts_legacy_larger.laz", 100, 60),
+    for (name, legacy, extended, lasr) in [
+        ("counts_legacy_smaller", 60u32, 100u64, 60u64),
+        ("counts_legacy_larger", 100, 60, 100),
     ] {
-        let f = open(&format!("synthetic/defects/{name}"));
+        let laz = format!("{name}.laz");
+        let f = open(&format!("synthetic/defects/{laz}"));
         assert!(f.is_compressed(), "{name}");
         let counts = f.header().point_counts();
         assert_eq!((counts.legacy, counts.extended), (legacy, Some(extended)));
-        assert!(
-            warnings(&f, name)
-                .iter()
-                .any(|w| matches!(w, WarningKind::PointCountsDisagree { .. })),
-            "{name}"
+        assert_eq!(f.point_count(), 100, "{name}");
+        assert_eq!(
+            warnings(&f, &laz),
+            [WarningKind::PointCountsDisagree {
+                legacy,
+                extended,
+                used: 100
+            }]
         );
-        let facts = &manifest["files"][format!("defects/{name}")];
-        assert_eq!(facts["point_count"], 100, "{name}");
-        let laszip = &facts["laszip"];
-        let (n, s) = (
-            laszip["chunks"].as_u64().unwrap(),
-            laszip["chunk_size"].as_u64().unwrap(),
+        let units = f.units().unwrap().unwrap();
+        assert_eq!(units.len(), 10, "{name}");
+        assert!(units.iter().all(|u| u.len() == 10), "{name}");
+        let cloud = read_all(&f);
+        assert_eq!(
+            cloud,
+            read_all(&open(&format!("synthetic/defects/{name}.las")))
         );
-        assert_eq!((n, s), (10, 10), "{name}");
-        let allowed = |c: u64| c > (n - 1) * s && c <= n * s;
-        assert_eq!(counts.resolve(allowed).count, 100, "{name}");
+        // What PDAL reads of the same file: its 64-bit count of points.
+        let facts = &manifest["files"][format!("defects/{laz}")];
+        assert_eq!(facts["pdal"]["count"], extended, "{name}");
+        assert_eq!(facts["lasr_observed"]["points"], lasr, "{name}");
+        let first = f
+            .read(0..extended, &f.select(&Selection::all()))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let bounds: Vec<f64> = super::golden::bounds(&first).unwrap().into();
+        assert_eq!(facts["pdal"]["bounds"], serde_json::json!(bounds), "{name}");
     }
 }
 
@@ -335,19 +346,16 @@ fn other_forms_are_refused_with_what_was_expected() {
 }
 
 #[test]
-fn the_points_of_a_laz_file_are_refused_until_p1_3() {
+fn the_header_and_records_of_a_laz_file_are_read() {
     for file in ["lasr/Example.laz", "synthetic/pdrf6/dataset.laz"] {
         let f = open(file);
         assert!(f.is_compressed());
         assert!(f.point_count() > 0);
-        let e = f
+        // Its points too, which the tests of the LAZ reader compare (P1-3).
+        let cloud = f
             .read(0..1, &f.select(&lasr_io::las::Selection::all()))
-            .unwrap_err()
-            .to_string();
-        assert!(
-            e.contains("reading the points of a LAZ file is not built yet"),
-            "{e}"
-        );
+            .unwrap();
+        assert_eq!(cloud.len(), 1);
     }
     // The header, the records and the CRS of a LAZ file are read.
     let f = open("synthetic/pdrf6/dataset.laz");
@@ -627,7 +635,13 @@ fn a_wkt_too_long_to_be_parsed_is_kept_with_a_warning() {
     assert!(wkt.starts_with(b"PROJCS[") && wkt.ends_with(b"\"26917\"]]"));
     let warnings = f.warnings();
     let kinds: Vec<_> = warnings.iter().map(|w| w.kind.clone()).collect();
-    assert_eq!(kinds, [WarningKind::WktNotParsed { length: 100_001 }]);
+    assert_eq!(
+        kinds,
+        [WarningKind::WktNotParsed {
+            feature: None,
+            length: 100_001
+        }]
+    );
     let message = warnings[0].to_string();
     assert!(
         message.contains("wkt_evlr_long.las: the WKT of the CRS is 100001 bytes long, more than")

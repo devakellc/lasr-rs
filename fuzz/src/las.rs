@@ -14,9 +14,9 @@
 //! a remote object served without it (IO-15), where the reader cannot check
 //! the point count against the file before the points are read.
 //!
-//! Each call of the reader, what it prints included, has a budget of memory in proportion to the input
-//! (`budget.rs`), which the meter that the caller gives counts. Without one,
-//! only the size of the columns read is checked.
+//! Each call of the reader, what it prints included, has a budget of memory
+//! in proportion to the input (`budget.rs`), which the meter that the caller
+//! gives counts. Without one, only the size of the columns read is checked.
 //!
 //! This file is the body of the targets `las_open` and `las_read` of the
 //! fuzz package, and it is compiled into the tests of `lasr-io` on stable as
@@ -47,7 +47,22 @@ pub const NAME: &str = "fuzz-input.las";
 /// Of opening a file and of all that is read of it but its CRS and points.
 /// The most measured is 7.7: extra-bytes descriptors of one byte whose names
 /// and descriptions are not UTF-8.
-const OPEN: Budget = Budget::new(16);
+pub(super) const OPEN: Budget = Budget::new(16);
+
+/// The budget of opening `data`. Opening a LAZ file whose two point counts
+/// disagree reads its chunk table and lists its units (IO-24): the models of
+/// the table alone take 65 KB, so a LAZ file has the fixed part that listing
+/// the units has. The most measured of the smallest files is 69,893 bytes, for
+/// one of 2,728, and 67,406 of 568 for the seed `laz_counts_disagree.laz`.
+pub(super) fn opening(data: &[u8]) -> Budget {
+    // The byte of the point format, whose high bit marks compressed points.
+    let compressed = data.get(104).is_some_and(|format| format & 0x80 != 0);
+    if compressed {
+        OPEN.with_fixed(128 << 10)
+    } else {
+        OPEN
+    }
+}
 
 /// Of reading points. The most is 8.5, as MAX_ZERO_ATTRIBUTES bounds it: a
 /// record of 20 bytes, read, gives 22 bytes of values and flags and 16
@@ -67,7 +82,7 @@ const CRS: Budget = Budget::new(8).and_first(64, MAX_PARSED_WKT);
 pub fn open(data: &[u8], meter: Meter) -> bool {
     let mut opened = false;
     for (known, source) in sources(data) {
-        match OPEN.run(meter, "opening", data.len(), || LasFile::open(source)) {
+        match opening(data).run(meter, "opening", data.len(), || LasFile::open(source)) {
             Ok(file) => {
                 walk(&file, data.len(), meter);
                 opened |= known;
@@ -78,14 +93,16 @@ pub fn open(data: &[u8], meter: Meter) -> bool {
     opened
 }
 
-/// Opens `data` as a LAS or LAZ file and reads its points: whole, by
-/// ranges, with selections of attributes, and with requests that must be
-/// refused. Returns whether the points of the file, opened from the source
-/// whose length is known, were read.
+/// Opens `data` as a LAS file and reads its points: whole, by ranges, with
+/// selections of attributes, and with requests that must be refused. Returns
+/// whether the points of the file, opened from the source whose length is
+/// known, were read. The points of a LAZ file, whose count says nothing of
+/// the bytes that hold them, are for the target `laz_read` (`laz.rs`).
 pub fn read(data: &[u8], meter: Meter) -> bool {
     let mut read = false;
     for (known, source) in sources(data) {
-        match OPEN.run(meter, "opening", data.len(), || LasFile::open(source)) {
+        match opening(data).run(meter, "opening", data.len(), || LasFile::open(source)) {
+            Ok(file) if file.is_compressed() => {}
             Ok(file) => read |= read_points(&file, known, data, meter),
             Err(e) => check_error(&e, data.len(), meter),
         }
@@ -94,7 +111,7 @@ pub fn read(data: &[u8], meter: Meter) -> bool {
 }
 
 /// The two sources of `data`: of known length, then of unknown length.
-fn sources(data: &[u8]) -> [(bool, Arc<dyn ByteSource>); 2] {
+pub(super) fn sources(data: &[u8]) -> [(bool, Arc<dyn ByteSource>); 2] {
     let memory = MemorySource::new(Location::Local(PathBuf::from(NAME)), data.to_vec());
     [
         (true, Arc::new(memory.clone())),
@@ -124,7 +141,7 @@ impl ByteSource for Unsized {
 
 /// Takes what is printed and keeps nothing, so that the memory of printing
 /// is that of the product.
-struct Discard;
+pub(super) struct Discard;
 
 impl std::fmt::Write for Discard {
     fn write_str(&mut self, s: &str) -> std::fmt::Result {
@@ -134,7 +151,7 @@ impl std::fmt::Write for Discard {
 }
 
 /// An error names the file (IO-24) and formats without failing.
-fn check_error(e: &Error, size: usize, meter: Meter) {
+pub(super) fn check_error(e: &Error, size: usize, meter: Meter) {
     OPEN.run(meter, "the message of an error", size, || {
         let text = e.to_string();
         assert!(
@@ -255,7 +272,7 @@ fn walk(file: &LasFile, size: usize, meter: Meter) {
     });
     // The one of D75 stands for a CRS that was not parsed, and for no other.
     let said = warnings.iter().find_map(|w| match w.kind {
-        WarningKind::WktNotParsed { length } => Some(length),
+        WarningKind::WktNotParsed { length, .. } => Some(length),
         _ => None,
     });
     assert_eq!(said, unparsed.map(|n| n as u64), "the warning of D75");
@@ -264,7 +281,7 @@ fn walk(file: &LasFile, size: usize, meter: Meter) {
         selected.schema().attributes().len(),
         schema.attributes().len()
     );
-    // By names too, here for the LAZ files, whose points are not read yet.
+    // By names too, here for the LAZ files, whose points are not read here.
     let names = schema.attributes().iter().step_by(2);
     let names = names.map(|a| a.name().to_owned()).collect();
     select(file, Some(names), size, meter);
@@ -272,7 +289,12 @@ fn walk(file: &LasFile, size: usize, meter: Meter) {
 
 /// A selection of the attributes and flags of these names, or of all,
 /// prepared for `file`.
-fn select(file: &LasFile, names: Option<Vec<String>>, size: usize, meter: Meter) -> Selected {
+pub(super) fn select(
+    file: &LasFile,
+    names: Option<Vec<String>>,
+    size: usize,
+    meter: Meter,
+) -> Selected {
     OPEN.run(meter, "a selection", size, || {
         file.select(&names.map_or_else(Selection::all, Selection::of))
     })
@@ -292,14 +314,10 @@ fn read_points(file: &LasFile, known: bool, data: &[u8], meter: Meter) -> bool {
         Ok(cloud) => cloud,
         Err(e) => {
             check_error(&e, data.len(), meter);
-            // The points of a LAZ file are not read yet (P1-3); those of a
-            // file whose length is not known may lie beyond its end. An
-            // uncompressed file of known length was checked when it was
-            // opened: its records are all there.
-            assert!(
-                !known || file.is_compressed(),
-                "a file that opened does not read: {e}"
-            );
+            // Those of a file whose length is not known may lie beyond its
+            // end. A file of known length was checked when it was opened:
+            // its records are all there.
+            assert!(!known, "a file that opened does not read: {e}");
             return false;
         }
     };
@@ -381,7 +399,7 @@ fn read_points(file: &LasFile, known: bool, data: &[u8], meter: Meter) -> bool {
     }
     assert_eq!(read(n..n, &all).map(|c| c.len()).ok(), Some(0));
     let [(_, source), _] = sources(data);
-    if let Ok(other) = OPEN.run(meter, "opening", data.len(), || LasFile::open(source)) {
+    if let Ok(other) = opening(data).run(meter, "opening", data.len(), || LasFile::open(source)) {
         let foreign = select(&other, None, data.len(), meter);
         assert!(read(0..n, &foreign).is_err(), "a selection of another file");
     }
@@ -390,7 +408,7 @@ fn read_points(file: &LasFile, known: bool, data: &[u8], meter: Meter) -> bool {
 
 /// The columns and flags of `part`, read with a selection over `range`, are
 /// those of the same attributes and flags of `whole` over that range.
-fn compare(whole: &PointCloud, part: &PointCloud, range: Range<usize>) {
+pub(super) fn compare(whole: &PointCloud, part: &PointCloud, range: Range<usize>) {
     assert_eq!(part.len(), range.len());
     let mut mask = 0;
     for flag in part.schema().flags() {

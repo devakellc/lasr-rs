@@ -22,7 +22,8 @@ pub fn unmetered(work: &mut dyn FnMut()) -> Option<usize> {
 }
 
 /// The most bytes a piece of work may hold at once, for an input of some
-/// size: 64 KiB whatever the size, and so much per byte.
+/// size: so much whatever the size, 64 KiB if nothing else is said, and so
+/// much per byte.
 #[derive(Clone, Copy, Debug)]
 pub struct Budget {
     /// Bytes per byte of input.
@@ -30,18 +31,23 @@ pub struct Budget {
     /// Bytes more for each of the first bytes of the input, and how many
     /// those are: for work that the product stops at some size.
     first: (usize, usize),
+    /// Bytes whatever the input.
+    fixed: usize,
 }
 
-/// The bytes any piece of work may hold: what an input of a few hundred
-/// bytes costs.
+/// The bytes a piece of work may hold whatever the input, unless its budget
+/// says otherwise: what an input of a few hundred bytes costs.
 const FIXED: usize = 64 << 10;
 
+// The tests that include this file with `#[path]` each use some of it.
+#[allow(dead_code)]
 impl Budget {
     /// So many bytes per byte of input.
     pub const fn new(per_byte: usize) -> Self {
         Self {
             per_byte,
             first: (0, 0),
+            fixed: FIXED,
         }
     }
 
@@ -54,10 +60,15 @@ impl Budget {
         }
     }
 
+    /// This budget, with so many bytes whatever the input.
+    pub const fn with_fixed(self, fixed: usize) -> Self {
+        Self { fixed, ..self }
+    }
+
     /// The bytes allowed for an input of `len` bytes.
     pub fn bytes(self, len: usize) -> usize {
         let (more, count) = self.first;
-        self.per_byte * len + more * len.min(count) + FIXED
+        self.per_byte * len + more * len.min(count) + self.fixed
     }
 
     /// Fails when `held` bytes, held by `what`, are more than this budget

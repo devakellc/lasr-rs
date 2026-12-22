@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lasr_fuzz::budget::{Budget, Meter};
-use lasr_fuzz::{crs, las, meter};
+use lasr_fuzz::{crs, las, laz, meter, vpc};
 
 /// The meter counts what every thread allocates: one test at a time.
 fn alone() -> MutexGuard<'static, ()> {
@@ -41,11 +41,12 @@ fn files(dir: &str) -> Vec<PathBuf> {
 fn the_seeds_stay_within_the_budgets() {
     let _alone = alone();
     let made = files("fuzz/seeds");
-    assert!(made.len() >= 17, "{made:?}");
+    assert!(made.len() >= 31, "{made:?}");
     let fixtures = files("tests/data").into_iter().filter(|p| {
         p.extension()
-            .is_some_and(|e| e == "las" || e == "laz" || e == "wkt")
+            .is_some_and(|e| e == "las" || e == "laz" || e == "vpc" || e == "wkt")
     });
+    let mut seen = 0;
     for path in made
         .into_iter()
         .chain(fixtures)
@@ -54,10 +55,38 @@ fn the_seeds_stay_within_the_budgets() {
         // Shown when a body fails.
         println!("{}", path.display());
         let data = std::fs::read(&path).expect("a seed");
+        // An artifact has no extension, and goes through every body.
+        let extension = path.extension();
+        if extension.is_none_or(|e| e == "vpc") {
+            vpc::parse(&data, meter::peak);
+        }
+        if extension.is_some_and(|e| e == "vpc") {
+            continue;
+        }
         las::open(&data, meter::peak);
         las::read(&data, meter::peak);
         crs::read(&data, meter::peak);
+        let read = laz::read(&data, meter::peak);
+        // A seed that no longer reads has lost its purpose.
+        let name = path.file_name().expect("a name").to_string_lossy();
+        match &*name {
+            "laz_deep.laz"
+            | "laz_deep_no_table.laz"
+            | "laz_table_past_64k.laz"
+            | "laz_counts_disagree.laz"
+            | "budget_laz_extra.laz"
+            | "budget_laz_units.laz" => {
+                assert!(read, "{name} does not read");
+                seen += 1;
+            }
+            "laz_extra_60000.laz" | "laz_items_65535.laz" => {
+                assert!(!read, "{name} reads");
+                seen += 1;
+            }
+            _ => {}
+        }
     }
+    assert_eq!(seen, 8, "seeds of the LAZ reader");
 }
 
 /// The most bytes held at once while `work` runs.

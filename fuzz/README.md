@@ -9,7 +9,7 @@ nightly toolchain, both pinned there.
 |---|---|
 | `fuzz_targets/` | One file per target, which names its seeds and dictionary and calls a body |
 | `src/` | The bodies, also run by the tests of the crates they fuzz; the memory budgets and the allocator that counts them |
-| `seeds/` | The seeds that no fixture gives, and the files that cost the most memory (`budget_*.las`), written by `seeds.py` |
+| `seeds/` | The seeds that no fixture gives, and the files that cost the most memory (`budget_*`), written by `seeds.py` |
 | `targets.py` | The targets, their seeds and their libFuzzer options |
 | `tests/` | The bodies over the fixtures and `seeds/` with the allocator that counts, on stable |
 

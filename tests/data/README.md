@@ -1,12 +1,13 @@
 # Test data
 
-The fixtures of lasr-rs (plan 2.3, work package P0-3). Four groups, each
+The fixtures of lasr-rs (plan 2.3, work package P0-3). Five groups, each
 with its own origin and license:
 
 | Where | What | Origin | License |
 |---|---|---|---|
 | `tests/data/synthetic/` | Synthetic LAS, LAZ, COPC and EPT files | Made by [generate.py](../../tools/fixtures/generate.py) | GPL-3, as this repository |
 | `tests/data/lasr/` | lasR's fixtures of at most 256 KB | lasR, `inst/extdata` at commit `c16f7aa9` (`v0.23`) | GPL-3 |
+| `tests/data/laz-crate/` | Two LAZ files of formats 4 and 5 | The encoder of the Rust crate `laz` 0.14.0, from `synthetic/formats` | GPL-3, as this repository |
 | `tests/data/wkt/` | 38 WKT strings for CRS extraction (P1-1) | GDAL 3.8.4 of the reference image; lasR's fixtures and results; a USGS 3DEP tile | See [WKT strings](#wkt-strings) |
 | Data directory, not committed | lasR's larger fixtures and four benchmark tiles | lasR at `c16f7aa9` (`v0.23`); USGS 3D Elevation Program | GPL-3; public domain |
 
@@ -129,6 +130,17 @@ Known limits (plan 2.3): lasR's fixtures cover LAS 1.0, 1.2 and 1.4 and point
 formats 0, 1, 6 and 7 only. `ept-test-multi` has no root tile, which PDAL
 does not read, and is a requantised copy of `Topography.las`: it is compared
 with lasR's counts only.
+
+## Files of the `laz` crate
+
+`formats_las1.3_pdrf4.laz` and `formats_las1.3_pdrf5.laz` are the synthetic
+fixtures of these names, compressed in chunks of 30 points by the encoder of
+the Rust crate `laz` 0.14.0 with its default items. It labels the wave
+packets version 2, which LASzip and lasR refuse, though they are LASzip's
+version 1 (V76): `run.sh laz` checks that `laszip` gives back the records of
+the fixtures from copies with the label 1. A test checks that they are what
+`laz` writes, and another writes them again
+(`crates/lasr-io/tests/las/laz_limits.rs`).
 
 ## WKT strings
 
