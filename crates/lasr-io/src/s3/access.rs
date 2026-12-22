@@ -5,7 +5,7 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
-use super::chain::{self, CredentialChain};
+use super::chain::CredentialChain;
 use super::credentials::Credentials;
 use super::endpoint::{self, Endpoint, Region};
 use super::outside::{Clock, EndpointFailure, Outside};
@@ -14,6 +14,7 @@ use super::time;
 use crate::env::Environment;
 use crate::error::Error;
 use crate::location::{Location, Url, is_bucket};
+use crate::warning::Warning;
 
 /// What to do instead of a setup that gives no usable credentials.
 pub(super) const GIVE_KEYS: &str = "give keys in AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and \
@@ -89,17 +90,24 @@ pub(super) fn switch(env: &Environment, variable: &'static str) -> Result<Option
     let Some((_, value)) = env.first_set(&[variable]) else {
         return Ok(None);
     };
+    yes_or_no(value)
+        .map(Some)
+        .ok_or_else(|| Fault::setup(variable, "it is neither YES nor NO"))
+}
+
+/// The meaning of a word that says yes or no, `None` for any other text.
+pub(super) fn yes_or_no(value: &str) -> Option<bool> {
     let is = |words: [&str; 4]| {
         words
             .iter()
             .any(|word| value.trim().eq_ignore_ascii_case(word))
     };
     if is(["YES", "TRUE", "ON", "1"]) {
-        Ok(Some(true))
+        Some(true)
     } else if is(["NO", "FALSE", "OFF", "0"]) {
-        Ok(Some(false))
+        Some(false)
     } else {
-        Err(Fault::setup(variable, "it is neither YES nor NO"))
+        None
     }
 }
 
@@ -180,33 +188,34 @@ impl S3Access {
     /// Reads the region, the endpoint and the way buckets are named from the
     /// environment (IO-21), and from the profile what the environment does
     /// not say. Credentials are looked up with the first request.
-    ///
-    /// With `AWS_NO_SIGN_REQUEST` no shared file is read: a public bucket can
-    /// be read whatever is wrong with them.
     pub fn new(outside: Outside) -> Result<Self, Error> {
         let clock = Clocked(outside.clock.clone());
         let env = outside.env.clone();
         let chain = CredentialChain::new(outside);
-        let (endpoint, settled) = Endpoint::of_environment(&env)?;
+        let (mut endpoint, settled) = Endpoint::of_environment(&env)?;
         let mut region = endpoint::region_of_environment(&env)?;
         // Without an endpoint, or without a region, the profile may give what
-        // is missing, wherever the credentials come from: a profile that
-        // cannot be read is an error here too.
-        let profile = if (region.is_none() || !settled) && !chain::unsigned(&env)? {
+        // is missing, wherever the credentials come from and even when there
+        // are none: a profile that cannot be read is an error here too, since
+        // the requests may be meant for another store.
+        let profile = if region.is_none() || !settled {
             Some(chain.profile()?)
         } else {
             None
         };
-        if matches!(endpoint, Endpoint::Aws { .. }) {
-            endpoint::refuse_kinds(&env, profile.as_ref().map(|profile| profile.settings()))?;
-        }
-        if let Some(profile) = profile {
-            if !settled {
-                endpoint::refuse_endpoint_of_profile(profile.settings(), &profile.sections)?;
+        if let Some(profile) = &profile {
+            if !settled
+                && let Some(given) =
+                    Endpoint::of_profile(&env, profile.settings(), &profile.sections)?
+            {
+                endpoint = given;
             }
             if region.is_none() {
                 region = endpoint::region_of_profile(profile.settings())?;
             }
+        }
+        if matches!(endpoint, Endpoint::Aws { .. }) {
+            endpoint::refuse_kinds(&env, profile.as_ref().map(|profile| profile.settings()))?;
         }
         const PAYER: &str = "AWS_REQUEST_PAYER";
         let requester_pays = match env.first_set(&[PAYER]) {
@@ -230,6 +239,11 @@ impl S3Access {
     /// its answers, which [`S3Access::get`] takes.
     pub fn region(&self) -> Option<&Region> {
         self.region.as_ref()
+    }
+
+    /// What was tolerated to set up S3 access, once a request was made.
+    pub fn warnings(&self) -> Vec<Warning> {
+        self.chain.warnings()
     }
 
     /// The credential chain.

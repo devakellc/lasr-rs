@@ -30,7 +30,8 @@ use super::profiles::{MAX_SHARED_FILE, Section, Sections, SharedFile, parse_shar
 use super::sign::uri_encode;
 use crate::env::Environment;
 use crate::error::Error;
-use crate::location::Url;
+use crate::location::{Location, Url};
+use crate::warning::{Warning, WarningKind};
 
 /// How long before they expire credentials are renewed. The EC2 service has
 /// new ones "at least five minutes before the expiration of the old" (Amazon
@@ -82,6 +83,8 @@ pub struct CredentialChain {
     asking: Mutex<()>,
     /// Whether the EC2 metadata service gave a token: there is one.
     metadata_answered: AtomicBool,
+    /// What the look-up passed over.
+    warnings: Mutex<Vec<Warning>>,
 }
 
 #[derive(Default)]
@@ -151,6 +154,7 @@ impl CredentialChain {
             state: Mutex::default(),
             asking: Mutex::default(),
             metadata_answered: AtomicBool::new(false),
+            warnings: Mutex::default(),
         }
     }
 
@@ -229,6 +233,15 @@ impl CredentialChain {
         state.step(now)
     }
 
+    /// What was tolerated to find the credentials, once they were looked up:
+    /// the settings of a profile that were passed over for its keys.
+    pub fn warnings(&self) -> Vec<Warning> {
+        self.warnings
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -245,7 +258,9 @@ impl CredentialChain {
         if is_set(env, "AWS_WEB_IDENTITY_TOKEN_FILE") {
             return Err(web_identity("AWS_ROLE_ARN and AWS_WEB_IDENTITY_TOKEN_FILE"));
         }
-        if let Some(credentials) = of_profile(&*self.profile()?)? {
+        if let Some((credentials, warning)) = of_profile(&*self.profile()?)? {
+            *self.warnings.lock().unwrap_or_else(PoisonError::into_inner) =
+                warning.into_iter().collect();
             return Ok(Found::Fixed(Arc::new(credentials)));
         }
         if let Some(url) = container_url(env)? {
@@ -531,7 +546,7 @@ fn usable(
 }
 
 /// Whether the environment asks for unsigned requests.
-pub(super) fn unsigned(env: &Environment) -> Result<bool, Fault> {
+fn unsigned(env: &Environment) -> Result<bool, Fault> {
     Ok(switch(env, "AWS_NO_SIGN_REQUEST")? == Some(true))
 }
 
@@ -671,27 +686,35 @@ fn shared_file(env: &Environment, variable: &str, name: &str) -> Option<(PathBuf
     Some((home()?.join(".aws").join(name), false))
 }
 
-/// The keys of a profile, `None` when it has none. A profile set up for
-/// credentials that lasr-rs cannot get is an error that names the setting
-/// (IO-20), even when the profile holds keys too (OQ-40).
-fn of_profile(profile: &Profile) -> Result<Option<Credentials>, Fault> {
-    let unsupported = profile.settings.names().find(|name| {
-        name.starts_with("sso_")
-            || matches!(*name, "role_arn" | "credential_process" | "login_session")
-    });
-    if let Some(name) = unsupported {
-        // Known names, or `sso_` and what the file adds to it.
-        let name = if name.starts_with("sso_") {
-            "sso_*"
-        } else {
-            name
-        };
-        return Err(Fault::unsupported(
-            format!("an AWS profile that sets {name}"),
-            GIVE_KEYS,
-        ));
+/// The keys of a profile, `None` when it has none (IO-19, IO-20).
+///
+/// A profile with a role is refused by name, whatever keys it holds: they are
+/// those that take the role, another identity than the one it means. Else
+/// complete keys are used, with a warning for each other way to get
+/// credentials that the profile sets up beside them (D51); without keys, that
+/// way is what the profile means, and it is refused by name.
+///
+/// Keys are complete when one file holds both: the credentials file first,
+/// then the config file, never a key or the token of one with those of the
+/// other. One key alone in a file is an error, whatever else there is (D50).
+fn of_profile(profile: &Profile) -> Result<Option<(Credentials, Option<Warning>)>, Fault> {
+    let refuse = |setting: &str| {
+        Fault::unsupported(format!("an AWS profile that sets {setting}"), GIVE_KEYS)
+    };
+    let settings = &profile.settings;
+    if settings.get("role_arn").is_some() {
+        return Err(refuse("role_arn"));
     }
-    // Both keys and the token come from one file, never one from each.
+    // Known names: what a file adds to `sso_` is not shown.
+    let mut others = Vec::new();
+    if settings.names().any(|name| name.starts_with("sso_")) {
+        others.push("sso_*");
+    }
+    for name in ["credential_process", "login_session"] {
+        if settings.get(name).is_some() {
+            others.push(name);
+        }
+    }
     for (file, section) in [&profile.credentials, &profile.config]
         .into_iter()
         .flatten()
@@ -716,11 +739,19 @@ fn of_profile(profile: &Profile) -> Result<Option<Credentials>, Fault> {
                 ));
             }
         };
-        return Credentials::new(id, secret, section.get("aws_session_token"), None)
-            .map(Some)
-            .map_err(|reason| Fault::setup(place(), reason));
+        let credentials = Credentials::new(id, secret, section.get("aws_session_token"), None)
+            .map_err(|reason| Fault::setup(place(), reason))?;
+        let warning = (!others.is_empty()).then(|| Warning {
+            // The name of the file for messages, not its path.
+            location: Location::Local(PathBuf::from(file)),
+            kind: WarningKind::S3SettingsPassedOver { settings: others },
+        });
+        return Ok(Some((credentials, warning)));
     }
-    Ok(None)
+    match others.first() {
+        Some(setting) => Err(refuse(setting)),
+        None => Ok(None),
+    }
 }
 
 /// The URL of the container endpoint, `None` when neither variable is set.

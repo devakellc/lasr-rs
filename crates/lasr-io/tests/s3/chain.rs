@@ -5,11 +5,11 @@ use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use lasr_io::Error;
 use lasr_io::s3::{
     ATTEMPT_PAUSE, ENDPOINT_TIMEOUT, EndpointAnswer, EndpointFailure, Method, PROBE_TIMEOUT,
     S3Access,
 };
+use lasr_io::{Error, WarningKind};
 
 use super::{Fakes, error, id, instance, json, lock, ok, refused, status};
 
@@ -206,8 +206,11 @@ fn a_shared_file_that_cannot_be_used_is_an_error() {
     );
 }
 
+const FILE_KEYS: &str = "aws_access_key_id = FILE\naws_secret_access_key = s\n";
+
 /// IO-20: a setup that version 1 does not support is refused by name, not
-/// replaced by an unsigned request or by another source.
+/// replaced by an unsigned request or by another source. A role is refused
+/// even beside keys, which are those of another identity (D51).
 #[test]
 fn setups_that_are_not_supported_are_named() {
     let cases = [
@@ -215,6 +218,7 @@ fn setups_that_are_not_supported_are_named() {
             "role_arn = arn:aws:iam::123456789012:role/x\nsource_profile = a",
             "sets role_arn",
         ),
+        ("role_arn = arn:x\nsso_session = my-sso", "sets role_arn"),
         ("sso_session = my-sso", "sets sso_*"),
         ("sso_start_url = https://x.awsapps.com/start", "sets sso_*"),
         ("credential_process = /bin/creds", "sets credential_process"),
@@ -224,10 +228,22 @@ fn setups_that_are_not_supported_are_named() {
         ),
     ];
     for (settings, named) in cases {
-        for keys in ["", "\naws_access_key_id = A\naws_secret_access_key = s"] {
+        for keys_in in [None, Some(CREDENTIALS_FILE), Some(CONFIG_FILE)] {
+            if keys_in.is_some() && !named.contains("role_arn") {
+                continue;
+            }
             let fakes = Fakes::new();
             fakes.answer(|asked| instance(asked, &json("INSTANCE", None)));
-            fakes.file(CONFIG_FILE, &format!("[default]\n{settings}{keys}\n"));
+            let config = format!("[default]\n{settings}\n");
+            match keys_in {
+                Some(CONFIG_FILE) => fakes.file(CONFIG_FILE, &format!("{config}{FILE_KEYS}")),
+                other => {
+                    fakes.file(CONFIG_FILE, &config);
+                    if let Some(file) = other {
+                        fakes.file(file, &format!("[default]\n{FILE_KEYS}"));
+                    }
+                }
+            }
             let chain = fakes.chain(&[HOME]);
             let refused = chain.credentials().unwrap_err();
             assert!(
@@ -238,11 +254,71 @@ fn setups_that_are_not_supported_are_named() {
             assert!(message.contains(named), "{message}");
             assert!(message.contains("AWS_NO_SIGN_REQUEST=YES"), "{message}");
             assert!(fakes.asked().is_empty());
-            // Another profile, and keys of the environment, are not touched
-            // by it.
+            // Keys of the environment are not touched by it.
             assert!(id(&fakes.chain(&[HOME, KEYS[0], KEYS[1]])).is_some());
         }
     }
+}
+
+/// Complete keys are used beside a setup that version 1 does not support,
+/// and a warning says what was passed over (D51). The keys may be in either
+/// file, both in the same one.
+#[test]
+fn complete_keys_are_used_beside_what_is_not_supported() {
+    for (settings, named) in [
+        ("sso_session = QZXJ\nsso_role_name = x", &["sso_*"][..]),
+        ("credential_process = /bin/QZXJ", &["credential_process"]),
+        ("login_session = QZXJ", &["login_session"]),
+        (
+            "login_session = QZXJ\nsso_QZXJ = x\ncredential_process = x",
+            &["sso_*", "credential_process", "login_session"],
+        ),
+    ] {
+        for file in [CREDENTIALS_FILE, CONFIG_FILE] {
+            let fakes = Fakes::new();
+            let profile = |text: &str| format!("[default]\n{text}\n");
+            fakes.file(CONFIG_FILE, &profile(settings));
+            let with_keys = if file == CONFIG_FILE {
+                profile(&format!("{settings}\n{FILE_KEYS}"))
+            } else {
+                profile(FILE_KEYS)
+            };
+            fakes.file(file, &with_keys);
+            let access = S3Access::new(fakes.outside(&[HOME])).unwrap();
+            assert!(access.warnings().is_empty());
+            for _ in 0..2 {
+                let request = access.get("bucket", "key", None, None).unwrap();
+                assert_eq!(request.credentials().unwrap().access_key_id(), "FILE");
+                let warnings = access.warnings();
+                let [warning] = &warnings[..] else {
+                    panic!("{warnings:?}")
+                };
+                let settings = named.to_vec();
+                assert_eq!(warning.kind, WarningKind::S3SettingsPassedOver { settings });
+                let text = format!("{warning} {warning:?}");
+                let shown = if file == CONFIG_FILE {
+                    "~/.aws/config: "
+                } else {
+                    "~/.aws/credentials: "
+                };
+                assert!(text.starts_with(shown), "{text}");
+                assert!(!text.contains("QZXJ"), "{text}");
+            }
+            // One key in one file and the other in the other are not
+            // complete, and one alone is an error, not a step to the setup
+            // that is not supported (D50).
+            fakes.file(CREDENTIALS_FILE, &profile("aws_access_key_id = A"));
+            let secret = format!("{settings}\naws_secret_access_key = s");
+            fakes.file(CONFIG_FILE, &profile(&secret));
+            let message = error(&fakes.chain(&[HOME]));
+            assert!(message.contains("no aws_secret_access_key"), "{message}");
+        }
+    }
+    // Nothing to warn of without such a setting.
+    let fakes = Fakes::new();
+    fakes.file(CREDENTIALS_FILE, &format!("[default]\n{FILE_KEYS}"));
+    let chain = fakes.chain(&[HOME]);
+    assert!(id(&chain).is_some() && chain.warnings().is_empty());
 }
 
 #[test]

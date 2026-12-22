@@ -152,6 +152,14 @@ pub enum WarningKind {
         /// The length the records are read at.
         used: u16,
     },
+    /// An AWS profile holds static keys, which are used, beside settings that
+    /// say to get credentials in a way lasr-rs does not know: those are
+    /// passed over (IO-20, D51). The location is the shared file that holds
+    /// the keys, by its usual name, or by the variable that names it.
+    S3SettingsPassedOver {
+        /// The settings: `sso_*`, `credential_process`, `login_session`.
+        settings: Vec<&'static str>,
+    },
     /// More warnings of one kind than [`MAX_WARNINGS_PER_KIND`] at once: how
     /// many more of that kind were not kept.
     Omitted {
@@ -178,6 +186,7 @@ impl WarningKind {
             Self::ExtraBytesScaling { .. } => "ExtraBytesScaling",
             Self::ShortHeader { .. } => "ShortHeader",
             Self::RecordLengthShort { .. } => "RecordLengthShort",
+            Self::S3SettingsPassedOver { .. } => "S3SettingsPassedOver",
             Self::Omitted { .. } => "Omitted",
         }
     }
@@ -335,6 +344,12 @@ impl fmt::Display for Warning {
                  {format}; the records are read at {used} bytes on the evidence of the size of \
                  the point data, the point count times {used}, which shorter records followed by \
                  stray bytes would have too"
+            ),
+            WarningKind::S3SettingsPassedOver { settings } => write!(
+                f,
+                "the static keys of the AWS profile are used; lasr-rs does not support its \
+                 settings {}, which are passed over",
+                settings.join(", ")
             ),
             WarningKind::Omitted { kind, count } => {
                 write!(f, "{count} more warnings of the kind {kind} are not given")

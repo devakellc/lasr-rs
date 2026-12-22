@@ -251,44 +251,105 @@ fn an_endpoint_that_cannot_be_used_is_an_error_without_its_value() {
     assert!(message.contains("AWS_HTTPS"), "{message}");
 }
 
-/// Keys of another store are not sent to AWS because lasr-rs does not read
-/// where the profile says they belong.
+/// An endpoint that the profile names is used when no variable gives one,
+/// the entry for S3 of its `services` before its own (D52), so that keys of
+/// another store are not sent to AWS. It names the bucket in the path, as at
+/// the endpoints of AWS's variables (D53).
 #[test]
-fn an_endpoint_in_the_profile_is_refused_by_name() {
+fn the_profile_may_name_an_endpoint() {
     let fakes = Fakes::new();
-    let open = |env: &[(&str, &str)]| S3Access::new(fakes.outside(&[&KEYS, env].concat()));
-    for (config, named) in [
-        ("[default]\nendpoint_url = http://minio\n", "endpoint_url"),
+    let of = |config: &str, env: &[(&str, &str)]| {
+        fakes.file("/home/user/.aws/config", config);
+        let access = S3Access::new(fakes.outside(&[&KEYS, env].concat()));
+        access.map(|access| {
+            let request = access.get("bucket", "k", None, None).unwrap();
+            request.url().to_string()
+        })
+    };
+    let own = "[default]\nendpoint_url = http://own:9000\n";
+    let both = "[default]\nendpoint_url = http://own:9000\nservices = x\n\
+                [services x]\ns3 =\n  endpoint_url = https://service/base\n";
+    let other = "[default]\nendpoint_url = http://own:9000\nservices = x\n\
+                 [services x]\ndynamodb =\n  endpoint_url = http://wrong\n";
+    let aws = "https://bucket.s3.amazonaws.com/k";
+    const HOSTING: (&str, &str) = ("AWS_VIRTUAL_HOSTING", "YES");
+    for (config, env, expected) in [
+        (own, vec![], "http://own:9000/bucket/k"),
+        (both, vec![], "https://service/base/bucket/k"),
+        (other, vec![], "http://own:9000/bucket/k"),
+        (own, vec![HOSTING], "http://bucket.own:9000/k"),
+        // Every variable that gives an endpoint goes before it.
         (
-            "[default]\nservices = x\n[services x]\ns3 =\n  endpoint_url = http://minio\n",
-            "services",
+            both,
+            vec![("AWS_ENDPOINT_URL", "http://any")],
+            "http://any/bucket/k",
+        ),
+        (
+            both,
+            vec![("AWS_ENDPOINT_URL_S3", "http://s3")],
+            "http://s3/bucket/k",
+        ),
+        (
+            both,
+            vec![("AWS_S3_ENDPOINT", "gdal")],
+            "https://bucket.gdal/k",
+        ),
+        (
+            both,
+            vec![("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "true")],
+            aws,
+        ),
+        // The profile's own switch turns off what the profile gives.
+        (
+            "[default]\nendpoint_url = http://own\nservices = none\n\
+             ignore_configured_endpoint_urls = true\n",
+            vec![],
+            aws,
+        ),
+        (
+            "[default]\nendpoint_url = http://own\nignore_configured_endpoint_urls = false\n",
+            vec![],
+            "http://own/bucket/k",
+        ),
+        // A FIPS endpoint is given as any other.
+        (
+            "[default]\nendpoint_url = https://fips.example\nuse_fips_endpoint = true\n",
+            vec![],
+            "https://fips.example/bucket/k",
         ),
     ] {
-        fakes.file("/home/user/.aws/config", config);
-        // The region in the environment does not hide it.
-        let refused = open(&[("AWS_REGION", "us-east-1")]).unwrap_err();
-        assert!(
-            matches!(refused, Error::S3Unsupported { .. }),
-            "{refused:?}"
-        );
-        let message = refused.to_string();
-        assert!(message.contains(named), "{message}");
-        assert!(message.contains("AWS_ENDPOINT_URL_S3"), "{message}");
-        // What goes before it, or turns it off.
-        for env in [
-            ("AWS_ENDPOINT_URL_S3", "http://minio"),
-            ("AWS_S3_ENDPOINT", "minio"),
-            ("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "true"),
-        ] {
-            open(&[env]).unwrap();
-        }
+        assert_eq!(of(config, &env).unwrap(), expected, "{config} {env:?}");
+        // The region in the environment does not hide the profile.
+        let env = [&env[..], &[("AWS_REGION", "us-east-1")]].concat();
+        let expected = expected.replace("s3.amazonaws", "s3.us-east-1.amazonaws");
+        assert_eq!(of(config, &env).unwrap(), expected, "{config} {env:?}");
     }
-    // An endpoint of another service says nothing of S3.
-    fakes.file(
-        "/home/user/.aws/config",
-        "[default]\nservices = x\n[services x]\ndynamodb =\n  endpoint_url = http://h\n",
-    );
-    open(&[]).unwrap();
+    for (config, named) in [
+        (
+            "[default]\nservices = SECRET\n",
+            "services of the AWS profile",
+        ),
+        (
+            "[default]\nservices = SECRET\nendpoint_url = http://own\n[services other]\na = 1\n",
+            "services of the AWS profile",
+        ),
+        (
+            "[default]\nendpoint_url = SECRET:9000\n",
+            "endpoint_url of the AWS profile",
+        ),
+        (
+            "[default]\nservices = x\n[services x]\ns3 =\n endpoint_url = ftp://SECRET\n",
+            "endpoint_url for s3 in the services",
+        ),
+        (
+            "[default]\nignore_configured_endpoint_urls = SECRET\n",
+            "ignore_configured_endpoint_urls of the AWS profile",
+        ),
+    ] {
+        let message = of(config, &[]).unwrap_err().to_string();
+        assert!(message.contains(named), "{message}");
+        assert!(!message.contains("SECRET"), "{message}");
+    }
 }
 
 /// The profile may give the region and the endpoint that the environment does
@@ -403,17 +464,28 @@ fn endpoints_of_other_kinds_are_refused() {
     }
 }
 
-/// A public bucket can be read whatever the shared files hold.
+/// A request that is not signed goes where the profile says, too: to AWS
+/// instead, it would ask another store.
 #[test]
-fn unsigned_access_reads_no_file() {
+fn unsigned_requests_go_to_the_endpoint_of_the_profile() {
     let fakes = Fakes::new();
-    fakes.file("/home/user/.aws/config", "not a config file");
-    let outside = fakes.outside(&[&KEYS[..], &[("AWS_NO_SIGN_REQUEST", "YES")]].concat());
-    let access = S3Access::new(outside).unwrap();
+    let unsigned = ("AWS_NO_SIGN_REQUEST", "YES");
+    fakes.file(
+        "/home/user/.aws/config",
+        "[default]\nendpoint_url = http://own\nregion = eu-west-1\nrole_arn = x\n",
+    );
+    let open = |env: &[(&str, &str)]| S3Access::new(fakes.outside(&[&KEYS[..], env].concat()));
+    let access = open(&[unsigned]).unwrap();
     let request = access.get("bucket", "key", None, None).unwrap();
-    assert!(request.headers().is_empty());
-    assert!(lock(&fakes.read).is_empty());
-    assert!(S3Access::new(fakes.outside(&KEYS)).is_err());
+    assert_eq!(request.url().to_string(), "http://own/bucket/key");
+    assert!(request.headers().is_empty() && request.credentials().is_none());
+    // A file that cannot be read may name one: an error until the variables
+    // of the region and the endpoint hide it.
+    fakes.file("/home/user/.aws/config", "not a config file");
+    assert!(open(&[unsigned]).is_err());
+    let region = ("AWS_REGION", "eu-west-1");
+    let ignore = ("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "true");
+    assert!(open(&[unsigned, region, ignore]).is_ok());
 }
 
 #[test]

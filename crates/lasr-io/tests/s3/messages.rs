@@ -92,6 +92,8 @@ fn check(fakes: &std::sync::Arc<Fakes>, env: &[(&str, &str)]) -> usize {
         Ok(access) => {
             shown.push(format!("{:?}", access.chain()));
             errors.extend(access.get("bucket", "key", None, None).err());
+            let warnings = access.warnings();
+            shown.extend(warnings.iter().map(|w| format!("{w} {w:?}")));
         }
     }
     let chain = CredentialChain::new(fakes.outside(env));
@@ -167,6 +169,7 @@ fn no_message_shows_what_a_shared_file_holds() {
         "region",
         "endpoint_url",
         "services",
+        "ignore_configured_endpoint_urls",
         "use_fips_endpoint",
         "use_dualstack_endpoint",
         "role_arn",

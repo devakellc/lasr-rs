@@ -3,7 +3,7 @@
 
 use std::net::Ipv4Addr;
 
-use super::access::{Fault, switch};
+use super::access::{Fault, switch, yes_or_no};
 use super::profiles::{Section, Sections};
 use super::sign::uri_encode;
 use crate::env::Environment;
@@ -115,22 +115,19 @@ impl Endpoint {
     /// may.
     ///
     /// `AWS_VIRTUAL_HOSTING` says how a bucket is named wherever requests
-    /// go. Its default is GDAL's, true, but for the two variables of AWS,
-    /// whose endpoints name buckets in the path.
+    /// go. Its default is that of where the endpoint comes from: true for
+    /// `AWS_S3_ENDPOINT`, as in GDAL, and for S3 itself; false, the bucket in
+    /// the path, for the variables of AWS and the profile, as the AWS command
+    /// line does (D53).
     pub(super) fn of_environment(env: &Environment) -> Result<(Self, bool), Fault> {
-        let hosting = switch(env, "AWS_VIRTUAL_HOSTING")?;
+        let hosting = hosting(env)?;
         let ignored = switch(env, "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS")? == Some(true);
         if !ignored
             && let Some((variable, value)) =
                 env.first_set(&["AWS_ENDPOINT_URL_S3", "AWS_ENDPOINT_URL"])
         {
-            let (scheme, rest) = value
-                .trim()
-                .split_once("://")
-                .ok_or_else(|| Fault::setup(variable, NOT_A_URL))?;
-            let https = is_https(scheme).ok_or_else(|| Fault::setup(variable, NOT_A_URL))?;
-            let endpoint = Self::custom(https, rest, hosting.unwrap_or(false))
-                .map_err(|reason| Fault::setup(variable, reason))?;
+            let endpoint =
+                Self::of_url(value, hosting).map_err(|reason| Fault::setup(variable, reason))?;
             return Ok((endpoint, true));
         }
         const GDAL: &str = "AWS_S3_ENDPOINT";
@@ -155,6 +152,56 @@ impl Endpoint {
             virtual_hosting: hosting.unwrap_or(true),
         };
         Ok((endpoint, ignored))
+    }
+
+    /// The endpoint that a profile gives, when no variable does: the
+    /// `endpoint_url` for `s3` of its `services` section, else its own
+    /// `endpoint_url`, unless it sets `ignore_configured_endpoint_urls`
+    /// (D52). A `services` section that is named and missing is an error, as
+    /// for the AWS command line.
+    pub(super) fn of_profile(
+        env: &Environment,
+        profile: &Section,
+        config: &Sections,
+    ) -> Result<Option<Self>, Fault> {
+        const SERVICES: &str = "services of the AWS profile";
+        if let Some(value) = profile.get("ignore_configured_endpoint_urls") {
+            let ignored = yes_or_no(value).ok_or_else(|| {
+                Fault::setup(
+                    "ignore_configured_endpoint_urls of the AWS profile",
+                    "it is neither true nor false",
+                )
+            })?;
+            if ignored {
+                return Ok(None);
+            }
+        }
+        let of_service = match profile.get("services") {
+            None => None,
+            Some(name) => config
+                .services
+                .get(name)
+                .ok_or_else(|| Fault::setup(SERVICES, "the config file has no such section"))?
+                .nested("s3", "endpoint_url"),
+        };
+        let (place, value) = match (of_service, profile.get("endpoint_url")) {
+            (Some(value), _) => (
+                "endpoint_url for s3 in the services of the AWS profile",
+                value,
+            ),
+            (None, Some(value)) => ("endpoint_url of the AWS profile", value),
+            (None, None) => return Ok(None),
+        };
+        Self::of_url(value, hosting(env)?)
+            .map(Some)
+            .map_err(|reason| Fault::setup(place, reason))
+    }
+
+    /// An endpoint given as AWS gives it, by its URL.
+    fn of_url(url: &str, hosting: Option<bool>) -> Result<Self, &'static str> {
+        let (scheme, rest) = url.trim().split_once("://").ok_or(NOT_A_URL)?;
+        let https = is_https(scheme).ok_or(NOT_A_URL)?;
+        Self::custom(https, rest, hosting.unwrap_or(false))
     }
 
     /// An endpoint from what follows the scheme of its URL. The error does
@@ -299,29 +346,9 @@ pub(super) fn refuse_kinds(env: &Environment, profile: Option<&Section>) -> Resu
     Ok(())
 }
 
-/// Refuses a profile that names an endpoint, itself or through its
-/// `services` section. lasr-rs does not read it (OQ-41), and what the user
-/// wants from another store must not be asked of AWS with the keys of that
-/// store.
-pub(super) fn refuse_endpoint_of_profile(
-    profile: &Section,
-    config: &Sections,
-) -> Result<(), Fault> {
-    let of_services = profile
-        .get("services")
-        .and_then(|name| config.services.get(name))
-        .and_then(|services| services.nested("s3", "endpoint_url"));
-    let setting = if profile.get("endpoint_url").is_some() {
-        "endpoint_url"
-    } else if of_services.is_some() {
-        "services (an endpoint_url for s3)"
-    } else {
-        return Ok(());
-    };
-    Err(Fault::unsupported(
-        format!("the setting {setting} of the AWS profile"),
-        "give the endpoint in AWS_ENDPOINT_URL_S3, or set AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true",
-    ))
+/// `AWS_VIRTUAL_HOSTING`, which goes before the default of every endpoint.
+fn hosting(env: &Environment) -> Result<Option<bool>, Fault> {
+    switch(env, "AWS_VIRTUAL_HOSTING")
 }
 
 const NOT_A_URL: &str = "it is not an http:// or https:// URL";
