@@ -152,6 +152,13 @@ pub enum WarningKind {
         /// The length the records are read at.
         used: u16,
     },
+    /// The WKT that is the CRS of the source is longer than
+    /// [`MAX_PARSED_WKT`](lasr_core::crs::MAX_PARSED_WKT): it is kept and
+    /// passed on as text, and no code, kind or unit is read from it (D75).
+    WktNotParsed {
+        /// Its length in bytes.
+        length: u64,
+    },
     /// More warnings of one kind than [`MAX_WARNINGS_PER_KIND`] at once: how
     /// many more of that kind were not kept.
     Omitted {
@@ -178,6 +185,7 @@ impl WarningKind {
             Self::ExtraBytesScaling { .. } => "ExtraBytesScaling",
             Self::ShortHeader { .. } => "ShortHeader",
             Self::RecordLengthShort { .. } => "RecordLengthShort",
+            Self::WktNotParsed { .. } => "WktNotParsed",
             Self::Omitted { .. } => "Omitted",
         }
     }
@@ -335,6 +343,12 @@ impl fmt::Display for Warning {
                  {format}; the records are read at {used} bytes on the evidence of the size of \
                  the point data, the point count times {used}, which shorter records followed by \
                  stray bytes would have too"
+            ),
+            WarningKind::WktNotParsed { length } => write!(
+                f,
+                "the WKT of the CRS is {length} bytes long, more than the {} that are parsed; it \
+                 is kept as text, and no EPSG code is read from it",
+                lasr_core::crs::MAX_PARSED_WKT
             ),
             WarningKind::Omitted { kind, count } => {
                 write!(f, "{count} more warnings of the kind {kind} are not given")

@@ -224,6 +224,10 @@
       "size": 2545,
       "sha256": "4f2e44051164abda6fd1c1d735b83307b5eca42326a67c9d9e5b885182e52426"
     },
+    "@TESTDATA@/synthetic/crs/wkt_evlr_long.las": {
+      "size": 71836,
+      "sha256": "d799bec91a51dd6f89aaab144a3d846389b01c05a2928c187af9257c43a62a93"
+    },
     "@TESTDATA@/synthetic/crs/wkt_vlr.las": {
       "size": 2445,
       "sha256": "59ba3a793f75cc788f2472283aad2d32307aeef056b25dfdccb420b427993b36"
@@ -1512,6 +1516,74 @@
         "wkt_evlr_and_geotiff.las",
         "wkt_evlr_and_geotiff.tif.json",
         "wkt_evlr_and_geotiff.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "crs_wkt_evlr_long": {
+      "description": "The synthetic file crs/wkt_evlr_long.las through summarise, write_las and rasterize: the CRS each one reports or writes.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V49"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "wkt_evlr_long.las#header:guid",
+            "wkt_evlr_long.las#header:file_source_id"
+          ]
+        },
+        {
+          "ids": [
+            "V111"
+          ],
+          "touches": "the record of 4,465 bytes that lasR writes, where lasr-rs writes the whole WKT into an extended record, which makes the file LAS 1.4, and with it the header size, the number of variable-length records and the offset to the point data",
+          "fields": [
+            "wkt_evlr_long.las#records",
+            "wkt_evlr_long.las#header:number_of_vlrs",
+            "wkt_evlr_long.las#header:version",
+            "wkt_evlr_long.las#header:header_size",
+            "wkt_evlr_long.las#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V15"
+          ],
+          "touches": "PointSourceID above 32767, which lasR clamps",
+          "fields": [
+            "wkt_evlr_long.las#attribute:PointSourceID",
+            "wkt_evlr_long.las#points"
+          ]
+        },
+        {
+          "ids": [
+            "V110"
+          ],
+          "touches": "crs.epsg of the summary: 26917 in lasR, 0 by ST-3",
+          "fields": [
+            "/0/summary/crs/epsg"
+          ],
+          "derived": true
+        },
+        {
+          "ids": [
+            "V110"
+          ],
+          "touches": "the horizontal code of the CRS of wkt_evlr_long.tif: 26917 in lasR, none by IO-56",
+          "fields": [
+            "wkt_evlr_long.tif#header:crs.horizontal_epsg"
+          ],
+          "derived": true
+        }
+      ],
+      "files": [
+        "result.json",
+        "wkt_evlr_long.las.json",
+        "wkt_evlr_long.las",
+        "wkt_evlr_long.tif.json",
+        "wkt_evlr_long.tif.f32"
       ],
       "reference_only": [],
       "other_outputs": []

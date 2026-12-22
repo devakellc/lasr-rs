@@ -110,6 +110,13 @@ pub enum Error {
         /// What is wrong there.
         reason: &'static str,
     },
+    /// A WKT string longer than
+    /// [`MAX_PARSED_WKT`](crate::crs::MAX_PARSED_WKT), which is not parsed
+    /// (D75).
+    WktTooLong {
+        /// Its length in bytes.
+        length: usize,
+    },
     /// A GeoTIFF key directory that cannot be parsed.
     GeoKeys {
         /// What is wrong.
@@ -202,6 +209,11 @@ impl fmt::Display for Error {
             Self::Wkt { position, reason } => {
                 write!(f, "malformed WKT at byte {position}: {reason}")
             }
+            Self::WktTooLong { length } => write!(
+                f,
+                "the WKT is {length} bytes long; one of more than {} bytes is not parsed",
+                crate::crs::MAX_PARSED_WKT
+            ),
             Self::GeoKeys { reason } => write!(f, "malformed GeoTIFF key directory: {reason}"),
             Self::EpsgNotInTable { code } => {
                 write!(f, "EPSG code {code} is not in the EPSG table of lasr-rs")
@@ -256,6 +268,10 @@ mod tests {
                     reason: "unterminated quoted text",
                 },
                 "byte 12: unterminated quoted text",
+            ),
+            (
+                Error::WktTooLong { length: 70_000 },
+                "70000 bytes long; one of more than 65535 bytes is not parsed",
             ),
         ];
         for (error, expected) in cases {

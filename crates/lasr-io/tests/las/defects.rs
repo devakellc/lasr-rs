@@ -612,6 +612,46 @@ fn headers_where_the_specification_is_silent() {
     );
 }
 
+/// D75: the WKT of an extended record that is too long to be parsed is the CRS
+/// of the file, as text, with a warning once the record is listed; it is
+/// passed to a writer whole. A WKT of an ordinary record before it is the CRS,
+/// and nothing is said of the other.
+#[test]
+fn a_wkt_too_long_to_be_parsed_is_kept_with_a_warning() {
+    let file = "synthetic/crs/wkt_evlr_long.las";
+    let f = open(file);
+    let crs = f.crs().unwrap().unwrap();
+    assert_eq!(crs.info(), &Default::default());
+    assert_eq!(crs.unparsed_wkt(), Some(70_000));
+    let wkt = crs.wkt().unwrap();
+    assert!(wkt.starts_with(b"PROJCS[") && wkt.ends_with(b"\"26917\"]]"));
+    let warnings = f.warnings();
+    let kinds: Vec<_> = warnings.iter().map(|w| w.kind.clone()).collect();
+    assert_eq!(kinds, [WarningKind::WktNotParsed { length: 70_000 }]);
+    let message = warnings[0].to_string();
+    assert!(
+        message.contains("wkt_evlr_long.las: the WKT of the CRS is 70000 bytes long, more than")
+            && message.contains("65535"),
+        "{message}"
+    );
+    // The record as a writer gets it: the text and its NUL.
+    let header = f.cloud_header().unwrap();
+    assert_eq!(header.records.last().unwrap().payload.len(), 70_001);
+    assert_eq!(read_all(&f), read_all(&open("synthetic/crs/wkt_evlr.las")));
+
+    // The same record after a WKT in an ordinary one, that of wkt_vlr.las.
+    let (long, mut both) = (bytes(file), bytes("synthetic/crs/wkt_vlr.las"));
+    let start = u64::from_le_bytes(long[235..243].try_into().unwrap());
+    let end = both.len() as u64;
+    both[235..243].copy_from_slice(&end.to_le_bytes());
+    both[243..247].copy_from_slice(&1u32.to_le_bytes());
+    both.extend(&long[start as usize..]);
+    let f = open_bytes("both.las", both).unwrap();
+    assert_eq!(f.extended_records().unwrap()[0].payload.len(), 70_001);
+    assert_eq!(f.crs().unwrap().unwrap().info().code, Some(26917));
+    assert!(f.warnings().is_empty(), "{:?}", f.warnings());
+}
+
 /// D36: a record length shorter than the point format needs. When the size
 /// of the point data is the count times the format's length, the field is
 /// taken to be wrong: the records are read at that length, with a warning,

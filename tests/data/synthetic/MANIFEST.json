@@ -854,6 +854,67 @@
       "sha256": "4f2e44051164abda6fd1c1d735b83307b5eca42326a67c9d9e5b885182e52426",
       "size": 2545
     },
+    "crs/wkt_evlr_long.las": {
+      "bounds": [
+        499991.08,
+        4399990.91,
+        -41.25,
+        500009.39,
+        4400009.64,
+        196.32
+      ],
+      "crs": {
+        "record": "wkt-evlr",
+        "root": null,
+        "horizontal": null,
+        "vertical": null,
+        "linear_unit": null
+      },
+      "las_version": "1.4",
+      "lasr_observed": {
+        "points": 50,
+        "note": "lasR reads the code of the WKT, epsg 26917, through GDAL, which reads a WKT of up to 100,000 bytes and refuses a longer one; its LAS file holds the first 4,465 bytes of it, the length of an ordinary record being cut to 16 bits (spec V110, V111; tests/corpus/crs_wkt_evlr_long)"
+      },
+      "made_by": "generator",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 50,
+        "bounds": [
+          499991.08,
+          4399990.91,
+          -41.25,
+          500009.39,
+          4400009.64,
+          196.32
+        ],
+        "crs": {
+          "type": "ProjectedCRS",
+          "horizontal": 26917,
+          "vertical": null
+        }
+      },
+      "point_count": 50,
+      "point_format": 1,
+      "purpose": "LAS 1.4, format 1, 50 points identical in every file of crs/. WKT 1 of EPSG:26917 in an extended record, 70,000 bytes long by a node EXTENSION: longer than an ordinary record can hold, it is kept as text and not parsed (D75), where lasR reads its code",
+      "requirements": [
+        "DM-35",
+        "DM-36",
+        "IO-23",
+        "IO-26",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "d799bec91a51dd6f89aaab144a3d846389b01c05a2928c187af9257c43a62a93",
+      "size": 71836
+    },
     "crs/wkt_vlr.las": {
       "bounds": [
         499991.08,

@@ -492,6 +492,49 @@ fn real_wkt_strings() {
     );
 }
 
+/// D75: a WKT of 65,535 bytes is parsed; one byte more, and it is kept as
+/// text with nothing extracted, as one that cannot be parsed is.
+#[test]
+fn a_wkt_longer_than_an_ordinary_record_is_kept_and_not_parsed() {
+    let real = read(&repository(&[
+        "tests",
+        "data",
+        "wkt",
+        "gdal_26917_wkt1.wkt",
+    ]));
+    assert_eq!(crs::MAX_PARSED_WKT, 65_535);
+    for (length, code) in [(65_535, Some(26917)), (65_536, None), (200_000, None)] {
+        let mut text = real.clone();
+        text.resize(length, b' ');
+        let long = code.is_none().then_some(length);
+        let check = |crs: &Crs, what: &str| {
+            assert_eq!(crs.info().code, code, "{what} of {length}");
+            assert_eq!(crs.info().kind.is_some(), code.is_some(), "{what}");
+            assert_eq!(crs.unparsed_wkt(), long, "{what} of {length}");
+            assert_eq!(crs.wkt(), Some(&text[..]), "{what}");
+        };
+        check(&Crs::from_wkt(text.clone()), "a string");
+        let e = crs::parse_wkt(&text).err().map(|e| e.to_string());
+        assert_eq!(
+            e,
+            long.map(|n| format!(
+                "the WKT is {n} bytes long; one of more than 65535 bytes is not parsed"
+            ))
+        );
+        // The records of a file, up to the first NUL, and an EPT source.
+        let mut payload = text.clone();
+        payload.extend([0; 100_000]);
+        let record = Record::new(crs::LASF_PROJECTION, crs::WKT_RECORD, true, payload);
+        assert_eq!(crs::las_wkt([&record].into_iter()), Some(&text[..]));
+        check(&Crs::from_las_records(&[record]).unwrap(), "a record");
+        let srs = std::str::from_utf8(&text).unwrap();
+        let ept = Crs::for_ept(Some(srs), Some(32617), None, None);
+        check(&ept.unwrap(), "an EPT source");
+    }
+    // A CRS in another form has no text to be too long.
+    assert_eq!(Crs::from_codes(Some(26917), None).unparsed_wkt(), None);
+}
+
 #[test]
 fn an_esri_code_is_not_an_epsg_code() {
     // DM-36 extracts EPSG codes only. lasR takes the code of whatever
@@ -559,7 +602,11 @@ fn every_synthetic_fixture_gives_the_crs_of_its_manifest() {
             .and_then(|p| p.get("crs"))
             .and_then(|c| c.get("type"))
             .and_then(Json::text);
+        // Too long to be parsed (D75): PDAL and lasR read its code.
+        let long = crs.unparsed_wkt().is_some();
+        assert_eq!(long, name == "crs/wkt_evlr_long.las", "{name}");
         let kind = match pdal {
+            Some("ProjectedCRS") if long => None,
             Some("ProjectedCRS") => P,
             Some("GeographicCRS") => G,
             Some("CompoundCRS") => C,
@@ -593,10 +640,10 @@ fn every_synthetic_fixture_gives_the_crs_of_its_manifest() {
         }
         with_crs += 1;
     }
-    // 15 files of crs/ (none.las has none), two defects, the LAS, LAZ and
+    // 16 files of crs/ (none.las has none), two defects, the LAS, LAZ and
     // COPC copies of the format 6 dataset, its ten EPT tiles and ept.json,
     // and its two LAS 1.5 copies.
-    assert_eq!(with_crs, 33);
+    assert_eq!(with_crs, 34);
     // The 25 files of formats/, 10 defects, the 4 LAS files of edges/,
     // all_types.las and crs/none.las.
     assert_eq!(without, 41);

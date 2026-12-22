@@ -644,11 +644,19 @@ def table_wkt(horizontal, vertical) -> bool:
     return horizontal is not None and vertical is None and in_table(horizontal)
 
 
+def too_long(crs: dict) -> bool:
+    """Whether the CRS is a WKT of more than 65,535 bytes, which lasr-rs keeps
+    as text and does not parse (D75)."""
+    return len(crs.get("wkt", "").encode("utf-8")) > 65535
+
+
 def expected_crs(crs: dict) -> dict:
     """ST-3 and IO-56: the summary's epsg and whether its wkt is empty; the
     horizontal and vertical codes of a raster."""
     out = {"epsg": 0, "wkt": False, "horizontal": None, "vertical": None}
-    if "wkt" in crs:
+    if too_long(crs):
+        out["wkt"] = True
+    elif "wkt" in crs:
         srs = osr.SpatialReference()
         try:
             parsed = srs.ImportFromWkt(crs["wkt"]) == 0
@@ -697,6 +705,8 @@ def crs_cause(crs: dict, what: str) -> str:
         return "V64"  # lasR takes the empty WKT record for the CRS
     if crs.get("extended_beside_keys"):
         return "V66"  # lasR takes the keys before a WKT in an extended record
+    if too_long(crs):
+        return "V110"  # lasR reads the codes of a WKT of up to 100,000 bytes
     if "wkt" in crs and what == "epsg" and other_authority(crs["wkt"]):
         return "V62"  # lasR reports the code of another authority
     if "wkt" in crs and what in ("horizontal", "vertical") and \
