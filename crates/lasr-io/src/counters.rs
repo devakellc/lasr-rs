@@ -79,8 +79,9 @@ pub struct HostCounts {
 /// A host is named `host:port`, the port being the default of the scheme
 /// when the URL gives none. Requests, bytes, retries, throttling answers,
 /// read units fetched again and time waiting are counted for the host of the
-/// URL that a read names, even when a redirect leads to another host;
-/// connections are counted for the host they reach, as they are opened.
+/// URL that a read names, even when a redirect, or the region that an S3
+/// bucket reports, leads to another host; connections are counted for the host
+/// they reach, as they are opened.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct IoCounts {

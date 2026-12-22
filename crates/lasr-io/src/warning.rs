@@ -10,7 +10,8 @@
 //! each kind and, for a kind that occurred more often, one that counts the
 //! others ([`WarningKind::Omitted`]): every kind that occurred is given,
 //! whatever the others, and a file cannot make its reader keep an unbounded
-//! list.
+//! list. The warnings of a written LAS or LAZ file are those of its plan
+//! ([`LasPlan::warnings`](crate::las::LasPlan::warnings)), and name that file.
 
 use std::collections::HashMap;
 use std::mem::{Discriminant, discriminant};
@@ -29,7 +30,8 @@ pub struct Warning {
 }
 
 /// What a reader tolerated. The first five are the defects of IO-24; the
-/// others are tolerated as LASlib, and therefore lasR, tolerates them.
+/// others are tolerated as LASlib, and therefore lasR, tolerates them; the last
+/// before [`Omitted`](Self::Omitted) are a writer's.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum WarningKind {
@@ -230,6 +232,81 @@ pub enum WarningKind {
         /// The scale and offset they are read into, the same way.
         to: [[u64; 2]; 3],
     },
+    /// The box of the header of a COPC file reaches beyond the cube of its
+    /// octree along X or Y. A header that says too much and a writer that put
+    /// the points beyond the cube in the nearest node lose nothing; a cube
+    /// that is not the one of the nodes makes queries of a region lose points
+    /// (IO-34).
+    BoundsBeyondCube {
+        /// How far, as the bits of an `f64`.
+        by: u64,
+    },
+    /// Nodes of a COPC file whose cubes lie beside the box of the header, though
+    /// they hold points: the box or the cube of the octree is wrong. When it is
+    /// the cube, queries of a region lose points (IO-34).
+    NodesBesideBounds {
+        /// The nodes beside the box.
+        nodes: u64,
+        /// The nodes with points of the file.
+        of: u64,
+    },
+    /// Nodes of a COPC file hold points outside their cubes. Every point asked
+    /// for was read, since no node was left out for its place; a query that
+    /// leaves some out is refused (IO-34).
+    PointsOutsideNodes {
+        /// The points.
+        points: u64,
+        /// The nodes that hold them.
+        nodes: u64,
+    },
+    /// A bucket of AWS S3 is in another region than the one that is set: the
+    /// bucket's is used for it (IO-21, D98). The location is the bucket.
+    S3RegionOfBucket {
+        /// The region that the environment or the AWS profile gives, `None`
+        /// when it is not written as a region of AWS: what a variable holds
+        /// may be a secret in the wrong place, and is not shown then.
+        given: Option<String>,
+        /// The region that the bucket reported, `None` as for the other.
+        used: Option<String>,
+    },
+    /// Attributes that a written LAS or LAZ file does not hold, because its
+    /// point format has no field for them (IO-25).
+    AttributesNotWritten {
+        /// Their names.
+        attributes: Vec<String>,
+        /// The point format.
+        format: u8,
+    },
+    /// An extra-bytes attribute whose name is longer than the 32 bytes of a
+    /// descriptor: it is written under the start of its name, as lasR writes
+    /// it.
+    AttributeNameCut {
+        /// Its name.
+        name: String,
+        /// The name in the file.
+        written: String,
+    },
+    /// The source of a written file holds a CRS as a WKT and as GeoTIFF key
+    /// records: the WKT is written, not the keys (IO-26, V52).
+    GeoKeysNotWritten,
+    /// A CRS, or a part of it, that a written file does not hold (IO-26).
+    CrsNotWritten {
+        /// What is not written, and why.
+        reason: String,
+    },
+    /// A written file of extra-bytes attributes in a version below LAS 1.4,
+    /// which was asked for: extra bytes are defined in LAS 1.4, and some
+    /// programs show none in an older file, PDAL among them (D64).
+    ExtraBytesInOldVersion {
+        /// The minor version.
+        version: u8,
+    },
+    /// A written file holds a WKT that is longer than GDAL parses, so that
+    /// programs built on it read no CRS, or do not read the file.
+    LongWkt {
+        /// The bytes of the WKT.
+        length: u64,
+    },
     /// More warnings of one kind than [`MAX_WARNINGS_PER_KIND`] at once: how
     /// many more of that kind were not kept.
     Omitted {
@@ -355,6 +432,16 @@ impl WarningKind {
             Self::ChunksBeyondCount { .. } => "ChunksBeyondCount",
             Self::PointDataUncounted { .. } => "PointDataUncounted",
             Self::CoordinatesRounded { .. } => "CoordinatesRounded",
+            Self::BoundsBeyondCube { .. } => "BoundsBeyondCube",
+            Self::NodesBesideBounds { .. } => "NodesBesideBounds",
+            Self::PointsOutsideNodes { .. } => "PointsOutsideNodes",
+            Self::S3RegionOfBucket { .. } => "S3RegionOfBucket",
+            Self::AttributesNotWritten { .. } => "AttributesNotWritten",
+            Self::AttributeNameCut { .. } => "AttributeNameCut",
+            Self::GeoKeysNotWritten => "GeoKeysNotWritten",
+            Self::CrsNotWritten { .. } => "CrsNotWritten",
+            Self::ExtraBytesInOldVersion { .. } => "ExtraBytesInOldVersion",
+            Self::LongWkt { .. } => "LongWkt",
             Self::Omitted { .. } => "Omitted",
             Self::NoPoints => "NoPoints",
             Self::MixedCrs { .. } => "MixedCrs",
@@ -647,6 +734,64 @@ impl fmt::Display for Warning {
                 }
                 write!(f, "; each is rounded to the nearest, halves away from zero")
             }
+            WarningKind::BoundsBeyondCube { by } => write!(
+                f,
+                "the box of its header reaches {} beyond the cube of its COPC hierarchy: when the \
+                 cube is the one that is wrong, queries of a region of the file miss points",
+                f64::from_bits(*by)
+            ),
+            WarningKind::NodesBesideBounds { nodes, of } => write!(
+                f,
+                "{nodes} of the {of} nodes of its COPC hierarchy lie beside the box of its \
+                 header: when the cube of the hierarchy is the one that is wrong, queries of a \
+                 region of the file miss points"
+            ),
+            WarningKind::PointsOutsideNodes { points, nodes } => write!(
+                f,
+                "{points} points of {nodes} nodes of its COPC hierarchy lie outside the cubes of \
+                 their nodes: they are read, and a query of a part of the file is refused"
+            ),
+            WarningKind::S3RegionOfBucket { given, used } => {
+                let named = |region: &Option<String>| {
+                    region.as_ref().map_or_else(
+                        || "another region".to_string(),
+                        |r| format!("the region {r}"),
+                    )
+                };
+                write!(
+                    f,
+                    "the bucket is in {}, which is used for it; AWS_REGION, AWS_DEFAULT_REGION or \
+                     the AWS profile gives {}",
+                    named(used),
+                    named(given)
+                )
+            }
+            WarningKind::AttributesNotWritten { attributes, format } => write!(
+                f,
+                "point format {format} has no field for {}, not written",
+                attributes.join(", ")
+            ),
+            WarningKind::AttributeNameCut { name, written } => write!(
+                f,
+                "the name of the attribute '{name}' is longer than the 32 bytes of an \
+                 extra-bytes descriptor; it is written as '{written}'"
+            ),
+            WarningKind::GeoKeysNotWritten => write!(
+                f,
+                "its source holds a CRS as a WKT and as GeoTIFF keys; the WKT is written, not \
+                 the keys"
+            ),
+            WarningKind::CrsNotWritten { reason } => write!(f, "{reason}"),
+            WarningKind::ExtraBytesInOldVersion { version } => write!(
+                f,
+                "it holds extra-bytes attributes in LAS 1.{version}, which some programs, PDAL \
+                 among them, show only in LAS 1.4"
+            ),
+            WarningKind::LongWkt { length } => write!(
+                f,
+                "the WKT of its CRS is {length} bytes long, more than the 100,000 that GDAL \
+                 parses: other programs may read no CRS from the file, or not read it"
+            ),
             WarningKind::Omitted { kind, count } => {
                 write!(f, "{count} more warnings of the kind {kind} are not given")
             }

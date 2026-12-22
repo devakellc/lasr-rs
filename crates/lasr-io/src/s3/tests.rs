@@ -12,7 +12,8 @@ use crate::env::Environment;
 use crate::error::Error;
 use crate::http::test_server::{Fault as ServerFault, Seen, TestServer};
 use crate::http::{HttpClient, RequestOptions};
-use crate::{EndpointClient, HttpSettings, Url};
+use crate::location::Location;
+use crate::{Batch, BatchRead, ByteSources, EndpointClient, HttpSettings, ReadKind, Url};
 
 const ID: &str = "AKIDEXAMPLE";
 const SECRET: &str = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY";
@@ -151,6 +152,49 @@ fn what_the_client_sends_is_what_was_signed() {
         assert_eq!(seen.header("x-amz-security-token"), Some(SESSION));
         assert_eq!(seen.header("x-amz-request-payer"), Some("requester"));
         check_signature(&seen, "eu-west-1");
+    }
+}
+
+/// Through the scheduler, each request is signed for what it asks: ranges
+/// that are merged for the merged range, those that are not for their own,
+/// and the whole object for none (IO-10, IO-18).
+#[test]
+fn the_requests_of_the_scheduler_are_signed_for_their_ranges() {
+    let server = TestServer::start();
+    let data: Vec<u8> = (0..400_000u32).map(|i| (i % 251) as u8).collect();
+    server.put("/bucket/key", data.clone());
+    let sources = ByteSources::with_outside(
+        HttpSettings::default(),
+        outside(&[
+            ("AWS_ENDPOINT_URL", &server.url("")),
+            ("AWS_REGION", "eu-west-1"),
+            ("AWS_ACCESS_KEY_ID", ID),
+            ("AWS_SECRET_ACCESS_KEY", SECRET),
+            ("AWS_SESSION_TOKEN", SESSION),
+        ]),
+    );
+    let source = sources
+        .open(&Location::parse("s3://bucket/key").unwrap())
+        .unwrap();
+    // The first three are near each other, the last is far.
+    let ranges = [0..100, 200..300, 60_000..60_100, 300_000..300_050];
+    let reads = ranges
+        .iter()
+        .map(|range| BatchRead::range(Arc::clone(&source), range.clone(), ReadKind::Points));
+    for (index, read) in Batch::new(reads.collect::<Vec<_>>()) {
+        let range = ranges[index].start as usize..ranges[index].end as usize;
+        assert_eq!(read.unwrap(), &data[range]);
+    }
+    assert_eq!(source.read_all().unwrap(), data);
+    let seen = server.seen();
+    let mut sent: Vec<_> = seen.iter().map(|request| request.header("range")).collect();
+    sent.sort_unstable();
+    assert_eq!(
+        sent,
+        [None, Some("bytes=0-60099"), Some("bytes=300000-300049")]
+    );
+    for request in &seen {
+        check_signature(request, "eu-west-1");
     }
 }
 

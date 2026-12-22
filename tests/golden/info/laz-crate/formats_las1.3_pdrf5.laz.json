@@ -1,0 +1,68 @@
+{
+  "catalog": {
+    "bounds": [
+      400000.01,
+      3000000.02,
+      95.211,
+      400019.96,
+      3000020.0,
+      119.894
+    ],
+    "crs": {
+      "horizontal_epsg": null,
+      "linear_unit": null,
+      "vertical_epsg": null,
+      "wkt": ""
+    },
+    "point_count": 100,
+    "sources": 1
+  },
+  "sources": [
+    {
+      "bounds": [
+        400000.01,
+        3000000.02,
+        95.211,
+        400019.96,
+        3000020.0,
+        119.894
+      ],
+      "crs": {
+        "horizontal_epsg": null,
+        "linear_unit": null,
+        "vertical_epsg": null,
+        "wkt": ""
+      },
+      "index": "none",
+      "kind": "laz",
+      "location": "laz-crate/formats_las1.3_pdrf5.laz",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "point_count": 100,
+      "point_format": 5,
+      "records": [
+        {
+          "description": "Waveform packet descriptor 1",
+          "length": 26,
+          "record_id": 100,
+          "user_id": "LASF_Spec"
+        },
+        {
+          "description": "",
+          "length": 58,
+          "record_id": 22204,
+          "user_id": "laszip encoded"
+        }
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "version": "1.3"
+    }
+  ]
+}

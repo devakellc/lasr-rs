@@ -31,6 +31,25 @@ fn pattern(length: usize, seed: usize) -> Vec<u8> {
     (0..length).map(|i| ((i * 7 + seed) % 251) as u8).collect()
 }
 
+/// What an answer without a length may bring once the length is known, for a
+/// range that was asked for before it was: as many bytes as the range has in
+/// the object, and not as many as it has (IO-1).
+#[test]
+fn a_range_over_the_end_is_as_long_as_the_object() {
+    let object = Object::new(Url::parse("http://host/key").unwrap());
+    let learn = |length, bytes: usize, range| {
+        let bytes = vec![0; bytes];
+        object.learn(&Answer { bytes, length }, &Some(range))
+    };
+    assert!(learn(None, 0, 900..1500).is_ok(), "no length is known");
+    assert!(learn(Some(1000), 10, 0..10).is_ok());
+    assert!(learn(None, 100, 900..1500).is_ok());
+    assert!(learn(None, 0, 1000..1500).is_ok());
+    assert!(learn(None, 0, 1200..1500).is_ok());
+    let error = learn(None, 99, 900..1500).unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::Final));
+}
+
 /// Waits until `condition` holds; fails the test after a minute.
 #[track_caller]
 fn wait_for(what: &str, condition: impl Fn() -> bool) {

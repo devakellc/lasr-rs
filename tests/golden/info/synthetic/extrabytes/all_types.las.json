@@ -1,0 +1,62 @@
+{
+  "catalog": {
+    "bounds": [
+      400000.18,
+      3000000.1,
+      95.085,
+      400019.6,
+      3000019.96,
+      119.443
+    ],
+    "crs": {
+      "horizontal_epsg": null,
+      "linear_unit": null,
+      "vertical_epsg": null,
+      "wkt": ""
+    },
+    "point_count": 100,
+    "sources": 1
+  },
+  "sources": [
+    {
+      "bounds": [
+        400000.18,
+        3000000.1,
+        95.085,
+        400019.6,
+        3000019.96,
+        119.443
+      ],
+      "crs": {
+        "horizontal_epsg": null,
+        "linear_unit": null,
+        "vertical_epsg": null,
+        "wkt": ""
+      },
+      "index": "none",
+      "kind": "las",
+      "location": "synthetic/extrabytes/all_types.las",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "point_count": 100,
+      "point_format": 6,
+      "records": [
+        {
+          "description": "Extra Bytes",
+          "length": 4800,
+          "record_id": 4,
+          "user_id": "LASF_Spec"
+        }
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "version": "1.4"
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "catalog": {
+    "bounds": [
+      400000.62,
+      3000000.07,
+      95.587,
+      400019.51,
+      3000019.92,
+      119.211
+    ],
+    "crs": {
+      "horizontal_epsg": null,
+      "linear_unit": null,
+      "vertical_epsg": null,
+      "wkt": ""
+    },
+    "point_count": 100,
+    "sources": 1
+  },
+  "sources": [
+    {
+      "bounds": [
+        400000.62,
+        3000000.07,
+        95.587,
+        400019.51,
+        3000019.92,
+        119.211
+      ],
+      "crs": {
+        "horizontal_epsg": null,
+        "linear_unit": null,
+        "vertical_epsg": null,
+        "wkt": ""
+      },
+      "index": "none",
+      "kind": "las",
+      "location": "synthetic/formats/las1.4_pdrf2.las",
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "point_count": 100,
+      "point_format": 2,
+      "records": [],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "version": "1.4"
+    }
+  ]
+}

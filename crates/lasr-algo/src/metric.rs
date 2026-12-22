@@ -349,21 +349,27 @@ impl Sample {
         }
     }
 
-    /// `MetricManager::percentile`: the rank in 32 bits, the value between
-    /// two in 64.
+    /// `MetricManager::percentile`: the value between the two whose numbers
+    /// are next to the rank, in 64 bits.
     fn percentile(&mut self, percent: f32) -> f32 {
         self.sort();
         let n = self.values.len();
         if self.sorted.len() < n {
             return f32::NAN;
         }
-        let rank = (percent / 100.0) * (n as f32 - 1.0) + 1.0;
-        let below = rank.floor();
-        // From 2²⁴ values on, a rank in 32 bits may round past the last one,
-        // where lasR reads beyond its array (V152).
-        let at = |rank: f32| self.sorted[(rank as usize).clamp(1, n) - 1];
-        let (low, high) = (at(below), at(rank.ceil()));
-        (low + (high - low) * f64::from(rank - below)) as f32
+        // Both ends whatever the arithmetic: 0 is the least value and 100
+        // the greatest.
+        if percent == 0.0 {
+            return self.sorted[0] as f32;
+        }
+        if percent == 100.0 {
+            return self.sorted[n - 1] as f32;
+        }
+        let rank = rank(percent, n);
+        // Below 100, a rank is below n but for rounding.
+        let at = |rank: f64| self.sorted[(rank as usize).clamp(1, n) - 1];
+        let (low, high) = (at(rank.floor()), at(rank.ceil()));
+        (low + (high - low) * rank.fract()) as f32
     }
 
     /// The first of the longest runs of equal values, in ascending order.
@@ -377,6 +383,27 @@ impl Sample {
         }
         best.first().map_or(f32::NAN, |&value| value as f32)
     }
+}
+
+/// The most values whose number an `f32` holds, and every whole number below.
+const EXACT_IN_32_BITS: usize = 1 << 24;
+
+/// The rank of a percentile among `n` values numbered from 1:
+/// `percent / 100 × (n − 1) + 1`.
+///
+/// Up to 2²⁴ values every operation is in 32 bits, so that the result is
+/// lasR's to the last bit. Beyond, 32 bits hold every second whole number, then
+/// every fourth, and no part of one: lasR's rank is off by whole values, and
+/// may lie past the last (V152). The rank is then computed in 64 bits, from the
+/// decimal number that `percent` stands for: 99.9, not the 99.90000153 that
+/// an `f32` holds, which is 0.7 of a value away among 45 million.
+fn rank(percent: f32, n: usize) -> f64 {
+    if n <= EXACT_IN_32_BITS {
+        return f64::from((percent / 100.0) * (n as f32 - 1.0) + 1.0);
+    }
+    // The shortest decimal number that reads as this `f32`.
+    let decimal = percent.to_string().parse().unwrap_or(f64::from(percent));
+    decimal / 100.0 * (n - 1) as f64 + 1.0
 }
 
 /// The metrics of a stage, in the order given, evaluated together: the
@@ -541,7 +568,8 @@ mod tests {
         assert_eq!(empty.evaluate(Function::Above(5.0)), None);
     }
 
-    /// Every operation of the rank is in 32 bits, as in lasR: the 99.9
+    /// Up to 2²⁴ values every operation of the rank is in 32 bits, as in
+    /// lasR: the 99.9
     /// percentile of 5,994 values has the rank 5988.0068359375 there, and
     /// 5988.007 in 64 bits, 5988.00732421875 once rounded to 32. The values
     /// step from 0 to 1 after it, so that the result is its fraction.
@@ -553,19 +581,68 @@ mod tests {
         assert_eq!(of("p99.9", &step), 0.006_835_937_5);
     }
 
-    /// V152: past 2²⁴ values a rank in 32 bits may be past the last value.
+    /// V152: above 2²⁴ values, where `n` in 32 bits rounds up (2²⁴ + 3) and
+    /// where it rounds down (2²⁴ + 1).
     #[test]
     #[cfg_attr(miri, ignore = "slow under Miri")]
-    fn the_last_percentile_of_very_many_values_is_the_last_value() {
-        let n = (1usize << 24) + 3;
-        assert!(n as f32 as usize > n);
+    fn percentiles_of_very_many_values() {
         let mut sample = Sample::new();
-        sample.values = vec![1.0; n];
-        sample.values[7] = 5.0;
-        assert_eq!(sample.evaluate(Function::Percentile(100.0)), Some(5.0));
-        // Every value is counted, where a 32-bit counter stops at 2^24.
-        assert_eq!(sample.evaluate(Function::Above(0.5)), Some(1.0));
-        assert_eq!(sample.evaluate(Function::Above(1.0)), Some(1.0 / n as f32));
+        for more in [1, 3] {
+            let n = EXACT_IN_32_BITS + more;
+            assert_eq!(n as f32 as usize > n, more == 3);
+            // One value below and one above all the others, not at the ends.
+            sample.clear();
+            sample.values.resize(n, 1.0);
+            (sample.values[7], sample.values[n / 2]) = (5.0, -5.0);
+            assert_eq!(sample.evaluate(Function::Percentile(100.0)), Some(5.0));
+            assert_eq!(sample.evaluate(Function::Percentile(0.0)), Some(-5.0));
+            assert_eq!(sample.evaluate(Function::Max), Some(5.0));
+            assert_eq!(sample.evaluate(Function::Median), Some(1.0));
+            // Every value is counted, where a 32-bit counter stops at 2²⁴.
+            assert_eq!(sample.evaluate(Function::Above(-10.0)), Some(1.0));
+            let above = sample.evaluate(Function::Above(1.0));
+            assert_eq!(above, Some(1.0 / n as f32));
+        }
+    }
+
+    /// The rank against whole numbers: `thousandths / 1000 × (n − 1) + 1`.
+    /// In 32 bits up to 2²⁴ values, as lasR; in 64 beyond.
+    #[test]
+    fn ranks_are_exact_above_2_24_values() {
+        const N: usize = EXACT_IN_32_BITS;
+        for n in [
+            N + 1,
+            N + 2,
+            N + 3,
+            2 * N + 1,
+            45_243_335,
+            u32::MAX as usize,
+        ] {
+            for (percent, thousandths) in [
+                (50.0, 500),
+                (99.9, 999),
+                (99.0, 990),
+                (97.5, 975),
+                (0.1, 1),
+                (33.3, 333),
+            ] {
+                let exact = (n - 1) * thousandths;
+                let found = rank(percent, n);
+                let expected = (exact / 1000 + 1) as f64 + (exact % 1000) as f64 / 1000.0;
+                assert!(
+                    (found - expected).abs() < 2e-6,
+                    "p{percent} of {n}: {found} {expected}"
+                );
+                assert!(found <= n as f64);
+            }
+        }
+        // The median of an even number of values is between two of them; in
+        // 32 bits it is one of them.
+        assert_eq!(rank(50.0, N + 2).fract(), 0.5);
+        for n in [N - 1, N] {
+            let in_32_bits = (99.9f32 / 100.0) * (n as f32 - 1.0) + 1.0;
+            assert_eq!(rank(99.9, n), f64::from(in_32_bits));
+        }
     }
 
     /// V156. lasR gives the same but for the functions that sort, where

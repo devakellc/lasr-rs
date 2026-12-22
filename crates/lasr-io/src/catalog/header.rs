@@ -16,8 +16,9 @@ use lasr_core::crs::Crs;
 use lasr_core::grid::BoundingBox;
 use lasr_core::schema::Schema;
 
+use crate::copc::is_copc;
 use crate::error::Error;
-use crate::las::LasFile;
+use crate::las::{LasFile, PointFormat};
 use crate::location::Location;
 use crate::source::{ByteSource, ByteSources, LocalFile};
 use crate::warning::Warning;
@@ -46,11 +47,52 @@ pub enum SpatialIndex {
     Copc,
 }
 
+impl SourceKind {
+    /// The name of the kind, as `lasr info` gives it (CL-4).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Las => "las",
+            Self::Laz => "laz",
+            Self::Copc => "copc",
+        }
+    }
+}
+
+impl SpatialIndex {
+    /// The name of the index, as `lasr info` gives it (CL-4).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Lax => "lax",
+            Self::Copc => "copc",
+        }
+    }
+}
+
+/// The header of a variable-length or extended record, without what it holds:
+/// what `lasr info` prints of it (CL-4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordHeader {
+    /// The user ID, up to its first NUL.
+    pub user_id: Vec<u8>,
+    /// The record ID.
+    pub record_id: u16,
+    /// The description, up to its first NUL.
+    pub description: Vec<u8>,
+    /// The length of the payload as it is read: of a record cut at the start
+    /// of the point data (IO-24), the bytes kept.
+    pub length: u64,
+}
+
 /// What a file says of itself, kept once the file is closed: a catalog of
 /// thousands of files holds none of them open.
 #[derive(Clone, Debug)]
 pub struct SourceHeader {
     pub(super) kind: SourceKind,
+    pub(super) version: (u8, u8),
+    pub(super) point_format: PointFormat,
+    /// Its records, when the catalog was asked for them.
+    pub(super) records: Option<Vec<RecordHeader>>,
     pub(super) bounds: [f64; 6],
     pub(super) point_count: u64,
     pub(super) schema: Arc<Schema>,
@@ -61,9 +103,25 @@ pub struct SourceHeader {
 
 impl SourceHeader {
     /// What the catalog keeps of an open file. Its CRS may cost the requests
-    /// of [`LasFile::crs`], and a local file is looked at for its `.lax`.
-    pub(super) fn of(file: &LasFile) -> Result<Self, Error> {
+    /// of [`LasFile::crs`], those of [`LasFile::extended_records`] when its
+    /// `records` are asked for, and a local file is looked at for its `.lax`.
+    pub(super) fn of(file: &LasFile, records: bool) -> Result<Self, Error> {
         let crs = file.crs()?.map(Arc::new);
+        let records = if records {
+            let extended = file.extended_records()?;
+            let all = file.records().iter().chain(extended);
+            Some(
+                all.map(|r| RecordHeader {
+                    user_id: r.user().to_vec(),
+                    record_id: r.record_id,
+                    description: r.description().to_vec(),
+                    length: r.payload.len(),
+                })
+                .collect(),
+            )
+        } else {
+            None
+        };
         let kind = if is_copc(file) {
             SourceKind::Copc
         } else if file.is_compressed() {
@@ -78,12 +136,15 @@ impl SourceHeader {
         };
         Ok(Self {
             kind,
+            version: file.header().version(),
+            point_format: file.header().point_format(),
+            records,
             bounds: file.header().bounds(),
             point_count: file.point_count(),
             schema: Arc::new(file.schema().clone()),
             crs,
             index,
-            // After the CRS, which may have listed the extended records.
+            // After the CRS and the records, which list the extended ones.
             warnings: file.warnings(),
         })
     }
@@ -104,7 +165,8 @@ impl SourceHeader {
     }
 }
 
-/// The headers of files, in the order of their locations.
+/// The headers of files, in the order of their locations, with the headers of
+/// their `records` when they are asked for.
 ///
 /// # Errors
 ///
@@ -113,6 +175,7 @@ impl SourceHeader {
 pub(super) fn read_all(
     sources: &ByteSources,
     locations: &[&Location],
+    records: bool,
 ) -> Result<Vec<SourceHeader>, Error> {
     locations
         .iter()
@@ -120,7 +183,7 @@ pub(super) fn read_all(
             if let Location::Local(path) = location {
                 regular(path)?;
             }
-            SourceHeader::of(&LasFile::open(sources.open(location)?)?)
+            SourceHeader::of(&LasFile::open(sources.open(location)?)?, records)
         })
         .collect()
 }
@@ -182,16 +245,6 @@ pub(super) fn identity(location: &Location) -> Result<Identity<'_>, Error> {
         })?;
         Ok(Identity::Path(path))
     }
-}
-
-/// Whether a file is COPC (IO-32): its first variable-length record is the
-/// COPC info record, right after a LAS 1.4 header of 375 bytes.
-fn is_copc(file: &LasFile) -> bool {
-    let header = file.header();
-    header.version() == (1, 4)
-        && header.header_size() == 375
-        && file.is_compressed()
-        && file.records().first().is_some_and(|r| r.is("copc", 1))
 }
 
 /// Whether a LAX file lies beside a file, its extension replaced by `.lax` as

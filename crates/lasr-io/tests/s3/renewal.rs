@@ -167,6 +167,39 @@ fn threads_that_waited_share_a_failure() {
     assert_eq!(fakes.asked().len(), 1);
 }
 
+/// Credentials that S3 refused are not used again, though they have not
+/// expired: when their endpoint fails, its failure is the error, and when it
+/// gives others, those are used.
+#[test]
+fn refused_credentials_are_not_used_again() {
+    let fakes = Fakes::new();
+    fakes.answer(|_| ok(json("OLD", Some(3000))));
+    let chain = fakes.chain(&CONTAINER);
+    let old = chain.credentials().unwrap().unwrap();
+    fakes.at(60);
+    assert!(chain.refused(&old));
+    fakes.answer(|_| status(403));
+    let message = error(&chain);
+    assert!(message.contains("it answered 403"), "{message}");
+    // Refused once more by a request that was on its way: nobody asks again
+    // before 30 s have passed.
+    assert!(!chain.refused(&old));
+    assert_eq!(error(&chain), message);
+    assert_eq!(fakes.asked().len(), 2);
+    fakes.answer(|_| ok(json("NEW", Some(3000))));
+    fakes.at(90);
+    let new = chain.credentials().unwrap().unwrap();
+    assert_eq!(new.access_key_id(), "NEW");
+    // The old ones again: the newer stay.
+    assert!(chain.refused(&old));
+    assert!(Arc::ptr_eq(&chain.credentials().unwrap().unwrap(), &new));
+    // Those of the environment have no others.
+    let fixed = fakes.chain(&[("AWS_ACCESS_KEY_ID", "A"), ("AWS_SECRET_ACCESS_KEY", "s")]);
+    let keys = fixed.credentials().unwrap().unwrap();
+    assert!(!fixed.refused(&keys));
+    assert_eq!(id(&fixed).as_deref(), Some("A"));
+}
+
 /// What a request was signed with tells the credentials that S3 refused from
 /// those that another thread has brought since.
 #[test]
