@@ -65,7 +65,7 @@ const POINTS_PER_BYTE: u64 = 4096;
 /// selected or not: about 2.4 KB an extra byte, four times that for a
 /// layered chunk that meets four scanner channels, for every chunk that a
 /// thread decodes. LASzip reads any number (V77).
-const MAX_EXTRA_BYTES: u16 = 4096;
+pub(crate) const MAX_EXTRA_BYTES: u16 = 4096;
 
 /// How the points of a LAZ file are cut into chunks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

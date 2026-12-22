@@ -321,7 +321,9 @@ const REFUSED: [&str; 6] = [
 /// Every LAS and LAZ file of `tests/data` and `fuzz/seeds`, as it is, through
 /// the bodies of the fuzz targets, whose seeds most are: each opens but those
 /// that IO-22, IO-24 and IO-29 refuse, and the points of each that opens
-/// read, by the body of its kind of file.
+/// read, by the body of its kind of file. The three COPC files among the
+/// seeds have no chunk table, which the reader of their hierarchy does not
+/// need: `tests/copc` reads them.
 #[test]
 fn fixtures_through_the_fuzz_targets() {
     let root = super::golden::path("tests/data");
@@ -338,6 +340,9 @@ fn fixtures_through_the_fuzz_targets() {
             }
         }
     }
+    let all = files.len();
+    files.retain(|p| !(p.starts_with(&made) && p.to_string_lossy().contains("copc_")));
+    assert_eq!(files.len(), all - 3);
     files.sort();
     let mut refused = Vec::new();
     for path in &files {

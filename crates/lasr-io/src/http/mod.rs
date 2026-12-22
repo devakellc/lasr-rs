@@ -55,6 +55,7 @@ use ureq::unversioned::transport::{
 use crate::env::Environment;
 use crate::error::{Error, Failure};
 use crate::location::{Location, Url};
+use crate::s3::MAX_REFUSAL;
 use crate::settings::HttpSettings;
 use crate::source::ByteSource;
 
@@ -99,6 +100,53 @@ pub(crate) struct RequestOptions {
     /// Headers to send, such as those of a signature, computed for each
     /// attempt. They are not sent again after a redirect.
     pub(crate) headers: Vec<(String, String)>,
+    /// Give an answer that refuses the request, a redirect that is not
+    /// followed among them, as [`Reply::Refused`] instead of an error: S3
+    /// says there why, and which region a bucket is in (IO-21).
+    pub(crate) keep_refusals: bool,
+}
+
+/// What a request that keeps its refusals gives.
+#[derive(Debug)]
+pub(crate) enum Reply {
+    /// The bytes asked for.
+    Answer(Answer),
+    /// The server refused.
+    Refused(Refused),
+}
+
+/// An answer that refuses a request. Its header and its body are what the
+/// server chose to send, a session token it was sent among them: `Debug`
+/// shows neither.
+pub(crate) struct Refused {
+    pub(crate) status: u16,
+    /// The header `x-amz-bucket-region`.
+    pub(crate) bucket_region: Option<String>,
+    /// The body, at most [`MAX_REFUSAL`] bytes of it, empty when it did not
+    /// arrive whole or in time.
+    pub(crate) body: Vec<u8>,
+}
+
+impl Refused {
+    /// The kind of failure, by the status (IO-9).
+    pub(crate) fn failure(&self) -> Failure {
+        status_failure(self.status)
+    }
+
+    /// The status and its usual reason, `403 Forbidden`.
+    pub(crate) fn status_text(&self) -> String {
+        status_text(self.status)
+    }
+}
+
+impl fmt::Debug for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Refused")
+            .field("status", &self.status)
+            .field("has_region", &self.bucket_region.is_some())
+            .field("body", &self.body.len())
+            .finish()
+    }
 }
 
 /// Shows the names of the headers alone: a signature and a session token are
@@ -110,6 +158,7 @@ impl fmt::Debug for RequestOptions {
             .field("follow_redirects", &self.follow_redirects)
             .field("use_proxy", &self.use_proxy)
             .field("headers", &names)
+            .field("keep_refusals", &self.keep_refusals)
             .finish()
     }
 }
@@ -120,6 +169,7 @@ impl Default for RequestOptions {
             follow_redirects: true,
             use_proxy: true,
             headers: Vec::new(),
+            keep_refusals: false,
         }
     }
 }
@@ -241,13 +291,33 @@ impl HttpClient {
         options: &RequestOptions,
         observer: &dyn Observer,
     ) -> Result<Answer, Error> {
+        match self.request(url, range.clone(), options, observer)? {
+            Reply::Answer(answer) => Ok(answer),
+            Reply::Refused(refused) => Err(Error::Request {
+                url: Box::new(url.clone()),
+                range,
+                failure: refused.failure(),
+                cause: format!("the server answered {}", refused.status_text()),
+            }),
+        }
+    }
+
+    /// [`HttpClient::get_observed`], whose answer may be a refusal when
+    /// `options` keep them.
+    pub(crate) fn request(
+        &self,
+        url: &Url,
+        range: Option<Range<u64>>,
+        options: &RequestOptions,
+        observer: &dyn Observer,
+    ) -> Result<Reply, Error> {
         if let Some(range) = &range
             && range.end <= range.start
         {
-            return Ok(Answer {
+            return Ok(Reply::Answer(Answer {
                 bytes: Vec::new(),
                 length: None,
-            });
+            }));
         }
         let fail = |failure, cause| Error::Request {
             url: Box::new(url.clone()),
@@ -259,19 +329,14 @@ impl HttpClient {
         let mut headers = options.headers.as_slice();
         let mut hops = 0;
         loop {
-            let outcome = self.attempt(
-                &target,
-                range.as_ref(),
-                headers,
-                options.use_proxy,
-                observer,
-            );
+            let outcome = self.attempt(&target, range.as_ref(), headers, options, observer);
             let after = |cause: String| match hops {
                 0 => cause,
                 _ => format!("{cause} (after a redirect to {target})"),
             };
             match outcome {
-                Ok(Outcome::Answer(answer)) => return Ok(answer),
+                Ok(Outcome::Answer(answer)) => return Ok(Reply::Answer(answer)),
+                Ok(Outcome::Refused(refused)) => return Ok(Reply::Refused(refused)),
                 Ok(Outcome::Redirect(status, location)) => {
                     let status = status_text(status);
                     if !options.follow_redirects {
@@ -304,7 +369,7 @@ impl HttpClient {
         url: &Url,
         range: Option<&Range<u64>>,
         headers: &[(String, String)],
-        use_proxy: bool,
+        options: &RequestOptions,
         observer: &dyn Observer,
     ) -> Result<Outcome, (Failure, String)> {
         let mut request = self.agent.get(url.request_uri());
@@ -315,7 +380,7 @@ impl HttpClient {
         for (name, value) in headers {
             request = request.header(name.as_str(), value.as_str());
         }
-        let proxy = if use_proxy {
+        let proxy = if options.use_proxy {
             self.proxies.for_url(url)
         } else {
             None
@@ -347,6 +412,16 @@ impl HttpClient {
                 head.content_length,
                 MAX_DRAINED,
             )
+        };
+        // S3 frames the body of a refusal with chunks, so it is read to its
+        // end, not only when a length announces it.
+        let refuse = |body| {
+            let limit = MAX_REFUSAL as u64;
+            Ok(Outcome::Refused(Refused {
+                status,
+                bucket_region: head.bucket_region.clone(),
+                body: read(body, Some(limit), 0).unwrap_or_default(),
+            }))
         };
         let final_failure = |cause: &str| (Failure::Final, cause.to_string());
 
@@ -441,18 +516,22 @@ impl HttpClient {
                 )),
             },
             (416, Some(range)) => {
-                drain(body);
                 match head.content_range.as_deref().and_then(ContentRange::parse) {
                     Some(ContentRange::Unsatisfied { total }) if range.start >= total => {
+                        drain(body);
                         Ok(Outcome::Answer(Answer {
                             bytes: Vec::new(),
                             length: Some(total),
                         }))
                     }
-                    _ => Err(final_failure(
-                        "the server answered 416 to a range that it does not show to be \
-                         past the end of the object",
-                    )),
+                    _ if options.keep_refusals => refuse(body),
+                    _ => {
+                        drain(body);
+                        Err(final_failure(
+                            "the server answered 416 to a range that it does not show to be \
+                             past the end of the object",
+                        ))
+                    }
                 }
             }
             (200, None) => {
@@ -464,6 +543,7 @@ impl HttpClient {
                 Ok(Outcome::Answer(Answer { bytes, length }))
             }
             (206, None) => Err(final_failure("a 206 answer to a request without Range")),
+            _ if options.keep_refusals && !options.follow_redirects => refuse(body),
             (301 | 302 | 303 | 307 | 308, _) => {
                 drain(body);
                 Ok(Outcome::Redirect(status, head.location))
@@ -523,6 +603,8 @@ enum Outcome {
     Answer(Answer),
     /// A redirect status and its `Location`.
     Redirect(u16, Option<String>),
+    /// A refusal that is kept.
+    Refused(Refused),
 }
 
 /// The headers of an answer that the client reads.
@@ -531,6 +613,8 @@ struct Head {
     content_length: Option<u64>,
     content_range: Option<String>,
     location: Option<String>,
+    /// `x-amz-bucket-region`, where S3 says which region a bucket is in.
+    bucket_region: Option<String>,
     /// The first content coding other than `identity`, of any
     /// `Content-Encoding` header.
     content_coding: Option<String>,
@@ -575,6 +659,10 @@ impl Head {
             content_length,
             content_range: value(header::CONTENT_RANGE).map(str::to_string),
             location: value(header::LOCATION).map(str::to_string),
+            bucket_region: headers
+                .get("x-amz-bucket-region")
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_string),
             content_coding: codings(header::CONTENT_ENCODING)
                 .into_iter()
                 .find(|coding| coding != "identity"),

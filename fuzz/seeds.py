@@ -51,6 +51,14 @@ does not find from those in a run of minutes, or at all.
   which the decoder makes its models; `budget_laz_units.laz` has the most
   chunks for its size.
 
+  `copc_*.laz` and `budget_copc_*.laz` are for the target of the COPC
+  reader. `copc_pages_31_deep.laz` has a page at every depth a key can have,
+  each reached from the one above it, as deep as a hierarchy can be.
+  `budget_copc_nodes.laz` has the most nodes for its size, of one byte each,
+  whose points do not decode, and `budget_copc_pages.laz` the most pages, of
+  one entry each: what the reader keeps of a hierarchy is the largest beside
+  them.
+
   `form_*.lax` are the forms of an index (IO-48) that no fixture has: with
   intervals of 64 bits, some beyond record 2^32; with a quadtree without
   signature; and with a deep tree, whose cells are on every level.
@@ -62,13 +70,14 @@ does not find from those in a run of minutes, or at all.
   most.
 
   `s3_*.aws` are shared files of AWS, `s3_*.json` answers of a credential
-  endpoint (IO-19), with keys made for this. `s3_names_64k.aws` has long names
+  endpoint (IO-19), with keys made for this, `s3_*.xml` errors of S3 (IO-21). `s3_names_64k.aws` has long names
   of a section and of a setting with thousands of short settings under them:
   its cost is out of proportion if any of them takes a copy of the long name.
   `budget_*.aws` and `budget_*.json` cost the most for their size, as above.
 
 Every LAS and LAZ file opens, and its points read, but for the two that are
-refused, and every index is accepted. They are made from the headers and points
+refused and the budgets of the COPC reader, whose hierarchies only are read,
+and every index is accepted. They are made from the headers and points
 of two synthetic fixtures, byte by byte, and the chunk tables with the
 arithmetic coder of LASzip (`Encoder`).
 """
@@ -327,10 +336,11 @@ class Encoder:
         step = self.length >> n
         self.narrow(value * step, step)
 
-    def bit_0(self):
-        """A bit 0 with its model (`ArithmeticBitModel::update`)."""
-        self.narrow(0, self.probability * (self.length >> 13))
-        self.zeros += 1
+    def bit(self, one: int):
+        """A bit with its model (`ArithmeticBitModel::update`)."""
+        low = self.probability * (self.length >> 13)
+        self.narrow(*((low, self.length - low) if one else (0, low)))
+        self.zeros += not one
         self.left -= 1
         if self.left:
             return
@@ -346,10 +356,7 @@ class Encoder:
         k = (-c if c <= 0 else c - 1).bit_length()
         self.symbol(self.k[context], k)
         if k == 0:
-            # A bit with a model of its own, which keeps the first half of
-            # the interval for 0: only a run of equal sizes is written here.
-            assert c == 0
-            self.bit_0()
+            self.bit(c)
         if k in (0, 32):
             return
         c = c - 1 if c >= 0 else c + (1 << k) - 1
@@ -410,6 +417,55 @@ def layered(points: int, extra: int, xy: bytes) -> bytes:
     sizes of the layers, and the first alone, of the changes, X and Y."""
     return (bytes(30 + extra) + struct.pack("<II", points, len(xy))
             + bytes(4 * (8 + extra)) + xy)
+
+
+def copc(count: int, pages: list, points: bytes) -> bytes:
+    """A COPC file of `count` points with the header of a synthetic fixture,
+    and these bytes as its points. Each page is a list of (key, offset, size, count), the root
+    page first, one after the other after the points; the offset of a node
+    counts from the first byte of the points, and that of a page, for a
+    count of -1, is its number."""
+    record = struct.pack("<HHBBHIIqqHHHH", 3, 0, 3, 4, 3, 0, 0xFFFFFFFF, -1,
+                         -1, 1, 10, 30, 3)
+    vlrs = [vlr(b"copc", 1, bytes(160)), vlr(b"laszip encoded", 22204, record)]
+    out = bytearray(las("las1.4_pdrf6.las", vlrs, 0))
+    out[104] |= 0x80
+    first = len(out) + 8
+    # An interrupted compressor: nothing here reads the chunk table.
+    out += struct.pack("<q", len(out)) + points
+    places, at = [], len(out) + 60
+    for page in pages:
+        places.append((at, 32 * len(page)))
+        at += 32 * len(page)
+    body = b"".join(
+        struct.pack("<iiiiQii", *key, *places[offset], n) if n == -1
+        else struct.pack("<iiiiQii", *key, first + offset, size, n)
+        for page in pages for key, offset, size, n in page)
+    struct.pack_into("<QIQ", out, 235, len(out), 1, count)
+    struct.pack_into("<5dQQ2d", out, 375 + 54, 400_010, 3_000_010, 100, 16, 1,
+                     *places[0], 0, 0)
+    return bytes(out + evlr(b"copc", 1000, body))
+
+
+def copc_seeds() -> dict:
+    def node(i: int, depth: int = 13) -> tuple:
+        return (depth, i, 0, 0)
+
+    # One node at the bottom of 31 pages, of two points: the first raw, and
+    # the changes of the second, zeros.
+    chunk = layered(2, 0, bytes(8))
+    chain = [[((d + 1, 0, 0, 0), d + 1, 0, -1)] for d in range(31)]
+    chain.append([((31, 0, 0, 0), 0, len(chunk), 2)])
+    room = (256 << 10) - 1000
+    many, paged = room // 33, room // 65
+    return {
+        "copc_pages_31_deep.laz": copc(2, chain, chunk),
+        "budget_copc_nodes.laz": copc(many, [
+            [(node(i), i, 1, 1) for i in range(many)]], bytes(many)),
+        "budget_copc_pages.laz": copc(paged, [
+            [(node(i, 12), i + 1, 0, -1) for i in range(paged)]] + [
+            [(node(i, 12), i, 1, 1)] for i in range(paged)], bytes(paged)),
+    }
 
 
 def laz_seeds() -> dict:
@@ -498,6 +554,7 @@ def seeds() -> dict:
         "budget_wkt.las": las(
             las12, [vlr(PROJECTION, 2112, values_wkt(16385))], 1),
         **laz_seeds(),
+        **copc_seeds(),
     }
 
 
@@ -567,6 +624,25 @@ def s3_seeds() -> dict:
         "s3_refused_line_end.json": ANSWER.replace(b"token==", b"to\\nken"),
         "s3_refused_failed.json": (b'{"Code" : "Failed", '
                                    b'"Message" : "\\u00e9"}'),
+        "s3_moved.xml": (
+            b'<?xml version="1.0" encoding="UTF-8"?>\n<Error>'
+            b"<Code>AuthorizationHeaderMalformed</Code><Message>The authorization"
+            b" header is malformed; the region 'us-east-1' is wrong; expecting"
+            b" 'eu-west-3'</Message><Region>eu-west-3</Region>"
+            b"<RequestId>MADEUP</RequestId><HostId>made/up=</HostId></Error>"),
+        "s3_range.xml": (
+            b"<Error><Code>InvalidRange</Code><Message>m</Message>"
+            b"<RangeRequested>bytes=100-</RangeRequested>"
+            b"<ActualObjectSize>100</ActualObjectSize></Error>"),
+        "s3_nested.xml": (
+            b'\xef\xbb\xbf<!-- c --><Error xmlns="x"><a><Code>ExpiredToken</Code>'
+            b"</a><b/><Code> SlowDown </Code></Error>"),
+        # A region that would lead to another host.
+        "s3_unknown_region.xml": (b"<Error><Code>Made</Code><Region>evil.example"
+                                  b"/x</Region></Error>"),
+        # What it says lies past what is read of it.
+        "s3_past_64k.xml": (b"<Error><Message>" + b"<a>m</a>" * (WINDOW // 8)
+                            + b"</Message><Code>SlowDown</Code></Error>"),
         # Objects of one member, one in the other.
         "budget_objects.json": (
             b'{"AccessKeyId":"A","SecretAccessKey":"S","x":['

@@ -27,6 +27,10 @@ pub enum GpsTimeType {
 pub struct Header {
     /// The GPS time type.
     pub gps_time_type: GpsTimeType,
+    /// Whether the return numbers were made synthetically: bit 3 of the
+    /// global encoding, which a file of the points of this source alone
+    /// keeps (D68).
+    pub synthetic_returns: bool,
     /// The day of the year of the creation date, as in the file.
     pub creation_day: u16,
     /// The year of the creation date, as in the file.

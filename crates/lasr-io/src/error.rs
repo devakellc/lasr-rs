@@ -12,7 +12,7 @@ use std::io;
 use std::ops::Range;
 use std::path::PathBuf;
 
-use crate::location::Url;
+use crate::location::{Url, redact};
 
 /// An error of lasr-io. Each message names the location, the byte range and
 /// the cause, never a query string or a credential (IO-4).
@@ -39,11 +39,6 @@ pub enum Error {
     },
     /// A remote location in a build without the feature `remote` (AR-4).
     NoNetwork {
-        /// The location.
-        location: String,
-    },
-    /// An S3 location: signed S3 access comes with work package P1-6.
-    S3NotBuilt {
         /// The location.
         location: String,
     },
@@ -74,6 +69,16 @@ pub enum Error {
         path: PathBuf,
         /// The bytes being read, or `None` when opening.
         range: Option<Range<u64>>,
+        /// The cause.
+        error: io::Error,
+    },
+    /// A file found by listing a directory that cannot be opened, such as a
+    /// link to nothing. Its name is one of the file system and no URL: the
+    /// message gives it whole, where that of [`File`](Self::File) may leave out
+    /// what could be a secret.
+    Listed {
+        /// The path.
+        path: PathBuf,
         /// The cause.
         error: io::Error,
     },
@@ -126,6 +131,30 @@ pub enum Error {
         /// What is not supported.
         reason: String,
     },
+    /// A COPC file whose hierarchy contradicts itself, the file or the points
+    /// it leads to (IO-34): it does not say where the points are, so that how
+    /// many a query would miss, and which, cannot be told. It concerns the
+    /// file and not one node: it is never a missing unit, whatever a run
+    /// allows (IO-17). A local file is read as the LAZ file it is instead, with
+    /// a warning, a remote one refused (D84): the planner tells by this kind.
+    CopcHierarchy {
+        /// The file, as its location prints it (IO-4).
+        location: String,
+        /// The byte of the file where the fault was found.
+        offset: u64,
+        /// What was found and what was expected.
+        reason: String,
+    },
+    /// A COPC file whose hierarchy takes more bytes than are read (IO-34, D87).
+    /// It may be sound. The planner treats the file as one whose hierarchy is
+    /// damaged ([`CopcHierarchy`](Self::CopcHierarchy), D84), and it is no
+    /// missing unit either.
+    CopcTooLarge {
+        /// The file, as its location prints it (IO-4).
+        location: String,
+        /// Its size, and what is read at most.
+        reason: String,
+    },
     /// A coordinate of a source that does not fit in the 32-bit stored
     /// integers of the scale and offset it is read into (DM-14).
     Coordinate {
@@ -149,6 +178,33 @@ pub enum Error {
         range: Range<u64>,
         /// The number of point records of the file.
         count: u64,
+    },
+    /// A LAS or LAZ file that cannot be written as it is asked for (IO-25,
+    /// IO-26, DM-38).
+    LasNotWritten {
+        /// The file to write, as its location prints it (IO-4).
+        location: String,
+        /// Why.
+        reason: String,
+    },
+    /// A value of a point that its field of a LAS or LAZ file cannot hold
+    /// (IO-25, V39, V55).
+    PointValue {
+        /// The file to write, as its location prints it (IO-4).
+        location: String,
+        /// The attribute.
+        attribute: String,
+        /// Its value, `offset + scale × stored`.
+        value: f64,
+        /// The point format of the file.
+        format: u8,
+    },
+    /// An output that cannot be written.
+    Output {
+        /// The file to write, as its location prints it (IO-4).
+        location: String,
+        /// The cause.
+        error: io::Error,
     },
     /// A point that does not lie where the spatial index of its file says:
     /// the index was made for other points, and what it selects may miss
@@ -277,7 +333,9 @@ impl Error {
     pub fn is_not_found(&self) -> bool {
         match self {
             Self::Request { failure, .. } => *failure == Failure::NotFound,
-            Self::File { error, .. } => error.kind() == io::ErrorKind::NotFound,
+            Self::File { error, .. } | Self::Listed { error, .. } => {
+                error.kind() == io::ErrorKind::NotFound
+            }
             _ => false,
         }
     }
@@ -319,10 +377,6 @@ impl fmt::Display for Error {
                 "cannot read {location}: this build of lasr-rs has no network access (it was \
                  built without the feature `remote`)"
             ),
-            Self::S3NotBuilt { location } => write!(
-                f,
-                "cannot read {location}: S3 access is not built yet in this version of lasr-rs"
-            ),
             Self::S3Unsupported { setup, instead } => {
                 write!(f, "lasr-rs does not support {setup}: {instead}")
             }
@@ -333,7 +387,33 @@ impl fmt::Display for Error {
                 path,
                 range: None,
                 error,
-            } => write!(f, "cannot open {}: {error}", path.display()),
+            } => {
+                // What a user typed, or a VPC names, may be a URL that lost its
+                // scheme, whose signature or password must not be shown
+                // (IO-4). A path at which there is something is none: it is
+                // not allowed, or is refused by the catalog, whose error has a
+                // text of its own, for not being a regular file.
+                let whole = path.to_string_lossy();
+                let is_there = error.kind() == io::ErrorKind::PermissionDenied
+                    || (error.kind() == io::ErrorKind::InvalidInput && error.get_ref().is_some());
+                let shown = if is_there {
+                    whole.to_string()
+                } else {
+                    redact(&whole)
+                };
+                write!(f, "cannot open {shown}: {error}")?;
+                if shown != whole {
+                    write!(
+                        f,
+                        " (a part of the name that could be a signature or a password is left \
+                         out; a URL starts with https:// or http://)"
+                    )?;
+                }
+                Ok(())
+            }
+            Self::Listed { path, error } => {
+                write!(f, "cannot open {}: {error}", path.display())
+            }
             Self::File { path, range, error } => write!(
                 f,
                 "cannot read {} of {}: {error}",
@@ -369,7 +449,12 @@ impl fmt::Display for Error {
                 offset: None,
                 reason,
             } => write!(f, "cannot read {location}: {reason}"),
-            Self::UnsupportedLas { location, reason } => {
+            Self::CopcHierarchy {
+                location,
+                offset,
+                reason,
+            } => write!(f, "cannot read {location}: at byte {offset}, {reason}"),
+            Self::UnsupportedLas { location, reason } | Self::CopcTooLarge { location, reason } => {
                 write!(f, "cannot read {location}: {reason}")
             }
             Self::Coordinate {
@@ -393,6 +478,20 @@ impl fmt::Display for Error {
                 "point records {}..{} asked of {location}, which holds {count}",
                 range.start, range.end
             ),
+            Self::LasNotWritten { location, reason } => {
+                write!(f, "cannot write {location}: {reason}")
+            }
+            Self::PointValue {
+                location,
+                attribute,
+                value,
+                format,
+            } => write!(
+                f,
+                "cannot write {location}: a point has the {attribute} {value}, which a record of \
+                 point format {format} cannot hold"
+            ),
+            Self::Output { location, error } => write!(f, "cannot write {location}: {error}"),
             Self::IndexMismatch {
                 location,
                 record,

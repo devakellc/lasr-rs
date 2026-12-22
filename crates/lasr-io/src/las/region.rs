@@ -1,5 +1,5 @@
-//! The region a partial read asks for (5.9), and the test of the cells of a
-//! spatial index against it.
+//! The region a partial read asks for (5.6, 5.9), and the tests against it of
+//! the cells of a spatial index and of the nodes of an octree.
 
 use lasr_core::grid::BoundingBox;
 
@@ -57,7 +57,7 @@ impl Region {
     /// too, whatever the rounding: the nearest corner of the cell is no
     /// farther than the point, and the differences, their squares and the sum
     /// are rounded the same way for both.
-    pub(crate) fn touches(&self, [xmin, ymin, xmax, ymax]: [f64; 4]) -> bool {
+    pub(crate) fn touches_cell(&self, [xmin, ymin, xmax, ymax]: [f64; 4]) -> bool {
         match *self {
             Self::Rectangle(b) => {
                 b.xmin() < xmax && b.xmax() >= xmin && b.ymin() < ymax && b.ymax() >= ymin
@@ -78,6 +78,35 @@ impl Region {
             }
         }
     }
+
+    /// Whether the region touches the closed box `[xmin, ymin, xmax, ymax]`,
+    /// whose edges may be infinite (IO-34). Whenever
+    /// [`contains`](Self::contains) holds for a point of the box, so does
+    /// this, whatever the rounding: the nearest point of the box is no
+    /// farther along either axis, and the differences, squares and sum of
+    /// both tests are rounded the same way.
+    pub(crate) fn touches_node(&self, [xmin, ymin, xmax, ymax]: [f64; 4]) -> bool {
+        match *self {
+            Self::Rectangle(b) => {
+                b.xmin() <= xmax && b.xmax() >= xmin && b.ymin() <= ymax && b.ymax() >= ymin
+            }
+            Self::Circle { x, y, radius } => {
+                // The nearest point of the box; the centre itself beside it.
+                self.contains(nearest(x, xmin, xmax), nearest(y, ymin, ymax)) && radius >= 0.0
+            }
+        }
+    }
+}
+
+/// The value of `[low, high]` nearest to `v`.
+fn nearest(v: f64, low: f64, high: f64) -> f64 {
+    if v < low {
+        low
+    } else if v > high {
+        high
+    } else {
+        v
+    }
 }
 
 #[cfg(test)]
@@ -90,7 +119,7 @@ mod tests {
     #[test]
     fn a_cell_has_its_west_and_south_edges() {
         let region = Region::Rectangle(BoundingBox::new(1.0, 1.0, 2.0, 2.0).unwrap());
-        let touched = |x: f64, y: f64| region.touches([x, y, x + 1.0, y + 1.0]);
+        let touched = |x: f64, y: f64| region.touches_cell([x, y, x + 1.0, y + 1.0]);
         let mut found = Vec::new();
         for x in 0..4 {
             for y in 0..4 {
@@ -112,9 +141,52 @@ mod tests {
             radius,
         };
         let cell = [0.0, 0.0, 2.0, 2.0];
-        assert!(disc(0.0).contains(1.0, 1.0) && disc(0.0).touches(cell));
+        assert!(disc(0.0).contains(1.0, 1.0) && disc(0.0).touches_cell(cell));
         for radius in [-1.0, f64::NAN] {
-            assert!(!disc(radius).contains(1.0, 1.0) && !disc(radius).touches(cell));
+            assert!(!disc(radius).contains(1.0, 1.0) && !disc(radius).touches_cell(cell));
+        }
+    }
+
+    const BOX: [f64; 4] = [0.0, 0.0, 10.0, 10.0];
+
+    #[test]
+    fn the_test_of_a_rectangle_is_closed() {
+        let touches =
+            |a, b, c, d| Region::Rectangle(BoundingBox::new(a, b, c, d).unwrap()).touches_node(BOX);
+        // On each edge, on a corner, inside, around.
+        assert!(touches(10.0, 2.0, 20.0, 3.0) && touches(-5.0, 2.0, 0.0, 3.0));
+        assert!(touches(2.0, 10.0, 3.0, 20.0) && touches(2.0, -5.0, 3.0, 0.0));
+        assert!(touches(10.0, 10.0, 11.0, 11.0));
+        assert!(touches(4.0, 4.0, 4.0, 4.0) && touches(-1.0, -1.0, 11.0, 11.0));
+        // Just beyond each edge.
+        let up = 10.0f64.next_up();
+        let down = 0.0f64.next_down();
+        assert!(!touches(up, 2.0, 20.0, 3.0) && !touches(-5.0, 2.0, down, 3.0));
+        assert!(!touches(2.0, up, 3.0, 20.0) && !touches(2.0, -5.0, 3.0, down));
+    }
+
+    /// A disc touches a box when a point of the box lies in the disc, not
+    /// when their bounding boxes meet.
+    #[test]
+    fn a_disc_is_not_its_bounding_box() {
+        let disc = |x, y, radius| Region::Circle { x, y, radius };
+        assert!(
+            disc(13.0, 14.0, 5.0).touches_node(BOX),
+            "through the corner"
+        );
+        assert!(
+            !disc(13.0, 14.0, 4.9).touches_node(BOX),
+            "its box covers the corner"
+        );
+        assert!(disc(5.0, 12.0, 2.0).touches_node(BOX) && !disc(5.0, 12.0, 1.9).touches_node(BOX));
+        assert!(
+            disc(5.0, 5.0, 0.0).touches_node(BOX),
+            "a disc of no radius inside"
+        );
+        assert!(disc(50.0, 5.0, 1.0).touches_node([0.0, 0.0, f64::INFINITY, 10.0]));
+        for radius in [-1.0, f64::NAN] {
+            assert!(!disc(5.0, 5.0, radius).touches_node(BOX));
+            assert!(!disc(5.0, 5.0, radius).contains(5.0, 5.0));
         }
     }
 }

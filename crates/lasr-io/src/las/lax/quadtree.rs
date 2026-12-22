@@ -147,7 +147,7 @@ impl Quadtree {
         found: &mut dyn FnMut(usize, Bounds),
     ) {
         let [x, y] = reach;
-        let touches = |b: Bounds| region.touches([b[0] - x, b[1] - y, b[2] + x, b[3] + y]);
+        let touches = |b: Bounds| region.touches_cell([b[0] - x, b[1] - y, b[2] + x, b[3] + y]);
         self.visit(places, 0, Place::ROOT, self.root, &touches, found);
     }
 

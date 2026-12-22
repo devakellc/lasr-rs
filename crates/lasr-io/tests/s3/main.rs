@@ -22,9 +22,11 @@ mod fuzz_s3;
 mod access;
 mod chain;
 mod endpoints;
+mod example;
 mod hostile;
 mod messages;
 mod renewal;
+mod sources;
 
 use std::collections::BTreeMap;
 use std::io;
