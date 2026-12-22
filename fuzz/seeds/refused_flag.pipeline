@@ -1,0 +1,1 @@
+{"processing":{"files":["a"]},"pipeline":[{"algoname":"reader"},{"algoname":"summarise","filter":"-keep_first"}]}

@@ -336,7 +336,7 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
         "summarise" => Operation::Summarise {
             zwbin: object.number("zwbin")?.unwrap_or(2.0),
             iwbin: object.number("iwbin")?.unwrap_or(50.0),
-            metrics: Metrics::new(object.texts("metrics")?.unwrap_or_default())?,
+            metrics: object.metrics("metrics")?.unwrap_or_default(),
         },
         "filter" => Operation::DeletePoints,
         "edit_attribute" => Operation::EditAttribute {
@@ -420,7 +420,7 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
             Operation::Rasterize {
                 res,
                 window: object.number("window")?.unwrap_or(res),
-                method: Metrics::new(object.required("method", Object::texts)?)?,
+                method: object.required("method", Object::metrics)?,
                 // Rounded as lasR rounds it.
                 default_value: object.number("default_value")?.map(|value| value as f32),
             }
@@ -574,6 +574,13 @@ impl<'a> Object<'a> {
 
     fn texts(&mut self, key: &str) -> Result<Option<Vec<String>>, String> {
         self.list(key, TEXTS, text)
+    }
+
+    /// The metrics that a list names.
+    fn metrics(&mut self, key: &str) -> Result<Option<Metrics>, String> {
+        let names = self.texts(key)?;
+        let metrics = names.map(Metrics::new).transpose();
+        metrics.map_err(|error| format!("`{key}`: {error}"))
     }
 
     /// A list: an array, or its only element alone; `null` is as absent

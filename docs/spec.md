@@ -4491,3 +4491,9 @@ not write were run in the reference image. The changes:
   development machine found that the count took in elements that are no file,
   2 bytes of text for 104: it stops at the first that is wrong
   (`fuzz/seeds/refused_files.pipeline`).
+- The parsers of filters and metrics (P2a-2) are behind the pipeline: the most
+  that a filter costs is 16.7 times its document, conditions of three letters,
+  22.2 when all but the first are wrong, and metrics 29.1, those of 513
+  attributes that are all different. The parsers make room for their lists at
+  once: conditions took 38 with lists that grew. Their messages escape the
+  characters that change the direction of the text, as the others do.

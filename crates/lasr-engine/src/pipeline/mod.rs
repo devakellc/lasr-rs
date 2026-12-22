@@ -34,6 +34,9 @@ pub use error::{PipelineError, PipelineWarning, StageName};
 pub use json::{Document, read};
 pub use texts::{Filter, Metrics};
 
+// What the filters and the metrics of a pipeline are parsed into.
+pub use lasr_algo::{MetricSet, ReaderFilter, StageFilter};
+
 /// The files a pipeline runs over, and how they are cut into chunks: what
 /// the stage `build_catalog` of a document holds (EN-7).
 #[derive(Clone, Debug, PartialEq)]
@@ -154,8 +157,8 @@ impl Stage {
         };
         operation.check().map_err(refused)?;
         let on_reader = matches!(operation, Operation::Reader(_));
-        let filter = Filter::new(filter, on_reader).map_err(refused)?;
-        if !filter.is_empty() && !operation.takes_filter() {
+        // Before the texts are read: advice on how to write one would be wrong.
+        if !operation.takes_filter() && filter.iter().any(|text| !text.is_empty()) {
             // Ignored, the filter would not leave the points it was meant to.
             let changes = match operation.needs_points() {
                 true if !matches!(operation, Operation::Nothing { .. }) => {
@@ -165,6 +168,8 @@ impl Stage {
             };
             return Err(refused(format!("{UNUSED_FILTER}{changes}")));
         }
+        let filter = Filter::new(filter, on_reader);
+        let filter = filter.map_err(|error| refused(format!("`filter`: {error}")))?;
         if matches!(operation, Operation::WriteLas { .. }) {
             if output.is_empty() {
                 return Err(refused("`output`, the file to write, is missing".into()));

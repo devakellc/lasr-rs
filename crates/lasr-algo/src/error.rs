@@ -9,7 +9,7 @@ use crate::number;
 const QUOTED: usize = 60;
 
 /// Why a filter or a metric cannot be parsed. The texts it holds are pieces
-/// of what was parsed, shortened and without control characters.
+/// of what was parsed, shortened, the characters that act on a terminal escaped.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Error {
@@ -107,13 +107,29 @@ pub enum Error {
     },
 }
 
+/// Whether a character acts on a terminal rather than shows: a control
+/// character, a line or paragraph separator, or one that changes the direction
+/// of the text (Unicode's `Bidi_Control`), with which a name passes for
+/// another.
+fn acts(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{61c}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2066}'..='\u{2069}'
+        )
+}
+
 /// `text` for a message: at most [`QUOTED`] characters, those of the escapes
-/// of control characters included.
+/// of the characters that act on a terminal included.
 pub(crate) fn quote(text: &str) -> String {
     let mut out = String::new();
     let mut length = 0;
     for c in text.chars() {
-        let escaped = c.is_control().then(|| c.escape_default());
+        let escaped = acts(c).then(|| c.escape_default());
         length += escaped.as_ref().map_or(1, ExactSizeIterator::len);
         if length > QUOTED {
             out.push('…');
@@ -233,6 +249,8 @@ mod tests {
     fn a_quoted_text_is_short_and_printable() {
         assert_eq!(quote("Z > 5"), "Z > 5");
         assert_eq!(quote("a\tb\n"), "a\\tb\\n");
+        // It shows what follows it from right to left.
+        assert_eq!(quote("Z\u{202e} > 5\u{2028}"), "Z\\u{202e} > 5\\u{2028}");
         let long = "é".repeat(100);
         assert_eq!(quote(&long).chars().count(), QUOTED + 1);
         assert!(quote(&"x".repeat(QUOTED)).ends_with('x'));

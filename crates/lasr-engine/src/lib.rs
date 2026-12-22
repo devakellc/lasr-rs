@@ -19,10 +19,6 @@ pub mod pipeline;
 mod printable;
 pub mod result;
 
-// Declared now so that the graph of AR-1 exists from the start; the code that
-// uses it comes with later work packages.
-use lasr_algo as _;
-
 pub use info::Info;
 pub use printable::printable;
 

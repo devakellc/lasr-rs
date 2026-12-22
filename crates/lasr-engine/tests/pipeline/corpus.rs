@@ -11,10 +11,28 @@ use serde_json::Value;
 use super::{cases, fuzz_pipeline, load, path, read};
 
 /// The messages of the cases that are refused, in their order.
-const REFUSED: [(&str, &str); 1] = [(
-    "processing_independent_files_query",
-    "stage 2, 'reader': `independent_files` cannot be combined with queries",
-)];
+const REFUSED: [(&str, &str); 5] = [
+    (
+        "filter_text_after_number",
+        "stage 3, 'summarise': `filter`: the filter 'Z > 205 & Z < 210' is not a condition: '205 & Z < 210' is not a decimal number; give several conditions as several filters",
+    ),
+    (
+        "processing_independent_files_query",
+        "stage 2, 'reader': `independent_files` cannot be combined with queries",
+    ),
+    (
+        "reader_flag_on_stage",
+        "stage 3, 'summarise': `filter`: '-keep_first' is a flag of the reader: another stage takes conditions, such as 'ReturnNumber == 1'",
+    ),
+    (
+        "reader_head_on_stage",
+        "stage 3, 'summarise': `filter`: 'head 10' is a filter of the reader: another stage takes conditions only",
+    ),
+    (
+        "summarise_metrics_name_tail",
+        "stage 3, 'summarise': `metrics`: invalid metric 'z_p99_junk': 'junk' is none of max, min, mean, median, sd, cv, sum, count, mode, skew, kurt, p and above, the last two followed by a number",
+    ),
+];
 
 #[test]
 fn every_pipeline_is_read_without_a_warning() {

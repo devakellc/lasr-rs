@@ -787,8 +787,18 @@ def pipeline_seeds() -> dict:
         "budget_stages.pipeline": (head + b"}" + b',{"algoname":"info"}' * 2048
                                    + b"]}"),
         # A list of the shortest texts, and the shortest numbers of queries.
-        "budget_texts.pipeline": (head + b',"filter":["1"'
-                                  + b',"1"' * (room // 4) + b"]" + end),
+        "budget_texts.pipeline": (head + b',"filter":["a>1"'
+                                  + b',"a>1"' * (room // 6) + b"]" + end),
+        # Metrics of attributes that are all different, each with its group.
+        "budget_metrics.pipeline": (
+            head + b'},{"algoname":"summarise","metrics":["sd"'
+            + b"".join(b',"%s_sd"' % name(i).encode() for i in range(513))
+            + b"]" + end),
+        # Texts of one letter, for which there must be no room.
+        "refused_texts.pipeline": (head + b',"filter":["a>1"'
+                                   + b',"a"' * (room // 4) + b"]" + end),
+        "refused_flag.pipeline": (
+            head + b'},{"algoname":"summarise","filter":"-keep_first"}]}'),
         "budget_files.pipeline": head.replace(
             b'["a"]', b'["a"' + b',"a"' * 8192 + b"]") + end,
         "budget_queries.pipeline": head + b"".join(

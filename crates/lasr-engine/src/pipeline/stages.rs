@@ -6,6 +6,8 @@
 //! `filter` holds the conditions of a stage, `&[]` for none. A default that
 //! lasR writes as a value that means nothing (-99999, 0xFF, a depth of -1) is
 //! `None` here, and an argument that lasR ignores (`select`) is left out.
+//! A filter or a metric that cannot be read (FX-1 to FX-10, FX-16) is an error
+//! of every constructor that takes one.
 //!
 //! ```
 //! use lasr_engine::pipeline::{CatalogOptions, Options, Pipeline, stages};
@@ -133,7 +135,8 @@ pub fn rasterize(
     ofile: &str,
     default_value: Option<f32>,
 ) -> Result {
-    let method = Metrics::new(owned(operators)).map_err(|e| refused("rasterize", e))?;
+    let method = Metrics::new(owned(operators))
+        .map_err(|e| refused("rasterize", format!("`operators`: {e}")))?;
     let operation = Operation::Rasterize {
         res,
         window,
@@ -304,7 +307,8 @@ pub fn stop_if_chunk_id_below(index: i32) -> Result {
 ///
 /// The width of a bin that is not above 0.
 pub fn summarise(zwbin: f64, iwbin: f64, metrics: &[&str], filter: &[&str]) -> Result {
-    let metrics = Metrics::new(owned(metrics)).map_err(|e| refused("summarise", e))?;
+    let metrics = Metrics::new(owned(metrics))
+        .map_err(|e| refused("summarise", format!("`metrics`: {e}")))?;
     let operation = Operation::Summarise {
         zwbin,
         iwbin,

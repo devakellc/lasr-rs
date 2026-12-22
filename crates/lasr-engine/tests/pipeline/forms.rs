@@ -624,6 +624,119 @@ fn values_that_are_refused() {
     }
 }
 
+/// What the parsers of filters and metrics refuse is an error of the stage and
+/// of the key, whichever way the stage was made (FX-1, FX-5, FX-10, FX-16).
+#[test]
+fn filters_and_metrics_are_parsed() {
+    for (stage, expected) in [
+        (
+            json!({"algoname": "summarise", "filter": "Z >"}),
+            "`filter`: the filter 'Z >' is not a",
+        ),
+        (
+            json!({"algoname": "filter", "filter": ["Z > 1", "-keep_first"]}),
+            "`filter`: '-keep_first' is a flag of the reader",
+        ),
+        (
+            json!({"algoname": "edit_attribute", "attribute": "A", "filter": "head 5"}),
+            "`filter`: 'head 5' is a filter of the reader",
+        ),
+        (
+            json!({"algoname": "rasterize", "res": 1, "method": "max", "filter": "-depth 2"}),
+            "`filter`: '-depth' is a flag of the reader",
+        ),
+        (
+            json!({"algoname": "write_las", "output": "a", "filter": "-keep_class 2"}),
+            "`filter`: '-keep_class' is a flag of the reader",
+        ),
+        (
+            json!({"algoname": "summarise", "metrics": ["max", "z_foo"]}),
+            "`metrics`: invalid metric 'z_foo'",
+        ),
+        (
+            json!({"algoname": "rasterize", "res": 1, "method": "z_p101"}),
+            "`method`: invalid metric 'z_p101'",
+        ),
+        // It takes no filter at all: no advice on how to write one.
+        (
+            json!({"algoname": "add_rgb", "filter": "-keep_first"}),
+            "it takes no `filter`, and would",
+        ),
+    ] {
+        let name = stage["algoname"].as_str().unwrap().to_owned();
+        let message = refusal(&after_reader(stage));
+        let expected = format!("stage 2, '{name}': {expected}");
+        assert!(message.starts_with(&expected), "{message}, not {expected}");
+    }
+    let reader = |filter: &str| document(json!([{"algoname": "reader", "filter": filter}]));
+    let message = refusal(&reader("-keep_random_fraction 0.1"));
+    assert!(
+        message.starts_with("stage 1, 'reader': `filter`: the reader flag"),
+        "{message}"
+    );
+    // A long text is cut, and what acts on a terminal is escaped.
+    let message = refusal(&reader(&format!("Z\u{202e}{}", "b".repeat(5000))));
+    assert!(
+        message.contains("'Z\\u{202e}bbb") && message.len() < 400,
+        "{message}"
+    );
+
+    use lasr_engine::pipeline::stages;
+    let error = stages::summarise(2.0, 50.0, &["z_foo"], &[]).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .starts_with("'summarise': `metrics`: invalid metric")
+    );
+    let error = stages::rasterize(1.0, 1.0, &["z_foo"], &[], "", None).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .starts_with("'rasterize': `operators`: invalid metric")
+    );
+    let error = stages::delete_points(&["-keep_first"]).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .starts_with("'filter': `filter`: '-keep_first'")
+    );
+}
+
+/// The planner and the stages reach what was parsed through the model.
+#[test]
+fn what_was_parsed_is_in_the_model() {
+    let texts = json!(["i > 5", "-depth 3 -keep_every_nth 2", "", "head 7"]);
+    let made = pipeline(&document(json!([
+        {"algoname": "reader", "filter": texts},
+        {"algoname": "summarise", "filter": "class == 2", "metrics": ["z_max", "i_mean", "z_max"]},
+    ])));
+    let filter = made.stages()[0].filter();
+    assert_eq!(
+        filter.texts(),
+        ["i > 5", "-depth 3 -keep_every_nth 2", "head 7"]
+    );
+    assert_eq!(filter.attributes(), ["Intensity"]);
+    let reader = filter.of_reader().unwrap();
+    assert_eq!(reader.depth(), Some(3));
+    assert_eq!(reader.head().map(|n| n.get()), Some(7));
+    assert!(reader.needs_record_numbers() && reader.needs_reading_order());
+    assert!(filter.of_stage().is_none());
+
+    let summarise = &made.stages()[1];
+    assert!(summarise.filter().of_reader().is_none());
+    assert_eq!(summarise.filter().of_stage().unwrap().conditions().len(), 1);
+    assert_eq!(summarise.filter().attributes(), ["Classification"]);
+    let Operation::Summarise { metrics, .. } = summarise.operation() else {
+        panic!()
+    };
+    // In the order given, one given twice there twice (D115).
+    assert_eq!(metrics.names(), ["z_max", "i_mean", "z_max"]);
+    let set = metrics.set().metrics();
+    assert_eq!(set.len(), 3);
+    assert_eq!(set[0], set[2]);
+    assert_eq!(metrics.set().attributes(), ["Z", "Intensity"]);
+}
+
 /// Forms of lists that lasR refuses too (EN-50), and values that no number or
 /// text can hold.
 #[test]
@@ -746,7 +859,7 @@ fn messages_quote_no_secret() {
 
     let name = format!("\u{1b}[31m\u{202e}{}", "a".repeat(100));
     let message = refusal(&after_reader(json!({"algoname": name})));
-    let expected = format!("\\u{{1b}}[31m\\u{{202e}}{}...", "a".repeat(34));
+    let expected = format!("\\u{{1b}}[31m\\u{{202e}}{}...", "a".repeat(54));
     assert_eq!(
         message,
         format!("stage 2, '{expected}' is not a stage of lasR")

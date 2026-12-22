@@ -133,8 +133,9 @@ impl fmt::Display for PipelineWarning {
     }
 }
 
-/// The most characters of a name that a message shows.
-const SHOWN: usize = 40;
+/// The most characters of a name that a message shows, as many as those of
+/// `lasr-algo` show of a filter.
+const SHOWN: usize = 60;
 
 /// A name of the document fit for a message: at most [`SHOWN`] characters,
 /// those that would act on a terminal escaped.

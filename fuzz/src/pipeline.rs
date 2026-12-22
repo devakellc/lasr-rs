@@ -36,7 +36,13 @@ const PRINT: Budget = Budget::new(4).with_fixed(16 << 10);
 
 /// The documents of the corpus that are refused (`tests/corpus`), for the
 /// tests that go through it.
-pub const REFUSED: &[&str] = &["processing_independent_files_query"];
+pub const REFUSED: &[&str] = &[
+    "filter_text_after_number",
+    "processing_independent_files_query",
+    "reader_flag_on_stage",
+    "reader_head_on_stage",
+    "summarise_metrics_name_tail",
+];
 
 /// The most warnings a document gives, whatever it holds.
 const WARNINGS: usize = 5;
@@ -60,11 +66,19 @@ pub fn read(data: &[u8], meter: Meter) -> bool {
     }
 }
 
+/// Whether a character acts on a terminal: it ends a line, or changes the
+/// direction of the text.
+fn acts(c: char) -> bool {
+    let bidi =
+        matches!(c, '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    bidi || c.is_control() || c == '\u{61c}'
+}
+
 /// A message is one line of a few hundred characters, whatever the input.
 fn check_message(message: &dyn Display) {
     let text = message.to_string();
     assert!(
-        !text.is_empty() && text.chars().count() < 600 && !text.contains(char::is_control),
+        !text.is_empty() && text.chars().count() < 600 && !text.contains(acts),
         "a message that quotes the input: {text:?}"
     );
 }
@@ -229,6 +243,25 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::Nothing { .. }
     );
     assert!(filter.is_empty() || !takes_none, "a filter without effect");
+    // The parsers have targets of their own: here, that each got its texts.
+    let parsed = stage.filter();
+    assert_eq!(parsed.of_reader().is_some(), name.starts_with("reader"));
+    let conditions = match (parsed.of_reader(), parsed.of_stage()) {
+        (Some(reader), None) => reader.texts().len(),
+        (None, Some(stage)) => stage.conditions().len(),
+        _ => panic!("a filter of two kinds"),
+    };
+    let joined = parsed.of_reader().is_some();
+    // Flags of one text are several, and `-keep_class 1` twice is one.
+    assert!(joined || conditions == filter.len(), "a condition lost");
+    let metrics = match stage.operation() {
+        Operation::Summarise { metrics, .. } => Some(metrics),
+        Operation::Rasterize { method, .. } => Some(method),
+        _ => None,
+    };
+    if let Some(metrics) = metrics {
+        assert_eq!(metrics.set().metrics().len(), metrics.names().len());
+    }
     match stage.operation() {
         Operation::Reader(queries) => {
             let circles = list(&element["xcenter"]).len();
