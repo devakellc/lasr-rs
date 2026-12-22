@@ -19,6 +19,7 @@ without any tool (spec VF-1, VF-2).
 | [grid_cases.cpp](grid_cases.cpp), [grid_cases.py](grid_cases.py) | Compute grid alignment and cells of points with lasR's own `Grid`, into `tests/golden/grid` |
 | [inputs.py](inputs.py) | Records what PDAL reads from every LAS fixture, into `tests/golden/inputs` |
 | [laz.py](laz.py) | Makes LAZ files with LAStools' `laszip` and PDAL from the synthetic LAS fixtures, and records what `laszip` decompresses from them and from every LAZ fixture, into `tests/golden/laz` |
+| [laz_items.cpp](laz_items.cpp) | Compresses a LAS file with LASzip's own encoder and given item versions, for `laz.py` |
 | [versions.py](versions.py) | Records the versions of the tools when the image is built |
 
 The corpus is described in [tests/corpus/README.md](../../tests/corpus/README.md)
@@ -157,7 +158,9 @@ takes a few seconds.
 
 `laz` compresses the synthetic LAS fixtures with LAStools' `laszip` (one
 chunk, chunks of 30 and of 25 points, variable-size chunks) and with PDAL's
-own encoder, makes files of no point and of two chunks, and writes for each,
+own encoder, makes files of no point and of two chunks, compiles
+`laz_items.cpp` against the LASzip that lasR vendors to make files of the item
+versions and the compressor that `laszip` does not write, and writes for each,
 and for every LAZ fixture of `tests/data` and the `bcts` tiles of the data
 directory, the summary `golden.py` writes of a point cloud: the points as
 `laszip` decompresses them (spec IO-28 to IO-30; the layout is in

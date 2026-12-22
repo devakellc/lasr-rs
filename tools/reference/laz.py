@@ -28,7 +28,17 @@ tests/data/synthetic, `<name>` its path with `/` replaced by `_`:
   which it refuses);
 - empty: files of no point, by laszip and by PDAL;
 - pdal-two-chunks and laszip-two-chunks: 50,005 points made here, of
-  formats 1 and 6, in a chunk of 50,000 and one of 5.
+  formats 1 and 6, in a chunk of 50,000 and one of 5;
+- laszip-items: the item versions and the compressor that laszip and PDAL
+  do not write, by LASzip's own encoder, which laz_items.cpp calls with the
+  LASzip that lasR vendors (/opt/lasr/src), compiled here:
+  `<name>.c<compressor>-v<version of each item>.laz`. Versions 1 and 2 with
+  the compressor 1 (no chunks) and version 1 in chunks, for formats 0 to 5;
+  version 4, and versions 3 and 4 in one file, for formats 6 to 10; the
+  synthetic fixtures, and 600 points made here (`flight`) whose GPS times
+  repeat, step and jump, whose scanner channels alternate, with extra bytes;
+- laszip-items-refused: by the same writer, extra bytes in items of version
+  1, which lasR reads and lasr-rs refuses (spec V74).
 
 The files of made/ are kept when under 100 KB, as golden.py keeps the
 outputs of lasR; the larger ones are made again by --check, which compares
@@ -80,6 +90,32 @@ CHUNK25 = ("formats/las1.2_pdrf1.las", "formats/las1.4_pdrf6.las",
            "formats/las1.4_pdrf8.las", "formats/las1.4_pdrf10.las")
 VARIABLE = ("formats/las1.4_pdrf7.las", "formats/las1.4_pdrf10.las")
 TWO_CHUNKS = 50_005
+LASZIP = Path("/opt/lasr/src/src/vendor/LASzip")
+# Of laszip-items: the source, the compressor and the version of each item.
+ITEMS = (
+    ("formats/las1.2_pdrf3.las", 1, (1, 1, 1)),
+    ("formats/las1.2_pdrf3.las", 1, (2, 2, 2)),
+    ("formats/las1.2_pdrf3.las", 2, (1, 1, 1)),
+    ("formats/las1.3_pdrf5.las", 1, (2, 2, 2, 1)),
+    ("formats/las1.3_pdrf5.las", 2, (1, 1, 1, 1)),
+    ("flight3", 2, (1, 1, 1)),
+    ("flight3-extra", 1, (2, 2, 2, 2)),
+    ("flight3-extra", 2, (2, 2, 2, 2)),
+    ("formats/las1.4_pdrf6.las", 3, (4,)),
+    ("formats/las1.4_pdrf7.las", 3, (4, 4)),
+    ("formats/las1.4_pdrf8.las", 3, (4, 4)),
+    ("formats/las1.4_pdrf9.las", 3, (4, 4)),
+    ("formats/las1.4_pdrf10.las", 3, (4, 4, 4)),
+    ("extrabytes/all_types.las", 3, (4, 4)),
+    ("flight10-extra", 3, (3, 3, 3, 3)),
+    ("flight10-extra", 3, (4, 4, 4, 4)),
+    ("flight10-extra", 3, (3, 4, 3, 4)),
+    ("flight10-extra", 3, (4, 3, 4, 3)),
+)
+ITEMS_REFUSED = (
+    ("flight3-extra", 1, (1, 1, 1, 1)),
+    ("flight3-extra", 2, (1, 1, 1, 1)),
+)
 
 
 def run(cmd):
@@ -186,6 +222,55 @@ def two_chunks(version, fmt) -> bytes:
     return data
 
 
+def flight(fmt, extra: bool) -> bytes:
+    """600 points along a line, whose fields take the paths of LASzip's
+    models that the random values of the fixtures do not: GPS times that
+    repeat, step by a constant, by multiples of it and back, and jump;
+    returns of one pulse; colours that change by one byte; scanner channels
+    that alternate, one of them met late; five extra bytes, each changing at
+    its own rate."""
+    steps = (1, 1, 1, 0, 0, 1, 2, 1, 1, 5, 1, 30, 1, 1, 120, 1, 0, 700, 1, -3)
+    points, gps = [], 3.0e8
+    for i in range(600):
+        gps += steps[i % len(steps)] * 2.0 ** -16
+        if i % 97 == 96:
+            gps += 5000.0
+        pulse = i % 4
+        channel = (i // 3) % 3 if i < 400 or i % 5 else 3
+        points.append(generate.point(
+            x=i * 40 - pulse * 3, y=(i * i) % 211 - 100, z=5000 - 900 * pulse,
+            intensity=100 + (i * 7) % 50 + 1000 * pulse,
+            return_number=pulse + 1, number_of_returns=4,
+            scan_direction=(i // 50) % 2, edge=int(i % 50 == 0),
+            classification=(2, 5, 5, 6)[pulse], withheld=int(i % 31 == 0),
+            scan_angle=(i // 10) % 30 - 15, user_data=i // 64,
+            point_source_id=100 + i // 200, gps_time=gps,
+            scanner_channel=channel if fmt >= 6 else 0,
+            red=0x1200 + i % 7, green=0x3400 + (i // 9) * 256, blue=i * 11,
+            nir=2000 + i % 300,
+            wave=(1, 1000 + i * 128, 128, 5.0 + i % 3, 0.5, 0.25, -0.5),
+            extra=bytes((i & 255, i // 100, 7, (i * 37) & 255, 255 - i % 9))
+            if extra else b""))
+    vlrs = [("LASF_Spec", 4, generate.eb_descriptor(1, "Slow")
+             + generate.eb_descriptor(0, "Four", options=4))] if extra else []
+    data, _ = generate.build_las((1, 4) if fmt >= 6 else (1, 3), fmt, points,
+                                 (0.01, 0.01, 0.001), (1000.0, 2000.0, 0.0),
+                                 vlrs=vlrs, extra_size=5 if extra else 0)
+    return data
+
+
+def items_writer(scratch: Path) -> Path:
+    """laz_items.cpp compiled against lasR's LASzip, without lasindex.cpp,
+    which needs LASlib."""
+    exe = scratch / "laz_items"
+    if not exe.exists():
+        sources = sorted(str(p) for p in LASZIP.glob("*.cpp")
+                         if p.name != "lasindex.cpp")
+        run(["g++", "-O1", "-w", "-DNDEBUG", "-I", str(LASZIP),
+             str(HERE / "laz_items.cpp"), *sources, "-o", str(exe)])
+    return exe
+
+
 def pdal_write(source: Path, dest: Path, minor: int, extra: bool, *opts):
     run(["pdal", "translate", str(source), str(dest), *opts,
          "--writers.las.compression=true", "--writers.las.forward=all",
@@ -235,6 +320,19 @@ def make(made: Path, scratch: Path) -> list:
         las.write_bytes(two_chunks(version, fmt))
         jobs.append(("laszip-two-chunks", flat, las, ["laszip", "-i", las]))
         jobs.append(("pdal-two-chunks", flat, las, ("pdal", version[1], False)))
+    # Item versions and compressors that laszip does not write.
+    for source, compressor, versions in ITEMS + ITEMS_REFUSED:
+        refused = (source, compressor, versions) in ITEMS_REFUSED
+        if source.startswith("flight"):
+            las = scratch / f"{source}.las"
+            las.write_bytes(flight(3 if "3" in source else 10,
+                                   source.endswith("extra")))
+            source = las
+        stem = (source.stem if isinstance(source, Path)
+                else source.replace("/", "_").removesuffix(".las"))
+        flat = f"{stem}.c{compressor}-v{''.join(map(str, versions))}.laz"
+        jobs.append(("laszip-items-refused" if refused else "laszip-items",
+                     flat, source, ("items", compressor, 30, versions)))
 
     entries = []
     for writer, flat, source, command in jobs:
@@ -247,6 +345,11 @@ def make(made: Path, scratch: Path) -> list:
             written = (f"pdal translate, writers.las compression=true "
                        f"forward=all minor_version={minor}"
                        + (" extra_dims=all" if extra else ""))
+        elif command[0] == "items":
+            _, compressor, chunk, versions = command
+            args = [str(compressor), str(chunk), *map(str, versions)]
+            run([str(items_writer(scratch)), str(src), str(target), *args])
+            written = " ".join(["laz_items <las> <laz>", *args])
         else:
             run([*map(str, command), "-o", str(target)])
             written = " ".join(str(c) if not isinstance(c, Path) else "<las>"

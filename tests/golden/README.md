@@ -34,7 +34,10 @@ tests/golden/
 
 The summaries of `laz/` are those of the point clouds of a case: the points
 are what LAStools' `laszip` decompresses from the file. Those of `made/`
-also name the source and the writer, give the fields and items of the
+also name the source and the writer (`laszip-items` and
+`laszip-items-refused`: LASzip's own encoder, called by
+`tools/reference/laz_items.cpp` with the item versions of the file name,
+the second for files that lasr-rs refuses, V74), give the fields and items of the
 LASzip record and the number of chunks of the chunk table (`laszip`), and
 say whether `laszip` gives back the records of the source byte for byte
 (`records_equal_source`). `laszip` decompresses a COPC file in another

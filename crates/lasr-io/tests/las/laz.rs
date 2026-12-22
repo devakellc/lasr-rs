@@ -36,13 +36,17 @@ struct Summarised {
 }
 
 /// Every LAZ file of the tests with its summary: those of
-/// `tests/golden/laz/manifest.json` but the large ones, and lasR's outputs.
+/// `tests/golden/laz/manifest.json` but the large ones and those that are
+/// refused (`laz_limits`), and lasR's outputs.
 fn summarised() -> Vec<Summarised> {
     let manifest = golden::json(&golden::path("tests/golden/laz/manifest.json"));
     let mut out = Vec::new();
     for file in manifest["files"].as_array().unwrap() {
         let file = file.as_str().unwrap();
         let name = file.strip_suffix(".json").unwrap();
+        if name.starts_with("made/laszip-items-refused/") {
+            continue;
+        }
         let path = if let Some(made) = name.strip_prefix("made/") {
             golden::path(&format!("tests/golden/laz/made/{made}"))
         } else if let Some(data) = name.strip_prefix("data/") {
@@ -154,8 +158,15 @@ fn every_laz_file_gives_what_laszip_decompresses() {
         points += cloud.len();
         let copc = las.records().iter().any(|r| r.is("copc", 1));
         problems.extend(differences(&cloud, &f.summary["points"], &f.name, !copc));
-        // Nothing was tolerated in these files.
-        if !las.warnings().is_empty() {
+        // Nothing was tolerated in these files, but that those of the
+        // compressor 1 have no chunks.
+        let kinds: Vec<_> = las.warnings().iter().map(|w| w.kind.name()).collect();
+        let expected: &[&str] = if f.summary["laszip"]["compressor"] == 1 {
+            &["LazSequential"]
+        } else {
+            &[]
+        };
+        if kinds != expected {
             problems.push(format!("{}: {:?}", f.name, las.warnings()));
         }
     }
@@ -181,6 +192,10 @@ fn the_files_cover_every_form_of_laz() {
             h["point_format"].as_u64().unwrap(),
         ));
         let laszip = &f.summary["laszip"];
+        if laszip["compressor"] == 1 {
+            forms.insert("no chunks");
+            continue;
+        }
         let count = f.summary["points"]["count"].as_u64().unwrap();
         let chunk = laszip["chunk_size"].as_u64().unwrap_or(0);
         let chunks = laszip["chunks"].as_u64().unwrap_or(0);
@@ -212,6 +227,7 @@ fn the_files_cover_every_form_of_laz() {
             "fewer than one chunk",
             "last chunk full",
             "last chunk not full",
+            "no chunks",
             "none",
             "variable"
         ]
@@ -351,6 +367,10 @@ fn the_units_are_the_chunks_of_the_chunk_table() {
         }
         let las = open_path(&f.path);
         let units = las.units().unwrap().unwrap();
+        if laszip["compressor"] == 1 {
+            assert!(units.len() == 1 && units[0].is_sequential(), "{}", f.name);
+            continue;
+        }
         let count = las.point_count();
         let chunk = laszip["chunk_size"].as_u64().unwrap();
         if count > 0 {
@@ -366,15 +386,15 @@ fn the_units_are_the_chunks_of_the_chunk_table() {
         let mut record = 0;
         let mut byte = u64::from(las.header().offset_to_point_data()) + 8;
         for (i, u) in units.iter().enumerate() {
-            assert_eq!(u.records.start, record, "{}", f.name);
-            assert_eq!(u.bytes.start, byte, "{}", f.name);
+            assert_eq!(u.records().start, record, "{}", f.name);
+            assert_eq!(u.bytes().start, byte, "{}", f.name);
             assert!(!u.is_sequential());
             let fixed = chunk != 0 && chunk != u64::from(u32::MAX);
             if fixed && i + 1 < units.len() {
                 assert_eq!(u.len(), chunk, "{}", f.name);
             }
-            record = u.records.end;
-            byte = u.bytes.end;
+            record = u.records().end;
+            byte = u.bytes().end;
         }
         assert_eq!(record, count, "{}", f.name);
     }
