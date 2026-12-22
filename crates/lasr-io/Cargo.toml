@@ -16,6 +16,11 @@ remote = ["dep:ureq", "dep:webpki-root-certs"]
 
 [dependencies]
 lasr-core = { path = "../lasr-core" }
+# QR-12: the JSON of virtual point clouds (IO-46). `raw_value` lets a hostile
+# file be checked without building a tree of its values (EN-42);
+# `float_roundtrip` parses a number to the f64 it was written from, which the
+# default parser misses by an ulp now and then: bounds decide chunks.
+serde_json = { version = "1.0.157", features = ["float_roundtrip", "raw_value"] }
 # QR-12, IO-28: the LAZ codec, 0.14 or later. Without its feature `parallel`:
 # each chunk is decoded from its own bytes with the record decompressors of
 # laz, and the engine runs the chunks on its own pool (IO-29).
@@ -31,9 +36,7 @@ webpki-root-certs = { version = "1.0.12", optional = true }
 
 [dev-dependencies]
 # The JSON of the golden files and of the manifests of the fixtures, read by
-# the conformance tests (tests/golden). On the list of QR-12 for lasr-io.
-# `float_roundtrip`: numbers are parsed to the f64 they were written from,
-# which the default parser misses by an ulp now and then.
+# the conformance tests (tests/golden).
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 # The HTTPS side of the test server (tests/test_server, VF-6). It is the rustls
 # that ureq already brings, with the crypto provider ureq uses; as a

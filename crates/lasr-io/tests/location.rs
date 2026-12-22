@@ -221,9 +221,14 @@ fn derived_locations_follow_rfc_3986_and_keep_the_query_string() {
     for (reference, expected) in [
         ("./x.copc.laz", path(&["data", "vpc", "x.copc.laz"])),
         ("tiles/y.laz", path(&["data", "vpc", "tiles", "y.laz"])),
-        ("../y.laz", path(&["data", "y.laz"])),
-        ("../../../y.laz", path(&["..", "y.laz"])),
-        ("a/../b/./c.laz", path(&["data", "vpc", "b", "c.laz"])),
+        // The parent of a directory is the file system's to tell: "vpc" may
+        // be a link.
+        ("../y.laz", path(&["data", "vpc", "..", "y.laz"])),
+        ("../../y.laz", path(&["data", "vpc", "..", "..", "y.laz"])),
+        (
+            "a/../b/./c.laz",
+            path(&["data", "vpc", "a", "..", "b", "c.laz"]),
+        ),
     ] {
         assert_eq!(vpc.resolve(reference).unwrap(), expected, "{reference}");
     }

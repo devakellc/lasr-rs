@@ -112,6 +112,10 @@ a default that a later step must confirm with evidence; the step is named.
 | D47 | LASzip items labelled version 2 that LASzip and `laz` do not both have | A WAVEPACKET13 (formats 4 and 5) of version 2 is read; the items of formats 6 to 10 of version 2, of LASzip's prototype, stay refused (IO-29, V75). The owner was told that `laz` labels its wave packets 2 by default, though the data are those of LASzip's version 1; that programs built on it therefore write such files, among them the Rust `las` crate and laspy with its lazrs backend (their sources read, not run); that LASzip and lasR refuse them ("WAVEPACKET13 has version > 1"); that lasr-rs decoded nine files that the compressor of `laz` wrote, of both formats and three kinds of data, with and without extra bytes, to the values of their source; and that with that label alone changed to 1, `laszip` gave back the source records of all nine byte for byte. Answers the question that P1-3 raised with its option (b), against the recommendation of its author to refuse both (V76) | User, 2026-12-22 |
 | D48 | Extra bytes of a LAZ file | A LAZ file whose points carry more than 4,096 extra bytes, described or not, is refused when it is opened (IO-29). The owner was told that the decoder builds its models for every extra byte, selected or not, for each chunk on each thread: about 2.4 KB an extra byte for formats 0 to 5 and four times that for formats 6 to 10 with four scanner channels, so 9 and 39 MB for 4,096 extra bytes, 139 and 558 MB for 60,000; that a valid file of 4.8 MB with 60,000 took 583 MB on 1 thread, 4.5 GB on 8 and 8.8 GB on 16; that typical files carry under 100, no survey of real files having been made; and that LASzip and lasR accept any record length (V77). 4,096 was chosen over 1,024, which would also refuse plausible files, such as one with 512 floating-point values a point | User, 2026-12-22 |
 | D49 | Rule E merged, the rule settled next | The second review showed on the real scheduler that the rule of D40 falls to one request at a time in ordinary use (OQ-38). P1-5 part 2 is merged with rule E as built, its flaw stated in IO-6; the rule is settled next, in a pull request of its own (P1-5c), which compares F, G and a simpler rule without probing on the real scheduler as well as in the simulation; the owner decides with that table. Nothing reads remote catalogs before it is settled | User, 2026-12-22 |
+| D70 | Forms of the CRS in a VPC | `proj:wkt2`, else `proj:epsg`, as in lasR, else `proj:code` when its authority is EPSG; `proj:projjson` is not read, with a warning (IO-46). The owner was told that lasR reads the first two; that version 2 of the projection extension of STAC replaces `proj:epsg` by `proj:code`, which lasR does not read, so that the CRS would be empty until the file is opened; and that the author and the reviewer recommended this. Answers OQ-50 with option (b), but for the WKT that cannot be read beside a code, which was not asked | User, 2026-12-22 |
+| D71 | Bounds that are none | A source with points whose bounds are inside out or not finite, in the header of a file or in the `proj:bbox` of a VPC, stops the run with an error that names it, before any point is read (IO-44, V104). A feature that counts no point is not checked. The owner was told that lasR reads 0 points from such a file with a warning, or all of them with an area of 0, and leaves such a feature out silently (110 of 234 points). Answers OQ-51 with option (a) | User, 2026-12-22 |
+| D72 | A VPC feature that counts 0 points | Its file is opened when the catalog is built, and the feature is left out, with the warning of IO-44, only when the header counts 0 too. The owner was told that lasR keeps such a feature and reads the points its file has, that the count may be stale, and that PDAL writes an empty file with a box of zeros, which would stretch the catalog to the origin. Answers OQ-52 with option (c) | User, 2026-12-22 |
+| D73 | One file reached twice | The run is refused with an error that gives both names, whatever they are: a directory and a file in it, a relative and an absolute path, a link (IO-43, V106). The owner was told that lasR reads the file twice, every point counting double, and that two spellings of one file gave 452 points for a file of 113. The author recommended to read twice with a warning, the reviewer to refuse, since double points corrupt counts and densities and are hardly ever wanted | User, 2026-12-22 |
 
 ## 2. Terms
 
@@ -568,7 +572,15 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   4096, EPT `srs` with both); a single code of the table gives its WKT
   (DM-40).
 - **DM-39.** Sources of one catalog with different CRS produce a warning, as
-  in lasR, and the CRS of the first source is used.
+  in lasR, and the CRS of the first source is used. Two CRS read as WKT are
+  the same when their texts are; two CRS known by GeoTIFF keys or codes when
+  their codes, kind and unit (DM-36) are, or, for user-defined keys, when the
+  contents of the key records are; a WKT and keys never are, even of one
+  code, as in lasR, which compares the code and the text of the WKT; and a
+  source without CRS differs from one that has one. The warning is one for
+  the catalog: it names the first source, the first that differs, and counts
+  those that differ. A CRS that a VPC does not declare is compared once its
+  file was opened (IO-47).
 - **DM-40.** The CRS module embeds a table of EPSG codes and their WKT, the
   `crs-definitions` crate (D19): 6,184 codes from 2000 to 32766. A code with
   a non-empty entry in the table gives its WKT and its kind, the root of
@@ -1347,7 +1359,11 @@ proxy; and URLs with their query string at the trace level of its logs
   base as RFC 3986 section 5.2 resolves it, dot segments removed: from the
   root of the host, of the bucket or of the file system when it starts with
   `/` (for a local path, any absolute path is itself), else from the
-  directory of the base. A URL keeps the query string of its base when the
+  directory of the base. In a local path a `..` is kept and left to the file
+  system, as lasR leaves it: the parent of a directory reached through a link
+  is that of its target. A directory on the way that does not exist makes the
+  file one that does not exist, where lasR drops `nosuch/..` and reads it. A
+  URL keeps the query string of its base when the
   reference, being neither a full URL nor `//host`, brings none (IO-3); a
   reference with a query string replaces it, never added to it. Names are
   derived from the path, without the query string.
@@ -1368,10 +1384,28 @@ proxy; and URLs with their query string at the trace level of its logs
   `.vpc` file. Mixing these kinds is an error, as in lasR. Catalog order is
   the order given; the files of a directory are taken in byte order of their
   names (lasR takes the order of the operating system, V19); a VPC keeps the
-  order of its features.
+  order of its features. What an input is follows from the extension of its
+  name, in any case (V103); a `.lax` file is passed over, as in lasR, and any
+  other file is an error. The kinds are checked before any header is read.
+  One file reached twice, whatever its names, is an error that gives both
+  (D73; lasR reads it twice or more, V106), also before any header is read. A
+  local file is what the file system says is one: the same device and file
+  number on Unix, where hard links are one file; the same path once its links
+  are followed on Windows. A remote file is its location, query string
+  included. The files of a VPC are compared in the same way, without opening
+  them. Inputs that hold no file, or none with points, are an error, as in
+  lasR.
 - **IO-44.** A source with zero points is left out of the catalog with a
-  warning, as in lasR. A source that cannot be read fails the run before any
-  point is read, and the message names it.
+  warning, as in lasR; so is a feature of a VPC whose `pc:count` is 0, once
+  the header of its file says so too (D72, V100): when the header counts
+  points, the count, the box and the vertical bounds are the header's, with a
+  warning. A source that cannot be read fails the run before any point is
+  read, and the message names it; so does one with points whose horizontal
+  bounds, in the header of a file or in the `proj:bbox` of a VPC, are not
+  finite or have a minimum above their maximum (D71, V104). The file system
+  is asked whether the local files of a VPC are there and are regular files
+  when the catalog is built (V105); one that is there and cannot be read is
+  found when it is opened (IO-47), and so is a remote one.
 - **IO-45.** Headers of the sources are read in parallel through the I/O
   scheduler, with the requests of IO-33.
 - **IO-46.** A `.vpc` file (virtual point cloud, a STAC item collection) is
@@ -1380,13 +1414,73 @@ proxy; and URLs with their query string at the trace level of its logs
   accepted and a malformed `datetime` is ignored. Version 1.0.0 and 2.0.0 of
   the pointcloud extension are both read: lasR's `write_vpc` declares the
   second since v0.23 (lasR issue 336). `pc:count` is read as an unsigned
-  64-bit number, as lasR reads it since v0.23 (a 32-bit integer before).
+  64-bit number, as lasR reads it since v0.23 (a 32-bit integer before); a
+  whole number written as `113.0` is read too, a negative or a fractional one
+  is an error.
+  - A property that is absent or `null` is not supplied; one that is there
+    with a value of another type is an error, which gives the number of the
+    feature and quotes nothing of the file, whose hrefs may be signed (IO-4).
+  - Of members of one name in a JSON object the last counts, as in lasR.
+  - The file is the `href` of the asset named `data`, else of the first asset
+    by name whose roles hold `data`, else of the only asset (V101), resolved
+    as IO-41 says. It is a location of IO-2 or a path, not a URI: `%20` is
+    three characters of a name, and a `file://` URL is refused as IO-2
+    refuses it (OQ-54). An `ept.json`, an `href` longer than 8,192 bytes and
+    one that holds a control character, those of the direction of text
+    included, are refused.
+  - The bounds are `proj:bbox`, of 4 or 6 numbers, checked as IO-44 says; the
+    `bbox` of the feature, in WGS 84, is not used. The box of a feature that
+    counts 0 points is not looked at.
+  - The CRS is `proj:wkt2` when it holds more than whitespace before its
+    first NUL, whatever the codes say and even when it cannot be parsed, as
+    in lasR and as DM-35 keeps a WKT record, with a warning when it cannot
+    (OQ-50); else `proj:epsg`; else `proj:code` when its authority is EPSG
+    (D70); a code of 0 or 32767 is none; else it is not supplied, and is the
+    file's. A code that is neither the code of the WKT, nor that of its
+    horizontal part, nor a compound code of that part, or for a WKT without
+    code a code of another kind, gives a warning, and so do two codes that
+    differ. `proj:projjson` is not read, nor is a `proj:code` that is not
+    `EPSG:` and one whole number: the code of another authority, the
+    `EPSG:26917+5703` in which PROJ writes a horizontal and a vertical code,
+    any other text or value. It is no error, unlike a value without meaning in
+    the other properties: a warning says so when no other form is there, and
+    the CRS is then the file's.
+  - A `proj:wkt2` longer than the longest WKT that is parsed (D75) is kept as
+    text and not parsed, with a warning: the CRS has its text and no code,
+    kind or unit.
+  - What a VPC costs in memory is bounded by its size (EN-42), and by the
+    length of the path of its directory, which each local source holds once:
+    what is not read is never stored, a WKT is parsed only up to the length
+    above, features that declare one CRS share it, and warnings are bounded
+    (IO-47).
 - **IO-47.** For every source the catalog records: location, kind, bounds,
   point count as a 64-bit number, schema, scale and offset, CRS, and which
   spatial index is available (none, LAX, COPC, EPT). Fields a VPC does not
   supply, including the vertical bounds when absent, are filled when the
   source is first opened; a stage that needs them at plan time makes the
-  planner open the headers first.
+  planner open the headers first. Without `proj:bbox` or `pc:count` a source
+  cannot be planned, so its file is opened when the catalog is built (lasR
+  does so for `proj:bbox`). What the VPC supplies stands once the file is
+  opened, but for the index, which is what is found, and a warning says when
+  the file contradicts it:
+  - its point count is another;
+  - an edge of its box, Z included when the VPC gives it, is more than about
+    a centimetre away: 0.01 of a linear unit, 1e-7 of a degree for a
+    geographic CRS, or without CRS for coordinates within ±360 and ±90. lasR
+    writes `proj:bbox` with 3 decimals whatever the unit, which moves an edge
+    of a geographic tile by up to 55 m (V107). Which box should stand then is
+    asked in OQ-53;
+  - its CRS cannot be the one declared: the horizontal codes differ, or, when
+    one is missing, the kinds or the linear units; the vertical codes differ;
+    or one has a vertical code and the other no vertical part, which lasR's
+    `write_vpc` drops for a file of GeoTIFF keys. A vertical part without a
+    code contradicts nothing: PDAL writes an "unknown" one for a file that has
+    none.
+
+  A `.lax` file counts as an index when it is a regular file that starts as
+  one does. A catalog gives at most 4 warnings of a kind over all its sources,
+  in the order they arise, and counts the others; that count and the warning
+  of DM-39 are final only when no more source is filled.
 
 ### 5.9 Partial reads of plain files
 
@@ -2301,6 +2395,16 @@ v0.23 did not change how lasR reads EPT tiles.
   - 12 `n` to read points;
   - 100 `n` to read the CRS.
 
+  A call of the parser of virtual point clouds, which reads a whole file at
+  once, may hold 64 KiB plus
+
+  - 10 `n` to resolve the locations of its files, give its warnings, or print
+    them or a fault;
+  - 10 `n` plus 100 bytes for each byte of the longest string of the input, up
+    to the longest WKT that is parsed (D75), to parse it: a WKT may cost what
+    one of a LAS file does, but a tree of all the values of the text, 16 to 50
+    times it, is a finding.
+
   Opening a LAZ file may hold 128 KiB plus 16 `n`: it includes reading the
   chunk table and listing the units when the two point counts disagree
   (IO-24), and the models of the table alone take 65 KB.
@@ -2501,6 +2605,14 @@ v0.23 did not change how lasR reads EPT tiles.
 | V75 | A LAZ file of formats 6 to 10 whose items are of version 2, which LASzip calls that of its prototype (`lasreadpoint.cpp`), is read as version 3 (run in the reference image on a copy of `tests/golden/laz/made/laszip-chunk30/formats_las1.4_pdrf8.laz` relabelled 2) | Refused when it is opened, with an error that lists the items (IO-29, D47) | `laz` has no such version, LASzip has no encoder for it, and no such file is known to check a reader on |
 | V76 | A LAZ file of formats 4 and 5 whose WAVEPACKET13 item is of version 2 is refused: "WAVEPACKET13 has version > 1" (run in the reference image on a copy of `tests/golden/laz/made/laszip-chunk30/formats_las1.3_pdrf5.laz` relabelled 2) | Read as version 1, which it is (IO-29, D47; `laz_limits.rs`, `wave_packets_that_the_laz_crate_labels_version_2_are_read`; `laszip` gives back the records of the source from copies of `tests/data/laz-crate` relabelled 1) | The encoder of `laz` writes this label, so files that programs built on it wrote exist, and their values are read exactly |
 | V77 | A LAZ file whose points carry any number of extra bytes, up to the 65,535 bytes of a record, is read (LASzip checks no limit, `LASzip::check` in `laszip.cpp`; `laszip` wrote and read files of 60,000 in the review) | Refused when it is opened above 4,096 extra bytes (IO-29, D48; `laz_limits.rs`, `more_than_4096_extra_bytes_of_a_laz_file_are_refused`); an uncompressed file has no such limit | The decoder holds models for each extra byte on each thread: a file of 4.8 MB took 8.8 GB on 16 threads |
+| V100 | A feature of a VPC whose `pc:count` is 0 stays in the catalog: its box counts in the box of the catalog, and its points are read when the file has some (run in the reference image on `edges/tiles.vpc` with the count of one tile, then of both, set to 0: 234 points each time, as without the change) | Its file is opened when the catalog is built: left out with a warning when the header counts 0 too, else read with the count and the box of the header, with a warning (IO-44, D72) | An empty tile, whose box may be all zeros, does not stretch the catalog, and no point is lost to a stale count |
+| V101 | A VPC is refused when its `stac_version` is not `1.0.0`, when `pc:count` is absent or when `pc:count`, `proj:wkt2` or `proj:epsg` is `null` ("type must be number, but is null"); a `pc:count` of -1 is read as 2^64 - 1; the file of a feature is its first asset by name, an overview named `a_overview` before `data`, which it then opens (run in the reference image on variants of `edges/tiles.vpc`) | STAC 1.x is read, `null` is an absent value, a missing `pc:count` is read from the header of the file, a negative one is an error, and the asset is the one named `data` or with that role (IO-46, IO-47) | STAC writes `null` for a CRS without code, and names the data asset |
+| V102 | A `proj:wkt2` of whitespace is the CRS, without code, also beside a `proj:epsg`; without `proj:bbox` the CRS of a feature is that of its file, whatever the VPC declares; `proj:code` is not read; a `proj:epsg` that says otherwise than the WKT, a WKT that cannot be read, and a file whose CRS or count is not that of the VPC are passed over silently (run in the reference image) | A blank `proj:wkt2` gives way to the codes, `proj:code` among them; the CRS a VPC declares stands; warnings say when forms, or the VPC and the file, disagree (IO-46, IO-47, DM-35, D70) | A blank text declares nothing (D30); a source of a VPC has the CRS the VPC declares, and a wrong one is not silent |
+| V103 | Extensions are read in lower or upper case only: `x.Las` is an unknown file type, and is passed over in a directory, as is a link to a file that does not exist; `x.VPC` is unknown (`FileCollection::parse_path`; run in the reference image but for the last) | Extensions are read in any case, and a link to nothing is a source that cannot be read (IO-43, IO-44) | No file of a directory is left out silently |
+| V104 | A file whose header has a minimum above its maximum gives a warning ("invalid bounding box") and 0 points; one with an X edge that is not a number gives all its points and an area of 0, one with an infinite edge a null area; a VPC feature whose `proj:bbox` is inside out is left out silently (110 of 234 points; run in the reference image on copies of `edges/tiles/west.las` and `edges/tiles.vpc`) | An error that names the file or the feature (IO-44, D71) | No chunk can be made of such bounds, and no point is lost silently |
+| V105 | A file of a VPC that does not exist is left out without a word when a neighbour covers its box (116 of 234 points, exit status 0), and so is one whose `href` is a `file://` URL or is percent-encoded; with other boxes the run fails when the chunk is reached (run in the reference image) | An error that names it when the catalog is built (IO-44) | No tile is lost silently, nor found missing hours into a run |
+| V106 | A file given twice is read twice, each of its points counted double (226 for a file of 113); under two spellings, `west.las` and `./west.las`, each chunk reads the other copy too: 452 points (run in the reference image) | The run is refused, with both names (IO-43, D73) | Double points corrupt counts and densities |
+| V107 | `write_vpc` writes `proj:bbox` with 3 decimals whatever the unit. For a copy of `Example.laz` in EPSG:4326 the box is the point (-83.132, 47.366), 41 m from the data, and lasR then reads 0 of its 30 points from that VPC, without a word (run in the reference image) | A warning gives the edge that is the farthest from the header's once the file is opened (IO-47); points outside the declared box are kept (DM-24) | A VPC that lasR wrote is read without losing points |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -2558,6 +2670,11 @@ they stay cheap:
 | OQ-36 | Extra-bytes attributes named as an alias of appendix A. D34 reserves the canonical names of DM-2, compared exactly, so an extra-bytes attribute may be named `z`, `intensity`, `class`, `Red`, `nir` or `x`, and is read under that name. lasR reads it too, but in conditions and metrics the alias wins: an extra byte `z` of 7 gives a `z_max` of 119.709, which is Z. Its `add_attribute` refuses such names as reserved words, and `flags` and `ScanAngleRank` break or hide in its callback (run in the reference image by the reviewer of P1-2). With DM-5, which accepts the aliases in conditions and metrics, such an attribute cannot be reached there; stage parameters, which take the exact name, reach it. Options: (a) reserve the aliases too, as D34 reserves the canonical names: the attribute is carried as opaque bytes under `extrabytes_<k>`, kept but unreadable; (b) as lasR: the attribute is read and reachable by its exact name in stage parameters only, an alias in a condition or a metric naming the canonical attribute, with one warning per run and attribute when a schema holds an attribute named as an alias; (c) as (a), but carried as a typed attribute under `extrabytes_<k>`, so that its values stay reachable under that name. Recommendation: (c): no alias becomes ambiguous, and the values stay readable; the warning of D34 says where they went | Phase 2a (P2a-2, which builds the aliases) |
 | OQ-37 | The rule of the limit of IO-6, as first specified. P1-5 built it and found three flaws, in a simulation that drives the rules of the scheduler and the minimum rate of IO-8 (D33) with the defaults in virtual time (`crates/lasr-io/src/scheduler/sim.rs`, a fluid model, not a measurement; its tables are printed by the ignored test `tables`, with the rules not chosen kept in `candidates.rs`), and on the scheduler itself at settings ten times faster: (1) on a steady server the bytes of an interval no longer grow once the limit stops, so one wave of throttling answers, which halves it once per answer, leaves it at 1 for the rest of the run (1,200 reads of a server answering in 20 ms: 120 s, against 1.9 s at a fixed 64; on the scheduler at scaled settings, 2.8 s, against 0.7 s with candidates D and E below); a server that throttles above 20 requests in flight leaves it at 1 too (263 s instead of 15 s at a fixed 24); (2) an interval without bytes is a baseline, so bursts of 40 reads 2 s apart ratchet it to 64 whatever the link; (3) a run completes on a steady slow link only while the bytes of an interval vary by less than the threshold: at 4 or 16 KiB/s varying by 10 % or 30 % from one second to the next, 34 to 40 of 40 reads of 200 KiB run out of retries, the limit climbing back to the ceiling within 30 s of each halving and the minimum rate cutting every body once a minute. Candidates, compared on 15 cases (fast links, a link limited in total, throttling, bursts, slow links steady and varying, a link that falls from fast to slow): (A) IO-6 as first specified: the limit grows by half at the end of each interval whose bytes grew by 10 % over those of the interval before, whether or not requests waited, and each throttling answer, timeout or lost connection halves it and holds it for 5 s; (B) a cap of the limit at the rate measured in an interval in which requests waited, over twice the minimum rate, and growth by probing: when requests waited, raise by half and keep the raise only if the bytes of the next interval rose by the threshold, else step back and pause five intervals, intervals without demand being no baseline; (C) the same cap, and growth by half each interval in which requests waited and nothing failed; (D) C with at most one halving per interval, since the answers of requests sent together tell one state of the server, as TCP takes one decrease per round trip; (E) B with the halving of D. B to E complete every read of every case; A fails 34 to 40 of 40 on the slow varying links. They are within 1.11 of the best fixed limit everywhere but after throttling, where D and E end sooner: 1.46 against a server throttling above 20, with 20 throttling answers in 3,000 requests, against 4.06 and 35 for B and C; after one wave, on a job of 2 s at best, 6 times the best for D and E and 7 times for B and C, the hold of 5 s costing most. E opens no more requests than bring bytes (27 on a link limited to 10 MB/s, where C and D open 64; 8 to 12 for bursts, where D opens 41), at up to 8 % more time where more requests would have helped. Options: (a) keep A and say what it does; (b) to (e) as above. Recommendation: (e), B with one halving per interval: every read completes, throttling is recovered from quickly, and no more connections are opened than bring bytes, which a ceiling that is a politeness limit (OQ-6) asks for; (d) if the owner prefers the simpler rule. What only a real second host can settle (P2b-4, OQ-6): the margin of the cap (twice the minimum rate), the pause after a probe that brought nothing, the hold, whether one halving per interval is enough against a real server's throttling, whether a probe's gain is visible through real variation, and how S3 and others answer 64 connections Answered on 2026-12-22 (D40): (e); IO-6 states the rule as built, and what only a real second host can settle stays with P2b-4 under OQ-6 | Answered |
 | OQ-38 | The rule of the limit of IO-6, again: rule E (D40), which the pull request that built it merges with (D49), falls to one request at a time in ordinary use. Its cap divides the bytes of an interval in which requests waited by twice the minimum rate, whatever kept them low, and its comparison (OQ-37) had no such case: it handed reads over at the start of an interval, read 10 KB or more at a time and had the headers within 0.3 s. Every read completes in all that follows, and no body was in danger in these three cases. (1) Many small reads: a few requests of 375 bytes, the header of a LAS file, bring few bytes, the limit falls, fewer requests bring fewer, down to 1 for as long as the reads are small. (2) A server whose headers take longer than an interval: an interval that receives nothing caps at 1. (3) A batch that starts with less than one header latency left in the interval: what is left brings nothing, and the limit falls to 1 at once. This is common, not special: with 0.28 s to headers it takes 7 of 20 hand-over phases, and it strikes in mid-run too (in 20 bursts of 200 tiles the limit fell from 41 or 62 to 1 several times). **Measured** on the real scheduler, with the product's defaults, against the local test server, which delays its headers, one run each, by the second review: 2,000 reads of 375 bytes, 0.28 s to headers: 549.6 s with E, 12.5 s with A (the rule first specified), 12.5 s with a prototype of F, 9.0 s at a fixed 64. 200 tiles of 250 KB, 1.5 s to headers: 246 s with E, 24.5 s with F, 6.5 s at a fixed 64. 200 tiles, 0.28 s: 4.0 s with E when handed over 0.1 s into an interval, 14.5 s when 0.85 s into it. 600 tiles, 1.5 s to headers: 71.0 s with F, 20.5 s with A, 15.5 s at a fixed 64. **Simulated**, not measured: the same small reads, 691 s with E, 14.5 s with A and F, 11 s at a fixed 64; 1,000 tiles, 1.5 s to headers, 1,588 s with E, 36 s with A, 39 s with F, 30 s at a fixed 64; 1,000 tiles handed over 0.1 s before the end of an interval, 25 s with E, 14 s with F, 11 s at a fixed 64 (`where_the_cap_misjudges` and the last cases of `tables`); the 7 of 20 phases, 200 tiles taking about 16.5 s instead of 5.2 to 5.7 s, and the bursts, in the reviewer's own model. There, without any cap, 3 to 37 reads fail in seven of nine slow links whose rate varies at random: a cap must stay, or something in its place. Candidates. (a) E as it is. (b) F: an interval caps only when the body of a request flowed through the whole of it; in the simulation it completes every read of the 15 cases of OQ-37 in the same time to 0.1 %, with 12 bodies cut instead of 8 of 40 on the links of 4 KiB/s. The client must tell when each body starts, a small change. It leaves three gaps: one slow body among small reads holds the limit at 3 or 4 while it lasts (simulated, a body at 5 KB/s); one stalled body takes it lower still, down to 1 (simulated), and the reads beside it wait (measured, 1,000 small reads: 46.8 s with F, 16.6 s with A, 5.1 s at a fixed 64); and headers slower than an interval, a fault of the probe that E shares, which judges a raise on an interval that the requests it started cannot have reached (measured, the 600 tiles above, the limit staying at 12 to 18; the simulated 39 s flatters F). (c) No cap in an interval that receives nothing: the smallest change, which cures cases 2 and 3 in the simulation, not the small reads. (d) G, proposed by the reviewer: an interval caps only when the bodies that flowed through the whole of it received on average less than their share, 2 KiB/s. In the simulation, the only place it was run, it closes the first gap of F, not the other two, and equals F on the slow links; it needs the bytes of each body. (e) A simpler rule without probing, to be drawn up. With (b), (c) or (d), the reviewer proposes to judge a raise only once requests started after it could have answered: with an interval of 5 s in place of 1 s, F takes 70 s instead of 351 s for 1,000 tiles at 3 s to headers, but 27 s instead of 14 s at 0.28 s (simulated), so that the wait should follow the latency. The author recommends (b) and the reviewer (d), (b) being a fair first step; neither has compared all of them on the real scheduler. P1-5c does (the plan), and the owner decides with its table. Until then the product runs (a), slow in these cases but safe, and nothing reads remote catalogs, or remote data in earnest | P1-5c, directly after the pull request of P1-5 part 2 |
+| OQ-50 | The CRS of a VPC, which may be written in four forms. lasR reads `proj:wkt2`, else `proj:epsg`, and takes a WKT it cannot read for the CRS although a code stands beside it. `proj:code` (`"EPSG:3005"`) is the form that version 2 of the projection extension puts in the place of `proj:epsg`, and `proj:projjson` the one that holds PROJ's JSON; lasR reads neither, and the CRS is then empty. Options: (a) as built in P1-9: `proj:wkt2` first, a warning when `proj:epsg` contradicts it or when it cannot be read; the other two are not read, a warning says so, and the CRS is that of the file once opened; (b) as (a), and `proj:code` is read as `proj:epsg` when its authority is EPSG; (c) as (b), and `proj:projjson` gives the EPSG code of its `id`, else a CRS that no form of `lasr-core` can hold yet; and for a WKT that cannot be read beside a code of the EPSG table: (d) the code is the CRS, with the warning. Recommendation: (b): the code is as sure as `proj:epsg`, while (c) needs a CRS form of its own and (d) replaces what was declared, against DM-35 Answered on 2026-12-22 (D70): (b), built. (d) was not put to the owner and stays open: as built the WKT stands, with a warning, as DM-35 has it for the records of a file; the author and the reviewer would keep that | When such a VPC is met |
+| OQ-51 | A source with points whose bounds, in the header of a file or in the `proj:bbox` of a VPC, are not finite or are inside out. lasR reads 0 points of such a file and warns, or all of them with an area of 0, and leaves such a feature out silently (V104). Options: (a) as built in P1-9: an error before any point is read; (b) as lasR; (c) the bounds are computed from the points when the catalog is built, with a warning, at the cost of reading the file once more. Recommendation: (a), and (c) if such files are met. Answered on 2026-12-22 (D71): (a) | Answered |
+| OQ-52 | A feature of a VPC whose `pc:count` is 0. IO-44 leaves a source of zero points out, "as in lasR", but lasR does so for files only (V100). A count of 0 in a VPC is a claim of its writer, which may be stale or stand for "unknown". Options: (a) as built in P1-9: left out with a warning; (b) as lasR: kept; (c) its file is opened when the catalog is built, as when `pc:count` is absent, and left out only when the header counts 0 too. Recommendation: (c): it costs one header for a rare case, and no point is lost to a wrong count Answered on 2026-12-22 (D72): (c) | Answered |
+| OQ-53 | The box of a source whose VPC declares another than the header of its file, known once the file is opened (IO-47). The box decides the chunks, the box of the catalog, the area, which sources a query or a buffer reads. lasR uses the VPC's and never compares (V107). Options: (a) as built in P1-9: the VPC's stands, with a warning; (b) the header's replaces it, with the warning: the chunks of a run then depend on whether the files were opened before planning, unless the planner always opens them, which a VPC is there to avoid; (c) the VPC's stands for a run whose chunks are planned, and the planner opens the files first when the CRS declared is geographic, where the rounding of lasR's writer matters, and uses the header's. Recommendation: (a), and (c) if VPC files in degrees are met: chunks are planned from the declared box, and DM-24 keeps the points outside it | Phase 2a (P2a-3, which makes the chunks) |
+| OQ-54 | The `href` of a VPC as a URI. STAC says that an `href` is a URI, so that a space is `%20` and an absolute path may be a `file://` URL; lasR writes and reads plain paths, and leaves out silently the tile of either URI form (V105). Options: (a) as built in P1-9: plain paths and the locations of IO-2; a percent-encoded name is a file that is not found, and a `file://` URL is refused, both errors that name it; (b) a local `href` that is not found as written is looked for again with its percent-encoding decoded, and `file://` followed by an absolute path is that path. Recommendation: (a) until such a VPC is met: nothing is lost silently, and (b) makes two names for one file | When such a VPC is met |
 
 ## 15. References
 
@@ -3137,6 +3254,38 @@ counts disagree and the fuzz targets of the LAS reader. The changes:
   (`fuzz/seeds/zero_columns_64k.las`) takes 35 times its size to read, and
   fails.
 - D46 limits the license NCSA to `libfuzzer-sys` (`deny.toml`).
+
+The first half of work package P1-9 (2026-12-22) builds the catalog of local
+files, directories and VPC files in `lasr-io` (`lasr_io::catalog`):
+
+- IO-43 says how the kind of an input is told, that `.lax` files are passed
+  over and what one file is, IO-44 what bounds that are none are, and what a
+  VPC feature of zero points is (V100, V103, V104).
+- IO-46 says which asset of a feature is its file, which form of the CRS
+  counts and when a warning says that two forms disagree, what a value that
+  is absent, `null` or of another type becomes, and how the memory a VPC
+  costs is bounded (V101, V102). IO-47 says which files are opened when the
+  catalog is built, and that what a VPC supplies stands, but for the index.
+- DM-39 defines when two CRS are the same.
+- What lasR does was run in the reference image on variants of
+  `edges/tiles.vpc` and `edges/tiles/west.las`. OQ-50 to OQ-52 asked about the
+  forms of a CRS in a VPC, bounds that are none, and a count of 0 in a VPC.
+- The owner answered them on 2026-12-22 (D70 to D72) and had one file
+  reached twice refused (D73, V106).
+- An independent review found that the catalog could hold wrong facts and
+  say nothing. IO-47 now compares the box, the kinds and units of the CRS and
+  its vertical part, and IO-46 tells a WKT that cannot be read. The files of
+  a VPC are looked for when the catalog is built (IO-44, V105); a `..` in a
+  local path is left to the file system (IO-41); warnings are bounded over
+  the catalog; the bound on memory in IO-46 names the path of the directory.
+  V107 records the rounding of lasR's writer, OQ-53 asks which box stands,
+  and OQ-54 whether an `href` is a URI.
+- QR-8 gives the bounds of the fuzz target of the VPC parser, from inputs made
+  to cost the most, for files of 4 KB and more: 5.6 times the input, 513
+  features of 98 bytes with a CRS each, where every list has just grown; 62
+  times the text for one WKT of one-digit values, as for the LAS reader; 2
+  for a WKT that is not parsed; 0.3 for everything but parsing. A file of one
+  feature held at most 10,884 bytes over the codes 1 to 33,000.
 
 P1-3, the LAZ reader, read every LAZ file of the tests against what LAStools'
 `laszip` decompresses from it, and LAZ files that `laszip` and PDAL made from

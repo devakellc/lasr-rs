@@ -207,7 +207,7 @@ counts that match lasR and PDAL. `lasr info` works.
 | P1-6 | S3: request signing and credential chain | IO-18 to IO-21 | Signature examples kept in the repository pass, including a GET with a range; SHA-256 and HMAC pass their published vectors. The chain is tested with fake endpoints: the metadata probe gives up within 1.5 s, unsupported setups are named; the defaults of `AWS_HTTPS` and `AWS_VIRTUAL_HOSTING` are tested. The interoperability job reads from MinIO. One manual read of a private bucket is recorded, with static keys made for the test; failing that, the MinIO read stands in and the gap is recorded |
 | P1-7 | COPC reader | IO-32 to IO-36 | The format 6 dataset read as COPC equals its LAS twin as a multiset. A bounded query fetches only the nodes that touch it, checked with the counters. The depth limit works on a COPC file of at least three depths, added with this package because the one PDAL made has two. A fuzz target for the hierarchy exists Corpus cases: `summarise_copc`, `summarise_copc_chunks`, `reader_copc_depth` (lasR reads the 2,914 points of the root node at depth 0), `write_las_copc_query` (the 384 points of the disc) |
 | P1-8 | EPT reader | IO-37 to IO-42 | `ept-test-multi` gives its 73,403 points: lasR's `summarise` counts 73,396, leaving the 7 points outside `boundsConforming` as buffer points, and its `write_las` writes 73,403 (V28, `summarise_ept`, `write_las_ept_whole`). On the synthetic EPT, depth 1 reads the nodes of pages reached through −1: 155 points, where lasR reads 102 (V33, `reader_ept_depth`). The conforming fixture equals its LAS twin and PDAL's count. Schema, point format, scale and offset come from the probe tile, chosen as IO-38 says (D21, V60); the CRS follows DM-35 (`srs.wkt` of the synthetic EPT). On a copy of the synthetic EPT (`tests/data/synthetic/pdrf6/ept`, whose root page points to `1-1-0-0` with −1), read locally and through the local test server: a missing tile and a missing page `1-1-0-0` fail the run, and with the option to allow missing units they are skipped and listed in the report, the tile with its point count and the page with its key and a null count; a missing root page fails the run, with the option or without it (IO-17). A query string on the `ept.json` URL reaches every request. Fuzz targets for `ept.json` and hierarchy files exist |
-| P1-9 | Catalog: files, directories, EPT, VPC reading, parallel headers, order, checks | IO-43 to IO-47, DM-39 | The `bcts` folder and `bcts.vpc` give the same bounds and counts, the same index flags where both sides have them (`bcts.vpc` has no `index:indexed`), and the same CRS codes: 3005 and the vertical 5713 (lasR reports EPSG 3005 alone for the files, V22, and the VPC's compound WKT with code 0: `summarise_bcts`, `summarise_bcts_vpc`, `summarise_bcts_directory`). Order follows IO-43. A file with zero points is left out with a warning. A thousand simulated remote files whose records fit in 64 KiB are catalogued with one request each, within the concurrency limit. A fuzz target for VPC exists The headers of remote files (IO-45) wait for P1-5c: many small reads are what the rule of the limit is slowest at (OQ-38) |
+| P1-9 | Catalog: files, directories, EPT, VPC reading, parallel headers, order, checks | IO-43 to IO-47, DM-39 | The `bcts` folder and `bcts.vpc` give the same bounds and counts, the same index flags where both sides have them (`bcts.vpc` has no `index:indexed`), and the same CRS codes: 3005 and the vertical 5713 (lasR reports EPSG 3005 alone for the files, V22, and the VPC's compound WKT with code 0: `summarise_bcts`, `summarise_bcts_vpc`, `summarise_bcts_directory`). Order follows IO-43. A file with zero points is left out with a warning. A thousand simulated remote files whose records fit in 64 KiB are catalogued with one request each, within the concurrency limit. A fuzz target for VPC exists. Delivered in two pull requests. The first half, sources of the local file system (`lasr_io::catalog`), meets: `bcts.vpc` against `summarise_bcts_vpc` (count, area of the boxes, WKT, codes 3005 and 5713), in a test that opens no tile; the `bcts` files, directory and VPC against each other and the golden files (bounds equal in X and Y, counts, index LAX once the VPC's files are opened, codes 3005 and 5713), in a test ignored by default that needs the data directory; the order of IO-43; mixed inputs, zero points, unreadable sources and one file reached twice (D70 to D73); the warnings of DM-39 and of a VPC that its files contradict; the VPC parser, a function of bytes, with its fuzz target `vpc_parse`, and tests on files cut at every byte, 60,000 mutations and texts made to cost memory. The second half meets the rest: headers read in parallel through the I/O scheduler, the thousand simulated remote files, remote inputs and EPT. The headers of remote files (IO-45) wait for P1-5c: many small reads are what the rule of the limit is slowest at (OQ-38) |
 | P1-10 | LAX reader | IO-48 | For the `bcts` and benchmark tiles the intervals selected for a set of boxes equal those LASlib selects, computed in the image; a bounded read decodes only those intervals. A fuzz target exists |
 | P1-11 | `lasr info`, `lasr version` and a reader-level benchmark harness | CL-3, CL-4, QR-1, QR-2 | `lasr info --json` gives the fields of CL-4 for every fixture; its golden files are this project's own, reviewed when committed, and their counts, bounds, scales and offsets agree with `pdal info` in the image. `lasr version` prints what CL-3 says. QR-1 and QR-2 are measured with the harness and recorded |
 
@@ -236,6 +236,37 @@ What P1-5 part 1 leaves to the packages that build on it:
   of `lasr-io`, crate-private).
 - P2a-4. Its tests include the test server, `crates/lasr-io/tests/test_server`,
   with `#[path]`, and take `rustls` as a development dependency.
+
+What the first half of P1-9 leaves:
+
+- Its second half. Headers are read in one function, `read_all` of
+  `crates/lasr-io/src/catalog/header.rs`, one after the other: it takes
+  locations and gives what the catalog keeps of each header in their order,
+  or the error of the first in that order. The scheduler goes there and
+  nowhere else (IO-45). Remote inputs and `ept.json` are told apart by
+  `Input::of` and refused at one place of `Catalog::build`; `SourceKind` and
+  `SpatialIndex` get an `Ept` there. A remote `.vpc` file needs only its
+  bytes: `Catalog::from_vpc` resolves the hrefs against any location.
+  `SourceHeader::of` and `Catalog::fill` take a `LasFile`: EPT needs its own
+  way in.
+- D75, a WKT too long to be parsed. The decision, its row in the table and
+  the rule for every WKT come from pull request 18. This branch has the
+  constant of `lasr-core` under the same name, `MAX_PARSED_WKT`, and nothing
+  else that gives the number: the pull request that is merged second takes the
+  constant of pull request 18. `Crs::from_wkt` then does what the branch on
+  that constant does in `crates/lasr-io/src/catalog/vpc.rs`, and
+  `Crs::from_unparsed_wkt`, made for this, goes. The warning
+  `VpcWktNotParsed` stays beside that of a file, since it names a feature.
+- P1-7. `is_copc` of the same module applies the test of IO-32 to the first
+  record; the COPC reader may take it over.
+- P1-10. A `.lax` file counts as an index when it starts with `LASX`; whether
+  it can be read whole is known only to the LAX reader.
+- P1-11 and the planner. A source of a VPC knows its kind, schema, scale and
+  offset only once its file was opened: `Catalog::fill_all` opens them all,
+  and a reader that opens one hands it to `Catalog::fill`.
+  `Catalog::warnings` only grows at its end; `Catalog::totals`, the counts of
+  what it leaves out and the warning of DM-39, is asked for once, at the end.
+  The planner answers OQ-53, which box stands.
 
 What P1-3 leaves to the packages that build on it:
 

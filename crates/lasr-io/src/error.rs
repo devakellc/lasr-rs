@@ -129,6 +129,41 @@ pub enum Error {
         /// The number of point records of the file.
         count: u64,
     },
+    /// The inputs of a run make no catalog (IO-43): kinds that do not mix,
+    /// nothing to read, or what no catalog can hold.
+    Catalog {
+        /// What is wrong.
+        reason: String,
+    },
+    /// Two sources of a run that are one file, whose points would count
+    /// twice (IO-43, D73).
+    SameFile {
+        /// The first, as its location prints it (IO-4).
+        first: String,
+        /// The second.
+        second: String,
+    },
+    /// An input that is neither a directory nor a file of a known type
+    /// (IO-43).
+    UnknownInput {
+        /// The input, as its location prints it (IO-4).
+        location: String,
+    },
+    /// An input that the catalog does not take yet: a remote one or an
+    /// `ept.json`, which come with the second half of work package P1-9.
+    InputNotBuilt {
+        /// The input, as its location prints it (IO-4).
+        location: String,
+    },
+    /// A `.vpc` file that cannot be read (IO-46).
+    InvalidVpc {
+        /// The file, as its location prints it (IO-4).
+        location: String,
+        /// The feature at fault, counted from 1, when it is one.
+        feature: Option<u64>,
+        /// What is wrong.
+        reason: String,
+    },
     /// A remote read that did not complete because the run was cancelled
     /// (EN-43, EN-45).
     Cancelled {
@@ -308,6 +343,37 @@ impl fmt::Display for Error {
                 "point records {}..{} asked of {location}, which holds {count}",
                 range.start, range.end
             ),
+            Self::Catalog { reason } => write!(f, "cannot build the catalog: {reason}"),
+            Self::SameFile { first, second } if first == second => write!(
+                f,
+                "cannot build the catalog: {first} is given twice, and its points would count \
+                 twice"
+            ),
+            Self::SameFile { first, second } => write!(
+                f,
+                "cannot build the catalog: {first} and {second} are the same file, and its \
+                 points would count twice"
+            ),
+            Self::UnknownInput { location } => write!(
+                f,
+                "cannot read {location}: an input is a .las, .laz or .vpc file, a directory or \
+                 an ept.json"
+            ),
+            Self::InputNotBuilt { location } => write!(
+                f,
+                "cannot read {location}: remote inputs and EPT datasets are not built yet in \
+                 this version of lasr-rs"
+            ),
+            Self::InvalidVpc {
+                location,
+                feature: Some(feature),
+                reason,
+            } => write!(f, "cannot read {location}: feature {feature}: {reason}"),
+            Self::InvalidVpc {
+                location,
+                feature: None,
+                reason,
+            } => write!(f, "cannot read {location}: {reason}"),
             Self::Cancelled { url, range } => write!(
                 f,
                 "the read of {} of {url} was stopped: the run was cancelled",

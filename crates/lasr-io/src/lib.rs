@@ -14,11 +14,14 @@
 //! through (IO-6, IO-9 to IO-11, IO-13, IO-17), on the HTTP client
 //! (`HttpClient`, IO-7, IO-8, IO-15, IO-16); and the LAS and LAZ reader of
 //! sections 5.4 and 5.5 ([`las`], IO-22 to IO-24, IO-28 to IO-30), whose
-//! tolerances come back to the caller as [`Warning`]s.
+//! tolerances come back to the caller as [`Warning`]s; and the catalog of
+//! the sources of a run ([`catalog`], IO-43 to IO-47), for local files,
+//! directories and virtual point clouds.
 
 #![forbid(unsafe_code)]
 
 mod batch;
+pub mod catalog;
 mod counters;
 mod env;
 mod error;
@@ -34,6 +37,7 @@ mod source;
 mod warning;
 
 pub use batch::{Batch, BatchRead, ReadKind};
+pub use catalog::{Catalog, CatalogSource, SourceKind, SpatialIndex};
 pub use counters::{Counts, HostCounts, IoCounts};
 pub use env::Environment;
 pub use error::{Error, Failure};
