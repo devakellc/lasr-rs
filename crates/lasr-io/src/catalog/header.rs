@@ -2,15 +2,18 @@
 //! headers.
 //!
 //! [`read_all`] is where the headers of a catalog are read, and the only
-//! place: today one after the other on the calling thread. The second half of
-//! work package P1-9 reads them in parallel through the I/O scheduler
-//! (IO-45) by changing this function alone; its callers rely on the order of
-//! its answers and on nothing about when a file is opened.
+//! place: those of remote files in parallel, through the I/O scheduler of the
+//! run (IO-45). Its callers get the same answers in the same order, and the
+//! same error, whatever the number of threads and the order in which the
+//! network answers.
 
 use std::fs::Metadata;
 use std::io;
+use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 
 use lasr_core::crs::Crs;
 use lasr_core::grid::BoundingBox;
@@ -104,25 +107,116 @@ impl SourceHeader {
     }
 }
 
-/// The headers of files, in the order of their locations.
+/// The headers of files, in the order of their locations. `accept` is asked
+/// about each, with its index, on the thread that read it.
+///
+/// Local files are read one after the other on the calling thread (IO-5).
+/// When there are remote ones, up to as many threads as the scheduler lets
+/// requests be in flight take the files in their order, each opening one
+/// after the other: so a header that needs a second request (IO-33) keeps no
+/// other waiting, the scheduler alone decides how many requests go at once
+/// (IO-6), and the bytes of at most that many headers are held, whatever the
+/// number of files. These threads wait for the network, and the calling one is
+/// among them: it is no thread of the computation pool (EN-19).
 ///
 /// # Errors
 ///
-/// That of the first location, in this order, whose file cannot be read; it
-/// names the file (IO-44).
+/// That of the first location, in this order, whose file cannot be read or is
+/// not accepted; it names the file (IO-44). No file after it is started once
+/// it is known, and the requests on their way are waited for. When the run is
+/// cancelled, [`Error::Cancelled`] at once, unless a file before the first
+/// that was cancelled had failed.
 pub(super) fn read_all(
     sources: &ByteSources,
     locations: &[&Location],
+    accept: &(dyn Fn(usize, &SourceHeader) -> Result<(), Error> + Sync),
 ) -> Result<Vec<SourceHeader>, Error> {
-    locations
-        .iter()
-        .map(|location| {
-            if let Location::Local(path) = location {
-                regular(path)?;
+    let one = |index: usize| {
+        let header = read(sources, locations[index])?;
+        accept(index, &header)?;
+        Ok(header)
+    };
+    let remote = locations.iter().filter(|l| l.is_remote()).count();
+    let threads = remote.min(sources.requests_at_once());
+    if threads <= 1 {
+        return (0..locations.len()).map(one).collect();
+    }
+    let next = AtomicUsize::new(0);
+    // The first file known to have failed. The files are taken in order, so
+    // every one before it was taken, and is finished before this returns.
+    let failed = AtomicUsize::new(usize::MAX);
+    let work = || {
+        let mut done = Vec::new();
+        loop {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            if index >= locations.len() || index > failed.load(Ordering::Relaxed) {
+                return done;
             }
-            SourceHeader::of(&LasFile::open(sources.open(location)?)?)
-        })
-        .collect()
+            let result = one(index);
+            if result.is_err() {
+                failed.fetch_min(index, Ordering::Relaxed);
+            }
+            done.push((index, result));
+        }
+    };
+    let mut done = thread::scope(|scope| {
+        // Threads that the system refuses are done without.
+        let others: Vec<_> = (1..threads)
+            .filter_map(|_| {
+                thread::Builder::new()
+                    .name("lasr-headers".into())
+                    .spawn_scoped(scope, work)
+                    .ok()
+            })
+            .collect();
+        let mut done = work();
+        for other in others {
+            match other.join() {
+                Ok(more) => done.extend(more),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+        done
+    });
+    done.sort_unstable_by_key(|(index, _)| *index);
+    done.into_iter().map(|(_, result)| result).collect()
+}
+
+/// Opens a file, keeps what the catalog needs, and lets go of the rest.
+fn read(sources: &ByteSources, location: &Location) -> Result<SourceHeader, Error> {
+    if let Location::Local(path) = location {
+        regular(path)?;
+    }
+    let source = sources.open(location)?;
+    let header = LasFile::open(Arc::new(AsMetadata(Arc::clone(&source))))
+        .and_then(|file| SourceHeader::of(&file));
+    // Kept for the run, the first 64 KiB of each of 10,000 files would hold
+    // 640 MB (IO-11, OQ-72).
+    sources.forget_metadata(&source);
+    header
+}
+
+/// A source whose every read is one of metadata (IO-13): the catalog reads no
+/// point, and [`LasFile`] reads through the calls that count as point data.
+#[derive(Debug)]
+struct AsMetadata(Arc<dyn ByteSource>);
+
+impl ByteSource for AsMetadata {
+    fn location(&self) -> &Location {
+        self.0.location()
+    }
+
+    fn length(&self) -> Option<u64> {
+        self.0.length()
+    }
+
+    fn read(&self, range: Range<u64>) -> Result<Vec<u8>, Error> {
+        self.0.read_metadata(Some(range))
+    }
+
+    fn read_all(&self) -> Result<Vec<u8>, Error> {
+        self.0.read_metadata(None)
+    }
 }
 
 /// Refuses what is not a regular file: opening a named pipe that the files of

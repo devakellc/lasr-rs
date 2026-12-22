@@ -294,6 +294,29 @@ impl ByteSources {
         }
     }
 
+    /// Lets go of the metadata kept of a remote object, whichever source read
+    /// it (IO-11): a caller that has made what it needs of a header, and
+    /// reads thousands, does not hold them all. Read again, it is requested
+    /// again. Does nothing for a source that the scheduler of these sources
+    /// does not serve, a local file among them.
+    pub fn forget_metadata(&self, source: &Arc<dyn ByteSource>) {
+        #[cfg(feature = "remote")]
+        if let Some((scheduler, object)) = crate::scheduler::scheduled(source) {
+            scheduler.forget(&object);
+        }
+        #[cfg(not(feature = "remote"))]
+        let _ = source;
+    }
+
+    /// The most requests that are ever in flight at once, the ceiling of
+    /// IO-6: more reads than that waiting at once bring nothing.
+    pub(crate) fn requests_at_once(&self) -> usize {
+        #[cfg(feature = "remote")]
+        return self.settings.scheduler.ceiling();
+        #[cfg(not(feature = "remote"))]
+        1
+    }
+
     /// Counts a read unit of `source` fetched again after the cache of read
     /// units dropped it (IO-12, IO-13): only that cache knows it did, and
     /// it says so here when it asks for the unit again. A source that the

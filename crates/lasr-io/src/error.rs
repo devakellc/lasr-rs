@@ -170,8 +170,14 @@ pub enum Error {
         /// The input, as its location prints it (IO-4).
         location: String,
     },
-    /// An input that the catalog does not take yet: a remote one or an
-    /// `ept.json`, which come with the second half of work package P1-9.
+    /// A remote input whose name has no extension, as a directory's: what a
+    /// remote directory holds cannot be listed (IO-43).
+    RemoteDirectory {
+        /// The input, as its location prints it (IO-4).
+        location: String,
+    },
+    /// An input that the catalog does not take yet: an `ept.json`, which
+    /// comes with the third part of work package P1-9.
     InputNotBuilt {
         /// The input, as its location prints it (IO-4).
         location: String,
@@ -398,8 +404,13 @@ impl fmt::Display for Error {
             ),
             Self::InputNotBuilt { location } => write!(
                 f,
-                "cannot read {location}: remote inputs and EPT datasets are not built yet in \
-                 this version of lasr-rs"
+                "cannot read {location}: EPT datasets are not built yet in this version of \
+                 lasr-rs"
+            ),
+            Self::RemoteDirectory { location } => write!(
+                f,
+                "cannot read {location}: it names no .las, .laz or .vpc file, and what a remote \
+                 directory holds cannot be listed; give its files, or a .vpc file that lists them"
             ),
             Self::InvalidVpc {
                 location,

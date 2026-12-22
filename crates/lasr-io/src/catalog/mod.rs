@@ -14,10 +14,11 @@
 //! The library prints nothing: what was tolerated is in
 //! [`Catalog::warnings`] and [`Catalog::totals`].
 //!
-//! This is the first half of work package P1-9: sources of the local file
-//! system. An input that is remote, or an `ept.json`, is told apart and
-//! refused in one place, `Input::of` and `Catalog::build`, where the second
-//! half adds them.
+//! Files may be local or remote, and so may a `.vpc` file and those it lists:
+//! every location is opened by [`ByteSources`], which says what it cannot
+//! open. A remote directory cannot be listed and is refused, by `Input::of`.
+//! An `ept.json` is told apart and refused, by `Catalog::build`, where the
+//! third part of work package P1-9 adds it.
 //!
 //! What lasR does is read in `FileCollection`
 //! (`src/LASRcore/FileCollection.cpp` at `c16f7aa9`).
@@ -41,7 +42,7 @@ pub use header::{SourceHeader, SourceKind, SpatialIndex};
 use crate::error::Error;
 use crate::las::LasFile;
 use crate::location::Location;
-use crate::source::{ByteSource, ByteSources, LocalFile};
+use crate::source::ByteSources;
 use crate::warning::{Gathered, Warning, WarningKind};
 
 /// The sources of a run, in catalog order (IO-43).
@@ -96,16 +97,28 @@ impl Input {
                 return Err(unknown(location));
             }
         }
-        // A URL is printed without its query string.
         let name = match location {
             Location::Local(path) => path.file_name().unwrap_or_default().to_string_lossy(),
-            _ => location.to_string().into(),
+            // A URL is printed without its query string: what follows its
+            // host, or an S3 location's bucket.
+            _ => location
+                .to_string()
+                .splitn(4, '/')
+                .nth(3)
+                .unwrap_or_default()
+                .to_owned()
+                .into(),
         };
         let name = name.rsplit('/').next().unwrap_or_default();
         if name == "ept.json" {
             return Ok(Self::Ept);
         }
         let extension = name.rsplit_once('.').map_or("", |(_, e)| e);
+        if extension.is_empty() && location.is_remote() {
+            return Err(Error::RemoteDirectory {
+                location: location.to_string(),
+            });
+        }
         match extension.to_ascii_lowercase().as_str() {
             "las" | "laz" => Ok(Self::File),
             "vpc" => Ok(Self::Vpc),
@@ -145,7 +158,13 @@ impl Catalog {
     /// an `ept.json` with any other input; a source that cannot be read, whose
     /// error names it, or whose header declares bounds that are none; a
     /// `.vpc` file that is malformed; no source at all, or none with points.
-    /// Until the second half of P1-9, a remote input and an `ept.json`.
+    /// A remote directory. Until the third part of P1-9, an `ept.json`. Of
+    /// several files at fault, the first in catalog order, whatever the order
+    /// in which remote ones answer; [`Error::Cancelled`] when the run is
+    /// cancelled ([`ByteSources::cancel`]).
+    ///
+    /// Remote headers are waited for: a thread of the computation pool never
+    /// builds a catalog (EN-19).
     pub fn build(inputs: &[Location], sources: &ByteSources) -> Result<Self, Error> {
         let kinds = inputs
             .iter()
@@ -159,16 +178,15 @@ impl Catalog {
                     .into(),
             });
         }
-        // The second half of P1-9 puts remote inputs and EPT sources here.
-        for (location, kind) in inputs.iter().zip(&kinds) {
-            if location.is_remote() || *kind == Input::Ept {
+        match (inputs, &kinds[..]) {
+            ([location], [Input::Vpc]) => return Self::from_vpc(location, sources),
+            // The third part of P1-9 puts EPT sources here.
+            ([location], [Input::Ept]) => {
                 return Err(Error::InputNotBuilt {
                     location: location.to_string(),
                 });
             }
-        }
-        if let ([Location::Local(path)], [Input::Vpc]) = (inputs, &kinds[..]) {
-            return Self::from_vpc(path, sources);
+            _ => {}
         }
         let mut files = Vec::new();
         for (location, kind) in inputs.iter().zip(&kinds) {
@@ -181,7 +199,15 @@ impl Catalog {
             }
         }
         check_distinct(files.iter())?;
-        let headers = header::read_all(sources, &files.iter().collect::<Vec<_>>())?;
+        // Bounds that are none are the fault of a file, told in its turn.
+        let headers = header::read_all(
+            sources,
+            &files.iter().collect::<Vec<_>>(),
+            &|index, header| match header.point_count {
+                0 => Ok(()),
+                _ => header.horizontal(&files[index]).map(drop),
+            },
+        )?;
         let mut builder = Builder::default();
         for (location, header) in files.into_iter().zip(headers) {
             builder.push(location, header.point_count, |location| {
@@ -200,9 +226,11 @@ impl Catalog {
     }
 
     /// The catalog of a `.vpc` file (IO-46).
-    fn from_vpc(path: &Path, sources: &ByteSources) -> Result<Self, Error> {
-        let bytes = LocalFile::open(path)?.read_all()?;
-        let base = Location::Local(path.to_path_buf());
+    fn from_vpc(base: &Location, sources: &ByteSources) -> Result<Self, Error> {
+        let source = sources.open(base)?;
+        let bytes = source.read_metadata(None)?;
+        // It is parsed once: not kept beside what is made of it (IO-11).
+        sources.forget_metadata(&source);
         let invalid = |fault: vpc::VpcFault| Error::InvalidVpc {
             location: base.to_string(),
             feature: fault.feature,
@@ -210,7 +238,7 @@ impl Catalog {
         };
         let vpc = vpc::parse(&bytes).map_err(invalid)?;
         drop(bytes);
-        let declared = vpc.warnings(&base);
+        let declared = vpc.warnings(base);
         let mut items = Vec::with_capacity(vpc.items.len());
         for (number, item) in (1u64..).zip(vpc.items) {
             let fault = |reason| {
@@ -238,12 +266,18 @@ impl Catalog {
         // file is opened now. So is that of a feature that counts no point,
         // which may be stale (D72): the parser gives it no bounds.
         let incomplete = |item: &vpc::VpcItem| item.bounds.is_none() || item.point_count.is_none();
-        let missing: Vec<&Location> = items
-            .iter()
-            .filter(|(_, item)| incomplete(item))
-            .map(|(location, _)| location)
-            .collect();
-        let mut headers = header::read_all(sources, &missing)?.into_iter();
+        let missing: Vec<&(Location, vpc::VpcItem)> =
+            items.iter().filter(|(_, item)| incomplete(item)).collect();
+        let locations: Vec<&Location> = missing.iter().map(|(location, _)| location).collect();
+        let mut headers = header::read_all(sources, &locations, &|index, header| match missing
+            [index]
+            .1
+            .bounds
+        {
+            None if header.point_count > 0 => header.horizontal(locations[index]).map(drop),
+            _ => Ok(()),
+        })?
+        .into_iter();
         let mut builder = Builder::default();
         for warning in declared {
             builder.warnings.push(warning);
@@ -316,7 +350,8 @@ impl Catalog {
             .filter(|s| s.header().is_none())
             .collect();
         let locations: Vec<&Location> = closed.iter().map(|s| &s.location).collect();
-        for (source, header) in closed.iter().zip(header::read_all(sources, &locations)?) {
+        let headers = header::read_all(sources, &locations, &|_, _| Ok(()))?;
+        for (source, header) in closed.iter().zip(headers) {
             self.set(source, header);
         }
         Ok(())

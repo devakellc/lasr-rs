@@ -625,6 +625,12 @@ impl Scheduler {
             .refetched(&object.host, ReadKind::Points);
     }
 
+    /// Drops the metadata received of `object`, by its URL (IO-11). What is
+    /// on its way still reaches the reads that wait for it.
+    pub(crate) fn forget(&self, object: &Object) {
+        self.shared.lock().cache.ready.remove(&object.url);
+    }
+
     /// A reader took `bytes` of point data of `batch`: they are no longer
     /// held, and requests held back may start.
     fn release(&self, batch: &BatchState, bytes: u64) {
