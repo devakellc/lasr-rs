@@ -112,11 +112,17 @@ a default that a later step must confirm with evidence; the step is named.
 | D47 | LASzip items labelled version 2 that LASzip and `laz` do not both have | A WAVEPACKET13 (formats 4 and 5) of version 2 is read; the items of formats 6 to 10 of version 2, of LASzip's prototype, stay refused (IO-29, V75). The owner was told that `laz` labels its wave packets 2 by default, though the data are those of LASzip's version 1; that programs built on it therefore write such files, among them the Rust `las` crate and laspy with its lazrs backend (their sources read, not run); that LASzip and lasR refuse them ("WAVEPACKET13 has version > 1"); that lasr-rs decoded nine files that the compressor of `laz` wrote, of both formats and three kinds of data, with and without extra bytes, to the values of their source; and that with that label alone changed to 1, `laszip` gave back the source records of all nine byte for byte. Answers the question that P1-3 raised with its option (b), against the recommendation of its author to refuse both (V76) | User, 2026-12-22 |
 | D48 | Extra bytes of a LAZ file | A LAZ file whose points carry more than 4,096 extra bytes, described or not, is refused when it is opened (IO-29). The owner was told that the decoder builds its models for every extra byte, selected or not, for each chunk on each thread: about 2.4 KB an extra byte for formats 0 to 5 and four times that for formats 6 to 10 with four scanner channels, so 9 and 39 MB for 4,096 extra bytes, 139 and 558 MB for 60,000; that a valid file of 4.8 MB with 60,000 took 583 MB on 1 thread, 4.5 GB on 8 and 8.8 GB on 16; that typical files carry under 100, no survey of real files having been made; and that LASzip and lasR accept any record length (V77). 4,096 was chosen over 1,024, which would also refuse plausible files, such as one with 512 floating-point values a point | User, 2026-12-22 |
 | D49 | Rule E merged, the rule settled next | The second review showed on the real scheduler that the rule of D40 falls to one request at a time in ordinary use (OQ-38). P1-5 part 2 is merged with rule E as built, its flaw stated in IO-6; the rule is settled next, in a pull request of its own (P1-5c), which compares F, G and a simpler rule without probing on the real scheduler as well as in the simulation; the owner decides with that table. Nothing reads remote catalogs before it is settled | User, 2026-12-22 |
+| D50 | S3 credentials that are set up and do not work | A source of IO-19 that is set up and cannot be used is an error that names it, every time, never a step to the next source and never an unsigned request: requests would go out as another identity, or as nobody, and fail with a 403 that says nothing of the cause. The cases: one key without the other, a named profile that does not exist, a damaged shared file, a container endpoint that fails, an EC2 instance whose metadata service gives a token and then no credentials. The metadata service, which nothing sets up, is a source from the moment it gives a token. The owner was told that the AWS command line and the AWS SDK for Go stop in most of these cases and GDAL 3.8.4, the version lasR uses, reads on in several, that none of the three sends unsigned requests in the last two (the table in appendix C, from the review of P1-6), and that lasr-rs itself had one place that did, which this rule removed. It is stricter than all three where a file that a variable names is missing | User, 2026-12-22 |
+| D51 | Static keys of a profile beside settings that version 1 does not support | Complete keys are used beside single sign-on (`sso_*`), `credential_process` and `login_session`, with a warning that names what was passed over; a profile with `role_arn` is refused by name whatever keys it holds, since its keys are those that take the role and not the identity meant (IO-20). The owner was told that GDAL 3.8.4 takes the keys in all four cases, so that lasR reads with such profiles today and the refusal of a role is a deviation (V82), and that the AWS command line uses a role or single sign-on before the keys. "Complete" is both keys in one file, the credentials file first; the AWS command line puts the keys of the config file after `credential_process`, and lasr-rs, which has no such process to run, makes no difference between the files. Answers OQ-40 with option (b) | User, 2026-12-22 |
+| D52 | An endpoint named in the profile | It is read when no environment variable gives one: the `endpoint_url` for `s3` in the section that `services` names, then the profile's own `endpoint_url`, as the AWS command line does. A `services` section that is named and missing is an error, and the profile's `ignore_configured_endpoint_urls` is honoured, unless the variable `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS` is set and says otherwise, as for that command line. Any value of a variable that names an endpoint keeps the profile's out, `AWS_S3_ENDPOINT=s3.amazonaws.com` included. In one case lasr-rs differs from the command line on purpose: a variable that gives an endpoint is used even when the profile sets `ignore_configured_endpoint_urls`, since a variable is said for this run, and a run whose variables settle the region and the endpoint does not read the shared files. The owner was told that GDAL ignores the setting, which would send requests signed with the keys of another store to AWS itself (V83). Answers OQ-41 with option (b) | User, 2026-12-22 |
+| D53 | How a bucket is named at a custom endpoint | Each variable as its origin does: `AWS_S3_ENDPOINT` puts the bucket in the host name, as GDAL does, except for names with dots; `AWS_ENDPOINT_URL` and `AWS_ENDPOINT_URL_S3` put it in the path, as the AWS command line does (not every SDK: the default that the SDK for Go documents is the host name). `AWS_VIRTUAL_HOSTING` overrides both. An endpoint read from a profile (D52) is a setting of AWS and follows its variables: the path. Answers OQ-42 with option (a) | User, 2026-12-22 |
+| D54 | The shared files in a run whose requests are not signed | With `AWS_NO_SIGN_REQUEST` they are read all the same, for the region and the endpoint, so that an endpoint named in the profile (D52) is honoured for unsigned requests too. The owner was told the cost, that a damaged file stops even an unsigned run unless a region is set and endpoints are ignored or given (IO-19); that the AWS command line behaves the same way with `--no-sign-request` (the reviewer of P1-6 ran it); and the alternative, to pass over the files, so that unsigned requests always go to AWS, which can reach another owner's public bucket of the same name | User, 2026-12-22 |
 | D55 | A `.lax` index that is damaged or does not fit its file | Ignored, with a warning that names it and says why, and the file is decoded whole (IO-48). The owner was told what lasR does with one (V86): it fails the run, hangs on an index whose intervals run far past the end of the points (reproduced by the reviewer of P1-10), or silently returns too few points (0, or 741 of 1,522, with a mismatched or shifted index); and that with this rule the result is right and only time is lost. What an index means that the points show to be wrong during a read is still open (OQ-44). Answers OQ-43 with option (a) | User, 2026-12-22 |
 | D70 | Forms of the CRS in a VPC | `proj:wkt2`, else `proj:epsg`, as in lasR, else `proj:code` when its authority is EPSG; `proj:projjson` is not read, with a warning (IO-46). The owner was told that lasR reads the first two; that version 2 of the projection extension of STAC replaces `proj:epsg` by `proj:code`, which lasR does not read, so that the CRS would be empty until the file is opened; and that the author and the reviewer recommended this. Answers OQ-50 with option (b), but for the WKT that cannot be read beside a code, which was not asked | User, 2026-12-22 |
 | D71 | Bounds that are none | A source with points whose bounds are inside out or not finite, in the header of a file or in the `proj:bbox` of a VPC, stops the run with an error that names it, before any point is read (IO-44, V104). A feature that counts no point is not checked. The owner was told that lasR reads 0 points from such a file with a warning, or all of them with an area of 0, and leaves such a feature out silently (110 of 234 points). Answers OQ-51 with option (a) | User, 2026-12-22 |
 | D72 | A VPC feature that counts 0 points | Its file is opened when the catalog is built, and the feature is left out, with the warning of IO-44, only when the header counts 0 too. The owner was told that lasR keeps such a feature and reads the points its file has, that the count may be stale, and that PDAL writes an empty file with a box of zeros, which would stretch the catalog to the origin. Answers OQ-52 with option (c) | User, 2026-12-22 |
 | D73 | One file reached twice | The run is refused with an error that gives both names, whatever they are: a directory and a file in it, a relative and an absolute path, a link (IO-43, V106). The owner was told that lasR reads the file twice, every point counting double, and that two spellings of one file gave 452 points for a file of 113. The author recommended to read twice with a warning, the reviewer to refuse, since double points corrupt counts and densities and are hardly ever wanted | User, 2026-12-22 |
+| D75 | A WKT longer than GDAL reads | A WKT of more than 100,000 bytes is kept as text and not parsed, with a warning: the CRS has its text and no code, kind or unit, as one that cannot be parsed (DM-36), and a writer gets the text back (IO-26). The rule holds for every WKT that is read: a record of a LAS file, the `srs` of an EPT dataset, a VPC. A hostile WKT costs the parser about 62 times its text, and in an extended record it has no limit of length: 1 GB of WKT would ask for about 60 GB. The alternatives were to refuse the file and to leave it as it was. The owner first set 65,535 bytes, what an ordinary record can hold. The work then showed that GDAL, and so lasR, reads the codes of a WKT of up to 100,000 bytes and keeps a longer one as text; the owner took that limit the same day, so that the codes are those of lasR at every length. A hostile WKT then costs about 6 MB instead of 4, and no real WKT, which takes a few kilobytes, is known between the two sizes. Answers OQ-56 with option (b) | User, 2026-12-22 |
 
 ## 2. Terms
 
@@ -530,7 +536,10 @@ Version 1 carries the CRS and never transforms coordinates (D4).
     horizontal part is of the kind of the horizontal part of the table's WKT
     of that code, the two parts take the codes of the parts of that WKT
     (D29); otherwise no part code is taken. A string that cannot be parsed
-    is kept (DM-35) with nothing extracted;
+    is kept (DM-35) with nothing extracted, and so is one of more than
+    100,000 bytes, which is not parsed (D75, the limit of GDAL and so of
+    lasR), with a warning that names the source; the codes that GeoTIFF keys
+    beside it hold are not read either (V110);
   - from GeoTIFF keys, the code of the CRS by the first of these rows that
     applies, a code being a value from 1 to 32766: key 3072 holds a code:
     that code, whatever key 1024 says; key 3072 holds another value than 0
@@ -653,7 +662,8 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   (everything up to its last `@`) or a query string (everything from its first
   `?` or `#`), and with its scheme only when that has the characters of one. No
   logger may enable the trace level of `ureq`, at which it prints the URLs it
-  requests with their query string.
+  requests with their query string, and every byte it sends and receives, the
+  signatures and the credentials of section 5.3 included.
 - **IO-5.** Local files are read with positional reads from the calling
   thread. They do not go through the I/O scheduler.
 
@@ -971,36 +981,111 @@ proxy; and URLs with their query string at the trace level of its logs
 ### 5.3 S3
 
 - **IO-18.** S3 requests are signed with Signature Version 4, implemented in
-  this project together with SHA-256 and HMAC.
+  this project together with SHA-256 and HMAC. The signature is in the
+  `Authorization` header and covers `Host`, `Range` and every `x-amz-*`
+  header; the hash of the payload is that of an empty one. The key of an
+  object is encoded once and its path is not normalised. A request is signed
+  for each attempt: a signature holds for 15 minutes.
 - **IO-19.** Credentials are looked up in this order:
   1. none, when `AWS_NO_SIGN_REQUEST` is `YES`;
   2. the environment: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
      `AWS_SESSION_TOKEN`;
   3. the shared credentials and config files, for the profile in
      `AWS_PROFILE`, else `AWS_DEFAULT_PROFILE`, else `default`: static keys
-     only;
+     only, both keys and the token from one file, the credentials file
+     first. The files are those of `AWS_SHARED_CREDENTIALS_FILE` and
+     `AWS_CONFIG_FILE`, else `.aws/credentials` and `.aws/config` in the home
+     directory;
   4. the container endpoint, `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` or
      `AWS_CONTAINER_CREDENTIALS_FULL_URI`, with the token of
-     `AWS_CONTAINER_AUTHORIZATION_TOKEN` or its `_FILE` form (ECS and EKS);
+     `AWS_CONTAINER_AUTHORIZATION_TOKEN` or its `_FILE` form (ECS and EKS).
+     As AWS documents, the relative URI goes before the full one and the
+     file before the token; the file is read again for each renewal. Over
+     plain HTTP, a full URI names this machine or an address of ECS or EKS.
+     An attempt has 2 s, and a transient failure is followed by two more
+     attempts at most, each after a pause of 1 s;
   5. the EC2 instance metadata service, version 2, unless
-     `AWS_EC2_METADATA_DISABLED` is set. This probe has a 1 s timeout, one
-     attempt, no proxy, and its failure is remembered for the run.
+     `AWS_EC2_METADATA_DISABLED` is true. This probe has a 1 s timeout, its
+     requests together, one attempt, no proxy. When it gets no token there is
+     no service, and when the service answers the list of roles with a 404 or
+     nothing the instance has no role: either is remembered for the run.
+     The service is at the address that
+     `AWS_EC2_METADATA_SERVICE_ENDPOINT` or
+     `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` gives.
 
-  Temporary credentials are refreshed before they expire. When nothing is
-  found, requests are sent unsigned.
-- **IO-20.** A setup that version 1 does not support fails with a message
-  that names it, instead of an unsigned request: a profile with `role_arn`,
-  `sso_*` or `credential_process`, or the variables `AWS_ROLE_ARN` and
-  `AWS_WEB_IDENTITY_TOKEN_FILE` (OQ-11).
+  When nothing is found, requests are sent unsigned. A source that is set up
+  and cannot be used is an error that names it, never a step to the next source
+  (D50): one key without the other, a profile that is named and does not exist,
+  a file that a variable names and is not there, a shared file with a line that
+  is not a comment, a section or a setting or that gives a setting twice, a
+  container endpoint that fails, a metadata service that gave a token and then
+  fails in any way. The error of an endpoint is kept for 30 s, then the
+  endpoint is asked again; the shared files are read once, and what is wrong
+  with them is an error for the whole run. A source found earlier hides it,
+  with one exception: the shared files are read for the region and the endpoint
+  (IO-21) as well as for keys. Complete keys in the environment therefore do
+  not hide a profile or a shared file that cannot be used; they do together
+  with a region (`AWS_REGION` or `AWS_DEFAULT_REGION`) and an endpoint
+  (`AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL`, `AWS_S3_ENDPOINT`, or
+  `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS`). The same holds for requests that are
+  not signed: `AWS_NO_SIGN_REQUEST` hides every source of credentials, not the
+  region and the endpoint. For both kinds of run the error of a shared file
+  names the ways out: a region, with the endpoint in `AWS_ENDPOINT_URL_S3` or
+  `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true` when it is AWS itself (D54).
+
+  Temporary credentials are renewed 5 minutes before they expire, by one
+  thread; until the last minute the others go on with those at hand. After a
+  failure the next attempt is made 30 s later, and the failure is an error
+  once the credentials have expired. Credentials that an endpoint gives after
+  they have expired are an error too. What an endpoint sends is read up to
+  64 KiB, and a shared file up to 1 MiB; a file that is not a regular one,
+  which could make a read wait, is not read, but for the null device.
+
+  No message shows what a variable, a shared file or an endpoint holds, the
+  path that a variable gives and the name of a profile included, since a
+  secret may have been put in the wrong place: it names the variable, or the
+  file and the line, and what is wrong. One thing that a server sends is
+  shown: the names its certificate is for, which are public, when TLS refuses
+  the certificate.
+- **IO-20.** A setup that version 1 does not support fails with a message that
+  names it, instead of an unsigned request: a profile with `role_arn`, whatever
+  keys it holds; a profile without static keys that has `sso_*`,
+  `credential_process`, `login_session`, or a setting of a role that it does
+  not name (`web_identity_token_file`, `credential_source`, `source_profile`);
+  or the variables `AWS_ROLE_ARN` and `AWS_WEB_IDENTITY_TOKEN_FILE` (OQ-11).
+  Beside the settings of the second case complete keys are used, with a warning
+  that names the settings passed over (D51); keys are complete when one of the
+  two files holds both for the profile, and one key alone in a file is an error
+  (D50). The variables are refused before the shared files are read, where the
+  AWS SDKs would use them; `AWS_ROLE_ARN` alone, which does nothing for them,
+  only when nothing else gives credentials.
 - **IO-21.** The region is `AWS_REGION`, else `AWS_DEFAULT_REGION`, else the
   region of the profile, else the one the bucket reports
-  (`x-amz-bucket-region`). The endpoint is `AWS_ENDPOINT_URL_S3`, else
-  `AWS_ENDPOINT_URL`, else GDAL's `AWS_S3_ENDPOINT` (a host and port, with
-  `AWS_HTTPS` and `AWS_VIRTUAL_HOSTING`, which both default to true, as in
-  GDAL: "Defaults to `YES`" and "Defaults to `TRUE`", GDAL documentation,
-  virtual file systems, `/vsis3/`); a custom endpoint and a bucket name with
-  dots use path-style addressing. `AWS_REQUEST_PAYER=requester` adds the
-  requester-pays header.
+  (`x-amz-bucket-region`). Before it is known, and for a store that needs none,
+  requests are signed for `us-east-1`; the region `aws-global` says that it is
+  not known. The endpoint is `AWS_ENDPOINT_URL_S3`, else `AWS_ENDPOINT_URL`,
+  both ignored when `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS` is true, else GDAL's
+  `AWS_S3_ENDPOINT` (a host and port, with `AWS_HTTPS` and
+  `AWS_VIRTUAL_HOSTING`, which both default to true, as in GDAL: "Defaults to
+  `YES`" and "Defaults to `TRUE`", GDAL documentation, virtual file systems,
+  `/vsis3/`; or a URL, whose scheme goes before `AWS_HTTPS`, as in GDAL 3.11).
+  Without a variable, it is the one of the profile (D52): the `endpoint_url`
+  for `s3` in the section that its `services` names, which must exist, else its
+  own `endpoint_url`, unless `ignore_configured_endpoint_urls` is true in the
+  profile and the variable of that name is not set. A bucket is named as the
+  origin of the endpoint does it (D53): in the name of the host for
+  `AWS_S3_ENDPOINT` and for S3 itself, in the path for the two variables of AWS
+  and the profile; `AWS_VIRTUAL_HOSTING` goes before both. A bucket name with
+  dots, and an endpoint that is an IP address, always use the path.
+  `AWS_REQUEST_PAYER=requester` adds the requester-pays header. The variables
+  that are yes or no take `YES`, `TRUE`, `ON`, `1` and `NO`, `FALSE`, `OFF`,
+  `0` in any case; anything else is an error. What S3 itself has and lasr-rs
+  does not know is refused by name, until an endpoint is given: FIPS and
+  dual-stack endpoints (`AWS_USE_FIPS_ENDPOINT`, `AWS_USE_DUALSTACK_ENDPOINT`
+  and the settings of the profile), the regions whose hosts are neither in
+  `amazonaws.com` nor, for China, in `amazonaws.com.cn` (`eusc-*`, `us-iso*`,
+  `eu-iso*`), and directory buckets (S3 Express One Zone), which take another
+  signature.
 
 ### 5.4 LAS
 
@@ -1069,7 +1154,10 @@ proxy; and URLs with their query string at the trace level of its logs
     at that length, the warning saying that the size is the only evidence
     (D36). Shorter records followed by stray bytes that make up the
     difference have that size too, and are then read misaligned, as lasR
-    reads them.
+    reads them;
+  - the WKT that is the CRS of the file is longer than 100,000 bytes: it is
+    kept as text and not parsed (D75). The warning comes when the extended
+    records are listed, since no other record can hold such a WKT.
 
   The point data are the bytes from the offset to the point data to the
   extended records or the waveform data, when the header places these
@@ -1447,8 +1535,8 @@ proxy; and URLs with their query string at the trace level of its logs
     the other properties: a warning says so when no other form is there, and
     the CRS is then the file's.
   - A `proj:wkt2` longer than the longest WKT that is parsed (D75) is kept as
-    text and not parsed, with a warning: the CRS has its text and no code,
-    kind or unit.
+    text and not parsed, with the warning that a LAS file gives, which names
+    the feature: the CRS has its text and no code, kind or unit.
   - What a VPC costs in memory is bounded by its size (EN-42), and by the
     length of the path of its directory, which each local source holds once:
     what is not read is never stored, a WKT is parsed only up to the length
@@ -2415,14 +2503,16 @@ v0.23 did not change how lasR reads EPT tiles.
 
 - **QR-8.** Parsers of external data (LAS headers and records, chunk tables,
   LAX, COPC hierarchy, EPT JSON, VPC, TIFF, pipeline JSON, filter and metric
-  strings) are fuzzed. A crash or a hang found by fuzzing is a bug of the
-  highest priority, and so is an allocation out of proportion to the input. A
-  parser gets its fuzz target in `fuzz/` with the work package that adds it;
-  the LAS reader has the first two, the LAZ reader, the parser of virtual
-  point clouds and the `.lax` index one each. The nightly job runs them with
-  libFuzzer; the body of a target is a function that uses only the public
-  interface of its crate and that the tests of that crate also run on stable,
-  over mutations of the fixtures.
+  strings, the shared files and the credential JSON of AWS) are fuzzed. A
+  crash or a hang found by fuzzing is a bug of the highest priority, and so is
+  an allocation out of proportion to the input. A parser gets its fuzz target
+  in `fuzz/` with the work package that adds it: the LAS reader has `las_open`
+  and `las_read`, the LAZ reader `laz_read`, the parser of virtual point
+  clouds `vpc_parse`, S3 access `s3_shared_file` and `s3_credentials`, the WKT
+  parser and the rule for GeoTIFF keys (DM-36) `crs`, and the `.lax` index
+  `lax`. The nightly job runs them with libFuzzer; the body of a target is a
+  function that uses only the public interface of its crate and that the tests
+  of that crate also run on stable, over mutations of the fixtures.
   The targets check the memory of each call of the product (D45): the sum of
   the sizes of the blocks allocated by Rust code and not yet freed, at its
   highest during the call, less what it was when the call started, a block
@@ -2434,7 +2524,12 @@ v0.23 did not change how lasR reads EPT tiles.
     for a writer or the warnings, prepare a selection, or print any of these
     or an error;
   - 12 `n` to read points;
-  - 100 `n` to read the CRS.
+  - 8 `n`, and 64 more for each of the first 100,000 bytes, to read the CRS,
+    whose WKT is not parsed beyond that length (D75).
+
+  A call of the CRS module on a WKT alone may hold 4 `n`, and 68 more for
+  each of the first 100,000 bytes; on GeoTIFF keys or codes, 4 `n`; each with
+  the same 64 KiB.
 
   A call on a `.lax` index (IO-48) may hold 64 KiB plus
 
@@ -2447,7 +2542,7 @@ v0.23 did not change how lasR reads EPT tiles.
   - 10 `n` to resolve the locations of its files, give its warnings, or print
     them or a fault;
   - 10 `n` plus 100 bytes for each byte of the longest string of the input, up
-    to the longest WKT that is parsed (D75), to parse it: a WKT may cost what
+    to the longest WKT that is parsed (D75), to parse it: a WKT costs what
     one of a LAS file does, but a tree of all the values of the text, 16 to 50
     times it, is a finding.
 
@@ -2469,6 +2564,10 @@ v0.23 did not change how lasR reads EPT tiles.
     attributes that read as 0 (D39);
   - 2,600 for each of the first 4,096 extra bytes, four times that for
     formats 6 to 10, once for each scanner channel.
+
+  A call that reads a shared file of AWS or the JSON of a credential endpoint
+  may hold 64 KiB plus 160 `n`, and one that prints what was read, or an
+  error, 16 KiB whatever the input.
 
   An input is at most 256 KiB long, four times what the reader asks for at once,
   and 512 KiB for the LAZ reader: a chunk table longer than the 64 KiB it asks
@@ -2496,7 +2595,7 @@ v0.23 did not change how lasR reads EPT tiles.
 |---|---|---|
 | `laz` | LAZ codec | `lasr-io` |
 | `rayon` | Thread pool | `lasr-algo`, `lasr-engine`, `lasr-io` |
-| `serde_json` | Pipelines, EPT, VPC, reports | `lasr-io`, `lasr-engine` |
+| `serde_json` | Pipelines, EPT, VPC, reports, the answers of the credential endpoints (IO-19) | `lasr-io`, `lasr-engine` |
 | `ureq` 3.6, pinned to that minor version (`~3.6`), with its `rustls` feature | HTTPS, feature `remote`. The crypto provider is the one that feature bundles. Pinned because IO-13 counts connections through its `unversioned` transport API, which its semver promise does not cover; moving to another minor version is a recorded decision | `lasr-io` |
 | `webpki-root-certs` | The public root certificates that IO-16 trusts, to which it adds those of `SSL_CERT_FILE` and `AWS_CA_BUNDLE` (D20); CDLA-Permissive-2.0 (D13); feature `remote` | `lasr-io` |
 | `crs-definitions`, pinned to `=0.6.0`, with its default features off and its feature `wkt` | The EPSG table of DM-40 (D19); CC0-1.0. The default feature `proj4` would add 0.88 MB to a binary for PROJ strings that nothing uses | `lasr-core` |
@@ -2626,7 +2725,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V50 | The `liblas` copy of the WKT record of a source is kept beside the WKT record lasR writes, so a file holds two WKT records (`write_las_ept_whole`, `write_las_ept_query`) | Dropped when a WKT record is written (D17, IO-23) | One WKT record per file |
 | V51 | Bit 4 of the global encoding is set whenever lasR writes a WKT record, also in a LAS 1.2 file, whose specification reserves the bit | Set only in a LAS 1.4 file (D18, IO-26). As a WKT record makes the file LAS 1.4 (IO-25), lasr-rs writes no LAS 1.2 file that this row could touch; the cases where lasR sets the bit in LAS 1.2 are tagged V59 | As the LAS specification says |
 | V52 | A source whose WKT record and GeoTIFF key records disagree is written with both, the WKT record and the copied keys, in formats 0 to 5 and in formats 6 to 10 (`crs_wkt_and_geotiff`: WKT 26917 and keys 32617; `crs_wkt_and_geotiff_pdrf6`) | The WKT record alone, with a warning (IO-26) | One CRS per file: LAS 1.4 lets formats 0 to 5 use "either GeoTIFF or WKT, but not both", and formats 6 to 10 "must use WKT" |
-| V53 | A WKT longer than 65,535 bytes is written as a variable-length record whose length LASlib cuts to 16 bits (`LASheader::set_geo_ogc_wkt` with `in_evlr` false): the record holds the start of the WKT. No corpus case has such a WKT | An extended record in a LAS 1.4 file, or an error at plan time with an explicit version below 4 (IO-25, IO-26) | No truncated record |
+| V53 | A WKT longer than 65,535 bytes is written as a variable-length record whose length LASlib cuts to 16 bits (`LASheader::set_geo_ogc_wkt` with `in_evlr` false): the record holds the start of the WKT, and nothing is said: 34,466 bytes of a WKT of 100,001 and its NUL (`crs_wkt_evlr_long`), and none of one of 65,535 bytes | An extended record in a LAS 1.4 file, or an error at plan time with an explicit version below 4 (IO-25, IO-26) | No truncated record |
 | V54 | `pdrf` 4, 5, 9 and 10 are written, with wave packet fields of 0 and no waveform data (records of 57, 63, 59 and 67 bytes, checked in the reference image on `Example.las`) | Refused at plan time (IO-25) | Wave packets are not kept (DM-4) |
 | V55 | Scan angles are written without a range check: any value that the field holds, beyond ±90 degrees in formats 0 to 5 and ±30,000 steps of 0.006 degree in 6 to 10, and an unchecked conversion beyond the field (`LASpoint::set_scan_angle`: `I8_QUANTIZE`, `I16_QUANTIZE`). No corpus case has such an angle | An error that names the attribute and the value (IO-25) | Files within the range of the LAS standard |
 | V56 | `skew` and `kurt` of values that are all equal are NaN (0 / 0), or ±1 and 1 when lasR's 32-bit mean differs from the values (`Metrics.cpp`, `moment`). No corpus case has such a cell | No-data (FX-11) | NaN and ±1 are not moments of equal values |
@@ -2651,6 +2750,11 @@ v0.23 did not change how lasR reads EPT tiles.
 | V75 | A LAZ file of formats 6 to 10 whose items are of version 2, which LASzip calls that of its prototype (`lasreadpoint.cpp`), is read as version 3 (run in the reference image on a copy of `tests/golden/laz/made/laszip-chunk30/formats_las1.4_pdrf8.laz` relabelled 2) | Refused when it is opened, with an error that lists the items (IO-29, D47) | `laz` has no such version, LASzip has no encoder for it, and no such file is known to check a reader on |
 | V76 | A LAZ file of formats 4 and 5 whose WAVEPACKET13 item is of version 2 is refused: "WAVEPACKET13 has version > 1" (run in the reference image on a copy of `tests/golden/laz/made/laszip-chunk30/formats_las1.3_pdrf5.laz` relabelled 2) | Read as version 1, which it is (IO-29, D47; `laz_limits.rs`, `wave_packets_that_the_laz_crate_labels_version_2_are_read`; `laszip` gives back the records of the source from copies of `tests/data/laz-crate` relabelled 1) | The encoder of `laz` writes this label, so files that programs built on it wrote exist, and their values are read exactly |
 | V77 | A LAZ file whose points carry any number of extra bytes, up to the 65,535 bytes of a record, is read (LASzip checks no limit, `LASzip::check` in `laszip.cpp`; `laszip` wrote and read files of 60,000 in the review) | Refused when it is opened above 4,096 extra bytes (IO-29, D48; `laz_limits.rs`, `more_than_4096_extra_bytes_of_a_laz_file_are_refused`); an uncompressed file has no such limit | The decoder holds models for each extra byte on each thread: a file of 4.8 MB took 8.8 GB on 16 threads |
+| V80 | GDAL, through which lasR reads S3, takes `AWS_DEFAULT_REGION` before `AWS_REGION`, `AWS_DEFAULT_PROFILE` before `AWS_PROFILE`, and `AWS_CONTAINER_CREDENTIALS_FULL_URI` before the relative one (`port/cpl_aws.cpp` of GDAL 3.8.4, the version of the reference image, and of 3.12.0; for V81 to V84 both versions too, unless one is named) | The other way round (IO-19, IO-21) | The order AWS documents, and that of its command line |
+| V81 | Without a region, GDAL signs for `us-east-1` at the endpoint of that region; refused, it goes on with the region or the endpoint that the error of S3 names, whether or not a region was set | The region that the bucket reports in `x-amz-bucket-region`, when none is set (IO-21) | One rule, from a header instead of the text of an error; what a region that was set and is wrong does is settled in part 2 of P1-6 |
+| V82 | GDAL takes roles and web identity tokens; 3.12.0 also takes single sign-on and `credential_process`, which 3.8.4 passes over; GDAL asks version 1 of the EC2 metadata service when version 2 does not answer, reads its own `CPL_AWS_*` options, and does not read `AWS_SHARED_CREDENTIALS_FILE`; 3.8.4 does not know the token of the container endpoint, so that EKS Pod Identity does not work with it | Roles and web identity are refused by name, a role also where GDAL would use the static keys of its profile; single sign-on and `credential_process` are refused without keys and passed over with a warning beside them (IO-20, D51, OQ-11); version 2 only; no `CPL_AWS_*` option is read; the token and `AWS_SHARED_CREDENTIALS_FILE` are | Out of scope for version 1; version 1 of the service has no protection against forged requests |
+| V83 | GDAL ignores `AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_S3`, `AWS_EC2_METADATA_DISABLED` and the endpoint of a profile, whose keys it then sends to AWS, and applies `AWS_HTTPS=NO` to S3 itself; `AWS_S3_ENDPOINT` takes a URL from 3.11 on, not in 3.8.4 | The variables and the endpoint of the profile (D52) are read, and a URL is taken; `AWS_HTTPS=NO` holds for `AWS_S3_ENDPOINT` alone, which includes `s3.amazonaws.com` given there (IO-19, IO-21) | The settings of the AWS tools; requests signed with the keys of another store do not go to AWS; a session token does not cross the network in the clear because a variable meant for another store is left |
+| V84 | GDAL takes any word other than `NO`, `FALSE`, `OFF` and `0` for yes, reads on when a shared file is damaged, goes on to the next source when a profile or a file that is named is missing or when a key stands alone, but for a secret alone in the environment, and with `AWS_VIRTUAL_HOSTING=TRUE` puts a bucket name with dots in the host | Errors that name the variable, the file or the profile (D50, IO-21); such a bucket is always in the path | No certificate of S3 matches a host name with the dots of a bucket |
 | V85 | The intervals LASlib takes from a `.lax` file can miss points of the region. A rectangle whose east or north edge is on a cell line leaves out the cells that begin there (lasR grows its regions by 1e-9 before it asks). Points outside the tree are put in its outermost cells, and a region beyond the tree, or a circle that reaches such a cell only beyond it, does not select them: points outside a stale header box, and, with a correct one, points at the edges when the cells are near or below the spacing of 32-bit numbers at the coordinates, so that the edges of the tree are rounded inwards (lasR's cells are 10 m or more; another writer's may not be). Intervals are ordered by the lower 32 bits of their first record, and one that then comes before its predecessor is dropped: of the records 100 to 200 and 4,294,967,301 to 4,294,967,310, only the latter are read. A cell without interval selects record 0. Each case was run in the reference image, those of the outermost cells by the reviewer of P1-10 (`tests/golden/lax/defects.txt` has the others) | A region holds its edge; an outermost cell extends beyond the tree; records are ordered by 64-bit numbers; a cell without interval selects nothing (IO-48). For the regions lasR asks for, the intervals are LASlib's: 793 regions of 13 files, the `bcts` and benchmark tiles among them (`crates/lasr-io/tests/lax`). Elsewhere they hold every record of LASlib's but in one case that lasR never asks for: for a box without width or height on a cell line LASlib gives the cell before the line, lasr-rs the one after it, which has the points on the line | An indexed read gives the points of the whole file filtered by position |
 | V86 | A `.lax` file that is damaged fails the run when the catalog is built ("(LASinterval): reading number of points in cell"). One whose intervals end well beyond the points hangs lasR, on LAS and LAZ, on one thread and on 8: it waits for the last record of an interval, which it never reaches (one record too many does not hang it). One of another file is used, and points are lost without a message: a rectangle of `Topography.las` that holds 1,522 points gives 0 with the index of `Megaplot.las`, 741 with a tree moved by 40 m, 1,519 when every other cell is missing. Of a cell and another above it that are both listed, one is read, the first or the second as they lie in the file. A cell listed twice is read once, with a warning; an interval format of version 2 is read as version 1 (`tests/golden/lax/defects.txt`). | None of these indexes is used: a warning says why, and the file is decoded whole. A read that shows a point outside the cell its index puts it in is an error (IO-48) | A wrong index that is noticed costs time, never points |
 | V100 | A feature of a VPC whose `pc:count` is 0 stays in the catalog: its box counts in the box of the catalog, and its points are read when the file has some (run in the reference image on `edges/tiles.vpc` with the count of one tile, then of both, set to 0: 234 points each time, as without the change) | Its file is opened when the catalog is built: left out with a warning when the header counts 0 too, else read with the count and the box of the header, with a warning (IO-44, D72) | An empty tile, whose box may be all zeros, does not stretch the catalog, and no point is lost to a stale count |
@@ -2661,6 +2765,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V105 | A file of a VPC that does not exist is left out without a word when a neighbour covers its box (116 of 234 points, exit status 0), and so is one whose `href` is a `file://` URL or is percent-encoded; with other boxes the run fails when the chunk is reached (run in the reference image) | An error that names it when the catalog is built (IO-44) | No tile is lost silently, nor found missing hours into a run |
 | V106 | A file given twice is read twice, each of its points counted double (226 for a file of 113); under two spellings, `west.las` and `./west.las`, each chunk reads the other copy too: 452 points (run in the reference image) | The run is refused, with both names (IO-43, D73) | Double points corrupt counts and densities |
 | V107 | `write_vpc` writes `proj:bbox` with 3 decimals whatever the unit. For a copy of `Example.laz` in EPSG:4326 the box is the point (-83.132, 47.366), 41 m from the data, and lasR then reads 0 of its 30 points from that VPC, without a word (run in the reference image) | A warning gives the edge that is the farthest from the header's once the file is opened (IO-47); points outside the declared box are kept (DM-24) | A VPC that lasR wrote is read without losing points |
+| V110 | In a file whose GeoTIFF keys hold valid codes and whose WKT, in an extended record, is longer than 100,000 bytes, the codes are those of the keys: lasR takes the keys first (V66), `epsg` 26917 for keys of 26917 (seen in the reference image; no corpus case). Without keys such a WKT gives `epsg` 0, since GDAL refuses it (`OGRSpatialReference::importFromWkt`; the configuration option `OSR_IMPORT_FROM_WKT_LIMIT=NO` lifts the limit), and nothing is said (`crs_wkt_evlr_long`) | The WKT is the CRS also when it is too long to be parsed (DM-35, D32, D75): it hides the codes that the keys hold, `epsg` 0, with a warning that says that no code is read. Without keys, the codes and the text are those of lasR | The WKT record is the CRS that the file declares; that its codes are not read does not make the keys right |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -2718,6 +2823,9 @@ they stay cheap:
 | OQ-36 | Extra-bytes attributes named as an alias of appendix A. D34 reserves the canonical names of DM-2, compared exactly, so an extra-bytes attribute may be named `z`, `intensity`, `class`, `Red`, `nir` or `x`, and is read under that name. lasR reads it too, but in conditions and metrics the alias wins: an extra byte `z` of 7 gives a `z_max` of 119.709, which is Z. Its `add_attribute` refuses such names as reserved words, and `flags` and `ScanAngleRank` break or hide in its callback (run in the reference image by the reviewer of P1-2). With DM-5, which accepts the aliases in conditions and metrics, such an attribute cannot be reached there; stage parameters, which take the exact name, reach it. Options: (a) reserve the aliases too, as D34 reserves the canonical names: the attribute is carried as opaque bytes under `extrabytes_<k>`, kept but unreadable; (b) as lasR: the attribute is read and reachable by its exact name in stage parameters only, an alias in a condition or a metric naming the canonical attribute, with one warning per run and attribute when a schema holds an attribute named as an alias; (c) as (a), but carried as a typed attribute under `extrabytes_<k>`, so that its values stay reachable under that name. Recommendation: (c): no alias becomes ambiguous, and the values stay readable; the warning of D34 says where they went | Phase 2a (P2a-2, which builds the aliases) |
 | OQ-37 | The rule of the limit of IO-6, as first specified. P1-5 built it and found three flaws, in a simulation that drives the rules of the scheduler and the minimum rate of IO-8 (D33) with the defaults in virtual time (`crates/lasr-io/src/scheduler/sim.rs`, a fluid model, not a measurement; its tables are printed by the ignored test `tables`, with the rules not chosen kept in `candidates.rs`), and on the scheduler itself at settings ten times faster: (1) on a steady server the bytes of an interval no longer grow once the limit stops, so one wave of throttling answers, which halves it once per answer, leaves it at 1 for the rest of the run (1,200 reads of a server answering in 20 ms: 120 s, against 1.9 s at a fixed 64; on the scheduler at scaled settings, 2.8 s, against 0.7 s with candidates D and E below); a server that throttles above 20 requests in flight leaves it at 1 too (263 s instead of 15 s at a fixed 24); (2) an interval without bytes is a baseline, so bursts of 40 reads 2 s apart ratchet it to 64 whatever the link; (3) a run completes on a steady slow link only while the bytes of an interval vary by less than the threshold: at 4 or 16 KiB/s varying by 10 % or 30 % from one second to the next, 34 to 40 of 40 reads of 200 KiB run out of retries, the limit climbing back to the ceiling within 30 s of each halving and the minimum rate cutting every body once a minute. Candidates, compared on 15 cases (fast links, a link limited in total, throttling, bursts, slow links steady and varying, a link that falls from fast to slow): (A) IO-6 as first specified: the limit grows by half at the end of each interval whose bytes grew by 10 % over those of the interval before, whether or not requests waited, and each throttling answer, timeout or lost connection halves it and holds it for 5 s; (B) a cap of the limit at the rate measured in an interval in which requests waited, over twice the minimum rate, and growth by probing: when requests waited, raise by half and keep the raise only if the bytes of the next interval rose by the threshold, else step back and pause five intervals, intervals without demand being no baseline; (C) the same cap, and growth by half each interval in which requests waited and nothing failed; (D) C with at most one halving per interval, since the answers of requests sent together tell one state of the server, as TCP takes one decrease per round trip; (E) B with the halving of D. B to E complete every read of every case; A fails 34 to 40 of 40 on the slow varying links. They are within 1.11 of the best fixed limit everywhere but after throttling, where D and E end sooner: 1.46 against a server throttling above 20, with 20 throttling answers in 3,000 requests, against 4.06 and 35 for B and C; after one wave, on a job of 2 s at best, 6 times the best for D and E and 7 times for B and C, the hold of 5 s costing most. E opens no more requests than bring bytes (27 on a link limited to 10 MB/s, where C and D open 64; 8 to 12 for bursts, where D opens 41), at up to 8 % more time where more requests would have helped. Options: (a) keep A and say what it does; (b) to (e) as above. Recommendation: (e), B with one halving per interval: every read completes, throttling is recovered from quickly, and no more connections are opened than bring bytes, which a ceiling that is a politeness limit (OQ-6) asks for; (d) if the owner prefers the simpler rule. What only a real second host can settle (P2b-4, OQ-6): the margin of the cap (twice the minimum rate), the pause after a probe that brought nothing, the hold, whether one halving per interval is enough against a real server's throttling, whether a probe's gain is visible through real variation, and how S3 and others answer 64 connections Answered on 2026-12-22 (D40): (e); IO-6 states the rule as built, and what only a real second host can settle stays with P2b-4 under OQ-6 | Answered |
 | OQ-38 | The rule of the limit of IO-6, again: rule E (D40), which the pull request that built it merges with (D49), falls to one request at a time in ordinary use. Its cap divides the bytes of an interval in which requests waited by twice the minimum rate, whatever kept them low, and its comparison (OQ-37) had no such case: it handed reads over at the start of an interval, read 10 KB or more at a time and had the headers within 0.3 s. Every read completes in all that follows, and no body was in danger in these three cases. (1) Many small reads: a few requests of 375 bytes, the header of a LAS file, bring few bytes, the limit falls, fewer requests bring fewer, down to 1 for as long as the reads are small. (2) A server whose headers take longer than an interval: an interval that receives nothing caps at 1. (3) A batch that starts with less than one header latency left in the interval: what is left brings nothing, and the limit falls to 1 at once. This is common, not special: with 0.28 s to headers it takes 7 of 20 hand-over phases, and it strikes in mid-run too (in 20 bursts of 200 tiles the limit fell from 41 or 62 to 1 several times). **Measured** on the real scheduler, with the product's defaults, against the local test server, which delays its headers, one run each, by the second review: 2,000 reads of 375 bytes, 0.28 s to headers: 549.6 s with E, 12.5 s with A (the rule first specified), 12.5 s with a prototype of F, 9.0 s at a fixed 64. 200 tiles of 250 KB, 1.5 s to headers: 246 s with E, 24.5 s with F, 6.5 s at a fixed 64. 200 tiles, 0.28 s: 4.0 s with E when handed over 0.1 s into an interval, 14.5 s when 0.85 s into it. 600 tiles, 1.5 s to headers: 71.0 s with F, 20.5 s with A, 15.5 s at a fixed 64. **Simulated**, not measured: the same small reads, 691 s with E, 14.5 s with A and F, 11 s at a fixed 64; 1,000 tiles, 1.5 s to headers, 1,588 s with E, 36 s with A, 39 s with F, 30 s at a fixed 64; 1,000 tiles handed over 0.1 s before the end of an interval, 25 s with E, 14 s with F, 11 s at a fixed 64 (`where_the_cap_misjudges` and the last cases of `tables`); the 7 of 20 phases, 200 tiles taking about 16.5 s instead of 5.2 to 5.7 s, and the bursts, in the reviewer's own model. There, without any cap, 3 to 37 reads fail in seven of nine slow links whose rate varies at random: a cap must stay, or something in its place. Candidates. (a) E as it is. (b) F: an interval caps only when the body of a request flowed through the whole of it; in the simulation it completes every read of the 15 cases of OQ-37 in the same time to 0.1 %, with 12 bodies cut instead of 8 of 40 on the links of 4 KiB/s. The client must tell when each body starts, a small change. It leaves three gaps: one slow body among small reads holds the limit at 3 or 4 while it lasts (simulated, a body at 5 KB/s); one stalled body takes it lower still, down to 1 (simulated), and the reads beside it wait (measured, 1,000 small reads: 46.8 s with F, 16.6 s with A, 5.1 s at a fixed 64); and headers slower than an interval, a fault of the probe that E shares, which judges a raise on an interval that the requests it started cannot have reached (measured, the 600 tiles above, the limit staying at 12 to 18; the simulated 39 s flatters F). (c) No cap in an interval that receives nothing: the smallest change, which cures cases 2 and 3 in the simulation, not the small reads. (d) G, proposed by the reviewer: an interval caps only when the bodies that flowed through the whole of it received on average less than their share, 2 KiB/s. In the simulation, the only place it was run, it closes the first gap of F, not the other two, and equals F on the slow links; it needs the bytes of each body. (e) A simpler rule without probing, to be drawn up. With (b), (c) or (d), the reviewer proposes to judge a raise only once requests started after it could have answered: with an interval of 5 s in place of 1 s, F takes 70 s instead of 351 s for 1,000 tiles at 3 s to headers, but 27 s instead of 14 s at 0.28 s (simulated), so that the wait should follow the latency. The author recommends (b) and the reviewer (d), (b) being a fair first step; neither has compared all of them on the real scheduler. P1-5c does (the plan), and the owner decides with its table. Until then the product runs (a), slow in these cases but safe, and nothing reads remote catalogs, or remote data in earnest | P1-5c, directly after the pull request of P1-5 part 2 |
+| OQ-40 | A profile that holds static keys and also `sso_*`, `credential_process`, `login_session` or `role_arn`. Tools that copy the temporary keys of a single sign-on into the credentials file, for programs that do not know it, make such profiles. IO-20 says that a profile with these settings fails; the AWS command line uses a role and single sign-on before the keys, and the keys of the credentials file before `login_session` and `credential_process`, but keys of the config file after `credential_process`; GDAL 3.8.4, the version lasR uses in the reference image, uses the keys in every case, `role_arn` included (the reviewer of P1-6 ran both against a local server); GDAL 3.12.0 uses the keys before a role, and single sign-on and `credential_process` before the keys; the AWS SDK for Go uses the keys before all but a role taken with `source_profile` (from their sources). Options: (a) refused, whatever keys it holds; (b) complete static keys are used when the profile has no `role_arn`, the other settings being refused only without keys; (c) keys first, always. Answered on 2026-12-22 (D51): (b) | Answered |
+| OQ-41 | An endpoint in the profile: `endpoint_url`, or a `services` section with an `endpoint_url` for `s3`, which AWS documents beside the variables and its command line reads. IO-21 does not name them, and GDAL ignores them. Ignored, the requests signed with the keys of another store would go to AWS. Options: (a) refused by name, with the variable to set instead; (b) read, after the variables, the entry for `s3` of the `services` section before the plain `endpoint_url`, with an error for a section that is named and missing, and the profile's own `ignore_configured_endpoint_urls`; (c) ignored, as GDAL. Answered on 2026-12-22 (D52): (b) | Answered |
+| OQ-42 | How a bucket is named at a custom endpoint. IO-21 said both that `AWS_VIRTUAL_HOSTING` defaults to true as in GDAL and that a custom endpoint uses path-style addressing. The AWS command line names it in the path; the default that the AWS SDK for Go documents is the host, as GDAL's. Options: (a) as built: `AWS_S3_ENDPOINT`, the variable of GDAL, follows GDAL, the bucket in the host unless `AWS_VIRTUAL_HOSTING` is false; the endpoints of AWS's variables name it in the path unless it is true; (b) every custom endpoint names it in the path unless `AWS_VIRTUAL_HOSTING` is true, which breaks no store but differs from GDAL's default; (c) every one in the host, as GDAL. Answered on 2026-12-22 (D53): (a) | Answered |
 | OQ-43 | A `.lax` file that cannot be used: damaged, cut short, or not fitting its file. lasR fails the run on a damaged one, hangs when its intervals pass the end of the points, and loses points silently when it is that of another file (V86). Options: (a) the index is not used, a warning names it and says why, and the file is decoded whole; (b) an error that names it, for every such index; (c) as lasR for a damaged one, an error, and (a) for one that does not fit. Recommendation: (a), as built: the index is only an accelerator, the result is right without it, and the user may not be able to write beside the data. Its cost is a run that is slower than the user expects, which the warning explains. Answered on 2026-12-22 (D55): (a) | Answered |
 | OQ-44 | An index found wrong while points are read. An index made before its file was sorted, or for another file of the same number of points in the same box, passes every check made when it is opened; the first and last records of its intervals, read with the points, then lie outside their cells (IO-48). lasR does not look and loses points. When one chunk finds the index wrong, the chunks already finished through it may have lost points too, and may have written results. What the check sees, for 400 circles of 2 to 20 m on `Topography`, `Megaplot` and `MixedConifer`, measured by the reviewer of P1-10: a file sorted by X or by Z, reversed or shifted, all 400; reversed in groups of 50, all but 2, which were right; 2 % of the records swapped, 85, 39 and 59 errors against 279, 318 and 312 silent losses; two records swapped, 2, 7 and 26 silent losses. Nor does it see most damage to the number of a cell: 55, 102 and 90 single bits of the indexes of these files lose points in at least one of 144 regions, a 12 by 12 grid of the box, and finer regions show more (IO-48). Options: (a) the planner drops the index with the warning of V86 and starts the chunk again on the whole file; (b) the run fails with an error that names the file, its index and the record, and says to delete the index or to write it again; (c) as (a), and the check is made on every record read, each looked up in the tree; (d) as (a), and the index is dropped for the whole run, every chunk already finished through it being read again. Of (c), on the damaged indexes that pass every check of IO-48, it would see 61 of 133, 211 of 472 and 231 of 621 silent reads, about half or less; on edited files it was not measured. Recommendation: (d) where the finished chunks can be read again before their results are out, and (b) elsewhere, streaming mode included; (a) alone leaves results that may have lost points. The reader as built returns an error and gives no point of the interval | P2a-3 |
 | OQ-50 | The CRS of a VPC, which may be written in four forms. lasR reads `proj:wkt2`, else `proj:epsg`, and takes a WKT it cannot read for the CRS although a code stands beside it. `proj:code` (`"EPSG:3005"`) is the form that version 2 of the projection extension puts in the place of `proj:epsg`, and `proj:projjson` the one that holds PROJ's JSON; lasR reads neither, and the CRS is then empty. Options: (a) as built in P1-9: `proj:wkt2` first, a warning when `proj:epsg` contradicts it or when it cannot be read; the other two are not read, a warning says so, and the CRS is that of the file once opened; (b) as (a), and `proj:code` is read as `proj:epsg` when its authority is EPSG; (c) as (b), and `proj:projjson` gives the EPSG code of its `id`, else a CRS that no form of `lasr-core` can hold yet; and for a WKT that cannot be read beside a code of the EPSG table: (d) the code is the CRS, with the warning. Recommendation: (b): the code is as sure as `proj:epsg`, while (c) needs a CRS form of its own and (d) replaces what was declared, against DM-35 Answered on 2026-12-22 (D70): (b), built. (d) was not put to the owner and stays open: as built the WKT stands, with a warning, as DM-35 has it for the records of a file; the author and the reviewer would keep that | When such a VPC is met |
@@ -2725,6 +2833,9 @@ they stay cheap:
 | OQ-52 | A feature of a VPC whose `pc:count` is 0. IO-44 leaves a source of zero points out, "as in lasR", but lasR does so for files only (V100). A count of 0 in a VPC is a claim of its writer, which may be stale or stand for "unknown". Options: (a) as built in P1-9: left out with a warning; (b) as lasR: kept; (c) its file is opened when the catalog is built, as when `pc:count` is absent, and left out only when the header counts 0 too. Recommendation: (c): it costs one header for a rare case, and no point is lost to a wrong count Answered on 2026-12-22 (D72): (c) | Answered |
 | OQ-53 | The box of a source whose VPC declares another than the header of its file, known once the file is opened (IO-47). The box decides the chunks, the box of the catalog, the area, which sources a query or a buffer reads. lasR uses the VPC's and never compares (V107). Options: (a) as built in P1-9: the VPC's stands, with a warning; (b) the header's replaces it, with the warning: the chunks of a run then depend on whether the files were opened before planning, unless the planner always opens them, which a VPC is there to avoid; (c) the VPC's stands for a run whose chunks are planned, and the planner opens the files first when the CRS declared is geographic, where the rounding of lasR's writer matters, and uses the header's. Recommendation: (a), and (c) if VPC files in degrees are met: chunks are planned from the declared box, and DM-24 keeps the points outside it | Phase 2a (P2a-3, which makes the chunks) |
 | OQ-54 | The `href` of a VPC as a URI. STAC says that an `href` is a URI, so that a space is `%20` and an absolute path may be a `file://` URL; lasR writes and reads plain paths, and leaves out silently the tile of either URI form (V105). Options: (a) as built in P1-9: plain paths and the locations of IO-2; a percent-encoded name is a file that is not found, and a `file://` URL is refused, both errors that name it; (b) a local `href` that is not found as written is looked for again with its percent-encoding decoded, and `file://` followed by an absolute path is that path. Recommendation: (a) until such a VPC is met: nothing is lost silently, and (b) makes two names for one file | When such a VPC is met |
+| OQ-55 | How a fuzz run starts from the inputs that the last run found. The nightly workflow runs only when started by hand. Its job uploads what it found as artifacts, about 5 to 7 MB a target, kept 30 days, but an artifact of another run can only be downloaded with the permission `actions: read`, and the workflow has `contents: read` alone. Options: (a) give the job `fuzz` that permission, to read and not to write, and let it download the corpus of the last run on `main` and make it smaller (`cargo fuzz cmin`): about a minute more per target and run, nothing between runs, and a run more than 30 days after the last one starts from the seeds; (b) a cache of GitHub: no permission, no cost, but it is dropped after 7 days without use, the default, so that a run started by hand would often find none; the settings of the repository can lengthen that, for a private one with a payment method or a paid plan up to 365 days, and it shares 10 GB with the other caches, which push it out when they are full; (c) that cache and a weekly schedule: about 7 minutes of runner time per target at 300 s, 21 a week for the three targets and more with each target added; (d) the smaller corpora committed to the repository by hand: no permission and no runner time, some megabytes that grow the repository each time. Answered on 2026-12-22: (a). The job `fuzz` alone has the permission, and a run that passes leaves its corpus, made smaller, for the next one; only a run of the nightly workflow on `main` is started from (`fuzz/targets.py`) | Answered |
+| OQ-56 | The length up to which a WKT is parsed. D75 first set 65,535 bytes, what an ordinary record holds, before it was known that lasR, through GDAL, reads up to 100,000 bytes and keeps a longer WKT without its codes, as D75 does. Options: (a) 65,535 bytes; (b) 100,000 bytes: the codes are those of lasR at every length, and a hostile WKT costs about 6 MB instead of 4. No real WKT is known to lie between the two. Answered on 2026-12-22 (D75): (b) | Answered |
+| OQ-65 | `AWS_EC2_METADATA_SERVICE_ENDPOINT` set, and nothing at that address gives a token. As built there is then no metadata service, as without the variable, and requests are not signed. Options: (a) as built: the variable only says where a service would be; the implementer of P1-6 recommends it; (b) an error under D50: somebody set the source up, so it must work; the reviewer recommends it, having run the AWS command line with the variable naming a local server that answers 404, then a port where nothing listens: it moves on, but ends with "Unable to locate credentials" and sends no request to S3. With (b), `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` alone would not count as setting the source up, and the error would name `AWS_NO_SIGN_REQUEST=YES` and `AWS_EC2_METADATA_DISABLED=true` as the ways out | P1-6, second half |
 
 ## 15. References
 
@@ -3305,6 +3416,35 @@ counts disagree and the fuzz targets of the LAS reader. The changes:
   fails.
 - D46 limits the license NCSA to `libfuzzer-sys` (`deny.toml`).
 
+P1-2c bounded the WKT that is parsed and added the fuzz target of the CRS.
+The changes:
+
+- A WKT of more than 100,000 bytes is kept and not parsed (D75, DM-36,
+  IO-24), as GDAL and so lasR do: the case `crs_wkt_evlr_long` shows a WKT of
+  100,001 bytes in lasR, and V53 what its writer makes of it. V110 says what
+  such a WKT hides when the file holds GeoTIFF keys too. The limit was 65,535
+  bytes until OQ-56 was answered.
+- With that limit the CRS no longer needs 100 times a file: 72 times its
+  first 100,000 bytes and 8 times the rest, at most 8.6 MB for the longest
+  input instead of 26 MB (QR-8). A small file is still allowed much, since a
+  short WKT costs as much for its size as a long one. Measured, in times the
+  input, over the fixtures, the seeds, 25,000 WKTs of up to 100,000 bytes and
+  2,500 of up to 250,000 made at random from nodes in nodes, a third of them
+  in a LAS file too, and 1,400 files of many small records:
+
+  | Call | The most | Allowed |
+  |---|---|---|
+  | A WKT alone | 61, for 32,769 values of one digit (65,540 bytes); 5.8 MB for one of 99,578 bytes | 72 up to 100,000 bytes, 4 beyond |
+  | A WKT that is too long | 1: the copy of its text | 72 up to 100,000 bytes, 4 beyond |
+  | GeoTIFF keys | 2.2, for 2 KB: the records and the list of the keys | 4 |
+  | The CRS of a LAS file | 60 for such a WKT, 5.9 MB at the most; 5.3 for 4,100 extended records without a WKT | 72 up to 100,000 bytes, 8 beyond |
+
+  No input took more than 84 % of what it is allowed, the 64 KiB counted.
+  Without the limit, a WKT of 159,992 bytes (`fuzz/seeds/crs/long.wkt`)
+  takes 8.5 MB where 7.5 are allowed, and the same in a LAS file 8.8 where
+  7.8 are: the targets `crs` and `las_open` fail on their seeds.
+- A fuzz run starts from what the last one on `main` found (OQ-55).
+
 The first half of work package P1-9 (2026-12-22) builds the catalog of local
 files, directories and VPC files in `lasr-io` (`lasr_io::catalog`):
 
@@ -3405,6 +3545,69 @@ The fuzz target of the LAZ reader (2026-12-22) changed:
   of some hundred bytes whose counts disagree, 93 % of it held by one of 526
   bytes: opening a LAZ file has 128 KiB beside its 16 `n`, as listing the
   units has (`fuzz/seeds/laz_counts_disagree.laz`).
+
+P1-6 part 1, signing and the credential chain of S3, was built against the
+documentation of AWS and the source of GDAL 3.12.0, read on 2026-12-22. The
+changes:
+
+- IO-18 says what a signature covers and how long it holds.
+- IO-19 says where the shared files are, which of two container variables
+  goes first, what bounds each source, when credentials are renewed, and that
+  a source that is set up and does not work is an error (D50).
+  `AWS_EC2_METADATA_DISABLED` turns the probe off when it is true, not
+  whenever it is set: AWS documents `false` as "Use IMDS to obtain
+  credentials".
+- IO-20 names `login_session`, the setting of `aws login`, and says where
+  each setup is refused and when the keys of a profile are used (D51).
+- IO-21 contradicted itself on custom endpoints, and did not say what an
+  endpoint in the profile does, which region signs before the bucket has
+  reported its own, or which words are yes and no. The owner settled the
+  first two on 2026-12-22 (D53, D52), and confirmed D50.
+- IO-4 says that the trace level of `ureq` shows signatures and credentials
+  too, QR-8 lists the parsers of S3, and QR-12 what `serde_json` reads for it.
+- V80 to V84 list where this differs from GDAL, through which lasR reads S3.
+- The review ran the AWS command line and GDAL 3.8.4, the version that lasR
+  uses in the reference image, against a local server, and read the AWS SDK
+  for Go. The two versions of GDAL differ, and V80 to V84 and OQ-40 now say
+  which does what. What they do with a source that is set up and does not
+  work, for D50:
+
+  | Case | AWS command line | SDK for Go | GDAL 3.8.4 | lasr-rs |
+  |---|---|---|---|---|
+  | One key alone in the environment | The ID alone: error; the secret alone: next source | Next source | The ID alone: next source; the secret alone: error | Error |
+  | One key alone in a file | The ID alone: error; the secret alone: next source | Error | Next source | Error |
+  | A profile that is named and missing | Error | Error | Next source | Error |
+  | A file that a variable names and is missing | Next source | Next source | Next source | Error |
+  | A damaged shared file | Error | Error | Reads on | Error |
+  | A container endpoint that fails | Error | Error | Error | Error |
+  | A role that gives no credentials | "No credentials" error | Not checked | Error | Error |
+
+- After the review: a metadata service that gave a token and then falters is
+  an error, where the run went on unsigned; IO-19 says that keys in the
+  environment do not hide a shared file that cannot be used, since the region
+  and the endpoint are read from it; no message shows what a variable or a
+  file holds, where a container token put in the variable of its file was
+  shown as a path; FIPS and dual-stack endpoints and the regions with domains
+  of their own are refused by name.
+- After the second review: `AWS_S3_ENDPOINT=s3.amazonaws.com` counts as an
+  endpoint that is given, where the profile's was used with the keys of the
+  environment, and `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=false` goes before the
+  profile's setting, where a request signed with another store's keys went to
+  AWS (D52); the settings of a role that is not named are refused by name.
+- `AWS_EC2_METADATA_DISABLED`: the AWS command line and the SDKs for Go and
+  Rust turn the service off for `true` alone, in any case, and still use it
+  with `1`, `yes` or `on`. lasr-rs turns it off for these too, as it reads
+  every other variable that is yes or no.
+- Credentials that the metadata service gives after they have expired are an
+  error; the SDK for Rust can go on with them during an outage of the service.
+- QR-8 gives the budgets of the fuzz targets of the two parsers. The inputs
+  that cost the most, from 1,000 bytes to 256 KiB (64 KiB for the JSON, the
+  most its parser takes), in times the input: a shared file 123, sections
+  with one setting that has one nested under it, 12 bytes of text for a node
+  of each of two maps; the JSON 126, objects of one member with an empty name
+  one in the other, 5 bytes for such a node. A node has room for eleven
+  members whatever it holds; a file of settings alone costs 31. The parsers
+  exist in every build, so that the targets link no TLS stack.
 
 P1-10, first half, the reader of `.lax` files, compared the intervals it
 selects with those LASlib selects in the reference image, and lasR's own runs

@@ -34,18 +34,12 @@ use super::budget::{Budget, Meter};
 /// Of parsing an index, checking it and printing why it is refused. The most
 /// measured is 14: cells without interval, 12 bytes each, kept in 40 while
 /// their list grows, and then in lists of their own.
-const PARSE: Budget = Budget {
-    per_byte: 20,
-    fixed: 64 << 10,
-};
+const PARSE: Budget = Budget::new(20);
 
 /// Of the records of a region. The most measured is 12: intervals of 8
 /// bytes, each kept in 16, with its two ends in 32 to be checked, and joined
 /// into a list that holds 48 for each while it grows.
-const CANDIDATES: Budget = Budget {
-    per_byte: 16,
-    fixed: 64 << 10,
-};
+const CANDIDATES: Budget = Budget::new(16);
 
 /// Parses `data` as a `.lax` file and does everything a caller can do with
 /// the index. Returns whether it is one.

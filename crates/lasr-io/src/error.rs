@@ -47,6 +47,27 @@ pub enum Error {
         /// The location.
         location: String,
     },
+    /// An S3 setup that lasr-rs does not support (IO-20): refused by name,
+    /// where an unsigned request would fail without saying why.
+    S3Unsupported {
+        /// The setup, such as `an AWS profile that sets role_arn`.
+        setup: String,
+        /// What to do instead.
+        instead: &'static str,
+    },
+    /// An S3 setup that cannot be used (IO-19, IO-21): a variable or a shared
+    /// file that holds something else than it should, a credential endpoint
+    /// that gives no credentials. Nothing of what they hold is kept.
+    S3Setup {
+        /// The variable, the file or the endpoint.
+        place: String,
+        /// What is wrong.
+        reason: String,
+        /// Whether it is the failure of an endpoint that may work again a
+        /// moment later. The credential chain asks it again
+        /// `s3::RETRY_AFTER` after the failure, not before.
+        transient: bool,
+    },
     /// A local file that cannot be opened or read.
     File {
         /// The path.
@@ -241,6 +262,16 @@ impl Error {
         }
     }
 
+    /// Whether the same call may succeed later: a request that IO-9 retries,
+    /// or a credential endpoint that did not answer.
+    pub fn is_transient(&self) -> bool {
+        match self {
+            Self::Request { failure, .. } => failure.is_transient(),
+            Self::S3Setup { transient, .. } => *transient,
+            _ => false,
+        }
+    }
+
     /// Whether the error says that the object or the file does not exist,
     /// remote or local (IO-17).
     pub fn is_not_found(&self) -> bool {
@@ -292,6 +323,12 @@ impl fmt::Display for Error {
                 f,
                 "cannot read {location}: S3 access is not built yet in this version of lasr-rs"
             ),
+            Self::S3Unsupported { setup, instead } => {
+                write!(f, "lasr-rs does not support {setup}: {instead}")
+            }
+            Self::S3Setup { place, reason, .. } => {
+                write!(f, "cannot set up S3 access: {place}: {reason}")
+            }
             Self::File {
                 path,
                 range: None,

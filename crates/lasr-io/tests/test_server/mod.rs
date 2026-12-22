@@ -778,7 +778,7 @@ fn serve(
             tunnel(shared, index, raw, &target, fault);
             return;
         }
-        let keep_open = if method == "GET" {
+        let keep_open = if method == "GET" || method == "PUT" {
             answer(shared, index, &mut stream, wire, &path, &headers, fault)
         } else {
             write_head(&mut stream, 405, &[], Some(0)).is_ok()
@@ -791,7 +791,8 @@ fn serve(
     }
 }
 
-/// Answers a GET. Returns whether the connection stays open.
+/// Answers a GET, or a PUT without a body, which is answered as a GET is: how
+/// the EC2 metadata service is asked for a token. Returns whether the connection stays open.
 fn answer(
     shared: &Shared,
     index: usize,
