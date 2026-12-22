@@ -436,6 +436,9 @@ TABLE_COMPOUND_PARTS = {7415: (28992, 5709)}
 # The files whose part codes come from that table: PDAL reads them without.
 PDAL_PARTS_WITHOUT_CODES = {"crs/wkt2_compound_root_code.las"}
 
+# The files whose WKT is too long for GDAL (D75): PDAL finds no CRS in them.
+PDAL_WITHOUT_CRS = {"crs/wkt_evlr_long.las"}
+
 
 def wkt_record(wkt):
     """Payload of the OGC coordinate system WKT record (LASF_Projection,
@@ -910,6 +913,19 @@ def make_defects(fx):
         defects={"header_bounds": stale})
 
 
+# The longest WKT that GDAL, lasR and lasr-rs parse, in bytes (spec D75).
+MAX_PARSED_WKT = 100000
+
+
+def long_wkt(wkt, length):
+    """A WKT 1 string made `length` bytes long by a node that GDAL reads and
+    nothing uses, before the code of its root."""
+    head, code = wkt[:wkt.rindex(",AUTHORITY")], wkt[wkt.rindex(",AUTHORITY"):]
+    note = ',EXTENSION["note","'
+    fill = "x" * (length - len(head + note + '"]' + code))
+    return head + note + fill + '"]' + code
+
+
 CRS_SCALE = (0.01, 0.01, 0.01)
 CRS_OFFSET = (500000.0, 4400000.0, 0.0)
 
@@ -1058,6 +1074,13 @@ def make_crs(fx):
          "keys",
          {"record": "wkt-evlr", "root": 26917, "horizontal": 26917,
           "vertical": None, "linear_unit": "metre"}, ["IO-26"]),
+        ("wkt_evlr_long.las", [], [wkt_record(long_wkt(WKT1_26917, 100001))],
+         True,
+         "WKT 1 of EPSG:26917 in an extended record, 100,001 bytes long by "
+         "a node EXTENSION: one byte longer than GDAL, and so lasR, reads, it "
+         "is kept as text and not parsed (D75)",
+         {"record": "wkt-evlr", "root": None, "horizontal": None,
+          "vertical": None, "linear_unit": None}, ["IO-23", "IO-26"]),
     ]
     for name, vlrs, evlrs, wkt_bit, purpose, crs, extra_req in variants:
         if crs and crs["record"].startswith("wkt"):
@@ -1066,7 +1089,8 @@ def make_crs(fx):
             wkt = next(r[2] for r in vlrs + evlrs if r[1] == 2112
                        and r[2].split(b"\0", 1)[0].strip())
             wkt = wkt.split(b"\0", 1)[0].decode("utf-8")
-            codes = wkt_codes(wkt)
+            codes = wkt_codes(wkt) if len(wkt) <= MAX_PARSED_WKT else {
+                "root": None, "horizontal": None, "vertical": None}
             assert all(codes[k] == crs[k] for k in codes), (name, codes)
         data, facts = build_las((1, 4), 1, pts, CRS_SCALE, CRS_OFFSET,
                                 vlrs=vlrs, evlrs=evlrs, wkt_bit=wkt_bit)
@@ -1758,6 +1782,13 @@ LASR_OBSERVED = {
                 "and the ordinary records give no valid CRS; its LAS files "
                 "hold the keys and that WKT, not the extended record (spec "
                 "V66; tests/corpus/crs_wkt_evlr_and_geotiff)"},
+    "crs/wkt_evlr_long.las": {
+        "points": 50,
+        "note": "lasR keeps the WKT without a code, epsg 0: GDAL reads a WKT "
+                "of up to 100,000 bytes and refuses a longer one; its LAS "
+                "file holds the first 34,466 bytes of it, the length of an "
+                "ordinary record being cut to 16 bits (spec V53; "
+                "tests/corpus/crs_wkt_evlr_long)"},
     "las15/pdrf6.las": {
         "points": 3002,
         "note": "lasR reads LAS 1.5 through LASlib, without a warning: the "
@@ -1978,6 +2009,8 @@ def validate(fx, out_dir):
             # PDAL reads the codes the parts carry, none: it takes nothing
             # from a table, where DM-36 does (D29).
             expected = dict(expected, horizontal=None, vertical=None)
+        if path in PDAL_WITHOUT_CRS:
+            expected = None
         if expected is None and got is not None:
             failures.append(f"{path}: PDAL finds a CRS, {got}")
         elif expected is not None and (got is None or any(

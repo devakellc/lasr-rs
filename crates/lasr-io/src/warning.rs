@@ -152,6 +152,16 @@ pub enum WarningKind {
         /// The length the records are read at.
         used: u16,
     },
+    /// The WKT that is the CRS of the source is longer than
+    /// [`MAX_PARSED_WKT`](lasr_core::crs::MAX_PARSED_WKT): it is kept and
+    /// passed on as text, and no code, kind or unit is read from it (D75).
+    WktNotParsed {
+        /// The feature that gives it, counted from 1, when the source is a
+        /// VPC: its `proj:wkt2`.
+        feature: Option<u64>,
+        /// Its length in bytes.
+        length: u64,
+    },
     /// An AWS profile holds static keys, which are used, beside settings that
     /// say to get credentials in a way lasr-rs does not know: those are
     /// passed over (IO-20, D51). The location is the shared file that holds
@@ -236,15 +246,6 @@ pub enum WarningKind {
         /// The feature, counted from 1.
         feature: u64,
     },
-    /// The `proj:wkt2` of a feature of a VPC is longer than
-    /// [`MAX_PARSED_WKT`](lasr_core::crs::MAX_PARSED_WKT): it is kept as text and not
-    /// parsed (D75).
-    VpcWktNotParsed {
-        /// The feature, counted from 1.
-        feature: u64,
-        /// The length of the WKT in bytes.
-        length: u64,
-    },
     /// A feature of a VPC gives its CRS only in a form that is not read: the
     /// CRS is that of the file, once opened (IO-46).
     VpcCrsNotRead {
@@ -309,6 +310,7 @@ impl WarningKind {
             Self::ExtraBytesScaling { .. } => "ExtraBytesScaling",
             Self::ShortHeader { .. } => "ShortHeader",
             Self::RecordLengthShort { .. } => "RecordLengthShort",
+            Self::WktNotParsed { .. } => "WktNotParsed",
             Self::S3SettingsPassedOver { .. } => "S3SettingsPassedOver",
             Self::LazSequential { .. } => "LazSequential",
             Self::ChunksBeyondCount { .. } => "ChunksBeyondCount",
@@ -319,7 +321,6 @@ impl WarningKind {
             Self::MixedCrs { .. } => "MixedCrs",
             Self::VpcCrsConflict { .. } => "VpcCrsConflict",
             Self::VpcWktInvalid { .. } => "VpcWktInvalid",
-            Self::VpcWktNotParsed { .. } => "VpcWktNotParsed",
             Self::VpcBoundsDiffer { .. } => "VpcBoundsDiffer",
             Self::OmittedInCatalog { .. } => "OmittedInCatalog",
             Self::VpcCrsNotRead { .. } => "VpcCrsNotRead",
@@ -534,6 +535,18 @@ impl fmt::Display for Warning {
                  the point data, the point count times {used}, which shorter records followed by \
                  stray bytes would have too"
             ),
+            WarningKind::WktNotParsed { feature, length } => {
+                match feature {
+                    Some(feature) => write!(f, "the proj:wkt2 of feature {feature}")?,
+                    None => write!(f, "the WKT of the CRS")?,
+                }
+                write!(
+                    f,
+                    " is {length} bytes long, more than the {} that are parsed; it is kept as \
+                     text, and no EPSG code is read from it",
+                    lasr_core::crs::MAX_PARSED_WKT
+                )
+            }
             WarningKind::S3SettingsPassedOver { settings } => write!(
                 f,
                 "the static keys of the AWS profile are used; lasr-rs does not support its \
@@ -597,12 +610,6 @@ impl fmt::Display for Warning {
                 f,
                 "the proj:wkt2 of feature {feature} is no CRS that can be read; it is kept, and \
                  no EPSG code is read from it"
-            ),
-            WarningKind::VpcWktNotParsed { feature, length } => write!(
-                f,
-                "the proj:wkt2 of feature {feature} is {length} bytes long, more than the {} \
-                 that are parsed; it is kept as text, and no EPSG code is read from it",
-                lasr_core::crs::MAX_PARSED_WKT
             ),
             WarningKind::VpcCrsNotRead { feature, form } => write!(
                 f,

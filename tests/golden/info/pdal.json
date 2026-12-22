@@ -2183,6 +2183,44 @@
     ]
    },
    {
+    "source": "synthetic/crs/wkt_evlr_long.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
+    "point_count": 50,
+    "bounds": [
+     499991.08,
+     4399990.91,
+     -41.25,
+     500009.39,
+     4400009.64,
+     196.32
+    ],
+    "scale": [
+     0.01,
+     0.01,
+     0.01
+    ],
+    "offset": [
+     500000,
+     4400000,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC WKT",
+      100002
+     ]
+    ]
+   },
+   {
     "source": "synthetic/crs/wkt_vlr.las",
     "kind": "las",
     "version": "1.4",
@@ -2864,6 +2902,46 @@
       2112,
       "OGC WKT",
       616
+     ]
+    ]
+   }
+  ],
+  "synthetic/crs/wkt_evlr_long.las.json": [
+   {
+    "source": "synthetic/crs/wkt_evlr_long.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
+    "point_count": 50,
+    "bounds": [
+     499991.08,
+     4399990.91,
+     -41.25,
+     500009.39,
+     4400009.64,
+     196.32
+    ],
+    "scale": [
+     0.01,
+     0.01,
+     0.01
+    ],
+    "offset": [
+     500000,
+     4400000,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC WKT",
+      100002
      ]
     ]
    }

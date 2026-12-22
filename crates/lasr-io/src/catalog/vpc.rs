@@ -15,7 +15,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use lasr_core::crs::{Crs, CrsInfo, CrsSource, MAX_PARSED_WKT};
+use lasr_core::crs::{Crs, CrsInfo, CrsSource};
 use lasr_core::grid::BoundingBox;
 
 use super::json::Json;
@@ -307,8 +307,6 @@ fn crs<'a>(
                     return Ok(None);
                 }
                 Crs::from_codes(used, None)
-            } else if text.len() > MAX_PARSED_WKT {
-                Crs::from_unparsed_wkt(text)
             } else {
                 Crs::from_wkt(text)
             };
@@ -317,12 +315,14 @@ fn crs<'a>(
             crs
         }
     };
+    if let Some(length) = crs.unparsed_wkt() {
+        warnings.push(WarningKind::WktNotParsed {
+            feature: Some(feature),
+            length: length as u64,
+        });
+        return Ok(Some(crs));
+    }
     let form = match crs.source() {
-        CrsSource::Wkt(text) if text.len() > MAX_PARSED_WKT => {
-            let length = text.len() as u64;
-            warnings.push(WarningKind::VpcWktNotParsed { feature, length });
-            return Ok(Some(crs));
-        }
         CrsSource::Wkt(_) if crs.info().kind.is_none() => {
             warnings.push(WarningKind::VpcWktInvalid { feature });
             return Ok(Some(crs));

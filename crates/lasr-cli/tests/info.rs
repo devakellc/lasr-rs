@@ -315,8 +315,10 @@ fn warnings_go_to_standard_error() {
         );
     }
     let (_, _, error) = run(&["info", "synthetic/crs"]);
-    assert_eq!(error.lines().count(), 1, "{error}");
-    assert!(error.contains("15 sources differ from it"), "{error}");
+    // One of the files has a WKT too long to be parsed (D75).
+    assert_eq!(error.lines().count(), 2, "{error}");
+    assert!(error.contains("wkt_evlr_long.las: the WKT"), "{error}");
+    assert!(error.contains("16 sources differ from it"), "{error}");
 }
 
 #[test]
