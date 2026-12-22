@@ -20,7 +20,7 @@
 //! the dataset is remote: they are for a coordinator thread (EN-19). Opening
 //! and reading a tile that was fetched computes only.
 //!
-//! What a dataset holds: the pages read, 24 bytes a node; the bytes of the
+//! What a dataset holds: the pages read, 32 bytes a node; the bytes of the
 //! probe tile; the list of the units left out. What a read holds is said by
 //! [`EptTiles`] and [`EptTile`].
 //!
