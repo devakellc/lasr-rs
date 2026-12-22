@@ -1096,9 +1096,11 @@ fn names_longer_than_their_field() {
 /// A source of two descriptors of one name, the second carried as opaque
 /// bytes with its descriptor (D34): the points of `n` = 111 and 112.
 fn twins() -> Input {
-    let foo = |storage| typed("foo", storage);
     let content = Content::new(schema(
-        [foo(StorageType::U16), typed("bar", StorageType::U16)],
+        [
+            typed("foo", StorageType::U16),
+            typed("bar", StorageType::U16),
+        ],
         &[],
     ));
     let mut cloud = PointCloud::new(content.schema.clone(), 1);
@@ -1600,7 +1602,17 @@ fn a_lost_or_misplaced_run_is_noticed() {
     let mut writer = LasWriter::create(&plan, Cursor::new(Vec::new())).unwrap();
     writer.write(&a[1]).unwrap_err();
     assert!(writer.finish(0).is_err());
-    // The clouds alone, in their order or not.
+    // Whole clouds changed over, of two chunks and of two batches.
+    for (first, second) in [
+        (Piece::new(1, 0), Piece::new(2, 0)),
+        (Piece::new(1, 0), Piece::new(1, 1)),
+        (Piece::new(1, 9), Piece::new(2, 0)),
+    ] {
+        let (first, second) = (of(first, &short), of(second, &short));
+        assert_eq!(attempt(&[&first[0], &second[0]], 20).unwrap(), 20);
+        assert!(attempt(&[&second[0], &first[0]], 20).is_err());
+    }
+    // One cloud twice.
     let mut writer = LasWriter::create(&plan, Cursor::new(Vec::new())).unwrap();
     writer.write_cloud(Piece::new(1, 0), &short).unwrap();
     writer.write_cloud(Piece::new(1, 0), &short).unwrap_err();

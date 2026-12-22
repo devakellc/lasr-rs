@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use lasr_core::attribute::{Attribute, EXTRA_BYTES_DESCRIPTOR, StorageType};
 use lasr_core::crs::{
     Crs, CrsInfo, CrsKind, CrsSource, GEO_ASCII_PARAMS, GEO_DOUBLE_PARAMS, GEOGRAPHIC_TYPE,
-    GEOKEY_DIRECTORY, LASF_PROJECTION, MODEL_TYPE, PROJECTED_CS_TYPE, USER_DEFINED,
+    GEOKEY_DIRECTORY, LASF_PROJECTION, MAX_PARSED_WKT, MODEL_TYPE, PROJECTED_CS_TYPE, USER_DEFINED,
     VERTICAL_CS_TYPE, WKT_RECORD, epsg,
 };
 use lasr_core::record::{Payload, Record};
@@ -24,8 +24,6 @@ use crate::warning::WarningKind;
 
 /// The most bytes a variable-length record holds.
 pub(super) const MAX_VLR: usize = u16::MAX as usize;
-/// The longest WKT that GDAL parses, and with it lasR and PDAL.
-const OTHERS_READ: usize = 100_000;
 /// The descriptors that fit in one variable-length record.
 const DESCRIPTORS_PER_RECORD: usize = MAX_VLR / EXTRA_BYTES_DESCRIPTOR;
 /// The bytes of the name and of the description of a descriptor.
@@ -99,7 +97,8 @@ pub(super) fn projection(
             {
                 warnings.push(WarningKind::GeoKeysNotWritten);
             }
-            if !old && wkt.len() > OTHERS_READ {
+            // GDAL parses no longer one, and lasR and PDAL read a WKT with it.
+            if !old && wkt.len() > MAX_PARSED_WKT {
                 warnings.push(WarningKind::LongWkt {
                     length: wkt.len() as u64,
                 });
@@ -107,14 +106,21 @@ pub(super) fn projection(
             if !old {
                 return Ok(Projection::Wkt(wkt_record(wkt, source)));
             }
-            let entry = crs.info().horizontal.and_then(epsg::lookup);
+            // One that is too long to be parsed has no code (D75), whoever
+            // made the CRS.
+            let short = wkt.len() <= MAX_PARSED_WKT;
+            let entry = crs
+                .info()
+                .horizontal
+                .filter(|_| short)
+                .and_then(epsg::lookup);
             let kind = entry.map(|e| e.kind);
             keys(crs.info(), kind, warnings)
                 .map(Projection::Keys)
                 .ok_or_else(|| {
                     let why = match entry {
                         Some(e) => format!("of EPSG:{}, which has no GeoTIFF key", e.code),
-                        None if wkt.len() > OTHERS_READ => {
+                        None if !short => {
                             format!("of {} bytes, too long to look for its code", wkt.len())
                         }
                         None => "without an EPSG code that lasr-rs knows".into(),
