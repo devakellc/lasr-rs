@@ -2,9 +2,10 @@
 #
 # Covers: add_rgb when R, G, B exist (ST-7)
 # Golden: yes
-# Deviations: V29: ReturnNumber of 28 points and NumberOfReturns of 55 points
-# [pdrf7_rgb.las#attribute:ReturnNumber,
-# pdrf7_rgb.las#attribute:NumberOfReturns, pdrf7_rgb.las#points]; V15:
+# Deviations: V29: ReturnNumber of 28 points and NumberOfReturns of 55 points,
+# and the counts of points by return [pdrf7_rgb.las#attribute:ReturnNumber,
+# pdrf7_rgb.las#attribute:NumberOfReturns,
+# pdrf7_rgb.las#header:points_by_return, pdrf7_rgb.las#points]; V15:
 # PointSourceID of 43 points [pdrf7_rgb.las#attribute:PointSourceID,
 # pdrf7_rgb.las#points]; V49: guid and file_source_id, which lasR sets to 0
 # [pdrf7_rgb.las#header:guid, pdrf7_rgb.las#header:file_source_id]

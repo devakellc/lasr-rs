@@ -2,9 +2,10 @@
 #
 # Covers: remove_rgb, the format chosen by the writer (IO-25)
 # Golden: yes
-# Deviations: V29: ReturnNumber and NumberOfReturns above 7
-# [pdrf7_no_rgb.las#attribute:ReturnNumber,
-# pdrf7_no_rgb.las#attribute:NumberOfReturns, pdrf7_no_rgb.las#points]; V15:
+# Deviations: V29: ReturnNumber and NumberOfReturns above 7, and the counts of
+# points by return [pdrf7_no_rgb.las#attribute:ReturnNumber,
+# pdrf7_no_rgb.las#attribute:NumberOfReturns,
+# pdrf7_no_rgb.las#header:points_by_return, pdrf7_no_rgb.las#points]; V15:
 # PointSourceID above 32767 [pdrf7_no_rgb.las#attribute:PointSourceID,
 # pdrf7_no_rgb.las#points]; V49: guid and file_source_id, which lasR sets to 0
 # [pdrf7_no_rgb.las#header:guid, pdrf7_no_rgb.las#header:file_source_id]

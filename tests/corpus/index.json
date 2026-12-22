@@ -209,10 +209,11 @@
           "ids": [
             "V29"
           ],
-          "touches": "ReturnNumber of 28 points and NumberOfReturns of 55 points",
+          "touches": "ReturnNumber of 28 points and NumberOfReturns of 55 points, and the counts of points by return",
           "fields": [
             "pdrf7_rgb.las#attribute:ReturnNumber",
             "pdrf7_rgb.las#attribute:NumberOfReturns",
+            "pdrf7_rgb.las#header:points_by_return",
             "pdrf7_rgb.las#points"
           ]
         },
@@ -1744,22 +1745,27 @@
           "ids": [
             "V29"
           ],
-          "touches": "ReturnNumber and NumberOfReturns above 7 of the files of formats 6 to 10",
+          "touches": "ReturnNumber and NumberOfReturns above 7, and the counts of points by return of the files of formats 6 to 10",
           "fields": [
             "las1.4_pdrf10.las#attribute:ReturnNumber",
             "las1.4_pdrf10.las#attribute:NumberOfReturns",
+            "las1.4_pdrf10.las#header:points_by_return",
             "las1.4_pdrf10.las#points",
             "las1.4_pdrf6.las#attribute:ReturnNumber",
             "las1.4_pdrf6.las#attribute:NumberOfReturns",
+            "las1.4_pdrf6.las#header:points_by_return",
             "las1.4_pdrf6.las#points",
             "las1.4_pdrf7.las#attribute:ReturnNumber",
             "las1.4_pdrf7.las#attribute:NumberOfReturns",
+            "las1.4_pdrf7.las#header:points_by_return",
             "las1.4_pdrf7.las#points",
             "las1.4_pdrf8.las#attribute:ReturnNumber",
             "las1.4_pdrf8.las#attribute:NumberOfReturns",
+            "las1.4_pdrf8.las#header:points_by_return",
             "las1.4_pdrf8.las#points",
             "las1.4_pdrf9.las#attribute:ReturnNumber",
             "las1.4_pdrf9.las#attribute:NumberOfReturns",
+            "las1.4_pdrf9.las#header:points_by_return",
             "las1.4_pdrf9.las#points"
           ]
         },
@@ -1898,22 +1904,27 @@
           "ids": [
             "V29"
           ],
-          "touches": "ReturnNumber and NumberOfReturns above 7 of the files of formats 6 to 10",
+          "touches": "ReturnNumber and NumberOfReturns above 7, and the counts of points by return of the files of formats 6 to 10",
           "fields": [
             "las1.4_pdrf10.laz#attribute:ReturnNumber",
             "las1.4_pdrf10.laz#attribute:NumberOfReturns",
+            "las1.4_pdrf10.laz#header:points_by_return",
             "las1.4_pdrf10.laz#points",
             "las1.4_pdrf6.laz#attribute:ReturnNumber",
             "las1.4_pdrf6.laz#attribute:NumberOfReturns",
+            "las1.4_pdrf6.laz#header:points_by_return",
             "las1.4_pdrf6.laz#points",
             "las1.4_pdrf7.laz#attribute:ReturnNumber",
             "las1.4_pdrf7.laz#attribute:NumberOfReturns",
+            "las1.4_pdrf7.laz#header:points_by_return",
             "las1.4_pdrf7.laz#points",
             "las1.4_pdrf8.laz#attribute:ReturnNumber",
             "las1.4_pdrf8.laz#attribute:NumberOfReturns",
+            "las1.4_pdrf8.laz#header:points_by_return",
             "las1.4_pdrf8.laz#points",
             "las1.4_pdrf9.laz#attribute:ReturnNumber",
             "las1.4_pdrf9.laz#attribute:NumberOfReturns",
+            "las1.4_pdrf9.laz#header:points_by_return",
             "las1.4_pdrf9.laz#points"
           ]
         },
@@ -3232,10 +3243,11 @@
           "ids": [
             "V29"
           ],
-          "touches": "ReturnNumber and NumberOfReturns above 7",
+          "touches": "ReturnNumber and NumberOfReturns above 7, and the counts of points by return",
           "fields": [
             "pdrf7_no_rgb.las#attribute:ReturnNumber",
             "pdrf7_no_rgb.las#attribute:NumberOfReturns",
+            "pdrf7_no_rgb.las#header:points_by_return",
             "pdrf7_no_rgb.las#points"
           ]
         },

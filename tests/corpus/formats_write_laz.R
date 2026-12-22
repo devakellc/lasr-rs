@@ -4,17 +4,23 @@
 # Covers: LAZ of every format (IO-31), formats 4, 5, 9, 10 written without
 # wave packets (DM-4)
 # Golden: yes
-# Deviations: V29: ReturnNumber and NumberOfReturns above 7 of the files of
-# formats 6 to 10 [las1.4_pdrf10.laz#attribute:ReturnNumber,
-# las1.4_pdrf10.laz#attribute:NumberOfReturns, las1.4_pdrf10.laz#points,
+# Deviations: V29: ReturnNumber and NumberOfReturns above 7, and the counts of
+# points by return of the files of formats 6 to 10
+# [las1.4_pdrf10.laz#attribute:ReturnNumber,
+# las1.4_pdrf10.laz#attribute:NumberOfReturns,
+# las1.4_pdrf10.laz#header:points_by_return, las1.4_pdrf10.laz#points,
 # las1.4_pdrf6.laz#attribute:ReturnNumber,
-# las1.4_pdrf6.laz#attribute:NumberOfReturns, las1.4_pdrf6.laz#points,
+# las1.4_pdrf6.laz#attribute:NumberOfReturns,
+# las1.4_pdrf6.laz#header:points_by_return, las1.4_pdrf6.laz#points,
 # las1.4_pdrf7.laz#attribute:ReturnNumber,
-# las1.4_pdrf7.laz#attribute:NumberOfReturns, las1.4_pdrf7.laz#points,
+# las1.4_pdrf7.laz#attribute:NumberOfReturns,
+# las1.4_pdrf7.laz#header:points_by_return, las1.4_pdrf7.laz#points,
 # las1.4_pdrf8.laz#attribute:ReturnNumber,
-# las1.4_pdrf8.laz#attribute:NumberOfReturns, las1.4_pdrf8.laz#points,
+# las1.4_pdrf8.laz#attribute:NumberOfReturns,
+# las1.4_pdrf8.laz#header:points_by_return, las1.4_pdrf8.laz#points,
 # las1.4_pdrf9.laz#attribute:ReturnNumber,
-# las1.4_pdrf9.laz#attribute:NumberOfReturns, las1.4_pdrf9.laz#points]; V15:
+# las1.4_pdrf9.laz#attribute:NumberOfReturns,
+# las1.4_pdrf9.laz#header:points_by_return, las1.4_pdrf9.laz#points]; V15:
 # PointSourceID above 32767 [las1.0_pdrf0.laz#attribute:PointSourceID,
 # las1.0_pdrf0.laz#points, las1.0_pdrf1.laz#attribute:PointSourceID,
 # las1.0_pdrf1.laz#points, las1.1_pdrf0.laz#attribute:PointSourceID,
