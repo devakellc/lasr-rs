@@ -576,8 +576,14 @@ impl Shared {
                 || shape.per_second.is_some_and(|most| second.1 > most);
             (wait, refused)
         };
-        if !wait.is_zero() {
-            thread::sleep(wait);
+        // A stopping server does not wait for the requests that queue.
+        let until = Instant::now() + wait;
+        while !self.stopping() {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            thread::sleep(left.min(Duration::from_millis(200)));
         }
         refused
     }

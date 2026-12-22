@@ -7,13 +7,14 @@
 //! which the owner decides:
 //!
 //! ```text
-//! CASES='small,tiles' RULES=E,F cargo test --release -p lasr-io --lib \
+//! CASES='600 tiles;bursts' RULES='E;F' cargo test --release -p lasr-io --lib \
 //!     scheduler::compare::simulated -- --ignored --nocapture
 //! ```
 //!
 //! `measured` takes the same variables, and `RUNS` for the runs of each and
 //! `GIVE_UP` for the seconds after which a run is stopped. `CASES` holds
-//! parts of names; without it every workload runs.
+//! parts of names; without it every workload runs. `drawn 7` is workload 7 of
+//! those that `searched` draws.
 //!
 //! The simulation is a fluid model in steps of 50 ms: the capacity of a host
 //! is shared among the bodies that flow from it, each taking at most a rate
@@ -936,8 +937,14 @@ fn chosen() -> (Vec<Workload>, Vec<String>) {
         Some(value.split(';').map(str::to_string).collect())
     };
     let cases = list("CASES");
+    // `drawn 7` is the workload of that number.
+    let numbers = cases.iter().flatten().filter_map(|part| {
+        let number = part.strip_prefix("drawn ")?;
+        number.parse().ok().map(drawn)
+    });
     let work = workloads()
         .into_iter()
+        .chain(numbers)
         .filter(|work| {
             cases
                 .as_ref()
