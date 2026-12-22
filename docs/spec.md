@@ -1113,13 +1113,14 @@ proxy; and URLs with their query string at the trace level of its logs
   read only when a writer needs it. The header of a written file holds
   `lasr-rs <version>` as its generating software and an empty system
   identifier (lasR writes `lasr with LASlib`). The extra-bytes record is
-  rebuilt as lasR rebuilds it: one descriptor per typed attribute (DM-3),
-  with its data type, name and description; option bit 3 when the scale is
-  not 1 and bit 4 when the offset is not 0, the scale and the offset in the
-  first of their three slots, the other slots, and the slots of an option
-  not set, holding 1 for scales and 0 for offsets; no-data, minimum and
-  maximum cleared with their option bits; every reserved byte 0. Opaque
-  descriptors are copied (DM-3).
+  rebuilt as lasR rebuilds it: one descriptor per typed attribute (DM-3), with
+  its data type, its description and the name it has in its file (for one named
+  as an alias not the name it is read under, D120); option bit 3 when the scale
+  is not 1 and bit 4 when the offset is not 0, the scale and the offset in the
+  first of their three slots, the other slots, and the slots of an option not
+  set, holding 1 for scales and 0 for offsets; no-data, minimum and maximum
+  cleared with their option bits; every reserved byte 0. Opaque descriptors are
+  copied (DM-3).
 - **IO-24.** The header reader tolerates the defects below; each produces a
   warning that names the file:
   - the legacy and the 64-bit point counts disagree: the count that matches
