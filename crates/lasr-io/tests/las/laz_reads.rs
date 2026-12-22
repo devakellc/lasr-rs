@@ -54,7 +54,7 @@ const CHUNKED: [&str; 7] = [
 fn ranges(n: u64, units: &[Unit]) -> Vec<std::ops::Range<u64>> {
     let mut out = vec![0..0, 0..1, n - 1..n, 0..n, n / 3..2 * n / 3, n..n];
     for u in units {
-        let b = u.records.start;
+        let b = u.records().start;
         for (s, e) in [
             (b, b + 1),
             (b.saturating_sub(1), b + 1),
@@ -62,7 +62,7 @@ fn ranges(n: u64, units: &[Unit]) -> Vec<std::ops::Range<u64>> {
         ] {
             out.push(s.min(n)..e.min(n));
         }
-        out.push(u.records.clone());
+        out.push(u.records());
     }
     let step = (n / 23).max(1);
     for start in (0..n).step_by(step as usize) {
@@ -108,11 +108,11 @@ fn a_unit_decoded_from_memory_equals_the_same_unit_read_from_the_file() {
         let all = f.select(&Selection::all());
         let some = f.select(&Selection::of(["Intensity", "Overlap", "gpstime"]));
         for unit in f.units().unwrap().unwrap() {
-            let bytes = &data[unit.bytes.start as usize..unit.bytes.end as usize];
+            let bytes = &data[unit.bytes().start as usize..unit.bytes().end as usize];
             for selected in [&all, &some] {
                 assert_eq!(
                     f.decode(unit, bytes, selected).unwrap(),
-                    f.read(unit.records.clone(), selected).unwrap(),
+                    f.read(unit.records(), selected).unwrap(),
                     "{name}"
                 );
             }
@@ -126,15 +126,15 @@ fn a_unit_decoded_from_memory_equals_the_same_unit_read_from_the_file() {
     let f = open("synthetic/pdrf6/dataset.copc.laz");
     let all = f.select(&Selection::all());
     for unit in f.units().unwrap().unwrap() {
-        let node = Unit::chunk(0..unit.len(), unit.bytes.clone());
-        let bytes = &data[unit.bytes.start as usize..unit.bytes.end as usize];
+        let node = Unit::chunk(0..unit.len(), unit.bytes());
+        let bytes = &data[unit.bytes().start as usize..unit.bytes().end as usize];
         assert_eq!(
             f.decode(&node, bytes, &all).unwrap(),
-            f.read(unit.records.clone(), &all).unwrap()
+            f.read(unit.records(), &all).unwrap()
         );
         // A count the chunk does not hold is refused: a layered chunk
         // stores its count.
-        let wrong = Unit::chunk(0..unit.len() + 1, unit.bytes.clone());
+        let wrong = Unit::chunk(0..unit.len() + 1, unit.bytes());
         let e = f.decode(&wrong, bytes, &all).unwrap_err().to_string();
         assert!(e.contains("stores the count"), "{e}");
     }
@@ -182,11 +182,11 @@ fn many_threads_decode_chunks_of_one_file_at_once() {
                             Selection::of(["Classification", "gpstime", "Withheld"])
                         };
                         let selected = f.select(&selection);
-                        let part = f.read(u.records.clone(), &selected).unwrap();
+                        let part = f.read(u.records(), &selected).unwrap();
                         same_points(
                             &part,
                             &whole,
-                            u.records.start as usize..u.records.end as usize,
+                            u.records().start as usize..u.records().end as usize,
                         );
                         let start = (t * 977 + i * 389) % n;
                         let end = (start + 1 + (i * 131 + t * 17) % 700).min(n);

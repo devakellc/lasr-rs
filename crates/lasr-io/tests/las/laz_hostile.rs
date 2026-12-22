@@ -29,11 +29,11 @@ fn exercise(name: &str, data: Vec<u8>) -> Result<(), Error> {
     let some = file.select(&Selection::of(["Intensity", "Withheld", "gpstime", "R"]));
     if let Ok(Some(units)) = file.units() {
         for unit in units.iter().take(3) {
-            let range = unit.records.start..unit.records.end.min(unit.records.start + BATCH);
+            let range = unit.records().start..unit.records().end.min(unit.records().start + BATCH);
             let _ = file.read(range, &some);
-            if let Some(bytes) = usize::try_from(unit.bytes.start)
+            if let Some(bytes) = usize::try_from(unit.bytes().start)
                 .ok()
-                .zip(usize::try_from(unit.bytes.end).ok())
+                .zip(usize::try_from(unit.bytes().end).ok())
                 .and_then(|(s, e)| data.get(s..e))
                 && unit.len() <= BATCH
             {
@@ -160,7 +160,7 @@ fn entries(data: &[u8]) -> Vec<(u64, u64)> {
         .unwrap()
         .unwrap()
         .iter()
-        .map(|u| (u.len(), u.bytes.end - u.bytes.start))
+        .map(|u| (u.len(), u.bytes().end - u.bytes().start))
         .collect()
 }
 
@@ -287,7 +287,7 @@ fn chunks_replaced_by_noise() {
         let units = f.units().unwrap().unwrap().to_vec();
         let mut seed = 0x2545_F491_4F6C_DD1Du64;
         for unit in &units {
-            let (s, e) = (unit.bytes.start as usize, unit.bytes.end as usize);
+            let (s, e) = (unit.bytes().start as usize, unit.bytes().end as usize);
             for fill in 0..4u8 {
                 let mut d = data.clone();
                 for (i, b) in d[s..e].iter_mut().enumerate() {
@@ -305,7 +305,7 @@ fn chunks_replaced_by_noise() {
                 }
                 cases += 1;
                 let f = open_bytes(name, d).unwrap();
-                if f.read(unit.records.clone(), &f.select(&Selection::all()))
+                if f.read(unit.records(), &f.select(&Selection::all()))
                     .is_err()
                 {
                     refused += 1;

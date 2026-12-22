@@ -45,10 +45,11 @@ pub(crate) const LASZIP_USER: &str = "laszip encoded";
 /// The record ID of the LASzip record.
 pub(crate) const LASZIP_RECORD: u16 = 22204;
 
-/// How many points are decoded at once: the records of a unit grow by this
-/// many at a time, as the bytes of the unit yield them, never by the count
-/// a field gives.
-const BLOCK: u64 = 1 << 16;
+/// How many bytes of records are decoded at once, at least one record: the
+/// records of a unit grow by this much at a time, as the bytes of the unit
+/// yield them, never by the count a field gives nor by that count times the
+/// length of a record, which a field gives too (EN-42).
+const BLOCK: usize = 1 << 20;
 
 /// How the points of a LAZ file are cut into chunks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -272,25 +273,30 @@ impl Laz {
         Ok(d)
     }
 
-    /// Decodes the first `take` points of one chunk that starts at
-    /// `bytes[0]`, appending their records to `out`. `held` says how many
-    /// points the chunk holds. Returns the bytes the chunk took, when they
-    /// are known: for a layered chunk once its first point is decoded, for a
-    /// point-wise chunk when all its points were.
+    /// Decodes the points `wanted` of one chunk that starts at `bytes[0]`,
+    /// numbered from 0 in it, appending their records to `out`. A chunk
+    /// decodes only from its first point: the records before `wanted.start`
+    /// are decoded into `scratch`, one block over the other, and not kept.
+    /// `held` says how many points the chunk holds. Returns the bytes the
+    /// chunk took, when they are known: for a layered chunk once its first
+    /// point is decoded, for a point-wise chunk when all its points were.
     fn decode_chunk(
         &self,
         bytes: &[u8],
         held: Held,
-        take: u64,
+        wanted: Range<u64>,
         selection: DecompressionSelection,
+        scratch: &mut Vec<u8>,
         out: &mut Vec<u8>,
     ) -> Result<Option<usize>, Fault> {
+        let take = wanted.end;
         let size = self.record_size;
         // Every chunk starts with its first point raw. A decompressor of laz
-        // allocates models for each byte of its items, about 10 KB per
-        // extra byte of a layered record: it is made only for a chunk that
-        // holds one record at least, so that what it allocates follows the
-        // bytes of the file.
+        // allocates models for each byte of its items, about 2.4 KB per
+        // extra byte of a record, and for a layered record as much again for
+        // each other scanner channel it meets: it is made only for a chunk
+        // that holds one record at least, so that what it allocates follows
+        // the bytes of the file.
         if bytes.len() < size && take > 0 {
             return Err(Fault::at(
                 bytes.len(),
@@ -339,22 +345,31 @@ impl Laz {
         let mut done = 0;
         let mut consumed = None;
         while done < take {
-            let n = (take - done).min(BLOCK) as usize;
-            let at = out.len();
-            out.resize(at + n * size, 0);
-            if let Err(e) = d.decompress_many(&mut out[at..]) {
-                let position = d.get().position() as usize;
-                out.truncate(at);
-                return Err(Fault::at(
-                    position.min(bytes.len()),
-                    format!("cannot decode point {} of the chunk: {e}", done + 1),
-                ));
+            let skipped = done < wanted.start;
+            let until = if skipped { wanted.start } else { take };
+            let n = (until - done).min((BLOCK / size).max(1) as u64) as usize;
+            let block = if skipped {
+                scratch.resize(n * size, 0);
+                &mut scratch[..]
+            } else {
+                let at = out.len();
+                out.resize(at + n * size, 0);
+                &mut out[at..]
+            };
+            for record in block.chunks_exact_mut(size) {
+                if let Err(e) = d.decompress_next(record) {
+                    let position = d.get().position() as usize;
+                    return Err(Fault::at(
+                        position.min(bytes.len()),
+                        format!("cannot decode point {} of the chunk: {e}", done + 1),
+                    ));
+                }
+                done += 1;
             }
             if self.layered && consumed.is_none() {
                 // Its layers are read with its first point.
                 consumed = Some(d.get().position() as usize);
             }
-            done += n as u64;
         }
         if !self.layered && held == Held::Exactly(take) {
             consumed = Some(d.get().position() as usize);
@@ -362,19 +377,24 @@ impl Laz {
         Ok(consumed)
     }
 
-    /// Decodes the first `take` points of a unit from `bytes`, its bytes,
-    /// appending their records to `out`.
+    /// Decodes the points `wanted` of a unit from `bytes`, its bytes,
+    /// numbered from 0 in the unit, appending their records to `out`. The
+    /// points before them are decoded and not kept: what a read holds
+    /// follows the points asked for, not where they are in the unit. After
+    /// an error `out` holds a part of them.
     pub(crate) fn decode_unit(
         &self,
         unit: &Unit,
         bytes: &[u8],
-        take: u64,
+        wanted: Range<u64>,
         selection: DecompressionSelection,
         out: &mut Vec<u8>,
     ) -> Result<(), Fault> {
+        let mut scratch = Vec::new();
         match unit.coding {
             Coding::Chunk(held) => {
-                let consumed = self.decode_chunk(bytes, held, take, selection, out)?;
+                let consumed =
+                    self.decode_chunk(bytes, held, wanted, selection, &mut scratch, out)?;
                 if let Some(c) = consumed
                     && c != bytes.len()
                 {
@@ -393,6 +413,7 @@ impl Laz {
                 // where the one before it ended, as LASzip reads a file whose
                 // chunk table it cannot use.
                 let total = unit.records.end - unit.records.start;
+                let take = wanted.end;
                 let mut at = 0usize;
                 let mut first = 0u64;
                 while first < take {
@@ -403,8 +424,9 @@ impl Laz {
                         Held::AtMost(chunk)
                     };
                     let n = count.min(take - first);
+                    let from = wanted.start.saturating_sub(first).min(n);
                     let consumed = self
-                        .decode_chunk(&bytes[at..], held, n, selection, out)
+                        .decode_chunk(&bytes[at..], held, from..n, selection, &mut scratch, out)
                         .map_err(|f| Fault::at(at + f.at, f.reason))?;
                     first += n;
                     // A layered chunk skips the layers that are not
@@ -473,10 +495,8 @@ enum Coding {
 /// of an uncompressed file is a unit.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Unit {
-    /// The records it gives, numbered from 0 in file order.
-    pub records: Range<u64>,
-    /// Its bytes in the file.
-    pub bytes: Range<u64>,
+    records: Range<u64>,
+    bytes: Range<u64>,
     coding: Coding,
 }
 
@@ -492,6 +512,18 @@ impl Unit {
             bytes,
             coding: Coding::Chunk(Held::Exactly(held)),
         }
+    }
+
+    /// The records it gives, numbered from 0 in file order. They are read,
+    /// not changed: a unit decodes from its first record, so one whose
+    /// records were moved would give others than it names.
+    pub fn records(&self) -> Range<u64> {
+        self.records.clone()
+    }
+
+    /// Its bytes in the file.
+    pub fn bytes(&self) -> Range<u64> {
+        self.bytes.clone()
     }
 
     /// The number of records it gives.
@@ -959,7 +991,7 @@ mod tests {
         let unit = Unit::chunk(0..100, 0..chunk.len() as u64);
         let mut out = vec![0xAA; 77];
         let z_only = DecompressionSelection(S::Z);
-        laz.decode_unit(&unit, &chunk, 100, z_only, &mut out)
+        laz.decode_unit(&unit, &chunk, 0..100, z_only, &mut out)
             .unwrap();
         assert_eq!(out[..77], [0xAA; 77]);
         let decoded = &out[77..];
@@ -980,12 +1012,12 @@ mod tests {
         assert!(stale > 300, "{stale} stale fields");
         // Every layer: the records.
         let mut out = vec![0x55; 3];
-        laz.decode_unit(&unit, &chunk, 100, S::all(), &mut out)
+        laz.decode_unit(&unit, &chunk, 0..100, S::all(), &mut out)
             .unwrap();
         assert_eq!(out[3..], records[..]);
         // The first 7 only.
         let mut out = Vec::new();
-        laz.decode_unit(&unit, &chunk, 7, S::all(), &mut out)
+        laz.decode_unit(&unit, &chunk, 0..7, S::all(), &mut out)
             .unwrap();
         assert_eq!(out[..], records[..7 * 38]);
     }

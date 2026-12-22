@@ -112,8 +112,6 @@ impl Selected {
 /// decoded for, which this type carries.
 struct Decoded<'s> {
     records: Vec<u8>,
-    /// The bytes before the first record asked for.
-    skip: usize,
     selected: &'s Selected,
 }
 
@@ -567,7 +565,8 @@ impl LasFile {
     /// # Errors
     ///
     /// A table of chunks of variable size that cannot be used; a count that
-    /// the chunks do not hold; the errors of the source. A failed call is
+    /// the chunks do not hold, or that is above 4,096 points per byte of the
+    /// compressed points of a unit, which no such bytes hold (D43); the errors of the source. A failed call is
     /// tried again by the next one.
     pub fn units(&self) -> Result<Option<&[Unit]>, Error> {
         match &self.laz {
@@ -600,7 +599,11 @@ impl LasFile {
     /// prepared for this file, in file order: one read of the source, for an
     /// uncompressed file the bytes of the records, for a LAZ file those of
     /// the units that hold them, each decoded from its start to the last
-    /// record asked for; then one pass per column (DM-11). The cloud has no
+    /// record asked for, the records before the range not kept; then one pass
+    /// per column (DM-11). A file read as one sequential unit
+    /// ([`Unit::is_sequential`]) is fetched and decoded from its first point
+    /// by every read: what a read holds of its records follows the range,
+    /// what it costs does not (IO-29, D44). The cloud has no
     /// CRS and default header fields; [`crs`](Self::crs) and
     /// [`cloud_header`](Self::cloud_header) give them.
     ///
@@ -644,21 +647,16 @@ impl LasFile {
                         "the point records",
                     )?
                 };
-                Decoded {
-                    records,
-                    skip: 0,
-                    selected,
-                }
+                Decoded { records, selected }
             }
             Some(_) if range.is_empty() => Decoded {
                 records: Vec::new(),
-                skip: 0,
                 selected,
             },
             Some(laz) => {
                 let units = &self.listed(laz)?.units;
-                let first = units.partition_point(|u| u.records.end <= range.start);
-                let last = units.partition_point(|u| u.records.start < range.end);
+                let first = units.partition_point(|u| u.records().end <= range.start);
+                let last = units.partition_point(|u| u.records().start < range.end);
                 let span = &units[first..last.max(first)];
                 let (Some(a), Some(b)) = (span.first(), span.last()) else {
                     return Err(self.invalid(
@@ -666,53 +664,48 @@ impl LasFile {
                         format!("no unit holds the records {}..{}", range.start, range.end),
                     ));
                 };
-                let base = a.bytes.start;
+                let base = a.bytes().start;
                 let bytes = read_exact(
                     self.source.as_ref(),
-                    base..b.bytes.end,
+                    base..b.bytes().end,
                     &|o, r| self.invalid(o, r),
                     "the compressed points",
                 )?;
                 let mut records = Vec::new();
                 for unit in span {
-                    let take = range.end.min(unit.records.end) - unit.records.start;
+                    // Of the first unit the records from the start of the
+                    // range, of the last those to its end.
+                    let own = unit.records();
+                    let wanted =
+                        range.start.max(own.start) - own.start..range.end.min(own.end) - own.start;
                     // Within the bytes read, which run from the first unit
                     // to the last, one after the other.
-                    let from = usize::try_from(unit.bytes.start - base).unwrap_or(usize::MAX);
-                    let to = usize::try_from(unit.bytes.end - base).unwrap_or(usize::MAX);
+                    let at = unit.bytes();
+                    let from = usize::try_from(at.start - base).unwrap_or(usize::MAX);
+                    let to = usize::try_from(at.end - base).unwrap_or(usize::MAX);
                     let Some(bytes) = bytes.get(from..to) else {
                         return Err(self.invalid(
-                            Some(unit.bytes.start),
+                            Some(at.start),
                             "the units do not follow one another".into(),
                         ));
                     };
-                    laz.decode_unit(unit, bytes, take, selected.layers, &mut records)
-                        .map_err(|f| {
-                            self.invalid(Some(unit.bytes.start + f.at as u64), f.reason)
-                        })?;
+                    laz.decode_unit(unit, bytes, wanted, selected.layers, &mut records)
+                        .map_err(|f| self.invalid(Some(at.start + f.at as u64), f.reason))?;
                 }
-                let skip = usize::try_from(range.start - a.records.start)
-                    .unwrap_or(usize::MAX)
-                    .saturating_mul(laz.record_size());
-                let decoded = usize::try_from(range.end - a.records.start)
-                    .unwrap_or(usize::MAX)
-                    .saturating_mul(laz.record_size());
-                if records.len() != decoded {
+                let expected = (range.end - range.start).checked_mul(laz.record_size() as u64);
+                if expected != Some(records.len() as u64) {
                     return Err(self.invalid(
-                        Some(a.bytes.start),
+                        Some(base),
                         format!(
-                            "the units of the records {}..{} decoded to {} bytes of records,                              not {decoded}",
+                            "the units of the records {}..{} decoded to {} bytes of records of {}",
                             range.start,
                             range.end,
-                            records.len()
+                            records.len(),
+                            laz.record_size()
                         ),
                     ));
                 }
-                Decoded {
-                    records,
-                    skip,
-                    selected,
-                }
+                Decoded { records, selected }
             }
         };
         self.columns(decoded)
@@ -726,7 +719,8 @@ impl LasFile {
     ///
     /// # Errors
     ///
-    /// Bytes of another length than the unit's; a selection prepared for
+    /// Bytes of another length than the unit's, or too few for the points it
+    /// counts (D43); a selection prepared for
     /// another file; a unit that cannot be decoded; a coordinate that does
     /// not fit the scale and offset it is read into.
     pub fn decode(
@@ -736,10 +730,11 @@ impl LasFile {
         selected: &Selected,
     ) -> Result<PointCloud, Error> {
         self.check(selected)?;
-        let expected = unit.bytes.end.saturating_sub(unit.bytes.start);
+        let at = unit.bytes();
+        let expected = at.end.saturating_sub(at.start);
         if bytes.len() as u64 != expected {
             return Err(self.invalid(
-                Some(unit.bytes.start),
+                Some(at.start),
                 format!(
                     "the unit is {expected} bytes long, and {} bytes were given for it",
                     bytes.len()
@@ -751,7 +746,7 @@ impl LasFile {
                 let len = u64::from(self.record_length);
                 if unit.len().checked_mul(len) != Some(expected) {
                     return Err(self.invalid(
-                        Some(unit.bytes.start),
+                        Some(at.start),
                         format!(
                             "the unit of {} records of {len} bytes is {expected} bytes long",
                             unit.len()
@@ -762,16 +757,12 @@ impl LasFile {
             }
             Some(laz) => {
                 let mut records = Vec::new();
-                laz.decode_unit(unit, bytes, unit.len(), selected.layers, &mut records)
-                    .map_err(|f| self.invalid(Some(unit.bytes.start + f.at as u64), f.reason))?;
+                laz.decode_unit(unit, bytes, 0..unit.len(), selected.layers, &mut records)
+                    .map_err(|f| self.invalid(Some(at.start + f.at as u64), f.reason))?;
                 records
             }
         };
-        self.columns(Decoded {
-            records,
-            skip: 0,
-            selected,
-        })
+        self.columns(Decoded { records, selected })
     }
 
     /// An error of this file.
@@ -795,21 +786,18 @@ impl LasFile {
     /// The columns of decoded records, one pass per column of the selection
     /// they were decoded for (DM-11), the coordinates converted (DM-14).
     fn columns(&self, decoded: Decoded<'_>) -> Result<PointCloud, Error> {
-        let Decoded {
-            records,
-            skip,
-            selected,
-        } = decoded;
+        let Decoded { records, selected } = decoded;
+        let bytes = &records[..];
         let len = usize::from(self.record_length);
-        let Some(bytes) = records.get(skip..).filter(|b| b.len() % len == 0) else {
+        if !bytes.len().is_multiple_of(len) {
             return Err(self.invalid(
                 None,
                 format!(
-                    "{} bytes of records were decoded, which do not hold the records asked for",
-                    records.len()
+                    "{} bytes were decoded, not a whole number of records of {len}",
+                    bytes.len()
                 ),
             ));
-        };
+        }
         let n = bytes.len() / len;
         let all = self.schema.attributes();
         let mut columns: Vec<Column> = selected
