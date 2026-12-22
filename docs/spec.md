@@ -106,7 +106,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D46 | License of `libfuzzer-sys` | NCSA is allowed for this crate alone, by an exception in `deny.toml`, and not among the licenses allowed everywhere: a dependency of the product under NCSA is still refused (QR-14). The crate, which only the fuzz targets link, declares `(MIT OR Apache-2.0) AND NCSA`; the sources of libFuzzer it holds say `Apache-2.0 WITH LLVM-exception` | User, 2026-12-22 |
 | D50 | S3 credentials that are set up and do not work | A source of IO-19 that is set up and cannot be used is an error that names it, every time, never a step to the next source and never an unsigned request: requests would go out as another identity, or as nobody, and fail with a 403 that says nothing of the cause. The cases: one key without the other, a named profile that does not exist, a damaged shared file, a container endpoint that fails, an EC2 instance whose metadata service gives a token and then no credentials. The metadata service, which nothing sets up, is a source from the moment it gives a token. The owner was told that the AWS command line and the AWS SDK for Go stop in most of these cases and GDAL 3.8.4, the version lasR uses, reads on in several, that none of the three sends unsigned requests in the last two (the table in appendix C, from the review of P1-6), and that lasr-rs itself had one place that did, which this rule removed. It is stricter than all three where a file that a variable names is missing | User, 2026-12-22 |
 | D51 | Static keys of a profile beside settings that version 1 does not support | Complete keys are used beside single sign-on (`sso_*`), `credential_process` and `login_session`, with a warning that names what was passed over; a profile with `role_arn` is refused by name whatever keys it holds, since its keys are those that take the role and not the identity meant (IO-20). The owner was told that GDAL 3.8.4 takes the keys in all four cases, so that lasR reads with such profiles today and the refusal of a role is a deviation (V82), and that the AWS command line uses a role or single sign-on before the keys. "Complete" is both keys in one file, the credentials file first; the AWS command line puts the keys of the config file after `credential_process`, and lasr-rs, which has no such process to run, makes no difference between the files. Answers OQ-40 with option (b) | User, 2026-12-22 |
-| D52 | An endpoint named in the profile | It is read when no environment variable gives one: the `endpoint_url` for `s3` in the section that `services` names, then the profile's own `endpoint_url`, as the AWS command line does. A `services` section that is named and missing is an error, and the profile's `ignore_configured_endpoint_urls` is honoured. The owner was told that GDAL ignores the setting, which would send requests signed with the keys of another store to AWS itself (V83). Answers OQ-41 with option (b) | User, 2026-12-22 |
+| D52 | An endpoint named in the profile | It is read when no environment variable gives one: the `endpoint_url` for `s3` in the section that `services` names, then the profile's own `endpoint_url`, as the AWS command line does. A `services` section that is named and missing is an error, and the profile's `ignore_configured_endpoint_urls` is honoured, unless the variable `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS` is set and says otherwise, as for that command line. Any value of a variable that names an endpoint keeps the profile's out, `AWS_S3_ENDPOINT=s3.amazonaws.com` included. In one case lasr-rs differs from the command line on purpose: a variable that gives an endpoint is used even when the profile sets `ignore_configured_endpoint_urls`, since a variable is said for this run, and a run whose variables settle the region and the endpoint does not read the shared files. The owner was told that GDAL ignores the setting, which would send requests signed with the keys of another store to AWS itself (V83). Answers OQ-41 with option (b) | User, 2026-12-22 |
 | D53 | How a bucket is named at a custom endpoint | Each variable as its origin does: `AWS_S3_ENDPOINT` puts the bucket in the host name, as GDAL does, except for names with dots; `AWS_ENDPOINT_URL` and `AWS_ENDPOINT_URL_S3` put it in the path, as the AWS command line does (not every SDK: the default that the SDK for Go documents is the host name). `AWS_VIRTUAL_HOSTING` overrides both. An endpoint read from a profile (D52) is a setting of AWS and follows its variables: the path. Answers OQ-42 with option (a) | User, 2026-12-22 |
 
 ## 2. Terms
@@ -857,8 +857,9 @@ proxy; and URLs with their query string at the trace level of its logs
   not exist, a file that a variable names and is not there, a shared file
   with a line that is not a comment, a section or a setting or that gives a
   setting twice, a container endpoint that fails, a metadata service that
-  gave a token and then fails in any way. An error is kept for 30 s, then the
-  source is asked again. A source found earlier hides it, with one exception:
+  gave a token and then fails in any way. The error of an endpoint is kept for
+  30 s, then the endpoint is asked again; the shared files are read once, and
+  what is wrong with them is an error for the whole run. A source found earlier hides it, with one exception:
   the shared files are read for the region and the endpoint (IO-21) as well
   as for keys. Complete keys in the environment therefore do not hide a
   profile or a shared file that cannot be used; they do together with a
@@ -866,7 +867,9 @@ proxy; and URLs with their query string at the trace level of its logs
   (`AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL`, `AWS_S3_ENDPOINT`, or
   `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS`). The same holds for requests that
   are not signed: `AWS_NO_SIGN_REQUEST` hides every source of credentials,
-  not the region and the endpoint.
+  not the region and the endpoint. For both kinds of run the error of a
+  shared file names the way out, a region and
+  `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true`.
 
   Temporary credentials are renewed 5 minutes before they expire, by one
   thread; until the last minute the others go on with those at hand. After a
@@ -879,31 +882,35 @@ proxy; and URLs with their query string at the trace level of its logs
   No message shows what a variable, a shared file or an endpoint holds, the
   path that a variable gives and the name of a profile included, since a
   secret may have been put in the wrong place: it names the variable, or the
-  file and the line, and what is wrong.
-- **IO-20.** A setup that version 1 does not support fails with a message
-  that names it, instead of an unsigned request: a profile with `role_arn`,
-  whatever keys it holds; a profile with `sso_*`, `credential_process` or
-  `login_session` that has no static keys; or the variables `AWS_ROLE_ARN`
-  and `AWS_WEB_IDENTITY_TOKEN_FILE` (OQ-11). Beside the settings of the
-  second case complete keys are used, with a warning that names the settings
-  passed over (D51); keys are complete when one of the two files holds both
-  for the profile, and one key alone in a file is an error (D50). The
-  variables are refused before the shared files are read, where the AWS SDKs
-  would use them; `AWS_ROLE_ARN` alone, which does nothing for them, only when
-  nothing else gives credentials.
+  file and the line, and what is wrong. One thing that a server sends is
+  shown: the names its certificate is for, which are public, when TLS refuses
+  the certificate.
+- **IO-20.** A setup that version 1 does not support fails with a message that
+  names it, instead of an unsigned request: a profile with `role_arn`, whatever
+  keys it holds; a profile without static keys that has `sso_*`,
+  `credential_process`, `login_session`, or a setting of a role that it does
+  not name (`web_identity_token_file`, `credential_source`, `source_profile`);
+  or the variables `AWS_ROLE_ARN` and `AWS_WEB_IDENTITY_TOKEN_FILE` (OQ-11).
+  Beside the settings of the second case complete keys are used, with a warning
+  that names the settings passed over (D51); keys are complete when one of the
+  two files holds both for the profile, and one key alone in a file is an error
+  (D50). The variables are refused before the shared files are read, where the
+  AWS SDKs would use them; `AWS_ROLE_ARN` alone, which does nothing for them,
+  only when nothing else gives credentials.
 - **IO-21.** The region is `AWS_REGION`, else `AWS_DEFAULT_REGION`, else the
   region of the profile, else the one the bucket reports
   (`x-amz-bucket-region`). Before it is known, and for a store that needs none,
-  requests are signed for `us-east-1`. The endpoint is `AWS_ENDPOINT_URL_S3`,
-  else `AWS_ENDPOINT_URL`, both ignored when
-  `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS` is true, else GDAL's `AWS_S3_ENDPOINT`
-  (a host and port, with `AWS_HTTPS` and `AWS_VIRTUAL_HOSTING`, which both
-  default to true, as in GDAL: "Defaults to `YES`" and "Defaults to `TRUE`",
-  GDAL documentation, virtual file systems, `/vsis3/`; or a URL, whose scheme
-  goes before `AWS_HTTPS`, as in GDAL 3.11). Without a variable, it is the one
-  of the profile (D52): the `endpoint_url` for `s3` in the section that its
-  `services` names, which must exist, else its own `endpoint_url`, unless the
-  profile sets `ignore_configured_endpoint_urls`. A bucket is named as the
+  requests are signed for `us-east-1`; the region `aws-global` says that it is
+  not known. The endpoint is `AWS_ENDPOINT_URL_S3`, else `AWS_ENDPOINT_URL`,
+  both ignored when `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS` is true, else GDAL's
+  `AWS_S3_ENDPOINT` (a host and port, with `AWS_HTTPS` and
+  `AWS_VIRTUAL_HOSTING`, which both default to true, as in GDAL: "Defaults to
+  `YES`" and "Defaults to `TRUE`", GDAL documentation, virtual file systems,
+  `/vsis3/`; or a URL, whose scheme goes before `AWS_HTTPS`, as in GDAL 3.11).
+  Without a variable, it is the one of the profile (D52): the `endpoint_url`
+  for `s3` in the section that its `services` names, which must exist, else its
+  own `endpoint_url`, unless `ignore_configured_endpoint_urls` is true in the
+  profile and the variable of that name is not set. A bucket is named as the
   origin of the endpoint does it (D53): in the name of the host for
   `AWS_S3_ENDPOINT` and for S3 itself, in the path for the two variables of AWS
   and the profile; `AWS_VIRTUAL_HOSTING` goes before both. A bucket name with
@@ -2939,6 +2946,11 @@ changes:
   file holds, where a container token put in the variable of its file was
   shown as a path; FIPS and dual-stack endpoints and the regions with domains
   of their own are refused by name.
+- After the second review: `AWS_S3_ENDPOINT=s3.amazonaws.com` counts as an
+  endpoint that is given, where the profile's was used with the keys of the
+  environment, and `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=false` goes before the
+  profile's setting, where a request signed with another store's keys went to
+  AWS (D52); the settings of a role that is not named are refused by name.
 - `AWS_EC2_METADATA_DISABLED`: the AWS command line and the SDKs for Go and
   Rust turn the service off for `true` alone, in any case, and still use it
   with `1`, `yes` or `on`. lasr-rs turns it off for these too, as it reads
