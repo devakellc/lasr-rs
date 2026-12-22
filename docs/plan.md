@@ -261,9 +261,12 @@ What the first half of P1-9 leaves:
   bytes: `Catalog::from_vpc` resolves the hrefs against any location.
   `SourceHeader::of` and `Catalog::fill` take a `LasFile`: EPT needs its own
   way in.
-- D75, a WKT too long to be parsed, once the rule for every WKT is on `main`
-  (P1-2): in `crates/lasr-io/src/catalog/vpc.rs`, `Crs::from_wkt` then does
-  what the branch on `MAX_WKT` does, the constant is that of `lasr-core`, and
+- D75, a WKT too long to be parsed. The decision, its row in the table and
+  the rule for every WKT come from pull request 18. This branch has the
+  constant of `lasr-core` under the same name, `MAX_PARSED_WKT`, and nothing
+  else that gives the number: the pull request that is merged second takes the
+  constant of pull request 18. `Crs::from_wkt` then does what the branch on
+  that constant does in `crates/lasr-io/src/catalog/vpc.rs`, and
   `Crs::from_unparsed_wkt`, made for this, goes. The warning
   `VpcWktNotParsed` stays beside that of a file, since it names a feature.
 - P1-7. `is_copc` of the same module applies the test of IO-32 to the first

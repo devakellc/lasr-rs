@@ -4,8 +4,8 @@
 
 use std::path::PathBuf;
 
-use lasr_core::crs::{Crs, CrsKind, CrsSource, epsg};
-use lasr_io::catalog::vpc::{MAX_HREF, MAX_WKT};
+use lasr_core::crs::{Crs, CrsKind, CrsSource, MAX_PARSED_WKT, epsg};
+use lasr_io::catalog::vpc::MAX_HREF;
 use lasr_io::las::LasFile;
 use lasr_io::{Catalog, Location, MAX_WARNINGS_PER_KIND, SourceKind, SpatialIndex, WarningKind};
 use serde_json::{Value, json};
@@ -386,21 +386,32 @@ fn an_epsg_code_in_proj_code_is_read_after_the_other_forms() {
                 .is_none()
         );
     }
-    for bad in [
-        json!("3005"),
-        json!(3005),
+    // What is not one code of EPSG is not read, and refuses nothing: alone a
+    // warning says so; beside a form that is read, nothing does.
+    for other in [
+        json!("EPSG:26917+5703"),
+        json!("26917"),
+        json!(26917),
         json!("EPSG:"),
         json!("EPSG:x"),
         json!("EPSG:-1"),
-        json!("EPSG:3005+5713"),
         json!(""),
+        json!({"a": 1}),
     ] {
-        let f = feature("a.laz", json!({ code: bad }));
-        let message = malformed(collection(&[f]).to_string());
-        assert!(
-            message.contains("its 'proj:code' is not a code"),
-            "{message}"
-        );
+        let c = catalog(&[feature("a.laz", json!({ code: other }))]);
+        assert!(!c.sources()[0].is_crs_known(), "{other}");
+        let expected = WarningKind::VpcCrsNotRead {
+            feature: 1,
+            form: code,
+        };
+        assert_eq!(kinds(&told(&c)), [("a.vpc".into(), expected)], "{other}");
+        for beside in [json!({ wkt2: projected }), json!({ epsg: 26917 })] {
+            let mut f = feature("a.laz", beside);
+            f["properties"][code] = other.clone();
+            let c = catalog(&[f]);
+            assert_eq!(c.crs().unwrap().info().horizontal, Some(26917), "{other}");
+            assert_eq!(told(&c), [], "{other}");
+        }
     }
 }
 
@@ -571,6 +582,27 @@ fn a_box_that_is_not_that_of_the_file_is_told() {
     );
 }
 
+/// An edge of the header that is not a number is the farthest of all.
+#[test]
+fn an_edge_that_is_not_a_number_is_told() {
+    let dir = Scratch::new();
+    let path = dir.copy("synthetic/crs/geotiff_projected.las", "a.las");
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes[179..187].copy_from_slice(&f64::NAN.to_le_bytes());
+    std::fs::write(&path, bytes).unwrap();
+    let mut declared = BOX;
+    declared[1] -= 500.0;
+    let changes = json!({"pc:count": 50, "proj:bbox": declared});
+    let c = build(&[write(&dir, &[feature("a.las", changes)])]).unwrap();
+    c.fill_all(&sources()).unwrap();
+    let expected = WarningKind::VpcBoundsDiffer {
+        edge: "xmax",
+        declared: BOX[3].to_bits(),
+        held: f64::NAN.to_bits(),
+    };
+    assert_eq!(kinds(&told(&c)), [("a.las".into(), expected)]);
+}
+
 /// lasR writes `proj:bbox` with 3 decimals, half a millimetre of a projected
 /// CRS and up to 55 m of a geographic one: the VPC it wrote for a copy of
 /// Example.laz in EPSG:4326 declares a point, 41 m from the 30 points, of
@@ -657,11 +689,8 @@ fn a_crs_that_is_not_that_of_the_file_is_told() {
             "geotiff_projected",
             Some("vertical EPSG:5703, which"),
         ),
-        (
-            &v_none,
-            "geotiff_projected",
-            Some("a vertical part without code, which"),
-        ),
+        // The "unknown" part that PDAL makes for a file without one.
+        (&v_none, "geotiff_projected", None),
         // A file that says nothing contradicts nothing.
         (&utm, "none", None),
     ] {
@@ -903,6 +932,8 @@ fn hrefs_are_resolved_against_the_vpc() {
         "file:///secret/a.laz",
         "secret\u{1b}[2Ja.laz",
         "secret\na.laz",
+        "secret\u{202e}zal.a",
+        "secret\u{2066}a.laz",
         &format!("secret{}", "a".repeat(MAX_HREF)),
         "./ept/ept.json",
     ] {
@@ -975,6 +1006,46 @@ fn a_file_that_two_features_name_is_refused() {
     let other = "https://h.example/a.laz?sig=other";
     let features = ["a.laz", url, other].map(|h| feature(h, json!({})));
     assert_eq!(catalog(&features).sources().len(), 3);
+}
+
+/// Of assets of one name the last counts, however it is escaped, its role
+/// included.
+#[test]
+fn the_last_asset_of_a_name_counts() {
+    let data = |href: &str| format!(r#"{{"href":"{href}","roles":["data"]}}"#);
+    let plain = |href: &str| format!(r#"{{"href":"{href}"}}"#);
+    for (assets, expected) in [
+        (format!(r#""b":{},"b":{}"#, data("x"), plain("y")), "y"),
+        (format!(r#""b":{},"b":{}"#, data("x"), data("y")), "y"),
+        (
+            format!(r#""b":{},"\u0062":{}"#, plain("x"), plain("y")),
+            "y",
+        ),
+        (
+            format!(
+                r#""b":{},"\u0062":{},"c":{}"#,
+                data("x"),
+                plain("y"),
+                data("z")
+            ),
+            "z",
+        ),
+        (
+            format!(r#""data":{},"data":{}"#, data("x"), plain("y")),
+            "y",
+        ),
+    ] {
+        let mut f = feature("x", json!({}));
+        f["assets"] = "ASSETS".into();
+        let text = collection(&[f]).to_string();
+        let text = text.replace("\"ASSETS\"", &format!("{{{assets}}}"));
+        let dir = Scratch::new();
+        for name in ["x", "y", "z"] {
+            dir.write(name, "");
+        }
+        let c = build(&[dir.write("a.vpc", text)]).unwrap();
+        assert_eq!(names(&c), [expected], "{assets}");
+    }
 }
 
 /// lasR takes the first asset by name, here the overview.
@@ -1078,7 +1149,7 @@ fn files_that_are_no_vpc() {
     assert_eq!(build(&[marked]).unwrap().point_count(), 10);
 }
 
-/// D75: a WKT longer than an ordinary record of a LAS file can hold is kept
+/// D75: a WKT longer than those that are parsed is kept
 /// as text, not parsed, and told.
 #[test]
 fn a_wkt_too_long_to_be_parsed_is_kept_and_told() {
@@ -1090,9 +1161,9 @@ fn a_wkt_too_long_to_be_parsed_is_kept_and_told() {
         )
     };
     for (length, code) in [
-        (MAX_WKT, Some(3005)),
-        (MAX_WKT + 1, None),
-        (5 * MAX_WKT, None),
+        (MAX_PARSED_WKT, Some(3005)),
+        (MAX_PARSED_WKT + 1, None),
+        (5 * MAX_PARSED_WKT, None),
     ] {
         let c = catalog(&[feature(
             "a.laz",

@@ -118,10 +118,20 @@ def clouds() -> dict:
         '"properties":{"pc:count":1e3,"proj:bbox":[0,0,-1.5,1,1,2e0]}}',
         '{"type":"Feature","stac_version":"1.0.0","assets":{"o":{"href":"o"},'
         '"data":{"href":"d"}},"properties":{"pc:count":0,"proj:bbox":[1,0]}}',
+        # Assets of one name: the last counts, with or without the role.
+        '{"type":"Feature","stac_version":"1.0","assets":{"b":{"href":"x",'
+        '"roles":["data"]},"\\u0062":{"href":"y"},"c":{"href":"z","roles":'
+        '["data"]}},"properties":{"pc:count":1,"proj:code":"EPSG:26917+5703"}}',
         '{"type":"Feature","stac_version":"1.0.0","assets":{"data":{"href":'
         '"d"}},"properties":{"datetime":7}}',
     ]
+    # On its own, as the review found that it made the parser and the target
+    # disagree.
+    same_name = ('{"type":"Feature","stac_version":"1.0","assets":{"b":{"href":'
+                 '"x","roles":["data"]},"b":{"href":"y"}},"properties":'
+                 '{"pc:count":1,"proj:bbox":[0,0,1,1]}}')
     return {
+        "vpc_same_name.vpc": vpc([same_name]),
         "vpc_forms.vpc": vpc(forms),
         "vpc_values_64k.vpc": vpc([feature(',"x":[' + "0," * 40000 + "0]")]),
         "vpc_wkt_200k.vpc": vpc(

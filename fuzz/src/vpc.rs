@@ -19,9 +19,9 @@
 
 use std::fmt::Write as _;
 
-use lasr_core::crs::{Crs, CrsSource};
+use lasr_core::crs::{Crs, CrsSource, MAX_PARSED_WKT};
 use lasr_io::Location;
-use lasr_io::catalog::vpc::{self, MAX_HREF, MAX_WKT, Vpc, VpcItem};
+use lasr_io::catalog::vpc::{self, MAX_HREF, Vpc, VpcItem};
 use serde_json::Value;
 
 use super::budget::{Budget, Meter};
@@ -44,7 +44,7 @@ const PER_WKT_BYTE: usize = 100;
 fn parsing(data: &[u8]) -> Budget {
     Budget {
         per_byte: PER_BYTE,
-        fixed: (64 << 10) + PER_WKT_BYTE * longest_string(data).min(MAX_WKT),
+        fixed: (64 << 10) + PER_WKT_BYTE * longest_string(data).min(MAX_PARSED_WKT),
     }
 }
 
@@ -155,15 +155,22 @@ fn compare(vpc: &Vpc, data: &[u8]) {
 fn check(item: &VpcItem, feature: &Value) {
     let properties = &feature["properties"];
     let assets = feature["assets"].as_object().expect("assets");
-    let hrefs = || {
-        let assets = assets.iter();
-        assets.filter_map(|(name, asset)| Some((name.as_str(), asset["href"].as_str()?.trim())))
+    let href = |asset: &Value| asset["href"].as_str().map(|href| href.trim().to_owned());
+    let has_role = |asset: &&Value| {
+        let roles = asset["roles"].as_array();
+        roles.is_some_and(|roles| roles.iter().any(|role| role == "data"))
     };
-    let named = hrefs().find(|(name, _)| *name == "data");
-    match named {
-        Some((_, href)) => assert_eq!(item.href, href, "the asset named data"),
-        None => assert!(hrefs().any(|(_, href)| href == item.href), "an href"),
-    }
+    // The assets of a tree are in the order of their names.
+    let expected = assets
+        .get("data")
+        .filter(|asset| !asset.is_null())
+        .or_else(|| assets.values().find(has_role))
+        .or_else(|| assets.values().next().filter(|_| assets.len() == 1));
+    assert_eq!(
+        Some(&item.href),
+        expected.and_then(href).as_ref(),
+        "the asset"
+    );
     assert!(!item.href.is_empty() && item.href.len() <= MAX_HREF);
     assert!(!item.href.contains(char::is_control), "{:?}", item.href);
 
@@ -197,7 +204,8 @@ fn check(item: &VpcItem, feature: &Value) {
         assert_eq!(crs.map(Crs::source), Some(&kept), "the WKT");
         let info = crs.map(Crs::info);
         assert!(
-            wkt.len() <= MAX_WKT || info.is_some_and(|i| i.kind.is_none() && i.code.is_none()),
+            wkt.len() <= MAX_PARSED_WKT
+                || info.is_some_and(|i| i.kind.is_none() && i.code.is_none()),
             "a WKT of {} bytes was parsed",
             wkt.len()
         );

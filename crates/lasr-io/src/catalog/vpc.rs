@@ -12,22 +12,15 @@
 //! What lasR does is read in `FileCollection::read_vpc`
 //! (`src/LASRcore/FileCollection.cpp` at `c16f7aa9`).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use lasr_core::crs::{Crs, CrsInfo, CrsSource};
+use lasr_core::crs::{Crs, CrsInfo, CrsSource, MAX_PARSED_WKT};
 use lasr_core::grid::BoundingBox;
 
 use super::json::Json;
 use crate::location::Location;
 use crate::warning::{Collector, Warning, WarningKind};
-
-/// The longest `proj:wkt2` that is parsed, in bytes: what a variable-length
-/// record of a LAS file can hold. Real ones take a few kilobytes. Extracting
-/// the codes of a WKT takes memory in proportion to its length, some 60 times
-/// it, so that a WKT as long as the file would cost 60 times the file
-/// (EN-42). A longer one is kept as text, with a warning (D75).
-pub const MAX_WKT: usize = u16::MAX as usize;
 
 /// The longest `href` read, in bytes: twice the longest path of Linux, and
 /// what web servers take of a URL. A message that names the file shows it.
@@ -170,7 +163,7 @@ fn item<'a>(
         None => (None, None),
     };
     let epsg = epsg.map(epsg_code).transpose()?.flatten();
-    let read = code.map(authority_code).transpose()?.flatten();
+    let read = code.and_then(authority_code);
     let crs = crs(wkt, epsg, read, number, known, warnings)?;
     if crs.is_none() {
         // The CRS is then that of the file, once it is opened (IO-47).
@@ -204,18 +197,20 @@ fn is_stac_1(version: &str) -> bool {
 /// The href of the point cloud file among the assets of a feature: that of
 /// the asset named `data`; else of the first, by name, whose roles hold
 /// `data`; else of the only asset. lasR takes the first by name, which may be
-/// an overview or a thumbnail.
+/// an overview or a thumbnail. Of assets of one name the last counts, as for
+/// every member ([`Json::members`]).
 fn href(assets: Json<'_>) -> Result<String, &'static str> {
     let mut named = None;
-    let mut with_role: Option<(String, Json<'_>)> = None;
-    let mut only = None;
-    let mut count = 0u64;
+    // Those with the role alone, so that what is held is bounded by the text.
+    let mut with_role: BTreeMap<String, Json<'_>> = BTreeMap::new();
+    let mut only: Option<(Json<'_>, Json<'_>)> = None;
+    let mut several = false;
     for (key, asset) in assets
         .all_members()
         .ok_or("its 'assets' is not an object")?
     {
-        count += 1;
-        only = Some(asset);
+        several |= only.is_some_and(|(first, _)| first != key && first.text() != key.text());
+        only = Some((key, asset));
         if key.is_text("data") {
             named = Some(asset);
             continue;
@@ -225,15 +220,14 @@ fn href(assets: Json<'_>) -> Result<String, &'static str> {
             .and_then(|[roles]| roles?.elements())
             .is_some_and(|mut roles| roles.any(|r| r.is_text("data")));
         if is_data {
-            let key = key.text().unwrap_or_default();
-            if with_role.as_ref().is_none_or(|(first, _)| key < *first) {
-                with_role = Some((key, asset));
-            }
+            with_role.insert(key.text().unwrap_or_default(), asset);
+        } else if !with_role.is_empty() {
+            with_role.remove(&key.text().unwrap_or_default());
         }
     }
     let asset = named
-        .or(with_role.map(|(_, asset)| asset))
-        .or(only.filter(|_| count == 1))
+        .or(with_role.pop_first().map(|(_, asset)| asset))
+        .or(only.filter(|_| !several).map(|(_, asset)| asset))
         .ok_or("none of its 'assets' is named 'data' or has the role 'data'")?;
     let href = asset
         .members(["href"])
@@ -247,10 +241,19 @@ fn href(assets: Json<'_>) -> Result<String, &'static str> {
         return Err("its 'href' is longer than 8192 bytes");
     }
     // They would act on the terminal that shows a message.
-    if href.contains(char::is_control) {
+    if href.contains(|c: char| c.is_control() || is_bidi_control(c)) {
         return Err("its 'href' holds a control character");
     }
     Ok(href.to_owned())
+}
+
+/// Whether a character changes the direction in which those around it are
+/// shown (Unicode, `Bidi_Control`): a name can pass for another with it.
+fn is_bidi_control(c: char) -> bool {
+    matches!(
+        c,
+        '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+    )
 }
 
 /// The horizontal and the vertical bounds of a `proj:bbox` of 4 or 6 numbers.
@@ -304,7 +307,7 @@ fn crs<'a>(
                     return Ok(None);
                 }
                 Crs::from_codes(used, None)
-            } else if text.len() > MAX_WKT {
+            } else if text.len() > MAX_PARSED_WKT {
                 Crs::from_unparsed_wkt(text)
             } else {
                 Crs::from_wkt(text)
@@ -315,7 +318,7 @@ fn crs<'a>(
         }
     };
     let form = match crs.source() {
-        CrsSource::Wkt(text) if text.len() > MAX_WKT => {
+        CrsSource::Wkt(text) if text.len() > MAX_PARSED_WKT => {
             let length = text.len() as u64;
             warnings.push(WarningKind::VpcWktNotParsed { feature, length });
             return Ok(Some(crs));
@@ -349,17 +352,16 @@ fn epsg_code(value: Json<'_>) -> Result<Option<u32>, &'static str> {
     Ok(Some(code).filter(|&code| code != 0 && code != 32767))
 }
 
-/// The code of a `proj:code`, `EPSG:3005`, by the rules of [`epsg_code`];
-/// none for a code of another authority, which is no code to lasr-rs (D27).
-fn authority_code(value: Json<'_>) -> Result<Option<u32>, &'static str> {
-    const NOT_A_CODE: &str = "its 'proj:code' is not a code of an authority, such as EPSG:3005";
-    let text = value.text().ok_or(NOT_A_CODE)?;
-    let (authority, code) = text.split_once(':').ok_or(NOT_A_CODE)?;
-    if !authority.trim().eq_ignore_ascii_case("EPSG") {
-        return Ok(None);
-    }
-    let code: u32 = code.trim().parse().map_err(|_| NOT_A_CODE)?;
-    Ok(Some(code).filter(|&code| code != 0 && code != 32767))
+/// The code of a `proj:code`, `EPSG:3005`, by the rules of [`epsg_code`].
+/// Whatever else is there is not read, and is no fault of the file: a code of
+/// another authority, which is no code to lasr-rs (D27), or a text that is
+/// none, such as the `EPSG:26917+5703` in which PROJ writes two.
+fn authority_code(value: Json<'_>) -> Option<u32> {
+    let text = value.text()?;
+    let (authority, code) = text.split_once(':')?;
+    let code = code.trim().parse().ok()?;
+    let epsg = authority.trim().eq_ignore_ascii_case("EPSG");
+    (epsg && code != 0 && code != 32767).then_some(code)
 }
 
 /// Whether a code can be the code of the CRS that `info` describes: the code

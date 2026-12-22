@@ -204,3 +204,21 @@ fn has_lax(path: &Path) -> bool {
             .and_then(|file| file.read(0..4))
             .is_ok_and(|start| start == b"LASX")
 }
+
+#[cfg(all(test, unix, not(miri)))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::MetadataExt;
+
+    /// Two devices may each have a file of one number: both count.
+    #[test]
+    fn a_file_is_its_device_and_its_number() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let metadata = std::fs::metadata(&path).unwrap();
+        assert_ne!(metadata.dev(), 0);
+        assert_eq!(
+            identity(&Location::Local(path)).unwrap(),
+            Identity::Node(metadata.dev(), metadata.ino())
+        );
+    }
+}

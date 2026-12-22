@@ -34,6 +34,11 @@ pub const GEO_DOUBLE_PARAMS: u16 = 34736;
 /// Record ID of the GeoTIFF ASCII parameters (`GeoAsciiParamsTag`).
 pub const GEO_ASCII_PARAMS: u16 = 34737;
 
+/// The longest WKT that is parsed, in bytes, as in GDAL (D75): parsing takes
+/// memory in proportion to the text, up to some 60 times it. A longer one is
+/// kept as text ([`Crs::from_unparsed_wkt`]).
+pub const MAX_PARSED_WKT: usize = 100_000;
+
 /// The kind of a CRS or of one of its parts (DM-36, DM-40). The spec's
 /// "other" is [`Geocentric`](Self::Geocentric), [`Vertical`](Self::Vertical)
 /// or [`Other`](Self::Other).

@@ -189,7 +189,7 @@ pub enum WarningKind {
         feature: u64,
     },
     /// The `proj:wkt2` of a feature of a VPC is longer than
-    /// [`MAX_WKT`](crate::catalog::vpc::MAX_WKT): it is kept as text and not
+    /// [`MAX_PARSED_WKT`](lasr_core::crs::MAX_PARSED_WKT): it is kept as text and not
     /// parsed (D75).
     VpcWktNotParsed {
         /// The feature, counted from 1.
@@ -202,8 +202,8 @@ pub enum WarningKind {
     VpcCrsNotRead {
         /// The feature, counted from 1.
         feature: u64,
-        /// The form: `proj:projjson`, or `proj:code` with the code of another
-        /// authority than EPSG.
+        /// The form: `proj:projjson`, or a `proj:code` that is not one code of
+        /// EPSG.
         form: &'static str,
     },
     /// The header of a file counts another number of points than the VPC
@@ -514,7 +514,7 @@ impl fmt::Display for Warning {
                 f,
                 "the proj:wkt2 of feature {feature} is {length} bytes long, more than the {} \
                  that are parsed; it is kept as text, and no EPSG code is read from it",
-                crate::catalog::vpc::MAX_WKT
+                lasr_core::crs::MAX_PARSED_WKT
             ),
             WarningKind::VpcCrsNotRead { feature, form } => write!(
                 f,

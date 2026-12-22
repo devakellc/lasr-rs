@@ -555,8 +555,9 @@ impl CatalogSource {
 
 /// Whether two CRS cannot be one: their horizontal codes differ, or, where
 /// one has none, the kinds or the linear units of their horizontal parts; or
-/// their vertical codes do, or one alone has a vertical part. What one of
-/// them does not say contradicts nothing.
+/// their vertical codes do, or one has a vertical code and the other no
+/// vertical part. What one of them does not say contradicts nothing: PDAL
+/// gives a CRS an "unknown" vertical part, without a code.
 fn contradict(a: &CrsInfo, b: &CrsInfo) -> bool {
     if a.kind.is_none() || b.kind.is_none() {
         return false;
@@ -571,9 +572,13 @@ fn contradict(a: &CrsInfo, b: &CrsInfo) -> bool {
             // that writers give one unit, by less than 1e-9.
             || units.is_some_and(|(a, b)| (a.factor / b.factor - 1.0).abs() > 1e-7)
     };
-    let vertical = a.vertical.zip(b.vertical);
-    let has_vertical = |i: &CrsInfo| matches!(i.kind, Some(CrsKind::Compound | CrsKind::Vertical));
-    horizontal || vertical.is_some_and(|(a, b)| a != b) || has_vertical(a) != has_vertical(b)
+    // Whether the vertical code of one stands against the other.
+    let against = |one: &CrsInfo, other: &CrsInfo| {
+        one.vertical.is_some()
+            && one.vertical != other.vertical
+            && (other.vertical.is_some() || other.kind != Some(CrsKind::Compound))
+    };
+    horizontal || against(a, b) || against(b, a)
 }
 
 /// A CRS in a few words, for a message: `EPSG:26917 with the vertical

@@ -1143,7 +1143,9 @@ proxy; and URLs with their query string at the trace level of its logs
   `/` (for a local path, any absolute path is itself), else from the
   directory of the base. In a local path a `..` is kept and left to the file
   system, as lasR leaves it: the parent of a directory reached through a link
-  is that of its target. A URL keeps the query string of its base when the
+  is that of its target. A directory on the way that does not exist makes the
+  file one that does not exist, where lasR drops `nosuch/..` and reads it. A
+  URL keeps the query string of its base when the
   reference, being neither a full URL nor `//host`, brings none (IO-3); a
   reference with a query string replaces it, never added to it. Names are
   derived from the path, without the query string.
@@ -1200,12 +1202,14 @@ proxy; and URLs with their query string at the trace level of its logs
   - A property that is absent or `null` is not supplied; one that is there
     with a value of another type is an error, which gives the number of the
     feature and quotes nothing of the file, whose hrefs may be signed (IO-4).
+  - Of members of one name in a JSON object the last counts, as in lasR.
   - The file is the `href` of the asset named `data`, else of the first asset
     by name whose roles hold `data`, else of the only asset (V101), resolved
     as IO-41 says. It is a location of IO-2 or a path, not a URI: `%20` is
     three characters of a name, and a `file://` URL is refused as IO-2
     refuses it (OQ-54). An `ept.json`, an `href` longer than 8,192 bytes and
-    one that holds a control character are refused.
+    one that holds a control character, those of the direction of text
+    included, are refused.
   - The bounds are `proj:bbox`, of 4 or 6 numbers, checked as IO-44 says; the
     `bbox` of the feature, in WGS 84, is not used. The box of a feature that
     counts 0 points is not looked at.
@@ -1217,11 +1221,15 @@ proxy; and URLs with their query string at the trace level of its logs
     file's. A code that is neither the code of the WKT, nor that of its
     horizontal part, nor a compound code of that part, or for a WKT without
     code a code of another kind, gives a warning, and so do two codes that
-    differ. `proj:projjson`, and a `proj:code` of another authority, are not
-    read: a warning says so when no other form is there.
-  - A `proj:wkt2` longer than the 65,535 bytes of a LAS record is kept as
-    text and not parsed, with a warning (D75): the CRS has its text and no
-    code, kind or unit.
+    differ. `proj:projjson` is not read, nor is a `proj:code` that is not
+    `EPSG:` and one whole number: the code of another authority, the
+    `EPSG:26917+5703` in which PROJ writes a horizontal and a vertical code,
+    any other text or value. It is no error, unlike a value without meaning in
+    the other properties: a warning says so when no other form is there, and
+    the CRS is then the file's.
+  - A `proj:wkt2` longer than the longest WKT that is parsed (D75) is kept as
+    text and not parsed, with a warning: the CRS has its text and no code,
+    kind or unit.
   - What a VPC costs in memory is bounded by its size (EN-42), and by the
     length of the path of its directory, which each local source holds once:
     what is not read is never stored, a WKT is parsed only up to the length
@@ -1246,8 +1254,10 @@ proxy; and URLs with their query string at the trace level of its logs
     asked in OQ-53;
   - its CRS cannot be the one declared: the horizontal codes differ, or, when
     one is missing, the kinds or the linear units; the vertical codes differ;
-    or one alone has a vertical part, which lasR's `write_vpc` drops for a
-    file of GeoTIFF keys.
+    or one has a vertical code and the other no vertical part, which lasR's
+    `write_vpc` drops for a file of GeoTIFF keys. A vertical part without a
+    code contradicts nothing: PDAL writes an "unknown" one for a file that has
+    none.
 
   A `.lax` file counts as an index when it is a regular file that starts as
   one does. A catalog gives at most 4 warnings of a kind over all its sources,
@@ -2169,7 +2179,7 @@ v0.23 did not change how lasR reads EPT tiles.
   - 10 `n` to resolve the locations of its files, give its warnings, or print
     them or a fault;
   - 10 `n` plus 100 bytes for each byte of the longest string of the input,
-    up to 65,535, to parse it: a WKT may cost what one of a LAS file does, but
+    up to the longest WKT that is parsed (D75), to parse it: a WKT may cost what one of a LAS file does, but
     a tree of all the values of the text, 16 to 50 times it, is a finding.
 
   An input is at most 256 KiB long, four times what the reader asks for at
