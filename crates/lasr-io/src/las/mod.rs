@@ -23,7 +23,7 @@
 //! LASzip and lasR, whose sources each module names; the differences are
 //! proposals of section 12 of the specification.
 
-mod coordinates;
+pub(crate) mod coordinates;
 mod extra_bytes;
 mod file;
 mod format;
@@ -39,7 +39,7 @@ pub use extra_bytes::MAX_ZERO_ATTRIBUTES;
 pub use file::{HEADER_READ, LasFile, Selected, Selection};
 pub use format::PointFormat;
 pub use header::{Las14Fields, LasHeader, PointCounts, ResolvedCount};
-pub use lax::{Candidates, LaxFault, LaxIndex, THRESHOLD};
+pub use lax::{CandidateRead, Candidates, LaxFault, LaxIndex, MAX_READ, THRESHOLD};
 pub use laz::Unit;
 pub use region::Region;
 pub use writer::{LasContent, LasOptions, LasPlan, LasWriter, Piece, RUN_POINTS, Run, Written};

@@ -215,7 +215,7 @@ counts that match lasR and PDAL. `lasr info` works.
 | P1-7 | COPC reader | IO-32 to IO-36 | The format 6 dataset read as COPC equals its LAS twin as a multiset. A bounded query fetches only the nodes that touch it, checked with the counters. The depth limit works on a COPC file of at least three depths, added with this package because the one PDAL made has two. A fuzz target for the hierarchy exists Corpus cases: `summarise_copc`, `summarise_copc_chunks`, `reader_copc_depth` (lasR reads the 2,914 points of the root node at depth 0), `write_las_copc_query` (the 384 points of the disc). Built on the branch `p1-7-copc-reader` (`lasr_io::copc`), it meets: the dataset equals its LAS twin as a multiset of whole points in the files of PDAL, of lasR's writer and of this repository, and so do files of formats 7 and 8; a new step of the reference tooling, `run.sh copc`, in the nightly job, makes COPC files, one of five depths with pages below pages and an empty node among them, and records what lasR and PDAL read of them under more than a hundred queries (`tests/golden/copc`), which the reader gives but where the tools lose points (V114), and every query gives what the whole file, decoded and tested, gives; a corner of the file of five depths takes, on the test server, one request for the first 64 KiB, three for the whole hierarchy, which the first query of a file reads and checks (4,928 bytes, D83), and four for its 7 nodes of 149 (2,296 bytes), and nothing else, by the counters and by what the server saw; the depth limit gives lasR's counts at each depth; the fuzz target `copc_read` (`fuzz/src/copc.rs`); and the four corpus cases with `summarise_copc_buffer`, at the level of the reader: counts, classes, returns and the CRS of `summarise`, the count and largest Z of each chunk, and the points of `write_las` in its order. Left: the areas, densities, histograms and written files of these cases, which are the engine's (P2a), and what a damaged hierarchy means for a local and a remote file (D84, P2a-3). After the first review (2026-12-22): nodes are selected for the scale that their points are read into (DM-23), and D83 to D86 are built |
 | P1-8 | EPT reader | IO-37 to IO-42 | `ept-test-multi` gives its 73,403 points: lasR's `summarise` counts 73,396, leaving the 7 points outside `boundsConforming` as buffer points, and its `write_las` writes 73,403 (V28, `summarise_ept`, `write_las_ept_whole`). On the synthetic EPT, depth 1 reads the nodes of pages reached through −1: 155 points, where lasR reads 102 (V33, `reader_ept_depth`). The conforming fixture equals its LAS twin and PDAL's count. Schema, point format, scale and offset come from the probe tile, chosen as IO-38 says (D21, V60); the CRS follows DM-35 (`srs.wkt` of the synthetic EPT). On a copy of the synthetic EPT (`tests/data/synthetic/pdrf6/ept`, whose root page points to `1-1-0-0` with −1), read locally and through the local test server: a missing tile and a missing page `1-1-0-0` fail the run, and with the option to allow missing units they are skipped and listed in the report, the tile with its point count and the page with its key and a null count; a missing root page fails the run, with the option or without it (IO-17). A query string on the `ept.json` URL reaches every request. Fuzz targets for `ept.json` and hierarchy files exist |
 | P1-9 | Catalog: files, directories, EPT, VPC reading, parallel headers, order, checks | IO-43 to IO-47, DM-39 | The `bcts` folder and `bcts.vpc` give the same bounds and counts, the same index flags where both sides have them (`bcts.vpc` has no `index:indexed`), and the same CRS codes: 3005 and the vertical 5713 (lasR reports EPSG 3005 alone for the files, V22, and the VPC's compound WKT with code 0: `summarise_bcts`, `summarise_bcts_vpc`, `summarise_bcts_directory`). Order follows IO-43. A file with zero points is left out with a warning. A thousand simulated remote files whose records fit in 64 KiB are catalogued with one request each, within the concurrency limit. A fuzz target for VPC exists. Delivered in two pull requests. The first half, sources of the local file system (`lasr_io::catalog`), meets: `bcts.vpc` against `summarise_bcts_vpc` (count, area of the boxes, WKT, codes 3005 and 5713), in a test that opens no tile; the `bcts` files, directory and VPC against each other and the golden files (bounds equal in X and Y, counts, index LAX once the VPC's files are opened, codes 3005 and 5713), in a test ignored by default that needs the data directory; the order of IO-43; mixed inputs, zero points, unreadable sources and one file reached twice (D70 to D73); the warnings of DM-39 and of a VPC that its files contradict; the VPC parser, a function of bytes, with its fuzz target `vpc_parse`, and tests on files cut at every byte, 60,000 mutations and texts made to cost memory. The second half meets the rest: headers read in parallel through the I/O scheduler, the thousand simulated remote files, remote inputs and EPT. The headers of remote files (IO-45) wait for P1-5c: many small reads are what the rule of the limit is slowest at (OQ-38) |
-| P1-10 | LAX reader | IO-48 | For the `bcts` and benchmark tiles the intervals selected for a set of boxes equal those LASlib selects, computed in the image; a bounded read decodes only those intervals. A fuzz target exists. Delivered in two halves. The first, the reader (`lasr_io::las::LaxIndex`), meets: for 793 regions of 13 files, the four `bcts` tiles and the four benchmark tiles among them, boxes, buffer strips and circles grown as lasR grows them, the intervals equal those LASlib selects, in its order (`tests/golden/lax`, a new step of the reference tooling, `run.sh lax`, in the nightly job without the benchmark tiles); lasR writes the indexes of the benchmark tiles in that step, and they are committed (352 KB), so that the comparison is a tier 1 test. The read of an uncompressed file through an index (`LasFile::lax_index`, `LaxIndex::candidates`, `LasFile::read_candidates`) reads the bytes of the selected records and no other, and gives the points of the whole file filtered by position, on 6,000 regions of 150 files made at random, on `Example.las`, on a file whose header box is stale and, in the data directory, on `Megaplot.las`, `MixedConifer.las` and `Topography.las`, with the counts LASlib gives. An index that is damaged or does not fit its file is not used, with a warning (D55, V86). Truncations at every offset, fields that lie and 20,000 mutations are tests, and one bounds the address space that an index makes its reader reserve. The fuzz target `lax` parses, checks and asks an index, with budgets of memory of its own (QR-8). A LAZ file reads through its index too, a chunk decoded again for each interval it holds. The second half groups the intervals by the units of P1-3 |
+| P1-10 | LAX reader | IO-48 | For the `bcts` and benchmark tiles the intervals selected for a set of boxes equal those LASlib selects, computed in the image; a bounded read decodes only those intervals. A fuzz target exists. Delivered in two halves. The first, the reader (`lasr_io::las::LaxIndex`), meets: for 793 regions of 13 files, the four `bcts` tiles and the four benchmark tiles among them, boxes, buffer strips and circles grown as lasR grows them, the intervals equal those LASlib selects, in its order (`tests/golden/lax`, a new step of the reference tooling, `run.sh lax`, in the nightly job without the benchmark tiles); lasR writes the indexes of the benchmark tiles in that step, and they are committed (352 KB), so that the comparison is a tier 1 test. The read of an uncompressed file through an index (`LasFile::lax_index`, `LaxIndex::candidates`, `LasFile::read_candidates`) reads the bytes of the selected records and no other, and gives the points of the whole file filtered by position, on 6,000 regions of 150 files made at random, on `Example.las`, on a file whose header box is stale and, in the data directory, on `Megaplot.las`, `MixedConifer.las` and `Topography.las`, with the counts LASlib gives. An index that is damaged or does not fit its file is not used, with a warning (D55, V86). Truncations at every offset, fields that lie and 20,000 mutations are tests, and one bounds the address space that an index makes its reader reserve. The fuzz target `lax` parses, checks and asks an index, with budgets of memory of its own (QR-8). The second half reads LAZ files with each chunk fetched and decoded once: `LasFile::candidate_reads` groups the intervals of a query by the units of P1-3, one read for each, and `LasFile::read_candidates` gives its points. On LAZ files of every point format, of the encoders of laszip and PDAL, in fixed, variable and no chunks, a query reads the bytes of each chunk that holds a candidate once and no other, and gives the points of the whole file filtered by position; so do the `bcts` tiles, with the counts LASlib gives, in the data directory. Read into another scale (DM-14), 6,400 regions of 160 files give the points of the whole file read into that scale and filtered (DM-23, V87) |
 | P1-11 | `lasr info`, `lasr version` and a reader-level benchmark harness | CL-3, CL-4, QR-1, QR-2 | `lasr info --json` gives the fields of CL-4 for every fixture; its golden files are this project's own, reviewed when committed, and their counts, bounds, scales and offsets agree with `pdal info` in the image. `lasr version` prints what CL-3 says. QR-1 and QR-2 are measured with the harness and recorded. Delivered in two pull requests. The first half (branch `p1-11a-info`) meets: `lasr version`, whose commit is that of the golden files (`version_names_the_program_and_the_reference`); `lasr info`, with and without `--json`, for LAS, LAZ and COPC files, directories and VPC files, with the exit statuses of CL-1 and the streams of CL-2 (D101, D102), each file opened once; a golden file for each of the 86 fixtures of `tests/data` that can be opened, for two directories, and for the nine sources of the data directory (`tests/golden/info`), and a test that names the seven that are refused, each with the reason and a part of its message, and fails on a file of `tests/data` that is in no list (`every_fixture_has_a_golden_file_or_a_reason`); `run.sh info`, in the nightly job, in which the kind, version, point format, count, bounds, scales, offsets, records, EPSG codes and unit name of the files of these golden files agree with `pdal info`, bounds to the 10 digits PDAL prints and to the bit with the header, read apart; the harness, `crates/lasr-io/examples/readers`, whose modes, threads, batches and checks a test runs on small fixtures (`tests/readers_harness.rs`), and `tools/bench/readers.sh`, which runs it beside lasR as P1-0 did, tried on small files only. A VPC whose hrefs are URLs is read already, each file with one request (`the_remote_files_of_a_vpc_are_read_once`). The second half meets the rest: EPT sources, remote inputs and headers read in parallel, the report on the readable sources beside those that cannot be read (D104), and the recorded figures of QR-1 and QR-2 |
 
 Open questions that block phase 1 packages:
@@ -379,7 +379,7 @@ What P1-3 leaves to the packages that build on it:
   DM-14, one per source.
 - P1-10. `LasFile::read` of an interval decodes the chunks that hold it
   from their first point; many intervals within one chunk decode it many
-  times, so LAX intervals should be grouped by unit.
+  times, so LAX intervals are grouped by unit (`LasFile::candidate_reads`).
 - The engine. `LasFile::units` lists the units from the chunk table alone,
   for batches made the same on every machine (EN-40); any number of
   threads read one file at once, each read decoding on its own thread.
@@ -422,10 +422,6 @@ What P1-7 leaves to the packages that build on it:
   and the closed test of a node against a region serve EPT as well. An EPT
   node needs the slack of IO-34 for the same reasons, and the rule of DM-23:
   the scale of the chunk, not of the dataset, says how far a point can move.
-- P1-10, second half. The intervals of a LAX index must be chosen by the rule
-  of DM-23 too: its cells are tested in the coordinates of the file, and the
-  points are tested after they are read into the scale of the chunk. COPC
-  queries take the `Region` of the LAX reader, with a closed test of its own.
 - P2a-3, whole files. The planner chooses files by their declared box, which
   the rule of DM-23 concerns as well: a point on the edge of the box can be
   rounded into a chunk that the box does not touch.
@@ -536,27 +532,34 @@ What P1-5 part 2 leaves to the packages that build on it:
   no read failed (simulated). Whether that asks for a limit per host is for
   the owner, on what the second host shows.
 
-What the first half of P1-10 leaves to the packages that build on it:
+What P1-10 leaves to the packages that build on it:
 
-- The second half of P1-10. `LasFile::read_candidates` calls
-  `LasFile::read`, so it reads LAZ files since P1-3, with the points that
-  decoding the whole file gives (`Example.laz` and the `bcts` tiles); but one
-  call per interval decodes a chunk again, from its first point, for each
-  interval it holds: 1.5 to 1.9 times the points that decoding each chunk
-  once would on the `bcts` tiles (IO-48), and the whole file each time when
-  it is one sequential unit. The intervals of `Candidates::intervals` are
-  sorted and disjoint: they are to be cut and grouped by the units of the
-  file (`LasFile::units`), each unit decoded once (`LasFile::decode`). Points
-  decoded so need a public way to be checked against the index, which is
-  private now (`Candidates::misplaced`).
 - P2a-3, the planner. It asks each local source for its index once
-  (`LasFile::lax_index`), grows the region by the buffer, reads the parts of
-  the intervals it wants on the threads it wants, and drops by position the
-  points it did not ask for (DM-23). Several queries on one file may select
-  the same records (IO-50). An index that is not used costs a warning and a
-  whole read (D55). OQ-44 says what one found wrong during a read does to
-  the run, and to the chunks that finished through it before. lasR ignores
-  the `.lax` file of a COPC file, whose hierarchy it uses.
+  (`LasFile::lax_index`), prepares the selection of a chunk with the scale of
+  the chunk (`LasFile::select_scaled`), and asks for the candidates of the
+  region grown by the buffer with that selection (`LasFile::candidates`),
+  not `LaxIndex::candidates`, which knows the scale of the file only. The
+  reads of `LasFile::candidate_reads` run on any thread, in any order, and
+  the points that were not asked for are dropped by position (DM-23). When
+  several queries select the same chunk (IO-50), it is decoded once with
+  `LasFile::decode` and checked for each with `LasFile::check_candidates`.
+  An index that is not used costs a warning and a whole read (D55). OQ-44
+  says what one found wrong during a read does to the run, and to the chunks
+  that finished through it before. lasR ignores the `.lax` file of a COPC
+  file, whose hierarchy it uses.
+- P2a-4, the sequential cursor of D44. A file without a usable chunk table is
+  one read for a query, which holds its compressed points and all its
+  candidates (IO-48): the cursor should take the ranges of
+  `CandidateRead::records` and give them in batches, checked with
+  `LasFile::check_candidates` as they come.
+- Every reader that selects units. `las::Region` serves the LAX index and the
+  COPC reader with a test for each: a cell has its west and south edges only
+  and is tested half-open, as LASlib selects (IO-48, V85); a node is closed
+  (IO-34). How far reading moves a point (DM-23) is bounded for each in its own
+  way too: a cell grows by nothing when the coordinates do not change, so that
+  LASlib's intervals are given to the record, and by what the offsets lack of
+  whole steps for a shift, where a node always grows by a stored step and more;
+  only the rounding of the offsets is computed in one place.
 - P1-9, the catalog, says that a source has an index when a `.lax` file
   that starts as one lies beside it (IO-47). Whether it can be used is the
   answer of `LasFile::lax_index`, which reads the whole of it, 200 KB for 60

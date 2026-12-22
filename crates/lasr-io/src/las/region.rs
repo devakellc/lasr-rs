@@ -38,6 +38,18 @@ impl Region {
         }
     }
 
+    /// The largest coordinate of the region along X and along Y, without
+    /// sign: the size of the numbers its test rounds.
+    pub(crate) fn largest(&self) -> [f64; 2] {
+        match *self {
+            Self::Rectangle(b) => [
+                b.xmin().abs().max(b.xmax().abs()),
+                b.ymin().abs().max(b.ymax().abs()),
+            ],
+            Self::Circle { x, y, radius } => [x.abs() + radius.abs(), y.abs() + radius.abs()],
+        }
+    }
+
     /// Whether the region may hold a point of a cell `[xmin, ymin, xmax,
     /// ymax]`, which has the points on its west and south edges and not those
     /// on the others; the edges may be infinite. Whenever

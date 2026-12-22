@@ -26,6 +26,17 @@ fn tolerance(a: f64, b: f64, scale: f64) -> f64 {
     (4.0 * f64::EPSILON * (a.abs() + b.abs()) / scale.abs()).clamp(1e-6, 1e-2)
 }
 
+/// What converting a coordinate can add to it or take from it by rounding in
+/// `f64`, as a part of the largest number met.
+pub(crate) const ROUNDINGS: f64 = 8.0 * f64::EPSILON;
+
+/// The share of the offsets in what converting a coordinate from the scale
+/// and offset `from` to `to` can move it by rounding in `f64`: an offset far
+/// from the points makes it large.
+pub(crate) fn offsets_rounding(from: Scaling, to: Scaling) -> f64 {
+    ROUNDINGS * (from.offset().abs() + to.offset().abs())
+}
+
 /// How the stored coordinates of one axis of a source become those of a
 /// chunk.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -82,6 +93,33 @@ impl Conversion {
     /// otherwise.
     pub(crate) fn is_exact(self) -> bool {
         !matches!(self, Self::Rescale { .. })
+    }
+
+    /// The farthest a coordinate can move when it is converted to the scale
+    /// and offset `to`, those this conversion was made for: `None` when it
+    /// does not change at all, for the same ones; what the offsets lack of a
+    /// whole number of steps for a shift; half a step of `to` otherwise.
+    ///
+    /// A shift that is exact on the stored integers still moves the `f64`
+    /// coordinates, which two offsets round differently: fewer than eight
+    /// roundings, each of a number no larger than the offsets and the
+    /// coordinate together. The share of the offsets is in what this gives;
+    /// that of the coordinate is for the caller to add ([`ROUNDINGS`]).
+    ///
+    /// [`most_moved`](Self::most_moved), which the nodes of a COPC file use,
+    /// is another bound: always larger than 0 for a shift, by a part of a
+    /// step that would take cells here that LASlib does not, and 0 for no
+    /// change, which a cell tells from a move by rounding alone.
+    pub(crate) fn moves(self, to: Scaling) -> Option<f64> {
+        let (from, moved) = match self {
+            Self::Same => return None,
+            Self::Shift { steps, from } => {
+                let lack = from.offset() - to.offset() - steps as f64 * from.scale();
+                (from, lack.abs())
+            }
+            Self::Rescale { from, .. } => (from, to.scale().abs() / 2.0),
+        };
+        Some(moved + offsets_rounding(from, to))
     }
 
     /// The most a coordinate moves when it is converted, but for the rounding
