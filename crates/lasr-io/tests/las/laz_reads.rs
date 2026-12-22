@@ -602,7 +602,8 @@ fn coordinates_are_read_into_the_scale_and_offset_of_a_chunk() {
         let (cloud, _) = read(tiny);
         match cloud.unwrap_err() {
             e @ Error::Coordinate { axis: "Y", .. } => {
-                assert!(e.to_string().contains(name), "{e}")
+                // As the location prints it: a native path (IO-4).
+                assert!(e.to_string().contains(&f.location().to_string()), "{e}")
             }
             e => panic!("{e}"),
         }
