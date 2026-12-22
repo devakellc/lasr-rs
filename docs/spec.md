@@ -141,6 +141,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D103 | A file whose header counts extended records that it does not hold | An error of `lasr info`, exit status 1, with nothing printed of the file. The owner was told of the alternative, to print what could be listed with a warning, from which a script could not tell that the list is short. Answers OQ-71 with option (a) | User, 2026-12-22 |
 | D104 | One file of several that `lasr info` cannot read | The readable sources are printed, every unreadable one is named on standard error, and the exit status is 1; with `--json` the object also lists what could not be read, so that a script that ignores the status still sees it (CL-4). The owner was told that a run fails on the first bad file, as `info` did when built, that one bad file then hides the report on thousands of good ones, and that this needs the catalog to go on past a failure: it is built in the second half of P1-11 | User, 2026-12-22 |
 | D109 | The longest file of each kind that is read whole | `ept.json` 16 MiB, where real ones hold 1 to 3 KB; a page of an EPT hierarchy 32 MiB, about 1.5 million tiles; an EPT tile 64 MiB, a setting, where the largest of 77 seen holds 0.4 MB; a remote `.vpc` 512 MiB, a setting, about 190,000 tiles like those of `bcts`; a local `.vpc` 2 GiB (IO-15, V138). The owner was told that lasR has no maximum; that a server that sends without end filled the memory of the machine in two reviews; that up to 64 tiles can arrive at once; that parsing a VPC of very small entries takes 4.7 times the size of the file in memory; that a file over the limit gives an error that names the limit; and that very large remote catalogs then need the setting raised. This is the set of the reviewer; the author's, 512 MiB for a tile, 128 MiB for a page, 1 GiB and 4 GiB for a remote and a local `.vpc`, was the other. Answers OQ-89 with an option of its own | User, 2026-12-22 |
+| D135 | The metadata kept for a run | At most 256 MiB, a setting (IO-11). Beyond it what was used longest ago is dropped, and fetched again if it is needed, so that a run never fails for it; a reader gives its raw bytes back once it has parsed them, as the catalog does (`forget_metadata`); an object of more than a quarter of the limit is used and not kept. Built with P2a-4, which owns what a run keeps in memory. The owner was told that nothing limits it today, that a server with many large index pages could fill the memory, and that the limit covers only what is kept: bytes arriving at the same moment can still reach about 2 GiB with a hostile server. The other options were no limit for now, and an error when the limit is passed. Answers OQ-93 with option (a) and two refinements of the reviewer | User, 2026-12-22 |
 
 ## 2. Terms
 
@@ -840,17 +841,22 @@ of tiles, 487 of the 1,592 tiles having more than one request
   settings.
 - **IO-11.** Small metadata (headers, COPC hierarchy pages, `ept.json`, EPT
   hierarchy files) is cached in memory for the run. A reader says which
-  reads are metadata; what they read is kept, without limit, so that a
+  reads are metadata; what they read is kept, so that a
   read of bytes inside what was kept makes no request, and a read of the
   same bytes as a request on its way waits for that request; a read of a whole
   object waits for one that takes as many bytes at most (IO-15), and has a
   request of its own beside one that takes another number. A whole object is
   kept once, and nothing beside it. A read of N bytes holds 2 N at its peak,
   what is kept and the copy of the reader, one more for each other reader that
-  waits, and leaves N (measured: 128 and 64 MiB for 64). Nothing bounds the
-  sum, which is as many pages as a server lists (OQ-93). Point data is
-  never kept but by the cache of read units (IO-12). The cache has no
-  bound for EN-23 to reserve: P2a-4 accounts for it.
+  waits, and leaves N (measured: 128 and 64 MiB for 64). What is kept is at
+  most 256 MiB, a setting (D135): beyond it, what was used longest ago is
+  dropped, and fetched again if it is asked for again, so that no run fails for
+  it. An object of more than a quarter of the limit is used and not kept. A
+  reader gives its raw bytes back once it has parsed them, and asks for nothing
+  twice that it gave back. P2a-4 builds this and counts it in what EN-23
+  reserves; until then what is kept has no limit, and is as many pages as a
+  server lists. The limit is one of what is kept, not of what arrives (IO-14).
+  Point data is never kept but by the cache of read units (IO-12).
 - **IO-12.** A read unit that several chunks need is fetched once: its bytes
   are kept until the last chunk that needs it, as the plan knows, has decoded
   it. The bytes so kept are limited (default 256 MiB); beyond the limit the
@@ -898,7 +904,9 @@ of tiles, 487 of the 1,592 tiles having more than one request
   512 MiB by default; a request of point data that would pass it is not issued,
   the workers, which hold connections, never being blocked, except one at a time
   for a batch that holds nothing and has nothing in flight, so that no reader
-  waits for ever on the bytes of another; metadata is never held back. A request
+  waits for ever on the bytes of another; metadata is never held back, by the limit of
+  IO-11 either: with a hostile server up to about 2 GiB of it can arrive at the
+  same moment (D135). A request
   reserves the length of its range, or that of a whole object once an answer
   gave it, never more than is read of the object at most (IO-15), so that a
   length a server claims falsely holds nothing back. A whole object of unknown
@@ -3080,7 +3088,7 @@ they stay cheap:
 | OQ-88 | Bit 3 of the global encoding, "the return numbers were made synthetically", of a source is not kept: `Header` (DM-8) holds the GPS time type alone. Run in the reference image on a copy of `version_1.4.las` with the bit set: lasR drops it too, `las2las` and `laszip` keep it, and PDAL keeps it with `forward=all` and drops it by default; `lasinfo` and PDAL show it without a word. Options: (a) as built and as lasR: 0. (b) Keep it for a file whose points all come from one source, as D16 keeps its GUID, in a version of 1.2 or more, 0 otherwise; `Header` gets a field. (c) Set it when any source has it. Recommendation: (b): the source said it of its points, and they are the same. Answered on 2026-12-22 (D68): (b), with V96 | Answered |
 | OQ-89 | The most bytes of each kind of file that is read whole (IO-15). Without one, an `ept.json` that a server sent without end took 1.5 GB in 0.4 s and went on, and a remote `.vpc` the same until the process was killed (run in two reviews). Proposed: 16 MiB for `ept.json`: the ones seen hold 1 to 3 KB, and this leaves room for a schema of thousands of attributes and any WKT that is parsed (D75). 128 MiB for a hierarchy page: some 6 million nodes, where the largest page seen holds 488, enough for a writer that makes one page of a dataset of 3 · 10¹¹ points at 50,000 a node. 512 MiB for a tile: the largest of 77 seen holds 0.4 MB. 1 GiB for a remote `.vpc`: a feature like those of lasR's `bcts.vpc` takes 2.8 KB, so 200,000 make a file of 567 MB, and 1 GiB holds 370,000. A local `.vpc` file has 4 GiB, built: its length is known, and no server can make it grow. What a longer file means: an `ept.json` or a `.vpc` stops the run; a page or a tile is a unit that cannot be read (IO-17). What the user is told: the file, its length when it is known, and the most; for a `.vpc`, where real catalogs can come near the number, also to download the file, which is then read as a local one, or to raise the setting. Options: (a) these numbers, that of a remote `.vpc` being a setting (`HttpSettings`) and the others fixed, since a file so much longer than any seen is damaged or hostile; (b) every number a setting; (c) one number for all, a setting. Recommendation: (a) The review proposed less, for what it measured: up to 64 objects arrive at once, so the maximum of a tile counts 64 times (IO-14), that of a page as often as a server lists one (OQ-93), and parsing a `.vpc` of the smallest features takes 4.7 times its length. Answered on 2026-12-22 (D109): the numbers of the review | Answered |
 | OQ-90 | `lasr info a.las b.las mistyped.las`: a file given one by one that is missing or cannot be read. D104 was decided for a file of a directory or of a VPC. Options: (a) the same for a file that the command line names: the others are printed, this one is listed as unreadable, exit status 1; a long list of files made by a shell (`tiles/*.las`) then behaves as the directory does, and a mistyped name among several no longer stops the command; (b) it ends the command with nothing printed, as built: a mistake in the command line is seen at once, but `tiles/*.las` with one damaged file hides all the others. The implementer proposed (a), and the reviewer would choose it | P1-11, second half, when D104 is built |
-| OQ-93 | A bound of the metadata kept for the run (IO-11). It is kept without limit, and what is kept is what servers list and callers open: the pages of an EPT or a COPC hierarchy, as many as the hierarchy names, of 32 MiB each at most (D109; measured in the review: 32 pages of 16 MiB leave 546 MiB), and the first 64 KiB of each remote file of a catalog, 625 MiB for 10,000 files. Metadata on its way is not bounded either, since IO-14 never holds it back: as much as the limit of IO-6 times the maximum of the files asked for (measured in the review: 64 objects without end, of 16 MiB at most, held 1,050 MiB with `max_held_bytes` at 32 MiB). The options below bound what is kept, not what arrives. The 280 pages of the dataset of the remote benchmark hold 1.2 MB. Options: (a) at most 256 MiB, a setting, as for the read units of IO-12: beyond it, what was used longest ago is dropped, and fetched again if it is asked for again, so that no run fails and a run of many files costs requests; a page that a reader has parsed is not asked for again; (b) the same number, beyond which a run fails; (c) no bound, the memory being accounted for by P2a-4. Recommendation: (a) | P2a-4, or the first large remote catalog (P1-9) |
+| OQ-93 | A bound of the metadata kept for the run (IO-11). It is kept without limit, and what is kept is what servers list and callers open: the pages of an EPT or a COPC hierarchy, as many as the hierarchy names, of 32 MiB each at most (D109; measured in the review: 32 pages of 16 MiB leave 546 MiB), and the first 64 KiB of each remote file of a catalog, 625 MiB for 10,000 files. Metadata on its way is not bounded either, since IO-14 never holds it back: as much as the limit of IO-6 times the maximum of the files asked for (measured in the review: 64 objects without end, of 16 MiB at most, held 1,050 MiB with `max_held_bytes` at 32 MiB). The options below bound what is kept, not what arrives. The 280 pages of the dataset of the remote benchmark hold 1.2 MB. Options: (a) at most 256 MiB, a setting, as for the read units of IO-12: beyond it, what was used longest ago is dropped, and fetched again if it is asked for again, so that no run fails and a run of many files costs requests; a page that a reader has parsed is not asked for again; (b) the same number, beyond which a run fails; (c) no bound, the memory being accounted for by P2a-4. Recommendation: (a) Answered on 2026-12-22 (D135): (a), with two refinements of the reviewer: a reader gives its raw bytes back once it has parsed them, and an object of more than a quarter of the limit is not kept | Answered |
 
 ## 15. References
 
@@ -4056,8 +4064,8 @@ sends without end. The changes:
 - The owner chose the numbers (D109); V138 records that lasR has none.
 - The review (2026-12-22) measured what a maximum an object leaves open. IO-11
   gives what a whole read of metadata holds, which was 3 N at its peak, and a
-  copy kept for each maximum asked; it now moves the bytes it keeps. OQ-93 asks
-  for a bound of their sum. IO-14 reserves for a whole object of unknown length
+  copy kept for each maximum asked; it now moves the bytes it keeps. D135
+  bounds their sum, from P2a-4 on. IO-14 reserves for a whole object of unknown length
   what the mean of those received suggests, and counts what arrives beyond it;
   a length that a server claims beyond the maximum no longer holds other reads
   back (measured in the review: 40 reads for 3.28 s where 0.30 s was due).
