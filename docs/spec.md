@@ -612,15 +612,32 @@ of tiles, 487 of the 1,592 tiles having more than one request
   limit becomes `ceil(1.5 × limit)`, up to a ceiling of 64. On a throttling
   answer (HTTP 429 or 503), a timeout or a reset connection, the limit
   becomes `max(1, floor(limit / 2))` and does not grow for the next 5 s. The
-  start value, the interval and the ceiling are settings. Phase 0 measured
-  one host and one dataset: the rate was proportional to the number of
-  connections up to 32 and grew 1.69 times from 32 to 64, without a
-  throttling answer; by arithmetic on the measured request time, not by
-  measurement, a limit growing by one per step would have reached 32 only
-  when the benchmark query was nearly fetched. P2b-4 confirms these defaults
-  on a second host that the owner names (OQ-6).
+  start value, the interval, the ceiling, the growth threshold and factor
+  and the hold are settings. The bytes are those of the bodies of answers,
+  counted as each read of a body returns (IO-13), whatever their host and
+  kind; the interval before the first received nothing, so that the first
+  intervals of a run grow the limit, usually twice (8, 12, 18), the first
+  holding the wait for the first headers. Each throttling answer, timeout
+  or lost connection halves the limit, also when they come from requests
+  sent together, so that such a wave takes the limit to 1; a connection
+  that cannot be opened and the other transient statuses of IO-9 do not
+  halve it. The limit grows whether or not requests wait for a place. Each
+  time something changes (a request queued or ended, an interval or a
+  back-off over), every request that the limit lets start is started at
+  once, in the order of need, which is the order in which the requests
+  were queued. On a link slower than the ceiling times the minimum rate of
+  IO-8 (64 KiB/s), whose rate varies by 10 % from one interval to the
+  next, the growth rule takes the limit back to the ceiling within half a
+  minute of each halving and every request can run out of retries; OQ-36
+  proposes a bound. Phase 0 measured one host and one dataset: the rate was
+  proportional to the number of connections up to 32 and grew 1.69 times
+  from 32 to 64, without a throttling answer; by arithmetic on the measured
+  request time, not by measurement, a limit growing by one per step would
+  have reached 32 only when the benchmark query was nearly fetched. P2b-4
+  confirms these defaults on a second host that the owner names (OQ-6).
 - **IO-7.** Connections are kept open and reused. The pool of idle
-  connections per host is at least as large as the ceiling of IO-6.
+  connections per host is at least as large as the ceiling of IO-6: it is
+  the ceiling, per host and in all.
 - **IO-8.** No request can block for ever (D33). Each attempt has these
   bounds, settings with these defaults: a name-resolution timeout (10 s;
   through a proxy, the proxy resolves the name of the host, and the proxy's
@@ -660,11 +677,28 @@ of tiles, 487 of the 1,592 tiles having more than one request
   503 or 504 to `CONNECT`. Final failures include TLS and certificate errors,
   a proxy's 4xx to `CONNECT` (407 asking for credentials), an answer that
   breaks IO-15 and an object whose length changed (IO-1). The final error
-  names the URL (IO-4), the byte range and the last cause.
+  names the URL (IO-4), the byte range asked of the server, the attempts
+  made and the last cause. A request that waits out its back-off holds no
+  place under the limit of IO-6; once its wait is over it goes before the
+  requests queued after it. The retry count, the first wait and the
+  longest are settings; with the defaults no wait passes 4.8 s (retry 4,
+  `u` = 1.5), and the bound of 20 s concerns other settings.
 - **IO-10.** Ranges of the same object are merged into one request when the
   gap between them is at most 64 KiB and the merged request is at most 8 MiB.
+  The ranges a reader hands over at once are taken in the order of their
+  start: a range joins the request before it when the gap and the size
+  allow, ranges that overlap or repeat having no gap; a range longer than
+  8 MiB is a request of its own. Ranges of metadata and of point data are
+  not merged together, nor reads of whole objects. Each read gets its own
+  bytes, cut from the answer, up to the end of the object. The gap and the
+  size are settings.
 - **IO-11.** Small metadata (headers, COPC hierarchy pages, `ept.json`, EPT
-  hierarchy files) is cached in memory for the run.
+  hierarchy files) is cached in memory for the run. A reader says which
+  reads are metadata; what they read is kept, without limit, so that a
+  read of bytes inside what was kept makes no request, and a read of the
+  same bytes as a request on its way waits for that request. Point data is
+  never kept but by the cache of read units (IO-12). The cache has no
+  bound for EN-23 to reserve: P2a-4 accounts for it.
 - **IO-12.** A read unit that several chunks need is fetched once: its bytes
   are kept until the last chunk that needs it, as the plan knows, has decoded
   it. The bytes so kept are limited (default 256 MiB); beyond the limit the
@@ -673,7 +707,23 @@ of tiles, 487 of the 1,592 tiles having more than one request
   received, connections opened, retries, read units fetched again after
   IO-12 dropped them, throttling answers, and time waiting; metadata and
   point data are counted apart. The counts are part of
-  the run report (EN-49). A connection opened is one established and ready
+  the run report (EN-49). A request is an HTTP request sent: every attempt,
+  first or retried, counted when it is made whether or not it reached the
+  server, and every redirect followed; one request may carry merged ranges
+  (IO-10). The bytes received are those of the bodies of answers, counted as
+  each read of a body returns: those of attempts that failed later, the gaps
+  between merged ranges, and the short pages of error answers and redirects
+  read so that their connection is reused; not headers, chunk framing or
+  TLS. A retry is an attempt after a transient failure (IO-9). A throttling
+  answer is a 429 or a 503. A read unit fetched again is a read of point
+  data whose bytes the run had already received, whatever dropped them;
+  two reads served by one request are fetched once. Time waiting is the
+  time requests spend in the scheduler without being in flight, queued for
+  a place under the limit of IO-6 or waiting out a back-off, summed over
+  requests and counted when the attempt it precedes starts. A host is
+  `host:port`; the counters are kept for the host of the URL a read names,
+  even when a redirect leads to another, and connections for the host they
+  reach. A connection opened is one established and ready
   for requests: TCP, then TLS and a proxy's tunnel when there are. One whose
   handshake or tunnel fails is not counted, and one through a proxy counts
   once, for the host it reaches. Connections cannot be counted apart for
@@ -761,6 +811,18 @@ of tiles, 487 of the 1,592 tiles having more than one request
   gave; a missing hierarchy page other than the root with its key and a null
   point count, since its parent holds only −1 for it. A missing root page is
   always an error. lasR always warns and continues (section 12, V14; D15).
+  The scheduler gives each read of a batch its own bytes or its own error,
+  after the retries, and goes on with the others; the reader decides, and
+  cancels the run when the unit fails it.
+
+When a run is cancelled (EN-43, EN-45), no request starts or is retried any
+more, every read that waits for the scheduler ends at once with an error
+that says the run was cancelled, and the HTTP client closes every
+connection it holds: a request blocked on its connection, for bytes or to
+send them, in a TLS handshake or a proxy's tunnel, ends at once; one that
+resolves a name or opens a TCP connection ends within those timeouts of
+IO-8, 20 s with the defaults, and its result is dropped. Local files are
+not concerned (IO-5).
 
 Phase 0 found that several defaults of `ureq` 3.6 work against the
 requirements of this section, and `docs/benchmarks.md` lists them with what
@@ -2194,6 +2256,7 @@ they stay cheap:
 | OQ-29 | A WKT record that holds nothing before its first NUL, beside GeoTIFF key records. lasR takes the empty record for the CRS, which then has neither code nor WKT: `summarise` reports `epsg` 0 and an empty WKT, its raster gets no keys, and `write_las` copies the empty record beside the key records (`crs_wkt_empty_and_geotiff`, whose keys give 26917). Options: (a) as lasR: such a record is a CRS without code or WKT, and the key records give nothing; (b) the record gives way to the key records, as DM-35 proposes and `lasr-core` does: the CRS of the keys, written as those records (IO-26), the empty record not written, since a writer rebuilds the projection records (IO-23); a deviation row then records lasR's behaviour. Recommendation: (b): the keys hold the CRS the file declares, and an empty record declares nothing Answered on 2026-12-21 (D30): (b), with V64 | Answered |
 | OQ-30 | The GeoTIFF keys of a compound CRS read as a WKT whose root carries a code of the EPSG table and whose parts carry none. With D29 its parts have the codes of the table, so IO-56 writes its second form: keys 3072 and 4096 with those codes (28992 and 5709 for `crs_wkt2_compound_root_code`). lasR has GDAL write the keys, and GDAL, which finds no code on the parts, writes user-defined keys: 3072 and 4096 hold 32767 and 2048 the code of the geographic base (4289). Options: (a) IO-56 as written, with the codes of D29, and a deviation row; (b) the form of IO-56 for a CRS without part codes, the WKT in `<name>.tif.aux.xml` and no keys, as lasR's reading of the WKT gives none. Recommendation: (a): the keys then name the CRS the source declares, which a reader of the raster can use Answered on 2026-12-21 (D31): (a), with V65 | Answered |
 | OQ-31 | Proxies that `ureq` 3.6 cannot use. Through an HTTP proxy it requests an `http` URL in a `CONNECT` tunnel to its port, 80 by default, never in absolute form (`GET http://host/path`); a proxy configured to allow `CONNECT` to port 443 only, as many are, refuses it, and the request fails as final (IO-16). SOCKS proxies need its feature `socks-proxy`, outside QR-12; lasr-rs refuses them with an error that names the variable. Options when a deployment needs either: (a) requests in absolute form for `http` URLs, which `ureq` 3.6 does not offer, so a transport of lasr-rs's own through the `unversioned` API; (b) the feature `socks-proxy`, a change of QR-12; (c) neither, and the user reaches `http` data through an `https` URL or without proxy. Recommendation: (c) until a deployment asks | When a deployment needs it |
+| OQ-36 | The limit of IO-6 on a slow link whose rate varies. Proposed by P1-5, whose simulation drives the rules of the scheduler (IO-6, IO-9) and the minimum rate of IO-8 (D33) with the defaults, in virtual time, on a fluid link shared equally, each request waiting 0.3 s for its headers (`crates/lasr-io/src/scheduler/sim.rs`; a model, not a measurement). On a steady link the rules hold: the bodies in flight when the link is too slow are cut once at the end of their window, each cut halves the limit, which reaches 1 within the wave, and the run completes (at 4 KiB/s, 60 reads of 200 KiB with 18 retries; between 1 and 2 KiB/s, at most three retries per read; after a fall from 40 MB/s to 32 KiB/s with the limit at 64, one retry per read in flight). But growth compares an interval with the one before only: on a full link whose rate is 0.9 and 1.1 times its mean in turn, each second, every other interval grows by 22 % over the one before, so the limit grows by half every two seconds without the link having room: it reaches the ceiling within 10 s, and again within 30 s of each halving, the hold of 5 s included; the minimum rate then cuts every body in flight once a minute. At 4 KiB/s all 40 reads of 200 KiB fail after six attempts; at 16 KiB/s 30 to 38 of 40; at 64 KiB/s, the ceiling times the minimum rate, nothing is cut. Such links are plausible: a mobile or satellite link, a server that slows down instead of answering 429. Options: (a) keep IO-6 and say that a run on such a link may fail; (b) grow only when the bytes of an interval pass by the threshold the most of any interval since the limit last changed, so that variation around a full rate grows nothing; (c) never grow the limit above the bytes of the last interval over the minimum rate times the interval, with a margin such as half, so that each request keeps its share of the measured rate above the minimum rate; on a fast link the bound is far above the ceiling (40,000 at 40 MB/s); (d) (b) and (c). Neither (b) nor (c) was simulated. Recommendation: (c), which removes the cause, more requests than the link carries at the minimum rate, whatever the variation, and ties IO-6 to IO-8; then (b) if P2b-4 sees the limit grow on a full link | Phase 2b (P2b-4) |
 
 ## 15. References
 
@@ -2621,3 +2684,30 @@ server that injects faults, and an independent review. The changes:
   query string or fragment in an S3 location, says that a signed URL with an
   `@` in its query string is given with `%40`, and keeps its `@` rule for
   what users give, a redirect's `Location` being read by RFC 3986 alone.
+
+P1-5 part 2, the I/O scheduler, checked section 5.2 against its code, its
+tests on a clock of their own against the local server, which now limits
+its rate as a test grants bytes, and a simulated link. The changes:
+
+- IO-6 says which bytes are compared (those of bodies, as they are read),
+  that the interval before the first is empty, so that a run starts by
+  growing the limit, usually to 18, that each throttling answer, timeout or
+  lost connection halves the limit, also in a wave, and which failures do
+  not, that the limit grows whether or not requests wait, and that every
+  request the limit lets start is started at once, in the order of need.
+- OQ-36 records what the simulation showed: on a link slower than the
+  ceiling times the minimum rate of D33, whose rate varies by 10 % from one
+  second to the next, the growth rule takes the limit back to the ceiling
+  between the waves of cuts, and every read runs out of retries. IO-6 points
+  to it; nothing is changed until the owner answers.
+- IO-7: the idle pool is the ceiling, per host and in all; it has no
+  setting of its own.
+- IO-9: the final error names the attempts; a request in back-off holds no
+  place and goes before those queued after it; with the defaults no wait
+  passes 4.8 s.
+- IO-10 says how ranges are merged and split back. IO-11 says what is
+  metadata, that a read inside what was kept, or of bytes on their way,
+  makes no request, and that the cache has no bound, for P2a-4 to account
+  for (EN-23). IO-13 defines each counter. IO-17 says what the scheduler
+  gives a reader for a unit that cannot be read. A paragraph after IO-17
+  says what cancelling does to remote I/O and how promptly.
