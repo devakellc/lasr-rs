@@ -90,7 +90,8 @@ fn a_read_holds_what_it_asks_for_not_what_the_header_claims() {
         let grown = peak() - before;
         assert_eq!(cloud.x(), [0; 10]);
         assert_eq!(f.units().unwrap().unwrap()[0].is_sequential(), !table);
-        assert!(grown < 40, "{grown} MiB, table {table}");
+        // 1 or 2 MiB, for a block of records of 1 MiB; one of 16 fails.
+        assert!(grown < 10, "{grown} MiB, table {table}");
     }
     // The most extra bytes that are read, 4,096 (D48): the models of the
     // decoder take 2.4 KB for each, 10 MB. 65,536 points counted of records
