@@ -59,7 +59,8 @@ impl S3Store {
         })
     }
 
-    fn region(&self, bucket: &str) -> Option<Region> {
+    /// The region that `bucket` reported, once it did.
+    pub(crate) fn region(&self, bucket: &str) -> Option<Region> {
         self.regions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -139,7 +140,26 @@ impl S3Object {
             )?;
             let signed_by = request.credentials().cloned();
             let signed_for = request.region().to_string();
-            let refused = match send(request)? {
+            // Messages name the object by its first host; a request sent to
+            // the host of the region that its bucket reported says so.
+            let elsewhere = (request.url().host() != self.url.host()).then(|| {
+                let region = reported.as_ref().and_then(Region::shown);
+                region.map_or_else(
+                    || " (at the host of another region)".to_string(),
+                    |_| format!(" (at {})", request.url().host()),
+                )
+            });
+            let elsewhere = elsewhere.unwrap_or_default();
+            let sent = send(request).map_err(|error| match error {
+                Error::Request {
+                    range,
+                    failure,
+                    cause,
+                    ..
+                } => self.failed(range, failure, cause + &elsewhere),
+                other => other,
+            })?;
+            let refused = match sent {
                 Reply::Answer(answer) => return Ok(answer),
                 Reply::Refused(refused) => refused,
             };
@@ -156,14 +176,18 @@ impl S3Object {
                 Next::Again => {}
                 Next::Answer(answer) => return Ok(answer),
                 Next::Fail(failure, cause) => {
-                    return Err(Error::Request {
-                        url: Box::new(self.url.clone()),
-                        range,
-                        failure,
-                        cause,
-                    });
+                    return Err(self.failed(range, failure, cause + &elsewhere));
                 }
             }
+        }
+    }
+
+    fn failed(&self, range: Option<Range<u64>>, failure: Failure, cause: String) -> Error {
+        Error::Request {
+            url: Box::new(self.url.clone()),
+            range,
+            failure,
+            cause,
         }
     }
 
@@ -179,8 +203,9 @@ impl S3Object {
         turns: &mut Turns,
     ) -> Next {
         // A range that starts at or after the end (IO-15). S3 gives the size
-        // of the object in the body when it gives no Content-Range; MinIO
-        // gives none, and its code says the same without the size.
+        // of the object in the body when it gives no Content-Range. Without
+        // the size its code says the same, which the scheduler refuses when it
+        // knows a length that the range starts within (`Object::learn`).
         if refused.status == 416
             && said.code == Some("InvalidRange")
             && let Some(range) = range
@@ -409,6 +434,72 @@ mod tests {
             let object = store.object("bucket", "a/b.laz").unwrap();
             assert_eq!(object.url().host(), "bucket.s3.amazonaws.com");
         }
+    }
+
+    /// The header goes before the body when the two name two regions.
+    #[test]
+    fn the_region_of_the_header_goes_first() {
+        let store = store(&KEYS, &Arc::default());
+        let body = "<Error><Region>us-west-2</Region></Error>";
+        let (sent, read) = attempt(&store, vec![refuse(400, Some("eu-west-3"), body), answer()]);
+        assert_eq!(sent[1].1, "eu-west-3");
+        assert!(read.is_ok());
+    }
+
+    /// A 403 says who may read, not where the bucket is: a region in it is
+    /// not followed (IO-21).
+    #[test]
+    fn a_403_names_no_region() {
+        let store = store(&KEYS, &Arc::default());
+        let body = "<Error><Code>AccessDenied</Code><Region>us-west-2</Region></Error>";
+        let (sent, read) = attempt(&store, vec![refuse(403, Some("eu-west-3"), body)]);
+        assert_eq!(sent.len(), 1);
+        assert!(read.unwrap_err().contains("(AccessDenied)"));
+        assert!(store.region("bucket").is_none());
+    }
+
+    /// A message names the object by its first host, and the host that
+    /// refused or failed when it is another one.
+    #[test]
+    fn a_failure_at_the_host_of_another_region_names_it() {
+        let moved = |region| refuse(301, Some(region), "");
+        let denied = || code(403, "AccessDenied");
+        let first = store(&KEYS, &Arc::default());
+        let error = attempt(&first, vec![denied()]).1.unwrap_err();
+        assert!(!error.contains("(at "), "{error}");
+        let error = attempt(&first, vec![moved("eu-west-3"), denied()]).1;
+        let error = error.unwrap_err();
+        assert!(
+            error.contains("bucket.s3.amazonaws.com/")
+                && error.contains("(at bucket.s3.eu-west-3.amazonaws.com)"),
+            "{error}"
+        );
+        // The same for a request that gets no answer.
+        let object = first.object("bucket", "key").unwrap();
+        let lost = object.attempt(None, |request| {
+            Err(Error::Request {
+                url: Box::new(request.url().clone()),
+                range: None,
+                failure: Failure::Timeout,
+                cause: "no answer".to_string(),
+            })
+        });
+        let lost = lost.unwrap_err();
+        assert_eq!(lost.failure(), Some(Failure::Timeout));
+        let lost = lost.to_string();
+        assert!(
+            lost.contains("no answer (at bucket.s3.eu-west-3.amazonaws.com)"),
+            "{lost}"
+        );
+        // A host made of a name that is not one of a region is not shown.
+        let odd = store(&KEYS, &Arc::default());
+        let error = attempt(&odd, vec![moved("AKIAQZXJ"), denied()]).1;
+        let error = error.unwrap_err();
+        assert!(
+            error.contains("(at the host of another region)")
+                && !error.to_lowercase().contains("qzxj"),
+            "{error}"
+        );
     }
 
     /// Without credentials too, and at another store, whose host stays.

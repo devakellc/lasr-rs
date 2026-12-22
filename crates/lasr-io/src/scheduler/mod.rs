@@ -141,25 +141,36 @@ impl Object {
         }
     }
 
-    /// Learns the length an answer gives, or fails when it differs from the
-    /// one learned before: the object changed while it was read (IO-1).
+    /// Learns the length an answer gives, or fails when it contradicts the
+    /// one learned before: the object changed while it was read (IO-1). An
+    /// answer to a range that gives no length contradicts it by fewer bytes
+    /// than the range has inside the object: a 206 that ends early, or a 416
+    /// of S3 that does not say the size (IO-15).
     fn learn(&self, answer: &Answer, range: &Option<Range<u64>>) -> Result<(), Error> {
-        let Some(length) = answer.length else {
-            return Ok(());
+        let fail = |cause: String| {
+            Err(Error::Request {
+                url: Box::new(self.url.clone()),
+                range: range.clone(),
+                failure: Failure::Final,
+                cause: format!("the object changed while it was read: {cause}"),
+            })
         };
-        let known = *self.length.get_or_init(|| length);
-        if known == length {
-            return Ok(());
+        if let Some(length) = answer.length {
+            let known = *self.length.get_or_init(|| length);
+            if known != length {
+                return fail(format!("it was {known} bytes long and is now {length}"));
+            }
+        } else if let (Some(&known), Some(range)) = (self.length.get(), range) {
+            let expected = range.end.min(known).saturating_sub(range.start);
+            let given = answer.bytes.len() as u64;
+            if given < expected {
+                return fail(format!(
+                    "it was {known} bytes long, and the server now gives {given} bytes of a \
+                     range that has {expected}"
+                ));
+            }
         }
-        Err(Error::Request {
-            url: Box::new(self.url.clone()),
-            range: range.clone(),
-            failure: Failure::Final,
-            cause: format!(
-                "the object changed while it was read: it was {known} bytes long and is now \
-                 {length}"
-            ),
-        })
+        Ok(())
     }
 }
 

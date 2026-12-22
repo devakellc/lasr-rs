@@ -22,6 +22,7 @@ mod fuzz_s3;
 mod access;
 mod chain;
 mod endpoints;
+mod example;
 mod hostile;
 mod messages;
 mod renewal;

@@ -70,6 +70,7 @@ const RELATIVE_URI: &str = "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI";
 const FULL_URI: &str = "AWS_CONTAINER_CREDENTIALS_FULL_URI";
 const TOKEN: &str = "AWS_CONTAINER_AUTHORIZATION_TOKEN";
 const TOKEN_FILE: &str = "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE";
+const CONTAINER: &str = "the container credential endpoint";
 const METADATA: &str = "the EC2 metadata service";
 const METADATA_ENDPOINT: &str = "AWS_EC2_METADATA_SERVICE_ENDPOINT";
 
@@ -117,6 +118,32 @@ enum Source {
     /// The EC2 metadata service at this base, such as
     /// `http://169.254.169.254`.
     Metadata(String),
+}
+
+impl Source {
+    /// What messages call it.
+    fn place(&self) -> &'static str {
+        match self {
+            Self::Container(_) => CONTAINER,
+            Self::Metadata(_) => METADATA,
+        }
+    }
+
+    /// S3 refused the credentials that it gave.
+    fn gave_refused(&self) -> Fault {
+        let cause = format!(
+            "S3 refused the credentials it gave, as expired or withdrawn; it is asked for others \
+             {} s after it was asked last",
+            RETRY_AFTER.as_secs()
+        );
+        Fault::endpoint(
+            self.place(),
+            EndpointFailure {
+                transient: true,
+                cause,
+            },
+        )
+    }
 }
 
 /// What to do for a thread that needs credentials now.
@@ -169,7 +196,8 @@ impl CredentialChain {
     /// expire within [`RENEW_BEFORE`]; when that fails, those at hand are
     /// used until they expire, and an attempt is made again every
     /// [`RETRY_AFTER`]. The errors: a setup that is not supported (IO-20),
-    /// one that cannot be used, and an endpoint that gives no credentials.
+    /// one that cannot be used, an endpoint that gives no credentials, and one
+    /// that gave some within [`RETRY_AFTER`] which S3 refused.
     pub fn credentials(&self) -> Result<Option<Arc<Credentials>>, Error> {
         let _asking = match self.next_step() {
             Step::Use(credentials) => return Ok(credentials),
@@ -227,7 +255,8 @@ impl CredentialChain {
     /// Credentials of an endpoint are dropped when the chain still has them,
     /// and asked for again with the next request; when another thread has
     /// renewed them since, the newer ones stay. Those that an endpoint gave
-    /// within [`RETRY_AFTER`] are not asked for again so soon, and those of
+    /// within [`RETRY_AFTER`] are not asked for again before that time is over,
+    /// and until then it is an error to ask for any; those of
     /// the environment and the shared files stay for the run: there are no
     /// others.
     pub fn refused(&self, credentials: &Arc<Credentials>) -> bool {
@@ -331,7 +360,7 @@ impl CredentialChain {
         match source {
             Source::Container(url) => {
                 let credentials = self.ask_container(url, timeout)?;
-                usable(credentials, "the container credential endpoint", self)
+                usable(credentials, CONTAINER, self)
             }
             Source::Metadata(base) => {
                 let credentials = self.ask_metadata(base, timeout)?.ok_or_else(|| {
@@ -345,7 +374,6 @@ impl CredentialChain {
     /// The credentials of the container endpoint. Its URL is not shown: on
     /// ECS the path is all that one needs to get them.
     fn ask_container(&self, url: &Url, timeout: Duration) -> Result<Credentials, Fault> {
-        const PLACE: &str = "the container credential endpoint";
         let mut headers = vec![("Accept", "application/json".to_string())];
         // Read for each attempt to renew: EKS writes a new token to the file.
         headers.extend(self.container_token()?.map(|t| ("Authorization", t)));
@@ -359,13 +387,13 @@ impl CredentialChain {
             });
             let failure = match sent {
                 Ok(EndpointAnswer { status: 200, body }) => {
-                    return parse_credentials(&body).map_err(|e| Fault::setup(PLACE, e));
+                    return parse_credentials(&body).map_err(|e| Fault::setup(CONTAINER, e));
                 }
                 Ok(EndpointAnswer { status, .. }) => refusal(status),
                 Err(failure) => failure,
             };
             if !failure.transient || attempt == CONTAINER_ATTEMPTS {
-                return Err(Fault::endpoint(PLACE, failure));
+                return Err(Fault::endpoint(CONTAINER, failure));
             }
             attempt += 1;
             (self.outside.wait)(ATTEMPT_PAUSE);
@@ -549,11 +577,14 @@ impl State {
                     None => Step::Ask { meanwhile: None },
                 };
             }
-            // Those that S3 refused are as good as expired.
-            Some(Found::Renewed(..)) if self.refused => {
-                return match failed() {
-                    Some(fault) => Step::Fail(fault),
-                    None => Step::Ask { meanwhile: None },
+            // Those that S3 refused are as good as expired. An endpoint asked
+            // just now has no others yet, whichever read needs them: many
+            // reads would each send it a request otherwise.
+            Some(Found::Renewed(source, _)) if self.refused => {
+                return if just_asked {
+                    Step::Fail(failed().unwrap_or_else(|| source.gave_refused()))
+                } else {
+                    Step::Ask { meanwhile: None }
                 };
             }
             Some(Found::Renewed(_, credentials)) => match credentials.expires() {

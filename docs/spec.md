@@ -621,7 +621,9 @@ Version 1 carries the CRS and never transforms coordinates (D4).
 - **IO-1.** All readers work on a byte source: an object that answers "read
   this range". Its length is learned from the first ranged answer
   (`Content-Range`), never from a separate request. A later answer that gives
-  another length is a final error: the object changed while it was read. An
+  another length is a final error: the object changed while it was read. So is
+  an answer to a range that gives no length, and fewer bytes than the range has
+  within the length that is known: a read never comes back short in silence. An
   answer whose end only the end of the connection marks gives no length
   (IO-15). Local files, HTTP objects and S3 objects are byte sources. Readers
   never assume a file system.
@@ -918,7 +920,9 @@ of tiles, 487 of the 1,592 tiles having more than one request
   and nothing else of the body, in which S3 may send back the session token. A
   416 of S3 says that the range starts at or after the end by its code
   `InvalidRange`, without `Content-Range`: it gives no bytes, and the length
-  when the body holds it.
+  when the body holds it. When the body does not, it is taken only while no
+  length is known, or for a range that starts at or after the length; for any
+  other it is the final error of IO-1.
 - **IO-16.** Proxies come from the environment: `HTTPS_PROXY` for `https`
   URLs, `HTTP_PROXY` for `http` URLs, and `ALL_PROXY` for both when the
   variable of the scheme is absent. Lower-case names (`https_proxy`,
@@ -1056,9 +1060,12 @@ proxy; and URLs with their query string at the trace level of its logs
   endpoint are dropped if they are still the ones at hand, and the request is
   signed again, once, with those that the endpoint gives then; an endpoint that
   was asked within 30 s has no others, nor have the environment and the shared
-  files, and the read fails. When the clock of the machine is more than 15
-  minutes off, S3 refuses every signature, and the message says that it is the
-  clock. What an endpoint sends is read up to
+  files, and the read fails. Until the 30 s are over, every other read that
+  needs the credentials of the endpoint fails too, with an error that says that
+  S3 refused them, and sends nothing: an endpoint that keeps giving what S3
+  refuses is not asked once for each read. When the clock of the machine is
+  more than 15 minutes off, S3 refuses every signature, and the message says
+  that it is the clock. What an endpoint sends is read up to
   64 KiB, and a shared file up to 1 MiB; a file that is not a regular one,
   which could make a read wait, is not read, but for the null device.
 
@@ -3554,6 +3561,10 @@ The changes:
 - IO-9 says that a credential endpoint that fails ends the reads without the
   retries of the scheduler, IO-15 how the refusals of S3 are read and what a
   416 of S3 means, and IO-17 what a 403 and a missing bucket are.
+- IO-1 says that a range inside an object whose length is known never gives
+  fewer bytes in silence. The review of this part found that a 416 of S3
+  without the size gave none; the check sits where lengths are learned, and so
+  also covers a 206 that ends early and gives no length, over plain HTTP too.
 - IO-19 says what follows when S3 refuses credentials, and that a metadata
   service that a variable names must answer (D96).
 - IO-21 says how the region that a bucket reports is learned, and that at S3

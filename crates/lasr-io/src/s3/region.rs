@@ -51,7 +51,7 @@ impl Region {
 
     /// The name, for a message, when it is written as a region of AWS.
     #[cfg(feature = "remote")]
-    pub(super) fn shown(&self) -> Option<String> {
+    pub(crate) fn shown(&self) -> Option<String> {
         self.is_usual().then(|| self.0.clone())
     }
 

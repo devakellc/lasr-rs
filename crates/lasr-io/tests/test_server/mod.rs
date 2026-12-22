@@ -906,7 +906,9 @@ fn answer(
     let range = header(request, "range").and_then(parse_range);
     let (status, body) = match range {
         Some((first, last)) if !ignore_range => {
-            let last = last.map_or(length.saturating_sub(1), |last| last.min(length - 1));
+            let last = last.map_or(length.saturating_sub(1), |last| {
+                last.min(length.saturating_sub(1))
+            });
             if first >= length || last < first {
                 extra.push(("Content-Range".to_string(), format!("bytes */{length}")));
                 return write_head(stream, 416, &extra, Some(0)).is_ok();

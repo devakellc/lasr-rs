@@ -16,13 +16,18 @@ use lasr_io::{
 use super::test_server::{Fault, Seen, TestServer};
 use super::{Fakes, json, lock, ok, refused, status};
 
-const KEYS: [(&str, &str); 2] = [("AWS_ACCESS_KEY_ID", "ENV"), ("AWS_SECRET_ACCESS_KEY", "s")];
+pub(super) const KEYS: [(&str, &str); 2] =
+    [("AWS_ACCESS_KEY_ID", "ENV"), ("AWS_SECRET_ACCESS_KEY", "s")];
 const HOME: (&str, &str) = ("HOME", "/home/user");
 const CONTAINER: (&str, &str) = ("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/id");
 
 /// Byte sources whose S3 endpoint is `server`, whose retries wait a
 /// millisecond or so.
-fn sources(fakes: &Arc<Fakes>, server: &TestServer, env: &[(&str, &str)]) -> Arc<ByteSources> {
+pub(super) fn sources(
+    fakes: &Arc<Fakes>,
+    server: &TestServer,
+    env: &[(&str, &str)],
+) -> Arc<ByteSources> {
     let url = server.url("");
     let outside: Outside = fakes.outside(&[env, &[("AWS_ENDPOINT_URL", &url)]].concat());
     let mut settings = HttpSettings::default();
@@ -168,6 +173,140 @@ fn each_attempt_is_signed_when_it_is_made() {
     assert_eq!(total.points.throttled, 2);
 }
 
+/// A range inside an object whose length is known never comes back short in
+/// silence: neither when the server says 416 without the size, alone or for
+/// ranges that were merged, nor when a 206 without the length ends early.
+#[test]
+fn a_range_inside_the_object_is_never_short() {
+    let server = TestServer::start();
+    server.put("/bucket/key", pattern(1000));
+    let sources = sources(&Fakes::new(), &server, &KEYS);
+    let source = open(&sources, "s3://bucket/key");
+    // As long as no length is known, the code says that the end was passed.
+    server.faults("/bucket/key", [code(416, "InvalidRange")]);
+    assert!(source.read(5000..6000).unwrap().is_empty());
+    assert_eq!(source.length(), None);
+    assert_eq!(source.read(0..10).unwrap(), &pattern(1000)[..10]);
+    assert_eq!(source.length(), Some(1000));
+    let check = |error: Error| {
+        assert_eq!(error.failure(), Some(Failure::Final));
+        let text = error.to_string();
+        assert!(
+            text.contains("the object changed while it was read: it was 1000 bytes long"),
+            "{text}"
+        );
+    };
+    server.faults("/bucket/key", [code(416, "InvalidRange")]);
+    check(source.read(100..200).unwrap_err());
+    server.faults("/bucket/key", [code(416, "InvalidRange")]);
+    let before = server.seen().len();
+    let reads = [100..200, 300..400, 900..1500]
+        .map(|range| BatchRead::range(Arc::clone(&source), range, ReadKind::Points));
+    let mut failed = 0;
+    for (_, read) in Batch::new(reads) {
+        check(read.unwrap_err());
+        failed += 1;
+    }
+    assert_eq!(failed, 3);
+    assert_eq!(server.seen().len() - before, 1, "one request for the three");
+    server.faults(
+        "/bucket/key",
+        [Fault::Refuse {
+            status: 206,
+            headers: vec![("Content-Range".to_string(), "bytes 100-104/*".to_string())],
+            body: "abcde".to_string(),
+        }],
+    );
+    check(source.read(100..200).unwrap_err());
+    // Past the end nothing is asked for.
+    let before = server.seen().len();
+    assert!(source.read(1000..2000).unwrap().is_empty());
+    assert_eq!(server.seen().len(), before);
+}
+
+/// Credentials that S3 keeps refusing, from an endpoint that has no others:
+/// however many reads follow, the endpoint is asked once in 30 s, and the
+/// reads say why they fail (IO-19).
+#[test]
+fn an_endpoint_whose_credentials_are_refused_is_asked_every_30_s() {
+    let server = TestServer::start();
+    server.put("/bucket/key", b"x".to_vec());
+    let fakes = Fakes::new();
+    fakes.answer(|_| ok(json("SAME", None)));
+    let sources = sources(&fakes, &server, &[CONTAINER]);
+    let source = open(&sources, "s3://bucket/key");
+    let read = |refusals| {
+        server.faults(
+            "/bucket/key",
+            std::iter::repeat_n(code(400, "ExpiredToken"), refusals),
+        );
+        source.read_all().map_err(|error| error.to_string())
+    };
+    assert!(read(1).unwrap_err().contains("(ExpiredToken)"));
+    for at in [0, 1, 29] {
+        fakes.at(at);
+        for _ in 0..10 {
+            let error = read(0).unwrap_err();
+            assert!(
+                error.contains("the container credential endpoint")
+                    && error.contains("S3 refused the credentials it gave"),
+                "{error}"
+            );
+        }
+    }
+    // Neither S3 nor the endpoint heard of those reads.
+    assert_eq!((fakes.asked().len(), server.seen().len()), (1, 1));
+    fakes.at(30);
+    assert!(read(1).is_err());
+    assert_eq!((fakes.asked().len(), server.seen().len()), (2, 2));
+    assert!(read(0).is_err());
+    fakes.answer(|_| ok(json("NEW", None)));
+    fakes.at(60);
+    assert_eq!(read(0).unwrap(), b"x");
+    assert_eq!((fakes.asked().len(), server.seen().len()), (3, 3));
+    assert_eq!(signed_by(&server.seen()[2]), Some("NEW"));
+}
+
+/// Of the body of a refusal, 64 KiB are read and no more, whatever its size.
+#[test]
+fn the_body_of_a_refusal_is_read_to_a_limit() {
+    let server = TestServer::start();
+    let body = format!(
+        "<Error><Code>AccessDenied</Code><Message>{}</Message></Error>",
+        "x".repeat(8 << 20)
+    );
+    server.faults(
+        "/bucket/key",
+        [Fault::Refuse {
+            status: 403,
+            headers: Vec::new(),
+            body,
+        }],
+    );
+    let sources = sources(&Fakes::new(), &server, &KEYS);
+    let error = open(&sources, "s3://bucket/key").read_all().unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::Final));
+    assert_eq!(sources.counts().total.points.bytes, 64 << 10);
+}
+
+/// Requests to S3 go through the proxy of the environment (IO-16).
+#[test]
+fn requests_go_through_the_proxy() {
+    let server = TestServer::start();
+    server.put("/bucket/key", b"x".to_vec());
+    let proxy = TestServer::start();
+    let proxy_url = proxy.url("");
+    let read = |env: &[(&str, &str)]| {
+        let sources = sources(&Fakes::new(), &server, &[&KEYS[..], env].concat());
+        assert_eq!(open(&sources, "s3://bucket/key").read_all().unwrap(), b"x");
+        proxy.connections()
+    };
+    let variable = ("HTTP_PROXY", proxy_url.as_str());
+    assert_eq!(read(&[]), 0);
+    assert_eq!(read(&[variable]), 1);
+    assert_eq!(read(&[variable, ("NO_PROXY", "127.0.0.1")]), 1);
+}
+
 /// The first object of a bucket learns its region, the others are asked for
 /// there at once; a request made again for the region is no retry.
 #[test]
@@ -198,6 +337,10 @@ fn the_region_of_a_bucket_is_learned_once() {
             "{authorization}"
         );
     }
+    let bucket = |text| Location::parse(text).unwrap();
+    let reported = sources.reported_region(&bucket("s3://bucket/c"));
+    assert_eq!(reported.as_deref(), Some("eu-west-3"));
+    assert_eq!(sources.reported_region(&bucket("s3://other/c")), None);
     let total = sources.counts().total;
     assert_eq!((total.points.requests, total.points.retries), (3, 0));
     // The body was read to its end: one connection served all.

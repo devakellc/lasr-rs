@@ -313,6 +313,22 @@ impl ByteSources {
         Vec::new()
     }
 
+    /// The region that the bucket of `location` reported when it refused a
+    /// request signed for another one (IO-21): the requests for it are signed
+    /// for this region since. `None` when it reported none, for a location
+    /// that is not in S3, and for a name that is not written as those of AWS.
+    #[cfg(feature = "remote")]
+    pub fn reported_region(&self, location: &Location) -> Option<String> {
+        let Location::S3 { bucket, .. } = location else {
+            return None;
+        };
+        let s3 = self
+            .s3
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        s3.as_ref()?.region(bucket)?.shown()
+    }
+
     /// The I/O scheduler of these sources, made on first use with the
     /// client.
     #[cfg(feature = "remote")]
