@@ -22,8 +22,11 @@ pub(super) const GIVE_KEYS: &str = "give keys in AWS_ACCESS_KEY_ID, AWS_SECRET_A
 
 /// How shared files that cannot be used are left unread, for a run whose
 /// credentials do not come from them.
-const NOT_READ: &str = "a region in AWS_REGION and AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true leave \
-     the shared files unread";
+/// The endpoint comes first: files that name another store and are not read
+/// would otherwise send the requests to AWS.
+const NOT_READ: &str = "the shared files are left unread when AWS_REGION gives a region and \
+     AWS_ENDPOINT_URL_S3 the endpoint, or AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true says that it \
+     is AWS itself";
 
 /// Why S3 access cannot be set up. The chain keeps it for the threads that
 /// ask after the one that met it.

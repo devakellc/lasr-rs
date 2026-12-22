@@ -484,10 +484,13 @@ fn keys_of_the_environment_alone_do_not_hide_the_shared_files() {
             let message = open(env).unwrap_err().to_string();
             assert!(message.contains(named), "{env:?}: {message}");
             // The way out, which the environments below take.
-            assert!(
-                message.contains("AWS_REGION and AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true"),
-                "{message}"
-            );
+            for way in [
+                "AWS_REGION",
+                "AWS_ENDPOINT_URL_S3",
+                "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true",
+            ] {
+                assert!(message.contains(way), "{message}");
+            }
         }
         // It is none for a run whose keys would come from the files.
         let more: Vec<_> = more.into_iter().collect();

@@ -270,6 +270,8 @@ What P1-6 part 1 leaves to its part 2:
 - The credential endpoints have a client of their own (`EndpointClient`),
   outside the scheduler and the counters of IO-13: one deadline for a whole
   request, no proxy, at most three attempts.
+- The owner's answer to OQ-65, a metadata service that a variable names and
+  that gives no token.
 - Error `S3NotBuilt` goes away.
 
 What P1-5 part 2 leaves to the packages that build on it:
