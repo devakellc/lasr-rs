@@ -2884,6 +2884,5 @@ on 16 indexes that are damaged or do not fit their file. The changes:
   with an edge at the largest 32-bit number, whose middles are infinite, so
   that some cells were met by no region. No point can lie in such a cell. A
   tree with an edge beyond half that number is now malformed (IO-48).
-
 - The bounded read of LAZ files, whose intervals must be grouped by chunk,
   comes with the second half.
