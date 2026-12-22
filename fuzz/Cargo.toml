@@ -9,6 +9,7 @@
 # in its first lines (see targets.py), and its line in `bin` below, which is
 # the list of targets that cargo-fuzz and the nightly job run.
 bin = [
+    { name = "crs", path = "fuzz_targets/crs.rs", test = false, doc = false, bench = false },
     { name = "las_open", path = "fuzz_targets/las_open.rs", test = false, doc = false, bench = false },
     { name = "las_read", path = "fuzz_targets/las_read.rs", test = false, doc = false, bench = false },
     { name = "laz_read", path = "fuzz_targets/laz_read.rs", test = false, doc = false, bench = false },

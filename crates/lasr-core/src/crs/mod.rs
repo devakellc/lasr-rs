@@ -34,9 +34,13 @@ pub const GEO_DOUBLE_PARAMS: u16 = 34736;
 /// Record ID of the GeoTIFF ASCII parameters (`GeoAsciiParamsTag`).
 pub const GEO_ASCII_PARAMS: u16 = 34737;
 
-/// The longest WKT that is parsed, in bytes, as in GDAL (D75): parsing takes
-/// memory in proportion to the text, up to some 60 times it. A longer one is
-/// kept as text ([`Crs::from_unparsed_wkt`]).
+/// The longest WKT that is parsed, in bytes: GDAL's limit, and so lasR's
+/// (`OGRSpatialReference::importFromWkt`), so that the codes are the same at
+/// every length (D75). Real ones take a few kilobytes. Parsing takes memory in
+/// proportion to the text, up to some 60 times it, and nothing else bounds the
+/// length of a WKT in an extended record, an EPT dataset or a VPC. A longer
+/// one is kept as text, with nothing extracted from it, as one that cannot be
+/// parsed is ([`Crs::from_wkt`]).
 pub const MAX_PARSED_WKT: usize = 100_000;
 
 /// The kind of a CRS or of one of its parts (DM-36, DM-40). The spec's
@@ -153,32 +157,40 @@ impl PartialEq for Crs {
     }
 }
 
+/// The WKT of a LAS file from its records (DM-35, D30, D32): that of the first
+/// WKT record, ordinary records before extended ones, that holds more than
+/// whitespace before its first NUL, up to that NUL. `records` are gone
+/// through twice.
+pub fn las_wkt<'a>(records: impl Iterator<Item = &'a Record> + Clone) -> Option<&'a [u8]> {
+    let of = |extended: bool| {
+        records
+            .clone()
+            .filter(move |r| r.extended == extended && r.is(LASF_PROJECTION, WKT_RECORD))
+    };
+    of(false)
+        .chain(of(true))
+        .filter_map(|r| r.payload.bytes().map(until_nul))
+        .find(|wkt| !wkt.iter().all(u8::is_ascii_whitespace))
+}
+
 /// What DM-36 extracts from a WKT string, WKT 1 or WKT 2, or why the string
-/// cannot be read. [`Crs::from_wkt`] keeps a WKT whatever this says.
+/// cannot be read: malformed, or longer than [`MAX_PARSED_WKT`].
+/// [`Crs::from_wkt`] keeps a WKT whatever this says.
 pub fn parse_wkt(wkt: &[u8]) -> Result<CrsInfo, Error> {
     wkt::info(wkt)
 }
 
 impl Crs {
-    /// A CRS read as a WKT string. A string that cannot be parsed is kept,
-    /// with nothing extracted from it; [`parse_wkt`] says why.
+    /// A CRS read as a WKT string. A string that cannot be parsed, or that
+    /// is longer than [`MAX_PARSED_WKT`], is kept, with nothing extracted
+    /// from it; [`parse_wkt`] says why. Who reads a WKT from a source warns
+    /// about one that is too long ([`unparsed_wkt`](Self::unparsed_wkt)).
     pub fn from_wkt(wkt: impl Into<Vec<u8>>) -> Self {
         let wkt = wkt.into();
         let info = wkt::info(&wkt).unwrap_or_default();
         Self {
             source: CrsSource::Wkt(wkt),
             info,
-            table_code: None,
-        }
-    }
-
-    /// A CRS read as a WKT string that is not parsed, because it is too long
-    /// to be (D75): it is kept as text, with nothing extracted from it, as
-    /// one that cannot be parsed is.
-    pub fn from_unparsed_wkt(wkt: impl Into<Vec<u8>>) -> Self {
-        Self {
-            source: CrsSource::Wkt(wkt.into()),
-            info: CrsInfo::default(),
             table_code: None,
         }
     }
@@ -262,16 +274,7 @@ impl Crs {
     ///
     /// [`Payload::Unread`]: crate::record::Payload::Unread
     pub fn from_las_records(records: &[Record]) -> Option<Self> {
-        let wkt_records = |extended: bool| {
-            records
-                .iter()
-                .filter(move |r| r.extended == extended && r.is(LASF_PROJECTION, WKT_RECORD))
-        };
-        let wkt = wkt_records(false)
-            .chain(wkt_records(true))
-            .filter_map(|r| r.payload.bytes().map(until_nul))
-            .find(|wkt| !wkt.iter().all(u8::is_ascii_whitespace));
-        if let Some(wkt) = wkt {
+        if let Some(wkt) = las_wkt(records.iter()) {
             return Some(Self::from_wkt(wkt));
         }
         let keys: Vec<Record> = records
@@ -315,6 +318,15 @@ impl Crs {
     /// The form the CRS was read in, unchanged.
     pub fn source(&self) -> &CrsSource {
         &self.source
+    }
+
+    /// The length of the WKT the CRS was read as, when it is longer than
+    /// [`MAX_PARSED_WKT`] and was therefore not parsed (D75).
+    pub fn unparsed_wkt(&self) -> Option<usize> {
+        match &self.source {
+            CrsSource::Wkt(wkt) => Some(wkt.len()).filter(|&n| n > MAX_PARSED_WKT),
+            _ => None,
+        }
     }
 
     /// What DM-36 extracts from the CRS.

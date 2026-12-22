@@ -121,6 +121,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D71 | Bounds that are none | A source with points whose bounds are inside out or not finite, in the header of a file or in the `proj:bbox` of a VPC, stops the run with an error that names it, before any point is read (IO-44, V104). A feature that counts no point is not checked. The owner was told that lasR reads 0 points from such a file with a warning, or all of them with an area of 0, and leaves such a feature out silently (110 of 234 points). Answers OQ-51 with option (a) | User, 2026-12-22 |
 | D72 | A VPC feature that counts 0 points | Its file is opened when the catalog is built, and the feature is left out, with the warning of IO-44, only when the header counts 0 too. The owner was told that lasR keeps such a feature and reads the points its file has, that the count may be stale, and that PDAL writes an empty file with a box of zeros, which would stretch the catalog to the origin. Answers OQ-52 with option (c) | User, 2026-12-22 |
 | D73 | One file reached twice | The run is refused with an error that gives both names, whatever they are: a directory and a file in it, a relative and an absolute path, a link (IO-43, V106). The owner was told that lasR reads the file twice, every point counting double, and that two spellings of one file gave 452 points for a file of 113. The author recommended to read twice with a warning, the reviewer to refuse, since double points corrupt counts and densities and are hardly ever wanted | User, 2026-12-22 |
+| D75 | A WKT longer than GDAL reads | A WKT of more than 100,000 bytes is kept as text and not parsed, with a warning: the CRS has its text and no code, kind or unit, as one that cannot be parsed (DM-36), and a writer gets the text back (IO-26). The rule holds for every WKT that is read: a record of a LAS file, the `srs` of an EPT dataset, a VPC. A hostile WKT costs the parser about 62 times its text, and in an extended record it has no limit of length: 1 GB of WKT would ask for about 60 GB. The alternatives were to refuse the file and to leave it as it was. The owner first set 65,535 bytes, what an ordinary record can hold. The work then showed that GDAL, and so lasR, reads the codes of a WKT of up to 100,000 bytes and keeps a longer one as text; the owner took that limit the same day, so that the codes are those of lasR at every length. A hostile WKT then costs about 6 MB instead of 4, and no real WKT, which takes a few kilobytes, is known between the two sizes. Answers OQ-56 with option (b) | User, 2026-12-22 |
 
 ## 2. Terms
 
@@ -534,7 +535,10 @@ Version 1 carries the CRS and never transforms coordinates (D4).
     horizontal part is of the kind of the horizontal part of the table's WKT
     of that code, the two parts take the codes of the parts of that WKT
     (D29); otherwise no part code is taken. A string that cannot be parsed
-    is kept (DM-35) with nothing extracted;
+    is kept (DM-35) with nothing extracted, and so is one of more than
+    100,000 bytes, which is not parsed (D75, the limit of GDAL and so of
+    lasR), with a warning that names the source; the codes that GeoTIFF keys
+    beside it hold are not read either (V110);
   - from GeoTIFF keys, the code of the CRS by the first of these rows that
     applies, a code being a value from 1 to 32766: key 3072 holds a code:
     that code, whatever key 1024 says; key 3072 holds another value than 0
@@ -1149,7 +1153,10 @@ proxy; and URLs with their query string at the trace level of its logs
     at that length, the warning saying that the size is the only evidence
     (D36). Shorter records followed by stray bytes that make up the
     difference have that size too, and are then read misaligned, as lasR
-    reads them.
+    reads them;
+  - the WKT that is the CRS of the file is longer than 100,000 bytes: it is
+    kept as text and not parsed (D75). The warning comes when the extended
+    records are listed, since no other record can hold such a WKT.
 
   The point data are the bytes from the offset to the point data to the
   extended records or the waveform data, when the header places these
@@ -1527,8 +1534,8 @@ proxy; and URLs with their query string at the trace level of its logs
     the other properties: a warning says so when no other form is there, and
     the CRS is then the file's.
   - A `proj:wkt2` longer than the longest WKT that is parsed (D75) is kept as
-    text and not parsed, with a warning: the CRS has its text and no code,
-    kind or unit.
+    text and not parsed, with the warning that a LAS file gives, which names
+    the feature: the CRS has its text and no code, kind or unit.
   - What a VPC costs in memory is bounded by its size (EN-42), and by the
     length of the path of its directory, which each local source holds once:
     what is not read is never stored, a WKT is parsed only up to the length
@@ -2459,12 +2466,13 @@ v0.23 did not change how lasR reads EPT tiles.
   strings, the shared files and the credential JSON of AWS) are fuzzed. A crash
   or a hang found by fuzzing is a bug of the highest priority, and so is an
   allocation out of proportion to the input. A parser gets its fuzz target in
-  `fuzz/` with the work package that adds it; the LAS reader has the first two,
-  the LAZ reader the third, the parser of virtual point clouds the next, S3
-  access two more. The nightly job runs them with libFuzzer; the body of a
-  target is a function that uses only the public interface of its crate and
-  that the tests of that crate also run on stable, over mutations of the
-  fixtures.
+  `fuzz/` with the work package that adds it: the LAS reader has `las_open` and
+  `las_read`, the LAZ reader `laz_read`, the parser of virtual point clouds
+  `vpc_parse`, S3 access `s3_shared_file` and `s3_credentials`, and the WKT
+  parser and the rule for GeoTIFF keys (DM-36) `crs`. The nightly job runs them
+  with libFuzzer; the body of a target is a function that uses only the public
+  interface of its crate and that the tests of that crate also run on stable,
+  over mutations of the fixtures.
   The targets check the memory of each call of the product (D45): the sum of
   the sizes of the blocks allocated by Rust code and not yet freed, at its
   highest during the call, less what it was when the call started, a block
@@ -2476,7 +2484,12 @@ v0.23 did not change how lasR reads EPT tiles.
     for a writer or the warnings, prepare a selection, or print any of these
     or an error;
   - 12 `n` to read points;
-  - 100 `n` to read the CRS.
+  - 8 `n`, and 64 more for each of the first 100,000 bytes, to read the CRS,
+    whose WKT is not parsed beyond that length (D75).
+
+  A call of the CRS module on a WKT alone may hold 4 `n`, and 68 more for
+  each of the first 100,000 bytes; on GeoTIFF keys or codes, 4 `n`; each with
+  the same 64 KiB.
 
   A call of the parser of virtual point clouds, which reads a whole file at
   once, may hold 64 KiB plus
@@ -2484,7 +2497,7 @@ v0.23 did not change how lasR reads EPT tiles.
   - 10 `n` to resolve the locations of its files, give its warnings, or print
     them or a fault;
   - 10 `n` plus 100 bytes for each byte of the longest string of the input, up
-    to the longest WKT that is parsed (D75), to parse it: a WKT may cost what
+    to the longest WKT that is parsed (D75), to parse it: a WKT costs what
     one of a LAS file does, but a tree of all the values of the text, 16 to 50
     times it, is a finding.
 
@@ -2667,7 +2680,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V50 | The `liblas` copy of the WKT record of a source is kept beside the WKT record lasR writes, so a file holds two WKT records (`write_las_ept_whole`, `write_las_ept_query`) | Dropped when a WKT record is written (D17, IO-23) | One WKT record per file |
 | V51 | Bit 4 of the global encoding is set whenever lasR writes a WKT record, also in a LAS 1.2 file, whose specification reserves the bit | Set only in a LAS 1.4 file (D18, IO-26). As a WKT record makes the file LAS 1.4 (IO-25), lasr-rs writes no LAS 1.2 file that this row could touch; the cases where lasR sets the bit in LAS 1.2 are tagged V59 | As the LAS specification says |
 | V52 | A source whose WKT record and GeoTIFF key records disagree is written with both, the WKT record and the copied keys, in formats 0 to 5 and in formats 6 to 10 (`crs_wkt_and_geotiff`: WKT 26917 and keys 32617; `crs_wkt_and_geotiff_pdrf6`) | The WKT record alone, with a warning (IO-26) | One CRS per file: LAS 1.4 lets formats 0 to 5 use "either GeoTIFF or WKT, but not both", and formats 6 to 10 "must use WKT" |
-| V53 | A WKT longer than 65,535 bytes is written as a variable-length record whose length LASlib cuts to 16 bits (`LASheader::set_geo_ogc_wkt` with `in_evlr` false): the record holds the start of the WKT. No corpus case has such a WKT | An extended record in a LAS 1.4 file, or an error at plan time with an explicit version below 4 (IO-25, IO-26) | No truncated record |
+| V53 | A WKT longer than 65,535 bytes is written as a variable-length record whose length LASlib cuts to 16 bits (`LASheader::set_geo_ogc_wkt` with `in_evlr` false): the record holds the start of the WKT, and nothing is said: 34,466 bytes of a WKT of 100,001 and its NUL (`crs_wkt_evlr_long`), and none of one of 65,535 bytes | An extended record in a LAS 1.4 file, or an error at plan time with an explicit version below 4 (IO-25, IO-26) | No truncated record |
 | V54 | `pdrf` 4, 5, 9 and 10 are written, with wave packet fields of 0 and no waveform data (records of 57, 63, 59 and 67 bytes, checked in the reference image on `Example.las`) | Refused at plan time (IO-25) | Wave packets are not kept (DM-4) |
 | V55 | Scan angles are written without a range check: any value that the field holds, beyond ±90 degrees in formats 0 to 5 and ±30,000 steps of 0.006 degree in 6 to 10, and an unchecked conversion beyond the field (`LASpoint::set_scan_angle`: `I8_QUANTIZE`, `I16_QUANTIZE`). No corpus case has such an angle | An error that names the attribute and the value (IO-25) | Files within the range of the LAS standard |
 | V56 | `skew` and `kurt` of values that are all equal are NaN (0 / 0), or ±1 and 1 when lasR's 32-bit mean differs from the values (`Metrics.cpp`, `moment`). No corpus case has such a cell | No-data (FX-11) | NaN and ±1 are not moments of equal values |
@@ -2705,6 +2718,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V105 | A file of a VPC that does not exist is left out without a word when a neighbour covers its box (116 of 234 points, exit status 0), and so is one whose `href` is a `file://` URL or is percent-encoded; with other boxes the run fails when the chunk is reached (run in the reference image) | An error that names it when the catalog is built (IO-44) | No tile is lost silently, nor found missing hours into a run |
 | V106 | A file given twice is read twice, each of its points counted double (226 for a file of 113); under two spellings, `west.las` and `./west.las`, each chunk reads the other copy too: 452 points (run in the reference image) | The run is refused, with both names (IO-43, D73) | Double points corrupt counts and densities |
 | V107 | `write_vpc` writes `proj:bbox` with 3 decimals whatever the unit. For a copy of `Example.laz` in EPSG:4326 the box is the point (-83.132, 47.366), 41 m from the data, and lasR then reads 0 of its 30 points from that VPC, without a word (run in the reference image) | A warning gives the edge that is the farthest from the header's once the file is opened (IO-47); points outside the declared box are kept (DM-24) | A VPC that lasR wrote is read without losing points |
+| V110 | In a file whose GeoTIFF keys hold valid codes and whose WKT, in an extended record, is longer than 100,000 bytes, the codes are those of the keys: lasR takes the keys first (V66), `epsg` 26917 for keys of 26917 (seen in the reference image; no corpus case). Without keys such a WKT gives `epsg` 0, since GDAL refuses it (`OGRSpatialReference::importFromWkt`; the configuration option `OSR_IMPORT_FROM_WKT_LIMIT=NO` lifts the limit), and nothing is said (`crs_wkt_evlr_long`) | The WKT is the CRS also when it is too long to be parsed (DM-35, D32, D75): it hides the codes that the keys hold, `epsg` 0, with a warning that says that no code is read. Without keys, the codes and the text are those of lasR | The WKT record is the CRS that the file declares; that its codes are not read does not make the keys right |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -2770,6 +2784,8 @@ they stay cheap:
 | OQ-52 | A feature of a VPC whose `pc:count` is 0. IO-44 leaves a source of zero points out, "as in lasR", but lasR does so for files only (V100). A count of 0 in a VPC is a claim of its writer, which may be stale or stand for "unknown". Options: (a) as built in P1-9: left out with a warning; (b) as lasR: kept; (c) its file is opened when the catalog is built, as when `pc:count` is absent, and left out only when the header counts 0 too. Recommendation: (c): it costs one header for a rare case, and no point is lost to a wrong count Answered on 2026-12-22 (D72): (c) | Answered |
 | OQ-53 | The box of a source whose VPC declares another than the header of its file, known once the file is opened (IO-47). The box decides the chunks, the box of the catalog, the area, which sources a query or a buffer reads. lasR uses the VPC's and never compares (V107). Options: (a) as built in P1-9: the VPC's stands, with a warning; (b) the header's replaces it, with the warning: the chunks of a run then depend on whether the files were opened before planning, unless the planner always opens them, which a VPC is there to avoid; (c) the VPC's stands for a run whose chunks are planned, and the planner opens the files first when the CRS declared is geographic, where the rounding of lasR's writer matters, and uses the header's. Recommendation: (a), and (c) if VPC files in degrees are met: chunks are planned from the declared box, and DM-24 keeps the points outside it | Phase 2a (P2a-3, which makes the chunks) |
 | OQ-54 | The `href` of a VPC as a URI. STAC says that an `href` is a URI, so that a space is `%20` and an absolute path may be a `file://` URL; lasR writes and reads plain paths, and leaves out silently the tile of either URI form (V105). Options: (a) as built in P1-9: plain paths and the locations of IO-2; a percent-encoded name is a file that is not found, and a `file://` URL is refused, both errors that name it; (b) a local `href` that is not found as written is looked for again with its percent-encoding decoded, and `file://` followed by an absolute path is that path. Recommendation: (a) until such a VPC is met: nothing is lost silently, and (b) makes two names for one file | When such a VPC is met |
+| OQ-55 | How a fuzz run starts from the inputs that the last run found. The nightly workflow runs only when started by hand. Its job uploads what it found as artifacts, about 5 to 7 MB a target, kept 30 days, but an artifact of another run can only be downloaded with the permission `actions: read`, and the workflow has `contents: read` alone. Options: (a) give the job `fuzz` that permission, to read and not to write, and let it download the corpus of the last run on `main` and make it smaller (`cargo fuzz cmin`): about a minute more per target and run, nothing between runs, and a run more than 30 days after the last one starts from the seeds; (b) a cache of GitHub: no permission, no cost, but it is dropped after 7 days without use, the default, so that a run started by hand would often find none; the settings of the repository can lengthen that, for a private one with a payment method or a paid plan up to 365 days, and it shares 10 GB with the other caches, which push it out when they are full; (c) that cache and a weekly schedule: about 7 minutes of runner time per target at 300 s, 21 a week for the three targets and more with each target added; (d) the smaller corpora committed to the repository by hand: no permission and no runner time, some megabytes that grow the repository each time. Answered on 2026-12-22: (a). The job `fuzz` alone has the permission, and a run that passes leaves its corpus, made smaller, for the next one; only a run of the nightly workflow on `main` is started from (`fuzz/targets.py`) | Answered |
+| OQ-56 | The length up to which a WKT is parsed. D75 first set 65,535 bytes, what an ordinary record holds, before it was known that lasR, through GDAL, reads up to 100,000 bytes and keeps a longer WKT without its codes, as D75 does. Options: (a) 65,535 bytes; (b) 100,000 bytes: the codes are those of lasR at every length, and a hostile WKT costs about 6 MB instead of 4. No real WKT is known to lie between the two. Answered on 2026-12-22 (D75): (b) | Answered |
 | OQ-65 | `AWS_EC2_METADATA_SERVICE_ENDPOINT` set, and nothing at that address gives a token. As built there is then no metadata service, as without the variable, and requests are not signed. Options: (a) as built: the variable only says where a service would be; the implementer of P1-6 recommends it; (b) an error under D50: somebody set the source up, so it must work; the reviewer recommends it, having run the AWS command line with the variable naming a local server that answers 404, then a port where nothing listens: it moves on, but ends with "Unable to locate credentials" and sends no request to S3. With (b), `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` alone would not count as setting the source up, and the error would name `AWS_NO_SIGN_REQUEST=YES` and `AWS_EC2_METADATA_DISABLED=true` as the ways out | P1-6, second half |
 
 ## 15. References
@@ -3350,6 +3366,35 @@ counts disagree and the fuzz targets of the LAS reader. The changes:
   (`fuzz/seeds/zero_columns_64k.las`) takes 35 times its size to read, and
   fails.
 - D46 limits the license NCSA to `libfuzzer-sys` (`deny.toml`).
+
+P1-2c bounded the WKT that is parsed and added the fuzz target of the CRS.
+The changes:
+
+- A WKT of more than 100,000 bytes is kept and not parsed (D75, DM-36,
+  IO-24), as GDAL and so lasR do: the case `crs_wkt_evlr_long` shows a WKT of
+  100,001 bytes in lasR, and V53 what its writer makes of it. V110 says what
+  such a WKT hides when the file holds GeoTIFF keys too. The limit was 65,535
+  bytes until OQ-56 was answered.
+- With that limit the CRS no longer needs 100 times a file: 72 times its
+  first 100,000 bytes and 8 times the rest, at most 8.6 MB for the longest
+  input instead of 26 MB (QR-8). A small file is still allowed much, since a
+  short WKT costs as much for its size as a long one. Measured, in times the
+  input, over the fixtures, the seeds, 25,000 WKTs of up to 100,000 bytes and
+  2,500 of up to 250,000 made at random from nodes in nodes, a third of them
+  in a LAS file too, and 1,400 files of many small records:
+
+  | Call | The most | Allowed |
+  |---|---|---|
+  | A WKT alone | 61, for 32,769 values of one digit (65,540 bytes); 5.8 MB for one of 99,578 bytes | 72 up to 100,000 bytes, 4 beyond |
+  | A WKT that is too long | 1: the copy of its text | 72 up to 100,000 bytes, 4 beyond |
+  | GeoTIFF keys | 2.2, for 2 KB: the records and the list of the keys | 4 |
+  | The CRS of a LAS file | 60 for such a WKT, 5.9 MB at the most; 5.3 for 4,100 extended records without a WKT | 72 up to 100,000 bytes, 8 beyond |
+
+  No input took more than 84 % of what it is allowed, the 64 KiB counted.
+  Without the limit, a WKT of 159,992 bytes (`fuzz/seeds/crs/long.wkt`)
+  takes 8.5 MB where 7.5 are allowed, and the same in a LAS file 8.8 where
+  7.8 are: the targets `crs` and `las_open` fail on their seeds.
+- A fuzz run starts from what the last one on `main` found (OQ-55).
 
 The first half of work package P1-9 (2026-12-22) builds the catalog of local
 files, directories and VPC files in `lasr-io` (`lasr_io::catalog`):
