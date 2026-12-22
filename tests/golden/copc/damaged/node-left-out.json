@@ -1,0 +1,191 @@
+{
+  "size": 7118,
+  "sha256": "232fbeedef4f84a941c90ff0a0dff10b2db156f1e7af48e388bee15048987234",
+  "queries": [
+    {
+      "query": {},
+      "lasr": {
+        "count": 100,
+        "attributes": {
+          "X": {
+            "sum": -1053,
+            "min": -976,
+            "max": 968,
+            "sha256_sorted": "6f2efb6837a9b961734191fbb940264d96f9b941046e37449a57ef6bb515a05e"
+          },
+          "Y": {
+            "sum": 2127,
+            "min": -993,
+            "max": 999,
+            "sha256_sorted": "90ac636bc34565613d91ecf190f9fa4b40bf21042b32598751a185cea8d50f8a"
+          },
+          "Z": {
+            "sum": 692473,
+            "min": -4971,
+            "max": 19733,
+            "sha256_sorted": "0778d649a3224fad28da83dca6fcde70111f14b7d9bdec526e3b718081a081bf"
+          },
+          "Intensity": {
+            "sum": 3180922,
+            "min": 0,
+            "max": 65535,
+            "sha256_sorted": "f84dccc58320559a5ceebceb0d2703270e14e29f2c70860b4932c34eafeb7c13"
+          },
+          "gpstime": {
+            "sum": 30055331162.7034,
+            "min": 300003492.3103,
+            "max": 300999200.1138,
+            "sha256_sorted": "b0eb7343cb1dc0785ceccceac44bb09aa7518406d6be85d6a7fa0a7698a971fa"
+          },
+          "PointSourceID": {
+            "sum": 2391447,
+            "min": 0,
+            "max": 32767,
+            "sha256_sorted": "45bbcfdb7afcd9661fcbd3aa0bb6bd7447c4e093b6158765af1190de67f18f90"
+          }
+        }
+      },
+      "pdal": {
+        "count": 99,
+        "attributes": {
+          "X": {
+            "sum": -1067,
+            "min": -976,
+            "max": 968,
+            "sha256_sorted": "a714c8d2fd5942b5d15df56b0959438ade55e6f9df25de5eb4e2635298dcafcc"
+          },
+          "Y": {
+            "sum": 1426,
+            "min": -993,
+            "max": 999,
+            "sha256_sorted": "5ed395cddfec52c618dfb3538977d939be541c41b6567b170e0fe287578fbab0"
+          },
+          "Z": {
+            "sum": 677232,
+            "min": -4971,
+            "max": 19733,
+            "sha256_sorted": "dd6caf99bca56fb0cf8b23d3fc141bf20e842e0a48d56b72bed2af9e60ff14b4"
+          },
+          "Intensity": {
+            "sum": 3142408,
+            "min": 0,
+            "max": 65535,
+            "sha256_sorted": "d1991beedceb304f846c6eeff39b2d4804a27363004b3d654f097d1a17ffcce0"
+          },
+          "gpstime": {
+            "sum": 29754380590.2946,
+            "min": 300003492.3103,
+            "max": 300999200.1138,
+            "sha256_sorted": "71dbc8a24267bf06e1a1f5899b4e455aa1985b16a33c65ecc10b36006d7aa8d2"
+          },
+          "PointSourceID": {
+            "sum": 3068174,
+            "min": 0,
+            "max": 65535,
+            "sha256_sorted": "2aa552d4fa9fd6d1956bb8bee0bc189ea46810e1bd4920b66f68bbc21bba3a83"
+          }
+        }
+      }
+    },
+    {
+      "query": {
+        "depth": 1
+      },
+      "lasr": {
+        "error": "Execution failed: in reader_las while initalizing chunk: queries with a depth limit are restrited to COPC files."
+      }
+    },
+    {
+      "query": {
+        "rectangle": [
+          400000.24,
+          3000000.07,
+          400009.95999999996,
+          3000019.99
+        ]
+      },
+      "lasr": {
+        "count": 47,
+        "attributes": {
+          "X": {
+            "sum": -25433,
+            "min": -976,
+            "max": -27,
+            "sha256_sorted": "731e6cef709d9ca6ee8ac05eba1e944adaf4649f7af30aeb3a61642a5867138e"
+          },
+          "Y": {
+            "sum": 1808,
+            "min": -993,
+            "max": 992,
+            "sha256_sorted": "7da139981cf596b414874a46eddcfe64373e2f416806ac961e8547086ffdbea5"
+          },
+          "Z": {
+            "sum": 369465,
+            "min": -4971,
+            "max": 19733,
+            "sha256_sorted": "ee8f9ef10c2f9098fb95fdce458659fbc2876d3dac87417edf06dce22e335ca2"
+          },
+          "Intensity": {
+            "sum": 1290473,
+            "min": 1258,
+            "max": 64000,
+            "sha256_sorted": "c197888b99c2430b29b748e090f92d597975c81552d0918bcc372a027359aec3"
+          },
+          "gpstime": {
+            "sum": 14125056415.994999,
+            "min": 300009459.4095,
+            "max": 300999200.1138,
+            "sha256_sorted": "285c2d396240740cf4205aa26b380b9b9faae9ff022a34eac7502248791bc8b5"
+          },
+          "PointSourceID": {
+            "sum": 1206223,
+            "min": 1300,
+            "max": 32767,
+            "sha256_sorted": "6005f899ea4fed382006617598a288f899eca7fc00a31a4d93bd03d122f3c861"
+          }
+        }
+      },
+      "pdal": {
+        "count": 47,
+        "attributes": {
+          "X": {
+            "sum": -25433,
+            "min": -976,
+            "max": -27,
+            "sha256_sorted": "731e6cef709d9ca6ee8ac05eba1e944adaf4649f7af30aeb3a61642a5867138e"
+          },
+          "Y": {
+            "sum": 1808,
+            "min": -993,
+            "max": 992,
+            "sha256_sorted": "7da139981cf596b414874a46eddcfe64373e2f416806ac961e8547086ffdbea5"
+          },
+          "Z": {
+            "sum": 369465,
+            "min": -4971,
+            "max": 19733,
+            "sha256_sorted": "ee8f9ef10c2f9098fb95fdce458659fbc2876d3dac87417edf06dce22e335ca2"
+          },
+          "Intensity": {
+            "sum": 1290473,
+            "min": 1258,
+            "max": 64000,
+            "sha256_sorted": "c197888b99c2430b29b748e090f92d597975c81552d0918bcc372a027359aec3"
+          },
+          "gpstime": {
+            "sum": 14125056415.994999,
+            "min": 300009459.4095,
+            "max": 300999200.1138,
+            "sha256_sorted": "285c2d396240740cf4205aa26b380b9b9faae9ff022a34eac7502248791bc8b5"
+          },
+          "PointSourceID": {
+            "sum": 1548751,
+            "min": 1300,
+            "max": 65511,
+            "sha256_sorted": "b4a6157616e1a4a3196a199f539f7ab271a50ce4c80081b7d33095466a480374"
+          }
+        }
+      }
+    }
+  ]
+}

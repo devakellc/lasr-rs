@@ -173,10 +173,11 @@ class Encoder:
         step = self.length >> n
         self.narrow(value * step, step)
 
-    def bit_0(self):
-        """A bit 0 with its model (`ArithmeticBitModel::update`)."""
-        self.narrow(0, self.probability * (self.length >> 13))
-        self.zeros += 1
+    def bit(self, one: int):
+        """A bit with its model (`ArithmeticBitModel::update`)."""
+        low = self.probability * (self.length >> 13)
+        self.narrow(*((low, self.length - low) if one else (0, low)))
+        self.zeros += not one
         self.left -= 1
         if self.left:
             return
@@ -192,10 +193,7 @@ class Encoder:
         k = (-c if c <= 0 else c - 1).bit_length()
         self.symbol(self.k[context], k)
         if k == 0:
-            # A bit with a model of its own, which keeps the first half of
-            # the interval for 0: only a run of equal sizes is written here.
-            assert c == 0
-            self.bit_0()
+            self.bit(c)
         if k in (0, 32):
             return
         c = c - 1 if c >= 0 else c + (1 << k) - 1
