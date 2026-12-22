@@ -1320,13 +1320,25 @@ proxy; and URLs with their query string at the trace level of its logs
 - **IO-37.** An EPT source is the URL or path of an `ept.json` file. A run
   reads one EPT source, as in lasR. Version 1 reads datasets whose `dataType`
   is `laszip` and whose `hierarchyType` is `json`; other values are refused
-  with a clear message.
+  with a clear message (V120). A `hierarchyType` that is absent is taken for
+  `json`: a page that is not JSON is refused when it is read. The `bounds` must
+  be a cube, to a millionth of the side: the cubes of the nodes follow from
+  them, and with others lasR and PDAL place the tiles differently, PDAL giving
+  303 of the 417 points of a region. A member that is used but not needed
+  (`boundsConforming`, `points`, those of `srs`) and whose value has no meaning
+  is passed over with a warning. Of members of one name the last counts, as in
+  lasR. No message quotes the file but for a short plain value.
 - **IO-38.** The schema, the point format, the scale and offset of an EPT
   source, and the records passed through to its outputs (IO-23), are taken
   from the header of one probe tile, read when the catalog is built; the CRS
   follows DM-35. The probe tile is the tile with the lowest key, ordered by
   depth then x, y, z, among those that hold points and can be opened
-  (D21). The tile's bytes stay cached (IO-12). The `schema` of `ept.json` is
+  (D21). A tile that is not there or is no readable file is passed over; a
+  failure that may pass (IO-9, once the retries are spent) is an error, with or
+  without `--allow-missing`, so that the probe tile, and with it the scale and
+  the schema of the outputs, does not depend on how a server fared. A page of a
+  lower key than the first tile is read on the way, and is a unit as any other
+  (IO-17). The tile's bytes stay cached (IO-12). The `schema` of `ept.json` is
   not used: its names vary between datasets and it omits the LAS flags,
   which is why lasR does the same. lasR probes the first tile with points in
   the key order of the hierarchy pages, breadth first (V60).
@@ -1334,11 +1346,29 @@ proxy; and URLs with their query string at the trace level of its logs
   not assume that the parent of a node, or the root tile, exists. A count of 0
   is skipped. A count of −1 points to another hierarchy file, loaded only when
   a query reaches it; the files of one depth are fetched concurrently. The
-  cube of a node follows from `bounds` and its key.
+  cube of a node follows from `bounds` and its key. Every member of a page
+  must have a meaning: a page that is not a JSON object, or in which a name is
+  not a key `D-X-Y-Z` of the octree, in plain digits and at most 31 deep, a
+  value is neither a whole number from 0 nor −1, a key comes twice, or the node
+  of the page itself is −1, cannot be read (IO-17, V122, V123, OQ-63). Each
+  page is read once, whatever points to it, so that pages that point to each
+  other end; and a node listed in several pages is one node, with the largest
+  of its counts (V121).
 - **IO-40.** The read units are the tiles `ept-data/D-X-Y-Z.laz`. A tile is a
   complete LAZ file, fetched whole in one request. Its header gives its own
-  scale and offset; points are converted to those of the chunk (DM-14). Nodes
-  are selected with the closed test of IO-34.
+  scale and offset; points are converted to those of the chunk (DM-14; lasR
+  does not, V124). Nodes are selected with the closed test of IO-34, the region
+  grown by half a step of the scale of the dataset: a writer that finds the
+  node of a point before it rounds the coordinates may leave the point that far
+  outside its cube (OQ-64). A tile whose points do not have the attributes of
+  the probe tile, by name, order, storage and, but for the coordinates, scale,
+  is refused as a unit that cannot be read (V125, OQ-62). A tile gives the
+  points it holds; a warning says when the hierarchy counts others. The reader
+  holds, for each tile a caller works on, its bytes, those of the chunks being
+  decoded once more, and the points asked for. The tiles of a remote dataset
+  that are asked for together are all fetched, and those that arrived wait in
+  memory without a bound (IO-14): the caller bounds them by the nodes it asks
+  for, with the estimate of IO-42.
 - **IO-41.** The locations of hierarchy files and tiles are derived from the
   location of `ept.json`, and those of the files of a virtual point cloud
   from the location of the `.vpc` file and its hrefs (IO-46), by one rule
@@ -1352,7 +1382,8 @@ proxy; and URLs with their query string at the trace level of its logs
   reference with a query string replaces it, never added to it. Names are
   derived from the path, without the query string.
 - **IO-42.** The declared bounds of the source are `boundsConforming` when
-  present, else `bounds`; its point count is `points`. The hierarchy gives
+  present, else `bounds`; its point count is `points`, not known when
+  `ept.json` does not say. The hierarchy gives
   point counts but no byte sizes; bytes are estimated from the points and the
   bytes per point of the tiles decoded so far at the same octree depth, or at
   the nearest depth decoded, the shallower of two that are equally near. On
@@ -2320,6 +2351,11 @@ v0.23 did not change how lasR reads EPT tiles.
   - 2,600 for each of the first 4,096 extra bytes, four times that for
     formats 6 to 10, once for each scanner channel.
 
+  Reading an `ept.json` of `n` bytes, or printing it, may hold 16 KiB plus
+  4 `n`, and making its CRS 64 KiB plus 100 `n`; taking a hierarchy page of
+  `n` bytes, with what the walk keeps of it, 16 KiB plus 16 `n`; listing the
+  nodes, 16 KiB plus 4 `n`. A tree of the values of the JSON is a finding.
+
   An input is at most 256 KiB long, four times what the reader asks for at once,
   and 512 KiB for the LAZ reader: a chunk table longer than the 64 KiB it asks
   for at once belongs to a file of more than 400 KB. A target of another parser
@@ -2501,6 +2537,12 @@ v0.23 did not change how lasR reads EPT tiles.
 | V75 | A LAZ file of formats 6 to 10 whose items are of version 2, which LASzip calls that of its prototype (`lasreadpoint.cpp`), is read as version 3 (run in the reference image on a copy of `tests/golden/laz/made/laszip-chunk30/formats_las1.4_pdrf8.laz` relabelled 2) | Refused when it is opened, with an error that lists the items (IO-29, D47) | `laz` has no such version, LASzip has no encoder for it, and no such file is known to check a reader on |
 | V76 | A LAZ file of formats 4 and 5 whose WAVEPACKET13 item is of version 2 is refused: "WAVEPACKET13 has version > 1" (run in the reference image on a copy of `tests/golden/laz/made/laszip-chunk30/formats_las1.3_pdrf5.laz` relabelled 2) | Read as version 1, which it is (IO-29, D47; `laz_limits.rs`, `wave_packets_that_the_laz_crate_labels_version_2_are_read`; `laszip` gives back the records of the source from copies of `tests/data/laz-crate` relabelled 1) | The encoder of `laz` writes this label, so files that programs built on it wrote exist, and their values are read exactly |
 | V77 | A LAZ file whose points carry any number of extra bytes, up to the 65,535 bytes of a record, is read (LASzip checks no limit, `LASzip::check` in `laszip.cpp`; `laszip` wrote and read files of 60,000 in the review) | Refused when it is opened above 4,096 extra bytes (IO-29, D48; `laz_limits.rs`, `more_than_4096_extra_bytes_of_a_laz_file_are_refused`); an uncompressed file has no such limit | The decoder holds models for each extra byte on each thread: a file of 4.8 MB took 8.8 GB on 16 threads |
+| V120 | The `hierarchyType` of an `ept.json` is not looked at, by lasR or PDAL: a dataset that says `gzip` is read when its pages are JSON. A `null` `srs`, or codes written as numbers, stop lasR; PDAL reads both | A `hierarchyType` other than `json` is refused (IO-37); a `null` `srs` is none, and a code may be a number | The form a dataset declares is the one it is read in; no more is refused than needs be |
+| V121 | A node listed in two hierarchy pages is read twice: 3,708 points for the 3,002 of the synthetic dataset with `2-2-0-0` in both its pages (run in the reference image). PDAL reads 3,002 | Read once (IO-39) | No point counts twice |
+| V122 | A page that gives −1 for its own node crashes lasR (segmentation fault), and PDAL had not ended after 60 s (run in the reference image) | The page cannot be read (IO-39): an error, or left out with `--allow-missing` unless it is the root | EN-42 |
+| V123 | What a hierarchy page says without meaning is passed over in silence: with a count of −2 for `2-1-1-0`, 2,155 points of 3,002; of a key given twice the last count holds, and a last count of 0 loses the node (2,454). A page that is not JSON, or a tile that is cut, stops the run, where one that is missing gives a warning (run in the reference image) | The page cannot be read (IO-39), and not decoded is missing as not found is (IO-17) | No silent holes |
+| V124 | The points of an EPT tile whose scale or offset are not the probe tile's keep their stored integers and are read with the probe tile's: Z up to 2,119.3 for 219.28 with one tile at a scale of 0.001 for 0.01 (run in the reference image) | Converted (DM-14, IO-40) | Right coordinates |
+| V125 | An EPT tile of another point format than the probe tile's is read, and the attributes it lacks are 0 without a word: a probe tile of format 7 gives `R`, `G` and `B` of 0 to the 2,971 points of the others, of format 6 (run in the reference image) | The tile is refused, as a unit that cannot be read (IO-40, OQ-62) | EPT gives a dataset one schema |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -2558,6 +2600,9 @@ they stay cheap:
 | OQ-36 | Extra-bytes attributes named as an alias of appendix A. D34 reserves the canonical names of DM-2, compared exactly, so an extra-bytes attribute may be named `z`, `intensity`, `class`, `Red`, `nir` or `x`, and is read under that name. lasR reads it too, but in conditions and metrics the alias wins: an extra byte `z` of 7 gives a `z_max` of 119.709, which is Z. Its `add_attribute` refuses such names as reserved words, and `flags` and `ScanAngleRank` break or hide in its callback (run in the reference image by the reviewer of P1-2). With DM-5, which accepts the aliases in conditions and metrics, such an attribute cannot be reached there; stage parameters, which take the exact name, reach it. Options: (a) reserve the aliases too, as D34 reserves the canonical names: the attribute is carried as opaque bytes under `extrabytes_<k>`, kept but unreadable; (b) as lasR: the attribute is read and reachable by its exact name in stage parameters only, an alias in a condition or a metric naming the canonical attribute, with one warning per run and attribute when a schema holds an attribute named as an alias; (c) as (a), but carried as a typed attribute under `extrabytes_<k>`, so that its values stay reachable under that name. Recommendation: (c): no alias becomes ambiguous, and the values stay readable; the warning of D34 says where they went | Phase 2a (P2a-2, which builds the aliases) |
 | OQ-37 | The rule of the limit of IO-6, as first specified. P1-5 built it and found three flaws, in a simulation that drives the rules of the scheduler and the minimum rate of IO-8 (D33) with the defaults in virtual time (`crates/lasr-io/src/scheduler/sim.rs`, a fluid model, not a measurement; its tables are printed by the ignored test `tables`, with the rules not chosen kept in `candidates.rs`), and on the scheduler itself at settings ten times faster: (1) on a steady server the bytes of an interval no longer grow once the limit stops, so one wave of throttling answers, which halves it once per answer, leaves it at 1 for the rest of the run (1,200 reads of a server answering in 20 ms: 120 s, against 1.9 s at a fixed 64; on the scheduler at scaled settings, 2.8 s, against 0.7 s with candidates D and E below); a server that throttles above 20 requests in flight leaves it at 1 too (263 s instead of 15 s at a fixed 24); (2) an interval without bytes is a baseline, so bursts of 40 reads 2 s apart ratchet it to 64 whatever the link; (3) a run completes on a steady slow link only while the bytes of an interval vary by less than the threshold: at 4 or 16 KiB/s varying by 10 % or 30 % from one second to the next, 34 to 40 of 40 reads of 200 KiB run out of retries, the limit climbing back to the ceiling within 30 s of each halving and the minimum rate cutting every body once a minute. Candidates, compared on 15 cases (fast links, a link limited in total, throttling, bursts, slow links steady and varying, a link that falls from fast to slow): (A) IO-6 as first specified: the limit grows by half at the end of each interval whose bytes grew by 10 % over those of the interval before, whether or not requests waited, and each throttling answer, timeout or lost connection halves it and holds it for 5 s; (B) a cap of the limit at the rate measured in an interval in which requests waited, over twice the minimum rate, and growth by probing: when requests waited, raise by half and keep the raise only if the bytes of the next interval rose by the threshold, else step back and pause five intervals, intervals without demand being no baseline; (C) the same cap, and growth by half each interval in which requests waited and nothing failed; (D) C with at most one halving per interval, since the answers of requests sent together tell one state of the server, as TCP takes one decrease per round trip; (E) B with the halving of D. B to E complete every read of every case; A fails 34 to 40 of 40 on the slow varying links. They are within 1.11 of the best fixed limit everywhere but after throttling, where D and E end sooner: 1.46 against a server throttling above 20, with 20 throttling answers in 3,000 requests, against 4.06 and 35 for B and C; after one wave, on a job of 2 s at best, 6 times the best for D and E and 7 times for B and C, the hold of 5 s costing most. E opens no more requests than bring bytes (27 on a link limited to 10 MB/s, where C and D open 64; 8 to 12 for bursts, where D opens 41), at up to 8 % more time where more requests would have helped. Options: (a) keep A and say what it does; (b) to (e) as above. Recommendation: (e), B with one halving per interval: every read completes, throttling is recovered from quickly, and no more connections are opened than bring bytes, which a ceiling that is a politeness limit (OQ-6) asks for; (d) if the owner prefers the simpler rule. What only a real second host can settle (P2b-4, OQ-6): the margin of the cap (twice the minimum rate), the pause after a probe that brought nothing, the hold, whether one halving per interval is enough against a real server's throttling, whether a probe's gain is visible through real variation, and how S3 and others answer 64 connections Answered on 2026-12-22 (D40): (e); IO-6 states the rule as built, and what only a real second host can settle stays with P2b-4 under OQ-6 | Answered |
 | OQ-38 | The rule of the limit of IO-6, again: rule E (D40), which the pull request that built it merges with (D49), falls to one request at a time in ordinary use. Its cap divides the bytes of an interval in which requests waited by twice the minimum rate, whatever kept them low, and its comparison (OQ-37) had no such case: it handed reads over at the start of an interval, read 10 KB or more at a time and had the headers within 0.3 s. Every read completes in all that follows, and no body was in danger in these three cases. (1) Many small reads: a few requests of 375 bytes, the header of a LAS file, bring few bytes, the limit falls, fewer requests bring fewer, down to 1 for as long as the reads are small. (2) A server whose headers take longer than an interval: an interval that receives nothing caps at 1. (3) A batch that starts with less than one header latency left in the interval: what is left brings nothing, and the limit falls to 1 at once. This is common, not special: with 0.28 s to headers it takes 7 of 20 hand-over phases, and it strikes in mid-run too (in 20 bursts of 200 tiles the limit fell from 41 or 62 to 1 several times). **Measured** on the real scheduler, with the product's defaults, against the local test server, which delays its headers, one run each, by the second review: 2,000 reads of 375 bytes, 0.28 s to headers: 549.6 s with E, 12.5 s with A (the rule first specified), 12.5 s with a prototype of F, 9.0 s at a fixed 64. 200 tiles of 250 KB, 1.5 s to headers: 246 s with E, 24.5 s with F, 6.5 s at a fixed 64. 200 tiles, 0.28 s: 4.0 s with E when handed over 0.1 s into an interval, 14.5 s when 0.85 s into it. 600 tiles, 1.5 s to headers: 71.0 s with F, 20.5 s with A, 15.5 s at a fixed 64. **Simulated**, not measured: the same small reads, 691 s with E, 14.5 s with A and F, 11 s at a fixed 64; 1,000 tiles, 1.5 s to headers, 1,588 s with E, 36 s with A, 39 s with F, 30 s at a fixed 64; 1,000 tiles handed over 0.1 s before the end of an interval, 25 s with E, 14 s with F, 11 s at a fixed 64 (`where_the_cap_misjudges` and the last cases of `tables`); the 7 of 20 phases, 200 tiles taking about 16.5 s instead of 5.2 to 5.7 s, and the bursts, in the reviewer's own model. There, without any cap, 3 to 37 reads fail in seven of nine slow links whose rate varies at random: a cap must stay, or something in its place. Candidates. (a) E as it is. (b) F: an interval caps only when the body of a request flowed through the whole of it; in the simulation it completes every read of the 15 cases of OQ-37 in the same time to 0.1 %, with 12 bodies cut instead of 8 of 40 on the links of 4 KiB/s. The client must tell when each body starts, a small change. It leaves three gaps: one slow body among small reads holds the limit at 3 or 4 while it lasts (simulated, a body at 5 KB/s); one stalled body takes it lower still, down to 1 (simulated), and the reads beside it wait (measured, 1,000 small reads: 46.8 s with F, 16.6 s with A, 5.1 s at a fixed 64); and headers slower than an interval, a fault of the probe that E shares, which judges a raise on an interval that the requests it started cannot have reached (measured, the 600 tiles above, the limit staying at 12 to 18; the simulated 39 s flatters F). (c) No cap in an interval that receives nothing: the smallest change, which cures cases 2 and 3 in the simulation, not the small reads. (d) G, proposed by the reviewer: an interval caps only when the bodies that flowed through the whole of it received on average less than their share, 2 KiB/s. In the simulation, the only place it was run, it closes the first gap of F, not the other two, and equals F on the slow links; it needs the bytes of each body. (e) A simpler rule without probing, to be drawn up. With (b), (c) or (d), the reviewer proposes to judge a raise only once requests started after it could have answered: with an interval of 5 s in place of 1 s, F takes 70 s instead of 351 s for 1,000 tiles at 3 s to headers, but 27 s instead of 14 s at 0.28 s (simulated), so that the wait should follow the latency. The author recommends (b) and the reviewer (d), (b) being a fair first step; neither has compared all of them on the real scheduler. P1-5c does (the plan), and the owner decides with its table. Until then the product runs (a), slow in these cases but safe, and nothing reads remote catalogs, or remote data in earnest | P1-5c, directly after the pull request of P1-5 part 2 |
+| OQ-62 | A tile of an EPT dataset whose points do not have the attributes of the probe tile (IO-40, V125). EPT forbids it. Options: (a) refuse the tile, as built; (b) convert it as DM-9 converts another source of a chunk, attributes it lacks reading as 0, with one warning per attribute and run, once P2a-3 builds that conversion. Recommendation: (a) | Before P2a-3 |
+| OQ-63 | A hierarchy page of which a member has no meaning, or that gives a key twice (IO-39, V123). Options: (a) the whole page cannot be read: an error, or left out and listed with `--allow-missing`, as built; (b) pass over the member with a warning, as lasR does without one. Recommendation: (a): a member passed over is a hole of unknown size | Before the first release |
+| OQ-64 | The half step of the scale by which a region is grown before the cubes of EPT nodes are tested (IO-40). No dataset at hand has a point outside its cube: neither fixture, nor 77 tiles of `AZ_BrawleyRillito_TL_2018` (1,357,952 points); it follows from how a writer may round, and costs a tile now and then. Options: (a) keep it, as built; (b) the closed test alone, as lasR. Recommendation: (a) | Before the first release |
 
 ## 15. References
 
@@ -3206,3 +3251,22 @@ The fuzz target of the LAZ reader (2026-12-22) changed:
   of some hundred bytes whose counts disagree, 93 % of it held by one of 526
   bytes: opening a LAZ file has 128 KiB beside its 16 `n`, as listing the
   units has (`fuzz/seeds/laz_counts_disagree.laz`).
+
+P1-8, the EPT reader, was compared with lasR and PDAL in the reference image
+on the fixtures and on some 25 copies of the synthetic dataset with one thing
+changed, and with PDAL on 77 tiles of a public dataset written by Entwine
+(point format 1 with an extra byte, 1,357,952 points: counts, extremes and
+means of every attribute). The changes:
+
+- IO-37 says what `ept.json` must hold, and what becomes of a member without
+  meaning. IO-38 says which failures the search for the probe tile passes
+  over. IO-39 says when a page cannot be read, and that pages and nodes are
+  taken once. IO-40 grows the region by half a step, refuses tiles of other
+  attributes, and says what the reader holds. IO-42 allows for a dataset that
+  does not give its point count.
+- V120 to V125 record what lasR does in these cases; OQ-62 to OQ-64 ask the
+  owner to confirm three of the choices.
+- QR-8 gives the bounds of memory of the two fuzz targets. The most measured:
+  1.5 `n` for an `ept.json` whose WKT is all escapes, 61 `n` for the CRS of a
+  WKT of one-digit values, 9.7 `n` for a page of 7,169 nodes, one more than a
+  size at which the set of nodes grows, and 2 `n` to list them.
