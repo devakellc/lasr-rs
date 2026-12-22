@@ -135,14 +135,20 @@ impl Quadtree {
     }
 
     /// Calls `found` with the position in `places`, sorted and none below
-    /// another, of each cell the region touches, and its bounds.
+    /// another, of each cell the region touches, and its bounds. For the
+    /// test, not in what is given, a cell is `reach` larger on each side
+    /// along X and Y: how far its points move before the region is tested
+    /// against them.
     pub(super) fn touched(
         &self,
         places: &[Place],
         region: &Region,
+        reach: [f64; 2],
         found: &mut dyn FnMut(usize, Bounds),
     ) {
-        self.visit(places, 0, Place::ROOT, self.root, region, found);
+        let [x, y] = reach;
+        let touches = |b: Bounds| region.touches_cell([b[0] - x, b[1] - y, b[2] + x, b[3] + y]);
+        self.visit(places, 0, Place::ROOT, self.root, &touches, found);
     }
 
     /// `places` are the cells at `node` and below it, the first of them at
@@ -155,14 +161,14 @@ impl Quadtree {
         at: usize,
         node: Place,
         bounds: [f32; 4],
-        region: &Region,
+        touches: &dyn Fn(Bounds) -> bool,
         found: &mut dyn FnMut(usize, Bounds),
     ) {
         let Some(first) = places.first() else {
             return;
         };
         let open = self.open(bounds);
-        if !region.touches_cell(open) {
+        if !touches(open) {
             return;
         }
         // No cell of an index is below another.
@@ -179,7 +185,7 @@ impl Quadtree {
                 at,
                 child,
                 Self::quarter(bounds, quadrant),
-                region,
+                touches,
                 found,
             );
             places = rest;
