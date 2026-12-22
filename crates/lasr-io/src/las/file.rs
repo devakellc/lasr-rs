@@ -756,6 +756,9 @@ impl LasFile {
                 bytes.to_vec()
             }
             Some(laz) => {
+                if let Some(reason) = unit.too_dense() {
+                    return Err(self.invalid(Some(at.start), reason));
+                }
                 let mut records = Vec::new();
                 laz.decode_unit(unit, bytes, 0..unit.len(), selected.layers, &mut records)
                     .map_err(|f| self.invalid(Some(at.start + f.at as u64), f.reason))?;
@@ -1031,6 +1034,9 @@ fn list(
             }
         }
     };
+    if let Some((unit, reason)) = units.iter().find_map(|u| Some((u, u.too_dense()?))) {
+        return Err(invalid(Some(unit.bytes().start), reason));
+    }
     Ok(Listed {
         units,
         warnings: warnings.finish(location),

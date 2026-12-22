@@ -52,6 +52,13 @@ pub(crate) const LASZIP_RECORD: u16 = 22204;
 /// length of a record, which a field gives too (EN-42).
 const BLOCK: usize = 1 << 20;
 
+/// The most points a unit may count per byte of its compressed points (D43).
+/// LASzip's models encode fewer than about 2,000 identical points a byte,
+/// and the densest files laszip wrote in the tests of this reader held 665.
+/// It refuses counts that no compressed bytes can hold; it does not bound
+/// memory, which [`BLOCK`] and the range of a read do.
+const POINTS_PER_BYTE: u64 = 4096;
+
 /// How the points of a LAZ file are cut into chunks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Chunking {
@@ -561,6 +568,19 @@ impl Unit {
     /// Its bytes in the file.
     pub fn bytes(&self) -> Range<u64> {
         self.bytes.clone()
+    }
+
+    /// Why its count cannot be true, when it counts more points than its
+    /// compressed bytes can hold ([`POINTS_PER_BYTE`], D43).
+    pub(crate) fn too_dense(&self) -> Option<String> {
+        let bytes = self.bytes.end.saturating_sub(self.bytes.start);
+        (self.len() > bytes.saturating_mul(POINTS_PER_BYTE)).then(|| {
+            format!(
+                "{} points are counted in {bytes} bytes of compressed points, more than \
+                 {POINTS_PER_BYTE} a byte, which LASzip cannot encode",
+                self.len()
+            )
+        })
     }
 
     /// The number of records it gives.
