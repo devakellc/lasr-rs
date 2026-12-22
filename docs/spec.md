@@ -2058,7 +2058,11 @@ v0.23 did not change how lasR reads EPT tiles.
 - **QR-8.** Parsers of external data (LAS headers and records, chunk tables,
   LAX, COPC hierarchy, EPT JSON, VPC, TIFF, pipeline JSON, filter and metric
   strings) are fuzzed. A crash or a hang found by fuzzing is a bug of the
-  highest priority.
+  highest priority, and so is an allocation out of proportion to the input.
+  Each parser has a fuzz target in `fuzz/`, run with libFuzzer by the
+  nightly job; the body of a target is a function that uses only the public
+  interface of its crate and that the tests of that crate also run on
+  stable, over mutations of the fixtures.
 - **QR-9.** Supported platforms: Linux x86-64 and arm64, macOS arm64, Windows
   x86-64. Continuous integration builds and tests the first, third and fourth
   from phase 0, and checks that the second compiles without the `remote`
@@ -2177,7 +2181,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V17 | `edit_attribute` truncates `value` to an integer; removing one flag removes all flags of its byte | The real value; that flag only (ST-4, ST-6) | Defects |
 | V18 | `stop_if` stops a chunk only in loaded mode. When the pipeline streams, the stages before `stop_if` run on a stopped chunk and those after it are not set up for it: before the reader, `stop_if` crashes the run when the first chunk of a pipeline copy is stopped (`stop_if_streaming`); when it is not, the run completes and the later stopped chunks read nothing (`stop_if_streaming_first_kept`); after it, the stopped chunks are read and streamed into stages that keep the box of the last chunk not stopped, or the coverage box before any (`stop_if_streaming_after_reader`: 1,355,607 points for the 823,945 of the chunk kept), and a per-chunk `rasterize` crashes (`stop_if_streaming_rasterize`) | Honoured in both modes (EN-47) | Same result in both modes, no crash |
 | V19 | Files of a directory in the order of the operating system | In byte order of their names (IO-43) | Reproducible chunk indexes |
-| V20 | LAS 1.5 is accepted by LASlib | Refused (IO-22) | A decision on the scope of version 1 (D14) |
+| V20 | LAS 1.5 is accepted by LASlib, without a warning: the LAS and LAZ files of LAStools give their 3002 points (`summarise_las15`) | Refused (IO-22) | A decision on the scope of version 1 (D14) |
 | V21 | In a merged raster, a point on the edge of a chunk's raster window is moved into the last row or column of that window (`rasterize_bcts_max_1m`: 16 cells); when the window has buffer cells, a point on the south edge of the core region falls into a buffer row and is lost (`rasterize_cell_lines_7m`: 4 cells). For files written per chunk the specification follows lasR (DM-29) | One grid for the whole raster (DM-29) | A chunked run equals an unchunked one |
 | V22 | Only GeoTIFF key 3072 is read from LAS files: a CRS in key 2048 alone is lost (`crs_geotiff_geographic`), and the vertical key 4096 is dropped from summaries and rasters (`crs_geotiff_projected_vertical`, the rasters of the `bcts` tiles) | Keys 3072, 2048 and 4096 (DM-36): the summary's `epsg` by the rows of DM-36 (ST-3); rasters carry the keys of the source (IO-56) | Geographic and compound CRS |
 | V23 | `info` prints to standard output | Standard error (CL-2) | Standard output carries the result |
@@ -2756,3 +2760,12 @@ against their golden files. The changes:
   V68 says what lasR does with a scale or offset that is not finite; OQ-36
   asks about extra-bytes attributes named as the aliases of appendix A.
   The owner kept D36 on 2026-12-22, knowing that the size is not a proof.
+
+P1-2 part 2 added the LAS 1.5 files of LAStools, the LAZ files whose
+counts disagree and the fuzz targets of the LAS reader. The changes:
+
+- QR-8 says how fuzzing runs, and that an allocation out of proportion to
+  the input is a finding as a crash is.
+- V20 names the case that shows lasR reading the LAS 1.5 files of LAStools
+  (`summarise_las15`). D14 holds as written: the files have a header of
+  393 bytes and the LAZ item `POINT14` of version 4, and PDAL reads them.
