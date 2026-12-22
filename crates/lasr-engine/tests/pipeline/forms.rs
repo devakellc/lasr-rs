@@ -470,6 +470,11 @@ fn values_that_are_refused() {
             json!({"algoname": "stop_if", "condition": "foo"}),
             "`condition` must be `outside_bbox` or `chunk_id_below`, and is 'foo'",
         ),
+        // lasR reads 2 here, and would stop nearly no chunk.
+        (
+            json!({"algoname": "stop_if", "condition": "chunk_id_below", "index": 4294967298i64}),
+            "`index` is out of range",
+        ),
         (
             json!({"algoname": "stop_if", "condition": "chunk_id_below", "index": 1e17}),
             "`index` must be an integer, and is too large",

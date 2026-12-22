@@ -400,6 +400,10 @@ fn pipelines_check_their_numbers() {
             assert_eq!(made.unwrap_err().to_string(), expected);
         }
     }
+    for name in ["x", "X", "y", "Y", "z", "Z"] {
+        assert!(stages::remove_attribute(name).is_err(), "{name}");
+        assert!(stages::edit_attribute(&[], name, 1.0).is_err(), "{name}");
+    }
     // Keeping the coordinates is no mistake: they are kept anyway (ST-6).
     let keep = stages::keep_attributes(&["X", "Intensity"]).unwrap();
     let kept = Operation::KeepAttributes(vec!["X".into(), "Intensity".into()]);
