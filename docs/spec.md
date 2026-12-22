@@ -126,6 +126,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D75 | A WKT longer than GDAL reads | A WKT of more than 100,000 bytes is kept as text and not parsed, with a warning: the CRS has its text and no code, kind or unit, as one that cannot be parsed (DM-36), and a writer gets the text back (IO-26). The rule holds for every WKT that is read: a record of a LAS file, the `srs` of an EPT dataset, a VPC. A hostile WKT costs the parser about 62 times its text, and in an extended record it has no limit of length: 1 GB of WKT would ask for about 60 GB. The alternatives were to refuse the file and to leave it as it was. The owner first set 65,535 bytes, what an ordinary record can hold. The work then showed that GDAL, and so lasR, reads the codes of a WKT of up to 100,000 bytes and keeps a longer one as text; the owner took that limit the same day, so that the codes are those of lasR at every length. A hostile WKT then costs about 6 MB instead of 4, and no real WKT, which takes a few kilobytes, is known between the two sizes. Answers OQ-56 with option (b) | User, 2026-12-22 |
 | D105 | Base of the hrefs of a redirected VPC | The URL the user gave, not the one that answered (IO-41), so that a signed or mirrored address never becomes the base of other files; when a file of a redirected VPC is not found, the error says that the VPC was redirected. The owner was told that a host that redirects every request works, that one that redirects the VPC alone to a mirror fails with a clear error, and that by the rule of the web the mirror would be asked with a signature made for the VPC alone, or with none. Answers OQ-73 with option (a) | User, 2026-12-22 |
 | D106 | S3 locations in a VPC | An `s3://` href is followed only when the VPC is a file of this machine or was itself read from S3; in one read over HTTP or HTTPS it is refused, with a message that says to download the VPC first (IO-46). The owner was told that such a file would be requested with the user's own credentials from a bucket chosen by whoever wrote the VPC, and that the secret key is never sent but the owner of the bucket could learn which access key and account asked. The other options were to follow it always, or only when an option asks for it. Answers OQ-74 | User, 2026-12-22 |
+| D107 | Names in a VPC read over HTTP | An `href` is an address in which the characters that no address can hold, and `#`, are encoded (IO-46). The owner was told that `%20` still means a space and `?` starts a query string, so that signed addresses of tiles work, and that a name that holds `?`, or something like `%20` literally, is misread and normally ends as not found. The review confirmed that lasR writes names as they are and reads its own VPC back, and that PDAL 2.9, given `tile#1.las`, asked for `/tile` and returned the 50 points of that other file; PDAL's `wrench` was read and not run. The other options were to encode everything, and to take the address exactly as written. Answers OQ-54 for a VPC read over HTTP with option (c) | User, 2026-12-22 |
 
 ## 2. Terms
 
@@ -813,7 +814,7 @@ of tiles, 487 of the 1,592 tiles having more than one request
   same bytes as a request on its way waits for that request. Point data is
   never kept but by the cache of read units (IO-12). A reader that has made
   what it needs of the metadata of an object says so, and what was kept of it
-  is let go: the catalog does, header by header, since the first 64 KiB of
+  is let go: the catalog does, read by read, since the first 64 KiB of
   10,000 files would hold 655 MB (D74). The cache has no
   bound for EN-23 to reserve: P2a-4 accounts for it.
 - **IO-12.** A read unit that several chunks need is fetched once: its bytes
@@ -1415,18 +1416,36 @@ proxy; and URLs with their query string at the trace level of its logs
   that a server gives to an object, or a sparse file to a hole. No read of
   records asks for more than these limits, whatever they claim, for a local
   file as for a remote one (EN-42; provisional, OQ-92):
-  - The header and the variable-length records: the first 16 MiB of the file.
+  - The header and the variable-length records: the first 4 MiB of the file.
     Only what holds the records that the header counts is read, not what lies
     between them and the points. Records that reach further are an error that
     names the file, since the records of a LAZ file say how to read it.
-  - The payloads of the extended records read when they are listed: 16 MiB
+  - The payloads of the extended records read when they are listed: 1 MiB
     together. One that would pass it is listed and left in the file, with a
     warning, so that the points are not lost for it: without its WKT the file
     has no CRS, not that of its keys, which may be another (DM-35); without
     its descriptors the extra bytes are carried unread (DM-3).
-  - The extended records listed: 10,000; more are an error.
+  - The extended records listed: the first 1,000. More give a warning that
+    says how many the header counts, and what the others hold, a CRS or
+    descriptors perhaps, is not known; the CRS is then that of the GeoTIFF
+    keys, if the file has them. The count is looked at before the first is
+    read. Records that lie more than 64 KiB apart cost a request each, so
+    that listing them asks for at most 1,000 windows of 64 KiB, held one at a
+    time.
   - The chunk table of a LAZ file: 10,000,000 chunks in 64 MiB; a longer one
-    cannot be used (IO-29).
+    cannot be used (IO-29). Its entries take 16 bytes each, 160 MB at the
+    limit, and 269 MB while the units are listed for a read of the points. A
+    table that is read only to choose between two point counts (IO-24) is
+    counted, its entries kept up to 65,536 chunks; one of more than 1 MiB
+    is not read further for that, and the 64-bit count is used.
+
+  The bytes of the records exist up to three times while a header is read: as
+  received, as the window of the reader, and in the list of the records.
+  Measured on made-up objects, as the most that was allocated: 12 MB for one
+  header with 4 MiB of variable-length records, 15 MB when they are 77,000
+  empty ones, 2 MB for 10,000,000 equal chunks and 1 MB for 1,000 extended
+  records of 1 MiB each; and 351 MB for 64 headers of the worst kind read at
+  once, 960 MB if all 64 reached their greatest at the same moment.
 - **IO-34.** The read units are the octree nodes. A node is selected when its
   cube touches the region asked for (a closed test) and its depth is at most
   the depth limit. Each node is one LAZ chunk with its own point count,
@@ -1541,6 +1560,11 @@ proxy; and URLs with their query string at the trace level of its logs
     their way end by themselves, within the bounds of IO-8 and IO-9, or at
     once when the run is cancelled, as its first error does (EN-43); what
     they bring is dropped. Cancelling the run ends the reading at once.
+    Until the scheduler can drop them, the reads that nobody waits for any
+    more keep their places when the run goes on after the error, the queued
+    ones too: of 200 files of which all but the first stalled, with timeouts
+    of 2 s, the error came after 0.1 s and the next file read through the same
+    sources after 115 s, 242 s with one retry.
   - What is held is the bytes of the headers being read, at most the ceiling
     of them, and what the catalog keeps of each (IO-47): 25 MB more resident
     for 4,000 files that sent 262 MB.
@@ -1575,10 +1599,13 @@ proxy; and URLs with their query string at the trace level of its logs
     URL is refused as IO-2 refuses it. Beside a VPC read over HTTP, and in a
     full `http` or `https` URL anywhere, it is a URL into which writers put
     names as they are, lasR's `write_vpc` and PDAL's `wrench` among them: a
-    space, a character beyond ASCII, one that no URL holds, a `%` that starts
-    no code and a `#` are percent-encoded, so that `tile#1.las` asks for the
-    file of that name and not for `tile`, and in a relative one an `@` too;
-    `%20` is a space, and a `?` starts a query string (provisional, OQ-54).
+    space, a character beyond ASCII, one that no path of a URL holds, brackets
+    among them, a `%` that starts no code and a `#` are percent-encoded, so
+    that `tile#1.las` asks for the file of that name and not for `tile`, and in
+    a relative one an `@` too;
+    `%20` is a space, and a `?` starts a query string (D107). In a full URL
+    only what follows the host is a name: user information is sent as it is
+    written, and an IPv6 address keeps its brackets.
   - An S3 location, in any spelling, is refused in a VPC read over HTTP or
     HTTPS, redirected or not, before any file is asked for (D106): it would
     be requested with the credentials of the user. An `https` URL of S3
@@ -2901,14 +2928,14 @@ they stay cheap:
 | OQ-51 | A source with points whose bounds, in the header of a file or in the `proj:bbox` of a VPC, are not finite or are inside out. lasR reads 0 points of such a file and warns, or all of them with an area of 0, and leaves such a feature out silently (V104). Options: (a) as built in P1-9: an error before any point is read; (b) as lasR; (c) the bounds are computed from the points when the catalog is built, with a warning, at the cost of reading the file once more. Recommendation: (a), and (c) if such files are met. Answered on 2026-12-22 (D71): (a) | Answered |
 | OQ-52 | A feature of a VPC whose `pc:count` is 0. IO-44 leaves a source of zero points out, "as in lasR", but lasR does so for files only (V100). A count of 0 in a VPC is a claim of its writer, which may be stale or stand for "unknown". Options: (a) as built in P1-9: left out with a warning; (b) as lasR: kept; (c) its file is opened when the catalog is built, as when `pc:count` is absent, and left out only when the header counts 0 too. Recommendation: (c): it costs one header for a rare case, and no point is lost to a wrong count Answered on 2026-12-22 (D72): (c) | Answered |
 | OQ-53 | The box of a source whose VPC declares another than the header of its file, known once the file is opened (IO-47). The box decides the chunks, the box of the catalog, the area, which sources a query or a buffer reads. lasR uses the VPC's and never compares (V107). Options: (a) as built in P1-9: the VPC's stands, with a warning; (b) the header's replaces it, with the warning: the chunks of a run then depend on whether the files were opened before planning, unless the planner always opens them, which a VPC is there to avoid; (c) the VPC's stands for a run whose chunks are planned, and the planner opens the files first when the CRS declared is geographic, where the rounding of lasR's writer matters, and uses the header's. Recommendation: (a), and (c) if VPC files in degrees are met: chunks are planned from the declared box, and DM-24 keeps the points outside it | Phase 2a (P2a-3, which makes the chunks) |
-| OQ-54 | The `href` of a VPC as a URI. STAC says that an `href` is a URI, so that a space is `%20` and an absolute path may be a `file://` URL; lasR writes and reads plain paths, and leaves out silently the tile of either URI form (V105). Options: (a) as built in P1-9: plain paths and the locations of IO-2; a percent-encoded name is a file that is not found, and a `file://` URL is refused, both errors that name it; (b) a local `href` that is not found as written is looked for again with its percent-encoding decoded, and `file://` followed by an absolute path is that path. Recommendation: (a) until such a VPC is met: nothing is lost silently. Beside a VPC read over HTTP an `href` must become a URL, and the question is another: whether it is a name or a URL reference. lasR and PDAL's `wrench` write names as they are (`FileCollection.cpp`; `vpc.cpp` of `wrench`, read on 2026-12-22, which also joins them to the URL of the VPC as they are, so that `tile#1.las` asks for `tile`); STAC services write URLs. Options: (c) as built: a URL reference, in which what no URL can hold and `#`, a fragment meaning nothing for a point file, are encoded; only a name that holds `?`, or `%` followed by two hexadecimal digits, is read as something else than itself, and gives a file not found; (d) a name, everything encoded: a relative `href` with a query string of its own, as a signed one, no longer works; (e) a URL reference as it stands: `#` cuts the name, and another file can be read for the one listed. Recommendation: (c). Built provisionally: (a) and (c) | Phase 2a |
+| OQ-54 | The `href` of a VPC as a URI. STAC says that an `href` is a URI, so that a space is `%20` and an absolute path may be a `file://` URL; lasR writes and reads plain paths, and leaves out silently the tile of either URI form (V105). Options: (a) as built in P1-9: plain paths and the locations of IO-2; a percent-encoded name is a file that is not found, and a `file://` URL is refused, both errors that name it; (b) a local `href` that is not found as written is looked for again with its percent-encoding decoded, and `file://` followed by an absolute path is that path. Recommendation: (a) until such a VPC is met: nothing is lost silently. Beside a VPC read over HTTP an `href` must become a URL, and the question is another: whether it is a name or a URL reference. lasR and PDAL's `wrench` write names as they are (`FileCollection.cpp`; `vpc.cpp` of `wrench`, read on 2026-12-22, which also joins them to the URL of the VPC as they are, so that `tile#1.las` asks for `tile`); STAC services write URLs. Options: (c) as built: a URL reference, in which what no URL can hold and `#`, a fragment meaning nothing for a point file, are encoded; only a name that holds `?`, or `%` followed by two hexadecimal digits, is read as something else than itself, and gives a file not found; (d) a name, everything encoded: a relative `href` with a query string of its own, as a signed one, no longer works; (e) a URL reference as it stands: `#` cuts the name, and another file can be read for the one listed. Recommendation: (c). Answered for a VPC read over HTTP on 2026-12-22 (D107): (c). Open for one on disk; built provisionally: (a) | Phase 2a |
 | OQ-55 | How a fuzz run starts from the inputs that the last run found. The nightly workflow runs only when started by hand. Its job uploads what it found as artifacts, about 5 to 7 MB a target, kept 30 days, but an artifact of another run can only be downloaded with the permission `actions: read`, and the workflow has `contents: read` alone. Options: (a) give the job `fuzz` that permission, to read and not to write, and let it download the corpus of the last run on `main` and make it smaller (`cargo fuzz cmin`): about a minute more per target and run, nothing between runs, and a run more than 30 days after the last one starts from the seeds; (b) a cache of GitHub: no permission, no cost, but it is dropped after 7 days without use, the default, so that a run started by hand would often find none; the settings of the repository can lengthen that, for a private one with a payment method or a paid plan up to 365 days, and it shares 10 GB with the other caches, which push it out when they are full; (c) that cache and a weekly schedule: about 7 minutes of runner time per target at 300 s, 21 a week for the three targets and more with each target added; (d) the smaller corpora committed to the repository by hand: no permission and no runner time, some megabytes that grow the repository each time. Answered on 2026-12-22: (a). The job `fuzz` alone has the permission, and a run that passes leaves its corpus, made smaller, for the next one; only a run of the nightly workflow on `main` is started from (`fuzz/targets.py`) | Answered |
 | OQ-56 | The length up to which a WKT is parsed. D75 first set 65,535 bytes, what an ordinary record holds, before it was known that lasR, through GDAL, reads up to 100,000 bytes and keeps a longer WKT without its codes, as D75 does. Options: (a) 65,535 bytes; (b) 100,000 bytes: the codes are those of lasR at every length, and a hostile WKT costs about 6 MB instead of 4. No real WKT is known to lie between the two. Answered on 2026-12-22 (D75): (b) | Answered |
 | OQ-65 | `AWS_EC2_METADATA_SERVICE_ENDPOINT` set, and nothing at that address gives a token. As built there is then no metadata service, as without the variable, and requests are not signed. Options: (a) as built: the variable only says where a service would be; the implementer of P1-6 recommends it; (b) an error under D50: somebody set the source up, so it must work; the reviewer recommends it, having run the AWS command line with the variable naming a local server that answers 404, then a port where nothing listens: it moves on, but ends with "Unable to locate credentials" and sends no request to S3. With (b), `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` alone would not count as setting the source up, and the error would name `AWS_NO_SIGN_REQUEST=YES` and `AWS_EC2_METADATA_DISABLED=true` as the ways out | P1-6, second half |
 | OQ-72 | Whether the bytes of the headers of remote files are kept for the run. IO-11 keeps all metadata, without limit, so that a header read again costs no request; but the first request of a file brings 64 KiB, of which the header and its records take a few hundred bytes to a few kilobytes: 655 MB for a catalog of 10,000 files. Options: (a) as built in P1-9: the catalog lets them go once it has what it needs of a file, and the file costs one request more when its points are read; (b) as IO-11 says, kept: no request more, 64 KiB for each file until the end of the run, which the memory budget (EN-22) must know; (c) the parsed header, a few kilobytes, stays with the source of the catalog and is handed to the reader of its points, so that neither the bytes nor the request are needed: a change of `LasFile` for the engine to make. Recommendation: (a) now, and (c) with the planner (P2a-3, P2a-4), which owns what a run keeps. Answered on 2026-12-22 (D74): (a), then (c) | Answered |
 | OQ-73 | The base of the hrefs of a remote `.vpc` whose URL answers with a redirect. RFC 3986 (5.1.3) takes the URL that answered last; IO-41 takes "the location of the `.vpc` file", which is the one the user gave. They differ when a short or permanent URL leads to a storage URL. Options: (a) as built in P1-9: the location given: its host sees every request, may redirect each as it did the first, and its query string, a signature or a token, goes on to its files and to no other host; (b) the URL that answered last, as RFC 3986 and browsers do: right when only the `.vpc` is redirected and its files lie beside the target, but the query string of a presigned target signs one object and is wrong for its files. Recommendation: (a), which IO-41 states for `ept.json` too; one rule for both; and (b) is a wrong guess whenever the target is presigned. A VPC with full URLs works with either. Answered on 2026-12-22 (D105): (a) | Answered |
 | OQ-74 | An `s3://` href in a VPC written by someone else. It would be requested with the user's own credentials from a bucket that the writer of the VPC chose; the secret key is not sent, but the owner of the bucket could learn who asked. Options: (a) followed always; (b) followed only when the VPC is local or itself on S3; (c) followed only when an option asks for it. Answered on 2026-12-22 (D106): (b) | Answered |
-| OQ-92 | The most that is read of the records of a file. A header of a few hundred bytes can claim 4 GiB of variable-length records, an extended record of 2^64 bytes or 2^32 of them, and a chunk table 2^32 chunks in a few bytes; a server can claim any length for the object, and a sparse local file has one. The check against the length of the file then holds nothing: a review saw a header with a WKT of 2^40 bytes make the reader ask for them all, and stopped it at 1.5 GiB. A catalog reads up to 64 headers at once. Proposed and built, with what real files need and what each limit protects: (a) header and variable-length records, 16 MiB from the start of the file: a few kilobytes in real files, 256 records of the greatest length; an error beyond; at most 1 GiB for 64 headers; (b) payloads of a CRS and of extra-bytes descriptors in extended records, 16 MiB together: a WKT takes a few kilobytes and is not parsed beyond 100,000 bytes (D75), and descriptors for the 65,535 bytes a record can have take 12.6 MB; beyond, the record is left in the file with a warning, and the points are read; (c) extended records, 10,000: a handful in real files; an error beyond; protects from a list, and from requests, without end; (d) chunk table, 10,000,000 chunks: 500 billion points in chunks of 50,000; 160 MB decoded; beyond, the table is not used, which reads a file of fixed chunks from its start and refuses one of variable chunks. Lower limits, 1 MiB for (a) and (b), would do for every file known to this project, and cost 64 MiB for 64 headers; a file beyond them has not been seen, but neither has every file. The alternative of no limit for local files would leave sparse ones. Recommendation: as built; and 1 MiB for (b) if a catalog of hostile files matters more than an odd file. Built provisionally | Phase 1 |
+| OQ-92 | The most that is read of the records of a file. A header of a few hundred bytes can claim 4 GiB of variable-length records, an extended record of 2^64 bytes or 2^32 of them, and a chunk table 2^32 chunks in a few bytes; a server can claim any length for the object, and a sparse local file has one. The check against the length of the file then holds nothing: a review saw a header with a WKT of 2^40 bytes make the reader ask for them all, and stopped it at 1.5 GiB. A catalog reads up to 64 headers at once. Options, each with what real files need and what the limit protects: (a) header and variable-length records: 16 MiB from the start of the file, as first built, or 4 MiB: a few kilobytes in real files; 4 MiB hold 64 records of the greatest length, or 21,800 descriptors; an error beyond; (b) payloads of a CRS and of extra-bytes descriptors in extended records: 16 MiB together, or 1 MiB: a WKT takes a few kilobytes and is not parsed beyond 100,000 bytes (D75), and 1 MiB holds 5,461 descriptors, where one for each of the 65,535 bytes a record can have takes 12.6 MB; beyond, the record is left in the file with a warning, and the points are read; (c) extended records: 10,000 and an error beyond, or 1,000 and a warning: a handful in real files; protects from a list, and from requests, without end; (d) chunk table, 10,000,000 chunks: 500 billion points in chunks of 50,000; 160 MB decoded, which the catalog does not keep (IO-33); beyond, the table is not used, which reads a file of fixed chunks from its start and refuses one of variable chunks. The first proposal was wrong on its cost: bytes exist up to three times while a header is read, so that a hostile header of 16 MiB held 50 MB, one with an extended payload of 16 MiB too 100 MB, and 64 of them 6.4 GB, not 1 GiB; and the windows of 10,000 records far apart, 657 MB, and the entries of a table of 3.3 KB, 269 MB, were not counted at all. With the lower numbers a hostile header holds at most 15 MB, and 64 read at once were measured at 351 MB, 960 MB if all were at their greatest together. The alternative of no limit for local files would leave sparse ones. Recommendation: the lower numbers, 4 MiB, 1 MiB, 1,000 and 10,000,000. Built provisionally | Phase 1 |
 
 ## 15. References
 
@@ -3757,7 +3784,7 @@ The second part of work package P1-9 (2026-12-22) reads remote catalogs:
   in a VPC read over HTTP (D106): the owner answered OQ-72 to OQ-74.
 - The review of it: a known error no longer waits for files after it, where a
   stalled one held it for up to 3 minutes; the names in a remote VPC are
-  encoded, where `tile#1.las` asked for another file (OQ-54); the message for
+  encoded, where `tile#1.las` asked for another file (D107); the message for
   a remote input that is no file by its path says how files are told.
 - `docs/benchmarks.md` has what a catalog of remote headers takes under the
   rule of IO-6, a case for the choice of P1-5c (OQ-38).
@@ -3766,3 +3793,13 @@ The review of the maximum of whole objects found that ranges whose length a
 file gives were not bounded: IO-33 now limits what is read of records and of
 a chunk table, whatever a header or a server claims (OQ-92, provisional).
 The space between the last record and the points is no longer read.
+
+The second pass of that review measured what the limits left out. The windows
+around the headers of extended records were all kept until a file was read,
+and a chunk table of 3.3 KB was decoded into 269 MB to choose between two point
+counts: the first are now dropped as they are passed, the second is counted.
+IO-33 has lower limits and what a header holds, more extended records than the
+limit are a warning, and IO-45 says what reads nobody waits for cost until the
+scheduler drops them. IO-46 no longer encodes what stands before the path of a
+full URL, where a password with a `%` was changed, and encodes brackets. The
+owner answered OQ-54 for remote VPC files (D107).

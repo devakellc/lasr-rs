@@ -297,7 +297,12 @@ What the first two parts of P1-9 leave:
   `las/records.rs` and two of `las/laz.rs`. They do not cover point data: a
   chunk whose length a table claims is asked for whole, up to 4 GiB, and a
   file without a usable chunk table up to the length that its server gives;
-  P2a-4, which reads batches within a budget, bounds them (EN-22).
+  P2a-4, which reads batches within a budget, bounds them (EN-22). It must
+  count the units too: a table of 3.3 KB can list 10,000,000 (269 MB).
+- Reads that nobody waits for: after the error of a catalog the queued
+  headers of later files are still asked for (IO-45). Dropping them needs a
+  change of the scheduler, to be agreed on first; `lasr info`, which goes on
+  after a file that fails, is the first to need it.
 - The maximum of a whole object (branch `p1-5e-whole-object-maximum`): a VPC
   without end takes all memory until `Catalog::from_vpc` gives one (OQ-89);
   the test `a_vpc_without_end_is_refused` waits for it, ignored.
