@@ -12,6 +12,8 @@
 //! at the server for the test turn them off, so that only the test's clock
 //! counts.
 
+mod panics;
+
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
