@@ -435,11 +435,23 @@ pub(super) fn set_counts(data: &mut [u8], legacy: u32, extended: Option<u64>) {
 /// IO-24 for a LAZ file: when the legacy and the 64-bit counts disagree,
 /// the count the chunk table allows, above (n − 1) × s and at most n × s
 /// for n chunks of s points, else the 64-bit one; the table is read when
-/// the file is opened, only then.
+/// the file is opened, only then. The two files of laszip whose counts
+/// disagree are read whole in `defects`; here is what that costs, and what no
+/// fixture has.
 #[test]
 fn the_chunk_table_decides_between_counts_that_disagree() {
+    for name in ["counts_legacy_larger.laz", "counts_legacy_smaller.laz"] {
+        let counting = Counting::new(name, super::bytes(&format!("synthetic/defects/{name}")));
+        let f = LasFile::open(Arc::clone(&counting) as Arc<dyn ByteSource>).unwrap();
+        // The header and the start of the point data, then the table.
+        assert_eq!(counting.reads(), 2);
+        assert_eq!(f.point_count(), 100);
+        // The table was listed when the file was opened: the points only.
+        read_all(&f);
+        assert_eq!(counting.reads(), 3);
+    }
     // LAS 1.4, format 6, 100 points in chunks of 30: the table allows 91 to
-    // 120 points.
+    // 120 points. Both allowed: the 64-bit count.
     let name = "laszip-chunk30/formats_las1.4_pdrf6.laz";
     let original = made_bytes(name);
     let expected = read_all(&made(name));
@@ -448,20 +460,11 @@ fn the_chunk_table_decides_between_counts_that_disagree() {
         extended,
         used,
     };
-    for (legacy, extended, used) in [(100, 60, 100), (60, 100, 100), (95, 100, 100)] {
-        let mut d = original.clone();
-        set_counts(&mut d, legacy, Some(extended));
-        let counting = Counting::new(name, d);
-        let f = LasFile::open(Arc::clone(&counting) as Arc<dyn ByteSource>).unwrap();
-        // The header and the start of the point data, then the table.
-        assert_eq!(counting.reads(), 2);
-        assert_eq!(f.point_count(), used);
-        assert_eq!(warnings(&f), [disagree(legacy, extended, used)]);
-        let cloud = read_all(&f);
-        same_points(&cloud, &expected, 0..used as usize);
-        // The table was listed when the file was opened.
-        assert_eq!(counting.reads(), 3);
-    }
+    let mut d = original.clone();
+    set_counts(&mut d, 95, Some(100));
+    let f = open_bytes(name, d).unwrap();
+    assert_eq!(warnings(&f), [disagree(95, 100, 100)]);
+    same_points(&read_all(&f), &expected, 0..100);
     // Neither allowed: the 64-bit count, 60, and the chunks beyond it.
     let mut d = original.clone();
     set_counts(&mut d, 50, Some(60));
