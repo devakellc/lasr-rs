@@ -7,9 +7,11 @@
 //! to the input, and that what the reader gives holds together: the nodes lie
 //! in the file one after the other, share no byte, and hold the points of the
 //! header; a depth limit and a region select from them, the same ones whether
-//! the pages were loaded before or not; a point that lies in a region is in a
-//! node that the region selects, or the reader says that the node holds
-//! points outside its cube; every message names the file.
+//! the pages were loaded before or not; a point that lies in a region, in the
+//! coordinates of the file or in coarser ones (DM-14), is in a node that the
+//! region selects, unless it lies outside the cube of its node, which the
+//! reader says then and only then: by the arithmetic of this body, not by
+//! what the reader says of itself; every message names the file.
 //!
 //! What a chunk of LAZ decodes to is for the target `laz_read` (`laz.rs`),
 //! whose budget of a read this one takes: only nodes of at most [`BATCH`]
@@ -22,16 +24,20 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use lasr_core::attribute::Scaling;
+use lasr_core::cloud::PointCloud;
 use lasr_core::grid::BoundingBox;
-use lasr_io::copc::{CopcFile, Node, Query, Region};
+use lasr_io::copc::{CopcFile, Node, Query, Region, VoxelKey};
+use lasr_io::las::{Selected, Selection};
 use lasr_io::{ByteSource, Error};
 
 use super::budget::{Budget, Meter};
 use super::las::{Discard, NAME, OPEN, check_error, opening, select, sources};
 use super::laz::{BATCH, reading};
 
-/// The most nodes of a file that are decoded.
-const DECODED: usize = 12;
+/// The most nodes of a file that are decoded, from the source whose length is
+/// known: decoding is most of the time of an input.
+const DECODED: usize = 4;
 
 /// Of loading the hierarchy and listing the nodes of a query: the pages, and
 /// for each node its place, its key and what the caller gets of it. The most
@@ -68,8 +74,16 @@ fn open(data: &[u8], source: &Arc<dyn ByteSource>, meter: Meter) -> Option<CopcF
     }
 }
 
-fn nodes(file: &CopcFile, query: Query, size: usize, meter: Meter) -> Result<Vec<Node>, Error> {
-    let nodes = NODES.run(meter, "listing the nodes", size, || file.nodes(&query));
+fn nodes(
+    file: &CopcFile,
+    query: Query,
+    selected: &Selected,
+    size: usize,
+    meter: Meter,
+) -> Result<Vec<Node>, Error> {
+    let nodes = NODES.run(meter, "listing the nodes", size, || {
+        file.nodes(&query, selected)
+    });
     if let Err(e) = &nodes {
         check_error(e, size, meter);
     }
@@ -83,13 +97,18 @@ fn keys(nodes: &[Node]) -> Vec<String> {
 /// The regions asked for, made from the cube: what lies east of its middle,
 /// from just beyond the plane that cuts it, where the points that rounding
 /// carried over the plane are; its west, short of that plane, which needs no
-/// page of an eastern node; a box around the middle, and a disc.
+/// page of an eastern node; a box around the middle; what lies beyond the
+/// cube on its west and south, and on its east and north; and a disc.
 fn regions(file: &CopcFile) -> Vec<Region> {
     let ([x, y, _], h) = (file.info().center(), file.info().halfsize());
     let boxes = [
         BoundingBox::new(x + h / 1024.0, y - h, x + h, y + h),
         BoundingBox::new(x - h, y - h, x - h / 4.0, y + h),
         BoundingBox::new(x - h / 4.0, y - h / 4.0, x + h / 8.0, y),
+        BoundingBox::new(x - 3.0 * h, y - 3.0 * h, x - 1.02 * h, y + h),
+        BoundingBox::new(x - 3.0 * h, y - 3.0 * h, x + h, y - 1.02 * h),
+        BoundingBox::new(x + 1.02 * h, y - h, x + 3.0 * h, y + 3.0 * h),
+        BoundingBox::new(x - h, y + 1.02 * h, x + 3.0 * h, y + 3.0 * h),
     ];
     let mut found: Vec<Region> = boxes.into_iter().flatten().map(Region::Rectangle).collect();
     found.push(Region::Circle {
@@ -100,6 +119,42 @@ fn regions(file: &CopcFile) -> Vec<Region> {
     found
 }
 
+/// The points of a node that was read: X and Y as the file has them and as
+/// coarser coordinates do, and whether each lies farther from the cube of the
+/// node than a stored step.
+struct Tried {
+    key: VoxelKey,
+    points: Vec<([f64; 2], Option<[f64; 2]>, bool)>,
+}
+
+/// The coordinates of a file in steps 16 times its own.
+fn coarser(file: &CopcFile) -> Option<[Scaling; 3]> {
+    let [x, y, z] = file.las().schema().coordinates();
+    let coarse = |s: Scaling| Scaling::new(16.0 * s.scale(), s.offset()).ok();
+    Some([coarse(x)?, coarse(y)?, z])
+}
+
+fn tried(file: &CopcFile, node: &Node, cloud: &PointCloud) -> Tried {
+    let [x, y, _] = cloud.schema().coordinates();
+    let coarse = coarser(file);
+    let key = node.key();
+    let points = cloud.x().iter().zip(cloud.y()).map(|(&i, &j)| {
+        let p = [x.coordinate(i), y.coordinate(j)];
+        let converted = coarse.and_then(|[cx, cy, _]| {
+            Some([
+                cx.coordinate(cx.stored(p[0])?),
+                cy.coordinate(cy.stored(p[1])?),
+            ])
+        });
+        let outside = beyond(file, key, p, 1.001);
+        (p, converted, outside)
+    });
+    Tried {
+        key,
+        points: points.collect(),
+    }
+}
+
 fn walk(
     file: &CopcFile,
     source: &Arc<dyn ByteSource>,
@@ -108,27 +163,24 @@ fn walk(
     meter: Meter,
 ) -> bool {
     let size = data.len();
-    let all = match nodes(file, Query::default(), size, meter) {
+    let own = select(file.las(), None, size, meter);
+    let all = match nodes(file, Query::default(), &own, size, meter) {
         Ok(all) => all,
         Err(first) => {
             // The bytes do not change, so neither does the answer; and a
             // query that sees the fault is refused, one that does not may
             // answer, neither may do worse.
-            let again = nodes(file, Query::default(), size, meter);
+            let again = nodes(file, Query::default(), &own, size, meter);
             let again = again.expect_err("a hierarchy refused, then read");
             assert_eq!(first.to_string(), again.to_string());
             if let Some(fresh) = open(data, source, meter) {
+                let own = select(fresh.las(), None, size, meter);
                 for region in regions(&fresh) {
-                    let region = Some(region);
-                    let _ = nodes(
-                        &fresh,
-                        Query {
-                            region,
-                            depth: Some(1),
-                        },
-                        size,
-                        meter,
-                    );
+                    let query = Query {
+                        region: Some(region),
+                        depth: Some(1),
+                    };
+                    let _ = nodes(&fresh, query, &own, size, meter);
                 }
             }
             return false;
@@ -147,25 +199,24 @@ fn walk(
             region: None,
             depth: Some(depth),
         };
-        let some = nodes(file, query, size, meter).expect("a hierarchy that was read");
+        let some = nodes(file, query, &own, size, meter).expect("a hierarchy that was read");
         let expected = all.iter().filter(|n| n.key().depth <= depth);
         assert!(some.iter().eq(expected), "the nodes down to {depth}");
     }
 
     // The nodes tried: the first, the last, and others at even steps.
     let step = (all.len() / DECODED).max(1);
-    let mut tried: Vec<&Node> = all.iter().step_by(step).take(DECODED - 1).collect();
-    tried.extend(all.last().filter(|_| all.len() > 1));
-    tried.retain(|n| n.point_count() <= BATCH);
-    let selected = select(file.las(), None, size, meter);
+    let mut picked: Vec<&Node> = all.iter().step_by(step).take(DECODED - 1).collect();
+    picked.extend(all.last().filter(|_| all.len() > 1));
+    picked.retain(|n| known && n.point_count() <= BATCH);
     let mut whole = true;
-    let mut clouds = Vec::new();
-    for node in tried {
+    let mut read = Vec::new();
+    for node in picked {
         let budget = reading(file.las(), node.point_count());
-        match budget.run(meter, "reading a node", size, || file.read(node, &selected)) {
+        match budget.run(meter, "reading a node", size, || file.read(node, &own)) {
             Ok(cloud) => {
                 assert_eq!(cloud.len() as u64, node.point_count());
-                clouds.push((node.key(), cloud));
+                read.push(tried(file, node, &cloud));
             }
             Err(e) => {
                 check_error(&e, size, meter);
@@ -178,42 +229,87 @@ fn walk(
         let text = warning.to_string();
         assert!(text.starts_with(NAME), "no name in the warning: {text}");
     }
-    let misplaced = warnings
+    let said = warnings
         .iter()
         .any(|w| w.kind.name() == "PointsOutsideNodes");
+    let outside = read.iter().any(|t| t.points.iter().any(|p| p.2));
+    // The arithmetic here allows a little more than the reader does.
+    assert!(
+        said || !outside,
+        "points outside their nodes, and no warning"
+    );
+    if said && !outside {
+        // Only at the edge of what is allowed.
+        let near = read
+            .iter()
+            .any(|t| t.points.iter().any(|p| beyond(file, t.key, p.0, 0.999)));
+        assert!(
+            near,
+            "a warning of points outside their nodes, which hold theirs"
+        );
+    }
 
-    for region in regions(file) {
+    let coarse = coarser(file).map(|to| file.las().select_scaled(&Selection::all(), to));
+    for (i, region) in regions(file).into_iter().enumerate() {
         let query = Query {
             region: Some(region),
             depth: None,
         };
-        let some = nodes(file, query, size, meter).expect("a hierarchy that was read");
+        let some = nodes(file, query, &own, size, meter).expect("a hierarchy that was read");
         // From a file that loads its pages for this query first.
         let fresh = open(data, source, meter).expect("a file that opened");
-        let first = nodes(&fresh, query, size, meter).expect("a hierarchy that was read");
+        let selected = select(fresh.las(), None, size, meter);
+        let first =
+            nodes(&fresh, query, &selected, size, meter).expect("a hierarchy that was read");
         assert_eq!(keys(&some), keys(&first), "the nodes of a region");
-        let chosen: BTreeSet<_> = some.iter().map(Node::key).collect();
-        assert!(chosen.iter().all(|k| all.iter().any(|n| n.key() == *k)));
-        for (key, cloud) in &clouds {
-            let [x, y, _] = cloud.schema().coordinates();
-            let inside = cloud
-                .x()
-                .iter()
-                .zip(cloud.y())
-                .any(|(&i, &j)| region.contains(x.coordinate(i), y.coordinate(j)));
-            assert!(
-                !inside || misplaced || chosen.contains(key),
-                "a point of the node {key} lies in {region:?}, which leaves it out"
-            );
+        assert!(some.iter().all(|k| all.iter().any(|n| n.key() == k.key())));
+        let holds = |chosen: &[Node], coarse: bool| {
+            let chosen: BTreeSet<_> = chosen.iter().map(Node::key).collect();
+            for t in read.iter().filter(|t| !chosen.contains(&t.key)) {
+                for (p, converted, outside) in &t.points {
+                    let p = if coarse { *converted } else { Some(*p) };
+                    assert!(
+                        *outside || p.is_none_or(|[x, y]| !region.contains(x, y)),
+                        "a point of the node {} lies in {region:?}, which leaves it out",
+                        t.key
+                    );
+                }
+            }
+        };
+        holds(&some, false);
+        if let Some(coarse) = &coarse {
+            let wide = nodes(file, query, coarse, size, meter).expect("a hierarchy that was read");
+            holds(&wide, true);
         }
         // A node of a region gives its points, or an error.
-        if let Some(node) = some.iter().find(|n| n.point_count() <= BATCH)
-            && let Err(e) = file.read(node, &selected)
+        if i == 0
+            && known
+            && let Some(node) = some.iter().find(|n| n.point_count() <= BATCH)
+            && let Err(e) = file.read(node, &own)
         {
             check_error(&e, size, meter);
         }
     }
     whole
+}
+
+/// Whether a point lies more than so many stored steps outside the cube of
+/// its node, on a side that is not one of the root cube.
+fn beyond(file: &CopcFile, key: VoxelKey, p: [f64; 2], steps: f64) -> bool {
+    let cube = file.info().cube(key);
+    let own = file.las().schema().coordinates();
+    let last = (1u64 << key.depth) - 1;
+    [key.x, key.y].into_iter().enumerate().any(|(a, k)| {
+        let step = steps * own[a].scale().abs();
+        // With room for what this arithmetic and the reader's round.
+        let rounding = 1e-14 * (cube[a].abs() + cube[a + 3].abs());
+        let step = if steps < 1.0 {
+            step - rounding
+        } else {
+            step + rounding
+        };
+        (k > 0 && p[a] < cube[a] - step) || (u64::from(k) < last && p[a] > cube[a + 3] + step)
+    })
 }
 
 /// The nodes of a whole hierarchy: in the order of the file, none sharing a

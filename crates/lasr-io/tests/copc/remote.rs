@@ -12,7 +12,9 @@ use lasr_io::las::Selection;
 use lasr_io::{ByteSources, Environment, Error, HostCounts, HttpSettings, Location};
 
 use super::test_server::{Fault, TestServer};
-use super::{DATASET, Points, bytes, down_to, keys, made, open, open_bytes, rectangle, within};
+use super::{
+    DATASET, Listing, Points, bytes, down_to, keys, made, open, open_bytes, rectangle, within,
+};
 
 /// A server that serves a file, and byte sources that merge the ranges of a
 /// batch as a run does, or only those that touch, so that each request is a
@@ -103,7 +105,7 @@ fn a_bounded_query_fetches_the_nodes_that_touch_it() {
     assert_eq!(opened.metadata.requests, 0);
 
     let region = rectangle([500_016.0, 4_400_021.0, 500_019.0, 4_400_023.0]);
-    let nodes = file.nodes(&within(region)).unwrap();
+    let nodes = file.list(&within(region)).unwrap();
     let listed = remote.counts();
     // The root page, and of the four others that of 2-1-1-0, X 500,016 to
     // 500,032 and Y 4,400,016 to 4,400,032, the only one it touches.
@@ -128,7 +130,7 @@ fn a_bounded_query_fetches_the_nodes_that_touch_it() {
     // The nodes whose cube, from round edges, touches the corner: one or two
     // along X and Y at each depth, by a computation of the test's own.
     let whole = open(&made("pages"));
-    let all = whole.nodes(&Query::default()).unwrap();
+    let all = whole.list(&Query::default()).unwrap();
     let touching: Vec<_> = all
         .iter()
         .filter(|n| {
@@ -181,21 +183,21 @@ fn a_page_is_read_when_a_query_needs_it_and_once() {
     // 3-4-1-0 and 3-5-0-0.
     let requests = || remote.counts().metadata.requests;
     // Depth 0 needs the root page alone.
-    assert_eq!(keys(&file.nodes(&down_to(0)).unwrap()), ["0-0-0-0"]);
+    assert_eq!(keys(&file.list(&down_to(0)).unwrap()), ["0-0-0-0"]);
     assert_eq!(requests(), 1);
     // Depth 1: the page of 1-1-0-0, for that node.
-    let nodes = file.nodes(&down_to(1)).unwrap();
+    let nodes = file.list(&down_to(1)).unwrap();
     assert!(nodes.iter().any(|n| n.key() == key(1, 1, 0, 0)));
     let at_one = requests();
     assert_eq!(at_one, 2);
     // Everything, then again, and a region: nothing twice.
-    let all = file.nodes(&Query::default()).unwrap();
+    let all = file.list(&Query::default()).unwrap();
     assert_eq!(all.len(), 149);
     let whole = remote.counts().metadata;
-    let pages = open(&made("pages")).nodes(&Query::default()).unwrap();
+    let pages = open(&made("pages")).list(&Query::default()).unwrap();
     assert_eq!(keys(&all), keys(&pages));
-    file.nodes(&Query::default()).unwrap();
-    file.nodes(&within(rectangle([
+    file.list(&Query::default()).unwrap();
+    file.list(&within(rectangle([
         500_016.0,
         4_400_000.0,
         500_048.0,
@@ -214,7 +216,7 @@ fn a_page_is_read_when_a_query_needs_it_and_once() {
 fn nodes_that_lie_near_each_other_come_in_one_request() {
     let remote = Remote::serve(DATASET, true);
     let file = remote.open();
-    let nodes = file.nodes(&Query::default()).unwrap();
+    let nodes = file.list(&Query::default()).unwrap();
     let points = fetch(&file, &nodes, None);
     let counts = remote.counts();
     assert_eq!((counts.metadata.requests, counts.points.requests), (1, 2));
@@ -230,35 +232,35 @@ fn nodes_that_lie_near_each_other_come_in_one_request() {
 fn a_page_that_cannot_be_read_fails_the_query() {
     let remote = Remote::serve(&made("pages"), false);
     let file = remote.open();
-    file.nodes(&down_to(0)).unwrap();
+    file.list(&down_to(0)).unwrap();
     let gone = || remote.server.faults("/f.copc.laz", [Fault::Status(404)]);
     gone();
-    let e = file.nodes(&down_to(1)).unwrap_err();
+    let e = file.list(&down_to(1)).unwrap_err();
     assert!(e.is_not_found(), "{e}");
     gone();
-    let (nodes, missing) = file.nodes_but_missing(&down_to(1)).unwrap();
+    let (nodes, missing) = file.list_but_missing(&down_to(1)).unwrap();
     assert!(nodes.iter().all(|n| n.key() != key(1, 1, 0, 0)));
     assert!(nodes.len() > 1);
     assert_eq!(missing.len(), 1);
     assert_eq!(missing[0].key, key(1, 1, 0, 0));
     assert!(missing[0].error.is_not_found());
     // The fault is over.
-    let (nodes, missing) = file.nodes_but_missing(&down_to(1)).unwrap();
+    let (nodes, missing) = file.list_but_missing(&down_to(1)).unwrap();
     assert!(missing.is_empty());
-    assert_eq!(nodes, file.nodes(&down_to(1)).unwrap());
+    assert_eq!(nodes, file.list(&down_to(1)).unwrap());
     assert!(nodes.iter().any(|n| n.key() == key(1, 1, 0, 0)));
 
     // Another run: this one has kept the root page (IO-11).
     let other = Remote::serve(&made("pages"), false);
     let fresh = other.open();
     other.server.faults("/f.copc.laz", [Fault::Status(404)]);
-    assert!(fresh.nodes_but_missing(&Query::default()).is_err());
+    assert!(fresh.list_but_missing(&Query::default()).is_err());
     // Cancelled, a run has no missing pages, but an end: below a root page
     // that was read.
     let fresh = other.open();
-    fresh.nodes(&down_to(0)).unwrap();
+    fresh.list(&down_to(0)).unwrap();
     other.sources.cancel();
-    let e = fresh.nodes_but_missing(&Query::default()).unwrap_err();
+    let e = fresh.list_but_missing(&Query::default()).unwrap_err();
     assert!(matches!(e, Error::Cancelled { .. }), "{e}");
 }
 
@@ -267,7 +269,7 @@ fn a_page_that_cannot_be_read_fails_the_query() {
 fn a_node_that_cannot_be_read_gives_its_own_error() {
     let remote = Remote::serve(&made("pages"), false);
     let file = remote.open();
-    let all = file.nodes(&Query::default()).unwrap();
+    let all = file.list(&Query::default()).unwrap();
     // Three nodes that do not touch: three requests.
     let nodes = [all[0].clone(), all[2].clone(), all[4].clone()];
     remote.server.faults("/f.copc.laz", [Fault::Status(404)]);
@@ -286,10 +288,10 @@ fn a_file_of_unknown_length_is_read() {
         data.clone(),
     ));
     let file = CopcFile::open(Arc::new(source)).unwrap();
-    let nodes = file.nodes(&Query::default()).unwrap();
+    let nodes = file.list(&Query::default()).unwrap();
     assert_eq!(
         nodes,
-        open_bytes(data).unwrap().nodes(&Query::default()).unwrap()
+        open_bytes(data).unwrap().list(&Query::default()).unwrap()
     );
     assert_eq!(Points::read(&file, &nodes, None).len(), 100);
 }

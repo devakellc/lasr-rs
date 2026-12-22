@@ -1,0 +1,199 @@
+//! Queries whose points are read into another scale (DM-14), which rounds them
+//! once more, over the edges of nodes and of regions: the nodes selected hold
+//! every point that lies in the region once converted (DM-23). And how far
+//! from the cube of its node a point may lie before the reader says so.
+
+use lasr_core::attribute::Scaling;
+use lasr_io::Error;
+use lasr_io::copc::{CopcFile, Query};
+use lasr_io::las::{Selected, Selection};
+
+use super::{Listing, Points, bytes, made, open, open_bytes, rectangle, within};
+
+/// A selection of every attribute, X, Y and Z read in steps of `scale` from
+/// offsets `apart` from those of the file.
+fn into(file: &CopcFile, scale: f64, apart: f64) -> Selected {
+    let own = file.las().schema().coordinates();
+    let to = own.map(|s| Scaling::new(scale, s.offset() + apart).unwrap());
+    file.las().select_scaled(&Selection::all(), to)
+}
+
+/// The points of a query, read into the coordinates of `selected`.
+fn read(file: &CopcFile, query: &Query, selected: &Selected) -> Points {
+    let nodes = file.nodes(query, selected).unwrap();
+    let clouds = nodes
+        .iter()
+        .map(|n| file.read(n, selected).unwrap_or_else(|e| panic!("{e}")))
+        .collect();
+    Points::of(clouds, query.region)
+}
+
+/// Strips along X and along Y beside every plane between the nodes of the
+/// file of five depths, their edges on the coordinates that points round to
+/// and just inside, for scales finer and coarser than the file's: what the
+/// whole file, converted and then tested, gives.
+#[test]
+fn queries_read_into_another_scale_lose_no_point() {
+    let path = made("pages");
+    let mut rounded_in = 0;
+    for (scale, apart) in [
+        (0.01, 0.0),
+        (0.01, 0.004),
+        (0.001, 0.0),
+        (0.1, 0.0),
+        (0.25, 0.1),
+        (1.0, 0.0),
+        (3.0, 0.5),
+    ] {
+        let file = open(&path);
+        let selected = into(&file, scale, apart);
+        let whole = read(&file, &Query::default(), &selected);
+        // What nodes selected for the file's own scale would hold of it.
+        let own = file.las().select(&Selection::all());
+        let [x, y, _] = selected.schema().coordinates();
+        for plane in (16..=48).step_by(4) {
+            for (axis, to) in [x, y].into_iter().enumerate() {
+                let from = f64::from(plane) - if axis == 0 { 0.0 } else { 16.0 };
+                let from = [500_000.0, 4_400_000.0][axis] + from;
+                // The nearest coordinates of that scale on both sides.
+                let at = to.coordinate(((from - to.offset()) / scale).floor() as i32);
+                for (low, high) in [
+                    (at, at + 0.4 * scale),
+                    (at + scale, at + 1.5 * scale),
+                    (at - 2.0, at),
+                    (at + scale, at + 2.0),
+                ] {
+                    let (low, high) = (low.min(high), low.max(high));
+                    let query = within(if axis == 0 {
+                        rectangle([low, 4_399_000.0, high, 4_401_000.0])
+                    } else {
+                        rectangle([499_000.0, low, 501_000.0, high])
+                    });
+                    let points = read(&file, &query, &selected);
+                    let expected = Points::of(whole.clouds.clone(), query.region);
+                    assert_eq!(
+                        points.sorted_records(),
+                        expected.sorted_records(),
+                        "scale {scale}, {low} to {high} along {axis}"
+                    );
+                    let narrow = file.nodes(&query, &own).unwrap();
+                    rounded_in +=
+                        usize::from(narrow.len() < file.nodes(&query, &selected).unwrap().len());
+                }
+            }
+        }
+    }
+    assert!(
+        rounded_in > 50,
+        "{rounded_in} queries need the wider choice"
+    );
+}
+
+/// The owners of a partition: chunks of 1 m, each point owned by the one its
+/// converted X falls in (DM-21), with the nodes each asks for. No point is in
+/// none.
+#[test]
+fn every_point_has_a_chunk_in_another_scale() {
+    for scale in [0.01, 0.25, 1.0] {
+        let file = open(&made("coarse"));
+        let selected = into(&file, scale, 0.0);
+        let mut owned = 0;
+        for i in 0..20 {
+            let west = 999.25 + f64::from(i);
+            let query = within(rectangle([west, 1_900.0, west + 1.0, 2_100.0]));
+            let points = read(&file, &query, &selected);
+            let x = selected.schema().coordinates()[0];
+            owned += points
+                .kept
+                .iter()
+                .filter(|&&(c, i)| x.coordinate(points.clouds[c].x()[i]) < west + 1.0)
+                .count();
+        }
+        assert_eq!(owned, 1502, "{scale}");
+    }
+}
+
+/// Nodes chosen for a scale are not read into a coarser one, whose points may
+/// lie in the region from nodes that were left out; into a finer one they
+/// are, and so are nodes of which none was left out.
+#[test]
+fn nodes_are_read_into_the_scale_they_were_chosen_for() {
+    let file = open(&made("pages"));
+    let own = file.las().select(&Selection::all());
+    let coarse = into(&file, 0.25, 0.0);
+    let query = within(rectangle([500_016.0, 4_400_000.0, 500_020.0, 4_400_004.0]));
+    let nodes = file.nodes(&query, &own).unwrap();
+    let e = file.read(&nodes[0], &coarse).unwrap_err();
+    assert!(
+        e.to_string()
+            .contains("selected for points read into another scale"),
+        "{e}"
+    );
+    let nodes = file.nodes(&query, &coarse).unwrap();
+    assert!(file.read(&nodes[0], &own).is_ok());
+    for node in file.nodes(&Query::default(), &own).unwrap() {
+        assert!(file.read(&node, &coarse).is_ok());
+    }
+    // A selection of another file.
+    let other = open(&made("pages")).las().select(&Selection::all());
+    assert!(file.nodes(&query, &other).is_err());
+}
+
+/// The file of five depths with its cube moved east by some hundredths, its
+/// stored step: the points that lie on the western planes of their nodes, at
+/// 500,040 and 500,044 among others, lie that many steps outside.
+fn moved(steps: f64) -> CopcFile {
+    let mut data = bytes(&made("pages"));
+    let at = 375 + 54;
+    data[at..at + 8].copy_from_slice(&(500_032.0 + 0.01 * steps).to_le_bytes());
+    open_bytes(data).unwrap()
+}
+
+/// A point may lie a step outside its node, which selection allows for, and
+/// not two, which it does not: then a query that left nodes out is refused,
+/// and one that left none out gives a warning. Reading into a finer scale
+/// changes neither, and into a coarser one adds half a step of that.
+#[test]
+fn a_point_two_steps_from_its_node_is_seen() {
+    let east = within(rectangle([500_039.0, 4_400_000.0, 500_045.0, 4_400_032.0]));
+    for (steps, scale, seen) in [
+        (0.9, 0.01, false),
+        (2.0, 0.01, true),
+        (0.9, 0.0001, false),
+        (2.0, 0.0001, true),
+        // Steps of 0.04 from the plane itself, which move no point on it:
+        // 0.01 and 0.02 are allowed.
+        (2.9, 0.04, false),
+        (4.0, 0.04, true),
+    ] {
+        let what = format!("{steps} steps, read in steps of {scale}");
+        let file = moved(steps);
+        let selected = into(&file, scale, 0.0);
+        for node in file.nodes(&Query::default(), &selected).unwrap() {
+            file.read(&node, &selected).unwrap();
+        }
+        assert_eq!(
+            !file.warnings().is_empty(),
+            seen,
+            "{what}: {:?}",
+            file.warnings()
+        );
+        let nodes = file.nodes(&east, &selected).unwrap();
+        let refused = nodes
+            .iter()
+            .any(|n| matches!(file.read(n, &selected), Err(Error::CopcHierarchy { .. })));
+        assert_eq!(refused, seen, "{what}");
+    }
+    // Within a step, no query loses a point.
+    let file = moved(0.9);
+    let all = Points::read(&file, &file.list(&Query::default()).unwrap(), None);
+    for i in 0..320 {
+        let x = 500_016.0 + 0.1 * f64::from(i);
+        let query = within(rectangle([x, 4_400_000.0, x + 0.1, 4_400_032.0]));
+        let points = Points::read(&file, &file.list(&query).unwrap(), query.region);
+        assert_eq!(
+            points.len(),
+            Points::of(all.clouds.clone(), query.region).len()
+        );
+    }
+}

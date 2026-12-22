@@ -4,15 +4,14 @@
 
 use std::sync::Arc;
 
-use lasr_core::attribute::Scaling;
-use lasr_io::copc::{Query, Region, is_copc};
+use lasr_io::copc::{CopcFile, Query, Region, is_copc};
 use lasr_io::las::{LasFile, Selection};
 use lasr_io::{LocalFile, MemorySource, WarningKind};
 use serde_json::Value;
 
 use super::golden;
 use super::{
-    DATASET, MADE, Points, bytes, down_to, keys, made, open, open_bytes, rectangle, within,
+    DATASET, Listing, MADE, Points, bytes, down_to, keys, made, open, open_bytes, rectangle, within,
 };
 
 /// The query of an entry of a golden file.
@@ -48,7 +47,7 @@ fn brute(path: &str, q: Query) -> Points {
     let las = LasFile::open(source).unwrap();
     let selected = las.select(&Selection::all());
     let file = open(path);
-    let nodes = file.nodes(&Query::default()).unwrap();
+    let nodes = file.list(&Query::default()).unwrap();
     let units = las.units().unwrap().unwrap();
     let clouds = units
         .iter()
@@ -88,8 +87,9 @@ fn differences(points: &Points, tool: &Value, clamped: bool, what: &str) -> Vec<
 
 /// Every query of every file: the points of the nodes selected, tested
 /// against the region, are those of the whole file tested, and those lasR and
-/// PDAL read. Only the file whose points were rounded over the edges of their
-/// nodes gives more than both tools, which leave those points out (V114).
+/// PDAL read. Only the two files with points beyond the cubes of their nodes,
+/// by rounding (`coarse`) or beyond the root cube (`clamped`), give more than
+/// both tools, which leave those points out (V114).
 #[test]
 fn queries_give_what_the_whole_file_filtered_gives() {
     let mut problems = Vec::new();
@@ -102,7 +102,7 @@ fn queries_give_what_the_whole_file_filtered_gives() {
             let what = format!("{name} {}", entry["query"]);
             // A file of its own, whose pages this query is the first to load.
             let file = open(&path);
-            let nodes = file.nodes(&q).unwrap();
+            let nodes = file.list(&q).unwrap();
             let points = Points::read(&file, &nodes, q.region);
             let expected = brute(&path, q);
             if points.sorted_records() != expected.sorted_records() {
@@ -112,14 +112,20 @@ fn queries_give_what_the_whole_file_filtered_gives() {
                     expected.len()
                 ));
             }
-            assert!(file.warnings().is_empty(), "{:?}", file.warnings());
+            let kinds: Vec<_> = file.warnings().iter().map(|w| w.kind.name()).collect();
+            let expected: &[&str] = if name == "clamped" {
+                &["BoundsBeyondCube"]
+            } else {
+                &[]
+            };
+            assert_eq!(kinds, expected, "{what}");
             asked += 1;
             for tool in ["lasr", "pdal"] {
                 if entry[tool].is_null() {
                     continue;
                 }
                 let count = entry[tool]["count"].as_u64().unwrap() as usize;
-                if name == "coarse" && count < points.len() {
+                if ["coarse", "clamped"].contains(&name) && count < points.len() {
                     lost += 1;
                     continue;
                 }
@@ -130,11 +136,9 @@ fn queries_give_what_the_whole_file_filtered_gives() {
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
     assert!(asked >= 100, "{asked} queries");
-    // Four rectangles, each read by both.
-    assert_eq!(
-        lost, 8,
-        "queries of `coarse` for which the tools lose points"
-    );
+    // Four rectangles of `coarse`, each read by both, and five answers on
+    // `clamped`.
+    assert_eq!(lost, 13, "answers of the tools that lose points");
 }
 
 /// The hierarchy of each file as the step that made it read it: the nodes
@@ -143,7 +147,7 @@ fn queries_give_what_the_whole_file_filtered_gives() {
 fn the_nodes_are_those_of_the_hierarchy() {
     for name in MADE {
         let file = open(&made(name));
-        let nodes = file.nodes(&Query::default()).unwrap();
+        let nodes = file.list(&Query::default()).unwrap();
         let golden = golden::json(&golden::path(&format!("tests/golden/copc/{name}.json")));
         let mut expected: Vec<(String, u64)> = golden["hierarchy"]
             .as_array()
@@ -202,7 +206,7 @@ fn the_files_cover_what_they_are_for() {
         .iter()
         .map(|name| open(&made(name)).las().header().point_format().id())
         .collect();
-    assert_eq!(formats, [6, 6, 6, 6, 7, 8, 6]);
+    assert_eq!(formats, [6, 6, 6, 6, 6, 7, 8, 6]);
     assert!(open(&made("pdal-extra")).las().header().extra_bytes() > 100);
 }
 
@@ -227,11 +231,12 @@ fn copc_files_equal_their_las_twin() {
         (made("pages"), dataset.to_owned()),
         (made("lasr"), dataset.to_owned()),
         (made("small"), formats(6)),
+        (made("clamped"), formats(6)),
         (made("pdal-pdrf7"), formats(7)),
         (made("pdal-pdrf8"), formats(8)),
     ] {
         let file = open(&copc);
-        let nodes = file.nodes(&Query::default()).unwrap();
+        let nodes = file.list(&Query::default()).unwrap();
         let (schema, expected) = twin(&las);
         assert_eq!(*file.las().schema(), schema, "{copc}");
         let points = Points::read(&file, &nodes, None);
@@ -249,12 +254,12 @@ fn copc_files_equal_their_las_twin() {
 #[test]
 fn the_depth_limit_reads_the_nodes_at_the_limit() {
     let file = open(&made("pages"));
-    let all = file.nodes(&Query::default()).unwrap();
+    let all = file.list(&Query::default()).unwrap();
     let mut counts = Vec::new();
     for limit in 0..=6 {
         // The pages at the limit are loaded by a file that has no other.
         for file in [&file, &open(&made("pages"))] {
-            let nodes = file.nodes(&down_to(limit)).unwrap();
+            let nodes = file.list(&down_to(limit)).unwrap();
             let expected: Vec<_> = all
                 .iter()
                 .filter(|n| n.key().depth <= limit)
@@ -262,55 +267,81 @@ fn the_depth_limit_reads_the_nodes_at_the_limit() {
                 .collect();
             assert_eq!(nodes, expected, "{limit}");
         }
-        let nodes = file.nodes(&down_to(limit)).unwrap();
+        let nodes = file.list(&down_to(limit)).unwrap();
         counts.push(nodes.iter().map(|n| n.point_count()).sum::<u64>());
     }
     // lasR's counts at 0 to 4 (tests/golden/copc/pages.json).
     assert_eq!(counts, [7, 38, 126, 634, 3002, 3002, 3002]);
     // 1-1-0-0 has a page of its own.
-    let at_one = keys(&file.nodes(&down_to(1)).unwrap());
+    let at_one = keys(&file.list(&down_to(1)).unwrap());
     assert!(at_one.contains(&"1-1-0-0".to_owned()), "{at_one:?}");
 }
 
-/// Coordinates read into another scale (DM-14), as an engine reads a source
-/// into the scale of its chunk: a point that this rounds over the edge of its
-/// node is still in it, and none is lost.
-#[test]
-fn points_rounded_into_another_scale_stay_in_their_nodes() {
-    let file = open(&made("pages"));
-    let own = file.las().schema().coordinates();
-    let coarse = [0, 1, 2].map(|i| Scaling::new(0.7, own[i].offset() + 0.3).unwrap());
-    let selected = file.las().select_scaled(&Selection::all(), coarse);
-    let q = within(rectangle([500_016.0, 4_400_000.0, 500_048.0, 4_400_032.0]));
-    let nodes = file.nodes(&q).unwrap();
-    let points: u64 = nodes
-        .iter()
-        .map(|n| file.read(n, &selected).unwrap().len() as u64)
-        .sum();
-    assert_eq!(points, 3002);
-}
-
 /// Points beyond the root cube, which a writer that trusts a stale header
-/// puts in the nearest node (DM-24): a query out there finds them, and the
-/// nodes say nothing wrong.
+/// puts in the nearest node (DM-24): a query out there finds them, though
+/// lasR and PDAL do not, and a warning says that box and cube disagree.
 #[test]
 fn points_beyond_the_cube_are_found() {
-    // The cube of the info record moved 5 m west: the points beyond its
-    // eastern side stay in the eastern nodes.
-    let mut data = bytes(DATASET);
-    let info = 375 + 54;
-    let x = f64::from_le_bytes(data[info..info + 8].try_into().unwrap());
-    data[info..info + 8].copy_from_slice(&(x - 5.0).to_le_bytes());
-    let file = open_bytes(data).unwrap();
-    let edge = x - 5.0 + file.info().halfsize();
-    let beyond = rectangle([edge + 1.0, 4_400_000.0, edge + 100.0, 4_400_032.0]);
-    let nodes = file.nodes(&within(beyond)).unwrap();
-    // The two of the eastern side and the root, not the western ones.
-    assert_eq!(keys(&nodes), ["1-1-0-0", "1-1-1-0", "0-0-0-0"]);
-    let expected = brute(DATASET, within(beyond));
-    assert!(expected.len() > 100, "{}", expected.len());
-    let points = Points::read(&file, &nodes, Some(beyond));
-    assert_eq!(points.sorted_records(), expected.sorted_records());
+    let file = open(&made("clamped"));
+    let [xmin, _, _, xmax, _, _] = file.info().cube(lasr_io::copc::VoxelKey::ROOT);
+    let truth = brute(&made("small"), Query::default());
+    let mut found = 0;
+    for beyond in [
+        [399_990.0, 2_999_990.0, xmin - 0.5, 3_000_030.0],
+        [xmax + 0.5, 2_999_990.0, 400_030.0, 3_000_030.0],
+        [399_990.0, 2_999_990.0, 400_030.0, 3_000_003.0],
+        [399_990.0, 3_000_017.0, 400_030.0, 3_000_030.0],
+    ] {
+        let region = rectangle(beyond);
+        let nodes = file.list(&within(region)).unwrap();
+        let all = file.list(&Query::default()).unwrap();
+        assert!(nodes.len() < all.len(), "{beyond:?}");
+        let points = Points::read(&file, &nodes, Some(region));
+        let expected = Points::of(truth.clouds.clone(), Some(region));
+        assert_eq!(points.sorted_records(), expected.sorted_records());
+        found += points.len();
+    }
+    assert!(found > 40, "{found}");
+    let warnings = file.warnings();
+    assert_eq!(warnings.len(), 1);
+    let text = warnings[0].to_string();
+    // Y 3000019.99 against 3000016.4.
+    assert!(
+        text.contains("reaches 3.59") && text.contains("beyond the cube"),
+        "{text}"
+    );
+}
+
+/// A cube that is not that of the nodes, moved 5 m west: the box of the header
+/// gives it away, and that is a warning only, since the box may be the one
+/// that is wrong. What a query then misses is seen when it decodes a node of
+/// which points lie outside, not when it decodes none (IO-34).
+#[test]
+fn a_cube_that_is_not_that_of_the_nodes_gives_a_warning() {
+    let moved = |field: usize, by: f64| {
+        let mut data = bytes(&made("pages"));
+        let at = 375 + 54 + 8 * field;
+        let v = f64::from_le_bytes(data[at..at + 8].try_into().unwrap());
+        data[at..at + 8].copy_from_slice(&(v + by).to_le_bytes());
+        open_bytes(data).unwrap()
+    };
+    let kinds = |f: &CopcFile| -> Vec<_> { f.warnings().iter().map(|w| w.kind.name()).collect() };
+    // X from 500016 to 500047.99 in a cube from 500000 to 500064.
+    assert!(kinds(&moved(0, 0.0)).is_empty());
+    assert_eq!(kinds(&moved(0, -17.0)), ["BoundsBeyondCube"]);
+    assert_eq!(kinds(&moved(1, 5.0)), ["BoundsBeyondCube"]);
+    assert_eq!(kinds(&moved(3, -20.0)), ["BoundsBeyondCube"]);
+    // This one is not seen by its box: the cube is wider than the points.
+    let file = moved(0, -5.0);
+    assert!(kinds(&file).is_empty());
+    let region = rectangle([500_018.0, 4_400_000.0, 500_030.0, 4_400_032.0]);
+    let nodes = file.list(&within(region)).unwrap();
+    let selected = file.las().select(&Selection::all());
+    let refused = nodes.iter().find_map(|n| file.read(n, &selected).err());
+    assert!(matches!(
+        refused,
+        Some(lasr_io::Error::CopcHierarchy { .. })
+    ));
 }
 
 /// One file used by several threads at once, each query loading pages.
@@ -318,14 +349,14 @@ fn points_beyond_the_cube_are_found() {
 fn threads_share_a_file() {
     let file = open(&made("pages"));
     let expected: Vec<_> = (0..=4)
-        .map(|d| keys(&open(&made("pages")).nodes(&down_to(d)).unwrap()))
+        .map(|d| keys(&open(&made("pages")).list(&down_to(d)).unwrap()))
         .collect();
     std::thread::scope(|scope| {
         for turn in 0..10 {
             let (file, expected) = (&file, &expected);
             scope.spawn(move || {
                 let depth = turn % 5;
-                let nodes = file.nodes(&down_to(depth)).unwrap();
+                let nodes = file.list(&down_to(depth)).unwrap();
                 assert_eq!(keys(&nodes), expected[depth as usize]);
             });
         }
@@ -434,7 +465,7 @@ fn a_file_of_no_point_has_no_node() {
     data[at + 40..at + 56].fill(0);
     let e = open_bytes(data.clone())
         .unwrap()
-        .nodes(&Query::default())
+        .list(&Query::default())
         .unwrap_err()
         .to_string();
     assert!(
@@ -443,7 +474,7 @@ fn a_file_of_no_point_has_no_node() {
     );
     data[247..255].fill(0);
     let file = open_bytes(data).unwrap();
-    assert!(file.nodes(&Query::default()).unwrap().is_empty());
+    assert!(file.list(&Query::default()).unwrap().is_empty());
 }
 
 /// Bytes that a caller holds decode to what a read gives; those of another
@@ -452,7 +483,7 @@ fn a_file_of_no_point_has_no_node() {
 fn a_node_decodes_from_its_bytes_only() {
     let data = bytes(&made("pages"));
     let file = open_bytes(data.clone()).unwrap();
-    let nodes = file.nodes(&Query::default()).unwrap();
+    let nodes = file.list(&Query::default()).unwrap();
     let selected = file.las().select(&Selection::of(["Classification"]));
     let slice = |i: usize| {
         let b = nodes[i].bytes();

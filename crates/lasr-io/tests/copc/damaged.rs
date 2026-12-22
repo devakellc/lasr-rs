@@ -2,12 +2,12 @@
 //! what lasR and PDAL do with them (`tests/golden/copc/damaged/*.json`): a
 //! fault that loses points is an error here, and never a shorter answer.
 
-use lasr_io::WarningKind;
 use lasr_io::copc::{CopcFile, Query, is_copc};
 use lasr_io::las::{LasFile, Selection};
+use lasr_io::{Error, WarningKind};
 use serde_json::Value;
 
-use super::{Points, bytes, golden, keys, made, open, open_bytes, rectangle, within};
+use super::{Listing, Points, bytes, golden, keys, made, open, open_bytes, rectangle, within};
 
 /// What a tool answered to the queries of a damaged file: a count, or an
 /// error.
@@ -38,17 +38,20 @@ fn west() -> Query {
 }
 
 fn refused(file: &CopcFile, query: &Query) -> String {
-    let e = file.nodes(query).unwrap_err().to_string();
+    let e = file.list(query).unwrap_err();
+    // Of a kind that no caller skips (IO-17).
+    assert!(matches!(e, Error::CopcHierarchy { .. }), "{e:?}");
+    let e = e.to_string();
     // A fault found stays: whatever is asked later is refused the same way.
-    assert_eq!(file.nodes(&Query::default()).unwrap_err().to_string(), e);
-    assert_eq!(file.nodes_but_missing(query).unwrap_err().to_string(), e);
+    assert_eq!(file.list(&Query::default()).unwrap_err().to_string(), e);
+    assert_eq!(file.list_but_missing(query).unwrap_err().to_string(), e);
     e
 }
 
 /// The points of the file that nothing was done to.
 fn sound(query: Query) -> Vec<Vec<u8>> {
     let file = open(&made("small"));
-    let nodes = file.nodes(&query).unwrap();
+    let nodes = file.list(&query).unwrap();
     Points::read(&file, &nodes, query.region).sorted_records()
 }
 
@@ -59,13 +62,16 @@ fn sound(query: Query) -> Vec<Vec<u8>> {
 fn nodes_whose_parent_is_not_listed_are_read() {
     let file = open(&made("damaged/parent-left-out"));
     for query in [Query::default(), west()] {
-        let nodes = file.nodes(&query).unwrap();
+        let nodes = file.list(&query).unwrap();
         let points = Points::read(&file, &nodes, query.region);
         assert_eq!(points.sorted_records(), sound(query));
     }
     assert_eq!(sound(Query::default()).len(), 100);
-    assert_eq!(answers("parent-left-out", "lasr"), [Ok(93), Ok(52), Ok(40)]);
-    assert_eq!(answers("parent-left-out", "pdal"), [Ok(93), Ok(40)]);
+    assert_eq!(
+        answers("parent-left-out", "lasr")[..3],
+        [Ok(93), Ok(52), Ok(40)]
+    );
+    assert_eq!(answers("parent-left-out", "pdal")[..2], [Ok(93), Ok(40)]);
 }
 
 /// A node that the hierarchy gives no points: refused, where lasR drops the
@@ -76,7 +82,7 @@ fn a_hierarchy_that_leaves_a_node_out_is_refused() {
     let file = open(&made("damaged/node-left-out"));
     // The west needs one page of two, and nothing shows yet that the other
     // lacks a node; its own points are all there.
-    let nodes = file.nodes(&west()).unwrap();
+    let nodes = file.list(&west()).unwrap();
     let points = Points::read(&file, &nodes, west().region);
     assert_eq!(points.sorted_records(), sound(west()));
     let e = refused(&file, &Query::default());
@@ -90,46 +96,113 @@ fn a_hierarchy_that_leaves_a_node_out_is_refused() {
     assert_eq!(answers("node-left-out", "pdal")[0], Ok(99));
 }
 
+/// The same of a node in the root page, for a query that needs no other page:
+/// nothing that it loads shows that a node is missing. lasR, which counts the
+/// whole hierarchy first, gives the 15 points, PDAL 14 (V118).
+#[test]
+fn a_node_left_out_of_a_page_that_a_query_loads() {
+    let query = within(rectangle([400_000.0, 3_000_000.0, 400_009.0, 3_000_009.0]));
+    assert_eq!(sound(query).len(), 15);
+    assert_eq!(answers("node-left-out-of-a-page", "lasr")[3], Ok(15));
+    assert_eq!(answers("node-left-out-of-a-page", "pdal")[2], Ok(14));
+    let path = made("damaged/node-left-out-of-a-page");
+    let e = refused(&open(&path), &Query::default());
+    assert!(e.contains("hold 98 points"), "{e}");
+    // OQ-60: what the owner decides goes here.
+    let file = open(&path);
+    let nodes = file.list(&query).unwrap();
+    assert_eq!(Points::read(&file, &nodes, query.region).len(), 14);
+}
+
+/// A page that lists a node of another place: refused by who loads it. A
+/// query that does not would miss that node.
+#[test]
+fn a_page_that_lists_a_foreign_node_is_refused() {
+    let e = refused(&open(&made("damaged/foreign-node")), &Query::default());
+    assert!(
+        e.contains("lists the node 2-0-3-0, which does not lie below it"),
+        "{e}"
+    );
+    assert_eq!(answers("foreign-node", "pdal")[0], Ok(99));
+}
+
+/// The errors of a file whose `misplaced` nodes are read for a query that
+/// leaves nodes out, each naming the cube.
+fn outside(file: &CopcFile, query: &Query) -> Vec<String> {
+    let selected = file.las().select(&Selection::all());
+    file.list(query)
+        .unwrap()
+        .iter()
+        .filter_map(|n| file.read(n, &selected).err())
+        .map(|e| {
+            assert!(matches!(e, Error::CopcHierarchy { .. }), "{e:?}");
+            let text = e.to_string();
+            assert!(text.contains("lies outside the cube of the node"), "{text}");
+            text
+        })
+        .collect()
+}
+
 /// Two nodes with each other's bytes: a query of a region is refused when it
 /// decodes one of them, since it left out the other on the word of the
-/// hierarchy, where lasR and PDAL give 40 points for 47 (V116). The whole
-/// file reads, with a warning.
+/// hierarchy, where lasR and PDAL give 40 points for 47 (V116). A query that
+/// left nothing out, with a region or without, gives every point, with a
+/// warning.
 #[test]
 fn nodes_with_the_points_of_others_are_seen() {
     let file = open(&made("damaged/nodes-swapped"));
-    let nodes = file.nodes(&west()).unwrap();
-    let selected = file.las().select(&Selection::all());
-    let errors: Vec<String> = nodes
-        .iter()
-        .filter_map(|n| file.read(n, &selected).err())
-        .map(|e| e.to_string())
-        .collect();
+    let errors = outside(&file, &west());
     assert_eq!(errors.len(), 1, "{errors:?}");
-    assert!(
-        errors[0].contains("lies outside the cube of the node"),
-        "{}",
-        errors[0]
-    );
     assert!(file.warnings().is_empty());
     assert_eq!(sound(west()).len(), 47);
     assert_eq!(answers("nodes-swapped", "lasr")[2], Ok(40));
     assert_eq!(answers("nodes-swapped", "pdal")[1], Ok(40));
 
-    let nodes = file.nodes(&Query::default()).unwrap();
-    // Read twice, the points are counted once.
-    for _ in 0..2 {
-        let points = Points::read(&file, &nodes, None);
-        assert_eq!(points.sorted_records(), sound(Query::default()));
-        let warnings = file.warnings();
-        assert_eq!(warnings.len(), 1);
-        let WarningKind::PointsOutsideNodes { points, nodes } = warnings[0].kind else {
-            panic!("{warnings:?}");
-        };
-        assert_eq!(nodes, 2);
-        assert!(points > 2, "{points}");
-        let text = warnings[0].to_string();
-        assert!(text.contains("2 nodes of its COPC hierarchy"), "{text}");
+    let around = within(rectangle([399_000.0, 2_999_000.0, 401_000.0, 3_001_000.0]));
+    // Down to the depth of the two, which leaves deeper ones out, not these.
+    let shallow = Query {
+        depth: Some(1),
+        ..around
+    };
+    for query in [Query::default(), around, shallow] {
+        let file = open(&made("damaged/nodes-swapped"));
+        let nodes = file.list(&query).unwrap();
+        // Read twice, the points are counted once.
+        for _ in 0..2 {
+            let points = Points::read(&file, &nodes, query.region);
+            assert_eq!(points.sorted_records(), sound(query));
+            let warnings = file.warnings();
+            assert_eq!(warnings.len(), 1);
+            let WarningKind::PointsOutsideNodes { points, nodes } = warnings[0].kind else {
+                panic!("{warnings:?}");
+            };
+            assert_eq!(nodes, 2);
+            assert!(points > 2, "{points}");
+            let text = warnings[0].to_string();
+            assert!(text.contains("2 nodes of its COPC hierarchy"), "{text}");
+        }
     }
+}
+
+/// The same along Y alone, X being right: 1-0-1-1 and 1-0-0-1 exchanged, and a
+/// query of the south.
+#[test]
+fn points_outside_along_y_are_seen() {
+    let mut data = bytes(&made("small"));
+    let entry = |key: [i32; 4]| {
+        let wanted: Vec<u8> = key.iter().flat_map(|v| v.to_le_bytes()).collect();
+        (5806 + 128..data.len())
+            .step_by(32)
+            .find(|&at| data[at..at + 16] == wanted)
+            .unwrap()
+    };
+    let (a, b) = (entry([1, 0, 1, 1]), entry([1, 0, 0, 1]));
+    let (first, second) = (data[a + 16..a + 32].to_vec(), data[b + 16..b + 32].to_vec());
+    data[a + 16..a + 32].copy_from_slice(&second);
+    data[b + 16..b + 32].copy_from_slice(&first);
+    let file = open_bytes(data).unwrap();
+    let south = within(rectangle([400_000.0, 3_000_000.0, 400_020.0, 3_000_009.0]));
+    assert_eq!(outside(&file, &south).len(), 1);
 }
 
 /// A page that is the page pointing to it, on which PDAL does not end, and a
@@ -161,7 +234,10 @@ fn an_info_record_that_is_not_first_makes_no_copc_file() {
     let cloud = las.read(0..100, &las.select(&Selection::all())).unwrap();
     let points = Points::of(vec![cloud], None);
     assert_eq!(points.sorted_records(), sound(Query::default()));
-    assert_eq!(answers("info-second", "lasr"), [Ok(100), Ok(52), Ok(47)]);
+    assert_eq!(
+        answers("info-second", "lasr")[..3],
+        [Ok(100), Ok(52), Ok(47)]
+    );
 }
 
 /// A count that the bytes of the node do not bear out: the sum of the counts
@@ -170,7 +246,7 @@ fn an_info_record_that_is_not_first_makes_no_copc_file() {
 fn counts_that_the_bytes_do_not_bear_out_are_refused() {
     let mut data = bytes(&made("small"));
     let file = open_bytes(data.clone()).unwrap();
-    let nodes = file.nodes(&Query::default()).unwrap();
+    let nodes = file.list(&Query::default()).unwrap();
     let entry = |data: &[u8], n: &lasr_io::copc::Node| {
         let mut wanted = n.bytes().start.to_le_bytes().to_vec();
         wanted.extend(((n.bytes().end - n.bytes().start) as u32).to_le_bytes());
@@ -180,7 +256,7 @@ fn counts_that_the_bytes_do_not_bear_out_are_refused() {
     data[a] += 1;
     data[b] -= 1;
     let file = open_bytes(data).unwrap();
-    let nodes = file.nodes(&Query::default()).unwrap();
+    let nodes = file.list(&Query::default()).unwrap();
     let selected = file.las().select(&Selection::all());
     for node in &nodes[..2] {
         let e = file.read(node, &selected).unwrap_err().to_string();

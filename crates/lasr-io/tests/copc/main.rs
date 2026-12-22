@@ -2,6 +2,8 @@
 //! the same files (`tests/golden/copc`, `tools/reference/run.sh copc`), and
 //! against each file decoded whole and filtered:
 //!
+//! - `scales`: the same queries read into other scales, and how far a point
+//!   may lie from its node;
 //! - `queries`: files of PDAL, of lasR and of this repository, of point
 //!   formats 6 to 8, with extra bytes, up to five depths, pages below pages,
 //!   and empty nodes, under rectangles, discs and depth limits;
@@ -43,12 +45,13 @@ mod hostile;
 mod queries;
 #[cfg(feature = "remote")]
 mod remote;
+mod scales;
 
 use std::sync::Arc;
 
 use lasr_core::cloud::PointCloud;
 use lasr_core::grid::BoundingBox;
-use lasr_io::copc::{CopcFile, Node, Query, Region};
+use lasr_io::copc::{CopcFile, MissingPage, Node, Query, Region};
 use lasr_io::las::Selection;
 use lasr_io::{Error, LocalFile, Location, MemorySource};
 
@@ -56,9 +59,10 @@ use lasr_io::{Error, LocalFile, Location, MemorySource};
 const DATASET: &str = "tests/data/synthetic/pdrf6/dataset.copc.laz";
 
 /// The COPC files made by the step `copc` that nothing is wrong with.
-const MADE: [&str; 7] = [
+const MADE: [&str; 8] = [
     "pages",
     "small",
+    "clamped",
     "coarse",
     "lasr",
     "pdal-pdrf7",
@@ -85,6 +89,21 @@ fn open(path: &str) -> CopcFile {
 fn open_bytes(bytes: Vec<u8>) -> Result<CopcFile, Error> {
     let location = Location::Local("made.copc.laz".into());
     CopcFile::open(Arc::new(MemorySource::new(location, bytes)))
+}
+
+/// The nodes of a query for reading in the file's own scale, every attribute.
+trait Listing {
+    fn list(&self, query: &Query) -> Result<Vec<Node>, Error>;
+    fn list_but_missing(&self, query: &Query) -> Result<(Vec<Node>, Vec<MissingPage>), Error>;
+}
+
+impl Listing for CopcFile {
+    fn list(&self, query: &Query) -> Result<Vec<Node>, Error> {
+        self.nodes(query, &self.las().select(&Selection::all()))
+    }
+    fn list_but_missing(&self, query: &Query) -> Result<(Vec<Node>, Vec<MissingPage>), Error> {
+        self.nodes_but_missing(query, &self.las().select(&Selection::all()))
+    }
 }
 
 fn within(region: Region) -> Query {

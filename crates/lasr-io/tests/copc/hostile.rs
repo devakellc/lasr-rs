@@ -6,7 +6,7 @@
 use lasr_io::copc::Query;
 
 use super::budget::unmetered;
-use super::{MADE, bytes, fuzz_copc, made, open_bytes};
+use super::{Listing, MADE, bytes, fuzz_copc, made, open_bytes};
 
 /// Every file as it is: the body reads it, whole.
 #[test]
@@ -18,7 +18,7 @@ fn the_body_reads_every_file() {
         let data = bytes(&format!("fuzz/seeds/{seed}.laz"));
         // Its hierarchy is sound and its points are not.
         let file = open_bytes(data.clone()).unwrap();
-        assert!(file.nodes(&Query::default()).unwrap().len() > 4000);
+        assert!(file.list(&Query::default()).unwrap().len() > 4000);
         assert!(!fuzz_copc::read(&data, unmetered), "{seed}");
     }
     let deep = bytes("fuzz/seeds/copc_pages_31_deep.laz");
@@ -32,7 +32,7 @@ fn truncated_at_every_offset() {
     let start = open_bytes(data.clone()).unwrap().info().root_page().start as usize - 200;
     for end in start..data.len() {
         let file = open_bytes(data[..end].to_vec()).unwrap();
-        assert!(file.nodes(&Query::default()).is_err(), "{end}");
+        assert!(file.list(&Query::default()).is_err(), "{end}");
     }
 }
 

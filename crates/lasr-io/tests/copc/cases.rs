@@ -10,7 +10,7 @@ use lasr_io::copc::{Query, Region};
 use serde_json::Value;
 
 use super::golden::{self, Case, Digest};
-use super::{Points, down_to, open, rectangle, within};
+use super::{Listing, Points, down_to, open, rectangle, within};
 
 /// A case and the COPC file it reads.
 fn case(id: &str) -> (Case, String) {
@@ -52,7 +52,7 @@ fn compare_summary(case: &Case, points: &Points, epsg: Option<u32>) {
 
 fn read(path: &str, query: Query) -> (Points, Option<u32>) {
     let file = open(path);
-    let nodes = file.nodes(&query).unwrap();
+    let nodes = file.list(&query).unwrap();
     let crs = file.las().crs().unwrap().unwrap();
     (Points::read(&file, &nodes, query.region), crs.info().code)
 }
@@ -107,7 +107,7 @@ fn summarise_copc_in_chunks() {
                 cell[2] + buffer,
                 cell[3] + buffer,
             ];
-            let nodes = file.nodes(&within(rectangle(grown))).unwrap();
+            let nodes = file.list(&within(rectangle(grown))).unwrap();
             let points = Points::read(&file, &nodes, None);
             let mut own = (0u32, f32::NEG_INFINITY);
             for &(c, i) in &points.kept {
