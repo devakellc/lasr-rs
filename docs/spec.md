@@ -104,7 +104,10 @@ a default that a later step must confirm with evidence; the step is named.
 | D39 | Extra-bytes attributes that read as 0 | At most 16 typed attributes that the point records do not hold whole read as 0 (IO-24), so that the memory a read allocates stays bounded by what the file holds: 16 attributes of at most 8 bytes add at most 128 bytes a point. Without a limit, a file of 22 MB whose descriptors declared 13,640 such attributes made one read ask for 109 GB; the files of lasR issue 117 have one or two. Beyond 16 they are dropped, with one warning that names those read as 0 and counts those dropped. lasR has no such limit and keeps them all (V72) | User, 2026-12-22 |
 | D45 | Allocations out of proportion to the input | A finding of fuzzing of the highest priority, as a crash is, now that the fuzz targets check it: the bound is in QR-8. The review of the targets had shown that nothing did: without the limit of D39 they ran clean, since libFuzzer stopped only at a single allocation above 256 MB. The owner kept the sentence knowing that the reviewer measured at most 6 to 9 times the input over some 22,500 files, and that the number comes from the measurements of this work package (appendix C). A parser gets its fuzz target with the package that adds it | User, 2026-12-22 |
 | D46 | License of `libfuzzer-sys` | NCSA is allowed for this crate alone, by an exception in `deny.toml`, and not among the licenses allowed everywhere: a dependency of the product under NCSA is still refused (QR-14). The crate, which only the fuzz targets link, declares `(MIT OR Apache-2.0) AND NCSA`; the sources of libFuzzer it holds say `Apache-2.0 WITH LLVM-exception` | User, 2026-12-22 |
-| D50 | S3 credentials that are set up and do not work | A source of IO-19 that is set up and cannot be used is an error that names it, not a step to the next source: requests would go out as another identity, or unsigned, and fail with a 403 that says nothing of the cause. The metadata service, which nothing sets up, is one from the moment it gives a token. The AWS command line, the AWS SDK for Go and GDAL 3.8.4 do as the table of appendix C says: all go on where a file that a variable names is missing, where this is stricter than each of them; in the other cases one or more of them stop too | Proposed; the owner confirms with OQ-40 to OQ-42 |
+| D50 | S3 credentials that are set up and do not work | A source of IO-19 that is set up and cannot be used is an error that names it, every time, never a step to the next source and never an unsigned request: requests would go out as another identity, or as nobody, and fail with a 403 that says nothing of the cause. The cases: one key without the other, a named profile that does not exist, a damaged shared file, a container endpoint that fails, an EC2 instance whose metadata service gives a token and then no credentials. The metadata service, which nothing sets up, is a source from the moment it gives a token. The owner was told that the AWS command line and the AWS SDK for Go stop in most of these cases and GDAL 3.8.4, the version lasR uses, reads on in several, that none of the three sends unsigned requests in the last two (the table in appendix C, from the review of P1-6), and that lasr-rs itself had one place that did, which this rule removed. It is stricter than all three where a file that a variable names is missing | User, 2026-12-22 |
+| D51 | Static keys of a profile beside settings that version 1 does not support | Complete keys are used beside single sign-on (`sso_*`), `credential_process` and `login_session`, with a warning that names what was passed over; a profile with `role_arn` is refused by name whatever keys it holds, since its keys are those that take the role and not the identity meant (IO-20). The owner was told that GDAL 3.8.4 takes the keys in all four cases, so that lasR reads with such profiles today and the refusal of a role is a deviation (V82), and that the AWS command line uses a role or single sign-on before the keys. "Complete" is both keys in one file, the credentials file first; the AWS command line puts the keys of the config file after `credential_process`, and lasr-rs, which has no such process to run, makes no difference between the files. Answers OQ-40 with option (b) | User, 2026-12-22 |
+| D52 | An endpoint named in the profile | It is read when no environment variable gives one: the `endpoint_url` for `s3` in the section that `services` names, then the profile's own `endpoint_url`, as the AWS command line does. A `services` section that is named and missing is an error, and the profile's `ignore_configured_endpoint_urls` is honoured. The owner was told that GDAL ignores the setting, which would send requests signed with the keys of another store to AWS itself (V83). Answers OQ-41 with option (b) | User, 2026-12-22 |
+| D53 | How a bucket is named at a custom endpoint | Each variable as its origin does: `AWS_S3_ENDPOINT` puts the bucket in the host name, as GDAL does, except for names with dots; `AWS_ENDPOINT_URL` and `AWS_ENDPOINT_URL_S3` put it in the path, as the AWS command line does (not every SDK: the default that the SDK for Go documents is the host name). `AWS_VIRTUAL_HOSTING` overrides both. An endpoint read from a profile (D52) is a setting of AWS and follows its variables: the path. Answers OQ-42 with option (a) | User, 2026-12-22 |
 
 ## 2. Terms
 
@@ -861,7 +864,9 @@ proxy; and URLs with their query string at the trace level of its logs
   profile or a shared file that cannot be used; they do together with a
   region (`AWS_REGION` or `AWS_DEFAULT_REGION`) and an endpoint
   (`AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL`, `AWS_S3_ENDPOINT`, or
-  `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS`), and so does `AWS_NO_SIGN_REQUEST`.
+  `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS`). The same holds for requests that
+  are not signed: `AWS_NO_SIGN_REQUEST` hides every source of credentials,
+  not the region and the endpoint.
 
   Temporary credentials are renewed 5 minutes before they expire, by one
   thread; until the last minute the others go on with those at hand. After a
@@ -877,35 +882,41 @@ proxy; and URLs with their query string at the trace level of its logs
   file and the line, and what is wrong.
 - **IO-20.** A setup that version 1 does not support fails with a message
   that names it, instead of an unsigned request: a profile with `role_arn`,
-  `sso_*`, `credential_process` or `login_session`, even when it holds keys
-  too (OQ-40), or the variables `AWS_ROLE_ARN` and
-  `AWS_WEB_IDENTITY_TOKEN_FILE` (OQ-11). The latter are refused before the
-  shared files are read, where the AWS SDKs would use them; `AWS_ROLE_ARN`
-  alone, which does nothing for them, only when nothing else gives
-  credentials.
+  whatever keys it holds; a profile with `sso_*`, `credential_process` or
+  `login_session` that has no static keys; or the variables `AWS_ROLE_ARN`
+  and `AWS_WEB_IDENTITY_TOKEN_FILE` (OQ-11). Beside the settings of the
+  second case complete keys are used, with a warning that names the settings
+  passed over (D51); keys are complete when one of the two files holds both
+  for the profile, and one key alone in a file is an error (D50). The
+  variables are refused before the shared files are read, where the AWS SDKs
+  would use them; `AWS_ROLE_ARN` alone, which does nothing for them, only when
+  nothing else gives credentials.
 - **IO-21.** The region is `AWS_REGION`, else `AWS_DEFAULT_REGION`, else the
   region of the profile, else the one the bucket reports
-  (`x-amz-bucket-region`). Before it is known, and for a store that needs
-  none, requests are signed for `us-east-1`. The endpoint is
-  `AWS_ENDPOINT_URL_S3`, else `AWS_ENDPOINT_URL`, both ignored when
-  `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS` is true, else GDAL's
-  `AWS_S3_ENDPOINT` (a host and port, with `AWS_HTTPS` and
-  `AWS_VIRTUAL_HOSTING`, which both default to true, as in GDAL: "Defaults to
-  `YES`" and "Defaults to `TRUE`", GDAL documentation, virtual file systems,
-  `/vsis3/`; or a URL, whose scheme goes before `AWS_HTTPS`, as in GDAL
-  3.11). An endpoint in the profile is refused by name (OQ-41). A bucket is
-  named in the path at an endpoint of the two variables of AWS, unless
-  `AWS_VIRTUAL_HOSTING` is true, and in the name of the host elsewhere,
-  unless it is false (OQ-42); a bucket name with dots, and an endpoint that
-  is an IP address, always use the path. `AWS_REQUEST_PAYER=requester` adds
-  the requester-pays header. The variables that are yes or no take `YES`,
-  `TRUE`, `ON`, `1` and `NO`, `FALSE`, `OFF`, `0` in any case; anything else
-  is an error. What S3 itself has and lasr-rs does not know is refused by
-  name, until an endpoint is given: FIPS and dual-stack endpoints
-  (`AWS_USE_FIPS_ENDPOINT`, `AWS_USE_DUALSTACK_ENDPOINT` and the settings of
-  the profile), the regions whose hosts are neither in `amazonaws.com` nor,
-  for China, in `amazonaws.com.cn` (`eusc-*`, `us-iso*`, `eu-iso*`), and
-  directory buckets (S3 Express One Zone), which take another signature.
+  (`x-amz-bucket-region`). Before it is known, and for a store that needs none,
+  requests are signed for `us-east-1`. The endpoint is `AWS_ENDPOINT_URL_S3`,
+  else `AWS_ENDPOINT_URL`, both ignored when
+  `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS` is true, else GDAL's `AWS_S3_ENDPOINT`
+  (a host and port, with `AWS_HTTPS` and `AWS_VIRTUAL_HOSTING`, which both
+  default to true, as in GDAL: "Defaults to `YES`" and "Defaults to `TRUE`",
+  GDAL documentation, virtual file systems, `/vsis3/`; or a URL, whose scheme
+  goes before `AWS_HTTPS`, as in GDAL 3.11). Without a variable, it is the one
+  of the profile (D52): the `endpoint_url` for `s3` in the section that its
+  `services` names, which must exist, else its own `endpoint_url`, unless the
+  profile sets `ignore_configured_endpoint_urls`. A bucket is named as the
+  origin of the endpoint does it (D53): in the name of the host for
+  `AWS_S3_ENDPOINT` and for S3 itself, in the path for the two variables of AWS
+  and the profile; `AWS_VIRTUAL_HOSTING` goes before both. A bucket name with
+  dots, and an endpoint that is an IP address, always use the path.
+  `AWS_REQUEST_PAYER=requester` adds the requester-pays header. The variables
+  that are yes or no take `YES`, `TRUE`, `ON`, `1` and `NO`, `FALSE`, `OFF`,
+  `0` in any case; anything else is an error. What S3 itself has and lasr-rs
+  does not know is refused by name, until an endpoint is given: FIPS and
+  dual-stack endpoints (`AWS_USE_FIPS_ENDPOINT`, `AWS_USE_DUALSTACK_ENDPOINT`
+  and the settings of the profile), the regions whose hosts are neither in
+  `amazonaws.com` nor, for China, in `amazonaws.com.cn` (`eusc-*`, `us-iso*`,
+  `eu-iso*`), and directory buckets (S3 Express One Zone), which take another
+  signature.
 
 ### 5.4 LAS
 
@@ -2322,8 +2333,8 @@ v0.23 did not change how lasR reads EPT tiles.
 | V72 | Every typed extra-bytes attribute that the point records do not hold whole is kept in the schema and reads as 0 (`LASio.cpp`, `populate_header`, lasR issue 117): a file whose descriptors declare thousands of them gives a point thousands of attributes (read in lasR's code; the file of 13,640 is made in `crates/lasr-io/tests/las/hostile.rs`, `many_descriptors_the_records_do_not_hold`) | At most 16 read as 0, the others dropped with one warning that counts them (IO-24, D39) | What a read allocates stays bounded by what the file holds |
 | V80 | GDAL, through which lasR reads S3, takes `AWS_DEFAULT_REGION` before `AWS_REGION`, `AWS_DEFAULT_PROFILE` before `AWS_PROFILE`, and `AWS_CONTAINER_CREDENTIALS_FULL_URI` before the relative one (`port/cpl_aws.cpp` of GDAL 3.8.4, the version of the reference image, and of 3.12.0; for V81 to V84 both versions too, unless one is named) | The other way round (IO-19, IO-21) | The order AWS documents, and that of its command line |
 | V81 | Without a region, GDAL signs for `us-east-1` at the endpoint of that region; refused, it goes on with the region or the endpoint that the error of S3 names, whether or not a region was set | The region that the bucket reports in `x-amz-bucket-region`, when none is set (IO-21) | One rule, from a header instead of the text of an error; what a region that was set and is wrong does is settled in part 2 of P1-6 |
-| V82 | GDAL takes roles and web identity tokens; 3.12.0 also takes single sign-on and `credential_process`, which 3.8.4 passes over; GDAL asks version 1 of the EC2 metadata service when version 2 does not answer, reads its own `CPL_AWS_*` options, and does not read `AWS_SHARED_CREDENTIALS_FILE`; 3.8.4 does not know the token of the container endpoint, so that EKS Pod Identity does not work with it | Roles, web identity, single sign-on and `credential_process` are refused by name (IO-20, OQ-11); version 2 only; no `CPL_AWS_*` option is read; the token and `AWS_SHARED_CREDENTIALS_FILE` are | Out of scope for version 1; version 1 of the service has no protection against forged requests |
-| V83 | GDAL ignores `AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_S3` and `AWS_EC2_METADATA_DISABLED`, and applies `AWS_HTTPS=NO` to S3 itself; `AWS_S3_ENDPOINT` takes a URL from 3.11 on, not in 3.8.4 | The variables are read, and a URL is taken; `AWS_HTTPS=NO` holds for `AWS_S3_ENDPOINT` alone, which includes `s3.amazonaws.com` given there (IO-19, IO-21) | The variables of the AWS tools; a session token does not cross the network in the clear because a variable meant for another store is left |
+| V82 | GDAL takes roles and web identity tokens; 3.12.0 also takes single sign-on and `credential_process`, which 3.8.4 passes over; GDAL asks version 1 of the EC2 metadata service when version 2 does not answer, reads its own `CPL_AWS_*` options, and does not read `AWS_SHARED_CREDENTIALS_FILE`; 3.8.4 does not know the token of the container endpoint, so that EKS Pod Identity does not work with it | Roles and web identity are refused by name, a role also where GDAL would use the static keys of its profile; single sign-on and `credential_process` are refused without keys and passed over with a warning beside them (IO-20, D51, OQ-11); version 2 only; no `CPL_AWS_*` option is read; the token and `AWS_SHARED_CREDENTIALS_FILE` are | Out of scope for version 1; version 1 of the service has no protection against forged requests |
+| V83 | GDAL ignores `AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_S3`, `AWS_EC2_METADATA_DISABLED` and the endpoint of a profile, whose keys it then sends to AWS, and applies `AWS_HTTPS=NO` to S3 itself; `AWS_S3_ENDPOINT` takes a URL from 3.11 on, not in 3.8.4 | The variables and the endpoint of the profile (D52) are read, and a URL is taken; `AWS_HTTPS=NO` holds for `AWS_S3_ENDPOINT` alone, which includes `s3.amazonaws.com` given there (IO-19, IO-21) | The settings of the AWS tools; requests signed with the keys of another store do not go to AWS; a session token does not cross the network in the clear because a variable meant for another store is left |
 | V84 | GDAL takes any word other than `NO`, `FALSE`, `OFF` and `0` for yes, reads on when a shared file is damaged, goes on to the next source when a profile or a file that is named is missing or when a key stands alone, but for a secret alone in the environment, and with `AWS_VIRTUAL_HOSTING=TRUE` puts a bucket name with dots in the host | Errors that name the variable, the file or the profile (D50, IO-21); such a bucket is always in the path | No certificate of S3 matches a host name with the dots of a bucket |
 
 A behaviour of lasR that looks like a defect and is not listed here is
@@ -2380,9 +2391,9 @@ they stay cheap:
 | OQ-34 | A point record length shorter than the point format needs. LASlib warns ("point size 27 too small by 1 bytes for point type 1. assuming point_size of 28") and reads records of the size of the format: every point after the first is read from the wrong bytes, and a file of format 1 whose records are 20 bytes long fails after 71 of its 100 points ("end-of-file"), both run in the reference image. Options: (a) as lasR; (b) as built in P1-2: an error that names the length and the format. Recommendation: (b). Answered on 2026-12-22 (D36): neither: when the size of the point data is the count times the format's length, only the field is wrong (lasR then reads every point right) and the records are read at that length; otherwise an error. With V69 | Answered |
 | OQ-35 | LAS versions other than 1.0 to 1.5. LASlib warns ("unknown version 1.6 (allowed 1.0-1.5)") and reads: a file marked 1.6 as LAS 1.5, so that a header of 375 bytes is refused ("header_size should at least be 393") and one of 393 read; a file marked 2.0 with a header of 227 bytes as LAS 1.0 to 1.2, all its points read. Options: (a) as LASlib; (b) as built in P1-2: refused as LAS 1.5 is (IO-22), with a message that names the version, and so is a major version other than 1. Recommendation: (b): no such version exists, and D14 refuses 1.5. Answered on 2026-12-22 (D37): (b), with V70 | Answered |
 | OQ-36 | Extra-bytes attributes named as an alias of appendix A. D34 reserves the canonical names of DM-2, compared exactly, so an extra-bytes attribute may be named `z`, `intensity`, `class`, `Red`, `nir` or `x`, and is read under that name. lasR reads it too, but in conditions and metrics the alias wins: an extra byte `z` of 7 gives a `z_max` of 119.709, which is Z. Its `add_attribute` refuses such names as reserved words, and `flags` and `ScanAngleRank` break or hide in its callback (run in the reference image by the reviewer of P1-2). With DM-5, which accepts the aliases in conditions and metrics, such an attribute cannot be reached there; stage parameters, which take the exact name, reach it. Options: (a) reserve the aliases too, as D34 reserves the canonical names: the attribute is carried as opaque bytes under `extrabytes_<k>`, kept but unreadable; (b) as lasR: the attribute is read and reachable by its exact name in stage parameters only, an alias in a condition or a metric naming the canonical attribute, with one warning per run and attribute when a schema holds an attribute named as an alias; (c) as (a), but carried as a typed attribute under `extrabytes_<k>`, so that its values stay reachable under that name. Recommendation: (c): no alias becomes ambiguous, and the values stay readable; the warning of D34 says where they went | Phase 2a (P2a-2, which builds the aliases) |
-| OQ-40 | A profile that holds static keys and also `sso_*`, `credential_process`, `login_session` or `role_arn`. Tools that copy the temporary keys of a single sign-on into the credentials file, for programs that do not know it, make such profiles. IO-20 says that a profile with these settings fails; the AWS command line uses a role and single sign-on before the keys, and the keys of the credentials file before `login_session` and `credential_process`, but keys of the config file after `credential_process`; GDAL 3.8.4, the version lasR uses in the reference image, uses the keys in every case, `role_arn` included (the reviewer of P1-6 ran both against a local server); GDAL 3.12.0 uses the keys before a role, and single sign-on and `credential_process` before the keys; the AWS SDK for Go uses the keys before all but a role taken with `source_profile` (from their sources). Options: (a) as built: refused, whatever keys it holds; (b) complete static keys are used when the profile has no `role_arn`, the other settings being refused only without keys; (c) keys first, always. Recommendation: (b): the keys are of the user the profile names. With `role_arn` they are those that take the role, another identity: lasR reads such a profile today, with that other identity, and (b) refuses it | P1-6, second half |
-| OQ-41 | An endpoint in the profile: `endpoint_url`, or a `services` section with an `endpoint_url` for `s3`, which AWS documents beside the variables and its command line reads. IO-21 does not name them, and GDAL ignores them. Ignored, the requests signed with the keys of another store would go to AWS. Options: (a) as built: refused by name, with the variable to set instead; (b) read, after the variables, the entry for `s3` of the `services` section before the plain `endpoint_url`, with an error for a section that is named and missing, and the profile's own `ignore_configured_endpoint_urls`; (c) ignored, as GDAL. Recommendation: (b), a few lines, since the parser reads both already | P1-6, second half |
-| OQ-42 | How a bucket is named at a custom endpoint. IO-21 said both that `AWS_VIRTUAL_HOSTING` defaults to true as in GDAL and that a custom endpoint uses path-style addressing. The AWS command line names it in the path; the default that the AWS SDK for Go documents is the host, as GDAL's. Options: (a) as built: `AWS_S3_ENDPOINT`, the variable of GDAL, follows GDAL, the bucket in the host unless `AWS_VIRTUAL_HOSTING` is false; the endpoints of AWS's variables name it in the path unless it is true; (b) every custom endpoint names it in the path unless `AWS_VIRTUAL_HOSTING` is true, which breaks no store but differs from GDAL's default; (c) every one in the host, as GDAL. Recommendation: (a): a setup made for lasR keeps working, and one made for the AWS command line works with MinIO as it is | P1-6, second half |
+| OQ-40 | A profile that holds static keys and also `sso_*`, `credential_process`, `login_session` or `role_arn`. Tools that copy the temporary keys of a single sign-on into the credentials file, for programs that do not know it, make such profiles. IO-20 says that a profile with these settings fails; the AWS command line uses a role and single sign-on before the keys, and the keys of the credentials file before `login_session` and `credential_process`, but keys of the config file after `credential_process`; GDAL 3.8.4, the version lasR uses in the reference image, uses the keys in every case, `role_arn` included (the reviewer of P1-6 ran both against a local server); GDAL 3.12.0 uses the keys before a role, and single sign-on and `credential_process` before the keys; the AWS SDK for Go uses the keys before all but a role taken with `source_profile` (from their sources). Options: (a) refused, whatever keys it holds; (b) complete static keys are used when the profile has no `role_arn`, the other settings being refused only without keys; (c) keys first, always. Answered on 2026-12-22 (D51): (b) | Answered |
+| OQ-41 | An endpoint in the profile: `endpoint_url`, or a `services` section with an `endpoint_url` for `s3`, which AWS documents beside the variables and its command line reads. IO-21 does not name them, and GDAL ignores them. Ignored, the requests signed with the keys of another store would go to AWS. Options: (a) refused by name, with the variable to set instead; (b) read, after the variables, the entry for `s3` of the `services` section before the plain `endpoint_url`, with an error for a section that is named and missing, and the profile's own `ignore_configured_endpoint_urls`; (c) ignored, as GDAL. Answered on 2026-12-22 (D52): (b) | Answered |
+| OQ-42 | How a bucket is named at a custom endpoint. IO-21 said both that `AWS_VIRTUAL_HOSTING` defaults to true as in GDAL and that a custom endpoint uses path-style addressing. The AWS command line names it in the path; the default that the AWS SDK for Go documents is the host, as GDAL's. Options: (a) as built: `AWS_S3_ENDPOINT`, the variable of GDAL, follows GDAL, the bucket in the host unless `AWS_VIRTUAL_HOSTING` is false; the endpoints of AWS's variables name it in the path unless it is true; (b) every custom endpoint names it in the path unless `AWS_VIRTUAL_HOSTING` is true, which breaks no store but differs from GDAL's default; (c) every one in the host, as GDAL. Answered on 2026-12-22 (D53): (a) | Answered |
 
 ## 15. References
 
@@ -2897,10 +2908,11 @@ changes:
   whenever it is set: AWS documents `false` as "Use IMDS to obtain
   credentials".
 - IO-20 names `login_session`, the setting of `aws login`, and says where
-  each setup is refused; OQ-40 asks about a profile that holds keys too.
-- IO-21 contradicted itself on custom endpoints (OQ-42), and did not say
-  what an endpoint in the profile does (OQ-41), which region signs before the
-  bucket has reported its own, or which words are yes and no.
+  each setup is refused and when the keys of a profile are used (D51).
+- IO-21 contradicted itself on custom endpoints, and did not say what an
+  endpoint in the profile does, which region signs before the bucket has
+  reported its own, or which words are yes and no. The owner settled the
+  first two on 2026-12-22 (D53, D52), and confirmed D50.
 - IO-4 says that the trace level of `ureq` shows signatures and credentials
   too, QR-8 lists the parsers of S3, and QR-12 what `serde_json` reads for it.
 - V80 to V84 list where this differs from GDAL, through which lasR reads S3.
