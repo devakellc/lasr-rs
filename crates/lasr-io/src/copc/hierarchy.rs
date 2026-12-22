@@ -34,6 +34,13 @@ use crate::las::Unit;
 /// The bytes of an entry of a page.
 pub(crate) const ENTRY: usize = 32;
 
+/// The most bytes of a page, which is read whole: 8,388,608 entries, a file of
+/// 80 thousand million points at 10,000 a node with every node in one page,
+/// as lasR writes them. A larger one is a size that lies, over a file with
+/// holes or behind a server that sends what it is asked for, and asking for
+/// its memory could end the process.
+const MAX_PAGE: u64 = 256 << 20;
+
 /// The deepest node a key can name: X, Y and Z are 32-bit integers with a
 /// sign, below 2 to the power of the depth.
 const MAX_DEPTH: i32 = 31;
@@ -102,9 +109,11 @@ pub struct Node {
     pub(super) bytes: Range<u64>,
     pub(super) points: u32,
     pub(super) cube: [f64; 6],
-    /// Whether it was selected for a region, so that nodes may have been
-    /// left out by their cubes.
-    pub(super) for_region: bool,
+    /// How far beyond its cube its points were allowed to lie, along X and
+    /// Y, when it was selected.
+    pub(super) slack: [f64; 2],
+    /// Whether nodes or pages were left out by their cubes when it was.
+    pub(super) others_left_out: bool,
 }
 
 impl Node {
@@ -327,6 +336,12 @@ impl Tree {
                  whole number of entries of {ENTRY}"
             ));
         }
+        if size > MAX_PAGE {
+            return Err(format!(
+                "the page of the node {key} of its COPC hierarchy is {size} bytes long, more \
+                 than the {MAX_PAGE} that are read"
+            ));
+        }
         if !self.pages.insert(key) {
             return Err(format!(
                 "its COPC hierarchy points to two pages of the node {key}"
@@ -509,6 +524,7 @@ mod tests {
             ("overlap", entry([1, 0, 0, 0], 2000, 500, 50)),
             ("overlap", entry([1, 0, 0, 0], 9_600, 500, 50)),
             // Pages.
+            ("before the point data", entry([1, 0, 0, 0], 968, 32, -1)),
             (
                 "points to a page of the same node",
                 entry([0, 0, 0, 0], 11_000, 32, -1),
@@ -543,6 +559,23 @@ mod tests {
             let reason = tree.fault().map(|f| f.reason.clone()).unwrap_or_default();
             assert_eq!(reason.contains("LASzip cannot encode"), refused, "{reason}");
         }
+    }
+
+    /// A page is read whole, so its size is bounded, whatever the length of
+    /// the file: the size alone is looked at.
+    #[test]
+    fn a_page_is_at_most_256_mib() {
+        let limits = Limits {
+            data: 1000,
+            length: Some(1 << 40),
+            points: 100,
+        };
+        let root = |size| Tree::new(10_000..10_000 + size, limits);
+        assert_eq!(root(MAX_PAGE).fault(), None);
+        let tree = root(MAX_PAGE + 32);
+        let reason = &tree.fault().unwrap().reason;
+        assert!(reason.contains("more than the 268435456"), "{reason}");
+        assert_eq!(tree.pending().count(), 0, "a page that would be read");
     }
 
     #[test]
@@ -583,8 +616,14 @@ mod tests {
         assert_eq!(load(entry([1, 1, 0, 0], 3000, 500, 50)), None);
         assert_eq!(load(entry([3, 7, 1, 2], 3000, 500, 50)), None);
         for outside in [[0, 0, 0, 0], [1, 0, 0, 0], [2, 1, 0, 0]] {
-            let reason = load(entry(outside, 3000, 500, 50)).unwrap();
-            assert!(reason.contains("does not lie below it"), "{reason}");
+            // A node, and a page.
+            for e in [
+                entry(outside, 3000, 500, 50),
+                entry(outside, 13_000, 32, -1),
+            ] {
+                let reason = load(e).unwrap();
+                assert!(reason.contains("does not lie below it"), "{reason}");
+            }
         }
         // A cycle: back to its own page, and to its own node elsewhere.
         assert!(load(entry([1, 1, 0, 0], 12_000, 32, -1)).is_some());

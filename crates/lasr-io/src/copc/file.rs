@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use lasr_core::cloud::PointCloud;
 
 use super::hierarchy::{Limits, Node, Tree, VoxelKey};
-use super::info::CopcInfo;
+use super::info::{CopcInfo, beyond_cube};
 use super::region::Region;
 use crate::batch::{Batch, BatchRead, ReadKind};
 use crate::error::Error;
@@ -47,6 +47,9 @@ pub struct CopcFile {
     las: LasFile,
     info: CopcInfo,
     tree: Mutex<Tree>,
+    /// How far the box of the header reaches beyond the root cube, when it
+    /// does by more than a stored step.
+    beyond: Option<f64>,
     /// The points found outside the reach of their nodes, by node.
     misplaced: Mutex<BTreeMap<VoxelKey, u64>>,
 }
@@ -93,9 +96,17 @@ impl CopcFile {
                 points: las.point_count(),
             },
         );
+        let own = las.schema().coordinates();
+        let step = [0, 1].map(|axis| own[axis].scale().abs());
+        let [xmin, ymin, _, xmax, ymax, _] = las.header().bounds();
+        let beyond = match las.point_count() {
+            0 => None,
+            _ => beyond_cube(&info, [xmin, ymin, xmax, ymax], step),
+        };
         Ok(Self {
             las,
             info,
+            beyond,
             tree: Mutex::new(tree),
             misplaced: Mutex::default(),
         })
@@ -116,8 +127,11 @@ impl CopcFile {
     /// (IO-34, IO-35): those at or above its depth limit whose cube touches
     /// its region, both closed. The cube is taken a stored step larger, for
     /// the points that rounding to the scale of the file carried over its
-    /// edge, and without end where it is a side of the root cube, for those
-    /// beyond it. Each node says how many points it holds and in how many
+    /// edge, and by as much as reading the points with `selected` moves them
+    /// (DM-14), for those that it carries into the region; and without end
+    /// where it is a side of the root cube, for those beyond it. The nodes
+    /// are for reading with `selected`, or with another selection of the same
+    /// coordinates. Each node says how many points it holds and in how many
     /// bytes (IO-36).
     ///
     /// The first query reads the root page; a query reads each other page
@@ -127,12 +141,13 @@ impl CopcFile {
     ///
     /// # Errors
     ///
-    /// A page that cannot be read, which the next call tries again; a
+    /// A selection prepared for another file; a page that cannot be read,
+    /// which the next call tries again; [`Error::CopcHierarchy`], for a
     /// hierarchy that contradicts itself or the file, or that, loaded whole,
     /// does not hold the points the header counts, which every later call
     /// refuses too.
-    pub fn nodes(&self, query: &Query) -> Result<Vec<Node>, Error> {
-        let (nodes, missing) = self.select(query, false)?;
+    pub fn nodes(&self, query: &Query, selected: &Selected) -> Result<Vec<Node>, Error> {
+        let (nodes, missing) = self.select(query, selected, false)?;
         debug_assert!(missing.is_empty());
         Ok(nodes)
     }
@@ -140,29 +155,58 @@ impl CopcFile {
     /// As [`nodes`](Self::nodes), leaving out the nodes of the pages that
     /// cannot be read, which it gives: what a run does with
     /// `--allow-missing`, whose report lists them (IO-17). The points of
-    /// those nodes are not in the answer, nor is their number known.
+    /// those nodes are not in the answer, nor is their number known. Pages
+    /// that one request was to bring are missing together. Nothing remembers
+    /// them: the next call that needs one asks for it again, with every
+    /// retry, gives it again when it still fails, and gives its nodes when it
+    /// no longer does.
     ///
     /// # Errors
     ///
     /// The root page cannot be read; the run was cancelled; and the faults of
     /// [`nodes`](Self::nodes).
-    pub fn nodes_but_missing(&self, query: &Query) -> Result<(Vec<Node>, Vec<MissingPage>), Error> {
-        self.select(query, true)
+    pub fn nodes_but_missing(
+        &self,
+        query: &Query,
+        selected: &Selected,
+    ) -> Result<(Vec<Node>, Vec<MissingPage>), Error> {
+        self.select(query, selected, true)
+    }
+
+    /// How far beyond the cubes of their nodes the points read with `selected`
+    /// may lie, along X and Y, but for the rounding of `f64`: a stored step,
+    /// and what the conversion moves them by.
+    fn slack(&self, selected: &Selected) -> [f64; 2] {
+        let own = self.las.schema().coordinates();
+        let read = selected.schema().coordinates();
+        let moved = selected.most_moved();
+        [0, 1].map(|axis| {
+            // Of the coordinates as either scale and offset gives them, which
+            // an offset far from the points makes large.
+            let rounding = if moved[axis] == 0.0 {
+                0.0
+            } else {
+                8.0 * f64::EPSILON * (own[axis].offset().abs() + read[axis].offset().abs())
+            };
+            own[axis].scale().abs() + moved[axis] + rounding
+        })
     }
 
     fn select(
         &self,
         query: &Query,
+        selected: &Selected,
         allow_missing: bool,
     ) -> Result<(Vec<Node>, Vec<MissingPage>), Error> {
-        let own = self.las.schema().coordinates();
-        let step = [own[0].scale(), own[1].scale()];
-        let needed = |key: VoxelKey| {
-            query.depth.is_none_or(|limit| key.depth <= limit)
-                && query
-                    .region
-                    .is_none_or(|region| region.touches(self.info.reach(key, step)))
+        self.las.check(selected)?;
+        let slack = self.slack(selected);
+        let above = |key: VoxelKey| query.depth.is_none_or(|limit| key.depth <= limit);
+        let touched = |key: VoxelKey| {
+            query
+                .region
+                .is_none_or(|region| region.touches(self.info.reach(key, slack)))
         };
+        let needed = |key: VoxelKey| above(key) && touched(key);
         let mut missing: BTreeMap<VoxelKey, MissingPage> = BTreeMap::new();
         // Each turn loads the pages that the last one named: a pointer leads
         // below its own page, so there are at most as many turns as depths.
@@ -181,12 +225,17 @@ impl CopcFile {
                     // what it ends with.
                     let found = || tree.nodes().filter(|(key, ..)| needed(*key));
                     let mut nodes = Vec::with_capacity(found().count());
+                    // Those the depth limit leaves out are not missed.
+                    let others_left_out = query.region.is_some()
+                        && (tree.nodes().any(|(key, ..)| above(key) && !touched(key))
+                            || tree.pending().any(|(key, _)| above(key) && !touched(key)));
                     nodes.extend(found().map(|(key, bytes, points)| Node {
                         key,
                         bytes,
                         points,
                         cube: self.info.cube(key),
-                        for_region: query.region.is_some(),
+                        slack,
+                        others_left_out,
                     }));
                     return Ok((nodes, missing.into_values().collect()));
                 }
@@ -231,14 +280,15 @@ impl CopcFile {
     fn sound(&self, tree: &Tree) -> Result<(), Error> {
         match tree.fault() {
             None => Ok(()),
-            Some(fault) => Err(self.invalid(fault.at, fault.reason.clone())),
+            Some(fault) => Err(self.wrong(fault.at, fault.reason.clone())),
         }
     }
 
-    fn invalid(&self, offset: u64, reason: String) -> Error {
-        Error::InvalidLas {
+    /// A fault of the hierarchy, of a kind that no caller skips.
+    fn wrong(&self, offset: u64, reason: String) -> Error {
+        Error::CopcHierarchy {
             location: self.las.location().to_string(),
-            offset: Some(offset),
+            offset,
             reason,
         }
     }
@@ -266,27 +316,37 @@ impl CopcFile {
     /// points counted, no more and no fewer, and ends where they end
     /// (IO-29). A point that lies outside the cube of its node, beyond what
     /// [`nodes`](Self::nodes) allows for, shows that the hierarchy does not
-    /// say where points are. For a query with a region, which may have left
-    /// out nodes on its word, that is an error; without one nothing was left
-    /// out, and it is a warning.
+    /// say where points are. When the query left out nodes or pages on its
+    /// word, that is an error; when it left out none, it is a warning.
     ///
     /// # Errors
     ///
-    /// Those of [`LasFile::decode`]; a node selected for a region that holds
-    /// a point outside its cube.
+    /// Those of [`LasFile::decode`], for a node whose bytes do not hold its
+    /// points; [`Error::CopcHierarchy`] for a point outside the cube of its
+    /// node, when others were left out, which says that points of the region
+    /// may be in none of the nodes selected; a node selected for a region
+    /// with a selection that moves the points less than `selected` does.
     pub fn decode(
         &self,
         node: &Node,
         bytes: &[u8],
         selected: &Selected,
     ) -> Result<PointCloud, Error> {
+        let slack = self.slack(selected);
+        if node.others_left_out && (0..2).any(|axis| slack[axis] > node.slack[axis]) {
+            return Err(Error::InvalidLas {
+                location: self.las.location().to_string(),
+                offset: None,
+                reason: format!(
+                    "the node {} was selected for points read into another scale: this one moves \
+                     them farther, and nodes with points of the region may have been left out",
+                    node.key
+                ),
+            });
+        }
         let cloud = self.las.decode(&node.unit(), bytes, selected)?;
         let read = cloud.schema().coordinates();
-        let own = self.las.schema().coordinates();
-        // Read into another scale (DM-14), a point moves by up to a step of
-        // that one more.
-        let step = [0, 1].map(|axis| own[axis].scale().abs() + read[axis].scale().abs());
-        let reach = self.info.reach(node.key, step);
+        let reach = self.info.reach(node.key, slack);
         let place = |i: usize| {
             [
                 read[0].coordinate(cloud.x()[i]),
@@ -298,9 +358,9 @@ impl CopcFile {
             (0..2).any(|axis| p[axis] < reach[axis] || p[axis] > reach[axis + 2])
         };
         if let Some(first) = (0..cloud.len()).find(outside) {
-            if node.for_region {
+            if node.others_left_out {
                 let ([x, y], cube) = (place(first), node.cube);
-                return Err(self.invalid(
+                return Err(self.wrong(
                     node.bytes.start,
                     format!(
                         "the point {} of the node {} of its COPC hierarchy, at X {x} and Y {y}, \
@@ -332,10 +392,17 @@ impl CopcFile {
         self.decode(node, &self.las.source().read(node.bytes())?, selected)
     }
 
-    /// What the reader tolerated: the warnings of [`LasFile::warnings`], and
-    /// the points that nodes decoded so far hold outside their cubes.
+    /// What the reader tolerated: the warnings of [`LasFile::warnings`], a
+    /// header whose box reaches beyond the root cube, and the points that
+    /// nodes decoded so far hold outside their cubes.
     pub fn warnings(&self) -> Vec<Warning> {
         let mut warnings = self.las.warnings();
+        if let Some(by) = self.beyond {
+            warnings.push(Warning {
+                location: self.las.location().clone(),
+                kind: WarningKind::BoundsBeyondCube { by: by.to_bits() },
+            });
+        }
         let misplaced = lock(&self.misplaced);
         if !misplaced.is_empty() {
             warnings.push(Warning {

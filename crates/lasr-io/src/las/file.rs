@@ -104,6 +104,13 @@ impl Selected {
     pub fn warning(&self) -> Option<&Warning> {
         self.warning.as_ref()
     }
+
+    /// The most that reading moves the coordinates of each axis (DM-14), but
+    /// for the rounding of `f64`: what a reader that selects units by where
+    /// their points are has to allow for (DM-23).
+    pub(crate) fn most_moved(&self) -> [f64; 3] {
+        self.conversions.map(Conversion::most_moved)
+    }
 }
 
 /// Records decoded for a selection. A layered LAZ file leaves stale values
@@ -788,7 +795,7 @@ impl LasFile {
     }
 
     /// That `selected` was prepared for this file.
-    fn check(&self, selected: &Selected) -> Result<(), Error> {
+    pub(crate) fn check(&self, selected: &Selected) -> Result<(), Error> {
         if Arc::ptr_eq(&selected.file, &self.schema) {
             Ok(())
         } else {

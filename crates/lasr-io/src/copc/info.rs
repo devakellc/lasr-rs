@@ -167,7 +167,7 @@ impl CopcInfo {
     }
 
     /// Where the points of a node may lie in the plane, `[xmin, ymin, xmax,
-    /// ymax]` (IO-34): the cube of the node, grown by `step` along each axis
+    /// ymax]` (IO-34): the cube of the node, grown by `slack` along each axis
     /// and by the rounding of `f64`, and without end on a side that is one
     /// of the root cube.
     ///
@@ -176,14 +176,15 @@ impl CopcInfo {
     /// of the cube by up to one stored step, and from edges that it computes
     /// in its own way. It puts a point that lies outside the root cube, which
     /// a stale header makes possible (DM-24), in the nearest node. A query
-    /// that tests the bare cube loses both kinds without a word.
-    pub(crate) fn reach(&self, key: VoxelKey, step: [f64; 2]) -> [f64; 4] {
+    /// that tests the bare cube loses both kinds without a word. So does one
+    /// that forgets that reading into another scale rounds once more (DM-14).
+    pub(crate) fn reach(&self, key: VoxelKey, slack: [f64; 2]) -> [f64; 4] {
         let cube = self.cube(key);
         let last = (1u64 << key.depth) - 1;
         let mut reach = [0.0; 4];
         for (axis, k) in [key.x, key.y].into_iter().enumerate() {
             let rounding = 8.0 * f64::EPSILON * (self.center[axis].abs() + self.halfsize);
-            let slack = step[axis].abs() + rounding;
+            let slack = slack[axis] + rounding;
             reach[axis] = if k == 0 {
                 f64::NEG_INFINITY
             } else {
@@ -197,6 +198,23 @@ impl CopcInfo {
         }
         reach
     }
+}
+
+/// How far the box `[xmin, ymin, xmax, ymax]` of a header reaches beyond the
+/// root cube along X or Y, when that is more than `step`, a stored step of
+/// each axis, and the rounding of `f64`. NaN edges reach nowhere.
+pub(super) fn beyond_cube(info: &CopcInfo, bounds: [f64; 4], step: [f64; 2]) -> Option<f64> {
+    let cube = info.cube(VoxelKey::ROOT);
+    let mut most: Option<f64> = None;
+    for axis in 0..2 {
+        let rounding = 8.0 * f64::EPSILON * (info.center[axis].abs() + info.halfsize);
+        for by in [cube[axis] - bounds[axis], bounds[axis + 2] - cube[axis + 3]] {
+            if by > step[axis] + rounding && most.is_none_or(|m| by > m) {
+                most = Some(by);
+            }
+        }
+    }
+    most
 }
 
 #[cfg(test)]

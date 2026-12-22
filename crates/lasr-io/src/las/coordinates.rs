@@ -84,6 +84,17 @@ impl Conversion {
         !matches!(self, Self::Rescale { .. })
     }
 
+    /// The most a coordinate moves when it is converted, but for the rounding
+    /// of `f64`: half a step of the chunk when it is rounded, and the part of
+    /// a step that [`tolerance`] takes for none when it is shifted.
+    pub(crate) fn most_moved(self) -> f64 {
+        match self {
+            Self::Same => 0.0,
+            Self::Shift { from, .. } => 1e-2 * from.scale().abs(),
+            Self::Rescale { to, .. } => 0.5 * to.scale().abs(),
+        }
+    }
+
     /// Converts stored integers in place.
     pub(crate) fn apply(self, values: &mut [i32]) -> Result<(), OutOfRange> {
         match self {

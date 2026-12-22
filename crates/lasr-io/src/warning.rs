@@ -190,9 +190,18 @@ pub enum WarningKind {
         /// The scale and offset they are read into, the same way.
         to: [[u64; 2]; 3],
     },
+    /// The box of the header of a COPC file reaches beyond the cube of its
+    /// octree along X or Y. A header that says too much and a writer that put
+    /// the points beyond the cube in the nearest node lose nothing; a cube
+    /// that is not the one of the nodes makes queries of a region lose points
+    /// (IO-34).
+    BoundsBeyondCube {
+        /// How far, as the bits of an `f64`.
+        by: u64,
+    },
     /// Nodes of a COPC file hold points outside their cubes. Every point asked
-    /// for was read, since no region was asked for; a query of a region is
-    /// refused (IO-34).
+    /// for was read, since no node was left out for its place; a query that
+    /// leaves some out is refused (IO-34).
     PointsOutsideNodes {
         /// The points.
         points: u64,
@@ -229,6 +238,7 @@ impl WarningKind {
             Self::ChunksBeyondCount { .. } => "ChunksBeyondCount",
             Self::PointDataUncounted { .. } => "PointDataUncounted",
             Self::CoordinatesRounded { .. } => "CoordinatesRounded",
+            Self::BoundsBeyondCube { .. } => "BoundsBeyondCube",
             Self::PointsOutsideNodes { .. } => "PointsOutsideNodes",
             Self::Omitted { .. } => "Omitted",
         }
@@ -417,10 +427,16 @@ impl fmt::Display for Warning {
                 }
                 write!(f, "; each is rounded to the nearest, halves away from zero")
             }
+            WarningKind::BoundsBeyondCube { by } => write!(
+                f,
+                "the box of its header reaches {} beyond the cube of its COPC hierarchy: when the \
+                 cube is the one that is wrong, queries of a region of the file miss points",
+                f64::from_bits(*by)
+            ),
             WarningKind::PointsOutsideNodes { points, nodes } => write!(
                 f,
                 "{points} points of {nodes} nodes of its COPC hierarchy lie outside the cubes of \
-                 their nodes: they are read, and a query of a region of the file is refused"
+                 their nodes: they are read, and a query of a part of the file is refused"
             ),
             WarningKind::Omitted { kind, count } => {
                 write!(f, "{count} more warnings of the kind {kind} are not given")
