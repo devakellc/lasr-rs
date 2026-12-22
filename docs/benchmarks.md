@@ -2079,8 +2079,9 @@ cargo test --manifest-path spikes/Cargo.toml --release
 ## P1-5c: rules for the limit of requests in flight
 
 For OQ-38 of the specification: rule E, which the scheduler has, falls to one
-request at a time in ordinary use, and the owner decides on another with these
-tables (D49). Measured on 2026-12-22 on the development machine of this
+request at a time in ordinary use, and the owner decided on another with these
+tables on 2026-12-22 (D49): the variant \* of the halving (D80) and rule H-4w
+(D81). Measured on 2026-12-22 on the development machine of this
 document, shared with other work; nothing here touched a remote host. This is
 the second round: an independent review of the first found that the rule then
 recommended, H, sticks low when a server refuses now and then, that the
@@ -2434,27 +2435,55 @@ of 24; with four fifths, 15.
   request less than a share, however many there are: the limit falls to 1 (2.6
   × 10⁴ s against 530 s at 1.5 KiB/s each). Eight stalled bodies first hold
   every place until they time out.
-- **G'**: links that stop for 1.5 s now and then (12 times slower), and
-  headers later than an interval (4 times).
-- **G'w**: those two are mended (51 s against 540 s, 64 s against 215 s,
-  measured). What stays: one stalled body holds the limit at 1 until it times
-  out; the limit climbs more slowly, one raise in two intervals; a link of 4
-  to 16 KiB/s gets a few more bodies cut at the start, since starvation takes
-  three intervals to show; on 1.5 KiB/s, 1 read of 20 is lost.
+- **G'**: links that stop for seconds now and then (12 times slower at 1.5 s
+  of every 10), and headers later than an interval (4 times).
+- **G'w**: headers later than an interval are mended (64 s against 215 s,
+  measured), and links that stop for 1.5 s (51 s against 540 s, measured), but
+  not links that stop for longer: at 5 s of every 20, 153 s, as with G',
+  against 51 s with H-4w (simulated), and at 6 s of every 20, 1,348 s with
+  G'w\* against 153 s with H-4w\* (the reviewer's model). One stalled body
+  holds the limit at 1 until it times out; the limit climbs more slowly, one
+  raise in two intervals; a link of 4 to 16 KiB/s gets a few more bodies cut
+  at the start, since starvation takes three intervals to show; on 1.5 KiB/s,
+  1 read of 20 is lost.
 - **Every rule without + or \***: 1 % of refusals by chance makes a run 4 to 6
   times slower than a fixed 64.
-- **Every rule without \***: a server that breaks with 500 above a few
-  requests.
+- **Every rule without \***: a server that breaks with 500 above few requests.
+  Above 20, H-4w comes back by itself and loses no read (55.6 s, against 65.9
+  s with \*, measured); above 6 it loses 336 to 368 of 1,500 reads, and H-4w\*
+  none (the reviewer's model).
 - **64**: any slow link, and every server that refuses above fewer.
 
 ### What the variants cost
 
-Simulated, on servers that refuse above a number of requests at once or a
-second. The variant lets the limit stay a little above what the server takes,
-and more requests are refused: up to three and a half times as many with H-4w,
-twice with G'w, at 5,000 small reads against a limit of 50 a second. No read
-is lost to it, and the time changes little either way. The gain is above: with
-3 refusals in 1,000 by chance, 39 to 42 s instead of 95 to 225 s (measured).
+The gain is above: with 3 refusals in 1,000 by chance, 39 to 42 s instead of
+95 to 225 s (measured). Against it stand four things.
+
+- **More refusals**, on servers that refuse above a number of requests at once
+  or a second: the limit stays a little above what the server takes. Up to
+  three and a half times as many with H-4w, twice with G'w, at 5,000 small
+  reads against a limit of 50 a second (simulated, in the table below;
+  measured, 406 against 213 in one run here, 299 against 207 in the
+  reviewer's). On the servers of the table no read is lost to it, and the time
+  changes little either way.
+- **The tolerance is a cliff, not a slope.** A server that refuses 4 % by
+  chance is not kept at the full limit: now and then more than one in twenty
+  fall into three intervals, the limit falls, and with fewer than 20 answers
+  in three intervals every failure halves it again. 5,000 tiles take 127 s at
+  3 % refused, 560 s at 4 % and 1,247 s at 6 % with H-4w\*, against 729, 992
+  and 1,442 s with H-4w and 56 s at a fixed 64 (the reviewer's model). It is
+  never worse there than without the variant.
+- **A server that shuts out clients that ignore refusals.** At 100 requests a
+  second allowed, and a minute without service after more than 30 refusals in
+  10 s, H-4w\* loses 931 to 991 of 5,000 small reads and G'w\* 474 to 877,
+  H-4w and G'w none (the reviewer's model).
+- **Failures that have nothing to do with load.** A read that always gets a
+  500 fails six times, so that 1 % of broken objects looks like some 6 % of
+  failures. With 30 broken objects among 3,000 small reads, H-4w\* takes 125 s
+  against 35 s with H-4w (measured by the reviewer). By default the first such
+  read fails the run, so that this concerns `--allow-missing`.
+
+Simulated:
 
 | Workload | H-4w | H-4w+ | G'w | G'w+ |
 |---|---|---|---|---|
@@ -2494,8 +2523,10 @@ comparison now has it.
 ### Between H-4w\* and G'w\*
 
 The tables single out the variant \*, not the rule under it. Both lose the
-fewest reads of the drawn workloads, and neither sticks low on any workload
-that the reviews found.
+fewest reads of the drawn workloads. Each has workloads on which it sticks
+low: H-4w sits at 1 on a server that gives each request 1.5 KiB/s, and at 8
+where headers take 20 s; G'w sits at 1 beside a stalled body, and climbs back
+late from a link that stops for seconds.
 
 - **For H-4w\***: it starts faster. 600 tiles take 9.1 s against 11.7 s, 2,000
   small reads with headers at 1.5 s 54.5 s against 64.0 s, 3,000 file headers
@@ -2509,12 +2540,16 @@ that the reviews found.
   with a slow link: no cut against 16 to 18, 507 s against 561 s and 248 s
   against 308 s.
 
-The author recommends H-4w\*, by a small margin: its start is faster in every
+The author recommended H-4w\*, by a small margin: its start is faster in every
 run, while what it does worse needs a link of some tens of KiB/s, on which a
 body cut costs a retry and no read is lost; and it is the smaller rule to
-build. G'w\* is the choice where fewer connections and refusals matter more
-than those seconds. The reviewer, before this round, ranked H-4 first and G'
-second, on the same grounds; it has not seen the tuned rules nor the variants.
+build. The reviewer, having repeated the rows of the catalog, of 1 refusal in
+100 and of 50 requests a second, and both counts of workloads that did not
+end, chose the same: very sure that a single refusal must no longer halve the
+limit, about 75 % sure of \* over +, and about 65 % sure of H-4w over G'w,
+whose gap on links that stop it thinks likelier to be met than headers later
+than 15 s. Both rules need the same groundwork, so that changing later is
+cheap. The owner chose both on 2026-12-22 (D80, D81).
 
 ### What is not known
 
@@ -2529,3 +2564,6 @@ second, on the same grounds; it has not seen the tuned rules nor the variants.
 - How a real server throttles. S3 answers 503 and asks a client to slow down;
   whether 5 % of refusals let pass is within what it accepts is not known, nor
   whether 64 requests in flight are welcome.
+- One in twenty and three intervals are a first setting. The plan's note for
+  P2b-4 says what a real host has to show, and two refinements of the reviewer
+  that were only simulated.
