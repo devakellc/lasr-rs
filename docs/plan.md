@@ -131,11 +131,13 @@ Reference tooling under `tools/reference/` (its README gives the commands):
 
 GitHub Actions on `devakellc/lasr-rs`.
 
-- On every pull request and on pushes to `main`: format, lints, tier 1 tests
-  on Linux x86-64, macOS arm64 and Windows x86-64; a compile check for Linux
-  arm64 without the `remote` feature; `cargo deny`. The build for Linux
-  arm64 with `remote`, whose TLS crypto provider is native code, is checked
-  at each release (P2b-4, QR-9).
+- On every pull request and on pushes to `main`: format, lints, the
+  documentation of the code (`cargo doc`, private items included, a warning
+  such as a broken link being an error); tier 1 tests on Linux x86-64, macOS
+  arm64 and Windows x86-64; a compile check for Linux arm64 without the
+  `remote` feature; `cargo deny`. The build for Linux arm64 with `remote`,
+  whose TLS crypto provider is native code, is checked at each release (P2b-4,
+  QR-9).
 - On request, by the workflow `nightly.yml`: it has no schedule yet, so that
   nothing runs by itself whatever its name says, and where this plan or the
   specification says that a job is nightly, it is one of this workflow. The
