@@ -3386,6 +3386,16 @@ had fixed. The changes:
   known now counts. IO-13 says when a retry is counted; one never made no
   longer is.
 
+P1-5d looked for the cause of a test of the scheduler that hung under load,
+the test of a panic in an attempt (EN-43). It changes no requirement:
+
+- The test server of VF-6 counted a body as waiting for a grant for some time
+  after its last bytes had been sent, and a grant meant for the next body was
+  lost. The scheduler had reported the panic, given the place back and sent
+  the next request. The waiting time of IO-13, which another test once found
+  different from the times at which the requests arrived, was right; the
+  test's clock had moved before they had arrived.
+
 P1-2 part 2 added the LAS 1.5 files of LAStools, the LAZ files whose
 counts disagree and the fuzz targets of the LAS reader. The changes:
 
