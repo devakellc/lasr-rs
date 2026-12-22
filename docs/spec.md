@@ -2880,5 +2880,10 @@ on 16 indexes that are damaged or do not fit their file. The changes:
   | Parsing and checking | 14.0: cells without interval, 12 bytes each | 20 |
   | The records of a region | 12.0: one cell of many intervals, 8 bytes each | 16 |
 
+- The first hour of that target found one input, after 538,154 runs: a tree
+  with an edge at the largest 32-bit number, whose middles are infinite, so
+  that some cells were met by no region. No point can lie in such a cell. A
+  tree with an edge beyond half that number is now malformed (IO-48).
+
 - The bounded read of LAZ files, whose intervals must be grouped by chunk,
   comes with the second half.

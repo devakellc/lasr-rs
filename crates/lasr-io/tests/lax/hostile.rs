@@ -74,6 +74,13 @@ fn fields_that_lie() {
             f32::INFINITY.to_le_bytes().to_vec(),
             "the edges of its quadtree are 273340 to inf",
         ),
+        // Found by the fuzz target: an edge whose middles are infinite, which
+        // left cells that no region touches.
+        (
+            36,
+            f32::MIN.to_le_bytes().to_vec(),
+            "the edges of its quadtree are -340282350000000000000000000000000000000 to 273660",
+        ),
         (
             44,
             9e9f32.to_le_bytes().to_vec(),

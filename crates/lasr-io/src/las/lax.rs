@@ -204,7 +204,8 @@ impl LaxIndex {
     /// # Errors
     ///
     /// Bytes that are not an index or end within it; a tree of more than 15
-    /// levels, or whose edges are not finite or not in order; a cell that is
+    /// levels, or whose edges are not finite, not in order, or so large that
+    /// the middle between two is not finite; a cell that is
     /// not of the tree, listed twice, or listed with one above it, which
     /// holds its points already; an interval that ends before it
     /// starts; a version or a kind of tree that no writer writes.
@@ -239,7 +240,11 @@ impl LaxIndex {
         b.u32("the quadtree")?;
         let mut edge = || b.take("the edges of the quadtree").map(f32::from_le_bytes);
         let [xmin, xmax, ymin, ymax] = [edge()?, edge()?, edge()?, edge()?];
-        let finite = [xmin, xmax, ymin, ymax].iter().all(|v| v.is_finite());
+        // Up to half the largest `f32`, so that the sum of two edges, taken
+        // for the middle of a cell, is finite: no point is beyond it.
+        let finite = [xmin, xmax, ymin, ymax]
+            .iter()
+            .all(|v| v.abs() <= f32::MAX / 2.0);
         if !finite || xmin > xmax || ymin > ymax {
             return fault(format!(
                 "the edges of its quadtree are {xmin} to {xmax} and {ymin} to {ymax}"
