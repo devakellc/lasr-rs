@@ -307,9 +307,11 @@ fn deterministic_mutations() {
 }
 
 /// The fixtures that IO-22 and IO-24 refuse, under `tests/data`.
-const REFUSED: [&str; 2] = [
+const REFUSED: [&str; 4] = [
     "synthetic/defects/count_larger_than_file.las",
     "synthetic/defects/truncated_last_record.las",
+    "synthetic/las15/pdrf6.las",
+    "synthetic/las15/pdrf6.laz",
 ];
 
 /// Every LAS and LAZ file of `tests/data`, as it is, through the bodies of

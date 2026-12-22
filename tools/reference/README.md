@@ -41,7 +41,7 @@ holds:
 | R, Rcpp | 4.3.3, 1.0.12 | Ubuntu |
 | GDAL, PROJ | 3.8.4, 9.4.0 | Ubuntu |
 | PDAL | 2.9.0 | Release tarball, checked by SHA-256, built from source (Ubuntu 24.04 has no PDAL package) |
-| LAStools `laszip`, `lasinfo` | commit `c46290ec393c` | `github.com/LAStools/LAStools`, fetched by commit |
+| LAStools `laszip`, `lasinfo`, `las2las` | commit `c46290ec393c` (version 260326) | `github.com/LAStools/LAStools`, fetched by commit |
 | Python, numpy, GDAL bindings, pybind11, GCC | 3.12.3, Ubuntu's, 3.8.4, 2.11.1, 13.3.0 | Ubuntu |
 
 R, GCC and GDAL are those of the native lasR builds measured in
@@ -53,12 +53,14 @@ refuses to run when one of these files differs from the repository: the
 image is stale and must be rebuilt. lasR's source stays in the image, in
 `/opt/lasr/src`.
 
-The image is 1,456,316,979 bytes (1.46 GB). A build without cache took 281 s
+The image is 1,458,881,566 bytes (1.46 GB). A build without cache took 281 s
 (4 min 41 s) on the development machine (30 logical CPUs, 8 compile jobs, the
 base image already pulled), while other compilations ran on it: 76 s for the
 Ubuntu packages, 93 s for PDAL, 33 s for the R package, 49 s for pylasr,
-15 s for LAStools. BuildKit warns that `FROM --platform` uses a constant:
-that is the intent.
+15 s for LAStools. Adding `las2las` (P1-2) rebuilt every layer from LAStools
+on in 184 s, the Ubuntu packages taken from the cache; it gave the same
+corpus results, golden files, cells, grid and inputs. BuildKit warns that
+`FROM --platform` uses a constant: that is the intent.
 
 The reference moved from `devel` at `d106d8a4` to `v0.23` on 2026-12-21
 (plan 2.2, work package P1-0). The image of the old commit,
@@ -110,6 +112,7 @@ tools/reference/run.sh grid              # tests/golden/grid from lasR's Grid
 tools/reference/run.sh grid --check      # fail if it would change
 tools/reference/run.sh inputs            # tests/golden/inputs from PDAL
 tools/reference/run.sh inputs --check    # fail if it would change
+tools/reference/run.sh fixtures          # tests/data/synthetic, PDAL, LAStools
 python3 tools/reference/check_keys.py --strict   # decision D8, no image
 tools/reference/run.sh shell             # a shell in the image
 LASR_RS_CPUS=0 tools/reference/run.sh run   # the run pinned to one CPU
@@ -122,7 +125,7 @@ registry. Each step runs in a container that is removed when it exits, as
 the calling user, with the repository read-only at `/work` except the
 directory the step writes (`tests/corpus` for `corpus`, `tests/corpus/cells`
 for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`,
-`tests/golden/inputs` for `inputs`),
+`tests/golden/inputs` for `inputs`, `tests/data` for `fixtures`),
 the data directory read-only at `/data` and the runs at `/runs`.
 
 To add a case: write `tests/corpus/<id>.R`, then run `corpus`, `run <id>`,
@@ -151,6 +154,12 @@ PDAL refuses point formats 4, 5, 9 and 10, and reads two defect files
 otherwise than IO-24: it then reads a copy made the way the specification
 reads the file, which the entry names. It needs no run of the corpus and
 takes a few seconds.
+
+`fixtures` runs [generate.py](../fixtures/generate.py) of the synthetic
+fixtures with the PDAL and the LAStools of the image, which make the LAZ,
+COPC and LAS 1.5 files and the LAZ files in small chunks; the other files
+the generator writes itself, and `generate.py --check` needs neither tool
+([tests/data/README.md](../../tests/data/README.md)).
 
 `check_keys.py` compares the keys of the corpus written by lasR with
 appendix B and EN-4 to EN-7 of the specification, and every value with the
