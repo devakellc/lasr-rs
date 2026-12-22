@@ -10,7 +10,9 @@
 //! - `hostile`: truncations, extreme header fields and mutations, in bounded
 //!   time;
 //! - `partial`: ranges of records, selections of attributes, threads, and
-//!   the requests a header costs.
+//!   the requests a header costs;
+//! - `laz`: LAZ files against what LAStools and PDAL read from them, and
+//!   against their LAS twins.
 
 // Miri isolates the tests from the file system.
 #![cfg(not(miri))]
@@ -26,6 +28,7 @@ mod cases;
 mod defects;
 mod fixtures;
 mod hostile;
+mod laz;
 mod partial;
 
 use std::sync::Arc;

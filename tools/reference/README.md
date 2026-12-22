@@ -18,6 +18,7 @@ without any tool (spec VF-1, VF-2).
 | [check_keys.py](check_keys.py) | Compares the keys of the corpus with the spec (decision D8) |
 | [grid_cases.cpp](grid_cases.cpp), [grid_cases.py](grid_cases.py) | Compute grid alignment and cells of points with lasR's own `Grid`, into `tests/golden/grid` |
 | [inputs.py](inputs.py) | Records what PDAL reads from every LAS fixture, into `tests/golden/inputs` |
+| [laz.py](laz.py) | Makes LAZ files with LAStools' `laszip` and PDAL from the synthetic LAS fixtures, and records what `laszip` decompresses from them and from every LAZ fixture, into `tests/golden/laz` |
 | [versions.py](versions.py) | Records the versions of the tools when the image is built |
 
 The corpus is described in [tests/corpus/README.md](../../tests/corpus/README.md)
@@ -110,6 +111,8 @@ tools/reference/run.sh grid              # tests/golden/grid from lasR's Grid
 tools/reference/run.sh grid --check      # fail if it would change
 tools/reference/run.sh inputs            # tests/golden/inputs from PDAL
 tools/reference/run.sh inputs --check    # fail if it would change
+tools/reference/run.sh laz               # tests/golden/laz from laszip and PDAL
+tools/reference/run.sh laz --check       # fail if it would change
 python3 tools/reference/check_keys.py --strict   # decision D8, no image
 tools/reference/run.sh shell             # a shell in the image
 LASR_RS_CPUS=0 tools/reference/run.sh run   # the run pinned to one CPU
@@ -122,7 +125,7 @@ registry. Each step runs in a container that is removed when it exits, as
 the calling user, with the repository read-only at `/work` except the
 directory the step writes (`tests/corpus` for `corpus`, `tests/corpus/cells`
 for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`,
-`tests/golden/inputs` for `inputs`),
+`tests/golden/inputs` for `inputs`, `tests/golden/laz` for `laz`),
 the data directory read-only at `/data` and the runs at `/runs`.
 
 To add a case: write `tests/corpus/<id>.R`, then run `corpus`, `run <id>`,
@@ -151,6 +154,19 @@ PDAL refuses point formats 4, 5, 9 and 10, and reads two defect files
 otherwise than IO-24: it then reads a copy made the way the specification
 reads the file, which the entry names. It needs no run of the corpus and
 takes a few seconds.
+
+`laz` compresses the synthetic LAS fixtures with LAStools' `laszip` (one
+chunk, chunks of 30 and of 25 points, variable-size chunks) and with PDAL's
+own encoder, makes files of no point and of two chunks, and writes for each,
+and for every LAZ fixture of `tests/data` and the `bcts` tiles of the data
+directory, the summary `golden.py` writes of a point cloud: the points as
+`laszip` decompresses them (spec IO-28 to IO-30; the layout is in
+[tests/golden/README.md](../../tests/golden/README.md)). It fails when
+`laszip` does not give back the records of a file it compressed. `laszip`
+exits with status 1 after a warning, which the step accepts when every line
+it printed is a warning. It needs no run of the corpus and takes a few
+seconds; without the data directory, `--check` leaves the summaries of the
+`bcts` tiles out.
 
 `check_keys.py` compares the keys of the corpus written by lasR with
 appendix B and EN-4 to EN-7 of the specification, and every value with the

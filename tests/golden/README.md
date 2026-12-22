@@ -26,7 +26,21 @@ tests/golden/
   <case>/<name>.txt        a small text output (log, progress, profile)
   grid/cells.txt           grid alignment and cells of points, from lasR's Grid
   inputs/<path>.json       what PDAL reads from the LAS fixture tests/data/<path>
+  laz/made/<writer>/<name>.laz       a LAZ file laszip or PDAL made (laz.py)
+  laz/made/<writer>/<name>.laz.json  its summary, as for <case>/<name>.laz.json
+  laz/data/<path>.json     the summary of the LAZ fixture tests/data/<path>
+  laz/large/<path>.json    that of a LAZ file of the data directory (bcts)
 ```
+
+The summaries of `laz/` are those of the point clouds of a case: the points
+are what LAStools' `laszip` decompresses from the file. Those of `made/`
+also name the source and the writer, give the fields and items of the
+LASzip record and the number of chunks of the chunk table (`laszip`), and
+say whether `laszip` gives back the records of the source byte for byte
+(`records_equal_source`). `laszip` decompresses a COPC file in another
+order than the order of its chunks in the file, which PDAL's `readers.las`
+and lasr-rs follow: a test compares the points of a COPC file as a
+multiset.
 
 In every file the output directory of the run is written `@OUT@`, the
 placeholder of the corpus.

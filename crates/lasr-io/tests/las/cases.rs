@@ -240,7 +240,7 @@ fn compare_summary(case: &Case, inputs: &[Input], problems: &mut Vec<String>) {
 
 /// The canonical attributes of DM-2: what is not one of them in a schema
 /// read from a LAS file comes from its extra bytes.
-fn is_canonical(name: &str) -> bool {
+pub(super) fn is_canonical(name: &str) -> bool {
     use canonical::*;
     [X, Y, Z].contains(&name)
         || [
@@ -265,7 +265,7 @@ fn is_canonical(name: &str) -> bool {
 /// The extra bytes of each record, rebuilt from the columns of the
 /// extra-bytes attributes in schema order: typed values little-endian,
 /// opaque bytes as read.
-fn extra_bytes(cloud: &PointCloud) -> Vec<Vec<u8>> {
+pub(super) fn extra_bytes(cloud: &PointCloud) -> Vec<Vec<u8>> {
     let mut records = vec![Vec::new(); cloud.len()];
     for (i, attribute) in cloud.schema().attributes().iter().enumerate() {
         if is_canonical(attribute.name()) {
