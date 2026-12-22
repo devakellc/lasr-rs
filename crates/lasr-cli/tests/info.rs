@@ -446,7 +446,7 @@ fn a_file_that_is_there_is_named_whole() {
     // Not allowed; who runs the tests as root may read it all the same.
     let closed = run.join("b?.las");
     fs::copy(run.join("tile?1.las"), &closed).unwrap();
-    fs::set_permissions(&closed, fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
     if fs::File::open(&closed).is_err() {
         for source in ["run #3@x", "run #3@x/b?.las"] {
             let message = error(source);
