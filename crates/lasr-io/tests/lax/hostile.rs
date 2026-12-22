@@ -7,9 +7,10 @@ use lasr_core::grid::BoundingBox;
 use lasr_io::las::{LasFile, LaxIndex, Region, Selection};
 use lasr_io::{Error, Location, MemorySource};
 
+use super::budget::unmetered;
 use super::index::{Index, las};
 use super::selection::{TABLES, table};
-use super::{Random, bytes};
+use super::{Random, bytes, fuzz_lax};
 
 const TOPOGRAPHY: &str = "tests/data/lasr/Topography.lax";
 
@@ -363,31 +364,22 @@ fn an_index_of_the_same_points_in_another_order() {
     }
 }
 
-/// Deterministic mutations of the fields of an index, which stand in for the
-/// fuzz target of the second half of P1-10: whatever parses gives sorted,
-/// disjoint intervals, no more than its bytes hold, for any region.
+/// Deterministic mutations of indexes through the body of the fuzz target:
+/// whatever is accepted gives what its cells hold, for any region.
 #[test]
 fn deterministic_mutations() {
     let mut random = Random(0xD1B5_4A32_D192_ED03);
-    let regions = [
-        rectangle(273_400.0, 5_274_400.0, 273_450.0, 5_274_450.0),
-        rectangle(-1e300, -1e300, 1e300, 1e300),
-        Region::Circle {
-            x: 273_500.0,
-            y: 5_274_500.0,
-            radius: 20.0,
-        },
-        Region::Circle {
-            x: f64::NAN,
-            y: f64::INFINITY,
-            radius: f64::INFINITY,
-        },
-    ];
-    let facts = table("Topography");
-    let (mut parsed, mut fit) = (0, 0);
-    for file in [TOPOGRAPHY, "tests/data/lasr/Example.lax"] {
+    let (mut accepted, mut total) = (0, 0);
+    for file in [
+        "tests/data/lasr/MixedConifer.lax",
+        "tests/data/lasr/Example.lax",
+        "fuzz/seeds/form_wide.lax",
+        "fuzz/seeds/form_old.lax",
+        "fuzz/seeds/form_deep.lax",
+    ] {
         let data = bytes(file);
-        for _ in 0..10_000 {
+        assert!(fuzz_lax::index(&data, unmetered), "{file}");
+        for _ in 0..4_000 {
             let mut d = data.clone();
             for _ in 0..1 + random.next() % 4 {
                 let r = random.next();
@@ -401,20 +393,12 @@ fn deterministic_mutations() {
                     _ => (r >> 52) as u8,
                 };
             }
-            let Ok(index) = LaxIndex::parse(&d) else {
-                continue;
-            };
-            parsed += 1;
-            fit += usize::from(index.check(facts.points, facts.bounds).is_ok());
-            for region in &regions {
-                let candidates = index.candidates(region);
-                let intervals = candidates.intervals();
-                assert!(intervals.iter().all(|r| r.start < r.end));
-                assert!(intervals.windows(2).all(|p| p[0].end <= p[1].start));
-                assert!(intervals.len() * 8 <= d.len());
-            }
+            accepted += usize::from(fuzz_lax::index(&d, unmetered));
+            total += 1;
         }
     }
-    assert!(parsed > 2_000 && fit > 100, "{parsed} {fit}");
-    assert!(parsed < 18_000, "{parsed}");
+    assert!(
+        accepted > total / 10 && accepted < total * 9 / 10,
+        "{accepted} of {total}"
+    );
 }

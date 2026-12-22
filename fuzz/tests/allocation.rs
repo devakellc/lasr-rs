@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lasr_fuzz::budget::{Budget, Meter};
-use lasr_fuzz::{las, meter};
+use lasr_fuzz::{las, lax, meter};
 
 /// The meter counts what every thread allocates: one test at a time.
 fn alone() -> MutexGuard<'static, ()> {
@@ -40,21 +40,34 @@ fn files(dir: &str) -> Vec<PathBuf> {
 fn the_seeds_stay_within_the_budgets() {
     let _alone = alone();
     let made = files("fuzz/seeds");
-    assert!(made.len() >= 6, "{made:?}");
-    let fixtures = files("tests/data")
-        .into_iter()
-        .filter(|p| p.extension().is_some_and(|e| e == "las" || e == "laz"));
+    assert!(made.len() >= 11, "{made:?}");
+    let (mut points, mut indexes) = (0, 0);
     for path in made
         .into_iter()
-        .chain(fixtures)
+        .chain(files("tests/data"))
+        .chain(files("tests/golden/lax"))
         .chain(files("fuzz/artifacts"))
     {
+        let has = |names: &[&str]| {
+            let extension = path.extension().and_then(|e| e.to_str());
+            extension.is_some_and(|e| names.contains(&e))
+        };
+        // What a run failed on has no extension: through every body.
+        let any = path.extension().is_none() && path.iter().any(|p| p == "artifacts");
         // Shown when a body fails.
         println!("{}", path.display());
-        let data = std::fs::read(&path).expect("a seed");
-        las::open(&data, meter::peak);
-        las::read(&data, meter::peak);
+        let data = || std::fs::read(&path).expect("a seed");
+        if any || has(&["las", "laz"]) {
+            las::open(&data(), meter::peak);
+            las::read(&data(), meter::peak);
+            points += 1;
+        }
+        if any || has(&["lax"]) {
+            assert!(lax::index(&data(), meter::peak) || any);
+            indexes += 1;
+        }
     }
+    assert!(points >= 90 && indexes >= 18, "{points} {indexes}");
 }
 
 /// The most bytes held at once while `work` runs.

@@ -18,14 +18,18 @@ does not find from those in a run of minutes, or at all.
   without bytes, times points, as fit in it: without the limit
   las::MAX_ZERO_ATTRIBUTES its points take 34 bytes per byte of file.
 
-  `budget_*.las` are not seeds: they cost the most memory for their size, of
-  the files known, and the budgets of src/las.rs stand on them. The tests of
-  the fuzz package run them. They take 10 to 30 ms a run under libFuzzer,
-  against 1 ms for most seeds, and the inputs it makes of them would take
-  most of its time.
+  `form_*.lax` are the forms of an index (IO-48) that no fixture has: with
+  intervals of 64 bits, some beyond record 2^32; with a quadtree without
+  signature; and with a deep tree, whose cells are on every level.
 
-Every file opens, and its points read. They are made from the headers and
-points of two synthetic fixtures, byte by byte.
+  `budget_*` are not seeds: they cost the most memory for their size, of
+  the files known, and the budgets of src/las.rs stand on them. The tests of
+  the fuzz package run them. The LAS files take 10 to 30 ms a run under
+  libFuzzer, against 1 ms for most seeds, and the inputs it makes of them
+  would take most of its time.
+
+Every LAS file opens, and its points read; they are made from the headers and
+points of two synthetic fixtures, byte by byte. Every index is accepted.
 """
 
 import struct
@@ -81,6 +85,46 @@ def las(fixture: str, vlrs: list, points: int, extra: int = 0,
     return bytes(out + b"".join(evlrs))
 
 
+def lax(levels: int, found: list, wide: bool = False, old: bool = False) -> bytes:
+    """An index of these cells, (number, intervals with both ends), over a
+    square of 64 m; each interval counts one point."""
+    tree = b"" if old else b"LASQ" + struct.pack("<I", 0)
+    out = [b"LASX", struct.pack("<I", 0), b"LASS", struct.pack("<I", 0), tree,
+           struct.pack("<3I4f", levels, 0, 0, 0, 64, 0, 64),
+           b"LASV", struct.pack("<2I", int(wide), len(found))]
+    number = "Q" if wide else "I"
+    for cell, intervals in found:
+        out.append(struct.pack(f"<2I{number}", cell, len(intervals),
+                               len(intervals)))
+        out += [struct.pack(f"<2{number}", *i) for i in intervals]
+    return b"".join(out)
+
+
+def first_cell(level: int) -> int:
+    """The number of the first cell of a level."""
+    return (4**level - 1) // 3
+
+
+def indexes() -> dict:
+    far = 2**32
+    few = [(1, [(0, 9), (2000, 2009)]), (9, [(10, 19)]), (10, [(20, 1999)])]
+    # In each level the last quarter is cut again: the others are cells.
+    deep = [(first_cell(level) + 4**level - 4 + q, [(3 * level + q,) * 2])
+            for level in range(1, 16) for q in range(3)]
+    return {
+        "form_wide.lax": lax(2, few + [(20, [(far - 5, far + 5),
+                                             (far + 2000, far + 2009)])],
+                             wide=True),
+        "form_old.lax": lax(2, few, old=True),
+        "form_deep.lax": lax(15, deep),
+        # One more than a power of two, at which the lists grow.
+        "budget_cells.lax": lax(8, [(first_cell(8) + i, [])
+                                    for i in range(4097)]),
+        "budget_intervals.lax": lax(8, [(first_cell(8),
+                                         [(2000 * i,) * 2 for i in range(4097)])]),
+    }
+
+
 def seeds() -> dict:
     las12, las14 = "las1.2_pdrf0.las", "las1.4_pdrf6.las"
     amplitude = descriptor(b"Amplitude", 3)
@@ -124,7 +168,7 @@ def seeds() -> dict:
 def main() -> int:
     if sys.argv[1:] not in ([], ["--check"]):
         sys.exit(__doc__)
-    made = seeds()
+    made = seeds() | indexes()
     if not sys.argv[1:]:
         SEEDS.mkdir(exist_ok=True)
         for name, data in made.items():

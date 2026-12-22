@@ -1,0 +1,29 @@
+# Tokens of .lax files for libFuzzer (-dict), used by the target lax:
+# signatures, versions, levels, numbers of the first cell of a level, and
+# edges of a tree (IO-48). Integers and f32 are little-endian, as in the
+# files.
+
+index="LASX"
+spatial="LASS"
+quadtree="LASQ"
+intervals="LASV"
+zero="\x00\x00\x00\x00"
+one="\x01\x00\x00\x00"
+levels_15="\x0f\x00\x00\x00"
+levels_16="\x10\x00\x00\x00"
+level_2="\x05\x00\x00\x00"
+level_3="\x15\x00\x00\x00"
+level_4="\x55\x00\x00\x00"
+level_5="\x55\x01\x00\x00"
+level_15="\x55\x55\x55\x15"
+after_level_15="\x55\x55\x55\x55"
+all_ones="\xff\xff\xff\xff"
+all_ones_64="\xff\xff\xff\xff\xff\xff\xff\xff"
+last_64="\xfe\xff\xff\xff\xff\xff\xff\xff"
+beyond_32="\x00\x00\x00\x00\x01\x00\x00\x00"
+gap_1000="\xe8\x03\x00\x00"
+edge_64="\x00\x00\x80\x42"
+edge_nan="\x00\x00\xc0\x7f"
+edge_infinite="\x00\x00\x80\x7f"
+edge_largest="\xff\xff\x7f\x7f"
+edge_smallest="\xff\xff\x7f\xff"
