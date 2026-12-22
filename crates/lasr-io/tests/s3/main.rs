@@ -25,6 +25,7 @@ mod endpoints;
 mod hostile;
 mod messages;
 mod renewal;
+mod sources;
 
 use std::collections::BTreeMap;
 use std::io;

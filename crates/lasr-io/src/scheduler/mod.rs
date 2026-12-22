@@ -99,6 +99,7 @@ use crate::counters::{HostCounts, IoCounts};
 use crate::error::{Error, Failure};
 use crate::http::{Answer, HttpClient, Observer, RequestOptions};
 use crate::location::{Location, Url};
+use crate::s3::S3Object;
 use crate::settings::{HttpSettings, SchedulerSettings};
 use crate::source::ByteSource;
 
@@ -106,6 +107,8 @@ use crate::source::ByteSource;
 /// length once an answer gave it (IO-1). Shared by the reads of a source.
 pub(crate) struct Object {
     url: Url,
+    /// What signs its requests, for an object of S3.
+    s3: Option<S3Object>,
     /// `host:port`, as the counters name hosts.
     host: Arc<str>,
     length: OnceLock<u64>,
@@ -114,9 +117,18 @@ pub(crate) struct Object {
 impl Object {
     fn new(url: Url) -> Self {
         Self {
-            host: Arc::from(format!("{}:{}", url.host(), url.port())),
+            host: Arc::from(host_of(&url)),
             url,
+            s3: None,
             length: OnceLock::new(),
+        }
+    }
+
+    fn of_s3(s3: S3Object) -> Self {
+        let url = s3.url().clone();
+        Self {
+            s3: Some(s3),
+            ..Self::new(url)
         }
     }
 
@@ -149,6 +161,11 @@ impl Object {
             ),
         })
     }
+}
+
+/// The host of a URL as the counters name hosts, `host:port`.
+fn host_of(url: &Url) -> String {
+    format!("{}:{}", url.host(), url.port())
 }
 
 /// What a batch is told.
@@ -534,12 +551,7 @@ impl Scheduler {
         }
         let mut jobs: Vec<(usize, ReadKind, Job)> = Vec::new();
         for group in groups {
-            let received = Arc::clone(
-                state
-                    .received
-                    .entry((Arc::clone(&group.object.host), group.kind))
-                    .or_default(),
-            );
+            let received = state.received_by(&group.object.host, group.kind);
             let batch = (group.kind == ReadKind::Points).then(|| Arc::clone(&link.batch));
             jobs.extend(group.into_jobs(&shared.settings, &received, batch.as_ref()));
         }
@@ -794,6 +806,11 @@ impl Group {
 }
 
 impl State {
+    /// The counter of the bytes of bodies received from `host` for `kind`.
+    fn received_by(&mut self, host: &Arc<str>, kind: ReadKind) -> Arc<AtomicU64> {
+        Arc::clone(self.received.entry((Arc::clone(host), kind)).or_default())
+    }
+
     /// Gives back to `core` the jobs started that no worker took.
     fn release_handoff(&mut self) {
         for job in std::mem::take(&mut self.handoff) {
@@ -1016,14 +1033,42 @@ impl Shared {
         // The client reads the body to its end inside this call, on this
         // thread, and the meter that bounds the call in time (D33) is kept
         // for the thread: a body handed to another thread before it is
-        // complete would no longer be bounded. P1-6 computes the headers of
-        // a signed request here, for each attempt.
-        let answer = self.client.get_observed(
-            &data.object.url,
-            data.range.clone(),
-            &RequestOptions::default(),
-            &observer,
-        )?;
+        // complete would no longer be bounded.
+        let answer = match &data.object.s3 {
+            None => self.client.get_observed(
+                &data.object.url,
+                data.range.clone(),
+                &RequestOptions::default(),
+                &observer,
+            )?,
+            // Signed here, for each attempt and the range of the request,
+            // merged or not. It may wait for a credential endpoint, some
+            // seconds at most (IO-19).
+            Some(s3) => s3.attempt(data.range.clone(), |request| {
+                let url = request.url().clone();
+                let range = request.range();
+                let options = RequestOptions {
+                    follow_redirects: false,
+                    keep_refusals: true,
+                    headers: request.into_headers(),
+                    ..RequestOptions::default()
+                };
+                // A bucket that reported its region is asked at the host of
+                // that region, and counted for it (IO-13).
+                let host = host_of(&url);
+                if host == **job.host() {
+                    return self.client.request(&url, range, &options, &observer);
+                }
+                let host: Arc<str> = Arc::from(host);
+                let received = self.lock().received_by(&host, job.kind());
+                let observer = Observing {
+                    host: &host,
+                    received: &received,
+                    ..observer
+                };
+                self.client.request(&url, range, &options, &observer)
+            })?,
+        };
         data.object.learn(&answer, &data.range)?;
         Ok(answer)
     }
@@ -1046,6 +1091,13 @@ impl Shared {
         }
         match (outcome, result) {
             (Outcome::Done(job), Ok(answer)) => self.deliver(state, job, answer),
+            // What S3 access is set up with is wrong, or a credential endpoint
+            // failed, which had its own attempts (IO-19): the error is that of
+            // the run, not of the request, and each read gets it as it is.
+            (
+                Outcome::Failed { data, .. },
+                Err(error @ (Error::S3Setup { .. } | Error::S3Unsupported { .. })),
+            ) => self.fail_with(state, &data, &|| s3_error(&error)),
             (Outcome::Failed { data, attempts }, Err(error)) => {
                 let (failure, cause) = match error {
                     Error::Request { failure, cause, .. } => (failure, cause),
@@ -1104,12 +1156,42 @@ impl Shared {
             failure,
             cause: cause.to_string(),
         };
+        self.fail_with(state, &job, &error);
+    }
+
+    /// Gives each read of `job` an error that `error` makes.
+    fn fail_with(&self, state: &mut State, job: &Job, error: &dyn Fn() -> Error) {
         for part in &job.parts {
             match &part.to {
                 To::Read(delivery) => delivery.send(Err(error())),
-                To::Cache(key) => state.cache.fail(key, &error),
+                To::Cache(key) => state.cache.fail(key, error),
             }
         }
+    }
+}
+
+/// The same error once more, for each read that a request serves: errors of
+/// S3 access hold text alone.
+fn s3_error(error: &Error) -> Error {
+    match error {
+        Error::S3Setup {
+            place,
+            reason,
+            transient,
+        } => Error::S3Setup {
+            place: place.clone(),
+            reason: reason.clone(),
+            transient: *transient,
+        },
+        Error::S3Unsupported { setup, instead } => Error::S3Unsupported {
+            setup: setup.clone(),
+            instead,
+        },
+        other => Error::S3Setup {
+            place: "S3".to_string(),
+            reason: other.to_string(),
+            transient: false,
+        },
     }
 }
 
@@ -1180,6 +1262,7 @@ fn work(shared: &Arc<Shared>) {
 /// What the client tells of a call: counted for the host and kind of its
 /// job, and the bytes added to the rate of IO-6 as they arrive, without the
 /// lock of the state: a body is read some 64 times a MiB over TLS.
+#[derive(Clone, Copy)]
 struct Observing<'a> {
     shared: &'a Shared,
     host: &'a Arc<str>,
@@ -1214,6 +1297,16 @@ impl ScheduledObject {
             scheduler,
             location: Location::Http(url.clone()),
             object: Arc::new(Object::new(url)),
+        }
+    }
+
+    /// An object of S3 at `location`, read through `scheduler` by signed
+    /// requests. Nothing is requested yet.
+    pub(crate) fn of_s3(scheduler: Arc<Scheduler>, location: Location, s3: S3Object) -> Self {
+        Self {
+            scheduler,
+            location,
+            object: Arc::new(Object::of_s3(s3)),
         }
     }
 

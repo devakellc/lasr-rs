@@ -1,6 +1,7 @@
 //! The bodies of the fuzz targets of S3 access (QR-8, IO-19): the shared
-//! credentials and config files of AWS, and the JSON in which a credential
-//! endpoint gives keys, through the public interface of `lasr-io`.
+//! credentials and config files of AWS, the JSON in which a credential
+//! endpoint gives keys, and the XML in which S3 says why it refuses a
+//! request, through the public interface of `lasr-io`.
 //!
 //! The property is that nothing panics, hangs or allocates out of
 //! proportion to the input; that a value read is a piece of the input; that
@@ -9,15 +10,18 @@
 //! it is, they are one short line of ASCII, and the `Debug` of credentials is
 //! that of others with the same expiration.
 //!
-//! This file is the body of the targets `s3_shared_file` and
-//! `s3_credentials` of the fuzz package, and it is compiled into the tests of
+//! This file is the body of the targets `s3_shared_file`, `s3_credentials` and
+//! `s3_refusal` of the fuzz package, and it is compiled into the tests of
 //! `lasr-io` on stable as well (`crates/lasr-io/tests/s3/hostile.rs`), which
 //! run it over a deterministic loop of mutations. It uses nothing but the
 //! public interface of `lasr-io`, and `budget.rs`.
 
 use std::fmt::{Debug, Display};
 
-use lasr_io::s3::{Credentials, Section, SharedFile, parse_credentials, parse_shared_file};
+use lasr_io::s3::{
+    Credentials, MAX_REFUSAL, Section, SharedFile, parse_credentials, parse_refusal,
+    parse_shared_file,
+};
 
 use super::budget::{Budget, Meter};
 
@@ -39,6 +43,13 @@ const SHARED_FILE: Budget = Budget {
 const CREDENTIALS: Budget = Budget {
     per_byte: 160,
     fixed: 64 << 10,
+};
+
+/// Of reading why S3 refuses a request: the name of a region is all that is
+/// kept, whatever the input.
+const REFUSAL: Budget = Budget {
+    per_byte: 0,
+    fixed: 1 << 10,
 };
 
 /// Of printing what was read, or an error: it does not grow with the input.
@@ -93,6 +104,32 @@ pub fn credentials(data: &[u8], meter: Meter) -> bool {
             false
         }
     }
+}
+
+/// Reads `data` as the body of an answer in which S3 refuses a request.
+/// Returns whether it says anything that is known.
+pub fn refusal(data: &[u8], meter: Meter) -> bool {
+    let refusal = REFUSAL.run(meter, "reading a refusal", data.len(), || {
+        parse_refusal(data)
+    });
+    check_text(&refusal, meter);
+    // The code is one of a list that is not the input's; the region is a
+    // piece of the input that can be part of a host name.
+    if let Some(region) = &refusal.region {
+        let name = region.name();
+        assert!((1..=63).contains(&name.len()));
+        assert!(
+            name.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
+            "a region that can change a host"
+        );
+        assert!(contains(data, name.as_bytes()));
+    }
+    // What is beyond the bytes that are read changes nothing.
+    if data.len() > MAX_REFUSAL {
+        assert_eq!(parse_refusal(&data[..MAX_REFUSAL]), refusal);
+    }
+    refusal.code.is_some() || refusal.region.is_some() || refusal.size.is_some()
 }
 
 /// The settings of a section, one by one, and the keys it holds.

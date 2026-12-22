@@ -7,8 +7,9 @@
 //! service. A source that is set up and cannot be used is an error, never a
 //! step to the next one: the requests would go out as someone else, or as
 //! nobody. The one exception is the metadata service, which nothing sets up
-//! and which most machines do not have: it is one source more until it has
-//! given a token, and from then on a failure of it is an error too.
+//! and which most machines do not have: it is one source more until a
+//! variable says where it is or it has given a token, and then a failure of
+//! it is an error too (D96).
 //!
 //! What was found is kept for the run. Every wait is bounded: a request to
 //! an endpoint has a deadline, and the threads that need credentials while
@@ -70,6 +71,7 @@ const FULL_URI: &str = "AWS_CONTAINER_CREDENTIALS_FULL_URI";
 const TOKEN: &str = "AWS_CONTAINER_AUTHORIZATION_TOKEN";
 const TOKEN_FILE: &str = "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE";
 const METADATA: &str = "the EC2 metadata service";
+const METADATA_ENDPOINT: &str = "AWS_EC2_METADATA_SERVICE_ENDPOINT";
 
 /// The credentials of a run, looked up on first use and renewed before they
 /// expire. Shared by every thread that signs requests.
@@ -93,6 +95,8 @@ struct State {
     /// When a source was last asked, and why that failed if it did.
     asked: Option<SystemTime>,
     fault: Option<Fault>,
+    /// Whether S3 refused the credentials at hand: they are not used again.
+    refused: bool,
 }
 
 /// What the chain found.
@@ -200,6 +204,7 @@ impl CredentialChain {
         match outcome {
             Ok(found) => {
                 state.fault = None;
+                state.refused = false;
                 let credentials = found.credentials();
                 state.found = Some(found);
                 Ok(credentials)
@@ -212,6 +217,30 @@ impl CredentialChain {
                     None => Err(fault.into()),
                 }
             }
+        }
+    }
+
+    /// S3 refused `credentials`, which signed a request, as expired or
+    /// withdrawn. Returns whether [`CredentialChain::credentials`] may give
+    /// others now, so that the request is worth signing again.
+    ///
+    /// Credentials of an endpoint are dropped when the chain still has them,
+    /// and asked for again with the next request; when another thread has
+    /// renewed them since, the newer ones stay. Those that an endpoint gave
+    /// within [`RETRY_AFTER`] are not asked for again so soon, and those of
+    /// the environment and the shared files stay for the run: there are no
+    /// others.
+    pub fn refused(&self, credentials: &Arc<Credentials>) -> bool {
+        let now = (self.outside.clock)();
+        let mut state = self.state();
+        match &state.found {
+            Some(Found::Renewed(_, current)) if Arc::ptr_eq(current, credentials) => {
+                let again = !state.just_asked(now);
+                state.refused = true;
+                again
+            }
+            Some(Found::Renewed(..)) => true,
+            _ => false,
         }
     }
 
@@ -380,7 +409,7 @@ impl CredentialChain {
     /// `timeout`.
     ///
     /// `None` when there is no such service, that is when it never gave a
-    /// token, and when it says that the instance has no role, by a 404 or an
+    /// token and no variable says where it is (D96), and when it says that the instance has no role, by a 404 or an
     /// empty list. Anything else is an error: this is an instance, and
     /// unsigned requests would hide why its role does not work.
     fn ask_metadata(&self, base: &str, timeout: Duration) -> Result<Option<Credentials>, Fault> {
@@ -416,6 +445,19 @@ impl CredentialChain {
             Ok(token) => token,
             Err(failure) if self.metadata_answered.load(Ordering::SeqCst) => {
                 return Err(Fault::endpoint(METADATA, failure));
+            }
+            // Somebody said where the service is (D96).
+            Err(failure) if is_set(&self.outside.env, METADATA_ENDPOINT) => {
+                let cause = format!(
+                    "{METADATA_ENDPOINT} says where it is, and nothing there gives a token \
+                     ({}): set AWS_NO_SIGN_REQUEST=YES to read public buckets, or \
+                     AWS_EC2_METADATA_DISABLED=true",
+                    failure.cause
+                );
+                return Err(Fault::endpoint(
+                    METADATA,
+                    EndpointFailure { cause, ..failure },
+                ));
             }
             Err(_) => return Ok(None),
         };
@@ -488,16 +530,27 @@ impl Found {
 }
 
 impl State {
+    /// Whether a source was asked within [`RETRY_AFTER`]. A clock set back
+    /// does not hold up the next attempt.
+    fn just_asked(&self, now: SystemTime) -> bool {
+        self.asked
+            .and_then(|asked| now.duration_since(asked).ok())
+            .is_some_and(|since| since < RETRY_AFTER)
+    }
+
     /// What a thread that needs credentials at `now` does.
     fn step(&self, now: SystemTime) -> Step {
-        // A clock set back does not hold up the next attempt.
-        let just_asked = self
-            .asked
-            .and_then(|asked| now.duration_since(asked).ok())
-            .is_some_and(|since| since < RETRY_AFTER);
+        let just_asked = self.just_asked(now);
         let failed = || self.fault.clone().filter(|_| just_asked);
         let (credentials, expires) = match &self.found {
             None => {
+                return match failed() {
+                    Some(fault) => Step::Fail(fault),
+                    None => Step::Ask { meanwhile: None },
+                };
+            }
+            // Those that S3 refused are as good as expired.
+            Some(Found::Renewed(..)) if self.refused => {
                 return match failed() {
                     Some(fault) => Step::Fail(fault),
                     None => Step::Ask { meanwhile: None },
@@ -525,8 +578,12 @@ impl State {
         }
     }
 
-    /// The credentials at hand when they have not expired.
+    /// The credentials at hand when they have not expired and S3 did not
+    /// refuse them.
     fn usable(&self, now: SystemTime) -> Option<Arc<Credentials>> {
+        if self.refused {
+            return None;
+        }
         self.found
             .as_ref()?
             .credentials()
@@ -807,13 +864,12 @@ fn container_url(env: &Environment) -> Result<Option<Url>, Fault> {
 /// `AWS_EC2_METADATA_SERVICE_ENDPOINT` gives, else that of the mode
 /// `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE`, IPv4 or IPv6.
 fn metadata_base(env: &Environment) -> Result<String, Fault> {
-    const ENDPOINT: &str = "AWS_EC2_METADATA_SERVICE_ENDPOINT";
     const MODE: &str = "AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE";
-    if let Some((_, url)) = env.first_set(&[ENDPOINT]) {
+    if let Some((_, url)) = env.first_set(&[METADATA_ENDPOINT]) {
         let base = url.trim().trim_end_matches('/');
         if base.contains(['?', '#', '@']) || Url::parse(base).is_err() {
             return Err(Fault::setup(
-                ENDPOINT,
+                METADATA_ENDPOINT,
                 "it is not a valid http or https URL",
             ));
         }

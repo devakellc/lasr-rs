@@ -13,6 +13,7 @@ bin = [
     { name = "las_read", path = "fuzz_targets/las_read.rs", test = false, doc = false, bench = false },
     { name = "laz_read", path = "fuzz_targets/laz_read.rs", test = false, doc = false, bench = false },
     { name = "s3_credentials", path = "fuzz_targets/s3_credentials.rs", test = false, doc = false, bench = false },
+    { name = "s3_refusal", path = "fuzz_targets/s3_refusal.rs", test = false, doc = false, bench = false },
     { name = "s3_shared_file", path = "fuzz_targets/s3_shared_file.rs", test = false, doc = false, bench = false },
     { name = "vpc_parse", path = "fuzz_targets/vpc_parse.rs", test = false, doc = false, bench = false },
 ]

@@ -42,11 +42,6 @@ pub enum Error {
         /// The location.
         location: String,
     },
-    /// An S3 location: signed S3 access comes with work package P1-6.
-    S3NotBuilt {
-        /// The location.
-        location: String,
-    },
     /// An S3 setup that lasr-rs does not support (IO-20): refused by name,
     /// where an unsigned request would fail without saying why.
     S3Unsupported {
@@ -305,10 +300,6 @@ impl fmt::Display for Error {
                 f,
                 "cannot read {location}: this build of lasr-rs has no network access (it was \
                  built without the feature `remote`)"
-            ),
-            Self::S3NotBuilt { location } => write!(
-                f,
-                "cannot read {location}: S3 access is not built yet in this version of lasr-rs"
             ),
             Self::S3Unsupported { setup, instead } => {
                 write!(f, "lasr-rs does not support {setup}: {instead}")

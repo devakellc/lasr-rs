@@ -59,16 +59,19 @@ fn the_seeds_stay_within_the_budgets() {
         if extension.is_none_or(|e| e == "vpc") {
             vpc::parse(&data, meter::peak);
         }
-        let of_s3 = extension.is_some_and(|e| e == "aws" || e == "json");
+        let of_s3 = extension.is_some_and(|e| e == "aws" || e == "json" || e == "xml");
         if extension.is_none() || of_s3 {
             let file = s3::shared_file(&data, meter::peak);
             let answer = s3::credentials(&data, meter::peak);
+            let refusal = s3::refusal(&data, meter::peak);
             // Every seed of S3 is read but the answers that must be refused.
             if of_s3 {
                 let name = path.file_name().expect("a name").to_string_lossy();
                 assert_eq!(file, name.ends_with(".aws"), "{name}");
                 let good = name.ends_with(".json") && !name.contains("refused");
                 assert_eq!(answer, good, "{name}");
+                let known = name.ends_with(".xml") && name != "s3_past_64k.xml";
+                assert_eq!(refusal, known, "{name}");
                 seen_s3 += 1;
             }
         }
@@ -98,7 +101,7 @@ fn the_seeds_stay_within_the_budgets() {
         }
     }
     assert_eq!(seen, 8, "seeds of the LAZ reader");
-    assert_eq!(seen_s3, 10, "seeds of S3 access");
+    assert_eq!(seen_s3, 14, "seeds of S3 access");
 }
 
 /// The most bytes held at once while `work` runs.

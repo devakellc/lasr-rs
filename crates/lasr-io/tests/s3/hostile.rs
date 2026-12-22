@@ -39,6 +39,9 @@ const ANSWER: &str = r#"{"Code":"Success","LastUpdated":"2012-04-26T16:39:16Z",
 "Type":"AWS-HMAC","AccessKeyId":"QZXJID","SecretAccessKey":"QZXJKEY/+=",
 "Token":"QZXJTOKEN==","Expiration":"2017-05-17T15:09:54.5+02:00","Nested":[1,{"a":null}]}"#;
 
+const REFUSAL: &str = "<?xml version=\"1.0\"?>\n<Error><Code>ExpiredToken</Code>\
+    <Message>QZXJ</Message><Region>eu-west-3</Region><Token>QZXJTOKEN</Token></Error>";
+
 /// What every secret of the inputs starts with. A mutation may leave three
 /// of the letters together, never make them.
 const SECRET: &str = "QZXJ";
@@ -119,6 +122,11 @@ fn cut_at_every_offset() {
         assert!(!exercise_answer(&ANSWER.as_bytes()[..end]));
     }
     assert!(exercise_answer(ANSWER.as_bytes()));
+    for end in 0..=REFUSAL.len() {
+        let said = fuzz_s3::refusal(&REFUSAL.as_bytes()[..end], unmetered);
+        let whole = REFUSAL.find("</Code>").unwrap() + "</Code>".len();
+        assert_eq!(said, end >= whole, "{end}");
+    }
 }
 
 #[test]
@@ -154,18 +162,19 @@ fn deterministic_mutations() {
         }
         data
     };
-    let (mut files, mut answers) = (0, 0);
+    let (mut files, mut answers, mut refusals) = (0, 0, 0);
     const ROUNDS: usize = 20_000;
     for _ in 0..ROUNDS {
         files += usize::from(exercise_file(&mutate(FILE.as_bytes())));
         answers += usize::from(exercise_answer(&mutate(ANSWER.as_bytes())));
+        refusals += usize::from(fuzz_s3::refusal(&mutate(REFUSAL.as_bytes()), unmetered));
         let region = mutate(b"us-west-2");
         if let Some(region) = Region::parse(&String::from_utf8_lossy(&region)) {
             assert!(!region.name().contains(['.', '/', ':', '@', '\r', '\n']));
         }
     }
     // Some mutations leave input that is read, and some do not.
-    for read in [files, answers] {
+    for read in [files, answers, refusals] {
         assert!(read > ROUNDS / 20 && read < ROUNDS, "{read} of {ROUNDS}");
     }
 }
@@ -181,11 +190,12 @@ fn the_seeds_of_the_fuzz_targets() {
         match path.extension().and_then(|extension| extension.to_str()) {
             Some("aws") => assert!(exercise_file(&data), "{}", path.display()),
             Some("json") => drop(exercise_answer(&data)),
+            Some("xml") => drop(fuzz_s3::refusal(&data, unmetered)),
             _ => continue,
         }
         read += 1;
     }
-    assert_eq!(read, 10);
+    assert_eq!(read, 14);
 }
 
 /// Input whose cost could grow faster than its size: a copy of a long name
