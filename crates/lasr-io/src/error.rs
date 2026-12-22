@@ -254,8 +254,20 @@ pub enum Error {
         /// What is wrong.
         reason: String,
     },
+    /// A remote read that did not complete because the I/O scheduler
+    /// panicked, a defect of lasr-rs, which cancelled the run (EN-43, D130).
+    /// It says nothing of the object: see [`Error::ended_run`].
+    SchedulerPanicked {
+        /// The URL being read, boxed to keep the error small.
+        url: Box<Url>,
+        /// The bytes asked for, or `None` for the whole object.
+        range: Option<Range<u64>>,
+        /// The message of the panic, cut when it is long.
+        message: String,
+    },
     /// A remote read that did not complete because the run was cancelled
-    /// (EN-43, EN-45).
+    /// (EN-43, EN-45). It says nothing of the object: see
+    /// [`Error::ended_run`].
     Cancelled {
         /// The URL being read, boxed to keep the error small.
         url: Box<Url>,
@@ -290,7 +302,8 @@ pub enum Failure {
     /// Any other failure: another status, a TLS or certificate error, a
     /// proxy that refuses the tunnel (4xx), an answer that breaks HTTP or
     /// the rules of IO-15, among them one that sends too much beyond its
-    /// body, an object whose length changed while it was read.
+    /// body, an object whose length changed while it was read, a panic in the
+    /// attempt, which is a defect of lasr-rs.
     Final,
 }
 
@@ -326,6 +339,18 @@ impl Error {
             Self::S3Setup { transient, .. } => *transient,
             _ => false,
         }
+    }
+
+    /// Whether the run has ended, by a cancel or by a panic of the I/O
+    /// scheduler: the read was stopped, and every later remote read ends so
+    /// too. Such an error says nothing of what was read. A reader that skips
+    /// units that cannot be read (IO-17), and an engine that keeps going
+    /// after a failed chunk (EN-44), ask this first and stop.
+    pub fn ended_run(&self) -> bool {
+        matches!(
+            self,
+            Self::Cancelled { .. } | Self::SchedulerPanicked { .. }
+        )
     }
 
     /// Whether the error says that the object or the file does not exist,
@@ -533,6 +558,16 @@ impl fmt::Display for Error {
                 feature: None,
                 reason,
             } => write!(f, "cannot read {location}: {reason}"),
+            Self::SchedulerPanicked {
+                url,
+                range,
+                message,
+            } => write!(
+                f,
+                "the read of {} of {url} was stopped: internal error: the I/O scheduler \
+                 panicked, which cancelled the run: {message}",
+                Bytes(range)
+            ),
             Self::Cancelled { url, range } => write!(
                 f,
                 "the read of {} of {url} was stopped: the run was cancelled",
