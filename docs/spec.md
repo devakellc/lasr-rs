@@ -1467,6 +1467,8 @@ proxy; and URLs with their query string at the trace level of its logs
   be read (IO-17, D91, V122, V123). So is a page that lists a node which is
   neither its own nor below it in the octree: a query that does not reach the
   page's node does not read the page, and would miss that node without a word.
+  Such a page is found out only by a query that reads it: one that does not
+  reach it gives the points it finds, and nothing tells of the page.
   And so is a page other than the root that does not count the points of its
   own node, being silent about it or saying −1, since the page that leads to it
   left the count to it; the root page need not list the root. Pages thus lead

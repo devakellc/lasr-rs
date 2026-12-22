@@ -244,7 +244,8 @@ impl EptDataset {
     /// # Errors
     ///
     /// A page that cannot be read, unless it may be missing; a run that was
-    /// cancelled.
+    /// cancelled. A page that the query does not reach is not read, and what
+    /// is wrong with it not known.
     pub fn nodes(&self, sources: &ByteSources, query: &EptQuery) -> Result<Vec<EptNode>, Error> {
         let query = EptQuery {
             region: query.region.map(|region| self.grown(region)),
