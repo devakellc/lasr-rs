@@ -26,6 +26,7 @@
 //! is not compiled in.
 
 mod body;
+mod endpoint;
 mod meter;
 mod proxy;
 mod roots;
@@ -53,6 +54,7 @@ use crate::location::{Location, Url};
 use crate::settings::HttpSettings;
 use crate::source::ByteSource;
 
+pub use self::endpoint::EndpointClient;
 use self::meter::{Call, Clock, Limits, MeteringConnector};
 use self::proxy::Proxies;
 

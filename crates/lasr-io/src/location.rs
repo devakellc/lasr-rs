@@ -585,7 +585,8 @@ fn s3(rest: &str, text: &str) -> Result<Location, Error> {
 /// Whether `name` follows S3's rules for the name of a bucket: 3 to 63
 /// lower-case letters, digits, dots and hyphens, beginning and ending with a
 /// letter or a digit.
-fn is_bucket(name: &str) -> bool {
+#[cfg_attr(not(feature = "remote"), allow(dead_code))]
+pub(crate) fn is_bucket(name: &str) -> bool {
     let edge = |c: Option<char>| c.is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
     (3..=63).contains(&name.len())
         && name

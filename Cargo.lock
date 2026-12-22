@@ -170,6 +170,7 @@ name = "lasr-io"
 version = "0.0.0"
 dependencies = [
  "lasr-core",
+ "log",
  "rustls",
  "serde_json",
  "ureq",

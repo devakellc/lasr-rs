@@ -47,6 +47,23 @@ pub enum Error {
         /// The location.
         location: String,
     },
+    /// An S3 setup that lasr-rs does not support (IO-20): refused by name,
+    /// where an unsigned request would fail without saying why.
+    S3Unsupported {
+        /// The setup, such as `an AWS profile that sets role_arn`.
+        setup: String,
+        /// What to do instead.
+        instead: &'static str,
+    },
+    /// An S3 setup that cannot be used (IO-19, IO-21): a variable or a shared
+    /// file that holds something else than it should, a credential endpoint
+    /// that gives no credentials. Nothing of what they hold is kept.
+    S3Setup {
+        /// The variable, the file or the endpoint.
+        place: String,
+        /// What is wrong.
+        reason: String,
+    },
     /// A local file that cannot be opened or read.
     File {
         /// The path.
@@ -223,6 +240,12 @@ impl fmt::Display for Error {
                 f,
                 "cannot read {location}: S3 access is not built yet in this version of lasr-rs"
             ),
+            Self::S3Unsupported { setup, instead } => {
+                write!(f, "lasr-rs does not support {setup}: {instead}")
+            }
+            Self::S3Setup { place, reason } => {
+                write!(f, "cannot set up S3 access: {place}: {reason}")
+            }
             Self::File {
                 path,
                 range: None,

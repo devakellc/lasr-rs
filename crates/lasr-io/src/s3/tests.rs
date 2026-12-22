@@ -1,0 +1,290 @@
+//! Signed requests sent through the HTTP client to the test server, which
+//! checks the signature of what it received; and what is logged and printed
+//! on the way. The rest is tested from outside, in `tests/s3`.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use super::sign::{EMPTY_PAYLOAD, Parts, sign};
+use super::*;
+use crate::http::test_server::{Fault as ServerFault, Seen, TestServer};
+use crate::http::{HttpClient, RequestOptions};
+use crate::{EndpointClient, HttpSettings};
+
+const ID: &str = "AKIDEXAMPLE";
+const SECRET: &str = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY";
+const SESSION: &str = "AQoDYXdzEPT//////////wEXAMPLEtc764bNrC9SAPBSM22w==";
+
+/// No file anywhere: a test never reads those of who runs it.
+struct NoFiles;
+
+impl Files for NoFiles {
+    fn read(&self, _: &Path, _: usize) -> std::io::Result<Vec<u8>> {
+        Err(std::io::ErrorKind::NotFound.into())
+    }
+}
+
+fn now() -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(1_440_938_160)
+}
+
+fn outside(pairs: &[(&str, &str)]) -> Outside {
+    let env = Environment::from_pairs(pairs.iter().copied());
+    Outside {
+        files: Arc::new(NoFiles),
+        endpoints: Arc::new(EndpointClient::new(env.clone())),
+        clock: Arc::new(now),
+        env,
+    }
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'%' {
+            out.push(u8::from_str_radix(&text[at + 1..at + 3], 16).unwrap());
+            at += 3;
+        } else {
+            out.push(bytes[at]);
+            at += 1;
+        }
+    }
+    String::from_utf8(out).unwrap()
+}
+
+/// Checks a request as S3 does: signs what arrived, the headers that the
+/// `Authorization` header names, and compares.
+fn check_signature(seen: &Seen, region: &str) {
+    let authorization = seen.header("authorization").expect("a signed request");
+    let field = |name: &str| {
+        let (_, rest) = authorization.split_once(name).unwrap();
+        rest.split(", ").next().unwrap()
+    };
+    let names: Vec<&str> = field("SignedHeaders=").split(';').collect();
+    let headers: Vec<(&str, &str)> = names
+        .iter()
+        .map(|name| (*name, seen.header(name).expect(name)))
+        .collect();
+    let credentials = Credentials::new(ID, SECRET, None, None).unwrap();
+    let expected = sign(
+        &Parts {
+            method: &seen.method,
+            path: &percent_decode(seen.path()),
+            query: &[],
+            headers: &headers,
+            payload: seen.header("x-amz-content-sha256").unwrap(),
+        },
+        &credentials,
+        region,
+        "s3",
+        now(),
+    );
+    assert_eq!(authorization, expected.authorization());
+    // Everything that AWS requires to be signed is: `Host` and what starts
+    // with `x-amz-`; and the range.
+    for (name, _) in &seen.headers {
+        let name = name.to_ascii_lowercase();
+        if name == "host" || name == "range" || name.starts_with("x-amz-") {
+            assert!(names.contains(&name.as_str()), "{name} is not signed");
+        }
+    }
+}
+
+/// Sends a request as the byte source of the second half of P1-6 will.
+fn send(request: S3Request, range: Option<Range<u64>>) -> Result<Vec<u8>, Error> {
+    let client = HttpClient::new(&HttpSettings::default(), &Environment::default()).unwrap();
+    let url = request.url().clone();
+    let options = RequestOptions {
+        follow_redirects: false,
+        headers: request.into_headers(),
+        ..RequestOptions::default()
+    };
+    Ok(client.get_with(&url, range, &options)?.bytes)
+}
+
+#[test]
+fn what_the_client_sends_is_what_was_signed() {
+    let server = TestServer::start();
+    // A key with every kind of character: its path is encoded once, and
+    // neither its double slash nor its dot segments are touched.
+    let key = "a b//c+d/../e%20f/\u{e9}(1)@x?y#z&=,'*.laz";
+    let path = "/data.bucket/a%20b//c%2Bd/../e%2520f/%C3%A9%281%29%40x%3Fy%23z%26%3D%2C%27%2A.laz";
+    server.put(path, (0..100).collect::<Vec<u8>>());
+    let address = server.addr().to_string();
+    let access = S3Access::new(outside(&[
+        ("AWS_S3_ENDPOINT", &address),
+        ("AWS_HTTPS", "NO"),
+        ("AWS_REGION", "eu-west-1"),
+        ("AWS_ACCESS_KEY_ID", ID),
+        ("AWS_SECRET_ACCESS_KEY", SECRET),
+        ("AWS_SESSION_TOKEN", SESSION),
+        ("AWS_REQUEST_PAYER", "requester"),
+    ]))
+    .unwrap();
+    for (range, sent) in [
+        (Some(10..20), Some("bytes=10-19")),
+        (Some(0..1), Some("bytes=0-0")),
+        (None, None),
+    ] {
+        let request = access
+            .get("data.bucket", key, range.as_ref(), None)
+            .unwrap();
+        assert_eq!(request.url().host(), "127.0.0.1");
+        let bytes = send(request, range.clone()).unwrap();
+        let range = range.unwrap_or(0..100);
+        assert_eq!(
+            bytes,
+            (range.start as u8..range.end as u8).collect::<Vec<_>>()
+        );
+        let seen = server.seen().pop().unwrap();
+        assert_eq!(seen.target, path);
+        assert_eq!(seen.header("range"), sent);
+        assert_eq!(seen.header("host"), Some(address.as_str()));
+        assert_eq!(seen.header("x-amz-date"), Some("20150830T123600Z"));
+        assert_eq!(seen.header("x-amz-content-sha256"), Some(EMPTY_PAYLOAD));
+        assert_eq!(seen.header("x-amz-security-token"), Some(SESSION));
+        assert_eq!(seen.header("x-amz-request-payer"), Some("requester"));
+        check_signature(&seen, "eu-west-1");
+    }
+}
+
+#[test]
+fn a_request_without_credentials_has_no_signature() {
+    let server = TestServer::start();
+    server.put("/bucket/key", b"x".to_vec());
+    let access = S3Access::new(outside(&[
+        ("AWS_ENDPOINT_URL", &server.url("/")),
+        ("AWS_NO_SIGN_REQUEST", "YES"),
+        ("AWS_ACCESS_KEY_ID", ID),
+        ("AWS_SECRET_ACCESS_KEY", SECRET),
+    ]))
+    .unwrap();
+    let request = access.get("bucket", "key", None, None).unwrap();
+    assert!(request.headers().is_empty());
+    assert_eq!(send(request, None).unwrap(), b"x");
+    let seen = server.seen().pop().unwrap();
+    assert_eq!(seen.header("authorization"), None);
+    assert!(
+        !seen
+            .headers
+            .iter()
+            .any(|(name, _)| name.starts_with("x-amz-"))
+    );
+}
+
+/// Every line that `ureq` and its protocol crate log in this process, from
+/// the test of secrets on. Other tests add theirs, in which no secret may be
+/// either.
+static LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+const SECRETS: [&str; 6] = [
+    "SECRETID-4711",
+    "SECRETKEY-4711",
+    "SECRETSESSION-4711",
+    "SECRETCONTAINER-4711",
+    "Credential=",
+    "Signature=",
+];
+
+struct Logger;
+
+impl log::Log for Logger {
+    fn enabled(&self, _: &log::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        LOGGED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(record.args().to_string());
+    }
+
+    fn flush(&self) {}
+}
+
+fn assert_no_secret(what: &str, text: &str) {
+    for secret in SECRETS {
+        assert!(!text.contains(secret), "{what} holds {secret}: {text}");
+    }
+}
+
+/// Neither `ureq`'s log at its debug level, nor what `Debug` and `Display`
+/// give of anything on the way, holds a key, a token or a signature: when
+/// requests succeed, when S3 refuses them, when the endpoint fails. (At the
+/// trace level `ureq` logs every byte sent and received, which IO-4 keeps any
+/// logger from enabling.)
+#[test]
+fn no_secret_is_logged_or_printed() {
+    static SET: OnceLock<()> = OnceLock::new();
+    SET.get_or_init(|| {
+        log::set_logger(&Logger).unwrap();
+        log::set_max_level(log::LevelFilter::Debug);
+    });
+    let server = TestServer::start();
+    let credentials = br#"{"AccessKeyId":"SECRETID-4711","SecretAccessKey":"SECRETKEY-4711",
+        "Token":"SECRETSESSION-4711","Expiration":"2015-08-30T18:36:00Z"}"#;
+    let path = "/credentials".to_string();
+    server.put(&path, credentials.to_vec());
+    let object = "/bucket/key".to_string();
+    server.put(&object, b"x".to_vec());
+    let environment = [
+        ("AWS_CONTAINER_CREDENTIALS_FULL_URI", server.url(&path)),
+        (
+            "AWS_CONTAINER_AUTHORIZATION_TOKEN",
+            "SECRETCONTAINER-4711".to_string(),
+        ),
+        ("AWS_ENDPOINT_URL_S3", server.url("")),
+        ("AWS_REGION", "us-east-1".to_string()),
+    ];
+    let environment: Vec<(&str, &str)> = environment.iter().map(|(n, v)| (*n, &**v)).collect();
+    let outside = outside(&environment);
+    assert_no_secret("Outside", &format!("{outside:?}"));
+    let access = S3Access::new(outside.clone()).unwrap();
+    let request = access.get("bucket", "key", Some(&(0..1)), None).unwrap();
+    // The secrets are there.
+    let sent = format!("{:?}", request.headers());
+    for secret in ["SECRETID-4711", "SECRETSESSION-4711", "Signature="] {
+        assert!(sent.contains(secret));
+    }
+    let token = server.seen()[0].header("authorization").map(str::to_string);
+    assert_eq!(token.as_deref(), Some("SECRETCONTAINER-4711"));
+
+    assert_no_secret("S3Request", &format!("{request:?}"));
+    assert_no_secret("S3Access", &format!("{access:?}"));
+    let found = access.chain().credentials().unwrap().unwrap();
+    assert_no_secret("Credentials", &format!("{found:?}"));
+    let options = RequestOptions {
+        headers: request.headers().to_vec(),
+        ..RequestOptions::default()
+    };
+    assert_no_secret("RequestOptions", &format!("{options:?}"));
+
+    assert_eq!(send(request, Some(0..1)).unwrap(), b"x");
+    server.faults(&object, [ServerFault::Status(403)]);
+    let request = access.get("bucket", "key", Some(&(0..1)), None).unwrap();
+    let error = send(request, Some(0..1)).unwrap_err();
+    assert_no_secret("the error of S3", &format!("{error} {error:?}"));
+
+    server.put(&path, credentials[..100].to_vec());
+    let failing = S3Access::new(outside).unwrap();
+    let error = failing.get("bucket", "key", None, None).unwrap_err();
+    let shown = format!("{error} {error:?}");
+    assert!(shown.contains("not a JSON object"), "{shown}");
+    assert_no_secret("the error of the endpoint", &shown);
+
+    let logged = LOGGED.lock().unwrap_or_else(PoisonError::into_inner);
+    // The logger was there, and `ureq` wrote of these requests to it.
+    let address = server.addr().to_string();
+    assert!(logged.iter().any(|line| line.contains(&address)));
+    assert!(
+        logged
+            .iter()
+            .any(|line| line.contains("HEADERS ARE REDACTED"))
+    );
+    for line in logged.iter() {
+        assert_no_secret("the log", line);
+    }
+}
