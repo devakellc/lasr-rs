@@ -153,6 +153,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D125 | Generated names of several files | Attributes that have generated names (D34, D120) are matched between files by the name each has in its own file, so that their values are never mixed (DM-9). Answers OQ-83 with option (b) | User, 2026-12-22 |
 | D126 | The bounds of `-keep_scan_angle` | Compared as lasR does, in 32 bits, which can miss points exactly on a bound (FX-7, `flag_keep_scan_angle_bound`). Answers OQ-84 with option (a) | User, 2026-12-22 |
 | D127 | Two extra-bytes attributes of one alias | Both keep their values under generated names, where D34 makes the second of a name opaque: two named `z`, or two named as aliases of one built-in attribute, such as `i` and `intensity` (DM-3). The example put to the owner was "such as `z` and `Z`", which was wrong: `Z` is a canonical name, and stays under D34. Goes beyond D120 | User, 2026-12-22 |
+| D130 | A panic in the I/O scheduler's own bookkeeping | It cancels the run, with the cause: every read that waits or comes later ends with an internal error that carries the panic's message, and nothing hangs (EN-43, 5.2). The owner was told that a request that panics is already handled; that if the bookkeeping itself panicked, the worker would die while still counted as idle, a read of metadata would hang for ever, and another read would be told wrongly that the run was cancelled; that no such panic is known today, but the rule for the limit of requests is about to be replaced (P1-5c) and that code runs there; and that the specification did not say what should happen. The other options were to catch the panic and go on with bookkeeping that may be half updated, and to leave it | User, 2026-12-22 |
 
 ## 2. Terms
 
@@ -1029,7 +1030,9 @@ of tiles, 487 of the 1,592 tiles having more than one request
   unit.
   The scheduler gives each read of a batch its own bytes or its own error,
   after the retries, and goes on with the others; the reader decides, and
-  cancels the run when the unit fails it.
+  cancels the run when the unit fails it. An error that says that the run has
+  ended, by a cancel or by a panic of the scheduler (D130), is of no unit:
+  it is never skipped nor listed as missing, and the reader stops with it.
 
 When a run is cancelled (EN-43, EN-45), no request starts or is retried any
 more, every read that waits for the scheduler ends at once with an error
@@ -1041,7 +1044,15 @@ IO-8, 20 s with the defaults, and its result is dropped. Local files are
 not concerned (IO-5). A panic in an attempt, a defect, ends that request
 with a final error that says so (EN-43): its place under the limit is
 given back, every read waiting for it gets the error, metadata included,
-and the scheduler goes on.
+and the scheduler goes on. A panic in the scheduler's own bookkeeping, which
+may leave it half updated, cancels the run instead (D130): requests in flight
+are ended as above, and every read that waits or comes later ends with a
+error of its own kind that says that the scheduler panicked and gives the
+panic's message, cut at 300 characters, not that the run was cancelled. Of
+several panics the first is the one reported. So it is on a thread of the
+scheduler and on that of a reader that hands reads over, takes their bytes or
+drops them, which then goes on. A run that was cancelled before stays
+cancelled, and says so.
 
 Phase 0 found that several defaults of `ureq` 3.6 work against the
 requirements of this section, and `docs/benchmarks.md` lists them with what
@@ -2276,7 +2287,8 @@ pub trait StreamingStage: Stage {
 - **EN-43.** The first error cancels the run: no new request is issued and
   running chunks stop at their next check. The error is reported once, with
   its context. A panic in a job is reported as an internal error with its
-  location.
+  location. One in the bookkeeping of the I/O scheduler cancels the run, and
+  its message is the error of every remote read not yet given (D130, 5.2).
 - **EN-44.** With the option to keep going, a chunk that fails is reported on
   standard error and recorded in the run report (EN-49), as an object with
   its `index`, `name` and `error`, in chunk order; the other chunks run, and
@@ -2286,7 +2298,10 @@ pub trait StreamingStage: Stage {
   D25). No
   element is added for failed chunks, because the result is the array of
   stage results that lasR's front ends read, and an element that is not a
-  stage's would break them.
+  stage's would break them. An error that says that the run has ended, by a
+  cancel or by a panic of the scheduler (IO-17, D130), is not that of a
+  chunk: the run stops with it, as EN-43 says, since every later remote read
+  would fail with it too.
 - **EN-45.** An interrupt signal cancels the run the same way as an error.
 - **EN-46.** When a chunk has no point left after a stage, the remaining
   stages are skipped for that chunk, as in lasR; `summarise` with metrics
@@ -3783,9 +3798,25 @@ the test of a panic in an attempt (EN-43). It changes no requirement:
 - The test server of VF-6 counted a body as waiting for a grant for some time
   after its last bytes had been sent, and a grant meant for the next body was
   lost. The scheduler had reported the panic, given the place back and sent
-  the next request. The waiting time of IO-13, which another test once found
-  different from the times at which the requests arrived, was right; the
-  test's clock had moved before they had arrived.
+  the next request. Another test once found the waiting time of IO-13
+  different from the times at which the requests arrived. For the same reason
+  the test's clock can move before they have arrived, while the waiting time
+  is right: shown by forcing that order, not seen in the failure itself.
+
+P1-5f built what the owner decided on a weakness that P1-5d had found by
+making a rule of the limit panic (D130). The changes:
+
+- EN-43 and section 5.2 say what a panic in the scheduler's own bookkeeping
+  does. Before, the read of point data that met it was told that the run was
+  cancelled, one of metadata hung, with every later read of the same bytes,
+  although other workers lived, and the next read hung when no other worker
+  was idle; a later one could start a worker and be answered.
+- The review found that the error could not be told from that of a unit that
+  cannot be read, so that a reader with `--allow-missing` would have skipped
+  every remaining unit and a run with `--keep-going` failed chunk by chunk.
+  It is now an error of its own kind, and IO-17 and EN-44 say that neither
+  option passes over one that ended the run, a cancel included. This follows
+  from D130, by which the run is cancelled.
 
 P1-2 part 2 added the LAS 1.5 files of LAStools, the LAZ files whose
 counts disagree and the fuzz targets of the LAS reader. The changes:
