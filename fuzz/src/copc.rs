@@ -121,11 +121,27 @@ struct Tried {
     points: Vec<([f64; 2], Option<[f64; 2]>, bool)>,
 }
 
-/// The coordinates of a file in steps 16 times its own.
+/// Coordinates for the points of a file in steps 16 times its own, one of them
+/// a quarter of such a step beyond each plane that cuts the root cube: the
+/// points up to a quarter of a step short of the plane round to it.
 fn coarser(file: &CopcFile) -> Option<[Scaling; 3]> {
     let [x, y, z] = file.las().schema().coordinates();
-    let coarse = |s: Scaling| Scaling::new(16.0 * s.scale(), s.offset()).ok();
-    Some([coarse(x)?, coarse(y)?, z])
+    let [cx, cy, _] = file.info().center();
+    let coarse = |s: Scaling, c: f64| {
+        let step = s.scale().abs();
+        Scaling::new(16.0 * step, c + 4.0 * step).ok()
+    };
+    Some([coarse(x, cx)?, coarse(y, cy)?, z])
+}
+
+/// What lies east of the plane from just short of that coordinate.
+fn east_of_the_plane(file: &CopcFile) -> Option<Region> {
+    let ([x, y, _], h) = (file.info().center(), file.info().halfsize());
+    let step = file.las().schema().coordinates()[0].scale().abs();
+    let west = x + 3.5 * step;
+    let east = (x + h).max(west);
+    let rectangle = BoundingBox::new(west, y - h, east, y + h).ok()?;
+    Some(Region::Rectangle(rectangle))
 }
 
 fn tried(file: &CopcFile, node: &Node, cloud: &PointCloud) -> Tried {
@@ -243,7 +259,8 @@ fn walk(
     }
 
     let coarse = coarser(file).map(|to| file.las().select_scaled(&Selection::all(), to));
-    for (i, region) in regions(file).into_iter().enumerate() {
+    let asked = regions(file).into_iter().chain(east_of_the_plane(file));
+    for (i, region) in asked.enumerate() {
         let query = Query {
             region: Some(region),
             depth: None,

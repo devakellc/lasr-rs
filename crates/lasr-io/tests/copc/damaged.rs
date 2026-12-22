@@ -2,9 +2,13 @@
 //! what lasR and PDAL do with them (`tests/golden/copc/damaged/*.json`): a
 //! fault that loses points is an error here, and never a shorter answer.
 
-use lasr_io::copc::{CopcFile, Query, is_copc};
+use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Barrier};
+
+use lasr_io::copc::{CopcFile, Query, Region, is_copc};
 use lasr_io::las::{LasFile, Selection};
-use lasr_io::{Error, WarningKind};
+use lasr_io::{ByteSource, Error, Location, MemorySource, Url, WarningKind};
 use serde_json::Value;
 
 use super::{
@@ -279,4 +283,132 @@ fn counts_that_the_bytes_do_not_bear_out_are_refused() {
     }
     assert!(file.read(&nodes[2], &selected).is_ok());
     assert_eq!(keys(&nodes)[..2], ["0-0-0-0", "1-0-0-1"]);
+}
+
+/// A local source, slow enough that threads which ask at once wait for each
+/// other, that counts its reads of metadata and fails those that start at one
+/// byte, as a file does or as a run that is cancelled.
+#[derive(Debug)]
+struct Watched {
+    memory: MemorySource,
+    fails_at: Option<u64>,
+    cancelled: bool,
+    reads: AtomicUsize,
+}
+
+impl ByteSource for Watched {
+    fn location(&self) -> &Location {
+        self.memory.location()
+    }
+    fn length(&self) -> Option<u64> {
+        self.memory.length()
+    }
+    fn read(&self, range: Range<u64>) -> Result<Vec<u8>, Error> {
+        self.memory.read(range)
+    }
+    fn read_all(&self) -> Result<Vec<u8>, Error> {
+        self.memory.read_all()
+    }
+    fn read_metadata(&self, range: Option<Range<u64>>) -> Result<Vec<u8>, Error> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let range = range.unwrap();
+        if self.fails_at == Some(range.start) && self.cancelled {
+            return Err(Error::Cancelled {
+                url: Box::new(Url::parse("https://h.example/made.copc.laz").unwrap()),
+                range: Some(range),
+            });
+        }
+        if self.fails_at == Some(range.start) {
+            return Err(Error::File {
+                path: "made.copc.laz".into(),
+                range: Some(range),
+                error: std::io::ErrorKind::UnexpectedEof.into(),
+            });
+        }
+        self.memory.read(range)
+    }
+}
+
+fn watched(data: Vec<u8>, fails_at: Option<u64>, cancelled: bool) -> (Arc<Watched>, CopcFile) {
+    let source = Arc::new(Watched {
+        memory: MemorySource::new(Location::Local("made.copc.laz".into()), data),
+        fails_at,
+        cancelled,
+        reads: AtomicUsize::new(0),
+    });
+    let file = CopcFile::open(Arc::clone(&source) as Arc<dyn ByteSource>).unwrap();
+    (source, file)
+}
+
+/// Threads that ask first at once read the five pages once between them.
+#[test]
+fn the_pages_are_read_by_one_thread() {
+    let (source, file) = watched(bytes(&made("pages")), None, false);
+    let start = Barrier::new(4);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                start.wait();
+                assert_eq!(file.list(&Query::default()).unwrap().len(), 149);
+            });
+        }
+    });
+    assert_eq!(source.reads.load(Ordering::SeqCst), 5);
+}
+
+/// A missing page beside the region counts as nodes left out: points outside
+/// their nodes are then an error, as they are when nodes were left out.
+#[test]
+fn a_missing_page_beside_the_region_is_left_out_as_nodes_are() {
+    // 1-0-1-1 and 1-0-0-1 exchanged, and of the north-east nothing listed at
+    // depth 1 but the page of 1-1-1-1, which cannot be read.
+    let mut data = bytes(&made("small"));
+    let entry = |data: &[u8], key: [i32; 4]| {
+        let wanted: Vec<u8> = key.iter().flat_map(|v| v.to_le_bytes()).collect();
+        (5806 + 128..data.len())
+            .step_by(32)
+            .find(|&at| data[at..at + 16] == wanted)
+            .unwrap()
+            + 16
+    };
+    let (a, b) = (entry(&data, [1, 0, 1, 1]), entry(&data, [1, 0, 0, 1]));
+    let (first, second) = (data[a..a + 16].to_vec(), data[b..b + 16].to_vec());
+    data[a..a + 16].copy_from_slice(&second);
+    data[b..b + 16].copy_from_slice(&first);
+    let other = entry(&data, [1, 1, 1, 0]);
+    data[other..other + 16].fill(0);
+    let (_, file) = watched(data, Some(5806), false);
+    // Over the south-west, into the two quarters beside it, and short of the
+    // middle, 400010 and 3000010.
+    let query = Query {
+        region: Some(Region::Circle {
+            x: 400_005.0,
+            y: 3_000_005.0,
+            radius: 6.0,
+        }),
+        depth: Some(1),
+    };
+    let (nodes, missing) = file.list_but_missing(&query).unwrap();
+    assert!(missing.is_empty(), "the query needs no missing page");
+    assert_eq!(file.missing().0.len(), 1);
+    let selected = file.las().select(&Selection::all());
+    let refused = |e: &Error| matches!(e, Error::CopcHierarchy { .. });
+    let errors = nodes.iter().filter_map(|n| file.read(n, &selected).err());
+    assert_eq!(errors.filter(refused).count(), 2);
+    // With the page's place in the region, nothing is left out: a warning.
+    let query = down_to(1);
+    let (nodes, missing) = file.list_but_missing(&query).unwrap();
+    assert_eq!(missing.len(), 1);
+    assert!(nodes.iter().all(|n| file.read(n, &selected).is_ok()));
+}
+
+/// A page that is not read because the run was cancelled is not a missing one:
+/// the query ends, and nothing is kept.
+#[test]
+fn a_cancelled_run_has_no_missing_pages() {
+    let (_, file) = watched(bytes(&made("small")), Some(5806), true);
+    let e = file.list_but_missing(&Query::default()).unwrap_err();
+    assert!(matches!(e, Error::Cancelled { .. }), "{e}");
+    assert_eq!(file.missing().0.len(), 0);
 }
