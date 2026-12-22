@@ -117,7 +117,7 @@ pub(crate) struct Object {
 impl Object {
     fn new(url: Url) -> Self {
         Self {
-            host: Arc::from(host_of(&url)),
+            host: Arc::from(format!("{}:{}", url.host(), url.port())),
             url,
             s3: None,
             length: OnceLock::new(),
@@ -161,11 +161,6 @@ impl Object {
             ),
         })
     }
-}
-
-/// The host of a URL as the counters name hosts, `host:port`.
-fn host_of(url: &Url) -> String {
-    format!("{}:{}", url.host(), url.port())
 }
 
 /// What a batch is told.
@@ -551,7 +546,12 @@ impl Scheduler {
         }
         let mut jobs: Vec<(usize, ReadKind, Job)> = Vec::new();
         for group in groups {
-            let received = state.received_by(&group.object.host, group.kind);
+            let received = Arc::clone(
+                state
+                    .received
+                    .entry((Arc::clone(&group.object.host), group.kind))
+                    .or_default(),
+            );
             let batch = (group.kind == ReadKind::Points).then(|| Arc::clone(&link.batch));
             jobs.extend(group.into_jobs(&shared.settings, &received, batch.as_ref()));
         }
@@ -806,11 +806,6 @@ impl Group {
 }
 
 impl State {
-    /// The counter of the bytes of bodies received from `host` for `kind`.
-    fn received_by(&mut self, host: &Arc<str>, kind: ReadKind) -> Arc<AtomicU64> {
-        Arc::clone(self.received.entry((Arc::clone(host), kind)).or_default())
-    }
-
     /// Gives back to `core` the jobs started that no worker took.
     fn release_handoff(&mut self) {
         for job in std::mem::take(&mut self.handoff) {
@@ -1053,19 +1048,6 @@ impl Shared {
                     headers: request.into_headers(),
                     ..RequestOptions::default()
                 };
-                // A bucket that reported its region is asked at the host of
-                // that region, and counted for it (IO-13).
-                let host = host_of(&url);
-                if host == **job.host() {
-                    return self.client.request(&url, range, &options, &observer);
-                }
-                let host: Arc<str> = Arc::from(host);
-                let received = self.lock().received_by(&host, job.kind());
-                let observer = Observing {
-                    host: &host,
-                    received: &received,
-                    ..observer
-                };
                 self.client.request(&url, range, &options, &observer)
             })?,
         };
@@ -1262,7 +1244,6 @@ fn work(shared: &Arc<Shared>) {
 /// What the client tells of a call: counted for the host and kind of its
 /// job, and the bytes added to the rate of IO-6 as they arrive, without the
 /// lock of the state: a body is read some 64 times a MiB over TLS.
-#[derive(Clone, Copy)]
 struct Observing<'a> {
     shared: &'a Shared,
     host: &'a Arc<str>,

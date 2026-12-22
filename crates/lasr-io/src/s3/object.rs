@@ -151,15 +151,17 @@ impl S3Object {
         signed_by: Option<&Arc<super::Credentials>>,
         turns: &mut Turns,
     ) -> Next {
-        // A range that starts at or after the end (IO-15): S3 gives the size
-        // of the object in the body when it gives no Content-Range.
+        // A range that starts at or after the end (IO-15). S3 gives the size
+        // of the object in the body when it gives no Content-Range; MinIO
+        // gives none, and its code says the same without the size.
         if refused.status == 416
-            && let (Some(size), Some(range)) = (said.size, range)
-            && range.start >= size
+            && said.code == Some("InvalidRange")
+            && let Some(range) = range
+            && said.size.is_none_or(|size| range.start >= size)
         {
             return Next::Answer(Answer {
                 bytes: Vec::new(),
-                length: Some(size),
+                length: said.size,
             });
         }
         let mut answered = format!("S3 answered {}", refused.status_text());
@@ -320,8 +322,8 @@ mod tests {
     /// The host, the region signed for and the key ID of a request.
     type Sent = (String, String, String);
 
-    /// The requests that an attempt
-    /// sends, the replies being given in turn, and what it gives.
+    /// The requests that an attempt sends, the replies being given in turn,
+    /// and what it gives.
     fn attempt(store: &Arc<S3Store>, replies: Vec<Reply>) -> (Vec<Sent>, Result<Vec<u8>, String>) {
         let mut replies = replies.into_iter();
         let mut sent = Vec::new();
@@ -600,6 +602,18 @@ mod tests {
                 expected.then(|| (Vec::new(), Some(size)))
             );
         }
+    }
+
+    /// Without the size, the code alone says it; a 416 without it does not.
+    #[test]
+    fn a_range_past_the_end_without_the_size() {
+        let signed = store(&KEYS, &Arc::default());
+        let object = signed.object("bucket", "key").unwrap();
+        let read = object.attempt(Some(5..9), |_| Ok(code(416, "InvalidRange")));
+        let read = read.unwrap();
+        assert!(read.bytes.is_empty() && read.length.is_none());
+        let read = object.attempt(Some(5..9), |_| Ok(refuse(416, None, "")));
+        assert_eq!(read.unwrap_err().failure(), Some(Failure::Final));
     }
 
     /// What `Debug` gives of a refusal, whose body may hold a session token.
