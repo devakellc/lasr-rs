@@ -99,6 +99,10 @@ pub(crate) struct RequestOptions {
     /// Headers to send, such as those of a signature, computed for each
     /// attempt. They are not sent again after a redirect.
     pub(crate) headers: Vec<(String, String)>,
+    /// The most bytes of an object asked for whole: a longer one is a final
+    /// error, before its body when its `Content-Length` says so, else once
+    /// that many bytes and one more arrived. `None` for no limit.
+    pub(crate) max_whole: Option<u64>,
 }
 
 /// Shows the names of the headers alone: a signature and a session token are
@@ -110,6 +114,7 @@ impl fmt::Debug for RequestOptions {
             .field("follow_redirects", &self.follow_redirects)
             .field("use_proxy", &self.use_proxy)
             .field("headers", &names)
+            .field("max_whole", &self.max_whole)
             .finish()
     }
 }
@@ -120,6 +125,7 @@ impl Default for RequestOptions {
             follow_redirects: true,
             use_proxy: true,
             headers: Vec::new(),
+            max_whole: None,
         }
     }
 }
@@ -264,6 +270,7 @@ impl HttpClient {
                 range.as_ref(),
                 headers,
                 options.use_proxy,
+                options.max_whole,
                 observer,
             );
             let after = |cause: String| match hops {
@@ -305,6 +312,7 @@ impl HttpClient {
         range: Option<&Range<u64>>,
         headers: &[(String, String)],
         use_proxy: bool,
+        max_whole: Option<u64>,
         observer: &dyn Observer,
     ) -> Result<Outcome, (Failure, String)> {
         let mut request = self.agent.get(url.request_uri());
@@ -456,7 +464,23 @@ impl HttpClient {
                 }
             }
             (200, None) => {
-                let bytes = read(body, None, head.content_length.unwrap_or(0))?;
+                let too_long = |length: String| {
+                    let most = max_whole.unwrap_or_default();
+                    final_failure(&format!(
+                        "the object is {length}, more than the {most} read of one of its kind"
+                    ))
+                };
+                if let Some(length) = head.content_length
+                    && max_whole.is_some_and(|most| length > most)
+                {
+                    // The body is not read, and the connection is closed.
+                    return Err(too_long(format!("{length} bytes long")));
+                }
+                let limit = max_whole.map(|most| most.saturating_add(1));
+                let bytes = read(body, limit, head.content_length.unwrap_or(0))?;
+                if max_whole.is_some_and(|most| bytes.len() as u64 > most) {
+                    return Err(too_long(format!("at least {} bytes long", bytes.len())));
+                }
                 // Without Content-Length or chunks, the end of the body is the
                 // end of the connection, which a cut connection also is: the
                 // body is taken, but its length is not the object's.

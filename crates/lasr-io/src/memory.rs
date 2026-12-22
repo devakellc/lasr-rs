@@ -16,15 +16,16 @@ use crate::source::ByteSource;
 #[derive(Clone)]
 pub struct MemorySource {
     location: Location,
-    bytes: Arc<[u8]>,
+    bytes: Arc<Vec<u8>>,
 }
 
 impl MemorySource {
-    /// A source over `bytes`, which came from `location`.
-    pub fn new(location: Location, bytes: impl Into<Arc<[u8]>>) -> Self {
+    /// A source over `bytes`, which came from `location`. A `Vec` is kept as
+    /// it is, not copied.
+    pub fn new(location: Location, bytes: impl Into<Vec<u8>>) -> Self {
         Self {
             location,
-            bytes: bytes.into(),
+            bytes: Arc::new(bytes.into()),
         }
     }
 }

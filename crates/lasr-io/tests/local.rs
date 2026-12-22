@@ -157,3 +157,18 @@ fn local_files_open_whatever_the_bundles() {
     let file = sources.open(&Location::Local(path)).unwrap();
     assert_eq!(file.read_all().unwrap(), bytes);
 }
+
+#[test]
+fn a_file_longer_than_the_most_is_refused() {
+    let (path, bytes) = pattern_file("most.bin", 1000);
+    let location = Location::Local(path);
+    let source = sources().open_whole(&location, 1000).unwrap();
+    assert_eq!(source.read_all().unwrap(), bytes);
+    let error = sources().open_whole(&location, 999).unwrap_err();
+    let text = error.to_string();
+    assert!(
+        text.contains("most.bin") && text.contains("1000 bytes long"),
+        "{text}"
+    );
+    assert!(!error.is_not_found());
+}

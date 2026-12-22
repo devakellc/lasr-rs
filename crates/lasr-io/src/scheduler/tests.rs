@@ -126,7 +126,7 @@ impl Rig {
 
     fn source(&self, path: &str) -> Arc<dyn ByteSource> {
         let url = Url::parse(&self.server.url(path)).unwrap();
-        Arc::new(ScheduledObject::new(Arc::clone(&self.scheduler), url))
+        Arc::new(ScheduledObject::new(Arc::clone(&self.scheduler), url, None))
     }
 
     /// Objects of `size` bytes at `/o/0` to `/o/{count - 1}`, the bytes of
@@ -594,7 +594,7 @@ fn every_kind_of_failure_through_the_retries() {
     let rig = Rig::with_http(&http, Jitter::fixed([1.0]));
     let port = CLOSED_PORT;
     let url = Url::parse(&format!("http://127.0.0.1:{port}/x")).unwrap();
-    let refused = ScheduledObject::new(Arc::clone(&rig.scheduler), url);
+    let refused = ScheduledObject::new(Arc::clone(&rig.scheduler), url, None);
     let error = refused.read(0..10).unwrap_err();
     assert_eq!(error.failure(), Some(Failure::ConnectFailed), "{error}");
     assert!(error.to_string().contains("(6 attempts)"), "{error}");
@@ -1368,7 +1368,7 @@ fn the_probes_of_the_review_on_the_real_scheduler() {
             .map(|path| {
                 let url = Url::parse(&server.url(path)).unwrap();
                 let source: Arc<dyn ByteSource> =
-                    Arc::new(ScheduledObject::new(Arc::clone(&scheduler), url));
+                    Arc::new(ScheduledObject::new(Arc::clone(&scheduler), url, None));
                 BatchRead::whole(source, ReadKind::Points)
             })
             .collect();
@@ -1397,7 +1397,7 @@ fn the_probes_of_the_review_on_the_real_scheduler() {
                     server.put(&path, pattern(10_000, 0));
                     let url = Url::parse(&server.url(&path)).unwrap();
                     let source: Arc<dyn ByteSource> =
-                        Arc::new(ScheduledObject::new(Arc::clone(&scheduler), url));
+                        Arc::new(ScheduledObject::new(Arc::clone(&scheduler), url, None));
                     BatchRead::whole(source, ReadKind::Points)
                 })
                 .collect();

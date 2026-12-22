@@ -109,14 +109,17 @@ pub(crate) struct Object {
     /// `host:port`, as the counters name hosts.
     host: Arc<str>,
     length: OnceLock<u64>,
+    /// The most bytes it may have when it is read whole.
+    max_whole: Option<u64>,
 }
 
 impl Object {
-    fn new(url: Url) -> Self {
+    fn new(url: Url, max_whole: Option<u64>) -> Self {
         Self {
             host: Arc::from(format!("{}:{}", url.host(), url.port())),
             url,
             length: OnceLock::new(),
+            max_whole,
         }
     }
 
@@ -1021,7 +1024,10 @@ impl Shared {
         let answer = self.client.get_observed(
             &data.object.url,
             data.range.clone(),
-            &RequestOptions::default(),
+            &RequestOptions {
+                max_whole: data.object.max_whole,
+                ..RequestOptions::default()
+            },
             &observer,
         )?;
         data.object.learn(&answer, &data.range)?;
@@ -1208,12 +1214,12 @@ pub(crate) struct ScheduledObject {
 
 impl ScheduledObject {
     /// The object at `url`, read through `scheduler`. Nothing is requested
-    /// yet.
-    pub(crate) fn new(scheduler: Arc<Scheduler>, url: Url) -> Self {
+    /// yet. When it is read whole, it may be `max_whole` bytes long at most.
+    pub(crate) fn new(scheduler: Arc<Scheduler>, url: Url, max_whole: Option<u64>) -> Self {
         Self {
             scheduler,
             location: Location::Http(url.clone()),
-            object: Arc::new(Object::new(url)),
+            object: Arc::new(Object::new(url, max_whole)),
         }
     }
 

@@ -216,12 +216,52 @@ impl ByteSources {
     /// never merges with each other and whose lengths are learned apart
     /// (IO-1, IO-10); the metadata they read is kept once, by URL (IO-11).
     pub fn open(&self, location: &Location) -> Result<Arc<dyn ByteSource>, Error> {
+        self.open_at_most(location, None)
+    }
+
+    /// Opens a location as [`open`](Self::open) does, to be read whole: an
+    /// object longer than `most` bytes is an error, so that a server that
+    /// sends without end, or a file of any length, does not fill the memory
+    /// (EN-42). A local file is refused here. A remote object is refused when
+    /// it is read, by the `Content-Length` of its answer, before its body, or
+    /// once `most` bytes and one more arrived; that is not retried. Ranges
+    /// are not concerned. Metadata that another source of the same URL read
+    /// or is reading is taken as it is.
+    pub fn open_whole(&self, location: &Location, most: u64) -> Result<Arc<dyn ByteSource>, Error> {
+        self.open_at_most(location, Some(most))
+    }
+
+    fn open_at_most(
+        &self,
+        location: &Location,
+        most: Option<u64>,
+    ) -> Result<Arc<dyn ByteSource>, Error> {
         match location {
-            Location::Local(path) => Ok(Arc::new(LocalFile::open(path)?)),
+            Location::Local(path) => {
+                let file = LocalFile::open(path)?;
+                if let Some(most) = most
+                    && file.length > most
+                {
+                    return Err(Error::File {
+                        path: path.clone(),
+                        range: None,
+                        error: io::Error::new(
+                            io::ErrorKind::FileTooLarge,
+                            format!(
+                                "it is {} bytes long, more than the {most} read of a file of its \
+                                 kind",
+                                file.length
+                            ),
+                        ),
+                    });
+                }
+                Ok(Arc::new(file))
+            }
             #[cfg(feature = "remote")]
             Location::Http(url) => Ok(Arc::new(crate::scheduler::ScheduledObject::new(
                 self.scheduler()?,
                 url.clone(),
+                most,
             ))),
             #[cfg(feature = "remote")]
             Location::S3 { .. } => Err(Error::S3NotBuilt {
