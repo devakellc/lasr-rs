@@ -58,7 +58,7 @@ use self::proxy::Proxies;
 
 #[cfg(test)]
 #[path = "../../tests/test_server/mod.rs"]
-mod test_server;
+pub(crate) mod test_server;
 
 /// The most redirects followed for one request. `ureq`'s default.
 const MAX_REDIRECTS: u32 = 10;
@@ -80,7 +80,7 @@ pub struct Answer {
 }
 
 /// How a request deviates from a plain GET: what S3 needs (P1-6).
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct RequestOptions {
     /// Follow redirects: yes for plain URLs, never for a signed request
     /// (IO-15).
@@ -91,6 +91,19 @@ pub(crate) struct RequestOptions {
     /// Headers to send, such as those of a signature, computed for each
     /// attempt. They are not sent again after a redirect.
     pub(crate) headers: Vec<(String, String)>,
+}
+
+/// Shows the names of the headers alone: a signature and a session token are
+/// among their values.
+impl fmt::Debug for RequestOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names: Vec<&str> = self.headers.iter().map(|(name, _)| name.as_str()).collect();
+        f.debug_struct("RequestOptions")
+            .field("follow_redirects", &self.follow_redirects)
+            .field("use_proxy", &self.use_proxy)
+            .field("headers", &names)
+            .finish()
+    }
 }
 
 impl Default for RequestOptions {
