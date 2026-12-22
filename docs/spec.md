@@ -1434,11 +1434,12 @@ proxy; and URLs with their query string at the trace level of its logs
     that listing them asks for at most 1,000 windows of 64 KiB, held one at a
     time.
   - The chunk table of a LAZ file: 10,000,000 chunks in 64 MiB; a longer one
-    cannot be used (IO-29). This limit is as built, not one of D134. Its entries take 16 bytes each, 160 MB at the
-    limit, and 269 MB while the units are listed for a read of the points. A
-    table that is read only to choose between two point counts (IO-24) is
-    counted, its entries kept up to 65,536 chunks; one of more than 1 MiB
-    is not read further for that, and the 64-bit count is used.
+    cannot be used (IO-29). This limit is as built, not one of D134. Its
+    entries take 16 bytes each, 160 MB at the limit, and 269 MB while the units
+    are listed for a read of the points. A table that is read only to choose
+    between two point counts (IO-24) is counted, its entries kept up to 65,536
+    chunks; one of more than 1 MiB is not read further for that, and the 64-bit
+    count is used.
 
   The bytes of the records exist up to three times while a header is read: as
   received, as the window of the reader, and in the list of the records.
