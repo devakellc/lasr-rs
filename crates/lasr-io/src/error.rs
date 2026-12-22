@@ -160,6 +160,33 @@ pub enum Error {
         /// The number of point records of the file.
         count: u64,
     },
+    /// A LAS or LAZ file that cannot be written as it is asked for (IO-25,
+    /// IO-26, DM-38).
+    LasNotWritten {
+        /// The file to write, as its location prints it (IO-4).
+        location: String,
+        /// Why.
+        reason: String,
+    },
+    /// A value of a point that its field of a LAS or LAZ file cannot hold
+    /// (IO-25, V39, V55).
+    PointValue {
+        /// The file to write, as its location prints it (IO-4).
+        location: String,
+        /// The attribute.
+        attribute: String,
+        /// Its value, `offset + scale × stored`.
+        value: f64,
+        /// The point format of the file.
+        format: u8,
+    },
+    /// An output that cannot be written.
+    Output {
+        /// The file to write, as its location prints it (IO-4).
+        location: String,
+        /// The cause.
+        error: io::Error,
+    },
     /// A point that does not lie where the spatial index of its file says:
     /// the index was made for other points, and what it selects may miss
     /// some (IO-48).
@@ -431,6 +458,20 @@ impl fmt::Display for Error {
                 "point records {}..{} asked of {location}, which holds {count}",
                 range.start, range.end
             ),
+            Self::LasNotWritten { location, reason } => {
+                write!(f, "cannot write {location}: {reason}")
+            }
+            Self::PointValue {
+                location,
+                attribute,
+                value,
+                format,
+            } => write!(
+                f,
+                "cannot write {location}: a point has the {attribute} {value}, which a record of \
+                 point format {format} cannot hold"
+            ),
+            Self::Output { location, error } => write!(f, "cannot write {location}: {error}"),
             Self::IndexMismatch {
                 location,
                 record,

@@ -448,7 +448,8 @@ impl LasFile {
     }
 
     /// The header fields a writer needs to write the points back (DM-8):
-    /// the GPS time type, the creation date, the GUID, the file source ID,
+    /// the GPS time type, whether the return numbers are synthetic, the
+    /// creation date, the GUID, the file source ID,
     /// and every record in file order, the extended ones listed.
     ///
     /// # Errors
@@ -463,6 +464,9 @@ impl LasFile {
             } else {
                 GpsTimeType::Week
             },
+            // Bit 3 came with LAS 1.2; before, the field is reserved.
+            synthetic_returns: self.header.version().1 >= 2
+                && self.header.global_encoding() & 0b1000 != 0,
             creation_day: self.header.creation_day(),
             creation_year: self.header.creation_year(),
             guid: self.header.guid(),
