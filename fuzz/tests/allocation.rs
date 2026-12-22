@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lasr_fuzz::budget::{Budget, Meter};
-use lasr_fuzz::{las, meter};
+use lasr_fuzz::{las, meter, vpc};
 
 /// The meter counts what every thread allocates: one test at a time.
 fn alone() -> MutexGuard<'static, ()> {
@@ -40,10 +40,11 @@ fn files(dir: &str) -> Vec<PathBuf> {
 fn the_seeds_stay_within_the_budgets() {
     let _alone = alone();
     let made = files("fuzz/seeds");
-    assert!(made.len() >= 6, "{made:?}");
-    let fixtures = files("tests/data")
-        .into_iter()
-        .filter(|p| p.extension().is_some_and(|e| e == "las" || e == "laz"));
+    assert!(made.len() >= 11, "{made:?}");
+    let fixtures = files("tests/data").into_iter().filter(|p| {
+        p.extension()
+            .is_some_and(|e| e == "las" || e == "laz" || e == "vpc")
+    });
     for path in made
         .into_iter()
         .chain(fixtures)
@@ -52,8 +53,15 @@ fn the_seeds_stay_within_the_budgets() {
         // Shown when a body fails.
         println!("{}", path.display());
         let data = std::fs::read(&path).expect("a seed");
-        las::open(&data, meter::peak);
-        las::read(&data, meter::peak);
+        // An artifact has no extension, and goes through every body.
+        let extension = path.extension();
+        if extension.is_none_or(|e| e == "vpc") {
+            vpc::parse(&data, meter::peak);
+        }
+        if extension.is_none_or(|e| e != "vpc") {
+            las::open(&data, meter::peak);
+            las::read(&data, meter::peak);
+        }
     }
 }
 

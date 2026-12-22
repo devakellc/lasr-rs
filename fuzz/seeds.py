@@ -24,7 +24,13 @@ does not find from those in a run of minutes, or at all.
   against 1 ms for most seeds, and the inputs it makes of them would take
   most of its time.
 
-Every file opens, and its points read. They are made from the headers and
+  The `*.vpc` files are those of the target of virtual point clouds, and
+  every one is read: every form of what is read; many values that are not,
+  of which a tree takes 16 times the text and more; a WKT longer than those
+  that are parsed; and, not seeds, the WKT and the features that cost the
+  most.
+
+Every LAS file opens, and its points read. They are made from the headers and
 points of two synthetic fixtures, byte by byte.
 """
 
@@ -81,6 +87,55 @@ def las(fixture: str, vlrs: list, points: int, extra: int = 0,
     return bytes(out + b"".join(evlrs))
 
 
+def feature(more: str, href: str = "a") -> str:
+    """The shortest feature of a virtual point cloud, with more properties."""
+    return ('{"type":"Feature","stac_version":"1.0","assets":{"":{"href":"'
+            + href + '"}},"properties":{"pc:count":1,"proj:bbox":[0,0,1,1]'
+            + more + "}}")
+
+
+def vpc(features: list) -> bytes:
+    return ('{"type":"FeatureCollection","features":[' + ",".join(features)
+            + "]}").encode()
+
+
+def clouds() -> dict:
+    """Virtual point clouds (IO-46)."""
+    wkt = WKT.decode().replace('"', '\\"')
+    forms = [
+        feature(',"proj:epsg":32617,"index:indexed":true,"proj:wkt2":"'
+                + wkt + '"', "https://h.example/a.copc.laz?sig=1"),
+        feature(',"proj:epsg":4326,"index:indexed":false,"datetime":null',
+                "../b/./a.laz"),
+        feature(',"proj:wkt2":"VERT_CS[\\"v\\"]","proj:epsg":4326', "s3://bkt/a"),
+        feature(',"proj:wkt2":"nonsense"'),
+        feature(',"proj:epsg":26917,"proj:code":"EPSG:3005"'),
+        feature(',"proj:code":"ESRI:102001"'),
+        feature(',"proj:code":"EPSG:3005","proj:wkt2":null,"proj:epsg":0'),
+        feature(',"proj:projjson":{"id":{"authority":"EPSG","code":3005}}'),
+        '{"type":"Feature","stac_version":"1.1.0-rc.1","assets":{"b":{"href":'
+        '"b","roles":["x","data"]},"a":{"href":"\\u0061","roles":["data"]}},'
+        '"properties":{"pc:count":1e3,"proj:bbox":[0,0,-1.5,1,1,2e0]}}',
+        '{"type":"Feature","stac_version":"1.0.0","assets":{"o":{"href":"o"},'
+        '"data":{"href":"d"}},"properties":{"pc:count":0,"proj:bbox":[1,0]}}',
+        '{"type":"Feature","stac_version":"1.0.0","assets":{"data":{"href":'
+        '"d"}},"properties":{"datetime":7}}',
+    ]
+    return {
+        "vpc_forms.vpc": vpc(forms),
+        "vpc_values_64k.vpc": vpc([feature(',"x":[' + "0," * 40000 + "0]")]),
+        "vpc_wkt_200k.vpc": vpc(
+            [feature(',"proj:wkt2":"' + wkt.replace(
+                "UNIT[", "A[" + "1," * 100000 + "1],UNIT[", 1) + '"')]),
+        # Both just past a power of two, at which the lists grow.
+        "budget_features.vpc": vpc(
+            ['{"type":"Feature","stac_version":"1.0","assets":{"":{"href":"a"}},'
+             '"properties":{"proj:epsg":%d}}' % (i + 1) for i in range(513)]),
+        "budget_wkt.vpc": vpc(
+            [feature(',"proj:wkt2":"A[' + "1," * 16384 + '1]"')]),
+    }
+
+
 def seeds() -> dict:
     las12, las14 = "las1.2_pdrf0.las", "las1.4_pdrf6.las"
     amplitude = descriptor(b"Amplitude", 3)
@@ -94,7 +149,7 @@ def seeds() -> dict:
     opaque = [struct.pack("<2xBB32s124x32s", 0, 1,
                           b"%05d" % i + b"\xff" * 27, b"\xff" * 32)
               for i in range(376)]
-    return {
+    return clouds() | {
         # A WKT across the 64 KiB, then the descriptor of the extra bytes.
         "records_past_64k.las": las(
             las12, [vlr(b"fuzz", 1, bytes(65000)),
