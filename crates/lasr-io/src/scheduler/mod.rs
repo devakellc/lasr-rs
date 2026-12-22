@@ -59,6 +59,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::ops::Range;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
@@ -296,6 +297,10 @@ struct Shared {
     settings: SchedulerSettings,
     state: Mutex<State>,
     wake: Condvar,
+    /// Makes the attempts of a URL whose path ends so panic: a fault for
+    /// the tests of what a panic does (EN-43).
+    #[cfg(test)]
+    panic_on: Mutex<Option<String>>,
 }
 
 struct State {
@@ -350,6 +355,8 @@ impl Scheduler {
                 closing: false,
             }),
             wake: Condvar::new(),
+            #[cfg(test)]
+            panic_on: Mutex::new(None),
         });
         let listener: Weak<dyn Listener> = Arc::downgrade(&shared) as Weak<dyn Listener>;
         clock.listen(listener);
@@ -656,8 +663,40 @@ impl Shared {
         }
     }
 
+    /// One attempt of `job`, on this thread. A panic in it, a defect of
+    /// lasr-rs, ends the request with a final error that says so (EN-43):
+    /// the thread goes on, the place under the limit is given back, and
+    /// every read waiting for the request, metadata included, gets the
+    /// error. The location of the panic goes to standard error with its
+    /// message, as the panic hook prints it.
+    fn attempt_caught(&self, job: &Queued<Job>) -> Result<Answer, Error> {
+        panic::catch_unwind(AssertUnwindSafe(|| self.attempt(job))).unwrap_or_else(|payload| {
+            let message = payload
+                .downcast_ref::<&str>()
+                .map(|text| (*text).to_string())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "no message".to_string());
+            Err(Error::Request {
+                url: Box::new(job.data.object.url.clone()),
+                range: job.data.range.clone(),
+                failure: Failure::Final,
+                cause: format!("internal error: the request panicked: {message}"),
+            })
+        })
+    }
+
     /// One attempt of `job`, on this thread.
     fn attempt(&self, job: &Queued<Job>) -> Result<Answer, Error> {
+        #[cfg(test)]
+        if let Some(path) = self
+            .panic_on
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_deref()
+            && job.data.object.url.to_string().ends_with(path)
+        {
+            panic!("a panic injected for {path}");
+        }
         let observer = Observing {
             shared: self,
             host: job.host(),
@@ -794,7 +833,7 @@ fn work(shared: &Arc<Shared>) {
         if let Some(job) = state.handoff.pop_front() {
             state.idle -= 1;
             drop(state);
-            let result = shared.attempt(&job);
+            let result = shared.attempt_caught(&job);
             state = shared.lock();
             state.idle += 1;
             shared.finish(&mut state, job, result);

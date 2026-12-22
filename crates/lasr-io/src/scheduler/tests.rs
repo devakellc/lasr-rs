@@ -661,3 +661,56 @@ fn merged_requests_are_split_back() {
     assert_eq!(again.count(), 1);
     assert_eq!(rig.scheduler.counts().total.points.refetched, 1);
 }
+
+/// A panic in an attempt, a defect, ends that request with a final error
+/// that says so (EN-43): the readers waiting for it, two reads of the same
+/// metadata among them, get it; its place under the limit of 1 is given
+/// back, and the next reads are answered.
+#[test]
+fn a_panic_in_an_attempt_fails_its_request_and_nothing_else() {
+    let settings = SchedulerSettings {
+        initial_limit: 1,
+        ..SchedulerSettings::default()
+    };
+    let rig = Rig::new(settings, Jitter::fixed([1.0]));
+    rig.server.put("/boom.json", pattern(100, 0));
+    rig.server.put("/ok.laz", pattern(100, 1));
+    *rig.scheduler.shared.panic_on.lock().unwrap() = Some("/boom.json".into());
+    // The first read waits at the server so that the two reads of
+    // /boom.json queue behind it and the second joins the first.
+    rig.server.limit_rate();
+    let ok = rig.source("/ok.laz");
+    let first = background(move || ok.read(0..10));
+    wait_for("the first read at the server", || rig.server.waiting() == 1);
+    let boom = rig.source("/boom.json");
+    let one = {
+        let boom = Arc::clone(&boom);
+        background(move || boom.read_metadata(None))
+    };
+    wait_for("a metadata read queued", || rig.scheduler.waiting() == 1);
+    let two = background(move || boom.read_metadata(None));
+    wait_for("both reads of the metadata waiting", || {
+        rig.scheduler.metadata_waiting() == 2
+    });
+    rig.server.grant(1 << 20, None);
+    assert_eq!(within(&first).unwrap(), pattern(100, 1)[..10]);
+    for read in [within(&one), within(&two)] {
+        let error = read.unwrap_err();
+        assert_eq!(error.failure(), Some(Failure::Final), "{error}");
+        let message = error.to_string();
+        assert!(message.contains("internal error"), "{message}");
+        assert!(
+            message.contains("a panic injected for /boom.json"),
+            "{message}"
+        );
+        assert!(message.contains("(1 attempt)"), "{message}");
+    }
+    // The place is back: the limit of 1 lets the next read through.
+    wait_for("nothing in flight", || rig.scheduler.in_flight() == 0);
+    let again = rig.source("/ok.laz");
+    let next = background(move || again.read(10..20));
+    wait_for("the next read at the server", || rig.server.waiting() == 1);
+    rig.server.grant(1 << 20, None);
+    assert_eq!(within(&next).unwrap(), pattern(100, 1)[10..20]);
+    assert_eq!(rig.scheduler.limit(), 1);
+}
