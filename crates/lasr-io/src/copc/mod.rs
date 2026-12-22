@@ -5,7 +5,7 @@
 //! [`CopcFile`] opens one as the LAS reader opens any LAZ file.
 //! [`CopcFile::nodes`] gives the nodes that a [`Query`], a region of the
 //! plane and a depth limit, needs, with their point counts and compressed
-//! sizes, and reads only the hierarchy pages that lead to them;
+//! sizes, from the hierarchy, which the first call reads whole (D83);
 //! [`CopcFile::batch`] fetches the nodes, and [`CopcFile::decode`] turns the
 //! bytes of one into columns. The points of the nodes are not tested against
 //! the region: the engine does that in one place, for every kind of source

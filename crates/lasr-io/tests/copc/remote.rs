@@ -93,9 +93,9 @@ fn runs(ranges: impl IntoIterator<Item = Range<u64>>) -> Vec<Range<u64>> {
 
 /// The plan: a bounded query fetches only the nodes that touch it. A corner
 /// of the file of five depths and 149 nodes: one request for the first
-/// 64 KiB, which here is the whole file, one for the root page and one for
-/// the page of a node that touches the corner, none for the three other
-/// pages, and the bytes of the nodes that touch it.
+/// 64 KiB, which here is the whole file; the whole hierarchy, once (D83), 154
+/// entries in five pages, the root page, then the two of the nodes above, then
+/// the two below; and the bytes of the nodes that touch the corner.
 #[test]
 fn a_bounded_query_fetches_the_nodes_that_touch_it() {
     let remote = Remote::serve(&made("pages"), false);
@@ -107,25 +107,30 @@ fn a_bounded_query_fetches_the_nodes_that_touch_it() {
     let region = rectangle([500_016.0, 4_400_021.0, 500_019.0, 4_400_023.0]);
     let nodes = file.list(&within(region)).unwrap();
     let listed = remote.counts();
-    // The root page, and of the four others that of 2-1-1-0, X 500,016 to
-    // 500,032 and Y 4,400,016 to 4,400,032, the only one it touches.
-    let entry = |k: [i32; 4], count: i32| {
-        let data = bytes(&made("pages"));
+    // The pages, by the pointers of the file.
+    let data = bytes(&made("pages"));
+    let page = |k: [i32; 4]| {
         let wanted: Vec<u8> = k.iter().flat_map(|v| v.to_le_bytes()).collect();
         let at = data
             .windows(32)
-            .position(|w| w[..16] == wanted && w[28..] == count.to_le_bytes())
+            .position(|w| w[..16] == wanted && w[28..] == (-1i32).to_le_bytes())
             .unwrap();
         let start = u64::from_le_bytes(data[at + 16..at + 24].try_into().unwrap());
         let size = u32::from_le_bytes(data[at + 24..at + 28].try_into().unwrap());
         start..start + u64::from(size)
     };
-    let mut pages = vec![file.info().root_page(), entry([2, 1, 1, 0], -1)];
+    let turn = |keys: [[i32; 4]; 2]| {
+        let mut pages = keys.map(page).to_vec();
+        pages.sort_by_key(|r| r.start);
+        runs(pages)
+    };
+    let mut pages = vec![file.info().root_page()];
+    pages.extend(turn([[1, 1, 0, 0], [2, 1, 1, 0]]));
+    pages.extend(turn([[3, 4, 1, 0], [3, 5, 0, 0]]));
     pages.sort_by_key(|r| r.start);
     assert_eq!(remote.asked(1), pages);
-    assert_eq!(listed.metadata.requests, 2);
-    let size: u64 = pages.iter().map(|r| r.end - r.start).sum();
-    assert_eq!(listed.metadata.bytes, size);
+    assert_eq!(listed.metadata.requests, pages.len() as u64);
+    assert_eq!(listed.metadata.bytes, 154 * 32);
 
     // The nodes whose cube, from round edges, touches the corner: one or two
     // along X and Y at each depth, by a computation of the test's own.
@@ -153,61 +158,47 @@ fn a_bounded_query_fetches_the_nodes_that_touch_it() {
     let points = fetch(&file, &nodes, Some(region));
     let counts = remote.counts();
     let expected = runs(nodes.iter().map(Node::bytes));
-    assert_eq!(remote.asked(3), expected);
+    assert_eq!(remote.asked(1 + pages.len()), expected);
     let size: u64 = nodes.iter().map(|n| n.bytes().end - n.bytes().start).sum();
     assert_eq!(counts.points.requests - 1, expected.len() as u64);
     assert_eq!(counts.points.bytes - opened.points.bytes, size);
     assert_eq!(counts.metadata, listed.metadata);
-    // Which is a small part of the file, and gives every point of the corner.
     println!(
-        "{} of {} nodes, {} points, {size} bytes of points in {} requests, {} of metadata",
+        "{} of {} nodes, {} points; hierarchy: {} requests, {} bytes; points: {} requests, {size} \
+         bytes",
         nodes.len(),
         all.len(),
         points.len(),
+        counts.metadata.requests,
+        counts.metadata.bytes,
         expected.len(),
-        counts.metadata.bytes
     );
+    // Which is a small part of the file, and gives every point of the corner.
     assert!(size * 5 < file.las().source().length().unwrap());
     let reference = Points::read(&whole, &all, Some(region));
     assert_eq!(points.len(), 10);
     assert_eq!(points.sorted_records(), reference.sorted_records());
 }
 
-/// The pages: those a query needs, each once, the pages of one depth
-/// together, whatever is asked later.
+/// The hierarchy is read once, by the first query, however little that asks
+/// for, and not when the file is opened; also when several threads ask first.
 #[test]
-fn a_page_is_read_when_a_query_needs_it_and_once() {
-    let remote = Remote::serve(&made("pages"), false);
+fn the_hierarchy_is_read_whole_and_once() {
+    let remote = Remote::serve(&made("pages"), true);
     let file = remote.open();
-    // Pages: the root, 1-1-0-0, 2-1-1-0, and below the first of these two
-    // 3-4-1-0 and 3-5-0-0.
-    let requests = || remote.counts().metadata.requests;
-    // Depth 0 needs the root page alone.
+    assert_eq!(remote.counts().metadata.requests, 0);
+    std::thread::scope(|scope| {
+        for depth in 0..4 {
+            let file = &file;
+            scope.spawn(move || file.list(&down_to(depth)).unwrap());
+        }
+    });
+    let read = remote.counts().metadata;
+    // As a run merges ranges: a request for each depth of pages.
+    assert_eq!((read.requests, read.bytes), (3, 154 * 32));
+    assert_eq!(file.list(&Query::default()).unwrap().len(), 149);
     assert_eq!(keys(&file.list(&down_to(0)).unwrap()), ["0-0-0-0"]);
-    assert_eq!(requests(), 1);
-    // Depth 1: the page of 1-1-0-0, for that node.
-    let nodes = file.list(&down_to(1)).unwrap();
-    assert!(nodes.iter().any(|n| n.key() == key(1, 1, 0, 0)));
-    let at_one = requests();
-    assert_eq!(at_one, 2);
-    // Everything, then again, and a region: nothing twice.
-    let all = file.list(&Query::default()).unwrap();
-    assert_eq!(all.len(), 149);
-    let whole = remote.counts().metadata;
-    let pages = open(&made("pages")).list(&Query::default()).unwrap();
-    assert_eq!(keys(&all), keys(&pages));
-    file.list(&Query::default()).unwrap();
-    file.list(&within(rectangle([
-        500_016.0,
-        4_400_000.0,
-        500_048.0,
-        4_400_032.0,
-    ])))
-    .unwrap();
-    assert_eq!(remote.counts().metadata, whole);
-    // 154 entries of 32 bytes, each page read once: the two pages of depth 3
-    // that lie one after the other in one request.
-    assert_eq!(whole.bytes, 154 * 32);
+    assert_eq!(remote.counts().metadata, read);
 }
 
 /// With the settings of a run, the nodes of a small file come in one request
@@ -225,40 +216,66 @@ fn nodes_that_lie_near_each_other_come_in_one_request() {
     assert_eq!(points.sorted_records(), expected.sorted_records());
 }
 
-/// A page that cannot be read (IO-17): an error, unless the caller allows
-/// missing units, who is given its key and the nodes of the others; asked
-/// again, it is read. The root page is needed always.
+/// A page that cannot be read (IO-17): an error, after which the next query
+/// reads the hierarchy again, unless the caller allows missing units. Then the
+/// nodes below it are left out of every query of the file, also once the page
+/// could be read; a query that needs none of them is told of no page, the
+/// report of the run of all; and how many points are in no page is known. The
+/// root page is needed always.
 #[test]
 fn a_page_that_cannot_be_read_fails_the_query() {
     let remote = Remote::serve(&made("pages"), false);
     let file = remote.open();
-    file.list(&down_to(0)).unwrap();
-    let gone = || remote.server.faults("/f.copc.laz", [Fault::Status(404)]);
-    gone();
+    // The root page, then a request for each of the next two pages.
+    let gone = |after: usize| {
+        let mut faults = vec![Fault::Pass; after];
+        faults.push(Fault::Status(404));
+        remote.server.faults("/f.copc.laz", faults);
+    };
+    gone(1);
     let e = file.list(&down_to(1)).unwrap_err();
     assert!(e.is_not_found(), "{e}");
-    gone();
-    let (nodes, missing) = file.list_but_missing(&down_to(1)).unwrap();
-    assert!(nodes.iter().all(|n| n.key() != key(1, 1, 0, 0)));
-    assert!(nodes.len() > 1);
-    assert_eq!(missing.len(), 1);
-    assert_eq!(missing[0].key, key(1, 1, 0, 0));
-    assert!(missing[0].error.is_not_found());
-    // The fault is over.
-    let (nodes, missing) = file.list_but_missing(&down_to(1)).unwrap();
-    assert!(missing.is_empty());
-    assert_eq!(nodes, file.list(&down_to(1)).unwrap());
-    assert!(nodes.iter().any(|n| n.key() == key(1, 1, 0, 0)));
+    assert_eq!(file.missing().0.len(), 0);
 
-    // Another run: this one has kept the root page (IO-11).
+    // Of another run, which has kept no page (IO-11).
+    let remote = Remote::serve(&made("pages"), true);
+    let file = remote.open();
+    remote
+        .server
+        .faults("/f.copc.laz", [Fault::Pass, Fault::Status(404)]);
+    let (nodes, missing) = file.list_but_missing(&Query::default()).unwrap();
+    // One request was to bring both pages.
+    let names: Vec<_> = missing.iter().map(|m| m.key).collect();
+    assert_eq!(names, [key(1, 1, 0, 0), key(2, 1, 1, 0)]);
+    assert!(missing.iter().all(|m| m.error.is_not_found()));
+    let below = |n: &Node| names.iter().any(|k| n.key().is_within(*k));
+    assert!(nodes.len() > 1 && !nodes.iter().any(below));
+    let held: u64 = nodes.iter().map(Node::point_count).sum();
+    let (all, unlisted) = file.missing();
+    assert_eq!((all.len(), unlisted), (2, 3002 - held));
+    // The west below Y 4400016 needs neither page.
+    let west = within(rectangle([500_016.0, 4_400_000.0, 500_031.0, 4_400_015.0]));
+    let (some, none) = file.list_but_missing(&west).unwrap();
+    assert!(!some.is_empty() && none.is_empty());
+    let (_, one) = file.list_but_missing(&down_to(1)).unwrap();
+    assert_eq!(one.len(), 1);
+    // The fault is over: the same answer to who allows it, and no request.
+    let asked = remote.counts().metadata.requests;
+    assert_eq!(file.list_but_missing(&Query::default()).unwrap().0, nodes);
+    assert_eq!(remote.counts().metadata.requests, asked);
+    // Who does not is given the whole hierarchy.
+    assert_eq!(file.list(&Query::default()).unwrap().len(), 149);
+    assert_eq!(file.missing().1, 0);
+
     let other = Remote::serve(&made("pages"), false);
     let fresh = other.open();
     other.server.faults("/f.copc.laz", [Fault::Status(404)]);
     assert!(fresh.list_but_missing(&Query::default()).is_err());
+
     // Cancelled, a run has no missing pages, but an end: below a root page
-    // that was read.
-    let fresh = other.open();
-    fresh.list(&down_to(0)).unwrap();
+    // that was read, and that the scheduler has kept.
+    let root = fresh.info().root_page();
+    fresh.las().source().read_metadata(Some(root)).unwrap();
     other.sources.cancel();
     let e = fresh.list_but_missing(&Query::default()).unwrap_err();
     assert!(matches!(e, Error::Cancelled { .. }), "{e}");

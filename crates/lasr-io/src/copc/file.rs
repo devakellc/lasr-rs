@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lasr_core::cloud::PointCloud;
 
-use super::hierarchy::{Limits, Node, Tree, VoxelKey};
+use super::hierarchy::{Fault, Index, Limits, Node, Tree, VoxelKey};
 use super::info::{CopcInfo, beyond_cube};
 use super::region::Region;
 use crate::batch::{Batch, BatchRead, ReadKind};
@@ -39,14 +39,39 @@ pub struct MissingPage {
     pub error: Error,
 }
 
-/// A COPC file: the LAZ file it is, its info record, and its hierarchy,
-/// loaded page by page as queries need it and kept. Any number of threads use
+/// The hierarchy of a file, loaded.
+#[derive(Debug)]
+struct Loaded {
+    index: Index,
+    /// The pages that could not be read, by key.
+    missing: Vec<Arc<MissingPage>>,
+    /// The points of the header that no page read lists.
+    unlisted: u64,
+}
+
+/// What is known of the hierarchy of a file.
+#[derive(Debug, Default)]
+enum Hierarchy {
+    /// Nothing: no query has asked, or a page could not be read.
+    #[default]
+    Unknown,
+    /// It cannot be used.
+    Damaged(Fault),
+    /// Its nodes.
+    Known(Arc<Loaded>),
+}
+
+/// A COPC file: the LAZ file it is, its info record, and its hierarchy, which
+/// the first query loads whole and which is kept. Any number of threads use
 /// one file at once.
 #[derive(Debug)]
 pub struct CopcFile {
     las: LasFile,
     info: CopcInfo,
-    tree: Mutex<Tree>,
+    hierarchy: Mutex<Hierarchy>,
+    /// Held by the thread that loads the hierarchy, the others waiting for
+    /// it; `hierarchy` is held only to look at it.
+    loading: Mutex<()>,
     /// How far the box of the header reaches beyond the root cube, when it
     /// does by more than a stored step.
     beyond: Option<f64>,
@@ -55,7 +80,7 @@ pub struct CopcFile {
 }
 
 /// The guard of a mutex, whose data a panic elsewhere cannot have left half
-/// changed: a tree that was being loaded holds what it had checked.
+/// changed: each is changed in one step.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -88,14 +113,6 @@ impl CopcFile {
                     .into(),
             });
         };
-        let tree = Tree::new(
-            info.root_page(),
-            Limits {
-                data: u64::from(las.header().offset_to_point_data()),
-                length: las.source().length(),
-                points: las.point_count(),
-            },
-        );
         let own = las.schema().coordinates();
         let step = [0, 1].map(|axis| own[axis].scale().abs());
         let [xmin, ymin, _, xmax, ymax, _] = las.header().bounds();
@@ -107,13 +124,17 @@ impl CopcFile {
             las,
             info,
             beyond,
-            tree: Mutex::new(tree),
+            hierarchy: Mutex::default(),
+            loading: Mutex::default(),
             misplaced: Mutex::default(),
         })
     }
 
     /// The LAZ file: its header, records, schema, CRS and point count, and
-    /// the selections that [`decode`](Self::decode) takes.
+    /// the selections that [`decode`](Self::decode) takes. Its units are the
+    /// chunks of its chunk table, which give every point whatever the
+    /// hierarchy says: what the planner reads of a local file whose hierarchy
+    /// is damaged (D84).
     pub fn las(&self) -> &LasFile {
         &self.las
     }
@@ -134,113 +155,156 @@ impl CopcFile {
     /// coordinates. Each node says how many points it holds and in how many
     /// bytes (IO-36).
     ///
-    /// The first query reads the root page; a query reads each other page
-    /// whose node it needs, at the depth limit included, unless an earlier
-    /// one did. The pages of one depth are read at once. On a thread of the
-    /// computation pool, a remote file must not be asked (EN-19).
+    /// The first call reads every page of the hierarchy, whatever it asks for,
+    /// and checks it (IO-34, D83): 32 bytes for each node of the file, the
+    /// pages of one depth at once. It is kept, and later calls read nothing. On
+    /// a thread of the computation pool, a remote file must not be asked
+    /// (EN-19).
     ///
     /// # Errors
     ///
     /// A selection prepared for another file; a page that cannot be read,
-    /// which the next call tries again; [`Error::CopcHierarchy`], for a
-    /// hierarchy that contradicts itself or the file, or that, loaded whole,
-    /// does not hold the points the header counts, which every later call
-    /// refuses too.
+    /// after which the next call reads the hierarchy again;
+    /// [`Error::CopcHierarchy`], for a hierarchy that contradicts itself or
+    /// the file, or that does not hold the points the header counts, which
+    /// every later call refuses too.
     pub fn nodes(&self, query: &Query, selected: &Selected) -> Result<Vec<Node>, Error> {
-        let (nodes, missing) = self.select(query, selected, false)?;
-        debug_assert!(missing.is_empty());
-        Ok(nodes)
+        self.las.check(selected)?;
+        Ok(self.select(&*self.load(false)?, query, selected).0)
     }
 
-    /// As [`nodes`](Self::nodes), leaving out the nodes of the pages that
-    /// cannot be read, which it gives: what a run does with
-    /// `--allow-missing`, whose report lists them (IO-17). The points of
-    /// those nodes are not in the answer, nor is their number known. Pages
-    /// that one request was to bring are missing together. Nothing remembers
-    /// them: the next call that needs one asks for it again, with every
-    /// retry, gives it again when it still fails, and gives its nodes when it
-    /// no longer does.
+    /// As [`nodes`](Self::nodes), without the nodes of the pages that cannot
+    /// be read: what a run does with `--allow-missing` (IO-17). Gives the
+    /// pages missing whose nodes the query needs; [`missing`](Self::missing)
+    /// gives all of them, for the report of the run.
+    ///
+    /// The pages are asked for once, with every retry: one that is missing
+    /// stays so for the file, so that every query is answered from the same
+    /// nodes. Pages that one request was to bring are missing together.
+    /// Everything is checked as for [`nodes`](Self::nodes) but the sum of the
+    /// points, which only a whole hierarchy has: a node that a page read
+    /// leaves out cannot be told from those of the missing pages.
     ///
     /// # Errors
     ///
-    /// The root page cannot be read; the run was cancelled; and the faults of
-    /// [`nodes`](Self::nodes).
+    /// The root page cannot be read; the run was cancelled; and those of
+    /// [`nodes`](Self::nodes) but for the other pages.
     pub fn nodes_but_missing(
         &self,
         query: &Query,
         selected: &Selected,
-    ) -> Result<(Vec<Node>, Vec<MissingPage>), Error> {
-        self.select(query, selected, true)
+    ) -> Result<(Vec<Node>, Vec<Arc<MissingPage>>), Error> {
+        self.las.check(selected)?;
+        Ok(self.select(&*self.load(true)?, query, selected))
     }
 
-    /// How far beyond the cubes of their nodes the points read with `selected`
-    /// may lie, along X and Y, but for the rounding of `f64`: a stored step,
-    /// and what the conversion moves them by.
-    fn slack(&self, selected: &Selected) -> [f64; 2] {
-        let own = self.las.schema().coordinates();
-        let read = selected.schema().coordinates();
-        let moved = selected.most_moved();
-        [0, 1].map(|axis| {
-            // Of the coordinates as either scale and offset gives them, which
-            // an offset far from the points makes large.
-            let rounding = if moved[axis] == 0.0 {
-                0.0
-            } else {
-                8.0 * f64::EPSILON * (own[axis].offset().abs() + read[axis].offset().abs())
-            };
-            own[axis].scale().abs() + moved[axis] + rounding
-        })
+    /// The pages that could not be read, by key, and how many points of the
+    /// header are in no page that was: those of the nodes the missing pages
+    /// list, and of any that the others leave out. Nothing before
+    /// [`nodes_but_missing`](Self::nodes_but_missing) loaded the hierarchy, nor
+    /// when it is whole.
+    pub fn missing(&self) -> (Vec<Arc<MissingPage>>, u64) {
+        match &*lock(&self.hierarchy) {
+            Hierarchy::Known(loaded) => (loaded.missing.clone(), loaded.unlisted),
+            _ => (Vec::new(), 0),
+        }
     }
 
+    /// The nodes and the missing pages that a query needs.
     fn select(
         &self,
+        loaded: &Loaded,
         query: &Query,
         selected: &Selected,
-        allow_missing: bool,
-    ) -> Result<(Vec<Node>, Vec<MissingPage>), Error> {
-        self.las.check(selected)?;
+    ) -> (Vec<Node>, Vec<Arc<MissingPage>>) {
         let slack = self.slack(selected);
-        let above = |key: VoxelKey| query.depth.is_none_or(|limit| key.depth <= limit);
         let touched = |key: VoxelKey| {
             query
                 .region
                 .is_none_or(|region| region.touches(self.info.reach(key, slack)))
         };
-        let needed = |key: VoxelKey| above(key) && touched(key);
-        let mut missing: BTreeMap<VoxelKey, MissingPage> = BTreeMap::new();
-        // Each turn loads the pages that the last one named: a pointer leads
+        let above = |key: VoxelKey| query.depth.is_none_or(|limit| key.depth <= limit);
+        let (found, left_out) = loaded.index.select(query.depth, &touched);
+        // Nodes that the depth limit leaves out are not missed; those of a
+        // missing page beside the region are left out as nodes are.
+        let others_left_out = left_out
+            || loaded
+                .missing
+                .iter()
+                .any(|m| above(m.key) && !touched(m.key));
+        let nodes = found
+            .iter()
+            .map(|e| Node {
+                key: e.key,
+                bytes: e.start..e.start + u64::from(e.size),
+                points: e.points,
+                cube: self.info.cube(e.key),
+                slack,
+                others_left_out,
+            })
+            .collect();
+        let missing = loaded.missing.iter();
+        let missing = missing.filter(|m| above(m.key) && touched(m.key));
+        (nodes, missing.cloned().collect())
+    }
+
+    /// The hierarchy, loaded once. One that pages are missing from is loaded
+    /// again for a caller that does not allow it.
+    fn load(&self, allow_missing: bool) -> Result<Arc<Loaded>, Error> {
+        let known = || match &*lock(&self.hierarchy) {
+            Hierarchy::Known(loaded) if allow_missing || loaded.missing.is_empty() => {
+                Some(Ok(Arc::clone(loaded)))
+            }
+            Hierarchy::Damaged(fault) => Some(Err(self.wrong(fault))),
+            _ => None,
+        };
+        if let Some(known) = known() {
+            return known;
+        }
+        let _loading = lock(&self.loading);
+        // Loaded while this thread waited.
+        if let Some(known) = known() {
+            return known;
+        }
+        let (tree, missing) = self.read_pages(allow_missing)?;
+        if let Some(fault) = tree.fault() {
+            let error = self.wrong(fault);
+            *lock(&self.hierarchy) = Hierarchy::Damaged(fault.clone());
+            return Err(error);
+        }
+        let (index, unlisted) = tree.into_index();
+        let loaded = Arc::new(Loaded {
+            index,
+            missing,
+            unlisted,
+        });
+        *lock(&self.hierarchy) = Hierarchy::Known(Arc::clone(&loaded));
+        Ok(loaded)
+    }
+
+    /// Reads the pages of the hierarchy, those of one depth at once, and the
+    /// pages that could not be read, when that is allowed. Stops at a fault,
+    /// which the tree holds.
+    fn read_pages(&self, allow_missing: bool) -> Result<(Tree, Vec<Arc<MissingPage>>), Error> {
+        let mut tree = Tree::new(
+            self.info.root_page(),
+            Limits {
+                data: u64::from(self.las.header().offset_to_point_data()),
+                length: self.las.source().length(),
+                points: self.las.point_count(),
+            },
+        );
+        let mut missing: BTreeMap<VoxelKey, Arc<MissingPage>> = BTreeMap::new();
+        // Each turn reads the pages that the last one named: a pointer leads
         // below its own page, so there are at most as many turns as depths.
-        loop {
-            // Not held while the pages are read: another thread may load the
-            // same ones, which costs nothing for a remote file (IO-11).
-            let pages: Vec<(VoxelKey, Range<u64>)> = {
-                let tree = lock(&self.tree);
-                self.sound(&tree)?;
-                let pages: Vec<_> = tree
-                    .pending()
-                    .filter(|(key, _)| needed(*key) && !missing.contains_key(key))
-                    .collect();
-                if pages.is_empty() {
-                    // Counted first: a list that grows holds three times
-                    // what it ends with.
-                    let found = || tree.nodes().filter(|(key, ..)| needed(*key));
-                    let mut nodes = Vec::with_capacity(found().count());
-                    // Those the depth limit leaves out are not missed.
-                    let others_left_out = query.region.is_some()
-                        && (tree.nodes().any(|(key, ..)| above(key) && !touched(key))
-                            || tree.pending().any(|(key, _)| above(key) && !touched(key)));
-                    nodes.extend(found().map(|(key, bytes, points)| Node {
-                        key,
-                        bytes,
-                        points,
-                        cube: self.info.cube(key),
-                        slack,
-                        others_left_out,
-                    }));
-                    return Ok((nodes, missing.into_values().collect()));
-                }
-                pages
-            };
+        while tree.fault().is_none() {
+            let pages: Vec<(VoxelKey, Range<u64>)> = tree
+                .pending()
+                .filter(|(key, _)| !missing.contains_key(key))
+                .collect();
+            if pages.is_empty() {
+                break;
+            }
             let batch = Batch::new(pages.iter().map(|(_, bytes)| {
                 BatchRead::range(
                     Arc::clone(self.las.source()),
@@ -263,33 +327,45 @@ impl CopcFile {
                             && !matches!(error, Error::Cancelled { .. }) =>
                     {
                         let bytes = range;
-                        missing.insert(key, MissingPage { key, bytes, error });
+                        missing.insert(key, Arc::new(MissingPage { key, bytes, error }));
                     }
                     Err(error) => return Err(error),
                 }
             }
-            let mut tree = lock(&self.tree);
             for (key, bytes) in read {
                 tree.load(key, &bytes);
             }
-            self.sound(&tree)?;
         }
+        Ok((tree, missing.into_values().collect()))
     }
 
-    /// The fault of the hierarchy, as an error of the file.
-    fn sound(&self, tree: &Tree) -> Result<(), Error> {
-        match tree.fault() {
-            None => Ok(()),
-            Some(fault) => Err(self.wrong(fault.at, fault.reason.clone())),
-        }
+    /// How far beyond the cubes of their nodes the points read with `selected`
+    /// may lie, along X and Y, but for the rounding of `f64`: a stored step,
+    /// and what the conversion moves them by.
+    fn slack(&self, selected: &Selected) -> [f64; 2] {
+        let own = self.las.schema().coordinates();
+        let read = selected.schema().coordinates();
+        let moved = selected.most_moved();
+        [0, 1].map(|axis| {
+            // Of the coordinates as either scale and offset gives them, which
+            // an offset far from the points makes large.
+            let rounding = if moved[axis] == 0.0 {
+                0.0
+            } else {
+                8.0 * f64::EPSILON * (own[axis].offset().abs() + read[axis].offset().abs())
+            };
+            own[axis].scale().abs() + moved[axis] + rounding
+        })
     }
 
-    /// A fault of the hierarchy, of a kind that no caller skips.
-    fn wrong(&self, offset: u64, reason: String) -> Error {
+    /// A fault of the hierarchy, as an error of a kind of its own: the planner
+    /// reads a local file as the LAZ file it is, with a warning, refuses a
+    /// remote one (D84), and skips neither (IO-17).
+    fn wrong(&self, fault: &Fault) -> Error {
         Error::CopcHierarchy {
             location: self.las.location().to_string(),
-            offset,
-            reason,
+            offset: fault.at,
+            reason: fault.reason.clone(),
         }
     }
 
@@ -360,9 +436,9 @@ impl CopcFile {
         if let Some(first) = (0..cloud.len()).find(outside) {
             if node.others_left_out {
                 let ([x, y], cube) = (place(first), node.cube);
-                return Err(self.wrong(
-                    node.bytes.start,
-                    format!(
+                return Err(self.wrong(&Fault {
+                    at: node.bytes.start,
+                    reason: format!(
                         "the point {} of the node {} of its COPC hierarchy, at X {x} and Y {y}, \
                          lies outside the cube of the node, X {} to {} and Y {} to {}: the \
                          hierarchy does not say where the points are, and a query of a region \
@@ -374,7 +450,7 @@ impl CopcFile {
                         cube[1],
                         cube[4]
                     ),
-                ));
+                }));
             }
             let points = (first..cloud.len()).filter(outside).count() as u64;
             lock(&self.misplaced).insert(node.key, points);

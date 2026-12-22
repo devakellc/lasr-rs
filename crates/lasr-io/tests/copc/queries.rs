@@ -329,6 +329,9 @@ fn a_cube_that_is_not_that_of_the_nodes_gives_a_warning() {
     // X from 500016 to 500047.99 in a cube from 500000 to 500064.
     assert!(kinds(&moved(0, 0.0)).is_empty());
     assert_eq!(kinds(&moved(0, -17.0)), ["BoundsBeyondCube"]);
+    // Half a stored step beyond the western side, and two.
+    assert!(kinds(&moved(0, 16.005)).is_empty());
+    assert_eq!(kinds(&moved(0, 16.02)), ["BoundsBeyondCube"]);
     assert_eq!(kinds(&moved(1, 5.0)), ["BoundsBeyondCube"]);
     assert_eq!(kinds(&moved(3, -20.0)), ["BoundsBeyondCube"]);
     // This one is not seen by its box: the cube is wider than the points.

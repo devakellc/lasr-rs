@@ -130,7 +130,8 @@ pub enum Error {
     /// it leads to (IO-34): it does not say where the points are, so that how
     /// many a query would miss, and which, cannot be told. It concerns the
     /// file and not one node: it is never a missing unit, whatever a run
-    /// allows (IO-17).
+    /// allows (IO-17). A local file is read as the LAZ file it is instead, with
+    /// a warning, a remote one refused (D84): the planner tells by this kind.
     CopcHierarchy {
         /// The file, as its location prints it (IO-4).
         location: String,

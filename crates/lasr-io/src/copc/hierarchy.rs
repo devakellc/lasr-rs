@@ -1,5 +1,6 @@
-//! The hierarchy of a COPC file: its nodes and the pages that list them,
-//! loaded page by page and checked as they are (IO-34 to IO-36).
+//! The hierarchy of a COPC file: the pages that list its nodes, all loaded and
+//! checked before a node is given ([`Tree`], IO-34, D83), and the nodes,
+//! found by their place in the octree ([`Index`]).
 //!
 //! A page is a run of entries of 32 bytes: a key, a place in the file, a size
 //! and a point count. A count of −1 makes the entry a pointer to another
@@ -8,9 +9,8 @@
 //! used:
 //!
 //! - a key lies in the octree, and an entry of a page lies at or below the
-//!   key of the page. A page that a query leaves out because its cube does not
-//!   touch the region therefore holds nothing for it, unless the file lies
-//!   where nobody looked;
+//!   key of the page, so that a page that cannot be read leaves nothing
+//!   unknown but what lies below its node (IO-17);
 //! - a pointer leads strictly below the page it is in, so pages cannot form a
 //!   cycle and are at most as deep as keys are;
 //! - no two of the nodes and pages seen share a byte of the file. A node or a
@@ -23,7 +23,8 @@
 //!
 //! LASlib, in lasR, checks the last of these and that the pages lie in the
 //! hierarchy record, and drops the hierarchy with a warning when they fail:
-//! the file is then read as an ordinary LAZ file.
+//! the file is then read as an ordinary LAZ file. The planner does so for
+//! local files (D84).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -34,12 +35,12 @@ use crate::las::Unit;
 /// The bytes of an entry of a page.
 pub(crate) const ENTRY: usize = 32;
 
-/// The most bytes of a page, which is read whole: 8,388,608 entries, a file of
-/// 80 thousand million points at 10,000 a node with every node in one page,
-/// as lasR writes them. A larger one is a size that lies, over a file with
-/// holes or behind a server that sends what it is asked for, and asking for
-/// its memory could end the process.
-const MAX_PAGE: u64 = 256 << 20;
+/// The most bytes of the pages of a file, which are all read, each whole:
+/// 8,388,608 entries, a file of 80 thousand million points at 10,000 a node.
+/// More is a size that lies, over a file with holes or behind a server that
+/// sends what it is asked for, and asking for its memory could end the
+/// process.
+const MAX_HIERARCHY: u64 = 256 << 20;
 
 /// The deepest node a key can name: X, Y and Z are 32-bit integers with a
 /// sign, below 2 to the power of the depth.
@@ -184,6 +185,8 @@ pub(super) struct Tree {
     pending: BTreeMap<VoxelKey, Range<u64>>,
     /// The points of the nodes.
     points: u64,
+    /// The bytes of the pages.
+    paged: u64,
     /// The first fault found: the hierarchy cannot be used from then on.
     fault: Option<Fault>,
 }
@@ -198,6 +201,7 @@ impl Tree {
             pages: BTreeSet::new(),
             pending: BTreeMap::new(),
             points: 0,
+            paged: 0,
             fault: None,
         };
         if root.is_empty() {
@@ -217,22 +221,33 @@ impl Tree {
         self.fault.as_ref()
     }
 
+    /// The nodes with points of the pages loaded, and how many points of the
+    /// file they leave out: none when every page was.
+    pub(super) fn into_index(self) -> (Index, u64) {
+        let unlisted = self.limits.points.saturating_sub(self.points);
+        let mut entries = Vec::with_capacity(self.keys.len());
+        drop(self.keys);
+        entries.extend(
+            self.extents
+                .into_iter()
+                .filter(|(_, e)| e.points > 0)
+                .map(|(start, e)| Entry {
+                    key: e.key,
+                    start,
+                    // Sizes of nodes are read from 32 bits.
+                    size: (e.end - start) as u32,
+                    points: e.points,
+                }),
+        );
+        (Index::new(entries), unlisted)
+    }
+
     /// The pages not loaded, by key, with their bytes.
     pub(super) fn pending(&self) -> impl Iterator<Item = (VoxelKey, Range<u64>)> {
         self.pending.iter().map(|(k, r)| (*k, r.clone()))
     }
 
-    /// The nodes with points of the pages loaded, in the order of the file:
-    /// key, bytes, points.
-    pub(super) fn nodes(&self) -> impl Iterator<Item = (VoxelKey, Range<u64>, u32)> {
-        self.extents
-            .iter()
-            .filter(|(_, e)| e.points > 0)
-            .map(|(&start, e)| (e.key, start..e.end, e.points))
-    }
-
-    /// Takes in the page of `key` from its bytes. One that another thread
-    /// brought first is left alone.
+    /// Takes in the page of `key` from its bytes.
     pub(super) fn load(&mut self, key: VoxelKey, bytes: &[u8]) {
         if self.fault.is_some() {
             return;
@@ -336,10 +351,12 @@ impl Tree {
                  whole number of entries of {ENTRY}"
             ));
         }
-        if size > MAX_PAGE {
+        self.paged = self.paged.saturating_add(size);
+        if self.paged > MAX_HIERARCHY {
             return Err(format!(
-                "the page of the node {key} of its COPC hierarchy is {size} bytes long, more \
-                 than the {MAX_PAGE} that are read"
+                "the pages of its COPC hierarchy take {} bytes up to that of the node {key}, \
+                 more than the {MAX_HIERARCHY} that are read",
+                self.paged
             ));
         }
         if !self.pages.insert(key) {
@@ -416,6 +433,128 @@ impl Tree {
     }
 }
 
+/// A node with points, as the index keeps it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Entry {
+    pub(super) key: VoxelKey,
+    pub(super) start: u64,
+    pub(super) size: u32,
+    pub(super) points: u32,
+}
+
+/// The bits of a place: three for each depth below the root.
+const PLACE: u32 = 3 * MAX_DEPTH as u32;
+
+impl VoxelKey {
+    /// The place of the first corner of a node among those of the deepest
+    /// level, in an order in which the nodes below a node follow each other.
+    fn place(self) -> u128 {
+        let mut place = 0u128;
+        for bit in (0..self.depth).rev() {
+            let child = (self.x >> bit & 1) << 2 | (self.y >> bit & 1) << 1 | (self.z >> bit & 1);
+            place = place << 3 | u128::from(child);
+        }
+        place << (PLACE - 3 * self.depth)
+    }
+
+    /// The child `i` of a node, in the order of [`place`](Self::place).
+    fn child(self, i: u32) -> Self {
+        Self {
+            depth: self.depth + 1,
+            x: self.x << 1 | i >> 2,
+            y: self.y << 1 | (i >> 1 & 1),
+            z: self.z << 1 | (i & 1),
+        }
+    }
+}
+
+/// The nodes with points of a hierarchy, in the order of their places, each
+/// before those below it: the nodes below any node are a run of them, whether
+/// their parents are listed or not (V113), so that a query looks only where
+/// its region is.
+#[derive(Debug)]
+pub(super) struct Index {
+    entries: Vec<Entry>,
+}
+
+/// A run of nodes this short is looked at one by one.
+const FEW: usize = 8;
+
+impl Index {
+    fn new(mut entries: Vec<Entry>) -> Self {
+        entries.sort_by_cached_key(|e| (e.key.place(), e.key.depth));
+        Self { entries }
+    }
+
+    /// The nodes at or above the depth `limit` for which `touched` holds, in
+    /// the order of the file, and whether one at such a depth is left out.
+    /// `touched` holds for every node above one for which it holds.
+    pub(super) fn select(
+        &self,
+        limit: Option<u32>,
+        touched: &dyn Fn(VoxelKey) -> bool,
+    ) -> (Vec<Entry>, bool) {
+        let mut search = Search {
+            limit: limit.unwrap_or(u32::MAX),
+            touched,
+            found: Vec::new(),
+            left_out: false,
+        };
+        search.below(VoxelKey::ROOT, &self.entries);
+        let Search {
+            mut found,
+            left_out,
+            ..
+        } = search;
+        found.sort_unstable_by_key(|e| e.start);
+        (found, left_out)
+    }
+}
+
+/// A search of an [`Index`].
+struct Search<'a> {
+    limit: u32,
+    touched: &'a dyn Fn(VoxelKey) -> bool,
+    found: Vec<Entry>,
+    left_out: bool,
+}
+
+impl Search<'_> {
+    /// Looks at `run`, the nodes at and below `key`, which is not below the
+    /// limit.
+    fn below(&mut self, key: VoxelKey, mut run: &[Entry]) {
+        if run.len() <= FEW {
+            for e in run.iter().filter(|e| e.key.depth <= self.limit) {
+                if (self.touched)(e.key) {
+                    self.found.push(*e);
+                } else {
+                    self.left_out = true;
+                }
+            }
+            return;
+        }
+        if !(self.touched)(key) {
+            self.left_out |= run.iter().any(|e| e.key.depth <= self.limit);
+            return;
+        }
+        if run[0].key == key {
+            self.found.push(run[0]);
+            run = &run[1..];
+        }
+        if key.depth >= self.limit {
+            return;
+        }
+        // At the deepest level a node has one entry, a run of few.
+        for i in 0..8 {
+            let child = key.child(i);
+            let end = child.place() + (1 << (PLACE - 3 * child.depth));
+            let (own, rest) = run.split_at(run.partition_point(|e| e.key.place() < end));
+            self.below(child, own);
+            run = rest;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -475,15 +614,21 @@ mod tests {
             entry([2, 0, 1, 0], 2500, 500, 10),
         ]);
         assert_eq!(tree.fault(), None);
-        let nodes: Vec<_> = tree.nodes().collect();
+        let (index, unlisted) = tree.into_index();
+        let (nodes, left_out) = index.select(None, &|_| true);
+        let nodes: Vec<_> = nodes
+            .iter()
+            .map(|e| (e.key, e.start, e.size, e.points))
+            .collect();
         assert_eq!(
             nodes,
             [
-                (key(0, 0, 0, 0), 2000..2500, 50),
-                (key(2, 0, 1, 0), 2500..3000, 10),
-                (key(1, 1, 0, 0), 3000..3500, 40),
+                (key(0, 0, 0, 0), 2000, 500, 50),
+                (key(2, 0, 1, 0), 2500, 500, 10),
+                (key(1, 1, 0, 0), 3000, 500, 40),
             ]
         );
+        assert_eq!((unlisted, left_out), (0, false));
     }
 
     /// One entry that lies, for each thing an entry can lie about: the fault
@@ -561,21 +706,114 @@ mod tests {
         }
     }
 
-    /// A page is read whole, so its size is bounded, whatever the length of
-    /// the file: the size alone is looked at.
+    /// Every page is read, each whole, so their size is bounded, whatever the
+    /// length of the file, before they are asked for.
     #[test]
-    fn a_page_is_at_most_256_mib() {
+    fn the_pages_take_at_most_256_mib() {
         let limits = Limits {
             data: 1000,
             length: Some(1 << 40),
             points: 100,
         };
         let root = |size| Tree::new(10_000..10_000 + size, limits);
-        assert_eq!(root(MAX_PAGE).fault(), None);
-        let tree = root(MAX_PAGE + 32);
+        assert_eq!(root(MAX_HIERARCHY).fault(), None);
+        let tree = root(MAX_HIERARCHY + 32);
         let reason = &tree.fault().unwrap().reason;
         assert!(reason.contains("more than the 268435456"), "{reason}");
         assert_eq!(tree.pending().count(), 0, "a page that would be read");
+        // The root page and two more, together.
+        let half = MAX_HIERARCHY / 2;
+        for (size, refused) in [(half - 64, false), (half - 32, true)] {
+            let mut tree = root(64);
+            let page = |x: i32, at: u64, size: u64| entry([1, x, 0, 0], at, size as i32, -1);
+            let pages = [page(0, 1 << 30, half), page(1, 1 << 32, size)].concat();
+            tree.load(VoxelKey::ROOT, &pages);
+            let reason = tree.fault().map(|f| f.reason.clone()).unwrap_or_default();
+            assert_eq!(
+                reason.contains("up to that of the node 1-1-0-0"),
+                refused,
+                "{reason}"
+            );
+        }
+    }
+
+    /// The search gives what looking at every node gives, for boxes and limits
+    /// on octrees with nodes missing anywhere, their parents among them.
+    #[test]
+    fn a_search_gives_what_looking_at_every_node_gives() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = |below: u32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % u64::from(below)) as u32
+        };
+        let (mut some, mut none_left) = (0, 0);
+        for round in 0..300 {
+            let mut keys = BTreeSet::new();
+            let deepest = [2, 4, 8, 31][round % 4];
+            for _ in 0..next(400) {
+                let depth = next(deepest + 1);
+                // Crowded to the first corner, and to the last.
+                let mut place = || {
+                    let v = next(1 << depth.min(3));
+                    if round % 3 == 0 {
+                        (((1u64 << depth) - 1) as u32) - v
+                    } else {
+                        v
+                    }
+                };
+                keys.insert(key(depth, place(), place(), place()));
+            }
+            let entries: Vec<Entry> = keys
+                .iter()
+                .map(|&key| Entry {
+                    key,
+                    start: u64::from(next(1 << 30)),
+                    size: 1,
+                    points: 1,
+                })
+                .collect();
+            let index = Index::new(entries.clone());
+            for _ in 0..20 {
+                // A box in the unit square, in 2 to the power of -31.
+                let mut side = || {
+                    let (a, b) = (u64::from(next(1 << 31)), u64::from(next(1 << 31)));
+                    if next(4) == 0 {
+                        (0, 1 << (3 + b % 28))
+                    } else {
+                        (a.min(b), a.max(b))
+                    }
+                };
+                let (x, y) = (side(), side());
+                let touched = |k: VoxelKey| {
+                    let up = 31 - k.depth;
+                    let on = |v: u32, (low, high): (u64, u64)| {
+                        u64::from(v) << up <= high && (u64::from(v) + 1) << up >= low
+                    };
+                    on(k.x, x) && on(k.y, y)
+                };
+                let limit = (next(2) == 0).then(|| next(deepest + 1));
+                let above = |e: &&Entry| limit.is_none_or(|l| e.key.depth <= l);
+                let mut expected: Vec<Entry> = entries
+                    .iter()
+                    .filter(above)
+                    .filter(|e| touched(e.key))
+                    .copied()
+                    .collect();
+                expected.sort_by_key(|e| e.start);
+                let left_out = entries.iter().filter(above).any(|e| !touched(e.key));
+                let (mut found, left) = index.select(limit, &touched);
+                assert!(found.is_sorted_by_key(|e| e.start));
+                // Two that start at the same byte come in either order.
+                found.sort_by_key(|e| (e.start, e.key));
+                expected.sort_by_key(|e| (e.start, e.key));
+                assert_eq!((found, left), (expected, left_out));
+                some += usize::from(left);
+                none_left += usize::from(!left);
+            }
+        }
+        assert!(some > 1000 && none_left > 100, "{some} {none_left}");
     }
 
     #[test]
@@ -644,7 +882,8 @@ mod tests {
         twice.load(below, &page);
         twice.load(below, &page);
         assert_eq!(twice.fault(), None);
-        assert_eq!(twice.nodes().count(), 2);
+        let (index, unlisted) = twice.into_index();
+        assert_eq!((index.entries.len(), unlisted), (2, 0));
         // Two pages of one node, in one page and in two, whichever is
         // loaded first.
         let mut both = tree(&[

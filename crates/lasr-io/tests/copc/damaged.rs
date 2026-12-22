@@ -7,7 +7,9 @@ use lasr_io::las::{LasFile, Selection};
 use lasr_io::{Error, WarningKind};
 use serde_json::Value;
 
-use super::{Listing, Points, bytes, golden, keys, made, open, open_bytes, rectangle, within};
+use super::{
+    Listing, Points, bytes, down_to, golden, keys, made, open, open_bytes, rectangle, within,
+};
 
 /// What a tool answered to the queries of a damaged file: a count, or an
 /// error.
@@ -74,48 +76,61 @@ fn nodes_whose_parent_is_not_listed_are_read() {
     assert_eq!(answers("parent-left-out", "pdal")[..2], [Ok(93), Ok(40)]);
 }
 
-/// A node that the hierarchy gives no points: refused, where lasR drops the
-/// hierarchy, reads the file whole and refuses a depth limit (V115), and PDAL
-/// reads one point fewer.
+/// A node that the hierarchy gives no points: whatever is asked, the points of
+/// the whole hierarchy are counted first (D83), and the file is refused. lasR
+/// counts them too, drops the hierarchy, reads the file whole and refuses a
+/// depth limit (V115); PDAL reads fewer points. In the second file the page
+/// that lacks the node is the root page, and the query needs no other.
 #[test]
 fn a_hierarchy_that_leaves_a_node_out_is_refused() {
-    let file = open(&made("damaged/node-left-out"));
-    // The west needs one page of two, and nothing shows yet that the other
-    // lacks a node; its own points are all there.
-    let nodes = file.list(&west()).unwrap();
-    let points = Points::read(&file, &nodes, west().region);
-    assert_eq!(points.sorted_records(), sound(west()));
-    let e = refused(&file, &Query::default());
-    assert!(
-        e.contains("hold 99 points, and its header counts 100"),
-        "{e}"
-    );
-    let lasr = answers("node-left-out", "lasr");
-    assert_eq!((&lasr[0], &lasr[2]), (&Ok(100), &Ok(47)));
-    assert!(lasr[1].as_ref().unwrap_err().contains("depth limit"));
-    assert_eq!(answers("node-left-out", "pdal")[0], Ok(99));
-}
-
-/// The same of a node in the root page, for a query that needs no other page:
-/// nothing that it loads shows that a node is missing. lasR, which counts the
-/// whole hierarchy first, gives the 15 points, PDAL 14 (V118).
-#[test]
-fn a_node_left_out_of_a_page_that_a_query_loads() {
-    let query = within(rectangle([400_000.0, 3_000_000.0, 400_009.0, 3_000_009.0]));
-    assert_eq!(sound(query).len(), 15);
-    assert_eq!(answers("node-left-out-of-a-page", "lasr")[3], Ok(15));
+    let corner = within(rectangle([400_000.0, 3_000_000.0, 400_009.0, 3_000_009.0]));
+    for (name, held) in [("node-left-out", 99), ("node-left-out-of-a-page", 98)] {
+        for query in [Query::default(), west(), down_to(0), corner] {
+            let e = refused(&open(&made(&format!("damaged/{name}"))), &query);
+            let what = format!("hold {held} points, and its header counts 100");
+            assert!(e.contains(&what), "{e}");
+        }
+        let lasr = answers(name, "lasr");
+        assert_eq!((&lasr[0], &lasr[2], &lasr[3]), (&Ok(100), &Ok(47), &Ok(15)));
+        assert!(lasr[1].as_ref().unwrap_err().contains("depth limit"));
+        assert_eq!(answers(name, "pdal")[0], Ok(held));
+    }
+    assert_eq!(sound(corner).len(), 15);
     assert_eq!(answers("node-left-out-of-a-page", "pdal")[2], Ok(14));
-    let path = made("damaged/node-left-out-of-a-page");
-    let e = refused(&open(&path), &Query::default());
-    assert!(e.contains("hold 98 points"), "{e}");
-    // OQ-60: what the owner decides goes here.
-    let file = open(&path);
-    let nodes = file.list(&query).unwrap();
-    assert_eq!(Points::read(&file, &nodes, query.region).len(), 14);
+    // The LAZ file it is gives every point, which is what the planner reads of
+    // a local one (D84).
+    let file = open(&made("damaged/node-left-out"));
+    let cloud = file
+        .las()
+        .read(0..100, &file.las().select(&Selection::all()))
+        .unwrap();
+    let points = Points::of(vec![cloud], None);
+    assert_eq!(points.sorted_records(), sound(Query::default()));
 }
 
-/// A page that lists a node of another place: refused by who loads it. A
-/// query that does not would miss that node.
+/// Each of the 149 nodes of the file of five depths left out in turn, and the
+/// smallest query there is: refused each time.
+#[test]
+fn any_node_left_out_is_seen_by_any_query() {
+    let data = bytes(&made("pages"));
+    let nodes = open(&made("pages")).list(&Query::default()).unwrap();
+    assert_eq!(nodes.len(), 149);
+    for node in &nodes {
+        let start = node.bytes().start.to_le_bytes();
+        let at = data.windows(8).rposition(|w| w == start).unwrap();
+        let mut data = data.clone();
+        data[at..at + 16].fill(0);
+        let e = open_bytes(data).unwrap().list(&down_to(0)).unwrap_err();
+        assert!(
+            matches!(e, Error::CopcHierarchy { .. }),
+            "{}: {e}",
+            node.key()
+        );
+    }
+}
+
+/// A page that lists a node of another place: refused, though the points add
+/// up. lasR takes it, PDAL reads a point fewer.
 #[test]
 fn a_page_that_lists_a_foreign_node_is_refused() {
     let e = refused(&open(&made("damaged/foreign-node")), &Query::default());

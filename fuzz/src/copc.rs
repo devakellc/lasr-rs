@@ -6,12 +6,12 @@
 //! The property is that nothing panics, hangs or allocates out of proportion
 //! to the input, and that what the reader gives holds together: the nodes lie
 //! in the file one after the other, share no byte, and hold the points of the
-//! header; a depth limit and a region select from them, the same ones whether
-//! the pages were loaded before or not; a point that lies in a region, in the
-//! coordinates of the file or in coarser ones (DM-14), is in a node that the
-//! region selects, unless it lies outside the cube of its node, which the
-//! reader says then and only then: by the arithmetic of this body, not by
-//! what the reader says of itself; every message names the file.
+//! header; a depth limit and a region select from them; a point that lies in
+//! a region, in the coordinates of the file or in coarser ones (DM-14), is in
+//! a node that the region selects, unless it lies outside the cube of its
+//! node, which the reader says then and only then, by the arithmetic of this
+//! body; a hierarchy that is refused is refused whatever is asked first; every
+//! message names the file.
 //!
 //! What a chunk of LAZ decodes to is for the target `laz_read` (`laz.rs`),
 //! whose budget of a read this one takes: only nodes of at most [`BATCH`]
@@ -41,9 +41,10 @@ const DECODED: usize = 4;
 
 /// Of loading the hierarchy and listing the nodes of a query: the pages, and
 /// for each node its place, its key and what the caller gets of it. The most
-/// measured is 6.1 a byte, for nodes of one byte of points beside their
-/// entries of 32 (`fuzz/seeds/budget_copc_nodes.laz`), and 5.8 for pages of
-/// one entry; of files of less than 10,000 bytes, 7,056 bytes.
+/// measured is 5.8 a byte, for pages of one entry each
+/// (`fuzz/seeds/budget_copc_pages.laz`), and 5.1 for nodes of one byte of
+/// points beside their entries of 32 (`budget_copc_nodes.laz`); of files of
+/// less than 10,000 bytes, 7,696 bytes.
 const NODES: Budget = Budget::new(10).with_fixed(16 << 10);
 
 /// Opens `data` as a COPC file, lists its nodes under queries, and decodes
@@ -85,10 +86,6 @@ fn nodes(
         check_error(e, size, meter);
     }
     nodes
-}
-
-fn keys(nodes: &[Node]) -> Vec<String> {
-    nodes.iter().map(|n| n.key().to_string()).collect()
 }
 
 /// The regions asked for, made from the cube: what lies east of its middle,
@@ -164,21 +161,20 @@ fn walk(
     let all = match nodes(file, Query::default(), &own, size, meter) {
         Ok(all) => all,
         Err(first) => {
-            // The bytes do not change, so neither does the answer; and a
-            // query that sees the fault is refused, one that does not may
-            // answer, neither may do worse.
+            // The bytes do not change, so neither does the answer.
             let again = nodes(file, Query::default(), &own, size, meter);
             let again = again.expect_err("a hierarchy refused, then read");
             assert_eq!(first.to_string(), again.to_string());
+            // And whatever is asked first.
             if let Some(fresh) = open(data, source, meter) {
                 let own = select(fresh.las(), None, size, meter);
-                for region in regions(&fresh) {
-                    let query = Query {
-                        region: Some(region),
-                        depth: Some(1),
-                    };
-                    let _ = nodes(&fresh, query, &own, size, meter);
-                }
+                let query = Query {
+                    region: regions(&fresh).pop(),
+                    depth: Some(0),
+                };
+                let e = nodes(&fresh, query, &own, size, meter);
+                let e = e.expect_err("a hierarchy refused, but for a small query");
+                assert_eq!(first.to_string(), e.to_string());
             }
             return false;
         }
@@ -253,12 +249,6 @@ fn walk(
             depth: None,
         };
         let some = nodes(file, query, &own, size, meter).expect("a hierarchy that was read");
-        // From a file that loads its pages for this query first.
-        let fresh = open(data, source, meter).expect("a file that opened");
-        let selected = select(fresh.las(), None, size, meter);
-        let first =
-            nodes(&fresh, query, &selected, size, meter).expect("a hierarchy that was read");
-        assert_eq!(keys(&some), keys(&first), "the nodes of a region");
         assert!(some.iter().all(|k| all.iter().any(|n| n.key() == k.key())));
         let holds = |chosen: &[Node], coarse: bool| {
             let chosen: BTreeSet<_> = chosen.iter().map(Node::key).collect();

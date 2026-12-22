@@ -91,17 +91,20 @@ fn open_bytes(bytes: Vec<u8>) -> Result<CopcFile, Error> {
     CopcFile::open(Arc::new(MemorySource::new(location, bytes)))
 }
 
+/// The nodes of a query and the pages it misses.
+type Partial = (Vec<Node>, Vec<Arc<MissingPage>>);
+
 /// The nodes of a query for reading in the file's own scale, every attribute.
 trait Listing {
     fn list(&self, query: &Query) -> Result<Vec<Node>, Error>;
-    fn list_but_missing(&self, query: &Query) -> Result<(Vec<Node>, Vec<MissingPage>), Error>;
+    fn list_but_missing(&self, query: &Query) -> Result<Partial, Error>;
 }
 
 impl Listing for CopcFile {
     fn list(&self, query: &Query) -> Result<Vec<Node>, Error> {
         self.nodes(query, &self.las().select(&Selection::all()))
     }
-    fn list_but_missing(&self, query: &Query) -> Result<(Vec<Node>, Vec<MissingPage>), Error> {
+    fn list_but_missing(&self, query: &Query) -> Result<Partial, Error> {
         self.nodes_but_missing(query, &self.las().select(&Selection::all()))
     }
 }
