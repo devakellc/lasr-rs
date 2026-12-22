@@ -190,6 +190,15 @@ pub enum WarningKind {
         /// The scale and offset they are read into, the same way.
         to: [[u64; 2]; 3],
     },
+    /// Nodes of a COPC file hold points outside their cubes. Every point asked
+    /// for was read, since no region was asked for; a query of a region is
+    /// refused (IO-34).
+    PointsOutsideNodes {
+        /// The points.
+        points: u64,
+        /// The nodes that hold them.
+        nodes: u64,
+    },
     /// More warnings of one kind than [`MAX_WARNINGS_PER_KIND`] at once: how
     /// many more of that kind were not kept.
     Omitted {
@@ -220,6 +229,7 @@ impl WarningKind {
             Self::ChunksBeyondCount { .. } => "ChunksBeyondCount",
             Self::PointDataUncounted { .. } => "PointDataUncounted",
             Self::CoordinatesRounded { .. } => "CoordinatesRounded",
+            Self::PointsOutsideNodes { .. } => "PointsOutsideNodes",
             Self::Omitted { .. } => "Omitted",
         }
     }
@@ -407,6 +417,11 @@ impl fmt::Display for Warning {
                 }
                 write!(f, "; each is rounded to the nearest, halves away from zero")
             }
+            WarningKind::PointsOutsideNodes { points, nodes } => write!(
+                f,
+                "{points} points of {nodes} nodes of its COPC hierarchy lie outside the cubes of \
+                 their nodes: they are read, and a query of a region of the file is refused"
+            ),
             WarningKind::Omitted { kind, count } => {
                 write!(f, "{count} more warnings of the kind {kind} are not given")
             }
