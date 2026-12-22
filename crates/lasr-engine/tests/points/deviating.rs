@@ -306,3 +306,66 @@ fn large_fixtures_deviating_fields() {
     assert_eq!(results[0]["npoints"], 1_745);
     assert_eq!(results[0]["metrics"]["count"], serde_json::json!([1745.0]));
 }
+
+/// V157 and V158: infinities and values that are not numbers in an attribute
+/// stored as `f32`, `t9_raw` of `extrabytes/all_types.las`. The numbers of
+/// lasR are those of the same file run in the reference image.
+#[test]
+fn infinities_and_values_that_are_not_numbers_in_32_bits() {
+    use lasr_algo::{Mask, MetricSet, Sample, StageFilter};
+    use lasr_io::{Location, MemorySource};
+
+    // Records of 136 bytes, `t9_raw` at byte 90 of each.
+    let open = |values: &[f32]| -> PointCloud {
+        let path = golden::path("tests/data/synthetic/extrabytes/all_types.las");
+        let mut bytes = std::fs::read(path).unwrap();
+        let start = u32::from_le_bytes(bytes[96..100].try_into().unwrap()) as usize;
+        for (i, v) in values.iter().enumerate() {
+            let at = start + i * 136 + 90;
+            bytes[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        let location = Location::Local("changed.las".into());
+        let file = LasFile::open(Arc::new(MemorySource::new(location, bytes))).unwrap();
+        let selected = file.select(&Selection::all());
+        file.read(0..file.point_count(), &selected).unwrap()
+    };
+    let count = |cloud: &PointCloud, condition: &str| {
+        let filter = StageFilter::parse(&[condition]).unwrap();
+        filter.evaluate(cloud).count()
+    };
+
+    let cloud = open(&[f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY]);
+    // lasR: 0, 0, 2 and 1.
+    for (condition, expected) in [
+        ("t9_raw == Inf", 2),
+        ("t9_raw == -Inf", 1),
+        ("t9_raw > 3.4e38", 2),
+        ("t9_raw < -3.4e38", 1),
+    ] {
+        assert_eq!(count(&cloud, condition), expected, "{condition}");
+    }
+    // lasR: the largest and the smallest `f32`, and their sum.
+    let set = MetricSet::parse(&["t9_raw_max", "t9_raw_min", "t9_raw_sum"]).unwrap();
+    let found = set.evaluate(&cloud, &Mask::all(cloud.len()), &mut Sample::new());
+    assert_eq!(found[..2], [Some(f32::INFINITY), Some(f32::NEG_INFINITY)]);
+    assert!(found[2].unwrap().is_nan());
+    // FX-12: neither is a number of JSON.
+    for value in found {
+        assert!(serde_json::json!(f64::from(value.unwrap())).is_null());
+    }
+
+    let (whole, cloud) = (open(&[]), open(&[f32::NAN; 10]));
+    // With the ten points, and without a number in them: lasR keeps 54, 56
+    // and 100 points of the second.
+    for (condition, before, after) in [
+        ("t9_raw > 122426.75", 50, 44),
+        ("t9_raw < 122426.75", 50, 46),
+        ("t9_raw != 0", 99, 90),
+        ("t9_raw %out% 1 2", 100, 90),
+        ("t9_raw %between% -1e30 1e30", 100, 90),
+        ("t9_raw %outside% -1e30 1e30", 0, 0),
+    ] {
+        assert_eq!(count(&whole, condition), before, "{condition}");
+        assert_eq!(count(&cloud, condition), after, "{condition}");
+    }
+}
