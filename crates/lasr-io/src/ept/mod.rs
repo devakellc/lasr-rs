@@ -4,8 +4,8 @@
 //! [`EptDataset::open`] reads `ept.json` and the first hierarchy files, and
 //! opens one probe tile, whose header gives the schema, the scales and the
 //! offsets of the dataset (IO-38). [`EptDataset::nodes`] selects the nodes of
-//! a region, reading the hierarchy as far as the region reaches (IO-39);
-//! [`EptDataset::tiles`] fetches their tiles, each whole; and an [`EptTile`]
+//! a region, reading the hierarchy of a remote dataset as far as the region
+//! reaches and that of a local one whole (IO-39); [`EptDataset::tiles`] fetches their tiles, each whole; and an [`EptTile`]
 //! reads its points as a LAZ file does, in the scales and offsets of the
 //! dataset (IO-40).
 //!
