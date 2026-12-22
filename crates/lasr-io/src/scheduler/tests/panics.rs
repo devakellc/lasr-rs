@@ -234,24 +234,25 @@ impl Case {
             (state.workers, state.idle) == (0, 0)
         });
         assert!(!cleaned || rig.scheduler.waiting() == 0);
-        // Each request that the server saw is counted; one that a worker had
-        // in its hands is counted too, and refused by the client.
         let total = rig.scheduler.counts().total;
         let counted = total.points.requests + total.metadata.requests;
-        assert!(
-            (seen as u64..=seen as u64 + 1).contains(&counted),
-            "{total:?}"
-        );
+        assert_eq!(counted, seen as u64, "{total:?}");
         let state = format!("{:?}", rig.scheduler);
         assert!(state.contains(message), "{state}");
     }
 }
 
-/// The error of a read that a panic of the scheduler stopped: final, not
-/// "cancelled", with the panic's message and what was read.
+/// The error of a read that a panic of the scheduler stopped: one that ended
+/// the run, not a failure of the object nor "cancelled", with the panic's
+/// message and what was read.
 #[track_caller]
 fn assert_internal(error: &Error, message: &str) {
-    assert_eq!(error.failure(), Some(Failure::Final), "{error}");
+    assert!(
+        matches!(error, Error::SchedulerPanicked { .. }),
+        "{error:?}"
+    );
+    assert!(error.ended_run());
+    assert_eq!(error.failure(), None);
     let text = error.to_string();
     let expected =
         format!("internal error: the I/O scheduler panicked, which cancelled the run: {message}");
@@ -311,7 +312,7 @@ fn at_the_end_of_an_attempt() {
 }
 
 /// A worker that takes a job and looks whether another must watch the
-/// clock: the job in its hands is not made, or fails at once.
+/// clock: no attempt is made of the job.
 #[test]
 fn when_a_worker_takes_a_job() {
     for kind in [ReadKind::Points, ReadKind::Metadata] {
@@ -457,9 +458,117 @@ fn when_the_scheduler_is_dropped() {
     }
 }
 
-/// What every change of the state goes through, for those that call neither
-/// the rule nor the clock: the count of a request sent and of a unit fetched
-/// again. The panic that is reported is the first, and one after a cancel
+/// The clock that a test moves, `Listener::tick`, on the thread that moves
+/// it.
+#[test]
+fn when_the_clock_moves() {
+    let case = Case::with_reads();
+    case.arm(CALLER);
+    case.rig.clock.advance(SECOND);
+    assert!(case.trap.lock().unwrap().is_none());
+    case.assert_ended(MESSAGE);
+}
+
+/// A panic after requests were started and before a worker took them, here
+/// on the thread that hands them over: they are given back, and nothing
+/// stays in flight or reserved.
+#[test]
+fn requests_that_no_worker_took_are_given_back() {
+    let mut case = Case::new();
+    let scheduler = Arc::clone(&case.rig.scheduler);
+    case.arm(Trap {
+        call: "has_waited",
+        ..CALLER
+    });
+    let source = case.rig.source("/started");
+    let batch = Batch::new([BatchRead::range(source, 0..100, ReadKind::Points)]);
+    assert!(case.trap.lock().unwrap().is_none());
+    case.waiting
+        .push(background(move || batch.map(|(_, read)| read).collect()));
+    {
+        let state = scheduler.shared.lock();
+        assert_eq!(state.core.in_flight(), 0);
+        assert!(state.handoff.is_empty());
+        assert_eq!(state.reserved, 0);
+    }
+    case.assert_ended(MESSAGE);
+}
+
+/// One batch read through two schedulers, of which either panics: every
+/// read not given ends with the panic's error.
+#[test]
+fn in_one_of_two_schedulers_of_a_batch() {
+    for panicking in [0, 1] {
+        let cases = [Case::with_reads(), Case::with_reads()];
+        let batch = Batch::new(cases.iter().map(|case| {
+            case.rig.server.faults("/shared", [Fault::Stall]);
+            BatchRead::whole(case.rig.source("/shared"), ReadKind::Points)
+        }));
+        let shared = &cases[panicking].rig.scheduler.shared;
+        assert_eq!(shared.locked(|_| -> u8 { panic!("{MESSAGE}") }), None);
+        let reads = within(&background(move || batch.collect::<Vec<_>>()));
+        assert_eq!(reads.len(), 2);
+        for (_, read) in reads {
+            assert_internal(&read.unwrap_err(), MESSAGE);
+        }
+    }
+}
+
+/// A panic of the client as it is shut down, the last step of a cancel and
+/// of the guard: it goes no further, also in a reader that unwinds, and the
+/// workers that sleep are woken all the same.
+#[test]
+fn when_the_client_is_shut_down() {
+    for guard in [false, true] {
+        let case = Case::new();
+        case.rig.server.put("/read", pattern(100, 0));
+        let read = within(&case.read("/read", ReadKind::Points));
+        assert!(read.iter().all(Result::is_ok));
+        case.asleep(0, 1);
+        let shared = Arc::clone(&case.rig.scheduler.shared);
+        assert_eq!(shared.lock().workers, 1);
+        shared.shutdown_panics.store(true, Ordering::Relaxed);
+        if guard {
+            let scheduler = Arc::clone(&case.rig.scheduler);
+            case.arm(CALLER);
+            let reader = thread::spawn(move || {
+                /// Drops reads, as `Pending` does.
+                struct Reads(Arc<Scheduler>);
+                impl Drop for Reads {
+                    fn drop(&mut self) {
+                        self.0.abandon(&BatchState::default());
+                    }
+                }
+                let _reads = Reads(scheduler);
+                panic!("a panic of the reader");
+            });
+            let payload = reader.join().unwrap_err();
+            assert_eq!(panic_message(payload.as_ref()), "a panic of the reader");
+            assert!(case.trap.lock().unwrap().is_none());
+        } else {
+            case.rig.scheduler.cancel();
+        }
+        wait_for("the workers to end", || shared.lock().workers == 0);
+    }
+}
+
+/// A long message is cut, between characters: each read that waits gets a
+/// copy.
+#[test]
+fn a_long_message_is_cut() {
+    let case = Case::with_reads();
+    let long = "é".repeat(5000);
+    let shared = &case.rig.scheduler.shared;
+    assert_eq!(shared.locked(|_| -> u8 { panic!("{long}") }), None);
+    let error = within(&case.waiting[0]).remove(0).unwrap_err();
+    let cut = format!("{}…", "é".repeat(300));
+    assert!(error.to_string().ends_with(&format!(": {cut}")));
+    // One of just that length is not.
+    assert_eq!(panic_message(&"é".repeat(300)), "é".repeat(300));
+    assert_eq!(panic_message(&1), "no message");
+}
+
+/// What every change of the state goes through (`guard`). The panic that is reported is the first, and one after a cancel
 /// changes nothing.
 #[test]
 fn in_any_change_of_the_state() {

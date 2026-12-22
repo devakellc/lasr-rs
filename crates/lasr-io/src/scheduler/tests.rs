@@ -1126,7 +1126,7 @@ fn without_a_thread_the_reads_that_wait_fail() {
     wait_for("two reads queued", || rig.scheduler.waiting() == 2);
     let refusal = std::io::Error::other("no more threads");
     let shared = &rig.scheduler.shared;
-    shared.no_worker(&mut shared.lock(), &refusal);
+    shared.locked(|state| shared.no_worker(state, &refusal));
     for read in within(&queued) {
         let error = read.unwrap_err();
         assert_eq!(error.failure(), Some(Failure::Final), "{error}");
