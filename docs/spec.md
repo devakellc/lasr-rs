@@ -132,6 +132,11 @@ a default that a later step must confirm with evidence; the step is named.
 | D72 | A VPC feature that counts 0 points | Its file is opened when the catalog is built, and the feature is left out, with the warning of IO-44, only when the header counts 0 too. The owner was told that lasR keeps such a feature and reads the points its file has, that the count may be stale, and that PDAL writes an empty file with a box of zeros, which would stretch the catalog to the origin. Answers OQ-52 with option (c) | User, 2026-12-22 |
 | D73 | One file reached twice | The run is refused with an error that gives both names, whatever they are: a directory and a file in it, a relative and an absolute path, a link (IO-43, V106). The owner was told that lasR reads the file twice, every point counting double, and that two spellings of one file gave 452 points for a file of 113. The author recommended to read twice with a warning, the reviewer to refuse, since double points corrupt counts and densities and are hardly ever wanted | User, 2026-12-22 |
 | D75 | A WKT longer than GDAL reads | A WKT of more than 100,000 bytes is kept as text and not parsed, with a warning: the CRS has its text and no code, kind or unit, as one that cannot be parsed (DM-36), and a writer gets the text back (IO-26). The rule holds for every WKT that is read: a record of a LAS file, the `srs` of an EPT dataset, a VPC. A hostile WKT costs the parser about 62 times its text, and in an extended record it has no limit of length: 1 GB of WKT would ask for about 60 GB. The alternatives were to refuse the file and to leave it as it was. The owner first set 65,535 bytes, what an ordinary record can hold. The work then showed that GDAL, and so lasR, reads the codes of a WKT of up to 100,000 bytes and keeps a longer one as text; the owner took that limit the same day, so that the codes are those of lasR at every length. A hostile WKT then costs about 6 MB instead of 4, and no real WKT, which takes a few kilobytes, is known between the two sizes. Answers OQ-56 with option (b) | User, 2026-12-22 |
+| D83 | How much of a COPC hierarchy is checked | Every page, always, as lasR: the first read of a file loads and checks the whole hierarchy, once, kept for the run (IO-33, IO-34, EN-14). The owner was told that lasr-rs as first built read only the pages a query needs and could not see a node that the hierarchy leaves out: a rectangle that holds 332 points returned 282 with no error and no warning, and 148 of 149 such defects went unseen; that lasR returns all 332, because it reads the whole hierarchy, compares its total with the header's count, and reads the file whole on a mismatch; that this takes microseconds to half a second for a local file (1 million nodes) and, for a remote file, the whole hierarchy once a run at 32 bytes a node, about 1.6 MB for 50,000 nodes and 160 MB for 5 million, also for a small query; and that a limit can be added later if remote files with millions of nodes come up. The other options were every page for local files only, and only the pages a query needs. Answers OQ-60 | User, 2026-12-22 |
+| D84 | A damaged COPC hierarchy | On a local file a warning, and the file is read as plain LAZ, as lasR does; on a remote file an error that names the damage, so that nobody downloads a whole file unasked. Built with the planner (P2a-3); the reader reports the damage as an error of its own kind (IO-34, V115). The owner was told that lasR warns, drops the hierarchy and reads the file whole, which gives the right points, and that a bad LAX index is ignored with a warning. Answers OQ-59 with option (c) | User, 2026-12-22 |
+| D85 | The cubes of COPC nodes when nodes are chosen | Each is widened by one coordinate step of the file (IO-34, V114). The owner was told that PDAL assigns a point to its node before it rounds the coordinates; that without the step lasR and PDAL both return 371 of 439 points in one rectangle of a file that PDAL wrote; and that in 9,000 test queries the widening caused no harm. That the step into which the points are read counts as well (DM-23) corrects a defect | User, 2026-12-22 |
+| D86 | Points of a COPC node outside its cube | A query of a region that left nodes out is an error, since it may have missed points; a read of the whole file, or a query that left nothing out, gives a warning (IO-34, V116). The owner was told that on a file with two nodes swapped lasR and PDAL return 40 of 47 points in silence, and that a read of the whole file loses nothing | User, 2026-12-22 |
+| D87 | The largest COPC hierarchy that is read | 256 MiB of pages, without a setting for now (IO-34). The owner was told that this is 8.4 million nodes, roughly 84 billion points; that at that size the first query takes about 8 s and about 1.2 GB of memory, where a million nodes take half a second; and that a larger file gets an error that says it is too large, a local one then being read whole as plain LAZ and a remote one refused, as for a damaged hierarchy (D84). The other options were 64 MiB, and 256 MiB with a setting | User, 2026-12-22 |
 | D96 | A metadata service that a variable names | When `AWS_EC2_METADATA_SERVICE_ENDPOINT` is set and nothing there gives a token, the source is set up and does not work (D50): an error, which names the two ways out, `AWS_NO_SIGN_REQUEST=YES` for public buckets and `AWS_EC2_METADATA_DISABLED=true`. `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE`, which only chooses IPv4 or IPv6, does not set the source up. The owner was told that the AWS command line, run by the reviewer of P1-6 with the variable naming a server that answers 404 and then a port where nothing listens, sends no request to S3 and ends with "Unable to locate credentials", and the view of the implementer, that the variable only says where a service would be. Answers OQ-65 with option (b) | User, 2026-12-22 |
 | D97 | The S3 server of the interoperability job | Silo (`pgsty/silo`), the maintained fork of MinIO, pinned by digest in one variable of the job. The plan named MinIO, whose repository is archived and whose image is gone from Docker Hub (both checked on 2026-12-22). The owner was told that none of the candidates had been run, and chose among the fork, the frozen `bitnamilegacy/minio`, `versity/versitygw`, and the fork and the gateway both; RustFS (young) and MinIO built from its archived source in every run (slow) were named as not offered. Answers OQ-66 with option (a) | User, 2026-12-22 |
 | D98 | A region that is set and is not the bucket's | The region that the bucket reports wins, for that bucket, with one warning that names both, at AWS S3 itself only and never at a custom endpoint, where the region that is set holds and a refusal for it is an error. The owner was told that S3 refuses such a request and reports the bucket's region, and that GDAL, and so lasR, follows the report and reads the bucket. Answers OQ-67 with option (b) | User, 2026-12-22 |
@@ -141,6 +146,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D103 | A file whose header counts extended records that it does not hold | An error of `lasr info`, exit status 1, with nothing printed of the file. The owner was told of the alternative, to print what could be listed with a warning, from which a script could not tell that the list is short. Answers OQ-71 with option (a) | User, 2026-12-22 |
 | D104 | One file of several that `lasr info` cannot read | The readable sources are printed, every unreadable one is named on standard error, and the exit status is 1; with `--json` the object also lists what could not be read, so that a script that ignores the status still sees it (CL-4). The owner was told that a run fails on the first bad file, as `info` did when built, that one bad file then hides the report on thousands of good ones, and that this needs the catalog to go on past a failure: it is built in the second half of P1-11 | User, 2026-12-22 |
 | D109 | The longest file of each kind that is read whole | `ept.json` 16 MiB, where real ones hold 1 to 3 KB; a page of an EPT hierarchy 32 MiB, about 1.5 million tiles; an EPT tile 64 MiB, a setting, where the largest of 77 seen holds 0.4 MB; a remote `.vpc` 512 MiB, a setting, about 190,000 tiles like those of `bcts`; a local `.vpc` 2 GiB (IO-15, V138). The owner was told that lasR has no maximum; that a server that sends without end filled the memory of the machine in two reviews; that up to 64 tiles can arrive at once; that parsing a VPC of very small entries takes 4.7 times the size of the file in memory; that a file over the limit gives an error that names the limit; and that very large remote catalogs then need the setting raised. This is the set of the reviewer; the author's, 512 MiB for a tile, 128 MiB for a page, 1 GiB and 4 GiB for a remote and a local `.vpc`, was the other. Answers OQ-89 with an option of its own | User, 2026-12-22 |
+| D130 | A panic in the I/O scheduler's own bookkeeping | It cancels the run, with the cause: every read that waits or comes later ends with an internal error that carries the panic's message, and nothing hangs (EN-43, 5.2). The owner was told that a request that panics is already handled; that if the bookkeeping itself panicked, the worker would die while still counted as idle, a read of metadata would hang for ever, and another read would be told wrongly that the run was cancelled; that no such panic is known today, but the rule for the limit of requests is about to be replaced (P1-5c) and that code runs there; and that the specification did not say what should happen. The other options were to catch the panic and go on with bookkeeping that may be half updated, and to leave it | User, 2026-12-22 |
 | D135 | The metadata kept for a run | At most 256 MiB, a setting (IO-11). Beyond it what was used longest ago is dropped, and fetched again if it is needed, so that a run never fails for it; a reader gives its raw bytes back once it has parsed them, as the catalog does (`forget_metadata`); an object of more than a quarter of the limit is used and not kept. Built with P2a-4, which owns what a run keeps in memory. The owner was told that nothing limits it today, that a server with many large index pages could fill the memory, and that the limit covers only what is kept: bytes arriving at the same moment can still reach about 2 GiB with a hostile server. The other options were no limit for now, and an error when the limit is passed. Answers OQ-93 with option (a) and two refinements of the reviewer | User, 2026-12-22 |
 
 ## 2. Terms
@@ -402,12 +408,19 @@ Ownership decides which chunk a point is a core point of.
   in the same reader as the circle inscribed in it (V45).
 - **DM-23.** A decoded point that is neither a core point nor inside the core
   region grown by the buffer is dropped. The grown region is closed; for a
-  circle it is the circle with the radius grown by the buffer. With a buffer
-  of 0 the grown region is the closed core region, so a point on its edge that
-  another chunk owns (DM-21) is kept as a buffer point; a per-chunk raster
-  then counts it, as lasR does (DM-33, `rasterize_tags`). A point that is kept
-  and is not a core point is flagged `buffered`. The engine does this in one
-  place, for every kind of source (V2).
+  circle it is the circle with the radius grown by the buffer. With a buffer of
+  0 the grown region is the closed core region, so a point on its edge that
+  another chunk owns (DM-21) is kept as a buffer point; a per-chunk raster then
+  counts it, as lasR does (DM-33, `rasterize_tags`). A point that is kept and
+  is not a core point is flagged `buffered`. The engine does this in one place,
+  for every kind of source (V2). It tests the coordinates of the chunk, after
+  the conversion of DM-14, which rounds: a point can enter a region, or cross
+  an edge between two chunks, by half a step of the chunk's scale. The units
+  read for a region, whatever says where their points are (the cube of a node
+  or a tile, the cells of a LAX index, the declared box of a file), must
+  therefore include every unit that holds a point which lies in the region once
+  converted. A selection made on the coordinates of the source alone loses
+  points that no chunk then owns.
 - **DM-24.** A point of a source that lies outside the declared bounds of that
   source (a stale header, or EPT bounds tighter than the data) is kept and
   owned as DM-20 and DM-21 say. The run report counts such points per source.
@@ -1044,7 +1057,9 @@ of tiles, 487 of the 1,592 tiles having more than one request
   unit.
   The scheduler gives each read of a batch its own bytes or its own error,
   after the retries, and goes on with the others; the reader decides, and
-  cancels the run when the unit fails it.
+  cancels the run when the unit fails it. An error that says that the run has
+  ended, by a cancel or by a panic of the scheduler (D130), is of no unit:
+  it is never skipped nor listed as missing, and the reader stops with it.
 
 When a run is cancelled (EN-43, EN-45), no request starts or is retried any
 more, every read that waits for the scheduler ends at once with an error
@@ -1056,7 +1071,15 @@ IO-8, 20 s with the defaults, and its result is dropped. Local files are
 not concerned (IO-5). A panic in an attempt, a defect, ends that request
 with a final error that says so (EN-43): its place under the limit is
 given back, every read waiting for it gets the error, metadata included,
-and the scheduler goes on.
+and the scheduler goes on. A panic in the scheduler's own bookkeeping, which
+may leave it half updated, cancels the run instead (D130): requests in flight
+are ended as above, and every read that waits or comes later ends with a
+error of its own kind that says that the scheduler panicked and gives the
+panic's message, cut at 300 characters, not that the run was cancelled. Of
+several panics the first is the one reported. So it is on a thread of the
+scheduler and on that of a reader that hands reads over, takes their bytes or
+drops them, which then goes on. A run that was cancelled before stays
+cancelled, and says so.
 
 Phase 0 found that several defaults of `ureq` 3.6 work against the
 requirements of this section, and `docs/benchmarks.md` lists them with what
@@ -1560,34 +1583,112 @@ proxy; and URLs with their query string at the trace level of its logs
 
 - **IO-32.** A file is treated as COPC when its first variable length record
   is the COPC info record (user `copc`, record 1) placed right after a LAS 1.4
-  header. The reader then requires point format 6, 7 or 8.
+  header, of 375 bytes, and its points are compressed. The reader then
+  requires point format 6, 7 or 8. A file that has the record elsewhere is a
+  LAZ file like any other: it reads whole, and has no nodes and no depths
+  (V117).
 - **IO-33.** Opening a remote LAS, LAZ or COPC file reads its first 64 KiB (a
-  setting). One more request is allowed when the header says the records
-  extend further. Extended records, the LAZ chunk table and COPC hierarchy
-  pages are fetched when a read needs them, never when the catalog is built,
-  unless the WKT record may be an extended record: the file has extended
-  records and no variable-length record holds a WKT that gives the CRS
-  (DM-35), so that only the extended records can say. They are also listed
-  when the file is opened when the extra-bytes descriptors can come only
-  from an extended record: the records have extra bytes, no
-  variable-length record holds a whole descriptor, and the file has extended
-  records (DM-3, D38). Listing them reads their headers, with one request
-  for those that lie within 64 KiB of each other, a window short at the end
-  of the file being enough when the length of the object is not known, and
-  the payloads of those that hold a CRS or extra-bytes descriptors (DM-3);
-  a writer reads the others (IO-23). When the first request brought the
-  whole file, they are listed from it, with no request.
+  setting). One more request is allowed when the header says the records extend
+  further. Extended records, the LAZ chunk table and COPC hierarchy pages are
+  fetched when a read needs them, never when the catalog is built, unless the
+  WKT record may be an extended record: the file has extended records and no
+  variable-length record holds a WKT that gives the CRS (DM-35), so that only
+  the extended records can say. They are also listed when the file is opened
+  when the extra-bytes descriptors can come only from an extended record: the
+  records have extra bytes, no variable-length record holds a whole descriptor,
+  and the file has extended records (DM-3, D38). Listing them reads their
+  headers, with one request for those that lie within 64 KiB of each other, a
+  window short at the end of the file being enough when the length of the
+  object is not known, and the payloads of those that hold a CRS or extra-bytes
+  descriptors (DM-3); a writer reads the others (IO-23). When the first request
+  brought the whole file, they are listed from it, with no request. The first
+  read of a COPC file loads its whole hierarchy, whatever it asks for, and once
+  in a run (IO-34, D83).
 - **IO-34.** The read units are the octree nodes. A node is selected when its
   cube touches the region asked for (a closed test) and its depth is at most
-  the depth limit. Each node is one LAZ chunk with its own point count,
-  decoded from memory. Ownership is still tested for every point (DM-21).
+  the depth limit. Each node is one LAZ chunk with its own point count, decoded
+  from memory. Ownership is still tested for every point (DM-21). For this test
+  the cube of a COPC node is taken larger than the info record and the key make
+  it, so that a query loses no point: as large as its points can lie once they
+  are read (D85). A writer chooses the node of a point before it rounds the
+  point to the scale of the file, which can carry it over the edge of the cube,
+  and reading rounds it once more when the scale or offset of the chunk differs
+  (DM-14, DM-23): the cube grows along each axis by one stored step of the
+  file, by half a step of the chunk's scale when the points are rounded into
+  it, and by the rounding of `f64`. It is without end on the sides that are
+  sides of the root cube, since a point beyond that cube (DM-24) is put in the
+  nearest node. lasR and PDAL test the bare cube (V114). The nodes are
+  therefore asked for with the selection that will read them, and one that
+  moves the points farther is refused. The region is a rectangle or a disc, and
+  a disc is not its bounding box. The nodes come in the order of the file, as
+  lasR reads them.
+
+  The whole hierarchy is loaded and checked before the first node is given
+  (D83), as lasR does: a key names a node of the octree, at most 31 deep; a
+  page lists only its own node and nodes below it, and points only to pages of
+  nodes strictly below its own, so that pages form no cycle; the pages take at
+  most 256 MiB, 8,388,608 entries; no node with points and no page is listed
+  twice; the bytes of nodes and pages lie between the start of the point data
+  and the end of the file, and none belongs to two of them; a node counts at
+  most 4,096 points per byte (D43); and the nodes count together as many points
+  as the header. A node whose parent is not listed is read (V113). A chunk must
+  hold the count of its node and end where the node ends (IO-29). A hierarchy
+  that fails a check, or an info record that is short or gives no cube and no
+  page, is an error that names the byte, of a kind of its own, for every query
+  of the file (V115): the planner then reads a local file as the LAZ file it
+  is, every point tested, with a warning, and refuses a depth limit on it, as
+  lasR does; a remote file is an error that names the damage, so that nobody
+  downloads a whole file unasked (D84). A hierarchy whose pages take more than
+  the 256 MiB may be sound: it is an error that says it is too large, of
+  another kind, and the file is treated in the same way (D87). At that size
+  loading it took 7.9 s and about 1.2 GB beside the file at its peak (one run
+  in the review, an optimised build with debug checks), and of a remote file
+  the raw pages are also kept for the run (IO-11). A point decoded outside the
+  cube of its node, as taken above, shows that the hierarchy does not say where
+  the points are: it is an error of the same kind when the query left out nodes
+  by their cubes, since it may have missed points, and a warning when it left
+  none out, with a region or without (V116, D86).
+
+  What these checks cannot see is a cube in the info record that is not the
+  cube of the nodes. It makes a query miss the points of the nodes that it
+  leaves out, and it shows only when a node that is decoded holds points
+  outside its cube, or by a warning: when the box of the header reaches beyond
+  the cube by more than a stored step along X or Y, or when a node, which holds
+  points, lies beside that box and on no side of the root cube, where it could
+  hold points beyond the cube. Neither is an error, since the box may be the
+  one that is wrong, and since the points of a writer whose cube was too small
+  are found, being in the nearest nodes. Of 2,000 small rectangles on the file
+  of five depths, 265 were short in silence with the cube moved by 5 m, 116
+  with its half size 4 m less, and 148 with it 32 m more; lasR and PDAL miss
+  them too. A warning tells of the first (10 nodes of 149 lie beside the box)
+  and the last (82), and none of a move by 1 m, for which 50 rectangles were
+  short. Nor can points two steps and more outside their node be seen by a
+  query that does not decode it.
 - **IO-35.** The depth limit comes from the reader option `-depth N` (lasR).
-  With no limit all depths are read. The nodes at the limit are read, those
-  of EPT hierarchy pages reached through −1 included (lasR skips them, V33,
-  `reader_ept_depth`).
+  With no limit all depths are read. The nodes at the limit are read, those of
+  hierarchy pages reached through −1 included, COPC's and EPT's (lasR skips
+  those of EPT, V33, `reader_ept_depth`).
 - **IO-36.** The hierarchy gives the number of points and the compressed size
   of every selected node before any point is read. The planner uses these for
-  its estimates (EN-13).
+  its estimates (EN-13). It is read by the first query of a file, as metadata
+  (IO-11), 32 bytes for each node of the file, the pages of one depth together,
+  and kept for the run; the plan and the counters show what it cost.
+
+  With `--allow-missing` a page other than the root page that cannot be read is
+  a missing unit of IO-17, and the nodes below its node are left out. That is
+  settled when the hierarchy is loaded, for the whole run: each page is asked
+  for once, with its retries, and one that could be read later stays missing,
+  so that every chunk is answered from the same nodes. A query that allows no
+  missing page is then an error on that file. Pages that one request was to
+  bring are missing together. Every check of IO-34 is made but the last: the
+  points cannot be added up to those of the header, so that a node which a page
+  that was read leaves out cannot be told from those of the missing pages. The
+  report gives the pages with their keys, and the number of points of the
+  header that no page read lists, which is theirs together. A node that cannot
+  be fetched, or whose bytes do not decode to the points it counts, is a
+  missing unit too, reported with its key and count. A fault of the hierarchy,
+  a point outside its node among them, is not: which points are missing cannot
+  be told, so it is never skipped, whatever is allowed.
 
 ### 5.7 EPT, reading
 
@@ -2024,11 +2125,12 @@ Before reading any point the planner decides what to read and how.
   decoding; and kept, the count of each unit times the share of its XY
   footprint inside the region. For a plain file read partly, kept is the
   file's count times the area share, times 1.5.
-- **EN-14.** Planning of an octree source is incremental: the hierarchy is
+- **EN-14.** Planning of an EPT source is incremental: the hierarchy is
   loaded for the region of the chunks about to run, pruned by that region
   grown by the buffer (IO-39). A run over a whole dataset, and any automatic
-  split, needs the whole hierarchy of the region before the first chunk; the
-  plan reports that cost.
+  split, needs the whole hierarchy of the region before the first chunk. The
+  hierarchy of a COPC file is loaded whole before its first chunk, whatever
+  the region (IO-34, D83). The plan reports these costs.
 - **EN-15.** The buffer of a run is the largest of the user's value and the
   needs of the stages that cannot stream, as in lasR (`Engine::need_buffer`).
   A stage states its need from its parameters. With `independent_files` the
@@ -2214,7 +2316,8 @@ pub trait StreamingStage: Stage {
 - **EN-43.** The first error cancels the run: no new request is issued and
   running chunks stop at their next check. The error is reported once, with
   its context. A panic in a job is reported as an internal error with its
-  location.
+  location. One in the bookkeeping of the I/O scheduler cancels the run, and
+  its message is the error of every remote read not yet given (D130, 5.2).
 - **EN-44.** With the option to keep going, a chunk that fails is reported on
   standard error and recorded in the run report (EN-49), as an object with
   its `index`, `name` and `error`, in chunk order; the other chunks run, and
@@ -2224,7 +2327,10 @@ pub trait StreamingStage: Stage {
   D25). No
   element is added for failed chunks, because the result is the array of
   stage results that lasR's front ends read, and an element that is not a
-  stage's would break them.
+  stage's would break them. An error that says that the run has ended, by a
+  cancel or by a panic of the scheduler (IO-17, D130), is not that of a
+  chunk: the run stops with it, as EN-43 says, since every later remote read
+  would fail with it too.
 - **EN-45.** An interrupt signal cancels the run the same way as an error.
 - **EN-46.** When a chunk has no point left after a stage, the remaining
   stages are skipped for that chunk, as in lasR; `summarise` with metrics
@@ -2733,13 +2839,13 @@ v0.23 did not change how lasR reads EPT tiles.
   are fuzzed. A crash or a hang found by fuzzing is a bug of the highest
   priority, and so is an allocation out of proportion to the input. A parser
   gets its fuzz target in `fuzz/` with the work package that adds it: the LAS
-  reader has `las_open` and `las_read`, the LAZ reader `laz_read`, the parser
-  of virtual point clouds `vpc_parse`, S3 access `s3_shared_file`,
-  `s3_credentials` and `s3_refusal`, the WKT parser and the rule for GeoTIFF
-  keys (DM-36) `crs`, and the `.lax` index `lax`. The nightly job runs them
-  with libFuzzer; the body of a target is a function that uses only the public
-  interface of its crate and that the tests of that crate also run on stable,
-  over mutations of the fixtures.
+  reader has `las_open` and `las_read`, the LAZ reader `laz_read`, the COPC
+  reader `copc_read`, the parser of virtual point clouds `vpc_parse`, S3 access
+  `s3_shared_file`, `s3_credentials` and `s3_refusal`, the WKT parser and the
+  rule for GeoTIFF keys (DM-36) `crs`, and the `.lax` index `lax`. The nightly
+  job runs them with libFuzzer; the body of a target is a function that uses
+  only the public interface of its crate and that the tests of that crate also
+  run on stable, over mutations of the fixtures.
   The targets check the memory of each call of the product (D45): the sum of
   the sizes of the blocks allocated by Rust code and not yet freed, at its
   highest during the call, less what it was when the call started, a block
@@ -2791,6 +2897,10 @@ v0.23 did not change how lasR reads EPT tiles.
     attributes that read as 0 (D39);
   - 2,600 for each of the first 4,096 extra bytes, four times that for
     formats 6 to 10, once for each scanner channel.
+
+  Loading the hierarchy of a COPC file and listing the nodes of a query may
+  hold 16 KiB plus 10 `n`; opening the file and decoding a node may hold what
+  they may of a LAZ file.
 
   A call that reads a shared file of AWS or the JSON of a credential endpoint
   may hold 64 KiB plus 160 `n`, and one that prints what was read, or an error,
@@ -3001,6 +3111,11 @@ v0.23 did not change how lasR reads EPT tiles.
 | V106 | A file given twice is read twice, each of its points counted double (226 for a file of 113); under two spellings, `west.las` and `./west.las`, each chunk reads the other copy too: 452 points (run in the reference image) | The run is refused, with both names (IO-43, D73) | Double points corrupt counts and densities |
 | V107 | `write_vpc` writes `proj:bbox` with 3 decimals whatever the unit. For a copy of `Example.laz` in EPSG:4326 the box is the point (-83.132, 47.366), 41 m from the data, and lasR then reads 0 of its 30 points from that VPC, without a word (run in the reference image) | A warning gives the edge that is the farthest from the header's once the file is opened (IO-47); points outside the declared box are kept (DM-24) | A VPC that lasR wrote is read without losing points |
 | V110 | In a file whose GeoTIFF keys hold valid codes and whose WKT, in an extended record, is longer than 100,000 bytes, the codes are those of the keys: lasR takes the keys first (V66), `epsg` 26917 for keys of 26917 (seen in the reference image; no corpus case). Without keys such a WKT gives `epsg` 0, since GDAL refuses it (`OGRSpatialReference::importFromWkt`; the configuration option `OSR_IMPORT_FROM_WKT_LIMIT=NO` lifts the limit), and nothing is said (`crs_wkt_evlr_long`) | The WKT is the CRS also when it is too long to be parsed (DM-35, D32, D75): it hides the codes that the keys hold, `epsg` 0, with a warning that says that no code is read. Without keys, the codes and the text are those of lasR | The WKT record is the CRS that the file declares; that its codes are not read does not make the keys right |
+| V113 | A COPC node whose parent has no entry in the hierarchy is left out without a word, of the whole file too: LASlib goes down from the root node (`COPCindex::query_intervals` in `lascopc.cpp`). Without the entry of an empty node, a file of 100 points gives 93; PDAL 2.9 gives 93 too (`tests/golden/copc/damaged/parent-left-out.json`) | Every node listed is read (IO-34; `damaged.rs`, `nodes_whose_parent_is_not_listed_are_read`) | No silent holes |
+| V114 | A COPC query leaves out points that rounding to the scale of the file carried over the edge of the cube of their node: LASlib tests the bare cube against the region, grown by 2e-8. Of a file that PDAL wrote with a scale of 0.25 from coordinates of 0.01, lasR and PDAL 2.9 read 371 of the 439 points of a rectangle (`tests/golden/copc/coarse.json`). Points beyond the root cube, in the nearest node, are left out in the same way by both (`clamped.json`) | The cube is taken one stored step larger, and without end at the sides of the root cube (IO-34, D85) | No silent holes |
+| V115 | A COPC hierarchy whose counts do not add up to the header's, or with a page out of the record that holds it, is dropped with a warning: the file is read as an ordinary LAZ file, its queries by testing every point, and a depth limit is an error ("queries with a depth limit are restrited to COPC files"; `tests/golden/copc/damaged/node-left-out.json`). A rectangle that needs only the page which lacks a node of 2 points gives its 15 points; PDAL 2.9, which adds nothing up, gives 14 (`node-left-out-of-a-page.json`) | A local file is read the same way, with a warning, once the planner is built (P2a-3); a remote file is an error that names the damage (IO-34, D84). The reader gives that error for both | Nobody downloads a whole remote file unasked |
+| V116 | A COPC node that holds the points of another place is not seen: with the places of two nodes exchanged, a rectangle gives 40 of 47 points without a word, in PDAL 2.9 too (`tests/golden/copc/damaged/nodes-swapped.json`) | An error when a node holds a point outside its cube and the query left out others, a warning when it left none out (IO-34, D86; `damaged.rs`, `nodes_with_the_points_of_others_are_seen`) | No silent holes; what is not decoded cannot be checked |
+| V117 | A LAZ file whose COPC info record is not its first variable-length record is read by its hierarchy, depth limits included (`tests/golden/copc/damaged/info-second.json`): without a word when the LASzip record alone is before it, which LASlib takes out of its list first, and with a warning ("COPC VLR info should be the first vlr") when another is, such as a WKT (both run in the reference image). PDAL 2.9 refuses the file | A LAZ file like any other (IO-32) | The COPC specification places the record; every point is read, and a depth limit is refused as on any LAZ file |
 | V138 | A file that is read whole, a `.vpc`, an `ept.json`, a hierarchy page or a tile of an EPT dataset, is read whatever its length (read in lasR's code: `EPTio::read_file_contents` reads until the server ends) | Each kind of file has a maximum (IO-15, D109) | EN-42: a server that sends without end fills the memory |
 
 A behaviour of lasR that looks like a defect and is not listed here is
@@ -3075,6 +3190,8 @@ they stay cheap:
 | OQ-54 | The `href` of a VPC as a URI. STAC says that an `href` is a URI, so that a space is `%20` and an absolute path may be a `file://` URL; lasR writes and reads plain paths, and leaves out silently the tile of either URI form (V105). Options: (a) as built in P1-9: plain paths and the locations of IO-2; a percent-encoded name is a file that is not found, and a `file://` URL is refused, both errors that name it; (b) a local `href` that is not found as written is looked for again with its percent-encoding decoded, and `file://` followed by an absolute path is that path. Recommendation: (a) until such a VPC is met: nothing is lost silently, and (b) makes two names for one file | When such a VPC is met |
 | OQ-55 | How a fuzz run starts from the inputs that the last run found. The nightly workflow runs only when started by hand. Its job uploads what it found as artifacts, about 5 to 7 MB a target, kept 30 days, but an artifact of another run can only be downloaded with the permission `actions: read`, and the workflow has `contents: read` alone. Options: (a) give the job `fuzz` that permission, to read and not to write, and let it download the corpus of the last run on `main` and make it smaller (`cargo fuzz cmin`): about a minute more per target and run, nothing between runs, and a run more than 30 days after the last one starts from the seeds; (b) a cache of GitHub: no permission, no cost, but it is dropped after 7 days without use, the default, so that a run started by hand would often find none; the settings of the repository can lengthen that, for a private one with a payment method or a paid plan up to 365 days, and it shares 10 GB with the other caches, which push it out when they are full; (c) that cache and a weekly schedule: about 7 minutes of runner time per target at 300 s, 21 a week for the three targets and more with each target added; (d) the smaller corpora committed to the repository by hand: no permission and no runner time, some megabytes that grow the repository each time. Answered on 2026-12-22: (a). The job `fuzz` alone has the permission, and a run that passes leaves its corpus, made smaller, for the next one; only a run of the nightly workflow on `main` is started from (`fuzz/targets.py`) | Answered |
 | OQ-56 | The length up to which a WKT is parsed. D75 first set 65,535 bytes, what an ordinary record holds, before it was known that lasR, through GDAL, reads up to 100,000 bytes and keeps a longer WKT without its codes, as D75 does. Options: (a) 65,535 bytes; (b) 100,000 bytes: the codes are those of lasR at every length, and a hostile WKT costs about 6 MB instead of 4. No real WKT is known to lie between the two. Answered on 2026-12-22 (D75): (b) | Answered |
+| OQ-59 | A COPC file whose hierarchy is damaged. (a) An error that names the byte, as built. (b) As lasR (V115), and as decided for a damaged LAX index: a warning, and the file is read as a LAZ file through its chunk table, every point tested; only a depth limit is an error. The answer is then right, and a remote query costs the whole file. (c) As (b) for local files, an error for remote ones. A fault found only when a node is decoded (V116) comes too late for (b) unless the chunk is read again. Recommendation: (c). Answered on 2026-12-22 (D84): (c) | Answered |
+| OQ-60 | How much of a COPC hierarchy a query checks. That a node is missing from a page shows only when every page is loaded and the counts are added up (IO-34). As first built, a query loaded the pages it needed, and its answer was then short without a word, though the page that lacks the node was loaded and the points lie in its region: with each of the 149 nodes of the file of five depths left out in turn, 148 queries of the box of its points were short; lasR gives them all, PDAL does not. (a) As first built, as EN-14 and IO-33 asked. (b) Every page for local files, before the first query is answered, and the pages needed for remote ones. (c) Every page always, as lasR, for remote files too: 32 bytes a node and a request for each depth of pages at least, 32 MB for a million nodes. Listing the 149 nodes of a local file took 43 microseconds, and a million half a second (one run in the review). Recommendation: (b), which closes the gap where it costs nothing to speak of. Answered on 2026-12-22 (D83): (c) | Answered |
 | OQ-65 | `AWS_EC2_METADATA_SERVICE_ENDPOINT` set, and nothing at that address gives a token. As built in part 1 of P1-6 there was then no metadata service, as without the variable, and requests are not signed. Options: (a) the same: the variable only says where a service would be; the implementer of P1-6 recommends it; (b) an error under D50: somebody set the source up, so it must work; the reviewer recommends it, having run the AWS command line with the variable naming a local server that answers 404, then a port where nothing listens: it moves on, but ends with "Unable to locate credentials" and sends no request to S3. With (b), `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` alone would not count as setting the source up, and the error would name `AWS_NO_SIGN_REQUEST=YES` and `AWS_EC2_METADATA_DISABLED=true` as the ways out. Answered on 2026-12-22 (D96): (b) | Answered |
 | OQ-66 | The S3 server of the interoperability job. The plan names MinIO, which publishes no image any more: its repository is archived since 2026, its community edition is source only since October 2025, and `minio/minio` is gone from Docker Hub and refused by Quay (looked up on 2026-12-22). Options: (a) `pgsty/silo`, a maintained fork of MinIO (AGPL-3.0, release of 2026-12-15), pinned by digest; (b) `bitnamilegacy/minio`, the MinIO of phase 0, frozen since 2025-08-19; (c) `versity/versitygw`, an S3 gateway over a directory (Apache-2.0, release of 2026-12-07); (d) `rustfs/rustfs` (Apache-2.0, release of 2026-12-18); (e) MinIO built from its archived source in each run. `adobe/s3mock` is out: it does not check signatures of presigned URLs and has no host-style addresses. Answered on 2026-12-22 (D97): (a) | Answered |
 | OQ-67 | A region that is given and is not the bucket's. IO-21 gives the order in which a region is chosen and does not say what follows when S3 refuses the request for it, as for somebody with `AWS_DEFAULT_REGION` set who reads a bucket elsewhere. Options: (a) an error that names the region of the bucket; (b) at S3 itself, never at a custom endpoint, the region that the bucket reports is used for it, with one warning, as GDAL, and so lasR, follows S3's answer (V81). Answered on 2026-12-22 (D98): (b) | Answered |
@@ -3644,9 +3761,25 @@ the test of a panic in an attempt (EN-43). It changes no requirement:
 - The test server of VF-6 counted a body as waiting for a grant for some time
   after its last bytes had been sent, and a grant meant for the next body was
   lost. The scheduler had reported the panic, given the place back and sent
-  the next request. The waiting time of IO-13, which another test once found
-  different from the times at which the requests arrived, was right; the
-  test's clock had moved before they had arrived.
+  the next request. Another test once found the waiting time of IO-13
+  different from the times at which the requests arrived. For the same reason
+  the test's clock can move before they have arrived, while the waiting time
+  is right: shown by forcing that order, not seen in the failure itself.
+
+P1-5f built what the owner decided on a weakness that P1-5d had found by
+making a rule of the limit panic (D130). The changes:
+
+- EN-43 and section 5.2 say what a panic in the scheduler's own bookkeeping
+  does. Before, the read of point data that met it was told that the run was
+  cancelled, one of metadata hung, with every later read of the same bytes,
+  although other workers lived, and the next read hung when no other worker
+  was idle; a later one could start a worker and be answered.
+- The review found that the error could not be told from that of a unit that
+  cannot be read, so that a reader with `--allow-missing` would have skipped
+  every remaining unit and a run with `--keep-going` failed chunk by chunk.
+  It is now an error of its own kind, and IO-17 and EN-44 say that neither
+  option passes over one that ended the run, a cancel included. This follows
+  from D130, by which the run is cancelled.
 
 P1-2 part 2 added the LAS 1.5 files of LAStools, the LAZ files whose
 counts disagree and the fuzz targets of the LAS reader. The changes:
@@ -4045,6 +4178,67 @@ answered OQ-85 to OQ-88 (D65 to D68, 2026-12-22):
   return numbers of a single source (V96), which DM-8 now carries.
 - IO-23 says what becomes of the second of two attributes of one name when a
   stage removes the first.
+
+P1-7, the COPC reader, read files of PDAL, of lasR's writer and of this
+repository under rectangles, discs and depth limits, against what lasR and
+PDAL read of them, a new step of the reference tooling (`run.sh copc`,
+`tests/golden/copc`), and against each file decoded whole and tested. The
+changes:
+
+- IO-34 says how much larger than its cube a node is taken, what is checked
+  of a hierarchy and when, and that a point outside its node is an error for
+  a query of a region. Three of the differences are points that lasR and PDAL
+  lose without a word (V113, V114, V116).
+- IO-32 says what a file is whose info record is not the first (V117), IO-35
+  that nodes at the limit reached through a page of their own are read, and
+  IO-36 which pages a query loads.
+- OQ-59 and OQ-60 asked what a damaged hierarchy means and how much of one a
+  query checks.
+- QR-8 gives the budget of the hierarchy. The most measured is 5.8 `n`, for
+  4,017 pages of one entry each, and 5.1 `n` for 7,913 nodes of one byte of
+  points each; the most of a file of less than 10,000 bytes is 7,696 bytes.
+- An hour's fuzzing is left to the nightly job: 15 minutes of `copc_read` made
+  81,582 runs without a finding. What it cannot be relied on to see in a run
+  of minutes is a page that lists nodes of another: the tests of
+  `hierarchy.rs` and the mutations of `tests/copc/hostile.rs` do.
+- A node costs about 0.19 ms to decode whatever it holds, the decoder building
+  its models: 38 microseconds a point for nodes of 5 points, 8.7 for 27, 0.8
+  for 600, 0.4 from 10,000 (release, one thread, format 6, one run on a shared
+  machine, not a benchmark). In a COPC file that PDAL made of 3 million points
+  of the first benchmark tile, the 16 of 156 nodes below 1,000 points hold
+  0.3 % of the points: small nodes cost nothing to speak of there.
+
+The first review of P1-7 (2026-12-22) and the owner's answers changed:
+
+- DM-23 says that units are selected for the region as the points will be read:
+  the review read a file of steps of 0.01 into 0.25 and 1.0, and strips beside
+  the plane between two nodes lost up to 78 of 753 points, some of them in no
+  chunk at all. IO-34 adds half a step of the chunk's scale to the cubes.
+- The first query loads and checks the whole hierarchy (D83, IO-33, IO-34,
+  EN-14). A corner of the file of five depths, 7 nodes of 149 on the test
+  server, took 2 requests and 2,848 bytes of pages before and takes 3 and 4,928
+  now, the whole hierarchy; the 4 requests and 2,296 bytes of points are the
+  same. Every later query reads nothing, waits for no other thread, and
+  looks only at the nodes near its region: of a local file of 1,048,576 nodes
+  the first query took 0.46 s and each later one, of 144 nodes, 28
+  microseconds, where the review measured 0.56 s and 39 ms (one run each).
+- IO-34 allows a point one stored step outside its node when it is decoded, as
+  when nodes are selected, where it allowed two; refuses points outside their
+  nodes only when the query left nodes out (D86); warns of a header whose box
+  reaches beyond the cube; and bounds the pages at 256 MiB together, where a
+  file of 8 KB with holes made the process ask for 8 GB.
+- IO-36 says what a run that allows missing units does with pages, nodes and
+  faults of the hierarchy (D84).
+- V117 no longer says that lasR always warns.
+
+The second review of P1-7 changed:
+
+- IO-36 holds whichever call comes next: a query that allows no missing page
+  used to load the hierarchy again, and the report of the missing pages was
+  lost.
+- IO-34 warns of nodes that lie beside the box of the header, which shows
+  wrong cubes that the box alone does not; says what a hierarchy of 256 MiB
+  costs; and tells one that is too large from one that is damaged (D87).
 
 P1-5e gave every read of a whole object a maximum, after the reviews of the EPT
 reader and of the remote catalog had each filled the memory from a server that

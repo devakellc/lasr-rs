@@ -13,6 +13,9 @@
 #   tools/reference/run.sh laz [--check]      tests/golden/laz: LAZ files that
 #                                             laszip and PDAL make, and what
 #                                             laszip decompresses from them
+#   tools/reference/run.sh copc [--check]     tests/golden/copc: COPC files and
+#                                             what lasR and PDAL read from
+#                                             them under queries
 #   tools/reference/run.sh info [--check]     compare tests/golden/info, what
 #                                             lasr info prints, with pdal info
 #   tools/reference/run.sh written [--check]  tests/golden/written: what lasR,
@@ -26,9 +29,9 @@
 # Mounts: the repository read-only at /work, except the directory the step
 # writes (tests/corpus for corpus, tests/corpus/cells for cells, tests/golden
 # for golden, tests/golden/grid for grid, tests/golden/inputs for inputs,
-# tests/golden/lax for lax, tests/golden/laz for laz, tests/golden/info for
-# info, tests/golden/written for written, tests/data for fixtures, which
-# replaces tests/data/synthetic); the data directory (LASR_RS_DATA, default
+# tests/golden/lax for lax, tests/golden/laz for laz, tests/golden/copc for
+# copc, tests/golden/info for info, tests/golden/written for written,
+# tests/data for fixtures, which replaces tests/data/synthetic); the data directory (LASR_RS_DATA, default
 # data/ in the repository) read-only at /data; the directory of runs
 # (LASR_RS_RUNS, default <data directory>/reference/runs) at /runs. The
 # container runs as the calling user, so that the files it writes are theirs,
@@ -43,7 +46,7 @@ data=${LASR_RS_DATA:-$repo/data}
 runs=${LASR_RS_RUNS:-$data/reference/runs}
 
 if [ $# -lt 1 ]; then
-    sed -n '2,24p' "$0" >&2
+    sed -n '2,27p' "$0" >&2
     exit 2
 fi
 step=$1
@@ -59,6 +62,7 @@ case $step in
     inputs) cmd="python3 tools/reference/inputs.py"; writable=tests/golden/inputs ;;
     lax) cmd="python3 tools/reference/lax.py"; writable=tests/golden/lax ;;
     laz) cmd="python3 tools/reference/laz.py"; writable=tests/golden/laz ;;
+    copc) cmd="python3 tools/reference/copc.py"; writable=tests/golden/copc ;;
     info) cmd="python3 tools/reference/info.py"; writable=tests/golden/info ;;
     written) cmd="python3 tools/reference/written.py"; writable=tests/golden/written ;;
     fixtures) cmd="python3 tools/fixtures/generate.py"; writable=tests/data ;;

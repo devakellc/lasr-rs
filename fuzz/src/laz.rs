@@ -39,7 +39,7 @@ use super::budget::{Budget, Meter};
 use super::las::{Discard, NAME, OPEN, check_error, compare, opening, select, sources};
 
 /// The most points a read asks for.
-const BATCH: u64 = 1000;
+pub(super) const BATCH: u64 = 1000;
 
 /// How deep in its unit the last read of a unit starts: beyond 65,536
 /// points, so that a reader that holds the records before a range, or a
@@ -65,7 +65,7 @@ const UNITS: Budget = Budget::new(16).with_fixed(128 << 10);
 /// the models of the other fields, and a first step of 1 MiB for a layer
 /// whose size lies. The most measured of the models is 3.1 MB, for a chunk of
 /// format 10 that meets four channels.
-fn reading(file: &LasFile, asked: u64) -> Budget {
+pub(super) fn reading(file: &LasFile, asked: u64) -> Budget {
     let record = usize::from(file.record_length());
     let extra = usize::from(file.header().extra_bytes()).min(EXTRA_BYTES);
     let channels = if file.header().point_format().is_extended() {
