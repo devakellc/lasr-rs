@@ -1,0 +1,86 @@
+{
+  "catalog": {
+    "bounds": [
+      885028.41,
+      630000.0,
+      342.08,
+      885228.88,
+      630219.48,
+      418.46000000000004
+    ],
+    "crs": {
+      "horizontal_epsg": 3005,
+      "linear_unit": {
+        "factor": 1.0,
+        "name": "metre"
+      },
+      "vertical_epsg": 5713,
+      "wkt": ""
+    },
+    "point_count": 591489,
+    "sources": 1
+  },
+  "sources": [
+    {
+      "bounds": [
+        885028.41,
+        630000.0,
+        342.08,
+        885228.88,
+        630219.48,
+        418.46000000000004
+      ],
+      "crs": {
+        "horizontal_epsg": 3005,
+        "linear_unit": {
+          "factor": 1.0,
+          "name": "metre"
+        },
+        "vertical_epsg": 5713,
+        "wkt": ""
+      },
+      "index": "lax",
+      "kind": "laz",
+      "location": "lasr/bcts/bcts_4.laz",
+      "offset": [
+        -0.0,
+        -0.0,
+        -0.0
+      ],
+      "point_count": 591489,
+      "point_format": 1,
+      "records": [
+        {
+          "description": "GeoTIFF GeoKeyDirectoryTag",
+          "length": 88,
+          "record_id": 34735,
+          "user_id": "LASF_Projection"
+        },
+        {
+          "description": "GeoTIFF GeoAsciiParamsTag",
+          "length": 32,
+          "record_id": 34737,
+          "user_id": "LASF_Projection"
+        },
+        {
+          "description": "OGR variant of OpenGIS WKT SRS",
+          "length": 778,
+          "record_id": 2112,
+          "user_id": "liblas"
+        },
+        {
+          "description": "by laszip of LAStools (221128)",
+          "length": 46,
+          "record_id": 22204,
+          "user_id": "laszip encoded"
+        }
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "version": "1.2"
+    }
+  ]
+}

@@ -1,0 +1,62 @@
+{
+  "catalog": {
+    "bounds": [
+      299990.12,
+      4999990.06,
+      -47.86,
+      300009.8,
+      5000009.92,
+      198.4
+    ],
+    "crs": {
+      "horizontal_epsg": null,
+      "linear_unit": null,
+      "vertical_epsg": null,
+      "wkt": ""
+    },
+    "point_count": 100,
+    "sources": 1
+  },
+  "sources": [
+    {
+      "bounds": [
+        299990.12,
+        4999990.06,
+        -47.86,
+        300009.8,
+        5000009.92,
+        198.4
+      ],
+      "crs": {
+        "horizontal_epsg": null,
+        "linear_unit": null,
+        "vertical_epsg": null,
+        "wkt": ""
+      },
+      "index": "none",
+      "kind": "laz",
+      "location": "synthetic/defects/counts_legacy_larger.laz",
+      "offset": [
+        300000.0,
+        5000000.0,
+        0.0
+      ],
+      "point_count": 100,
+      "point_format": 1,
+      "records": [
+        {
+          "description": "by laszip of LAStools (260326)",
+          "length": 46,
+          "record_id": 22204,
+          "user_id": "laszip encoded"
+        }
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "version": "1.4"
+    }
+  ]
+}

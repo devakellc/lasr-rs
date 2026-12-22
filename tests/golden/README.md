@@ -27,6 +27,9 @@ tests/golden/
   <case>/<name>.txt        a small text output (log, progress, profile)
   grid/cells.txt           grid alignment and cells of points, from lasR's Grid
   inputs/<path>.json       what PDAL reads from the LAS fixture tests/data/<path>
+  info/<path>.json         what lasr info --json prints for tests/data/<path>
+  info/large/<path>.json   the same for a source of the data directory
+  info/pdal.json           what pdal info gives for the sources of info/
   laz/made/<writer>/<name>.laz       a LAZ file laszip or PDAL made (laz.py)
   laz/made/<writer>/<name>.laz.json  its summary, as for <case>/<name>.laz.json
   laz/data/<path>.json     the summary of the LAZ fixture tests/data/<path>
@@ -34,6 +37,13 @@ tests/golden/
   written/<name>.las, .laz a file that the writer of lasr-rs wrote
   written/<name>.json      what lasR, PDAL and LAStools read from it (written.py)
 ```
+
+The files of `info/` are not lasR's: they record what lasr-rs prints (CL-4),
+run in `tests/data`, or in the data directory for `large/`, with `/` between
+the parts of a path. They were reviewed when they were committed, and
+`run.sh info` compares them with PDAL. The head of
+[info.rs](../../crates/lasr-cli/tests/info.rs) says how they are written
+again.
 
 The summaries of `laz/` are those of the point clouds of a case: the points
 are what LAStools' `laszip` decompresses from the file. Those of `made/`
