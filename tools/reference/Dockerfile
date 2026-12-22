@@ -1,6 +1,7 @@
 # The interoperability image of plan 2.4 and VF-1: lasR at the reference
 # commit (its R package in a private library and its Python module, which is
-# the driver that returns the result JSON), PDAL, GDAL, and LAStools' laszip.
+# the driver that returns the result JSON), PDAL, GDAL, and LAStools' laszip,
+# lasinfo and las2las.
 # Build it with tools/reference/build.sh; see tools/reference/README.md.
 #
 # Everything is pinned: the platform (linux/amd64, so that lasR's floating
@@ -48,15 +49,18 @@ RUN echo "APT::Snapshot \"${UBUNTU_SNAPSHOT}\";" > /etc/apt/apt.conf.d/50snapsho
 
 # LAStools' laszip and lasinfo, the reference LAZ decoder (LGPL-2.1). The
 # converter decompresses lasR's LAZ outputs with it to digest raw records.
+# las2las writes the LAS 1.5 fixtures and the LAZ fixtures in small chunks of
+# tools/fixtures/generate.py (run.sh fixtures).
 RUN git init -q /usr/src/LAStools \
  && cd /usr/src/LAStools \
  && git fetch -q --depth 1 https://github.com/LAStools/LAStools.git "${LASTOOLS_COMMIT}" \
  && git checkout -q FETCH_HEAD \
  && test "$(git rev-parse HEAD)" = "${LASTOOLS_COMMIT}" \
  && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release > /dev/null \
- && cmake --build build --target laszip lasinfo -j "${JOBS}" > /dev/null \
+ && cmake --build build --target laszip lasinfo las2las -j "${JOBS}" > /dev/null \
  && install -m 755 bin64/laszip64 /usr/local/bin/laszip \
  && install -m 755 bin64/lasinfo64 /usr/local/bin/lasinfo \
+ && install -m 755 bin64/las2las64 /usr/local/bin/las2las \
  && rm -rf /usr/src/LAStools
 
 # PDAL, built from its release tarball against the system GDAL and PROJ.
