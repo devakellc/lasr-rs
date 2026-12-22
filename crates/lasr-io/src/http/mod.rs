@@ -117,7 +117,8 @@ pub(crate) trait Observer {
     /// `bytes` of a body were read: the object's, or an error page's or a
     /// redirect's read so that its connection is reused.
     fn received(&self, bytes: u64);
-    /// The headers of an answer have arrived: for the comparison of rules of
+    /// The headers of the answer that gives the object have arrived, those of
+    /// a redirect or an error page not counting: for the comparison of rules of
     /// P1-5c, which alone asks.
     #[cfg(test)]
     fn answered(&self) {}
@@ -321,8 +322,6 @@ impl HttpClient {
         .map_err(classify)?;
 
         call.body_starts();
-        #[cfg(test)]
-        observer.answered();
         let status = response.status().as_u16();
         let head = Head::of(response.headers());
         let body = response.into_body();
@@ -342,6 +341,8 @@ impl HttpClient {
         let final_failure = |cause: &str| (Failure::Final, cause.to_string());
 
         if matches!(status, 200 | 206) {
+            #[cfg(test)]
+            observer.answered();
             // The body is not read: its bytes are not those of the object.
             if let Some(encoding) = &head.content_coding {
                 let cause = format!(

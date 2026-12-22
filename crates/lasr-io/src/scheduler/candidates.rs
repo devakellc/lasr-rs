@@ -39,6 +39,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use super::limit::{Attempt, Rule};
+use crate::error::Failure;
 use crate::settings::SchedulerSettings;
 
 /// A limit that never moves.
@@ -380,6 +381,33 @@ pub(crate) struct Probe {
     raised: Option<Instant>,
     answered: Option<Instant>,
     bodies: Bodies,
+    /// The window of the tuned G'; `None` for one interval.
+    window: Option<Window>,
+}
+
+/// What the tuned G' looks over instead of one interval: as many as twice
+/// the time to the headers takes, so that answers that come in waves weigh
+/// the same in each, 6 at most.
+#[derive(Debug, Default)]
+struct Window {
+    /// The bytes of the last intervals in which requests waited, and what
+    /// the bodies that flowed through each received.
+    last: VecDeque<u64>,
+    /// The mean time to the headers of the answers so far, new ones weighing
+    /// one part in eight.
+    headers: Option<f64>,
+}
+
+impl Window {
+    fn length(&self) -> usize {
+        (2.0 * self.headers.unwrap_or(0.0)).ceil().clamp(1.0, 6.0) as usize
+    }
+
+    /// The mean bytes of the last intervals.
+    fn mean(&self) -> u64 {
+        let length = self.length().min(self.last.len()).max(1);
+        self.last.iter().rev().take(length).sum::<u64>() / length as u64
+    }
 }
 
 #[derive(Debug)]
@@ -406,6 +434,7 @@ impl Probe {
             raised: None,
             answered: None,
             bodies: Bodies::new(now),
+            window: None,
         }
     }
 
@@ -443,6 +472,18 @@ impl Probe {
         }
     }
 
+    /// The same rule, tuned: a raise is judged, and bodies are found starved,
+    /// over a window that follows the time to the headers.
+    pub(crate) fn windowed(self) -> Self {
+        let mut bodies = self.bodies;
+        bodies.spans = STARVED_FOR;
+        Self {
+            window: Some(Window::default()),
+            bodies,
+            ..self
+        }
+    }
+
     fn end(&mut self, interval: &Ended) {
         let common = &mut self.common;
         let through = self.bodies.close();
@@ -450,11 +491,25 @@ impl Probe {
             // No baseline, nothing to grow for.
             return;
         }
-        let start = interval.end.checked_sub(common.interval);
+        let mut span = 1;
+        let mut measure = interval.bytes;
+        if let Some(window) = &mut self.window {
+            window.last.push_back(interval.bytes);
+            if window.last.len() > 6 {
+                window.last.pop_front();
+            }
+            span = window.length() as u32;
+            measure = window.mean();
+        }
+        let start = interval.end.checked_sub(span * common.interval);
         let uncapped = if self.starved {
             !through.starved(common.min_rate * common.margin)
         } else {
-            self.flowing && self.bodies.oldest.is_none_or(|body| Some(body) > start)
+            self.flowing
+                && self
+                    .bodies
+                    .oldest
+                    .is_none_or(|body| Some(body) > interval.end.checked_sub(common.interval))
         };
         // A raise on trial that no request started after it can have shown
         // in this interval is not judged by it.
@@ -462,7 +517,7 @@ impl Probe {
         let cap = if uncapped {
             common.ceiling
         } else {
-            common.cap(interval.bytes)
+            common.cap(measure)
         };
         if interval.failed || common.held(interval.end) {
             self.state = ProbeState::Steady { wait: 0 };
@@ -471,7 +526,7 @@ impl Probe {
                 ProbeState::Probing { base, bytes } if unseen => {
                     ProbeState::Probing { base, bytes }
                 }
-                ProbeState::Probing { base, bytes } if !common.rose(interval.bytes, bytes) => {
+                ProbeState::Probing { base, bytes } if !common.rose(measure, bytes) => {
                     common.value = base;
                     ProbeState::Steady { wait: PROBE_PAUSE }
                 }
@@ -485,7 +540,7 @@ impl Probe {
                         self.answered = None;
                         ProbeState::Probing {
                             base,
-                            bytes: interval.bytes,
+                            bytes: measure,
                         }
                     } else {
                         ProbeState::Steady { wait: 0 }
@@ -522,10 +577,19 @@ impl Rule for Probe {
 
     fn attempts(&mut self, now: Instant, attempts: &[Attempt], ended: &[Attempt]) {
         self.bodies.show(now, attempts);
+        if let Some(window) = &mut self.window {
+            for attempt in ended.iter().filter(|attempt| attempt.ok) {
+                if let Some(body) = attempt.body {
+                    let took = (body - attempt.started).as_secs_f64();
+                    let mean = window.headers.unwrap_or(took);
+                    window.headers = Some(mean + (took - mean) / 8.0);
+                }
+            }
+        }
         if self.answered.is_none() {
             self.answered = attempts
                 .iter()
-                .chain(ended)
+                .chain(ended.iter().filter(|attempt| attempt.ok))
                 .filter(|attempt| Some(attempt.started) >= self.raised)
                 .filter_map(|attempt| attempt.body)
                 .min();
@@ -634,20 +698,26 @@ impl Rule for Grow {
     }
 }
 
-/// The bodies in flight, and what each received since the last interval
-/// closed.
+/// For how many intervals bodies must have flowed for the tuned G' to find
+/// them starved.
+const STARVED_FOR: usize = 3;
+
+/// The bodies in flight, and what each received since one of the last
+/// intervals closed.
 #[derive(Debug)]
 struct Bodies {
     now: Instant,
     shown: Vec<Attempt>,
     oldest: Option<Instant>,
-    /// When the last interval closed, and the bytes that each body in flight
-    /// then had received.
-    opened: Instant,
-    before: BTreeMap<u64, u64>,
+    /// Over how many intervals a body is looked at.
+    spans: usize,
+    /// When each of the last intervals closed, and the bytes that each body
+    /// in flight then had received.
+    closed: VecDeque<(Instant, BTreeMap<u64, u64>)>,
 }
 
-/// The bodies that flowed through the whole of an interval.
+/// The bodies that flowed through the whole of an interval, or of as many as
+/// are looked at.
 struct Through {
     bodies: u64,
     bytes: u64,
@@ -668,8 +738,8 @@ impl Bodies {
             now,
             shown: Vec::new(),
             oldest: None,
-            opened: now,
-            before: BTreeMap::new(),
+            spans: 1,
+            closed: VecDeque::from([(now, BTreeMap::new())]),
         }
     }
 
@@ -684,26 +754,31 @@ impl Bodies {
         let mut through = Through {
             bodies: 0,
             bytes: 0,
-            seconds: self
-                .now
-                .saturating_duration_since(self.opened)
-                .as_secs_f64(),
+            seconds: 0.0,
         };
-        for attempt in &self.shown {
-            if attempt.body.is_some_and(|body| body <= self.opened)
-                && let Some(before) = self.before.get(&attempt.id)
-            {
-                through.bodies += 1;
-                through.bytes += attempt.bytes - before;
+        if self.closed.len() >= self.spans
+            && let Some((opened, before)) = self.closed.front()
+        {
+            through.seconds = self.now.saturating_duration_since(*opened).as_secs_f64();
+            for attempt in &self.shown {
+                if attempt.body.is_some_and(|body| body <= *opened)
+                    && let Some(before) = before.get(&attempt.id)
+                {
+                    through.bodies += 1;
+                    through.bytes += attempt.bytes - before;
+                }
             }
         }
-        self.opened = self.now;
-        self.before = self
+        let received = self
             .shown
             .iter()
             .filter(|attempt| attempt.body.is_some())
             .map(|attempt| (attempt.id, attempt.bytes))
             .collect();
+        self.closed.push_back((self.now, received));
+        while self.closed.len() > self.spans {
+            self.closed.pop_front();
+        }
         through
     }
 }
@@ -728,9 +803,19 @@ pub(crate) struct Unprobed {
     /// now, a request started since then ended with all its margin.
     raised: Option<Instant>,
     proven: bool,
+    /// The requests that ended in the interval open now, and those of them
+    /// that failed in any way that is retried: more than one in twenty, and
+    /// nothing is proven.
+    ended: usize,
+    ill: usize,
     /// Whether H remembers the limit at which failures came again, how long,
     /// and that limit with the time until which it stays below.
     remembers: bool,
+    /// Whether H raises nothing while a quarter of the requests in flight
+    /// are bodies that receive less than their share, and takes a raise back
+    /// after which requests fail; and what the limit was before that raise.
+    wary: bool,
+    raised_from: Option<usize>,
     memory: Duration,
     below: Option<(Instant, usize)>,
 }
@@ -764,7 +849,11 @@ impl Unprobed {
             proofs: true,
             raised: None,
             proven: false,
+            ended: 0,
+            ill: 0,
             remembers: cap == UnprobedCap::Margin,
+            wary: false,
+            raised_from: None,
             memory: MEMORY,
             below: None,
         }
@@ -810,6 +899,18 @@ impl Unprobed {
                 rate_over: interval,
                 ..self
             },
+        }
+    }
+
+    /// H without its memory, tuned to take more signs that a raise does harm:
+    /// it raises nothing while a quarter of the requests in flight are
+    /// starved bodies; and when more than one in twenty requests fail after a
+    /// raise in a way that does not halve the limit, it takes the raise back
+    /// and holds the limit as a halving does.
+    pub(crate) fn wary(self) -> Self {
+        Self {
+            wary: true,
+            ..self.without(4)
         }
     }
 
@@ -889,6 +990,16 @@ impl Unprobed {
                         || self.bodies.shown.iter().any(|attempt| {
                             self.measured(attempt, now) && self.proves(attempt, now)
                         });
+                let starved = self
+                    .bodies
+                    .shown
+                    .iter()
+                    .filter(|attempt| {
+                        self.measured(attempt, now) && self.margin_of(attempt, now) < 0.95
+                    })
+                    .count();
+                let proven =
+                    proven && 20 * self.ill <= self.ended && !(self.wary && 4 * starved >= value);
                 let most = if proven { most } else { 1.0 };
                 let sum: f64 = self
                     .bodies
@@ -911,8 +1022,18 @@ impl Unprobed {
         };
         if self.common.value > value {
             self.raised = Some(interval.end);
+            self.raised_from = Some(value);
+        } else if self.wary
+            && !steady
+            && 20 * self.ill > self.ended
+            && let Some(before) = self.raised_from.take()
+        {
+            self.common.value = self.common.value.min(before);
+            self.common.halved = Some(interval.end);
         }
         self.proven = false;
+        self.ended = 0;
+        self.ill = 0;
     }
 
     /// Whether the rate of a body can be told: it flowed for an interval.
@@ -951,7 +1072,14 @@ impl Rule for Unprobed {
         if self.cap != UnprobedCap::Margin {
             return;
         }
-        self.proven |= ended.iter().any(|attempt| self.proves(attempt, now));
+        self.ended += ended.len();
+        self.ill += ended
+            .iter()
+            .filter(|attempt| attempt.failed.is_some())
+            .count();
+        self.proven |= ended
+            .iter()
+            .any(|attempt| attempt.ok && self.proves(attempt, now));
         self.history
             .retain(|id, _| attempts.iter().any(|attempt| attempt.id == *id));
         for attempt in attempts.iter().filter(|attempt| attempt.body.is_some()) {
@@ -1002,5 +1130,113 @@ impl Rule for Unprobed {
             self.common.halve(now);
         }
         self.common.value != before
+    }
+}
+
+/// A rule that does not see a failure among many answers: one that halves
+/// the limit (a refusal, a timeout, a lost connection) is passed on only
+/// when such failures are more than one in twenty of what ended in the
+/// interval open now and the two before.
+///
+/// A share, not a number: 1 % of 200 answers a second is two refusals in
+/// every interval, which two refusals in an interval would take for a
+/// server that has enough. With fewer than 20 answers every failure is
+/// passed on.
+#[derive(Debug)]
+pub(crate) struct Tolerant {
+    rule: Box<dyn Rule>,
+    interval: Duration,
+    /// When each of the last answers and failures came.
+    answers: VecDeque<Instant>,
+    failures: VecDeque<Instant>,
+    /// Whether the failures that do not halve the limit count too, a 500 or
+    /// a connection that cannot be opened, and halve it when they are many.
+    all: bool,
+}
+
+impl Tolerant {
+    pub(crate) fn new(rule: Box<dyn Rule>, settings: &SchedulerSettings) -> Self {
+        Self {
+            rule,
+            interval: settings.interval,
+            answers: VecDeque::new(),
+            failures: VecDeque::new(),
+            all: false,
+        }
+    }
+
+    pub(crate) fn of_all(self) -> Self {
+        Self { all: true, ..self }
+    }
+
+    /// Counts a failure at `now`. Returns whether they are many.
+    fn many(&mut self, now: Instant) -> bool {
+        self.failures.push_back(now);
+        self.forget(now);
+        20 * self.failures.len() > self.answers.len() + self.failures.len()
+    }
+
+    fn forget(&mut self, now: Instant) {
+        for times in [&mut self.answers, &mut self.failures] {
+            while times
+                .front()
+                .is_some_and(|at| now.saturating_duration_since(*at) > 3 * self.interval)
+            {
+                times.pop_front();
+            }
+        }
+    }
+}
+
+impl Rule for Tolerant {
+    fn get(&self) -> usize {
+        self.rule.get()
+    }
+
+    fn next_end(&self) -> Option<Instant> {
+        self.rule.next_end()
+    }
+
+    fn add(&mut self, bytes: u64) {
+        self.rule.add(bytes);
+    }
+
+    fn waited(&mut self) {
+        self.rule.waited();
+    }
+
+    fn has_waited(&self) -> bool {
+        self.rule.has_waited()
+    }
+
+    fn attempts(&mut self, now: Instant, attempts: &[Attempt], ended: &[Attempt]) {
+        let answers = ended.iter().filter(|attempt| attempt.ok).count();
+        self.answers.extend(std::iter::repeat_n(now, answers));
+        self.rule.attempts(now, attempts, ended);
+        // Those that halve the limit come through `halve`.
+        let others = ended
+            .iter()
+            .filter_map(|attempt| attempt.failed)
+            .filter(|failure| {
+                self.all && matches!(failure, Failure::TransientStatus | Failure::ConnectFailed)
+            })
+            .count();
+        for _ in 0..others {
+            if self.many(now) {
+                self.rule.halve(now);
+            }
+        }
+    }
+
+    fn tick(&mut self, now: Instant) -> bool {
+        self.rule.tick(now)
+    }
+
+    fn halve(&mut self, now: Instant) -> bool {
+        if self.many(now) {
+            self.rule.halve(now)
+        } else {
+            self.rule.tick(now)
+        }
     }
 }

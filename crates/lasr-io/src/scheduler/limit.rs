@@ -63,10 +63,15 @@ pub(crate) trait Rule: Send + std::fmt::Debug {
 pub(crate) struct Attempt {
     pub(crate) id: u64,
     pub(crate) started: Instant,
-    /// When the headers of its answer had arrived.
+    /// When the headers of the answer that gives the object had arrived: not
+    /// those of a redirect on the way, nor of an error page.
     pub(crate) body: Option<Instant>,
     /// The bytes of its body received so far.
     pub(crate) bytes: u64,
+    /// Whether it ended with the bytes asked for.
+    pub(crate) ok: bool,
+    /// The failure it ended with, when it is one that is retried.
+    pub(crate) failed: Option<crate::error::Failure>,
 }
 
 /// The limit of requests in flight of IO-6 and what moves it.

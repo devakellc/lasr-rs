@@ -229,6 +229,8 @@ fn simulate(
                 started: at(attempt.body_from),
                 body: Some(at(attempt.body_from)),
                 bytes: 0,
+                ok: false,
+                failed: None,
             })
             .collect();
         core.attempts(now, &bodies, &[]);

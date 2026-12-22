@@ -28,7 +28,7 @@ use std::sync::{Arc, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::candidates::{Fixed, Grown, Probe, Unprobed};
+use super::candidates::{Fixed, Grown, Probe, Tolerant, Unprobed};
 use super::clock::Clock;
 use super::core::{Core, Gate, Job, Outcome};
 use super::limit::{Attempt, Limit, Rule};
@@ -61,6 +61,35 @@ enum Vary {
     Blips(f64, f64),
 }
 
+/// How a request fails that a server does not answer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ill {
+    /// 503, which halves the limit.
+    Refused,
+    /// 500, which does not.
+    Broken,
+    /// The connection is closed without an answer, which halves it.
+    Lost,
+}
+
+impl Ill {
+    fn failure(self) -> Failure {
+        match self {
+            Self::Refused => Failure::Throttled,
+            Self::Broken => Failure::TransientStatus,
+            Self::Lost => Failure::ConnectionLost,
+        }
+    }
+
+    fn fault(self) -> Fault {
+        match self {
+            Self::Refused => Fault::Status(503),
+            Self::Broken => Fault::Status(500),
+            Self::Lost => Fault::Drop,
+        }
+    }
+}
+
 /// A host, and its link.
 #[derive(Clone, Debug)]
 struct Host {
@@ -74,10 +103,14 @@ struct Host {
     /// When not 0, the seconds the server takes for each request, one after
     /// the other.
     each: f64,
-    /// Requests answered at once; one more is answered 503.
+    /// Requests answered at once; one more fails, as `over` says.
     at_most: usize,
+    over: Ill,
     /// Requests taken in a second, by the clock; the others are answered 503.
     per_second: usize,
+    /// The share of requests that fail by chance, and how.
+    at_random: f64,
+    ill: Ill,
     /// The first requests answered 503.
     wave: usize,
     /// Bodies take shares of the capacity between 1 and this.
@@ -93,6 +126,9 @@ impl Host {
             per_request: PER_REQUEST,
             each: 0.0,
             at_most: usize::MAX,
+            over: Ill::Refused,
+            at_random: 0.0,
+            ill: Ill::Refused,
             per_second: usize::MAX,
             wave: 0,
             unfair: 1.0,
@@ -179,14 +215,23 @@ struct Outturn {
     given_up: bool,
 }
 
-/// The rules, by the names of the table.
-const RULES: [&str; 12] = [
-    "A", "E", "F", "F'", "G", "G'", "N", "H", "K", "8", "16", "64",
+/// The rules of the table for the owner, by name. The others of `rule` run
+/// when `RULES` names them.
+const RULES: [&str; 11] = [
+    "A", "H", "H-4", "H-4w", "H-4w+", "H-4w*", "G'", "G'w", "G'w+", "G'w*", "64",
 ];
 
 fn rule(name: &str, http: &HttpSettings, now: Instant) -> Box<dyn Rule> {
     let settings = &http.scheduler;
     let min = http.cut_rate();
+    // The variants that let a failure among many answers pass, `*` counting
+    // those that do not halve the limit too.
+    if let Some(name) = name.strip_suffix('*') {
+        return Box::new(Tolerant::new(rule(name, http, now), settings).of_all());
+    }
+    if let Some(name) = name.strip_suffix('+') {
+        return Box::new(Tolerant::new(rule(name, http, now), settings));
+    }
     match name {
         "A" => Box::new(Grown::new(settings, now)),
         "E" => Box::new(Limit::new(settings, min, now)),
@@ -194,6 +239,8 @@ fn rule(name: &str, http: &HttpSettings, now: Instant) -> Box<dyn Rule> {
         "F'" => Box::new(Probe::flowing(settings, min, now).patient()),
         "G" => Box::new(Probe::starved(settings, min, now)),
         "G'" => Box::new(Probe::starved(settings, min, now).patient()),
+        "G'w" => Box::new(Probe::starved(settings, min, now).patient().windowed()),
+        "H-4w" => Box::new(Unprobed::margin(settings, min, now).wary()),
         "N" => Box::new(Unprobed::starved(settings, min, now)),
         "H" => Box::new(Unprobed::margin(settings, min, now)),
         "H-1" => Box::new(Unprobed::margin(settings, min, now).without(1)),
@@ -216,7 +263,8 @@ struct Flight {
     /// The step of its last byte, or of its headers.
     last: u64,
     guard: Option<RateGuard>,
-    refused: bool,
+    /// How it fails, when the server does not answer it.
+    ill: Option<Failure>,
     stalls: bool,
     weight: f64,
 }
@@ -267,8 +315,11 @@ fn simulate(work: &Workload, name: &str, horizon: f64) -> Outturn {
             .map(|flight| Attempt {
                 id: flight.id,
                 started: at(flight.started),
-                body: (flight.body_from <= step).then(|| at(flight.body_from)),
+                body: (flight.body_from <= step && flight.ill.is_none())
+                    .then(|| at(flight.body_from)),
                 bytes: flight.received as u64,
+                ok: false,
+                failed: None,
             })
             .collect();
         core.attempts(now, &shown, &std::mem::take(&mut gone));
@@ -279,15 +330,21 @@ fn simulate(work: &Workload, name: &str, horizon: f64) -> Outturn {
                 .iter()
                 .filter(|flight| work.reads[flight.job.data].host == read.host)
                 .count();
-            let mut refused = on_host + 1 > host.at_most;
+            let mut ill = (on_host + 1 > host.at_most).then(|| host.over.failure());
+            draws += 1;
+            if ill.is_none() && noise(17, draws) < host.at_random {
+                ill = Some(host.ill.failure());
+            }
             if taken[read.host].0 != step / 20 {
                 taken[read.host] = (step / 20, 0);
             }
             taken[read.host].1 += 1;
-            refused |= taken[read.host].1 > host.per_second;
+            if taken[read.host].1 > host.per_second {
+                ill = Some(Failure::Throttled);
+            }
             if waves[read.host] > 0 {
                 waves[read.host] -= 1;
-                refused = true;
+                ill = Some(Failure::Throttled);
             }
             let mut wait = host.headers;
             if host.each > 0.0 {
@@ -311,7 +368,7 @@ fn simulate(work: &Workload, name: &str, horizon: f64) -> Outturn {
                 received: 0.0,
                 last: step,
                 guard: None,
-                refused,
+                ill,
                 stalls,
                 weight: 1.0 + (host.unfair - 1.0) * noise(99, ids),
             });
@@ -322,7 +379,7 @@ fn simulate(work: &Workload, name: &str, horizon: f64) -> Outturn {
         for flight in &flights {
             let read = &work.reads[flight.job.data];
             if flight.body_from <= step
-                && !flight.refused
+                && flight.ill.is_none()
                 && !flight.stalls
                 && read.quirk == Quirk::None
             {
@@ -339,8 +396,8 @@ fn simulate(work: &Workload, name: &str, horizon: f64) -> Outturn {
                 }
                 continue;
             }
-            if flight.refused {
-                ended.push((i, Err(Failure::Throttled)));
+            if let Some(failure) = flight.ill {
+                ended.push((i, Err(failure)));
                 continue;
             }
             let read = &work.reads[flight.job.data];
@@ -374,8 +431,11 @@ fn simulate(work: &Workload, name: &str, horizon: f64) -> Outturn {
             gone.push(Attempt {
                 id: flight.id,
                 started: at(flight.started),
-                body: (flight.body_from <= step).then(|| at(flight.body_from)),
+                body: (flight.body_from <= step && flight.ill.is_none())
+                    .then(|| at(flight.body_from)),
                 bytes: flight.received as u64,
+                ok: result.is_ok(),
+                failed: result.err(),
             });
             match result {
                 Err(Failure::Throttled) => out.throttled += 1,
@@ -415,7 +475,8 @@ fn measure(work: &Workload, name: &str, give_up: f64) -> Outturn {
         server.shape(Shape {
             delay: Duration::from_secs_f64(host.headers),
             each: Duration::from_secs_f64(host.each),
-            at_most: (host.at_most < usize::MAX).then_some(host.at_most),
+            at_most: (host.at_most < usize::MAX).then(|| (host.at_most, host.over.fault())),
+            at_random: (host.at_random > 0.0).then(|| (host.at_random, host.ill.fault())),
             per_second: (host.per_second < usize::MAX).then_some(host.per_second),
         });
         server.faults_any(vec![Fault::Status(503); host.wave]);
@@ -895,6 +956,55 @@ fn workloads() -> Vec<Workload> {
         );
     }
 
+    // Failures by chance, and servers that fail otherwise.
+    for (share, text, ill, count, size) in [
+        (0.003, "3 in 1000 answered 503", Ill::Refused, 8000, 375),
+        (0.01, "1 in 100 answered 503", Ill::Refused, 3000, 250_000),
+        (0.003, "3 in 1000 lost", Ill::Lost, 8000, 375),
+        (0.0003, "3 in 10000 answered 503", Ill::Refused, 30_000, 375),
+    ] {
+        let what = if size == 375 { "of 375 B" } else { "tiles" };
+        add(
+            format!("[9] {text}, {count} {what}"),
+            vec![Host {
+                at_random: share,
+                ill,
+                ..fast.clone()
+            }],
+            many(count, size, 0.0),
+        );
+    }
+    add(
+        "[9] 500 above 20, 1500 tiles".into(),
+        vec![Host {
+            at_most: 20,
+            over: Ill::Broken,
+            ..fast.clone()
+        }],
+        many(1500, 250_000, 0.0),
+    );
+    add(
+        "[9] 503 above 10, 3000 tiles".into(),
+        vec![Host {
+            at_most: 10,
+            ..fast.clone()
+        }],
+        many(3000, 250_000, 0.0),
+    );
+    add(
+        "[9] 503 above 50 requests a second, 5000 of 375 B".into(),
+        vec![Host {
+            per_second: 50,
+            ..fast.clone()
+        }],
+        many(5000, 375, 0.0),
+    );
+    add(
+        "[9] 16 KiB/s, 40 tiles among 400 of 375 B".into(),
+        vec![Host::link(0.28, 16.0 * KIB, Vary::Steady)],
+        among(spread(40, 200 << 10, 0.0), many(400, 375, 0.0)),
+    );
+
     // Links that fail for a time.
     for (every, gap) in [(10.0, 1.5), (20.0, 5.0), (60.0, 20.0)] {
         add(
@@ -936,10 +1046,24 @@ fn chosen() -> (Vec<Workload>, Vec<String>) {
         let value = std::env::var(name).ok()?;
         Some(value.split(';').map(str::to_string).collect())
     };
-    let cases = list("CASES");
+    let cases = list("CASES").map(|cases| {
+        // Without its letters: `drawn 7` is that workload.
+        let bare = |case: String| case.split(" [").next().unwrap_or_default().to_string();
+        let drawn = |case: &String| case.starts_with("drawn ");
+        cases
+            .into_iter()
+            .map(|case| {
+                if drawn(&case) {
+                    bare(case) + " ["
+                } else {
+                    case
+                }
+            })
+            .collect::<Vec<_>>()
+    });
     // `drawn 7` is the workload of that number.
     let numbers = cases.iter().flatten().filter_map(|part| {
-        let number = part.strip_prefix("drawn ")?;
+        let number = part.strip_prefix("drawn ")?.strip_suffix(" [")?;
         number.parse().ok().map(drawn)
     });
     let work = workloads()
@@ -1012,20 +1136,35 @@ fn measured() {
     }
 }
 
-/// A workload drawn from `seed`: up to two hosts with any of the faults
-/// above, and up to three groups of reads, no more than their links carry in
-/// some 50 minutes.
+/// A workload drawn from `seed`: one or two hosts with any of the faults
+/// above, sometimes a dead one, and one to three groups of reads, one after
+/// the other or interleaved, no more than their links carry in some 50
+/// minutes. Its name holds a letter for what may move a rule: `s` for a link
+/// under 64 KiB/s, `l` headers later than 5 s, `p` little for each request
+/// (under 4 KiB/s), `c` 503 above a number of requests at once, `b` 500, `r` a
+/// limit on requests a second, `x` failures by chance, `q` one request at a
+/// time, `g` a link with gaps, `d` a dead host, `i` groups interleaved.
+///
+/// What it leaves out: loss that slows a connection, connections that open
+/// slowly, a rate that depends on how long a connection has been used,
+/// refusals that last for a while and then stop, and any order among hosts
+/// but the order of the reads.
 fn drawn(seed: u64) -> Workload {
     let mut count = 0;
     let mut draw = || {
         count += 1;
-        noise(seed ^ 0xa5a5, count)
+        noise(seed ^ 0x5a5a_0000, count)
     };
     let between = |x: f64, low: f64, high: f64| low * (high / low).powf(x);
+    let mut tags = String::new();
     let mut hosts = Vec::new();
     for _ in 0..if draw() < 0.25 { 2 } else { 1 } {
         let mut host = Host::at(between(draw(), 0.02, 5.0));
-        if draw() < 0.6 {
+        if draw() < 0.12 {
+            host.headers = between(draw(), 5.0, 25.0);
+            tags.push('l');
+        }
+        if draw() < 0.55 {
             host.capacity = between(draw(), 3.0 * KIB, 20e6);
         }
         host.vary = match (draw() * 8.0) as u64 {
@@ -1034,6 +1173,7 @@ fn drawn(seed: u64) -> Workload {
             3 => Vary::Falls(20.0 * draw(), between(draw(), 4.0 * KIB, 1e6)),
             4 => {
                 let every = between(draw(), 4.0, 60.0);
+                tags.push('g');
                 Vary::Blips(every, every * 0.4 * draw())
             }
             _ => Vary::Steady,
@@ -1041,14 +1181,42 @@ fn drawn(seed: u64) -> Workload {
         if !host.capacity.is_finite() && !matches!(host.vary, Vary::Steady) {
             host.capacity = 40e6;
         }
-        if draw() < 0.2 {
-            host.per_request = between(draw(), 4.0 * KIB, 5e6);
+        let least = match host.vary {
+            Vary::Falls(_, to) => to.min(host.capacity),
+            _ => host.capacity,
+        };
+        if least < 64.0 * KIB {
+            tags.push('s');
         }
-        if draw() < 0.12 {
+        if draw() < 0.2 {
+            host.per_request = between(draw(), 1.2 * KIB, 5e6);
+            if host.per_request < 4.0 * KIB {
+                tags.push('p');
+            }
+        }
+        if draw() < 0.1 {
             host.each = between(draw(), 0.01, 2.0);
+            tags.push('q');
         }
         if draw() < 0.2 {
             host.at_most = between(draw(), 2.0, 60.0) as usize;
+            if draw() < 0.25 {
+                host.over = Ill::Broken;
+                tags.push('b');
+            } else {
+                tags.push('c');
+            }
+        }
+        if draw() < 0.1 {
+            host.per_second = between(draw(), 3.0, 300.0) as usize;
+            tags.push('r');
+        }
+        if draw() < 0.25 {
+            host.at_random = between(draw(), 1e-4, 1e-2);
+            if draw() < 0.4 {
+                host.ill = Ill::Lost;
+            }
+            tags.push('x');
         }
         if draw() < 0.1 {
             host.wave = (9.0 * draw()) as usize;
@@ -1058,32 +1226,68 @@ fn drawn(seed: u64) -> Workload {
         }
         hosts.push(host);
     }
-    let mut reads: Vec<Read> = Vec::new();
+    let mut groups: Vec<Vec<Read>> = Vec::new();
     for group in 0..1 + (3.0 * draw()) as usize {
         let host = (draw() * hosts.len() as f64) as usize;
         let size = between(draw(), 300.0, 4e6);
-        let least = match hosts[host].vary {
+        let from = &hosts[host];
+        let least = match from.vary {
             Vary::Falls(_, to) => to,
-            _ => hosts[host].capacity * 0.6,
+            _ => from.capacity * 0.6,
         };
-        let most = (3000.0 * least / size)
-            .min(3000.0 / hosts[host].each.max(1e-9))
-            .clamp(1.0, 1500.0);
+        // What a limit of 8 gets of the host in 50 minutes.
+        let rate = least.min(8.0 * from.per_request) / size;
+        let rate = rate.min(8.0 / from.headers).min(1.0 / from.each.max(1e-9));
+        let rate = rate.min(from.per_second as f64);
+        let most = (3000.0 * rate).clamp(1.0, 6000.0);
         let count = between(draw(), 1.0, most) as usize;
         let at = if group == 0 { 0.0 } else { 20.0 * draw() };
         let mut some = spread(count.max(1), size as u64, at);
         for read in &mut some {
             read.host = host;
             read.quirk = match draw() {
-                x if x < 0.002 => Quirk::Stalls,
-                x if x < 0.004 => Quirk::Slow(3e3),
+                x if x < 0.001 => Quirk::Stalls,
+                x if x < 0.002 => Quirk::Slow(3e3),
                 _ => Quirk::None,
             };
         }
-        reads.extend(some);
+        groups.push(some);
     }
+    // Interleaved, the groups are handed over together, each spread evenly
+    // among the others, as a query asks for indexes and points at once.
+    let interleaved = groups.len() > 1 && draw() < 0.5;
+    let mut reads: Vec<Read> = if interleaved {
+        tags.push('i');
+        let mut placed: Vec<(f64, Read)> = Vec::new();
+        for group in &groups {
+            let count = group.len() as f64;
+            for (i, read) in group.iter().enumerate() {
+                placed.push(((i as f64 + 0.5) / count, Read { at: 0.0, ..*read }));
+            }
+        }
+        placed.sort_by(|a, b| a.0.total_cmp(&b.0));
+        placed.into_iter().map(|(_, read)| read).collect()
+    } else {
+        groups.concat()
+    };
+    if draw() < 0.05 {
+        hosts.push(Host::at(0.1));
+        let mut dead = odd(
+            1 + (8.0 * draw()) as usize,
+            hosts.len() - 1,
+            375,
+            Quirk::Dead,
+        );
+        dead.extend(reads);
+        reads = dead;
+        tags.push('d');
+    }
+    let mut tags: Vec<char> = tags.chars().collect();
+    tags.sort_unstable();
+    tags.dedup();
+    let tags: String = tags.into_iter().collect();
     Workload {
-        name: format!("drawn {seed}"),
+        name: format!("drawn {seed} [{tags}]"),
         hosts,
         reads,
     }
@@ -1229,5 +1433,135 @@ fn a_small_workload_on_the_real_scheduler() {
         assert_eq!((out.done, out.failed), (40, 0), "{rule}");
         assert_eq!((out.throttled, out.cut), (3, 0), "{rule}");
         assert!(out.peak >= 1, "{rule}");
+    }
+}
+
+/// Refusals by chance, 3 in 1000: H, which takes the limit of each for one
+/// of the server's, sticks low; without its memory it does not; and a rule
+/// that lets a failure among many answers pass is hardly slowed.
+#[test]
+fn refusals_by_chance() {
+    let work = named("[9] 3 in 1000 answered 503, 8000 of 375 B");
+    let seconds = |rule: &str| {
+        let out = simulate(&work, rule, 3000.0);
+        assert_eq!((out.done, out.failed), (8000, 0), "{rule}");
+        out.seconds
+    };
+    let (h, without, tolerant) = (seconds("H"), seconds("H-4"), seconds("H-4w+"));
+    assert!(h > 900.0, "{h}");
+    assert!((150.0..250.0).contains(&without), "{without}");
+    assert!(tolerant < 60.0, "{tolerant}");
+    assert!(seconds("G'w+") < 60.0);
+}
+
+/// Small reads among tiles on a slow link, and a server that answers 500
+/// above 20 requests: what H was tuned on.
+#[test]
+fn what_the_tuned_h_mends() {
+    let mixed = named("[9] 16 KiB/s, 40 tiles among 400 of 375 B");
+    assert!(simulate(&mixed, "H-4", 3000.0).cut > 10);
+    assert_eq!(simulate(&mixed, "H-4w", 3000.0).cut, 0);
+    let broken = named("[9] 500 above 20, 1500 tiles");
+    assert!(simulate(&broken, "H-4", 3000.0).failed > 1000);
+    assert_eq!(simulate(&broken, "H-4w", 3000.0).failed, 0);
+}
+
+/// When most requests are answered 500, every rule that halves only on 503,
+/// timeouts and lost connections stays where they fail; one that halves on
+/// any failure that is not one among many does not.
+#[test]
+fn a_server_that_breaks_under_few_requests() {
+    let mut work = named("[9] 500 above 20, 1500 tiles");
+    work.hosts[0].at_most = 4;
+    for rule in ["A", "H-4w+", "G'w+"] {
+        assert!(simulate(&work, rule, 3000.0).failed > 500, "{rule}");
+    }
+    for rule in ["H-4w*", "G'w*"] {
+        assert_eq!(simulate(&work, rule, 3000.0).failed, 0, "{rule}");
+    }
+}
+
+/// Only an answer in full proves that a raise did no harm: an error page
+/// does not, whatever its status.
+#[test]
+fn an_error_proves_nothing() {
+    let http = HttpSettings::default();
+    let start = Instant::now();
+    let at = |millis| start + Duration::from_millis(millis);
+    for (ok, limit) in [(true, 12), (false, 8)] {
+        let mut rule = rule("H-4", &http, start);
+        let ended = Attempt {
+            id: 1,
+            started: at(0),
+            body: ok.then(|| at(300)),
+            bytes: 100,
+            ok,
+            failed: (!ok).then_some(Failure::TransientStatus),
+        };
+        rule.waited();
+        rule.attempts(at(400), &[], &[ended]);
+        rule.tick(at(1000));
+        assert_eq!(rule.get(), limit, "{ok}");
+    }
+}
+
+/// The body that a rule is shown starts with the headers of the object: not
+/// with those of a redirect on the way to it, after which the request waits
+/// for another server.
+#[test]
+fn a_redirect_is_no_answer() {
+    let http = HttpSettings::default();
+    let server = TestServer::start();
+    server.faults("/x", [Fault::Redirect(302, "/moved".into())]);
+    server.faults("/moved", [Fault::Stall]);
+    let client = Arc::new(HttpClient::new(&http, &Environment::default()).unwrap());
+    let scheduler = Arc::new(Scheduler::new(client, &http));
+    *scheduler.shared.tracks.lock().unwrap() = Some(Tracks::default());
+    let url = Url::parse(&server.url("/x")).unwrap();
+    let source = ScheduledObject::new(Arc::clone(&scheduler), url);
+    let reader = thread::spawn(move || source.read(0..100));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while server.seen().len() < 2 {
+        assert!(Instant::now() < deadline, "the redirect was not followed");
+        thread::sleep(Duration::from_millis(1));
+    }
+    {
+        let tracks = scheduler.shared.tracks.lock().unwrap();
+        let in_flight = &tracks.as_ref().unwrap().in_flight;
+        assert_eq!(in_flight.len(), 1);
+        assert_eq!(in_flight[0].body.get(), None);
+    }
+    scheduler.cancel();
+    assert!(reader.join().unwrap().is_err());
+}
+
+/// The tolerant variant passes a failure on when it is more than one in
+/// twenty of what ended in the last three intervals.
+#[test]
+fn a_failure_among_many_answers_passes() {
+    let http = HttpSettings::default();
+    let start = Instant::now();
+    let at = |millis| start + Duration::from_millis(millis);
+    let answers = |count: u64| -> Vec<Attempt> {
+        let answer = |id| Attempt {
+            id,
+            started: at(0),
+            body: Some(at(100)),
+            bytes: 100,
+            ok: true,
+            failed: None,
+        };
+        (0..count).map(answer).collect()
+    };
+    for (count, failures, limit) in [(18, 1, 4), (19, 1, 8), (100, 5, 8), (100, 6, 4)] {
+        let mut rule = rule("H-4+", &http, start);
+        rule.attempts(at(200), &[], &answers(count));
+        for _ in 0..failures {
+            rule.halve(at(300));
+        }
+        assert_eq!(rule.get(), limit, "{failures} among {count}");
+        // The answers are forgotten after three seconds.
+        rule.halve(at(3300));
+        assert!(rule.get() < 8);
     }
 }

@@ -397,6 +397,8 @@ struct Track {
     started: Instant,
     body: OnceLock<Instant>,
     bytes: AtomicU64,
+    ok: AtomicBool,
+    failed: OnceLock<Failure>,
 }
 
 struct State {
@@ -996,6 +998,8 @@ impl Shared {
                     started: track.started,
                     body: track.body.get().copied(),
                     bytes: track.bytes.load(Ordering::Relaxed),
+                    ok: track.ok.load(Ordering::Relaxed),
+                    failed: track.failed.get().copied(),
                 });
                 shown.collect()
             };
@@ -1016,6 +1020,8 @@ impl Shared {
             started: self.clock.now(),
             body: OnceLock::new(),
             bytes: AtomicU64::new(0),
+            ok: AtomicBool::new(false),
+            failed: OnceLock::new(),
         });
         tracks.in_flight.push(Arc::clone(&track));
         Some(track)
@@ -1089,8 +1095,19 @@ impl Shared {
             data.range.clone(),
             &RequestOptions::default(),
             &observer,
-        )?;
+        );
+        #[cfg(test)]
+        if let (Err(error), Some(track)) = (&answer, &observer.track)
+            && let Some(failure) = error.failure().filter(|failure| failure.is_transient())
+        {
+            let _ = track.failed.set(failure);
+        }
+        let answer = answer?;
         data.object.learn(&answer, &data.range)?;
+        #[cfg(test)]
+        if let Some(track) = &observer.track {
+            track.ok.store(true, Ordering::Relaxed);
+        }
         Ok(answer)
     }
 

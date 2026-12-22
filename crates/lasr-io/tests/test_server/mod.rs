@@ -227,6 +227,8 @@ struct State {
     next_slot: Option<Instant>,
     /// The second counted now, by its start, and the GETs that came in it.
     second: Option<(Instant, usize)>,
+    /// The GETs that came so far.
+    asked: u64,
     /// The GETs being answered.
     answering: usize,
     /// Bytes of bodies sent, every answer together, counted before they
@@ -237,7 +239,7 @@ struct State {
 }
 
 /// How a server treats every GET, besides the faults of its script.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Shape {
     /// How long the headers of each answer wait.
     pub delay: Duration,
@@ -245,11 +247,14 @@ pub struct Shape {
     /// the order they arrive, each taking this long before its delay.
     pub each: Duration,
     /// When given, a request that comes while this many are being answered
-    /// is answered 503 after its delay.
-    pub at_most: Option<usize>,
+    /// meets this fault after its delay.
+    pub at_most: Option<(usize, Fault)>,
     /// When given, a request beyond this many in one second is answered 503
     /// after its delay.
     pub per_second: Option<usize>,
+    /// When given, this share of the requests, by chance, meets this fault
+    /// after its delay.
+    pub at_random: Option<(f64, Fault)>,
 }
 
 impl TestServer {
@@ -552,13 +557,13 @@ impl Shared {
         });
     }
 
-    /// A GET arrived: waits as the shape of the server says. Returns whether
-    /// it is refused, too many being answered.
-    fn enter(&self) -> bool {
-        let (wait, refused) = {
+    /// A GET arrived: waits as the shape of the server says. Returns the
+    /// fault that the shape gives it, if any.
+    fn enter(&self) -> Option<Fault> {
+        let (wait, fault) = {
             let mut state = self.lock();
             state.answering += 1;
-            let shape = state.shape;
+            let shape = state.shape.clone();
             let mut wait = shape.delay;
             if !shape.each.is_zero() {
                 let now = Instant::now();
@@ -572,9 +577,21 @@ impl Shared {
                 _ => (now, 1),
             };
             state.second = Some(second);
-            let refused = shape.at_most.is_some_and(|most| state.answering > most)
-                || shape.per_second.is_some_and(|most| second.1 > most);
-            (wait, refused)
+            state.asked += 1;
+            // SplitMix64 of the number of the request, as a share.
+            let mut z = state.asked.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            let drawn = ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64;
+            let fault = match (shape.at_most, shape.at_random) {
+                (Some((most, fault)), _) if state.answering > most => Some(fault),
+                _ if shape.per_second.is_some_and(|most| second.1 > most) => {
+                    Some(Fault::Status(503))
+                }
+                (_, Some((share, fault))) if drawn < share => Some(fault),
+                _ => None,
+            };
+            (wait, fault)
         };
         // A stopping server does not wait for the requests that queue.
         let until = Instant::now() + wait;
@@ -585,7 +602,7 @@ impl Shared {
             }
             thread::sleep(left.min(Duration::from_millis(200)));
         }
-        refused
+        fault
     }
 
     fn object(&self, path: &str) -> Option<Arc<Vec<u8>>> {
@@ -844,12 +861,7 @@ fn serve(
             return;
         }
         let keep_open = if method == "GET" {
-            let refused = shared.enter();
-            let fault = if refused {
-                Some(Fault::Status(503))
-            } else {
-                fault
-            };
+            let fault = shared.enter().or(fault);
             let kept = answer(shared, index, &mut stream, wire, &path, &headers, fault);
             shared.lock().answering -= 1;
             kept
