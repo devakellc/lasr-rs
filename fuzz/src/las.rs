@@ -14,7 +14,7 @@
 //! a remote object served without it (IO-15), where the reader cannot check
 //! the point count against the file before the points are read.
 //!
-//! Each call of the reader has a budget of memory in proportion to the input
+//! Each call of the reader, what it prints included, has a budget of memory in proportion to the input
 //! (`budget.rs`), which the meter that the caller gives counts. Without one,
 //! only the size of the columns read is checked.
 //!
@@ -59,9 +59,9 @@ const READ: Budget = Budget {
     fixed: 64 << 10,
 };
 
-/// Of the CRS. The most measured is 62: the tree of a WKT keeps 48 bytes for
+/// Of the CRS. The most measured is 62: the tree of a WKT keeps 40 bytes for
 /// a child that takes 2 bytes of text, and three times that while the list
-/// of children grows.
+/// of children grows: 60, and the text itself, copied.
 const CRS: Budget = Budget {
     per_byte: 100,
     fixed: 64 << 10,
@@ -79,7 +79,7 @@ pub fn open(data: &[u8], meter: Meter) -> bool {
                 walk(&file, data.len(), meter);
                 opened |= known;
             }
-            Err(e) => check_error(&e),
+            Err(e) => check_error(&e, data.len(), meter),
         }
     }
     opened
@@ -94,7 +94,7 @@ pub fn read(data: &[u8], meter: Meter) -> bool {
     for (known, source) in sources(data) {
         match OPEN.run(meter, "opening", data.len(), || LasFile::open(source)) {
             Ok(file) => read |= read_points(&file, known, data, meter),
-            Err(e) => check_error(&e),
+            Err(e) => check_error(&e, data.len(), meter),
         }
     }
     read
@@ -129,122 +129,151 @@ impl ByteSource for Unsized {
     }
 }
 
+/// Takes what is printed and keeps nothing, so that the memory of printing
+/// is that of the product.
+struct Discard;
+
+impl std::fmt::Write for Discard {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        std::hint::black_box(s);
+        Ok(())
+    }
+}
+
 /// An error names the file (IO-24) and formats without failing.
-fn check_error(e: &Error) {
-    let text = e.to_string();
-    assert!(
-        text.contains(NAME),
-        "the error does not name the file: {text}"
-    );
-    let _ = format!("{e:?}");
+fn check_error(e: &Error, size: usize, meter: Meter) {
+    OPEN.run(meter, "the message of an error", size, || {
+        let text = e.to_string();
+        assert!(
+            text.contains(NAME),
+            "the error does not name the file: {text}"
+        );
+        let _ = write!(Discard, "{e:?}");
+    });
 }
 
 /// Everything a caller can reach from an opened file but its points.
 fn walk(file: &LasFile, size: usize, meter: Meter) {
-    let mut out = String::new();
-    let header = file.header();
-    let _ = write!(out, "{header:?}");
-    let _ = write!(
-        out,
-        "{:?} {:?} {:?} {} {} {} {:?}",
-        header.version(),
-        header.point_format(),
-        header.point_counts(),
-        header.extra_bytes(),
-        header.number_of_evlrs(),
-        header.is_compressed(),
-        header.las14().map(|f| (
-            f.start_of_first_evlr(),
-            f.number_of_evlrs(),
-            f.point_count(),
-            f.points_by_return()
-        )),
-    );
-    let _ = write!(
-        out,
-        "{} {} {} {}",
-        file.location(),
-        file.point_count(),
-        file.record_length(),
-        file.is_compressed()
-    );
+    OPEN.run(meter, "printing the header", size, || {
+        let header = file.header();
+        let _ = write!(
+            Discard,
+            "{header:?} {:?} {:?} {:?} {} {} {} {:?}",
+            header.version(),
+            header.point_format(),
+            header.point_counts(),
+            header.extra_bytes(),
+            header.number_of_evlrs(),
+            header.is_compressed(),
+            header.las14().map(|f| (
+                f.start_of_first_evlr(),
+                f.number_of_evlrs(),
+                f.point_count(),
+                f.points_by_return()
+            )),
+        );
+        let _ = write!(
+            Discard,
+            "{} {} {} {}",
+            file.location(),
+            file.point_count(),
+            file.record_length(),
+            file.is_compressed()
+        );
+    });
     let schema = file.schema();
-    let _ = write!(out, "{schema:?}");
-    for attribute in schema.attributes() {
-        assert!(
-            schema.find(attribute.name()).is_some(),
-            "attribute {} is not found by its name",
-            attribute.name()
-        );
-        let _ = write!(
-            out,
-            "{} {} {:?} {:?}",
-            attribute.name(),
-            attribute.description(),
-            attribute.storage(),
-            attribute.descriptor().map(|d| d.len())
-        );
-    }
-    for record in file.records() {
-        let _ = write!(
-            out,
-            "{record:?} {:?} {:?} {}",
-            record.user(),
-            record.description(),
-            record.payload.bytes().map_or(0, <[u8]>::len)
-        );
-    }
+    OPEN.run(meter, "printing the schema", size, || {
+        let _ = write!(Discard, "{schema:?}");
+        for attribute in schema.attributes() {
+            assert!(
+                schema.find(attribute.name()).is_some(),
+                "attribute {} is not found by its name",
+                attribute.name()
+            );
+            let _ = write!(
+                Discard,
+                "{} {} {:?} {:?}",
+                attribute.name(),
+                attribute.description(),
+                attribute.storage(),
+                attribute.descriptor().map(|d| d.len())
+            );
+        }
+    });
+    OPEN.run(meter, "printing the records", size, || {
+        for record in file.records() {
+            let _ = write!(
+                Discard,
+                "{record:?} {:?} {:?} {}",
+                record.user(),
+                record.description(),
+                record.payload.bytes().map_or(0, <[u8]>::len)
+            );
+        }
+    });
     // A failed listing is tried again by the next call.
     for _ in 0..2 {
         match OPEN.run(meter, "listing the extended records", size, || {
             file.extended_records()
         }) {
-            Ok(records) => {
+            Ok(records) => OPEN.run(meter, "printing the extended records", size, || {
                 for record in records {
-                    let _ = write!(out, "{record:?} {}", record.payload.len());
+                    let _ = write!(Discard, "{record:?} {}", record.payload.len());
                 }
-            }
-            Err(e) => check_error(&e),
+            }),
+            Err(e) => check_error(&e, size, meter),
         }
     }
     match CRS.run(meter, "the CRS", size, || file.crs()) {
-        Ok(Some(crs)) => {
+        Ok(Some(crs)) => OPEN.run(meter, "printing the CRS", size, || {
             let _ = write!(
-                out,
+                Discard,
                 "{crs:?} {:?} {:?} {:?}",
                 crs.info(),
                 crs.source(),
                 crs.wkt().map(<[u8]>::len)
             );
-        }
+        }),
         Ok(None) => {}
-        Err(e) => check_error(&e),
+        Err(e) => check_error(&e, size, meter),
     }
     match OPEN.run(meter, "the header for a writer", size, || {
         file.cloud_header()
     }) {
-        Ok(fields) => {
-            let _ = write!(out, "{fields:?}");
-        }
-        Err(e) => check_error(&e),
+        Ok(fields) => OPEN.run(meter, "printing the header for a writer", size, || {
+            let _ = write!(Discard, "{fields:?}");
+        }),
+        Err(e) => check_error(&e, size, meter),
     }
     // Asked for last: the extended records were listed above.
-    for warning in OPEN.run(meter, "the warnings", size, || file.warnings()) {
-        let text = warning.to_string();
-        assert!(
-            text.starts_with(NAME),
-            "the warning does not name the file: {text}"
-        );
-        let _ = write!(out, "{text} {} {warning:?}", warning.kind.name());
-    }
-    let selected = OPEN.run(meter, "a selection", size, || {
-        file.select(&Selection::all())
+    let warnings = OPEN.run(meter, "the warnings", size, || file.warnings());
+    OPEN.run(meter, "printing the warnings", size, || {
+        for warning in &warnings {
+            let text = warning.to_string();
+            assert!(
+                text.starts_with(NAME),
+                "the warning does not name the file: {text}"
+            );
+            let _ = write!(Discard, "{} {warning:?}", warning.kind.name());
+        }
     });
+    let selected = select(file, None, size, meter);
     assert_eq!(
         selected.schema().attributes().len(),
         schema.attributes().len()
     );
-    std::hint::black_box(out);
+    // By names too, here for the LAZ files, whose points are not read yet.
+    let names = schema.attributes().iter().step_by(2);
+    let names = names.map(|a| a.name().to_owned()).collect();
+    select(file, Some(names), size, meter);
+}
+
+/// A selection of the attributes and flags of these names, or of all,
+/// prepared for `file`.
+fn select(file: &LasFile, names: Option<Vec<String>>, size: usize, meter: Meter) -> Selected {
+    OPEN.run(meter, "a selection", size, || {
+        file.select(&names.map_or_else(Selection::all, Selection::of))
+    })
 }
 
 /// Reads the points of a file in every way a caller can, and checks that
@@ -256,11 +285,11 @@ fn read_points(file: &LasFile, known: bool, data: &[u8], meter: Meter) -> bool {
         })
     };
     let n = file.point_count();
-    let all = file.select(&Selection::all());
+    let all = select(file, None, data.len(), meter);
     let whole = match read(0..n, &all) {
         Ok(cloud) => cloud,
         Err(e) => {
-            check_error(&e);
+            check_error(&e, data.len(), meter);
             // The points of a LAZ file are not read yet (P1-3); those of a
             // file whose length is not known may lie beyond its end. An
             // uncompressed file of known length was checked when it was
@@ -332,10 +361,12 @@ fn read_points(file: &LasFile, known: bool, data: &[u8], meter: Meter) -> bool {
         (some, middle),
         (vec!["no such attribute".to_owned()], 0..len),
     ] {
-        let selected = file.select(&Selection::of(names));
+        let selected = select(file, Some(names), data.len(), meter);
         let part = read(range.start as u64..range.end as u64, &selected)
             .unwrap_or_else(|e| panic!("a selection of a file read whole: {e}"));
-        compare(&whole, &part, range);
+        READ.run(meter, "comparing a selection", data.len(), || {
+            compare(&whole, &part, range)
+        });
     }
 
     // Requests that must be refused: beyond the records, reversed, or with
@@ -347,11 +378,9 @@ fn read_points(file: &LasFile, known: bool, data: &[u8], meter: Meter) -> bool {
         assert!(read(n..0, &all).is_err(), "a reversed range");
     }
     assert_eq!(read(n..n, &all).map(|c| c.len()).ok(), Some(0));
-    if let Ok(other) = LasFile::open(Arc::new(MemorySource::new(
-        Location::Local(PathBuf::from(NAME)),
-        data.to_vec(),
-    ))) {
-        let foreign = other.select(&Selection::all());
+    let [(_, source), _] = sources(data);
+    if let Ok(other) = OPEN.run(meter, "opening", data.len(), || LasFile::open(source)) {
+        let foreign = select(&other, None, data.len(), meter);
         assert!(read(0..n, &foreign).is_err(), "a selection of another file");
     }
     true

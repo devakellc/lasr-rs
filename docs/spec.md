@@ -2074,7 +2074,8 @@ v0.23 did not change how lasR reads EPT tiles.
   may hold 64 KiB plus
 
   - 16 `n` to open a file, list its extended records, give the header fields
-    for a writer or the warnings, or prepare a selection;
+    for a writer or the warnings, prepare a selection, or print any of these
+    or an error;
   - 12 `n` to read points;
   - 100 `n` to read the CRS.
 
@@ -2799,7 +2800,7 @@ counts disagree and the fuzz targets of the LAS reader. The changes:
   |---|---|---|---|
   | Opening and all but the next two | 7.7: 376 extra-bytes descriptors of one byte, whose names and descriptions are not UTF-8 | 4.1 | 16 |
   | Reading points | 8.4: records of 20 bytes with the 16 attributes of D39; no uncompressed file passes 8.6 | 2.4 | 12 |
-  | The CRS | 62: a WKT of one-digit values, each 2 bytes of text and 48 in the tree of the parser, whose lists hold three times that while they grow | 2.0 | 100 |
+  | The CRS | 62: a WKT of one-digit values, each 2 bytes of text and 40 in the tree of the parser, whose lists hold three times that while they grow (60 times the text), and copies of the text | 2.0 | 100 |
 
   The inputs of this round's runs, some of which start from the files made,
   stay within those of the files made. A file of less than 4,000 bytes held

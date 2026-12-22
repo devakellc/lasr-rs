@@ -110,12 +110,12 @@ def seeds() -> dict:
         "zero_columns_64k.las": las(las12, records, room // 20),
         "budget_descriptors.las": las(las12, descriptors(opaque), 1,
                                       len(opaque)),
-        # A child of a WKT node in 2 bytes, one more than a power of two.
         # Points that cost the most under that limit: records of 20 bytes
         # with 16 attributes of 8 bytes that read as 0.
         "budget_points.las": las(
             las12, descriptors(unbacked[:16]),
             (WINDOW - 227 - 54 - 16 * 192) // 20),
+        # A child of a WKT node in 2 bytes, one more than a power of two.
         "budget_wkt.las": las(
             las12, [vlr(PROJECTION, 2112, b"A[" + b"1," * 16384 + b"1]")], 1),
     }
