@@ -13,13 +13,15 @@
 //! counts it. Time moves in steps of 50 ms. It is a model, not a
 //! measurement.
 //!
-//! What it shows with the defaults: on a steady link slower than the limit
-//! times 1 KiB/s, the bodies in flight are cut once, the limit halves to 1
-//! and the run completes, every read cut at most three times; but when the
-//! rate of a full link varies by 10 % from one second to the next, the
-//! limit grows back to the ceiling within half a minute of each halving,
-//! and on a link slower than the ceiling times 1 KiB/s (64 KiB/s) every read
-//! runs out of retries (OQ-37).
+//! What it shows with the defaults: on a slow link whose bytes per interval
+//! vary by less than the threshold of IO-6, the bodies in flight are cut
+//! once, the limit halves to 1 and the run completes, every read cut at
+//! most three times; but when the rate of a full link varies by 10 % from
+//! one second to the next, the limit grows back to the ceiling within half
+//! a minute of each halving, and on a link slower than the ceiling times
+//! 1 KiB/s (64 KiB/s) every read runs out of retries (OQ-37). The same
+//! simulation compares the rule of IO-6 with the candidates of
+//! `candidates` on 15 cases (`tables`, `the_rules_compared`).
 
 use std::time::{Duration, Instant};
 
