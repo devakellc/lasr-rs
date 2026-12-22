@@ -18,6 +18,7 @@ without any tool (spec VF-1, VF-2).
 | [check_keys.py](check_keys.py) | Compares the keys of the corpus with the spec (decision D8) |
 | [grid_cases.cpp](grid_cases.cpp), [grid_cases.py](grid_cases.py) | Compute grid alignment and cells of points with lasR's own `Grid`, into `tests/golden/grid` |
 | [inputs.py](inputs.py) | Records what PDAL reads from every LAS fixture, into `tests/golden/inputs` |
+| [lax_intervals.cpp](lax_intervals.cpp), [lax.py](lax.py) | Record the intervals of points LASlib selects with `.lax` files, and what lasR does with damaged ones, into `tests/golden/lax` |
 | [laz.py](laz.py) | Makes LAZ files with LAStools' `laszip` and PDAL from the synthetic LAS fixtures, and records what `laszip` decompresses from them and from every LAZ fixture, into `tests/golden/laz` |
 | [laz_items.cpp](laz_items.cpp) | Compresses a LAS file with LASzip's own encoder and given item versions, for `laz.py` |
 | [versions.py](versions.py) | Records the versions of the tools when the image is built |
@@ -114,6 +115,8 @@ tools/reference/run.sh grid              # tests/golden/grid from lasR's Grid
 tools/reference/run.sh grid --check      # fail if it would change
 tools/reference/run.sh inputs            # tests/golden/inputs from PDAL
 tools/reference/run.sh inputs --check    # fail if it would change
+tools/reference/run.sh lax               # tests/golden/lax from LASlib
+tools/reference/run.sh lax --check       # fail if it would change
 tools/reference/run.sh laz               # tests/golden/laz from laszip and PDAL
 tools/reference/run.sh laz --check       # fail if it would change
 tools/reference/run.sh fixtures          # tests/data/synthetic, PDAL, LAStools
@@ -129,12 +132,12 @@ registry. Each step runs in a container that is removed when it exits, as
 the calling user, with the repository read-only at `/work` except the
 directory the step writes (`tests/corpus` for `corpus`, `tests/corpus/cells`
 for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`,
-`tests/golden/inputs` for `inputs`, `tests/golden/laz` for `laz`, `tests/data`
-for `fixtures`),
+`tests/golden/inputs` for `inputs`, `tests/golden/lax` for `lax`,
+`tests/golden/laz` for `laz`, `tests/data` for `fixtures`),
 the data directory read-only at `/data` and the runs at `/runs`.
 
 To add a case: write `tests/corpus/<id>.R`, then run `corpus`, `run <id>`,
-`cells` and `golden`, and commit the results. A full run of the 201 cases
+`cells` and `golden`, and commit the results. A full run of the 202 cases
 takes about 40 seconds.
 
 `golden --check` regenerates the golden files into
@@ -159,6 +162,18 @@ PDAL refuses point formats 4, 5, 9 and 10, and reads two defect files
 otherwise than IO-24: it then reads a copy made the way the specification
 reads the file, which the entry names. It needs no run of the corpus and
 takes a few seconds.
+
+`lax` compiles `lax_intervals.cpp` with the LASlib and the LASzip that lasR
+vendors, in the container, and asks them for the intervals of 71 regions of
+each file that has an index (spec IO-48; the format is in
+[tests/golden/README.md](../../tests/golden/README.md)). lasR writes the
+indexes of the benchmark tiles, which have none, in `$LASR_RS_RUNS/lax`,
+beside links to the tiles. The step then runs lasR on 16 indexes that are
+damaged or do not fit their file; one of them hangs lasR and is stopped after
+10 s. It needs no run of the corpus and takes about a minute, 20 s of it for
+the benchmark tiles. What the data directory does not hold is left out, and
+its golden files are neither compared nor removed: the nightly job checks
+everything but the benchmark tiles.
 
 `laz` compresses the synthetic LAS fixtures with LAStools' `laszip` (one
 chunk, chunks of 30 and of 25 points, variable-size chunks) and with PDAL's

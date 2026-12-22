@@ -34,26 +34,17 @@ use super::budget::{Budget, Meter};
 /// Of parsing a filter. The most measured is 48.3: conditions of three
 /// letters, one more than a power of two, each 64 bytes and its name in a
 /// list that doubles as it grows (`budget_filter_conditions.txt`).
-const FILTER: Budget = Budget {
-    per_byte: 64,
-    fixed: 16 << 10,
-};
+const FILTER: Budget = Budget::new(64).with_fixed(16 << 10);
 
 /// Of parsing metrics. The most measured is 52.4, on 164 bytes, and 47 on
 /// longer inputs: metrics of attributes of one letter or two, all different,
 /// each with a list of its own (`budget_metric_attributes.txt`).
-const METRICS: Budget = Budget {
-    per_byte: 64,
-    fixed: 16 << 10,
-};
+const METRICS: Budget = Budget::new(64).with_fixed(16 << 10);
 
 /// Of anything else, on the few points of [`cloud`]: names, results, texts.
 /// The most measured is 38, the names of the attributes of conditions, all
 /// different, on 131 bytes; evaluating holds a few kilobytes and 5 a metric.
-const REST: Budget = Budget {
-    per_byte: 64,
-    fixed: 16 << 10,
-};
+const REST: Budget = Budget::new(64).with_fixed(16 << 10);
 
 /// The longest input whose results are compared with those worked out here.
 const COMPARED: usize = 4 << 10;

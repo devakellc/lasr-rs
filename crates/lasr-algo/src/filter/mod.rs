@@ -201,9 +201,10 @@ impl ReaderFilter {
     }
 
     /// Whether it tests the number of a record in its read unit or its file,
-    /// as `-keep_every_nth` does: the reader must then read every record of a
-    /// unit from its first, whatever a query needs of it, and give
-    /// [`evaluate`](Self::evaluate) their numbers (FX-8, D122).
+    /// as `-keep_every_nth` does: each batch given to
+    /// [`evaluate`](Self::evaluate) must then hold consecutive records, not
+    /// points already picked from them, and come with the number of its first
+    /// (FX-8, D122).
     pub fn needs_record_numbers(&self) -> bool {
         let is_nth = |test: &flags::FlagTest| matches!(test, flags::FlagTest::KeepEveryNth(_));
         self.flags.tests.iter().any(is_nth)

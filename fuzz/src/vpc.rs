@@ -35,24 +35,19 @@ const NAME: &str = "fuzz-input.vpc";
 const PER_BYTE: usize = 10;
 
 /// Bytes per byte of the longest string of the input, up to the longest WKT
-/// that is parsed: what the CRS of a LAS file may take (`las.rs`), since the
-/// tree of a WKT is made for one feature at a time. The most measured is 62.
+/// that is parsed, since the tree of a WKT is made for one feature at a time.
+/// The most measured is 62; a WKT alone may take 72 (`crs.rs`).
 const PER_WKT_BYTE: usize = 100;
 
 /// The budget of parsing `data`. One bound for the whole, of 100 bytes per
 /// byte, would let a tree of every value of the text pass, 16 to 50 times it.
 fn parsing(data: &[u8]) -> Budget {
-    Budget {
-        per_byte: PER_BYTE,
-        fixed: (64 << 10) + PER_WKT_BYTE * longest_string(data).min(MAX_PARSED_WKT),
-    }
+    let wkt = longest_string(data).min(MAX_PARSED_WKT);
+    REST.with_fixed((64 << 10) + PER_WKT_BYTE * wkt)
 }
 
 /// Of anything else: a message, the hrefs resolved.
-const REST: Budget = Budget {
-    per_byte: PER_BYTE,
-    fixed: 64 << 10,
-};
+const REST: Budget = Budget::new(PER_BYTE);
 
 /// Reads `data` as a `.vpc` file, and does what a caller does with it.
 /// Returns whether it was read.
