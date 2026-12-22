@@ -185,9 +185,9 @@ fn counts_and_bounds_of_the_manifest() {
         );
         checked += 1;
     }
-    // The 59 LAS files of the manifest but the two that IO-24 refuses and
+    // The 62 LAS files of the manifest but the two that IO-24 refuses and
     // the one of LAS 1.5.
-    assert_eq!((checked, refused), (56, 1));
+    assert_eq!((checked, refused), (59, 1));
 }
 
 /// lasR's two fixtures of issue 320: an extra-bytes attribute of type 0, or
@@ -408,5 +408,5 @@ fn header_fields_are_those_pdal_reports() {
         }
         checked += 1;
     }
-    assert_eq!(checked, 62);
+    assert_eq!(checked, 65);
 }
