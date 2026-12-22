@@ -263,6 +263,15 @@ impl Laz {
                 )));
             }
         };
+        // laz makes room for the items that the record counts before it reads
+        // them: 512 KB for a record that lies.
+        let listed = usize::from(u16_at(32));
+        if payload.len() < 34 + 6 * listed {
+            return Err(invalid(format!(
+                "cannot be read: it lists {listed} items of 6 bytes, and is {} bytes long",
+                payload.len()
+            )));
+        }
         let vlr =
             LazVlr::from_buffer(payload).map_err(|e| invalid(format!("cannot be read: {e}")))?;
         let items = vlr.items().clone();
