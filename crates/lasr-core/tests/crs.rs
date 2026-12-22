@@ -645,8 +645,8 @@ fn every_synthetic_fixture_gives_the_crs_of_its_manifest() {
     // and its two LAS 1.5 copies.
     assert_eq!(with_crs, 34);
     // The 25 files of formats/, 10 defects, the 4 LAS files of edges/,
-    // all_types.las and crs/none.las.
-    assert_eq!(without, 41);
+    // the 2 of gps/, all_types.las and crs/none.las.
+    assert_eq!(without, 43);
 }
 
 #[test]

@@ -251,6 +251,7 @@ fn random_files_are_read_as_they_were_written() {
                     source: None,
                     extended_source: false,
                     single_source: true,
+                    timed_sources: &[],
                 },
             )
             .unwrap_or_else(|e| panic!("{round}: {e}"));

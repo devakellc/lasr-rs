@@ -24,7 +24,9 @@ use lasr_core::crs::{Crs, CrsSource, GEO_ASCII_PARAMS, GEOKEY_DIRECTORY, LASF_PR
 use lasr_core::flags::Flag;
 use lasr_core::record::{Payload, Record};
 use lasr_core::schema::Schema;
-use lasr_io::las::{LasContent, LasFile, LasOptions, LasPlan, LasWriter, Piece, Selection};
+use lasr_io::las::{
+    LasContent, LasFile, LasOptions, LasPlan, LasWriter, Piece, Selection, TimedSource,
+};
 use lasr_io::{Location, WarningKind};
 use serde_json::Value;
 
@@ -57,13 +59,15 @@ pub(super) struct Input {
 impl Input {
     /// The attributes `selection` of a file.
     pub(super) fn of(file: LasFile, selection: &Selection) -> Self {
-        let cloud = file
+        let mut cloud = file
             .read(0..file.point_count(), &file.select(selection))
             .unwrap();
+        let header = file.cloud_header().unwrap();
+        *cloud.header_mut() = header.clone();
         Self {
             cloud,
             crs: file.crs().unwrap(),
-            header: file.cloud_header().unwrap(),
+            header,
             file,
         }
     }
@@ -79,6 +83,7 @@ impl Input {
                 source: Some(Arc::clone(self.file.source())),
                 extended_source: self.file.header().point_format().is_extended(),
                 single_source: true,
+                timed_sources: &timed(&self.file),
             },
         )
     }
@@ -89,6 +94,13 @@ impl Input {
         let kinds = plan.warnings().iter().map(|w| w.kind.clone()).collect();
         (write(&plan, &self.cloud), kinds)
     }
+}
+
+/// A file as a source of GPS times, when its points have some.
+pub(super) fn timed(file: &LasFile) -> Vec<TimedSource> {
+    let encoding = file.cloud_header().unwrap().gps_encoding();
+    let location = file.location().clone();
+    Vec::from_iter(encoding.map(|encoding| TimedSource { location, encoding }))
 }
 
 /// A file of one cloud, written on this thread.
@@ -559,7 +571,9 @@ fn with(cloud: &PointCloud, attribute: Attribute, column: Column) -> PointCloud 
     schema.push(attribute).unwrap();
     let mut columns = cloud.columns().to_vec();
     columns.push(column);
-    PointCloud::from_columns(schema, columns, cloud.flags().to_vec()).unwrap()
+    let mut more = PointCloud::from_columns(schema, columns, cloud.flags().to_vec()).unwrap();
+    *more.header_mut() = cloud.header().clone();
+    more
 }
 
 /// `remove_rgb` (V15, V29, V49, V95): format 6 for a source of format 7.

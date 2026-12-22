@@ -12,6 +12,7 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
+use lasr_core::cloud::GpsTimeType;
 use lasr_core::crs::Crs;
 use lasr_core::grid::BoundingBox;
 use lasr_core::schema::Schema;
@@ -91,6 +92,7 @@ pub struct SourceHeader {
     pub(super) kind: SourceKind,
     pub(super) version: (u8, u8),
     pub(super) point_format: PointFormat,
+    pub(super) gps_time_type: GpsTimeType,
     /// Its records, when the catalog was asked for them.
     pub(super) records: Option<Vec<RecordHeader>>,
     pub(super) bounds: [f64; 6],
@@ -138,6 +140,7 @@ impl SourceHeader {
             kind,
             version: file.header().version(),
             point_format: file.header().point_format(),
+            gps_time_type: file.header().gps_time_type(),
             records,
             bounds: file.header().bounds(),
             point_count: file.point_count(),

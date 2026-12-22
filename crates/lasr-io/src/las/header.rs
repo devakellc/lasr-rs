@@ -13,6 +13,7 @@
 //! the reader, which knows the size of the point data (D36).
 
 use lasr_core::attribute::Scaling;
+use lasr_core::cloud::GpsTimeType;
 
 use super::format::PointFormat;
 
@@ -305,6 +306,16 @@ impl LasHeader {
     /// is the GPS time type, bit 4 says that the CRS is a WKT.
     pub fn global_encoding(&self) -> u16 {
         self.global_encoding
+    }
+
+    /// The GPS time type, bit 0 of the global encoding. LAS 1.0 and 1.1 have
+    /// no such field: their GPS times are of the week.
+    pub fn gps_time_type(&self) -> GpsTimeType {
+        if self.global_encoding & 1 != 0 {
+            GpsTimeType::AdjustedStandard
+        } else {
+            GpsTimeType::Week
+        }
     }
 
     /// The project identifier (GUID), the 16 bytes of the file.

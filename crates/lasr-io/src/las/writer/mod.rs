@@ -46,7 +46,7 @@ use lasr_core::cloud::{GpsTimeType, Header, PointCloud};
 use lasr_core::crs::Crs;
 use lasr_core::flags::Flag;
 use lasr_core::record::{Payload, Record};
-use lasr_core::schema::Schema;
+use lasr_core::schema::{AttributeId, Schema};
 
 use self::laz::Codec;
 use self::pack::Packing;
@@ -108,10 +108,24 @@ pub struct LasContent<'a> {
     /// which are 0 otherwise (D16), and what it says of its return numbers
     /// (D68).
     pub single_source: bool,
+    /// Every source whose points the file receives and whose point format
+    /// has GPS times, in the order of the catalog, a single source included.
+    /// One without does not count: its times read as 0. When the file keeps
+    /// `gpstime`, they must be of one encoding, which is the file's (D137).
+    pub timed_sources: &'a [TimedSource],
 }
 
-/// Everything about a file that does not depend on its points: see the
-/// [module](self). Clones share it.
+/// A source of points with GPS times, and their encoding.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TimedSource {
+    /// The source, for the message that names it.
+    pub location: Location,
+    /// The encoding that its header gives.
+    pub encoding: GpsTimeType,
+}
+
+/// Everything about a file that does not depend on its points: its format,
+/// its version, its records and the layout of its points. Clones share it.
 #[derive(Clone, Debug)]
 pub struct LasPlan(Arc<Plan>);
 
@@ -131,6 +145,10 @@ struct Plan {
     /// Bytes 4 to 24 and 90 to 94 of the header.
     file_source_id: u16,
     global_encoding: u16,
+    /// Whether the file keeps `gpstime`, and the encoding of the times of its
+    /// sources, none when no source has times.
+    keeps_times: bool,
+    encoding: Option<GpsTimeType>,
     guid: [u8; 16],
     creation: (u16, u16),
     offset_to_point_data: u32,
@@ -233,9 +251,10 @@ impl LasPlan {
     ///
     /// # Errors
     ///
-    /// What IO-25, IO-26 and DM-38 refuse before a point is read: a version
+    /// What IO-25 to IO-27 and DM-38 refuse before a point is read: a version
     /// or a format that lasr-rs does not write, or that do not agree; a CRS
-    /// that the format or the version cannot hold; an extended record in a
+    /// that the format or the version cannot hold; sources whose GPS times
+    /// are of two encodings, when the file keeps them; an extended record in a
     /// version below 1.4, or one whose payload was not read, without the
     /// source that holds it; and a file that its own fields cannot describe:
     /// point records of more than 65,535 bytes, more than 4,096 extra bytes in
@@ -262,6 +281,30 @@ impl LasPlan {
                 attributes: left_out,
                 format: format.id(),
             });
+        }
+
+        let gps = canonical::GPS_TIME;
+        let keeps_times = format.has_gps_time() && schema.find(gps.name()).is_some();
+        let encoding = content.timed_sources.first().map(|s| s.encoding);
+        if keeps_times && encoding.is_none() && content.header.has_gps_times {
+            // A mistake of the caller, found before anything is read.
+            return Err(
+                "the source of its header has GPS times, and no source with times was named".into(),
+            );
+        }
+        if keeps_times
+            && let Some(first) = content.timed_sources.first()
+            && let Some(other) = content
+                .timed_sources
+                .iter()
+                .find(|s| s.encoding != first.encoding)
+        {
+            return Err(format!(
+                "its points would have GPS times of two encodings, which one file cannot tell \
+                 apart: {} has {}, and {} {}. Write one file per source, with a name that holds \
+                 '*', or remove the attribute gpstime",
+                first.location, first.encoding, other.location, other.encoding
+            ));
         }
 
         // The extra bytes: what is not an attribute of LAS, those that a
@@ -388,7 +431,12 @@ impl LasPlan {
             global_encoding: {
                 // In LAS 1.0 and 1.1 too, whose standard has no such field,
                 // as lasR and LAStools set it (D67).
-                let gps = header.gps_time_type == GpsTimeType::AdjustedStandard;
+                // Of the sources that have times, not of the first when it
+                // has none (D137).
+                let encoding = encoding
+                    .filter(|_| keeps_times)
+                    .unwrap_or(header.gps_time_type);
+                let gps = encoding == GpsTimeType::AdjustedStandard;
                 // Of one source only, in the versions that have it (D68).
                 let synthetic = header.synthetic_returns && content.single_source && version >= 2;
                 // The form of the CRS: with a WKT record, which makes the
@@ -397,6 +445,8 @@ impl LasPlan {
                 let wkt = wkt || format.is_extended();
                 u16::from(gps) | u16::from(synthetic) << 3 | u16::from(wkt) << 4
             },
+            keeps_times,
+            encoding,
             guid: if content.single_source {
                 header.guid
             } else {
@@ -461,8 +511,12 @@ impl LasPlan {
     /// # Errors
     ///
     /// A value that does not fit its field, with the attribute and the value
-    /// (IO-25); a cloud of another schema than the plan's, or a range that
-    /// is not within it or longer than a run, faults of the caller.
+    /// (IO-25); a cloud whose header says that its GPS times are of another
+    /// encoding than the file's, or, when it says that its source has none,
+    /// that has times all the same (D137): the plan was not told of its
+    /// source, or the cloud not given the header of it; a cloud of another
+    /// schema than the plan's, or a range that is not within it or longer
+    /// than a run, faults of the caller too.
     pub fn encode(
         &self,
         piece: Piece,
@@ -484,6 +538,7 @@ impl LasPlan {
                 plan.run_points()
             )));
         }
+        plan.check_times(cloud, points.clone())?;
         let records = plan
             .packing
             .pack(cloud, points.clone())
@@ -527,6 +582,44 @@ impl Plan {
     fn run_points(&self) -> usize {
         // The length of a record is at least 20.
         (RUN_BYTES / usize::from(self.record_length)).clamp(1, RUN_POINTS)
+    }
+
+    /// That the GPS times of a cloud are of the encoding of the file, by the
+    /// header of the cloud, which names one source: a cloud that mixes the
+    /// points of several is checked where it is made.
+    fn check_times(&self, cloud: &PointCloud, points: Range<usize>) -> Result<(), Error> {
+        if !self.keeps_times {
+            return Ok(());
+        }
+        match (self.encoding, cloud.header().gps_encoding()) {
+            (Some(file), Some(cloud)) if file == cloud => Ok(()),
+            (Some(file), Some(cloud)) => Err(self.failed(format!(
+                "points with {cloud} were given to a file planned for {file}"
+            ))),
+            (None, Some(cloud)) => Err(self.failed(format!(
+                "points with {cloud} were given to a file planned for sources without GPS times"
+            ))),
+            // Made by a stage, and of no encoding that is known: the bit is
+            // that of the first source, as in lasR.
+            (None, None) => Ok(()),
+            (Some(file), None) => {
+                // The points of a source without times, which read as 0.
+                let column: &[u8] = match cloud.schema().find(canonical::GPS_TIME.name()) {
+                    Some(AttributeId::Column(i)) => cloud.columns()[i].as_bytes(),
+                    _ => &[],
+                };
+                let width = column.len() / cloud.len().max(1);
+                let own = &column[points.start * width..points.end * width];
+                if own.iter().all(|&b| b == 0) {
+                    Ok(())
+                } else {
+                    Err(self.failed(format!(
+                        "points with GPS times whose encoding is not known were given to a file \
+                         planned for {file}"
+                    )))
+                }
+            }
+        }
     }
 
     fn failed(&self, reason: String) -> Error {
@@ -994,6 +1087,7 @@ mod tests {
                 source: None,
                 extended_source: false,
                 single_source: true,
+                timed_sources: &[],
             };
             let plan = LasPlan::new(&options, &content).unwrap();
             // One run, encoded once and written as that of many clouds.

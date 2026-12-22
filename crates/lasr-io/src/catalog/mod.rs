@@ -32,6 +32,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use lasr_core::attribute::Scaling;
+use lasr_core::cloud::GpsTimeType;
 use lasr_core::crs::{Crs, CrsInfo, CrsKind, CrsSource};
 use lasr_core::grid::BoundingBox;
 use lasr_core::schema::Schema;
@@ -499,6 +500,13 @@ impl CatalogSource {
     /// The point format of the file; `None` until it is opened.
     pub fn point_format(&self) -> Option<PointFormat> {
         self.header().map(|h| h.point_format)
+    }
+
+    /// The encoding of the GPS times of the file, when its point format has
+    /// some ([`PointFormat::has_gps_time`]); `None` until it is opened. One
+    /// file is not written from sources of both (IO-27, D137).
+    pub fn gps_time_type(&self) -> Option<GpsTimeType> {
+        self.header().map(|h| h.gps_time_type)
     }
 
     /// The headers of the variable-length records of the file, then of the

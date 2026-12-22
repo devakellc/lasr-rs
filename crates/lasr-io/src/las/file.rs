@@ -9,7 +9,7 @@ use std::sync::{Arc, OnceLock};
 
 use ::laz::DecompressionSelection;
 use lasr_core::attribute::Scaling;
-use lasr_core::cloud::{GpsTimeType, Header, PointCloud};
+use lasr_core::cloud::{Header, PointCloud};
 use lasr_core::column::Column;
 use lasr_core::crs::{Crs, CrsSource, MAX_PARSED_WKT, las_wkt};
 use lasr_core::flags::Flag;
@@ -466,11 +466,8 @@ impl LasFile {
         let mut records = self.vlrs.clone();
         records.extend_from_slice(self.extended_records()?);
         Ok(Header {
-            gps_time_type: if self.header.global_encoding() & 1 != 0 {
-                GpsTimeType::AdjustedStandard
-            } else {
-                GpsTimeType::Week
-            },
+            gps_time_type: self.header.gps_time_type(),
+            has_gps_times: self.header.point_format().has_gps_time(),
             // Bit 3 came with LAS 1.2; before, the field is reserved.
             synthetic_returns: self.header.version().1 >= 2
                 && self.header.global_encoding() & 0b1000 != 0,

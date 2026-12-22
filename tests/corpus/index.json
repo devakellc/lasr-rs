@@ -4664,6 +4664,56 @@
       ]
     },
     {
+      "id": "write_las_gps_adjusted_first",
+      "file": "tests/corpus/write_las_gps_adjusted_first.json",
+      "handwritten": false,
+      "description": "write_las of gps/adjusted.las and gps/week.las to one file: the GPS times of the one are of the week, those of the other adjusted standard GPS time.",
+      "covers": "a merged file of sources whose GPS times are of two encodings (IO-27, D137)",
+      "shows": "lasR writes the 16 points without a word, with bit 0 of the global encoding set, as the first file has it, over the same 16 times (V97)",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V97"
+          ],
+          "touches": "lasR writes the file, lasr-rs refuses it before reading, since it keeps gpstime",
+          "fields": [
+            "result.json",
+            "write_las_gps_adjusted_first.las"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "write_las_gps_week_first",
+      "file": "tests/corpus/write_las_gps_week_first.json",
+      "handwritten": false,
+      "description": "write_las of gps/week.las and gps/adjusted.las to one file: the GPS times of the one are of the week, those of the other adjusted standard GPS time.",
+      "covers": "a merged file of sources whose GPS times are of two encodings (IO-27, D137)",
+      "shows": "lasR writes the 16 points without a word, with bit 0 of the global encoding unset, as the first file has it, over the 8 week times and the 8 adjusted times of 3.0e8 and more; lasinfo then warns that the range violates GPS week time (V97)",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V97"
+          ],
+          "touches": "lasR writes the file, lasr-rs refuses it before reading, since it keeps gpstime",
+          "fields": [
+            "result.json",
+            "write_las_gps_week_first.las"
+          ]
+        }
+      ]
+    },
+    {
       "id": "write_las_independent_files",
       "file": "tests/corpus/write_las_independent_files.json",
       "handwritten": false,

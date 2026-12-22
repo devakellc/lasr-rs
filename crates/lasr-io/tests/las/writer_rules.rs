@@ -16,11 +16,12 @@ use lasr_core::record::{Payload, Record};
 use lasr_core::schema::Schema;
 use lasr_io::las::{
     LasContent, LasFile, LasOptions, LasPlan, LasWriter, Piece, RUN_POINTS, Run, Selection,
+    TimedSource,
 };
 use lasr_io::{ByteSource, Error, Location, MemorySource, WarningKind};
 
 use super::golden;
-use super::writer::{Input, LAS, LAZ, reopen, schema, words, write};
+use super::writer::{Input, LAS, LAZ, reopen, schema, timed, words, write};
 use super::writer_files::long_wkt;
 use super::{open, open_bytes, read_all};
 
@@ -34,6 +35,7 @@ struct Content {
     source: Option<Arc<dyn ByteSource>>,
     extended_source: bool,
     single_source: bool,
+    timed_sources: Vec<TimedSource>,
 }
 
 impl Content {
@@ -45,6 +47,7 @@ impl Content {
             source: None,
             extended_source: false,
             single_source: true,
+            timed_sources: Vec::new(),
         }
     }
 
@@ -69,6 +72,7 @@ impl Content {
                 source: self.source.clone(),
                 extended_source: self.extended_source,
                 single_source: self.single_source,
+                timed_sources: &self.timed_sources,
             },
         )
     }
@@ -613,6 +617,186 @@ fn the_global_encoding() {
     data[6] |= 0b1000;
     let old = open_bytes("old.las", data).unwrap();
     assert!(!old.cloud_header().unwrap().synthetic_returns);
+}
+
+/// What a merged file of these fixtures is planned from, `all` of their
+/// attributes: the schema and the header of the first.
+fn merged(files: &[&LasFile], all: &Selection) -> Content {
+    let first = files[0].select(all);
+    let mut content = Content::new(first.schema().clone());
+    content.header = files[0].cloud_header().unwrap();
+    content.single_source = files.len() == 1;
+    content.timed_sources = files.iter().flat_map(|f| timed(f)).collect();
+    content
+}
+
+/// The points of a source as its chunk gives them, with its header.
+fn chunk(file: &LasFile, all: &Selection) -> PointCloud {
+    let mut cloud = file.read(0..file.point_count(), &file.select(all)).unwrap();
+    *cloud.header_mut() = file.cloud_header().unwrap();
+    cloud
+}
+
+/// Sources whose GPS times are of two encodings make no file that keeps
+/// them, whatever their order: refused before a point is read, with the names
+/// of both (D137, V97). Without the attribute, or in a format without it, the
+/// file is written.
+#[test]
+fn gps_times_of_two_encodings_are_refused() {
+    let week = open("synthetic/gps/week.las");
+    let adjusted = open("synthetic/gps/adjusted.las");
+    let all = Selection::all();
+    for (files, says) in [
+        (
+            [&week, &adjusted],
+            [
+                "week.las has GPS week time",
+                "adjusted.las adjusted standard GPS time",
+            ],
+        ),
+        (
+            [&adjusted, &week],
+            [
+                "adjusted.las has adjusted standard GPS time",
+                "week.las GPS week time",
+            ],
+        ),
+    ] {
+        for options in [LAS, LAZ, version(4), pdrf(6)] {
+            let e = merged(&files, &all).refusal(&options);
+            for part in says
+                .iter()
+                .chain(&["one file per source", "remove the attribute gpstime"])
+            {
+                assert!(e.contains(part), "{part}: {e}");
+            }
+        }
+        // Three of a kind, then one of the other: the first of each.
+        let many = [files[0], files[0], files[0], files[1]];
+        let e = merged(&many, &all).refusal(&LAS);
+        assert!(says.iter().all(|s| e.contains(s)), "{e}");
+
+        let without = Selection::of(["Intensity", "ReturnNumber"]);
+        // In a format that has the field too: its times are then 0.
+        for (selection, options, format) in [
+            (&without, LAS, 0),
+            (&without, pdrf(6), 6),
+            (&all, pdrf(0), 0),
+        ] {
+            let plan = merged(&files, selection).plan(&options).unwrap();
+            assert_eq!(plan.format().id(), format);
+            let mut writer = LasWriter::create(&plan, Cursor::new(Vec::new())).unwrap();
+            for (i, file) in files.iter().enumerate() {
+                let cloud = chunk(file, selection);
+                writer.write_cloud(Piece::new(i as u64, 0), &cloud).unwrap();
+            }
+            let out = writer.finish(16).unwrap().0.into_inner();
+            assert_eq!(reopen(out).point_count(), 16);
+        }
+    }
+    // Each kind alone, twice.
+    for (file, bit) in [(&week, 0), (&adjusted, 1)] {
+        let plan = merged(&[file, file], &all).plan(&LAS).unwrap();
+        let mut writer = LasWriter::create(&plan, Cursor::new(Vec::new())).unwrap();
+        for i in 0..2 {
+            writer
+                .write_cloud(Piece::new(i, 0), &chunk(file, &all))
+                .unwrap();
+        }
+        let out = reopen(writer.finish(16).unwrap().0.into_inner());
+        assert_eq!(out.header().global_encoding(), bit);
+    }
+}
+
+/// A source without GPS times has no encoding, whatever its bit says: its
+/// times read as 0, and the file has the encoding of the others, also when
+/// that source is the first.
+#[test]
+fn a_source_without_gps_times_has_no_encoding() {
+    let all = Selection::all();
+    let mut bytes = super::bytes("synthetic/formats/las1.2_pdrf0.las");
+    for (name, bit) in [("week", 0), ("adjusted", 1)] {
+        let source = open(&format!("synthetic/gps/{name}.las"));
+        // The other bit than the source with times.
+        bytes[6] = 1 - bit as u8;
+        let untimed = open_bytes("untimed.las", bytes.clone()).unwrap();
+        assert_eq!(timed(&untimed), []);
+        let mut content = merged(&[&source, &untimed], &all);
+        // The schema of the file has `gpstime`; its header may be either's.
+        for header in [&source, &untimed] {
+            content.header = header.cloud_header().unwrap();
+            let plan = content.plan(&LAS).unwrap();
+            let times = chunk(&source, &all);
+            let mut none = PointCloud::new(content.schema.clone(), 5);
+            *none.header_mut() = untimed.cloud_header().unwrap();
+            let mut writer = LasWriter::create(&plan, Cursor::new(Vec::new())).unwrap();
+            writer.write_cloud(Piece::new(0, 0), &times).unwrap();
+            writer.write_cloud(Piece::new(1, 0), &none).unwrap();
+            let out = reopen(writer.finish(13).unwrap().0.into_inner());
+            assert_eq!(out.header().global_encoding(), bit, "{name}");
+        }
+    }
+}
+
+/// The plan cannot be forgotten: a cloud whose header names another encoding,
+/// or none beside times that are not 0, is refused when it is encoded; and a
+/// plan whose header has times is refused without their sources.
+#[test]
+fn a_cloud_says_the_encoding_of_its_times() {
+    let all = Selection::all();
+    let week = open("synthetic/gps/week.las");
+    let adjusted = open("synthetic/gps/adjusted.las");
+    let refused = |plan: &LasPlan, cloud: &PointCloud, says: &str| {
+        let e = plan.encode(Piece::default(), cloud, 0..cloud.len());
+        let e = e.unwrap_err().to_string();
+        assert!(e.contains(says), "{e}");
+    };
+    for (own, other) in [(&week, &adjusted), (&adjusted, &week)] {
+        let content = merged(&[own], &all);
+        let plan = content.plan(&LAS).unwrap();
+        refused(
+            &plan,
+            &chunk(other, &all),
+            "were given to a file planned for",
+        );
+        // A cloud that nobody gave a header.
+        let mut bare = chunk(own, &all);
+        *bare.header_mut() = Header::default();
+        refused(&plan, &bare, "whose encoding is not known");
+        // One time among zeros, in the run that holds it alone.
+        let mut zeros = PointCloud::new(content.schema.clone(), 10);
+        let at = content
+            .schema
+            .attributes()
+            .iter()
+            .position(|a| a.name() == "gpstime");
+        if let lasr_core::ValuesMut::F64(t) = zeros.values_mut(at.unwrap()) {
+            t[6] = 1.0;
+        }
+        for (points, fits) in [(0..6, true), (0..7, false), (6..7, false), (7..10, true)] {
+            let run = plan.encode(Piece::default(), &zeros, points.clone());
+            assert_eq!(run.is_ok(), fits, "{points:?}");
+        }
+        // The sources not given to the plan.
+        let mut forgotten = merged(&[own], &all);
+        forgotten.timed_sources.clear();
+        assert!(
+            forgotten
+                .refusal(&LAS)
+                .contains("no source with times was named")
+        );
+        // Planned for a source without times.
+        forgotten.header = Header::default();
+        let plan = forgotten.plan(&LAS).unwrap();
+        refused(
+            &plan,
+            &chunk(own, &all),
+            "planned for sources without GPS times",
+        );
+        // Times that a stage made are of no encoding.
+        plan.encode(Piece::default(), &zeros, 0..10).unwrap();
+        plan.encode(Piece::default(), &bare, 0..8).unwrap();
+    }
 }
 
 /// The CRS records of a file: their user, number and form.

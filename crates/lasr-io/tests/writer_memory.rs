@@ -76,6 +76,7 @@ fn a_writer_holds_a_run_and_not_the_file() {
                 source: None,
                 extended_source: false,
                 single_source: true,
+                timed_sources: &[],
             },
         )
         .unwrap();
@@ -118,6 +119,7 @@ fn widest_run() {
         source: None,
         extended_source: false,
         single_source: true,
+        timed_sources: &[],
     };
     let plan = LasPlan::new(&options, &content).unwrap();
     let n = plan.runs(1_000_000).next().unwrap().end;
