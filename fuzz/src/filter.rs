@@ -304,7 +304,7 @@ fn kept_by(texts: &[&str], first: u64) -> [bool; POINTS] {
             }
             "-keep_last" => {
                 let (r, n) = (value("ReturnNumber"), value("NumberOfReturns"));
-                and(&|i| r[i] == n[i] || r[i] > n[i]);
+                and(&|i| n[i] <= r[i]);
             }
             "-keep_single" => {
                 let n = value("NumberOfReturns");
