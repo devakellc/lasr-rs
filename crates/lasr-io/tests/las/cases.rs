@@ -14,6 +14,10 @@
 //!   says), and the records it passes through, byte for byte.
 //! - Each raster: the codes of its GeoTIFF keys, which IO-56 writes from the
 //!   CRS (DM-36) of the input.
+//!
+//! A case tagged V20 reads LAS 1.5 files, which lasR reads and the reader
+//! refuses with the message of IO-22. The cases of the LAZ files whose
+//! counts disagree wait for the LAZ reader of work package P1-3.
 
 use lasr_core::attribute::canonical;
 use lasr_core::cloud::PointCloud;
@@ -23,10 +27,11 @@ use lasr_io::las::LasFile;
 use serde_json::Value;
 
 use super::golden::{self, Case, Digest};
-use super::{open, read_all};
+use super::{open, read_all, try_open};
 
 /// The cases of the P1-2 row: `summarise_formats`, `formats_write_las`,
-/// the extra-bytes cases, and every `defect_*` and `crs_*` case.
+/// `summarise_las15`, the extra-bytes cases, and every `defect_*` and
+/// `crs_*` case.
 fn cases() -> Vec<String> {
     let mut ids: Vec<String> = golden::Manifest::load()
         .cases()
@@ -37,6 +42,7 @@ fn cases() -> Vec<String> {
                 || id.starts_with("extrabytes_")
                 || id == "summarise_formats"
                 || id == "formats_write_las"
+                || id == "summarise_las15"
         })
         .collect();
     // lasR's own fixtures, read by these cases.
@@ -431,8 +437,29 @@ fn corpus_cases_at_the_level_of_the_reader() {
     let mut outputs = 0;
     let ids = cases();
     assert!(ids.len() >= 36, "{} cases", ids.len());
+    let mut waiting = Vec::new();
     for id in &ids {
         let case = manifest.case(id);
+        let names = inputs(id);
+        // LAS 1.5: every input refused, whatever lasR read (D14).
+        if case
+            .deviations
+            .iter()
+            .any(|d| d.ids.iter().any(|i| i == "V20"))
+        {
+            for name in &names {
+                let e = try_open(name).unwrap_err().to_string();
+                if !e.contains("LAS 1.5 is not supported (lasr-rs reads LAS 1.0 to 1.4)") {
+                    problems.push(format!("{id}: {name}: {e}"));
+                }
+            }
+            continue;
+        }
+        // The points of a LAZ file are read by work package P1-3.
+        if names.iter().any(|n| n.ends_with(".laz")) {
+            waiting.push(id.as_str());
+            continue;
+        }
         // The reader is compared where no stage filters the points.
         for stage in stages(id, "reader").iter().chain(&stages(id, "summarise")) {
             assert!(
@@ -442,7 +469,6 @@ fn corpus_cases_at_the_level_of_the_reader() {
                 "{id} filters"
             );
         }
-        let names = inputs(id);
         let inputs: Vec<Input> = names.iter().map(|n| read(n)).collect();
         compare_summary(&case, &inputs, &mut problems);
         for file in &case.files {
@@ -472,4 +498,11 @@ fn corpus_cases_at_the_level_of_the_reader() {
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
     assert!(outputs >= 40, "{outputs} point clouds compared");
+    assert_eq!(
+        waiting,
+        [
+            "defect_counts_legacy_larger_laz",
+            "defect_counts_legacy_smaller_laz"
+        ]
+    );
 }

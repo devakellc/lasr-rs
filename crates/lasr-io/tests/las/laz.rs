@@ -154,14 +154,24 @@ fn every_laz_file_gives_what_laszip_decompresses() {
     for f in &files {
         let las = open_path(&f.path);
         assert!(las.is_compressed(), "{}", f.name);
-        let cloud = read_all(&las);
+        // Of the two files whose counts disagree laszip reads the legacy
+        // count, where IO-24 reads the 100 points of their chunks (V27).
+        let disagree = f.name.contains("counts_legacy_");
+        let cloud = if disagree {
+            let count = f.summary["points"]["count"].as_u64().unwrap();
+            las.read(0..count, &las.select(&Selection::all())).unwrap()
+        } else {
+            read_all(&las)
+        };
         points += cloud.len();
         let copc = las.records().iter().any(|r| r.is("copc", 1));
         problems.extend(differences(&cloud, &f.summary["points"], &f.name, !copc));
         // Nothing was tolerated in these files, but that those of the
         // compressor 1 have no chunks.
         let kinds: Vec<_> = las.warnings().iter().map(|w| w.kind.name()).collect();
-        let expected: &[&str] = if f.summary["laszip"]["compressor"] == 1 {
+        let expected: &[&str] = if disagree {
+            &["PointCountsDisagree"]
+        } else if f.summary["laszip"]["compressor"] == 1 {
             &["LazSequential"]
         } else {
             &[]

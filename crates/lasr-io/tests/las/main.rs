@@ -8,7 +8,8 @@
 //!   reader, against their golden files and deviations;
 //! - `defects`: the tolerated and refused defects of IO-24 and LAS 1.5;
 //! - `hostile`: truncations, extreme header fields and mutations, in bounded
-//!   time;
+//!   time, the mutations through the bodies of the fuzz targets of the
+//!   reader (`fuzz/src/las.rs`, QR-8);
 //! - `partial`: ranges of records, selections of attributes, threads, and
 //!   the requests a header costs;
 //! - `laz`: LAZ files against what LAStools and PDAL read from them, and
@@ -25,6 +26,16 @@
 
 #[path = "../golden/mod.rs"]
 mod golden;
+
+// The bodies of the fuzz targets `las_open` and `las_read` (QR-8), which
+// the nightly job runs under libFuzzer; here on stable, over the mutations
+// of `hostile`, every LAS and LAZ fixture and the files of `fuzz/seeds`.
+// Nothing counts allocations here (`budget::unmetered`); the tests of the
+// fuzz package have the allocator that does.
+#[path = "../../../../fuzz/src/budget.rs"]
+mod budget;
+#[path = "../../../../fuzz/src/las.rs"]
+mod fuzz_las;
 
 #[cfg(feature = "remote")]
 #[path = "../test_server/mod.rs"]

@@ -9,9 +9,10 @@ members = [
     "crates/lasr-engine",
     "crates/lasr-cli",
 ]
-# Throwaway measurement programs of phase 0 (docs/benchmarks.md), with their
-# own Cargo.lock and dependencies; they are not part of the product.
-exclude = ["spikes"]
+# Throwaway measurement programs of phase 0 (docs/benchmarks.md), and the
+# fuzz targets (QR-8, fuzz/Cargo.toml), with their own Cargo.lock and
+# dependencies; they are not part of the product.
+exclude = ["spikes", "fuzz"]
 
 [workspace.package]
 version = "0.0.0"

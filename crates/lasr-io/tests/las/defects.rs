@@ -170,9 +170,77 @@ fn counts_larger_than_the_file_and_cut_records_are_errors() {
     }
 }
 
+/// The LAS 1.5 files that LAStools writes (`las2las -set_version 1.5`), LAS
+/// and LAZ, from the synthetic dataset of format 6: a header of 393 bytes,
+/// and in the LAZ file the item POINT14 of version 4. Refused with the
+/// message of IO-22, which names the file (D14; lasR reads them, V20).
+#[test]
+fn las_1_5_files_of_lastools_are_refused() {
+    let manifest = super::golden::json(&super::golden::path("tests/data/synthetic/MANIFEST.json"));
+    for name in ["pdrf6.las", "pdrf6.laz"] {
+        let relative = format!("synthetic/las15/{name}");
+        let b = bytes(&relative);
+        assert_eq!((b[24], b[25]), (1, 5), "{name}");
+        assert_eq!(u16::from_le_bytes([b[94], b[95]]), 393, "{name}");
+        let facts = &manifest["files"][format!("las15/{name}")];
+        assert_eq!(facts["made_by"], "lastools", "{name}");
+        if name.ends_with(".laz") {
+            assert_eq!(b[104], 0x80 | 6);
+            // POINT14 (10), 30 bytes, version 4.
+            assert_eq!(facts["laszip"]["items"], serde_json::json!([[10, 30, 4]]));
+        }
+        let e = try_open(&relative).unwrap_err();
+        assert!(matches!(e, Error::UnsupportedLas { .. }), "{e:?}");
+        let message = e.to_string();
+        assert!(
+            message.starts_with("cannot read ")
+                && message.ends_with(&format!(
+                    "{name}: LAS 1.5 is not supported (lasr-rs reads LAS 1.0 to 1.4)"
+                )),
+            "{message}"
+        );
+    }
+}
+
+/// The LAZ files whose legacy and 64-bit point counts disagree, in the two
+/// directions of the LAS files (IO-24, V27): they open, with the counts of
+/// the manifest and a warning that names the file. Their chunk table, 10
+/// chunks of 10 points, allows 100 points and not 60, so that IO-24 reads
+/// 100 from both; reading them through the chunk table is for the LAZ reader
+/// of work package P1-3, which gives `PointCounts::resolve` what the table
+/// allows, and tests it.
+#[test]
+fn laz_files_whose_counts_disagree_open_with_a_warning() {
+    let manifest = super::golden::json(&super::golden::path("tests/data/synthetic/MANIFEST.json"));
+    for (name, legacy, extended) in [
+        ("counts_legacy_smaller.laz", 60, 100),
+        ("counts_legacy_larger.laz", 100, 60),
+    ] {
+        let f = open(&format!("synthetic/defects/{name}"));
+        assert!(f.is_compressed(), "{name}");
+        let counts = f.header().point_counts();
+        assert_eq!((counts.legacy, counts.extended), (legacy, Some(extended)));
+        assert!(
+            warnings(&f, name)
+                .iter()
+                .any(|w| matches!(w, WarningKind::PointCountsDisagree { .. })),
+            "{name}"
+        );
+        let facts = &manifest["files"][format!("defects/{name}")];
+        assert_eq!(facts["point_count"], 100, "{name}");
+        let laszip = &facts["laszip"];
+        let (n, s) = (
+            laszip["chunks"].as_u64().unwrap(),
+            laszip["chunk_size"].as_u64().unwrap(),
+        );
+        assert_eq!((n, s), (10, 10), "{name}");
+        let allowed = |c: u64| c > (n - 1) * s && c <= n * s;
+        assert_eq!(counts.resolve(allowed).count, 100, "{name}");
+    }
+}
+
 /// A header of LAS 1.5, made from the synthetic file of format 6: the
-/// version and the 18 bytes LAS 1.5 adds (IO-22, D14). The files that
-/// LAStools writes come with part 2 of P1-2.
+/// version and the 18 bytes LAS 1.5 adds (IO-22, D14).
 #[test]
 fn las_1_5_is_refused_with_the_message_of_io22() {
     let mut b = bytes("synthetic/formats/las1.4_pdrf6.las");

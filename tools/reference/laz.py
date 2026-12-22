@@ -397,6 +397,8 @@ def fixtures(scratch: Path) -> list:
     entries = []
     for path in sorted(DATA.rglob("*.laz")):
         relative = path.relative_to(DATA).as_posix()
+        if path.parent.name == "las15":
+            continue  # LAS 1.5, which lasr-rs refuses (spec IO-22)
         crate = path.parent.name == "laz-crate"
         read = relabelled(path, scratch) if crate else path
         s = summary(read, scratch)

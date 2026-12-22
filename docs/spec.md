@@ -106,6 +106,8 @@ a default that a later step must confirm with evidence; the step is named.
 | D42 | A LAZ count that ends within a chunk | The count of the header is read, whatever the point format, with a warning when whole chunks lie beyond it (IO-24). The owner was told that lasR and LASzip fail on such a file of formats 0 to 5, confirmed on 28 files, and read it for formats 6 to 10, that lasR reads the count of an uncompressed file, and that PDAL reads the count (V73) | User, 2026-12-22 |
 | D43 | A LAZ count that its bytes cannot hold | A file is refused when one of its units counts more than 4,096 points per byte of its compressed points (IO-29). The owner was told that the densest files `laszip` wrote in the review held 500 to 665 identical points a byte, that the models of LASzip cap it near 1,900, and that this is a sanity check on the count, not a bound on memory, which IO-29 bounds otherwise; and chose 4,096 over the 2,048 of the review, as twice that cap, so that an error in the estimate cannot refuse a valid file | User, 2026-12-22 |
 | D44 | LAZ files without a usable chunk table | Streamed through a sequential cursor, in one pass with the memory of one batch, built in phase 2a with the engine's reading (P2a-4). The owner was told that such a file decodes only from its start, so that until then each read of a range decodes it from the first point and fetches its bytes again (IO-29): reading the last 10 of 59.6 million points took 12.7 s, and 4.7 GB before the memory of a read was bounded in P1-3 | User, 2026-12-22 |
+| D45 | Allocations out of proportion to the input | A finding of fuzzing of the highest priority, as a crash is, now that the fuzz targets check it: the bound is in QR-8. The review of the targets had shown that nothing did: without the limit of D39 they ran clean, since libFuzzer stopped only at a single allocation above 256 MB. The owner kept the sentence knowing that the reviewer measured at most 6 to 9 times the input over some 22,500 files, and that the number comes from the measurements of this work package (appendix C). A parser gets its fuzz target with the package that adds it | User, 2026-12-22 |
+| D46 | License of `libfuzzer-sys` | NCSA is allowed for this crate alone, by an exception in `deny.toml`, and not among the licenses allowed everywhere: a dependency of the product under NCSA is still refused (QR-14). The crate, which only the fuzz targets link, declares `(MIT OR Apache-2.0) AND NCSA`; the sources of libFuzzer it holds say `Apache-2.0 WITH LLVM-exception` | User, 2026-12-22 |
 | D47 | LASzip items labelled version 2 that LASzip and `laz` do not both have | A WAVEPACKET13 (formats 4 and 5) of version 2 is read; the items of formats 6 to 10 of version 2, of LASzip's prototype, stay refused (IO-29, V75). The owner was told that `laz` labels its wave packets 2 by default, though the data are those of LASzip's version 1; that programs built on it therefore write such files, among them the Rust `las` crate and laspy with its lazrs backend (their sources read, not run); that LASzip and lasR refuse them ("WAVEPACKET13 has version > 1"); that lasr-rs decoded nine files that the compressor of `laz` wrote, of both formats and three kinds of data, with and without extra bytes, to the values of their source; and that with that label alone changed to 1, `laszip` gave back the source records of all nine byte for byte. Answers the question that P1-3 raised with its option (b), against the recommendation of its author to refuse both (V76) | User, 2026-12-22 |
 | D48 | Extra bytes of a LAZ file | A LAZ file whose points carry more than 4,096 extra bytes, described or not, is refused when it is opened (IO-29). The owner was told that the decoder builds its models for every extra byte, selected or not, for each chunk on each thread: about 2.4 KB an extra byte for formats 0 to 5 and four times that for formats 6 to 10 with four scanner channels, so 9 and 39 MB for 4,096 extra bytes, 139 and 558 MB for 60,000; that a valid file of 4.8 MB with 60,000 took 583 MB on 1 thread, 4.5 GB on 8 and 8.8 GB on 16; that typical files carry under 100, no survey of real files having been made; and that LASzip and lasR accept any record length (V77). 4,096 was chosen over 1,024, which would also refuse plausible files, such as one with 512 floating-point values a point | User, 2026-12-22 |
 
@@ -2148,7 +2150,28 @@ v0.23 did not change how lasR reads EPT tiles.
 - **QR-8.** Parsers of external data (LAS headers and records, chunk tables,
   LAX, COPC hierarchy, EPT JSON, VPC, TIFF, pipeline JSON, filter and metric
   strings) are fuzzed. A crash or a hang found by fuzzing is a bug of the
-  highest priority.
+  highest priority, and so is an allocation out of proportion to the input.
+  A parser gets its fuzz target in `fuzz/` with the work package that adds
+  it; the LAS reader has the first two. The nightly job runs them with
+  libFuzzer; the body of a target is a function that uses only the public
+  interface of its crate and that the tests of that crate also run on
+  stable, over mutations of the fixtures.
+  The targets check the memory of each call of the product (D45): the sum of
+  the sizes of the blocks allocated by Rust code and not yet freed, at its
+  highest during the call, less what it was when the call started, a block
+  that is resized counting twice while it is. The input itself, held before
+  the call, is not in it. For an input of `n` bytes a call of the LAS reader
+  may hold 64 KiB plus
+
+  - 16 `n` to open a file, list its extended records, give the header fields
+    for a writer or the warnings, prepare a selection, or print any of these
+    or an error;
+  - 12 `n` to read points;
+  - 100 `n` to read the CRS.
+
+  An input is at most 256 KiB long, four times what the reader asks for at
+  once. A target of another parser sets the bounds of its calls in the same
+  way, from the inputs that cost the most.
 - **QR-9.** Supported platforms: Linux x86-64 and arm64, macOS arm64, Windows
   x86-64. Continuous integration builds and tests the first, third and fourth
   from phase 0, and checks that the second compiles without the `remote`
@@ -2267,7 +2290,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V17 | `edit_attribute` truncates `value` to an integer; removing one flag removes all flags of its byte | The real value; that flag only (ST-4, ST-6) | Defects |
 | V18 | `stop_if` stops a chunk only in loaded mode. When the pipeline streams, the stages before `stop_if` run on a stopped chunk and those after it are not set up for it: before the reader, `stop_if` crashes the run when the first chunk of a pipeline copy is stopped (`stop_if_streaming`); when it is not, the run completes and the later stopped chunks read nothing (`stop_if_streaming_first_kept`); after it, the stopped chunks are read and streamed into stages that keep the box of the last chunk not stopped, or the coverage box before any (`stop_if_streaming_after_reader`: 1,355,607 points for the 823,945 of the chunk kept), and a per-chunk `rasterize` crashes (`stop_if_streaming_rasterize`) | Honoured in both modes (EN-47) | Same result in both modes, no crash |
 | V19 | Files of a directory in the order of the operating system | In byte order of their names (IO-43) | Reproducible chunk indexes |
-| V20 | LAS 1.5 is accepted by LASlib | Refused (IO-22) | A decision on the scope of version 1 (D14) |
+| V20 | LAS 1.5 is accepted by LASlib, without a warning: the LAS and LAZ files of LAStools give their 3002 points (`summarise_las15`) | Refused (IO-22) | A decision on the scope of version 1 (D14) |
 | V21 | In a merged raster, a point on the edge of a chunk's raster window is moved into the last row or column of that window (`rasterize_bcts_max_1m`: 16 cells); when the window has buffer cells, a point on the south edge of the core region falls into a buffer row and is lost (`rasterize_cell_lines_7m`: 4 cells). For files written per chunk the specification follows lasR (DM-29) | One grid for the whole raster (DM-29) | A chunked run equals an unchunked one |
 | V22 | Only GeoTIFF key 3072 is read from LAS files: a CRS in key 2048 alone is lost (`crs_geotiff_geographic`), and the vertical key 4096 is dropped from summaries and rasters (`crs_geotiff_projected_vertical`, the rasters of the `bcts` tiles) | Keys 3072, 2048 and 4096 (DM-36): the summary's `epsg` by the rows of DM-36 (ST-3); rasters carry the keys of the source (IO-56) | Geographic and compound CRS |
 | V23 | `info` prints to standard output | Standard error (CL-2) | Standard output carries the result |
@@ -2851,6 +2874,36 @@ against their golden files. The changes:
   V68 says what lasR does with a scale or offset that is not finite; OQ-36
   asks about extra-bytes attributes named as the aliases of appendix A.
   The owner kept D36 on 2026-12-22, knowing that the size is not a proof.
+
+P1-2 part 2 added the LAS 1.5 files of LAStools, the LAZ files whose
+counts disagree and the fuzz targets of the LAS reader. The changes:
+
+- QR-8 says how fuzzing runs, and that an allocation out of proportion to
+  the input is a finding as a crash is (D45), with the bound that the
+  targets check.
+- V20 names the case that shows lasR reading the LAS 1.5 files of LAStools
+  (`summarise_las15`). D14 holds as written: the files have a header of
+  393 bytes and the LAZ item `POINT14` of version 4, and PDAL reads them.
+- The review of part 2 found that the fuzz targets could not see a lost
+  limit on memory, nor anything beyond the first 64 KiB of a file. The
+  bounds of QR-8 come from measuring every call on the fixtures, on the
+  50,000 inputs that the reviewer's runs had kept and 36,000 that the runs of
+  this round kept, and on some 800 files made to cost the most, up to
+  256 KiB long. The most, in times the input, for files of 8 KB and more:
+
+  | Call | Files made to cost the most | Inputs of the reviewer's runs | Allowed |
+  |---|---|---|---|
+  | Opening and all but the next two | 7.7: 376 extra-bytes descriptors of one byte, whose names and descriptions are not UTF-8 | 4.1 | 16 |
+  | Reading points | 8.4: records of 20 bytes with the 16 attributes of D39; no uncompressed file passes 8.6 | 2.4 | 12 |
+  | The CRS | 62: a WKT of one-digit values, each 2 bytes of text and 40 in the tree of the parser, whose lists hold three times that while they grow (60 times the text), and copies of the text | 2.0 | 100 |
+
+  The inputs of this round's runs, some of which start from the files made,
+  stay within those of the files made. A file of less than 4,000 bytes held
+  at most 15,176 bytes but for such a WKT (169,640), against the 64 KiB
+  allowed whatever the size. Without the limit of D39, a file of 64 KiB
+  (`fuzz/seeds/zero_columns_64k.las`) takes 35 times its size to read, and
+  fails.
+- D46 limits the license NCSA to `libfuzzer-sys` (`deny.toml`).
 
 P1-3, the LAZ reader, read every LAZ file of the tests against what LAStools'
 `laszip` decompresses from it, and LAZ files that `laszip` and PDAL made from

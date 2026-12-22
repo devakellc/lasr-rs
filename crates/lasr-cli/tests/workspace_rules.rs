@@ -33,10 +33,10 @@ const UNSAFE_ALLOWED: &[&str] = &[
 
 /// Directories, relative to the workspace root, whose manifests the AR-1
 /// check does not read. `spikes` holds the throwaway measurement programs of
-/// phase 0: a package that the root manifest excludes from the workspace,
-/// with dependencies of its own, to which AR-1 does not apply. Its sources
-/// are still scanned for `unsafe`.
-const NOT_IN_WORKSPACE: &[&str] = &["spikes"];
+/// phase 0 and `fuzz` the fuzz targets (QR-8): packages that the root
+/// manifest excludes from the workspace, with dependencies of their own, to
+/// which AR-1 does not apply. Their sources are still scanned for `unsafe`.
+const NOT_IN_WORKSPACE: &[&str] = &["spikes", "fuzz"];
 
 const DEPENDENCY_TABLES: &[&str] = &["dependencies", "dev-dependencies", "build-dependencies"];
 

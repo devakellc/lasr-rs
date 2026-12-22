@@ -122,6 +122,8 @@
     "data/lasr/las14_pdrf6.laz.json",
     "data/laz-crate/formats_las1.3_pdrf4.laz.json",
     "data/laz-crate/formats_las1.3_pdrf5.laz.json",
+    "data/synthetic/defects/counts_legacy_larger.laz.json",
+    "data/synthetic/defects/counts_legacy_smaller.laz.json",
     "data/synthetic/pdrf6/dataset.copc.laz.json",
     "data/synthetic/pdrf6/dataset.laz.json",
     "data/synthetic/pdrf6/ept/ept-data/0-0-0-0.laz.json",
