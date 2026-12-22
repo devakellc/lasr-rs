@@ -68,7 +68,9 @@ pub fn read(text: &[u8]) -> Result<Document, PipelineError> {
 
     let mut warnings = Warnings::default();
     let options = options(&mut processing).map_err(PipelineError::Options)?;
-    let count = elements.clone().count();
+    // No more than there can be: none is shorter than this one.
+    const SHORTEST: &str = "{\"algoname\":\"info\"}";
+    let count = elements.clone().count().min(text.len() / SHORTEST.len());
     let mut elements = (1..).zip(elements).peekable();
 
     let declared = match elements.peek() {
@@ -579,8 +581,11 @@ impl<'a> Object<'a> {
             if raw == "null" {
                 Some(None)
             } else if let Some(elements) = elements(raw) {
-                // Counted first: a list that grows holds three times its size.
-                let mut list = Vec::with_capacity(elements.clone().count());
+                // Counted first, since a list that grows holds three times its
+                // size; up to the first that is wrong, since room for the
+                // others could be 50 times their text.
+                let good = elements.clone().take_while(|e| decode(e.get()).is_some());
+                let mut list = Vec::with_capacity(good.count());
                 for element in elements {
                     list.push(decode(element.get())?);
                 }

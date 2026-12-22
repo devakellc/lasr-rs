@@ -40,7 +40,7 @@ fn files(dir: &str) -> Vec<PathBuf> {
 fn the_seeds_stay_within_the_budgets() {
     let _alone = alone();
     let made = files("fuzz/seeds");
-    assert!(made.len() >= 36, "{made:?}");
+    assert!(made.len() >= 38, "{made:?}");
     let fixtures = files("tests/data").into_iter().filter(|p| {
         p.extension()
             .is_some_and(|e| e == "las" || e == "laz" || e == "vpc")
@@ -72,7 +72,8 @@ fn the_seeds_stay_within_the_budgets() {
         let is_pipeline = extension.is_some_and(|e| e == "pipeline");
         if extension.is_none() || is_pipeline {
             let read = pipeline::read(&data, meter::peak);
-            assert!(read || !is_pipeline, "{} is refused", path.display());
+            let refused = path.to_string_lossy().contains("refused");
+            assert!(read != refused || !is_pipeline, "{}", path.display());
         }
         let of_s3 = extension.is_some_and(|e| e == "aws" || e == "json");
         if extension.is_none() || of_s3 {

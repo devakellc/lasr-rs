@@ -535,6 +535,11 @@ def pipeline_seeds() -> dict:
             b',"%s":[%s]' % (key, b",".join([value] * 8193))
             for key, value in ((b"xcenter", b"0"), (b"ycenter", b"0"),
                                (b"radius", b"1"))) + end,
+        # Elements of 2 bytes, wrong ones, where the reader wants a file and a
+        # stage, which take 104 each.
+        "refused_files.pipeline": head.replace(
+            b'["a"]', b'["a"' + b",0" * 16384 + b"]") + end,
+        "refused_stages.pipeline": head + b"}" + b",{}" * 16384 + b"]}",
         # Keys that the stage does not have, each a node of its map.
         "budget_keys.pipeline": head + fill(
             room, lambda i: b',"%x":0' % i) + end,

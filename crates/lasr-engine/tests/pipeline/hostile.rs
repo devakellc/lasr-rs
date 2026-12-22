@@ -25,11 +25,12 @@ fn seeds_through_the_fuzz_target() {
         let file = entry.unwrap().path();
         if file.extension().is_some_and(|e| e == "pipeline") {
             let data = std::fs::read(&file).unwrap();
-            assert!(exercise(&data), "{}", file.display());
+            let refused = file.to_string_lossy().contains("refused");
+            assert_eq!(exercise(&data), !refused, "{}", file.display());
             made += 1;
         }
     }
-    assert!(made >= 5, "{made}");
+    assert!(made >= 8, "{made}");
 }
 
 /// A document with every stage and every key that is read.

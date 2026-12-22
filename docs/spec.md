@@ -3617,4 +3617,7 @@ not write were run in the reference image. The changes:
   of text for a location of 104 bytes; 11.0, stages of 20 bytes; 10.7,
   circles; 10.3, keys that nothing reads, each a node of a map; 8.0, empty
   texts of a filter. The elements of a list are counted before room is made
-  for them: a list that grows took 32.
+  for them: a list that grows took 32. A run of the target on the
+  development machine found that the count took in elements that are no file,
+  2 bytes of text for 104: it stops at the first that is wrong
+  (`fuzz/seeds/refused_files.pipeline`).
