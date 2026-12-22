@@ -9,9 +9,11 @@
 # in its first lines (see targets.py), and its line in `bin` below, which is
 # the list of targets that cargo-fuzz and the nightly job run.
 bin = [
+    { name = "filter_parse", path = "fuzz_targets/filter_parse.rs", test = false, doc = false, bench = false },
     { name = "las_open", path = "fuzz_targets/las_open.rs", test = false, doc = false, bench = false },
     { name = "las_read", path = "fuzz_targets/las_read.rs", test = false, doc = false, bench = false },
     { name = "laz_read", path = "fuzz_targets/laz_read.rs", test = false, doc = false, bench = false },
+    { name = "metric_parse", path = "fuzz_targets/metric_parse.rs", test = false, doc = false, bench = false },
     { name = "s3_credentials", path = "fuzz_targets/s3_credentials.rs", test = false, doc = false, bench = false },
     { name = "s3_shared_file", path = "fuzz_targets/s3_shared_file.rs", test = false, doc = false, bench = false },
     { name = "vpc_parse", path = "fuzz_targets/vpc_parse.rs", test = false, doc = false, bench = false },
@@ -36,6 +38,7 @@ libfuzzer-sys = "0.4.13"
 # Pinned: the budgets are measured with its way of counting.
 peak_alloc = "=0.3.0"
 lasr-core = { path = "../crates/lasr-core" }
+lasr-algo = { path = "../crates/lasr-algo" }
 # Without `remote`: the targets read bytes in memory, and the native code of
 # the TLS stack would only slow the instrumented build.
 lasr-io = { path = "../crates/lasr-io", default-features = false }

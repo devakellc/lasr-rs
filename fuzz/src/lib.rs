@@ -5,7 +5,8 @@
 //! it over a deterministic loop of mutations of the fixtures (for the LAS
 //! reader, `crates/lasr-io/tests/las/hostile.rs`; for S3 access,
 //! `crates/lasr-io/tests/s3/hostile.rs`; for virtual point clouds,
-//! `crates/lasr-io/tests/catalog/hostile.rs`).
+//! `crates/lasr-io/tests/catalog/hostile.rs`; for filters and metrics,
+//! `crates/lasr-algo/tests/hostile.rs`).
 //!
 //! A module of bodies uses only the public interface of the crates it
 //! fuzzes and, of this package, the module `budget`, which those tests
@@ -24,6 +25,7 @@
 #![forbid(unsafe_code)]
 
 pub mod budget;
+pub mod filter;
 pub mod las;
 pub mod laz;
 pub mod meter;

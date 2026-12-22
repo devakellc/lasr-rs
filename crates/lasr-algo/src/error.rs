@@ -99,19 +99,21 @@ pub enum Error {
     },
 }
 
-/// `text` for a message: at most [`QUOTED`] characters, control characters
-/// escaped.
+/// `text` for a message: at most [`QUOTED`] characters, those of the escapes
+/// of control characters included.
 pub(crate) fn quote(text: &str) -> String {
     let mut out = String::new();
-    for (i, c) in text.chars().enumerate() {
-        if i == QUOTED {
+    let mut length = 0;
+    for c in text.chars() {
+        let escaped = c.is_control().then(|| c.escape_default());
+        length += escaped.as_ref().map_or(1, ExactSizeIterator::len);
+        if length > QUOTED {
             out.push('…');
             break;
         }
-        if c.is_control() {
-            out.extend(c.escape_default());
-        } else {
-            out.push(c);
+        match escaped {
+            Some(escaped) => out.extend(escaped),
+            None => out.push(c),
         }
     }
     out
@@ -216,5 +218,7 @@ mod tests {
         let long = "é".repeat(100);
         assert_eq!(quote(&long).chars().count(), QUOTED + 1);
         assert!(quote(&"x".repeat(QUOTED)).ends_with('x'));
+        // Found by the fuzz target: an escape is several characters.
+        assert_eq!(quote(&"\0".repeat(100)), "\\u{0}".repeat(12) + "…");
     }
 }

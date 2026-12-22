@@ -23,7 +23,7 @@ use lasr_core::{NODATA, PointCloud, Schema};
 use crate::error::{Error, quote};
 use crate::mask::Mask;
 use crate::number;
-use crate::operand::{BLOCK, Operand, Unread};
+use crate::operand::{BLOCK, Operand, Unread, names, unread};
 
 /// The function of a metric (FX-10, FX-11).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -420,23 +420,13 @@ impl MetricSet {
     /// The names of the attributes whose values they read, each once: those
     /// that a read must select.
     pub fn attributes(&self) -> Vec<String> {
-        let mut names: Vec<String> = Vec::new();
-        for group in &self.groups {
-            let name = self.metrics[group[0]].operand.name();
-            if !names.iter().any(|n| n == name) {
-                names.push(name.to_owned());
-            }
-        }
-        names
+        names(self.groups.iter().map(|g| &self.metrics[g[0]].operand))
     }
 
     /// The attributes that read as 0 on clouds of this schema, to warn of
     /// (DM-6).
     pub fn unread(&self, schema: &Schema) -> Vec<Unread> {
-        self.attributes()
-            .iter()
-            .filter_map(|name| Operand::canonical(name).unread(schema))
-            .collect()
+        unread(&self.attributes(), schema)
     }
 
     /// Each metric for the points of a cloud that `mask` keeps, in the order

@@ -18,7 +18,7 @@ pub use condition::Condition;
 use crate::error::{Error, quote};
 use crate::mask::Mask;
 use crate::number;
-use crate::operand::{Operand, Unread};
+use crate::operand::{Operand, Unread, names, unread};
 use flags::Flags;
 
 /// A text of a filter, by how it starts.
@@ -57,17 +57,6 @@ fn head(text: &str) -> Result<NonZeroU64, Error> {
     .ok_or_else(|| Error::Head {
         filter: quote(text),
     })
-}
-
-/// The attributes that several operands name, each once, in order.
-fn names<'a>(operands: impl IntoIterator<Item = &'a Operand>) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    for operand in operands {
-        if !names.iter().any(|n| n == operand.name()) {
-            names.push(operand.name().to_owned());
-        }
-    }
-    names
 }
 
 /// The filter of a stage other than the reader: conditions, all of which a
@@ -123,7 +112,7 @@ impl StageFilter {
     /// The attributes that read as 0 on clouds of this schema, to warn of
     /// (DM-6).
     pub fn unread(&self, schema: &Schema) -> Vec<Unread> {
-        unread(self.attributes(), schema)
+        unread(&self.attributes(), schema)
     }
 
     /// The points of a cloud that meet every condition. Points that a stage
@@ -140,13 +129,6 @@ impl StageFilter {
     pub fn texts(&self) -> Vec<String> {
         self.conditions.iter().map(Condition::to_string).collect()
     }
-}
-
-fn unread(names: Vec<String>, schema: &Schema) -> Vec<Unread> {
-    names
-        .iter()
-        .filter_map(|name| Operand::canonical(name).unread(schema))
-        .collect()
 }
 
 /// The filter of the reader: conditions and flags, all of which a point must
@@ -215,7 +197,7 @@ impl ReaderFilter {
     /// The attributes that read as 0 on clouds of this schema, to warn of
     /// (DM-6).
     pub fn unread(&self, schema: &Schema) -> Vec<Unread> {
-        unread(self.attributes(), schema)
+        unread(&self.attributes(), schema)
     }
 
     /// The points of a batch that meet every condition and flag; `head n` is

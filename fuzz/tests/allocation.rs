@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lasr_fuzz::budget::{Budget, Meter};
-use lasr_fuzz::{las, laz, meter, s3, vpc};
+use lasr_fuzz::{filter, las, laz, meter, s3, vpc};
 
 /// The meter counts what every thread allocates: one test at a time.
 fn alone() -> MutexGuard<'static, ()> {
@@ -45,7 +45,7 @@ fn the_seeds_stay_within_the_budgets() {
         p.extension()
             .is_some_and(|e| e == "las" || e == "laz" || e == "vpc")
     });
-    let (mut seen, mut seen_s3) = (0, 0);
+    let (mut seen, mut seen_s3, mut seen_text) = (0, 0, 0);
     for path in made
         .into_iter()
         .chain(fixtures)
@@ -72,7 +72,22 @@ fn the_seeds_stay_within_the_budgets() {
                 seen_s3 += 1;
             }
         }
-        if of_s3 || extension.is_some_and(|e| e == "vpc") {
+        let of_text = extension.is_some_and(|e| e == "txt");
+        if extension.is_none() || of_text {
+            let filters = filter::filter(&data, meter::peak);
+            let metrics = filter::metrics(&data, meter::peak);
+            if of_text {
+                let name = path.file_name().expect("a name").to_string_lossy();
+                let read = if name.contains("metric") {
+                    metrics
+                } else {
+                    filters
+                };
+                assert_eq!(read, !name.contains("refused"), "{name}");
+                seen_text += 1;
+            }
+        }
+        if of_s3 || of_text || extension.is_some_and(|e| e == "vpc") {
             continue;
         }
         las::open(&data, meter::peak);
@@ -99,6 +114,7 @@ fn the_seeds_stay_within_the_budgets() {
     }
     assert_eq!(seen, 8, "seeds of the LAZ reader");
     assert_eq!(seen_s3, 10, "seeds of S3 access");
+    assert_eq!(seen_text, 30, "seeds of filters and metrics");
 }
 
 /// The most bytes held at once while `work` runs.

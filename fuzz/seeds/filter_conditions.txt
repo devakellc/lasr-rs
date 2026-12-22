@@ -1,0 +1,21 @@
+Z > 2.5
+Z >= 2.5
+z<2.5
+Z <= 2.5
+Intensity == 13
+i != 13
+class %in% 1 2 3
+Classification %out% 1 2 3
+Z %between% 1 4
+Z %between% 4 1
+Z %outside% 1 4
+|ScanAngle| < 6
+|a| %between% 3 12
+Withheld == 1
+t_x > 0
+t_x %in% -4.5 0.5 1.5
+foo < 1
+x > 500020
+Z < Inf
+a=>5
+r %in% 0 1 2 3 4 5 6 7 8 9 10 11

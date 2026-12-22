@@ -121,6 +121,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D71 | Bounds that are none | A source with points whose bounds are inside out or not finite, in the header of a file or in the `proj:bbox` of a VPC, stops the run with an error that names it, before any point is read (IO-44, V104). A feature that counts no point is not checked. The owner was told that lasR reads 0 points from such a file with a warning, or all of them with an area of 0, and leaves such a feature out silently (110 of 234 points). Answers OQ-51 with option (a) | User, 2026-12-22 |
 | D72 | A VPC feature that counts 0 points | Its file is opened when the catalog is built, and the feature is left out, with the warning of IO-44, only when the header counts 0 too. The owner was told that lasR keeps such a feature and reads the points its file has, that the count may be stale, and that PDAL writes an empty file with a box of zeros, which would stretch the catalog to the origin. Answers OQ-52 with option (c) | User, 2026-12-22 |
 | D73 | One file reached twice | The run is refused with an error that gives both names, whatever they are: a directory and a file in it, a relative and an absolute path, a link (IO-43, V106). The owner was told that lasR reads the file twice, every point counting double, and that two spellings of one file gave 452 points for a file of 113. The author recommended to read twice with a warning, the reviewer to refuse, since double points corrupt counts and densities and are hardly ever wanted | User, 2026-12-22 |
+| D120 | Extra-bytes attributes named as an alias | An extra-bytes attribute named as an alias of appendix A (`z`, `intensity`, `class`) keeps its type and its values and is carried under the generated name `extrabytes_<k>`, with a warning that says where it went, so that no alias is ambiguous and the values can be used in conditions and metrics under that name (DM-3). The owner was told that in lasR the alias always means the built-in attribute: an extra byte `z` of 7 gives a `z_max` of 119.709, which is Z's (V155). Two consequences that follow from D34 and DM-3 are built with it: a written file calls the attribute by its own name, as D34 writes the attributes it carries with their descriptors; and an attribute of opaque bytes named as an alias takes such a name too. Answers OQ-36 with option (c) | User, 2026-12-22 |
 
 ## 2. Terms
 
@@ -155,7 +156,7 @@ Five crates in one Cargo workspace:
 ```text
 lasr-cli      command line, exit codes
 lasr-engine   pipeline model, JSON, planner, scheduler, stages
-lasr-algo     algorithms and spatial indexes working on columns
+lasr-algo     algorithms, filters, metrics and spatial indexes working on columns
 lasr-io       byte sources, I/O scheduler, point formats, GeoTIFF, vectors
 lasr-core     schema, columns, point cloud, regions, raster grid, CRS, errors
 ```
@@ -232,7 +233,13 @@ type, a scale, an offset and a description. The value of an attribute is
   of the same name, one without a name, and one named as any canonical
   attribute or flag of DM-2, whether the point format has it or not, are
   carried as opaque bytes with their descriptor under such a name, with a
-  warning (D34; lasR loses or overwrites values, V67). A descriptor of type 1
+  warning (D34; lasR loses or overwrites values, V67). An attribute named as
+  an alias of appendix A is carried under such a name too, `k` being its own
+  first byte, with a warning, and keeps its type, its scaling and its values,
+  also when another of the same alias was read before it (D120, V155). It is
+  written back under the name it has in its file, as the others are with
+  their descriptors, so that a file read and written again reads the same. A
+  descriptor of type 1
   to 10 whose scale is 0 or not finite, or whose offset is not finite, is
   carried as opaque bytes with its descriptor, with a warning (D35; lasR reads
   the offset for every value, V68).
@@ -241,10 +248,14 @@ type, a scale, an offset and a description. The value of an attribute is
 - **DM-5.** lasR's aliases (appendix A) are accepted in conditions and in
   metric names. Stage parameters that name an attribute (`use_attribute`,
   `attribute`, `name`, `names`, `keep`, `store_in_attribute`) take the exact
-  name, as in lasR. What an extra-bytes attribute named as an alias becomes
-  is asked in OQ-36.
+  name, as in lasR. An alias always means its canonical attribute: no
+  attribute read from a file has the name of one (DM-3, D120). Names are
+  compared exactly, letter case included.
 - **DM-6.** Reading an attribute that the schema does not have yields 0, as in
-  lasR, and MUST produce one warning per run and attribute.
+  lasR, and MUST produce one warning per run and attribute. So does reading
+  one of opaque bytes in a condition or a metric, which has no value: lasR
+  does not load it (DM-3), and reads 0 as well. The metric `count` reads no
+  attribute, and warns of none.
 
 ### 4.2 Point cloud in memory
 
@@ -2046,9 +2057,17 @@ pub trait StreamingStage: Stage {
   `%outside% a b` (value < a or value > b). When a is greater than b the two
   are swapped. The operator is the first found in the order `%between%`,
   `%outside%`, `%in%`, `%out%`, `==`, `!=`, `>=`, `<=`, `>`, `<`; values are
-  separated by single spaces.
-- **FX-2.** Several conditions on one stage are combined with "and".
-- **FX-3.** `|Attribute|` means the absolute value of the attribute.
+  separated by single spaces. A value is a decimal number or an infinity
+  (`Inf`), and the whole text between spaces: lasR reads the number that the
+  text starts with and ignores the rest (V151, OQ-80, provisional). A
+  condition without attribute, without operator or with another number of
+  values is an error. A stored value that is not a number is kept by every
+  operator but `==` and `%in%`, as in lasR, which drops the points for which
+  the opposite comparison is true (OQ-81).
+- **FX-2.** Several conditions on one stage are combined with "and". An empty
+  text is no condition.
+- **FX-3.** `|Attribute|` means the absolute value of the attribute, in
+  conditions and in metrics.
 - **FX-4.** Conditions are compiled once and evaluated on whole columns,
   producing a bit mask, on the values of DM-16.
 
@@ -2062,19 +2081,39 @@ added (FX-16).
 
 - **FX-5.** A filter string that starts with `-` holds one or more flags with
   their arguments, separated by spaces. Flags are accepted on the reader
-  only; on another stage they are an error.
+  only; on another stage they are an error. An argument that a flag does not
+  take, a missing one, and text after the number of one are errors; LASlib
+  passes over the first and the last (V151).
 - **FX-6.** `-depth N` limits the octree depth (IO-35).
-- **FX-7.** Flags that test one point are supported: `-keep_first`,
-  `-keep_last`, `-keep_single`, `-keep_class`, `-drop_class`, `-keep_return`,
-  `-drop_return`, `-keep_z`, `-drop_z_below`, `-drop_z_above`,
-  `-drop_withheld`, `-drop_overlap`, `-keep_scan_angle`, `-keep_intensity`,
-  `-keep_intensity_above`, `-keep_point_source`, `-drop_point_source`. The
-  exact list is fixed in phase 2 from the flags of lasR's tests.
+- **FX-7.** Flags that test one point are supported, with LASlib's bounds:
+
+  | Flag | Points kept |
+  |---|---|
+  | `-keep_first` | Return number 1, or 0 |
+  | `-keep_last` | Return number not below the number of returns |
+  | `-keep_single` | One return |
+  | `-keep_class c …`, `-drop_class c …` | Those of the classes, or the others. The classes are 0 to 31, as in LASlib, whose limit is an error here too; a condition on `Classification` takes any class |
+  | `-keep_return r …`, `-drop_return r …` | Those of the return numbers, 0 to 15, or the others |
+  | `-keep_z a b` | a ≤ Z < b; the two are not swapped |
+  | `-drop_z_below a`, `-drop_z_above b` | Z ≥ a; Z < b |
+  | `-drop_withheld`, `-drop_overlap` | Those without the flag |
+  | `-keep_scan_angle a b` | a ≤ angle ≤ b, in 32 bits; the two are swapped when a is greater (OQ-84) |
+  | `-keep_intensity a b`, `-keep_intensity_above a` | a ≤ intensity ≤ b, not swapped; intensity > a |
+  | `-keep_point_source id …`, `-drop_point_source id …` | Those of the sources, or the others |
+
+  This is the list: it holds the flags of lasR's tests that test one point.
+  A point must pass every flag, but `-keep_class` flags that follow each other
+  add their classes up, and so do `-keep_return` flags, in one filter string
+  or in several, as in LASlib (`flag_several`). Return numbers above 7 are
+  those of the file (V29).
 - **FX-8.** `-keep_every_nth N` is supported and keeps the points whose
-  record number in their source, counted from 1, is a multiple of N. LASlib
-  counts along the stream it reads, which differs when a chunk reads several
-  files (V42, `reader_keep_every_nth_query`). A by-file chunk reads its own
-  file first, so the two agree there (`reader_keep_every_nth`).
+  record number in their source, counted from 1, is a multiple of N,
+  whatever the other flags. LASlib counts along the stream it reads, which
+  differs when a chunk reads several files (V42,
+  `reader_keep_every_nth_query`), and counts only the points that the flags
+  before it kept (V153, `flag_every_nth_after_class`). A by-file chunk reads
+  its own file first, so the two agree there (`reader_keep_every_nth`). What
+  the record number is in an octree source is asked in OQ-82.
 - **FX-9.** Flags that draw random numbers (`-keep_random_fraction`,
   `-drop_random_fraction`), that compare points with each other
   (`-drop_duplicates`), that change coordinates (`-translate_z`, `-scale_z`
@@ -2090,7 +2129,8 @@ added (FX-16).
   kept are the same in both modes and for any thread count. The reader need
   not read further once it has them. Buffer points count: the core points
   of a chunk can be fewer than n (`reader_head_buffer`). Any other text
-  after `head`, and `head n` on another stage, are errors at plan time.
+  after `head`, `head n` given twice (V151), and `head n` on another stage,
+  are errors at plan time.
   lasR 0.23 added the filter (lasR issue 245) and keeps the same points in
   both modes (`reader_head`, `reader_head_streaming`,
   `reader_head_condition`, `reader_head_flag`, `reader_head_tiles`: 100
@@ -2103,12 +2143,14 @@ added (FX-16).
 ### 7.3 Metrics
 
 - **FX-10.** A metric name is `attribute_function`, as in lasR
-  (`Metrics.cpp`), split at the first underscore, so an attribute whose name
-  contains an underscore cannot be used in a metric (as lasR; OQ-23 may
-  change it). Without an
-  underscore the attribute is `Z`. Functions: `max`, `min`, `mean`, `median`,
-  `sd`, `cv`, `sum`, `count`, `mode`, `pNN` (percentile, 0 to 100),
-  `aboveNN`, `skew`, `kurt`.
+  (`Metrics.cpp`). Without an underscore the attribute is `Z`. Functions:
+  `max`, `min`, `mean`, `median`, `sd`, `cv`, `sum`, `count`, `mode`, `pNN`
+  (percentile, 0 to 100), `aboveNN`, `skew`, `kurt`. The attribute may be an
+  alias (DM-5) or an absolute value (FX-3), as in lasR. The name is split at
+  its last underscore, so that an attribute whose name holds one can be used,
+  and nothing may follow the number of `pNN` and `aboveNN`; lasR splits it at
+  the first and ignores what follows the number (V150). Both are
+  provisional, until OQ-23 is answered.
 - **FX-11.** The formulas are lasR's (`Metrics.cpp`), over the n values
   `x` of the points of a cell or a chunk, in 64 bits unless said otherwise:
   - `max`, `min`, `sum`, `count`; `mean` is `sum / n`;
@@ -2133,14 +2175,21 @@ added (FX-16).
     32-bit mean, V56);
   - for `mode`, lasR keeps the value of the first point when it is among
     the most frequent, else the first of them in the order of a hash
-    table; here the smallest of the most frequent values wins (V26).
+    table; here the smallest of the most frequent values wins (V26);
+  - `aboveNN` counts every point, and the rank of `pNN` is at most n: above
+    2²⁴ points lasR's counter in 32 bits stops, and its rank can round past
+    the last value, where it reads beyond its array (V152);
+  - values that are not numbers are passed over by `max`, `min`, `mode` and
+    `aboveNN` (whose n counts them), and make `mean`, `sum`, `sd`, `cv`,
+    `skew`, `kurt`, `median` and `pNN` not a number (V156, OQ-81).
 - **FX-12.** Results are `f32`. In the result JSON an `f32` is written as the
   `f64` of the same value, in the shortest form that reads back as that
   `f64`, and always with a fractional part, as lasR writes it:
   418.4599914550781 for the `f32` nearest to 418.46
   (`summarise_grid_chunks`), 143.0 for a count of 143
   (`summarise_metrics_empty_chunks`). In `summarise` the no-data of FX-11
-  is −9999, as lasR writes it, and a chunk without core points gives `null`
+  is −9999, as lasR writes it; a result that is not a number is `null`, as
+  lasR writes it, and a chunk without core points gives `null`
   (ST-3): `summarise_metrics_one_point` gives a `z_sd` of −9999 to a chunk
   of one point, and `null` to a chunk without points.
 - **FX-13.** A `rasterize` streams when all its metrics are among `max`,
@@ -2461,10 +2510,10 @@ v0.23 did not change how lasR reads EPT tiles.
   allocation out of proportion to the input. A parser gets its fuzz target in
   `fuzz/` with the work package that adds it; the LAS reader has the first two,
   the LAZ reader the third, the parser of virtual point clouds the next, S3
-  access two more. The nightly job runs them with libFuzzer; the body of a
-  target is a function that uses only the public interface of its crate and
-  that the tests of that crate also run on stable, over mutations of the
-  fixtures.
+  access two more, filters and metrics one each. The nightly job runs them with
+  libFuzzer; the body of a target is a function that uses only the public
+  interface of its crate and that the tests of that crate also run on stable,
+  over mutations of the fixtures.
   The targets check the memory of each call of the product (D45): the sum of
   the sizes of the blocks allocated by Rust code and not yet freed, at its
   highest during the call, less what it was when the call started, a block
@@ -2510,6 +2559,10 @@ v0.23 did not change how lasR reads EPT tiles.
   A call that reads a shared file of AWS or the JSON of a credential endpoint
   may hold 64 KiB plus 160 `n`, and one that prints what was read, or an
   error, 16 KiB whatever the input.
+
+  Parsing the texts of a filter or the names of metrics may hold 16 KiB plus
+  64 `n`, and so may evaluating what was parsed on the 130 points of the
+  target.
 
   An input is at most 256 KiB long, four times what the reader asks for at once,
   and 512 KiB for the LAZ reader: a chunk table longer than the 64 KiB it asks
@@ -2629,7 +2682,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V12 | An EPT dataset or a COPC file is one chunk unless `chunk` is set (`v0.23`) | Split along the octree above a point target (EN-12) | A whole dataset rarely fits in memory |
 | V13 | In by-file chunks a neighbour's point inside the closed box of the file is a core point of both chunks: points on shared tile edges are duplicated (`summarise_edges_tiles`: 242 points for 225). Every file whose box meets the chunk's box is read, even with a buffer of 0, so files that overlap are counted once per overlap (`summarise_overlapping_files`: 11,665 points for 1,100) | A point is a core point of its own file only (DM-20); with a buffer of 0 no other file is read (DM-25) | Each point is processed once |
 | V14 | A tile or hierarchy page that cannot be read is skipped with a warning | An error, unless the user allows missing units (IO-17) | No silent holes |
-| V15 | `PointSourceID` is held as `i16` and clamped at 32767; `ScanAngle` of formats 6 to 10 is held as `f32` | `u16`; scaled `i16` (DM-2) | The file's values are kept |
+| V15 | `PointSourceID` is held as `i16` and clamped at 32767; `ScanAngle` of formats 6 to 10 is held as `f32`, so that its metrics differ in the last bits (`summarise_metrics_synthetic`), and a condition can differ for points at its bound | `u16`; scaled `i16` (DM-2) | The file's values are kept |
 | V16 | Until v0.23, a circle that crossed the catalog box was replaced by the circle centred on the clipped box with half the width (x) of that box as radius, cut by the box (`reader_circles`: 2,484 points for the 2,308 of the disc; `write_las_circle_edge`: 113 for 231), and a raster masked the cut circle with that smaller circle (`rasterize_circle_edge`: 84 cells). Since v0.23 (lasR issue 147) the circle keeps its centre and radius, or becomes its clipped box when its disc holds that box | No longer a deviation: the points of the disc (DM-22), with the area, the window and the grid of lasR v0.23 (DM-19, DM-27, DM-31, ST-3, D23) | Kept for its number; lasR fixed it in v0.23 |
 | V17 | `edit_attribute` truncates `value` to an integer; removing one flag removes all flags of its byte | The real value; that flag only (ST-4, ST-6) | Defects |
 | V18 | `stop_if` stops a chunk only in loaded mode. When the pipeline streams, the stages before `stop_if` run on a stopped chunk and those after it are not set up for it: before the reader, `stop_if` crashes the run when the first chunk of a pipeline copy is stopped (`stop_if_streaming`); when it is not, the run completes and the later stopped chunks read nothing (`stop_if_streaming_first_kept`); after it, the stopped chunks are read and streamed into stages that keep the box of the last chunk not stopped, or the coverage box before any (`stop_if_streaming_after_reader`: 1,355,607 points for the 823,945 of the chunk kept), and a per-chunk `rasterize` crashes (`stop_if_streaming_rasterize`) | Honoured in both modes (EN-47) | Same result in both modes, no crash |
@@ -2705,6 +2758,13 @@ v0.23 did not change how lasR reads EPT tiles.
 | V105 | A file of a VPC that does not exist is left out without a word when a neighbour covers its box (116 of 234 points, exit status 0), and so is one whose `href` is a `file://` URL or is percent-encoded; with other boxes the run fails when the chunk is reached (run in the reference image) | An error that names it when the catalog is built (IO-44) | No tile is lost silently, nor found missing hours into a run |
 | V106 | A file given twice is read twice, each of its points counted double (226 for a file of 113); under two spellings, `west.las` and `./west.las`, each chunk reads the other copy too: 452 points (run in the reference image) | The run is refused, with both names (IO-43, D73) | Double points corrupt counts and densities |
 | V107 | `write_vpc` writes `proj:bbox` with 3 decimals whatever the unit. For a copy of `Example.laz` in EPSG:4326 the box is the point (-83.132, 47.366), 41 m from the data, and lasR then reads 0 of its 30 points from that VPC, without a word (run in the reference image) | A warning gives the edge that is the farthest from the header's once the file is opened (IO-47); points outside the declared box are kept (DM-24) | A VPC that lasR wrote is read without losing points |
+| V150 | A metric name is split at its first underscore, so that no attribute or alias whose name holds one can be used (`gps_time_min` and `summarise_extrabytes_metrics`: "Invalid metric name"), and the text after the number of a function is ignored: `z_p99_junk` is `z_p99`, `z_above205_5` is `z_above205`, `z_p99_max` is `z_p99` (`summarise_metrics_name_tail`) | Split at the last underscore; text after the number is an error; `z_p99_max` is the maximum of an attribute `z_p99` (FX-10). Provisional, OQ-23 | Every attribute can be used, and no part of a name is ignored |
+| V151 | The text after a number is ignored in conditions and flags: `Z > 205 & Z < 210` and `Z > 205m` keep the points of `Z > 205`, `Z < 210 < 215` those of `Z < 210` (`filter_text_after_number`), and `-keep_class 2.7` those of class 2. A condition without attribute reads 0, `nan` is a value (`Z < nan` keeps every point) and hexadecimal numbers are read. An argument that a flag does not take is ignored (`-keep_first 7`), and of two `head n` the last holds (all run in the reference image) | Errors that name the text (FX-1, FX-5, FX-16). Provisional, OQ-80 | A condition that is dropped without a word gives wrong results |
+| V152 | Above 2^24 points `aboveNN` counts in an `f32` that stops at 16,777,216, and the rank of `pNN` can round past the last value, where lasR reads beyond its array: for a tile of 45,243,335 points, `z_above-1000` is 0.3708 and `z_p100` is 0, with a `z_max` of 1806.35 (run in the reference image) | Every point is counted, and the rank is at most n (FX-11) | The results are correct, and no memory is read out of bounds |
+| V153 | `-keep_every_nth` counts the points that the flags before it kept: `-keep_class 2 -keep_every_nth 5` keeps every fifth ground point (`flag_every_nth_after_class`: 467 points) | By record number in the source, whatever the other flags (FX-8) | Independent of the order of the flags |
+| V154 | A signed 64-bit extra byte whose `f64` is 2^63, such as 2^63 - 1, is read as -2^63: the largest `i64` as an `f64` overflows when it is converted back (`PointSchema.cpp`, `AttributeAccessor::write`; `summarise_extrabytes_conditions`: 49 points for 50, `t8_raw`) | Read as it is (DM-1, DM-3) | Values are kept |
+| V155 | An extra-bytes attribute named as an alias is read under its own name, which conditions and metrics give to the canonical attribute, so that its values cannot be used there: with one named `z`, `z_max` is that of Z (run in the reference image) | Read under a generated name, with a warning (DM-3, D120) | No alias is ambiguous, and the values can be used |
+| V156 | `median` and `pNN` sort values that are not numbers with a comparison that gives them no place, and the result depends on where they stand; `max` and `min` of such values alone are infinite (`Metrics.cpp`; the first run in the reference image on `extrabytes/all_types.las` with 10 values of `t9_raw` replaced) | Not a number (FX-11). OQ-81 | The result does not depend on the order of the points |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -2746,7 +2806,7 @@ they stay cheap:
 | OQ-20 | The probe tile of an EPT source. lasR takes the first tile with points in the key order of each hierarchy page, which is lexicographic (`10-0-0-0` before `2-0-0-0`), visiting pages breadth first; IO-38 takes the lowest key by depth, then x, y, z. They differ when tiles disagree in schema, scale or CRS, which EPT forbids, and in what the probe tile supplies to outputs: the records lasR copies into written files (a `liblas` copy of the WKT record, OQ-17) and header fields such as the creation date. Options: (a) as lasR; (b) IO-38, with a deviation row. Recommendation: (b): the shallowest tile is the smallest. No corpus case shows it: the fixtures' tiles agree. Answered on 2026-12-21 (D21): (b), with V60 | Answered |
 | OQ-21 | The `density` of the COPC writer when the key is absent: 128 in IO-64 (the experimental writer of `copc-stack`), 256 for lasR's default writer and `v0.23`. lasR's builder always writes the key, so only hand-written pipelines see the default. Options: (a) 256, as lasR's default writer; (b) 128, as the writer this engine ports (IO-63). Recommendation: (b), whose density has the meaning of that writer | Phase 5 |
 | OQ-22 | Rasters written one file per chunk. (a) As DM-29 and DM-33 say now: each file has the cells of its own window, as in lasR; a point on a shared chunk edge counts in two files by grid, and by file it falls in the last row or column of its own file; the mosaic of the files differs from the merged raster on those rows and columns. `rasterize_tags` and `rasterize_per_chunk` equal lasR's files (0 cells differ). (b) Each file is a window of the one grid of the merged raster, in one of two variants. (b1) Each chunk places its own points (DM-23, DM-25) on the merged grid and writes the cells of its window: by grid the mosaic equals the merged raster, but by file at a buffer of 0 a point on the south or east edge of its tile falls south or east of its own window and is in no file. 38 cells of `rasterize_tags` differ from lasR's; on the `bcts` tiles by file at 5 m, a `count` would change 51 cells and leave 83 points in no file. (b2) Each file is a crop of the merged raster: no point is lost and the mosaic equals the merged raster, but a file then depends on its neighbouring chunks, which must be read or finished first. 99 cells of `rasterize_tags` differ from lasR's, and 102 cells of the `bcts` count by file. Recommendation: (a) | Phase 2b (P2b-1) |
-| OQ-23 | Metric names and attributes whose name contains an underscore. lasR splits a metric name at its first underscore, so no such attribute can be used in a metric: every extra-byte attribute of `extrabytes/all_types.las` (`summarise_extrabytes_metrics` pins the error) and any other attribute or alias named that way. lasR also ignores the text that follows the number of a function: it reads `z_above820_5` as `z_above820` and `z_p99_junk` as `z_p99` (both run in the reference image). Options: (a) as lasR, which FX-10 states now; (b) split at the last underscore and refuse text after the number: every attribute can be used, and the names lasR accepts by ignoring their tail become errors. Recommendation: (b), with a deviation row and a corpus case for each side | Phase 2a |
+| OQ-23 | Metric names and attributes whose name contains an underscore. lasR splits a metric name at its first underscore, so no such attribute can be used in a metric: every extra-byte attribute of `extrabytes/all_types.las` (`summarise_extrabytes_metrics` pins the error) and any other attribute or alias named that way. lasR also ignores the text that follows the number of a function: it reads `z_above820_5` as `z_above820` and `z_p99_junk` as `z_p99` (both run in the reference image). Options: (a) as lasR, which FX-10 states now; (b) split at the last underscore and refuse text after the number: every attribute can be used, and the names lasR accepts by ignoring their tail become errors. Recommendation: (b), with a deviation row and a corpus case for each side. P2a-2 built (b), provisionally: V150, `summarise_extrabytes_metrics` and `summarise_metrics_name_tail`. Going back to (a) is a change of one function, `Metric::parse`. What (b) costs: a name such as `z_p99_max`, which lasR reads as `z_p99`, becomes the maximum of an attribute `z_p99`, which is 0 with the warning of DM-6 when there is none | Phase 2a |
 | OQ-24 | How server certificates are checked against the bundled roots plus `SSL_CERT_FILE` or `AWS_CA_BUNDLE` (IO-16). `ureq` takes extra roots only as a list that replaces the bundled ones, and the roots its `rustls` feature bundles (`webpki-roots`) are trust anchors that cannot be turned back into certificates. Options: (a) the `webpki-root-certs` crate, the same roots as certificates, passed together with the user's bundle: one more crate, CDLA-Permissive-2.0 like `webpki-roots`, no native code; (b) an own rustls configuration through `ureq`'s `unversioned` connector API: no new crate, but an API outside `ureq`'s semver promise, and the TLS transport must be rewritten; (c) change IO-16 to the trust store of the system (`ureq`'s `platform-verifier` feature): it binds system libraries on macOS and Windows (QR-11, D5), fails on Linux without a certificate store, and reads `AWS_CA_BUNDLE` nowhere. Answered on 2026-12-12 (D20): (a) | Answered |
 | OQ-25 | The region of a circle query that crosses the catalog box. Since v0.23 (lasR issue 147) lasR keeps the centre and radius of such a circle: it reads the points of the disc, as DM-22 already asked, gives `summarise` the area of the whole disc although part of it lies outside the catalog box (`reader_circles`, `write_las_circle_edge`), and makes the merged raster cover the box of the whole circle, masked with it (`rasterize_circle_edge`). A circle whose disc holds the four corners of its box clipped to the catalog box becomes that box, a rectangle: the area of the box, no mask (`reader_circles_covering`, `rasterize_circle_covering`). Rectangles are still clipped to the catalog box. Options: (a) as lasR v0.23, which DM-19, DM-27, DM-31 and ST-3 now propose; V16 is no longer a deviation; the area of a circle centred on `Megaplot.las` jumps from the 53,133 m² of the box at a radius of 163.5 m to the 80,425 m² of the disc at 160 m; (b) draft 4: the core region is the disc intersected with the catalog box, for the area, the window and the grid, so that the density of a circle at the edge is that of the area that holds data and circles are clipped as rectangles are; V16 then stays a deviation for the area and the grid, and the five circle cases are tagged with it. Recommendation: (a): the points are the same, the area of the disc is lasR's deliberate choice (its test of issue 147 checks it), and the golden files then compare without exception. Answered on 2026-12-21 (D23): (a) | Answered |
 | OQ-26 | The reader filter `head n`, new in lasR 0.23 (lasR issue 245): each chunk keeps the first n points that pass the other filters of the reader, in reading order, buffer points included; lasR ignores it on an EPT source and on stages other than the reader, and its builders refuse it on `write_las` only (FX-16, `reader_head*`). Options: (a) support it as FX-16 proposes, on every kind of source, and refuse it on another stage at plan time; `reader_head_ept` and `reader_head_on_stage` then differ from lasR and need a deviation row; (b) as (a), but ignore it with a warning on an EPT source and on another stage, as lasR ignores it; (c) refuse it in version 1 with a clear message. Recommendation: (a): it is cheap, since reading stops early, deterministic in the order of FX-16, and its two differences follow the rules of FX-5 and V9 for flags. Answered on 2026-12-21 (D24): (a), with V61 | Answered |
@@ -2759,7 +2819,7 @@ they stay cheap:
 | OQ-33 | Scales that make no value. A header whose scale is 0: LASlib warns ("x scale factor is zero") and lasR reads every coordinate as the offset; an extra-bytes descriptor of type 1 to 10 whose option bit 3 gives a scale of 0: lasR reads every value as the offset. DM-13 and DM-14 divide by the scale, and `lasr-core` refuses one of 0. Options: (a) as lasR; (b) as built in P1-2: a scale of 0 or not finite, or an offset not finite, in the header is an error that names the field; in a descriptor, the attribute is carried as opaque bytes with its descriptor, with a warning. Recommendation: (b): the values of the file are not replaced by a constant. Answered on 2026-12-22 (D35): (b), with V68 | Answered |
 | OQ-34 | A point record length shorter than the point format needs. LASlib warns ("point size 27 too small by 1 bytes for point type 1. assuming point_size of 28") and reads records of the size of the format: every point after the first is read from the wrong bytes, and a file of format 1 whose records are 20 bytes long fails after 71 of its 100 points ("end-of-file"), both run in the reference image. Options: (a) as lasR; (b) as built in P1-2: an error that names the length and the format. Recommendation: (b). Answered on 2026-12-22 (D36): neither: when the size of the point data is the count times the format's length, only the field is wrong (lasR then reads every point right) and the records are read at that length; otherwise an error. With V69 | Answered |
 | OQ-35 | LAS versions other than 1.0 to 1.5. LASlib warns ("unknown version 1.6 (allowed 1.0-1.5)") and reads: a file marked 1.6 as LAS 1.5, so that a header of 375 bytes is refused ("header_size should at least be 393") and one of 393 read; a file marked 2.0 with a header of 227 bytes as LAS 1.0 to 1.2, all its points read. Options: (a) as LASlib; (b) as built in P1-2: refused as LAS 1.5 is (IO-22), with a message that names the version, and so is a major version other than 1. Recommendation: (b): no such version exists, and D14 refuses 1.5. Answered on 2026-12-22 (D37): (b), with V70 | Answered |
-| OQ-36 | Extra-bytes attributes named as an alias of appendix A. D34 reserves the canonical names of DM-2, compared exactly, so an extra-bytes attribute may be named `z`, `intensity`, `class`, `Red`, `nir` or `x`, and is read under that name. lasR reads it too, but in conditions and metrics the alias wins: an extra byte `z` of 7 gives a `z_max` of 119.709, which is Z. Its `add_attribute` refuses such names as reserved words, and `flags` and `ScanAngleRank` break or hide in its callback (run in the reference image by the reviewer of P1-2). With DM-5, which accepts the aliases in conditions and metrics, such an attribute cannot be reached there; stage parameters, which take the exact name, reach it. Options: (a) reserve the aliases too, as D34 reserves the canonical names: the attribute is carried as opaque bytes under `extrabytes_<k>`, kept but unreadable; (b) as lasR: the attribute is read and reachable by its exact name in stage parameters only, an alias in a condition or a metric naming the canonical attribute, with one warning per run and attribute when a schema holds an attribute named as an alias; (c) as (a), but carried as a typed attribute under `extrabytes_<k>`, so that its values stay reachable under that name. Recommendation: (c): no alias becomes ambiguous, and the values stay readable; the warning of D34 says where they went | Phase 2a (P2a-2, which builds the aliases) |
+| OQ-36 | Extra-bytes attributes named as an alias of appendix A. D34 reserves the canonical names of DM-2, compared exactly, so an extra-bytes attribute may be named `z`, `intensity`, `class`, `Red`, `nir` or `x`, and is read under that name. lasR reads it too, but in conditions and metrics the alias wins: an extra byte `z` of 7 gives a `z_max` of 119.709, which is Z. Its `add_attribute` refuses such names as reserved words, and `flags` and `ScanAngleRank` break or hide in its callback (run in the reference image by the reviewer of P1-2). With DM-5, which accepts the aliases in conditions and metrics, such an attribute cannot be reached there; stage parameters, which take the exact name, reach it. Options: (a) reserve the aliases too, as D34 reserves the canonical names: the attribute is carried as opaque bytes under `extrabytes_<k>`, kept but unreadable; (b) as lasR: the attribute is read and reachable by its exact name in stage parameters only, an alias in a condition or a metric naming the canonical attribute, with one warning per run and attribute when a schema holds an attribute named as an alias; (c) as (a), but carried as a typed attribute under `extrabytes_<k>`, so that its values stay reachable under that name. Recommendation: (c): no alias becomes ambiguous, and the values stay readable; the warning of D34 says where they went. Answered on 2026-12-22 (D120): (c) | Answered |
 | OQ-37 | The rule of the limit of IO-6, as first specified. P1-5 built it and found three flaws, in a simulation that drives the rules of the scheduler and the minimum rate of IO-8 (D33) with the defaults in virtual time (`crates/lasr-io/src/scheduler/sim.rs`, a fluid model, not a measurement; its tables are printed by the ignored test `tables`, with the rules not chosen kept in `candidates.rs`), and on the scheduler itself at settings ten times faster: (1) on a steady server the bytes of an interval no longer grow once the limit stops, so one wave of throttling answers, which halves it once per answer, leaves it at 1 for the rest of the run (1,200 reads of a server answering in 20 ms: 120 s, against 1.9 s at a fixed 64; on the scheduler at scaled settings, 2.8 s, against 0.7 s with candidates D and E below); a server that throttles above 20 requests in flight leaves it at 1 too (263 s instead of 15 s at a fixed 24); (2) an interval without bytes is a baseline, so bursts of 40 reads 2 s apart ratchet it to 64 whatever the link; (3) a run completes on a steady slow link only while the bytes of an interval vary by less than the threshold: at 4 or 16 KiB/s varying by 10 % or 30 % from one second to the next, 34 to 40 of 40 reads of 200 KiB run out of retries, the limit climbing back to the ceiling within 30 s of each halving and the minimum rate cutting every body once a minute. Candidates, compared on 15 cases (fast links, a link limited in total, throttling, bursts, slow links steady and varying, a link that falls from fast to slow): (A) IO-6 as first specified: the limit grows by half at the end of each interval whose bytes grew by 10 % over those of the interval before, whether or not requests waited, and each throttling answer, timeout or lost connection halves it and holds it for 5 s; (B) a cap of the limit at the rate measured in an interval in which requests waited, over twice the minimum rate, and growth by probing: when requests waited, raise by half and keep the raise only if the bytes of the next interval rose by the threshold, else step back and pause five intervals, intervals without demand being no baseline; (C) the same cap, and growth by half each interval in which requests waited and nothing failed; (D) C with at most one halving per interval, since the answers of requests sent together tell one state of the server, as TCP takes one decrease per round trip; (E) B with the halving of D. B to E complete every read of every case; A fails 34 to 40 of 40 on the slow varying links. They are within 1.11 of the best fixed limit everywhere but after throttling, where D and E end sooner: 1.46 against a server throttling above 20, with 20 throttling answers in 3,000 requests, against 4.06 and 35 for B and C; after one wave, on a job of 2 s at best, 6 times the best for D and E and 7 times for B and C, the hold of 5 s costing most. E opens no more requests than bring bytes (27 on a link limited to 10 MB/s, where C and D open 64; 8 to 12 for bursts, where D opens 41), at up to 8 % more time where more requests would have helped. Options: (a) keep A and say what it does; (b) to (e) as above. Recommendation: (e), B with one halving per interval: every read completes, throttling is recovered from quickly, and no more connections are opened than bring bytes, which a ceiling that is a politeness limit (OQ-6) asks for; (d) if the owner prefers the simpler rule. What only a real second host can settle (P2b-4, OQ-6): the margin of the cap (twice the minimum rate), the pause after a probe that brought nothing, the hold, whether one halving per interval is enough against a real server's throttling, whether a probe's gain is visible through real variation, and how S3 and others answer 64 connections Answered on 2026-12-22 (D40): (e); IO-6 states the rule as built, and what only a real second host can settle stays with P2b-4 under OQ-6 | Answered |
 | OQ-38 | The rule of the limit of IO-6, again: rule E (D40), which the pull request that built it merges with (D49), falls to one request at a time in ordinary use. Its cap divides the bytes of an interval in which requests waited by twice the minimum rate, whatever kept them low, and its comparison (OQ-37) had no such case: it handed reads over at the start of an interval, read 10 KB or more at a time and had the headers within 0.3 s. Every read completes in all that follows, and no body was in danger in these three cases. (1) Many small reads: a few requests of 375 bytes, the header of a LAS file, bring few bytes, the limit falls, fewer requests bring fewer, down to 1 for as long as the reads are small. (2) A server whose headers take longer than an interval: an interval that receives nothing caps at 1. (3) A batch that starts with less than one header latency left in the interval: what is left brings nothing, and the limit falls to 1 at once. This is common, not special: with 0.28 s to headers it takes 7 of 20 hand-over phases, and it strikes in mid-run too (in 20 bursts of 200 tiles the limit fell from 41 or 62 to 1 several times). **Measured** on the real scheduler, with the product's defaults, against the local test server, which delays its headers, one run each, by the second review: 2,000 reads of 375 bytes, 0.28 s to headers: 549.6 s with E, 12.5 s with A (the rule first specified), 12.5 s with a prototype of F, 9.0 s at a fixed 64. 200 tiles of 250 KB, 1.5 s to headers: 246 s with E, 24.5 s with F, 6.5 s at a fixed 64. 200 tiles, 0.28 s: 4.0 s with E when handed over 0.1 s into an interval, 14.5 s when 0.85 s into it. 600 tiles, 1.5 s to headers: 71.0 s with F, 20.5 s with A, 15.5 s at a fixed 64. **Simulated**, not measured: the same small reads, 691 s with E, 14.5 s with A and F, 11 s at a fixed 64; 1,000 tiles, 1.5 s to headers, 1,588 s with E, 36 s with A, 39 s with F, 30 s at a fixed 64; 1,000 tiles handed over 0.1 s before the end of an interval, 25 s with E, 14 s with F, 11 s at a fixed 64 (`where_the_cap_misjudges` and the last cases of `tables`); the 7 of 20 phases, 200 tiles taking about 16.5 s instead of 5.2 to 5.7 s, and the bursts, in the reviewer's own model. There, without any cap, 3 to 37 reads fail in seven of nine slow links whose rate varies at random: a cap must stay, or something in its place. Candidates. (a) E as it is. (b) F: an interval caps only when the body of a request flowed through the whole of it; in the simulation it completes every read of the 15 cases of OQ-37 in the same time to 0.1 %, with 12 bodies cut instead of 8 of 40 on the links of 4 KiB/s. The client must tell when each body starts, a small change. It leaves three gaps: one slow body among small reads holds the limit at 3 or 4 while it lasts (simulated, a body at 5 KB/s); one stalled body takes it lower still, down to 1 (simulated), and the reads beside it wait (measured, 1,000 small reads: 46.8 s with F, 16.6 s with A, 5.1 s at a fixed 64); and headers slower than an interval, a fault of the probe that E shares, which judges a raise on an interval that the requests it started cannot have reached (measured, the 600 tiles above, the limit staying at 12 to 18; the simulated 39 s flatters F). (c) No cap in an interval that receives nothing: the smallest change, which cures cases 2 and 3 in the simulation, not the small reads. (d) G, proposed by the reviewer: an interval caps only when the bodies that flowed through the whole of it received on average less than their share, 2 KiB/s. In the simulation, the only place it was run, it closes the first gap of F, not the other two, and equals F on the slow links; it needs the bytes of each body. (e) A simpler rule without probing, to be drawn up. With (b), (c) or (d), the reviewer proposes to judge a raise only once requests started after it could have answered: with an interval of 5 s in place of 1 s, F takes 70 s instead of 351 s for 1,000 tiles at 3 s to headers, but 27 s instead of 14 s at 0.28 s (simulated), so that the wait should follow the latency. The author recommends (b) and the reviewer (d), (b) being a fair first step; neither has compared all of them on the real scheduler. P1-5c does (the plan), and the owner decides with its table. Until then the product runs (a), slow in these cases but safe, and nothing reads remote catalogs, or remote data in earnest | P1-5c, directly after the pull request of P1-5 part 2 |
 | OQ-40 | A profile that holds static keys and also `sso_*`, `credential_process`, `login_session` or `role_arn`. Tools that copy the temporary keys of a single sign-on into the credentials file, for programs that do not know it, make such profiles. IO-20 says that a profile with these settings fails; the AWS command line uses a role and single sign-on before the keys, and the keys of the credentials file before `login_session` and `credential_process`, but keys of the config file after `credential_process`; GDAL 3.8.4, the version lasR uses in the reference image, uses the keys in every case, `role_arn` included (the reviewer of P1-6 ran both against a local server); GDAL 3.12.0 uses the keys before a role, and single sign-on and `credential_process` before the keys; the AWS SDK for Go uses the keys before all but a role taken with `source_profile` (from their sources). Options: (a) refused, whatever keys it holds; (b) complete static keys are used when the profile has no `role_arn`, the other settings being refused only without keys; (c) keys first, always. Answered on 2026-12-22 (D51): (b) | Answered |
@@ -2771,6 +2831,11 @@ they stay cheap:
 | OQ-53 | The box of a source whose VPC declares another than the header of its file, known once the file is opened (IO-47). The box decides the chunks, the box of the catalog, the area, which sources a query or a buffer reads. lasR uses the VPC's and never compares (V107). Options: (a) as built in P1-9: the VPC's stands, with a warning; (b) the header's replaces it, with the warning: the chunks of a run then depend on whether the files were opened before planning, unless the planner always opens them, which a VPC is there to avoid; (c) the VPC's stands for a run whose chunks are planned, and the planner opens the files first when the CRS declared is geographic, where the rounding of lasR's writer matters, and uses the header's. Recommendation: (a), and (c) if VPC files in degrees are met: chunks are planned from the declared box, and DM-24 keeps the points outside it | Phase 2a (P2a-3, which makes the chunks) |
 | OQ-54 | The `href` of a VPC as a URI. STAC says that an `href` is a URI, so that a space is `%20` and an absolute path may be a `file://` URL; lasR writes and reads plain paths, and leaves out silently the tile of either URI form (V105). Options: (a) as built in P1-9: plain paths and the locations of IO-2; a percent-encoded name is a file that is not found, and a `file://` URL is refused, both errors that name it; (b) a local `href` that is not found as written is looked for again with its percent-encoding decoded, and `file://` followed by an absolute path is that path. Recommendation: (a) until such a VPC is met: nothing is lost silently, and (b) makes two names for one file | When such a VPC is met |
 | OQ-65 | `AWS_EC2_METADATA_SERVICE_ENDPOINT` set, and nothing at that address gives a token. As built there is then no metadata service, as without the variable, and requests are not signed. Options: (a) as built: the variable only says where a service would be; the implementer of P1-6 recommends it; (b) an error under D50: somebody set the source up, so it must work; the reviewer recommends it, having run the AWS command line with the variable naming a local server that answers 404, then a port where nothing listens: it moves on, but ends with "Unable to locate credentials" and sends no request to S3. With (b), `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` alone would not count as setting the source up, and the error would name `AWS_NO_SIGN_REQUEST=YES` and `AWS_EC2_METADATA_DISABLED=true` as the ways out | P1-6, second half |
+| OQ-80 | Texts of filters that lasR accepts by passing over a part of them (V151): what follows a number (`Z > 205 & Z < 210`, `Z < 210 < 215`, `Z > 205m`, `-keep_class 2.7`), an argument that a flag does not take (`-keep_first 7`), a condition without attribute (`> 5`), the value `nan`, a second `head n` or `-depth`. Options: (a) as built in P2a-2, provisionally: an error that names the text, so that a pipeline whose filter lasR half reads stops; (b) as lasR: the pipeline runs and gives lasR's points, those of a filter that nobody wrote; (c) as lasR, with a warning that says what was ignored. Recommendation: (a): the second half of two conditions joined by `&` is lost otherwise. It costs nothing to pipelines whose filters come from lasR's helper functions, which write none of these | Before the first release (P2b-4) |
+| OQ-81 | Values that are not numbers, which an extra-bytes attribute stored as a float or `gpstime` may hold. In lasR a condition drops the points for which the opposite comparison is true, so that `Height > 2` keeps the points without a number, and so do all operators but `==` and `%in%` (run in the reference image). Options for conditions: (a) as built in P2a-2, as lasR: only `==` and `%in%` drop these points; (b) a comparison with such a value is false, as in mathematics: only `!=` and `%out%` keep the point; the points kept then differ from lasR's when such values exist, and a deviation row says so. For metrics, which lasR leaves to chance where it sorts (V156), built: `max`, `min`, `mode` and `aboveNN` pass over them, the others give no number. Recommendation: (b) for conditions, since a point without height is not above 2, and the metrics as built. (a) is built, not (b), because section 12 has a behaviour of lasR reproduced until the owner says otherwise | Before the first release (P2b-4) |
+| OQ-82 | The record number that `-keep_every_nth` tests in an octree source (FX-8). In a LAS or LAZ file it is the place of the record in the file. An EPT dataset is a set of files whose order is given nowhere, and lasR ignores the flag there; in a COPC file the number of the first record of a node is known only once every node before it in the file is counted, which a query need not read. Options: (a) counted within the read unit, a tile or a node: no request more, the points kept are the same for every query, and the last points of each unit, fewer than N, are never kept; (b) counted over the dataset in key order, as FX-16 orders the units: a query then reads the whole hierarchy first; (c) for COPC by the place in the file, as FX-8 says, from the chunk table, and (a) for EPT. Recommendation: (a) for both, so that the two formats agree. Nothing is built: `ReaderFilter::evaluate` takes the number of the first record of a batch | P2a-4 |
+| OQ-83 | Attributes with generated names in several sources (DM-9). `extrabytes_<k>` names the place of the attribute in the records of one file (D34, D120). Two files that both have an extra-bytes attribute `z`, at other places, give it other names; two that have different attributes at the same place give both one name, and a chunk or a merged file would mix their values. Options: (a) by the name in the schema, as DM-9 says of every attribute: the first are dropped with a warning, the second mixed; (b) by the name in the file (`Attribute::name_in_file`, or that of the descriptor), under the name that the first source gives; attributes without name, and bytes that no descriptor covers, by their place. Recommendation: (b): files of one layout, the usual case, give the same either way, and no values are mixed | P2a-3, which builds DM-9 |
+| OQ-84 | The bounds of `-keep_scan_angle` in formats 6 to 10. LASlib computes an angle as `0.006f × n` in 32 bits and compares it with the bound in 32 bits; for about one angle in ten the two differ although the decimal numbers are equal, and a point at a bound can then be lost (`flag_keep_scan_angle_bound`: the five points at 0.738 degree of `-keep_scan_angle -20 0.738`). Options: (a) as built in P2a-2, as lasR; (b) the angle computed in 64 bits and rounded once to 32: the points at a bound are kept, and these differ from lasR's. Recommendation: (a): the angles are 0.006 degree apart, and a condition on `ScanAngle` compares in 64 bits | None: (a) stands unless the owner says otherwise |
 
 ## 15. References
 
@@ -3514,3 +3579,34 @@ changes:
   one in the other, 5 bytes for such a node. A node has room for eleven
   members whatever it holds; a file of settings alone costs 31. The parsers
   exist in every build, so that the targets link no TLS stack.
+
+P2a-2, conditions, reader flags, `head n` and metrics (2026-12-22), was built
+against the source of lasR and of LASlib at the reference commit, and against
+pipelines run in the reference image. The changes:
+
+- The owner answered OQ-36 with (c): DM-3 says under which name an attribute
+  named as an alias is read, and which name a file gets back; DM-5 that an
+  alias always means its canonical attribute (D120, V155).
+- DM-6 counts an attribute of opaque bytes among those that read as 0, and
+  says that `count` reads none.
+- FX-1 says what a value is, which texts are errors and what becomes of
+  stored values that are not numbers; FX-3 that an absolute value is for
+  metrics too, as lasR documents.
+- FX-7 is the exact list that this phase had to fix, with the bounds of each
+  flag and how flags combine; FX-8 that the other flags do not change the
+  count.
+- FX-10 splits a name at its last underscore and lets nothing follow a number,
+  provisionally (OQ-23); FX-11 says what happens above 2^24 points and with
+  values that are not numbers.
+- V150 to V156 record what lasR does otherwise. Two were met by comparing the
+  results with the golden files: V154, whose point missing from
+  `summarise_extrabytes_conditions` was laid to a median that rounds, and
+  what V15 does to metrics of scan angles. V152 was read in the code, then
+  run on a benchmark tile.
+- OQ-80 to OQ-84 are new.
+- QR-8 gives the budgets of the two targets, `filter_parse` and
+  `metric_parse`. The inputs that cost the most, in times the input: a filter
+  48, conditions of three letters; metrics 52 on 164 bytes and 47 on longer
+  inputs, of attributes that are all different. Their first runs
+  found that a message could quote 60 control characters as 300 characters of
+  escapes; the limit counts the escapes now.

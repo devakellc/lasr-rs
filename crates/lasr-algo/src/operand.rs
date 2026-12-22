@@ -3,7 +3,7 @@
 //! canonical one (DM-5); and what is told of an attribute that a schema does
 //! not have (DM-6).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 use std::sync::{Mutex, PoisonError};
 
@@ -101,6 +101,24 @@ impl fmt::Display for Operand {
             f.write_str(&self.name)
         }
     }
+}
+
+/// The attributes that several operands name, each once, in order.
+pub(crate) fn names<'a>(operands: impl IntoIterator<Item = &'a Operand>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    operands
+        .into_iter()
+        .filter(|operand| seen.insert(operand.name()))
+        .map(|operand| operand.name().to_owned())
+        .collect()
+}
+
+/// Those of these attributes that read as 0 on clouds of this schema.
+pub(crate) fn unread(names: &[String], schema: &Schema) -> Vec<Unread> {
+    names
+        .iter()
+        .filter_map(|name| Operand::canonical(name).unread(schema))
+        .collect()
 }
 
 /// An attribute that reads as 0 because a schema does not have it, or holds

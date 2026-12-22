@@ -1,0 +1,6 @@
+Z > 2.5
+-keep_class 1 2 -drop_class 7
+
+i != 13
+ -keep_class 1 2 -drop_class 7
+head 3

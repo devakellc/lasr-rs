@@ -8,7 +8,7 @@ run of the corpus in the reference image; see
 They are a faithful record of lasR, never adjusted to the specification. Do
 not edit them by hand.
 
-They take about 4.3 MB: 181 cases, of which 1.8 MB of raster cells, most of
+They take about 4.5 MB: 191 cases, of which 1.8 MB of raster cells, most of
 it the 1 m raster of the `bcts` tiles; `inputs/` takes 0.3 MB more.
 
 ## Layout

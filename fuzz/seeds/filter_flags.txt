@@ -1,0 +1,13 @@
+-keep_first -keep_last -keep_single
+-keep_class 1 2 -drop_class 7
+-keep_return 1 2 -drop_return 3
+-keep_z 0 4 -drop_z_below 1
+-drop_z_above 3.5 -drop_withheld -drop_overlap
+-keep_scan_angle -10 10
+-keep_intensity 100 60000
+-keep_intensity_above 200
+-keep_point_source 0 1 2
+-drop_point_source 3
+-keep_every_nth 2
+-depth 3
+head 5
