@@ -1349,12 +1349,14 @@ proxy; and URLs with their query string at the trace level of its logs
   these hold a CRS in no other form (D65, V95). Bit 0, the GPS time type, is
   that of the first source in every version, 1.0 and 1.1 included (D67); bit
   3, synthetic return numbers, is kept in LAS 1.2 to 1.4 when all points come
-  from one source (D68, V96); the others are 0. lasR writes a WKT record
-  whenever it has a WKT: the source's, or the WKT 2 that GDAL makes from an
-  EPSG code (GeoTIFF keys, `set_crs` by code, EPT `srs`); it writes none for
-  user-defined keys or no CRS (V25, V30). It never writes GeoTIFF keys of its
-  own, and copies the source's whatever the format, also after `set_crs` (V31,
-  V37, V52).
+  from one source (D68, V96), as the source has it, whatever a stage did to
+  the return numbers: a stage that edits them does not set it, as in lasR, and
+  once `ReturnNumber` is removed it means nothing; the others are 0. lasR
+  writes a WKT record whenever it has a WKT: the source's, or the WKT 2 that
+  GDAL makes from an EPSG code (GeoTIFF keys, `set_crs` by code, EPT `srs`);
+  it writes none for user-defined keys or no CRS (V25, V30). It never writes
+  GeoTIFF keys of its own, and copies the source's whatever the format, also
+  after `set_crs` (V31, V37, V52).
 - **IO-27.** Bounds and point counts in a written header are computed from
   the points written. A merged file takes its scale, offset and schema from
   chunk 0, the first chunk of the plan, whatever the chunk that writes
@@ -2891,7 +2893,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V92 | Only `R` decides whether a format with colours is chosen: a file whose `R` was removed loses `G` and `B` (`LASio::init`, run in the reference image on `formats/las1.2_pdrf3.las`; no corpus case) | Any of `R`, `G` and `B` (IO-25, D63) | No silent loss of values |
 | V93 | A file of formats 0 to 5 with extra-bytes attributes is LAS 1.2 (`write_las_extra_bytes`, `add_attribute`, `add_attribute_twice`, `add_attribute_types`, `defect_malformed_extrabytes`, `extrabytes_datatype0_write`, `extrabytes_deprecated_write`). PDAL 2.9 shows none of the attributes of a LAS 1.0 to 1.3 file unless it is told their types; lasR and LAStools read them (`extra_version_1.0.las` to `extra_version_1.4.las` of `tests/golden/written`) | LAS 1.4, unless a version is asked for, which is then written with a warning (IO-25, D64) | The standard defines extra bytes only in LAS 1.4, and the attributes can be read back |
 | V94 | More points than the 32-bit count of a version below LAS 1.4 holds are written, with a warning ("too many points in LAS 1.2 file. limit is 4294967295"), under a count of 4,294,967,295, and the run succeeds (run in the reference image: 4,294,967,296 points of format 0, read from a LAS 1.4 file and written without `version`; no corpus case) | An error when the point is written, which asks for `version` 4 (IO-25); the plan is to pick LAS 1.4 when the catalog shows that the count can pass the limit (D61) | No file whose header miscounts its points |
-| V95 | Bit 4 of the global encoding is 0 in a file of formats 6 to 8 without a CRS (`formats_write_las`, `formats_write_laz`, `remove_rgb`, `add_rgb_existing`); PDAL 2.9 warns, "Global encoding WKT flag not set for point format 6 - 10" | 1 in every file of these formats (IO-26, D65) | As the LAS specification says |
+| V95 | Bit 4 of the global encoding is 0 in a file of formats 6 to 8 without a CRS (`formats_write_las`, `formats_write_laz`, `remove_rgb`, `add_rgb_existing`, `extrabytes_all_types_write`); PDAL 2.9 warns, "Global encoding WKT flag not set for point format 6 - 10" | 1 in every file of these formats (IO-26, D65) | As the LAS specification says |
 | V96 | Bit 3 of the global encoding of a source, synthetic return numbers, is dropped (run in the reference image on a copy of `version_1.4.las` of `tests/golden/written` with the bit set; no corpus case) | Kept in a file whose points all come from that source (IO-26, D68) | The source said it of these points |
 | V100 | A feature of a VPC whose `pc:count` is 0 stays in the catalog: its box counts in the box of the catalog, and its points are read when the file has some (run in the reference image on `edges/tiles.vpc` with the count of one tile, then of both, set to 0: 234 points each time, as without the change) | Its file is opened when the catalog is built: left out with a warning when the header counts 0 too, else read with the count and the box of the header, with a warning (IO-44, D72) | An empty tile, whose box may be all zeros, does not stretch the catalog, and no point is lost to a stale count |
 | V101 | A VPC is refused when its `stac_version` is not `1.0.0`, when `pc:count` is absent or when `pc:count`, `proj:wkt2` or `proj:epsg` is `null` ("type must be number, but is null"); a `pc:count` of -1 is read as 2^64 - 1; the file of a feature is its first asset by name, an overview named `a_overview` before `data`, which it then opens (run in the reference image on variants of `edges/tiles.vpc`) | STAC 1.x is read, `null` is an absent value, a missing `pc:count` is read from the header of the file, a negative one is an error, and the asset is the one named `data` or with that role (IO-46, IO-47) | STAC writes `null` for a CRS without code, and names the data asset |

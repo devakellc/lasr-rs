@@ -1487,6 +1487,15 @@
           "fields": [
             "all_types.las#attribute:PointSourceID"
           ]
+        },
+        {
+          "ids": [
+            "V95"
+          ],
+          "touches": "bit 4 of the global encoding, which lasR leaves out of a file of formats 6 to 8 without a CRS",
+          "fields": [
+            "all_types.las#header:global_encoding"
+          ]
         }
       ]
     },
