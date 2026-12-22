@@ -2,8 +2,8 @@
 //! a request that depend on them. That what is signed is what the client
 //! sends is tested in the crate, `src/s3/tests.rs`.
 
-use lasr_io::{Asked, Error};
 use lasr_io::s3::{Region, S3Access};
+use lasr_io::{Asked, Error};
 
 use super::{Fakes, WHOLE, lock};
 

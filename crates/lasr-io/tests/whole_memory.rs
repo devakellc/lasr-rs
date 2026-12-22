@@ -1,6 +1,6 @@
 //! What a whole read of metadata makes the process hold (IO-11, IO-15), by
-//! the memory it has resident, as `laz_memory.rs` measures it: one test in
-//! its own process.
+//! the memory it has resident, as `laz_memory.rs` measures it, in a process
+//! that runs nothing else but a small test of the test server.
 
 #![cfg(all(target_os = "linux", feature = "remote", not(miri)))]
 
