@@ -20,10 +20,10 @@ lasr-core = { path = "../lasr-core" }
 lasr-io = { path = "../lasr-io", default-features = false }
 lasr-algo = { path = "../lasr-algo" }
 # QR-12: pipelines (EN-4), the result of a run (EN-9) and the JSON of `lasr
-# info` (CL-4). `raw_value` reads a
-# document without a tree of its values, which a hostile one is free to make
-# 50 times its text (EN-42); `float_roundtrip` parses a number to the f64 it
-# was written from: the numbers of a pipeline decide chunks and cells.
+# info` (CL-4). `raw_value` reads a document without a tree of its values,
+# which a hostile one is free to make 50 times its text (EN-42);
+# `float_roundtrip` parses a number to the f64 it was written from: the
+# numbers of a pipeline decide chunks and cells.
 serde_json = { version = "1.0.157", features = ["float_roundtrip", "raw_value"] }
 
 [lints]
