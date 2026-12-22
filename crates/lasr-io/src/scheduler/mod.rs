@@ -725,6 +725,9 @@ impl Shared {
         let start = job.range.as_ref().map_or(0, |range| range.start);
         let alone = job.parts.len() == 1;
         let mut bytes = Some(answer.bytes);
+        // Reads of the same bytes served by this one request are fetched
+        // once.
+        let mut units = HashSet::new();
         for part in job.parts {
             let read = match bytes.take() {
                 Some(all) if alone && part.range == job.range => all,
@@ -735,8 +738,8 @@ impl Shared {
                 }
                 None => Vec::new(),
             };
-            if kind == ReadKind::Points && !state.fetched.insert(unit(&job.object.url, &part.range))
-            {
+            let key = unit(&job.object.url, &part.range);
+            if kind == ReadKind::Points && units.insert(key) && !state.fetched.insert(key) {
                 state.core.refetched(host, kind);
             }
             match part.to {

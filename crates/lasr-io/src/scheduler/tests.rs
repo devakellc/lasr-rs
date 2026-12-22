@@ -486,6 +486,8 @@ fn metadata_is_cached_and_point_data_is_not() {
     assert_eq!((counts.metadata.requests, counts.points.requests), (3, 2));
     assert_eq!(counts.metadata.bytes, 1000 + 200 + 10);
     assert_eq!(counts.points.bytes, 200);
+    // The second read of the same point data is a unit fetched again.
+    assert_eq!(counts.points.refetched, 1);
 
     // Two reads at once: the second joins the request of the first, which
     // waits at the server until both are in.
@@ -620,4 +622,10 @@ fn merged_requests_are_split_back() {
         .collect();
     asked.sort();
     assert_eq!(asked, ["bytes=0-5999", "bytes=900000-1099999"]);
+    // The range read twice was fetched once, in one request.
+    assert_eq!(rig.scheduler.counts().total.points.refetched, 0);
+    // Read again in a batch of its own, it is fetched again.
+    let again = Batch::new([BatchRead::range(source, 5000..6000, ReadKind::Points)]);
+    assert_eq!(again.count(), 1);
+    assert_eq!(rig.scheduler.counts().total.points.refetched, 1);
 }

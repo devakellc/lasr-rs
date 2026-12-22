@@ -828,10 +828,14 @@ fn host_key(uri: &Uri) -> String {
     format!("{host}:{port}")
 }
 
-/// An `http` or `https` object, read through the HTTP client (IO-1). Each
-/// read is one request; its length is learned from the first answer that
-/// gives it, never from a request of its own, and an answer that gives
-/// another length later is an error: the object changed while it was read.
+/// An `http` or `https` object, read through the HTTP client directly (IO-1):
+/// each read is one request of one attempt, made on the calling thread,
+/// without the limit of requests in flight, the retries, the cache of
+/// metadata or the counters of the I/O scheduler. A run reads remote
+/// objects through the scheduler, which [`ByteSources`](crate::ByteSources)
+/// opens them with. The length is learned from the first answer that gives
+/// it, never from a request of its own, and an answer that gives another
+/// length later is an error: the object changed while it was read.
 pub struct HttpObject {
     client: Arc<HttpClient>,
     location: Location,
