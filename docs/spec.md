@@ -3270,6 +3270,10 @@ changes:
 - QR-8 gives the budget of the hierarchy. The most measured is 6.1 `n`, for
   7,913 nodes of one byte of points each, and 5.8 `n` for 4,017 pages of one
   entry each; the most of a file of less than 10,000 bytes is 7,056 bytes.
+- An hour's fuzzing is left to the nightly job: 15 minutes of `copc_read` made
+  81,582 runs without a finding. What it cannot be relied on to see in a run
+  of minutes is a page that lists nodes of another: the tests of
+  `hierarchy.rs` and the mutations of `tests/copc/hostile.rs` do.
 - A node costs about 0.19 ms to decode whatever it holds, the decoder building
   its models: 38 microseconds a point for nodes of 5 points, 8.7 for 27, 0.8
   for 600, 0.4 from 10,000 (release, one thread, format 6, one run on a shared

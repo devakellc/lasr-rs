@@ -80,12 +80,15 @@ fn keys(nodes: &[Node]) -> Vec<String> {
     nodes.iter().map(|n| n.key().to_string()).collect()
 }
 
-/// The regions asked for, made from the cube: one side of its middle, a box
-/// around it, and a disc through it.
+/// The regions asked for, made from the cube: what lies east of its middle,
+/// from just beyond the plane that cuts it, where the points that rounding
+/// carried over the plane are; its west, short of that plane, which needs no
+/// page of an eastern node; a box around the middle, and a disc.
 fn regions(file: &CopcFile) -> Vec<Region> {
     let ([x, y, _], h) = (file.info().center(), file.info().halfsize());
     let boxes = [
-        BoundingBox::new(x, y - h, x + h, y + h),
+        BoundingBox::new(x + h / 1024.0, y - h, x + h, y + h),
+        BoundingBox::new(x - h, y - h, x - h / 4.0, y + h),
         BoundingBox::new(x - h / 4.0, y - h / 4.0, x + h / 8.0, y),
     ];
     let mut found: Vec<Region> = boxes.into_iter().flatten().map(Region::Rectangle).collect();
