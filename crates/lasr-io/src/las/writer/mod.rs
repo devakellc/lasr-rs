@@ -299,11 +299,27 @@ impl LasPlan {
                 .iter()
                 .find(|s| s.encoding != first.encoding)
         {
+            // Which is the odd one, of a folder of many.
+            let all = content.timed_sources;
+            let like = all.iter().filter(|s| s.encoding == first.encoding).count();
             return Err(format!(
                 "its points would have GPS times of two encodings, which one file cannot tell \
-                 apart: {} has {}, and {} {}. Write one file per source, with a name that holds \
-                 '*', or remove the attribute gpstime",
-                first.location, first.encoding, other.location, other.encoding
+                 apart: of {} sources with GPS times, {like} have {} ({}{}) and {} {} ({}{}). \
+                 Leave out those of one kind, write one file per source, with a name that holds \
+                 '*', remove the attribute gpstime, or correct the header of a file that gives \
+                 the wrong encoding",
+                all.len(),
+                first.encoding,
+                if like > 1 { "the first " } else { "" },
+                first.location,
+                all.len() - like,
+                other.encoding,
+                if all.len() - like > 1 {
+                    "the first "
+                } else {
+                    ""
+                },
+                other.location,
             ));
         }
 

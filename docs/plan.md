@@ -256,7 +256,7 @@ What P1-4 leaves to the packages that build on it:
   the engine gathers them.
 - P2a-7, GPS times (D137). `LasContent::timed_sources` takes every source
   whose points the file receives and whose point format has GPS times, with
-  its encoding: `CatalogSource::gps_time_type` gives it once the source was
+  its encoding: `CatalogSource::gps_encoding` gives it once the source was
   opened, which the sources of a VPC are not when the catalog is built, so the
   planner opens them for a merged file. `LasPlan::new` refuses two encodings;
   each cloud carries the header of its source (`LasFile::cloud_header`), and
@@ -268,6 +268,15 @@ What P1-4 leaves to the packages that build on it:
   writing with `gpstime` from a dataset where that warning came is refused as
   two sources are, at the latest when the tile is read, since only its header
   says it.
+- P2a-7, GPS times that a stage sets. A stage that sets `gpstime` gives
+  times also to the points of a source without any; beside a source that has
+  times, `encode` then refuses those points once reading has started. This is
+  decided at plan time instead: a time that a stage sets is taken to be of
+  the encoding of the file, so the engine gives the clouds of such sources a
+  header with that encoding (`Header::has_gps_times`); and when a stage sets
+  the time of every point, without a condition, no time of a source is left:
+  no source is named to the plan, the clouds and its header say that there
+  are none, and sources of both encodings are not refused.
 - P2a-3, GPS times (D137). A chunk by grid or by query, or one with a buffer,
   can hold points of sources of both encodings in one cloud, whose header is
   that of one source (DM-9), so that the check of the writer does not see it.
@@ -275,12 +284,18 @@ What P1-4 leaves to the packages that build on it:
   pipeline that writes `gpstime` from a chunk that takes points of both to
   write, and leaves out of that check the sources that only fill the buffer
   when the buffer is not written (IO-53). Whether written or not, buffer
-  points of the other encoding stand beside the others in the cloud: it
-  warns, at plan time, when a stage reads `gpstime` across sources of both: a
-  metric of it, a condition on it, a sort by it. The same holds for a chunk
-  of one source and stages that combine chunks (`summarise`). The header of
-  a chunk of several sources says the encoding of those that have GPS times
-  (`Header::has_gps_times`), also when its first source has none.
+  points of the other encoding stand beside the others in the cloud: it warns,
+  at plan time, when a stage reads `gpstime` across sources of both: a metric
+  of it, a condition on it, a sort by it. The same holds for a chunk of one
+  source and stages that combine chunks (`summarise`). The header of a chunk
+  of several sources says the encoding of the sources whose points are written
+  and that have GPS times (`Header::has_gps_times`), not that of a source that
+  only fills a buffer that is not written, which would make `encode` refuse a
+  right file in the middle of a run; also when its first source has no times.
+  A cloud that holds points of both to write, with only the first source named
+  to the plan, is written mixed, and nothing after the planner can see it: its
+  tests show that such a chunk is refused, by grid, by query and with
+  `keep_buffer`.
 - P2a-7, D61. When no version is asked for and the format is 0 to 5, the plan
   picks LAS 1.4 if the file may receive more than 4,294,967,295 points: the
   sum of the counts of the catalog of the sources it may receive points of,

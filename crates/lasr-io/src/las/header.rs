@@ -308,8 +308,10 @@ impl LasHeader {
         self.global_encoding
     }
 
-    /// The GPS time type, bit 0 of the global encoding. LAS 1.0 and 1.1 have
-    /// no such field: their GPS times are of the week.
+    /// The GPS time type, bit 0 of the global encoding, in every version:
+    /// LAS 1.0 and 1.1 have no such field, but lasR, LAStools and this writer
+    /// set the bit there too (D67). It is given whether or not the point
+    /// format has GPS times.
     pub fn gps_time_type(&self) -> GpsTimeType {
         if self.global_encoding & 1 != 0 {
             GpsTimeType::AdjustedStandard

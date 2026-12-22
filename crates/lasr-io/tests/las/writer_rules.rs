@@ -646,35 +646,39 @@ fn gps_times_of_two_encodings_are_refused() {
     let week = open("synthetic/gps/week.las");
     let adjusted = open("synthetic/gps/adjusted.las");
     let all = Selection::all();
-    for (files, says) in [
-        (
-            [&week, &adjusted],
-            [
-                "week.las has GPS week time",
-                "adjusted.las adjusted standard GPS time",
-            ],
-        ),
-        (
-            [&adjusted, &week],
-            [
-                "adjusted.las has adjusted standard GPS time",
-                "week.las GPS week time",
-            ],
-        ),
-    ] {
+    let (w, a) = ("GPS week time", "adjusted standard GPS time");
+    for (files, kinds) in [([&week, &adjusted], [w, a]), ([&adjusted, &week], [a, w])] {
+        let names = files.map(|f| f.location().to_string());
         for options in [LAS, LAZ, version(4), pdrf(6)] {
             let e = merged(&files, &all).refusal(&options);
-            for part in says
-                .iter()
-                .chain(&["one file per source", "remove the attribute gpstime"])
-            {
+            let counts = format!(
+                "of 2 sources with GPS times, 1 have {} ({}) and 1 {} ({})",
+                kinds[0], names[0], kinds[1], names[1]
+            );
+            for part in [
+                counts.as_str(),
+                "Leave out those of one kind",
+                "one file per source",
+                "remove the attribute gpstime",
+                "correct the header",
+            ] {
                 assert!(e.contains(part), "{part}: {e}");
             }
         }
-        // Three of a kind, then one of the other: the first of each.
-        let many = [files[0], files[0], files[0], files[1]];
-        let e = merged(&many, &all).refusal(&LAS);
-        assert!(says.iter().all(|s| e.contains(s)), "{e}");
+        // Three of a kind and one of the other, wherever it is: how many of
+        // each, and the first of each. One without times is not counted.
+        let none = open("synthetic/formats/las1.2_pdrf0.las");
+        for many in [
+            [files[0], files[0], &none, files[0], files[1]],
+            [files[0], files[1], files[0], &none, files[0]],
+        ] {
+            let e = merged(&many, &all).refusal(&LAS);
+            let counts = format!(
+                "of 4 sources with GPS times, 3 have {} (the first {}) and 1 {} ({})",
+                kinds[0], names[0], kinds[1], names[1]
+            );
+            assert!(e.contains(&counts), "{e}");
+        }
 
         let without = Selection::of(["Intensity", "ReturnNumber"]);
         // In a format that has the field too: its times are then 0.

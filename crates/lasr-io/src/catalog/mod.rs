@@ -502,11 +502,13 @@ impl CatalogSource {
         self.header().map(|h| h.point_format)
     }
 
-    /// The encoding of the GPS times of the file, when its point format has
-    /// some ([`PointFormat::has_gps_time`]); `None` until it is opened. One
-    /// file is not written from sources of both (IO-27, D137).
-    pub fn gps_time_type(&self) -> Option<GpsTimeType> {
-        self.header().map(|h| h.gps_time_type)
+    /// The encoding of the GPS times of the file, as
+    /// [`Header::gps_encoding`](lasr_core::cloud::Header::gps_encoding) gives
+    /// it: `None` when its point format has no GPS time, and until the file
+    /// is opened, which [`point_format`](Self::point_format) tells apart. One
+    /// file is not written from sources of both encodings (IO-27, D137).
+    pub fn gps_encoding(&self) -> Option<GpsTimeType> {
+        self.header().and_then(|h| h.gps_encoding)
     }
 
     /// The headers of the variable-length records of the file, then of the
