@@ -98,9 +98,9 @@ a default that a later step must confirm with evidence; the step is named.
 | D33 | Bound of a request in time | Idle timeouts alone do not bound a request: a server that sends a byte now and then keeps it alive without limit (a byte every 29 s passes a read timeout of 30 s, and headers alone could take 22 days). Besides the three timeouts of IO-8, the headers of an answer must arrive within 30 s of the end of the request, and a body that receives fewer bytes than 1 KiB/s over a window of 60 s fails as a timeout, which IO-9 retries. Both are settings with those defaults (IO-8) | User, 2026-12-21 |
 | D34 | Extra-bytes attributes whose name is taken | The first extra-bytes attribute of a name is read; a later one of the same name, one without a name, and one named as any canonical attribute or flag of DM-2, whether the point format of the file has it or not, is carried as opaque bytes with its descriptor and a warning (DM-3). lasR loses or overwrites values (V67). Answers OQ-32 with option (b), extended to the names a format lacks | User, 2026-12-22 |
 | D35 | Scales that make no value | A header scale that is 0 or not finite, or an offset that is not finite, is an error that names the field (IO-24); an extra-bytes descriptor of type 1 to 10 with such a scale or offset is carried as opaque bytes with its descriptor and a warning (DM-3). lasR reads every value as the offset (V68). Answers OQ-33 with option (b) | User, 2026-12-22 |
-| D36 | A point record length shorter than the format needs | When the size of the point data is exactly the point count times the length the format needs, only the header field is wrong: the records are read at that length, with a warning. Otherwise an error that names the length and the format, never misaligned values (IO-24). lasR reads at the format's length whatever the size: right when only the field is wrong, misaligned values and a failure partway when the records are short (V69). Answers OQ-34 with an option of its own | User, 2026-12-22 |
+| D36 | A point record length shorter than the format needs | When the size of the point data is exactly the point count times the length the format needs, the header field is taken to be wrong and the records are read at that length, with a warning that says so on the evidence of the size. Otherwise an error that names the length and the format (IO-24). The size cannot tell full records from shorter ones followed by stray bytes that make up the difference (100 records of 27 bytes and 100 stray bytes, or 140 records of 20 bytes counted as 100): those are read misaligned, as lasR reads them; no cheap check tells them apart. lasR reads at the format's length whatever the size: right when only the field is wrong, misaligned values and a failure partway when the records are short (V69). Answers OQ-34 with an option of its own | User, 2026-12-22 |
 | D37 | LAS versions other than 1.0 to 1.5 | Refused, with a message that names the version, as LAS 1.5 is (IO-22). lasR warns and reads (V70). Answers OQ-35 with option (b) | User, 2026-12-22 |
-| D38 | Extra-bytes descriptors in an ordinary and an extended record | Those of the variable-length records; those of an extended record only when no variable-length record holds any, so that a file whose descriptors are in variable-length records costs no request for its extended records when it is opened (DM-3, IO-33). LASlib lets those of an extended record replace the others, and lasR shows its attribute (V71) | User, 2026-12-22 |
+| D38 | Extra-bytes descriptors in an ordinary and an extended record | Those of the variable-length records; those of extended records only when no variable-length record holds a whole descriptor, so that a file whose descriptors are in variable-length records costs no request for its extended records when it is opened (DM-3, IO-33). LASlib lets those of an extended record replace the others, and lasR shows its attribute (V71) | User, 2026-12-22 |
 
 ## 2. Terms
 
@@ -188,40 +188,41 @@ type, a scale, an offset and a description. The value of an attribute is
   Its scale applies only when option bit 3 is set, else the scale is 1; its
   offset only when bit 4 is set, else 0. Descriptors of type 0 or 11 to 30,
   and bytes of the record that no descriptor covers, are carried as opaque
-  bytes and written back with their descriptors unchanged (IO-23). Since
-  v0.23 lasR skips them when it reads (lasR issue 320) and writes neither
-  the descriptors nor the bytes; until then it aborted (V43, D26). No-data
-  values are not interpreted. An unsigned 64-bit value is read as `u64`
-  (lasR reads it as signed, V46). The descriptors are those of the
-  extra-bytes variable-length records, each cut into its own whole
-  descriptors and read one after the other, as LASlib reads them; those of
-  an extended record only when no variable-length record holds any (D38;
-  LASlib lets those of an extended record replace them, V71). They follow
-  one another from the first extra byte, each of the size LASzip gives it
-  (`LASattribute::get_size`): the options byte for type 0, two or three
-  elements of the type for 11 to 30, and the same rule for the reserved
-  types above 30, which are carried as opaque bytes too. A descriptor of
-  type 0 of no byte describes nothing and is left out with a warning. A
-  typed attribute that the records do not hold whole is kept and reads as 0,
-  as in lasR, within the limit of IO-24 (`malformed_extrabytes.las`); the
-  bytes after the last descriptor that the records hold whole are bytes
-  that no descriptor covers. An opaque attribute takes the name of its
-  descriptor; bytes that no descriptor covers take the name
-  `extrabytes_<k>`, `k` their first byte among the extra bytes, made unique
-  with underscores. The first attribute of a name is read; a later one of
-  the same name, one without a name, and one named as any canonical
+  bytes and written back with their descriptors unchanged (IO-23). Since v0.23
+  lasR skips them when it reads (lasR issue 320) and writes neither the
+  descriptors nor the bytes; until then it aborted (V43, D26). No-data values
+  are not interpreted. An unsigned 64-bit value is read as `u64` (lasR reads
+  it as signed, V46). The descriptors are those of the extra-bytes
+  variable-length records, each cut into its own whole descriptors and read
+  one after the other, as LASlib reads them; those of the extra-bytes extended
+  records, read the same way, only when no variable-length record holds a
+  whole descriptor (D38; LASlib lets those of each extended record replace the
+  descriptors read before it, V71). They follow one another from the first
+  extra byte, each of the size LASzip gives it (`LASattribute::get_size`): the
+  options byte for type 0, two or three elements of the type for 11 to 30, and
+  the same rule for the reserved types above 30, which are carried as opaque
+  bytes too. A descriptor of type 0 of no byte describes nothing and is left
+  out with a warning. A typed attribute that the records do not hold whole is
+  kept and reads as 0, as in lasR, within the limit of IO-24
+  (`malformed_extrabytes.las`); the bytes after the last descriptor that the
+  records hold whole are bytes that no descriptor covers. An opaque attribute
+  takes the name of its descriptor; bytes that no descriptor covers take the
+  name `extrabytes_<k>`, `k` their first byte among the extra bytes, made
+  unique with underscores. The first attribute of a name is read; a later one
+  of the same name, one without a name, and one named as any canonical
   attribute or flag of DM-2, whether the point format has it or not, are
   carried as opaque bytes with their descriptor under such a name, with a
-  warning (D34; lasR loses or overwrites values, V67). A descriptor of type
-  1 to 10 whose scale is 0 or not finite, or whose offset is not finite, is
-  carried as opaque bytes with its descriptor, with a warning (D35; lasR
-  reads the offset for every value, V68).
+  warning (D34; lasR loses or overwrites values, V67). A descriptor of type 1
+  to 10 whose scale is 0 or not finite, or whose offset is not finite, is
+  carried as opaque bytes with its descriptor, with a warning (D35; lasR reads
+  the offset for every value, V68).
 - **DM-4.** Wave packet fields are not read. A file of format 4, 5, 9 or 10 is
   read as format 1, 3, 6 or 8, as in lasR.
 - **DM-5.** lasR's aliases (appendix A) are accepted in conditions and in
   metric names. Stage parameters that name an attribute (`use_attribute`,
   `attribute`, `name`, `names`, `keep`, `store_in_attribute`) take the exact
-  name, as in lasR.
+  name, as in lasR. What an extra-bytes attribute named as an alias becomes
+  is asked in OQ-36.
 - **DM-6.** Reading an attribute that the schema does not have yields 0, as in
   lasR, and MUST produce one warning per run and attribute.
 
@@ -895,8 +896,11 @@ proxy; and URLs with their query string at the trace level of its logs
     bytes after their last whole one are ignored;
   - a point record length shorter than the point format needs, when the
     size of the point data is exactly the point count times the length the
-    format needs: only the field is wrong, and the records are read at that
-    length (D36).
+    format needs: the field is taken to be wrong, and the records are read
+    at that length, the warning saying that the size is the only evidence
+    (D36). Shorter records followed by stray bytes that make up the
+    difference have that size too, and are then read misaligned, as lasR
+    reads them.
 
   The point data are the bytes from the offset to the point data to the
   extended records or the waveform data, when the header places these
@@ -909,16 +913,17 @@ proxy; and URLs with their query string at the trace level of its logs
   or below 375 in LAS 1.4); a scale of 0 or not finite, or an offset not
   finite (D35; lasR warns and reads every coordinate as the offset, V68);
   and a point record length shorter than the format needs when the size of
-  the point data does not show records of the format's length, when the
+  the point data is not the count times the format's length, when the
   length of the file is not known, or in a LAZ file, whose point data are
   compressed (D36; lasR reads misaligned values, then fails, V69).
   Extended records are listed when they are needed (IO-33): a header that
   counts more extended records than the file holds, or whose extended
   records run past its end, is an error then, where LASlib fails when it
   opens the file. Each reading of a file, opening it and listing its
-  extended records, gives at most 32 warnings, the last of which counts
-  those not given. A file that cannot be read safely is an error, never a
-  crash.
+  extended records, gives every kind of warning that occurred, at most 4 of
+  each kind in the order they were made, and for a kind that occurred more
+  often one warning that counts those not given. A file that cannot be read
+  safely is an error, never a crash.
 - **IO-25.** Output format and version follow lasR (`LASio.cpp`, `api.cpp`),
   with the changes below.
   - `version` is lasR's minor version, an integer from 0 to 4 (LAS 1.0 to
@@ -1071,7 +1076,7 @@ proxy; and URLs with their query string at the trace level of its logs
   (DM-35), so that only the extended records can say. They are also listed
   when the file is opened when the extra-bytes descriptors can come only
   from an extended record: the records have extra bytes, no
-  variable-length record holds descriptors, and the file has extended
+  variable-length record holds a whole descriptor, and the file has extended
   records (DM-3, D38). Listing them reads their headers, with one request
   for those that lie within 64 KiB of each other, a window short at the end
   of the file being enough when the length of the object is not known, and
@@ -2220,10 +2225,10 @@ v0.23 did not change how lasR reads EPT tiles.
 | V65 | A raster whose CRS is a compound WKT with a code on its root only gets the GeoTIFF keys GDAL writes, which find no code on the parts: keys 3072 and 4096 hold 32767 and key 2048 the code of the geographic base (`crs_wkt2_compound_root_code`: 4289) | The codes of the parts that the EPSG table gives (D29), as keys 3072 and 4096 (28992 and 5709; IO-56, D31) | The keys name the CRS the source declares |
 | V66 | The CRS is set from GeoTIFF key 3072, then from the WKT of an ordinary record; a WKT in an extended record is read only when the CRS is not valid by then (`LASio.cpp`). So with valid keys and an extended WKT record lasR takes the keys (`crs_wkt_evlr_and_geotiff`: `epsg` 32617, GDAL's WKT of 32617, the raster's key 3072 = 32617, a written file with the key records and that WKT, without the extended record), and with an ordinary WKT record that GDAL cannot read and an extended one that it can, lasR takes the extended one (read in lasR's code; no corpus case) | The first WKT record that holds something before its first NUL, ordinary before extended, kept even when it cannot be parsed, before the key records (DM-35, D32): 26917 for `crs_wkt_evlr_and_geotiff`, and no code for the other file | The WKT record is the CRS a LAS 1.4 file declares, wherever it sits |
 | V67 | An extra-bytes attribute is added under its own name and its values written into the first attribute of that name: two attributes of one name both show the values of the second; one named `Intensity` replaces every intensity; one named `X` sets every X and loses every point; one named as a flag loses its values to the flag; `gpstime`, `NIR` and `R` in a format without them are shown, `Overlap` lost, `ScannerChannel` hidden (run in the reference image on files made in `crates/lasr-io/tests/las/defects.rs`, `extra_bytes_where_the_specification_is_silent` and `names_of_las_are_never_taken_by_extra_bytes`) | The first attribute of a name is read; the others, and those named as any canonical attribute or flag of DM-2, are carried as opaque bytes with their descriptor, with a warning (DM-3, D34) | No value is lost, and the attributes of DM-2 keep their storage |
-| V68 | A header scale of 0 is read with a warning, every coordinate becoming the offset; an extra-bytes descriptor whose scale is 0 reads every value as the offset; a scale or offset that is not a number or infinite gives NaN or Inf without warning (`defects.rs`, `other_forms_are_refused_with_what_was_expected`, `extra_bytes_where_the_specification_is_silent`) | An error that names the field for the header; the attribute carried as opaque bytes for a descriptor (IO-24, DM-3, D35) | The values of the file are not replaced by a constant |
-| V69 | A point record length shorter than the format needs: LASlib warns ("point size 27 too small by 1 bytes for point type 1. assuming point_size of 28") and reads records of the format's length, right when only the field is wrong, misaligned when the records are short, failing after 96 of 100 points for records of 27 bytes and after 71 for 20 (`defects.rs`, `a_short_record_length_is_read_when_the_size_proves_it`) | The records are read at the format's length when the size of the point data proves it, else an error before any point is read (IO-24, D36) | No misaligned value is ever read |
+| V68 | A header scale of 0 is read with a warning, every coordinate becoming the offset; an extra-bytes descriptor whose scale is 0 reads every value as the offset; without a warning, a header X scale that is not a number gives 100 points whose X is NaN, and an infinite Y scale or an infinite Y offset gives 0 points (run in the reference image on copies of `formats/las1.2_pdrf1.las`; `defects.rs`, `other_forms_are_refused_with_what_was_expected`, `extra_bytes_where_the_specification_is_silent`) | An error that names the field for the header; the attribute carried as opaque bytes for a descriptor (IO-24, DM-3, D35) | The values of the file are not replaced by a constant |
+| V69 | A point record length shorter than the format needs: LASlib warns ("point size 27 too small by 1 bytes for point type 1. assuming point_size of 28") and reads records of the format's length, right when only the field is wrong, misaligned when the records are short, failing after 96 of 100 points for records of 27 bytes and after 71 for 20 (`defects.rs`, `a_short_record_length_is_read_when_the_size_proves_it`) | The records are read at the format's length when the size of the point data is the count times that length, with a warning that the size is the only evidence; else an error before any point is read (IO-24, D36). Shorter records followed by stray bytes of the same size are read misaligned, as by lasR | Records whose size does not fit the format are refused before any point is read; where the size fits, it is the best evidence a reader has |
 | V70 | A version other than 1.0 to 1.5 is read with a warning ("unknown version 2.0 (allowed 1.0-1.5)"): a file marked 2.0 with a header of 227 bytes gives all its points; a file marked 1.6 is read as LAS 1.5, and a header of 375 bytes is then refused ("header_size should at least be 393") | Refused, with a message that names the version (IO-22, D37) | No such version of LAS exists, and LAS 1.5 is refused (D14) |
-| V71 | Extra-bytes descriptors in an extended record replace those of the variable-length records (`init_attributes` in `lasreader_las.cpp`, lines 1401 to 1404 at the reference): with a descriptor in each, lasR shows the attribute of the extended record (`defects.rs`, `ordinary_descriptors_come_before_extended_ones`) | Those of the variable-length records; those of an extended record only when no variable-length record holds any (DM-3, D38) | The extended records of a file are not listed when it is opened only to look for descriptors that the variable-length records already give |
+| V71 | Extra-bytes descriptors in an extended record replace those of the variable-length records (`init_attributes` in `lasreader_las.cpp`, lines 1401 to 1404 at the reference): with a descriptor in each, lasR shows the attribute of the extended record (`defects.rs`, `ordinary_descriptors_come_before_extended_ones`); with two extended records of a descriptor each, `p` then `q`, and none in a variable-length record, lasR shows `q` alone, read from the bytes of `p` (`several_extended_records_are_read_one_after_the_other`) | Those of the variable-length records; those of the extended records, read one after the other as those of variable-length records are, only when no variable-length record holds a whole descriptor (DM-3, D38) | The extended records of a file are not listed when it is opened only to look for descriptors that the variable-length records already give |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -2278,6 +2283,7 @@ they stay cheap:
 | OQ-33 | Scales that make no value. A header whose scale is 0: LASlib warns ("x scale factor is zero") and lasR reads every coordinate as the offset; an extra-bytes descriptor of type 1 to 10 whose option bit 3 gives a scale of 0: lasR reads every value as the offset. DM-13 and DM-14 divide by the scale, and `lasr-core` refuses one of 0. Options: (a) as lasR; (b) as built in P1-2: a scale of 0 or not finite, or an offset not finite, in the header is an error that names the field; in a descriptor, the attribute is carried as opaque bytes with its descriptor, with a warning. Recommendation: (b): the values of the file are not replaced by a constant. Answered on 2026-12-22 (D35): (b), with V68 | Answered |
 | OQ-34 | A point record length shorter than the point format needs. LASlib warns ("point size 27 too small by 1 bytes for point type 1. assuming point_size of 28") and reads records of the size of the format: every point after the first is read from the wrong bytes, and a file of format 1 whose records are 20 bytes long fails after 71 of its 100 points ("end-of-file"), both run in the reference image. Options: (a) as lasR; (b) as built in P1-2: an error that names the length and the format. Recommendation: (b). Answered on 2026-12-22 (D36): neither: when the size of the point data is the count times the format's length, only the field is wrong (lasR then reads every point right) and the records are read at that length; otherwise an error. With V69 | Answered |
 | OQ-35 | LAS versions other than 1.0 to 1.5. LASlib warns ("unknown version 1.6 (allowed 1.0-1.5)") and reads: a file marked 1.6 as LAS 1.5, so that a header of 375 bytes is refused ("header_size should at least be 393") and one of 393 read; a file marked 2.0 with a header of 227 bytes as LAS 1.0 to 1.2, all its points read. Options: (a) as LASlib; (b) as built in P1-2: refused as LAS 1.5 is (IO-22), with a message that names the version, and so is a major version other than 1. Recommendation: (b): no such version exists, and D14 refuses 1.5. Answered on 2026-12-22 (D37): (b), with V70 | Answered |
+| OQ-36 | Extra-bytes attributes named as an alias of appendix A. D34 reserves the canonical names of DM-2, compared exactly, so an extra-bytes attribute may be named `z`, `intensity`, `class`, `Red`, `nir` or `x`, and is read under that name. lasR reads it too, but in conditions and metrics the alias wins: an extra byte `z` of 7 gives a `z_max` of 119.709, which is Z. Its `add_attribute` refuses such names as reserved words, and `flags` and `ScanAngleRank` break or hide in its callback (run in the reference image by the reviewer of P1-2). With DM-5, which accepts the aliases in conditions and metrics, such an attribute cannot be reached there; stage parameters, which take the exact name, reach it. Options: (a) reserve the aliases too, as D34 reserves the canonical names: the attribute is carried as opaque bytes under `extrabytes_<k>`, kept but unreadable; (b) as lasR: the attribute is read and reachable by its exact name in stage parameters only, an alias in a condition or a metric naming the canonical attribute, with one warning per run and attribute when a schema holds an attribute named as an alias; (c) as (a), but carried as a typed attribute under `extrabytes_<k>`, so that its values stay reachable under that name. Recommendation: (c): no alias becomes ambiguous, and the values stay readable; the warning of D34 says where they went | Phase 2a (P2a-2, which builds the aliases) |
 
 ## 15. References
 
@@ -2740,3 +2746,11 @@ against their golden files. The changes:
   shorter than the format (D36). IO-33 says when extended records are
   listed when a file is opened, and that a short window is enough when the
   length of the object is not known.
+- A second review: D36, IO-24 and V69 no longer say that misaligned values
+  are never read, since stray bytes can give short records the size of full
+  ones; the descriptors of extended records are used when no
+  variable-length record holds a whole descriptor, several of them read one
+  after the other, which V71 adds to its differences; the warnings of a
+  reading are bounded per kind, so that each kind that occurred is given;
+  V68 says what lasR does with a scale or offset that is not finite; OQ-36
+  asks about extra-bytes attributes named as the aliases of appendix A.
