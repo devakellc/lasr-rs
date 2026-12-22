@@ -10,11 +10,21 @@
 
 use lasr_core::attribute::Scaling;
 
-/// How far the offsets may be from a whole number of steps of the scale, in
-/// steps, for the conversion to be exact: the error of the `f64` arithmetic
-/// on offsets of real files (an offset of 0.03 is 2.9999999999999996 steps
-/// of 0.01), far below what any real offset differs by.
-const WHOLE: f64 = 1e-6;
+/// How far the offsets `a` and `b` may be from a whole number of steps of
+/// the scale, in steps, for the conversion to be exact: what the `f64`
+/// arithmetic on offsets meant to be whole steps apart can be off by.
+///
+/// An offset and the scale are each the `f64` nearest to their decimal, and
+/// the subtraction and the division each round once: together at most
+/// 2ε(|a| + |b|) / scale steps, to the first order. Twice that is allowed,
+/// for offsets that a program computed. It grows with the offsets and is
+/// 0.00002 steps for northings of 9,400,000 in steps of 0.001; it is never
+/// below 10⁻⁶ steps, which move no point by anything a scale can say, nor
+/// above a hundredth of a step, so that offsets a visible part of a step
+/// apart are never taken for whole ones.
+fn tolerance(a: f64, b: f64, scale: f64) -> f64 {
+    (4.0 * f64::EPSILON * (a.abs() + b.abs()) / scale.abs()).clamp(1e-6, 1e-2)
+}
 
 /// How the stored coordinates of one axis of a source become those of a
 /// chunk.
@@ -24,7 +34,13 @@ pub(crate) enum Conversion {
     Same,
     /// The same scale, offsets a whole number of steps apart: the stored
     /// integer plus this number, exact.
-    Shift(i64),
+    Shift {
+        /// The number of steps.
+        steps: i64,
+        /// The scale and offset of the source, which give the coordinate of
+        /// a value that does not fit.
+        from: Scaling,
+    },
     /// Anything else: each value computed and rounded.
     Rescale {
         /// The scale and offset of the source.
@@ -50,9 +66,13 @@ impl Conversion {
         if from.scale() == to.scale() {
             let steps = (from.offset() - to.offset()) / from.scale();
             let whole = steps.round();
-            if (steps - whole).abs() <= WHOLE && whole.abs() < 2f64.powi(53) {
+            let tolerance = tolerance(from.offset(), to.offset(), from.scale());
+            if (steps - whole).abs() <= tolerance && whole.abs() < 2f64.powi(53) {
                 // A whole number below 2^53: exact as an integer.
-                return Self::Shift(whole as i64);
+                return Self::Shift {
+                    steps: whole as i64,
+                    from,
+                };
             }
         }
         Self::Rescale { from, to }
@@ -68,13 +88,10 @@ impl Conversion {
     pub(crate) fn apply(self, values: &mut [i32]) -> Result<(), OutOfRange> {
         match self {
             Self::Same => Ok(()),
-            Self::Shift(k) => {
+            Self::Shift { steps, from } => {
                 for v in values {
-                    let moved = i64::from(*v) + k;
-                    *v = i32::try_from(moved).map_err(|_| OutOfRange {
-                        // As the source gives it, the value the chunk cannot
-                        // hold.
-                        coordinate: moved as f64,
+                    *v = i32::try_from(i64::from(*v) + steps).map_err(|_| OutOfRange {
+                        coordinate: from.coordinate(*v),
                     })?;
                 }
                 Ok(())
@@ -98,6 +115,76 @@ mod tests {
         Scaling::new(scale, offset).unwrap()
     }
 
+    /// The steps of a shift.
+    fn steps(c: Conversion) -> Option<i64> {
+        match c {
+            Conversion::Shift { steps, .. } => Some(steps),
+            _ => None,
+        }
+    }
+
+    /// Offsets as decimals of real files, near eastings and northings of
+    /// UTM in steps of a centimetre to a tenth of a millimetre: those a
+    /// whole number of steps apart are a shift by that number, whatever
+    /// their size, and the shift is what the formula of DM-14 gives; those a
+    /// tenth of a step or more from it are not, at any size.
+    #[test]
+    fn whole_steps_are_told_from_parts_of_a_step_at_any_offset() {
+        // `units` tenths of a step of 10^-digits, as the decimal a file
+        // would hold.
+        let decimal = |tenths: i64, digits: usize| -> f64 {
+            let power = 10i64.pow(digits as u32 + 1);
+            format!("{}.{:0w$}", tenths / power, tenths % power, w = digits + 1)
+                .parse()
+                .unwrap()
+        };
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = |below: i64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % below as u64) as i64
+        };
+        for (digits, base) in [
+            (2, 9_400_000),
+            (3, 0),
+            (3, 400_000),
+            (3, 5_400_000),
+            (3, 9_400_000),
+            (4, 400_000),
+            (4, 5_400_000),
+            (4, 9_400_000),
+        ] {
+            let scale = decimal(10, digits);
+            let per_unit = 10i64.pow(digits as u32);
+            for _ in 0..2000 {
+                let a = base * per_unit + next(1000 * per_unit);
+                let b = base * per_unit + next(1000 * per_unit);
+                let from = s(scale, decimal(a * 10, digits));
+                let to = s(scale, decimal(b * 10, digits));
+                let c = Conversion::new(from, to);
+                if a == b {
+                    assert_eq!(c, Conversion::Same);
+                    continue;
+                }
+                assert_eq!(steps(c), Some(a - b), "{from:?} {to:?}");
+                let stored = next(1 << 24) as i32;
+                let mut v = [stored];
+                c.apply(&mut v).unwrap();
+                assert_eq!(Some(v[0]), to.stored(from.coordinate(stored)));
+                for tenths in 1..=9 {
+                    let to = s(scale, decimal(b * 10 + tenths, digits));
+                    let c = Conversion::new(from, to);
+                    assert!(!c.is_exact(), "{from:?} {to:?}");
+                }
+            }
+        }
+        // Offsets so large that f64 hardly tells steps apart: still no more
+        // than a hundredth of a step is taken for a whole one.
+        let c = Conversion::new(s(1e-4, 1e9 + 0.000_03), s(1e-4, 1e9));
+        assert!(!c.is_exact());
+    }
+
     #[test]
     fn the_same_scaling_changes_nothing() {
         let c = Conversion::new(s(0.01, 5.0), s(0.01, 5.0));
@@ -111,17 +198,21 @@ mod tests {
     fn offsets_whole_steps_apart_are_a_shift() {
         // 0.03 is not three times 0.01 in binary, but it is meant to be.
         let c = Conversion::new(s(0.01, 0.03), s(0.01, 0.0));
-        assert_eq!(c, Conversion::Shift(3));
+        assert_eq!(steps(c), Some(3));
         assert!(c.is_exact());
         let c = Conversion::new(s(0.001, 500_000.0), s(0.001, 499_999.5));
-        assert_eq!(c, Conversion::Shift(500));
+        assert_eq!(steps(c), Some(500));
         let mut v = [0, -500, 7];
         c.apply(&mut v).unwrap();
         assert_eq!(v, [500, 0, 507]);
-        // Beyond i32: the coordinate of the stored value is named.
+        // Beyond i32: the coordinate of the stored value is named, not the
+        // stored integer it would become.
         let mut v = [i32::MAX - 499, i32::MAX - 500];
         let e = c.apply(&mut v).unwrap_err();
-        assert_eq!(e.coordinate, f64::from(i32::MAX) + 1.0);
+        assert_eq!(e.coordinate, 500_000.0 + 0.001 * f64::from(i32::MAX - 499));
+        let c = Conversion::new(s(0.01, 500_000.0), s(0.01, 0.0));
+        let e = c.apply(&mut [2_097_483_648]).unwrap_err();
+        assert_eq!(e.coordinate, 21_474_836.48);
         // The shift is the formula of DM-14 wherever both are defined.
         let (from, to) = (s(0.01, 0.03), s(0.01, 0.0));
         for stored in [i32::MIN, -12345, -1, 0, 1, 99, 1 << 20, i32::MAX - 3] {
