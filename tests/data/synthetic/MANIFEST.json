@@ -1,7 +1,8 @@
 {
-  "description": "Synthetic fixtures of lasr-rs, made by tools/fixtures/generate.py (plan P0-3, VF-7). Bounds are [minx, miny, minz, maxx, maxy, maxz] of the points the file holds. 'crs' gives the record and the EPSG codes DM-36 extracts (null: none). 'pdal' is what `pdal info` read; 'lasr_observed' is what lasR did, at commit c16f7aa9 (v0.23) as at d106d8a4.",
+  "description": "Synthetic fixtures of lasr-rs, made by tools/fixtures/generate.py (plan P0-3, VF-7). Bounds are [minx, miny, minz, maxx, maxy, maxz] of the points the file holds. 'crs' gives the record and the EPSG codes DM-36 extracts (null: none). 'pdal' is what `pdal info` read; 'lasr_observed' is what lasR did, at commit c16f7aa9 (v0.23) as at d106d8a4. 'made_by' says who wrote the file: the generator, PDAL or LAStools, from the source whose SHA-256 is 'source_sha256'.",
   "generator": "tools/fixtures/generate.py",
   "pdal_version": "2.9.0 (git-version: Release)",
+  "lastools_version": "260326",
   "files": {
     "crs/geotiff_custom_projection.las": {
       "bounds": [
@@ -1053,6 +1054,90 @@
       "sha256": "94c323d82de87d267ad8ae5130af74599373d83789587c305771d5611e2e7839",
       "size": 3175
     },
+    "defects/counts_legacy_larger.laz": {
+      "bounds": [
+        299990.12,
+        4999990.06,
+        -47.86,
+        300009.8,
+        5000009.92,
+        198.4
+      ],
+      "crs": null,
+      "header_point_count": {
+        "legacy": 100,
+        "64bit": 60
+      },
+      "las_version": "1.4",
+      "lasr_observed": {
+        "points": 100,
+        "note": "LASlib reads the legacy count when it is not 0, without a warning, as for the LAS file; PDAL reads the 64-bit count, 60; IO-24 reads 100, which the chunk table allows (tests/corpus/defect_counts_legacy_larger_laz)"
+      },
+      "lastools": {
+        "tool": "laszip",
+        "arguments": [
+          "-chunk_size",
+          "10"
+        ],
+        "header_patched_after": {
+          "count": 60
+        }
+      },
+      "laszip": {
+        "compressor": 2,
+        "chunk_size": 10,
+        "items": [
+          [
+            6,
+            20,
+            2
+          ],
+          [
+            7,
+            8,
+            2
+          ]
+        ],
+        "chunks": 10
+      },
+      "made_by": "lastools",
+      "offset": [
+        300000.0,
+        5000000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 60,
+        "bounds": [
+          299990.12,
+          4999990.06,
+          -47.86,
+          300009.8,
+          5000009.92,
+          192.82
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 1,
+      "purpose": "counts_legacy_larger.las as LAZ: LAS 1.4, format 1, 100 points compressed by LAStools' laszip in 10 chunks of 10 points, then the legacy point count says 100, the 64-bit count says 60. The chunk table allows a count above 90 and at most 100: 100 matches the records (IO-24). Read by the LAZ reader of P1-3",
+      "records": [
+        "laszip encoded 22204"
+      ],
+      "requirements": [
+        "IO-24",
+        "IO-29",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "9c66ba1061fc727eb1abdf30ec9f05f8b641529a6ea8aed43710041dcdc85ef2",
+      "size": 2728,
+      "source_sha256": "9efd84b45755ecd22fbd01503276971daa0ecc15be5bf72b5ecb4a824cfdc4eb"
+    },
     "defects/counts_legacy_smaller.las": {
       "bounds": [
         299990.12,
@@ -1104,6 +1189,90 @@
       ],
       "sha256": "8b309a0d7c15a39fd67f2a15ad983f0ac4a5e3b938897092b2fd89564c48785e",
       "size": 3175
+    },
+    "defects/counts_legacy_smaller.laz": {
+      "bounds": [
+        299990.12,
+        4999990.06,
+        -47.86,
+        300009.8,
+        5000009.92,
+        198.4
+      ],
+      "crs": null,
+      "header_point_count": {
+        "legacy": 60,
+        "64bit": 100
+      },
+      "las_version": "1.4",
+      "lasr_observed": {
+        "points": 60,
+        "note": "LASlib reads the legacy count when it is not 0, without a warning, as for the LAS file; PDAL reads the 64-bit count, 100; IO-24 reads 100, which the chunk table allows (spec V27; tests/corpus/defect_counts_legacy_smaller_laz)"
+      },
+      "lastools": {
+        "tool": "laszip",
+        "arguments": [
+          "-chunk_size",
+          "10"
+        ],
+        "header_patched_after": {
+          "legacy_count": 60
+        }
+      },
+      "laszip": {
+        "compressor": 2,
+        "chunk_size": 10,
+        "items": [
+          [
+            6,
+            20,
+            2
+          ],
+          [
+            7,
+            8,
+            2
+          ]
+        ],
+        "chunks": 10
+      },
+      "made_by": "lastools",
+      "offset": [
+        300000.0,
+        5000000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 100,
+        "bounds": [
+          299990.12,
+          4999990.06,
+          -47.86,
+          300009.8,
+          5000009.92,
+          198.4
+        ],
+        "crs": null
+      },
+      "point_count": 100,
+      "point_format": 1,
+      "purpose": "counts_legacy_smaller.las as LAZ: LAS 1.4, format 1, 100 points compressed by LAStools' laszip in 10 chunks of 10 points, then the legacy point count says 60, the 64-bit count says 100. The chunk table allows a count above 90 and at most 100: 100 matches the records (IO-24). Read by the LAZ reader of P1-3",
+      "records": [
+        "laszip encoded 22204"
+      ],
+      "requirements": [
+        "IO-24",
+        "IO-29",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "8f6f2266762bfec23eb28358f8860f158cb89deb333f846e450c87e2a58049ff",
+      "size": 2728,
+      "source_sha256": "9efd84b45755ecd22fbd01503276971daa0ecc15be5bf72b5ecb4a824cfdc4eb"
     },
     "defects/extrabytes_bad_record_length.las": {
       "bounds": [
@@ -3148,6 +3317,172 @@
       ],
       "sha256": "3e5bbe49b3249137a9b75783090445ccd798ed7e5dcd3aad3cbfd17b82704068",
       "size": 6355
+    },
+    "las15/pdrf6.las": {
+      "bounds": [
+        500016.0,
+        4400000.02,
+        200.0,
+        500047.99,
+        4400031.99,
+        219.28
+      ],
+      "crs": {
+        "record": "wkt-vlr",
+        "root": 26917,
+        "horizontal": 26917,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.5",
+      "lasr_observed": {
+        "points": 3002,
+        "note": "lasR reads LAS 1.5 through LASlib, without a warning: the points of pdrf6/dataset.las and its CRS, epsg 26917; IO-22 refuses it (spec V20; tests/corpus/summarise_las15)"
+      },
+      "lastools": {
+        "tool": "las2las",
+        "arguments": [
+          "-set_version",
+          "1.5"
+        ]
+      },
+      "made_by": "lastools",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 3002,
+        "bounds": [
+          500016,
+          4400000.02,
+          200,
+          500047.99,
+          4400031.99,
+          219.28
+        ],
+        "crs": {
+          "type": "ProjectedCRS",
+          "horizontal": 26917,
+          "vertical": null
+        },
+        "same_points_as_las": true,
+        "sums_of_stored_xyz": [
+          9432679,
+          4679705,
+          60773657
+        ]
+      },
+      "point_count": 3002,
+      "point_format": 6,
+      "purpose": "pdrf6/dataset.las as LAS 1.5, made by LAStools' las2las (-set_version 1.5): a header of 393 bytes, which adds the largest and smallest GPS times and a time offset. LAS 1.5 is refused (IO-22, D14); lasR reads it (V20)",
+      "records": [
+        "LASF_Projection 2112"
+      ],
+      "requirements": [
+        "IO-22",
+        "VF-7"
+      ],
+      "same_points_as": "pdrf6/dataset.las",
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "e54f8f8c97b06a60480ab34dc081e5f734c83cac83c669966511e3357785012e",
+      "size": 91123,
+      "source_sha256": "ca509342f2b85436c8f8be08ed71c15badb1cad442dffc52900b5211628e75b4"
+    },
+    "las15/pdrf6.laz": {
+      "bounds": [
+        500016.0,
+        4400000.02,
+        200.0,
+        500047.99,
+        4400031.99,
+        219.28
+      ],
+      "crs": {
+        "record": "wkt-vlr",
+        "root": 26917,
+        "horizontal": 26917,
+        "vertical": null,
+        "linear_unit": "metre"
+      },
+      "las_version": "1.5",
+      "lasr_observed": {
+        "points": 3002,
+        "note": "lasR reads LAS 1.5 through LASlib, the LAZ item POINT14 of version 4 included, without a warning: the points of pdrf6/dataset.las and its CRS, epsg 26917; IO-22 refuses it (spec V20; tests/corpus/summarise_las15)"
+      },
+      "lastools": {
+        "tool": "las2las",
+        "arguments": [
+          "-set_version",
+          "1.5",
+          "-olaz"
+        ]
+      },
+      "laszip": {
+        "compressor": 3,
+        "chunk_size": 50000,
+        "items": [
+          [
+            10,
+            30,
+            4
+          ]
+        ],
+        "chunks": 1
+      },
+      "made_by": "lastools",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 3002,
+        "bounds": [
+          500016,
+          4400000.02,
+          200,
+          500047.99,
+          4400031.99,
+          219.28
+        ],
+        "crs": {
+          "type": "ProjectedCRS",
+          "horizontal": 26917,
+          "vertical": null
+        },
+        "same_points_as_las": true,
+        "sums_of_stored_xyz": [
+          9432679,
+          4679705,
+          60773657
+        ]
+      },
+      "point_count": 3002,
+      "point_format": 6,
+      "purpose": "pdrf6/dataset.las as LAS 1.5, made by LAStools' las2las (-set_version 1.5): a header of 393 bytes, which adds the largest and smallest GPS times and a time offset, compressed: LAZ item POINT14 version 4. LAS 1.5 is refused (IO-22, D14); lasR reads it (V20)",
+      "records": [
+        "LASF_Projection 2112",
+        "laszip encoded 22204"
+      ],
+      "requirements": [
+        "IO-22",
+        "VF-7"
+      ],
+      "same_points_as": "pdrf6/dataset.las",
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "4fbfb7fce7561a9f34db0988c1f5eb666eedbb75e3b07cf1b2ebf6ad6817124a",
+      "size": 28748,
+      "source_sha256": "ca509342f2b85436c8f8be08ed71c15badb1cad442dffc52900b5211628e75b4"
     },
     "pdrf6/dataset.copc.laz": {
       "bounds": [

@@ -11,25 +11,30 @@ The generator writes tests/data/synthetic/:
               coordinates (DM-20, DM-21, DM-28, DM-29)
   pdrf6/      one point format 6 dataset stored as LAS, LAZ, COPC and EPT
               (VF-4, IO-29, IO-32 to IO-42)
+  las15/      that dataset as LAS 1.5, LAS and LAZ, made by LAStools (IO-22,
+              D14)
   MANIFEST.json  every file with its purpose, the requirements it serves, its
               header facts, its SHA-256 and what PDAL reads from it
 
 Everything the generator writes itself is built byte by byte with the standard
 library: a fixed seed, a fixed creation date, no timestamps, so two runs give
-the same bytes. LAZ compression and COPC are done by PDAL, which must be on
-PATH for a full run; the EPT octree, its tiles (before compression), ept.json
-and the hierarchy are made here.
+the same bytes. LAZ compression and COPC are done by PDAL, the LAS 1.5 files
+and the LAZ files in small chunks by LAStools (las2las, laszip), which must be
+on PATH for a full run, as they are in the reference image
+(tools/reference/run.sh fixtures); the EPT octree, its tiles (before
+compression), ept.json and the hierarchy are made here.
 
 Usage:
-  generate.py           write every fixture, run PDAL to compress and to
-                        validate, write MANIFEST.json
+  generate.py           write every fixture, run PDAL and LAStools to make
+                        their files and PDAL to validate, write MANIFEST.json
   generate.py --check   regenerate the files the generator writes itself into a
                         temporary directory and fail if they differ from the
-                        committed ones; PDAL-made files are only checked
-                        against the SHA-256 of the manifest. Needs no PDAL.
-  generate.py --no-pdal rewrite the generator's own files and keep the
-                        PDAL-made files and PDAL facts of the committed
-                        manifest; fails if those would be stale
+                        committed ones; the files PDAL and LAStools made are
+                        only checked against the SHA-256 of the manifest.
+                        Needs neither.
+  generate.py --no-pdal rewrite the generator's own files and keep the files
+                        PDAL and LAStools made and the PDAL facts of the
+                        committed manifest; fails if those would be stale
 """
 
 import argparse
@@ -628,13 +633,16 @@ def eb_value(data_type, rng, i):
 
 
 class Fixtures:
-    """The files of one run: those the generator writes (`files`) and those
-    PDAL makes from them (`pdal_jobs`), each with its manifest entry."""
+    """The files of one run: those the generator writes (`files`), those PDAL
+    makes from them (`pdal_jobs`) and those LAStools makes from them
+    (`lastools_jobs`), each with its manifest entry."""
 
     def __init__(self):
         self.files = {}      # relative path -> bytes
         self.meta = {}       # relative path -> manifest entry without sha256
         self.pdal_jobs = []  # (relative output path, source bytes, writer)
+        # (relative output path, source bytes, tool, arguments, patch)
+        self.lastools_jobs = []
 
     def add(self, path, data, **meta):
         assert path not in self.files and path not in self.meta, path
@@ -645,6 +653,20 @@ class Fixtures:
         assert path not in self.meta, path
         self.pdal_jobs.append((path, source, writer))
         self.meta[path] = dict(meta, made_by="pdal",
+                               source_sha256=sha256(source))
+
+    def add_lastools(self, path, source, tool, arguments, patch=None,
+                     **meta):
+        """A file that `tool` of LAStools makes from `source` with
+        `arguments` (`tool -i <source> <arguments> -o <path>`), whose header
+        fields `patch` then overwrites (see `patch_header`)."""
+        assert path not in self.meta, path
+        assert tool in LASTOOLS, tool
+        self.lastools_jobs.append((path, source, tool, arguments, patch))
+        made = {"tool": tool, "arguments": list(arguments)}
+        if patch:
+            made["header_patched_after"] = dict(patch)
+        self.meta[path] = dict(meta, made_by="lastools", lastools=made,
                                source_sha256=sha256(source))
 
 
@@ -793,6 +815,32 @@ def make_defects(fx):
         "LAS 1.4, format 1, 100 points: the legacy point count says 100, the "
         "64-bit count says 60",
         ["IO-24", "VF-7"], (1, 4), 1, pts, defects={"count": 60})
+    # The same two files as LAZ (IO-24, V27): these 100 points in a LAS 1.4
+    # file whose counts agree, compressed by LAStools in chunks of 10 points,
+    # then given the counts of the two files above. Their chunk table, 10
+    # chunks of 10 points, allows a count above 90 and at most 100: 100
+    # matches, 60 does not. In chunks of 50,000 points, PDAL's and LASzip's
+    # default, both counts would match and the 64-bit one would be read.
+    clean, clean_facts = build_las((1, 4), 1, pts, DEFECT_SCALE,
+                                   DEFECT_OFFSET)
+    for name, patch, says in (
+            ("counts_legacy_smaller", {"legacy_count": 60},
+             "the legacy point count says 60, the 64-bit count says 100"),
+            ("counts_legacy_larger", {"count": 60},
+             "the legacy point count says 100, the 64-bit count says 60")):
+        legacy = patch.get("legacy_count", 100)
+        count64 = patch.get("count", 100)
+        fx.add_lastools(
+            f"defects/{name}.laz", clean, "laszip", ["-chunk_size", "10"],
+            patch=patch,
+            purpose=(f"{name}.las as LAZ: LAS 1.4, format 1, 100 points "
+                     "compressed by LAStools' laszip in 10 chunks of 10 "
+                     f"points, then {says}. The chunk table allows a count "
+                     "above 90 and at most 100: 100 matches the records "
+                     "(IO-24). Read by the LAZ reader of P1-3"),
+            requirements=["IO-24", "IO-29", "VF-7"], crs=None,
+            **dict(clean_facts, header_point_count={"legacy": legacy,
+                                                    "64bit": count64}))
     add("count_larger_than_file.las",
         "LAS 1.2, format 1: the header says 150 points, the file holds 100 "
         "complete records and ends there",
@@ -1545,6 +1593,27 @@ def make_pdrf6(fx):
                nodes=len(content))
 
 
+def make_las15(fx):
+    """The format 6 dataset as LAS 1.5, LAS and LAZ, as LAStools writes it
+    (`las2las -set_version 1.5`): what IO-22 refuses (D14, V20)."""
+    data = fx.files["pdrf6/dataset.las"]
+    facts = {k: fx.meta["pdrf6/dataset.las"][k]
+             for k in ("point_format", "point_count", "bounds", "scale",
+                       "offset", "crs")}
+    common = ("pdrf6/dataset.las as LAS 1.5, made by LAStools' las2las "
+              "(-set_version 1.5): a header of 393 bytes, which adds the "
+              "largest and smallest GPS times and a time offset")
+    for name, arguments, what in (
+            ("pdrf6.las", ["-set_version", "1.5"], ""),
+            ("pdrf6.laz", ["-set_version", "1.5", "-olaz"],
+             ", compressed: LAZ item POINT14 version 4")):
+        fx.add_lastools(f"las15/{name}", data, "las2las", arguments,
+                        purpose=f"{common}{what}. LAS 1.5 is refused "
+                                "(IO-22, D14); lasR reads it (V20)",
+                        requirements=["IO-22", "VF-7"], las_version="1.5",
+                        same_points_as="pdrf6/dataset.las", **facts)
+
+
 def json_bytes(obj):
     encoded = json.dumps(obj, indent=2, ensure_ascii=False) + "\n"
     return encoded.encode("utf-8")
@@ -1558,6 +1627,7 @@ def build_all():
     make_extrabytes(fx)
     make_edges(fx)
     make_pdrf6(fx)
+    make_las15(fx)
     # Self-check: what the generator wrote reads back as it says.
     for path, data in fx.files.items():
         if path.endswith(".las") and not path.startswith("defects/"):
@@ -1577,8 +1647,10 @@ def build_all():
 # one core. Observed with lasR 0.23.0 built from d106d8a4 when P0-3 was
 # written, and again with lasR v0.23, commit c16f7aa9, in the reference
 # image of P1-0, which gave the same points, messages and errors for every
-# file. Recorded as facts for later tests; the generator does not run lasR.
-# Messages are as lasR printed them, with the path made relative.
+# file. The files of las15/ and the LAZ files of defects/ were added later
+# (P1-2) and observed with v0.23 only. Recorded as facts for later tests; the
+# generator does not run lasR. Messages are as lasR printed them, with the
+# path made relative.
 _WAVE = {"points": 100, "note": "PDAL refuses formats with wave packets; "
          "lasR reads them as formats 1, 3, 6 and 8 (DM-4). Its bounds agree "
          "with the manifest to single precision (lasR's summarise metrics "
@@ -1600,6 +1672,18 @@ LASR_OBSERVED = {
     "defects/counts_legacy_smaller.las": {
         "points": 60, "note": "LASlib reads the legacy count when it is not "
                               "0; PDAL reads the 64-bit count"},
+    "defects/counts_legacy_larger.laz": {
+        "points": 100,
+        "note": "LASlib reads the legacy count when it is not 0, without a "
+                "warning, as for the LAS file; PDAL reads the 64-bit count, "
+                "60; IO-24 reads 100, which the chunk table allows "
+                "(tests/corpus/defect_counts_legacy_larger_laz)"},
+    "defects/counts_legacy_smaller.laz": {
+        "points": 60,
+        "note": "LASlib reads the legacy count when it is not 0, without a "
+                "warning, as for the LAS file; PDAL reads the 64-bit count, "
+                "100; IO-24 reads 100, which the chunk table allows (spec "
+                "V27; tests/corpus/defect_counts_legacy_smaller_laz)"},
     "defects/extrabytes_bad_record_length.las": {"points": 100},
     "defects/extrabytes_unbacked.las": {
         "points": 100,
@@ -1674,6 +1758,17 @@ LASR_OBSERVED = {
                 "and the ordinary records give no valid CRS; its LAS files "
                 "hold the keys and that WKT, not the extended record (spec "
                 "V66; tests/corpus/crs_wkt_evlr_and_geotiff)"},
+    "las15/pdrf6.las": {
+        "points": 3002,
+        "note": "lasR reads LAS 1.5 through LASlib, without a warning: the "
+                "points of pdrf6/dataset.las and its CRS, epsg 26917; IO-22 "
+                "refuses it (spec V20; tests/corpus/summarise_las15)"},
+    "las15/pdrf6.laz": {
+        "points": 3002,
+        "note": "lasR reads LAS 1.5 through LASlib, the LAZ item POINT14 of "
+                "version 4 included, without a warning: the points of "
+                "pdrf6/dataset.las and its CRS, epsg 26917; IO-22 refuses it "
+                "(spec V20; tests/corpus/summarise_las15)"},
     "pdrf6/dataset.las": {"points": 3002},
     "pdrf6/dataset.laz": {"points": 3002},
     "pdrf6/dataset.copc.laz": {"points": 3002},
@@ -1705,6 +1800,70 @@ def pdal_translate(source, dest, writer, workdir):
     result = run(["pdal", "pipeline", "--stdin"], cwd=workdir, stdin=pipeline)
     if result.returncode != 0:
         sys.exit(f"PDAL failed to write {dest}:\n{result.stderr}")
+
+
+# ---------------------------------------------------------------------------
+# LAStools
+# ---------------------------------------------------------------------------
+
+# The tools of LAStools the generator runs, under the names the reference
+# image installs them (tools/reference/Dockerfile).
+LASTOOLS = ("las2las", "laszip")
+
+
+def lastools_version():
+    """The version LAStools prints, the same for every tool of a build."""
+    out = run(["las2las", "-version"], cwd=REPO)
+    line = (out.stdout + out.stderr).strip().splitlines()[0]
+    return line.split(" version ")[-1].strip()
+
+
+def lastools_make(source, dest, tool, arguments, workdir):
+    """Write `source` (LAS bytes) to `dest` with a tool of LAStools."""
+    src = Path(workdir) / "source.las"
+    src.write_bytes(source)
+    result = run([tool, "-i", str(src), *arguments, "-o", str(dest)],
+                 cwd=workdir)
+    if result.returncode != 0 or not Path(dest).exists():
+        sys.exit(f"{tool} failed to write {dest}:\n{result.stderr}")
+
+
+# The header fields `patch_header` overwrites: offset and struct format.
+PATCHABLE = {"legacy_count": (107, "<I"), "count": (247, "<Q")}
+
+
+def patch_header(data, patch):
+    """`data` with the header fields of `patch` overwritten: the legacy and
+    the 64-bit point counts, the defects of IO-24 a tool would not write."""
+    out = bytearray(data)
+    for field, value in patch.items():
+        at, form = PATCHABLE[field]
+        struct.pack_into(form, out, at, value)
+    return bytes(out)
+
+
+def laszip_facts(data):
+    """The LASzip record and the chunk table of a LAZ file: the compressor,
+    the chunk size, the items as [type, size, version], and the number of
+    chunks the table lists."""
+    header_size, offset_to_points, n_vlrs = struct.unpack_from("<HII", data,
+                                                               94)
+    pos = header_size
+    for _ in range(n_vlrs):
+        user = data[pos + 2:pos + 18].rstrip(b"\0")
+        _, length = struct.unpack_from("<HH", data, pos + 18)
+        if user == b"laszip encoded":
+            payload = data[pos + 54:pos + 54 + length]
+            compressor, _, _, _, _, _, chunk_size, _, _, n_items = \
+                struct.unpack_from("<HHBBHIIqqH", payload, 0)
+            items = [list(struct.unpack_from("<HHH", payload, 34 + 6 * k))
+                     for k in range(n_items)]
+            table = struct.unpack_from("<q", data, offset_to_points)[0]
+            chunks = struct.unpack_from("<I", data, table + 4)[0]
+            return {"compressor": compressor, "chunk_size": chunk_size,
+                    "items": items, "chunks": chunks}
+        pos += 54 + length
+    return None
 
 
 def pdal_crs(srs):
@@ -1856,7 +2015,7 @@ def check_same_points(fx, out_dir, dataset_points):
 # ---------------------------------------------------------------------------
 
 
-def manifest_bytes(fx, file_bytes, pdal_ver):
+def manifest_bytes(fx, file_bytes, pdal_ver, lastools_ver):
     files = {}
     for path in sorted(fx.meta):
         entry = dict(fx.meta[path])
@@ -1873,9 +2032,12 @@ def manifest_bytes(fx, file_bytes, pdal_ver):
             "maxz] of the points the file holds. 'crs' gives the record and "
             "the EPSG codes DM-36 extracts (null: none). 'pdal' is what "
             "`pdal info` read; 'lasr_observed' is what lasR did, at commit "
-            "c16f7aa9 (v0.23) as at d106d8a4."),
+            "c16f7aa9 (v0.23) as at d106d8a4. 'made_by' says who wrote the "
+            "file: the generator, PDAL or LAStools, from the source whose "
+            "SHA-256 is 'source_sha256'."),
         "generator": "tools/fixtures/generate.py",
         "pdal_version": pdal_ver,
+        "lastools_version": lastools_ver,
         "files": files,
     }
     return json_bytes(manifest)
@@ -1895,12 +2057,15 @@ def committed_manifest():
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def describe_pdal_file(data):
-    """Facts read from the bytes of a PDAL-made file, for the manifest: the
-    records PDAL wrote, and for COPC the nodes of the root hierarchy page
-    (key: point count; -1 would point to a child page)."""
+def describe_made_file(data, made_by):
+    """Facts read from the bytes of a file PDAL or LAStools made, for the
+    manifest: the records the tool wrote; for COPC the nodes of the root
+    hierarchy page (key: point count; -1 would point to a child page); for
+    a LAZ file of LAStools its LASzip record and chunk table."""
     h = parse_header(data)
     facts = {"records": [f"{user} {rid}" for user, rid, _ in h["records"]]}
+    if made_by == "lastools" and data[104] & 0xC0:
+        facts["laszip"] = laszip_facts(data)
     for user, rid, payload in h["records"]:
         if user == "copc" and rid == 1000:
             nodes = {}
@@ -1915,9 +2080,10 @@ def describe_pdal_file(data):
 
 
 def carry_pdal_facts(fx, old, out_dir):
-    """For a run without PDAL: take the PDAL facts and the PDAL-made files of
-    the committed manifest, provided they were made from what the generator
-    makes now. Returns (file bytes of the PDAL-made files, problems)."""
+    """For a run without PDAL: take the PDAL facts and the files PDAL and
+    LAStools made of the committed manifest, provided they were made from
+    what the generator makes now. Returns (file bytes of the files the tools
+    made, problems)."""
     problems = []
     made = {}
     if old is None:
@@ -1927,17 +2093,17 @@ def carry_pdal_facts(fx, old, out_dir):
         if before is None:
             problems.append(f"{path}: not in the committed manifest")
             continue
-        if meta["made_by"] == "pdal":
+        if meta["made_by"] in ("pdal", "lastools"):
             if before.get("source_sha256") != meta["source_sha256"]:
-                problems.append(f"{path}: its source changed, PDAL must "
-                                "remake it")
+                problems.append(f"{path}: its source changed, "
+                                f"{meta['made_by']} must remake it")
                 continue
             data = (out_dir / path).read_bytes() if (out_dir / path).exists() \
                 else b""
             if sha256(data) != before["sha256"]:
                 problems.append(f"{path}: SHA-256 differs from the manifest")
             else:
-                meta.update(describe_pdal_file(data))
+                meta.update(describe_made_file(data, meta["made_by"]))
             made[path] = data
         elif before.get("sha256") != sha256(fx.files[path]):
             problems.append(f"{path}: changed, PDAL must validate it again")
@@ -1956,7 +2122,8 @@ def generate(no_pdal):
             sys.exit("cannot regenerate without PDAL:\n  "
                      + "\n  ".join(problems))
         pdal_ver = old["pdal_version"]
-        # Keep the PDAL-made files, replace everything else.
+        lastools_ver = old.get("lastools_version")
+        # Keep the files PDAL and LAStools made, replace everything else.
         for path in sorted(OUT_DIR.rglob("*")):
             rel = path.relative_to(OUT_DIR).as_posix()
             if path.is_file() and rel not in made:
@@ -1964,10 +2131,14 @@ def generate(no_pdal):
         write_tree(OUT_DIR, fx.files)
         all_bytes = dict(fx.files, **made)
     else:
-        if shutil.which("pdal") is None:
-            sys.exit("PDAL is not on PATH; use --no-pdal to keep the "
-                     "PDAL-made files of the committed manifest")
+        missing = [t for t in ("pdal",) + LASTOOLS if shutil.which(t) is None]
+        if missing:
+            sys.exit(f"{', '.join(missing)} not on PATH: run in the reference "
+                     "image (tools/reference/run.sh fixtures), or use "
+                     "--no-pdal to keep the files PDAL and LAStools made of "
+                     "the committed manifest")
         pdal_ver = pdal_version()
+        lastools_ver = lastools_version()
         if OUT_DIR.exists():
             shutil.rmtree(OUT_DIR)
         write_tree(OUT_DIR, fx.files)
@@ -1995,18 +2166,41 @@ def generate(no_pdal):
                 if not close(h["bounds"], meta["bounds"]):
                     sys.exit(f"{path}: PDAL wrote bounds {h['bounds']}, "
                              f"expected {meta['bounds']}")
-                meta.update(describe_pdal_file(data))
+                meta.update(describe_made_file(data, "pdal"))
+            for path, source, tool, arguments, patch in fx.lastools_jobs:
+                dest = OUT_DIR / path
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                lastools_make(source, dest, tool, arguments, tmp)
+                data = dest.read_bytes()
+                # Describe the file from its own header, before the patch.
+                h = parse_header(data)
+                meta = fx.meta[path]
+                for k in ("las_version", "point_format", "point_count",
+                          "scale", "offset"):
+                    if meta.get(k) != h[k]:
+                        sys.exit(f"{tool} wrote {path} with {k} = {h[k]}, "
+                                 f"expected {meta.get(k)}")
+                if not close(h["bounds"], meta["bounds"]):
+                    sys.exit(f"{tool} wrote {path} with bounds "
+                             f"{h['bounds']}, expected {meta['bounds']}")
+                if patch:
+                    data = patch_header(data, patch)
+                    dest.write_bytes(data)
+                all_bytes[path] = data
+                meta.update(describe_made_file(data, "lastools"))
         failures = validate(fx, OUT_DIR)
         dataset = parse_points_of(fx.files["pdrf6/dataset.las"])
         failures += check_same_points(fx, OUT_DIR, dataset)
         if failures:
             sys.exit("validation failed:\n  " + "\n  ".join(failures))
-    (OUT_DIR / MANIFEST).write_bytes(manifest_bytes(fx, all_bytes, pdal_ver))
+    (OUT_DIR / MANIFEST).write_bytes(manifest_bytes(fx, all_bytes, pdal_ver,
+                                                    lastools_ver))
     total = sum(len(d) for d in all_bytes.values())
     print(f"wrote {len(all_bytes)} files ({total} bytes) and {MANIFEST} "
           f"to {OUT_DIR.relative_to(REPO)}")
     print(f"  {len(fx.files)} written by the generator, "
-          f"{len(fx.pdal_jobs)} made by PDAL"
+          f"{len(fx.pdal_jobs)} made by PDAL, "
+          f"{len(fx.lastools_jobs)} by LAStools"
           + (" (kept from the committed manifest)" if no_pdal else ""))
 
 
@@ -2048,7 +2242,8 @@ def check():
                 problems.append(f"{path}: differs from the regenerated file")
     made, carried = carry_pdal_facts(fx, old, OUT_DIR)
     problems += [p for p in carried if p not in problems]
-    expected = manifest_bytes(fx, dict(fx.files, **made), old["pdal_version"])
+    expected = manifest_bytes(fx, dict(fx.files, **made), old["pdal_version"],
+                              old.get("lastools_version"))
     if (OUT_DIR / MANIFEST).read_bytes() != expected:
         problems.append(f"{MANIFEST}: differs from the regenerated manifest")
     listed = set(fx.meta) | {MANIFEST}
@@ -2058,8 +2253,8 @@ def check():
             problems.append(f"{rel}: not made by the generator")
     print(f"compared {len(fx.files)} files written by the generator, byte "
           "for byte, and the manifest")
-    print(f"PDAL-made files are not regenerated: {len(made)} files checked "
-          "against the SHA-256 of the manifest")
+    print(f"Files made by PDAL and LAStools are not regenerated: {len(made)} "
+          "files checked against the SHA-256 of the manifest")
     if problems:
         print("check failed:\n  " + "\n  ".join(problems), file=sys.stderr)
         sys.exit(1)
@@ -2073,7 +2268,8 @@ def main():
     mode.add_argument("--check", action="store_true",
                       help="compare a regeneration with the committed files")
     mode.add_argument("--no-pdal", action="store_true",
-                      help="keep the PDAL-made files and facts")
+                      help="keep the files PDAL and LAStools made, and the "
+                           "PDAL facts")
     args = parser.parse_args()
     if args.check:
         check()
