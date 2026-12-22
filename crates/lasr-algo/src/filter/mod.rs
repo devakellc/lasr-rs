@@ -340,6 +340,22 @@ mod tests {
         assert!(ReaderFilter::parse(&["", "-depth 2"]).unwrap().is_empty());
     }
 
+    /// Every flag and every condition of the reader counts, whatever the
+    /// texts that hold them; `head n` comes last.
+    #[test]
+    fn every_test_of_the_reader_is_made() {
+        let texts = [
+            "-drop_class 0 -drop_z_below 4",
+            "Z != 7",
+            "-keep_every_nth 2 -drop_z_above 20",
+            "Z != 11",
+        ];
+        let filter = ReaderFilter::parse(&texts).unwrap();
+        // Odd Z, not a multiple of 3, from 4 to below 20.
+        let all: Vec<usize> = filter.evaluate(&cloud(40), 0).iter().collect();
+        assert_eq!(all, [5, 13, 17, 19]);
+    }
+
     /// FX-16: the batches of a chunk, whatever their sizes, give the points
     /// that one batch of them all gives.
     #[test]

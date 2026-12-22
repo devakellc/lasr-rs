@@ -542,16 +542,16 @@ mod tests {
         assert_eq!(empty.evaluate(Function::Above(5.0)), None);
     }
 
-    /// The rank is computed in 32 bits, as lasR does: with 60,001 values the
-    /// rank of `p99.9` is 59941 in 32 bits and 59940.998 or so in 64.
+    /// Every operation of the rank is in 32 bits, as in lasR: the 99.9
+    /// percentile of 5,994 values has the rank 5988.0068359375 there, and
+    /// 5988.007 in 64 bits, 5988.00732421875 once rounded to 32. The values
+    /// step from 0 to 1 after it, so that the result is its fraction.
     #[test]
     fn ranks_are_computed_in_32_bits() {
-        let values: Vec<f64> = (0..60_001).map(f64::from).collect();
-        for percent in [97.5f32, 99.9, 33.3, 12.345] {
-            let rank = (percent / 100.0f32) * (60_001f32 - 1.0) + 1.0;
-            let expected = f64::from(rank) - 1.0;
-            assert_eq!(of(&format!("p{percent}"), &values), expected as f32);
-        }
+        let step: Vec<f64> = (1..=5_994)
+            .map(|i| f64::from(u8::from(i >= 5_989)))
+            .collect();
+        assert_eq!(of("p99.9", &step), 0.006_835_937_5);
     }
 
     /// V152: past 2²⁴ values a rank in 32 bits may be past the last value.

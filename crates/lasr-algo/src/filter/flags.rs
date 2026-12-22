@@ -580,6 +580,15 @@ mod tests {
         }
     }
 
+    /// A return number above the number of returns, which some files hold, is
+    /// a last return, as in LASlib.
+    #[test]
+    fn a_return_beyond_the_number_of_returns_is_the_last() {
+        let rows = [(3, 2, 1, 0, 0, 0, 0, 0), (1, 2, 1, 0, 0, 0, 0, 0)];
+        let cloud = cloud_of(&rows, canonical::SCAN_ANGLE, vec![0i16; 2].into());
+        assert_eq!(kept_from("-keep_last", &cloud, 0), [0]);
+    }
+
     /// LASlib compares `0.006f × 5`, which is above `0.03f`; the angle of
     /// whole degrees is exact.
     #[test]
