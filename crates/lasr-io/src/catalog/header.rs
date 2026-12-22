@@ -16,6 +16,7 @@ use lasr_core::crs::Crs;
 use lasr_core::grid::BoundingBox;
 use lasr_core::schema::Schema;
 
+use crate::copc::is_copc;
 use crate::error::Error;
 use crate::las::{LasFile, PointFormat};
 use crate::location::Location;
@@ -244,16 +245,6 @@ pub(super) fn identity(location: &Location) -> Result<Identity<'_>, Error> {
         })?;
         Ok(Identity::Path(path))
     }
-}
-
-/// Whether a file is COPC (IO-32): its first variable-length record is the
-/// COPC info record, right after a LAS 1.4 header of 375 bytes.
-fn is_copc(file: &LasFile) -> bool {
-    let header = file.header();
-    header.version() == (1, 4)
-        && header.header_size() == 375
-        && file.is_compressed()
-        && file.records().first().is_some_and(|r| r.is("copc", 1))
 }
 
 /// Whether a LAX file lies beside a file, its extension replaced by `.lax` as

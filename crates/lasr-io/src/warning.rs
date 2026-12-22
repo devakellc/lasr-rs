@@ -221,6 +221,33 @@ pub enum WarningKind {
         /// The scale and offset they are read into, the same way.
         to: [[u64; 2]; 3],
     },
+    /// The box of the header of a COPC file reaches beyond the cube of its
+    /// octree along X or Y. A header that says too much and a writer that put
+    /// the points beyond the cube in the nearest node lose nothing; a cube
+    /// that is not the one of the nodes makes queries of a region lose points
+    /// (IO-34).
+    BoundsBeyondCube {
+        /// How far, as the bits of an `f64`.
+        by: u64,
+    },
+    /// Nodes of a COPC file whose cubes lie beside the box of the header, though
+    /// they hold points: the box or the cube of the octree is wrong. When it is
+    /// the cube, queries of a region lose points (IO-34).
+    NodesBesideBounds {
+        /// The nodes beside the box.
+        nodes: u64,
+        /// The nodes with points of the file.
+        of: u64,
+    },
+    /// Nodes of a COPC file hold points outside their cubes. Every point asked
+    /// for was read, since no node was left out for its place; a query that
+    /// leaves some out is refused (IO-34).
+    PointsOutsideNodes {
+        /// The points.
+        points: u64,
+        /// The nodes that hold them.
+        nodes: u64,
+    },
     /// A bucket of AWS S3 is in another region than the one that is set: the
     /// bucket's is used for it (IO-21, D98). The location is the bucket.
     S3RegionOfBucket {
@@ -376,6 +403,9 @@ impl WarningKind {
             Self::ChunksBeyondCount { .. } => "ChunksBeyondCount",
             Self::PointDataUncounted { .. } => "PointDataUncounted",
             Self::CoordinatesRounded { .. } => "CoordinatesRounded",
+            Self::BoundsBeyondCube { .. } => "BoundsBeyondCube",
+            Self::NodesBesideBounds { .. } => "NodesBesideBounds",
+            Self::PointsOutsideNodes { .. } => "PointsOutsideNodes",
             Self::S3RegionOfBucket { .. } => "S3RegionOfBucket",
             Self::AttributesNotWritten { .. } => "AttributesNotWritten",
             Self::AttributeNameCut { .. } => "AttributeNameCut",
@@ -654,6 +684,23 @@ impl fmt::Display for Warning {
                 }
                 write!(f, "; each is rounded to the nearest, halves away from zero")
             }
+            WarningKind::BoundsBeyondCube { by } => write!(
+                f,
+                "the box of its header reaches {} beyond the cube of its COPC hierarchy: when the \
+                 cube is the one that is wrong, queries of a region of the file miss points",
+                f64::from_bits(*by)
+            ),
+            WarningKind::NodesBesideBounds { nodes, of } => write!(
+                f,
+                "{nodes} of the {of} nodes of its COPC hierarchy lie beside the box of its \
+                 header: when the cube of the hierarchy is the one that is wrong, queries of a \
+                 region of the file miss points"
+            ),
+            WarningKind::PointsOutsideNodes { points, nodes } => write!(
+                f,
+                "{points} points of {nodes} nodes of its COPC hierarchy lie outside the cubes of \
+                 their nodes: they are read, and a query of a part of the file is refused"
+            ),
             WarningKind::S3RegionOfBucket { given, used } => {
                 let named = |region: &Option<String>| {
                     region.as_ref().map_or_else(

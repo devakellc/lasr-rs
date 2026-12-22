@@ -105,6 +105,8 @@ jobs:
       # What LASlib selects with .lax files (IO-48), without the benchmark
       # tiles, which this job does not fetch.
       - run: tools/reference/run.sh lax --check
+      # COPC files, and what lasR and PDAL read from them (IO-32 to IO-36).
+      - run: tools/reference/run.sh copc --check
       # What `lasr info --json` prints for every fixture, against `pdal info`
       # (CL-4).
       - run: tools/reference/run.sh info --check

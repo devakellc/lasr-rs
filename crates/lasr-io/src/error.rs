@@ -131,6 +131,30 @@ pub enum Error {
         /// What is not supported.
         reason: String,
     },
+    /// A COPC file whose hierarchy contradicts itself, the file or the points
+    /// it leads to (IO-34): it does not say where the points are, so that how
+    /// many a query would miss, and which, cannot be told. It concerns the
+    /// file and not one node: it is never a missing unit, whatever a run
+    /// allows (IO-17). A local file is read as the LAZ file it is instead, with
+    /// a warning, a remote one refused (D84): the planner tells by this kind.
+    CopcHierarchy {
+        /// The file, as its location prints it (IO-4).
+        location: String,
+        /// The byte of the file where the fault was found.
+        offset: u64,
+        /// What was found and what was expected.
+        reason: String,
+    },
+    /// A COPC file whose hierarchy takes more bytes than are read (IO-34, D87).
+    /// It may be sound. The planner treats the file as one whose hierarchy is
+    /// damaged ([`CopcHierarchy`](Self::CopcHierarchy), D84), and it is no
+    /// missing unit either.
+    CopcTooLarge {
+        /// The file, as its location prints it (IO-4).
+        location: String,
+        /// Its size, and what is read at most.
+        reason: String,
+    },
     /// A coordinate of a source that does not fit in the 32-bit stored
     /// integers of the scale and offset it is read into (DM-14).
     Coordinate {
@@ -425,7 +449,12 @@ impl fmt::Display for Error {
                 offset: None,
                 reason,
             } => write!(f, "cannot read {location}: {reason}"),
-            Self::UnsupportedLas { location, reason } => {
+            Self::CopcHierarchy {
+                location,
+                offset,
+                reason,
+            } => write!(f, "cannot read {location}: at byte {offset}, {reason}"),
+            Self::UnsupportedLas { location, reason } | Self::CopcTooLarge { location, reason } => {
                 write!(f, "cannot read {location}: {reason}")
             }
             Self::Coordinate {

@@ -34,6 +34,9 @@ tests/golden/
   laz/made/<writer>/<name>.laz.json  its summary, as for <case>/<name>.laz.json
   laz/data/<path>.json     the summary of the LAZ fixture tests/data/<path>
   laz/large/<path>.json    that of a LAZ file of the data directory (bcts)
+  copc/made/<name>.copc.laz          a COPC file of PDAL, lasR or copc.py
+  copc/made/damaged/<what>.copc.laz  one with one thing wrong
+  copc/<name>.json         what lasR and PDAL read from it under queries
   written/<name>.las, .laz a file that the writer of lasr-rs wrote
   written/<name>.json      what lasR, PDAL and LAStools read from it (written.py)
 ```
@@ -57,6 +60,12 @@ say whether `laszip` gives back the records of the source byte for byte
 order than the order of its chunks in the file, which PDAL's `readers.las`
 and lasr-rs follow: a test compares the points of a COPC file as a
 multiset.
+
+Those of `copc/` give the hierarchy of a file and, for each query, the count
+and the sums and sorted digests of some attributes of the points that lasR
+and PDAL read, or their error (`tools/reference/copc.py`). lasR holds the
+point source as `i16` and clamps it (V15), and both lose points of
+`coarse.copc.laz` (V114).
 
 The files of `written/` are not lasR's: a test of `lasr-io`
 (`writer_files.rs`) writes them, and checks that the writer still writes the
