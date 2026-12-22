@@ -1181,6 +1181,26 @@ fn whole_objects_reserve_their_length_once_known() {
     }
 }
 
+/// A request gives back the bytes it reserved (IO-14), not those its answer
+/// taught: a whole object, read for the first time beside a range that
+/// stalls, leaves the reservation of the range as it was.
+#[test]
+fn a_length_learned_in_flight_is_not_given_back() {
+    let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
+    let paths = rig.objects(2, 2000);
+    rig.server.faults(&paths[0], [Fault::Stall]);
+    let range = rig.source(&paths[0]);
+    let stalled = background(move || range.read(0..1000));
+    wait_for("the range in flight", || rig.scheduler.in_flight() == 1);
+    assert!(within(&rig.read_all(&paths[1..])).iter().all(Result::is_ok));
+    wait_for("the range alone in flight", || {
+        rig.scheduler.in_flight() == 1
+    });
+    assert_eq!(rig.scheduler.shared.lock().reserved, 1000);
+    rig.scheduler.cancel();
+    assert!(within(&stalled).is_err());
+}
+
 /// The point data that readers have not taken is bounded (IO-14): with a
 /// limit of 4 MiB and reads of 1 MiB, four requests start, and one more each
 /// time the reader takes a result; dropping the batch releases what it held
