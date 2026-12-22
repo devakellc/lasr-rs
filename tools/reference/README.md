@@ -19,6 +19,7 @@ without any tool (spec VF-1, VF-2).
 | [grid_cases.cpp](grid_cases.cpp), [grid_cases.py](grid_cases.py) | Compute grid alignment and cells of points with lasR's own `Grid`, into `tests/golden/grid` |
 | [inputs.py](inputs.py) | Records what PDAL reads from every LAS fixture, into `tests/golden/inputs` |
 | [laz.py](laz.py) | Makes LAZ files with LAStools' `laszip` and PDAL from the synthetic LAS fixtures, and records what `laszip` decompresses from them and from every LAZ fixture, into `tests/golden/laz` |
+| [info.py](info.py) | Compares the golden files of `lasr info --json`, `tests/golden/info`, with `pdal info` |
 | [laz_items.cpp](laz_items.cpp) | Compresses a LAS file with LASzip's own encoder and given item versions, for `laz.py` |
 | [versions.py](versions.py) | Records the versions of the tools when the image is built |
 
@@ -116,6 +117,8 @@ tools/reference/run.sh inputs            # tests/golden/inputs from PDAL
 tools/reference/run.sh inputs --check    # fail if it would change
 tools/reference/run.sh laz               # tests/golden/laz from laszip and PDAL
 tools/reference/run.sh laz --check       # fail if it would change
+tools/reference/run.sh info              # compare lasr info with pdal info
+tools/reference/run.sh info --check      # the same, fail if its record changes
 tools/reference/run.sh fixtures          # tests/data/synthetic, PDAL, LAStools
 python3 tools/reference/check_keys.py --strict   # decision D8, no image
 tools/reference/run.sh shell             # a shell in the image
@@ -129,8 +132,8 @@ registry. Each step runs in a container that is removed when it exits, as
 the calling user, with the repository read-only at `/work` except the
 directory the step writes (`tests/corpus` for `corpus`, `tests/corpus/cells`
 for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`,
-`tests/golden/inputs` for `inputs`, `tests/golden/laz` for `laz`, `tests/data`
-for `fixtures`),
+`tests/golden/inputs` for `inputs`, `tests/golden/laz` for `laz`,
+`tests/golden/info` for `info`, `tests/data` for `fixtures`),
 the data directory read-only at `/data` and the runs at `/runs`.
 
 To add a case: write `tests/corpus/<id>.R`, then run `corpus`, `run <id>`,
@@ -175,6 +178,17 @@ exits with status 1 after a warning, which the step accepts when every line
 it printed is a warning. It needs no run of the corpus and takes a few
 seconds; without the data directory, `--check` leaves the summaries of the
 `bcts` tiles out.
+
+`info` changes no golden file of `lasr info --json`: `tests/golden/info` holds
+what lasr-rs prints, written by a test of `lasr-cli`. The step reads with
+`pdal info --metadata` every source those files list, and fails when a count, a
+scale or an offset is another, or an edge of the bounds beyond the 10
+significant digits PDAL prints. The files that PDAL refuses or reads otherwise
+are read from the copies of `inputs`. What a VPC declares is compared with the
+VPC. Without `--check` it records PDAL's values in `tests/golden/info/pdal.json`,
+for which it needs the data directory; `--check` leaves the files of
+`large/` out without it. It needs no run of the corpus and takes some
+seconds.
 
 `fixtures` runs [generate.py](../fixtures/generate.py) of the synthetic
 fixtures with the PDAL and the LAStools of the image, which make the LAZ,

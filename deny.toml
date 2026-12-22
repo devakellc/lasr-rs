@@ -39,7 +39,7 @@ ignore = []
 allow = [
     "GPL-3.0-only",        # the crates of this workspace
     "Apache-2.0",          # ureq and its tree, laz, rayon: alone or with MIT
-    "MIT",                 # ureq and its tree, rayon, crossbeam, byteorder
+    "MIT",                 # ureq and its tree, rayon, crossbeam, byteorder, lexopt
     "ISC",                 # rustls-webpki, untrusted, aws-lc-rs, aws-lc-sys
     "BSD-3-Clause",        # subtle, aws-lc-sys
     "CDLA-Permissive-2.0", # webpki-roots, webpki-root-certs

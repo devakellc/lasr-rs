@@ -1012,6 +1012,78 @@ The part `p04lasr` of `spikes/run.sh` runs the four lasR series of P0-4 and
 its seven paired rounds against `laz` and LAStools, without the other `laz`
 series; `p04-rates` of such a log has lasR rows only.
 
+## P1-11: the readers, for QR-1 and QR-2
+
+**Not measured yet.** The harness is built and was tried on small files only,
+on a machine shared with other work; no figure of those trials is kept. The
+measurement of record is made with the commands below on a quiet machine, and
+its tables replace this paragraph.
+
+P0-7 and P1-0 measured the decoder: `laz` driven by a program of phase 0 that
+unpacks into columns of its own. This section measures `lasr_io::las`, the
+reader the engine will use, on the same tile, beside lasR `v0.23`.
+
+### What is timed
+
+`crates/lasr-io/examples/readers` times, on N threads that each take the next
+batch, a batch being one chunk of a LAZ file:
+
+- **load**: opens the file from its path, reads its header and chunk table,
+  then every chunk into columns that are all kept to the end: what lasR's
+  `exec()` of `reader() + nothing(read = TRUE)` does, the baseline of QR-1;
+- **stream**: the same, each batch dropped once read, beside lasR's
+  `nothing(stream = TRUE)`;
+- **memory**: the load of a file whose bytes were read and whose header was
+  parsed before, which is what phase 0 timed as `load`;
+- each with every attribute (`all`), or with X, Y, Z and the classification
+  (`zc`), which a `max` raster with the filter `Classification == 2` needs
+  (QR-2).
+
+Starting the threads and allocating the columns are timed; freeing them is
+not, and is reported apart. After every run, timed or not, the count and a sum
+of each column kept, which depends on the order of the points, must be those
+of the reference, the file that LAStools' `las2las` decompressed; of a stream
+only the count is checked. A reader that reads nothing is stopped by these
+checks at the start of the script.
+
+`tools/bench/readers.sh` measures, with the CPU sets, the untimed run and the
+seven rounds of P0-7, and lasR through the program of P0-4
+(`spikes/lasr/decode.R`):
+
+- QR-1 from paired rounds, a process of the readers and one of lasR one after
+  the other, at 1, 4, 8 and 16 threads; P1-0 paired one thread only;
+- QR-2 from the rounds of the series, as P0-7 took it;
+- the rates of every series, with 14 threads for the readers as well;
+- an uncompressed file by sizes of batch, for EN-40 (plan, notes of phase 1).
+
+Not like for like with phase 0: each batch has columns of its own, where the
+program of phase 0 filled one set of columns for the file; `zc` keeps the four
+columns named, where phase 0 also kept the return numbers and the scanner
+channel; threads are started for each run, where phase 0 had a pool.
+
+### Commands
+
+The tile of P0-4 on a memory file system, which takes 1.6 GB with the
+reference written beside it, then the run and its tables:
+
+```sh
+REF=$LASR_RS_DATA/ref
+mkdir -p /dev/shm/lasr-rs-bench tools/bench/results
+cp $LASR_RS_DATA/benchmark/USGS_LPC_CA_NorthCoastRanges_B23_502378.laz \
+    /dev/shm/lasr-rs-bench/input.laz
+tools/bench/readers.sh /dev/shm/lasr-rs-bench/input.laz $REF/rlib-c16f7aa9 \
+    $REF/src/LAStools-c46290e/bin64 7 \
+    > tools/bench/results/p1-11-readers.log 2>&1
+python3 tools/bench/readers.py tools/bench/results/p1-11-readers.log
+rm -r /dev/shm/lasr-rs-bench
+```
+
+The log is committed and the tables go into this section. The log gives, for
+each series, how busy the performance cores were in the second before it.
+`PARTS=decoder`, after a run that left the reference in place, pairs the
+readers with the decoder of phase 0, which tells what the reader costs above
+it.
+
 ## P0-6: the remote stack
 
 Measured on 2026-12-11 in one run of `spikes/run_p06.sh` from commit

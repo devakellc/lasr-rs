@@ -452,6 +452,28 @@ fn an_edge_that_is_not_a_number_is_null() {
     assert!(text.contains("  z            100.08 to 120\n"), "{text}");
 }
 
+/// The records are part of what is printed: extended records that the header
+/// counts and the file does not hold are an error that names the file, though
+/// the points could be read (OQ-71).
+#[test]
+fn extended_records_that_are_not_there_are_an_error() {
+    let dir = Scratch::new();
+    dir.changed("synthetic/crs/wkt_vlr.las", "a.las", |bytes| {
+        // The start of the extended records and their number: LAS 1.4, at 235.
+        let end = bytes.len() as u64;
+        bytes[235..243].copy_from_slice(&end.to_le_bytes());
+        bytes[243..247].copy_from_slice(&1u32.to_le_bytes());
+    });
+    let output = lasr(&dir.0, &["info", "a.las"]);
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{error}");
+    assert!(output.stdout.is_empty());
+    assert!(
+        error.contains("a.las") && error.contains("the header counts 1 extended records"),
+        "{error}"
+    );
+}
+
 /// What a VPC declares stands, and the files give the rest (CL-4, IO-47).
 #[test]
 fn the_files_of_a_vpc_are_opened_for_what_it_leaves_out() {

@@ -121,6 +121,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D71 | Bounds that are none | A source with points whose bounds are inside out or not finite, in the header of a file or in the `proj:bbox` of a VPC, stops the run with an error that names it, before any point is read (IO-44, V104). A feature that counts no point is not checked. The owner was told that lasR reads 0 points from such a file with a warning, or all of them with an area of 0, and leaves such a feature out silently (110 of 234 points). Answers OQ-51 with option (a) | User, 2026-12-22 |
 | D72 | A VPC feature that counts 0 points | Its file is opened when the catalog is built, and the feature is left out, with the warning of IO-44, only when the header counts 0 too. The owner was told that lasR keeps such a feature and reads the points its file has, that the count may be stale, and that PDAL writes an empty file with a box of zeros, which would stretch the catalog to the origin. Answers OQ-52 with option (c) | User, 2026-12-22 |
 | D73 | One file reached twice | The run is refused with an error that gives both names, whatever they are: a directory and a file in it, a relative and an absolute path, a link (IO-43, V106). The owner was told that lasR reads the file twice, every point counting double, and that two spellings of one file gave 452 points for a file of 113. The author recommended to read twice with a warning, the reviewer to refuse, since double points corrupt counts and densities and are hardly ever wanted | User, 2026-12-22 |
+| D100 | Where the code of `lasr info` is | In `lasr-engine` (`lasr_engine::info`), which makes the text and the JSON; `lasr-cli` parses the command line, prints and gives the exit status. Section 3 does not say. `lasr-cli` depends on `lasr-engine` alone (AR-1) and QR-12 gives it no JSON, so the code cannot be there; `lasr-io` could hold it, but the form of CL-4 is a report of the program and not of a format | Proposed by P1-11; the owner confirms it with the pull request |
 
 ## 2. Terms
 
@@ -2342,12 +2343,20 @@ Options common to `run` and `plan`:
 - **CL-1.** Exit status: 0 on success; 1 when the run failed or, with
   `--keep-going`, when a chunk failed; 2 when the command line or the pipeline
   is invalid, which includes every refusal at plan time (EN-10); 130 when
-  the run was interrupted.
+  the run was interrupted. `lasr info` gives 1 when a source cannot be read
+  or the inputs make no catalog, and 2 only for what is wrong in the command
+  line itself (provisional, OQ-69). A result that cannot be written whole to
+  standard output gives 1.
 - **CL-2.** Nothing but the result JSON is written to standard output.
   Progress, warnings, errors and the text of `info` stages go to standard
-  error.
+  error. The text of `lasr info`, `lasr version` and `lasr help` is what the
+  command is asked for and goes to standard output (provisional, OQ-70).
+  Control characters in text that comes from a file or a name are printed as
+  escapes. An argument that is refused is repeated only when it can be the
+  name of a command or an option: another may be a signed URL (IO-4).
 - **CL-3.** `lasr version` prints the version of the program and the lasR
-  commit whose JSON and behaviour it follows.
+  commit whose JSON and behaviour it follows, with its tag, and whether
+  network access is compiled in (AR-4).
 - **CL-4.** `lasr info` builds the catalog of its sources (IO-43 to IO-47)
   and reads no point; the files of a VPC are opened for what the VPC does
   not supply. With `--json` it writes one JSON object to standard output:
@@ -2359,13 +2368,20 @@ Options common to `run` and `plan`:
     `wkt` (empty when none is known), `horizontal_epsg` and `vertical_epsg`
     (DM-36, DM-40; null when absent) and `linear_unit` (the name, as the
     CRS writes it, and the factor to metres of the linear unit of the
-    horizontal part, null when unknown); `index` (`none`, `lax`, `copc` or
-    `ept`); and `records`, one object per variable-length or extended record
-    with its `user_id`, `record_id`, `description` and `length` (for EPT, those
-    of the probe tile, IO-38);
+    horizontal part, as the members `name` and `factor`, null when unknown);
+    `index` (`none`, `lax`, `copc` or `ept`); and `records`, one object per
+    variable-length or extended record with its `user_id`, `record_id`,
+    `description` and `length` (for EPT, those of the probe tile, IO-38);
   - `catalog`: `sources`, the number of sources; `point_count`, their sum;
     `bounds`, the union of their bounds; and `crs`, the CRS that DM-39
     selects, in the form above.
+
+  A source that the catalog leaves out (IO-44) is not in either. The count,
+  the bounds and the CRS of a source of a VPC are those the VPC declares, the
+  rest comes from its file (IO-47). An edge of Z that is not a finite number,
+  which IO-44 does not refuse, is `null`. Bytes of a record or a WKT that are
+  not UTF-8 become U+FFFD. The chunk table of a LAZ file is not read, but
+  when its counts disagree (IO-24), so what is wrong in it is not told.
 
   Without `--json` the same is printed as text, whose layout is not
   specified.
@@ -2771,6 +2787,9 @@ they stay cheap:
 | OQ-53 | The box of a source whose VPC declares another than the header of its file, known once the file is opened (IO-47). The box decides the chunks, the box of the catalog, the area, which sources a query or a buffer reads. lasR uses the VPC's and never compares (V107). Options: (a) as built in P1-9: the VPC's stands, with a warning; (b) the header's replaces it, with the warning: the chunks of a run then depend on whether the files were opened before planning, unless the planner always opens them, which a VPC is there to avoid; (c) the VPC's stands for a run whose chunks are planned, and the planner opens the files first when the CRS declared is geographic, where the rounding of lasR's writer matters, and uses the header's. Recommendation: (a), and (c) if VPC files in degrees are met: chunks are planned from the declared box, and DM-24 keeps the points outside it | Phase 2a (P2a-3, which makes the chunks) |
 | OQ-54 | The `href` of a VPC as a URI. STAC says that an `href` is a URI, so that a space is `%20` and an absolute path may be a `file://` URL; lasR writes and reads plain paths, and leaves out silently the tile of either URI form (V105). Options: (a) as built in P1-9: plain paths and the locations of IO-2; a percent-encoded name is a file that is not found, and a `file://` URL is refused, both errors that name it; (b) a local `href` that is not found as written is looked for again with its percent-encoding decoded, and `file://` followed by an absolute path is that path. Recommendation: (a) until such a VPC is met: nothing is lost silently, and (b) makes two names for one file | When such a VPC is met |
 | OQ-65 | `AWS_EC2_METADATA_SERVICE_ENDPOINT` set, and nothing at that address gives a token. As built there is then no metadata service, as without the variable, and requests are not signed. Options: (a) as built: the variable only says where a service would be; the implementer of P1-6 recommends it; (b) an error under D50: somebody set the source up, so it must work; the reviewer recommends it, having run the AWS command line with the variable naming a local server that answers 404, then a port where nothing listens: it moves on, but ends with "Unable to locate credentials" and sends no request to S3. With (b), `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` alone would not count as setting the source up, and the error would name `AWS_NO_SIGN_REQUEST=YES` and `AWS_EC2_METADATA_DISABLED=true` as the ways out | P1-6, second half |
+| OQ-69 | The exit status of `lasr info` when a source cannot be read. CL-1 gives 2 to an invalid command line and to "every refusal at plan time (EN-10)", which for `lasr run` includes everything found while the catalog is built, a missing or damaged file among them; `lasr info` builds a catalog and has no plan. Options: (a) as built in P1-11: 2 when the words of the command line are refused before any source is looked at (an unknown command or option, no source, a location that cannot be parsed), 1 when a source is missing, damaged or of an unknown kind, or the inputs make no catalog; a script can tell its own mistake from a bad file, but the same missing file gives 1 from `info` and 2 from `run`; (b) the letter of CL-1 for both: 2 for all of these, and 1 only when the result cannot be written; the two commands agree, and 2 says little. The implementer of P1-11 recommends (a) | P1-11; P2a-8 for `lasr run` |
+| OQ-70 | The stream of the text of `lasr info` and of `lasr version`. CL-2 says that nothing but the result JSON goes to standard output; CL-4 names standard output for `--json` only, and CL-3 says "prints". Options: (a) as built in P1-11: what a command is asked for goes to standard output, whatever its form, so that `lasr info tiles \| less` and `lasr version > file` work as they do for other programs; warnings and errors go to standard error; (b) the letter of CL-2: the text goes to standard error, and only JSON is ever on standard output, which protects a script that forgot `--json` from parsing text, and gives it nothing. CL-2 was written for `lasr run`, whose `info` stages print to standard error (V23) in both options. The implementer of P1-11 recommends (a) | P1-11 |
+| OQ-71 | `lasr info` on a file whose extended records cannot be listed: the header counts records that the file does not hold. The points can be read, and a run that needs no record reads them; CL-4 prints the records. Options: (a) as built in P1-11: an error that names the file, exit status 1, and nothing is printed, as for any source that cannot be read (IO-44); the person who runs `info` to learn what is wrong gets the message and not the header; (b) the source is printed with the records that could be listed, with a warning; a script that reads the JSON cannot tell that the list is short unless a member says so. The implementer of P1-11 recommends (a), since a list that is silently short is worse than none | P1-11 |
 
 ## 15. References
 
@@ -3514,3 +3533,25 @@ changes:
   one in the other, 5 bytes for such a node. A node has room for eleven
   members whatever it holds; a file of settings alone costs 31. The parsers
   exist in every build, so that the targets link no TLS stack.
+
+The first half of work package P1-11 (2026-12-22) builds `lasr version` and
+`lasr info` for what the catalog opens today, and the harness that measures
+QR-1 and QR-2 on the readers:
+
+- CL-1 and CL-2 say what `lasr info` and `lasr version` do where the text
+  could be read two ways; both are provisional (OQ-69, OQ-70). CL-4 names the
+  members of `linear_unit` and says what a VPC, an edge of Z that is no number
+  and text that is not UTF-8 give. OQ-71 asks about extended records that
+  cannot be listed.
+- D100 proposes where the code of `lasr info` is, which section 3 does not
+  say.
+- The command line is parsed with `lexopt`, as QR-12 lists it: version 0.3.2,
+  MIT, no dependency of its own. `clap` 4.6, the usual alternative, would bring
+  eleven crates, thirteen with its derive macros.
+- `lasr help`, `--help` and `--version` are accepted beside the commands of
+  section 9; `run` and `plan` are refused until phase 2a, with exit status 2.
+- The catalog does not keep the version, the point format and the records of
+  a file, which a run has no use for (IO-47): `lasr info` opens each source
+  for them, a file given as such for the second time.
+- No parser of external data is added, so no fuzz target is owed (QR-8).
+- QR-1 and QR-2 are not measured yet: `docs/benchmarks.md` gives the commands.
