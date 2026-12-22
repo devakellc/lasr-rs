@@ -104,6 +104,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D39 | Extra-bytes attributes that read as 0 | At most 16 typed attributes that the point records do not hold whole read as 0 (IO-24), so that the memory a read allocates stays bounded by what the file holds: 16 attributes of at most 8 bytes add at most 128 bytes a point. Without a limit, a file of 22 MB whose descriptors declared 13,640 such attributes made one read ask for 109 GB; the files of lasR issue 117 have one or two. Beyond 16 they are dropped, with one warning that names those read as 0 and counts those dropped. lasR has no such limit and keeps them all (V72) | User, 2026-12-22 |
 | D45 | Allocations out of proportion to the input | A finding of fuzzing of the highest priority, as a crash is, now that the fuzz targets check it: the bound is in QR-8. The review of the targets had shown that nothing did: without the limit of D39 they ran clean, since libFuzzer stopped only at a single allocation above 256 MB. The owner kept the sentence knowing that the reviewer measured at most 6 to 9 times the input over some 22,500 files, and that the number comes from the measurements of this work package (appendix C). A parser gets its fuzz target with the package that adds it | User, 2026-12-22 |
 | D46 | License of `libfuzzer-sys` | NCSA is allowed for this crate alone, by an exception in `deny.toml`, and not among the licenses allowed everywhere: a dependency of the product under NCSA is still refused (QR-14). The crate, which only the fuzz targets link, declares `(MIT OR Apache-2.0) AND NCSA`; the sources of libFuzzer it holds say `Apache-2.0 WITH LLVM-exception` | User, 2026-12-22 |
+| D75 | A WKT longer than an ordinary record can hold | A WKT of more than 65,535 bytes is kept as text and not parsed, with a warning: the CRS has its text and no code, kind or unit, as one that cannot be parsed (DM-36), and a writer gets the text back (IO-26). The rule holds for every WKT that is read: a record of a LAS file, the `srs` of an EPT dataset, a VPC. A hostile WKT costs the parser about 62 times its text. In an ordinary record that is about 4 MB; an extended record has no limit of length, and 1 GB of WKT would ask for about 60 GB. Real WKTs take a few kilobytes. The alternatives were to refuse the file and to leave it as it was. lasR reads the codes of a WKT of up to 100,000 bytes (V110, OQ-56) | User, 2026-12-22 |
 
 ## 2. Terms
 
@@ -509,7 +510,9 @@ Version 1 carries the CRS and never transforms coordinates (D4).
     horizontal part is of the kind of the horizontal part of the table's WKT
     of that code, the two parts take the codes of the parts of that WKT
     (D29); otherwise no part code is taken. A string that cannot be parsed
-    is kept (DM-35) with nothing extracted;
+    is kept (DM-35) with nothing extracted, and so is one of more than
+    65,535 bytes, which is not parsed (D75; lasR parses up to 100,000 bytes,
+    V110), with a warning that names the source;
   - from GeoTIFF keys, the code of the CRS by the first of these rows that
     applies, a code being a value from 1 to 32766: key 3072 holds a code:
     that code, whatever key 1024 says; key 3072 holds another value than 0
@@ -902,7 +905,10 @@ proxy; and URLs with their query string at the trace level of its logs
     at that length, the warning saying that the size is the only evidence
     (D36). Shorter records followed by stray bytes that make up the
     difference have that size too, and are then read misaligned, as lasR
-    reads them.
+    reads them;
+  - the WKT that is the CRS of the file is longer than 65,535 bytes: it is
+    kept as text and not parsed (D75). The warning comes when the extended
+    records are listed, since no other record can hold such a WKT.
 
   The point data are the bytes from the offset to the point data to the
   extended records or the waveform data, when the header places these
@@ -2062,7 +2068,8 @@ v0.23 did not change how lasR reads EPT tiles.
   strings) are fuzzed. A crash or a hang found by fuzzing is a bug of the
   highest priority, and so is an allocation out of proportion to the input.
   A parser gets its fuzz target in `fuzz/` with the work package that adds
-  it; the LAS reader has the first two. The nightly job runs them with
+  it: the LAS reader has `las_open` and `las_read`, the WKT parser and the
+  rule for GeoTIFF keys (DM-36) have `crs`. The nightly job runs them with
   libFuzzer; the body of a target is a function that uses only the public
   interface of its crate and that the tests of that crate also run on
   stable, over mutations of the fixtures.
@@ -2077,7 +2084,12 @@ v0.23 did not change how lasR reads EPT tiles.
     for a writer or the warnings, prepare a selection, or print any of these
     or an error;
   - 12 `n` to read points;
-  - 100 `n` to read the CRS.
+  - 8 `n`, and 64 more for each of the first 65,535 bytes, to read the CRS,
+    whose WKT is not parsed beyond that length (D75).
+
+  A call of the CRS module on a WKT alone may hold 4 `n`, and 68 more for
+  each of the first 65,535 bytes; on GeoTIFF keys or codes, 4 `n`; each with
+  the same 64 KiB.
 
   An input is at most 256 KiB long, four times what the reader asks for at
   once. A target of another parser sets the bounds of its calls in the same
@@ -2253,6 +2265,8 @@ v0.23 did not change how lasR reads EPT tiles.
 | V70 | A version other than 1.0 to 1.5 is read with a warning ("unknown version 2.0 (allowed 1.0-1.5)"): a file marked 2.0 with a header of 227 bytes gives all its points; a file marked 1.6 is read as LAS 1.5, and a header of 375 bytes is then refused ("header_size should at least be 393") | Refused, with a message that names the version (IO-22, D37) | No such version of LAS exists, and LAS 1.5 is refused (D14) |
 | V71 | Extra-bytes descriptors in an extended record replace those of the variable-length records (`init_attributes` in `lasreader_las.cpp`, lines 1401 to 1404 at the reference): with a descriptor in each, lasR shows the attribute of the extended record (`defects.rs`, `ordinary_descriptors_come_before_extended_ones`); with two extended records of a descriptor each, `p` then `q`, and none in a variable-length record, lasR shows `q` alone, read from the bytes of `p` (`several_extended_records_are_read_one_after_the_other`) | Those of the variable-length records; those of the extended records, read one after the other as those of variable-length records are, only when no variable-length record holds a whole descriptor (DM-3, D38) | The extended records of a file are not listed when it is opened only to look for descriptors that the variable-length records already give |
 | V72 | Every typed extra-bytes attribute that the point records do not hold whole is kept in the schema and reads as 0 (`LASio.cpp`, `populate_header`, lasR issue 117): a file whose descriptors declare thousands of them gives a point thousands of attributes (read in lasR's code; the file of 13,640 is made in `crates/lasr-io/tests/las/hostile.rs`, `many_descriptors_the_records_do_not_hold`) | At most 16 read as 0, the others dropped with one warning that counts them (IO-24, D39) | What a read allocates stays bounded by what the file holds |
+| V110 | The codes of a WKT are read, through GDAL, up to a length of 100,000 bytes; one of 100,001 bytes is kept without a code, `epsg` 0. A file whose WKT is 70,000 bytes long gives `epsg` 26917 and a raster with its key 3072 (`crs_wkt_evlr_long`; the limit found with WKTs of 99,000 to 101,000 bytes in the reference image) | Up to 65,535 bytes (DM-36, D75): the same file gives `epsg` 0, a warning, and a raster without keys (IO-56) | The parser takes up to 62 times the text in memory, and an extended record has no limit of length; no real WKT is known to come near either limit |
+| V111 | A WKT is written as an ordinary record whatever its length, which is cut to 16 bits (`set_geo_ogc_wkt` in `lasdefinitions.hpp`): of a WKT of 70,000 bytes and its NUL, the first 4,465 bytes are written (`crs_wkt_evlr_long`), and of one of 65,535 bytes none. The text written does not parse, and nothing is said | The whole text in an extended record, which makes the file LAS 1.4 (IO-26) | The CRS of the file would be lost |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -2308,6 +2322,8 @@ they stay cheap:
 | OQ-34 | A point record length shorter than the point format needs. LASlib warns ("point size 27 too small by 1 bytes for point type 1. assuming point_size of 28") and reads records of the size of the format: every point after the first is read from the wrong bytes, and a file of format 1 whose records are 20 bytes long fails after 71 of its 100 points ("end-of-file"), both run in the reference image. Options: (a) as lasR; (b) as built in P1-2: an error that names the length and the format. Recommendation: (b). Answered on 2026-12-22 (D36): neither: when the size of the point data is the count times the format's length, only the field is wrong (lasR then reads every point right) and the records are read at that length; otherwise an error. With V69 | Answered |
 | OQ-35 | LAS versions other than 1.0 to 1.5. LASlib warns ("unknown version 1.6 (allowed 1.0-1.5)") and reads: a file marked 1.6 as LAS 1.5, so that a header of 375 bytes is refused ("header_size should at least be 393") and one of 393 read; a file marked 2.0 with a header of 227 bytes as LAS 1.0 to 1.2, all its points read. Options: (a) as LASlib; (b) as built in P1-2: refused as LAS 1.5 is (IO-22), with a message that names the version, and so is a major version other than 1. Recommendation: (b): no such version exists, and D14 refuses 1.5. Answered on 2026-12-22 (D37): (b), with V70 | Answered |
 | OQ-36 | Extra-bytes attributes named as an alias of appendix A. D34 reserves the canonical names of DM-2, compared exactly, so an extra-bytes attribute may be named `z`, `intensity`, `class`, `Red`, `nir` or `x`, and is read under that name. lasR reads it too, but in conditions and metrics the alias wins: an extra byte `z` of 7 gives a `z_max` of 119.709, which is Z. Its `add_attribute` refuses such names as reserved words, and `flags` and `ScanAngleRank` break or hide in its callback (run in the reference image by the reviewer of P1-2). With DM-5, which accepts the aliases in conditions and metrics, such an attribute cannot be reached there; stage parameters, which take the exact name, reach it. Options: (a) reserve the aliases too, as D34 reserves the canonical names: the attribute is carried as opaque bytes under `extrabytes_<k>`, kept but unreadable; (b) as lasR: the attribute is read and reachable by its exact name in stage parameters only, an alias in a condition or a metric naming the canonical attribute, with one warning per run and attribute when a schema holds an attribute named as an alias; (c) as (a), but carried as a typed attribute under `extrabytes_<k>`, so that its values stay reachable under that name. Recommendation: (c): no alias becomes ambiguous, and the values stay readable; the warning of D34 says where they went | Phase 2a (P2a-2, which builds the aliases) |
+| OQ-55 | How a fuzz run starts from the inputs that the last run found. The nightly workflow runs only when started by hand. Its job uploads what it found as artifacts, about 5 to 7 MB a target, kept 30 days, but an artifact of another run can only be downloaded with the permission `actions: read`, and the workflow has `contents: read` alone. Options: (a) give the job `fuzz` that permission, to read and not to write, and let it download the corpus of the last run on `main` and make it smaller (`cargo fuzz cmin`): about a minute more per target and run, nothing between runs, and a run more than 30 days after the last one starts from the seeds; (b) a cache of GitHub: no permission, no cost, but it is dropped after 7 days without use, so that a run started by hand would often find none; (c) that cache and a weekly schedule: about 7 minutes of runner time per target at 300 s, 21 a week for the three targets and more with each target added; (d) the smaller corpora committed to the repository by hand: no permission and no runner time, some megabytes that grow the repository each time. Recommendation: (a) | Before the nightly job is given a schedule |
+| OQ-56 | The length up to which a WKT is parsed. D75 set 65,535 bytes, what an ordinary record holds, before it was known that lasR, through GDAL, reads up to 100,000 bytes and keeps a longer WKT without its codes, as D75 does (V110). Options: (a) 65,535 bytes, as built; (b) 100,000 bytes: the codes are those of lasR at every length, V110 goes, and a hostile WKT costs about 6 MB instead of 4. No real WKT is known to lie between the two. Recommendation: (b), one constant | Before the first release |
 
 ## 15. References
 
@@ -2809,3 +2825,29 @@ counts disagree and the fuzz targets of the LAS reader. The changes:
   (`fuzz/seeds/zero_columns_64k.las`) takes 35 times its size to read, and
   fails.
 - D46 limits the license NCSA to `libfuzzer-sys` (`deny.toml`).
+
+P1-2c bounded the WKT that is parsed and added the fuzz target of the CRS.
+The changes:
+
+- A WKT of more than 65,535 bytes is kept and not parsed (D75, DM-36, IO-24).
+  V110 and V111 say what lasR does with one, observed in the reference image,
+  and the case `crs_wkt_evlr_long` shows it. OQ-56 asks whether the limit
+  should be GDAL's.
+- With that limit the CRS no longer needs 100 times a file: 72 times its
+  first 65,535 bytes and 8 times the rest, at most 6.4 MB for the longest
+  input instead of 26 MB (QR-8). A small file is still allowed much, since a
+  short WKT costs as much for its size as a long one. Measured, in times the
+  input:
+
+  | Call | The most | Allowed |
+  |---|---|---|
+  | A WKT alone | 61, for 16,385 values of one digit (32,772 bytes); 3.8 MB for one of 65,484 bytes, the most of 30,000 WKTs made at random from nodes in nodes and of those made by hand | 72 up to 65,535 bytes, 4 beyond |
+  | A WKT that is too long | 1: the copy of its text | 72 up to 65,535 bytes, 4 beyond |
+  | GeoTIFF keys | 2.2, for 2 KB: the records and the list of the keys | 4 |
+  | The CRS of a LAS file | 62 for such a WKT; 5.3 for 4,100 extended records without a WKT; 2 for a WKT that is too long | 72 up to 65,535 bytes, 8 beyond |
+
+  No input took more than 83 % of what it is allowed, the 64 KiB counted.
+  Without the limit, a WKT of 131,076 bytes (`fuzz/seeds/crs/long.wkt`)
+  takes 7.9 MB where 5.0 are allowed, and the same in a LAS file 8.1 where
+  5.3 are: both targets fail on their seeds.
+- OQ-55 asks how a fuzz run may start from what the last one found.
