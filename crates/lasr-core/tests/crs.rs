@@ -594,11 +594,12 @@ fn every_synthetic_fixture_gives_the_crs_of_its_manifest() {
         with_crs += 1;
     }
     // 15 files of crs/ (none.las has none), two defects, the LAS, LAZ and
-    // COPC copies of the format 6 dataset, its ten EPT tiles and ept.json.
-    assert_eq!(with_crs, 31);
-    // The 25 files of formats/, 8 defects, the 4 LAS files of edges/,
+    // COPC copies of the format 6 dataset, its ten EPT tiles and ept.json,
+    // and its two LAS 1.5 copies.
+    assert_eq!(with_crs, 33);
+    // The 25 files of formats/, 10 defects, the 4 LAS files of edges/,
     // all_types.las and crs/none.las.
-    assert_eq!(without, 39);
+    assert_eq!(without, 41);
 }
 
 #[test]
