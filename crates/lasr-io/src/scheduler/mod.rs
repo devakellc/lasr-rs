@@ -42,19 +42,20 @@
 //! and their times, not on how fast the threads are. A worker makes one
 //! attempt with the client, blocking, and hands its outcome to `core`,
 //! which retries it later or ends it. Workers are started as jobs are
-//! handed out, up to the ceiling of IO-6, and wait on a condition variable
-//! for a job. One of those that wait, no more, watches the clock: it wakes
-//! at the end of the next back-off or interval. An event wakes as many
-//! workers as it hands out jobs, and one more when the watch must be taken
-//! or its time brought forward; a worker that finds nothing to do wakes no
-//! other. The caller of a batch waits on a channel for its results.
+//! handed out, up to the ceiling of IO-6 and one more, and wait on a
+//! condition variable for a job. One of those that wait, no more, watches
+//! the clock: it wakes at the end of the next back-off or interval. An
+//! event wakes as many workers as it hands out jobs, and one more when the
+//! watch must be taken or its time brought forward; a worker that finds
+//! nothing to do wakes no other. The caller of a batch waits on a channel
+//! for its results.
 //!
 //! The rate of IO-6 is measured on the bytes of bodies as each read of a
 //! body returns, which the client tells as the call runs ([`Observer`]).
 //! They are counted without the lock of the state, on atomic counters, and
 //! moved into the interval open now at each event; the end of an interval
-//! is an event of its own, at which a worker wakes while requests wait for
-//! a place under a limit that can still grow. Bytes that arrive after the
+//! is an event of its own, at which a worker wakes when requests waited in
+//! it for a place under the limit. Bytes that arrive after the
 //! end of an interval and before that worker takes them count in the
 //! interval that ends: the latency of a wake-up.
 //!
@@ -98,7 +99,7 @@ use crate::counters::{HostCounts, IoCounts};
 use crate::error::{Error, Failure};
 use crate::http::{Answer, HttpClient, Observer, RequestOptions};
 use crate::location::{Location, Url};
-use crate::settings::SchedulerSettings;
+use crate::settings::{HttpSettings, SchedulerSettings};
 use crate::source::ByteSource;
 
 /// A remote object: its URL, the host its requests are counted for, and its
@@ -394,20 +395,22 @@ struct State {
 
 impl Scheduler {
     /// A scheduler that sends its requests through `client`, on the system's
-    /// clock, with random jitter.
-    pub(crate) fn new(client: Arc<HttpClient>, settings: &SchedulerSettings) -> Self {
+    /// clock, with random jitter. `settings` are those the client was made
+    /// with: the limit of IO-6 looks at the rate under which the client cuts
+    /// a body.
+    pub(crate) fn new(client: Arc<HttpClient>, settings: &HttpSettings) -> Self {
         Self::with_parts(client, settings, Clock::System, Jitter::random())
     }
 
     /// A scheduler with the clock and the jitter given.
     fn with_parts(
         client: Arc<HttpClient>,
-        settings: &SchedulerSettings,
+        settings: &HttpSettings,
         clock: Clock,
         jitter: Jitter,
     ) -> Self {
-        let now = clock.now();
-        Self::with_core(client, settings, clock, jitter, Core::new(settings, now))
+        let core = Core::new(&settings.scheduler, settings.cut_rate(), clock.now());
+        Self::with_core(client, &settings.scheduler, clock, jitter, core)
     }
 
     /// A scheduler whose limit `rule` sets, for the tests that compare
@@ -854,8 +857,9 @@ impl Shared {
     }
 
     /// Starts every job that the limit lets start now and hands them to the
-    /// workers: one per job, up to the ceiling, and one more that waits for
-    /// the clock when something is due later.
+    /// workers: one per job, up to the ceiling, and one more that watches
+    /// the clock when something is due later, also when every other makes a
+    /// request.
     fn dispatch(&self, state: &mut State) {
         if state.cancelled || state.closing {
             return;
@@ -881,7 +885,7 @@ impl Shared {
         if needed == 0 {
             return;
         }
-        while state.idle < needed && state.workers < self.settings.ceiling() {
+        while state.idle < needed && state.workers <= self.settings.ceiling() {
             let Some(shared) = self.this.upgrade() else {
                 break;
             };

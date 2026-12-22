@@ -13,19 +13,19 @@
 //! counts it. Time moves in steps of 50 ms. It is a model, not a
 //! measurement.
 //!
-//! What it shows with the defaults: on a slow link whose bytes per interval
-//! vary by less than the threshold of IO-6, the bodies in flight are cut
-//! once, the limit halves to 1 and the run completes, every read cut at
-//! most three times; but when the rate of a full link varies by 10 % from
-//! one second to the next, the limit grows back to the ceiling within half
-//! a minute of each halving, and on a link slower than the ceiling times
-//! 1 KiB/s (64 KiB/s) every read runs out of retries (OQ-37). The same
-//! simulation compares the rule of IO-6 with the candidates of
-//! `candidates` on 15 cases (`tables`, `the_rules_compared`).
+//! What it shows with the defaults: on a slow link, steady or varying by
+//! 10 % or 30 % from one second to the next, the cap of IO-6 keeps the limit
+//! at what the link can serve above the minimum rate, few bodies are cut or
+//! none, and every read completes, where the rule first specified fails
+//! most of them. The comparison of that rule with four others on 15 cases,
+//! on which the owner chose the rule built (D40, OQ-37), is printed by
+//! `tables` and pinned by `the_rules_compared`. Five more cases show where
+//! the cap holds the limit down although no body is in danger (OQ-38,
+//! `where_the_cap_misjudges`).
 
 use std::time::{Duration, Instant};
 
-use super::candidates::{Fixed, Grow, Probe};
+use super::candidates::{Fixed, Grow, Grown, Probe};
 use super::core::{Core, Gate, Job, Outcome};
 use super::limit::{Limit, Rule};
 use crate::batch::ReadKind;
@@ -111,10 +111,10 @@ fn never(_: u64, _: usize) -> bool {
     false
 }
 
-/// The rules compared (OQ-37).
+/// The rules compared (OQ-37, OQ-38).
 #[derive(Clone, Copy, Debug)]
 enum Which {
-    /// IO-6 as specified.
+    /// IO-6 as first specified.
     A,
     /// A cap, and growth by probing.
     B,
@@ -122,8 +122,12 @@ enum Which {
     C,
     /// C with at most one halving per interval.
     D,
-    /// B with at most one halving per interval.
+    /// B with at most one halving per interval: the rule of the product.
     E,
+    /// E as it was simulated when the owner chose it.
+    Simulated,
+    /// E with a cap only from intervals through which a body flowed.
+    F,
     /// A fixed limit, the reference.
     Fixed(usize),
 }
@@ -136,11 +140,13 @@ impl Which {
         now: Instant,
     ) -> Box<dyn Rule> {
         match self {
-            Self::A => Box::new(Limit::new(settings, now)),
+            Self::A => Box::new(Grown::new(settings, now)),
             Self::B => Box::new(Probe::new(settings, http.min_body_rate, now)),
             Self::C => Box::new(Grow::new(settings, http.min_body_rate, now)),
             Self::D => Box::new(Grow::once(settings, http.min_body_rate, now)),
-            Self::E => Box::new(Probe::once(settings, http.min_body_rate, now)),
+            Self::E => Box::new(Limit::new(settings, http.min_body_rate, now)),
+            Self::Simulated => Box::new(Probe::once(settings, http.min_body_rate, now)),
+            Self::F => Box::new(Probe::flowing(settings, http.min_body_rate, now)),
             Self::Fixed(limit) => Box::new(Fixed(limit)),
         }
     }
@@ -163,7 +169,7 @@ fn run(
         throttle: never,
         horizon,
     };
-    simulate(&scenario, Which::A, settings, http)
+    simulate(&scenario, Which::E, settings, http)
 }
 
 /// Runs `scenario` with the rule `which`.
@@ -213,6 +219,8 @@ fn simulate(
                 throttled,
             });
         }
+        let oldest = in_flight.iter().map(|attempt| attempt.body_from).min();
+        core.oldest_body(oldest.filter(|from| *from <= step).map(at));
         let then = at(step + 1);
         let flowing = in_flight
             .iter()
@@ -296,40 +304,34 @@ fn most_after(report: &Report, from: usize) -> usize {
 }
 
 /// A link of 4 KiB/s from the start, less than the 8 requests a run
-/// starts with times 1 KiB/s. The limit grows to 12 and then 18 in the first
-/// two seconds whatever the link: the first interval holds the wait for the
-/// first headers, the second does not. The 18 bodies get 0.22 KiB/s each
-/// and are all cut at the end of their first window, 60 s in; the halvings
-/// take the limit to 1, a body alone gets 4 KiB/s, and the gap of a
-/// request's headers between two bodies grows the limit to 2 at most. Every
-/// read completes, the first 18 with one retry each.
+/// starts with times 1 KiB/s. The first interval caps the limit at 1, and it
+/// is then 1 or, on trial, 2, which the link serves at 2 KiB/s each. The 8
+/// bodies that the run started with get 0.5 KiB/s each and are cut at the
+/// end of their first window; nothing is cut after them.
 #[test]
 fn a_link_slower_than_the_limit_at_the_start() {
     let (settings, http) = defaults();
     let sizes = vec![200 << 10; 60];
     let report = run(&settings, &http, steady(|_| 4.0 * KIB), &sizes, 6 * 3600);
-    assert_eq!(report.limits[..2], [12, 18]);
     assert_eq!((report.done, report.failed), (60, 0));
     assert_eq!(
         (report.cut, report.retries, report.most_attempts),
-        (18, 18, 2)
+        (8, 8, 2)
     );
-    assert_eq!(most_after(&report, 70), 2);
+    assert_eq!(most_after(&report, 0), 2);
 }
 
 /// Between one and two times the minimum rate, 1.5 KiB/s: one body alone
-/// keeps the rate, two do not. After the first wave, each time a body
-/// completes the gap of the next request's headers grows the limit to 2,
-/// and a minute later the two bodies in flight are cut. Every read
-/// completes, after 2.7 retries on average and four attempts at most.
+/// keeps the rate, two do not. After the 8 bodies of the start are cut, the
+/// cap keeps the limit at 1, and no other body is.
 #[test]
 fn a_link_between_one_and_two_minimum_rates() {
     let (settings, http) = defaults();
     let sizes = vec![200 << 10; 20];
     let report = run(&settings, &http, steady(|_| 1.5 * KIB), &sizes, 12 * 3600);
     assert_eq!((report.done, report.failed), (20, 0));
-    assert_eq!((report.retries, report.most_attempts), (54, 4));
-    assert_eq!(most_after(&report, 70), 2);
+    assert_eq!((report.retries, report.most_attempts), (8, 2));
+    assert_eq!(most_after(&report, 0), 1);
 }
 
 /// A link slower than the minimum rate itself, 0.75 KiB/s: a body of more
@@ -346,10 +348,10 @@ fn a_link_slower_than_the_minimum_rate() {
 
 /// The case of the plan's note: the limit has grown to the ceiling on a
 /// fast link, which at 20 s slows to 32 KiB/s, half of 64 times 1 KiB/s.
-/// The bodies in flight are cut at the end of their window, 80 s in; the
-/// limit halves to 1 within six cuts, long before a read runs out of
-/// retries, and stays there: on a steady link the bytes no longer grow. The
-/// run completes, 34 reads having used one retry.
+/// The first whole second of it caps the limit at 16. The bodies in flight
+/// then are not stopped: those not done at the end of their window, 80 s in,
+/// are cut, all at once, which halves the limit once. The run completes, 34
+/// reads having used one retry, and the limit stays between 8 and 16.
 #[test]
 fn a_link_that_slows_after_the_limit_grew() {
     let (settings, http) = defaults();
@@ -357,19 +359,17 @@ fn a_link_that_slows_after_the_limit_grew() {
     let sizes = vec![250_000; 3000];
     let report = run(&settings, &http, link, &sizes, 12 * 3600);
     assert_eq!(report.limits[..6], [12, 18, 27, 41, 62, 64]);
-    assert_eq!((report.limits[79], report.limits[80]), (64, 1));
+    assert_eq!((report.limits[19], report.limits[21]), (64, 16));
+    assert_eq!((report.limits[79], report.limits[80]), (16, 8));
     assert_eq!((report.done, report.failed), (3000, 0));
     assert_eq!((report.retries, report.most_attempts), (34, 2));
+    assert_eq!(most_after(&report, 21), 16);
 }
 
 /// A link of 4 KiB/s whose rate is 10 % below and above it in turn, a second
-/// each, as a full link varies: the rules as specified do not let the run
-/// complete. Each interval of 1.1 times the rate grows over the one before
-/// by 22 %, so the limit grows by half every other second on a full link,
-/// to the ceiling within 10 s, and within 30 s of each halving, 5 s of hold
-/// included; the bodies then get 0.06 KiB/s and every one is cut at the
-/// end of its window, once a minute. Six such waves and every read has run
-/// out of retries: all 40 fail. A finding for the owner (OQ-37).
+/// each, as a full link varies, on which the rule first specified failed
+/// every read (OQ-37): as on the steady link, only the bodies of the start
+/// are cut.
 #[test]
 fn a_varying_link_slower_than_the_ceiling_times_the_minimum_rate() {
     let (settings, http) = defaults();
@@ -383,19 +383,13 @@ fn a_varying_link_slower_than_the_ceiling_times_the_minimum_rate() {
     });
     let sizes = vec![200 << 10; 40];
     let report = run(&settings, &http, link, &sizes, 6 * 3600);
-    assert_eq!(
-        report.limits[..10],
-        [12, 18, 18, 27, 27, 41, 41, 62, 62, 64]
-    );
-    // Cut at 60 s, held at 1, back at the ceiling 30 s later.
-    assert_eq!((report.limits[60], report.limits[89]), (1, 64));
-    assert_eq!((report.done, report.failed), (0, 40));
-    assert_eq!((report.cut, report.most_attempts), (240, 6));
+    assert_eq!((report.done, report.failed), (40, 0));
+    assert_eq!((report.cut, report.most_attempts), (8, 2));
+    assert_eq!(most_after(&report, 0), 2);
 }
 
-/// The same variation on a link of 64 KiB/s, the ceiling times the minimum
-/// rate: the limit reaches the ceiling as fast, but each body still gets
-/// 1 KiB/s on average, and nothing is cut.
+/// The same variation on a link of 64 KiB/s: the cap, about 32, leaves each
+/// body 2 KiB/s, and nothing is cut.
 #[test]
 fn a_varying_link_as_fast_as_the_ceiling_times_the_minimum_rate() {
     let (settings, http) = defaults();
@@ -409,13 +403,11 @@ fn a_varying_link_as_fast_as_the_ceiling_times_the_minimum_rate() {
     });
     let sizes = vec![200 << 10; 40];
     let report = run(&settings, &http, link, &sizes, 6 * 3600);
-    assert_eq!(report.limits[9], 64);
+    assert_eq!(most_after(&report, 0), 34);
     assert_eq!((report.done, report.failed, report.cut), (40, 0, 0));
 }
 
-/// The same at 16 KiB/s: reads small enough to complete between two waves
-/// do, the others run out of retries, 30 to 38 of 40 as they grow from
-/// 100 KiB to 2 MiB.
+/// The same at 16 KiB/s, from bodies of 100 KiB to 2 MiB: none is cut.
 #[test]
 fn a_varying_link_of_16_kib_per_second() {
     let (settings, http) = defaults();
@@ -427,16 +419,15 @@ fn a_varying_link_of_16_kib_per_second() {
                 1.1
             }
     });
-    let mut failed = Vec::new();
     for size in [100 << 10, 200 << 10, 400 << 10, 2 << 20] {
         let report = run(&settings, &http, link, &vec![size; 40], 6 * 3600);
-        assert_eq!(report.done + report.failed, 40);
-        failed.push(report.failed);
+        assert_eq!((report.done, report.failed, report.cut), (40, 0, 0));
+        assert_eq!(most_after(&report, 0), 8);
     }
-    assert_eq!(failed, [30, 34, 37, 38]);
 }
 
-/// The cases on which the rules are compared (OQ-37), with the defaults.
+/// The cases on which the rules were compared when the owner chose (OQ-37),
+/// with the defaults.
 fn scenarios() -> Vec<Scenario> {
     // A link of the host of P0-6: 0.28 s to the headers, 800 KB/s for one
     // request, the rate growing with the requests.
@@ -632,6 +623,38 @@ fn scenarios() -> Vec<Scenario> {
     ]
 }
 
+/// Cases that the comparison of OQ-37 did not have, each found while the rule
+/// chosen from it was built (OQ-38): on none of them is the minimum rate in
+/// danger, since the link carries what is asked of it and every body ends
+/// within a second. Its cases handed reads over at the start of an interval,
+/// asked for 10 KB or more, and had their headers within 0.3 s.
+fn cases_beyond() -> Vec<Scenario> {
+    let link = |headers| Link {
+        capacity: |_| 1e12,
+        per_request: 800e3,
+        headers: Duration::from_millis(headers),
+    };
+    let case = |name, headers, reads: Vec<(f64, u64)>| Scenario {
+        name,
+        link: link(headers),
+        reads,
+        throttle: never,
+        horizon: 12 * 3600,
+    };
+    let all = |count: usize, size: u64| vec![(0.0, size); count];
+    vec![
+        case("headers of 375 bytes, 0.1 s away", 100, all(2000, 375)),
+        case("headers of 375 bytes, 0.28 s away", 280, all(2000, 375)),
+        case("tiles, 0.7 s to the first byte", 700, all(1000, 250_000)),
+        case("tiles, 1.5 s to the first byte", 1500, all(1000, 250_000)),
+        case(
+            "tiles handed over 0.1 s before the end of an interval",
+            280,
+            vec![(0.9, 250_000); 1000],
+        ),
+    ]
+}
+
 /// The fixed limits a case is also run with, the best of which, among
 /// those that complete every read, is the reference.
 const FIXED: [usize; 9] = [1, 2, 4, 8, 16, 24, 32, 48, 64];
@@ -681,20 +704,21 @@ fn bound(scenario: &Scenario, ceiling: usize) -> f64 {
     time.max(last).max(busy)
 }
 
-/// Prints the tables of OQ-37: `cargo test --release -p lasr-io --lib
+/// Prints the tables of OQ-37 and OQ-38, the 15 cases of the first and then
+/// the five of the second: `cargo test --release -p lasr-io --lib
 /// scheduler::sim::tables -- --ignored --nocapture`.
 #[test]
-#[ignore = "prints the tables of OQ-37; slow in a debug build"]
+#[ignore = "prints the tables of OQ-37 and OQ-38; slow in a debug build"]
 fn tables() {
     let (settings, http) = defaults();
     println!(
         "| Case | Rule | Read | Failed | Time (s) | Bound (s) | Best fixed (limit: s) | Time / best fixed | Limit at 1, 2, 5, 10, 30 s, peak, end | Retries | Throttled | Cut |"
     );
     println!("|---|---|---|---|---|---|---|---|---|---|---|---|");
-    for scenario in scenarios() {
+    for scenario in scenarios().into_iter().chain(cases_beyond()) {
         let best = best(&scenario, &settings, &http);
         let bound = bound(&scenario, settings.ceiling);
-        for which in [Which::A, Which::B, Which::C, Which::D, Which::E] {
+        for which in [Which::A, Which::B, Which::C, Which::D, Which::E, Which::F] {
             let report = simulate(&scenario, which, &settings, &http);
             let peak = report.limits.iter().copied().max().unwrap_or(0);
             let limit = |second: usize| {
@@ -758,7 +782,7 @@ fn the_rules_compared() {
             report.limits.last().copied().unwrap_or(0),
         )
     };
-    // After one throttling wave on a steady server, the rule of IO-6 stays
+    // After one throttling wave on a steady server, A stays
     // at 1 to the end; D and E halve once and grow back.
     assert_eq!(
         outcome("one throttling wave, then steady", Which::A),
@@ -772,11 +796,11 @@ fn the_rules_compared() {
         outcome("one throttling wave, then steady", Which::E),
         (1200, 0, 8, 48)
     );
-    // Bursts with idle gaps ratchet the rule of IO-6 to the ceiling; E grows
+    // Bursts with idle gaps ratchet A to the ceiling; E grows
     // only while a probe pays.
     assert_eq!(outcome("bursts of 40 every 2 s", Which::A).3, 64);
     assert_eq!(outcome("bursts of 40 every 2 s", Which::E).3, 8);
-    // Slow links that vary: the rule of IO-6 fails reads, D and E complete.
+    // Slow links that vary: A fails reads, the others complete them.
     for name in [
         "4 KiB/s ±10 %",
         "16 KiB/s ±10 %",
@@ -801,4 +825,56 @@ fn the_rules_compared() {
     let (c, d) = (throttles(Which::C), throttles(Which::D));
     assert_eq!((c.throttled, d.throttled), (35, 20));
     assert!(d.end < c.end / 2.0, "{} {}", d.end, c.end);
+}
+
+/// The rule of the product takes every case, second by second, through the
+/// limits that candidate E took it through when the owner chose it: what was
+/// compared is what was built.
+#[test]
+fn the_rule_built_is_the_one_compared() {
+    let (settings, http) = defaults();
+    for case in scenarios().iter().chain(&cases_beyond()) {
+        let built = simulate(case, Which::E, &settings, &http);
+        let compared = simulate(case, Which::Simulated, &settings, &http);
+        assert_eq!(built.limits, compared.limits, "{}", case.name);
+        assert_eq!(built.end, compared.end, "{}", case.name);
+    }
+}
+
+/// Where the cap of IO-6 holds the limit down although no body is in danger
+/// (OQ-38): it takes the bytes of an interval for what the link can carry.
+/// Many small reads, or an interval spent waiting for headers, bring few
+/// bytes on any link; the limit falls to 1, one request at a time then
+/// brings too few to raise the cap, and the run ends 50 times later than at
+/// the best fixed limit. Every read still completes. Candidate F, which caps
+/// only on an interval through which a body flowed, stays within 1.7 times
+/// the best fixed limit here, and on the slow links completes every read as
+/// E does.
+#[test]
+fn where_the_cap_misjudges() {
+    let (settings, http) = defaults();
+    let mut times = Vec::new();
+    for case in &cases_beyond() {
+        let (_, best) = best(case, &settings, &http).unwrap();
+        let [e, f] = [Which::E, Which::F].map(|which| {
+            let report = simulate(case, which, &settings, &http);
+            assert_eq!((report.failed, report.cut), (0, 0), "{}", case.name);
+            assert_eq!(report.done, case.reads.len(), "{}", case.name);
+            report.end / best
+        });
+        assert!(f < 1.75, "{}: {f}", case.name);
+        times.push(e);
+    }
+    // Small reads 0.28 s away, and headers slower than an interval.
+    assert!(times[1] > 50.0 && times[3] > 50.0, "{times:?}");
+    // Small reads 0.1 s away, and reads handed over late in an interval.
+    assert!(times[0] > 2.0 && times[4] > 2.0, "{times:?}");
+    for case in &scenarios() {
+        assert_eq!(
+            simulate(case, Which::F, &settings, &http).failed,
+            0,
+            "{}",
+            case.name
+        );
+    }
 }

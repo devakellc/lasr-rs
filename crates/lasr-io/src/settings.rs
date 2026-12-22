@@ -72,16 +72,34 @@ impl Default for HttpSettings {
     }
 }
 
+impl HttpSettings {
+    /// The rate under which a body is cut (D33), in bytes per second: 0 when
+    /// none is, the rate or its window being 0.
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
+    pub(crate) fn cut_rate(&self) -> u64 {
+        if self.body_rate_window.is_zero() {
+            0
+        } else {
+            self.min_body_rate
+        }
+    }
+}
+
 /// Settings of the I/O scheduler, with the numbers of the specification as
 /// defaults (OQ-6): the adaptive limit of requests in flight (IO-6), the
 /// retries (IO-9) and the merging of ranges (IO-10).
 ///
-/// The limit of IO-6 starts at `initial_limit`. At the end of every
-/// `interval`, the bytes received during it are compared with those of the
-/// interval before: when they grew by `growth_threshold_percent` or more,
-/// the limit becomes `growth_percent` of itself, rounded up, at most
-/// `ceiling`. A throttling answer, a timeout or a lost connection halves it,
-/// to no less than 1, and it does not grow for `hold_after_halving`.
+/// The limit of IO-6 (D40) starts at `initial_limit`. It moves at the end of
+/// every `interval` in which requests waited for a place under it. It is
+/// capped so that each request keeps `rate_margin_percent` of
+/// [`HttpSettings::min_body_rate`], at the rate at which the interval
+/// received bytes. And it is raised on trial to `growth_percent` of itself,
+/// rounded up, at most `ceiling`: the raise is kept, and the next one made at
+/// once, when the bytes of the next such interval rose by
+/// `growth_threshold_percent` or more; else the limit steps back and waits
+/// for `probe_pause` such intervals. A throttling answer, a timeout or a lost
+/// connection halves it, at most once in an interval and to no less than 1,
+/// and it is not raised for `hold_after_halving`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SchedulerSettings {
@@ -93,19 +111,29 @@ pub struct SchedulerSettings {
     /// for reuse, per host and in all (IO-7): no more connections than that
     /// are ever busy at once, so none is closed that could be used again.
     pub ceiling: usize,
-    /// The interval at whose end the bytes received are compared with those
-    /// of the interval before (IO-6). Default 1 s; zero never grows the
-    /// limit.
+    /// The interval over which the bytes received are measured, and in which
+    /// the limit is halved at most once (IO-6). Default 1 s. With zero
+    /// nothing is measured: the limit is never raised or capped, and each
+    /// throttling answer, timeout or lost connection halves it.
     pub interval: Duration,
-    /// How much the bytes of an interval must grow over those of the
-    /// interval before for the limit to grow, in percent (IO-6). Default 10.
+    /// How much the bytes of an interval must rise over those of the
+    /// interval before a raise for the raise to be kept, in percent (IO-6).
+    /// Default 10.
     pub growth_threshold_percent: u32,
-    /// What the limit becomes when it grows, in percent of itself, rounded
-    /// up (IO-6). Default 150: `ceil(1.5 × limit)`. A value of 100 or less
-    /// never grows the limit.
+    /// What the limit becomes when it is raised, in percent of itself,
+    /// rounded up (IO-6). Default 150: `ceil(1.5 × limit)`. A value of 100 or
+    /// less never raises the limit.
     pub growth_percent: u32,
-    /// How long the limit does not grow after it was halved (IO-6). Default
-    /// 5 s.
+    /// How many intervals in which requests wait pass, after a raise that
+    /// brought nothing, before the next one (IO-6). Default 5.
+    pub probe_pause: u32,
+    /// The rate that the cap of the limit leaves each request on average, in
+    /// percent of [`HttpSettings::min_body_rate`], the rate under which a
+    /// body is cut (IO-6, D33). Default 200: twice that rate. Zero, or no
+    /// minimum rate, sets no cap.
+    pub rate_margin_percent: u32,
+    /// How long after a throttling answer, a timeout or a lost connection
+    /// the limit is not raised (IO-6). Default 5 s.
     pub hold_after_halving: Duration,
     /// The most retries of a request whose failure is transient (IO-9).
     /// Default 5: six attempts in all.
@@ -141,6 +169,8 @@ impl Default for SchedulerSettings {
             interval: Duration::from_secs(1),
             growth_threshold_percent: 10,
             growth_percent: 150,
+            probe_pause: 5,
+            rate_margin_percent: 200,
             hold_after_halving: Duration::from_secs(5),
             retries: 5,
             backoff: Duration::from_millis(200),

@@ -264,7 +264,7 @@ impl ByteSources {
         }
         let made = Arc::new(crate::scheduler::Scheduler::new(
             self.http_client()?,
-            &self.settings.scheduler,
+            &self.settings,
         ));
         if self.cancelled.load(Ordering::SeqCst) {
             made.cancel();

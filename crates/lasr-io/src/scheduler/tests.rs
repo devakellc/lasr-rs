@@ -115,12 +115,7 @@ impl Rig {
     ) -> Self {
         let server = TestServer::start();
         let client = Arc::new(HttpClient::new(http, &Environment::default()).unwrap());
-        let scheduler = Arc::new(Scheduler::with_parts(
-            client,
-            &http.scheduler,
-            given,
-            jitter,
-        ));
+        let scheduler = Arc::new(Scheduler::with_parts(client, http, given, jitter));
         Self {
             clock,
             scheduler,
@@ -228,13 +223,17 @@ impl Rig {
     }
 }
 
-/// The limit grows by half at the end of each interval whose bytes grew by
-/// 10 % or more (IO-6): from 8, while each request may take 1,000 bytes a
-/// second, to 41, where a link of 28,000 bytes a second is full and the
-/// bytes stop growing; then, the link widened, to the ceiling of 64, where
-/// exactly 64 requests wait at the server. The read completes.
+/// While requests wait, the limit is raised by half at the end of an
+/// interval, and the raise kept when the next brought 10 % more (IO-6): from
+/// 8, while each request may take 1,000 bytes a second, to 41; there a link
+/// of 28,000 bytes a second is full, the raise from 27 brought 3.7 %, and
+/// the limit steps back to 27 and pauses for five intervals. Then the link
+/// is wider and it goes on to the ceiling, where exactly 64 requests wait at
+/// the server. The limit is what reaches the server, but for the bodies in
+/// flight above it when it steps back, which are not stopped. The read
+/// completes.
 #[test]
-fn the_limit_grows_by_half_while_the_rate_grows() {
+fn the_limit_grows_by_half_while_raises_pay() {
     let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
     rig.server.limit_rate();
     let size = 64 * KIB;
@@ -243,17 +242,17 @@ fn the_limit_grows_by_half_while_the_rate_grows() {
     rig.settle();
     assert_eq!((rig.scheduler.limit(), rig.server.waiting()), (8, 8));
     let mut limits = Vec::new();
-    for second in 0..9 {
-        let link = (second < 6).then_some(28_000);
+    for second in 0..13 {
+        let link = (second < 5).then_some(28_000);
         rig.grant(1000, link);
         rig.advance(SECOND);
         limits.push(rig.scheduler.limit());
-        // The limit is what reaches the server, no more.
-        assert_eq!(rig.server.waiting(), rig.scheduler.limit());
+        assert_eq!(
+            rig.server.waiting(),
+            limits.iter().copied().max().unwrap_or(0)
+        );
     }
-    // 8,000 grew over nothing, then 12,000, 18,000, 27,000; 28,000 is
-    // 3.7 % more, then 0 %; 41,000 is 46 % more, 62,000 51 %, 64,000 3 %.
-    assert_eq!(limits, [12, 18, 27, 41, 41, 41, 62, 64, 64]);
+    assert_eq!(limits, [12, 18, 27, 41, 27, 27, 27, 27, 27, 27, 41, 27, 27]);
     rig.complete();
     let reads = within(&reads);
     for (i, read) in reads.into_iter().enumerate() {
@@ -318,6 +317,126 @@ fn throttling_halves_the_limit_and_holds_it_for_five_seconds() {
     // The failed attempt took no time: it waited from 0 to 2 s, then from
     // 2 s to its retry.
     assert_eq!(points.waiting, rig.arrival_times() - 2 * SECOND);
+}
+
+/// The bounds of the client on the wall clock turned off, as in `Rig::new`,
+/// but with the minimum rate of D33, over windows that no test lasts: the
+/// limit is capped as in the product, and nothing is cut.
+fn capped(scheduler: SchedulerSettings) -> HttpSettings {
+    let hour = Duration::from_secs(3600);
+    HttpSettings {
+        read_timeout: hour,
+        headers_timeout: hour,
+        body_rate_window: 24 * hour,
+        scheduler,
+        ..HttpSettings::default()
+    }
+}
+
+/// What the owner chose the rule of IO-6 for (D40, OQ-37), first part: after
+/// a wave of throttling answers the run recovers. The eight requests of the
+/// start are all answered 503, which halves the limit once, to 4, where the
+/// rule first specified went to 1 and stayed there. Each request then brings
+/// 6,000 bytes a second; the limit is held for 5 s, grows by half at every
+/// end, and is at the ceiling 12 s after the wave.
+#[test]
+fn a_wave_of_throttling_answers_is_recovered_from() {
+    let http = capped(SchedulerSettings::default());
+    let rig = Rig::with_http(&http, Jitter::fixed([1.0]));
+    rig.server.limit_rate();
+    let size = 128 * KIB;
+    let paths = rig.objects(200, size);
+    rig.server.faults_any(vec![Fault::Status(503); 8]);
+    let reads = rig.read_all(&paths);
+    wait_for("the wave", || rig.scheduler.deadlines().len() == 8);
+    rig.settle();
+    assert_eq!((rig.scheduler.limit(), rig.server.waiting()), (4, 4));
+    let mut limits = Vec::new();
+    for _ in 0..12 {
+        rig.grant(6000, None);
+        rig.advance(SECOND);
+        limits.push(rig.scheduler.limit());
+        assert_eq!(rig.server.waiting(), rig.scheduler.limit());
+    }
+    assert_eq!(limits, [4, 4, 4, 4, 6, 9, 14, 21, 32, 48, 64, 64]);
+    rig.complete();
+    for (i, read) in within(&reads).into_iter().enumerate() {
+        assert_eq!(read.unwrap(), pattern(size, i), "{i}");
+    }
+    let points = rig.scheduler.counts().total.points;
+    assert_eq!((points.throttled, points.retries), (8, 8));
+}
+
+/// Second part: bursts of reads with idle time between them do not take the
+/// limit to the ceiling. Twelve bursts of 40 reads 2 s apart, each answered
+/// within its interval: the first raises the limit to 12, the second brings
+/// no more and takes it back, and the next raise waits for five more bursts;
+/// the idle intervals between them count for nothing.
+#[test]
+fn bursts_do_not_ratchet_the_limit() {
+    let rig = Rig::with_http(&capped(SchedulerSettings::default()), Jitter::fixed([1.0]));
+    let paths = rig.objects(40, 1000);
+    let mut limits = Vec::new();
+    for _ in 0..12 {
+        for (i, read) in within(&rig.read_all(&paths)).into_iter().enumerate() {
+            assert_eq!(read.unwrap(), pattern(1000, i));
+        }
+        rig.clock.advance(2 * SECOND);
+        limits.push(rig.scheduler.limit());
+    }
+    assert_eq!(limits, [12, 8, 8, 8, 8, 8, 8, 12, 8, 8, 8, 8]);
+}
+
+/// Third part: on a slow link the limit is what the link can serve at twice
+/// the minimum rate (D33). It starts at 8 and the ceiling is 8; the link
+/// slows to 10 KiB/s and the next interval takes it to 5, to 3 at 7 KiB/s,
+/// to 1 when nothing arrives. The bodies in flight above it are not
+/// stopped, and no other request starts until they are done.
+#[test]
+fn a_slow_link_caps_the_limit() {
+    let settings = SchedulerSettings {
+        ceiling: 8,
+        ..SchedulerSettings::default()
+    };
+    let rig = Rig::with_http(&capped(settings), Jitter::fixed([1.0]));
+    rig.server.limit_rate();
+    let size = 64 * KIB;
+    let paths = rig.objects(20, size);
+    let reads = rig.read_all(&paths);
+    rig.settle();
+    let mut limits = Vec::new();
+    for kib in [40, 10, 7, 0] {
+        rig.grant(1 << 20, Some(kib << 10));
+        rig.advance(SECOND);
+        limits.push(rig.scheduler.limit());
+        assert_eq!(rig.server.waiting(), 8);
+    }
+    assert_eq!(limits, [8, 5, 3, 1]);
+    assert_eq!(rig.server.seen().len(), 8);
+    rig.complete();
+    assert!(within(&reads).iter().all(Result::is_ok));
+}
+
+/// The same on the system's clock with every place taken: a limit at the
+/// ceiling, all its workers waiting for a server that sends nothing, falls
+/// at the end of the interval with no other event, since one worker more
+/// than the ceiling watches the clock.
+#[test]
+fn a_stalled_link_caps_the_limit_at_the_ceiling() {
+    let settings = SchedulerSettings {
+        ceiling: 8,
+        interval: Duration::from_millis(50),
+        ..SchedulerSettings::default()
+    };
+    let rig = Rig::with_clock(&capped(settings), Jitter::fixed([1.0]), Clock::System);
+    rig.server.limit_rate();
+    let paths = rig.objects(20, 1000);
+    let reads = rig.read_all(&paths);
+    wait_for("eight requests at the server", || rig.server.waiting() == 8);
+    wait_for("the limit to fall", || rig.scheduler.limit() == 1);
+    assert_eq!(rig.server.seen().len(), 8);
+    rig.scheduler.cancel();
+    assert!(within(&reads).iter().all(Result::is_err));
 }
 
 /// At a limit of 1, one request is in flight; a throttling answer leaves
@@ -756,20 +875,26 @@ fn idle_workers_sleep_while_nothing_happens() {
     };
     let rig = Rig::with_clock(&http, Jitter::fixed([1.0]), Clock::System);
     let paths = rig.objects(12, 100);
-    // Eight requests at once start eight workers. Seven are throttled, wait
-    // an hour for their retry and leave a limit of 1; the last one stalls,
-    // and the four that came after wait for a place.
-    rig.server.faults("/o/0", [Fault::Stall]);
-    for path in &paths[1..8] {
-        rig.server.faults(path, [Fault::Status(503)]);
+    // Eight requests at once start eight workers and one that watches the
+    // clock. Seven are throttled, wait an hour for their retry and leave a
+    // limit of 4; the last one and the next three stall, and the last of all
+    // waits for a place.
+    for (i, path) in paths.iter().enumerate() {
+        let throttled = (1..8).contains(&i);
+        let fault = if throttled {
+            Fault::Status(503)
+        } else {
+            Fault::Stall
+        };
+        rig.server.faults(path, [fault]);
     }
     let reads = rig.read_all(&paths);
     let settled = || {
-        rig.scheduler.in_flight() == 1
+        rig.scheduler.in_flight() == 4
             && rig.scheduler.deadlines().len() == 7
-            && rig.scheduler.waiting() == 11
+            && rig.scheduler.waiting() == 8
     };
-    wait_for("one request in flight, seven retries waiting", settled);
+    wait_for("four requests in flight, seven retries waiting", settled);
     let before = rig.scheduler.shared.looks.load(Ordering::Relaxed);
     thread::sleep(Duration::from_millis(200));
     let looks = rig.scheduler.shared.looks.load(Ordering::Relaxed) - before;
@@ -777,6 +902,42 @@ fn idle_workers_sleep_while_nothing_happens() {
     assert!(looks <= 40, "idle workers looked {looks} times in 0.2 s");
     rig.scheduler.cancel();
     assert!(within(&reads).iter().all(Result::is_err));
+}
+
+/// The worker that watches the clock hands the watch over when it takes a
+/// request: with every idle worker but one given a request that stalls, a
+/// retry still starts when its wait ends, on the system's clock.
+#[test]
+fn the_watch_is_handed_over() {
+    let hour = Duration::from_secs(3600);
+    let http = HttpSettings {
+        read_timeout: hour,
+        headers_timeout: hour,
+        ..HttpSettings::default()
+    };
+    let rig = Rig::with_clock(&http, Jitter::fixed([1.0]), Clock::System);
+    // Five requests at once leave five idle workers or more.
+    let paths = rig.objects(5, 100);
+    rig.server.faults_any(vec![Fault::Hold(5); 5]);
+    assert!(within(&rig.read_all(&paths)).iter().all(Result::is_ok));
+    rig.server.put("/retried", pattern(100, 0));
+    rig.server.faults("/retried", [Fault::Status(500)]);
+    let source = rig.source("/retried");
+    let retried = background(move || source.read(0..10));
+    // Its first attempt is over; on a slow machine the second may be too.
+    wait_for("a retry waiting", || {
+        rig.server.seen().len() >= 6 && rig.scheduler.in_flight() == 0
+    });
+    let idle = rig.scheduler.shared.lock().idle;
+    assert!((5..=8).contains(&idle), "{idle}");
+    let stalled = rig.objects(idle - 1, 100);
+    for path in &stalled {
+        rig.server.faults(path, [Fault::Stall]);
+    }
+    let stalled = rig.read_all(&stalled);
+    assert_eq!(within(&retried).unwrap(), pattern(100, 0)[..10]);
+    rig.scheduler.cancel();
+    assert!(within(&stalled).iter().all(Result::is_err));
 }
 
 /// The point data that readers have not taken is bounded (IO-14): with a
@@ -870,9 +1031,9 @@ impl Candidate {
         let now = Instant::now();
         let min_rate = HttpSettings::default().min_body_rate;
         match self {
-            Self::A => Box::new(super::limit::Limit::new(settings, now)),
+            Self::A => Box::new(super::candidates::Grown::new(settings, now)),
             Self::D => Box::new(super::candidates::Grow::once(settings, min_rate, now)),
-            Self::E => Box::new(super::candidates::Probe::once(settings, min_rate, now)),
+            Self::E => Box::new(super::limit::Limit::new(settings, min_rate, now)),
         }
     }
 }
@@ -904,11 +1065,13 @@ fn scaled(candidate: Candidate) -> (TestServer, Arc<Scheduler>) {
 }
 
 /// The two probes of the review of pull request 12 on the real scheduler,
-/// for the rule of IO-6 (A) and candidates D and E (OQ-37), at scaled
-/// settings: eight throttling answers then a server that answers each of
+/// for the rule first specified (A), candidate D and the rule chosen (E,
+/// OQ-37), at scaled settings: eight throttling answers then a server that answers each of
 /// 1,200 reads in 2 ms, the limit printed at the end of each interval; and
 /// bursts of 40 reads 200 ms apart, the limit printed at each burst. An
-/// experiment on the wall clock: run with `--ignored --nocapture`.
+/// experiment on the wall clock; what the choice rests on is pinned on a clock
+/// of the test's own by `a_wave_of_throttling_answers_is_recovered_from` and
+/// `bursts_do_not_ratchet_the_limit`. Run with `--ignored --nocapture`.
 #[test]
 #[ignore = "an experiment on the system clock for OQ-37; prints what it sees"]
 fn the_probes_of_the_review_on_the_real_scheduler() {

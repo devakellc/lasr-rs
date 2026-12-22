@@ -114,9 +114,10 @@ pub(crate) struct Core<J> {
 }
 
 impl<J> Core<J> {
-    /// A scheduler whose run starts at `now`, with the limit of IO-6.
-    pub(crate) fn new(settings: &SchedulerSettings, now: Instant) -> Self {
-        Self::with_rule(settings, Box::new(Limit::new(settings, now)))
+    /// A scheduler whose run starts at `now`, with the limit of IO-6 for
+    /// bodies that are cut under `min_rate` bytes per second (D33).
+    pub(crate) fn new(settings: &SchedulerSettings, min_rate: u64, now: Instant) -> Self {
+        Self::with_rule(settings, Box::new(Limit::new(settings, min_rate, now)))
     }
 
     /// A scheduler whose limit `rule` sets.
@@ -182,7 +183,14 @@ impl<J> Core<J> {
             return None;
         }
         if self.in_flight >= self.limit.get() {
-            if !self.ready.is_empty() {
+            // A request held back by the bytes readers have not taken
+            // (IO-14), or dropped, does not wait for a place.
+            if !self.limit.has_waited()
+                && self
+                    .ready
+                    .values()
+                    .any(|job| gate(&job.data) == Gate::Start)
+            {
                 self.limit.waited();
             }
             return None;
@@ -258,7 +266,8 @@ impl<J> Core<J> {
     }
 
     /// The attempt of `job` ended at `now`. A throttling answer, a timeout
-    /// or a lost connection halves the limit (IO-6); a transient failure is
+    /// or a lost connection halves the limit, once in an interval (IO-6); a
+    /// transient failure is
     /// retried while retries are left (IO-9), after a wait whose jitter
     /// `jitter` draws, and only then.
     pub(crate) fn finished(
@@ -325,20 +334,29 @@ impl<J> Core<J> {
     }
 
     /// When something must happen without an event to start it: the end of
-    /// the first back-off, or, while requests wait for a place under a
-    /// limit that can still grow, the end of the interval of IO-6 open now.
+    /// the first back-off, or the end of the interval of IO-6 open now when
+    /// requests waited in it for a place, also at the ceiling, which a slow
+    /// link lowers.
     pub(crate) fn next_wake(&self) -> Option<Instant> {
         if self.cancelled {
             return None;
         }
         let retry = self.backoff_queue.keys().next().map(|(until, _)| *until);
-        let growth = (!self.ready.is_empty() && self.limit.get() < self.limit.ceiling())
+        let end = self
+            .limit
+            .has_waited()
             .then(|| self.limit.next_end())
             .flatten();
-        match (retry, growth) {
-            (Some(retry), Some(growth)) => Some(retry.min(growth)),
-            (retry, growth) => retry.or(growth),
+        match (retry, end) {
+            (Some(retry), Some(end)) => Some(retry.min(end)),
+            (retry, end) => retry.or(end),
         }
+    }
+
+    /// Tells the rule when the oldest body in flight started.
+    #[cfg(test)]
+    pub(crate) fn oldest_body(&mut self, start: Option<Instant>) {
+        self.limit.oldest_body(start);
     }
 
     /// The ends of the waits of the retries, in order.
@@ -408,7 +426,7 @@ mod tests {
     #[test]
     fn the_limit_bounds_the_requests_in_flight() {
         let start = Instant::now();
-        let mut core = Core::new(&SchedulerSettings::default(), start);
+        let mut core = Core::new(&SchedulerSettings::default(), 0, start);
         for i in 0..20 {
             core.submit(start, host(), ReadKind::Points, i);
         }
@@ -429,7 +447,7 @@ mod tests {
             initial_limit: 1,
             ..SchedulerSettings::default()
         };
-        let mut core = Core::new(&settings, start);
+        let mut core = Core::new(&settings, 0, start);
         core.submit(start, host(), ReadKind::Points, "a");
         core.submit(start, host(), ReadKind::Points, "b");
         let a = core.start(start, |_| Gate::Start).unwrap();
@@ -456,7 +474,7 @@ mod tests {
     #[test]
     fn the_last_retry() {
         let start = Instant::now();
-        let mut core = Core::new(&SchedulerSettings::default(), start);
+        let mut core = Core::new(&SchedulerSettings::default(), 0, start);
         core.submit(start, host(), ReadKind::Points, ());
         let mut now = start;
         let mut waits = Vec::new();
@@ -502,7 +520,7 @@ mod tests {
         ];
         for (failure, limit) in cases {
             let start = Instant::now();
-            let mut core = Core::new(&SchedulerSettings::default(), start);
+            let mut core = Core::new(&SchedulerSettings::default(), 0, start);
             core.submit(start, host(), ReadKind::Points, ());
             let job = core.start(start, |_| Gate::Start).unwrap();
             let _ = core.finished(start, job, Err(failure), || 1.0);
@@ -519,7 +537,7 @@ mod tests {
             initial_limit: 1,
             ..SchedulerSettings::default()
         };
-        let mut core = Core::new(&settings, start);
+        let mut core = Core::new(&settings, 0, start);
         let other: Arc<str> = Arc::from("other.example:80");
         core.submit(start, host(), ReadKind::Metadata, 0);
         core.submit(start, Arc::clone(&other), ReadKind::Points, 1);
@@ -551,7 +569,7 @@ mod tests {
     #[test]
     fn unwanted_requests_are_dropped() {
         let start = Instant::now();
-        let mut core = Core::new(&SchedulerSettings::default(), start);
+        let mut core = Core::new(&SchedulerSettings::default(), 0, start);
         for i in 0..4 {
             core.submit(start, host(), ReadKind::Points, i);
         }
@@ -570,7 +588,7 @@ mod tests {
     #[test]
     fn cancelling_stops_everything() {
         let start = Instant::now();
-        let mut core = Core::new(&SchedulerSettings::default(), start);
+        let mut core = Core::new(&SchedulerSettings::default(), 0, start);
         for i in 0..10 {
             core.submit(start, host(), ReadKind::Points, i);
         }
@@ -598,7 +616,7 @@ mod tests {
             initial_limit: 1,
             ..SchedulerSettings::default()
         };
-        let mut core = Core::new(&settings, start);
+        let mut core = Core::new(&settings, 0, start);
         for name in ["a", "b", "c", "d"] {
             core.submit(start, host(), ReadKind::Points, name);
         }
@@ -630,7 +648,7 @@ mod tests {
     #[test]
     fn a_held_job_keeps_its_place() {
         let start = Instant::now();
-        let mut core = Core::new(&SchedulerSettings::default(), start);
+        let mut core = Core::new(&SchedulerSettings::default(), 0, start);
         for i in 0..3 {
             core.submit(start, host(), ReadKind::Points, i);
         }
@@ -638,5 +656,40 @@ mod tests {
         assert_eq!(first.unwrap().data, 1);
         let next = core.start(start, |_| Gate::Start);
         assert_eq!(next.unwrap().data, 0);
+    }
+
+    /// What makes the end of an interval matter (IO-6): a request that waits
+    /// for a place, also at the ceiling, where a slow link must still lower
+    /// the limit; not one held back by the bytes readers have not taken
+    /// (IO-14), nor one to drop, which no place would help. The scheduler
+    /// wakes at the end of such an interval, and the bytes of the others are
+    /// no measure.
+    #[test]
+    fn only_requests_that_wait_for_a_place_make_an_interval_count() {
+        let start = Instant::now();
+        let settings = SchedulerSettings {
+            initial_limit: 4,
+            ceiling: 4,
+            ..SchedulerSettings::default()
+        };
+        for (gate, wake, limit) in [
+            (Gate::Start, Some(at(start, 1000)), 1),
+            (Gate::Hold, None, 4),
+            (Gate::Drop, None, 4),
+        ] {
+            let mut core = Core::new(&settings, 1024, start);
+            for i in 0..5 {
+                core.submit(start, host(), ReadKind::Points, i);
+            }
+            while core
+                .start(start, |i| if *i < 4 { Gate::Start } else { gate })
+                .is_some()
+            {}
+            assert_eq!((core.in_flight(), core.limit()), (4, 4));
+            assert_eq!(core.next_wake(), wake, "{gate:?}");
+            // Nothing arrived in it: a cap of 1, if it counts.
+            core.tick(at(start, 1000));
+            assert_eq!(core.limit(), limit, "{gate:?}");
+        }
     }
 }
