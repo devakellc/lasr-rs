@@ -3,8 +3,11 @@
 options, for the job `fuzz` of .github/workflows/nightly.yml (QR-8).
 
   targets.py list               the targets, a JSON list on one line
+  targets.py fetch <target>     put into fuzz/kept/<target> what the last run
+                                on `main` found (below), when there is one
   targets.py prepare <target>   fill fuzz/corpus/<target> with its seeds and
-                                print the libFuzzer options of the target
+                                the inputs of fuzz/kept/<target>, and print
+                                the libFuzzer options of the target
   targets.py check              every file of fuzz_targets/ is a target, and
                                 every target has its seeds and dictionary
                                 (continuous integration, without Rust)
@@ -19,6 +22,16 @@ second only when it has a dictionary:
 The seeds are the files the globs match that are at most MAX_LEN bytes, each
 copied under the SHA-1 of its bytes, as libFuzzer names the inputs it keeps:
 the fixtures, and those of fuzz/seeds/ (seeds.py), which must all fit.
+
+A run starts from what the last one found as well (OQ-55). The job makes the
+corpus of a run that passed smaller (`cargo fuzz cmin`: one input for each
+thing the corpus reaches) and uploads it as the artifact fuzz-corpus-<target>,
+kept 30 days. `fetch` takes the newest one of a run of the nightly workflow,
+started by hand or by a schedule, on the branch `main` of this repository: not
+one of a pull request or of another branch, which could plant inputs, nor of a
+fork. When there is none, when it has expired, or when GitHub does not answer,
+it says so and the run starts from the seeds alone. The seeds are always
+there: an input of the last run is added to them, never takes their place.
 
 libFuzzer gives no input more than MAX_LEN bytes (-max_len): four times the
 64 KiB that the reader of LAS files asks for at once, so that inputs reach
@@ -35,8 +48,10 @@ is out of proportion to an input is for the budgets of the bodies
 
 import hashlib
 import json
+import os
 import re
 import shutil
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -44,6 +59,8 @@ from pathlib import Path
 FUZZ = Path(__file__).resolve().parent
 ROOT = FUZZ.parent
 MADE = FUZZ / "seeds"
+KEPT = FUZZ / "kept"
+WORKFLOW = ".github/workflows/nightly.yml"
 MAX_LEN = 256 << 10
 TIMEOUT = 10
 MALLOC_LIMIT_MB = 256
@@ -138,18 +155,92 @@ def summary(target: str) -> str:
             + (f", {path.relative_to(ROOT)}" if path else ", no dictionary"))
 
 
-def prepare(target: str) -> list:
-    """Fills fuzz/corpus/<target> with the seeds; returns the options."""
+def known(target: str) -> None:
     if target not in targets():
         sys.exit(f"{target}: not a target of fuzz/Cargo.toml")
+
+
+def github(path: str) -> dict:
+    """What the API of GitHub answers to a GET of this path."""
+    out = subprocess.run(["gh", "api", "--method", "GET", path], check=True,
+                         capture_output=True, text=True).stdout
+    return json.loads(out)
+
+
+def last_corpus(target: str, repository: str) -> tuple | None:
+    """The run and the date of the newest corpus to start from, or none."""
+    name = f"fuzz-corpus-{target}"
+    listed = github(f"repos/{repository}/actions/artifacts"
+                    f"?name={name}&per_page=100")["artifacts"]
+    for artifact in sorted(listed, key=lambda a: a["created_at"],
+                           reverse=True):
+        made_by = artifact["workflow_run"]
+        if (artifact["name"] != name or artifact["expired"]
+                or made_by["head_branch"] != "main"
+                or made_by["head_repository_id"] != made_by["repository_id"]):
+            continue
+        # The branch is the name that the artifact gives; which workflow made
+        # it, and what started that, only the run says.
+        run = github(f"repos/{repository}/actions/runs/{made_by['id']}")
+        if (run["path"].split("@")[0] == WORKFLOW
+                and run["event"] in ("workflow_dispatch", "schedule")):
+            return made_by["id"], artifact["created_at"]
+    return None
+
+
+def fetch(target: str) -> None:
+    """Fills fuzz/kept/<target> with what the last run on main found. Never
+    fails for want of it: a warning of the job says why there is none."""
+    known(target)
+    kept = KEPT / target
+    if kept.exists():
+        shutil.rmtree(kept)
+    repository = os.environ["GITHUB_REPOSITORY"]
+    try:
+        last = last_corpus(target, repository)
+        if last is None:
+            print(f"{target}: no corpus of an earlier run on main; the run "
+                  "starts from the seeds alone")
+            return
+        run, date = last
+        subprocess.run(["gh", "run", "download", str(run), "--repo",
+                        repository, "--name", f"fuzz-corpus-{target}",
+                        "--dir", str(kept)], check=True, capture_output=True,
+                       text=True)
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError,
+            TypeError) as e:
+        if kept.exists():
+            shutil.rmtree(kept)
+        why = getattr(e, "stderr", None) or repr(e)
+        print(f"::warning::{target}: the corpus of the last run was not "
+              f"fetched, the run starts from the seeds alone: "
+              f"{' '.join(why.split())}")
+        return
+    print(f"{target}: {len(inputs(target))} inputs of run {run} on main, "
+          f"{date}")
+
+
+def inputs(target: str) -> list:
+    """The inputs of fuzz/kept/<target> that are not too long."""
+    return [p for p in sorted((KEPT / target).glob("*"))
+            if p.is_file() and not p.is_symlink()
+            and p.stat().st_size <= MAX_LEN]
+
+
+def prepare(target: str) -> list:
+    """Fills fuzz/corpus/<target> with the seeds and the inputs kept; returns
+    the options."""
+    known(target)
     corpus = FUZZ / "corpus" / target
     if corpus.exists():
         shutil.rmtree(corpus)
     corpus.mkdir(parents=True)
-    for path in seeds(target)[0]:
+    kept = inputs(target)
+    for path in seeds(target)[0] + kept:
         data = path.read_bytes()
         (corpus / hashlib.sha1(data).hexdigest()).write_bytes(data)
-    print(summary(target), file=sys.stderr)
+    print(f"{summary(target)}, and {len(kept)} inputs of the last run",
+          file=sys.stderr)
     return options(target)
 
 
@@ -167,6 +258,8 @@ def check() -> None:
 def main() -> int:
     if sys.argv[1:] == ["list"]:
         print(json.dumps(targets()))
+    elif len(sys.argv) == 3 and sys.argv[1] == "fetch":
+        fetch(sys.argv[2])
     elif len(sys.argv) == 3 and sys.argv[1] == "prepare":
         print(" ".join(prepare(sys.argv[2])))
     elif sys.argv[1:] == ["check"]:

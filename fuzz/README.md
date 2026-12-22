@@ -24,7 +24,13 @@ cargo +nightly fuzz run --debug-assertions las_open -- \
   -max_total_time=300 $(python3 fuzz/targets.py prepare las_open)
 ```
 
-`prepare` empties `fuzz/corpus/<target>` and fills it with the seeds.
+`prepare` empties `fuzz/corpus/<target>` and fills it with the seeds and with
+the files of `fuzz/kept/<target>`, if there are any. The nightly job puts there
+what the last run on `main` found; to do the same by hand:
+
+```sh
+gh run download <run> --name fuzz-corpus-las_open --dir fuzz/kept/las_open
+```
 
 ## Run a finding again
 
