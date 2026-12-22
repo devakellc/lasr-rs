@@ -474,6 +474,41 @@ fn extended_records_that_are_not_there_are_an_error() {
     );
 }
 
+/// What is tolerated in an extended record is told once: by the catalog, when
+/// it looks for the CRS there, or when the records are listed for `info`
+/// alone, the CRS being in an ordinary record. The file is longer than the
+/// first read, which else lists them as it opens the file.
+#[test]
+fn a_warning_of_an_extended_record_is_given_once() {
+    for fixture in ["synthetic/crs/none.las", "synthetic/crs/wkt_vlr.las"] {
+        let dir = Scratch::new();
+        dir.changed(fixture, "a.las", |bytes| {
+            let end = bytes.len() as u64;
+            bytes[235..243].copy_from_slice(&end.to_le_bytes());
+            bytes[243..247].copy_from_slice(&1u32.to_le_bytes());
+            // A GeoTIFF key directory that counts 3 keys and holds 1.
+            let keys = [1u16, 1, 0, 3, 3072, 0, 1, 26917];
+            bytes.extend([0; 2]);
+            bytes.extend(b"LASF_Projection\0");
+            bytes.extend(34735u16.to_le_bytes());
+            bytes.extend((2 * keys.len() as u64).to_le_bytes());
+            bytes.extend([0; 32]);
+            bytes.extend(keys.iter().flat_map(|k| k.to_le_bytes()));
+            bytes.resize(bytes.len() + (70 << 10), 0);
+        });
+        let output = lasr(&dir.0, &["info", "a.las"]);
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains("LASF_Projection 34735, 16 bytes"), "{text}");
+        assert!(text.contains("  epsg         26917\n"), "{text}");
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap(),
+            "warning: a.las: the GeoTIFF key directory counts 3 keys and holds 1; the 1 are \
+             read\n",
+            "{fixture}"
+        );
+    }
+}
+
 /// What a VPC declares stands, and the files give the rest (CL-4, IO-47).
 #[test]
 fn the_files_of_a_vpc_are_opened_for_what_it_leaves_out() {
