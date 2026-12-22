@@ -34,6 +34,7 @@ fn pattern(length: usize, seed: usize) -> Vec<u8> {
 }
 
 /// Waits until `condition` holds; fails the test after a minute.
+#[track_caller]
 fn wait_for(what: &str, condition: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(60);
     while !condition() {
@@ -55,6 +56,9 @@ fn background<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> m
     receiver
 }
 
+/// What `receiver` gives; fails the test after a minute, at the caller's
+/// line, which says which of its reads did not end.
+#[track_caller]
 fn within<T>(receiver: &mpsc::Receiver<T>) -> T {
     receiver
         .recv_timeout(Duration::from_secs(60))
