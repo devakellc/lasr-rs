@@ -132,6 +132,9 @@ a default that a later step must confirm with evidence; the step is named.
 | D72 | A VPC feature that counts 0 points | Its file is opened when the catalog is built, and the feature is left out, with the warning of IO-44, only when the header counts 0 too. The owner was told that lasR keeps such a feature and reads the points its file has, that the count may be stale, and that PDAL writes an empty file with a box of zeros, which would stretch the catalog to the origin. Answers OQ-52 with option (c) | User, 2026-12-22 |
 | D73 | One file reached twice | The run is refused with an error that gives both names, whatever they are: a directory and a file in it, a relative and an absolute path, a link (IO-43, V106). The owner was told that lasR reads the file twice, every point counting double, and that two spellings of one file gave 452 points for a file of 113. The author recommended to read twice with a warning, the reviewer to refuse, since double points corrupt counts and densities and are hardly ever wanted | User, 2026-12-22 |
 | D75 | A WKT longer than GDAL reads | A WKT of more than 100,000 bytes is kept as text and not parsed, with a warning: the CRS has its text and no code, kind or unit, as one that cannot be parsed (DM-36), and a writer gets the text back (IO-26). The rule holds for every WKT that is read: a record of a LAS file, the `srs` of an EPT dataset, a VPC. A hostile WKT costs the parser about 62 times its text, and in an extended record it has no limit of length: 1 GB of WKT would ask for about 60 GB. The alternatives were to refuse the file and to leave it as it was. The owner first set 65,535 bytes, what an ordinary record can hold. The work then showed that GDAL, and so lasR, reads the codes of a WKT of up to 100,000 bytes and keeps a longer one as text; the owner took that limit the same day, so that the codes are those of lasR at every length. A hostile WKT then costs about 6 MB instead of 4, and no real WKT, which takes a few kilobytes, is known between the two sizes. Answers OQ-56 with option (b) | User, 2026-12-22 |
+| D96 | A metadata service that a variable names | When `AWS_EC2_METADATA_SERVICE_ENDPOINT` is set and nothing there gives a token, the source is set up and does not work (D50): an error, which names the two ways out, `AWS_NO_SIGN_REQUEST=YES` for public buckets and `AWS_EC2_METADATA_DISABLED=true`. `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE`, which only chooses IPv4 or IPv6, does not set the source up. The owner was told that the AWS command line, run by the reviewer of P1-6 with the variable naming a server that answers 404 and then a port where nothing listens, sends no request to S3 and ends with "Unable to locate credentials", and the view of the implementer, that the variable only says where a service would be. Answers OQ-65 with option (b) | User, 2026-12-22 |
+| D97 | The S3 server of the interoperability job | Silo (`pgsty/silo`), the maintained fork of MinIO, pinned by digest in one variable of the job. The plan named MinIO, whose repository is archived and whose image is gone from Docker Hub (both checked on 2026-12-22). The owner was told that none of the candidates had been run, and chose among the fork, the frozen `bitnamilegacy/minio`, `versity/versitygw`, and the fork and the gateway both; RustFS (young) and MinIO built from its archived source in every run (slow) were named as not offered. Answers OQ-66 with option (a) | User, 2026-12-22 |
+| D98 | A region that is set and is not the bucket's | The region that the bucket reports wins, for that bucket, with one warning that names both, at AWS S3 itself only and never at a custom endpoint, where the region that is set holds and a refusal for it is an error. The owner was told that S3 refuses such a request and reports the bucket's region, and that GDAL, and so lasR, follows the report and reads the bucket. Answers OQ-67 with option (b) | User, 2026-12-22 |
 | D100 | Where the code of `lasr info` is | In `lasr-engine` (`lasr_engine::info`), which makes the text and the JSON; `lasr-cli` parses the command line, prints and gives the exit status. Section 3 did not say. The owner was told that `lasr-cli` may depend on `lasr-engine` alone (AR-1); QR-12 gives it no JSON either | User, 2026-12-22 |
 | D101 | Exit status of `lasr info` when a source cannot be read | 1; 2 is kept for mistakes in the command line itself, so that a script can tell its own mistake from a bad file (CL-1). The owner was told that CL-1, read literally, gave 2. `lasr run` gives 2 for the same missing file, a refusal at plan time (EN-10). Answers OQ-69 with option (a) | User, 2026-12-22 |
 | D102 | Stream of the text of `lasr info` and `lasr version` | Standard output, so that `lasr info x \| less` works; the first sentence of CL-2, by which only JSON went there, is reworded. Answers OQ-70 with option (a) | User, 2026-12-22 |
@@ -638,7 +641,9 @@ Version 1 carries the CRS and never transforms coordinates (D4).
 - **IO-1.** All readers work on a byte source: an object that answers "read
   this range". Its length is learned from the first ranged answer
   (`Content-Range`), never from a separate request. A later answer that gives
-  another length is a final error: the object changed while it was read. An
+  another length is a final error: the object changed while it was read. So is
+  an answer to a range that gives no length, and fewer bytes than the range has
+  within the length that is known: no range comes back short in silence. An
   answer whose end only the end of the connection marks gives no length
   (IO-15). Local files, HTTP objects and S3 objects are byte sources. Readers
   never assume a file system.
@@ -800,23 +805,26 @@ of tiles, 487 of the 1,592 tiles having more than one request
   started and take none of its time. That is 3 h 13 min for 8 MiB.
   Each redirect followed (IO-15) adds at most 80 s and 22 min for its page,
   and each retry (IO-9) as much as the attempt.
-- **IO-9.** A failed request is retried up to 5 times with exponential
-  back-off and jitter when the failure is transient: connection errors,
-  timeouts, HTTP 408, 429, 500, 502, 503, 504. Retry k, counted from 0, waits
-  `0.2 s × 2^k × u`, with `u` drawn uniformly in [0.5, 1.5], and at most
-  20 s. Other failures are final. The transient connection errors are: a name
-  that does not resolve, a connection refused or a host that cannot be
-  reached, a connection reset or ended before the answer was complete, and a
-  proxy that closes the connection without answering or answers 500, 502,
-  503 or 504 to `CONNECT`. Final failures include TLS and certificate errors,
-  a proxy's 4xx to `CONNECT` (407 asking for credentials), an answer that
-  breaks IO-15 and an object whose length changed (IO-1). The final error
-  names the URL (IO-4), the byte range asked of the server, the attempts
-  made and the last cause. A request that waits out its back-off holds no
-  place under the limit of IO-6; once its wait is over it goes before the
-  requests queued after it. The retry count, the first wait and the
-  longest are settings; with the defaults no wait passes 4.8 s (retry 4,
-  `u` = 1.5), and the bound of 20 s concerns other settings.
+- **IO-9.** A failed request is retried up to 5 times with exponential back-off
+  and jitter when the failure is transient: connection errors, timeouts, HTTP
+  408, 429, 500, 502, 503, 504. Retry k, counted from 0, waits `0.2 s × 2^k ×
+  u`, with `u` drawn uniformly in [0.5, 1.5], and at most 20 s. Other failures
+  are final. The transient connection errors are: a name that does not resolve,
+  a connection refused or a host that cannot be reached, a connection reset or
+  ended before the answer was complete, and a proxy that closes the connection
+  without answering or answers 500, 502, 503 or 504 to `CONNECT`. Final
+  failures include TLS and certificate errors, a proxy's 4xx to `CONNECT` (407
+  asking for credentials), an answer that breaks IO-15 and an object whose
+  length changed (IO-1). The final error names the URL (IO-4), the byte range
+  asked of the server, the attempts made and the last cause. A request that
+  waits out its back-off holds no place under the limit of IO-6; once its wait
+  is over it goes before the requests queued after it. A credential endpoint
+  that fails (IO-19) is not retried here: it had attempts of its own, and its
+  error is kept for 30 s, longer than the five waits together, so that a retry
+  would meet it again. Each read that needs the credentials ends with that
+  error, and no request is sent. The retry count, the first wait and the
+  longest are settings; with the defaults no wait passes 4.8 s (retry 4, `u` =
+  1.5), and the bound of 20 s concerns other settings.
 - **IO-10.** Ranges of the same object are merged into one request when the
   gap between them is at most 64 KiB and the merged request is at most 8 MiB.
   The ranges a reader hands over at once are taken in the order of their
@@ -911,7 +919,7 @@ of tiles, 487 of the 1,592 tiles having more than one request
   (neither `Content-Length` nor chunks) is taken, since HTTP cannot tell it
   from a cut connection, but it gives no length (IO-1). Redirects (301, 302,
   303, 307, 308) are followed for plain URLs, at most 10, and never for
-  signed S3 requests. The `Location` is resolved against the URL of the
+  S3 requests. The `Location` is resolved against the URL of the
   request as RFC 3986 section 5.2 says, dot segments removed, and read by
   that RFC alone: an `@` after its host is part of its path or query string,
   which the rule of IO-2 for a URL a user gives would refuse; the redirected
@@ -935,6 +943,15 @@ of tiles, 487 of the 1,592 tiles having more than one request
   a setting for them.
   Answers of any size are accepted: the HTTP client's default body limit
   does not apply.
+  When S3 refuses a request, up to 64 KiB of the body are read, chunked as S3
+  sends it, to learn why: the code, the region of the bucket, the size of the
+  object. A message names the code when it is one of a list that lasr-rs knows,
+  and nothing else of the body, in which S3 may send back the session token. A
+  416 of S3 says that the range starts at or after the end by its code
+  `InvalidRange`, without `Content-Range`: it gives no bytes, and the length
+  when the body holds it. When the body does not, it is taken only while no
+  length is known, or for a range that starts at or after the length; for any
+  other it is the final error of IO-1.
 - **IO-16.** Proxies come from the environment: `HTTPS_PROXY` for `https`
   URLs, `HTTP_PROXY` for `http` URLs, and `ALL_PROXY` for both when the
   variable of the scheme is absent. Lower-case names (`https_proxy`,
@@ -969,6 +986,10 @@ of tiles, 487 of the 1,592 tiles having more than one request
   gave; a missing hierarchy page other than the root with its key and a null
   point count, since its parent holds only −1 for it. A missing root page is
   always an error. lasR always warns and continues (section 12, V14; D15).
+  S3 answers 403 for a missing key when the caller may not list the bucket:
+  the unit cannot be read, whichever it is, and the same rule holds. A bucket
+  that does not exist (`NoSuchBucket`) is a wrong location, not a missing
+  unit.
   The scheduler gives each read of a batch its own bytes or its own error,
   after the retries, and goes on with the others; the reader decides, and
   cancels the run when the unit fails it.
@@ -1033,6 +1054,8 @@ proxy; and URLs with their query string at the trace level of its logs
      requests together, one attempt, no proxy. When it gets no token there is
      no service, and when the service answers the list of roles with a 404 or
      nothing the instance has no role: either is remembered for the run.
+     A service that `AWS_EC2_METADATA_SERVICE_ENDPOINT` names must give a
+     token: when it does not, that is an error, as below (D96).
      The service is at the address that
      `AWS_EC2_METADATA_SERVICE_ENDPOINT` or
      `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` gives.
@@ -1061,8 +1084,19 @@ proxy; and URLs with their query string at the trace level of its logs
   thread; until the last minute the others go on with those at hand. After a
   failure the next attempt is made 30 s later, and the failure is an error
   once the credentials have expired. Credentials that an endpoint gives after
-  they have expired are an error too. What an endpoint sends is read up to
-  64 KiB, and a shared file up to 1 MiB; a file that is not a regular one,
+  they have expired are an error too. When S3 refuses the credentials of a
+  request (`ExpiredToken`, `InvalidToken`, `InvalidTokenId`,
+  `TokenRefreshRequired`), their endpoint is asked for others if they are still
+  the ones at hand, also when it gave them a moment ago, and the request is
+  signed again, once, with what it gives. However many requests S3 refuses, it
+  is asked for that reason once in 30 s. Until these are over, the credentials
+  it gave last are used on: the read that S3 refuses fails, with what S3 said,
+  and one of a bucket that takes them does not. When the endpoint fails instead
+  of giving any, its failure is the error of every read for the 30 s. The
+  environment and the shared files have no others, and the read fails. When the
+  clock of the machine is more than 15 minutes off, S3 refuses every signature,
+  and the message says that it is the clock. What an endpoint sends is read up
+  to 64 KiB, and a shared file up to 1 MiB; a file that is not a regular one,
   which could make a read wait, is not read, but for the null device.
 
   No message shows what a variable, a shared file or an endpoint holds, the
@@ -1084,32 +1118,37 @@ proxy; and URLs with their query string at the trace level of its logs
   AWS SDKs would use them; `AWS_ROLE_ARN` alone, which does nothing for them,
   only when nothing else gives credentials.
 - **IO-21.** The region is `AWS_REGION`, else `AWS_DEFAULT_REGION`, else the
-  region of the profile, else the one the bucket reports
-  (`x-amz-bucket-region`). Before it is known, and for a store that needs none,
-  requests are signed for `us-east-1`; the region `aws-global` says that it is
-  not known. The endpoint is `AWS_ENDPOINT_URL_S3`, else `AWS_ENDPOINT_URL`,
-  both ignored when `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS` is true, else GDAL's
-  `AWS_S3_ENDPOINT` (a host and port, with `AWS_HTTPS` and
-  `AWS_VIRTUAL_HOSTING`, which both default to true, as in GDAL: "Defaults to
-  `YES`" and "Defaults to `TRUE`", GDAL documentation, virtual file systems,
-  `/vsis3/`; or a URL, whose scheme goes before `AWS_HTTPS`, as in GDAL 3.11).
-  Without a variable, it is the one of the profile (D52): the `endpoint_url`
-  for `s3` in the section that its `services` names, which must exist, else its
-  own `endpoint_url`, unless `ignore_configured_endpoint_urls` is true in the
-  profile and the variable of that name is not set. A bucket is named as the
-  origin of the endpoint does it (D53): in the name of the host for
-  `AWS_S3_ENDPOINT` and for S3 itself, in the path for the two variables of AWS
-  and the profile; `AWS_VIRTUAL_HOSTING` goes before both. A bucket name with
-  dots, and an endpoint that is an IP address, always use the path.
-  `AWS_REQUEST_PAYER=requester` adds the requester-pays header. The variables
-  that are yes or no take `YES`, `TRUE`, `ON`, `1` and `NO`, `FALSE`, `OFF`,
-  `0` in any case; anything else is an error. What S3 itself has and lasr-rs
-  does not know is refused by name, until an endpoint is given: FIPS and
-  dual-stack endpoints (`AWS_USE_FIPS_ENDPOINT`, `AWS_USE_DUALSTACK_ENDPOINT`
-  and the settings of the profile), the regions whose hosts are neither in
-  `amazonaws.com` nor, for China, in `amazonaws.com.cn` (`eusc-*`, `us-iso*`,
-  `eu-iso*`), and directory buckets (S3 Express One Zone), which take another
-  signature.
+  region of the profile, else the one the bucket reports when it refuses a
+  request with 301, 307 or 400 (`x-amz-bucket-region`, else `Region` in the
+  body): the request is sent again, signed for it and at S3 itself to the host
+  of that region, and so is every later one for the bucket. A region that is
+  given and is not the bucket's gives way to it at S3 itself, for that bucket,
+  with one warning that names both; at a custom endpoint it holds, and the
+  refusal is an error that names the other (D98). Before it is known, and for a
+  store that needs none, requests are signed for `us-east-1`; the region
+  `aws-global` says that it is not known. The endpoint is
+  `AWS_ENDPOINT_URL_S3`, else `AWS_ENDPOINT_URL`, both ignored when
+  `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS` is true, else GDAL's `AWS_S3_ENDPOINT`
+  (a host and port, with `AWS_HTTPS` and `AWS_VIRTUAL_HOSTING`, which both
+  default to true, as in GDAL: "Defaults to `YES`" and "Defaults to `TRUE`",
+  GDAL documentation, virtual file systems, `/vsis3/`; or a URL, whose scheme
+  goes before `AWS_HTTPS`, as in GDAL 3.11). Without a variable, it is the one
+  of the profile (D52): the `endpoint_url` for `s3` in the section that its
+  `services` names, which must exist, else its own `endpoint_url`, unless
+  `ignore_configured_endpoint_urls` is true in the profile and the variable of
+  that name is not set. A bucket is named as the origin of the endpoint does it
+  (D53): in the name of the host for `AWS_S3_ENDPOINT` and for S3 itself, in
+  the path for the two variables of AWS and the profile; `AWS_VIRTUAL_HOSTING`
+  goes before both. A bucket name with dots, and an endpoint that is an IP
+  address, always use the path. `AWS_REQUEST_PAYER=requester` adds the
+  requester-pays header. The variables that are yes or no take `YES`, `TRUE`,
+  `ON`, `1` and `NO`, `FALSE`, `OFF`, `0` in any case; anything else is an
+  error. What S3 itself has and lasr-rs does not know is refused by name, until
+  an endpoint is given: FIPS and dual-stack endpoints (`AWS_USE_FIPS_ENDPOINT`,
+  `AWS_USE_DUALSTACK_ENDPOINT` and the settings of the profile), the regions
+  whose hosts are neither in `amazonaws.com` nor, for China, in
+  `amazonaws.com.cn` (`eusc-*`, `us-iso*`, `eu-iso*`), and directory buckets
+  (S3 Express One Zone), which take another signature.
 
 ### 5.4 LAS
 
@@ -2634,16 +2673,17 @@ v0.23 did not change how lasR reads EPT tiles.
 
 - **QR-8.** Parsers of external data (LAS headers and records, chunk tables,
   LAX, COPC hierarchy, EPT JSON, VPC, TIFF, pipeline JSON, filter and metric
-  strings, the shared files and the credential JSON of AWS) are fuzzed. A
-  crash or a hang found by fuzzing is a bug of the highest priority, and so is
-  an allocation out of proportion to the input. A parser gets its fuzz target
-  in `fuzz/` with the work package that adds it: the LAS reader has `las_open`
-  and `las_read`, the LAZ reader `laz_read`, the parser of virtual point
-  clouds `vpc_parse`, S3 access `s3_shared_file` and `s3_credentials`, the WKT
-  parser and the rule for GeoTIFF keys (DM-36) `crs`, and the `.lax` index
-  `lax`. The nightly job runs them with libFuzzer; the body of a target is a
-  function that uses only the public interface of its crate and that the tests
-  of that crate also run on stable, over mutations of the fixtures.
+  strings, the shared files and the credential JSON of AWS, the errors of S3)
+  are fuzzed. A crash or a hang found by fuzzing is a bug of the highest
+  priority, and so is an allocation out of proportion to the input. A parser
+  gets its fuzz target in `fuzz/` with the work package that adds it: the LAS
+  reader has `las_open` and `las_read`, the LAZ reader `laz_read`, the parser
+  of virtual point clouds `vpc_parse`, S3 access `s3_shared_file`,
+  `s3_credentials` and `s3_refusal`, the WKT parser and the rule for GeoTIFF
+  keys (DM-36) `crs`, and the `.lax` index `lax`. The nightly job runs them
+  with libFuzzer; the body of a target is a function that uses only the public
+  interface of its crate and that the tests of that crate also run on stable,
+  over mutations of the fixtures.
   The targets check the memory of each call of the product (D45): the sum of
   the sizes of the blocks allocated by Rust code and not yet freed, at its
   highest during the call, less what it was when the call started, a block
@@ -2697,8 +2737,9 @@ v0.23 did not change how lasR reads EPT tiles.
     formats 6 to 10, once for each scanner channel.
 
   A call that reads a shared file of AWS or the JSON of a credential endpoint
-  may hold 64 KiB plus 160 `n`, and one that prints what was read, or an
-  error, 16 KiB whatever the input.
+  may hold 64 KiB plus 160 `n`, and one that prints what was read, or an error,
+  16 KiB whatever the input. Reading why S3 refuses a request may hold 1 KiB,
+  whatever the input: only the name of a region is kept.
 
   An input is at most 256 KiB long, four times what the reader asks for at once,
   and 512 KiB for the LAZ reader: a chunk table longer than the 64 KiB it asks
@@ -2882,7 +2923,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V76 | A LAZ file of formats 4 and 5 whose WAVEPACKET13 item is of version 2 is refused: "WAVEPACKET13 has version > 1" (run in the reference image on a copy of `tests/golden/laz/made/laszip-chunk30/formats_las1.3_pdrf5.laz` relabelled 2) | Read as version 1, which it is (IO-29, D47; `laz_limits.rs`, `wave_packets_that_the_laz_crate_labels_version_2_are_read`; `laszip` gives back the records of the source from copies of `tests/data/laz-crate` relabelled 1) | The encoder of `laz` writes this label, so files that programs built on it wrote exist, and their values are read exactly |
 | V77 | A LAZ file whose points carry any number of extra bytes, up to the 65,535 bytes of a record, is read (LASzip checks no limit, `LASzip::check` in `laszip.cpp`; `laszip` wrote and read files of 60,000 in the review) | Refused when it is opened above 4,096 extra bytes (IO-29, D48; `laz_limits.rs`, `more_than_4096_extra_bytes_of_a_laz_file_are_refused`); an uncompressed file has no such limit | The decoder holds models for each extra byte on each thread: a file of 4.8 MB took 8.8 GB on 16 threads |
 | V80 | GDAL, through which lasR reads S3, takes `AWS_DEFAULT_REGION` before `AWS_REGION`, `AWS_DEFAULT_PROFILE` before `AWS_PROFILE`, and `AWS_CONTAINER_CREDENTIALS_FULL_URI` before the relative one (`port/cpl_aws.cpp` of GDAL 3.8.4, the version of the reference image, and of 3.12.0; for V81 to V84 both versions too, unless one is named) | The other way round (IO-19, IO-21) | The order AWS documents, and that of its command line |
-| V81 | Without a region, GDAL signs for `us-east-1` at the endpoint of that region; refused, it goes on with the region or the endpoint that the error of S3 names, whether or not a region was set | The region that the bucket reports in `x-amz-bucket-region`, when none is set (IO-21) | One rule, from a header instead of the text of an error; what a region that was set and is wrong does is settled in part 2 of P1-6 |
+| V81 | Without a region, GDAL signs for `us-east-1` at the endpoint of that region; refused, it goes on with the region or the endpoint that the error of S3 names, whether or not a region was set, at any endpoint and without a word | The region that the bucket reports, in `x-amz-bucket-region` or in the body of the refusal, is followed too (IO-21), with a warning when another one is set, and at a custom endpoint only when none is set (D98). An endpoint that an error names is never followed | The buckets that lasR reads are read, and the user learns that the region is set wrong; at another store the setting is the user's; signed requests go to S3's own hosts and to those that the user names |
 | V82 | GDAL takes roles and web identity tokens; 3.12.0 also takes single sign-on and `credential_process`, which 3.8.4 passes over; GDAL asks version 1 of the EC2 metadata service when version 2 does not answer, reads its own `CPL_AWS_*` options, and does not read `AWS_SHARED_CREDENTIALS_FILE`; 3.8.4 does not know the token of the container endpoint, so that EKS Pod Identity does not work with it | Roles and web identity are refused by name, a role also where GDAL would use the static keys of its profile; single sign-on and `credential_process` are refused without keys and passed over with a warning beside them (IO-20, D51, OQ-11); version 2 only; no `CPL_AWS_*` option is read; the token and `AWS_SHARED_CREDENTIALS_FILE` are | Out of scope for version 1; version 1 of the service has no protection against forged requests |
 | V83 | GDAL ignores `AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_S3`, `AWS_EC2_METADATA_DISABLED` and the endpoint of a profile, whose keys it then sends to AWS, and applies `AWS_HTTPS=NO` to S3 itself; `AWS_S3_ENDPOINT` takes a URL from 3.11 on, not in 3.8.4 | The variables and the endpoint of the profile (D52) are read, and a URL is taken; `AWS_HTTPS=NO` holds for `AWS_S3_ENDPOINT` alone, which includes `s3.amazonaws.com` given there (IO-19, IO-21) | The settings of the AWS tools; requests signed with the keys of another store do not go to AWS; a session token does not cross the network in the clear because a variable meant for another store is left |
 | V84 | GDAL takes any word other than `NO`, `FALSE`, `OFF` and `0` for yes, reads on when a shared file is damaged, goes on to the next source when a profile or a file that is named is missing or when a key stands alone, but for a secret alone in the environment, and with `AWS_VIRTUAL_HOSTING=TRUE` puts a bucket name with dots in the host | Errors that name the variable, the file or the profile (D50, IO-21); such a bucket is always in the path | No certificate of S3 matches a host name with the dots of a bucket |
@@ -2977,7 +3018,9 @@ they stay cheap:
 | OQ-54 | The `href` of a VPC as a URI. STAC says that an `href` is a URI, so that a space is `%20` and an absolute path may be a `file://` URL; lasR writes and reads plain paths, and leaves out silently the tile of either URI form (V105). Options: (a) as built in P1-9: plain paths and the locations of IO-2; a percent-encoded name is a file that is not found, and a `file://` URL is refused, both errors that name it; (b) a local `href` that is not found as written is looked for again with its percent-encoding decoded, and `file://` followed by an absolute path is that path. Recommendation: (a) until such a VPC is met: nothing is lost silently, and (b) makes two names for one file | When such a VPC is met |
 | OQ-55 | How a fuzz run starts from the inputs that the last run found. The nightly workflow runs only when started by hand. Its job uploads what it found as artifacts, about 5 to 7 MB a target, kept 30 days, but an artifact of another run can only be downloaded with the permission `actions: read`, and the workflow has `contents: read` alone. Options: (a) give the job `fuzz` that permission, to read and not to write, and let it download the corpus of the last run on `main` and make it smaller (`cargo fuzz cmin`): about a minute more per target and run, nothing between runs, and a run more than 30 days after the last one starts from the seeds; (b) a cache of GitHub: no permission, no cost, but it is dropped after 7 days without use, the default, so that a run started by hand would often find none; the settings of the repository can lengthen that, for a private one with a payment method or a paid plan up to 365 days, and it shares 10 GB with the other caches, which push it out when they are full; (c) that cache and a weekly schedule: about 7 minutes of runner time per target at 300 s, 21 a week for the three targets and more with each target added; (d) the smaller corpora committed to the repository by hand: no permission and no runner time, some megabytes that grow the repository each time. Answered on 2026-12-22: (a). The job `fuzz` alone has the permission, and a run that passes leaves its corpus, made smaller, for the next one; only a run of the nightly workflow on `main` is started from (`fuzz/targets.py`) | Answered |
 | OQ-56 | The length up to which a WKT is parsed. D75 first set 65,535 bytes, what an ordinary record holds, before it was known that lasR, through GDAL, reads up to 100,000 bytes and keeps a longer WKT without its codes, as D75 does. Options: (a) 65,535 bytes; (b) 100,000 bytes: the codes are those of lasR at every length, and a hostile WKT costs about 6 MB instead of 4. No real WKT is known to lie between the two. Answered on 2026-12-22 (D75): (b) | Answered |
-| OQ-65 | `AWS_EC2_METADATA_SERVICE_ENDPOINT` set, and nothing at that address gives a token. As built there is then no metadata service, as without the variable, and requests are not signed. Options: (a) as built: the variable only says where a service would be; the implementer of P1-6 recommends it; (b) an error under D50: somebody set the source up, so it must work; the reviewer recommends it, having run the AWS command line with the variable naming a local server that answers 404, then a port where nothing listens: it moves on, but ends with "Unable to locate credentials" and sends no request to S3. With (b), `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` alone would not count as setting the source up, and the error would name `AWS_NO_SIGN_REQUEST=YES` and `AWS_EC2_METADATA_DISABLED=true` as the ways out | P1-6, second half |
+| OQ-65 | `AWS_EC2_METADATA_SERVICE_ENDPOINT` set, and nothing at that address gives a token. As built in part 1 of P1-6 there was then no metadata service, as without the variable, and requests are not signed. Options: (a) the same: the variable only says where a service would be; the implementer of P1-6 recommends it; (b) an error under D50: somebody set the source up, so it must work; the reviewer recommends it, having run the AWS command line with the variable naming a local server that answers 404, then a port where nothing listens: it moves on, but ends with "Unable to locate credentials" and sends no request to S3. With (b), `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` alone would not count as setting the source up, and the error would name `AWS_NO_SIGN_REQUEST=YES` and `AWS_EC2_METADATA_DISABLED=true` as the ways out. Answered on 2026-12-22 (D96): (b) | Answered |
+| OQ-66 | The S3 server of the interoperability job. The plan names MinIO, which publishes no image any more: its repository is archived since 2026, its community edition is source only since October 2025, and `minio/minio` is gone from Docker Hub and refused by Quay (looked up on 2026-12-22). Options: (a) `pgsty/silo`, a maintained fork of MinIO (AGPL-3.0, release of 2026-12-15), pinned by digest; (b) `bitnamilegacy/minio`, the MinIO of phase 0, frozen since 2025-08-19; (c) `versity/versitygw`, an S3 gateway over a directory (Apache-2.0, release of 2026-12-07); (d) `rustfs/rustfs` (Apache-2.0, release of 2026-12-18); (e) MinIO built from its archived source in each run. `adobe/s3mock` is out: it does not check signatures of presigned URLs and has no host-style addresses. Answered on 2026-12-22 (D97): (a) | Answered |
+| OQ-67 | A region that is given and is not the bucket's. IO-21 gives the order in which a region is chosen and does not say what follows when S3 refuses the request for it, as for somebody with `AWS_DEFAULT_REGION` set who reads a bucket elsewhere. Options: (a) an error that names the region of the bucket; (b) at S3 itself, never at a custom endpoint, the region that the bucket reports is used for it, with one warning, as GDAL, and so lasR, follows S3's answer (V81). Answered on 2026-12-22 (D98): (b) | Answered |
 | OQ-69 | The exit status of `lasr info` when a source cannot be read. CL-1 gives 2 to an invalid command line and to "every refusal at plan time (EN-10)", which for `lasr run` includes everything found while the catalog is built, a missing or damaged file among them; `lasr info` builds a catalog and has no plan. Options: (a) as built in P1-11: 2 when the words of the command line are refused before any source is looked at (an unknown command or option, no source, a location that cannot be parsed), 1 when a source is missing, damaged or of an unknown kind, or the inputs make no catalog; a script can tell its own mistake from a bad file, but the same missing file gives 1 from `info` and 2 from `run`; (b) the letter of CL-1 for both: 2 for all of these, and 1 only when the result cannot be written; the two commands agree, and 2 says little. The implementer and the reviewer of P1-11 recommended (a). Answered by the owner on 2026-12-22: (a), as D101 | Answered |
 | OQ-70 | The stream of the text of `lasr info` and of `lasr version`. CL-2 says that nothing but the result JSON goes to standard output; CL-4 names standard output for `--json` only, and CL-3 says "prints". Options: (a) as built in P1-11: what a command is asked for goes to standard output, whatever its form, so that `lasr info tiles \| less` and `lasr version > file` work as they do for other programs; warnings and errors go to standard error; (b) the letter of CL-2: the text goes to standard error, and only JSON is ever on standard output, which protects a script that forgot `--json` from parsing text, and gives it nothing. CL-2 was written for `lasr run`, whose `info` stages print to standard error (V23) in both options. The implementer and the reviewer of P1-11 recommended (a). Answered by the owner on 2026-12-22: (a), as D102 | Answered |
 | OQ-71 | `lasr info` on a file whose extended records cannot be listed: the header counts records that the file does not hold. A run reads its points when an ordinary record gives the CRS; otherwise building the catalog lists the extended records too (IO-33), and a run fails as `info` does. CL-4 prints the records. Options: (a) as built in P1-11: an error that names the file, exit status 1, and nothing is printed, as for any source that cannot be read (IO-44); the person who runs `info` to learn what is wrong gets the message and not the header; (b) the source is printed with the records that could be listed, with a warning; a script that reads the JSON cannot tell that the list is short unless a member says so. The implementer and the reviewer of P1-11 recommended (a), since a list that is silently short is worse than none. Answered by the owner on 2026-12-22: (a), as D103 | Answered |
@@ -3768,6 +3811,44 @@ changes:
   one in the other, 5 bytes for such a node. A node has room for eleven
   members whatever it holds; a file of settings alone costs 31. The parsers
   exist in every build, so that the targets link no TLS stack.
+
+P1-6 part 2 opens S3 locations as byte sources, through the I/O scheduler.
+The changes:
+
+- IO-9 says that a credential endpoint that fails ends the reads without the
+  retries of the scheduler, IO-15 how the refusals of S3 are read and what a
+  416 of S3 means, and IO-17 what a 403 and a missing bucket are.
+- IO-1 says that a range inside an object whose length is known never gives
+  fewer bytes in silence. The review of this part found that a 416 of S3
+  without the size gave none; the check sits where lengths are learned, and so
+  also covers a 206 that ends early and gives no length, over plain HTTP too.
+- IO-19 says what follows when S3 refuses credentials, and that a metadata
+  service that a variable names must answer (D96).
+- IO-21 says how the region that a bucket reports is learned, and that at S3
+  itself it goes before one that is set (D98).
+- An attempt at S3 (IO-9) is one request, and two more at most, sent within
+  it: one for the region and one for new credentials. The counters of IO-13
+  count them as requests and not as retries, for the host that the read
+  names. The bound in time of an attempt (IO-8) grows by that of each, and by
+  the 8 s that a container endpoint may take, the longest of the chain.
+- A fuzz target reads the errors of S3 (QR-8). The text of S3's errors may
+  hold what must not be shown, the session token in the canonical request of
+  `SignatureDoesNotMatch` among it: the parser gives codes of its own list
+  only, and a region is named in a message only when it is written as those
+  of AWS are.
+- The interoperability job runs Silo, the fork of MinIO, which publishes no
+  image any more (D97). Run once on the development machine too, it accepted
+  every signature, with a session token as well, ranges, merged ranges and a
+  key with every kind of character among them, with the bucket in the path and
+  in the host name, and refused a wrong secret, an unknown key, a token that is
+  none, no signature and a clock an hour ahead with the codes that lasr-rs
+  knows; it reported its region with 400 and the size of the object with 416.
+  Its code for a token that is none, `InvalidTokenId`, was missing from the
+  list. Two defects planted in the signer, a character not encoded and a range
+  signed as another, were refused by it. What it cannot show is what only S3
+  does: a region that a bucket reports at another host (301 and 307, D98),
+  errors framed with chunks, and credentials that expire while requests are
+  in flight, which the tests with fakes cover.
 
 P1-10, first half, the reader of `.lax` files, compared the intervals it
 selects with those LASlib selects in the reference image, and lasR's own runs

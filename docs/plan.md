@@ -136,7 +136,10 @@ GitHub Actions on `devakellc/lasr-rs`.
   arm64 without the `remote` feature; `cargo deny`. The build for Linux
   arm64 with `remote`, whose TLS crypto provider is native code, is checked
   at each release (P2b-4, QR-9).
-- Nightly or on request: the interoperability job in its image; Miri on the
+- On request, by the workflow `nightly.yml`: it has no schedule yet, so that
+  nothing runs by itself whatever its name says, and where this plan or the
+  specification says that a job is nightly, it is one of this workflow. The
+  interoperability job in its image; the reads from an S3 server; Miri on the
   `cast` module of `lasr-core`; short runs of every fuzz target, with the
   nightly toolchain: each target of `fuzz/Cargo.toml` in a job of its own,
   for 300 s or as long as asked, on a pinned nightly and `cargo-fuzz`, from
@@ -207,7 +210,7 @@ counts that match lasR and PDAL. `lasr info` works.
 | P1-5 | Byte sources and I/O scheduler: local, HTTP, limits, connections, timeouts, retries, merging, caches, counters, proxies, trusted roots, missing units | IO-1 to IO-11, IO-13, IO-15 to IO-17, VF-6 | Against the fault-injecting server: when it throttles, the limit follows IO-6 (halved once in an interval, then held for 5 s; raised by half while requests wait, the raise kept when the bytes of the next interval rose by 10 %, D40) and the read completes; a stalled connection times out; retries wait as IO-9 says; ranges merge as specified; counters are exact, connections opened included; no message contains a query string; a missing unit fails or is skipped as asked. Proxies follow IO-16 for each variable, case and scheme, and never serve the credential endpoints. A server whose certificate comes from a private CA is reached with `SSL_CERT_FILE` and with `AWS_CA_BUNDLE`, and refused without either; a public server is reached without either. IO-6 and IO-10 are built with the values of the specification as settings (OQ-6). Delivered in two pull requests. Part 1, pull request 10: locations, byte sources, the HTTP client with its settings, proxies and trusted roots, and the test server (IO-1 to IO-5, IO-7, IO-8 with D33, IO-15, IO-16, the connections opened of IO-13, VF-6). It meets: a stalled connection times out, and so do headers and a body that come too slowly (D33); counters are exact for the connections opened; no message contains a query string; proxies follow IO-16 for each variable, case and scheme; a server whose certificate comes from a private CA is reached with `SSL_CERT_FILE` and with `AWS_CA_BUNDLE`, and refused without either; a public server is reached without either, in a test that needs the network and is ignored by default. "Never serve the credential endpoints" waits for P1-6, which uses the requests without proxy that part 1 offers and tests. Part 2, the I/O scheduler (branch `p1-5b-io-scheduler`; IO-6, IO-7 with the pool at the ceiling, IO-9 to IO-11, IO-13, IO-17), meets the rest, against the test server, which now limits its rate as a test grants bytes, on a clock that only the test moves and with the jitter it gives: when the server throttles, the limit halves (18 to 9), stays there while the bytes grow by 20 % a second, grows by half 5 s after the halving (14, then 21, the retry starting first) and the read completes (`throttling_halves_the_limit_and_holds_it_for_five_seconds`); it is raised by half while each raise brings 10 % more bytes, and goes back from 41 to 27 for five intervals when a link of 28,000 bytes a second is full (`the_limit_grows_by_half_while_raises_pay`; at 1: `the_limit_at_one`); after a wave of eight throttling answers it falls to 4, once, and is at the ceiling 12 s later, where 64 requests and no more reach the server (`a_wave_of_throttling_answers_is_recovered_from`); twelve bursts of 40 reads leave it at 8 to 12 (`bursts_do_not_ratchet_the_limit`); on a slow link it is capped at what the link serves at twice the minimum rate, also at the ceiling with every place taken (`a_slow_link_caps_the_limit`, `a_stalled_link_caps_the_limit_at_the_ceiling`); retries wait 0.2 s × 2^k × u, a read succeeding on its sixth attempt and one failing after it with the URL, range, attempts and cause in its error (`retries_wait_as_io9_says`), and every transient and final kind of failure goes through them (`every_kind_of_failure_through_the_retries`); ranges merge at the gap and size limits and not one byte past them, out of order, overlapping, repeated and across the end of the object (`ranges_merge_at_the_limits_of_io10` and the tests of `merge`); counters are exact against what two servers saw, connections opened included, for 192 reads of 24 callers with faults mixed in (`many_callers_with_faults_end_with_exact_counters`), and time waiting to the virtual second; a missing unit fails or is skipped as asked (`a_missing_unit_fails_or_is_skipped_as_asked`); IO-6 and IO-10 are built with the values of the specification as settings (`SchedulerSettings`). Also tested: the cache of metadata (IO-11), cancelling with reads waiting and in flight (EN-43), a panic in an attempt (EN-43), requests held back while the bytes not taken by readers pass a setting (the mechanism of IO-14), and, in a simulation of the link and on the scheduler, the rule first specified for IO-6 against four others (OQ-37), of which the owner chose E (D40), now the rule of the scheduler: that it takes every case through the limits of the candidate compared is a test (`the_rule_built_is_the_one_compared`). On Windows the tests of the scheduler first waited 120 s each for a test server that could not stop while a client kept a connection open (a fault of the tests, fixed in review round one); then one test took more than a minute, idle workers waking each other without end and keeping the lock from those at work (a fault of the scheduler, fixed in round two, `idle_workers_sleep_while_nothing_happens`). Part 2 adds no parser of external data, so it owes no fuzz target (QR-8) |
 | P1-5c | The rule of the limit of requests in flight, settled (OQ-38, D49): directly after P1-5, in a pull request of its own | IO-6 | Rule E, the rule built, and the rule first specified (A) are compared with F (a cap only from intervals through which a body flowed), G (a cap only when those bodies received less than their share) and a simpler rule without probing, F and G also with a raise judged only once requests started after it could have answered, and with fixed limits as the reference. Each is run on the real scheduler, at the product's defaults, against the test server, and in the simulation: the 15 cases of OQ-37; many reads of 375 bytes; headers at 0.28 s, 1.5 s and 3 s; batches handed over at 20 phases of an interval, and bursts; one slow and one stalled body among small reads; slow links whose rate varies at random; throttling. The table says of each figure whether it was measured or simulated, how often it was run, and what fails or is cut. The owner decides with it; the rule chosen is then built, IO-6 rewritten, the decision recorded and OQ-38 answered. Until then nothing reads remote catalogs or remote data in earnest |
 | P1-5d | Why a test of the scheduler hung about once in sixty runs under load | VF-6 | The cause is shown by a trace and by forcing its order, and a test fails every time without the fix. It was the test server, not the scheduler: a body stayed among those that wait for a grant until the server's thread ran again after the last write, so that a test took it for the body of the next request, whose grant was lost; `Rig::settle` could let the clock move too early for the same reason, which made the waiting time of IO-13 look wrong in another test. A body now stops waiting when its last bytes are granted |
-| P1-6 | S3: request signing and credential chain | IO-18 to IO-21 | Signature examples kept in the repository pass, including a GET with a range; SHA-256 and HMAC pass their published vectors. The chain is tested with fake endpoints: the metadata probe gives up within 1.5 s, unsupported setups are named; the defaults of `AWS_HTTPS` and `AWS_VIRTUAL_HOSTING` are tested. The interoperability job reads from MinIO. One manual read of a private bucket is recorded, with static keys made for the test; failing that, the MinIO read stands in and the gap is recorded. Delivered in two pull requests. Part 1, signing and the credential chain (`lasr_io::s3`), meets: the four examples of the S3 documentation, a GET with a range among them, and five cases of the test suite AWS publishes with `aws-c-auth`, two with a session token, give their canonical request or its digest and their signature; what the HTTP client sends is verified by the test server as S3 verifies it; SHA-256 passes the examples of FIPS 180-2 and two vectors of NIST's validation program, HMAC the seven cases of RFC 4231. Each source of the chain is tested on fake files, endpoints and clock, and the client of the endpoints against the test server, whose proxy variables it never follows (IO-16): the probe of a service that never answers, or stops at its second request, gives up within 1.5 s; unsupported setups are named; temporary credentials are renewed before they expire; the defaults of `AWS_HTTPS` and `AWS_VIRTUAL_HOSTING` are tested; no key, token or signature is in a message, a `Debug` or `ureq`'s log at its debug level, and no message shows what a variable, a file or an endpoint holds. The fuzz targets `s3_shared_file` and `s3_credentials` run in the nightly job, with a budget of memory for every call (QR-8). The owner settled what a source that does not work, a profile with keys and other settings, an endpoint in a profile and the name of a bucket at a custom endpoint do (D50 to D53). Part 2 meets the rest: S3 locations opened as byte sources, the region a bucket reports, credentials that expire in flight, the MinIO read in the interoperability job, and the manual read of a private bucket |
+| P1-6 | S3: request signing and credential chain | IO-18 to IO-21 | Signature examples kept in the repository pass, including a GET with a range; SHA-256 and HMAC pass their published vectors. The chain is tested with fake endpoints: the metadata probe gives up within 1.5 s, unsupported setups are named; the defaults of `AWS_HTTPS` and `AWS_VIRTUAL_HOSTING` are tested. The interoperability job reads from MinIO, now from its maintained fork (D97). One manual read of a private bucket is recorded, with static keys made for the test; failing that, the read of that server stands in and the gap is recorded. Delivered in two pull requests. Part 1, signing and the credential chain (`lasr_io::s3`), meets: the four examples of the S3 documentation, a GET with a range among them, and five cases of the test suite AWS publishes with `aws-c-auth`, two with a session token, give their canonical request or its digest and their signature; what the HTTP client sends is verified by the test server as S3 verifies it; SHA-256 passes the examples of FIPS 180-2 and two vectors of NIST's validation program, HMAC the seven cases of RFC 4231. Each source of the chain is tested on fake files, endpoints and clock, and the client of the endpoints against the test server, whose proxy variables it never follows (IO-16): the probe of a service that never answers, or stops at its second request, gives up within 1.5 s; unsupported setups are named; temporary credentials are renewed before they expire; the defaults of `AWS_HTTPS` and `AWS_VIRTUAL_HOSTING` are tested; no key, token or signature is in a message, a `Debug` or `ureq`'s log at its debug level, and no message shows what a variable, a file or an endpoint holds. The fuzz targets `s3_shared_file` and `s3_credentials` run in the nightly job, with a budget of memory for every call (QR-8). The owner settled what a source that does not work, a profile with keys and other settings, an endpoint in a profile and the name of a bucket at a custom endpoint do (D50 to D53). Part 2 opens S3 locations as byte sources through the I/O scheduler and meets: each attempt is signed when it is made, for the range it asks for, merged or not; the region that a bucket reports is followed and kept; credentials that S3 refuses while requests are in flight are renewed by one request to their endpoint and every read completes; a credential endpoint that fails ends the reads without retries; refusals are named, the clock among them; no message shows what S3 sends back; the fuzz target `s3_refusal` runs in the nightly job. The interoperability job `s3` of `nightly.yml`, beside the one that runs lasR, reads from Silo, the maintained fork of MinIO, which publishes no image any more (D97): the fixtures of a bucket that the AWS command line filled, with the bucket in the path and in the host name, the region given and learned, and checks that the server refuses a wrong secret, an unknown key, a session token that is none, no signature and a clock an hour off, and takes temporary credentials (`crates/lasr-io/tests/s3_store.rs`). The read of a private bucket by hand is the owner's, with `cargo run --release -p lasr-io --example read_source`; `docs/benchmarks.md`, section P1-6, says how and records it |
 | P1-7 | COPC reader | IO-32 to IO-36 | The format 6 dataset read as COPC equals its LAS twin as a multiset. A bounded query fetches only the nodes that touch it, checked with the counters. The depth limit works on a COPC file of at least three depths, added with this package because the one PDAL made has two. A fuzz target for the hierarchy exists Corpus cases: `summarise_copc`, `summarise_copc_chunks`, `reader_copc_depth` (lasR reads the 2,914 points of the root node at depth 0), `write_las_copc_query` (the 384 points of the disc) |
 | P1-8 | EPT reader | IO-37 to IO-42 | `ept-test-multi` gives its 73,403 points: lasR's `summarise` counts 73,396, leaving the 7 points outside `boundsConforming` as buffer points, and its `write_las` writes 73,403 (V28, `summarise_ept`, `write_las_ept_whole`). On the synthetic EPT, depth 1 reads the nodes of pages reached through −1: 155 points, where lasR reads 102 (V33, `reader_ept_depth`). The conforming fixture equals its LAS twin and PDAL's count. Schema, point format, scale and offset come from the probe tile, chosen as IO-38 says (D21, V60); the CRS follows DM-35 (`srs.wkt` of the synthetic EPT). On a copy of the synthetic EPT (`tests/data/synthetic/pdrf6/ept`, whose root page points to `1-1-0-0` with −1), read locally and through the local test server: a missing tile and a missing page `1-1-0-0` fail the run, and with the option to allow missing units they are skipped and listed in the report, the tile with its point count and the page with its key and a null count; a missing root page fails the run, with the option or without it (IO-17). A query string on the `ept.json` URL reaches every request. Fuzz targets for `ept.json` and hierarchy files exist |
 | P1-9 | Catalog: files, directories, EPT, VPC reading, parallel headers, order, checks | IO-43 to IO-47, DM-39 | The `bcts` folder and `bcts.vpc` give the same bounds and counts, the same index flags where both sides have them (`bcts.vpc` has no `index:indexed`), and the same CRS codes: 3005 and the vertical 5713 (lasR reports EPSG 3005 alone for the files, V22, and the VPC's compound WKT with code 0: `summarise_bcts`, `summarise_bcts_vpc`, `summarise_bcts_directory`). Order follows IO-43. A file with zero points is left out with a warning. A thousand simulated remote files whose records fit in 64 KiB are catalogued with one request each, within the concurrency limit. A fuzz target for VPC exists. Delivered in two pull requests. The first half, sources of the local file system (`lasr_io::catalog`), meets: `bcts.vpc` against `summarise_bcts_vpc` (count, area of the boxes, WKT, codes 3005 and 5713), in a test that opens no tile; the `bcts` files, directory and VPC against each other and the golden files (bounds equal in X and Y, counts, index LAX once the VPC's files are opened, codes 3005 and 5713), in a test ignored by default that needs the data directory; the order of IO-43; mixed inputs, zero points, unreadable sources and one file reached twice (D70 to D73); the warnings of DM-39 and of a VPC that its files contradict; the VPC parser, a function of bytes, with its fuzz target `vpc_parse`, and tests on files cut at every byte, 60,000 mutations and texts made to cost memory. The second half meets the rest: headers read in parallel through the I/O scheduler, the thousand simulated remote files, remote inputs and EPT. The headers of remote files (IO-45) wait for P1-5c: many small reads are what the rule of the limit is slowest at (OQ-38) |
@@ -227,16 +230,9 @@ What P1-5 part 1 leaves to the packages that build on it:
   (D40) keeps the limit at what the link serves above the minimum rate, and
   the reads complete, where the rule first specified let the retries run
   out when the rate of the link varied (OQ-37).
-- P1-6, S3. Against an S3 base, a reference `//other/x` becomes the key
-  `other/x` of the same bucket, and a key that starts with `/` cannot be
-  written as a location (IO-41). The PUT that the token of the EC2 metadata
-  service (IMDSv2) needs is part of the client of the credential endpoints
-  (part 1 of P1-6). An answer carries no headers, and IO-21 needs
-  `x-amz-bucket-region`. The bodies of error answers are drained when short,
-  never kept, and S3's error codes are lost with them. S3 answers 403 for a
-  missing key when the caller may not list the bucket, which IO-17 must settle.
-  Requests without proxy, without redirect and with headers computed for each
-  attempt exist (`RequestOptions` of `lasr-io`, crate-private).
+- P1-6, S3, built what this list asked of it. What stays: against an S3 base,
+  a reference `//other/x` becomes the key `other/x` of the same bucket, and a
+  key that starts with `/` cannot be written as a location (IO-41).
 - P2a-4. Its tests include the test server, `crates/lasr-io/tests/test_server`,
   with `#[path]`, and take `rustls` as a development dependency.
 
@@ -286,42 +282,25 @@ What P1-4 leaves to the packages that build on it:
 - P5, COPC. The chunks and the chunk table are those a COPC file needs; the
   plan drops the COPC records of a source.
 
-What P1-6 part 1 leaves to its part 2:
+What P1-6 leaves to the packages that build on it:
 
-- `S3Access::new(Outside::system(env))`, once for a run, when the first S3
-  location is opened; then `S3Access::get(bucket, key, range, reported)` for
-  each attempt of a request, retries included, whose URL and headers go to
-  the client with `RequestOptions { follow_redirects: false, headers, .. }`.
-  The range is signed: the client is asked for `S3Request::range()`, and
-  ranges that the scheduler merges are signed merged. `get` may block for
-  several seconds on a credential endpoint, at most 8, so it is called from
-  the I/O threads.
-- `Error::is_transient` says whether a failure may pass, that of a credential
-  endpoint included. The chain gives the same error for 30 s, longer than
-  the five retries of IO-9 wait together, so a retry before that brings
-  nothing: the scheduler has to wait for it or fail the read.
-- The region a bucket reports. S3 answers a request signed for another region
-  with 301, 307 or 400 and `x-amz-bucket-region`; an `Answer` and the errors
-  of the client carry no header yet. `Region::parse` checks the value, which
-  becomes part of a host name, and `get` takes it for the bucket. A region
-  that the environment gives goes before it (IO-21): whether a report that
-  contradicts it should win, as in GDAL (V81), is to be settled there.
-- Credentials that expire in flight, or that S3 refuses (`ExpiredToken`):
-  the chain renews by the clock alone and has no way yet to be told that
-  credentials were refused. `S3Request::credentials` says which ones signed a
-  request: only when the chain still has those are they to be dropped, since
-  another thread may have renewed them. The code is in the body of the
-  answer, which the client does not keep.
-- S3 answers 403 `RequestTimeTooSkewed` when the clock of the machine is off
-  by more than 15 minutes, which deserves words of its own.
-- `S3Access::warnings` gives what the look-up of credentials passed over
-  (D51), once a request was made: the run reports it once, not per object.
-- The credential endpoints have a client of their own (`EndpointClient`),
-  outside the scheduler and the counters of IO-13: one deadline for a whole
-  request, no proxy, at most three attempts.
-- The owner's answer to OQ-65, a metadata service that a variable names and
-  that gives no token.
-- Error `S3NotBuilt` goes away.
+- P1-9, second half, P1-7 and P1-8. An S3 location opens with
+  `ByteSources::open` as any other, and its reads are batched, merged, cached
+  and counted alike; `Location::resolve` gives the files of a dataset in a
+  bucket. The first S3 location of a run reads the region and the endpoint,
+  and may fail for the run as a whole (`Error::S3Setup`,
+  `Error::S3Unsupported`); credentials are looked up with the first read, on a
+  thread of the scheduler. Nothing lists a bucket: a directory in S3 is not an
+  input.
+- P2a-5. `ByteSources::warnings` gives what holds for the run and not for one
+  source, the settings of an AWS profile passed over (D51) and the buckets
+  that are not in the region that is set (D98), once reads were made: the run
+  reports the list once, at its end. A cancelled run ends its reads at once,
+  while a thread that waits for a credential endpoint ends within 8 s.
+- Tests that need S3 give `ByteSources::with_outside` files, endpoints and a
+  clock of their own, as `crates/lasr-io/tests/s3` does: with
+  `ByteSources::new` the shared files are those of the home directory in the
+  environment that is given.
 
 What the first half of P1-9 leaves:
 
@@ -442,12 +421,6 @@ What P1-5 part 2 leaves to the packages that build on it:
   headers with `read`, counted as point data, until it uses
   `read_metadata`. A batch reads local files on the thread that asks it,
   and waits for remote ones: coordinator threads only (EN-19).
-- P1-6, S3. Signed requests go through the scheduler: the headers of an
-  attempt are computed where it is made (`Shared::attempt`), the object of
-  a read gaining what signs it; redirects are not followed for them. The
-  probe of the credential endpoints (IO-19: one attempt, 1 s, no proxy)
-  does not fit the scheduler's retries: P1-6 calls the client directly,
-  outside the counters of IO-13, or says otherwise.
 - P2a-4. The read-ahead of IO-14 has its mechanism: the scheduler holds back
   requests of point data while what readers have not taken from their batches
   passes `SchedulerSettings::max_held_bytes` (512 MiB), the gate of
@@ -787,7 +760,7 @@ exits.
 | A chunk does not fit in memory | QR-7 fails; out-of-memory on large tiles | Admission control; the automatic split; the `chunk` option; a clear warning |
 | A pool thread blocks | A run hangs with few threads | EN-19; the one-thread test of P2a-4 |
 | Benchmarks are not comparable | Numbers move between runs | The machine has performance and efficiency cores: fix the thread set (QR-6); keep the data on an internal disk |
-| Private buckets cannot be tested | The only credentials at hand use single sign-on | Static keys or MinIO for tests; OQ-11 for the rest |
+| Private buckets cannot be tested | The only credentials at hand use single sign-on | Static keys or a fork of MinIO (D97) for tests; OQ-11 for the rest |
 | The triangulation is hard to get right | P3-0 finds `spade` unsuitable and the port large | Decide in P3-0 with a prototype of PTD on both, and the reproducer of QR-13 |
 | Little review capacity | Pull requests wait | Small work packages with tests as the acceptance; part 5a beside phase 3 only when a second reviewer exists |
 
