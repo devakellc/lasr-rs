@@ -47,6 +47,10 @@ jobs:
       # The measurement programs of phase 0, a package outside the workspace.
       - run: cargo fmt --manifest-path spikes/Cargo.toml --check
       - run: cargo clippy --manifest-path spikes/Cargo.toml --all-targets -- -D warnings
+      # The fuzz targets (QR-8), a package outside the workspace that the
+      # nightly job runs with a nightly toolchain; here built on stable.
+      - run: cargo fmt --manifest-path fuzz/Cargo.toml --check
+      - run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
 
   fixtures:
     name: Synthetic fixtures
@@ -55,6 +59,9 @@ jobs:
     steps:
       - *checkout
       - run: python3 tools/fixtures/generate.py --check
+      # Every fuzz target is listed in fuzz/Cargo.toml, and its seeds and
+      # dictionary are there.
+      - run: python3 fuzz/targets.py check
 
   test:
     name: Test on ${{ matrix.name }}
@@ -101,5 +108,6 @@ jobs:
           rm deny.tgz
       - run: rustup toolchain install
       - run: cargo deny check
-      # QR-12 applies QR-14 to the dependencies of benchmarks too.
+      # QR-12 applies QR-14 to the dependencies of benchmarks and fuzzing too.
       - run: cargo deny --manifest-path spikes/Cargo.toml check
+      - run: cargo deny --manifest-path fuzz/Cargo.toml check

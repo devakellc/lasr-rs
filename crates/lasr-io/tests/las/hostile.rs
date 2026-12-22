@@ -1,15 +1,20 @@
 //! Hostile input, in bounded time: "a file that cannot be read safely is an
 //! error, never a crash" (IO-24). Files truncated at every offset, every
 //! field of the header overwritten with extremes, lengths, offsets and
-//! counts that lie, and a deterministic loop of mutations that stands in for
-//! the fuzz target until part 2 of P1-2 adds it. Each file goes through
-//! everything a caller does with it: open, list the extended records, the
-//! CRS, the header fields for a writer, the warnings, and read its points.
+//! counts that lie, and a deterministic loop of mutations. Each file goes
+//! through everything a caller does with it: open, list the extended
+//! records, the CRS, the header fields for a writer, the warnings, and read
+//! its points.
+//!
+//! The mutations, and every LAS and LAZ fixture as it is, go through the
+//! bodies of the fuzz targets `las_open` and `las_read` (`fuzz/src/las.rs`,
+//! QR-8), which the nightly job runs under libFuzzer: the same code, on
+//! stable and on the three platforms, with the checks of those bodies.
 
 use lasr_io::las::Selection;
 use lasr_io::{Error, WarningKind};
 
-use super::{bytes, open_bytes};
+use super::{bytes, fuzz_las, open_bytes};
 
 /// Everything a caller does with a file. Returns the error of `open`, if
 /// any. A read of the points a header counts allocates no more than the
@@ -257,9 +262,9 @@ fn lengths_offsets_and_counts_that_lie() {
     error("inside.las", d, "less than the header size");
 }
 
-/// A deterministic loop of mutations over the fixtures, which stands in for
-/// the fuzz target of part 2 of P1-2: bytes of the header and the records
-/// set at random, most in the first kilobyte, some anywhere.
+/// A deterministic loop of mutations over the fixtures, through the bodies
+/// of the fuzz targets: bytes of the header and the records set at random,
+/// most in the first kilobyte, some anywhere.
 #[test]
 fn deterministic_mutations() {
     let mut state = 0x9E37_79B9_7F4A_7C15u64;
@@ -290,14 +295,61 @@ fn deterministic_mutations() {
                     _ => (r >> 52) as u8,
                 };
             }
-            if exercise(file, d).is_ok() {
+            if fuzz_las::open(&d) {
                 opened += 1;
             }
+            fuzz_las::read(&d);
             total += 1;
         }
     }
     // Most mutations leave a readable file; some do not.
     assert!(opened > total / 4 && opened < total, "{opened} of {total}");
+}
+
+/// The fixtures that IO-22 and IO-24 refuse, under `tests/data`.
+const REFUSED: [&str; 2] = [
+    "synthetic/defects/count_larger_than_file.las",
+    "synthetic/defects/truncated_last_record.las",
+];
+
+/// Every LAS and LAZ file of `tests/data`, as it is, through the bodies of
+/// the fuzz targets, whose seeds they are: each opens but those that IO-22
+/// and IO-24 refuse, and the points of each uncompressed one that opens
+/// read.
+#[test]
+fn fixtures_through_the_fuzz_targets() {
+    let root = super::golden::path("tests/data");
+    let mut files = Vec::new();
+    let mut dirs = vec![root.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|e| e == "las" || e == "laz") {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    let mut refused = Vec::new();
+    for path in &files {
+        let name = path
+            .strip_prefix(&root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        let data = std::fs::read(path).unwrap();
+        let opened = fuzz_las::open(&data);
+        let read = fuzz_las::read(&data);
+        if !opened {
+            refused.push(name.clone());
+        }
+        let uncompressed = name.ends_with(".las");
+        assert_eq!(read, opened && uncompressed, "{name}");
+    }
+    assert!(files.len() >= 80, "{} files", files.len());
+    assert_eq!(refused, REFUSED);
 }
 
 /// Descriptors that the records do not hold, in their thousands: what a

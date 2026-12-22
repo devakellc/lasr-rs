@@ -1,0 +1,11 @@
+//! The points of a LAS file opened from arbitrary bytes: read whole, by
+//! ranges and with selections of attributes (IO-22 to IO-24, DM-2 to DM-4).
+//!
+//! seeds: tests/data/**/*.las
+//! dictionary: dictionaries/las.dict
+
+#![no_main]
+
+libfuzzer_sys::fuzz_target!(|data: &[u8]| {
+    lasr_fuzz::las::read(data);
+});

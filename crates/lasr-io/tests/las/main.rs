@@ -8,7 +8,8 @@
 //!   reader, against their golden files and deviations;
 //! - `defects`: the tolerated and refused defects of IO-24 and LAS 1.5;
 //! - `hostile`: truncations, extreme header fields and mutations, in bounded
-//!   time;
+//!   time, the mutations through the bodies of the fuzz targets of the
+//!   reader (`fuzz/src/las.rs`, QR-8);
 //! - `partial`: ranges of records, selections of attributes, threads, and
 //!   the requests a header costs.
 
@@ -17,6 +18,12 @@
 
 #[path = "../golden/mod.rs"]
 mod golden;
+
+// The bodies of the fuzz targets `las_open` and `las_read` (QR-8), which
+// the nightly job runs under libFuzzer; here on stable, over the mutations
+// of `hostile` and every LAS and LAZ fixture.
+#[path = "../../../../fuzz/src/las.rs"]
+mod fuzz_las;
 
 #[cfg(feature = "remote")]
 #[path = "../test_server/mod.rs"]

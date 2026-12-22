@@ -3,9 +3,19 @@ name: Nightly
 
 # Started by hand for now. A schedule is added once the jobs have substance:
 # code in the cast module of lasr-core, fuzz targets, the interoperability
-# job.
+# job. A long run of the fuzz targets alone, an hour each:
+#   gh workflow run nightly.yml --ref <branch> -f fuzz_seconds=3600 -f fuzz_only=true
 on:
   workflow_dispatch:
+    inputs:
+      fuzz_seconds:
+        description: Seconds each fuzz target runs (QR-8)
+        type: number
+        default: 300
+      fuzz_only:
+        description: Run the fuzz targets only, without Miri and the corpus through lasR
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -16,6 +26,7 @@ env:
 jobs:
   miri:
     name: Miri on lasr-core
+    if: ${{ !inputs.fuzz_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -35,6 +46,7 @@ jobs:
   # image is cached, keyed on the three files it is built from.
   reference:
     name: Corpus through lasR
+    if: ${{ !inputs.fuzz_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
@@ -90,3 +102,70 @@ jobs:
             data/reference/runs/golden-check/
           if-no-files-found: ignore
           retention-days: 14
+
+  # The fuzz targets of fuzz/ (QR-8), one job each, listed by fuzz/targets.py
+  # from fuzz/Cargo.toml. Each is built by cargo-fuzz with libFuzzer, the
+  # address sanitizer and debug assertions (overflow checks included), on a
+  # pinned nightly toolchain, and runs `fuzz_seconds` from seeds made from
+  # tests/data. A crash, a hang (an input that runs 10 s), an allocation out
+  # of proportion to the input (one above 256 MB, inputs being at most
+  # 64 KiB) or a leak fails the job, and the input that caused it is kept as
+  # the artifact fuzz-<target>.
+  fuzz-targets:
+    name: List the fuzz targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      targets: ${{ steps.list.outputs.targets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: list
+        run: echo "targets=$(python3 fuzz/targets.py list)" >> "$GITHUB_OUTPUT"
+
+  fuzz:
+    name: Fuzz ${{ matrix.target }}
+    needs: fuzz-targets
+    runs-on: ubuntu-latest
+    # At most 6 hours: the run, and the builds of cargo-fuzz and the target.
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.fuzz-targets.outputs.targets) }}
+    env:
+      TARGET: ${{ matrix.target }}
+      TOOLCHAIN: nightly-2026-12-21
+      CARGO_FUZZ_VERSION: 0.13.2
+      FUZZ_SECONDS: ${{ inputs.fuzz_seconds || 300 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # `+toolchain` takes precedence over rust-toolchain.toml.
+      - run: rustup toolchain install "$TOOLCHAIN" --profile minimal
+      - name: Restore cargo-fuzz
+        id: cargo-fuzz
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-fuzz
+          key: cargo-fuzz-${{ env.CARGO_FUZZ_VERSION }}-${{ env.TOOLCHAIN }}
+      - name: Install cargo-fuzz
+        if: steps.cargo-fuzz.outputs.cache-hit != 'true'
+        run: cargo +"$TOOLCHAIN" install cargo-fuzz --version "$CARGO_FUZZ_VERSION" --locked
+      - run: cargo +"$TOOLCHAIN" fuzz build --debug-assertions "$TARGET"
+      - name: Run the target from its seeds
+        run: |
+          options=$(python3 fuzz/targets.py prepare "$TARGET")
+          # shellcheck disable=SC2086 # the options are split on purpose
+          cargo +"$TOOLCHAIN" fuzz run --debug-assertions "$TARGET" -- \
+            -max_total_time="$FUZZ_SECONDS" -print_final_stats=1 $options
+      - name: Keep the input that failed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}/
+          if-no-files-found: ignore
+          retention-days: 30
