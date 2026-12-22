@@ -249,6 +249,10 @@ mod tests {
                 "<Error><Code><a/>SlowDown<b></b></Code></Error>",
                 nothing.clone(),
             ),
+            (
+                "<Error><a><Code></Code>SlowDown</a></Error>",
+                nothing.clone(),
+            ),
             ("<Error><Code>SlowDown", nothing.clone()),
             ("<Error><Code>QZXJ</Code></Error>", nothing.clone()),
             ("<Error><Region>a.b/</Region></Error>", nothing.clone()),

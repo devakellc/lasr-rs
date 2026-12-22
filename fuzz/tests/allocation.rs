@@ -70,7 +70,8 @@ fn the_seeds_stay_within_the_budgets() {
                 assert_eq!(file, name.ends_with(".aws"), "{name}");
                 let good = name.ends_with(".json") && !name.contains("refused");
                 assert_eq!(answer, good, "{name}");
-                let known = name.ends_with(".xml") && name != "s3_past_64k.xml";
+                let known = name.ends_with(".xml")
+                    && !matches!(&*name, "s3_past_64k.xml" | "s3_unknown_region.xml");
                 assert_eq!(refusal, known, "{name}");
                 seen_s3 += 1;
             }
@@ -101,7 +102,7 @@ fn the_seeds_stay_within_the_budgets() {
         }
     }
     assert_eq!(seen, 8, "seeds of the LAZ reader");
-    assert_eq!(seen_s3, 14, "seeds of S3 access");
+    assert_eq!(seen_s3, 15, "seeds of S3 access");
 }
 
 /// The most bytes held at once while `work` runs.

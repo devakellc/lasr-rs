@@ -195,7 +195,7 @@ fn the_seeds_of_the_fuzz_targets() {
         }
         read += 1;
     }
-    assert_eq!(read, 14);
+    assert_eq!(read, 15);
 }
 
 /// Input whose cost could grow faster than its size: a copy of a long name

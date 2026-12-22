@@ -486,6 +486,9 @@ def s3_seeds() -> dict:
         "s3_nested.xml": (
             b'\xef\xbb\xbf<!-- c --><Error xmlns="x"><a><Code>ExpiredToken</Code>'
             b"</a><b/><Code> SlowDown </Code></Error>"),
+        # A region that would lead to another host.
+        "s3_unknown_region.xml": (b"<Error><Code>Made</Code><Region>evil.example"
+                                  b"/x</Region></Error>"),
         # What it says lies past what is read of it.
         "s3_past_64k.xml": (b"<Error><Message>" + b"<a>m</a>" * (WINDOW // 8)
                             + b"</Message><Code>SlowDown</Code></Error>"),

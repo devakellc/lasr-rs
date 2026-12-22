@@ -497,6 +497,24 @@ mod tests {
         }
     }
 
+    /// However slow the requests are, so that the endpoint may be asked again
+    /// each time, an attempt replaces the credentials once.
+    #[test]
+    fn credentials_are_replaced_once_in_an_attempt() {
+        let clock = Arc::default();
+        let container = store(&CONTAINER, &clock);
+        let object = container.object("bucket", "key").unwrap();
+        let mut sent = 0;
+        let read = object.attempt(None, |_| {
+            sent += 1;
+            assert!(sent < 5, "an attempt without end");
+            *clock.lock().unwrap() += 60;
+            Ok(code(400, "ExpiredToken"))
+        });
+        assert_eq!(read.unwrap_err().failure(), Some(Failure::Final));
+        assert_eq!(sent, 2);
+    }
+
     /// A region and new credentials in one attempt: three requests, no more.
     #[test]
     fn an_attempt_sends_three_requests_at_most() {

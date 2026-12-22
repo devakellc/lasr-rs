@@ -2483,21 +2483,20 @@ v0.23 did not change how lasR reads EPT tiles.
 
 - **QR-8.** Parsers of external data (LAS headers and records, chunk tables,
   LAX, COPC hierarchy, EPT JSON, VPC, TIFF, pipeline JSON, filter and metric
-  strings, the shared files and the credential JSON of AWS, the errors of S3) are fuzzed. A crash
-  or a hang found by fuzzing is a bug of the highest priority, and so is an
-  allocation out of proportion to the input. A parser gets its fuzz target in
-  `fuzz/` with the work package that adds it; the LAS reader has the first two,
-  the LAZ reader the third, the parser of virtual point clouds the next, S3
-  access three more. The nightly job runs them with libFuzzer; the body of a
-  target is a function that uses only the public interface of its crate and
-  that the tests of that crate also run on stable, over mutations of the
-  fixtures.
-  The targets check the memory of each call of the product (D45): the sum of
-  the sizes of the blocks allocated by Rust code and not yet freed, at its
-  highest during the call, less what it was when the call started, a block
-  that is resized counting twice while it is. The input itself, held before
-  the call, is not in it. For an input of `n` bytes a call of the LAS reader
-  may hold 64 KiB plus
+  strings, the shared files and the credential JSON of AWS, the errors of S3)
+  are fuzzed. A crash or a hang found by fuzzing is a bug of the highest
+  priority, and so is an allocation out of proportion to the input. A parser
+  gets its fuzz target in `fuzz/` with the work package that adds it; the LAS
+  reader has the first two, the LAZ reader the third, the parser of virtual
+  point clouds the next, S3 access three more. The nightly job runs them with
+  libFuzzer; the body of a target is a function that uses only the public
+  interface of its crate and that the tests of that crate also run on stable,
+  over mutations of the fixtures. The targets check the memory of each call of
+  the product (D45): the sum of the sizes of the blocks allocated by Rust code
+  and not yet freed, at its highest during the call, less what it was when the
+  call started, a block that is resized counting twice while it is. The input
+  itself, held before the call, is not in it. For an input of `n` bytes a call
+  of the LAS reader may hold 64 KiB plus
 
   - 16 `n` to open a file, list its extended records, give the header fields
     for a writer or the warnings, prepare a selection, or print any of these
