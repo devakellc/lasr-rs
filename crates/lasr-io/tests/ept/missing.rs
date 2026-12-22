@@ -278,3 +278,21 @@ fn every_unit_left_out_is_listed() {
         }
     );
 }
+
+/// Two chunks that asked for one bad tile before either opened it: it is
+/// listed once, and warned of once.
+#[test]
+fn a_tile_that_two_chunks_ask_for_at_once_is_listed_once() {
+    let copy = Copy::new("two-chunks", SYNTHETIC);
+    copy.write(TILE, "no tile");
+    let ept = EptDataset::open(&sources(), &copy.location(), MissingUnits::Skip).unwrap();
+    let sources = sources();
+    let nodes = ept.nodes(&sources, &EptQuery::default()).unwrap();
+    let both = [0, 1].map(|_| ept.tiles(&sources, &nodes).unwrap());
+    for tiles in both {
+        let opened = tiles.filter_map(|tile| tile.unwrap().open().unwrap());
+        assert_eq!(opened.count(), 9);
+    }
+    assert_eq!(ept.skipped().len(), 1);
+    assert_eq!(of_skipped(&ept).len(), 1);
+}
