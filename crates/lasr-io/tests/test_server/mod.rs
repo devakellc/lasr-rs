@@ -569,7 +569,15 @@ impl Shared {
             let Some(allowed) = allowed else {
                 break Err(io::Error::from(io::ErrorKind::Interrupted));
             };
-            self.lock().body_bytes += allowed as u64;
+            {
+                // Together and before the write: a client that has the bytes
+                // may grant more at once, which counts what is left.
+                let mut state = self.lock();
+                state.body_bytes += allowed as u64;
+                if let Some(left) = state.unsent.get_mut(&index) {
+                    *left -= allowed as u64;
+                }
+            }
             if let Err(error) = stream
                 .write_all(&body[sent..sent + allowed])
                 .and_then(|()| stream.flush())
@@ -577,10 +585,6 @@ impl Shared {
                 break Err(error);
             }
             sent += allowed;
-            let mut state = self.lock();
-            if let Some(left) = state.unsent.get_mut(&index) {
-                *left -= allowed as u64;
-            }
         };
         let mut state = self.lock();
         state.unsent.remove(&index);
