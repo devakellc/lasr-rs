@@ -566,6 +566,55 @@ fn the_identity_of_one_source_or_none() {
     }
 }
 
+/// The bits of the global encoding: the GPS time type in every version
+/// (D67), synthetic return numbers of one source from LAS 1.2 on (D68), and
+/// the form of the CRS, always a WKT in formats 6 to 8 (D65).
+#[test]
+fn the_global_encoding() {
+    for (f, v) in [
+        (1, 0),
+        (1, 1),
+        (1, 2),
+        (1, 3),
+        (1, 4),
+        (6, 4),
+        (7, 4),
+        (8, 4),
+    ] {
+        for bits in 0..8 {
+            let (gps, synthetic, single) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
+            let mut content = Content::new(schema([], &[]));
+            content.single_source = single;
+            content.header.synthetic_returns = synthetic;
+            if gps {
+                content.header.gps_time_type = GpsTimeType::AdjustedStandard;
+            }
+            let options = LasOptions {
+                version: Some(v),
+                pdrf: Some(f),
+                compressed: false,
+            };
+            let kept = synthetic && single && v >= 2;
+            let expected = u16::from(gps) | u16::from(kept) << 3 | u16::from(f >= 6) << 4;
+            let (file, _) = content.write(&options);
+            assert_eq!(
+                file.header().global_encoding(),
+                expected,
+                "{f} {v} {bits:03b}"
+            );
+            // And read as it was written.
+            let header = file.cloud_header().unwrap();
+            assert_eq!(header.synthetic_returns, kept);
+            assert_eq!(header.gps_time_type == GpsTimeType::AdjustedStandard, gps);
+        }
+    }
+    // Before LAS 1.2 the bits are reserved: the reader takes bit 3 for none.
+    let mut data = super::bytes("synthetic/formats/las1.1_pdrf1.las");
+    data[6] |= 0b1000;
+    let old = open_bytes("old.las", data).unwrap();
+    assert!(!old.cloud_header().unwrap().synthetic_returns);
+}
+
 /// The CRS records of a file: their user, number and form.
 fn crs_records(file: &LasFile) -> Vec<(u16, bool)> {
     let all = file
@@ -711,9 +760,11 @@ fn a_long_wkt_below_las_14() {
 fn a_wkt_ends_at_its_first_nul() {
     let content = Content::new(schema([], &[]));
     for blank in [&b""[..], b"  \t\n", b" \0PROJCS"] {
-        let (file, _) = content.clone().crs(Crs::from_wkt(blank)).write(&pdrf(6));
-        assert_eq!(file.records(), []);
-        assert_eq!(file.header().global_encoding(), 0);
+        for (f, bits) in [(1, 0), (6, 0x10)] {
+            let (file, _) = content.clone().crs(Crs::from_wkt(blank)).write(&pdrf(f));
+            assert_eq!(file.records(), []);
+            assert_eq!(file.header().global_encoding(), bits);
+        }
     }
     let (file, _) = content.crs(Crs::from_wkt(&b"ab\0cd"[..])).write(&LAS);
     assert_eq!(file.records()[0].payload.bytes(), Some(&b"ab\0"[..]));
@@ -1223,8 +1274,11 @@ fn extra_bytes_attributes_in_every_version() {
     }
     // Bytes that no descriptor describes are no attribute that a program
     // could show, in any version.
-    let (file, kinds) = Content::new(schema([bare], &[])).write(&LAS);
-    assert_eq!((file.header().version(), kinds), ((1, 2), vec![]));
+    let bare = Content::new(schema([bare], &[]));
+    for (options, v) in [(LAS, 2), (version(0), 0), (version(2), 2), (version(4), 4)] {
+        let (file, kinds) = bare.write(&options);
+        assert_eq!((file.header().version(), kinds), ((1, v), vec![]));
+    }
 }
 
 /// A name of a source that is not UTF-8 is written back as its bytes, for
@@ -1597,7 +1651,15 @@ fn a_lost_or_misplaced_run_is_noticed() {
     // The case of the review, and a cloud that is not whole at the end,
     // whatever number the caller gives.
     assert!(attempt(&[&a[2], &a[0]], 70_000).is_err());
-    assert!(attempt(&[&a[0], &a[1]], 100_000).is_err());
+    let e = attempt(&[&a[0], &a[1]], 100_000).unwrap_err().to_string();
+    assert!(
+        e.contains("not written whole: 100000 of its 120000 points"),
+        "{e}"
+    );
+    // The next points, and the last, of another cloud under the same place.
+    let other = PointCloud::new(content.schema.clone(), 100_000);
+    let end = &of(Piece::new(0, 5), &other)[1];
+    assert!(attempt(&[&a[0], end], 100_000).is_err());
     // After such an error the file is not finished.
     let mut writer = LasWriter::create(&plan, Cursor::new(Vec::new())).unwrap();
     writer.write(&a[1]).unwrap_err();
@@ -1641,14 +1703,14 @@ fn an_output_must_be_empty() {
     }
     let content = Content::new(schema([], &[]));
     let plan = content.plan(&LAS).unwrap();
-    for position in [0, 5000] {
-        let mut held = Cursor::new(vec![7u8; 5000]);
+    for (length, position) in [(5000, 0), (5000, 5000), (1, 0)] {
+        let mut held = Cursor::new(vec![7u8; length]);
         held.set_position(position);
         let e = LasWriter::create(&plan, held)
             .map(|_| ())
             .unwrap_err()
             .to_string();
-        assert!(e.contains("already holds 5000 bytes"), "{e}");
+        assert!(e.contains(&format!("already holds {length} bytes")), "{e}");
     }
     // A position beyond an empty output.
     let mut out = Cursor::new(Vec::new());

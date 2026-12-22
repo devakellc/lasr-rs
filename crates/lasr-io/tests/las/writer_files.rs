@@ -159,6 +159,7 @@ impl Made {
             crs: None,
             header: Header {
                 gps_time_type: GpsTimeType::AdjustedStandard,
+                synthetic_returns: false,
                 creation_day: 345,
                 creation_year: 2026,
                 guid: *b"lasr-rs written!",

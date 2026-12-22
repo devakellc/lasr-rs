@@ -71,7 +71,13 @@
 # las1.4_pdrf6.las#header:guid, las1.4_pdrf6.las#header:file_source_id,
 # las1.4_pdrf7.las#header:guid, las1.4_pdrf7.las#header:file_source_id,
 # las1.4_pdrf8.las#header:guid, las1.4_pdrf8.las#header:file_source_id,
-# las1.4_pdrf9.las#header:guid, las1.4_pdrf9.las#header:file_source_id]
+# las1.4_pdrf9.las#header:guid, las1.4_pdrf9.las#header:file_source_id]; V95:
+# bit 4 of the global encoding, which lasR leaves out of a file of formats 6
+# to 8 without a CRS [las1.4_pdrf6.las#header:global_encoding,
+# las1.4_pdrf7.las#header:global_encoding,
+# las1.4_pdrf8.las#header:global_encoding,
+# las1.4_pdrf9.las#header:global_encoding,
+# las1.4_pdrf10.las#header:global_encoding]
 pipeline <- reader() + write_las(out("*.las"))
 on <- fixture("synthetic", "formats",
   c(paste0("las1.0_pdrf", 0:1, ".las"), paste0("las1.1_pdrf", 0:1, ".las"),

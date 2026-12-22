@@ -1,10 +1,10 @@
 {
-  "sha256": "7463db5ffa226d384d0fcdf0219ca6310fbe97bf5570f8425e8776f4369c64a6",
+  "sha256": "bd77608d6f90d59edc96d5959a720de1e2c56e4ecb37c6e3120de65aa71b77df",
   "laszip": {
     "header": {
       "version": "1.4",
       "file_source_id": 7,
-      "global_encoding": 1,
+      "global_encoding": 17,
       "guid": "6c6173722d7273207772697474656e21",
       "system_identifier": "",
       "generating_software": "lasr-rs 0.0.0",
@@ -265,7 +265,7 @@
       "creation_year": 2026,
       "file_source_id": 7,
       "generating_software": "lasr-rs 0.0.0",
-      "global_encoding": 1,
+      "global_encoding": 17,
       "guid": "6C617372-2D72-7320-7772-697474656E21",
       "header_size": 375,
       "offset": [

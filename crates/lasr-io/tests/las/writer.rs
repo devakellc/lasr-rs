@@ -289,11 +289,15 @@ fn every_fixture_written_and_read_again() {
                 "{what}"
             );
             // The version, 1.4 with a WKT or extra-bytes attributes (V59,
-            // D64), and the WKT bit in LAS 1.4 only (D18).
+            // D64), and the WKT bit with one and in formats 6 to 8 (D18,
+            // D65).
             let described = after.iter().any(|r| r.is("LASF_Spec", 4));
             let four = format.is_extended() || is_wkt(&crs) || described;
             assert_eq!(h.version(), (1, if four { 4 } else { 2 }), "{what}");
-            assert_eq!(h.global_encoding() >> 4, u16::from(is_wkt(&crs)), "{what}");
+            let bit = is_wkt(&crs) || format.is_extended();
+            assert_eq!(h.global_encoding() >> 4, u16::from(bit), "{what}");
+            let synthetic = |h: &lasr_io::las::LasHeader| h.global_encoding() & 0b1110;
+            assert_eq!(synthetic(h), synthetic(s), "{what}");
 
             // Without wave packets, the bytes of the records of an
             // uncompressed source.
@@ -409,6 +413,11 @@ fn compare(case: &Case, file: &str, data: &[u8], problems: &mut Vec<String>) {
     let summary = case.summary(file);
     let what = |field: &str| format!("{} {file} {field}", case.id);
     let ours = reopen(data.to_vec());
+    let extended = ours.header().point_format().is_extended();
+    if extended && case.skips_header(file, "global_encoding") {
+        // The WKT bit, which lasR leaves out without a CRS (D65, V95).
+        assert_eq!(ours.header().global_encoding() & 0x10, 0x10, "{file}");
+    }
     let h = summary["header"].as_object().unwrap();
     // The fields of LAS 1.4 are in the golden header of such a file only.
     for (key, expected) in h {
@@ -512,7 +521,7 @@ fn check(id: &str, file: &str, input: &Input, options: &LasOptions) -> (LasFile,
 }
 
 /// `formats_write_las` and `formats_write_laz`, the 25 files of every
-/// version and point format (V15, V29, V49).
+/// version and point format (V15, V29, V49, V95).
 #[test]
 fn formats_write_las_and_laz() {
     let mut problems = Vec::new();
@@ -553,7 +562,7 @@ fn with(cloud: &PointCloud, attribute: Attribute, column: Column) -> PointCloud 
     PointCloud::from_columns(schema, columns, cloud.flags().to_vec()).unwrap()
 }
 
-/// `remove_rgb` (V15, V29, V49): format 6 for a source of format 7.
+/// `remove_rgb` (V15, V29, V49, V95): format 6 for a source of format 7.
 #[test]
 fn remove_rgb() {
     let file = open("synthetic/formats/las1.4_pdrf7.las");
@@ -841,6 +850,20 @@ fn crs_wkt_evlr_and_geotiff() {
     assert_eq!(warnings, [WarningKind::GeoKeysNotWritten]);
 }
 
+/// `crs_wkt_evlr_long` (V53, V49, V15): a WKT of 100,001 bytes, of which lasR
+/// writes the first 34,466 into an ordinary record, whole in an extended one.
+#[test]
+fn crs_wkt_evlr_long() {
+    let input = Input::of(open("synthetic/crs/wkt_evlr_long.las"), &Selection::all());
+    let (ours, warnings) = check("crs_wkt_evlr_long", "wkt_evlr_long.las", &input, &LAS);
+    assert_eq!(warnings, [WarningKind::LongWkt { length: 100_001 }]);
+    assert_eq!(names(&ours), [(LASF_PROJECTION.to_owned(), 2112, true)]);
+    assert_eq!(ours.header().version(), (1, 4));
+    assert_eq!(ours.header().global_encoding() & 0x10, 0x10);
+    assert_eq!(all_records(&ours)[0].payload.len(), 100_002);
+    assert_eq!(ours.crs().unwrap(), input.crs);
+}
+
 /// `extrabytes_all_types_write`, `extrabytes_datatype0_write` and
 /// `extrabytes_deprecated_write` (V43, V93, D26): the opaque bytes and their
 /// descriptors, which lasR drops, written back in their place.
@@ -889,7 +912,8 @@ fn las14_of_extra_bytes(ours: &LasFile) {
     assert_eq!(four.point_count(), ours.point_count());
     assert_eq!((four.start_of_first_evlr(), four.number_of_evlrs()), (0, 0));
     assert_eq!(h.start_of_waveform_data(), Some(0));
-    assert_eq!(h.global_encoding() & 0x10, 0);
+    let extended = h.point_format().is_extended();
+    assert_eq!(h.global_encoding() & 0x10, if extended { 0x10 } else { 0 });
 }
 
 /// `write_las_extra_bytes` and `defect_malformed_extrabytes` (V93): every

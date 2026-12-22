@@ -105,7 +105,8 @@ pub struct LasContent<'a> {
     pub extended_source: bool,
     /// Whether the points all come, as the plan of the run knows, from one
     /// source file: the file then keeps its GUID and its file source ID,
-    /// which are 0 otherwise (D16).
+    /// which are 0 otherwise (D16), and what it says of its return numbers
+    /// (D68).
     pub single_source: bool,
 }
 
@@ -384,9 +385,18 @@ impl LasPlan {
             } else {
                 0
             },
-            // Bit 4 only in LAS 1.4, which a WKT record makes it (D18).
-            global_encoding: u16::from(header.gps_time_type == GpsTimeType::AdjustedStandard)
-                | u16::from(wkt) << 4,
+            global_encoding: {
+                // In LAS 1.0 and 1.1 too, whose standard has no such field,
+                // as lasR and LAStools set it (D67).
+                let gps = header.gps_time_type == GpsTimeType::AdjustedStandard;
+                // Of one source only, in the versions that have it (D68).
+                let synthetic = header.synthetic_returns && content.single_source && version >= 2;
+                // The form of the CRS: with a WKT record, which makes the
+                // file LAS 1.4 (D18), and in formats 6 to 8 always, which
+                // hold a CRS in no other form (D65).
+                let wkt = wkt || format.is_extended();
+                u16::from(gps) | u16::from(synthetic) << 3 | u16::from(wkt) << 4
+            },
             guid: if content.single_source {
                 header.guid
             } else {
@@ -778,11 +788,12 @@ impl<W: Write + Seek> LasWriter<W> {
     ///
     /// # Errors
     ///
-    /// A run of another plan; a run that does not follow the one before it:
-    /// the next points of the same cloud, or, when that cloud was written
-    /// whole, the first of one that comes later ([`Piece`]); more points than the version counts, 2³² − 1
-    /// below LAS 1.4; the errors of the output. The file can then not be
-    /// finished.
+    /// A run of another plan, which changes nothing: the right one can still
+    /// be written. After any other error the file cannot be finished: a run
+    /// that does not follow the one before it, as the next points of the
+    /// same cloud, or, when that cloud was written whole, the first of one
+    /// that comes later ([`Piece`]); more points than the version counts,
+    /// 2³² − 1 below LAS 1.4; the errors of the output.
     pub fn write(&mut self, run: &Run) -> Result<(), Error> {
         let plan = Arc::clone(&self.plan);
         if !Arc::ptr_eq(&run.plan, &plan) {
@@ -870,7 +881,12 @@ impl<W: Write + Seek> LasWriter<W> {
         if self.failed {
             return Err(plan.failed("some of its points could not be written".into()));
         }
-        if self.last.is_some_and(|(_, end, of)| end < of) || self.stats.points != points {
+        if let Some((piece, end, of)) = self.last.filter(|(_, end, of)| end < of) {
+            return Err(plan.failed(format!(
+                "its last cloud, {piece:?}, was not written whole: {end} of its {of} points were"
+            )));
+        }
+        if self.stats.points != points {
             return Err(plan.failed(format!(
                 "{} points were written, and {points} were to be",
                 self.stats.points
