@@ -455,6 +455,11 @@ fn gps_times_keep_every_bit() {
     let float = Attribute::new("gpstime", StorageType::F32, Scaling::IDENTITY, "");
     let r = encode(float, vec![1.5f32].into(), &pdrf(1)).unwrap();
     assert_eq!(r[20..28], 1.5f64.to_le_bytes());
+    // Of another scale, its value.
+    let scaling = Scaling::new(0.5, 10.0).unwrap();
+    let scaled = Attribute::new("gpstime", StorageType::F64, scaling, "");
+    let r = encode(scaled, vec![3.0f64].into(), &pdrf(1)).unwrap();
+    assert_eq!(r[20..28], 11.5f64.to_le_bytes());
 }
 
 /// Each flag alone in the bit its format gives it; those that the schema
@@ -794,6 +799,7 @@ fn records_keep_their_places() {
         Record::new("LASF_Spec", 4, false, descriptor("old")),
         Record::new("b", 2, false, vec![2; 65_535]),
         key_records(&[(1024, 1), (3072, 26917)]).remove(0),
+        Record::new("between", 1, false, vec![9]),
         wkt.clone(),
         Record::new("LASF_Spec", 4, false, descriptor("second")),
         Record::new("liblas", 2112, false, vec![3]),
@@ -828,6 +834,7 @@ fn records_keep_their_places() {
             "a 1",
             "LASF_Spec 4",
             "b 2",
+            "between 1",
             "LASF_Projection 2112",
             "LAStools 2000",
             "LASF_Projection 2111",
@@ -837,9 +844,9 @@ fn records_keep_their_places() {
         ]
     );
     assert_eq!(file.records()[0], odd);
-    assert_eq!(file.records()[7], math);
+    assert_eq!(file.records()[8], math);
     // The WKT keeps the header of its record.
-    let ours = &file.records()[5];
+    let ours = &file.records()[6];
     assert_eq!(
         (ours.reserved, ours.description),
         (wkt.reserved, wkt.description)
@@ -852,12 +859,13 @@ fn records_keep_their_places() {
     other.schema = schema([], &[]);
     let (file, _) = other.write(&LAS);
     assert_eq!(
-        list(&file)[..5],
+        list(&file)[..6],
         [
             "odd 1",
             "a 1",
             "b 2",
             "LASF_Projection 34735",
+            "between 1",
             "liblas 2112"
         ]
     );
@@ -1258,6 +1266,31 @@ impl Seek for Full {
     }
 }
 
+/// An output that fails the first time it is given these bytes.
+struct FailsOnce {
+    at: Cursor<Vec<u8>>,
+    on: Option<Vec<u8>>,
+}
+
+impl Write for FailsOnce {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.on.as_deref() == Some(bytes) {
+            self.on = None;
+            return Err(std::io::Error::other("a moment"));
+        }
+        self.at.write(bytes)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Seek for FailsOnce {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        self.at.seek(to)
+    }
+}
+
 /// An output that fails at any byte is an error, never a finished file; and
 /// a file with a value that could not be written is not finished.
 #[test]
@@ -1287,6 +1320,18 @@ fn a_file_that_failed_is_not_finished() {
         }
         assert_eq!(attempt(needed).unwrap(), whole);
     }
+    // An output that fails once, on the points, and then takes everything:
+    // the hole it left is not forgotten, whatever the caller does next.
+    let plan = content.plan(&LAS).unwrap();
+    let run = plan.encode(&cloud, 0..3).unwrap();
+    let points = run.bytes().to_vec();
+    let out = FailsOnce {
+        at: Cursor::new(Vec::new()),
+        on: Some(points),
+    };
+    let mut writer = LasWriter::create(&plan, out).unwrap();
+    assert!(writer.write(&run).is_err());
+    assert!(writer.finish().is_err());
     let wide = typed("Intensity", StorageType::I32);
     let content = Content::new(schema([wide], &[]));
     let mut cloud = PointCloud::new(content.schema.clone(), 1);
