@@ -29,10 +29,10 @@ use lasr_core::crs::{Crs, epsg};
 use lasr_core::flags::Flag;
 use lasr_core::record::Record;
 use lasr_io::Location;
-use lasr_io::las::{LasContent, LasOptions, LasPlan, LasWriter, Selection};
+use lasr_io::las::{LasContent, LasOptions, LasPlan, LasWriter, Piece, Selection};
 use serde_json::Value;
 
-use super::cases::extra_bytes;
+use super::cases::{extra_bytes, is_canonical};
 use super::golden::{self, Digest};
 use super::writer::{Input, LAS, LAZ, reopen, schema};
 use super::{open, read_all};
@@ -69,12 +69,13 @@ fn part(cloud: &PointCloud, range: Range<usize>) -> PointCloud {
 fn pieces(plan: &LasPlan, cloud: &PointCloud, sizes: &[usize]) -> Vec<u8> {
     let mut writer = LasWriter::create(plan, Cursor::new(Vec::new())).unwrap();
     let mut at = 0;
-    for n in sizes {
-        writer.write_cloud(&part(cloud, at..at + n)).unwrap();
+    for (i, n) in sizes.iter().enumerate() {
+        let piece = Piece::new(0, i as u64);
+        writer.write_cloud(piece, &part(cloud, at..at + n)).unwrap();
         at += n;
     }
     assert_eq!(at, cloud.len());
-    writer.finish().unwrap().0.into_inner()
+    writer.finish(at as u64).unwrap().0.into_inner()
 }
 
 /// The attributes and flags of a point format, `n` points in a pattern that
@@ -243,6 +244,60 @@ fn files() -> Vec<WrittenFile> {
     }
     // Extra bytes of every type, described and not; 4,096 of them (D48); more
     // descriptors than a record holds.
+    // Extra bytes in every version that can be written, which programs do not
+    // all show below LAS 1.4 (D64), with the most a version holds beside
+    // them.
+    for (version, format, options) in [
+        (0, 1, LAS),
+        (1, 1, LAS),
+        (2, 3, LAS),
+        (3, 3, LAS),
+        (4, 3, LAS),
+        (2, 3, LAZ),
+        (4, 3, LAZ),
+    ] {
+        let points = pattern(format, 100);
+        let mut schema = points.schema().clone();
+        let mut columns = points.columns().to_vec();
+        let scaling = Scaling::new(0.01, -5.0).unwrap();
+        schema
+            .push(Attribute::new(
+                "Height",
+                StorageType::I32,
+                scaling,
+                "in metres",
+            ))
+            .unwrap();
+        columns.push((0..100).map(|i| i * 1000 - 7).collect::<Vec<i32>>().into());
+        schema
+            .push(Attribute::new(
+                "Ratio",
+                StorageType::F32,
+                Scaling::IDENTITY,
+                "",
+            ))
+            .unwrap();
+        columns.push(
+            (0..100)
+                .map(|i| i as f32 / 8.0)
+                .collect::<Vec<f32>>()
+                .into(),
+        );
+        let flags = points.flags().to_vec();
+        let made = Made::new(PointCloud::from_columns(schema, columns, flags).unwrap());
+        let options = LasOptions {
+            version: Some(version),
+            ..options
+        };
+        let extension = if options.compressed { "laz" } else { "las" };
+        let data = pieces(&made.plan(&options), &made.cloud, &[100]);
+        add(
+            &format!("extra_version_1.{version}.{extension}"),
+            &made.cloud,
+            [None; 2],
+            data,
+        );
+    }
     let input = Input::of(
         open("synthetic/extrabytes/all_types.las"),
         &Selection::all(),
@@ -504,6 +559,19 @@ fn other_programs_read_what_the_writer_wrote() {
         let skip = |n: &str| legacy && (n == "Classification" || n == "Overlap");
         let what = format!("{name}: pdal");
         compared[1] += digests.compare(&pdal["attributes"], skip, &what, &mut problems);
+        // The extra bytes it shows by itself: every attribute with a type,
+        // in LAS 1.4 only.
+        let shown = pdal["extra_dimensions"].as_array().unwrap();
+        for a in cloud.schema().attributes() {
+            let extra = !is_canonical(a.name()) && a.storage().is_numeric();
+            let expected = extra && file.header().version().1 == 4;
+            assert_eq!(
+                shown.contains(&a.name().into()),
+                expected,
+                "{name} {}",
+                a.name()
+            );
+        }
         // lasR, which clamps some values (V15, V29) and leaves opaque bytes
         // out (V43).
         let lasr = &read["lasr"];

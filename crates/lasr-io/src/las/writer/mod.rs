@@ -18,8 +18,13 @@
 //!    what comes after them, and the header last. A given sequence of clouds
 //!    thus gives the same bytes whatever the number of threads (EN-40).
 //!
-//! What is held is a run for each thread that encodes one, and for a LAZ
-//! file 8 bytes for each chunk written; nothing grows with the points. The
+//! Nothing that is held grows with the points but, for a LAZ file, 8 bytes
+//! for each chunk written. A thread that encodes a run holds its records, at
+//! most 16 MiB, and for a LAZ file what compresses them: the compressed bytes
+//! of each layer and the models of the encoder, which grow with the extra
+//! bytes and the scanner channels. That is little for an ordinary run of
+//! 1.4 MB of records, and some 150 MB for the most that a LAZ file may hold
+//! (4,096 extra bytes, D48) in format 6 with four scanner channels. The
 //! payload of an extended record that was not read is copied from its source
 //! 1 MiB at a time.
 //!
@@ -349,13 +354,14 @@ impl LasPlan {
                 records::name(r)
             ));
         }
-        let version = options.version.unwrap_or({
-            if format.is_extended() || wkt || !evlrs.is_empty() {
-                4
-            } else {
-                2
-            }
-        });
+        // LAS 1.4 defines the extra-bytes record, a WKT in formats 0 to 5 and
+        // extended records, and PDAL reads the first two only there (D64,
+        // V59).
+        if let Some(version) = options.version.filter(|_| old && !described.is_empty()) {
+            kinds.push(WarningKind::ExtraBytesInOldVersion { version });
+        }
+        let needs_14 = format.is_extended() || wkt || !evlrs.is_empty() || !described.is_empty();
+        let version = options.version.unwrap_or(if needs_14 { 4 } else { 2 });
         let size = u64::from(header_size(version))
             + vlrs.iter().map(|r| 54 + r.payload.len()).sum::<u64>();
         let offset_to_point_data = u32::try_from(size).map_err(|_| {
@@ -437,16 +443,22 @@ impl LasPlan {
 
     /// Encodes the points `points` of a cloud, one of the
     /// [`runs`](Self::runs) of the cloud: packed into records, and compressed
-    /// into one chunk for a LAZ file. Every point of the range is written,
-    /// whatever the marks of the engine say: leaving out buffer points
-    /// (IO-53) is its business.
+    /// into one chunk for a LAZ file. `piece` says where the cloud goes in the
+    /// file, for the writer to see a run that is lost or out of place. Every
+    /// point of the range is written, whatever the marks of the engine say:
+    /// leaving out buffer points (IO-53) is its business.
     ///
     /// # Errors
     ///
     /// A value that does not fit its field, with the attribute and the value
     /// (IO-25); a cloud of another schema than the plan's, or a range that
     /// is not within it or longer than a run, faults of the caller.
-    pub fn encode(&self, cloud: &PointCloud, points: Range<usize>) -> Result<Run, Error> {
+    pub fn encode(
+        &self,
+        piece: Piece,
+        cloud: &PointCloud,
+        points: Range<usize>,
+    ) -> Result<Run, Error> {
         let plan = &self.0;
         let failed = |reason: String| plan.failed(reason);
         if cloud.schema() != &plan.schema {
@@ -492,6 +504,9 @@ impl LasPlan {
         };
         Ok(Run {
             plan: Arc::clone(plan),
+            piece,
+            range: points,
+            of: cloud.len(),
             bytes,
             stats,
         })
@@ -634,12 +649,35 @@ impl Stats {
     }
 }
 
+/// The place of a cloud in a file (EN-30): its chunk and, when the chunk
+/// comes in several clouds, its batch. Clouds are written in increasing
+/// order; numbers may be left out, as those of chunks without a point are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Piece {
+    /// The index of the chunk in the plan of the run.
+    pub chunk: u64,
+    /// The index of the batch in its chunk.
+    pub batch: u64,
+}
+
+impl Piece {
+    /// The batch `batch` of the chunk `chunk`.
+    pub const fn new(chunk: u64, batch: u64) -> Self {
+        Self { chunk, batch }
+    }
+}
+
 /// Points encoded by [`LasPlan::encode`]: the bytes the file will hold,
 /// which can wait, or be kept elsewhere, until those before them are
 /// written.
 #[derive(Clone, Debug)]
 pub struct Run {
     plan: Arc<Plan>,
+    /// The cloud it comes from, its points in it, and the points of the
+    /// cloud.
+    piece: Piece,
+    range: Range<usize>,
+    of: usize,
     bytes: Vec<u8>,
     stats: Stats,
 }
@@ -681,6 +719,9 @@ pub struct LasWriter<W> {
     stats: Stats,
     /// The points and bytes of each chunk of a LAZ file.
     chunks: Vec<(u32, u32)>,
+    /// The cloud of the last run, where that run ended in it, and the points
+    /// of the cloud.
+    last: Option<(Piece, usize, usize)>,
     /// Whether a write failed: the file cannot be finished.
     failed: bool,
 }
@@ -691,14 +732,22 @@ impl<W: Write + Seek> LasWriter<W> {
     ///
     /// # Errors
     ///
-    /// Those of `out`.
-    pub fn create(plan: &LasPlan, out: W) -> Result<Self, Error> {
+    /// An output that already holds bytes, which a shorter file would leave
+    /// after its end: the caller cuts it first. The errors of `out`.
+    pub fn create(plan: &LasPlan, mut out: W) -> Result<Self, Error> {
+        let held = out.seek(SeekFrom::End(0)).map_err(|e| plan.0.io(e))?;
+        if held > 0 {
+            return Err(plan.0.failed(format!(
+                "its output already holds {held} bytes, and must be empty"
+            )));
+        }
         let mut writer = Self {
             plan: Arc::clone(&plan.0),
             out,
             at: 0,
             stats: Stats::default(),
             chunks: Vec::new(),
+            last: None,
             failed: false,
         };
         writer.start().map_err(|e| plan.0.io(e))?;
@@ -707,7 +756,6 @@ impl<W: Write + Seek> LasWriter<W> {
 
     fn start(&mut self) -> io::Result<()> {
         let plan = Arc::clone(&self.plan);
-        self.out.seek(SeekFrom::Start(0))?;
         self.put(&plan.header(&Stats::default(), 0))?;
         for record in &plan.vlrs {
             self.put(&records::header(record))?;
@@ -730,7 +778,9 @@ impl<W: Write + Seek> LasWriter<W> {
     ///
     /// # Errors
     ///
-    /// A run of another plan; more points than the version counts, 2³² − 1
+    /// A run of another plan; a run that does not follow the one before it:
+    /// the next points of the same cloud, or, when that cloud was written
+    /// whole, the first of one that comes later ([`Piece`]); more points than the version counts, 2³² − 1
     /// below LAS 1.4; the errors of the output. The file can then not be
     /// finished.
     pub fn write(&mut self, run: &Run) -> Result<(), Error> {
@@ -738,9 +788,33 @@ impl<W: Write + Seek> LasWriter<W> {
         if !Arc::ptr_eq(&run.plan, &plan) {
             return Err(plan.failed("the points were encoded for another file".into()));
         }
+        if run.of == 0 {
+            return Ok(());
+        }
+        let follows = match self.last {
+            Some((piece, end, of)) if end < of => {
+                run.piece == piece && run.range.start == end && run.of == of
+            }
+            last => run.range.start == 0 && last.is_none_or(|(piece, ..)| run.piece > piece),
+        };
+        if !follows {
+            self.failed = true;
+            return Err(plan.failed(format!(
+                "the points {:?} of the {} of {:?} do not follow {}: points were lost or are out \
+                 of place",
+                run.range,
+                run.of,
+                run.piece,
+                match self.last {
+                    Some((piece, end, of)) => format!("the first {end} of the {of} of {piece:?}"),
+                    None => "the start of the file".into(),
+                }
+            )));
+        }
         if run.stats.points == 0 {
             return Ok(());
         }
+        self.last = Some((run.piece, run.range.end, run.of));
         let total = self.stats.points + run.stats.points;
         if plan.version < 4 && total > u64::from(u32::MAX) {
             self.failed = true;
@@ -768,11 +842,11 @@ impl<W: Write + Seek> LasWriter<W> {
     /// # Errors
     ///
     /// Those of [`LasPlan::encode`] and [`write`](Self::write).
-    pub fn write_cloud(&mut self, cloud: &PointCloud) -> Result<(), Error> {
+    pub fn write_cloud(&mut self, piece: Piece, cloud: &PointCloud) -> Result<(), Error> {
         let plan = LasPlan(Arc::clone(&self.plan));
         for run in plan.runs(cloud.len()) {
             let run = plan
-                .encode(cloud, run)
+                .encode(piece, cloud, run)
                 .inspect_err(|_| self.failed = true)?;
             self.write(&run)?;
         }
@@ -781,16 +855,26 @@ impl<W: Write + Seek> LasWriter<W> {
 
     /// Writes what follows the points, the chunk table of a LAZ file and the
     /// extended records, then the header with the counts and the bounds of
-    /// the points written, and gives the output back, flushed.
+    /// the points written, and gives the output back, flushed. `points` is the
+    /// number of points the caller meant to write, counted where they were
+    /// made and not where they were written: a cloud that never came is
+    /// noticed by it alone.
     ///
     /// # Errors
     ///
-    /// A file one of whose writes failed; the errors of the output; those of
+    /// A file one of whose writes failed, or that does not hold `points`
+    /// points; the errors of the output; those of
     /// the source of the extended records whose payload was not read.
-    pub fn finish(mut self) -> Result<(W, Written), Error> {
+    pub fn finish(mut self, points: u64) -> Result<(W, Written), Error> {
         let plan = Arc::clone(&self.plan);
         if self.failed {
             return Err(plan.failed("some of its points could not be written".into()));
+        }
+        if self.last.is_some_and(|(_, end, of)| end < of) || self.stats.points != points {
+            return Err(plan.failed(format!(
+                "{} points were written, and {points} were to be",
+                self.stats.points
+            )));
         }
         if let Some(codec) = &plan.codec {
             let table = self.at;
@@ -854,5 +938,89 @@ impl<W: Write + Seek> LasWriter<W> {
             at = next;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::file::LasFile;
+    use super::*;
+    use crate::memory::MemorySource;
+    use lasr_core::attribute::Scaling;
+    use lasr_core::column::ValuesMut;
+    use std::io::Cursor;
+
+    /// More points than the 32-bit count of a version below 1.4 holds: refused
+    /// when they are written; LAS 1.4 counts them, its legacy counts 0.
+    #[test]
+    fn more_points_than_32_bits_count() {
+        let s = Scaling::new(0.01, 0.0).unwrap();
+        let mut schema = Schema::new(s, s, s);
+        schema.push(canonical::RETURN_NUMBER).unwrap();
+        let mut cloud = PointCloud::new(schema.clone(), RUN_POINTS);
+        if let ValuesMut::U8(v) = cloud.values_mut(3) {
+            v.fill(1);
+        }
+        let location = Location::Local("big.laz".into());
+        let runs = u32::MAX as usize / RUN_POINTS;
+        let last = u32::MAX as usize - runs * RUN_POINTS;
+        for (version, more) in [(None, 0), (None, 1), (Some(4), 0), (Some(4), 1)] {
+            let options = LasOptions {
+                version,
+                pdrf: None,
+                compressed: true,
+            };
+            let content = LasContent {
+                location: &location,
+                schema: &schema,
+                crs: None,
+                header: &Header::default(),
+                source: None,
+                extended_source: false,
+                single_source: true,
+            };
+            let plan = LasPlan::new(&options, &content).unwrap();
+            // One run, encoded once and written as that of many clouds.
+            let mut full = plan
+                .encode(Piece::default(), &cloud, 0..RUN_POINTS)
+                .unwrap();
+            let mut short = PointCloud::new(schema.clone(), last + more);
+            if let ValuesMut::U8(v) = short.values_mut(3) {
+                v.fill(1);
+            }
+            let end = plan
+                .encode(Piece::new(1, 0), &short, 0..last + more)
+                .unwrap();
+            let mut writer = LasWriter::create(&plan, Cursor::new(Vec::new())).unwrap();
+            for batch in 0..runs as u64 {
+                full.piece = Piece::new(0, batch);
+                writer.write(&full).unwrap();
+            }
+            let count = u64::from(u32::MAX) + more as u64;
+            let result = writer.write(&end);
+            if version.is_none() && more == 1 {
+                let e = result.unwrap_err().to_string();
+                assert!(
+                    e.contains("4294967296 points") && e.contains("version 4"),
+                    "{e}"
+                );
+                assert!(writer.finish(count - end.points()).is_err());
+                continue;
+            }
+            result.unwrap();
+            let (out, written) = writer.finish(count).unwrap();
+            assert_eq!(written.points, count);
+            let source = MemorySource::new(location.clone(), out.into_inner());
+            let file = LasFile::open(Arc::new(source)).unwrap();
+            assert_eq!(file.point_count(), count);
+            assert_eq!(file.units().unwrap().unwrap().len(), runs + 1);
+            let legacy = if more == 1 { 0 } else { u32::MAX };
+            let h = file.header();
+            assert_eq!(h.legacy_point_count(), legacy);
+            assert_eq!(h.legacy_points_by_return(), [legacy, 0, 0, 0, 0]);
+            if let Some(four) = h.las14() {
+                assert_eq!(four.points_by_return()[0], count);
+            }
+        }
     }
 }

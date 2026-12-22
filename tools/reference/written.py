@@ -10,7 +10,9 @@ Run inside the reference image, through run.sh:
 
 The .las and .laz files themselves are made by a test of lasr-io
 (crates/lasr-io/tests/las/writer_files.rs, which says how to write them
-again); this script never changes them. For each it writes `<name>.json`:
+again); this script never changes them, and never runs the writer: with
+--check it shows that the programs still read the committed files alike, and
+that test alone shows that the writer still writes these files. For each it writes `<name>.json`:
 
 - `sha256`: of the file that was read;
 - `laszip`: `header` and `records` as golden.py reads them, and `points`, its
@@ -20,8 +22,10 @@ again); this script never changes them. For each it writes `<name>.json`:
   every point, warns or finds that the header does not say what the points
   are;
 - `pdal`: the count, the bounds and the attributes of the points and the
-  fields of the header as inputs.py reads them, and `epsg` and
-  `vertical_epsg`, the codes of the CRS PDAL gives;
+  fields of the header as inputs.py reads them, which tells PDAL the types of
+  the extra bytes of a file below LAS 1.4; `extra_dimensions`, the extra
+  bytes PDAL shows without being told; and `epsg` and `vertical_epsg`, the
+  codes of the CRS it gives;
 - `lasr`: `points`, the digests of the points of a file that lasR wrote
   from its reading of this one (`reader`, `write_las`), and the `epsg` of its
   `summarise`; `error` for a file without points, which lasR does not read.
@@ -82,6 +86,11 @@ def by_pdal(path: Path, tmp: Path) -> dict:
         srs = osr.SpatialReference()
         srs.ImportFromWkt(wkt)
         codes = golden.horizontal_vertical(srs)
+    # Every dimension PDAL shows by itself beside those of LAS: inputs.py
+    # tells it the types of the extra bytes of files below LAS 1.4.
+    run = laz.run(["pdal", "info", "--schema", str(path)])
+    names = {d["name"] for d in json.loads(run.stdout)["schema"]["dimensions"]}
+    entry["extra_dimensions"] = sorted(names - inputs.NAMES.keys())
     entry["epsg"] = codes.get("horizontal_epsg")
     entry["vertical_epsg"] = codes.get("vertical_epsg")
     return entry

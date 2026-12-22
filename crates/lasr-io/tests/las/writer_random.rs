@@ -16,7 +16,7 @@ use lasr_core::flags::{ENGINE, Flag};
 use lasr_core::record::Record;
 use lasr_core::schema::Schema;
 use lasr_io::Location;
-use lasr_io::las::{LasContent, LasOptions, LasPlan, LasWriter};
+use lasr_io::las::{LasContent, LasOptions, LasPlan, LasWriter, Piece};
 
 use super::writer::{all_records, reopen};
 use super::{golden, read_all};
@@ -261,11 +261,11 @@ fn random_files_are_read_as_they_were_written() {
             while at < n {
                 let end = (at + 1 + r.below(200) as usize).min(n);
                 writer
-                    .write(&plan.encode(&cloud, at..end).unwrap())
+                    .write(&plan.encode(Piece::default(), &cloud, at..end).unwrap())
                     .unwrap();
                 at = end;
             }
-            let file = reopen(writer.finish().unwrap().0.into_inner());
+            let file = reopen(writer.finish(n as u64).unwrap().0.into_inner());
             let what = format!("round {round}, format {format}, compressed {compressed}");
             assert_eq!(file.header().point_format().id(), format, "{what}");
             compare(&cloud, &read_all(&file), &what);

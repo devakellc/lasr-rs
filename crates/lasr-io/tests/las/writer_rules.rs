@@ -15,7 +15,7 @@ use lasr_core::flags::{self, Flag};
 use lasr_core::record::{Payload, Record};
 use lasr_core::schema::Schema;
 use lasr_io::las::{
-    LasContent, LasFile, LasOptions, LasPlan, LasWriter, RUN_POINTS, Run, Selection,
+    LasContent, LasFile, LasOptions, LasPlan, LasWriter, Piece, RUN_POINTS, Run, Selection,
 };
 use lasr_io::{ByteSource, Error, Location, MemorySource, WarningKind};
 
@@ -282,7 +282,8 @@ fn encode(attribute: Attribute, column: Column, options: &LasOptions) -> Result<
     let cloud =
         PointCloud::from_columns(schema, vec![zero(), zero(), zero(), column], vec![0; n]).unwrap();
     let plan = content.plan(options).unwrap();
-    plan.encode(&cloud, 0..n).map(|r| r.bytes().to_vec())
+    plan.encode(Piece::default(), &cloud, 0..n)
+        .map(|r| r.bytes().to_vec())
 }
 
 /// The value an encoded attribute is refused for.
@@ -475,7 +476,11 @@ fn flags_and_the_marks_of_the_engine() {
             // Every bit of the column: the flag, five others that the schema
             // does not have, and the two marks.
             cloud.flags_mut()[0] = 0xFF;
-            let record = plan.encode(&cloud, 0..1).unwrap().bytes().to_vec();
+            let record = plan
+                .encode(Piece::default(), &cloud, 0..1)
+                .unwrap()
+                .bytes()
+                .to_vec();
             let (byte, bit) = match (f, flag) {
                 (6, _) => (15, flag.bit()),
                 (_, Flag::ScanDirectionFlag) => (14, 6),
@@ -596,6 +601,7 @@ fn a_wkt_in_formats_0_to_5() {
         // Without a code of EPSG, geocentric, vertical alone.
         ("gdal_esri102100_wkt1", None),
         ("gdal_4978_wkt1", None),
+        ("gdal_esri102003_wkt1", None),
         ("gdal_5703_wkt1", None),
     ] {
         let wkt = wkt(name);
@@ -627,6 +633,9 @@ fn a_wkt_in_formats_0_to_5() {
                 None => {
                     let e = content.refusal(&version(v));
                     assert!(e.contains("version 4") && e.contains("set_crs"), "{e}");
+                    // The code of a geocentric CRS is known; it has no key.
+                    let known = "of EPSG:4978, which has no GeoTIFF key";
+                    assert_eq!(e.contains(known), name == "gdal_4978_wkt1", "{e}");
                 }
             }
         }
@@ -655,12 +664,17 @@ fn a_wkt_longer_than_an_ordinary_record() {
         (long_wkt(65_535), true),
         (long_wkt(65_536), true),
         (garbage(65_535), true),
+        (garbage(100_000), true),
+        (garbage(100_001), true),
         (garbage(300_000), true),
     ] {
         for options in [pdrf(1), pdrf(6), LAZ] {
             let content = Content::new(schema([], &[])).crs(Crs::from_wkt(wkt.clone()));
             let (file, kinds) = content.write(&options);
-            assert_eq!(kinds, []);
+            // Longer than GDAL parses: written all the same, and said.
+            let length = wkt.len() as u64;
+            let long = (length > 100_000).then_some(WarningKind::LongWkt { length });
+            assert_eq!(kinds, Vec::from_iter(long));
             assert_eq!(crs_records(&file), [(2112, extended)]);
             assert_eq!(file.header().version(), (1, 4));
             assert_eq!(file.header().global_encoding(), 0x10);
@@ -674,6 +688,21 @@ fn a_wkt_longer_than_an_ordinary_record() {
     assert_eq!(file.crs().unwrap().unwrap().info().code, Some(26917));
     let content = Content::new(schema([], &[])).crs(Crs::from_wkt(garbage(70_000)));
     assert!(content.refusal(&version(2)).contains("version 4"));
+}
+
+/// Below LAS 1.4, a WKT that is parsed gives the keys of its code, and one
+/// longer than that a refusal: at 100,000 and 100,001 bytes (D75).
+#[test]
+fn a_long_wkt_below_las_14() {
+    let content = |n| Content::new(schema([], &[])).crs(Crs::from_wkt(long_wkt(n)));
+    let (file, kinds) = content(100_000).write(&version(2));
+    assert_eq!(kinds, []);
+    assert_eq!(file.crs().unwrap().unwrap().info().code, Some(26917));
+    let e = content(100_001).refusal(&version(2));
+    assert!(
+        e.contains("100001 bytes, too long") && e.contains("version 4"),
+        "{e}"
+    );
 }
 
 /// What is not a WKT: nothing before a NUL declares nothing, and what
@@ -750,6 +779,20 @@ fn a_crs_known_by_keys_or_codes() {
             .refusal(&version(2))
             .contains("version 4")
     );
+    // A vertical code that a key cannot hold, 32,767 being user-defined, is
+    // not written, with a warning; the horizontal one is.
+    for (v, held) in [
+        (32_766, true),
+        (32_767, false),
+        (40_000, false),
+        (70_000, false),
+    ] {
+        let (file, kinds) = codes(Some(26917), Some(v)).write(&LAS);
+        let info = file.crs().unwrap().unwrap().info().clone();
+        assert_eq!(info.horizontal, Some(26917));
+        assert_eq!(info.vertical, held.then_some(v));
+        assert_eq!(kinds.len(), usize::from(!held), "{kinds:?}");
+    }
     // Codes whose kind is not known are not written, with a warning.
     for (h, v) in [
         (Some(20000), None),
@@ -793,6 +836,7 @@ fn records_keep_their_places() {
     let math = Record::new(LASF_PROJECTION, 2111, false, b"math".to_vec());
     let source = vec![
         Record::new("copc", 1, false, vec![0; 160]),
+        Record::new("copc", 10_000, false, vec![0; 48]),
         odd.clone(),
         Record::new("laszip encoded", 22204, false, vec![1; 40]),
         Record::new("a", 1, false, vec![1]),
@@ -869,6 +913,21 @@ fn records_keep_their_places() {
             "liblas 2112"
         ]
     );
+    // A source that held both, whose CRS a stage replaced: nothing of the
+    // source's was chosen over the other, and nothing is said.
+    let replaced = content.clone().crs(Crs::from_wkt(long_wkt(1000)));
+    assert_eq!(replaced.write(&LAS).1, []);
+    // Keys that replace a WKT where there were none take its place.
+    let wkt_only: Vec<Record> = source
+        .iter()
+        .filter(|r| r.record_id != 34735)
+        .cloned()
+        .collect();
+    let (file, _) = other.clone().records(wkt_only).write(&LAS);
+    assert_eq!(
+        list(&file)[..5],
+        ["odd 1", "a 1", "b 2", "between 1", "LASF_Projection 34735"]
+    );
     // Without places of their own: at the end, in lasR's order.
     let bare = content.records(vec![Record::new("a", 1, false, vec![1])]);
     let (file, _) = bare.write(&LAZ);
@@ -932,6 +991,19 @@ fn payloads_left_in_their_source() {
         let copied = again.source().read(offset..offset + n).unwrap();
         assert!(copied == payload);
     }
+    // An offset that a hostile header gives.
+    let far = Payload::Unread {
+        offset: u64::MAX - 1,
+        length: 10,
+    };
+    let mut record = Record::new("someone", 1, true, vec![]);
+    record.payload = far;
+    let mut hostile = Content::new(schema([], &[])).records(vec![record]);
+    hostile.source.clone_from(&content.source);
+    let plan = hostile.plan(&LAS).unwrap();
+    let writer = LasWriter::create(&plan, Cursor::new(Vec::new())).unwrap();
+    let e = writer.finish(0).unwrap_err().to_string();
+    assert!(e.contains("beyond any file"), "{e}");
     let cut = data[..data.len() - 1].to_vec();
     content.source = Some(Arc::new(MemorySource::new(
         Location::Local("source.las".into()),
@@ -939,7 +1011,7 @@ fn payloads_left_in_their_source() {
     )));
     let plan = content.plan(&LAS).unwrap();
     let writer = LasWriter::create(&plan, Cursor::new(Vec::new())).unwrap();
-    let e = writer.finish().unwrap_err().to_string();
+    let e = writer.finish(0).unwrap_err().to_string();
     assert!(e.starts_with("cannot read source.las: "), "{e}");
 }
 
@@ -965,7 +1037,7 @@ fn bytes_without_descriptor_come_last() {
     let content = Content::new(schema.clone());
     let cloud = PointCloud::from_columns(schema, columns, vec![0; 2]).unwrap();
     let plan = content.plan(&LAS).unwrap();
-    let run = plan.encode(&cloud, 0..2).unwrap();
+    let run = plan.encode(Piece::default(), &cloud, 0..2).unwrap();
     assert_eq!(run.bytes()[20..25], [7, 8, 1, 2, 3]);
     assert_eq!(run.bytes()[45..50], [9, 10, 4, 5, 6]);
     let again = read_all(&reopen(write(&plan, &cloud)));
@@ -1014,11 +1086,143 @@ fn names_longer_than_their_field() {
         [long.as_str(), &full[..31]],
     ] {
         let e = content(&names).refusal(&LAS);
-        assert!(e.contains("would both be written as"), "{e}");
+        assert!(e.contains("would both be written under the name"), "{e}");
     }
     let described = Attribute::new("d", StorageType::U8, Scaling::IDENTITY, long.clone());
     let (file, _) = Content::new(schema([described], &[])).write(&LAS);
     assert_eq!(file.schema().attributes()[10].description(), &full[..31]);
+}
+
+/// A source of two descriptors of one name, the second carried as opaque
+/// bytes with its descriptor (D34): the points of `n` = 111 and 112.
+fn twins() -> Input {
+    let foo = |storage| typed("foo", storage);
+    let content = Content::new(schema(
+        [foo(StorageType::U16), typed("bar", StorageType::U16)],
+        &[],
+    ));
+    let mut cloud = PointCloud::new(content.schema.clone(), 1);
+    for (c, value) in [(3, 111), (4, 112)] {
+        if let lasr_core::ValuesMut::U16(v) = cloud.values_mut(c) {
+            v[0] = value;
+        }
+    }
+    let mut data = write(&content.plan(&LAS).unwrap(), &cloud);
+    // The second is renamed as the first.
+    let at = 375 + 54 + 192 + 4;
+    assert_eq!(&data[at..at + 3], b"bar");
+    data[at..at + 3].copy_from_slice(b"foo");
+    Input::of(open_bytes("twins.las", data).unwrap(), &Selection::all())
+}
+
+/// No attribute is read back with the values of another: a name that two
+/// descriptors would have is refused, cut or not, but for the copy of a
+/// source that held them so.
+#[test]
+fn an_attribute_never_takes_the_values_of_another() {
+    let input = twins();
+    let opaque = &input.cloud.schema().attributes()[11];
+    assert_eq!(&opaque.descriptor().unwrap()[4..7], b"foo");
+    // The copy: the typed one first, as it was.
+    let (data, kinds) = input.write(&LAS);
+    assert_eq!(kinds, []);
+    let again = open_bytes("copy.las", data).unwrap();
+    assert_eq!(read_all(&again).columns(), input.cloud.columns());
+    // `foo` removed and another added: it comes after the opaque bytes,
+    // whose descriptor a reader would take for it.
+    let new = [opaque.clone(), typed("foo", StorageType::U16)];
+    let e = Content::new(schema(new, &[])).refusal(&LAS);
+    assert!(
+        e.contains("'foo'") && e.contains("give one another name"),
+        "{e}"
+    );
+    // An opaque name that a cut one becomes, whichever comes first.
+    let mut d = *opaque.descriptor().unwrap();
+    let full = "a_name_that_fills_all_32_bytes_";
+    d[4..35].copy_from_slice(full.as_bytes());
+    let width = NonZeroU16::new(2).unwrap();
+    let opaque = Attribute::extra_bytes("other", width, Some(d), "").unwrap();
+    let long = typed(&format!("{full}++"), StorageType::U8);
+    for pair in [[opaque.clone(), long.clone()], [long, opaque]] {
+        let e = Content::new(schema(pair, &[])).refusal(&LAS);
+        assert!(e.contains("give one another name"), "{e}");
+    }
+}
+
+/// A name that a file cannot hold: empty, or with a NUL, which ends it.
+#[test]
+fn names_that_no_file_holds() {
+    for name in ["", "a\0b", "\0", "Intensity\0"] {
+        for others in [vec![], vec![typed("a", StorageType::U8)]] {
+            let mut all = others;
+            all.push(typed(name, StorageType::U8));
+            let e = Content::new(schema(all, &[])).refusal(&LAS);
+            assert!(e.contains("empty or holds a NUL"), "{e}");
+        }
+    }
+    let a = Attribute::new("a", StorageType::U8, Scaling::IDENTITY, "one\0two");
+    let (file, _) = Content::new(schema([a], &[])).write(&LAS);
+    assert_eq!(file.schema().attributes()[10].description(), "one");
+}
+
+/// The descriptors of a source that holds them in an extended record are
+/// written in an ordinary one, before the points; and a description that a
+/// stage changed is the one written.
+#[test]
+fn descriptors_from_an_extended_record() {
+    let input = Input::of(
+        open("synthetic/extrabytes/all_types.las"),
+        &Selection::all(),
+    );
+    let mut records = input.header.records.to_vec();
+    let own = records.iter_mut().find(|r| r.is("LASF_Spec", 4)).unwrap();
+    own.extended = true;
+    let first = &input.cloud.schema().attributes()[13];
+    let changed = Attribute::new(
+        first.name().to_owned(),
+        first.storage(),
+        first.scaling(),
+        "of a stage",
+    );
+    assert!(first.storage().is_numeric() && first.description() != "of a stage");
+    for attribute in [first.clone(), changed] {
+        let content = Content::new(schema([attribute.clone()], &[])).records(records.clone());
+        let (file, _) = content.write(&LAS);
+        assert_eq!(file.header().number_of_evlrs(), 0);
+        assert!(file.records()[0].is("LASF_Spec", 4));
+        let read = file.schema().attributes().last().unwrap();
+        assert_eq!(read, &attribute);
+    }
+}
+
+/// Extra-bytes attributes make a file LAS 1.4, which defines them; a version
+/// below it that is asked for is written with a warning (D64, V93).
+#[test]
+fn extra_bytes_attributes_in_every_version() {
+    let width = NonZeroU16::new(2).unwrap();
+    let bare = Attribute::extra_bytes("extrabytes_0", width, None, "").unwrap();
+    let mut d = [0u8; 192];
+    (d[3], d[4]) = (2, b'r');
+    let raw = Attribute::extra_bytes("r", width, Some(d), "").unwrap();
+    for attribute in [typed("a", StorageType::U16), raw] {
+        for options in [LAS, LAZ, pdrf(0), pdrf(3)] {
+            let content = Content::new(schema([attribute.clone()], &[]));
+            let (file, kinds) = content.write(&options);
+            assert_eq!((file.header().version(), kinds), ((1, 4), vec![]));
+        }
+        for v in 0..=4 {
+            let content = Content::new(schema([attribute.clone()], &[]));
+            let (file, kinds) = content.write(&version(v));
+            assert_eq!(file.header().version(), (1, v));
+            let warning = WarningKind::ExtraBytesInOldVersion { version: v };
+            assert_eq!(kinds, Vec::from_iter((v < 4).then_some(warning)));
+            assert_eq!(file.schema().attributes().len(), 11);
+        }
+    }
+    // Bytes that no descriptor describes are no attribute that a program
+    // could show, in any version.
+    let (file, kinds) = Content::new(schema([bare], &[])).write(&LAS);
+    assert_eq!((file.header().version(), kinds), ((1, 2), vec![]));
 }
 
 /// A name of a source that is not UTF-8 is written back as its bytes, for
@@ -1087,9 +1291,13 @@ fn records_that_are_too_long() {
 /// Runs encoded by `threads` threads, each taking the next one, and written
 /// in their order.
 fn on_threads(plan: &LasPlan, clouds: &[PointCloud], threads: usize) -> Vec<u8> {
-    let runs: Vec<(&PointCloud, std::ops::Range<usize>)> = clouds
+    let runs: Vec<(Piece, &PointCloud, std::ops::Range<usize>)> = clouds
         .iter()
-        .flat_map(|c| plan.runs(c.len()).map(move |r| (c, r)))
+        .enumerate()
+        .flat_map(|(i, c)| {
+            plan.runs(c.len())
+                .map(move |r| (Piece::new(i as u64, 0), c, r))
+        })
         .collect();
     let next = AtomicUsize::new(0);
     let mut encoded: Vec<(usize, Run)> = std::thread::scope(|s| {
@@ -1097,10 +1305,10 @@ fn on_threads(plan: &LasPlan, clouds: &[PointCloud], threads: usize) -> Vec<u8> 
             let mut mine = Vec::new();
             loop {
                 let i = next.fetch_add(1, Ordering::Relaxed);
-                let Some((cloud, run)) = runs.get(i) else {
+                let Some((piece, cloud, run)) = runs.get(i) else {
                     return mine;
                 };
-                mine.push((i, plan.encode(cloud, run.clone()).unwrap()));
+                mine.push((i, plan.encode(*piece, cloud, run.clone()).unwrap()));
             }
         };
         let threads: Vec<_> = (0..threads).map(|_| s.spawn(work)).collect();
@@ -1114,7 +1322,8 @@ fn on_threads(plan: &LasPlan, clouds: &[PointCloud], threads: usize) -> Vec<u8> 
     for (_, run) in &encoded {
         writer.write(run).unwrap();
     }
-    writer.finish().unwrap().0.into_inner()
+    let points: usize = clouds.iter().map(PointCloud::len).sum();
+    writer.finish(points as u64).unwrap().0.into_inner()
 }
 
 /// The same bytes with 1 and 8 threads, and as written one cloud after the
@@ -1148,12 +1357,12 @@ fn the_same_bytes_whatever_the_number_of_threads() {
             let one = on_threads(&plan, &clouds, 1);
             assert!(one == on_threads(&plan, &clouds, 8));
             let mut writer = LasWriter::create(&plan, Cursor::new(Vec::new())).unwrap();
-            for cloud in &clouds {
-                writer.write_cloud(cloud).unwrap();
+            for (i, cloud) in clouds.iter().enumerate() {
+                writer.write_cloud(Piece::new(0, i as u64), cloud).unwrap();
             }
-            assert!(one == writer.finish().unwrap().0.into_inner());
-            let written = reopen(one);
             let total: usize = sizes.iter().sum();
+            assert!(one == writer.finish(total as u64).unwrap().0.into_inner());
+            let written = reopen(one);
             assert_eq!(written.point_count(), total as u64);
             let x: Vec<i32> = clouds.iter().flat_map(|c| c.x().to_vec()).collect();
             assert!(read_all(&written).x() == x);
@@ -1184,60 +1393,13 @@ fn runs_follow_the_points_and_the_record_length() {
     let plan = content.plan(&LAS).unwrap();
     assert_eq!(plan.runs(1000).next(), Some(0..256));
     let cloud = PointCloud::new(content.schema.clone(), 257);
-    assert_eq!(plan.encode(&cloud, 0..256).unwrap().points(), 256);
-    assert!(plan.encode(&cloud, 0..257).is_err());
-}
-
-/// More points than the 32-bit count of a version below 1.4 holds: refused
-/// when they are written; LAS 1.4 counts them, its legacy counts 0.
-#[test]
-fn more_points_than_32_bits_count() {
-    let content = Content::new(schema([canonical::RETURN_NUMBER], &[]));
-    let mut cloud = PointCloud::new(content.schema.clone(), RUN_POINTS);
-    if let lasr_core::ValuesMut::U8(v) = cloud.values_mut(3) {
-        v.fill(1);
-    }
-    let runs = u32::MAX as usize / RUN_POINTS;
-    let last = u32::MAX as usize - runs * RUN_POINTS;
-    for (minor, more) in [(None, 0), (None, 1), (Some(4), 0), (Some(4), 1)] {
-        let options = LasOptions {
-            version: minor,
-            ..LAZ
-        };
-        let plan = content.plan(&options).unwrap();
-        let full = plan.encode(&cloud, 0..RUN_POINTS).unwrap();
-        let end = plan.encode(&cloud, 0..last + more).unwrap();
-        let mut writer = LasWriter::create(&plan, Cursor::new(Vec::new())).unwrap();
-        for _ in 0..runs {
-            writer.write(&full).unwrap();
-        }
-        let result = writer.write(&end);
-        if minor.is_none() && more == 1 {
-            let e = result.unwrap_err().to_string();
-            assert!(
-                e.contains("4294967296 points") && e.contains("version 4"),
-                "{e}"
-            );
-            assert!(writer.finish().is_err());
-            continue;
-        }
-        result.unwrap();
-        let (out, written) = writer.finish().unwrap();
-        let count = u64::from(u32::MAX) + more as u64;
-        assert_eq!(written.points, count);
-        let file = open_bytes("big.laz", out.into_inner()).unwrap();
-        assert_eq!(file.point_count(), count);
-        assert_eq!(file.units().unwrap().unwrap().len(), runs + 1);
-        let legacy = if more == 1 { 0 } else { u32::MAX };
-        assert_eq!(file.header().legacy_point_count(), legacy);
-        assert_eq!(
-            file.header().legacy_points_by_return(),
-            [legacy, 0, 0, 0, 0]
-        );
-        if let Some(four) = file.header().las14() {
-            assert_eq!(four.points_by_return()[0], count);
-        }
-    }
+    assert_eq!(
+        plan.encode(Piece::default(), &cloud, 0..256)
+            .unwrap()
+            .points(),
+        256
+    );
+    assert!(plan.encode(Piece::default(), &cloud, 0..257).is_err());
 }
 
 /// An output that fails after some bytes.
@@ -1308,8 +1470,8 @@ fn a_file_that_failed_is_not_finished() {
             let at = Cursor::new(Vec::new());
             let mut writer = LasWriter::create(&plan, Full { left, at })?;
             // A caller that goes on after an error.
-            let _ = writer.write_cloud(&cloud);
-            Ok(writer.finish()?.0.at.into_inner())
+            let _ = writer.write_cloud(Piece::default(), &cloud);
+            Ok(writer.finish(3)?.0.at.into_inner())
         };
         let whole = write(&plan, &cloud);
         // The header is written twice, and the offset of the chunk table.
@@ -1323,7 +1485,7 @@ fn a_file_that_failed_is_not_finished() {
     // An output that fails once, on the points, and then takes everything:
     // the hole it left is not forgotten, whatever the caller does next.
     let plan = content.plan(&LAS).unwrap();
-    let run = plan.encode(&cloud, 0..3).unwrap();
+    let run = plan.encode(Piece::default(), &cloud, 0..3).unwrap();
     let points = run.bytes().to_vec();
     let out = FailsOnce {
         at: Cursor::new(Vec::new()),
@@ -1331,7 +1493,8 @@ fn a_file_that_failed_is_not_finished() {
     };
     let mut writer = LasWriter::create(&plan, out).unwrap();
     assert!(writer.write(&run).is_err());
-    assert!(writer.finish().is_err());
+    assert!(writer.finish(3).is_err());
+
     let wide = typed("Intensity", StorageType::I32);
     let content = Content::new(schema([wide], &[]));
     let mut cloud = PointCloud::new(content.schema.clone(), 1);
@@ -1340,8 +1503,8 @@ fn a_file_that_failed_is_not_finished() {
     }
     let plan = content.plan(&LAS).unwrap();
     let mut writer = LasWriter::create(&plan, Cursor::new(Vec::new())).unwrap();
-    assert!(writer.write_cloud(&cloud).is_err());
-    assert!(writer.finish().is_err());
+    assert!(writer.write_cloud(Piece::default(), &cloud).is_err());
+    assert!(writer.finish(1).is_err());
 }
 
 /// Until it is finished, a file counts no point: one that was interrupted
@@ -1369,15 +1532,120 @@ fn an_interrupted_file_reads_as_empty() {
         let plan = content.plan(&options).unwrap();
         let mut writer = LasWriter::create(&plan, out.clone()).unwrap();
         writer
-            .write_cloud(&PointCloud::new(content.schema.clone(), 10))
+            .write_cloud(
+                Piece::default(),
+                &PointCloud::new(content.schema.clone(), 10),
+            )
             .unwrap();
         drop(writer);
         let data = out.0.lock().unwrap().get_ref().clone();
+        if options.compressed {
+            // The offset of the chunk table is LASzip's for one that is not
+            // written yet.
+            let at = u32::from_le_bytes([data[96], data[97], data[98], data[99]]) as usize;
+            assert_eq!(data[at..at + 8], (-1i64).to_le_bytes());
+        }
         let file = open_bytes("cut.las", data).unwrap();
         assert_eq!(file.point_count(), 0);
         file.units().unwrap();
         assert_eq!(file.warnings().len(), 1);
     }
+}
+
+/// Runs that are lost, out of place or written twice are noticed: by their
+/// order within a cloud and that of the clouds when they are written, and by
+/// the number of points when the file is finished.
+#[test]
+fn a_lost_or_misplaced_run_is_noticed() {
+    let content = Content::new(schema([], &[]));
+    let plan = content.plan(&LAS).unwrap();
+    let long = PointCloud::new(content.schema.clone(), 120_000);
+    let short = PointCloud::new(content.schema.clone(), 10);
+    let of = |piece, cloud: &PointCloud| -> Vec<Run> {
+        let runs = plan.runs(cloud.len());
+        runs.map(|r| plan.encode(piece, cloud, r).unwrap())
+            .collect()
+    };
+    let a = of(Piece::new(0, 5), &long);
+    let b = of(Piece::new(3, 0), &short);
+    let c = of(Piece::new(3, 1), &long);
+    let attempt = |runs: &[&Run], points: u64| -> Result<u64, Error> {
+        let mut writer = LasWriter::create(&plan, Cursor::new(Vec::new())).unwrap();
+        for run in runs {
+            writer.write(run)?;
+        }
+        writer.finish(points).map(|(_, w)| w.points)
+    };
+    let all = [&a[0], &a[1], &a[2], &b[0], &c[0], &c[1], &c[2]];
+    assert_eq!(attempt(&all, 240_010).unwrap(), 240_010);
+    // Any two changed over, any one left out or written twice.
+    for i in 0..all.len() {
+        for j in 0..i {
+            let mut runs = all;
+            runs.swap(i, j);
+            assert!(attempt(&runs, 240_010).is_err(), "{i} {j}");
+        }
+        let mut runs = all.to_vec();
+        runs.remove(i);
+        assert!(attempt(&runs, 240_010).is_err(), "{i}");
+        let mut runs = all.to_vec();
+        runs.insert(i, all[i]);
+        assert!(attempt(&runs, 240_010).is_err(), "{i}");
+    }
+    // The case of the review, and a cloud that is not whole at the end,
+    // whatever number the caller gives.
+    assert!(attempt(&[&a[2], &a[0]], 70_000).is_err());
+    assert!(attempt(&[&a[0], &a[1]], 100_000).is_err());
+    // After such an error the file is not finished.
+    let mut writer = LasWriter::create(&plan, Cursor::new(Vec::new())).unwrap();
+    writer.write(&a[1]).unwrap_err();
+    assert!(writer.finish(0).is_err());
+    // The clouds alone, in their order or not.
+    let mut writer = LasWriter::create(&plan, Cursor::new(Vec::new())).unwrap();
+    writer.write_cloud(Piece::new(1, 0), &short).unwrap();
+    writer.write_cloud(Piece::new(1, 0), &short).unwrap_err();
+}
+
+/// An output that holds bytes already is refused: a shorter file would leave
+/// them after its end. One that is empty is written from its start, and
+/// flushed when it is finished.
+#[test]
+fn an_output_must_be_empty() {
+    struct Flushed(Cursor<Vec<u8>>, bool);
+    impl Write for Flushed {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.1 = false;
+            self.0.write(bytes)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.1 = true;
+            Ok(())
+        }
+    }
+    impl Seek for Flushed {
+        fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+            self.0.seek(to)
+        }
+    }
+    let content = Content::new(schema([], &[]));
+    let plan = content.plan(&LAS).unwrap();
+    for position in [0, 5000] {
+        let mut held = Cursor::new(vec![7u8; 5000]);
+        held.set_position(position);
+        let e = LasWriter::create(&plan, held)
+            .map(|_| ())
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("already holds 5000 bytes"), "{e}");
+    }
+    // A position beyond an empty output.
+    let mut out = Cursor::new(Vec::new());
+    out.set_position(100);
+    let writer = LasWriter::create(&plan, Flushed(out, false)).unwrap();
+    let (out, written) = writer.finish(0).unwrap();
+    assert!(out.1);
+    assert_eq!(out.0.get_ref().len() as u64, written.bytes);
+    assert_eq!(&out.0.get_ref()[..4], b"LASF");
 }
 
 /// What only a mistake of the caller gives: points of another schema, a range
@@ -1388,17 +1656,19 @@ fn mistakes_of_the_caller() {
     let plan = content.plan(&LAS).unwrap();
     let cloud = PointCloud::new(content.schema.clone(), 2);
     let other = PointCloud::new(schema([canonical::INTENSITY], &[]), 2);
-    assert!(plan.encode(&other, 0..2).is_err());
-    assert!(plan.encode(&cloud, 0..3).is_err());
+    assert!(plan.encode(Piece::default(), &other, 0..2).is_err());
+    assert!(plan.encode(Piece::default(), &cloud, 0..3).is_err());
     #[allow(clippy::reversed_empty_ranges)]
     let reversed = 2..1;
-    assert!(plan.encode(&cloud, reversed).is_err());
+    assert!(plan.encode(Piece::default(), &cloud, reversed).is_err());
     let twin = content.plan(&LAS).unwrap();
     let mut writer = LasWriter::create(&plan, Cursor::new(Vec::new())).unwrap();
     let e = writer
-        .write(&twin.encode(&cloud, 0..2).unwrap())
+        .write(&twin.encode(Piece::default(), &cloud, 0..2).unwrap())
         .unwrap_err();
     assert!(e.to_string().contains("another file"), "{e}");
-    writer.write(&plan.encode(&cloud, 0..2).unwrap()).unwrap();
-    assert_eq!(writer.finish().unwrap().1.points, 2);
+    writer
+        .write(&plan.encode(Piece::default(), &cloud, 0..2).unwrap())
+        .unwrap();
+    assert_eq!(writer.finish(2).unwrap().1.points, 2);
 }

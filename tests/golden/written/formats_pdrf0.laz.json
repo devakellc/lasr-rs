@@ -354,6 +354,7 @@
         "sha256_sorted": "dc7a6825d169dcb85761421114ace2061d036c66c7c4fbe1747ebe77b5880117"
       }
     },
+    "extra_dimensions": [],
     "epsg": null,
     "vertical_epsg": null
   },

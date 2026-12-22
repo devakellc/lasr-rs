@@ -36,4 +36,4 @@ pub use file::{HEADER_READ, LasFile, Selected, Selection};
 pub use format::PointFormat;
 pub use header::{Las14Fields, LasHeader, PointCounts, ResolvedCount};
 pub use laz::Unit;
-pub use writer::{LasContent, LasOptions, LasPlan, LasWriter, RUN_POINTS, Run, Written};
+pub use writer::{LasContent, LasOptions, LasPlan, LasWriter, Piece, RUN_POINTS, Run, Written};

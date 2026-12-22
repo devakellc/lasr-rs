@@ -24,7 +24,7 @@ use lasr_core::crs::{Crs, CrsSource, GEO_ASCII_PARAMS, GEOKEY_DIRECTORY, LASF_PR
 use lasr_core::flags::Flag;
 use lasr_core::record::{Payload, Record};
 use lasr_core::schema::Schema;
-use lasr_io::las::{LasContent, LasFile, LasOptions, LasPlan, LasWriter, Selection};
+use lasr_io::las::{LasContent, LasFile, LasOptions, LasPlan, LasWriter, Piece, Selection};
 use lasr_io::{Location, WarningKind};
 use serde_json::Value;
 
@@ -94,8 +94,12 @@ impl Input {
 /// A file of one cloud, written on this thread.
 pub(super) fn write(plan: &LasPlan, cloud: &PointCloud) -> Vec<u8> {
     let mut writer = LasWriter::create(plan, Cursor::new(Vec::new())).unwrap();
-    writer.write_cloud(cloud).unwrap_or_else(|e| panic!("{e}"));
-    let (out, written) = writer.finish().unwrap_or_else(|e| panic!("{e}"));
+    writer
+        .write_cloud(Piece::default(), cloud)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let (out, written) = writer
+        .finish(cloud.len() as u64)
+        .unwrap_or_else(|e| panic!("{e}"));
     let out = out.into_inner();
     assert_eq!(written.points, cloud.len() as u64);
     assert_eq!(written.bytes, out.len() as u64);
@@ -276,8 +280,10 @@ fn every_fixture_written_and_read_again() {
                 },
                 "{what}"
             );
-            // The version, and the WKT bit in LAS 1.4 only (D18).
-            let four = format.is_extended() || is_wkt(&crs);
+            // The version, 1.4 with a WKT or extra-bytes attributes (V59,
+            // D64), and the WKT bit in LAS 1.4 only (D18).
+            let described = after.iter().any(|r| r.is("LASF_Spec", 4));
+            let four = format.is_extended() || is_wkt(&crs) || described;
             assert_eq!(h.version(), (1, if four { 4 } else { 2 }), "{what}");
             assert_eq!(h.global_encoding() >> 4, u16::from(is_wkt(&crs)), "{what}");
 
@@ -701,7 +707,7 @@ pub(super) fn words(r: &Record) -> Vec<u16> {
         .collect()
 }
 
-/// `add_attribute_types` (V25): an attribute of each type, 7 where Z is
+/// `add_attribute_types` (V25, V93): an attribute of each type, 7 where Z is
 /// above 975; the extra-bytes record is lasR's to the byte.
 #[test]
 fn add_attribute_types() {
@@ -732,6 +738,7 @@ fn add_attribute_types() {
     add!("double", f64, F64);
     let (ours, _) = check("add_attribute_types", "example_types.las", &input, &LAS);
     keys_of_example(&input, &ours);
+    las14_of_extra_bytes(&ours);
     let summary = case("add_attribute_types").summary("example_types.las");
     let lasr = &summary["records"][1];
     assert_eq!(lasr["user_id"], "LASF_Spec");
@@ -827,7 +834,7 @@ fn crs_wkt_evlr_and_geotiff() {
 }
 
 /// `extrabytes_all_types_write`, `extrabytes_datatype0_write` and
-/// `extrabytes_deprecated_write` (V43, D26): the opaque bytes and their
+/// `extrabytes_deprecated_write` (V43, V93, D26): the opaque bytes and their
 /// descriptors, which lasR drops, written back in their place.
 #[test]
 fn extrabytes_written_back() {
@@ -857,11 +864,46 @@ fn extrabytes_written_back() {
             extra_bytes(&input.cloud),
             "{id}"
         );
-        // The header that lasR writes for shorter records.
-        let h = ours.header();
-        let extended = h.point_format().is_extended();
-        assert_eq!(h.version(), (1, if extended { 4 } else { 2 }), "{id}");
-        assert_eq!(h.guid(), input.file.header().guid(), "{id}");
+        assert_eq!(ours.header().guid(), input.file.header().guid(), "{id}");
+        las14_of_extra_bytes(&ours);
+    }
+}
+
+/// The header of a file of extra-bytes attributes as LAS 1.4 R15 has it: the
+/// version and the size of its header, the points right after the records,
+/// and both counts (D64, V93).
+fn las14_of_extra_bytes(ours: &LasFile) {
+    let h = ours.header();
+    assert_eq!((h.version(), h.header_size()), ((1, 4), 375));
+    let records: u64 = ours.records().iter().map(|r| 54 + r.payload.len()).sum();
+    assert_eq!(u64::from(h.offset_to_point_data()), 375 + records);
+    let four = h.las14().unwrap();
+    assert_eq!(four.point_count(), ours.point_count());
+    assert_eq!((four.start_of_first_evlr(), four.number_of_evlrs()), (0, 0));
+    assert_eq!(h.start_of_waveform_data(), Some(0));
+    assert_eq!(h.global_encoding() & 0x10, 0);
+}
+
+/// `write_las_extra_bytes` and `defect_malformed_extrabytes` (V93): every
+/// record and point of lasR's file, in LAS 1.4.
+#[test]
+fn extra_bytes_of_lasrs_own_fixtures() {
+    for (id, source, output) in [
+        (
+            "write_las_extra_bytes",
+            "extra_byte.las",
+            "extra_byte_copy.las",
+        ),
+        (
+            "defect_malformed_extrabytes",
+            "malformed_extrabytes.las",
+            "malformed_copy.las",
+        ),
+    ] {
+        let input = Input::of(open(&format!("lasr/{source}")), &Selection::all());
+        let (ours, warnings) = check(id, output, &input, &LAS);
+        assert_eq!(warnings, [], "{id}");
+        las14_of_extra_bytes(&ours);
     }
 }
 

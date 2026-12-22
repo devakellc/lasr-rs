@@ -24,6 +24,8 @@ use crate::warning::WarningKind;
 
 /// The most bytes a variable-length record holds.
 pub(super) const MAX_VLR: usize = u16::MAX as usize;
+/// The longest WKT that GDAL parses, and with it lasR and PDAL.
+const OTHERS_READ: usize = 100_000;
 /// The descriptors that fit in one variable-length record.
 const DESCRIPTORS_PER_RECORD: usize = MAX_VLR / EXTRA_BYTES_DESCRIPTOR;
 /// The bytes of the name and of the description of a descriptor.
@@ -97,17 +99,31 @@ pub(super) fn projection(
             {
                 warnings.push(WarningKind::GeoKeysNotWritten);
             }
+            if !old && wkt.len() > OTHERS_READ {
+                warnings.push(WarningKind::LongWkt {
+                    length: wkt.len() as u64,
+                });
+            }
             if !old {
                 return Ok(Projection::Wkt(wkt_record(wkt, source)));
             }
-            let kind = crs.info().horizontal.and_then(epsg::lookup).map(|e| e.kind);
+            let entry = crs.info().horizontal.and_then(epsg::lookup);
+            let kind = entry.map(|e| e.kind);
             keys(crs.info(), kind, warnings)
                 .map(Projection::Keys)
                 .ok_or_else(|| {
-                    "its CRS is a WKT without an EPSG code that lasr-rs knows, which only LAS \
-                     1.4 can hold: write it with version 4, or set the CRS with set_crs and an \
-                     EPSG code"
-                        .into()
+                    let why = match entry {
+                        Some(e) => format!("of EPSG:{}, which has no GeoTIFF key", e.code),
+                        None if wkt.len() > OTHERS_READ => {
+                            format!("of {} bytes, too long to look for its code", wkt.len())
+                        }
+                        None => "without an EPSG code that lasr-rs knows".into(),
+                    };
+                    format!(
+                        "its CRS is a WKT {why}, and only LAS 1.4 can hold a WKT: write it with \
+                         version 4, or set the CRS with set_crs and the EPSG code of a projected \
+                         or geographic CRS"
+                    )
                 })
         }
         CrsSource::GeoKeys(records) if !extended => {
@@ -271,6 +287,7 @@ fn source_text(source: &[Record]) -> SourceText<'_> {
 /// `text` as it fits in a field of 32 bytes: whole, else cut at a character
 /// so that a NUL ends it, as lasR cuts it (`strncpy_las`).
 fn cut(text: &str) -> &[u8] {
+    let text = text.split('\0').next().unwrap_or_default();
     if text.len() <= TEXT_FIELD {
         return text.as_bytes();
     }
@@ -283,26 +300,52 @@ fn cut(text: &str) -> &[u8] {
 
 /// The extra-bytes records of the attributes `described`, in their order, as
 /// many records as their descriptors need, none for no attribute. A name
-/// longer than its field is cut, with a warning; two names that are then the
-/// same are an error.
+/// longer than its field is cut, with a warning (D60).
+///
+/// A typed attribute must be the first descriptor of its name: a reader
+/// gives the name to the first (D34), and lasR shows the values of the last
+/// under it (V67), so that no order of two descriptors of one name is read
+/// alike by both. What would make two is refused, but for a source that held
+/// them so and whose typed attribute is the first still: it is copied as it
+/// was.
 pub(super) fn descriptors(
     described: &[&Attribute],
     source: &[Record],
     warnings: &mut Vec<WarningKind>,
 ) -> Result<Vec<Record>, String> {
     let source = source_text(source);
-    // The names written, whose they are, and whether they were cut.
-    let mut names: HashMap<Vec<u8>, (&str, bool)> = HashMap::new();
+    // The names as they are read back, whose they are, and whether they were
+    // cut.
+    let mut names: HashMap<String, (&str, bool)> = HashMap::new();
+    let same = |a: &str, b: &str, written: &str| {
+        format!(
+            "the attributes '{a}' and '{b}' would both be written under the name '{written}', and \
+             the values of one be read for the other: give one another name"
+        )
+    };
     let mut out = Vec::new();
     for group in described.chunks(DESCRIPTORS_PER_RECORD) {
         let mut payload = Vec::with_capacity(group.len() * EXTRA_BYTES_DESCRIPTOR);
         for attribute in group {
             if let Some(d) = attribute.descriptor() {
                 payload.extend_from_slice(d);
-                names
-                    .entry(until_nul(&d[4..36]).to_vec())
-                    .or_insert((attribute.name(), false));
+                let written = text(&d[4..36]);
+                match names.get(&written) {
+                    Some((other, true)) => return Err(same(other, attribute.name(), &written)),
+                    Some(_) => {}
+                    None => {
+                        names.insert(written, (attribute.name(), false));
+                    }
+                }
                 continue;
+            }
+            // Only a stage gives such a name: a reader never does.
+            if attribute.name().is_empty() || attribute.name().contains('\0') {
+                return Err(format!(
+                    "the name {:?} of an attribute is empty or holds a NUL, which ends a name in \
+                     a LAS file: give it another",
+                    attribute.name()
+                ));
             }
             let (name, description) = match source.get(attribute.name()) {
                 Some(&(name, description)) if text(description) == attribute.description() => {
@@ -311,26 +354,18 @@ pub(super) fn descriptors(
                 Some(&(name, _)) => (name, cut(attribute.description())),
                 None => (cut(attribute.name()), cut(attribute.description())),
             };
-            let is_cut = text(name) != attribute.name();
+            let written = text(name);
+            let is_cut = written != attribute.name();
+            if let Some((other, _)) = names.get(&written) {
+                return Err(same(other, attribute.name(), &written));
+            }
             if is_cut {
                 warnings.push(WarningKind::AttributeNameCut {
                     name: attribute.name().to_owned(),
-                    written: text(name),
+                    written: written.clone(),
                 });
             }
-            // Names that were not cut are unique as the schema is, but for the
-            // bytes a source gave a name that was taken (D34).
-            if let Some((other, other_cut)) =
-                names.insert(name.to_vec(), (attribute.name(), is_cut))
-                && (is_cut || other_cut)
-            {
-                return Err(format!(
-                    "the attributes '{other}' and '{}' would both be written as '{}': a name of \
-                     more than {TEXT_FIELD} bytes is cut",
-                    attribute.name(),
-                    text(name)
-                ));
-            }
+            names.insert(written, (attribute.name(), is_cut));
             payload.extend_from_slice(&typed(attribute, name, description));
         }
         out.push(made(LASF_SPEC, EXTRA_BYTES, false, "Extra Bytes", payload));

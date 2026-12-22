@@ -217,6 +217,19 @@ pub enum WarningKind {
         /// What is not written, and why.
         reason: String,
     },
+    /// A written file of extra-bytes attributes in a version below LAS 1.4,
+    /// which was asked for: extra bytes are defined in LAS 1.4, and some
+    /// programs show none in an older file, PDAL among them (D64).
+    ExtraBytesInOldVersion {
+        /// The minor version.
+        version: u8,
+    },
+    /// A written file holds a WKT that is longer than GDAL parses, so that
+    /// programs built on it read no CRS, or do not read the file.
+    LongWkt {
+        /// The bytes of the WKT.
+        length: u64,
+    },
     /// More warnings of one kind than [`MAX_WARNINGS_PER_KIND`] at once: how
     /// many more of that kind were not kept.
     Omitted {
@@ -251,6 +264,8 @@ impl WarningKind {
             Self::AttributeNameCut { .. } => "AttributeNameCut",
             Self::GeoKeysNotWritten => "GeoKeysNotWritten",
             Self::CrsNotWritten { .. } => "CrsNotWritten",
+            Self::ExtraBytesInOldVersion { .. } => "ExtraBytesInOldVersion",
+            Self::LongWkt { .. } => "LongWkt",
             Self::Omitted { .. } => "Omitted",
         }
     }
@@ -454,6 +469,16 @@ impl fmt::Display for Warning {
                  the keys"
             ),
             WarningKind::CrsNotWritten { reason } => write!(f, "{reason}"),
+            WarningKind::ExtraBytesInOldVersion { version } => write!(
+                f,
+                "it holds extra-bytes attributes in LAS 1.{version}, which some programs, PDAL \
+                 among them, show only in LAS 1.4"
+            ),
+            WarningKind::LongWkt { length } => write!(
+                f,
+                "the WKT of its CRS is {length} bytes long, more than the 100,000 that GDAL \
+                 parses: other programs may read no CRS from the file, or not read it"
+            ),
             WarningKind::Omitted { kind, count } => {
                 write!(f, "{count} more warnings of the kind {kind} are not given")
             }

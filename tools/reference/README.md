@@ -182,9 +182,12 @@ seconds; without the data directory, `--check` leaves the summaries of the
 
 `written` has lasR, PDAL, `laszip` and `lasinfo` read the files of
 `tests/golden/written`, which the writer of lasr-rs wrote (spec IO-31), and
-records what they find. It does not make those files, since the image has no
-Rust: `cargo test -p lasr-io --test las -- --ignored write_the_written_files`
-does. It needs no run of the corpus and takes about 20 seconds.
+records what they find. It neither makes those files nor checks that the
+writer still makes them, since the image has no Rust: with `--check` it reads
+the committed files again, and the guard on the writer is the test
+`other_programs_read_what_the_writer_wrote` of `lasr-io`, which compares its
+bytes with theirs. `cargo test -p lasr-io --test las -- --ignored write_the_written_files`
+writes them again. It needs no run of the corpus and takes about 20 seconds.
 
 `fixtures` runs [generate.py](../fixtures/generate.py) of the synthetic
 fixtures with the PDAL and the LAStools of the image, which make the LAZ,
