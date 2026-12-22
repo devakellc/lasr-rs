@@ -38,7 +38,7 @@ cargo test --manifest-path fuzz/Cargo.toml        # on stable
 cargo +nightly fuzz run --debug-assertions las_open fuzz/artifacts/las_open/<file>
 ```
 
-The tests run every file under `fuzz/artifacts` through the bodies and print
+The tests run every file under `fuzz/artifacts` through every body and print
 the name of the one that fails. They have no address sanitizer and no limit
 of time, so an input that passes them needs the third line.
 `cargo +nightly fuzz tmin` with the same arguments makes the input smaller.

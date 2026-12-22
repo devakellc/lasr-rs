@@ -47,6 +47,27 @@ pub enum Error {
         /// The location.
         location: String,
     },
+    /// An S3 setup that lasr-rs does not support (IO-20): refused by name,
+    /// where an unsigned request would fail without saying why.
+    S3Unsupported {
+        /// The setup, such as `an AWS profile that sets role_arn`.
+        setup: String,
+        /// What to do instead.
+        instead: &'static str,
+    },
+    /// An S3 setup that cannot be used (IO-19, IO-21): a variable or a shared
+    /// file that holds something else than it should, a credential endpoint
+    /// that gives no credentials. Nothing of what they hold is kept.
+    S3Setup {
+        /// The variable, the file or the endpoint.
+        place: String,
+        /// What is wrong.
+        reason: String,
+        /// Whether it is the failure of an endpoint that may work again a
+        /// moment later. The credential chain asks it again
+        /// `s3::RETRY_AFTER` after the failure, not before.
+        transient: bool,
+    },
     /// A local file that cannot be opened or read.
     File {
         /// The path.
@@ -156,6 +177,41 @@ pub enum Error {
         /// The cause.
         error: io::Error,
     },
+    /// The inputs of a run make no catalog (IO-43): kinds that do not mix,
+    /// nothing to read, or what no catalog can hold.
+    Catalog {
+        /// What is wrong.
+        reason: String,
+    },
+    /// Two sources of a run that are one file, whose points would count
+    /// twice (IO-43, D73).
+    SameFile {
+        /// The first, as its location prints it (IO-4).
+        first: String,
+        /// The second.
+        second: String,
+    },
+    /// An input that is neither a directory nor a file of a known type
+    /// (IO-43).
+    UnknownInput {
+        /// The input, as its location prints it (IO-4).
+        location: String,
+    },
+    /// An input that the catalog does not take yet: a remote one or an
+    /// `ept.json`, which come with the second half of work package P1-9.
+    InputNotBuilt {
+        /// The input, as its location prints it (IO-4).
+        location: String,
+    },
+    /// A `.vpc` file that cannot be read (IO-46).
+    InvalidVpc {
+        /// The file, as its location prints it (IO-4).
+        location: String,
+        /// The feature at fault, counted from 1, when it is one.
+        feature: Option<u64>,
+        /// What is wrong.
+        reason: String,
+    },
     /// A remote read that did not complete because the run was cancelled
     /// (EN-43, EN-45).
     Cancelled {
@@ -220,6 +276,16 @@ impl Error {
         }
     }
 
+    /// Whether the same call may succeed later: a request that IO-9 retries,
+    /// or a credential endpoint that did not answer.
+    pub fn is_transient(&self) -> bool {
+        match self {
+            Self::Request { failure, .. } => failure.is_transient(),
+            Self::S3Setup { transient, .. } => *transient,
+            _ => false,
+        }
+    }
+
     /// Whether the error says that the object or the file does not exist,
     /// remote or local (IO-17).
     pub fn is_not_found(&self) -> bool {
@@ -271,6 +337,12 @@ impl fmt::Display for Error {
                 f,
                 "cannot read {location}: S3 access is not built yet in this version of lasr-rs"
             ),
+            Self::S3Unsupported { setup, instead } => {
+                write!(f, "lasr-rs does not support {setup}: {instead}")
+            }
+            Self::S3Setup { place, reason, .. } => {
+                write!(f, "cannot set up S3 access: {place}: {reason}")
+            }
             Self::File {
                 path,
                 range: None,
@@ -349,6 +421,37 @@ impl fmt::Display for Error {
                  point format {format} cannot hold"
             ),
             Self::Output { location, error } => write!(f, "cannot write {location}: {error}"),
+            Self::Catalog { reason } => write!(f, "cannot build the catalog: {reason}"),
+            Self::SameFile { first, second } if first == second => write!(
+                f,
+                "cannot build the catalog: {first} is given twice, and its points would count \
+                 twice"
+            ),
+            Self::SameFile { first, second } => write!(
+                f,
+                "cannot build the catalog: {first} and {second} are the same file, and its \
+                 points would count twice"
+            ),
+            Self::UnknownInput { location } => write!(
+                f,
+                "cannot read {location}: an input is a .las, .laz or .vpc file, a directory or \
+                 an ept.json"
+            ),
+            Self::InputNotBuilt { location } => write!(
+                f,
+                "cannot read {location}: remote inputs and EPT datasets are not built yet in \
+                 this version of lasr-rs"
+            ),
+            Self::InvalidVpc {
+                location,
+                feature: Some(feature),
+                reason,
+            } => write!(f, "cannot read {location}: feature {feature}: {reason}"),
+            Self::InvalidVpc {
+                location,
+                feature: None,
+                reason,
+            } => write!(f, "cannot read {location}: {reason}"),
             Self::Cancelled { url, range } => write!(
                 f,
                 "the read of {} of {url} was stopped: the run was cancelled",

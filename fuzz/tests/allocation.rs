@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lasr_fuzz::budget::{Budget, Meter};
-use lasr_fuzz::{las, laz, meter};
+use lasr_fuzz::{las, laz, meter, s3, vpc};
 
 /// The meter counts what every thread allocates: one test at a time.
 fn alone() -> MutexGuard<'static, ()> {
@@ -40,11 +40,12 @@ fn files(dir: &str) -> Vec<PathBuf> {
 fn the_seeds_stay_within_the_budgets() {
     let _alone = alone();
     let made = files("fuzz/seeds");
-    assert!(made.len() >= 14, "{made:?}");
-    let fixtures = files("tests/data")
-        .into_iter()
-        .filter(|p| p.extension().is_some_and(|e| e == "las" || e == "laz"));
-    let mut seen = 0;
+    assert!(made.len() >= 30, "{made:?}");
+    let fixtures = files("tests/data").into_iter().filter(|p| {
+        p.extension()
+            .is_some_and(|e| e == "las" || e == "laz" || e == "vpc")
+    });
+    let (mut seen, mut seen_s3) = (0, 0);
     for path in made
         .into_iter()
         .chain(fixtures)
@@ -53,6 +54,27 @@ fn the_seeds_stay_within_the_budgets() {
         // Shown when a body fails.
         println!("{}", path.display());
         let data = std::fs::read(&path).expect("a seed");
+        // An artifact has no extension, and goes through every body.
+        let extension = path.extension();
+        if extension.is_none_or(|e| e == "vpc") {
+            vpc::parse(&data, meter::peak);
+        }
+        let of_s3 = extension.is_some_and(|e| e == "aws" || e == "json");
+        if extension.is_none() || of_s3 {
+            let file = s3::shared_file(&data, meter::peak);
+            let answer = s3::credentials(&data, meter::peak);
+            // Every seed of S3 is read but the answers that must be refused.
+            if of_s3 {
+                let name = path.file_name().expect("a name").to_string_lossy();
+                assert_eq!(file, name.ends_with(".aws"), "{name}");
+                let good = name.ends_with(".json") && !name.contains("refused");
+                assert_eq!(answer, good, "{name}");
+                seen_s3 += 1;
+            }
+        }
+        if of_s3 || extension.is_some_and(|e| e == "vpc") {
+            continue;
+        }
         las::open(&data, meter::peak);
         las::read(&data, meter::peak);
         let read = laz::read(&data, meter::peak);
@@ -76,6 +98,7 @@ fn the_seeds_stay_within_the_budgets() {
         }
     }
     assert_eq!(seen, 8, "seeds of the LAZ reader");
+    assert_eq!(seen_s3, 10, "seeds of S3 access");
 }
 
 /// The most bytes held at once while `work` runs.

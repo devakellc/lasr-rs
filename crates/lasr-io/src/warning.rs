@@ -154,6 +154,16 @@ pub enum WarningKind {
         /// The length the records are read at.
         used: u16,
     },
+    /// An AWS profile holds static keys, which are used, beside settings that
+    /// say to get credentials in a way lasr-rs does not know: those are
+    /// passed over (IO-20, D51). The location is the shared file that holds
+    /// the keys, by its usual name, or by the variable that names it.
+    S3SettingsPassedOver {
+        /// The settings: `sso_*`, `credential_process`, `login_session`, and
+        /// those of a role that is not named, `web_identity_token_file`,
+        /// `credential_source` and `source_profile`.
+        settings: Vec<&'static str>,
+    },
     /// A LAZ file whose points are read as one sequential unit, one chunk
     /// after the other, as LASzip reads it: its chunk table cannot be used,
     /// or it was compressed without chunks (IO-29).
@@ -238,6 +248,89 @@ pub enum WarningKind {
         /// Their number.
         count: u64,
     },
+    /// A source of zero points, left out of the catalog (IO-44).
+    NoPoints,
+    /// Sources whose CRS is not that of the first source, which is used
+    /// (DM-39). The location of the warning is the first of them.
+    MixedCrs {
+        /// The first source.
+        first: Location,
+        /// The number of sources whose CRS differs.
+        count: u64,
+    },
+    /// Two forms of the CRS of a feature of a VPC describe different CRS: the
+    /// first of `proj:wkt2`, `proj:epsg` and `proj:code` is used (IO-46).
+    VpcCrsConflict {
+        /// The feature, counted from 1.
+        feature: u64,
+        /// The form used.
+        used: &'static str,
+        /// The form that says otherwise, `proj:epsg` or `proj:code`.
+        other: &'static str,
+        /// Its code.
+        code: u32,
+    },
+    /// The `proj:wkt2` of a feature of a VPC is no CRS that can be read: it
+    /// is kept, and no code, kind or unit is read from it (IO-46).
+    VpcWktInvalid {
+        /// The feature, counted from 1.
+        feature: u64,
+    },
+    /// The `proj:wkt2` of a feature of a VPC is longer than
+    /// [`MAX_PARSED_WKT`](lasr_core::crs::MAX_PARSED_WKT): it is kept as text and not
+    /// parsed (D75).
+    VpcWktNotParsed {
+        /// The feature, counted from 1.
+        feature: u64,
+        /// The length of the WKT in bytes.
+        length: u64,
+    },
+    /// A feature of a VPC gives its CRS only in a form that is not read: the
+    /// CRS is that of the file, once opened (IO-46).
+    VpcCrsNotRead {
+        /// The feature, counted from 1.
+        feature: u64,
+        /// The form: `proj:projjson`, or a `proj:code` that is not one code of
+        /// EPSG.
+        form: &'static str,
+    },
+    /// The header of a file counts another number of points than the VPC
+    /// that lists it, whose count stands (IO-47) unless it is 0 (D72).
+    VpcCountDiffers {
+        /// The count of the VPC.
+        declared: u64,
+        /// The count of the file.
+        held: u64,
+    },
+    /// The box of the header of a file is not the one that the VPC that lists
+    /// it declares, which stands (IO-47). Of its edges, the one that is the
+    /// farthest from the header's.
+    VpcBoundsDiffer {
+        /// The edge: `xmin`, `ymin`, `zmin`, `xmax`, `ymax` or `zmax`.
+        edge: &'static str,
+        /// Where the VPC has it, as the bits of an `f64`.
+        declared: u64,
+        /// Where the header has it, as the bits of an `f64`.
+        held: u64,
+    },
+    /// The CRS of a file is not the one that the VPC that lists it declares,
+    /// which stands (DM-35): another code, another kind or unit where a code
+    /// is missing, or a vertical part that one of them lacks.
+    VpcCrsDiffers {
+        /// The CRS of the VPC, in words.
+        declared: String,
+        /// The CRS of the file, in words.
+        held: String,
+    },
+    /// More warnings of one kind over the sources of a catalog than
+    /// [`MAX_WARNINGS_PER_KIND`]: how many more. The location of the warning
+    /// is the first source whose warning is not given.
+    OmittedInCatalog {
+        /// The kind, as [`WarningKind::name`] names it.
+        kind: &'static str,
+        /// Their number.
+        count: u64,
+    },
 }
 
 impl WarningKind {
@@ -256,6 +349,7 @@ impl WarningKind {
             Self::ExtraBytesScaling { .. } => "ExtraBytesScaling",
             Self::ShortHeader { .. } => "ShortHeader",
             Self::RecordLengthShort { .. } => "RecordLengthShort",
+            Self::S3SettingsPassedOver { .. } => "S3SettingsPassedOver",
             Self::LazSequential { .. } => "LazSequential",
             Self::ChunksBeyondCount { .. } => "ChunksBeyondCount",
             Self::PointDataUncounted { .. } => "PointDataUncounted",
@@ -267,6 +361,16 @@ impl WarningKind {
             Self::ExtraBytesInOldVersion { .. } => "ExtraBytesInOldVersion",
             Self::LongWkt { .. } => "LongWkt",
             Self::Omitted { .. } => "Omitted",
+            Self::NoPoints => "NoPoints",
+            Self::MixedCrs { .. } => "MixedCrs",
+            Self::VpcCrsConflict { .. } => "VpcCrsConflict",
+            Self::VpcWktInvalid { .. } => "VpcWktInvalid",
+            Self::VpcWktNotParsed { .. } => "VpcWktNotParsed",
+            Self::VpcBoundsDiffer { .. } => "VpcBoundsDiffer",
+            Self::OmittedInCatalog { .. } => "OmittedInCatalog",
+            Self::VpcCrsNotRead { .. } => "VpcCrsNotRead",
+            Self::VpcCountDiffers { .. } => "VpcCountDiffers",
+            Self::VpcCrsDiffers { .. } => "VpcCrsDiffers",
         }
     }
 }
@@ -278,7 +382,7 @@ pub const MAX_WARNINGS_PER_KIND: usize = 4;
 /// Collects the warnings of one reading of a source, keeping at most
 /// [`MAX_WARNINGS_PER_KIND`] of each kind, in the order they were made, and
 /// counting the others of each kind.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Collector {
     kinds: Vec<WarningKind>,
     /// Per kind, the warnings kept and those not, with the name of the kind,
@@ -319,6 +423,58 @@ impl Collector {
                 kind,
             })
             .collect()
+    }
+}
+
+/// Gathers the warnings of the sources of a catalog: at most
+/// [`MAX_WARNINGS_PER_KIND`] of each kind over all of them, in the order they
+/// come, and a count of the others.
+#[derive(Debug, Default)]
+pub(crate) struct Gathered {
+    kept: Vec<Warning>,
+    /// Per kind, by its name, the warnings kept.
+    counts: HashMap<&'static str, usize>,
+    /// Per kind, in the order they first occurred, those not kept: the first
+    /// source and their number.
+    omitted: Vec<(&'static str, Location, u64)>,
+}
+
+impl Gathered {
+    /// Keeps a warning, or counts it beyond the limit of its kind. One that
+    /// counts what a source did not give adds to the count of that kind.
+    pub(crate) fn push(&mut self, warning: Warning) {
+        let (kind, count) = match warning.kind {
+            WarningKind::Omitted { kind, count } => (kind, count),
+            _ => {
+                let kept = self.counts.entry(warning.kind.name()).or_default();
+                if *kept < MAX_WARNINGS_PER_KIND {
+                    *kept += 1;
+                    self.kept.push(warning);
+                    return;
+                }
+                (warning.kind.name(), 1)
+            }
+        };
+        match self.omitted.iter_mut().find(|(k, ..)| *k == kind) {
+            Some((.., n)) => *n += count,
+            None => self.omitted.push((kind, warning.location, count)),
+        }
+    }
+
+    /// The warnings kept, in the order they came.
+    pub(crate) fn kept(&self) -> &[Warning] {
+        &self.kept
+    }
+
+    /// For each kind that occurred more often, how many more.
+    pub(crate) fn omitted(&self) -> impl Iterator<Item = Warning> {
+        self.omitted.iter().map(|(kind, location, count)| Warning {
+            location: location.clone(),
+            kind: WarningKind::OmittedInCatalog {
+                kind,
+                count: *count,
+            },
+        })
     }
 }
 
@@ -424,6 +580,12 @@ impl fmt::Display for Warning {
                  the point data, the point count times {used}, which shorter records followed by \
                  stray bytes would have too"
             ),
+            WarningKind::S3SettingsPassedOver { settings } => write!(
+                f,
+                "the static keys of the AWS profile are used; lasr-rs does not support its \
+                 settings {}, which are passed over",
+                settings.join(", ")
+            ),
             WarningKind::LazSequential { reason } => write!(
                 f,
                 "{reason}; its points are read as one sequential unit, one chunk after the other"
@@ -482,6 +644,67 @@ impl fmt::Display for Warning {
             WarningKind::Omitted { kind, count } => {
                 write!(f, "{count} more warnings of the kind {kind} are not given")
             }
+            WarningKind::NoPoints => {
+                write!(
+                    f,
+                    "the source holds zero points and is left out of the catalog"
+                )
+            }
+            WarningKind::MixedCrs { first, count } => write!(
+                f,
+                "the CRS is not that of the first source, {first}, which is used; {count} \
+                 sources differ from it"
+            ),
+            WarningKind::VpcCrsConflict {
+                feature,
+                used,
+                other,
+                code,
+            } => write!(
+                f,
+                "the {used} of feature {feature} is not the CRS of its {other}, EPSG:{code}; the \
+                 {used} is used"
+            ),
+            WarningKind::VpcWktInvalid { feature } => write!(
+                f,
+                "the proj:wkt2 of feature {feature} is no CRS that can be read; it is kept, and \
+                 no EPSG code is read from it"
+            ),
+            WarningKind::VpcWktNotParsed { feature, length } => write!(
+                f,
+                "the proj:wkt2 of feature {feature} is {length} bytes long, more than the {} \
+                 that are parsed; it is kept as text, and no EPSG code is read from it",
+                lasr_core::crs::MAX_PARSED_WKT
+            ),
+            WarningKind::VpcCrsNotRead { feature, form } => write!(
+                f,
+                "feature {feature} gives its CRS as {form} alone, which is not read; the CRS of \
+                 the file is used"
+            ),
+            WarningKind::VpcCountDiffers { declared, held } => write!(
+                f,
+                "the virtual point cloud counts {declared} points, the header of the file {held}"
+            ),
+            WarningKind::VpcCrsDiffers { declared, held } => write!(
+                f,
+                "the virtual point cloud declares {declared}, which is used, the file {held}"
+            ),
+            WarningKind::VpcBoundsDiffer {
+                edge,
+                declared,
+                held,
+            } => write!(
+                f,
+                "the virtual point cloud declares a box whose {edge} is {}, which is used, the \
+                 header of the file has it at {}",
+                f64::from_bits(*declared),
+                f64::from_bits(*held)
+            ),
+            WarningKind::OmittedInCatalog { kind, count } => write!(
+                f,
+                "{count} more warnings of the kind {kind}, on this source and others, are not \
+                 given"
+            ),
         }
     }
 }

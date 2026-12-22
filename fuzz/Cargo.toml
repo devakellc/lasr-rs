@@ -12,6 +12,9 @@ bin = [
     { name = "las_open", path = "fuzz_targets/las_open.rs", test = false, doc = false, bench = false },
     { name = "las_read", path = "fuzz_targets/las_read.rs", test = false, doc = false, bench = false },
     { name = "laz_read", path = "fuzz_targets/laz_read.rs", test = false, doc = false, bench = false },
+    { name = "s3_credentials", path = "fuzz_targets/s3_credentials.rs", test = false, doc = false, bench = false },
+    { name = "s3_shared_file", path = "fuzz_targets/s3_shared_file.rs", test = false, doc = false, bench = false },
+    { name = "vpc_parse", path = "fuzz_targets/vpc_parse.rs", test = false, doc = false, bench = false },
 ]
 
 [package]
@@ -36,6 +39,9 @@ lasr-core = { path = "../crates/lasr-core" }
 # Without `remote`: the targets read bytes in memory, and the native code of
 # the TLS stack would only slow the instrumented build.
 lasr-io = { path = "../crates/lasr-io", default-features = false }
+# What the VPC parser reads is compared with a tree of the same JSON, which
+# the parser does not make (src/vpc.rs); lasr-io has the same crate.
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 
 [lints.rust]
 missing_docs = "warn"
