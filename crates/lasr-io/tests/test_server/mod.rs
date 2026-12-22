@@ -63,12 +63,25 @@ pub enum Fault {
     /// Answer with this status and an empty body: 429 or 503 to throttle,
     /// 500 for a transient failure, 404 for a missing object.
     Status(u16),
+    /// Answer with this status, these headers and this body, framed with
+    /// chunks as S3 frames its errors.
+    Refuse {
+        /// The status.
+        status: u16,
+        /// Headers besides those of the framing.
+        headers: Vec<(String, String)>,
+        /// The body.
+        body: String,
+    },
     /// Wait this long, then answer plainly.
     Delay(Duration),
     /// Wait until this many requests with a `Hold` of the same count wait,
     /// then answer them all plainly. With `n` requests held, `n` connections
     /// are open at once, whatever the speed of the threads.
     Hold(usize),
+    /// [`Fault::Hold`], then answer as this one says, one of those that
+    /// answer at once.
+    HoldThen(usize, Box<Fault>),
     /// Never answer, and keep the connection open until the client closes it.
     Stall,
     /// Send the headers and this many bytes of the body, then stall.
@@ -548,8 +561,11 @@ impl Shared {
     /// written: a test that has them may at once wait for the next body and
     /// grant it its bytes, before this thread runs again. Were this body
     /// still among those that wait, it would be taken for the next one, and
-    /// the grant would go to it and be lost.
+    /// the grant would go to it and be lost. An empty body never waits.
     fn write_granted(&self, index: usize, stream: &mut impl Write, body: &[u8]) -> io::Result<()> {
+        if body.is_empty() {
+            return Ok(());
+        }
         self.lock().unsent.insert(index, body.len() as u64);
         let mut sent = 0;
         let written = loop {
@@ -595,7 +611,7 @@ impl Shared {
             }
             sent += allowed;
         };
-        // A body cut short, or an empty one.
+        // A body cut short.
         let mut state = self.lock();
         state.unsent.remove(&index);
         state.allowance.remove(&index);
@@ -812,6 +828,15 @@ fn answer(
     request: &[(String, String)],
     fault: Option<Fault>,
 ) -> bool {
+    let fault = match fault {
+        Some(Fault::HoldThen(count, then)) => {
+            if !shared.hold(count) {
+                return false;
+            }
+            Some(*then)
+        }
+        other => other,
+    };
     let mut extra = Vec::new();
     let mut ignore_range = false;
     match &fault {
@@ -844,6 +869,19 @@ fn answer(
             *wire.lock().unwrap_or_else(PoisonError::into_inner) = Some(*every);
         }
         Some(Fault::Status(status)) => return write_head(stream, *status, &[], Some(0)).is_ok(),
+        Some(Fault::Refuse {
+            status,
+            headers,
+            body,
+        }) => {
+            let mut headers = headers.clone();
+            headers.push(("Transfer-Encoding".to_string(), "chunked".to_string()));
+            return write_head(stream, *status, &headers, None)
+                .and_then(|()| write_chunk(stream, body.as_bytes()))
+                .and_then(|()| stream.write_all(b"0\r\n\r\n"))
+                .and_then(|()| stream.flush())
+                .is_ok();
+        }
         Some(Fault::Delay(delay)) => thread::sleep(*delay),
         Some(Fault::Hold(count)) => {
             if !shared.hold(*count) {
@@ -881,7 +919,9 @@ fn answer(
     let range = header(request, "range").and_then(parse_range);
     let (status, body) = match range {
         Some((first, last)) if !ignore_range => {
-            let last = last.map_or(length.saturating_sub(1), |last| last.min(length - 1));
+            let last = last.map_or(length.saturating_sub(1), |last| {
+                last.min(length.saturating_sub(1))
+            });
             if first >= length || last < first {
                 extra.push(("Content-Range".to_string(), format!("bytes */{length}")));
                 return write_head(stream, 416, &extra, Some(0)).is_ok();
@@ -1264,5 +1304,22 @@ mod tests {
         });
         assert_eq!(server.body_bytes(), 150);
         assert!(server.shared.lock().allowance.is_empty());
+    }
+
+    /// An empty body does not wait, not even for a moment: a grant for the
+    /// next body that came then would go to it. Its connection has a grant
+    /// here that is not its own, which a body that waits takes or drops.
+    #[test]
+    fn an_empty_body_takes_no_grant() {
+        let server = TestServer::start();
+        let connection = 7;
+        server.shared.lock().allowance.insert(connection, 100);
+        let mut sent = Vec::new();
+        server
+            .shared
+            .write_granted(connection, &mut sent, &[])
+            .unwrap();
+        assert!(sent.is_empty());
+        assert_eq!(server.shared.lock().allowance.get(&connection), Some(&100));
     }
 }

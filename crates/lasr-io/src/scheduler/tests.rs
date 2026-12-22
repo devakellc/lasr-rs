@@ -12,6 +12,8 @@
 //! at the server for the test turn them off, so that only the test's clock
 //! counts.
 
+mod panics;
+
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -29,6 +31,25 @@ const SECOND: Duration = Duration::from_secs(1);
 /// `length` bytes, byte `i` being `(i * 7 + seed) % 251`.
 fn pattern(length: usize, seed: usize) -> Vec<u8> {
     (0..length).map(|i| ((i * 7 + seed) % 251) as u8).collect()
+}
+
+/// What an answer without a length may bring once the length is known, for a
+/// range that was asked for before it was: as many bytes as the range has in
+/// the object, and not as many as it has (IO-1).
+#[test]
+fn a_range_over_the_end_is_as_long_as_the_object() {
+    let object = Object::new(Url::parse("http://host/key").unwrap());
+    let learn = |length, bytes: usize, range| {
+        let bytes = vec![0; bytes];
+        object.learn(&Answer { bytes, length }, &Some(range))
+    };
+    assert!(learn(None, 0, 900..1500).is_ok(), "no length is known");
+    assert!(learn(Some(1000), 10, 0..10).is_ok());
+    assert!(learn(None, 100, 900..1500).is_ok());
+    assert!(learn(None, 0, 1000..1500).is_ok());
+    assert!(learn(None, 0, 1200..1500).is_ok());
+    let error = learn(None, 99, 900..1500).unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::Final));
 }
 
 /// Waits until `condition` holds; fails the test after a minute.
@@ -1057,6 +1078,29 @@ fn a_nearer_time_is_watched_for() {
     }
 }
 
+/// One read alone, on the system's clock: its only worker watches for the
+/// time of each retry, starts the retry itself and must take it, since no
+/// other worker is there to be woken for it.
+#[test]
+fn a_retry_with_one_worker() {
+    let http = HttpSettings {
+        scheduler: SchedulerSettings {
+            backoff: Duration::from_millis(20),
+            ..SchedulerSettings::default()
+        },
+        ..HttpSettings::default()
+    };
+    let rig = Rig::with_clock(&http, Jitter::fixed([1.0]), Clock::System);
+    rig.server.put("/r", pattern(100, 0));
+    rig.server
+        .faults("/r", [Fault::Status(500), Fault::Status(503)]);
+    let source = rig.source("/r");
+    let read = background(move || source.read_all());
+    assert_eq!(within(&read).unwrap(), pattern(100, 0));
+    assert_eq!(rig.scheduler.counts().total.points.retries, 2);
+    assert_eq!(rig.scheduler.shared.lock().workers, 1);
+}
+
 /// The workers end when the run is cancelled, and when the scheduler is
 /// dropped, those that sleep included.
 #[test]
@@ -1124,7 +1168,7 @@ fn without_a_thread_the_reads_that_wait_fail() {
     wait_for("two reads queued", || rig.scheduler.waiting() == 2);
     let refusal = std::io::Error::other("no more threads");
     let shared = &rig.scheduler.shared;
-    shared.no_worker(&mut shared.lock(), &refusal);
+    shared.locked(|state| shared.no_worker(state, &refusal));
     for read in within(&queued) {
         let error = read.unwrap_err();
         assert_eq!(error.failure(), Some(Failure::Final), "{error}");

@@ -46,8 +46,23 @@ fn the_region_comes_from_the_environment_the_profile_or_the_bucket() {
     const REGION: (&str, &str) = ("AWS_REGION", "eu-west-1");
     const DEFAULT: (&str, &str) = ("AWS_DEFAULT_REGION", "eu-north-1");
     assert_eq!(
-        of(&[REGION, DEFAULT], Some("us-west-2")),
+        of(&[REGION, DEFAULT], None),
         expect("bucket.s3.eu-west-1.amazonaws.com", "eu-west-1")
+    );
+    // At S3 itself the region that the bucket reported goes before both
+    // (D98), at another store it does not.
+    assert_eq!(
+        of(&[REGION, DEFAULT], Some("us-west-2")),
+        expect("bucket.s3.us-west-2.amazonaws.com", "us-west-2")
+    );
+    let store = ("AWS_ENDPOINT_URL", "https://store");
+    assert_eq!(
+        of(&[REGION, store], Some("us-west-2")),
+        expect("store/bucket", "eu-west-1")
+    );
+    assert_eq!(
+        of(&[store], Some("us-west-2")),
+        expect("store/bucket", "us-west-2")
     );
     assert_eq!(
         of(&[("AWS_REGION", ""), DEFAULT], None),

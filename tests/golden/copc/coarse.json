@@ -1,0 +1,1447 @@
+{
+  "size": 13258,
+  "sha256": "3bbf286556d2a75bed2140952f26ba259545e5fbb53abb22f9fce9896e034944",
+  "hierarchy": [
+    {
+      "key": "0-0-0-0",
+      "points": 62
+    },
+    {
+      "key": "1-0-0-0",
+      "points": 683
+    },
+    {
+      "key": "1-1-0-0",
+      "points": 359
+    },
+    {
+      "key": "1-0-1-0",
+      "points": 398
+    }
+  ],
+  "queries": [
+    {
+      "query": {},
+      "lasr": {
+        "count": 1502,
+        "attributes": {
+          "X": {
+            "sum": 37917,
+            "min": 0,
+            "max": 65,
+            "sha256_sorted": "41b0fb55d706c4d1db99dd37d57255e514ffc6d1ec2506b0396b3f7c9ccfdbb7"
+          },
+          "Y": {
+            "sum": 38054,
+            "min": 0,
+            "max": 65,
+            "sha256_sorted": "c7746493cdd17256e8ffc202db69454facf68c2bcec4765517a41d2d7270f185"
+          },
+          "Z": {
+            "sum": 1058384,
+            "min": 0,
+            "max": 1630,
+            "sha256_sorted": "1964cac04a5b21517466f74bd91e13d58e834b99804f5c1d54dd399d5d3df0cd"
+          },
+          "Intensity": {
+            "sum": 1127251,
+            "min": 0,
+            "max": 1501,
+            "sha256_sorted": "e28306c18044693309eae1829cc6f062f217fbe69d04d86802e768573b98150d"
+          },
+          "gpstime": {
+            "sum": 2629251.0,
+            "min": 1000.0,
+            "max": 2501.0,
+            "sha256_sorted": "549a2b4256001d9bf10ddf92745edefd647eb214499254947e07b02ed709006b"
+          },
+          "PointSourceID": {
+            "sum": 1127251,
+            "min": 0,
+            "max": 1501,
+            "sha256_sorted": "e28306c18044693309eae1829cc6f062f217fbe69d04d86802e768573b98150d"
+          }
+        }
+      },
+      "pdal": {
+        "count": 1502,
+        "attributes": {
+          "X": {
+            "sum": 37917,
+            "min": 0,
+            "max": 65,
+            "sha256_sorted": "41b0fb55d706c4d1db99dd37d57255e514ffc6d1ec2506b0396b3f7c9ccfdbb7"
+          },
+          "Y": {
+            "sum": 38054,
+            "min": 0,
+            "max": 65,
+            "sha256_sorted": "c7746493cdd17256e8ffc202db69454facf68c2bcec4765517a41d2d7270f185"
+          },
+          "Z": {
+            "sum": 1058384,
+            "min": 0,
+            "max": 1630,
+            "sha256_sorted": "1964cac04a5b21517466f74bd91e13d58e834b99804f5c1d54dd399d5d3df0cd"
+          },
+          "Intensity": {
+            "sum": 1127251,
+            "min": 0,
+            "max": 1501,
+            "sha256_sorted": "e28306c18044693309eae1829cc6f062f217fbe69d04d86802e768573b98150d"
+          },
+          "gpstime": {
+            "sum": 2629251.0,
+            "min": 1000.0,
+            "max": 2501.0,
+            "sha256_sorted": "549a2b4256001d9bf10ddf92745edefd647eb214499254947e07b02ed709006b"
+          },
+          "PointSourceID": {
+            "sum": 1127251,
+            "min": 0,
+            "max": 1501,
+            "sha256_sorted": "e28306c18044693309eae1829cc6f062f217fbe69d04d86802e768573b98150d"
+          }
+        }
+      }
+    },
+    {
+      "query": {
+        "rectangle": [
+          1000.815,
+          2000.815,
+          1002.445,
+          2003.26
+        ]
+      },
+      "lasr": {
+        "count": 0
+      },
+      "pdal": {
+        "count": 0,
+        "attributes": {
+          "X": {
+            "sum": 0,
+            "min": null,
+            "max": null,
+            "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "Y": {
+            "sum": 0,
+            "min": null,
+            "max": null,
+            "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "Z": {
+            "sum": 0,
+            "min": null,
+            "max": null,
+            "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "Intensity": {
+            "sum": 0,
+            "min": null,
+            "max": null,
+            "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "gpstime": {
+            "sum": 0.0,
+            "min": null,
+            "max": null,
+            "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "PointSourceID": {
+            "sum": 0,
+            "min": null,
+            "max": null,
+            "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    {
+      "query": {
+        "rectangle": [
+          1004.89,
+          2001.63,
+          1011.41,
+          2006.52
+        ]
+      },
+      "lasr": {
+        "count": 750,
+        "attributes": {
+          "X": {
+            "sum": 24439,
+            "min": 32,
+            "max": 33,
+            "sha256_sorted": "c2b9ae0f1f00111bd357caa3dad7695b4ece4f3e509399c1f5648fe5d3791b4b"
+          },
+          "Y": {
+            "sum": 13528,
+            "min": 16,
+            "max": 20,
+            "sha256_sorted": "dcdc20140572cde3e4c23d73dd5c1f2ed8b9c7b2714cc317beffd886513ab694"
+          },
+          "Z": {
+            "sum": 528378,
+            "min": 700,
+            "max": 709,
+            "sha256_sorted": "e48e58ba8b01f2a93aaceb4e64051394d21aea57044b4d501eb8cf6c94992d9e"
+          },
+          "Intensity": {
+            "sum": 564000,
+            "min": 3,
+            "max": 1501,
+            "sha256_sorted": "224fb218aaa29bb0ddf1cf0e74bdc537237e5a1530244402419a251bfff83569"
+          },
+          "gpstime": {
+            "sum": 1314000.0,
+            "min": 1003.0,
+            "max": 2501.0,
+            "sha256_sorted": "38dae7d15b9c73da7fe22560075bf06e7f1ce61d3934b9f6588307dd13ccc98a"
+          },
+          "PointSourceID": {
+            "sum": 564000,
+            "min": 3,
+            "max": 1501,
+            "sha256_sorted": "224fb218aaa29bb0ddf1cf0e74bdc537237e5a1530244402419a251bfff83569"
+          }
+        }
+      },
+      "pdal": {
+        "count": 750,
+        "attributes": {
+          "X": {
+            "sum": 24439,
+            "min": 32,
+            "max": 33,
+            "sha256_sorted": "c2b9ae0f1f00111bd357caa3dad7695b4ece4f3e509399c1f5648fe5d3791b4b"
+          },
+          "Y": {
+            "sum": 13528,
+            "min": 16,
+            "max": 20,
+            "sha256_sorted": "dcdc20140572cde3e4c23d73dd5c1f2ed8b9c7b2714cc317beffd886513ab694"
+          },
+          "Z": {
+            "sum": 528378,
+            "min": 700,
+            "max": 709,
+            "sha256_sorted": "e48e58ba8b01f2a93aaceb4e64051394d21aea57044b4d501eb8cf6c94992d9e"
+          },
+          "Intensity": {
+            "sum": 564000,
+            "min": 3,
+            "max": 1501,
+            "sha256_sorted": "224fb218aaa29bb0ddf1cf0e74bdc537237e5a1530244402419a251bfff83569"
+          },
+          "gpstime": {
+            "sum": 1314000.0,
+            "min": 1003.0,
+            "max": 2501.0,
+            "sha256_sorted": "38dae7d15b9c73da7fe22560075bf06e7f1ce61d3934b9f6588307dd13ccc98a"
+          },
+          "PointSourceID": {
+            "sum": 564000,
+            "min": 3,
+            "max": 1501,
+            "sha256_sorted": "224fb218aaa29bb0ddf1cf0e74bdc537237e5a1530244402419a251bfff83569"
+          }
+        }
+      }
+    },
+    {
+      "query": {
+        "rectangle": [
+          1009.78,
+          2009.78,
+          1016.3,
+          2016.3
+        ]
+      },
+      "lasr": {
+        "count": 1,
+        "attributes": {
+          "X": {
+            "sum": 65,
+            "min": 65,
+            "max": 65,
+            "sha256_sorted": "14e4b8ac16877a5d25661d84f8558c1481bf795a165d92feee46191b3224cde5"
+          },
+          "Y": {
+            "sum": 65,
+            "min": 65,
+            "max": 65,
+            "sha256_sorted": "14e4b8ac16877a5d25661d84f8558c1481bf795a165d92feee46191b3224cde5"
+          },
+          "Z": {
+            "sum": 1630,
+            "min": 1630,
+            "max": 1630,
+            "sha256_sorted": "1c66ff9f0affd93b9d0bccce964252e89f482451b9b496a2518693c180871e6a"
+          },
+          "Intensity": {
+            "sum": 1,
+            "min": 1,
+            "max": 1,
+            "sha256_sorted": "7c9fa136d4413fa6173637e883b6998d32e1d675f88cddff9dcbcf331820f4b8"
+          },
+          "gpstime": {
+            "sum": 1001.0,
+            "min": 1001.0,
+            "max": 1001.0,
+            "sha256_sorted": "ae4befb58333f834f1186f12b62a40b94bed11997d8a8df547f95d065d3fc75c"
+          },
+          "PointSourceID": {
+            "sum": 1,
+            "min": 1,
+            "max": 1,
+            "sha256_sorted": "7c9fa136d4413fa6173637e883b6998d32e1d675f88cddff9dcbcf331820f4b8"
+          }
+        }
+      },
+      "pdal": {
+        "count": 1,
+        "attributes": {
+          "X": {
+            "sum": 65,
+            "min": 65,
+            "max": 65,
+            "sha256_sorted": "14e4b8ac16877a5d25661d84f8558c1481bf795a165d92feee46191b3224cde5"
+          },
+          "Y": {
+            "sum": 65,
+            "min": 65,
+            "max": 65,
+            "sha256_sorted": "14e4b8ac16877a5d25661d84f8558c1481bf795a165d92feee46191b3224cde5"
+          },
+          "Z": {
+            "sum": 1630,
+            "min": 1630,
+            "max": 1630,
+            "sha256_sorted": "1c66ff9f0affd93b9d0bccce964252e89f482451b9b496a2518693c180871e6a"
+          },
+          "Intensity": {
+            "sum": 1,
+            "min": 1,
+            "max": 1,
+            "sha256_sorted": "7c9fa136d4413fa6173637e883b6998d32e1d675f88cddff9dcbcf331820f4b8"
+          },
+          "gpstime": {
+            "sum": 1001.0,
+            "min": 1001.0,
+            "max": 1001.0,
+            "sha256_sorted": "ae4befb58333f834f1186f12b62a40b94bed11997d8a8df547f95d065d3fc75c"
+          },
+          "PointSourceID": {
+            "sum": 1,
+            "min": 1,
+            "max": 1,
+            "sha256_sorted": "7c9fa136d4413fa6173637e883b6998d32e1d675f88cddff9dcbcf331820f4b8"
+          }
+        }
+      }
+    },
+    {
+      "query": {
+        "rectangle": [
+          1000.0,
+          2000.0,
+          1000.0,
+          2016.3
+        ]
+      },
+      "lasr": {
+        "count": 1,
+        "attributes": {
+          "X": {
+            "sum": 0,
+            "min": 0,
+            "max": 0,
+            "sha256_sorted": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+          },
+          "Y": {
+            "sum": 0,
+            "min": 0,
+            "max": 0,
+            "sha256_sorted": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+          },
+          "Z": {
+            "sum": 0,
+            "min": 0,
+            "max": 0,
+            "sha256_sorted": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+          },
+          "Intensity": {
+            "sum": 0,
+            "min": 0,
+            "max": 0,
+            "sha256_sorted": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+          },
+          "gpstime": {
+            "sum": 1000.0,
+            "min": 1000.0,
+            "max": 1000.0,
+            "sha256_sorted": "139107fd63d004e94cb64abb75361dd8490810c6709a9311896ca17496f5ecde"
+          },
+          "PointSourceID": {
+            "sum": 0,
+            "min": 0,
+            "max": 0,
+            "sha256_sorted": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+          }
+        }
+      },
+      "pdal": {
+        "count": 1,
+        "attributes": {
+          "X": {
+            "sum": 0,
+            "min": 0,
+            "max": 0,
+            "sha256_sorted": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+          },
+          "Y": {
+            "sum": 0,
+            "min": 0,
+            "max": 0,
+            "sha256_sorted": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+          },
+          "Z": {
+            "sum": 0,
+            "min": 0,
+            "max": 0,
+            "sha256_sorted": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+          },
+          "Intensity": {
+            "sum": 0,
+            "min": 0,
+            "max": 0,
+            "sha256_sorted": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+          },
+          "gpstime": {
+            "sum": 1000.0,
+            "min": 1000.0,
+            "max": 1000.0,
+            "sha256_sorted": "139107fd63d004e94cb64abb75361dd8490810c6709a9311896ca17496f5ecde"
+          },
+          "PointSourceID": {
+            "sum": 0,
+            "min": 0,
+            "max": 0,
+            "sha256_sorted": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+          }
+        }
+      }
+    },
+    {
+      "query": {
+        "rectangle": [
+          1000.0,
+          2016.3,
+          1016.3,
+          2016.3
+        ]
+      },
+      "lasr": {
+        "count": 0
+      },
+      "pdal": {
+        "count": 0,
+        "attributes": {
+          "X": {
+            "sum": 0,
+            "min": null,
+            "max": null,
+            "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "Y": {
+            "sum": 0,
+            "min": null,
+            "max": null,
+            "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "Z": {
+            "sum": 0,
+            "min": null,
+            "max": null,
+            "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "Intensity": {
+            "sum": 0,
+            "min": null,
+            "max": null,
+            "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "gpstime": {
+            "sum": 0.0,
+            "min": null,
+            "max": null,
+            "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "PointSourceID": {
+            "sum": 0,
+            "min": null,
+            "max": null,
+            "sha256_sorted": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    {
+      "query": {
+        "rectangle": [
+          1008.25,
+          2000.0,
+          1008.25,
+          2016.3
+        ]
+      },
+      "lasr": {
+        "count": 371,
+        "attributes": {
+          "X": {
+            "sum": 12243,
+            "min": 33,
+            "max": 33,
+            "sha256_sorted": "3068ca4ff2681652dfb21213d16997dec09a9c30898faebee78a2974a9687f7f"
+          },
+          "Y": {
+            "sum": 6671,
+            "min": 16,
+            "max": 20,
+            "sha256_sorted": "1a290ca51bade0be4fccba61ba77deaeb22cc5bd65afb8b0f12ffbcecccd3ba2"
+          },
+          "Z": {
+            "sum": 261305,
+            "min": 700,
+            "max": 709,
+            "sha256_sorted": "8bbd92b399809ff91ec603fcbf65e25e7ad512ddd893da4d82df06b56c2d5d43"
+          },
+          "Intensity": {
+            "sum": 270267,
+            "min": 3,
+            "max": 1501,
+            "sha256_sorted": "34942977f813887d8ecf2090e7552b17cce7a5c0b62543ba4200cc0054e5b4d7"
+          },
+          "gpstime": {
+            "sum": 641267.0,
+            "min": 1003.0,
+            "max": 2501.0,
+            "sha256_sorted": "8458989482bac1becda62a305a87509151d09c079203137f6a1b7eabb3d8caab"
+          },
+          "PointSourceID": {
+            "sum": 270267,
+            "min": 3,
+            "max": 1501,
+            "sha256_sorted": "34942977f813887d8ecf2090e7552b17cce7a5c0b62543ba4200cc0054e5b4d7"
+          }
+        }
+      },
+      "pdal": {
+        "count": 371,
+        "attributes": {
+          "X": {
+            "sum": 12243,
+            "min": 33,
+            "max": 33,
+            "sha256_sorted": "3068ca4ff2681652dfb21213d16997dec09a9c30898faebee78a2974a9687f7f"
+          },
+          "Y": {
+            "sum": 6671,
+            "min": 16,
+            "max": 20,
+            "sha256_sorted": "1a290ca51bade0be4fccba61ba77deaeb22cc5bd65afb8b0f12ffbcecccd3ba2"
+          },
+          "Z": {
+            "sum": 261305,
+            "min": 700,
+            "max": 709,
+            "sha256_sorted": "8bbd92b399809ff91ec603fcbf65e25e7ad512ddd893da4d82df06b56c2d5d43"
+          },
+          "Intensity": {
+            "sum": 270267,
+            "min": 3,
+            "max": 1501,
+            "sha256_sorted": "34942977f813887d8ecf2090e7552b17cce7a5c0b62543ba4200cc0054e5b4d7"
+          },
+          "gpstime": {
+            "sum": 641267.0,
+            "min": 1003.0,
+            "max": 2501.0,
+            "sha256_sorted": "8458989482bac1becda62a305a87509151d09c079203137f6a1b7eabb3d8caab"
+          },
+          "PointSourceID": {
+            "sum": 270267,
+            "min": 3,
+            "max": 1501,
+            "sha256_sorted": "34942977f813887d8ecf2090e7552b17cce7a5c0b62543ba4200cc0054e5b4d7"
+          }
+        }
+      }
+    },
+    {
+      "query": {
+        "rectangle": [
+          1000.0,
+          2004.0,
+          1016.3,
+          2004.0
+        ]
+      },
+      "lasr": {
+        "count": 94,
+        "attributes": {
+          "X": {
+            "sum": 3065,
+            "min": 32,
+            "max": 33,
+            "sha256_sorted": "9346fd8a14e98c29674c04f466763b2bd5b6c6a70554b7fb9cdd0e78991ab727"
+          },
+          "Y": {
+            "sum": 1504,
+            "min": 16,
+            "max": 16,
+            "sha256_sorted": "c3ebcd669f62d5d23ad5bd28ecca61674560d0edfa71578d84a2dc38049eed73"
+          },
+          "Z": {
+            "sum": 66226,
+            "min": 700,
+            "max": 709,
+            "sha256_sorted": "8b544a0b46c1834d48eab084cd9d03ca620130d54d6256b7d19aeef1c063485f"
+          },
+          "Intensity": {
+            "sum": 71366,
+            "min": 43,
+            "max": 1437,
+            "sha256_sorted": "8e7f71e48e503f2218e343865ce0ac4f57920eed50b44b04a1bde8f0e69a3f7a"
+          },
+          "gpstime": {
+            "sum": 165366.0,
+            "min": 1043.0,
+            "max": 2437.0,
+            "sha256_sorted": "99afa8b011083e14075312153168c95f7f5de3547e3bb5edd0b859e1898d7b5f"
+          },
+          "PointSourceID": {
+            "sum": 71366,
+            "min": 43,
+            "max": 1437,
+            "sha256_sorted": "8e7f71e48e503f2218e343865ce0ac4f57920eed50b44b04a1bde8f0e69a3f7a"
+          }
+        }
+      },
+      "pdal": {
+        "count": 94,
+        "attributes": {
+          "X": {
+            "sum": 3065,
+            "min": 32,
+            "max": 33,
+            "sha256_sorted": "9346fd8a14e98c29674c04f466763b2bd5b6c6a70554b7fb9cdd0e78991ab727"
+          },
+          "Y": {
+            "sum": 1504,
+            "min": 16,
+            "max": 16,
+            "sha256_sorted": "c3ebcd669f62d5d23ad5bd28ecca61674560d0edfa71578d84a2dc38049eed73"
+          },
+          "Z": {
+            "sum": 66226,
+            "min": 700,
+            "max": 709,
+            "sha256_sorted": "8b544a0b46c1834d48eab084cd9d03ca620130d54d6256b7d19aeef1c063485f"
+          },
+          "Intensity": {
+            "sum": 71366,
+            "min": 43,
+            "max": 1437,
+            "sha256_sorted": "8e7f71e48e503f2218e343865ce0ac4f57920eed50b44b04a1bde8f0e69a3f7a"
+          },
+          "gpstime": {
+            "sum": 165366.0,
+            "min": 1043.0,
+            "max": 2437.0,
+            "sha256_sorted": "99afa8b011083e14075312153168c95f7f5de3547e3bb5edd0b859e1898d7b5f"
+          },
+          "PointSourceID": {
+            "sum": 71366,
+            "min": 43,
+            "max": 1437,
+            "sha256_sorted": "8e7f71e48e503f2218e343865ce0ac4f57920eed50b44b04a1bde8f0e69a3f7a"
+          }
+        }
+      }
+    },
+    {
+      "query": {
+        "rectangle": [
+          1006.2125,
+          2001.9625,
+          1008.25,
+          2004.0
+        ]
+      },
+      "lasr": {
+        "count": 94,
+        "attributes": {
+          "X": {
+            "sum": 3065,
+            "min": 32,
+            "max": 33,
+            "sha256_sorted": "9346fd8a14e98c29674c04f466763b2bd5b6c6a70554b7fb9cdd0e78991ab727"
+          },
+          "Y": {
+            "sum": 1504,
+            "min": 16,
+            "max": 16,
+            "sha256_sorted": "c3ebcd669f62d5d23ad5bd28ecca61674560d0edfa71578d84a2dc38049eed73"
+          },
+          "Z": {
+            "sum": 66226,
+            "min": 700,
+            "max": 709,
+            "sha256_sorted": "8b544a0b46c1834d48eab084cd9d03ca620130d54d6256b7d19aeef1c063485f"
+          },
+          "Intensity": {
+            "sum": 71366,
+            "min": 43,
+            "max": 1437,
+            "sha256_sorted": "8e7f71e48e503f2218e343865ce0ac4f57920eed50b44b04a1bde8f0e69a3f7a"
+          },
+          "gpstime": {
+            "sum": 165366.0,
+            "min": 1043.0,
+            "max": 2437.0,
+            "sha256_sorted": "99afa8b011083e14075312153168c95f7f5de3547e3bb5edd0b859e1898d7b5f"
+          },
+          "PointSourceID": {
+            "sum": 71366,
+            "min": 43,
+            "max": 1437,
+            "sha256_sorted": "8e7f71e48e503f2218e343865ce0ac4f57920eed50b44b04a1bde8f0e69a3f7a"
+          }
+        }
+      },
+      "pdal": {
+        "count": 94,
+        "attributes": {
+          "X": {
+            "sum": 3065,
+            "min": 32,
+            "max": 33,
+            "sha256_sorted": "9346fd8a14e98c29674c04f466763b2bd5b6c6a70554b7fb9cdd0e78991ab727"
+          },
+          "Y": {
+            "sum": 1504,
+            "min": 16,
+            "max": 16,
+            "sha256_sorted": "c3ebcd669f62d5d23ad5bd28ecca61674560d0edfa71578d84a2dc38049eed73"
+          },
+          "Z": {
+            "sum": 66226,
+            "min": 700,
+            "max": 709,
+            "sha256_sorted": "8b544a0b46c1834d48eab084cd9d03ca620130d54d6256b7d19aeef1c063485f"
+          },
+          "Intensity": {
+            "sum": 71366,
+            "min": 43,
+            "max": 1437,
+            "sha256_sorted": "8e7f71e48e503f2218e343865ce0ac4f57920eed50b44b04a1bde8f0e69a3f7a"
+          },
+          "gpstime": {
+            "sum": 165366.0,
+            "min": 1043.0,
+            "max": 2437.0,
+            "sha256_sorted": "99afa8b011083e14075312153168c95f7f5de3547e3bb5edd0b859e1898d7b5f"
+          },
+          "PointSourceID": {
+            "sum": 71366,
+            "min": 43,
+            "max": 1437,
+            "sha256_sorted": "8e7f71e48e503f2218e343865ce0ac4f57920eed50b44b04a1bde8f0e69a3f7a"
+          }
+        }
+      }
+    },
+    {
+      "query": {
+        "rectangle": [
+          1008.25,
+          2004.0,
+          1010.2875,
+          2006.0375
+        ]
+      },
+      "lasr": {
+        "count": 371,
+        "attributes": {
+          "X": {
+            "sum": 12243,
+            "min": 33,
+            "max": 33,
+            "sha256_sorted": "3068ca4ff2681652dfb21213d16997dec09a9c30898faebee78a2974a9687f7f"
+          },
+          "Y": {
+            "sum": 6671,
+            "min": 16,
+            "max": 20,
+            "sha256_sorted": "1a290ca51bade0be4fccba61ba77deaeb22cc5bd65afb8b0f12ffbcecccd3ba2"
+          },
+          "Z": {
+            "sum": 261305,
+            "min": 700,
+            "max": 709,
+            "sha256_sorted": "8bbd92b399809ff91ec603fcbf65e25e7ad512ddd893da4d82df06b56c2d5d43"
+          },
+          "Intensity": {
+            "sum": 270267,
+            "min": 3,
+            "max": 1501,
+            "sha256_sorted": "34942977f813887d8ecf2090e7552b17cce7a5c0b62543ba4200cc0054e5b4d7"
+          },
+          "gpstime": {
+            "sum": 641267.0,
+            "min": 1003.0,
+            "max": 2501.0,
+            "sha256_sorted": "8458989482bac1becda62a305a87509151d09c079203137f6a1b7eabb3d8caab"
+          },
+          "PointSourceID": {
+            "sum": 270267,
+            "min": 3,
+            "max": 1501,
+            "sha256_sorted": "34942977f813887d8ecf2090e7552b17cce7a5c0b62543ba4200cc0054e5b4d7"
+          }
+        }
+      },
+      "pdal": {
+        "count": 371,
+        "attributes": {
+          "X": {
+            "sum": 12243,
+            "min": 33,
+            "max": 33,
+            "sha256_sorted": "3068ca4ff2681652dfb21213d16997dec09a9c30898faebee78a2974a9687f7f"
+          },
+          "Y": {
+            "sum": 6671,
+            "min": 16,
+            "max": 20,
+            "sha256_sorted": "1a290ca51bade0be4fccba61ba77deaeb22cc5bd65afb8b0f12ffbcecccd3ba2"
+          },
+          "Z": {
+            "sum": 261305,
+            "min": 700,
+            "max": 709,
+            "sha256_sorted": "8bbd92b399809ff91ec603fcbf65e25e7ad512ddd893da4d82df06b56c2d5d43"
+          },
+          "Intensity": {
+            "sum": 270267,
+            "min": 3,
+            "max": 1501,
+            "sha256_sorted": "34942977f813887d8ecf2090e7552b17cce7a5c0b62543ba4200cc0054e5b4d7"
+          },
+          "gpstime": {
+            "sum": 641267.0,
+            "min": 1003.0,
+            "max": 2501.0,
+            "sha256_sorted": "8458989482bac1becda62a305a87509151d09c079203137f6a1b7eabb3d8caab"
+          },
+          "PointSourceID": {
+            "sum": 270267,
+            "min": 3,
+            "max": 1501,
+            "sha256_sorted": "34942977f813887d8ecf2090e7552b17cce7a5c0b62543ba4200cc0054e5b4d7"
+          }
+        }
+      }
+    },
+    {
+      "query": {
+        "rectangle": [
+          1004.0,
+          2000.0,
+          1004.0,
+          2016.3
+        ]
+      },
+      "lasr": {
+        "count": 125,
+        "attributes": {
+          "X": {
+            "sum": 2000,
+            "min": 16,
+            "max": 16,
+            "sha256_sorted": "4fbdb543e53e2eeff16fe4dbd733f40290aa3d9d3b1208c0986444827524b3f7"
+          },
+          "Y": {
+            "sum": 4072,
+            "min": 32,
+            "max": 33,
+            "sha256_sorted": "34158543f94ff3c19fa0b9255531d18a0d04a8118e48e502d8490060661fe1e8"
+          },
+          "Z": {
+            "sum": 88014,
+            "min": 700,
+            "max": 709,
+            "sha256_sorted": "bc4a5e7c80482561a68415505b3af067fa2e608108887a86287779936dfcf7bc"
+          },
+          "Intensity": {
+            "sum": 98234,
+            "min": 6,
+            "max": 1494,
+            "sha256_sorted": "c1d5480572d0f831dd6e04898f00c75fcc703c285421bbf70d05fb1a6e7dd1d4"
+          },
+          "gpstime": {
+            "sum": 223234.0,
+            "min": 1006.0,
+            "max": 2494.0,
+            "sha256_sorted": "48fdc8ab5df85621f2fd37958f69d9cd29940b4c4ceca07a93e54668832bea63"
+          },
+          "PointSourceID": {
+            "sum": 98234,
+            "min": 6,
+            "max": 1494,
+            "sha256_sorted": "c1d5480572d0f831dd6e04898f00c75fcc703c285421bbf70d05fb1a6e7dd1d4"
+          }
+        }
+      },
+      "pdal": {
+        "count": 125,
+        "attributes": {
+          "X": {
+            "sum": 2000,
+            "min": 16,
+            "max": 16,
+            "sha256_sorted": "4fbdb543e53e2eeff16fe4dbd733f40290aa3d9d3b1208c0986444827524b3f7"
+          },
+          "Y": {
+            "sum": 4072,
+            "min": 32,
+            "max": 33,
+            "sha256_sorted": "34158543f94ff3c19fa0b9255531d18a0d04a8118e48e502d8490060661fe1e8"
+          },
+          "Z": {
+            "sum": 88014,
+            "min": 700,
+            "max": 709,
+            "sha256_sorted": "bc4a5e7c80482561a68415505b3af067fa2e608108887a86287779936dfcf7bc"
+          },
+          "Intensity": {
+            "sum": 98234,
+            "min": 6,
+            "max": 1494,
+            "sha256_sorted": "c1d5480572d0f831dd6e04898f00c75fcc703c285421bbf70d05fb1a6e7dd1d4"
+          },
+          "gpstime": {
+            "sum": 223234.0,
+            "min": 1006.0,
+            "max": 2494.0,
+            "sha256_sorted": "48fdc8ab5df85621f2fd37958f69d9cd29940b4c4ceca07a93e54668832bea63"
+          },
+          "PointSourceID": {
+            "sum": 98234,
+            "min": 6,
+            "max": 1494,
+            "sha256_sorted": "c1d5480572d0f831dd6e04898f00c75fcc703c285421bbf70d05fb1a6e7dd1d4"
+          }
+        }
+      }
+    },
+    {
+      "query": {
+        "rectangle": [
+          1000.0,
+          2008.25,
+          1016.3,
+          2008.25
+        ]
+      },
+      "lasr": {
+        "count": 412,
+        "attributes": {
+          "X": {
+            "sum": 7379,
+            "min": 16,
+            "max": 20,
+            "sha256_sorted": "4856d30ebdafde03050004db96d03ea40dc4866b93ba7df7f0a537c9523303ba"
+          },
+          "Y": {
+            "sum": 13596,
+            "min": 33,
+            "max": 33,
+            "sha256_sorted": "273f08f28e3ed8fdff8136863030d42a60678adace8277b38b8a8fae02bc9c76"
+          },
+          "Z": {
+            "sum": 290283,
+            "min": 700,
+            "max": 709,
+            "sha256_sorted": "b2af6ddf95b096e823a6155d1e0b4f41bc0bc7b3f9b3fc38773ae184654600ef"
+          },
+          "Intensity": {
+            "sum": 313224,
+            "min": 2,
+            "max": 1494,
+            "sha256_sorted": "a5554735f2b954b3fdbe7406d3cc3f345caf546f74cb430f8e3383168368b3cc"
+          },
+          "gpstime": {
+            "sum": 725224.0,
+            "min": 1002.0,
+            "max": 2494.0,
+            "sha256_sorted": "1f8a43f7778d7e370ef8673e9e7dfb86563616fa908c4fb6765493b485b0bc27"
+          },
+          "PointSourceID": {
+            "sum": 313224,
+            "min": 2,
+            "max": 1494,
+            "sha256_sorted": "a5554735f2b954b3fdbe7406d3cc3f345caf546f74cb430f8e3383168368b3cc"
+          }
+        }
+      },
+      "pdal": {
+        "count": 412,
+        "attributes": {
+          "X": {
+            "sum": 7379,
+            "min": 16,
+            "max": 20,
+            "sha256_sorted": "4856d30ebdafde03050004db96d03ea40dc4866b93ba7df7f0a537c9523303ba"
+          },
+          "Y": {
+            "sum": 13596,
+            "min": 33,
+            "max": 33,
+            "sha256_sorted": "273f08f28e3ed8fdff8136863030d42a60678adace8277b38b8a8fae02bc9c76"
+          },
+          "Z": {
+            "sum": 290283,
+            "min": 700,
+            "max": 709,
+            "sha256_sorted": "b2af6ddf95b096e823a6155d1e0b4f41bc0bc7b3f9b3fc38773ae184654600ef"
+          },
+          "Intensity": {
+            "sum": 313224,
+            "min": 2,
+            "max": 1494,
+            "sha256_sorted": "a5554735f2b954b3fdbe7406d3cc3f345caf546f74cb430f8e3383168368b3cc"
+          },
+          "gpstime": {
+            "sum": 725224.0,
+            "min": 1002.0,
+            "max": 2494.0,
+            "sha256_sorted": "1f8a43f7778d7e370ef8673e9e7dfb86563616fa908c4fb6765493b485b0bc27"
+          },
+          "PointSourceID": {
+            "sum": 313224,
+            "min": 2,
+            "max": 1494,
+            "sha256_sorted": "a5554735f2b954b3fdbe7406d3cc3f345caf546f74cb430f8e3383168368b3cc"
+          }
+        }
+      }
+    },
+    {
+      "query": {
+        "rectangle": [
+          1001.9625,
+          2006.2125,
+          1004.0,
+          2008.25
+        ]
+      },
+      "lasr": {
+        "count": 125,
+        "attributes": {
+          "X": {
+            "sum": 2000,
+            "min": 16,
+            "max": 16,
+            "sha256_sorted": "4fbdb543e53e2eeff16fe4dbd733f40290aa3d9d3b1208c0986444827524b3f7"
+          },
+          "Y": {
+            "sum": 4072,
+            "min": 32,
+            "max": 33,
+            "sha256_sorted": "34158543f94ff3c19fa0b9255531d18a0d04a8118e48e502d8490060661fe1e8"
+          },
+          "Z": {
+            "sum": 88014,
+            "min": 700,
+            "max": 709,
+            "sha256_sorted": "bc4a5e7c80482561a68415505b3af067fa2e608108887a86287779936dfcf7bc"
+          },
+          "Intensity": {
+            "sum": 98234,
+            "min": 6,
+            "max": 1494,
+            "sha256_sorted": "c1d5480572d0f831dd6e04898f00c75fcc703c285421bbf70d05fb1a6e7dd1d4"
+          },
+          "gpstime": {
+            "sum": 223234.0,
+            "min": 1006.0,
+            "max": 2494.0,
+            "sha256_sorted": "48fdc8ab5df85621f2fd37958f69d9cd29940b4c4ceca07a93e54668832bea63"
+          },
+          "PointSourceID": {
+            "sum": 98234,
+            "min": 6,
+            "max": 1494,
+            "sha256_sorted": "c1d5480572d0f831dd6e04898f00c75fcc703c285421bbf70d05fb1a6e7dd1d4"
+          }
+        }
+      },
+      "pdal": {
+        "count": 125,
+        "attributes": {
+          "X": {
+            "sum": 2000,
+            "min": 16,
+            "max": 16,
+            "sha256_sorted": "4fbdb543e53e2eeff16fe4dbd733f40290aa3d9d3b1208c0986444827524b3f7"
+          },
+          "Y": {
+            "sum": 4072,
+            "min": 32,
+            "max": 33,
+            "sha256_sorted": "34158543f94ff3c19fa0b9255531d18a0d04a8118e48e502d8490060661fe1e8"
+          },
+          "Z": {
+            "sum": 88014,
+            "min": 700,
+            "max": 709,
+            "sha256_sorted": "bc4a5e7c80482561a68415505b3af067fa2e608108887a86287779936dfcf7bc"
+          },
+          "Intensity": {
+            "sum": 98234,
+            "min": 6,
+            "max": 1494,
+            "sha256_sorted": "c1d5480572d0f831dd6e04898f00c75fcc703c285421bbf70d05fb1a6e7dd1d4"
+          },
+          "gpstime": {
+            "sum": 223234.0,
+            "min": 1006.0,
+            "max": 2494.0,
+            "sha256_sorted": "48fdc8ab5df85621f2fd37958f69d9cd29940b4c4ceca07a93e54668832bea63"
+          },
+          "PointSourceID": {
+            "sum": 98234,
+            "min": 6,
+            "max": 1494,
+            "sha256_sorted": "c1d5480572d0f831dd6e04898f00c75fcc703c285421bbf70d05fb1a6e7dd1d4"
+          }
+        }
+      }
+    },
+    {
+      "query": {
+        "rectangle": [
+          1004.0,
+          2008.25,
+          1006.0375,
+          2010.2875
+        ]
+      },
+      "lasr": {
+        "count": 412,
+        "attributes": {
+          "X": {
+            "sum": 7379,
+            "min": 16,
+            "max": 20,
+            "sha256_sorted": "4856d30ebdafde03050004db96d03ea40dc4866b93ba7df7f0a537c9523303ba"
+          },
+          "Y": {
+            "sum": 13596,
+            "min": 33,
+            "max": 33,
+            "sha256_sorted": "273f08f28e3ed8fdff8136863030d42a60678adace8277b38b8a8fae02bc9c76"
+          },
+          "Z": {
+            "sum": 290283,
+            "min": 700,
+            "max": 709,
+            "sha256_sorted": "b2af6ddf95b096e823a6155d1e0b4f41bc0bc7b3f9b3fc38773ae184654600ef"
+          },
+          "Intensity": {
+            "sum": 313224,
+            "min": 2,
+            "max": 1494,
+            "sha256_sorted": "a5554735f2b954b3fdbe7406d3cc3f345caf546f74cb430f8e3383168368b3cc"
+          },
+          "gpstime": {
+            "sum": 725224.0,
+            "min": 1002.0,
+            "max": 2494.0,
+            "sha256_sorted": "1f8a43f7778d7e370ef8673e9e7dfb86563616fa908c4fb6765493b485b0bc27"
+          },
+          "PointSourceID": {
+            "sum": 313224,
+            "min": 2,
+            "max": 1494,
+            "sha256_sorted": "a5554735f2b954b3fdbe7406d3cc3f345caf546f74cb430f8e3383168368b3cc"
+          }
+        }
+      },
+      "pdal": {
+        "count": 412,
+        "attributes": {
+          "X": {
+            "sum": 7379,
+            "min": 16,
+            "max": 20,
+            "sha256_sorted": "4856d30ebdafde03050004db96d03ea40dc4866b93ba7df7f0a537c9523303ba"
+          },
+          "Y": {
+            "sum": 13596,
+            "min": 33,
+            "max": 33,
+            "sha256_sorted": "273f08f28e3ed8fdff8136863030d42a60678adace8277b38b8a8fae02bc9c76"
+          },
+          "Z": {
+            "sum": 290283,
+            "min": 700,
+            "max": 709,
+            "sha256_sorted": "b2af6ddf95b096e823a6155d1e0b4f41bc0bc7b3f9b3fc38773ae184654600ef"
+          },
+          "Intensity": {
+            "sum": 313224,
+            "min": 2,
+            "max": 1494,
+            "sha256_sorted": "a5554735f2b954b3fdbe7406d3cc3f345caf546f74cb430f8e3383168368b3cc"
+          },
+          "gpstime": {
+            "sum": 725224.0,
+            "min": 1002.0,
+            "max": 2494.0,
+            "sha256_sorted": "1f8a43f7778d7e370ef8673e9e7dfb86563616fa908c4fb6765493b485b0bc27"
+          },
+          "PointSourceID": {
+            "sum": 313224,
+            "min": 2,
+            "max": 1494,
+            "sha256_sorted": "a5554735f2b954b3fdbe7406d3cc3f345caf546f74cb430f8e3383168368b3cc"
+          }
+        }
+      }
+    },
+    {
+      "query": {
+        "circle": [
+          1007.335,
+          2008.15,
+          1.63
+        ]
+      },
+      "lasr": {
+        "count": 0
+      }
+    },
+    {
+      "query": {
+        "circle": [
+          1001.63,
+          2014.67,
+          0.815
+        ]
+      },
+      "lasr": {
+        "count": 0
+      }
+    },
+    {
+      "query": {
+        "circle": [
+          1008.15,
+          2008.15,
+          6.52
+        ]
+      },
+      "lasr": {
+        "count": 1500,
+        "attributes": {
+          "X": {
+            "sum": 37852,
+            "min": 16,
+            "max": 33,
+            "sha256_sorted": "d91e570ba791a8a7aab9bccb52ca8f0658f791e89de7e6263104ea8253a47d7d"
+          },
+          "Y": {
+            "sum": 37989,
+            "min": 16,
+            "max": 33,
+            "sha256_sorted": "1b7d1290b1b344e56349730b5d1cca6ae599c35687ad4bfbe1887da4910f1c62"
+          },
+          "Z": {
+            "sum": 1056754,
+            "min": 700,
+            "max": 709,
+            "sha256_sorted": "cfabc60ed8c76a439b056d67a47bd81eb79d3e067e6794c9c06efef3decf01df"
+          },
+          "Intensity": {
+            "sum": 1127250,
+            "min": 2,
+            "max": 1501,
+            "sha256_sorted": "5351b74ec932ec06d068397be13bc276112553c840cedf71649bb4c745b7d0ab"
+          },
+          "gpstime": {
+            "sum": 2627250.0,
+            "min": 1002.0,
+            "max": 2501.0,
+            "sha256_sorted": "49e6de3f5d9941017a99ffb0e0aa8e0134c58f7819bb4d16de8f361b0a17feb9"
+          },
+          "PointSourceID": {
+            "sum": 1127250,
+            "min": 2,
+            "max": 1501,
+            "sha256_sorted": "5351b74ec932ec06d068397be13bc276112553c840cedf71649bb4c745b7d0ab"
+          }
+        }
+      }
+    },
+    {
+      "query": {
+        "depth": 0
+      },
+      "lasr": {
+        "count": 62,
+        "attributes": {
+          "X": {
+            "sum": 1583,
+            "min": 0,
+            "max": 65,
+            "sha256_sorted": "0de1e3cd9f6408b702640c49c0f2b7ed3611d662e690fb0a2b9fcbae6703a13a"
+          },
+          "Y": {
+            "sum": 1585,
+            "min": 0,
+            "max": 65,
+            "sha256_sorted": "30894700c4d92f60083e360385762c37765a10b8ff1a74f1b02252089b02c871"
+          },
+          "Z": {
+            "sum": 43906,
+            "min": 0,
+            "max": 1630,
+            "sha256_sorted": "7aaa4bb8710a1d5e68c2fe0c36f74bb872a3966eef05fe6c8fe27df914d300fa"
+          },
+          "Intensity": {
+            "sum": 43621,
+            "min": 0,
+            "max": 1466,
+            "sha256_sorted": "4ca55cc492fef1034364c44f318a78fea472e4721ff16aa570f832fb7bd4ab35"
+          },
+          "gpstime": {
+            "sum": 105621.0,
+            "min": 1000.0,
+            "max": 2466.0,
+            "sha256_sorted": "bb3267259e3c2e28da0c733e8e6501e9dd0ddad7f62fa8db44d000be5037299a"
+          },
+          "PointSourceID": {
+            "sum": 43621,
+            "min": 0,
+            "max": 1466,
+            "sha256_sorted": "4ca55cc492fef1034364c44f318a78fea472e4721ff16aa570f832fb7bd4ab35"
+          }
+        }
+      }
+    },
+    {
+      "query": {
+        "depth": 1
+      },
+      "lasr": {
+        "count": 1502,
+        "attributes": {
+          "X": {
+            "sum": 37917,
+            "min": 0,
+            "max": 65,
+            "sha256_sorted": "41b0fb55d706c4d1db99dd37d57255e514ffc6d1ec2506b0396b3f7c9ccfdbb7"
+          },
+          "Y": {
+            "sum": 38054,
+            "min": 0,
+            "max": 65,
+            "sha256_sorted": "c7746493cdd17256e8ffc202db69454facf68c2bcec4765517a41d2d7270f185"
+          },
+          "Z": {
+            "sum": 1058384,
+            "min": 0,
+            "max": 1630,
+            "sha256_sorted": "1964cac04a5b21517466f74bd91e13d58e834b99804f5c1d54dd399d5d3df0cd"
+          },
+          "Intensity": {
+            "sum": 1127251,
+            "min": 0,
+            "max": 1501,
+            "sha256_sorted": "e28306c18044693309eae1829cc6f062f217fbe69d04d86802e768573b98150d"
+          },
+          "gpstime": {
+            "sum": 2629251.0,
+            "min": 1000.0,
+            "max": 2501.0,
+            "sha256_sorted": "549a2b4256001d9bf10ddf92745edefd647eb214499254947e07b02ed709006b"
+          },
+          "PointSourceID": {
+            "sum": 1127251,
+            "min": 0,
+            "max": 1501,
+            "sha256_sorted": "e28306c18044693309eae1829cc6f062f217fbe69d04d86802e768573b98150d"
+          }
+        }
+      }
+    },
+    {
+      "query": {
+        "rectangle": [
+          1004.89,
+          2001.63,
+          1011.41,
+          2006.52
+        ],
+        "depth": 1
+      },
+      "lasr": {
+        "count": 750,
+        "attributes": {
+          "X": {
+            "sum": 24439,
+            "min": 32,
+            "max": 33,
+            "sha256_sorted": "c2b9ae0f1f00111bd357caa3dad7695b4ece4f3e509399c1f5648fe5d3791b4b"
+          },
+          "Y": {
+            "sum": 13528,
+            "min": 16,
+            "max": 20,
+            "sha256_sorted": "dcdc20140572cde3e4c23d73dd5c1f2ed8b9c7b2714cc317beffd886513ab694"
+          },
+          "Z": {
+            "sum": 528378,
+            "min": 700,
+            "max": 709,
+            "sha256_sorted": "e48e58ba8b01f2a93aaceb4e64051394d21aea57044b4d501eb8cf6c94992d9e"
+          },
+          "Intensity": {
+            "sum": 564000,
+            "min": 3,
+            "max": 1501,
+            "sha256_sorted": "224fb218aaa29bb0ddf1cf0e74bdc537237e5a1530244402419a251bfff83569"
+          },
+          "gpstime": {
+            "sum": 1314000.0,
+            "min": 1003.0,
+            "max": 2501.0,
+            "sha256_sorted": "38dae7d15b9c73da7fe22560075bf06e7f1ce61d3934b9f6588307dd13ccc98a"
+          },
+          "PointSourceID": {
+            "sum": 564000,
+            "min": 3,
+            "max": 1501,
+            "sha256_sorted": "224fb218aaa29bb0ddf1cf0e74bdc537237e5a1530244402419a251bfff83569"
+          }
+        }
+      }
+    }
+  ]
+}

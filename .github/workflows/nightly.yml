@@ -5,6 +5,8 @@ name: Nightly
 # code in the cast module of lasr-core, fuzz targets, the interoperability
 # job. A long run of the fuzz targets alone, an hour each:
 #   gh workflow run nightly.yml --ref <branch> -f fuzz_seconds=3600 -f fuzz_only=true
+# The reads from an S3 server alone:
+#   gh workflow run nightly.yml --ref <branch> -f s3_only=true
 on:
   workflow_dispatch:
     inputs:
@@ -14,6 +16,10 @@ on:
         default: 300
       fuzz_only:
         description: Run the fuzz targets only, without Miri and the corpus through lasR
+        type: boolean
+        default: false
+      s3_only:
+        description: Run the reads from an S3 server only (P1-6)
         type: boolean
         default: false
 
@@ -26,7 +32,7 @@ env:
 jobs:
   miri:
     name: Miri on lasr-core
-    if: ${{ !inputs.fuzz_only }}
+    if: ${{ !inputs.fuzz_only && !inputs.s3_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -46,7 +52,7 @@ jobs:
   # image is cached, keyed on the three files it is built from.
   reference:
     name: Corpus through lasR
-    if: ${{ !inputs.fuzz_only }}
+    if: ${{ !inputs.fuzz_only && !inputs.s3_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
@@ -99,9 +105,13 @@ jobs:
       # What LASlib selects with .lax files (IO-48), without the benchmark
       # tiles, which this job does not fetch.
       - run: tools/reference/run.sh lax --check
+      # COPC files, and what lasR and PDAL read from them (IO-32 to IO-36).
+      - run: tools/reference/run.sh copc --check
       # What `lasr info --json` prints for every fixture, against `pdal info`
       # (CL-4).
       - run: tools/reference/run.sh info --check
+      # What lasR, PDAL and LAStools read from files that lasr-rs wrote.
+      - run: tools/reference/run.sh written --check
       # The tests that need lasR's large fixtures, fetched above, and not
       # those that need the network.
       - run: cargo test --workspace -- --ignored large_fixtures
@@ -121,6 +131,127 @@ jobs:
             data/reference/runs/golden-check/
           if-no-files-found: ignore
           retention-days: 14
+
+  # Reads through lasr-io from an S3 server that is not ours, with signed
+  # requests (IO-18 to IO-21, crates/lasr-io/tests/s3_store.rs). A job of its
+  # own beside the one above: it needs neither lasR nor its image, and takes a
+  # few minutes. STORE_IMAGE names the server, pinned by digest: Silo, the
+  # maintained fork of MinIO, which publishes no image any more (D97); its
+  # release is RELEASE.2026-12-16T00-00-00Z. Another one must take the variables
+  # of MinIO, check signatures and name buckets both ways (D53). The keys are
+  # made up here for this run, and the server is reached from this machine
+  # alone.
+  s3:
+    name: Read from an S3 server
+    if: ${{ !inputs.fuzz_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      STORE_IMAGE: pgsty/silo@sha256:e4c99e238f95c277084ff4ea3d1767cda5cd53739d1405d86f5bb6cfa5022d8f
+      LASR_S3_STORE: s3.lasr.test:9000
+      # Not the region that requests are signed for when none is known.
+      LASR_S3_STORE_REGION: eu-west-3
+      LASR_S3_STORE_BUCKET: lasr-fixtures
+      LASR_S3_STORE_FILES: ${{ github.workspace }}/target/s3-store
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Make up keys, and names for the server and the bucket
+        run: |
+          key="LASR$(openssl rand -hex 8 | tr a-f A-F)"
+          secret=$(openssl rand -hex 20)
+          echo "::add-mask::$secret"
+          {
+            echo "LASR_S3_STORE_KEY=$key"
+            echo "LASR_S3_STORE_SECRET=$secret"
+          } >> "$GITHUB_ENV"
+          echo "127.0.0.1 s3.lasr.test $LASR_S3_STORE_BUCKET.s3.lasr.test" | sudo tee -a /etc/hosts
+      - name: Start the server
+        run: |
+          docker run -d --name store -p 127.0.0.1:9000:9000 \
+            -e MINIO_ROOT_USER="$LASR_S3_STORE_KEY" \
+            -e MINIO_ROOT_PASSWORD="$LASR_S3_STORE_SECRET" \
+            -e MINIO_SITE_REGION="$LASR_S3_STORE_REGION" \
+            -e MINIO_DOMAIN=s3.lasr.test \
+            "$STORE_IMAGE" server /data
+      # Files of the tests, and names and sizes that they do not have: a key to
+      # encode, an object of no byte, one of several requests.
+      - name: Choose the objects
+        run: |
+          mkdir -p "$LASR_S3_STORE_FILES/odd names"
+          cp tests/data/lasr/*.las "$LASR_S3_STORE_FILES/"
+          cp tests/data/lasr/Example.las \
+            "$LASR_S3_STORE_FILES/odd names/a b+c=d&e@f(1),'\$;é.las"
+          : > "$LASR_S3_STORE_FILES/empty"
+          head -c 20000000 /dev/urandom > "$LASR_S3_STORE_FILES/large.bin"
+      # With the AWS command line, which is not ours: the image of the runner
+      # has it.
+      - name: Put them in a bucket
+        env:
+          AWS_ACCESS_KEY_ID: ${{ env.LASR_S3_STORE_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ env.LASR_S3_STORE_SECRET }}
+          AWS_REGION: ${{ env.LASR_S3_STORE_REGION }}
+          AWS_ENDPOINT_URL: http://s3.lasr.test:9000
+        run: |
+          aws --version
+          for _ in $(seq 60); do
+            aws s3api list-buckets > /dev/null 2>&1 && break
+            sleep 1
+          done
+          aws s3api create-bucket --bucket "$LASR_S3_STORE_BUCKET" \
+            --create-bucket-configuration LocationConstraint="$LASR_S3_STORE_REGION"
+          aws s3 cp --recursive --no-progress "$LASR_S3_STORE_FILES" "s3://$LASR_S3_STORE_BUCKET/"
+      # The server gives them to a user, not to the owner of its first keys.
+      # The user is made with the client that its image holds.
+      - name: Get temporary credentials
+        env:
+          AWS_REGION: ${{ env.LASR_S3_STORE_REGION }}
+          AWS_ENDPOINT_URL: http://s3.lasr.test:9000
+        run: |
+          secret=$(openssl rand -hex 20)
+          echo "::add-mask::$secret"
+          # shellcheck disable=SC2016 # expanded in the container
+          docker exec -e SECRET="$secret" store sh -c '
+            mcli alias set store http://127.0.0.1:9000 \
+              "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" > /dev/null &&
+            mcli admin user add store reader "$SECRET" &&
+            mcli admin policy attach store readonly --user reader'
+          AWS_ACCESS_KEY_ID=reader AWS_SECRET_ACCESS_KEY=$secret aws sts assume-role \
+            --role-arn arn:aws:iam::000000000000:role/any --role-session-name nightly \
+            --query 'Credentials.[AccessKeyId,SecretAccessKey,SessionToken]' --output text |
+          {
+            read -r key temporary token
+            echo "::add-mask::$temporary"
+            echo "::add-mask::$token"
+            {
+              echo "LASR_S3_STORE_TEMP_KEY=$key"
+              echo "LASR_S3_STORE_TEMP_SECRET=$temporary"
+              echo "LASR_S3_STORE_TEMP_TOKEN=$token"
+            } >> "$GITHUB_ENV"
+          }
+      - run: rustup toolchain install
+      # The test says "read" for each way to read, and "skipped" when it found
+      # no server, which must not pass for a success here.
+      - name: Read them through lasr-io
+        run: |
+          set -o pipefail
+          cargo test -q -p lasr-io --test s3_store -- --nocapture | tee read.log
+          [ "$(grep -c '^read ' read.log)" -eq 5 ]
+      # The command that reads a private bucket by hand, on the same server.
+      - name: Read one with the example
+        env:
+          AWS_ACCESS_KEY_ID: ${{ env.LASR_S3_STORE_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ env.LASR_S3_STORE_SECRET }}
+          AWS_ENDPOINT_URL: http://s3.lasr.test:9000
+        run: |
+          cargo run -q -p lasr-io --example read_source -- \
+            "s3://$LASR_S3_STORE_BUCKET/large.bin" | tee read.log
+          digest=$(sha256sum < "$LASR_S3_STORE_FILES/large.bin" | cut -d' ' -f1)
+          grep -qx "sha256    $digest" read.log
+      - name: Show the log of the server
+        if: failure()
+        run: docker logs store
 
   # The fuzz targets of fuzz/ (QR-8), one job each, listed by fuzz/targets.py
   # from fuzz/Cargo.toml. Each is built by cargo-fuzz with libFuzzer, the
@@ -143,6 +274,7 @@ jobs:
   # another name, fuzz-corpus-failed-<target>, from which no run starts.
   fuzz-targets:
     name: List the fuzz targets
+    if: ${{ !inputs.s3_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:

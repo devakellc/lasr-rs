@@ -1,0 +1,1 @@
+-drop_z_above 3.5

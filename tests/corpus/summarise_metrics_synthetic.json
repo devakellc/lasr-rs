@@ -1,0 +1,104 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/synthetic/pdrf6/dataset.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "8c4c06f65366"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "radius": [
+        3.0,
+        9.0,
+        5.0
+      ],
+      "uid": "9ab8f1ae2602",
+      "xcenter": [
+        500022.0,
+        500030.0,
+        500040.0
+      ],
+      "ycenter": [
+        4400016.0,
+        4400016.0,
+        4400020.0
+      ]
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        ""
+      ],
+      "iwbin": 50.0,
+      "metrics": [
+        "max",
+        "min",
+        "mean",
+        "median",
+        "sd",
+        "cv",
+        "sum",
+        "count",
+        "p95",
+        "above205",
+        "z_mode",
+        "z_skew",
+        "z_kurt",
+        "z_p0",
+        "z_p33.3",
+        "z_p99.9",
+        "z_p100",
+        "i_max",
+        "Intensity_cv",
+        "i_mode",
+        "i_skew",
+        "i_above450.5",
+        "a_mean",
+        "|a|_mean",
+        "|ScanAngle|_max",
+        "c_mode",
+        "r_mean",
+        "n_sum",
+        "u_mode",
+        "u_median",
+        "t_min",
+        "t_sd",
+        "X_mean",
+        "y_max",
+        "o_mean",
+        "Amplitude_max",
+        "Amplitude_sd",
+        "Amplitude_count"
+      ],
+      "output": "",
+      "uid": "4f3fae3931dd",
+      "zwbin": 2.0
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

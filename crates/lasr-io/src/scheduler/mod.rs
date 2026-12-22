@@ -65,11 +65,20 @@
 //! request blocked on its connection and leaves those that resolve a name
 //! or open a TCP connection to their timeouts (IO-8), their results
 //! dropped.
+//!
+//! Panics (EN-43, D130). One in an attempt ends its request
+//! ([`Shared::attempt_caught`]). One in what the scheduler does with its
+//! state, a defect that leaves the state unfit to go on with, cancels the
+//! run with the panic as its cause, on whatever thread it happens: a worker,
+//! a reader that submits, takes or drops reads, or the caller that cancels.
+//! All of them change the state through [`Shared::guarded`]: the lock lets
+//! the state be changed in no other way (`guard`).
 
 #[cfg(test)]
 mod candidates;
 mod clock;
 mod core;
+mod guard;
 mod limit;
 mod merge;
 mod retry;
@@ -86,12 +95,15 @@ use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, Condvar, OnceLock, Weak};
+#[cfg(test)]
+use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::Instant;
 
 use self::clock::{Clock, Listener};
 use self::core::{Core, Gate, Job as Queued, Outcome};
+use self::guard::{Guarded, Held};
 use self::merge::merge;
 use self::retry::Jitter;
 use crate::batch::ReadKind;
@@ -99,6 +111,7 @@ use crate::counters::{HostCounts, IoCounts};
 use crate::error::{Error, Failure};
 use crate::http::{Answer, HttpClient, Observer, RequestOptions};
 use crate::location::{Location, Url};
+use crate::s3::S3Object;
 use crate::settings::{HttpSettings, SchedulerSettings};
 use crate::source::ByteSource;
 
@@ -106,6 +119,8 @@ use crate::source::ByteSource;
 /// length once an answer gave it (IO-1). Shared by the reads of a source.
 pub(crate) struct Object {
     url: Url,
+    /// What signs its requests, for an object of S3.
+    s3: Option<S3Object>,
     /// `host:port`, as the counters name hosts.
     host: Arc<str>,
     length: OnceLock<u64>,
@@ -116,7 +131,16 @@ impl Object {
         Self {
             host: Arc::from(format!("{}:{}", url.host(), url.port())),
             url,
+            s3: None,
             length: OnceLock::new(),
+        }
+    }
+
+    fn of_s3(s3: S3Object) -> Self {
+        let url = s3.url().clone();
+        Self {
+            s3: Some(s3),
+            ..Self::new(url)
         }
     }
 
@@ -129,25 +153,36 @@ impl Object {
         }
     }
 
-    /// Learns the length an answer gives, or fails when it differs from the
-    /// one learned before: the object changed while it was read (IO-1).
+    /// Learns the length an answer gives, or fails when it contradicts the
+    /// one learned before: the object changed while it was read (IO-1). An
+    /// answer to a range that gives no length contradicts it by fewer bytes
+    /// than the range has inside the object: a 206 that ends early, or a 416
+    /// of S3 that does not say the size (IO-15).
     fn learn(&self, answer: &Answer, range: &Option<Range<u64>>) -> Result<(), Error> {
-        let Some(length) = answer.length else {
-            return Ok(());
+        let fail = |cause: String| {
+            Err(Error::Request {
+                url: Box::new(self.url.clone()),
+                range: range.clone(),
+                failure: Failure::Final,
+                cause: format!("the object changed while it was read: {cause}"),
+            })
         };
-        let known = *self.length.get_or_init(|| length);
-        if known == length {
-            return Ok(());
+        if let Some(length) = answer.length {
+            let known = *self.length.get_or_init(|| length);
+            if known != length {
+                return fail(format!("it was {known} bytes long and is now {length}"));
+            }
+        } else if let (Some(&known), Some(range)) = (self.length.get(), range) {
+            let expected = range.end.min(known).saturating_sub(range.start);
+            let given = answer.bytes.len() as u64;
+            if given < expected {
+                return fail(format!(
+                    "it was {known} bytes long, and the server now gives {given} bytes of a \
+                     range that has {expected}"
+                ));
+            }
         }
-        Err(Error::Request {
-            url: Box::new(self.url.clone()),
-            range: range.clone(),
-            failure: Failure::Final,
-            cause: format!(
-                "the object changed while it was read: it was {known} bytes long and is now \
-                 {length}"
-            ),
-        })
+        Ok(())
     }
 }
 
@@ -357,7 +392,7 @@ struct Shared {
     client: Arc<HttpClient>,
     clock: Clock,
     settings: SchedulerSettings,
-    state: Mutex<State>,
+    state: Guarded<State>,
     wake: Condvar,
     /// Bytes of bodies received since the last event, for the rate of IO-6;
     /// counted without the lock of the state.
@@ -373,6 +408,10 @@ struct Shared {
     /// How often a worker was woken for something to do.
     #[cfg(test)]
     wakes: AtomicU64,
+    /// Makes shutting the client down panic: a fault for the tests of what a
+    /// panic does (EN-43).
+    #[cfg(test)]
+    shutdown_panics: AtomicBool,
 }
 
 struct State {
@@ -396,6 +435,8 @@ struct State {
     /// The batches that may wait, told when the run is cancelled.
     links: Vec<Weak<Link>>,
     cancelled: bool,
+    /// The panic that cancelled the run, when one did (D130).
+    panicked: Option<String>,
     /// The scheduler was dropped: workers stop.
     closing: bool,
 }
@@ -451,7 +492,7 @@ impl Scheduler {
             client,
             clock: clock.clone(),
             settings: settings.clone(),
-            state: Mutex::new(State {
+            state: Guarded::new(State {
                 core,
                 handoff: VecDeque::new(),
                 jitter,
@@ -464,6 +505,7 @@ impl Scheduler {
                 reserved: 0,
                 links: Vec::new(),
                 cancelled: false,
+                panicked: None,
                 closing: false,
             }),
             wake: Condvar::new(),
@@ -474,6 +516,8 @@ impl Scheduler {
             looks: AtomicU64::new(0),
             #[cfg(test)]
             wakes: AtomicU64::new(0),
+            #[cfg(test)]
+            shutdown_panics: AtomicBool::new(false),
         });
         let listener: Weak<dyn Listener> = Arc::downgrade(&shared) as Weak<dyn Listener>;
         clock.listen(listener);
@@ -482,8 +526,12 @@ impl Scheduler {
 
     /// Queues `reads`, whose results go to `link`.
     fn submit(&self, reads: Vec<Read>, link: &Arc<Link>) {
+        self.shared.locked(|state| self.queue(state, reads, link));
+    }
+
+    /// [`Scheduler::submit`], on the state.
+    fn queue(&self, state: &mut State, reads: Vec<Read>, link: &Arc<Link>) {
         let shared = &self.shared;
-        let mut state = shared.lock();
         state.links.retain(|link| link.strong_count() > 0);
         state.links.push(Arc::downgrade(link));
         if state.cancelled {
@@ -550,28 +598,14 @@ impl Scheduler {
             let host = Arc::clone(&job.object.host);
             state.core.submit(now, host, kind, job);
         }
-        shared.dispatch(&mut state);
+        shared.dispatch(state);
     }
 
     /// Stops the remote I/O of the run, for good (EN-43, EN-45).
     pub(crate) fn cancel(&self) {
-        let links = {
-            let mut state = self.shared.lock();
-            if state.cancelled {
-                return;
-            }
-            state.cancelled = true;
-            let now = self.shared.clock.now();
-            drop(state.core.cancel(now));
-            state.release_handoff();
-            state.cache.pending.clear();
-            std::mem::take(&mut state.links)
-        };
-        for link in links.iter().filter_map(Weak::upgrade) {
-            let _ = link.sender.send(Message::Cancelled);
+        if self.shared.locked(|state| self.shared.stop(state, None)) == Some(true) {
+            self.shared.halt();
         }
-        self.shared.client.shutdown();
-        self.shared.wake.notify_all();
     }
 
     /// The counters of IO-13, with the connections the client opened.
@@ -620,28 +654,33 @@ impl Scheduler {
     /// read units, which alone knows that it dropped one, says so.
     pub(crate) fn refetched(&self, object: &Object) {
         self.shared
-            .lock()
-            .core
-            .refetched(&object.host, ReadKind::Points);
+            .locked(|state| state.core.refetched(&object.host, ReadKind::Points));
     }
 
     /// A reader took `bytes` of point data of `batch`: they are no longer
     /// held, and requests held back may start.
     fn release(&self, batch: &BatchState, bytes: u64) {
-        let mut state = self.shared.lock();
-        state.held = state.held.saturating_sub(bytes);
-        batch.held.fetch_sub(bytes, Ordering::Relaxed);
-        self.shared.dispatch(&mut state);
+        self.shared.locked(|state| {
+            state.held = state.held.saturating_sub(bytes);
+            batch.held.fetch_sub(bytes, Ordering::Relaxed);
+            self.shared.dispatch(state);
+        });
     }
 
     /// A batch was dropped: what it held is released, and its reads that
     /// have not started are dropped as their turn comes.
     fn abandon(&self, batch: &BatchState) {
-        let mut state = self.shared.lock();
-        batch.abandoned.store(true, Ordering::Relaxed);
-        let held = batch.held.swap(0, Ordering::Relaxed);
-        state.held = state.held.saturating_sub(held);
-        self.shared.dispatch(&mut state);
+        self.shared.locked(|state| {
+            batch.abandoned.store(true, Ordering::Relaxed);
+            let held = batch.held.swap(0, Ordering::Relaxed);
+            state.held = state.held.saturating_sub(held);
+            self.shared.dispatch(state);
+        });
+    }
+
+    /// The panic that cancelled the run, when one did (D130).
+    fn panicked(&self) -> Option<String> {
+        self.shared.lock().panicked.clone()
     }
 }
 
@@ -659,10 +698,12 @@ impl Scheduler {
     /// Requests started that no worker has taken, or that could start now,
     /// the clock as it is.
     fn startable(&self) -> usize {
-        let mut state = self.shared.lock();
         let now = self.shared.clock.now();
-        state.core.tick(now);
-        state.handoff.len() + state.core.startable()
+        let startable = self.shared.locked(|state| {
+            state.core.tick(now);
+            state.handoff.len() + state.core.startable()
+        });
+        startable.expect("the scheduler panicked")
     }
 
     /// Requests that wait: queued, or for a retry.
@@ -694,13 +735,13 @@ impl Scheduler {
 
 impl Drop for Scheduler {
     fn drop(&mut self) {
-        let mut state = self.shared.lock();
-        state.closing = true;
-        let now = self.shared.clock.now();
-        drop(state.core.cancel(now));
-        state.release_handoff();
-        state.cache = Cache::default();
-        drop(state);
+        self.shared.locked(|state| {
+            state.closing = true;
+            state.cache = Cache::default();
+            let now = self.shared.clock.now();
+            drop(state.core.cancel(now));
+            state.release_handoff();
+        });
         self.shared.wake.notify_all();
     }
 }
@@ -709,8 +750,9 @@ impl fmt::Debug for Scheduler {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut debug = f.debug_struct("Scheduler");
         debug.field("settings", &self.shared.settings);
-        // Never waits for the lock: what prints it may hold it.
-        if let Ok(state) = self.shared.state.try_lock() {
+        // Never waits for the lock: what prints it may hold it. A lock
+        // that a panic poisoned is free.
+        if let Some(state) = self.shared.state.try_lock() {
             debug
                 .field("limit", &state.core.limit())
                 .field("in_flight", &state.core.in_flight())
@@ -720,7 +762,8 @@ impl fmt::Debug for Scheduler {
                 .field("idle_workers", &state.idle)
                 .field("held", &state.held)
                 .field("reserved", &state.reserved)
-                .field("cancelled", &state.cancelled);
+                .field("cancelled", &state.cancelled)
+                .field("panicked", &state.panicked);
         } else {
             debug.field("state", &"locked");
         }
@@ -831,6 +874,23 @@ impl State {
     }
 }
 
+/// The most characters of a panic's message that an error repeats: each read
+/// that waits gets a copy.
+const MAX_PANIC_MESSAGE: usize = 300;
+
+/// The message of a panic, from its payload, cut at [`MAX_PANIC_MESSAGE`].
+fn panic_message(payload: &(dyn Any + Send)) -> String {
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("no message");
+    match message.char_indices().nth(MAX_PANIC_MESSAGE) {
+        Some((end, _)) => format!("{}…", &message[..end]),
+        None => message.to_string(),
+    }
+}
+
 /// What decides whether a job may start once the limit leaves room for it:
 /// the bytes held for readers and reserved by requests in flight (IO-14).
 struct GateView {
@@ -867,8 +927,78 @@ impl GateView {
 }
 
 impl Shared {
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    /// The lock of the state, to read it; [`Shared::guarded`] changes it.
+    fn lock(&self) -> Held<'_, State> {
+        self.state.lock()
+    }
+
+    /// Runs `change` on the state, whose lock the caller holds. A panic in
+    /// it, a defect of lasr-rs, may leave the state half changed: it cancels
+    /// the run and becomes the error of every read that waits or comes later
+    /// (D130). It goes no further, so that the lock is not poisoned, a worker
+    /// ends as after any cancel, and a reader that drops its reads while it
+    /// unwinds does not abort the process. Returns the lock, which a panic
+    /// makes it let go for a moment, and what `change` returned, `None` after
+    /// a panic.
+    fn guarded<'a, T>(
+        &'a self,
+        mut state: Held<'a, State>,
+        change: impl FnOnce(&mut State) -> T,
+    ) -> (Held<'a, State>, Option<T>) {
+        match state.change(change) {
+            Ok(value) => (state, Some(value)),
+            Err(payload) => {
+                let message = panic_message(payload.as_ref());
+                // What waits is told first; a second panic, in the state left
+                // half changed, only costs counts.
+                let _ = state.change(|state| self.stop(state, Some(message)));
+                drop(state);
+                self.halt();
+                (self.lock(), None)
+            }
+        }
+    }
+
+    /// [`Shared::guarded`] for a thread that does not hold the lock.
+    fn locked<T>(&self, change: impl FnOnce(&mut State) -> T) -> Option<T> {
+        self.guarded(self.lock(), change).1
+    }
+
+    /// Cancels the run, `panicked` being the panic that made it, if one did:
+    /// every batch that waits is told, and nothing starts any more. The
+    /// caller then calls [`Shared::halt`], without the lock. Returns whether
+    /// the run was not cancelled before.
+    fn stop(&self, state: &mut State, panicked: Option<String>) -> bool {
+        if state.cancelled {
+            return false;
+        }
+        state.cancelled = true;
+        state.panicked = panicked;
+        state.cache.pending.clear();
+        for link in std::mem::take(&mut state.links) {
+            if let Some(link) = link.upgrade() {
+                let _ = link.sender.send(Message::Cancelled);
+            }
+        }
+        let now = self.clock.now();
+        drop(state.core.cancel(now));
+        state.release_handoff();
+        true
+    }
+
+    /// Ends the workers and the requests in flight of a run cancelled. The
+    /// workers that sleep are woken first, and a panic of the client goes no
+    /// further: a reader may be here that unwinds.
+    fn halt(&self) {
+        self.wake.notify_all();
+        let _ = panic::catch_unwind(AssertUnwindSafe(|| {
+            #[cfg(test)]
+            assert!(
+                !self.shutdown_panics.load(Ordering::Relaxed),
+                "a panic of the client"
+            );
+            self.client.shutdown();
+        }));
     }
 
     /// Starts every job that the limit lets start now and hands them to the
@@ -950,6 +1080,40 @@ impl Shared {
         self.wake.notify_one();
     }
 
+    /// What a worker does next: a job, handed out before or by its own look
+    /// at the clock, or to wait, until the next event of `core` when no
+    /// other worker watches for it.
+    fn next(&self, state: &mut State) -> Next {
+        if let Some(job) = self.take(state) {
+            return Next::Attempt(job);
+        }
+        #[cfg(test)]
+        self.looks.fetch_add(1, Ordering::Relaxed);
+        self.dispatch_own(state);
+        if let Some(job) = self.take(state) {
+            return Next::Attempt(job);
+        }
+        let watched = state.unwatched();
+        if watched.is_some() {
+            state.watch = watched;
+        }
+        Next::Wait(watched)
+    }
+
+    /// A worker takes a job handed out, if there is one. The job leaves the
+    /// queue last, so that a panic does not lose it.
+    fn take(&self, state: &mut State) -> Option<Queued<Job>> {
+        if state.handoff.is_empty() {
+            return None;
+        }
+        // This worker may have been the one that watches the clock.
+        if state.unwatched().is_some() {
+            self.wake_one();
+        }
+        state.idle -= 1;
+        state.handoff.pop_front()
+    }
+
     /// Moves the bytes received since the last event into the interval of
     /// IO-6 open now.
     fn take_arrived(&self, state: &mut State) {
@@ -980,11 +1144,7 @@ impl Shared {
     /// message, as the panic hook prints it.
     fn attempt_caught(&self, job: &Queued<Job>) -> Result<Answer, Error> {
         panic::catch_unwind(AssertUnwindSafe(|| self.attempt(job))).unwrap_or_else(|payload| {
-            let message = payload
-                .downcast_ref::<&str>()
-                .map(|text| (*text).to_string())
-                .or_else(|| payload.downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "no message".to_string());
+            let message = panic_message(payload.as_ref());
             Err(Error::Request {
                 url: Box::new(job.data.object.url.clone()),
                 range: job.data.range.clone(),
@@ -1016,14 +1176,29 @@ impl Shared {
         // The client reads the body to its end inside this call, on this
         // thread, and the meter that bounds the call in time (D33) is kept
         // for the thread: a body handed to another thread before it is
-        // complete would no longer be bounded. P1-6 computes the headers of
-        // a signed request here, for each attempt.
-        let answer = self.client.get_observed(
-            &data.object.url,
-            data.range.clone(),
-            &RequestOptions::default(),
-            &observer,
-        )?;
+        // complete would no longer be bounded.
+        let answer = match &data.object.s3 {
+            None => self.client.get_observed(
+                &data.object.url,
+                data.range.clone(),
+                &RequestOptions::default(),
+                &observer,
+            )?,
+            // Signed here, for each attempt and the range of the request,
+            // merged or not. It may wait for a credential endpoint, some
+            // seconds at most (IO-19).
+            Some(s3) => s3.attempt(data.range.clone(), |request| {
+                let url = request.url().clone();
+                let range = request.range();
+                let options = RequestOptions {
+                    follow_redirects: false,
+                    keep_refusals: true,
+                    headers: request.into_headers(),
+                    ..RequestOptions::default()
+                };
+                self.client.request(&url, range, &options, &observer)
+            })?,
+        };
         data.object.learn(&answer, &data.range)?;
         Ok(answer)
     }
@@ -1046,6 +1221,13 @@ impl Shared {
         }
         match (outcome, result) {
             (Outcome::Done(job), Ok(answer)) => self.deliver(state, job, answer),
+            // What S3 access is set up with is wrong, or a credential endpoint
+            // failed, which had its own attempts (IO-19): the error is that of
+            // the run, not of the request, and each read gets it as it is.
+            (
+                Outcome::Failed { data, .. },
+                Err(error @ (Error::S3Setup { .. } | Error::S3Unsupported { .. })),
+            ) => self.fail_with(state, &data, &|| s3_error(&error)),
             (Outcome::Failed { data, attempts }, Err(error)) => {
                 let (failure, cause) = match error {
                     Error::Request { failure, cause, .. } => (failure, cause),
@@ -1104,12 +1286,42 @@ impl Shared {
             failure,
             cause: cause.to_string(),
         };
+        self.fail_with(state, &job, &error);
+    }
+
+    /// Gives each read of `job` an error that `error` makes.
+    fn fail_with(&self, state: &mut State, job: &Job, error: &dyn Fn() -> Error) {
         for part in &job.parts {
             match &part.to {
                 To::Read(delivery) => delivery.send(Err(error())),
-                To::Cache(key) => state.cache.fail(key, &error),
+                To::Cache(key) => state.cache.fail(key, error),
             }
         }
+    }
+}
+
+/// The same error once more, for each read that a request serves: errors of
+/// S3 access hold text alone.
+fn s3_error(error: &Error) -> Error {
+    match error {
+        Error::S3Setup {
+            place,
+            reason,
+            transient,
+        } => Error::S3Setup {
+            place: place.clone(),
+            reason: reason.clone(),
+            transient: *transient,
+        },
+        Error::S3Unsupported { setup, instead } => Error::S3Unsupported {
+            setup: setup.clone(),
+            instead,
+        },
+        other => Error::S3Setup {
+            place: "S3".to_string(),
+            reason: other.to_string(),
+            transient: false,
+        },
     }
 }
 
@@ -1117,64 +1329,54 @@ impl Listener for Shared {
     /// The test clock moved: the intervals that ended are closed and the
     /// retries that are due are queued, and what may start starts.
     fn tick(&self) {
-        let mut state = self.lock();
-        self.dispatch(&mut state);
+        self.locked(|state| self.dispatch(state));
     }
+}
+
+/// What a worker does next.
+enum Next {
+    /// Make an attempt of this job.
+    Attempt(Queued<Job>),
+    /// Wait to be woken, until this time when it watches the clock.
+    Wait(Option<Instant>),
 }
 
 /// The loop of a worker thread: take a job handed out, make one attempt,
 /// hand over its outcome; else look at the clock for retries that are due,
-/// and wait, until the next event of `core` when no other worker watches for
-/// it.
+/// and wait. After a panic the run is cancelled, which ends the loop.
 fn work(shared: &Arc<Shared>) {
     let mut state = shared.lock();
-    loop {
-        if state.cancelled || state.closing {
-            break;
-        }
-        if let Some(job) = state.handoff.pop_front() {
-            state.idle -= 1;
-            // This worker may have been the one that watches the clock.
-            if state.unwatched().is_some() {
-                shared.wake_one();
+    while !state.cancelled && !state.closing {
+        let next;
+        (state, next) = shared.guarded(state, |state| shared.next(state));
+        match next {
+            None => {}
+            Some(Next::Attempt(job)) => {
+                drop(state);
+                let result = shared.attempt_caught(&job);
+                (state, _) = shared.guarded(shared.lock(), |state| {
+                    state.idle += 1;
+                    shared.finish(state, job, result);
+                });
             }
-            drop(state);
-            let result = shared.attempt_caught(&job);
-            state = shared.lock();
-            state.idle += 1;
-            shared.finish(&mut state, job, result);
-            continue;
-        }
-        #[cfg(test)]
-        shared.looks.fetch_add(1, Ordering::Relaxed);
-        shared.dispatch_own(&mut state);
-        if !state.handoff.is_empty() {
-            continue;
-        }
-        let watched = state.unwatched();
-        if watched.is_some() {
-            state.watch = watched;
-        }
-        state = match shared.clock.timeout(watched) {
-            Some(timeout) => {
-                shared
-                    .wake
-                    .wait_timeout(state, timeout)
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .0
+            Some(Next::Wait(watched)) => {
+                state = state.wait(&shared.wake, shared.clock.timeout(watched));
+                if watched.is_some() {
+                    (state, _) = shared.guarded(state, |state| {
+                        // Unless another worker has taken the watch for an
+                        // earlier time.
+                        if state.watch == watched {
+                            state.watch = None;
+                        }
+                    });
+                }
             }
-            None => shared
-                .wake
-                .wait(state)
-                .unwrap_or_else(PoisonError::into_inner),
-        };
-        // Unless another worker has taken the watch for an earlier time.
-        if watched.is_some() && state.watch == watched {
-            state.watch = None;
         }
     }
-    state.workers -= 1;
-    state.idle -= 1;
+    let _ = shared.guarded(state, |state| {
+        state.workers -= 1;
+        state.idle -= 1;
+    });
 }
 
 /// What the client tells of a call: counted for the host and kind of its
@@ -1189,7 +1391,8 @@ struct Observing<'a> {
 
 impl Observer for Observing<'_> {
     fn sent(&self) {
-        self.shared.lock().core.sent(self.host, self.kind);
+        self.shared
+            .locked(|state| state.core.sent(self.host, self.kind));
     }
 
     fn received(&self, bytes: u64) {
@@ -1214,6 +1417,16 @@ impl ScheduledObject {
             scheduler,
             location: Location::Http(url.clone()),
             object: Arc::new(Object::new(url)),
+        }
+    }
+
+    /// An object of S3 at `location`, read through `scheduler` by signed
+    /// requests. Nothing is requested yet.
+    pub(crate) fn of_s3(scheduler: Arc<Scheduler>, location: Location, s3: S3Object) -> Self {
+        Self {
+            scheduler,
+            location,
+            object: Arc::new(Object::of_s3(s3)),
         }
     }
 
@@ -1384,15 +1597,21 @@ impl Pending {
         }
     }
 
+    /// A read not given of a run cancelled: its error says so, or gives the
+    /// panic of the scheduler that cancelled the run (D130).
     fn cancelled_read(&mut self) -> Option<(usize, Result<Vec<u8>, Error>)> {
         let (index, (url, range, _)) = self.waiting.pop_first()?;
-        Some((
-            index,
-            Err(Error::Cancelled {
-                url: Box::new(url),
+        let url = Box::new(url);
+        let panicked = self.groups.iter().find_map(|(s, _)| s.panicked());
+        let error = match panicked {
+            Some(message) => Error::SchedulerPanicked {
+                url,
                 range,
-            }),
-        ))
+                message,
+            },
+            None => Error::Cancelled { url, range },
+        };
+        Some((index, Err(error)))
     }
 }
 

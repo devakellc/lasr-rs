@@ -105,15 +105,17 @@ regenerating changes nothing when nothing changed.
 
 ## What the corpus covers
 
-197 cases: 186 made by lasR and 11 hand-written; 187 have golden files, 10
+204 cases: 193 made by lasR and 11 hand-written; 194 have golden files, 10
 check an error or a crash.
 
 - The reader in its three forms (`reader_*`, `summarise_*`, `query_*`): by
   file, by grid (`chunk`), by query with circles and rectangles, queries
   over two tiles and over the edge of the catalog, and circles that hold the
   whole catalog box; LAS, LAZ with LAX, COPC, EPT, VPC and a directory;
-  conditions with every operator, `|Z|` and aliases (`filter_operators`);
-  every LASlib flag of FX-7 (`flag_*`); depth limits; the filter `head n`
+  conditions with every operator, `|Z|` and aliases (`filter_operators`, and
+  `filter_operators_synthetic` on a file of the repository), and with text
+  after a number (`filter_text_after_number`); every LASlib flag of FX-7,
+  alone and several together (`flag_*`); depth limits; the filter `head n`
   of lasR 0.23 (`reader_head*`).
 - Every LAS version and point format read alone and written to LAS and LAZ
   (`summarise_formats`, `formats_write_*`), extra bytes of every type, read
@@ -126,7 +128,10 @@ check an error or a crash.
   them also as LAZ in chunks of 10 points), and the LAS 1.5 files of
   LAStools, which lasr-rs refuses (`summarise_las15`).
 - `info`, `summarise` with and without metrics, every metric function
-  (`summarise_all_metrics`, `rasterize_all_metrics`), histograms of negative
+  (`summarise_all_metrics`, `rasterize_all_metrics`, and
+  `summarise_metrics_synthetic` on a file of the repository), metric names
+  that go on after a number (`summarise_metrics_name_tail`), histograms of
+  negative
   values, `delete_points` (algoname `filter`), `edit_attribute`,
   `add_extrabytes` (`add_attribute`), `remove_attribute(s)`,
   `keep_attributes`, `add_rgb`, `remove_rgb`, `set_crs` by code and by WKT,

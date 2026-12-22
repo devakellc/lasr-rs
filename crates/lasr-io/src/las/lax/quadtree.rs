@@ -162,7 +162,7 @@ impl Quadtree {
             return;
         };
         let open = self.open(bounds);
-        if !region.touches(open) {
+        if !region.touches_cell(open) {
             return;
         }
         // No cell of an index is below another.
