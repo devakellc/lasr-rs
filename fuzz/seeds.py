@@ -111,6 +111,9 @@ def clouds() -> dict:
         feature(',"proj:wkt2":"nonsense"'),
         feature(',"proj:epsg":26917,"proj:code":"EPSG:3005"'),
         feature(',"proj:code":"ESRI:102001"'),
+        # The last code that 32 bits hold, and the first that they do not.
+        feature(',"proj:code":"EPSG:4294967295"'),
+        feature(',"proj:code":"EPSG:4294967296"'),
         feature(',"proj:code":"EPSG:3005","proj:wkt2":null,"proj:epsg":0'),
         feature(',"proj:projjson":{"id":{"authority":"EPSG","code":3005}}'),
         '{"type":"Feature","stac_version":"1.1.0-rc.1","assets":{"b":{"href":'

@@ -217,7 +217,9 @@ fn check(item: &VpcItem, feature: &Value) {
     let code = || {
         let (authority, code) = properties["proj:code"].as_str()?.split_once(':')?;
         let epsg = authority.trim().eq_ignore_ascii_case("EPSG");
-        code.trim().parse().ok().filter(|_| epsg)
+        // As the parser: a code that 32 bits do not hold is none.
+        let code: Option<u32> = code.trim().parse().ok();
+        code.filter(|_| epsg).map(u64::from)
     };
     if epsg.is_null() || epsg.is_u64() {
         let expected = epsg.as_u64().filter(named).or_else(|| code().filter(named));
