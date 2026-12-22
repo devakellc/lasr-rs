@@ -83,6 +83,14 @@ impl EptKey {
         cube
     }
 
+    /// Whether a node is this one or lies below it in the octree.
+    pub fn holds(self, node: Self) -> bool {
+        node.depth.checked_sub(self.depth).is_some_and(|below| {
+            let [x, y, z] = node.place().map(|place| place >> below);
+            [x, y, z] == self.place()
+        })
+    }
+
     /// Whether the cube of the node touches a region in X and Y, edges
     /// included (IO-34).
     fn touches(self, root: [f64; 6], region: &BoundingBox) -> bool {
@@ -138,7 +146,10 @@ struct Page(Vec<(EptKey, Listed)>);
 impl Page {
     /// Reads the bytes of the page of `key`. Everything in it must have a
     /// meaning: a member passed over would be a hole in the points that
-    /// nothing tells. The error quotes nothing of the file but a key.
+    /// nothing tells. It lists its node and nodes below it only, since a query
+    /// that does not reach that node does not read it; and, but for the root
+    /// page, it says how many points its node holds, which the page that leads
+    /// to it does not. The error quotes nothing of the file but a key.
     fn parse(key: EptKey, bytes: &[u8]) -> Result<Self, String> {
         let json = Json::parse(bytes)?;
         let members = || {
@@ -160,6 +171,12 @@ impl Page {
                         EptKey::MAX_DEPTH
                     )
                 })?;
+            if !key.holds(node) {
+                return Err(format!(
+                    "it lists node {node}, which is not below its own node {key}: a query that \
+                     reaches the one need not reach the other"
+                ));
+            }
             let listed = match value.whole() {
                 Some(points) => Listed::Points(points),
                 None if value.number() == Some(-1.0) => Listed::Page,
@@ -181,12 +198,20 @@ impl Page {
         if let Some(pair) = entries.windows(2).find(|pair| pair[0].0 == pair[1].0) {
             return Err(format!("it lists node {} more than once", pair[0].0));
         }
+        // The lowest key it may list is its own.
+        if key != EptKey::ROOT && entries.first().is_none_or(|(node, _)| *node != key) {
+            return Err(format!(
+                "it does not say how many points its own node {key} holds, and the page that \
+                 leads to it left that to it"
+            ));
+        }
         Ok(Self(entries))
     }
 }
 
 /// The pages of a dataset read so far. Each is read once, whatever points to
-/// it, so that pages that point to each other end the walk.
+/// it; and a page leads to deeper nodes only, so a walk ends after at most
+/// [`EptKey::MAX_DEPTH`] rounds.
 #[derive(Debug)]
 pub struct EptHierarchy {
     cube: [f64; 6],
@@ -305,15 +330,19 @@ impl EptWalk<'_> {
                     continue;
                 }
             };
-            for &(node, listed) in &page.0 {
-                let deep = self.query.depth.is_some_and(|d| node.depth > d);
-                let apart = self
-                    .query
-                    .region
-                    .is_some_and(|r| !node.touches(self.hierarchy.cube, &r));
-                if deep || apart {
-                    continue;
-                }
+            let (query, cube) = (self.query, self.hierarchy.cube);
+            let selected = || {
+                page.0.iter().filter(move |(node, _)| {
+                    query.depth.is_none_or(|d| node.depth <= d)
+                        && query.region.is_none_or(|r| node.touches(cube, &r))
+                })
+            };
+            // Counted first: a set that grows holds three times its entries.
+            let leads = selected().filter(|(_, l)| *l == Listed::Page).count();
+            self.reached.reserve(leads);
+            self.wanted.reserve(leads);
+            self.nodes.reserve(selected().count() - leads);
+            for &(node, listed) in selected() {
                 match listed {
                     Listed::Points(0) => {}
                     // One node, whatever the pages that list it: its points
@@ -325,7 +354,11 @@ impl EptWalk<'_> {
                     }
                     Listed::Page => {
                         if self.reached.insert(node) {
-                            pages.push(node);
+                            if self.hierarchy.pages.contains_key(&node) {
+                                pages.push(node);
+                            } else {
+                                self.wanted.push(node);
+                            }
                         }
                     }
                 }
@@ -344,8 +377,8 @@ pub(super) enum Step {
 }
 
 /// The nodes that hold points in the order of their keys, reading no more
-/// pages than that takes: a page lists only its node and nodes below it, all
-/// of higher keys.
+/// pages than that takes: a page lists only its node and nodes below it
+/// ([`Page::parse`]), all of higher keys.
 #[derive(Debug)]
 pub(super) struct Search<'h> {
     hierarchy: &'h mut EptHierarchy,

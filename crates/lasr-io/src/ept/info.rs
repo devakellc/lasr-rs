@@ -86,6 +86,9 @@ impl EptInfo {
             }
         };
         let box_read = conforming.and_then(six);
+        // Bounds away from the cube that holds every point are none.
+        let box_read =
+            box_read.filter(|b| (0..3).all(|i| b[i] <= cube[i + 3] && b[i + 3] >= cube[i]));
         read("boundsConforming", conforming.is_some(), box_read.is_some());
         let count = points.and_then(Json::whole);
         read("points", points.is_some(), count.is_some());
@@ -94,22 +97,21 @@ impl EptInfo {
         let [authority, horizontal, vertical, wkt] = members.unwrap_or_default();
         let text = wkt.and_then(Json::text);
         read("srs.wkt", wkt.is_some(), text.is_some());
+        let has_wkt = text.as_ref().is_some_and(|t| !t.trim().is_empty());
         // Only EPSG codes are codes (D27).
         let epsg = authority.is_some_and(|a| {
             a.text()
                 .is_some_and(|a| a.trim().eq_ignore_ascii_case("EPSG"))
         });
-        let codes = [
-            ("srs.horizontal", horizontal.filter(|_| epsg)),
-            ("srs.vertical", vertical.filter(|_| epsg)),
-        ]
-        .map(|(name, value)| {
-            // An empty string is no code, as in lasR.
-            let value = value.filter(|v| !v.is_text(""));
-            let code = value.and_then(epsg_code);
-            read(name, value.is_some(), code.is_some());
-            code
-        });
+        let codes =
+            [("srs.horizontal", horizontal), ("srs.vertical", vertical)].map(|(name, value)| {
+                // An empty string is no code, as in lasR.
+                let value = value.filter(|v| !v.is_text(""));
+                let code = value.filter(|_| epsg).and_then(epsg_code);
+                // The code of another authority is missed only without a WKT.
+                read(name, value.is_some() && (epsg || !has_wkt), code.is_some());
+                code
+            });
         Ok(Self {
             cube,
             conforming: box_read,

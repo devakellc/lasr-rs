@@ -5,13 +5,14 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
+use lasr_core::attribute::canonical;
 use lasr_core::cloud::PointCloud;
 use lasr_core::schema::Schema;
 
 use super::hierarchy::EptNode;
 use super::ledger::EptUnit;
 use super::reads::Reads;
-use super::{EptDataset, lock};
+use super::{EptDataset, MAX_TILE, lock};
 use crate::batch::ReadKind;
 use crate::error::Error;
 use crate::las::{LasFile, Selected, Selection};
@@ -22,13 +23,14 @@ use crate::warning::{Warning, WarningKind};
 /// The tiles of some nodes, as they arrive: not in the order of the nodes
 /// when the dataset is remote. A tile that is left out (IO-17) is not given.
 ///
-/// All the reads of a remote dataset start at once, so what this holds beside
-/// the tiles taken from it are those that arrived and wait, up to all of the
-/// nodes it was made for: the length of a tile is not known before its first
-/// read, so the bound of IO-14 on the bytes that wait does not hold for it. A
-/// caller bounds it by the nodes it asks for at once
-/// ([`EptDataset::estimated_bytes`]). Of a local dataset one tile is read
-/// each time one is asked for, and nothing waits.
+/// All the reads of a remote dataset are handed to the I/O scheduler at once.
+/// Beside the tiles taken, this holds those that arrived and wait. Once they
+/// pass `SchedulerSettings::max_held_bytes` (512 MiB), no other request starts
+/// until some are taken (IO-14); the length of a tile is not known before it
+/// is read, so those in flight by then may come on top, as many as the limit
+/// of requests in flight. A caller that wants less waiting asks for fewer
+/// nodes at once ([`EptDataset::estimated_bytes`]). Of a local dataset one
+/// tile is read each time one is asked for, and nothing waits.
 pub struct EptTiles<'d> {
     dataset: &'d EptDataset,
     /// The probe tile, if it is one of the nodes.
@@ -62,7 +64,7 @@ impl<'d> EptTiles<'d> {
             dataset,
             held,
             nodes,
-            reads: Reads::new(sources, locations, ReadKind::Points)?,
+            reads: Reads::new(sources, locations, ReadKind::Points, MAX_TILE)?,
         })
     }
 }
@@ -165,18 +167,7 @@ impl<'d> FetchedTile<'d> {
                 }
             }
         };
-        if file.point_count() != node.points {
-            dataset.warn(Warning {
-                location: file.location().clone(),
-                kind: WarningKind::TileCountDiffers {
-                    listed: node.points,
-                    held: file.point_count(),
-                },
-            });
-        }
-        for warning in file.warnings() {
-            dataset.warn(warning);
-        }
+        dataset.examine(node, &file);
         Ok(Some(EptTile {
             dataset,
             node,
@@ -294,12 +285,46 @@ impl EptDataset {
     fn warn(&self, warning: Warning) {
         lock(&self.ledger).warn(warning);
     }
+
+    /// Warns of what is odd in a tile, the first time it is opened: a tile
+    /// that several chunks need is opened for each.
+    fn examine(&self, node: EptNode, file: &LasFile) {
+        let mut ledger = lock(&self.ledger);
+        if !ledger.examine(node.key) {
+            return;
+        }
+        let mut warn = |kind| {
+            ledger.warn(Warning {
+                location: file.location().clone(),
+                kind,
+            });
+        };
+        if file.point_count() != node.points {
+            warn(WarningKind::TileCountDiffers {
+                listed: node.points,
+                held: file.point_count(),
+            });
+        }
+        // Bit 0 of the global encoding: adjusted standard time, else the
+        // seconds of a week. The values are read as they are.
+        let adjusted = |file: &LasFile| file.header().global_encoding() & 1 != 0;
+        let timed = file.schema().find(canonical::GPS_TIME.name()).is_some();
+        if timed && adjusted(file) != adjusted(&self.probe.file) {
+            warn(WarningKind::GpsTimeTypeDiffers {
+                adjusted: adjusted(file),
+            });
+        }
+        for warning in file.warnings() {
+            ledger.warn(warning);
+        }
+    }
 }
 
-/// That the points of a tile have the attributes and flags of the dataset,
-/// in the same order, stored the same way. Scales and offsets of coordinates
-/// may differ, and so may descriptions, and the descriptors of opaque bytes,
-/// which hold the extremes of each file.
+/// That the points of a tile have the attributes of the dataset, in the same
+/// order, stored the same way. Scales and offsets of coordinates may differ,
+/// and so may descriptions, and the descriptors of opaque bytes, which hold
+/// the extremes of each file. The flags need no look: they follow from the
+/// point format as `ScannerChannel` does, which is an attribute.
 fn check_schema(file: &LasFile, dataset: &Schema) -> Result<(), Error> {
     let refuse = |what: String| {
         Err(Error::UnsupportedLas {
@@ -309,31 +334,42 @@ fn check_schema(file: &LasFile, dataset: &Schema) -> Result<(), Error> {
             ),
         })
     };
-    let tile = file.schema();
-    let (own, expected) = (tile.attributes(), dataset.attributes());
+    let (own, expected) = (file.schema().attributes(), dataset.attributes());
     for (i, (a, b)) in own.iter().zip(expected).enumerate() {
-        let same = a.name() == b.name()
-            && a.storage() == b.storage()
-            && (i < 3 || a.scaling() == b.scaling());
-        if !same {
+        if a.name() != b.name() {
             return refuse(format!(
-                "'{}' ({}) where that has '{}' ({})",
+                "attribute {} is '{}', where that has '{}'",
+                i + 1,
+                a.name(),
+                b.name()
+            ));
+        }
+        if a.storage() != b.storage() {
+            return refuse(format!(
+                "'{}' is stored as {}, where that has {}",
                 a.name(),
                 a.storage(),
-                b.name(),
                 b.storage()
+            ));
+        }
+        let (s, t) = (a.scaling(), b.scaling());
+        if i >= 3 && s != t {
+            return refuse(format!(
+                "'{}' has the scale {} and the offset {}, where that has {} and {}",
+                a.name(),
+                s.scale(),
+                s.offset(),
+                t.scale(),
+                t.offset()
             ));
         }
     }
     if own.len() != expected.len() {
         return refuse(format!(
-            "{} attributes where that has {}",
+            "it has {} attributes, where that has {}",
             own.len(),
             expected.len()
         ));
-    }
-    if !tile.flags().eq(dataset.flags()) {
-        return refuse("other flags".into());
     }
     Ok(())
 }

@@ -150,6 +150,29 @@ fn a_region_on_an_edge_takes_the_cubes_that_touch_it() {
     assert_eq!(nodes(500_032.006, 500_040.0), ["0-0-0-0", "1-1-0-0"]);
 }
 
+/// The half step holds on the four sides of a region, and is no more.
+#[test]
+fn a_region_is_grown_by_half_a_step_on_every_side() {
+    let ept = open(&dataset(SYNTHETIC));
+    // The cube of 2-1-1-0 is [16, 32] from these in X and Y.
+    let (x, y) = (500_000.0, 4_400_000.0);
+    let found = |b: [f64; 4]| {
+        let region = BoundingBox::new(x + b[0], y + b[1], x + b[2], y + b[3]).unwrap();
+        let query = EptQuery {
+            region: Some(region),
+            depth: None,
+        };
+        let nodes = ept.nodes(&sources(), &query).unwrap();
+        keys(&nodes).contains(&"2-1-1-0".to_owned())
+    };
+    for (out, expected) in [(0.004, true), (0.006, false)] {
+        assert_eq!(found([32.0 + out, 20.0, 40.0, 21.0]), expected, "xmin");
+        assert_eq!(found([10.0, 20.0, 16.0 - out, 21.0]), expected, "xmax");
+        assert_eq!(found([20.0, 32.0 + out, 21.0, 40.0]), expected, "ymin");
+        assert_eq!(found([20.0, 10.0, 21.0, 16.0 - out]), expected, "ymax");
+    }
+}
+
 /// Nodes come by depth, then X, Y and Z as numbers, with the counts of the
 /// hierarchy.
 #[test]
@@ -296,6 +319,132 @@ fn a_tile_of_other_attributes_is_refused() {
         let text = error.to_string();
         assert!(text.contains("1-0-0-0.laz"), "{text}");
         assert!(text.contains(what), "{text}");
+    }
+}
+
+/// A LAS file of one point with a typed attribute in its extra bytes.
+fn las_with(name: &str, data_type: u8, width: u16, scale: f64) -> Vec<u8> {
+    let mut b = vec![0u8; 227 + 54 + 192 + 20 + usize::from(width)];
+    b[..4].copy_from_slice(b"LASF");
+    (b[24], b[25]) = (1, 2);
+    b[94..96].copy_from_slice(&227u16.to_le_bytes());
+    b[96..100].copy_from_slice(&473u32.to_le_bytes());
+    b[100..104].copy_from_slice(&1u32.to_le_bytes());
+    b[105..107].copy_from_slice(&(20 + width).to_le_bytes());
+    b[107..111].copy_from_slice(&1u32.to_le_bytes());
+    for axis in 0..3 {
+        b[131 + 8 * axis..139 + 8 * axis].copy_from_slice(&0.01f64.to_le_bytes());
+    }
+    b[229..238].copy_from_slice(b"LASF_Spec");
+    b[245..247].copy_from_slice(&4u16.to_le_bytes());
+    b[247..249].copy_from_slice(&192u16.to_le_bytes());
+    let d = &mut b[281..473];
+    // Bit 3: the scale is given.
+    (d[2], d[3]) = (data_type, 8);
+    d[4..4 + name.len()].copy_from_slice(name.as_bytes());
+    d[112..120].copy_from_slice(&scale.to_le_bytes());
+    b
+}
+
+/// Each thing that makes a tile unlike the probe tile, alone: the name, the
+/// storage or the scale of an attribute, or their number. The error says
+/// which.
+#[test]
+fn a_tile_is_refused_for_each_difference_and_says_which() {
+    let read = |tile: Vec<u8>| {
+        let copy = Copy::made(
+            "difference",
+            &[("0-0-0-0", r#"{"0-0-0-0":1,"1-0-0-0":1}"#)],
+            &[
+                ("0-0-0-0", las_with("amplitude", 3, 2, 0.5)),
+                ("1-0-0-0", tile),
+            ],
+        );
+        read(&open(&copy.location()), &sources(), &EptQuery::default())
+    };
+    assert_eq!(read(las_with("amplitude", 3, 2, 0.5)).unwrap().len(), 2);
+    for (tile, expected) in [
+        (
+            las_with("width", 3, 2, 0.5),
+            "is 'width', where that has 'amplitude'",
+        ),
+        (
+            las_with("amplitude", 4, 2, 0.5),
+            "stored as i16, where that has u16",
+        ),
+        (
+            las_with("amplitude", 3, 2, 0.25),
+            "the scale 0.25 and the offset 0, where that has 0.5",
+        ),
+    ] {
+        let error = read(tile).unwrap_err().to_string();
+        assert!(error.contains(expected), "{error}");
+    }
+    let mut none = las_with("amplitude", 3, 2, 0.5);
+    // Its record is another's: the two bytes are not described.
+    none[229..238].copy_from_slice(b"SomeOther");
+    let error = read(none).unwrap_err().to_string();
+    assert!(error.contains("where that has 'amplitude'"), "{error}");
+}
+
+/// GPS times of the other type are read as they are, with a warning.
+#[test]
+fn a_tile_of_the_other_gps_time_type_is_a_warning() {
+    let copy = Copy::new("gps", SYNTHETIC);
+    let name = "ept-data/2-1-0-0.laz";
+    let mut bytes = copy.bytes(name);
+    bytes[6] ^= 1;
+    copy.write(name, bytes);
+    let ept = open(&copy.location());
+    assert_eq!(rows(&read_all(&ept)), rows([&twin().1]));
+    let warnings = ept.warnings();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0].kind.name(), "GpsTimeTypeDiffers");
+    assert!(warnings[0].to_string().contains("2-1-0-0.laz"));
+}
+
+/// What `ept.json` holds and cannot be used is a warning of the dataset.
+#[test]
+fn what_is_passed_over_in_ept_json_is_a_warning() {
+    let copy = Copy::new("passed-over", SYNTHETIC);
+    let mut info = golden::json(&copy.path().join("ept.json"));
+    info["points"] = "3002".into();
+    // Away from the cube that holds every point.
+    info["boundsConforming"] = serde_json::json!([0, 0, 0, 1, 1, 1]);
+    info["srs"] = serde_json::json!({"authority": "ESRI", "horizontal": "102100"});
+    copy.write("ept.json", info.to_string());
+    let ept = open(&copy.location());
+    assert_eq!(ept.info().bounds(), ept.info().cube());
+    let fields: Vec<_> = ept.warnings().into_iter().map(|w| w.kind).collect();
+    assert_eq!(
+        fields,
+        ["boundsConforming", "points", "srs.horizontal"]
+            .map(|field| WarningKind::EptFieldIgnored { field })
+    );
+    assert_eq!(ept.crs(), ept.probe().1.crs().unwrap().as_ref());
+}
+
+/// Six tiles whose counts differ: four warnings and a count of two others,
+/// however often they are read.
+#[test]
+fn warnings_not_given_are_counted_once() {
+    let copy = Copy::new("omitted", SYNTHETIC);
+    copy.page(
+        "0-0-0-0",
+        r#"{"0-0-0-0":1,"1-0-0-0":1,"1-1-0-0":-1,"2-1-0-0":1,"2-1-0-1":1,"2-1-1-0":1,"2-1-1-1":1}"#,
+    );
+    let ept = open(&copy.location());
+    for _ in 0..3 {
+        read_all(&ept);
+        let warnings = ept.warnings();
+        assert_eq!(warnings.len(), 5, "{warnings:?}");
+        assert_eq!(
+            warnings[4].kind,
+            WarningKind::OmittedInCatalog {
+                kind: "TileCountDiffers",
+                count: 2
+            }
+        );
     }
 }
 

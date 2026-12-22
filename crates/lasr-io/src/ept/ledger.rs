@@ -1,11 +1,11 @@
 //! What reading a dataset leaves behind besides points: the warnings, the
 //! units left out (IO-17) and the bytes its tiles took (IO-42).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashSet};
 
 use super::hierarchy::{EptKey, EptNode};
 use crate::location::Location;
-use crate::warning::{MAX_WARNINGS_PER_KIND, Warning, WarningKind};
+use crate::warning::{Gathered, Warning, WarningKind};
 
 /// The kind of a read unit of an EPT dataset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -35,54 +35,40 @@ pub struct SkippedUnit {
 
 #[derive(Debug, Default)]
 pub(super) struct Ledger {
-    warnings: Vec<Warning>,
-    /// Per kind, in the order of their names, the warnings that came.
-    counts: BTreeMap<&'static str, u64>,
+    warnings: Gathered,
+    /// Whether the warning of coordinates that are rounded was given.
+    rounded: bool,
+    /// The tiles whose warnings were taken.
+    examined: HashSet<EptKey>,
     skipped: BTreeMap<(EptKey, EptUnit), SkippedUnit>,
     /// Per depth, the points and the bytes of the tiles opened.
     sizes: BTreeMap<u32, (u128, u128)>,
 }
 
 impl Ledger {
-    /// Keeps a warning, at most [`MAX_WARNINGS_PER_KIND`] of a kind over all
-    /// the tiles, or one for coordinates that are rounded: that one is given
-    /// once per source (DM-14).
+    /// Takes a warning: at most
+    /// [`MAX_WARNINGS_PER_KIND`](crate::MAX_WARNINGS_PER_KIND) of a kind are
+    /// kept over all the tiles, the others counted; and of coordinates that
+    /// are rounded one, which is given once per source (DM-14).
     pub(super) fn warn(&mut self, warning: Warning) {
-        if let WarningKind::Omitted { kind, count } = warning.kind {
-            *self.counts.entry(kind).or_default() += count;
+        if matches!(warning.kind, WarningKind::CoordinatesRounded { .. })
+            && std::mem::replace(&mut self.rounded, true)
+        {
             return;
         }
-        // A tile that several chunks need is opened for each.
-        if self.warnings.contains(&warning) {
-            return;
-        }
-        let most = match warning.kind {
-            WarningKind::CoordinatesRounded { .. } => 1,
-            _ => MAX_WARNINGS_PER_KIND as u64,
-        };
-        let came = self.counts.entry(warning.kind.name()).or_default();
-        *came += 1;
-        if *came <= most {
-            self.warnings.push(warning);
-        }
+        self.warnings.push(warning);
+    }
+
+    /// Whether the warnings of a tile are to be taken: once.
+    pub(super) fn examine(&mut self, key: EptKey) -> bool {
+        self.examined.insert(key)
     }
 
     /// The warnings kept, in the order they came, then for each kind that
     /// came more often how many more did.
-    pub(super) fn warnings(&self, dataset: &Location) -> Vec<Warning> {
-        let mut kept: HashMap<&'static str, u64> = HashMap::new();
-        for warning in &self.warnings {
-            *kept.entry(warning.kind.name()).or_default() += 1;
-        }
-        let rounded = "CoordinatesRounded";
-        let omitted = self.counts.iter().filter_map(|(&kind, came)| {
-            let count = came - kept.get(kind).copied().unwrap_or(0);
-            (count > 0 && kind != rounded).then(|| Warning {
-                location: dataset.clone(),
-                kind: WarningKind::Omitted { kind, count },
-            })
-        });
-        self.warnings.iter().cloned().chain(omitted).collect()
+    pub(super) fn warnings(&self) -> Vec<Warning> {
+        let kept = self.warnings.kept().iter().cloned();
+        kept.chain(self.warnings.omitted()).collect()
     }
 
     /// Lists a unit left out, once, with a warning.
@@ -164,7 +150,6 @@ mod tests {
 
     #[test]
     fn warnings_are_bounded_per_kind() {
-        let dataset = Location::Local("ept.json".into());
         let mut ledger = Ledger::default();
         let rounded = WarningKind::CoordinatesRounded {
             from: [[0; 2]; 3],
@@ -181,11 +166,7 @@ mod tests {
                 });
             }
         }
-        let names: Vec<_> = ledger
-            .warnings(&dataset)
-            .iter()
-            .map(|w| w.kind.name())
-            .collect();
+        let names: Vec<_> = ledger.warnings().iter().map(|w| w.kind.name()).collect();
         let differs = "TileCountDiffers";
         assert_eq!(
             names,
@@ -195,12 +176,12 @@ mod tests {
                 differs,
                 differs,
                 differs,
-                "Omitted"
+                "OmittedInCatalog"
             ]
         );
         assert_eq!(
-            ledger.warnings(&dataset).last().unwrap().kind,
-            WarningKind::Omitted {
+            ledger.warnings().last().unwrap().kind,
+            WarningKind::OmittedInCatalog {
                 kind: differs,
                 count: 6
             }

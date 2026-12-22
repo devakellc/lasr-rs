@@ -147,6 +147,11 @@ fn units_that_cannot_be_decoded_are_missing_too() {
         r#"{"1-1-0-0":53,"2-2-0-0x":706}"#,
         r#"{"1-1-0-0":53,"2-4-0-0":706}"#,
         r#"{"1-1-0-0":53,"32-0-0-0":706}"#,
+        // Not below 1-1-0-0, or its own count left out: points that a query
+        // would miss without a word.
+        r#"{"1-1-0-0":53,"2-2-0-0":706,"2-1-0-0":639}"#,
+        "{}",
+        r#"{"2-2-0-0":706,"2-2-0-1":47,"2-2-1-0":548}"#,
         r#"{"1-1-0-0":53,"2-2-0-0":706,"2-2-0-0":0}"#,
     ] {
         copy.page("1-1-0-0", made);
@@ -198,6 +203,54 @@ fn a_page_missing_on_the_way_to_the_probe_tile() {
     assert_eq!(ept.skipped().len(), 1);
 }
 
+/// The search for the probe tile ends after 16 tiles that do not serve
+/// (D108), whatever pages lie between them: 15 are passed over; with 16, a
+/// good one after them is not tried.
+#[test]
+fn the_search_for_the_probe_tile_ends_after_16_tiles() {
+    let good = Copy::new("probes-good", SYNTHETIC).bytes("ept-data/2-1-0-1.laz");
+    let empty = std::fs::read(super::golden::path(
+        "tests/golden/laz/made/empty/laszip_formats_las1.4_pdrf6.laz",
+    ))
+    .unwrap();
+    for (bad, opens) in [(15, true), (16, false), (17, false)] {
+        for missing in [MissingUnits::Fail, MissingUnits::Skip] {
+            // The first 4 in the root page, the others in that of 1-1-0-0.
+            let tile = |i: usize| match i {
+                0..4 => format!("5-0-0-{i}"),
+                _ => format!("6-32-0-{i}"),
+            };
+            let list = |range: std::ops::Range<usize>| -> String {
+                range.map(|i| format!(r#","{}":7"#, tile(i))).collect()
+            };
+            let root = format!(r#"{{"0-0-0-0":0,"1-1-0-0":-1{}}}"#, list(0..4));
+            let below = format!(r#"{{"1-1-0-0":0{}}}"#, list(4..bad + 1));
+            let copy = Copy::made(
+                "probes",
+                &[("0-0-0-0", &root), ("1-1-0-0", &below)],
+                &[
+                    (&tile(1), b"no tile".to_vec()),
+                    (&tile(9), empty.clone()),
+                    (&tile(bad), good.clone()),
+                ],
+            );
+            let opened = EptDataset::open(&sources(), &copy.location(), missing);
+            match opened {
+                Ok(ept) => {
+                    assert!(opens, "{bad}");
+                    assert_eq!(ept.probe().0.key, key(&tile(bad)));
+                }
+                Err(error) => {
+                    assert!(!opens, "{bad}: {error}");
+                    let text = error.to_string();
+                    assert!(text.contains("none of the first 16 tiles"), "{text}");
+                    assert!(text.contains("5-0-0-0.laz"), "{text}");
+                }
+            }
+        }
+    }
+}
+
 /// Every unit left out is listed, however many; the warnings are bounded.
 #[test]
 fn every_unit_left_out_is_listed() {
@@ -219,7 +272,7 @@ fn every_unit_left_out_is_listed() {
     assert_eq!(warnings.len(), 5, "{warnings:?}");
     assert_eq!(
         warnings[4].kind,
-        WarningKind::Omitted {
+        WarningKind::OmittedInCatalog {
             kind: "UnitSkipped",
             count: 3
         }

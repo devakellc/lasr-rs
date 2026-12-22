@@ -48,16 +48,18 @@ fn walk(page: impl Fn(EptKey) -> String, query: EptQuery) -> (Vec<Vec<String>>, 
     }
 }
 
-/// Pages that point to each other, and all to the root: each is asked for
-/// once, those of one round together, and the walk ends.
+/// A page that two others lead to is asked for once, the pages of one round
+/// together, and those at the depth limit are read.
 #[test]
-fn pages_that_point_to_each_other_end() {
+fn pages_are_asked_for_once_in_rounds() {
     let page = |key: EptKey| {
         let text = match key.to_string().as_str() {
-            "0-0-0-0" => r#"{"0-0-0-0":1,"1-0-0-0":-1,"1-1-1-1":-1}"#,
-            "1-0-0-0" => r#"{"0-0-0-0":-1,"1-0-0-0":2,"1-1-1-1":-1,"2-0-0-0":-1}"#,
-            "1-1-1-1" => r#"{"1-0-0-0":-1,"2-3-3-3":4}"#,
-            "2-0-0-0" => r#"{"0-0-0-0":-1,"1-0-0-0":-1,"2-0-0-0":0}"#,
+            "0-0-0-0" => r#"{"0-0-0-0":1,"1-0-0-0":-1,"1-1-1-1":-1,"2-0-0-0":-1,"3-0-0-1":-1}"#,
+            "1-0-0-0" => r#"{"1-0-0-0":2,"2-0-0-0":-1,"3-0-0-1":-1}"#,
+            "1-1-1-1" => r#"{"1-1-1-1":0,"2-3-3-3":4,"3-6-6-6":-1}"#,
+            "2-0-0-0" => r#"{"2-0-0-0":0,"3-0-0-1":-1}"#,
+            "3-0-0-1" => r#"{"3-0-0-1":3}"#,
+            "3-6-6-6" => r#"{"3-6-6-6":6}"#,
             other => panic!("{other}"),
         };
         text.to_owned()
@@ -65,10 +67,16 @@ fn pages_that_point_to_each_other_end() {
     let (rounds, nodes) = walk(page, EptQuery::default());
     assert_eq!(
         rounds,
-        [vec!["0-0-0-0"], vec!["1-0-0-0", "1-1-1-1"], vec!["2-0-0-0"]]
+        [
+            vec!["0-0-0-0"],
+            vec!["1-0-0-0", "1-1-1-1", "2-0-0-0", "3-0-0-1"],
+            vec!["3-6-6-6"]
+        ]
     );
-    assert_eq!(nodes, ["0-0-0-0", "1-0-0-0", "2-3-3-3"]);
-    // At depth 1 the pages of depth 1 are read, and none below.
+    assert_eq!(
+        nodes,
+        ["0-0-0-0", "1-0-0-0", "2-3-3-3", "3-0-0-1", "3-6-6-6"]
+    );
     let query = EptQuery {
         region: None,
         depth: Some(1),
@@ -76,6 +84,62 @@ fn pages_that_point_to_each_other_end() {
     let (rounds, nodes) = walk(page, query);
     assert_eq!(rounds.len(), 2);
     assert_eq!(nodes, ["0-0-0-0", "1-0-0-0"]);
+}
+
+/// A page lists its own node, with its count, and nodes below it: a query
+/// that does not reach a page's node does not read the page, so that any
+/// other node in it would be missing without a word. The root page alone need
+/// not list its node.
+#[test]
+fn a_page_lists_its_node_and_those_below_it() {
+    let given = |page: &str, text: &str| {
+        let mut hierarchy = EptHierarchy::new([0.0, 0.0, 0.0, 8.0, 8.0, 8.0]);
+        let mut walk = hierarchy.walk(EptQuery::default());
+        assert_eq!(walk.wanted(), [EptKey::ROOT]);
+        let root = format!(r#"{{"{page}":-1}}"#);
+        walk.page(EptKey::ROOT, root.as_bytes()).unwrap();
+        let page = key(page);
+        assert_eq!(walk.wanted(), [page]);
+        walk.page(page, text.as_bytes())
+    };
+    for text in [
+        r#"{"2-1-2-3":0}"#,
+        r#"{"3-3-5-7":1,"2-1-2-3":2,"4-4-8-12":-1}"#,
+    ] {
+        given("2-1-2-3", text).unwrap();
+    }
+    for (text, expected) in [
+        (
+            r#"{"2-1-2-3":2,"2-1-2-2":5}"#,
+            "2-1-2-2, which is not below",
+        ),
+        (
+            r#"{"2-1-2-3":2,"3-1-5-7":5}"#,
+            "3-1-5-7, which is not below",
+        ),
+        (
+            r#"{"2-1-2-3":2,"3-3-3-7":-1}"#,
+            "3-3-3-7, which is not below",
+        ),
+        (
+            r#"{"2-1-2-3":2,"3-3-5-5":5}"#,
+            "3-3-5-5, which is not below",
+        ),
+        (
+            r#"{"2-1-2-3":2,"1-0-1-1":5}"#,
+            "1-0-1-1, which is not below",
+        ),
+        ("{}", "how many points its own node 2-1-2-3 holds"),
+        (r#"{"3-3-5-7":1}"#, "how many points its own node 2-1-2-3"),
+    ] {
+        let reason = given("2-1-2-3", text).unwrap_err();
+        assert!(reason.contains(expected), "{text}: {reason}");
+    }
+    let mut hierarchy = EptHierarchy::new([0.0, 0.0, 0.0, 8.0, 8.0, 8.0]);
+    let mut root = hierarchy.walk(EptQuery::default());
+    root.wanted();
+    root.page(EptKey::ROOT, br#"{"1-0-0-0":4}"#).unwrap();
+    assert_eq!(keys(&root.finish()), ["1-0-0-0"]);
 }
 
 /// The cube of a node touches a region at each of its four edges (IO-34),
@@ -162,9 +226,10 @@ fn files() -> Vec<Vec<u8>> {
     for dataset in [SYNTHETIC, MULTI] {
         let dir = golden::path(dataset);
         files.push(fs::read(dir.join("ept.json")).unwrap());
-        for page in fs::read_dir(dir.join("ept-hierarchy")).unwrap() {
-            files.push(fs::read(page.unwrap().path()).unwrap());
-        }
+        let pages = fs::read_dir(dir.join("ept-hierarchy")).unwrap();
+        let mut pages: Vec<_> = pages.map(|page| page.unwrap().path()).collect();
+        pages.sort();
+        files.extend(pages.iter().map(|page| fs::read(page).unwrap()));
     }
     // The pages of a dataset in one text, as the target reads them.
     files.push(files[1..3].join(&b';'));

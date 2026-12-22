@@ -306,7 +306,16 @@ pub enum WarningKind {
         /// The CRS of the file, in words.
         held: String,
     },
-    /// More warnings of one kind over the sources of a catalog than
+    /// The GPS times of a tile are of the other type than those of the probe
+    /// tile of its dataset, whose type stands for all: they are read as they
+    /// are (IO-40).
+    GpsTimeTypeDiffers {
+        /// Whether those of the tile are adjusted standard time, those of the
+        /// probe tile being seconds of the week; else the other way round.
+        adjusted: bool,
+    },
+    /// More warnings of one kind over the sources of a catalog, or the tiles
+    /// of a dataset, than
     /// [`MAX_WARNINGS_PER_KIND`]: how many more. The location of the warning
     /// is the first source whose warning is not given.
     OmittedInCatalog {
@@ -342,6 +351,7 @@ impl WarningKind {
             Self::UnitSkipped { .. } => "UnitSkipped",
             Self::EptFieldIgnored { .. } => "EptFieldIgnored",
             Self::TileCountDiffers { .. } => "TileCountDiffers",
+            Self::GpsTimeTypeDiffers { .. } => "GpsTimeTypeDiffers",
             Self::Omitted { .. } => "Omitted",
             Self::NoPoints => "NoPoints",
             Self::MixedCrs { .. } => "MixedCrs",
@@ -616,7 +626,11 @@ impl fmt::Display for Warning {
                 write!(f, ": {reason}")
             }
             WarningKind::EptFieldIgnored { field } => {
-                write!(f, "its member {field} has no meaning and is not used")
+                write!(
+                    f,
+                    "the value of its member {field} is not one that lasr-rs can use, and is \
+                     passed over"
+                )
             }
             WarningKind::TileCountDiffers { listed, held } => write!(
                 f,
@@ -676,6 +690,17 @@ impl fmt::Display for Warning {
                 f64::from_bits(*declared),
                 f64::from_bits(*held)
             ),
+            WarningKind::GpsTimeTypeDiffers { adjusted } => {
+                let (own, others) = match adjusted {
+                    true => ("adjusted standard time", "seconds of the week"),
+                    false => ("seconds of the week", "adjusted standard time"),
+                };
+                write!(
+                    f,
+                    "the GPS times of this tile are {own}, those of the probe tile of its \
+                     dataset {others}; they are read as they are"
+                )
+            }
             WarningKind::OmittedInCatalog { kind, count } => write!(
                 f,
                 "{count} more warnings of the kind {kind}, on this source and others, are not \

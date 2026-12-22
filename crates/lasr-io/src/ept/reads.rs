@@ -19,17 +19,19 @@ pub(super) enum Reads<'s> {
         sources: &'s ByteSources,
         left: Enumerate<IntoIter<Location>>,
         kind: ReadKind,
+        most: u64,
     },
     Remote(Batch),
 }
 
 impl<'s> Reads<'s> {
     /// Starts to read files that are all local or all remote, as those of
-    /// one dataset are.
+    /// one dataset are. One longer than `most` bytes is an error.
     pub(super) fn new(
         sources: &'s ByteSources,
         locations: Vec<Location>,
         kind: ReadKind,
+        most: u64,
     ) -> Result<Self, Error> {
         if !locations.first().is_some_and(Location::is_remote) {
             let left = locations.into_iter().enumerate();
@@ -37,11 +39,12 @@ impl<'s> Reads<'s> {
                 sources,
                 left,
                 kind,
+                most,
             });
         }
         let reads = locations
             .iter()
-            .map(|location| Ok(BatchRead::whole(sources.open(location)?, kind)))
+            .map(|location| Ok(BatchRead::whole(sources.open_whole(location, most)?, kind)))
             .collect::<Result<Vec<_>, Error>>()?;
         Ok(Self::Remote(Batch::new(reads)))
     }
@@ -57,12 +60,15 @@ impl Iterator for Reads<'_> {
                 sources,
                 left,
                 kind,
+                most,
             } => {
                 let (index, location) = left.next()?;
-                let read = sources.open(&location).and_then(|source| match kind {
-                    ReadKind::Metadata => source.read_metadata(None),
-                    ReadKind::Points => source.read_all(),
-                });
+                let read = sources
+                    .open_whole(&location, *most)
+                    .and_then(|source| match kind {
+                        ReadKind::Metadata => source.read_metadata(None),
+                        ReadKind::Points => source.read_all(),
+                    });
                 Some((index, read))
             }
         }

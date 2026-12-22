@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use lasr_io::ept::{EptDataset, EptQuery, EptUnit, MissingUnits};
+use lasr_io::ept::{EptDataset, EptQuery, EptUnit, MAX_INFO, MAX_PAGE, MAX_TILE, MissingUnits};
 use lasr_io::{ByteSources, Environment, Error, HttpSettings, Location};
 
 use super::missing::{BELOW, one_unit_missing, others};
@@ -207,6 +207,77 @@ fn a_server_that_fails_does_not_choose_the_probe_tile() {
     assert_eq!(rows(clouds.iter().map(|(_, c)| c)), others(&without));
     let listed: Vec<_> = ept.skipped().iter().map(|u| (u.unit, u.points)).collect();
     assert_eq!(listed, [(EptUnit::Page, None), (EptUnit::Tile, Some(847))]);
+}
+
+/// A server that sends an `ept.json` without end, or announces a page or a
+/// tile longer than any that is read, does not fill the memory: the first is
+/// left after the most that is read, the others before their body. None is
+/// asked for again. A page or a tile is then a unit that cannot be read.
+#[test]
+fn files_without_end_are_refused() {
+    let copy = Copy::new("http-endless", SYNTHETIC);
+    let server = serve(&copy);
+    let location = signed(&server);
+    let sources = quick();
+    server.faults("/ept.json", [Fault::Endless]);
+    let error = EptDataset::open(&sources, &location, MissingUnits::Skip).unwrap_err();
+    let text = error.to_string();
+    assert!(
+        text.contains("more than the 16777216 read of one of its kind"),
+        "{text}"
+    );
+    assert_eq!(sources.counts().total.metadata.bytes, MAX_INFO + 1);
+    assert_eq!(requests(&server)["/ept.json"], 1);
+
+    let sources = quick();
+    let ept = EptDataset::open(&sources, &location, MissingUnits::Skip).unwrap();
+    server.faults(
+        "/ept-hierarchy/1-1-0-0.json",
+        [Fault::ContentLength(MAX_PAGE + 1)],
+    );
+    server.faults(
+        "/ept-data/2-1-1-0.laz",
+        [Fault::ContentLength(MAX_TILE + 1)],
+    );
+    let clouds = read(&ept, &sources, &EptQuery::default()).unwrap();
+    let mut without = vec!["2-1-1-0"];
+    without.extend(BELOW);
+    assert_eq!(rows(clouds.iter().map(|(_, c)| c)), others(&without));
+    let skipped = ept.skipped();
+    assert_eq!(skipped.len(), 2);
+    assert!(
+        skipped[0].reason.contains("134217729 bytes long"),
+        "{skipped:?}"
+    );
+    assert!(
+        skipped[1].reason.contains("536870913 bytes long"),
+        "{skipped:?}"
+    );
+    let paths = requests(&server);
+    assert_eq!(paths["/ept-hierarchy/1-1-0-0.json"], 1);
+    assert_eq!(paths["/ept-data/2-1-1-0.laz"], 1);
+}
+
+/// Behind a signature that expired, opening sends 18 requests and no more:
+/// `ept.json`, the root page, and the first 16 tiles.
+#[test]
+fn tiles_that_are_all_refused_end_the_opening() {
+    let copy = Copy::new("http-refused", SYNTHETIC);
+    let page: Vec<String> = (0..500)
+        .map(|i| format!(r#""9-{}-{}-0":7"#, i / 50, i % 50))
+        .collect();
+    copy.page("0-0-0-0", &format!("{{{}}}", page.join(",")));
+    let server = serve(&copy);
+    server.faults_any([Fault::Pass, Fault::Pass]);
+    server.faults_any(vec![Fault::Status(403); 600]);
+    let error = EptDataset::open(&quick(), &signed(&server), MissingUnits::Skip).unwrap_err();
+    let text = error.to_string();
+    assert!(
+        text.contains("none of the first 16 tiles") && text.contains("403"),
+        "{text}"
+    );
+    is_clean(&text);
+    assert_eq!(server.seen().len(), 18);
 }
 
 /// No query string and no user information in anything a dataset prints, its

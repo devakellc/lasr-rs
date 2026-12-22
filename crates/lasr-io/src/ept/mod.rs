@@ -20,9 +20,12 @@
 //! the dataset is remote: they are for a coordinator thread (EN-19). Opening
 //! and reading a tile that was fetched computes only.
 //!
-//! What a dataset holds: the pages read, 32 bytes a node; the bytes of the
-//! probe tile; the list of the units left out. What a read holds is said by
-//! [`EptTiles`] and [`EptTile`].
+//! What a dataset holds: the pages read, 32 bytes a node, and for a remote
+//! dataset their text too, which the I/O scheduler keeps for the run (IO-11),
+//! some 20 bytes a node; the bytes of the probe tile; the list of the units
+//! left out. While pages are read, up to twice that. What a read holds is
+//! said by [`EptTiles`] and [`EptTile`]. A file of a dataset longer than
+//! [`MAX_INFO`], [`MAX_PAGE`] or [`MAX_TILE`] is not read.
 //!
 //! What lasR does is read in `EPTio`
 //! (`src/LASRreaders/EPTio.cpp` at `c16f7aa9`).
@@ -55,6 +58,24 @@ use crate::location::Location;
 use crate::memory::MemorySource;
 use crate::source::ByteSources;
 use crate::warning::{Warning, WarningKind};
+
+/// The longest `ept.json` that is read, in bytes. Real ones hold a few
+/// thousand; the schema and the WKT are what may be long.
+pub const MAX_INFO: u64 = 16 << 20;
+
+/// The longest hierarchy file that is read, in bytes: some 6 million nodes,
+/// for a dataset that splits its hierarchy into no other files.
+pub const MAX_PAGE: u64 = 128 << 20;
+
+/// The longest tile that is read, in bytes: what the scheduler lets wait by
+/// default (IO-14). A tile is held whole while it is read.
+pub const MAX_TILE: u64 = 512 << 20;
+
+/// The most tiles that the search for the probe tile tries: when so many in a
+/// row, in the order of their keys, do not serve, the dataset is not opened
+/// (D108). Behind a signature that expired, every one of thousands would be
+/// refused, one request after another.
+pub const MAX_PROBES: u32 = 16;
 
 /// What becomes of a run when a unit that a hierarchy lists cannot be read:
 /// not fetched after the retries, not found, or not decoded (IO-17).
@@ -97,7 +118,9 @@ impl EptInfo {
     ///
     /// A file that cannot be read; those of [`parse`](Self::parse).
     pub fn read(sources: &ByteSources, location: &Location) -> Result<Self, Error> {
-        let bytes = sources.open(location)?.read_metadata(None)?;
+        let bytes = sources
+            .open_whole(location, MAX_INFO)?
+            .read_metadata(None)?;
         Self::parse(&bytes).map_err(|fault| {
             let location = location.to_string();
             match fault {
@@ -117,7 +140,11 @@ impl EptDataset {
     /// the lowest key, by depth, then X, Y and Z, among those that hold
     /// points and can be opened (D21). A tile that is not there or is no
     /// readable file is passed over; whether it may be missing is asked when
-    /// it is read. A failure that may pass, such as a server that does not
+    /// it is read. The search ends with an error once [`MAX_PROBES`] tiles in
+    /// a row did not serve: the first ones, by key, that the hierarchy counts
+    /// points in, whatever pages lie between them, since the first that serves
+    /// is the probe tile. A tile that opens and holds no point is one of them;
+    /// a tile listed in two pages is one tile. A failure that may pass, such as a server that does not
     /// answer after the retries, is an error whatever `missing` says: which
     /// tile gives the schema and the scales must not depend on it.
     ///
@@ -126,7 +153,8 @@ impl EptDataset {
     /// An `ept.json` that cannot be read or is refused ([`EptInfo::parse`]);
     /// a root page that cannot be read, whatever `missing` says (IO-17);
     /// another page that lies on the way to the probe tile, unless it may be
-    /// missing; no tile with points that can be opened.
+    /// missing; no tile with points that can be opened, or none among the
+    /// first [`MAX_PROBES`].
     pub fn open(
         sources: &ByteSources,
         location: &Location,
@@ -208,7 +236,10 @@ impl EptDataset {
     ///
     /// The region is grown by half a step of the scales before cubes are
     /// tested against it: a writer that finds the node of a point before it
-    /// rounds the coordinates may leave it that far outside its cube.
+    /// rounds the coordinates may leave it that far outside its cube. The
+    /// scales are those of the probe tile: a tile of a coarser one that was
+    /// rounded so may still lose a point at the edge of a region, since its
+    /// scale is not known before it is read.
     ///
     /// # Errors
     ///
@@ -231,7 +262,7 @@ impl EptDataset {
                 .iter()
                 .map(|&key| policy.locate(EptUnit::Page, key))
                 .collect::<Result<Vec<_>, _>>()?;
-            for (index, read) in Reads::new(sources, locations, ReadKind::Metadata)? {
+            for (index, read) in Reads::new(sources, locations, ReadKind::Metadata, MAX_PAGE)? {
                 let Some(&key) = wanted.get(index) else {
                     continue;
                 };
@@ -278,7 +309,7 @@ impl EptDataset {
     /// [`MAX_WARNINGS_PER_KIND`](crate::MAX_WARNINGS_PER_KIND) of a kind over
     /// the whole dataset, then a count of the others of that kind.
     pub fn warnings(&self) -> Vec<Warning> {
-        lock(&self.ledger).warnings(&self.location)
+        lock(&self.ledger).warnings()
     }
 
     /// The units left out so far, every one, once, in the order of their keys
@@ -375,7 +406,10 @@ fn is_lasting(error: &Error) -> bool {
         Error::Request { failure, .. } => !failure.is_transient(),
         Error::File { error, .. } => matches!(
             error.kind(),
-            ErrorKind::NotFound | ErrorKind::PermissionDenied | ErrorKind::IsADirectory
+            ErrorKind::NotFound
+                | ErrorKind::PermissionDenied
+                | ErrorKind::IsADirectory
+                | ErrorKind::FileTooLarge
         ),
         Error::InvalidLas { .. } | Error::UnsupportedLas { .. } | Error::InvalidEpt { .. } => true,
         _ => false,
@@ -390,12 +424,12 @@ fn find_probe(
     ledger: &mut Ledger,
 ) -> Result<Probe, Error> {
     let mut search = hierarchy.search();
-    let (mut tried, mut last, mut first_failure) = (0u64, None, None);
+    let (mut tried, mut last, mut first_failure) = (0u32, None, None);
     while let Some(step) = search.step() {
         match step {
             Step::Page(key) => {
                 let read = sources
-                    .open(&policy.locate(EptUnit::Page, key)?)
+                    .open_whole(&policy.locate(EptUnit::Page, key)?, MAX_PAGE)
                     .and_then(|source| source.read_metadata(None))
                     .and_then(|bytes| {
                         search
@@ -416,7 +450,7 @@ fn find_probe(
                 (tried, last) = (tried + 1, Some(node.key));
                 let location = policy.locate(EptUnit::Tile, node.key)?;
                 let opened = sources
-                    .open(&location)
+                    .open_whole(&location, MAX_TILE)
                     .and_then(|source| source.read_all())
                     .and_then(|bytes| {
                         let size = bytes.len() as u64;
@@ -437,6 +471,9 @@ fn find_probe(
                     }
                     Err(error) => return Err(error),
                 }
+                if tried == MAX_PROBES {
+                    break;
+                }
             }
         }
     }
@@ -444,12 +481,16 @@ fn find_probe(
         Some(error) => format!("; the first that could not be opened: {error}"),
         None => String::new(),
     };
+    let which = match tried {
+        MAX_PROBES => format!(
+            "none of the first {tried} tiles that its hierarchy lists with points, after which \
+             the search ends,"
+        ),
+        _ => format!("none of the {tried} tiles that its hierarchy lists with points"),
+    };
     Err(Error::InvalidEpt {
         location: policy.location.to_string(),
-        reason: format!(
-            "none of the {tried} tiles that its hierarchy lists with points gives the schema of \
-             its points{why}"
-        ),
+        reason: format!("{which} gives the schema of its points{why}"),
     })
 }
 
