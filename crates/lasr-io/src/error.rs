@@ -129,6 +129,14 @@ pub enum Error {
         /// Its Y.
         y: f64,
     },
+    /// A remote read that did not complete because the run was cancelled
+    /// (EN-43, EN-45).
+    Cancelled {
+        /// The URL being read, boxed to keep the error small.
+        url: Box<Url>,
+        /// The bytes asked for, or `None` for the whole object.
+        range: Option<Range<u64>>,
+    },
 }
 
 /// The kind of failure of a request, as the retries (IO-9) and the adaptive
@@ -297,6 +305,11 @@ impl fmt::Display for Error {
                 f,
                 "the spatial index of {location} does not fit its points: record {record}, at \
                  {x}, {y}, lies outside the cell the index puts it in"
+            ),
+            Self::Cancelled { url, range } => write!(
+                f,
+                "the read of {} of {url} was stopped: the run was cancelled",
+                Bytes(range)
             ),
         }
     }
