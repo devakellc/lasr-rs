@@ -282,6 +282,30 @@ fn the_error_is_that_of_the_first_file_at_fault() {
     assert!(asked < 100, "{asked}");
 }
 
+/// The error of file 5 waits for the files before it and for none after: file
+/// 7 never answers, which its timeouts and retries end after 3 minutes.
+#[test]
+fn a_known_error_waits_for_no_file_after_it() {
+    let server = Arc::new(TestServer::start());
+    let paths: Vec<String> = (0..12).map(|i| format!("/{i}.las")).collect();
+    for path in &paths {
+        server.put(path, bytes(KEYS));
+    }
+    server.put("/5.las", "not a LAS file");
+    server.faults("/3.las", [Fault::Delay(Duration::from_millis(50))]);
+    server.faults("/7.las", vec![Fault::Stall; 6]);
+    let inputs = locations(&server, &paths);
+    let error = within(move || {
+        let sources = sources(64);
+        let error = Catalog::build(&inputs, &sources).unwrap_err();
+        // What the engine does with the first error of a run (EN-43): the
+        // read that still waits ends, and its connection is closed.
+        sources.cancel();
+        error
+    });
+    assert!(error.to_string().contains("/5.las"), "{error}");
+}
+
 /// Cancelling a run ends the reading of its headers at once (EN-43), here
 /// with every request in flight and the others not started.
 #[test]
@@ -505,14 +529,163 @@ fn the_hrefs_of_a_remote_vpc_resolve_against_its_location() {
             "/v/w/v.vpc?sig=secret",
         ]
     );
-    // A redirect does not move the base: what the user named stays it.
+    // A redirect does not move the base: what the user named stays it (D105).
     let moved = Location::parse(&server.url("/short/x.vpc")).unwrap();
-    server.faults("/short/x.vpc", [Fault::Redirect(302, "/v/w/v.vpc".into())]);
+    let redirect = || server.faults("/short/x.vpc", [Fault::Redirect(302, "/v/w/v.vpc".into())]);
+    redirect();
     server.put("/short/a.las", bytes(KEYS));
     server.put("/v/w/v.vpc", collection(&[feature("a.las", json!({}))]));
-    let catalog = Catalog::build(&[moved], &sources(64)).unwrap();
+    let catalog = Catalog::build(std::slice::from_ref(&moved), &sources(64)).unwrap();
     let shown = catalog.sources()[0].location().to_string();
     assert_eq!(shown, format!("{host}/short/a.las"));
+    // A tile that is not there is said to be of a VPC that was redirected,
+    // when the catalog is built and when it is filled; of another, it is not.
+    let told = |error: Error, vpc: &str, says: bool| {
+        assert!(error.is_not_found(), "{error}");
+        let shown = error.to_string();
+        assert!(shown.contains("/b.las"), "{shown}");
+        let said = shown.contains(&format!("{vpc}, which lists it, was redirected"));
+        assert_eq!(said, says, "{shown}");
+    };
+    for changes in [json!({}), json!({"pc:count": null})] {
+        server.put("/v/w/v.vpc", collection(&[feature("b.las", changes)]));
+        let error = |vpc: &Location| {
+            let sources = sources(64);
+            Catalog::build(std::slice::from_ref(vpc), &sources)
+                .and_then(|catalog| catalog.fill_all(&sources))
+                .unwrap_err()
+        };
+        redirect();
+        told(error(&moved), &moved.to_string(), true);
+        told(error(&vpc), &vpc.to_string(), false);
+    }
+}
+
+/// Names that writers put into hrefs as they are, beside a remote VPC: what a
+/// URL cannot hold is encoded, so that the file of that name is asked for and
+/// never another (OQ-54). The same VPC on disk names the files themselves.
+#[test]
+fn names_in_a_remote_vpc_are_those_of_its_files() {
+    let server = TestServer::start();
+    let dir = Scratch::new();
+    // The href, and the target asked for.
+    let mut cases = vec![
+        ("my tile.las", "/v/my%20tile.las?sig=1"),
+        ("tile#1.las", "/v/tile%231.las?sig=1"),
+        ("./é.las", "/v/%C3%A9.las?sig=1"),
+        ("a@b.las", "/v/a%40b.las?sig=1"),
+        ("100%.las", "/v/100%25.las?sig=1"),
+        ("sub dir/{a}.las", "/v/sub%20dir/%7Ba%7D.las?sig=1"),
+    ];
+    for (href, target) in &cases {
+        dir.copy(KEYS, &format!("v/{}", href.trim_start_matches("./")));
+        server.put(target.split('?').next().unwrap(), bytes(KEYS));
+    }
+    let listed = |cases: &[(&str, &str)]| {
+        let of = |(href, _): &(&str, &str)| feature(href, json!({"pc:count": null}));
+        collection(&cases.iter().map(of).collect::<Vec<_>>())
+    };
+    let local = super::build(&[dir.write("v/a.vpc", listed(&cases))]).unwrap();
+    assert_eq!(local.sources().len(), cases.len());
+    // What is a URL already stays one; a name with `?` cannot be told from it.
+    let full = [server.url("/w/x y#1.las?sig=2"), server.url("/w/d%20e.las")];
+    cases.extend([
+        ("f%20g.las", "/v/f%20g.las?sig=1"),
+        ("h.las?sig=3", "/v/h.las?sig=3"),
+        (&full[0], "/w/x%20y%231.las?sig=2"),
+        (&full[1], "/w/d%20e.las"),
+    ]);
+    for (_, target) in &cases {
+        server.put(target.split('?').next().unwrap(), bytes(KEYS));
+    }
+    server.put("/v/a.vpc", listed(&cases));
+    let vpc = Location::parse(&server.url("/v/a.vpc?sig=1")).unwrap();
+    // One request at a time, in the order of the features.
+    let catalog = Catalog::build(&[vpc], &sources(1)).unwrap();
+    assert_eq!(catalog.sources().len(), cases.len());
+    let targets: Vec<String> = server.seen().into_iter().map(|s| s.target).collect();
+    let expected: Vec<&str> = cases.iter().map(|(_, target)| *target).collect();
+    assert_eq!(targets[1..], expected);
+    // Full URLs in a VPC on disk too.
+    let before = server.seen().len();
+    let vpc = dir.write("b.vpc", listed(&cases[8..]));
+    Catalog::build(&[Location::Local(vpc)], &sources(1)).unwrap();
+    let targets: Vec<String> = server.seen()[before..]
+        .iter()
+        .map(|s| s.target.clone())
+        .collect();
+    assert_eq!(targets, expected[8..]);
+}
+
+/// An S3 location is asked with the credentials of the user: a VPC that came
+/// over HTTP does not choose it, whatever the spelling, also when the VPC was
+/// redirected, and nothing of what it lists is asked for (D106). One on disk
+/// does, and meets what the byte sources open.
+#[test]
+fn an_s3_location_in_a_vpc_read_over_http_is_refused() {
+    let server = TestServer::start();
+    let dir = Scratch::new();
+    server.put("/a.las", bytes(KEYS));
+    for href in [
+        "s3://bucket/a.las",
+        "S3://bucket/a.las",
+        " s3://bucket/a.las ",
+        "/vsis3/bucket/a.las",
+    ] {
+        // The first file would be opened when the catalog is built.
+        let listed = collection(&[
+            feature("a.las", json!({"pc:count": null})),
+            feature(href, json!({})),
+        ]);
+        server.put("/a.vpc", listed.clone());
+        server.faults("/r.vpc", [Fault::Redirect(302, "/a.vpc".into())]);
+        for path in ["/a.vpc", "/r.vpc"] {
+            let before = server.seen().len();
+            let vpc = [Location::parse(&server.url(path)).unwrap()];
+            let error = Catalog::build(&vpc, &sources(64)).unwrap_err().to_string();
+            for part in ["feature 2", "s3://bucket/a.las", "download this one first"] {
+                assert!(error.contains(part), "{error}");
+            }
+            let seen = &server.seen()[before..];
+            assert!(seen.iter().all(|s| s.path() != "/a.las"), "{href}");
+        }
+        // On disk, listed; opened by the byte sources, which refuse it until
+        // P1-6 (`Error::S3NotBuilt`).
+        let listed = collection(&[feature(href, json!({}))]);
+        let sources = sources(64);
+        let vpc = dir.write("a.vpc", listed);
+        let catalog = Catalog::build(&[Location::Local(vpc)], &sources).unwrap();
+        let shown = catalog.sources()[0].location().to_string();
+        assert_eq!(shown, "s3://bucket/a.las");
+        let error = catalog.fill_all(&sources).unwrap_err();
+        assert!(matches!(error, Error::S3NotBuilt { .. }), "{error}");
+    }
+    // S3 over HTTPS is a URL like any other, asked without credentials.
+    let url = "https://bucket.s3.amazonaws.com/a.las";
+    server.put("/a.vpc", collection(&[feature(url, json!({}))]));
+    let vpc = [Location::parse(&server.url("/a.vpc")).unwrap()];
+    assert_eq!(
+        names(&Catalog::build(&vpc, &sources(64)).unwrap()),
+        ["a.las"]
+    );
+}
+
+/// A VPC without end is an error that names it and the most that is read of
+/// one (OQ-89), not a process without memory. Ignored until the byte sources
+/// take a maximum for a whole object (`p1-5e-whole-object-maximum`): without
+/// it, this takes all the memory there is.
+#[test]
+#[ignore = "waits for the maximum of a whole object, and fills the memory without it"]
+fn a_vpc_without_end_is_refused() {
+    let server = Arc::new(TestServer::start());
+    server.put("/a.vpc", "{\"type\":\"FeatureCollection\",\"features\":[");
+    server.faults("/a.vpc", vec![Fault::Endless; 6]);
+    let vpc = [Location::parse(&server.url("/a.vpc")).unwrap()];
+    let error = within(move || Catalog::build(&vpc, &sources(64)).unwrap_err().to_string());
+    assert!(
+        error.contains("/a.vpc") && error.contains("maximum"),
+        "{error}"
+    );
 }
 
 /// Errors of a remote VPC: missing, malformed, a file of it missing. They name

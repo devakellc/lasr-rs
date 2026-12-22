@@ -575,7 +575,7 @@ fn a_source_is_filled_only_by_its_own_file() {
 
 /// What is still refused: an `ept.json`, until the third part of P1-9, local
 /// or remote; an S3 location, by the byte sources and not by the catalog; and
-/// a remote directory, whatever the scheme.
+/// a remote input that is told to be no file by its path, whatever the scheme.
 #[test]
 fn what_is_refused_is_named() {
     let refused = |text: &str| {
@@ -601,21 +601,25 @@ fn what_is_refused_is_named() {
         };
         assert_eq!(named, text);
     }
+    // Directories, one with a dot in its name, and files whose path does not
+    // say what they are.
     for text in [
         "https://h.example/tiles/?sig=secret",
-        "https://h.example/tiles?f=secret.laz",
+        "https://h.example/v1.0",
         "https://h.example",
         "s3://bucket/tiles/",
+        "https://h.example/get?file=secret.las",
+        "https://h.example/a%2Elas",
+        "https://h.example/index.html",
     ] {
         let error = refused(text);
-        assert!(matches!(error, Error::RemoteDirectory { .. }), "{error}");
-        assert!(error.to_string().contains("cannot be listed"), "{error}");
+        assert!(matches!(error, Error::UnknownRemoteInput { .. }), "{error}");
+        for part in ["its path does not end in .las", "it cannot be listed"] {
+            assert!(error.to_string().contains(part), "{error}");
+        }
     }
     if !lasr_io::REMOTE {
         let error = refused("https://h.example/a.laz");
         assert!(matches!(error, Error::NoNetwork { .. }), "{error}");
     }
-    let page = Location::parse("https://h.example/index.html?f=a.laz").unwrap();
-    let error = Catalog::build(&[page], &sources()).unwrap_err();
-    assert!(matches!(error, Error::UnknownInput { .. }), "{error}");
 }

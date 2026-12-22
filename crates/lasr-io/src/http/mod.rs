@@ -85,6 +85,8 @@ pub struct Answer {
     /// answer marks with `Content-Length` or chunks. A whole object whose
     /// end is only the end of the connection gives none (IO-15).
     pub length: Option<u64>,
+    /// Whether a redirect led to the answer (IO-15).
+    pub redirected: bool,
 }
 
 /// How a request deviates from a plain GET: what S3 needs (P1-6).
@@ -247,6 +249,7 @@ impl HttpClient {
             return Ok(Answer {
                 bytes: Vec::new(),
                 length: None,
+                redirected: false,
             });
         }
         let fail = |failure, cause| Error::Request {
@@ -271,7 +274,12 @@ impl HttpClient {
                 _ => format!("{cause} (after a redirect to {target})"),
             };
             match outcome {
-                Ok(Outcome::Answer(answer)) => return Ok(answer),
+                Ok(Outcome::Answer(answer)) => {
+                    return Ok(Answer {
+                        redirected: hops > 0,
+                        ..answer
+                    });
+                }
                 Ok(Outcome::Redirect(status, location)) => {
                     let status = status_text(status);
                     if !options.follow_redirects {
@@ -424,6 +432,7 @@ impl HttpClient {
                 Ok(Outcome::Answer(Answer {
                     bytes,
                     length: total,
+                    redirected: false,
                 }))
             }
             (200, Some(range)) => match head.content_length {
@@ -432,6 +441,7 @@ impl HttpClient {
                     Ok(Outcome::Answer(Answer {
                         length: Some(bytes.len() as u64),
                         bytes,
+                        redirected: false,
                     }))
                 }
                 // The body is not read: it may be large, and the connection
@@ -447,6 +457,7 @@ impl HttpClient {
                         Ok(Outcome::Answer(Answer {
                             bytes: Vec::new(),
                             length: Some(total),
+                            redirected: false,
                         }))
                     }
                     _ => Err(final_failure(
@@ -461,7 +472,11 @@ impl HttpClient {
                 // end of the connection, which a cut connection also is: the
                 // body is taken, but its length is not the object's.
                 let length = head.framed.then_some(bytes.len() as u64);
-                Ok(Outcome::Answer(Answer { bytes, length }))
+                Ok(Outcome::Answer(Answer {
+                    bytes,
+                    length,
+                    redirected: false,
+                }))
             }
             (206, None) => Err(final_failure("a 206 answer to a request without Range")),
             (301 | 302 | 303 | 307 | 308, _) => {

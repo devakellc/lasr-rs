@@ -109,6 +109,7 @@ pub(crate) struct Object {
     /// `host:port`, as the counters name hosts.
     host: Arc<str>,
     length: OnceLock<u64>,
+    redirected: AtomicBool,
 }
 
 impl Object {
@@ -117,7 +118,13 @@ impl Object {
             host: Arc::from(format!("{}:{}", url.host(), url.port())),
             url,
             length: OnceLock::new(),
+            redirected: AtomicBool::new(false),
         }
+    }
+
+    /// Whether an answer came after a redirect.
+    pub(crate) fn was_redirected(&self) -> bool {
+        self.redirected.load(Ordering::Relaxed)
     }
 
     /// `range` clamped to the length, when it is known: nothing past the
@@ -132,6 +139,9 @@ impl Object {
     /// Learns the length an answer gives, or fails when it differs from the
     /// one learned before: the object changed while it was read (IO-1).
     fn learn(&self, answer: &Answer, range: &Option<Range<u64>>) -> Result<(), Error> {
+        if answer.redirected {
+            self.redirected.store(true, Ordering::Relaxed);
+        }
         let Some(length) = answer.length else {
             return Ok(());
         };

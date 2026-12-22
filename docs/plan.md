@@ -286,14 +286,25 @@ What the first two parts of P1-9 leave:
   listed by a VPC stays refused (IO-46).
 - P1-6, S3. The catalog opens every location with `ByteSources::open` and
   knows no scheme: once that opens `s3://`, S3 files and VPC files are read
-  with no change, and the test `what_is_refused_is_named` is what then says
-  otherwise.
+  with no change; the tests `what_is_refused_is_named` and
+  `an_s3_location_in_a_vpc_read_over_http_is_refused` then say otherwise of
+  `Error::S3NotBuilt`, and one is owed that a VPC read from S3 may name
+  `s3://` files (D106).
+- The maximum of a whole object (branch `p1-5e-whole-object-maximum`): a VPC
+  without end takes all memory until `Catalog::from_vpc` gives one (OQ-89);
+  the test `a_vpc_without_end_is_refused` waits for it, ignored.
 - P1-5c. The rule of the limit is slow on remote headers that bring few
   bytes, or late: `docs/benchmarks.md` has the cases, and `cargo test
   --release -p lasr-io --test catalog_remote -- --ignored --nocapture` runs
   them again. No remote catalog should be read in earnest before.
-- P2a-3 and P2a-4. `ByteSources::forget_metadata` drops what was kept of an
-  object (OQ-72). `LasFile::open` still reads with `ByteSource::read`,
+- P2a-4, the second step of D74: it hands the parsed header of a source to
+  the reader of its points, so that a remote file is not opened twice. It is
+  there and not in P2a-3 because it opens the files, owns what a run keeps
+  and its budget (EN-22), and measures the requests; P2a-3 reads the catalog
+  alone. `LasFile` must then be made from a header kept and a source, without
+  a read; what the catalog keeps today (`SourceHeader`) lacks the records and
+  the layout of the points.
+- `LasFile::open` still reads with `ByteSource::read`,
   counted as point data; the catalog reads through a source that turns those
   into reads of metadata (`AsMetadata` of `catalog/header.rs`), which goes
   when `LasFile` does so itself.

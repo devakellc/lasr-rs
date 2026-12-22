@@ -300,12 +300,7 @@ impl ByteSources {
     /// again. Does nothing for a source that the scheduler of these sources
     /// does not serve, a local file among them.
     pub fn forget_metadata(&self, source: &Arc<dyn ByteSource>) {
-        #[cfg(feature = "remote")]
-        if let Some((scheduler, object)) = crate::scheduler::scheduled(source) {
-            scheduler.forget(&object);
-        }
-        #[cfg(not(feature = "remote"))]
-        let _ = source;
+        forget_metadata(source);
     }
 
     /// The most requests that are ever in flight at once, the ceiling of
@@ -345,6 +340,27 @@ impl ByteSources {
         }
         IoCounts::default()
     }
+}
+
+/// [`ByteSources::forget_metadata`], for a thread that holds the source alone.
+pub(crate) fn forget_metadata(source: &Arc<dyn ByteSource>) {
+    #[cfg(feature = "remote")]
+    if let Some((scheduler, object)) = crate::scheduler::scheduled(source) {
+        scheduler.forget(&object);
+    }
+    #[cfg(not(feature = "remote"))]
+    let _ = source;
+}
+
+/// Whether an answer to `source` came after a redirect.
+pub(crate) fn was_redirected(source: &Arc<dyn ByteSource>) -> bool {
+    #[cfg(feature = "remote")]
+    if let Some((_, object)) = crate::scheduler::scheduled(source) {
+        return object.was_redirected();
+    }
+    #[cfg(not(feature = "remote"))]
+    let _ = source;
+    false
 }
 
 impl fmt::Debug for ByteSources {

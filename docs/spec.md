@@ -121,6 +121,9 @@ a default that a later step must confirm with evidence; the step is named.
 | D71 | Bounds that are none | A source with points whose bounds are inside out or not finite, in the header of a file or in the `proj:bbox` of a VPC, stops the run with an error that names it, before any point is read (IO-44, V104). A feature that counts no point is not checked. The owner was told that lasR reads 0 points from such a file with a warning, or all of them with an area of 0, and leaves such a feature out silently (110 of 234 points). Answers OQ-51 with option (a) | User, 2026-12-22 |
 | D72 | A VPC feature that counts 0 points | Its file is opened when the catalog is built, and the feature is left out, with the warning of IO-44, only when the header counts 0 too. The owner was told that lasR keeps such a feature and reads the points its file has, that the count may be stale, and that PDAL writes an empty file with a box of zeros, which would stretch the catalog to the origin. Answers OQ-52 with option (c) | User, 2026-12-22 |
 | D73 | One file reached twice | The run is refused with an error that gives both names, whatever they are: a directory and a file in it, a relative and an absolute path, a link (IO-43, V106). The owner was told that lasR reads the file twice, every point counting double, and that two spellings of one file gave 452 points for a file of 113. The author recommended to read twice with a warning, the reviewer to refuse, since double points corrupt counts and densities and are hardly ever wanted | User, 2026-12-22 |
+| D74 | Bytes of remote headers | Dropped once the catalog has what it needs of a file, at one more request when the points of the file are read (IO-11); in phase 2a the planner hands the parsed header to the reader of the points, which removes that request. The owner was told that, kept for the run, the first 64 KiB of 10,000 remote files would hold 655 MB, and that 30,000 files that sent 1.97 GB grew the process by about 194 MB as built. Answers OQ-72 with options (a), then (c) | User, 2026-12-22 |
+| D105 | Base of the hrefs of a redirected VPC | The URL the user gave, not the one that answered (IO-41), so that a signed or mirrored address never becomes the base of other files; when a file of a redirected VPC is not found, the error says that the VPC was redirected. The owner was told that a host that redirects every request works, that one that redirects the VPC alone to a mirror fails with a clear error, and that by the rule of the web the mirror would be asked with a signature made for the VPC alone, or with none. Answers OQ-73 with option (a) | User, 2026-12-22 |
+| D106 | S3 locations in a VPC | An `s3://` href is followed only when the VPC is a file of this machine or was itself read from S3; in one read over HTTP or HTTPS it is refused, with a message that says to download the VPC first (IO-46). The owner was told that such a file would be requested with the user's own credentials from a bucket chosen by whoever wrote the VPC, and that the secret key is never sent but the owner of the bucket could learn which access key and account asked. The other options were to follow it always, or only when an option asks for it. Answers OQ-74 | User, 2026-12-22 |
 
 ## 2. Terms
 
@@ -806,7 +809,7 @@ of tiles, 487 of the 1,592 tiles having more than one request
   never kept but by the cache of read units (IO-12). A reader that has made
   what it needs of the metadata of an object says so, and what was kept of it
   is let go: the catalog does, header by header, since the first 64 KiB of
-  10,000 files would hold 640 MB (provisional, OQ-72). The cache has no
+  10,000 files would hold 655 MB (D74). The cache has no
   bound for EN-23 to reserve: P2a-4 accounts for it.
 - **IO-12.** A read unit that several chunks need is fetched once: its bytes
   are kept until the last chunk that needs it, as the plan knows, has decoded
@@ -1451,7 +1454,7 @@ proxy; and URLs with their query string at the trace level of its logs
   URL keeps the query string of its base when the
   reference, being neither a full URL nor `//host`, brings none (IO-3); a
   reference with a query string replaces it, never added to it. The location
-  is the one given, also when a redirect answered it (OQ-73). Names are
+  is the one given, also when a redirect answered it (D105). Names are
   derived from the path, without the query string.
 - **IO-42.** The declared bounds of the source are `boundsConforming` when
   present, else `bounds`; its point count is `points`. The hierarchy gives
@@ -1473,8 +1476,10 @@ proxy; and URLs with their query string at the trace level of its logs
   order of its features. What an input is follows from the extension of its
   name, in any case (V103); a `.lax` file is passed over, as in lasR, and any
   other file is an error. Any of them may be remote (V108), but what a remote
-  directory holds cannot be listed: a remote input whose name has no
-  extension is an error that says so, and asks for its files or a `.vpc`. The
+  directory holds cannot be listed. A remote file is told by the end of its
+  path as it is written, whatever its query string and nothing decoded, and
+  any other remote input is an error that says so, that a directory cannot be
+  listed, and asks for its files or a `.vpc`. The
   kinds are checked before any header is read.
   One file reached twice, whatever its names, is an error that gives both
   (D73; lasR reads it twice or more, V106), also before any header is read. A
@@ -1505,10 +1510,12 @@ proxy; and URLs with their query string at the trace level of its logs
     thread, unless there are remote ones beside them.
   - The catalog, its warnings and the error it stops with do not depend on the
     number of threads nor on the order of the answers. The error is that of
-    the first file at fault in catalog order: once one is known no file after
-    it is started, and what is on its way is waited for, a file before it
-    being able to fail too. Cancelling the run ends the reading at once
-    (EN-43).
+    the first file at fault in catalog order, given as soon as every file
+    before it was read, since one of them could fail too: no file after it is
+    started once it is known, and none is waited for. Reads of later files on
+    their way end by themselves, within the bounds of IO-8 and IO-9, or at
+    once when the run is cancelled, as its first error does (EN-43); what
+    they bring is dropped. Cancelling the run ends the reading at once.
   - What is held is the bytes of the headers being read, at most the ceiling
     of them, and what the catalog keeps of each (IO-47): 25 MB more resident
     for 4,000 files that sent 262 MB.
@@ -1537,12 +1544,22 @@ proxy; and URLs with their query string at the trace level of its logs
     feature and quotes nothing of the file, whose hrefs may be signed (IO-4).
   - Of members of one name in a JSON object the last counts, as in lasR.
   - The file is the `href` of the asset named `data`, else of the first asset
-    by name whose roles hold `data`, else of the only asset (V101), resolved
-    as IO-41 says. It is a location of IO-2 or a path, not a URI: `%20` is
-    three characters of a name, and a `file://` URL is refused as IO-2
-    refuses it (OQ-54). An `ept.json`, an `href` longer than 8,192 bytes and
-    one that holds a control character, those of the direction of text
-    included, are refused.
+    by name whose roles hold `data`, else of the only asset (V101), resolved as
+    IO-41 says. Beside a VPC on this machine or on S3 it is a location of IO-2
+    or a path, not a URI: `%20` is three characters of a name, and a `file://`
+    URL is refused as IO-2 refuses it. Beside a VPC read over HTTP, and in a
+    full `http` or `https` URL anywhere, it is a URL into which writers put
+    names as they are, lasR's `write_vpc` and PDAL's `wrench` among them: a
+    space, a character beyond ASCII, one that no URL holds, a `%` that starts
+    no code and a `#` are percent-encoded, so that `tile#1.las` asks for the
+    file of that name and not for `tile`, and in a relative one an `@` too;
+    `%20` is a space, and a `?` starts a query string (provisional, OQ-54).
+  - An S3 location, in any spelling, is refused in a VPC read over HTTP or
+    HTTPS, redirected or not, before any file is asked for (D106): it would
+    be requested with the credentials of the user. An `https` URL of S3
+    needs no such rule, since it is requested without any.
+  - An `ept.json`, an `href` longer than 8,192 bytes and one that holds a
+    control character, those of the direction of text included, are refused.
   - The bounds are `proj:bbox`, of 4 or 6 numbers, checked as IO-44 says; the
     `bbox` of the feature, in WGS 84, is not used. The box of a feature that
     counts 0 points is not looked at.
@@ -2804,10 +2821,11 @@ they stay cheap:
 | OQ-51 | A source with points whose bounds, in the header of a file or in the `proj:bbox` of a VPC, are not finite or are inside out. lasR reads 0 points of such a file and warns, or all of them with an area of 0, and leaves such a feature out silently (V104). Options: (a) as built in P1-9: an error before any point is read; (b) as lasR; (c) the bounds are computed from the points when the catalog is built, with a warning, at the cost of reading the file once more. Recommendation: (a), and (c) if such files are met. Answered on 2026-12-22 (D71): (a) | Answered |
 | OQ-52 | A feature of a VPC whose `pc:count` is 0. IO-44 leaves a source of zero points out, "as in lasR", but lasR does so for files only (V100). A count of 0 in a VPC is a claim of its writer, which may be stale or stand for "unknown". Options: (a) as built in P1-9: left out with a warning; (b) as lasR: kept; (c) its file is opened when the catalog is built, as when `pc:count` is absent, and left out only when the header counts 0 too. Recommendation: (c): it costs one header for a rare case, and no point is lost to a wrong count Answered on 2026-12-22 (D72): (c) | Answered |
 | OQ-53 | The box of a source whose VPC declares another than the header of its file, known once the file is opened (IO-47). The box decides the chunks, the box of the catalog, the area, which sources a query or a buffer reads. lasR uses the VPC's and never compares (V107). Options: (a) as built in P1-9: the VPC's stands, with a warning; (b) the header's replaces it, with the warning: the chunks of a run then depend on whether the files were opened before planning, unless the planner always opens them, which a VPC is there to avoid; (c) the VPC's stands for a run whose chunks are planned, and the planner opens the files first when the CRS declared is geographic, where the rounding of lasR's writer matters, and uses the header's. Recommendation: (a), and (c) if VPC files in degrees are met: chunks are planned from the declared box, and DM-24 keeps the points outside it | Phase 2a (P2a-3, which makes the chunks) |
-| OQ-54 | The `href` of a VPC as a URI. STAC says that an `href` is a URI, so that a space is `%20` and an absolute path may be a `file://` URL; lasR writes and reads plain paths, and leaves out silently the tile of either URI form (V105). Options: (a) as built in P1-9: plain paths and the locations of IO-2; a percent-encoded name is a file that is not found, and a `file://` URL is refused, both errors that name it; (b) a local `href` that is not found as written is looked for again with its percent-encoding decoded, and `file://` followed by an absolute path is that path. Recommendation: (a) until such a VPC is met: nothing is lost silently, and (b) makes two names for one file | When such a VPC is met |
+| OQ-54 | The `href` of a VPC as a URI. STAC says that an `href` is a URI, so that a space is `%20` and an absolute path may be a `file://` URL; lasR writes and reads plain paths, and leaves out silently the tile of either URI form (V105). Options: (a) as built in P1-9: plain paths and the locations of IO-2; a percent-encoded name is a file that is not found, and a `file://` URL is refused, both errors that name it; (b) a local `href` that is not found as written is looked for again with its percent-encoding decoded, and `file://` followed by an absolute path is that path. Recommendation: (a) until such a VPC is met: nothing is lost silently. Beside a VPC read over HTTP an `href` must become a URL, and the question is another: whether it is a name or a URL reference. lasR and PDAL's `wrench` write names as they are (`FileCollection.cpp`; `vpc.cpp` of `wrench`, read on 2026-12-22, which also joins them to the URL of the VPC as they are, so that `tile#1.las` asks for `tile`); STAC services write URLs. Options: (c) as built: a URL reference, in which what no URL can hold and `#`, a fragment meaning nothing for a point file, are encoded; only a name that holds `?`, or `%` followed by two hexadecimal digits, is read as something else than itself, and gives a file not found; (d) a name, everything encoded: a relative `href` with a query string of its own, as a signed one, no longer works; (e) a URL reference as it stands: `#` cuts the name, and another file can be read for the one listed. Recommendation: (c). Built provisionally: (a) and (c) | Phase 2a |
 | OQ-65 | `AWS_EC2_METADATA_SERVICE_ENDPOINT` set, and nothing at that address gives a token. As built there is then no metadata service, as without the variable, and requests are not signed. Options: (a) as built: the variable only says where a service would be; the implementer of P1-6 recommends it; (b) an error under D50: somebody set the source up, so it must work; the reviewer recommends it, having run the AWS command line with the variable naming a local server that answers 404, then a port where nothing listens: it moves on, but ends with "Unable to locate credentials" and sends no request to S3. With (b), `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` alone would not count as setting the source up, and the error would name `AWS_NO_SIGN_REQUEST=YES` and `AWS_EC2_METADATA_DISABLED=true` as the ways out | P1-6, second half |
-| OQ-72 | Whether the bytes of the headers of remote files are kept for the run. IO-11 keeps all metadata, without limit, so that a header read again costs no request; but the first request of a file brings 64 KiB, of which the header and its records take a few hundred bytes to a few kilobytes: 640 MB for a catalog of 10,000 files. Options: (a) as built in P1-9: the catalog lets them go once it has what it needs of a file, and the file costs one request more when its points are read; (b) as IO-11 says, kept: no request more, 64 KiB for each file until the end of the run, which the memory budget (EN-22) must know; (c) the parsed header, a few kilobytes, stays with the source of the catalog and is handed to the reader of its points, so that neither the bytes nor the request are needed: a change of `LasFile` for the engine to make. Recommendation: (a) now, and (c) with the planner (P2a-3, P2a-4), which owns what a run keeps. Built provisionally: (a) | Phase 2a (P2a-4) |
-| OQ-73 | The base of the hrefs of a remote `.vpc` whose URL answers with a redirect. RFC 3986 (5.1.3) takes the URL that answered last; IO-41 takes "the location of the `.vpc` file", which is the one the user gave. They differ when a short or permanent URL leads to a storage URL. Options: (a) as built in P1-9: the location given: its host sees every request, may redirect each as it did the first, and its query string, a signature or a token, goes on to its files and to no other host; (b) the URL that answered last, as RFC 3986 and browsers do: right when only the `.vpc` is redirected and its files lie beside the target, but the query string of a presigned target signs one object and is wrong for its files. Recommendation: (a), which IO-41 states for `ept.json` too; one rule for both; and (b) is a wrong guess whenever the target is presigned. A VPC with full URLs works with either. Built provisionally: (a) | When such a VPC is met |
+| OQ-72 | Whether the bytes of the headers of remote files are kept for the run. IO-11 keeps all metadata, without limit, so that a header read again costs no request; but the first request of a file brings 64 KiB, of which the header and its records take a few hundred bytes to a few kilobytes: 655 MB for a catalog of 10,000 files. Options: (a) as built in P1-9: the catalog lets them go once it has what it needs of a file, and the file costs one request more when its points are read; (b) as IO-11 says, kept: no request more, 64 KiB for each file until the end of the run, which the memory budget (EN-22) must know; (c) the parsed header, a few kilobytes, stays with the source of the catalog and is handed to the reader of its points, so that neither the bytes nor the request are needed: a change of `LasFile` for the engine to make. Recommendation: (a) now, and (c) with the planner (P2a-3, P2a-4), which owns what a run keeps. Answered on 2026-12-22 (D74): (a), then (c) | Answered |
+| OQ-73 | The base of the hrefs of a remote `.vpc` whose URL answers with a redirect. RFC 3986 (5.1.3) takes the URL that answered last; IO-41 takes "the location of the `.vpc` file", which is the one the user gave. They differ when a short or permanent URL leads to a storage URL. Options: (a) as built in P1-9: the location given: its host sees every request, may redirect each as it did the first, and its query string, a signature or a token, goes on to its files and to no other host; (b) the URL that answered last, as RFC 3986 and browsers do: right when only the `.vpc` is redirected and its files lie beside the target, but the query string of a presigned target signs one object and is wrong for its files. Recommendation: (a), which IO-41 states for `ept.json` too; one rule for both; and (b) is a wrong guess whenever the target is presigned. A VPC with full URLs works with either. Answered on 2026-12-22 (D105): (a) | Answered |
+| OQ-74 | An `s3://` href in a VPC written by someone else. It would be requested with the user's own credentials from a bucket that the writer of the VPC chose; the secret key is not sent, but the owner of the bucket could learn who asked. Options: (a) followed always; (b) followed only when the VPC is local or itself on S3; (c) followed only when an option asks for it. Answered on 2026-12-22 (D106): (b) | Answered |
 
 ## 15. References
 
@@ -3561,7 +3579,12 @@ The second part of work package P1-9 (2026-12-22) reads remote catalogs:
 - IO-43 takes remote files and remote VPC files (V108) and refuses a remote
   directory. S3 locations go the same way, to the byte sources, which refuse
   them until P1-6. An `ept.json` waits for the third part.
-- IO-11 lets the catalog drop what it read of a header (OQ-72, provisional).
-  OQ-73 asks for the base of a redirected VPC (provisional).
+- IO-11 lets the catalog drop what it read of a header (D74), IO-41 keeps the
+  URL given as the base of a redirected VPC (D105), and IO-46 refuses `s3://`
+  in a VPC read over HTTP (D106): the owner answered OQ-72 to OQ-74.
+- The review of it: a known error no longer waits for files after it, where a
+  stalled one held it for up to 3 minutes; the names in a remote VPC are
+  encoded, where `tile#1.las` asked for another file (OQ-54); the message for
+  a remote input that is no file by its path says how files are told.
 - `docs/benchmarks.md` has what a catalog of remote headers takes under the
   rule of IO-6, a case for the choice of P1-5c (OQ-38).
