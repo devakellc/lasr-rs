@@ -4,6 +4,7 @@
 //! credential chain, the merging of ranges, the retries and the counters.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -593,7 +594,7 @@ fn cancelling_does_not_wait_for_credentials() {
 
 /// An object of S3 read whole is of as many bytes as its reader takes at most,
 /// and not of one more, whatever the attempt: after a retry, and signed again
-/// for the region that the bucket reports.
+/// for the region that the bucket reports or with renewed credentials.
 #[test]
 fn a_whole_object_has_a_maximum_on_every_attempt() {
     let moved = || Fault::Refuse {
@@ -601,14 +602,27 @@ fn a_whole_object_has_a_maximum_on_every_attempt() {
         headers: vec![("x-amz-bucket-region".into(), "eu-west-3".into())],
         body: "<Error><Code>PermanentRedirect</Code></Error>".into(),
     };
-    for first in [vec![], vec![Fault::Status(503)], vec![moved()]] {
+    let expired = || code(400, "ExpiredToken");
+    for first in [
+        vec![],
+        vec![Fault::Status(503)],
+        vec![moved()],
+        vec![expired()],
+        vec![moved(), expired()],
+    ] {
         for kind in [ReadKind::Points, ReadKind::Metadata] {
             for framing in [Fault::Pass, Fault::Chunked(None)] {
                 for (most, fits) in [(1000, true), (999, false)] {
                     let server = TestServer::start();
                     server.put("/bucket/key", pattern(1000));
                     // At another store, a region is followed when none is set.
-                    let sources = sources(&Fakes::new(), &server, &KEYS);
+                    // The endpoint gives other keys each time it is asked.
+                    let (fakes, asked) = (Fakes::new(), AtomicUsize::new(0));
+                    fakes.answer(move |_| {
+                        let n = asked.fetch_add(1, Ordering::SeqCst);
+                        ok(json(&format!("KEY{n}"), None))
+                    });
+                    let sources = sources(&fakes, &server, &[CONTAINER]);
                     let faults = first.iter().cloned().chain([framing.clone()]);
                     server.faults("/bucket/key", faults);
                     let source = open(&sources, "s3://bucket/key");
@@ -617,6 +631,9 @@ fn a_whole_object_has_a_maximum_on_every_attempt() {
                         ReadKind::Metadata => source.read_all_metadata(most),
                     };
                     assert_eq!(server.seen().len(), first.len() + 1, "asked for again");
+                    let renewals = first.iter().filter(|f| **f == expired()).count();
+                    let last = server.seen().pop().unwrap();
+                    assert_eq!(signed_by(&last), Some(&*format!("KEY{renewals}")));
                     match read {
                         Ok(bytes) => assert!(fits && bytes == pattern(1000)),
                         Err(error) => {

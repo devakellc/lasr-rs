@@ -1005,7 +1005,8 @@ of tiles, 487 of the 1,592 tiles having more than one request
   (IO-11). Once the length of an object is known, a whole read whose end only
   the end of the connection marks is held against it: a shorter body is a lost
   connection (IO-9), a longer one an object that changed (IO-1). An HTTP/1.0
-  answer in chunks, which that version does not have, is a final error.
+  answer 200 or 206 in chunks, which that version does not have, is a final
+  error; any other status keeps its meaning.
 
   Each kind of file that is read whole has its number (D109): 16 MiB for an
   `ept.json`; 32 MiB for a page of its hierarchy; 64 MiB for a tile, a setting

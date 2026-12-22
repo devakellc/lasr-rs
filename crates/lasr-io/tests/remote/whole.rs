@@ -248,6 +248,19 @@ fn an_http_1_0_answer_in_chunks_is_refused() {
         answering(b"HTTP/1.0 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n");
     let error = object(&client(&[]), &url).read_all(100).unwrap_err();
     assert!(error.to_string().contains("HTTP/1.0"), "{error}");
+    // A refusal keeps its status, which says whether to try again.
+    let refused = |answer| {
+        let url = answering(answer);
+        object(&client(&[]), &url).read_all(100).unwrap_err()
+    };
+    let error = refused(
+        b"HTTP/1.0 404 Not Found\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n",
+    );
+    assert!(error.is_not_found(), "{error}");
+    let error = refused(
+        b"HTTP/1.0 503 Slow Down\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n",
+    );
+    assert!(error.failure().unwrap().is_transient(), "{error}");
 }
 
 /// A range up to the largest number, and an answer that claims it all: the

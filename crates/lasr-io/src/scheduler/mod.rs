@@ -27,13 +27,13 @@
 //! Bytes held for readers (IO-14). The point data received that a reader
 //! has not taken from its batch is held by the scheduler. While what is
 //! held, with what the requests in flight reserve ([`Sizes`]) and receive
-//! beyond it ([`Progress`]), would pass `max_held_bytes`, no request of point
-//! data starts: the workers, which hold connections, are never blocked, and a
-//! reader that takes its results lets requests start again. A batch that holds nothing and has nothing in
-//! flight may still start one request, so that a reader that waits on one
-//! batch while another holds the bytes always goes on. Metadata is never
-//! held back. P2a-4 extends what is held to the bytes taken and not yet
-//! decoded.
+//! beyond it ([`Progress`]), would pass `max_held_bytes`, no request of
+//! point data starts: the workers, which hold connections, are never
+//! blocked, and a reader that takes its results lets requests start
+//! again. A batch that holds nothing and has nothing in flight may still
+//! start one request, so that a reader that waits on one batch while
+//! another holds the bytes always goes on. Metadata is never held back.
+//! P2a-4 extends what is held to the bytes taken and not yet decoded.
 //!
 //! Threads. Whenever something changes (a submission, the end of an
 //! attempt, the end of an interval, the end of a back-off), every job that

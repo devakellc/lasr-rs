@@ -435,14 +435,14 @@ impl HttpClient {
             }))
         };
         let final_failure = |cause: &str| (Failure::Final, cause.to_string());
-        if head.chunked && before_1_1 {
-            // HTTP/1.0 has no chunks: `ureq` takes their framing for the body
-            // (RFC 9112, section 6.1: such an answer is faulty).
-            return Err(final_failure("an HTTP/1.0 answer sent in chunks"));
-        }
-
+        // The body of these is not read when its bytes are not those of the
+        // object. Any other status says what it says, whatever its body.
         if matches!(status, 200 | 206) {
-            // The body is not read: its bytes are not those of the object.
+            if head.chunked && before_1_1 {
+                // HTTP/1.0 has no chunks: `ureq` takes their framing for the
+                // body (RFC 9112, section 6.1: such an answer is faulty).
+                return Err(final_failure("an HTTP/1.0 answer sent in chunks"));
+            }
             if let Some(encoding) = &head.content_coding {
                 let cause = format!(
                     "the answer is encoded with {encoding}, which was not asked for: its \
