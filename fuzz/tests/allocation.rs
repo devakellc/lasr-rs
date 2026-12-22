@@ -167,7 +167,7 @@ fn the_seeds_stay_within_the_budgets() {
     assert!(seen_copc >= 18, "{seen_copc} COPC files");
     assert_eq!(seen_s3, 15, "seeds of S3 access");
     assert!(seen_crs >= 47, "{seen_crs} seeds of the CRS");
-    assert_eq!(seen_text, 78, "seeds of filters and metrics");
+    assert_eq!(seen_text, 101, "seeds of filters and metrics");
 }
 
 /// The most bytes held at once while `work` runs.

@@ -208,5 +208,5 @@ fn seeds_cut_and_changed() {
             both(&data);
         }
     }
-    assert_eq!(seen, 78);
+    assert_eq!(seen, 101);
 }
