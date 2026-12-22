@@ -384,7 +384,8 @@ tiles. For the last five, `lax/<name>.lax` is the index, written by lasR's
 
 `lax/defects.txt` says what lasR does with indexes that are damaged or are
 those of other files: a line `<index>: <outcome>` for a `summarise` of a
-rectangle of `Topography.las` that holds 1,522 points; and the intervals
+rectangle of `Topography.las` that holds 1,522 points; what lasR reads of two
+files of different scales, with and without an index (V87); and the intervals
 LASlib gives for four odd indexes of `Example.las`. It is kept for
 reference: the tests make the same indexes and name it.
 

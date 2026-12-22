@@ -13,6 +13,7 @@ use super::hierarchy::{Fault, Index, Limits, Node, Tree, VoxelKey};
 use super::info::{CopcInfo, beyond_cube};
 use crate::batch::{Batch, BatchRead, ReadKind};
 use crate::error::Error;
+use crate::las::coordinates::offsets_rounding;
 use crate::las::{LasFile, Region, Selected};
 use crate::source::ByteSource;
 use crate::warning::{Warning, WarningKind};
@@ -91,12 +92,10 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// [`CopcFile::slack`] along an axis, for points stored as `own` says, read as
 /// `read` says, which moves them by `moved` at most.
 fn slack(own: Scaling, read: Scaling, moved: f64) -> f64 {
-    // Of the coordinates as either scale and offset gives them, which an
-    // offset far from the points makes large.
     let rounding = if moved == 0.0 {
         0.0
     } else {
-        8.0 * f64::EPSILON * (own.offset().abs() + read.offset().abs())
+        offsets_rounding(own, read)
     };
     own.scale().abs() + moved + rounding
 }
