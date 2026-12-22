@@ -1386,6 +1386,88 @@ def make_edges(fx):
            crs=None, intensity_legend=mask_legend, **facts)
 
 
+def make_chunk_edges(fx):
+    """Files for the edges between chunks: two that overlap and store their
+    coordinates in steps of 0.01 and of 0.25, so that a chunk that reads both
+    rounds the points of one into the steps of the other (DM-14), and one
+    under a raster window (FX-15). Cut in chunks of 10 m, the edges are at
+    X = 1010 and 1020."""
+    offset = (1000.0, 2000.0, 0.0)
+    # The steps of the coarse file are at 1009.85, 1010.10, 1019.85, 1020.10:
+    # none on an edge.
+    coarse_offset, coarse_scale = (1000.1, 2000.1, 0.0), (0.25, 0.25, 0.01)
+    interior, over, under, kept = range(4)
+    legend = {"0": "interior",
+              "1": "west of the edge x = 1010, and at 1010.10 in the steps of "
+                   "the coarse file",
+              "2": "west of the edge x = 1020, and at 1020.10 in the steps of "
+                   "the coarse file",
+              "3": "near an edge, and on its side in the steps of both files"}
+    cm = ([(100050 + 100 * i, 200550, interior) for i in range(30)]
+          + [(100999, 200200, over), (100998, 200210, over),
+             (101999, 200300, under), (100996, 200400, kept),
+             (101996, 200450, kept), (101004, 200800, kept),
+             (102004, 200850, kept)])
+    fine = [cm_point(x, y, 100, offset, gps_time=float(i), user_data=role,
+                     classification=2, point_source_id=1)
+            for i, (x, y, role) in enumerate(cm)]
+    for x_cm, _, role in cm:
+        # What the roles say, by DM-14.
+        x = scaled(x_cm - 100000, 0.01, 1000.0)
+        q = (x - coarse_offset[0]) / coarse_scale[0]
+        moved = scaled(int(q + 0.5), coarse_scale[0], coarse_offset[0])
+        for edge, crossing in ((1010.0, over), (1020.0, under)):
+            assert (x < edge < moved) == (role == crossing), (x, moved)
+            assert not moved < edge <= x, (x, moved)
+    data, facts = build_las((1, 2), 1, fine, EDGE_SCALE, offset,
+                            file_source_id=1)
+    common = ("One of two files that overlap and have other scales and "
+              "offsets, for the edges at X = 1010 and 1020 of chunks of 10 m")
+    req = ["DM-14", "DM-21", "DM-23", "DM-29", "VF-4", "VF-7"]
+    fx.add("edges/scales/fine.las", data,
+           purpose=(f"{common}: steps of 0.01, X from 1000.5 to 1029.5. Read "
+                    "into the steps of coarse.las, two points west of the "
+                    "first edge and one west of the second round over it. "
+                    "UserData holds the role of each point, GpsTime its "
+                    "index"),
+           requirements=req, crs=None, user_data_legend=legend, **facts)
+    fx.add_pdal("edges/scales/fine.copc.laz", data,
+                {"type": "writers.copc", "forward": "all",
+                 "fixed_seed": True, "threads": 1,
+                 "scale_x": 0.01, "scale_y": 0.01, "scale_z": 0.01,
+                 "offset_x": offset[0], "offset_y": offset[1],
+                 "offset_z": offset[2], "creation_doy": CREATION_DOY,
+                 "creation_year": CREATION_YEAR, "system_id": SYSTEM_ID,
+                 "software_id": SOFTWARE_ID},
+                purpose=f"{common}: the points of fine.las as COPC, made by "
+                        "PDAL (writers.copc, fixed seed, one thread), so in "
+                        "point format 6",
+                requirements=req + ["IO-34"], crs=None,
+                **dict(facts, las_version="1.4", point_format=6))
+    pts = [point(x=round((1011.1 + 0.5 * i - coarse_offset[0]) / 0.25), y=4,
+                 z=100, gps_time=100.0 + i, classification=2,
+                 point_source_id=2) for i in range(16)]
+    data, facts = build_las((1, 2), 1, pts, coarse_scale, coarse_offset,
+                            file_source_id=2)
+    fx.add("edges/scales/coarse.las", data,
+           purpose=(f"{common}: steps of 0.25 from 1000.1, X from 1011.1 to "
+                    "1018.6, inside the chunk between the two edges. First "
+                    "in the catalog, it gives that chunk its scale"),
+           requirements=req, crs=None, **facts)
+
+    pts = [cm_point(100050 + 100 * i, 200050 + 100 * j, 100 * i * i, offset,
+                    gps_time=float(30 * j + i), classification=2)
+           for j in range(8) for i in range(30)]
+    data, facts = build_las((1, 2), 1, pts, EDGE_SCALE, offset)
+    fx.add("edges/window.las", data,
+           purpose=("A lattice of 1 m, X from 1000.5 to 1029.5, whose Z grows "
+                    "with the square of X, for a raster of 4 m with a window "
+                    "of 12 m in chunks of 10 m: the edge X = 1010 lies within "
+                    "a cell, the edge 1020 on a cell line"),
+           requirements=["FX-15", "DM-30", "DM-32", "VF-4", "VF-7"],
+           crs=None, **facts)
+
+
 # The point format 6 dataset and its EPT octree.
 P6_SCALE = (0.01, 0.01, 0.01)
 P6_OFFSET = (500000.0, 4400000.0, 0.0)
@@ -1650,6 +1732,7 @@ def build_all():
     make_crs(fx)
     make_extrabytes(fx)
     make_edges(fx)
+    make_chunk_edges(fx)
     make_pdrf6(fx)
     make_las15(fx)
     # Self-check: what the generator wrote reads back as it says.
@@ -2193,8 +2276,10 @@ def generate(no_pdal):
                                  f"{meta.get(k)}")
                 wkt = [p for u, r, p in h["records"]
                        if u == "LASF_Projection" and r == 2112]
-                codes = wkt_codes(wkt[0].rstrip(b"\0").decode("utf-8"))
-                if any(codes[k] != meta["crs"][k] for k in codes):
+                text = wkt[0].rstrip(b"\0").decode("utf-8") if wkt else ""
+                codes = wkt_codes(text) if text else {}
+                if bool(text) != bool(meta["crs"]) or any(
+                        codes[k] != meta["crs"][k] for k in codes):
                     sys.exit(f"{path}: PDAL wrote a CRS with codes {codes}")
                 if not close(h["bounds"], meta["bounds"]):
                     sys.exit(f"{path}: PDAL wrote bounds {h['bounds']}, "

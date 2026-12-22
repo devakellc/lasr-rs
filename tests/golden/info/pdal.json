@@ -3427,6 +3427,112 @@
     "records": []
    }
   ],
+  "synthetic/edges/scales/coarse.las.json": [
+   {
+    "source": "synthetic/edges/scales/coarse.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
+    "point_count": 16,
+    "bounds": [
+     1011.1,
+     2001.1,
+     1,
+     1018.6,
+     2001.1,
+     1
+    ],
+    "scale": [
+     0.25,
+     0.25,
+     0.01
+    ],
+    "offset": [
+     1000.1,
+     2000.1,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
+   }
+  ],
+  "synthetic/edges/scales/fine.copc.laz.json": [
+   {
+    "source": "synthetic/edges/scales/fine.copc.laz",
+    "kind": "copc",
+    "version": "1.4",
+    "point_format": 6,
+    "point_count": 37,
+    "bounds": [
+     1000.5,
+     2002,
+     1,
+     1029.5,
+     2008.5,
+     1
+    ],
+    "scale": [
+     0.01,
+     0.01,
+     0.01
+    ],
+    "offset": [
+     1000,
+     2000,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "laszip encoded",
+      22204,
+      "lazperf variant",
+      40
+     ]
+    ]
+   }
+  ],
+  "synthetic/edges/scales/fine.las.json": [
+   {
+    "source": "synthetic/edges/scales/fine.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
+    "point_count": 37,
+    "bounds": [
+     1000.5,
+     2002,
+     1,
+     1029.5,
+     2008.5,
+     1
+    ],
+    "scale": [
+     0.01,
+     0.01,
+     0.01
+    ],
+    "offset": [
+     1000,
+     2000,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
+   }
+  ],
   "synthetic/edges/tiles.json": [
    {
     "source": "synthetic/edges/tiles/east.las",
@@ -3610,6 +3716,39 @@
     ],
     "offset": [
      1100,
+     2000,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
+   }
+  ],
+  "synthetic/edges/window.las.json": [
+   {
+    "source": "synthetic/edges/window.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
+    "point_count": 240,
+    "bounds": [
+     1000.5,
+     2000.5,
+     0,
+     1029.5,
+     2007.5,
+     841
+    ],
+    "scale": [
+     0.01,
+     0.01,
+     0.01
+    ],
+    "offset": [
+     1000,
      2000,
      0
     ],

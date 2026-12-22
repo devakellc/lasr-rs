@@ -1,0 +1,55 @@
+{
+  "catalog": {
+    "bounds": [
+      1000.5,
+      2002.0,
+      1.0,
+      1029.5,
+      2008.5,
+      1.0
+    ],
+    "crs": {
+      "horizontal_epsg": null,
+      "linear_unit": null,
+      "vertical_epsg": null,
+      "wkt": ""
+    },
+    "point_count": 37,
+    "sources": 1
+  },
+  "sources": [
+    {
+      "bounds": [
+        1000.5,
+        2002.0,
+        1.0,
+        1029.5,
+        2008.5,
+        1.0
+      ],
+      "crs": {
+        "horizontal_epsg": null,
+        "linear_unit": null,
+        "vertical_epsg": null,
+        "wkt": ""
+      },
+      "index": "none",
+      "kind": "las",
+      "location": "synthetic/edges/scales/fine.las",
+      "offset": [
+        1000.0,
+        2000.0,
+        0.0
+      ],
+      "point_count": 37,
+      "point_format": 1,
+      "records": [],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "version": "1.2"
+    }
+  ]
+}

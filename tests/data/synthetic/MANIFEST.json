@@ -1791,6 +1791,166 @@
       "sha256": "fa6fe4f504ec07c6c36eb7b735389ddc7930a184ca37dd52062be290bfb188b8",
       "size": 4735
     },
+    "edges/scales/coarse.las": {
+      "bounds": [
+        1011.1,
+        2001.1,
+        1.0,
+        1018.6,
+        2001.1,
+        1.0
+      ],
+      "crs": null,
+      "las_version": "1.2",
+      "made_by": "generator",
+      "offset": [
+        1000.1,
+        2000.1,
+        0.0
+      ],
+      "pdal": {
+        "count": 16,
+        "bounds": [
+          1011.1,
+          2001.1,
+          1,
+          1018.6,
+          2001.1,
+          1
+        ],
+        "crs": null
+      },
+      "point_count": 16,
+      "point_format": 1,
+      "purpose": "One of two files that overlap and have other scales and offsets, for the edges at X = 1010 and 1020 of chunks of 10 m: steps of 0.25 from 1000.1, X from 1011.1 to 1018.6, inside the chunk between the two edges. First in the catalog, it gives that chunk its scale",
+      "requirements": [
+        "DM-14",
+        "DM-21",
+        "DM-23",
+        "DM-29",
+        "VF-4",
+        "VF-7"
+      ],
+      "scale": [
+        0.25,
+        0.25,
+        0.01
+      ],
+      "sha256": "13a0e14b847d15ac7efa08de5d58f9471ad43945bf219b669d97215e5e44a452",
+      "size": 675
+    },
+    "edges/scales/fine.copc.laz": {
+      "bounds": [
+        1000.5,
+        2002.0,
+        1.0,
+        1029.5,
+        2008.5,
+        1.0
+      ],
+      "copc_hierarchy": {
+        "0-0-0-0": 37
+      },
+      "crs": null,
+      "las_version": "1.4",
+      "made_by": "pdal",
+      "offset": [
+        1000.0,
+        2000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 37,
+        "bounds": [
+          1000.5,
+          2002,
+          1,
+          1029.5,
+          2008.5,
+          1
+        ],
+        "crs": null
+      },
+      "point_count": 37,
+      "point_format": 6,
+      "purpose": "One of two files that overlap and have other scales and offsets, for the edges at X = 1010 and 1020 of chunks of 10 m: the points of fine.las as COPC, made by PDAL (writers.copc, fixed seed, one thread), so in point format 6",
+      "records": [
+        "copc 1",
+        "laszip encoded 22204",
+        "copc 1000"
+      ],
+      "requirements": [
+        "DM-14",
+        "DM-21",
+        "DM-23",
+        "DM-29",
+        "VF-4",
+        "VF-7",
+        "IO-34"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "7342c0c518a9c15abd6c1f8be4d1a9fa292602db089ae99a6439f1a0012d663c",
+      "size": 1272,
+      "source_sha256": "de94d438a39992b4b7a2e0abd06b0e516425a02da7dd00723376ec7b40f735b2"
+    },
+    "edges/scales/fine.las": {
+      "bounds": [
+        1000.5,
+        2002.0,
+        1.0,
+        1029.5,
+        2008.5,
+        1.0
+      ],
+      "crs": null,
+      "las_version": "1.2",
+      "made_by": "generator",
+      "offset": [
+        1000.0,
+        2000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 37,
+        "bounds": [
+          1000.5,
+          2002,
+          1,
+          1029.5,
+          2008.5,
+          1
+        ],
+        "crs": null
+      },
+      "point_count": 37,
+      "point_format": 1,
+      "purpose": "One of two files that overlap and have other scales and offsets, for the edges at X = 1010 and 1020 of chunks of 10 m: steps of 0.01, X from 1000.5 to 1029.5. Read into the steps of coarse.las, two points west of the first edge and one west of the second round over it. UserData holds the role of each point, GpsTime its index",
+      "requirements": [
+        "DM-14",
+        "DM-21",
+        "DM-23",
+        "DM-29",
+        "VF-4",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "de94d438a39992b4b7a2e0abd06b0e516425a02da7dd00723376ec7b40f735b2",
+      "size": 1263,
+      "user_data_legend": {
+        "0": "interior",
+        "1": "west of the edge x = 1010, and at 1010.10 in the steps of the coarse file",
+        "2": "west of the edge x = 1020, and at 1020.10 in the steps of the coarse file",
+        "3": "near an edge, and on its side in the steps of both files"
+      }
+    },
     "edges/tiles.vpc": {
       "format": "vpc",
       "lasr_observed": {
@@ -1941,6 +2101,53 @@
         "4": "on an outer edge of the pair of tiles",
         "5": "on the shared edge and an outer edge (corner)"
       }
+    },
+    "edges/window.las": {
+      "bounds": [
+        1000.5,
+        2000.5,
+        0.0,
+        1029.5,
+        2007.5,
+        841.0
+      ],
+      "crs": null,
+      "las_version": "1.2",
+      "made_by": "generator",
+      "offset": [
+        1000.0,
+        2000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 240,
+        "bounds": [
+          1000.5,
+          2000.5,
+          0,
+          1029.5,
+          2007.5,
+          841
+        ],
+        "crs": null
+      },
+      "point_count": 240,
+      "point_format": 1,
+      "purpose": "A lattice of 1 m, X from 1000.5 to 1029.5, whose Z grows with the square of X, for a raster of 4 m with a window of 12 m in chunks of 10 m: the edge X = 1010 lies within a cell, the edge 1020 on a cell line",
+      "requirements": [
+        "FX-15",
+        "DM-30",
+        "DM-32",
+        "VF-4",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "9876d30bc3512063d48ac9bc852ff0b8b3a9a7113d95ac1e0efaa53bfecfeab1",
+      "size": 6947
     },
     "extrabytes/all_types.las": {
       "bounds": [
