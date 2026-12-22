@@ -270,8 +270,8 @@ mod tests {
                 "byte 12: unterminated quoted text",
             ),
             (
-                Error::WktTooLong { length: 70_000 },
-                "70000 bytes long; one of more than 65535 bytes is not parsed",
+                Error::WktTooLong { length: 100_001 },
+                "100001 bytes long; one of more than 100000 bytes is not parsed",
             ),
         ];
         for (error, expected) in cases {

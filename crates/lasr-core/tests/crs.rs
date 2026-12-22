@@ -492,18 +492,18 @@ fn real_wkt_strings() {
     );
 }
 
-/// D75: a WKT of 65,535 bytes is parsed; one byte more, and it is kept as
+/// D75: a WKT of 100,000 bytes is parsed; one byte more, and it is kept as
 /// text with nothing extracted, as one that cannot be parsed is.
 #[test]
-fn a_wkt_longer_than_an_ordinary_record_is_kept_and_not_parsed() {
+fn a_wkt_longer_than_gdal_reads_is_kept_and_not_parsed() {
     let real = read(&repository(&[
         "tests",
         "data",
         "wkt",
         "gdal_26917_wkt1.wkt",
     ]));
-    assert_eq!(crs::MAX_PARSED_WKT, 65_535);
-    for (length, code) in [(65_535, Some(26917)), (65_536, None), (200_000, None)] {
+    assert_eq!(crs::MAX_PARSED_WKT, 100_000);
+    for (length, code) in [(100_000, Some(26917)), (100_001, None), (200_000, None)] {
         let mut text = real.clone();
         text.resize(length, b' ');
         let long = code.is_none().then_some(length);
@@ -518,7 +518,7 @@ fn a_wkt_longer_than_an_ordinary_record_is_kept_and_not_parsed() {
         assert_eq!(
             e,
             long.map(|n| format!(
-                "the WKT is {n} bytes long; one of more than 65535 bytes is not parsed"
+                "the WKT is {n} bytes long; one of more than 100000 bytes is not parsed"
             ))
         );
         // The records of a file, up to the first NUL, and an EPT source.
@@ -602,16 +602,16 @@ fn every_synthetic_fixture_gives_the_crs_of_its_manifest() {
             .and_then(|p| p.get("crs"))
             .and_then(|c| c.get("type"))
             .and_then(Json::text);
-        // Too long to be parsed (D75): PDAL and lasR read its code.
+        // Too long to be parsed (D75), by GDAL too.
         let long = crs.unparsed_wkt().is_some();
         assert_eq!(long, name == "crs/wkt_evlr_long.las", "{name}");
         let kind = match pdal {
-            Some("ProjectedCRS") if long => None,
             Some("ProjectedCRS") => P,
             Some("GeographicCRS") => G,
             Some("CompoundCRS") => C,
             Some(other) => panic!("{name}: {other}"),
             None if name.starts_with("defects/") => P,
+            None if long => None,
             None => panic!("{name}: no CRS type from PDAL"),
         };
         assert_eq!(info.kind, kind, "{name}");

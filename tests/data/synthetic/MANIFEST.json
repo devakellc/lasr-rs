@@ -873,7 +873,7 @@
       "las_version": "1.4",
       "lasr_observed": {
         "points": 50,
-        "note": "lasR reads the code of the WKT, epsg 26917, through GDAL, which reads a WKT of up to 100,000 bytes and refuses a longer one; its LAS file holds the first 4,465 bytes of it, the length of an ordinary record being cut to 16 bits (spec V110, V111; tests/corpus/crs_wkt_evlr_long)"
+        "note": "lasR keeps the WKT without a code, epsg 0: GDAL reads a WKT of up to 100,000 bytes and refuses a longer one; its LAS file holds the first 34,466 bytes of it, the length of an ordinary record being cut to 16 bits (spec V53; tests/corpus/crs_wkt_evlr_long)"
       },
       "made_by": "generator",
       "offset": [
@@ -891,15 +891,48 @@
           4400009.64,
           196.32
         ],
-        "crs": {
-          "type": "ProjectedCRS",
-          "horizontal": 26917,
-          "vertical": null
-        }
+        "crs": null,
+        "messages": [
+          "(pdal info readers.las Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info readers.las Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info readers.las Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info readers.las Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info readers.las Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info readers.las Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info readers.las Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info readers.las Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info readers.las Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info readers.las Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info readers.las Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info readers.las Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info readers.las Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info readers.las Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info readers.las Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info readers.las Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info readers.las Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info readers.las Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info readers.las Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info readers.las Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info readers.las Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info readers.las Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info readers.las Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info filters.info Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info filters.info Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info filters.info Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info filters.info Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info filters.info Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info filters.info Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info filters.info Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info filters.info Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info filters.info Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info filters.info Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info filters.info Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO.",
+          "(pdal info filters.stats Error) GDAL failure (6) Suspiciously large input for importFromWkt(). Rejecting it. You can remove this limitation by definition the OSR_IMPORT_FROM_WKT_LIMIT configuration option to NO."
+        ]
       },
       "point_count": 50,
       "point_format": 1,
-      "purpose": "LAS 1.4, format 1, 50 points identical in every file of crs/. WKT 1 of EPSG:26917 in an extended record, 70,000 bytes long by a node EXTENSION: longer than an ordinary record can hold, it is kept as text and not parsed (D75), where lasR reads its code",
+      "purpose": "LAS 1.4, format 1, 50 points identical in every file of crs/. WKT 1 of EPSG:26917 in an extended record, 100,001 bytes long by a node EXTENSION: one byte longer than GDAL, and so lasR, reads, it is kept as text and not parsed (D75)",
       "requirements": [
         "DM-35",
         "DM-36",
@@ -912,8 +945,8 @@
         0.01,
         0.01
       ],
-      "sha256": "d799bec91a51dd6f89aaab144a3d846389b01c05a2928c187af9257c43a62a93",
-      "size": 71836
+      "sha256": "9603fbbc89e2c6717c2556708d95f19e1021f8696f9c113cb9c2aa54127d3f62",
+      "size": 101837
     },
     "crs/wkt_vlr.las": {
       "bounds": [

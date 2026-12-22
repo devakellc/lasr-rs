@@ -19,10 +19,12 @@ does not find from those in a run of minutes, or at all.
   las::MAX_ZERO_ATTRIBUTES its points take 34 bytes per byte of file.
 
   The fourth, `long_wkt_64k.las`, holds in an extended record a WKT of
-  131,076 bytes, twice what is parsed (crs::MAX_PARSED_WKT, D75), of values
-  of 2 bytes each: parsed, it would take 61 times its length. The seed
-  `crs/long.wkt` is that text for the target `crs`, whose other seeds here,
-  `crs/*.keys`, are the key directories of the synthetic fixtures.
+  159,992 bytes, more than the 100,000 that are parsed (crs::MAX_PARSED_WKT,
+  D75), of nodes in nodes: parsed, it would take 54 times its length. The
+  seed `crs/long.wkt` is that text for the target `crs`, whose other seeds
+  here, `crs/*.keys`, are the key directories of the synthetic fixtures. The
+  fifth, `two_wkt_64k.las`, has a WKT in an ordinary record, which is the CRS,
+  and one that is too long in an extended record, which is not.
 
   `budget_*` are not seeds: they cost the most memory for their size, of
   the files known, and the budgets of src/las.rs stand on them. The tests of
@@ -93,6 +95,11 @@ def values_wkt(count: int) -> bytes:
     return b"A[" + b"1," * (count - 1) + b"1]"
 
 
+# 62 WKT nodes, each in the one before: 3 bytes of text each and a list of
+# four children.
+NESTED = b"A[" * 62 + b"1" + b"]" * 62
+
+
 def key_directories() -> dict:
     """The GeoTIFF key directories of the CRS fixtures, by their names."""
     found = {}
@@ -121,6 +128,7 @@ def seeds() -> dict:
     opaque = [struct.pack("<2xBB32s124x32s", 0, 1,
                           b"%05d" % i + b"\xff" * 27, b"\xff" * 32)
               for i in range(376)]
+    long = b"A[" + (NESTED + b",") * 851 + b"1]"
     return {
         # A WKT across the 64 KiB, then the descriptor of the extra bytes.
         "records_past_64k.las": las(
@@ -135,19 +143,20 @@ def seeds() -> dict:
              evlr(PROJECTION, 2112, WKT.ljust(600, b" ")),
              evlr(SPEC, 4, amplitude)]),
         "zero_columns_64k.las": las(las12, records, room // 20),
-        # Children one more than a power of two, here and below: the list of
-        # them has just grown, and its old block is still there.
         "long_wkt_64k.las": las(
-            las14, [], 10, 0, [evlr(PROJECTION, 2112, values_wkt(65537))]),
-        "crs/long.wkt": values_wkt(65537),
+            las14, [], 10, 0, [evlr(PROJECTION, 2112, long)]),
+        "crs/long.wkt": long,
+        "two_wkt_64k.las": las(
+            las14, [vlr(PROJECTION, 2112, WKT)], 10, 0,
+            [evlr(PROJECTION, 2112, WKT.ljust(100001, b" "))]),
         **key_directories(),
-        # The most for its size, and the most of all that are parsed: nodes
-        # in nodes, 40 bytes each in a list of four for 3 bytes of text, then
-        # as many values as make the list of the root grow at the end.
+        # The most for its size: children one more than a power of two, so
+        # that their list has just grown and its old block is still there.
         "crs/budget_values.wkt": values_wkt(16385),
+        # The most of all that are parsed, in just under 100,000 bytes: the
+        # same for the root, whose first children are nodes in nodes.
         "crs/budget_nodes.wkt":
-            b"A[" + (b"A[" * 62 + b"1" + b"]" * 62 + b",") * 174
-            + b"1," * 16384 + b"1]",
+            b"A[" + (NESTED + b",") * 183 + b"1," * (32768 - 183) + b"1]",
         "budget_descriptors.las": las(las12, descriptors(opaque), 1,
                                       len(opaque)),
         # Points that cost the most under that limit: records of 20 bytes

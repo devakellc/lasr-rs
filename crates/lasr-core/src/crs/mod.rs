@@ -34,13 +34,14 @@ pub const GEO_DOUBLE_PARAMS: u16 = 34736;
 /// Record ID of the GeoTIFF ASCII parameters (`GeoAsciiParamsTag`).
 pub const GEO_ASCII_PARAMS: u16 = 34737;
 
-/// The longest WKT that is parsed, in bytes: what an ordinary record of a LAS
-/// file can hold (D75). Real ones take a few kilobytes. Parsing takes memory
-/// in proportion to the text, up to some 60 times it, and nothing else bounds
-/// the length of a WKT in an extended record, an EPT dataset or a VPC. A
-/// longer one is kept as text, with nothing extracted from it, as one that
-/// cannot be parsed is ([`Crs::from_wkt`]).
-pub const MAX_PARSED_WKT: usize = u16::MAX as usize;
+/// The longest WKT that is parsed, in bytes: GDAL's limit, and so lasR's
+/// (`OGRSpatialReference::importFromWkt`), so that the codes are the same at
+/// every length (D75). Real ones take a few kilobytes. Parsing takes memory in
+/// proportion to the text, up to some 60 times it, and nothing else bounds the
+/// length of a WKT in an extended record, an EPT dataset or a VPC. A longer
+/// one is kept as text, with nothing extracted from it, as one that cannot be
+/// parsed is ([`Crs::from_wkt`]).
+pub const MAX_PARSED_WKT: usize = 100_000;
 
 /// The kind of a CRS or of one of its parts (DM-36, DM-40). The spec's
 /// "other" is [`Geocentric`](Self::Geocentric), [`Vertical`](Self::Vertical)
@@ -173,7 +174,8 @@ pub fn las_wkt<'a>(records: impl Iterator<Item = &'a Record> + Clone) -> Option<
 }
 
 /// What DM-36 extracts from a WKT string, WKT 1 or WKT 2, or why the string
-/// cannot be read: malformed, or longer than [`MAX_PARSED_WKT`]. [`Crs::from_wkt`] keeps a WKT whatever this says.
+/// cannot be read: malformed, or longer than [`MAX_PARSED_WKT`].
+/// [`Crs::from_wkt`] keeps a WKT whatever this says.
 pub fn parse_wkt(wkt: &[u8]) -> Result<CrsInfo, Error> {
     wkt::info(wkt)
 }

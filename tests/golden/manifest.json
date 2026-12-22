@@ -225,8 +225,8 @@
       "sha256": "4f2e44051164abda6fd1c1d735b83307b5eca42326a67c9d9e5b885182e52426"
     },
     "@TESTDATA@/synthetic/crs/wkt_evlr_long.las": {
-      "size": 71836,
-      "sha256": "d799bec91a51dd6f89aaab144a3d846389b01c05a2928c187af9257c43a62a93"
+      "size": 101837,
+      "sha256": "9603fbbc89e2c6717c2556708d95f19e1021f8696f9c113cb9c2aa54127d3f62"
     },
     "@TESTDATA@/synthetic/crs/wkt_vlr.las": {
       "size": 2445,
@@ -1536,9 +1536,9 @@
         },
         {
           "ids": [
-            "V111"
+            "V53"
           ],
-          "touches": "the record of 4,465 bytes that lasR writes, where lasr-rs writes the whole WKT into an extended record, which makes the file LAS 1.4, and with it the header size, the number of variable-length records and the offset to the point data",
+          "touches": "the record of 34,466 bytes that lasR writes, where lasr-rs writes the whole WKT into an extended record, which makes the file LAS 1.4, and with it the header size, the number of variable-length records and the offset to the point data",
           "fields": [
             "wkt_evlr_long.las#records",
             "wkt_evlr_long.las#header:number_of_vlrs",
@@ -1556,26 +1556,6 @@
             "wkt_evlr_long.las#attribute:PointSourceID",
             "wkt_evlr_long.las#points"
           ]
-        },
-        {
-          "ids": [
-            "V110"
-          ],
-          "touches": "crs.epsg of the summary: 26917 in lasR, 0 by ST-3",
-          "fields": [
-            "/0/summary/crs/epsg"
-          ],
-          "derived": true
-        },
-        {
-          "ids": [
-            "V110"
-          ],
-          "touches": "the horizontal code of the CRS of wkt_evlr_long.tif: 26917 in lasR, none by IO-56",
-          "fields": [
-            "wkt_evlr_long.tif#header:crs.horizontal_epsg"
-          ],
-          "derived": true
         }
       ],
       "files": [
