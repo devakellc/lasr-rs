@@ -4,7 +4,7 @@
 //!
 //! The shapes are those of `LASRsummary::to_json`
 //! (`src/LASRstages/summary.cpp`) and `StageWriter::to_json`
-//! (`src/LASRcore/Stage.cpp`) of lasR at `c16f7aa9`.
+//! (`src/LASRcore/Stage.cpp`) of lasR at `c16f7aa9` (GPL-3.0, THIRD_PARTY.md).
 
 use std::collections::BTreeMap;
 

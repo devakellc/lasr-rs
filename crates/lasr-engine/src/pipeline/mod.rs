@@ -14,7 +14,7 @@
 //! The rules are those of `Engine::parse` (`src/LASRcore/parser.cpp`),
 //! `api::execute` (`src/LASRapi/execute.cpp`), the builders of
 //! `src/LASRapi/api.cpp` and the `set_parameters` of each stage, in lasR at
-//! `c16f7aa9`.
+//! `c16f7aa9` (GPL-3.0, THIRD_PARTY.md).
 
 mod catalogue;
 mod error;
