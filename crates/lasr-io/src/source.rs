@@ -277,11 +277,12 @@ impl ByteSources {
     /// starts any more, every read that waits, in a batch or alone, ends at
     /// once with [`Error::Cancelled`], and so does every later read of a
     /// remote source; with [`Error::SchedulerPanicked`] instead when a panic
-    /// of the scheduler had cancelled the run before. The requests in flight are interrupted: one that
-    /// waits on its connection, for bytes or to send them, a TLS handshake
-    /// or a proxy's tunnel included, ends at once; one that resolves a name
-    /// or opens a TCP connection ends within those timeouts (IO-8), and its
-    /// result is dropped. Local files are not concerned.
+    /// of the scheduler had cancelled the run before. The requests in flight
+    /// are interrupted: one that waits on its connection, for bytes or to
+    /// send them, a TLS handshake or a proxy's tunnel included, ends at once;
+    /// one that resolves a name or opens a TCP connection ends within those
+    /// timeouts (IO-8), and its result is dropped. Local files are not
+    /// concerned.
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
         #[cfg(feature = "remote")]

@@ -1059,6 +1059,29 @@ fn a_nearer_time_is_watched_for() {
     }
 }
 
+/// One read alone, on the system's clock: its only worker watches for the
+/// time of each retry, starts the retry itself and must take it, since no
+/// other worker is there to be woken for it.
+#[test]
+fn a_retry_with_one_worker() {
+    let http = HttpSettings {
+        scheduler: SchedulerSettings {
+            backoff: Duration::from_millis(20),
+            ..SchedulerSettings::default()
+        },
+        ..HttpSettings::default()
+    };
+    let rig = Rig::with_clock(&http, Jitter::fixed([1.0]), Clock::System);
+    rig.server.put("/r", pattern(100, 0));
+    rig.server
+        .faults("/r", [Fault::Status(500), Fault::Status(503)]);
+    let source = rig.source("/r");
+    let read = background(move || source.read_all());
+    assert_eq!(within(&read).unwrap(), pattern(100, 0));
+    assert_eq!(rig.scheduler.counts().total.points.retries, 2);
+    assert_eq!(rig.scheduler.shared.lock().workers, 1);
+}
+
 /// The workers end when the run is cancelled, and when the scheduler is
 /// dropped, those that sleep included.
 #[test]

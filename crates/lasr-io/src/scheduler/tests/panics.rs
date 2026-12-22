@@ -568,8 +568,8 @@ fn a_long_message_is_cut() {
     assert_eq!(panic_message(&1), "no message");
 }
 
-/// What every change of the state goes through (`guard`). The panic that is reported is the first, and one after a cancel
-/// changes nothing.
+/// What every change of the state goes through (`guard`). The panic that is
+/// reported is the first, and one after a cancel changes nothing.
 #[test]
 fn in_any_change_of_the_state() {
     let case = Case::with_reads();

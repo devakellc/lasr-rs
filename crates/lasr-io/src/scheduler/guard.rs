@@ -42,7 +42,9 @@ impl<S> Guarded<S> {
 
 impl<S> Held<'_, S> {
     /// Runs `change` on the state: what it returned, or the payload of its
-    /// panic, which may have left the state half changed.
+    /// panic, which may have left the state half changed. A caller that drops
+    /// the payload swallows the panic, and the run goes on with that state:
+    /// only `Shared::guarded`, which cancels the run, calls this.
     pub(crate) fn change<T>(
         &mut self,
         change: impl FnOnce(&mut S) -> T,
