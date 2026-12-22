@@ -98,6 +98,14 @@ impl Selected {
         &self.schema
     }
 
+    /// How far reading with it can move X and Y from where the file has them
+    /// (DM-14, [`Conversion::moves`]): `None` in the scale and offset of the
+    /// file.
+    pub(super) fn moves(&self) -> [Option<f64>; 2] {
+        let to = self.schema.coordinates();
+        [0, 1].map(|axis| self.conversions[axis].moves(to[axis]))
+    }
+
     /// The warning of the file when its coordinates are read into a scale
     /// and offset they do not fit exactly, each rounded to the nearest
     /// (DM-14): one per source, whatever the number of reads.
@@ -709,7 +717,7 @@ impl LasFile {
                             "the units do not follow one another".into(),
                         ));
                     };
-                    laz.decode_unit(unit, bytes, wanted, selected.layers, &mut records)
+                    laz.decode_unit(unit, bytes, &[wanted], selected.layers, &mut records)
                         .map_err(|f| self.invalid(Some(at.start + f.at as u64), f.reason))?;
                 }
                 let records = records.kept;
@@ -783,7 +791,9 @@ impl LasFile {
                     .unwrap_or(usize::MAX)
                     .saturating_mul(laz.record_size());
                 let mut records = laz::Records::new(asked);
-                laz.decode_unit(unit, bytes, 0..unit.len(), selected.layers, &mut records)
+                let whole = 0..unit.len();
+                let whole = std::slice::from_ref(&whole);
+                laz.decode_unit(unit, bytes, whole, selected.layers, &mut records)
                     .map_err(|f| self.invalid(Some(at.start + f.at as u64), f.reason))?;
                 records.kept
             }
@@ -791,13 +801,58 @@ impl LasFile {
         self.columns(Decoded { records, selected })
     }
 
+    /// The points of the records `ranges` of one unit of a LAZ file, sorted,
+    /// disjoint and within it: its bytes fetched, and each of its points
+    /// decoded once, up to the last asked for.
+    pub(super) fn read_ranges(
+        &self,
+        unit: &Unit,
+        ranges: &[Range<u64>],
+        selected: &Selected,
+    ) -> Result<PointCloud, Error> {
+        self.check(selected)?;
+        let Some(laz) = &self.laz else {
+            return Err(self.invalid(None, "it has no compressed unit".into()));
+        };
+        let at = unit.bytes();
+        let bytes = read_exact(
+            self.source.as_ref(),
+            at.clone(),
+            &|o, r| self.invalid(o, r),
+            "the compressed points",
+        )?;
+        let first = unit.records().start;
+        let wanted: Vec<Range<u64>> = ranges
+            .iter()
+            .map(|r| r.start - first..r.end - first)
+            .collect();
+        let count: u64 = ranges.iter().map(|r| r.end - r.start).sum();
+        // Not allocated: the count may lie.
+        let asked = usize::try_from(count)
+            .unwrap_or(usize::MAX)
+            .saturating_mul(laz.record_size());
+        let mut records = laz::Records::new(asked);
+        laz.decode_unit(unit, &bytes, &wanted, selected.layers, &mut records)
+            .map_err(|f| self.invalid(Some(at.start + f.at as u64), f.reason))?;
+        self.columns(Decoded {
+            records: records.kept,
+            selected,
+        })
+    }
+
     /// An error of this file.
-    fn invalid(&self, offset: Option<u64>, reason: String) -> Error {
+    pub(super) fn invalid(&self, offset: Option<u64>, reason: String) -> Error {
         Error::InvalidLas {
             location: self.location().to_string(),
             offset,
             reason,
         }
+    }
+
+    /// What tells this file from another: its schema, the one it made when it
+    /// was opened.
+    pub(super) fn token(&self) -> &Arc<Schema> {
+        &self.schema
     }
 
     /// That `selected` was prepared for this file.
