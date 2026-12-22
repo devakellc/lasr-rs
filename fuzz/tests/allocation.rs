@@ -40,7 +40,7 @@ fn files(dir: &str) -> Vec<PathBuf> {
 fn the_seeds_stay_within_the_budgets() {
     let _alone = alone();
     let made = files("fuzz/seeds");
-    assert!(made.len() >= 14, "{made:?}");
+    assert!(made.len() >= 16, "{made:?}");
     let seeds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fuzz/seeds");
     let fixtures = files("tests/data")
         .into_iter()
@@ -57,11 +57,11 @@ fn the_seeds_stay_within_the_budgets() {
         las::read(&data, meter::peak);
         let file = s3::shared_file(&data, meter::peak);
         let answer = s3::credentials(&data, meter::peak);
-        // Every seed of S3 is read but the answer that is a failure.
+        // Every seed of S3 is read but the answers that must be refused.
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         if path.starts_with(&seeds) {
             assert_eq!(file, name.ends_with(".aws"), "{name}");
-            let good = name.ends_with(".json") && name != "s3_failed.json";
+            let good = name.ends_with(".json") && !name.contains("refused");
             assert_eq!(answer, good, "{name}");
         }
     }

@@ -186,7 +186,13 @@ def s3_seeds() -> dict:
         "s3_container.json": (b'{"AccessKeyId":"MADEUPID",'
                               b'"SecretAccessKey":"key","Token":"token",'
                               b'"Expiration":"2017-05-17T15:09:54Z"}'),
-        "s3_failed.json": b'{"Code" : "Failed", "Message" : "\\u00e9"}',
+        # A token that goes on with a line end, which no header may hold.
+        "s3_continued.aws": (b"[default]\naws_access_key_id = MADEUPID\n"
+                             b"aws_secret_access_key = key\n"
+                             b"aws_session_token = to\n  ken\n"),
+        "s3_refused_line_end.json": ANSWER.replace(b"token==", b"to\\nken"),
+        "s3_refused_failed.json": (b'{"Code" : "Failed", '
+                                   b'"Message" : "\\u00e9"}'),
         # Objects of one member, one in the other.
         "budget_objects.json": (
             b'{"AccessKeyId":"A","SecretAccessKey":"S","x":['
