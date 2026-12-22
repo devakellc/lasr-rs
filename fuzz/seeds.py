@@ -112,8 +112,9 @@ def indexes() -> dict:
     deep = [(first_cell(level) + 4**level - 4 + q, [(3 * level + q,) * 2])
             for level in range(1, 16) for q in range(3)]
     return {
+        # Up to the last record that an interval can end at.
         "form_wide.lax": lax(2, few + [(20, [(far - 5, far + 5),
-                                             (far + 2000, far + 2009)])],
+                                             (2**64 - 9, 2**64 - 2)])],
                              wide=True),
         "form_old.lax": lax(2, few, old=True),
         "form_deep.lax": lax(15, deep),

@@ -2089,10 +2089,10 @@ v0.23 did not change how lasR reads EPT tiles.
   strings) are fuzzed. A crash or a hang found by fuzzing is a bug of the
   highest priority, and so is an allocation out of proportion to the input.
   A parser gets its fuzz target in `fuzz/` with the work package that adds
-  it; the LAS reader has the first two, the `.lax` index the third. The nightly job runs them with
-  libFuzzer; the body of a target is a function that uses only the public
-  interface of its crate and that the tests of that crate also run on
-  stable, over mutations of the fixtures.
+  it; the LAS reader has the first two, the `.lax` index the third. The
+  nightly job runs them with libFuzzer; the body of a target is a function
+  that uses only the public interface of its crate and that the tests of that
+  crate also run on stable, over mutations of the fixtures.
   The targets check the memory of each call of the product (D45): the sum of
   the sizes of the blocks allocated by Rust code and not yet freed, at its
   highest during the call, less what it was when the call started, a block
@@ -2112,8 +2112,8 @@ v0.23 did not change how lasR reads EPT tiles.
   - 16 `n` to give the records of a region.
 
   An input is at most 256 KiB long, four times what the reader of LAS files
-  asks for at once. A target of another parser sets the bounds of its calls in the same
-  way, from the inputs that cost the most.
+  asks for at once. A target of another parser sets the bounds of its calls in
+  the same way, from the inputs that cost the most.
 - **QR-9.** Supported platforms: Linux x86-64 and arm64, macOS arm64, Windows
   x86-64. Continuous integration builds and tests the first, third and fourth
   from phase 0, and checks that the second compiles without the `remote`
