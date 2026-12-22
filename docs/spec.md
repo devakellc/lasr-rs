@@ -1610,8 +1610,9 @@ a neighbour, or the area of a query.
   - The first and the last record of each interval of a cell are points of
     that cell. When records are read through an index, those among them that
     do not lie in their cell, by more than one stored unit of the file and
-    what reading into another scale moved them, make the read an error that names the record: the index was made for the same number of
-    points in the same box but elsewhere or in another order (OQ-44).
+    what reading into another scale moved them, make the read an error that
+    names the record: the index was made for the same number of points in
+    the same box but elsewhere or in another order (OQ-44).
   - Damage inside the file can still go unseen and lose points: the format
     has no checksum, and a cell whose number changed is not looked at by the
     regions it no longer meets. Of the single bits of three indexes
