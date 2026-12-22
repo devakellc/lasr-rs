@@ -133,6 +133,15 @@ pub enum WarningKind {
         /// The offset it gives, as the bits of an `f64`.
         offset: u64,
     },
+    /// The header counts more extended records than
+    /// [`MAX_EVLRS`](crate::las::MAX_EVLRS): the first are listed, and the
+    /// others are not looked at, be there a CRS or descriptors among them.
+    RecordsNotListed {
+        /// The number of records the header counts.
+        declared: u32,
+        /// The number of records listed.
+        listed: u32,
+    },
     /// An extended record that holds a CRS or extra-bytes descriptors would
     /// take what is read of them beyond
     /// [`MAX_EVLR_BYTES`](crate::las::MAX_EVLR_BYTES): it is listed and left
@@ -328,6 +337,7 @@ impl WarningKind {
             Self::ExtraBytesEmpty { .. } => "ExtraBytesEmpty",
             Self::ExtraBytesRenamed { .. } => "ExtraBytesRenamed",
             Self::ExtraBytesScaling { .. } => "ExtraBytesScaling",
+            Self::RecordsNotListed { .. } => "RecordsNotListed",
             Self::RecordNotRead { .. } => "RecordNotRead",
             Self::ShortHeader { .. } => "ShortHeader",
             Self::RecordLengthShort { .. } => "RecordLengthShort",
@@ -540,6 +550,12 @@ impl fmt::Display for Warning {
                  make no value; its bytes are carried unread",
                 f64::from_bits(*scale),
                 f64::from_bits(*offset)
+            ),
+            WarningKind::RecordsNotListed { declared, listed } => write!(
+                f,
+                "the header counts {declared} extended records, of which the first {listed} are \
+                 read; what the others hold, a CRS or extra-bytes descriptors perhaps, is not \
+                 known"
             ),
             WarningKind::RecordNotRead { index, length } => write!(
                 f,

@@ -266,16 +266,16 @@ fn open(sources: &ByteSources, location: &Location) -> Result<Arc<dyn ByteSource
 /// Reads the header of a file, keeps what the catalog needs, and lets go of
 /// the rest.
 fn read(source: &Arc<dyn ByteSource>) -> Result<SourceHeader, Error> {
-    let header = LasFile::open(Arc::new(AsMetadata(Arc::clone(source))))
-        .and_then(|file| SourceHeader::of(&file));
-    // Kept for the run, the first 64 KiB of each of 10,000 files would hold
-    // 655 MB (IO-11, D74).
-    forget_metadata(source);
-    header
+    LasFile::open(Arc::new(AsMetadata(Arc::clone(source)))).and_then(|file| SourceHeader::of(&file))
 }
 
 /// A source whose every read is one of metadata (IO-13): the catalog reads no
 /// point, and [`LasFile`] reads through the calls that count as point data.
+///
+/// The scheduler keeps nothing of what it reads (IO-11, D74). Kept for the
+/// run, the first 64 KiB of each of 10,000 files would hold 655 MB; and kept
+/// until a file is read, the windows of its extended records, up to
+/// [`MAX_EVLRS`](crate::las::MAX_EVLRS) of 64 KiB.
 #[derive(Debug)]
 struct AsMetadata(Arc<dyn ByteSource>);
 
@@ -289,11 +289,15 @@ impl ByteSource for AsMetadata {
     }
 
     fn read(&self, range: Range<u64>) -> Result<Vec<u8>, Error> {
-        self.0.read_metadata(Some(range))
+        let bytes = self.0.read_metadata(Some(range));
+        forget_metadata(&self.0);
+        bytes
     }
 
     fn read_all(&self) -> Result<Vec<u8>, Error> {
-        self.0.read_metadata(None)
+        let bytes = self.0.read_metadata(None);
+        forget_metadata(&self.0);
+        bytes
     }
 }
 

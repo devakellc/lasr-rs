@@ -131,6 +131,10 @@ struct Listed {
 enum TableState {
     /// The table.
     Usable(Table),
+    /// What a usable table counts, when it was read only to decide between
+    /// two point counts and is too long to be kept; nothing when it is too
+    /// long to be read for that.
+    Counted(Option<laz::Sums>),
     /// No usable table, and why.
     Unusable(String),
     /// A file compressed without chunks (compressor 1).
@@ -341,17 +345,27 @@ impl LasFile {
             .extended
             .is_some_and(|e| counts.legacy != 0 && u64::from(counts.legacy) != e);
         let table = match &laz {
-            Some(laz) if disagree => Some(read_table(source.as_ref(), &header, laz, table_offset)?),
+            Some(laz) if disagree => Some(read_table(
+                source.as_ref(),
+                &header,
+                laz,
+                table_offset,
+                true,
+            )?),
             _ => None,
         };
         let allows = |count: u64| match (&laz, &table) {
-            (Some(laz), Some(TableState::Usable(t))) => t.allows(laz.chunking(), count),
+            (Some(laz), Some(TableState::Usable(t))) => t.sums().allows(laz.chunking(), count),
+            (Some(laz), Some(TableState::Counted(Some(sums)))) => {
+                sums.allows(laz.chunking(), count)
+            }
             _ => false,
         };
         let (point_count, record_length) =
             points(&header, length, &invalid, &mut warnings, &allows)?;
         let units = OnceLock::new();
         if let (Some(laz), Some(state)) = (&laz, &table)
+            && !matches!(state, TableState::Counted(_))
             && let Ok(listed) = list(state, laz, &header, point_count, source.as_ref())
         {
             // A failure is reported when they are asked for.
@@ -622,7 +636,13 @@ impl LasFile {
             return Ok(listed);
         }
         // Of a file that counts no point too: its chunks may hold some.
-        let state = read_table(self.source.as_ref(), &self.header, laz, self.table_offset)?;
+        let state = read_table(
+            self.source.as_ref(),
+            &self.header,
+            laz,
+            self.table_offset,
+            false,
+        )?;
         let listed = list(
             &state,
             laz,
@@ -931,12 +951,15 @@ const TABLE_READ: u64 = 64 << 10;
 /// (`LASreadPoint::read_chunk_table`): its offset in the first 8 bytes of
 /// the point data, or −1 for the last 8 bytes of the file. A table that
 /// cannot be used is not an error here: a file of fixed-size chunks is then
-/// read one chunk after the other.
+/// read one chunk after the other. With `decide` it is read only to choose
+/// between two point counts (IO-24): a long table is then counted and not
+/// kept, and one that takes more than [`laz::DECISION_BYTES`] decides nothing.
 fn read_table(
     source: &dyn ByteSource,
     header: &LasHeader,
     laz: &Laz,
     hint: Option<i64>,
+    decide: bool,
 ) -> Result<TableState, Error> {
     if laz.chunking() == Chunking::None {
         return Ok(TableState::NoChunks);
@@ -993,12 +1016,23 @@ fn read_table(
     let mut window = TABLE_READ;
     loop {
         let bytes = source.read(start..start.saturating_add(window))?;
-        match laz::decode_table(&bytes, variable, laz.record_size() as u64, start - chunks) {
-            Ok(entries) => {
+        let (min_bytes, region) = (laz.record_size() as u64, start - chunks);
+        let decoded = if decide {
+            laz::count_table(&bytes, variable, min_bytes, region)
+                .map(|(sums, entries)| entries.ok_or(sums))
+        } else {
+            laz::decode_table(&bytes, variable, min_bytes, region).map(Ok)
+        };
+        match decoded {
+            Ok(Ok(entries)) => {
                 return Ok(TableState::Usable(Table {
                     start: chunks,
                     entries,
                 }));
+            }
+            Ok(Err(sums)) => return Ok(TableState::Counted(Some(sums))),
+            Err(TableFault::Short) if decide && window >= laz::DECISION_BYTES => {
+                return Ok(TableState::Counted(None));
             }
             Err(TableFault::Short) if window >= laz::MAX_TABLE_BYTES => {
                 return unusable(format!(
@@ -1061,6 +1095,10 @@ fn list(
                     "{reason}; its chunks are of variable size, whose counts only the table gives"
                 ),
             ));
+        }
+        // A table that was only counted is not listed.
+        TableState::Counted(_) => {
+            return Err(invalid(None, "its chunk table was not kept".into()));
         }
         TableState::Unusable(_) | TableState::NoChunks => {
             let (start, reason) = match state {

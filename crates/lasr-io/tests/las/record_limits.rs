@@ -95,7 +95,7 @@ fn variable_length_records_up_to_the_limit() {
         let shown = error.to_string();
         assert!(shown.contains("a.las: at byte 100"), "{shown}");
         assert!(
-            shown.contains("do not end in the first 16777216 bytes"),
+            shown.contains("do not end in the first 4194304 bytes"),
             "{shown}"
         );
     }
@@ -247,17 +247,105 @@ fn extended_descriptors_up_to_the_limit() {
     assert_eq!(not_read(&file.unwrap()), [2]);
 }
 
-/// The number of extended records that are listed.
+/// The number of extended records that are listed: more are left out with a
+/// warning, and the points are read. The records are looked at in the order of
+/// the file, so that descriptors after the last one listed are not known.
 #[test]
 fn extended_records_up_to_the_limit() {
-    let (_server, file) = remote(extended(MAX_EVLRS, &[]), vec![]);
+    let kinds = |file: &LasFile| -> Vec<WarningKind> {
+        file.warnings().into_iter().map(|w| w.kind).collect()
+    };
+    let (_server, file) = remote(extended(MAX_EVLRS, &[192]), vec![]);
     let file = file.unwrap();
     assert_eq!(file.extended_records().unwrap().len(), MAX_EVLRS as usize);
-    let error = remote(extended(MAX_EVLRS + 1, &[]), vec![]).1.unwrap_err();
-    let shown = error.to_string();
-    assert!(shown.contains("a.las"), "{shown}");
-    assert!(
-        shown.contains("10001 extended records, more than the 10000"),
-        "{shown}"
-    );
+    assert!(file.schema().find("mine").is_some());
+    assert_eq!(kinds(&file), []);
+
+    let over = extended(MAX_EVLRS + 1, &[192]);
+    let (_server, file) = remote(over.clone(), vec![]);
+    for file in [file.unwrap(), open_bytes("a.las", over).unwrap()] {
+        assert_eq!(file.extended_records().unwrap().len(), MAX_EVLRS as usize);
+        assert!(file.schema().find("mine").is_none());
+        assert_eq!(file.point_count(), 100);
+        let expected = WarningKind::RecordsNotListed {
+            declared: MAX_EVLRS + 1,
+            listed: MAX_EVLRS,
+        };
+        assert_eq!(kinds(&file), [expected]);
+    }
+}
+
+/// A LAZ file whose two point counts disagree, the legacy one being that of
+/// its chunks, whose bytes are given: its points are not looked at.
+fn many_chunks(lengths: &[u64]) -> Vec<u8> {
+    let header = bytes("synthetic/defects/counts_legacy_smaller.laz");
+    let start = u32::from_le_bytes(field(&header, 96)) as usize;
+    let mut data = header[..start].to_vec();
+    let user = data
+        .windows(14)
+        .position(|w| w == b"laszip encoded")
+        .unwrap();
+    // Chunks of one point.
+    set(&mut data, user + 52 + 12, &1u32.to_le_bytes());
+    let count = lengths.len() as u32;
+    set(&mut data, 107, &count.to_le_bytes());
+    set(&mut data, 247, &(u64::from(count) + 7).to_le_bytes());
+    let table = start as u64 + 8 + lengths.iter().sum::<u64>();
+    data.extend(table.to_le_bytes());
+    data.resize(table as usize, 0);
+    let record = laz::LazVlr::from_buffer(&data[user + 52..]).unwrap();
+    let mut entries = laz::laszip::ChunkTable::default();
+    for &length in lengths {
+        entries.push(laz::laszip::ChunkTableEntry {
+            point_count: 0,
+            byte_count: length,
+        });
+    }
+    entries.write_to(&mut data, &record).unwrap();
+    data
+}
+
+/// To choose between two point counts a table is read, and kept when it is
+/// short; a long one is only counted, and read again for the points.
+#[test]
+fn a_long_chunk_table_is_counted_and_not_kept() {
+    for (chunks, again) in [(65_536, 0), (65_537, 1)] {
+        let (server, file) = remote(many_chunks(&vec![40; chunks]), vec![]);
+        let file = file.unwrap();
+        // The legacy count, which the chunks allow.
+        assert_eq!(file.point_count(), chunks as u64);
+        let before = server.seen().len();
+        assert_eq!(file.units().unwrap().unwrap().len(), chunks);
+        assert_eq!(server.seen().len() - before, again, "{chunks}");
+    }
+}
+
+/// A table of more than 1 MiB is not read whole to choose: the 64-bit count
+/// is taken, and the table is still used for the points.
+#[test]
+fn a_chunk_table_too_long_to_choose_by() {
+    let mut state = 1u64;
+    let lengths: Vec<u64> = (0..1_000_000)
+        .map(|_| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            40 + (state >> 56)
+        })
+        .collect();
+    let data = many_chunks(&lengths);
+    let start = u32::from_le_bytes(field(&data, 96)) as usize;
+    let table = u64::from_le_bytes(field(&data, start)) as usize;
+    assert!(data.len() - table > 1 << 20);
+    let (server, file) = remote(data, vec![]);
+    let file = file.unwrap();
+    assert_eq!(file.point_count(), 1_000_007);
+    let seen = server.seen();
+    let last = seen.last().unwrap().header("range").unwrap().to_owned();
+    let expected = format!("bytes={table}-{}", table + (1 << 20) - 1);
+    assert_eq!(last, expected);
+    // The table says that the last 7 points are not there.
+    let units = file.units();
+    let said = format!("{units:?}").chars().take(200).collect::<String>();
+    assert!(said.contains("1000000"), "{said}");
 }

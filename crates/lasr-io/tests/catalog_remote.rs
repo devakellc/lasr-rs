@@ -30,6 +30,28 @@ fn las(points: u32) -> Vec<u8> {
     data
 }
 
+/// A LAS 1.4 file with GeoTIFF keys and `n` extended records of another user,
+/// each header a little more than 64 KiB after the one before.
+fn far_records(n: u32) -> Vec<u8> {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/data/synthetic/crs/wkt_evlr_and_geotiff.las"
+    );
+    let mut data = std::fs::read(path).unwrap();
+    let start = u64::from_le_bytes(data[235..243].try_into().unwrap()) as usize;
+    data.truncate(start);
+    data[243..247].copy_from_slice(&n.to_le_bytes());
+    let length = 66_000u64;
+    for _ in 0..n {
+        let mut head = [0u8; 60];
+        head[2..6].copy_from_slice(b"test");
+        head[20..28].copy_from_slice(&length.to_le_bytes());
+        data.extend(head);
+        data.resize(data.len() + length as usize, 0);
+    }
+    data
+}
+
 /// `n` files of one content: the query string makes each a file of its own.
 fn files(server: &TestServer, n: usize) -> Vec<Location> {
     (0..n)
@@ -66,6 +88,27 @@ fn the_bytes_of_thousands_of_headers_are_not_held() {
     assert_eq!(received, 4_000 * (64 << 10));
     println!("{grown} more resident for {received} received");
     assert!(grown < 80 << 20, "{grown}");
+    drop(catalog);
+
+    // Files of 1,000 extended records that lie more than 64 KiB apart, with
+    // the CRS perhaps in one of them: each costs 1,001 requests, and the
+    // windows read around their headers, 64 MiB for each file, are let go one
+    // by one.
+    server.put("/tile.las", far_records(1_000));
+    let inputs = files(&server, 4);
+    let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+    std::fs::write("/proc/self/clear_refs", "5").unwrap();
+    let before = status("VmRSS:");
+    let catalog = Catalog::build(&inputs, &sources).unwrap();
+    let grown = status("VmHWM:").saturating_sub(before);
+    assert_eq!(catalog.sources().len(), 4);
+    assert_eq!(sources.counts().total.metadata.requests, 4 * 1_001);
+    let received = sources.counts().total.metadata.bytes;
+    println!("{grown} more resident for {received} received");
+    assert!(
+        received > 250 << 20 && grown < 60 << 20,
+        "{grown} for {received}"
+    );
 }
 
 /// The case of remote headers for the rule of IO-6 (OQ-38, P1-5c): how long a

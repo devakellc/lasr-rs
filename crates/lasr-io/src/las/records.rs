@@ -44,16 +44,17 @@ pub(crate) const EXTRA_BYTES: u16 = 4;
 const EVLR_WINDOW: u64 = 64 << 10;
 
 /// The most bytes from the start of a file that are read for its header and
-/// its variable-length records: 256 records of the greatest length. Provisional
+/// its variable-length records: 64 records of the greatest length. Provisional
 /// (OQ-92).
-pub const MAX_VLR_BYTES: u64 = 16 << 20;
+pub const MAX_VLR_BYTES: u64 = 4 << 20;
 /// The most bytes of extended records that are read when they are listed, all
-/// those of a CRS or of extra-bytes descriptors together: more than the
-/// descriptors of the 65,535 bytes that a point record can have. Provisional
-/// (OQ-92).
-pub const MAX_EVLR_BYTES: u64 = 16 << 20;
-/// The most extended records that are listed. Provisional (OQ-92).
-pub const MAX_EVLRS: u32 = 10_000;
+/// those of a CRS or of extra-bytes descriptors together: ten times the
+/// longest WKT that is parsed, or 5,461 descriptors. Provisional (OQ-92).
+pub const MAX_EVLR_BYTES: u64 = 1 << 20;
+/// The most extended records that are listed, and so the most windows of
+/// 64 KiB that are read for their headers when they lie far apart, one held
+/// at a time. Provisional (OQ-92).
+pub const MAX_EVLRS: u32 = 1_000;
 
 /// Whether the payload of an extended record is read when it is listed:
 /// the records of a CRS and the extra-bytes descriptors.
@@ -156,7 +157,8 @@ pub(crate) fn geokeys_warning(record: &Record) -> Option<WarningKind> {
 /// there. Headers are read 64 KiB at a time, and a window may be short at
 /// the end of the file. A payload that would take those read beyond
 /// [`MAX_EVLR_BYTES`] is left in the file, with a warning: a file whose points
-/// are good is not lost for it. More records than [`MAX_EVLRS`] are an error.
+/// are good is not lost for it, nor for more records than [`MAX_EVLRS`]: those
+/// beyond are not looked at, with a warning.
 pub(crate) fn read_evlrs(
     source: &dyn ByteSource,
     start: u64,
@@ -169,16 +171,13 @@ pub(crate) fn read_evlrs(
     let ends = |window: &(u64, Vec<u8>)| window.0 + window.1.len() as u64;
     let mut records = Vec::new();
     let mut at = start;
-    for index in 0..count {
-        if index == MAX_EVLRS {
-            return Err(invalid(
-                Some(at),
-                format!(
-                    "the header counts {count} extended records, more than the {MAX_EVLRS} that \
-                     are read"
-                ),
-            ));
-        }
+    if count > MAX_EVLRS {
+        warnings.push(WarningKind::RecordsNotListed {
+            declared: count,
+            listed: MAX_EVLRS,
+        });
+    }
+    for index in 0..count.min(MAX_EVLRS) {
         let beyond = |length: u64| {
             invalid(
                 Some(at),
