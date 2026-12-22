@@ -24,6 +24,9 @@ made/<name>.copc.laz:
   from coordinates of 0.01 and which are then stored in steps of 0.25: PDAL
   writes it (writers.copc, scale_x and scale_y), and some points end up
   beyond the cube of their node;
+- clamped: the points of `small` in a cube of 12.8 m, smaller than what they
+  cover: those beyond it are in the nearest nodes, as a writer that takes its
+  cube from a stale header puts them;
 - pdal-pdrf7, pdal-pdrf8, pdal-extra: files of 100 points by PDAL, of the
   formats 7 and 8 and with extra bytes;
 - lasr: the format 6 dataset by lasR (`write_las` with `max_depth` 4 and
@@ -107,14 +110,17 @@ def chunk(source: bytes, records: list, scratch: Path) -> tuple:
 
 
 def octree(points: list, low: tuple, size: tuple, span: int, depth: int,
-           empty: tuple = ()) -> dict:
+           empty: tuple = (), clamp: bool = False) -> dict:
     """The points of each node: a node keeps the first point in each of its
     span^3 cells, the deepest level the others (as `generate.ept_nodes`), and
     the nodes of `empty` none. The cube, from `low`, is `size` along each
-    axis; all in the stored steps of the axis, integers."""
+    axis; all in the stored steps of the axis, integers. With `clamp`, a point
+    beyond the cube goes to the node nearest to it."""
     nodes, taken = {}, set()
     for record in points:
         rel = [v - m for v, m in zip(struct.unpack_from("<iii", record), low)]
+        if clamp:
+            rel = [min(max(r, 0), s - 1) for r, s in zip(rel, size)]
         assert all(0 <= r < s for r, s in zip(rel, size)), rel
         for d in range(depth + 1):
             side = [s >> d for s in size]
@@ -216,7 +222,15 @@ def make_pages(scratch: Path) -> bytes:
     return copc(las, nodes, (500032.0, 4400032.0, 228.0), 32.0, paged, scratch)
 
 
-def make_small(scratch: Path) -> bytes:
+def make_clamped(scratch: Path) -> bytes:
+    las = (SYNTHETIC / SMALL).read_bytes()
+    _, points = las_points(las)
+    nodes = octree(points, (-640, -640, 1000), (1280, 1280, 12800), 2, 3,
+                   clamp=True)
+    return copc(las, nodes, (400010.0, 3000010.0, 107.4), 6.4, set(), scratch)
+
+
+def make_small(scratch: Path, second_page: bool = False) -> bytes:
     las = (SYNTHETIC / SMALL).read_bytes()
     h, points = las_points(las)
     # A cube of 25.6 m around them; Z is stored in steps of 0.001.
@@ -228,6 +242,8 @@ def make_small(scratch: Path) -> bytes:
                         for q in first))
     nodes = octree(points, low, size, 2, 3, empty={empty})
     paged = {max(k for k in nodes if k[0] == 1 and k != empty)}
+    if second_page:
+        paged.add((1, 0, 1, 0))
     assert h["scale"] == [0.01, 0.01, 0.001]
     return copc(las, nodes, (400010.0, 3000010.0, 107.4), 12.8, paged, scratch)
 
@@ -305,8 +321,9 @@ def lasr(source: Path, reader: dict, filters: list, dest: Path, scratch: Path,
     return ""
 
 
-def damaged(small: bytes) -> dict:
-    """Copies of `small` with one thing changed."""
+def damaged(small: bytes, two_pages: bytes) -> dict:
+    """Copies of `small` with one thing changed, and one of the same file with
+    a second page."""
     entries = entries_of(small)
     nodes = [e for e in entries if e[4] > 0]
     pages = [e for e in entries if e[4] == -1]
@@ -327,6 +344,10 @@ def damaged(small: bytes) -> dict:
     below = [n for n in nodes if n[1][0] == 1]
     a, b = below[0], next(n for n in below if n[1][1] != below[0][1][1])
     leaf = nodes[-1]
+    lost = next(e for e in entries_of(two_pages) if e[1] == (2, 1, 0, 0))
+    without = bytearray(two_pages)
+    struct.pack_into("<Qii", without, lost[0] + 16, 0, 0, 0)
+    foreign = next(e for e in nodes if e[1] == (2, 2, 2, 3))
     return {
         "info-second": swapped,
         # A node named with a count of 0: its points are in no node.
@@ -334,6 +355,12 @@ def damaged(small: bytes) -> dict:
         # The entry of the empty node is gone, its children are not: a copy
         # of the entry of another empty place takes its room.
         "parent-left-out": patched((empty[0], "<iiii", 3, 7, 7, 7)),
+        # The same of a node in the root page, for a query of the south-west,
+        # which needs no other page: nothing it loads shows that one is
+        # missing.
+        "node-left-out-of-a-page": bytes(without),
+        # The page of 1-1-1-1 lists a node of the west under it.
+        "foreign-node": patched((foreign[0], "<iiii", 2, 0, 3, 0)),
         # Two nodes with each other's places in the file.
         "nodes-swapped": patched((a[0] + 16, "<Qii", *b[2:]),
                                  (b[0] + 16, "<Qii", *a[2:])),
@@ -448,6 +475,7 @@ def main() -> int:
             return made / f"{name}.copc.laz"
 
         path("pages").write_bytes(make_pages(scratch))
+        path("clamped").write_bytes(make_clamped(scratch))
         small = make_small(scratch)
         path("small").write_bytes(small)
         source = scratch / "coarse.las"
@@ -466,7 +494,8 @@ def main() -> int:
                          max_depth=4, density=64)
             if error:
                 raise SystemExit(f"lasR writes no COPC file: {error}")
-        for name, data in damaged(small).items():
+        for name, data in damaged(
+                small, make_small(scratch, second_page=True)).items():
             path(f"damaged/{name}").write_bytes(data)
 
         names = []
@@ -477,12 +506,16 @@ def main() -> int:
             if name.startswith("damaged/"):
                 x0, y0, _, x1, y1, _ = bounds
                 queries = [{}, {"depth": 1},
-                           {"rectangle": [x0, y0, (x0 + x1) / 2, y1]}]
+                           {"rectangle": [x0, y0, (x0 + x1) / 2, y1]},
+                           {"rectangle": [400000.0, 3000000.0, 400009.0,
+                                          3000009.0]}]
                 if name == "damaged/page-cycle":
                     queries = queries[:1]
             else:
                 planes = {"pages": [(500044.0, 4400004.0),
                                     (500040.0, 4400024.0)],
+                          "clamped": [(400016.4, 3000016.4),
+                                      (400003.6, 3000003.6)],
                           "lasr": [(500031.995, 4400016.005)],
                           "coarse": [(1008.25, 2004.0),
                                      (1004.0, 2008.25)]}.get(name, [])

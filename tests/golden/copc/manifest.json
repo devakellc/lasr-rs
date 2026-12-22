@@ -5,8 +5,11 @@
     "pdal": "pdal 2.9.0 (git-version: Release)"
   },
   "files": [
+    "clamped.json",
     "coarse.json",
+    "damaged/foreign-node.json",
     "damaged/info-second.json",
+    "damaged/node-left-out-of-a-page.json",
     "damaged/node-left-out.json",
     "damaged/nodes-swapped.json",
     "damaged/page-beyond-the-file.json",
