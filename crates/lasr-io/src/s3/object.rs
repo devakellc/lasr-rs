@@ -642,8 +642,9 @@ mod tests {
     }
 
     /// Credentials that S3 refuses are replaced once by those that their
-    /// source gives, within the attempt; not when it gave them just now, and
-    /// not when there are no others.
+    /// source gives, within the attempt, also when it gave them just now; not
+    /// when it was asked for a refusal within 30 s, and not when there are no
+    /// others.
     #[test]
     fn credentials_that_are_refused_are_replaced() {
         let host = "bucket.s3.amazonaws.com";
@@ -656,24 +657,26 @@ mod tests {
             let clock = Arc::default();
             let container = store(&CONTAINER, &clock);
             assert_eq!(attempt(&container, vec![answer()]).0[0].2, "ID1");
-            // Given within 30 s: the endpoint has no others.
-            let (sent, read) = attempt(&container, vec![code(400, expired)]);
-            assert_eq!(sent.len(), 1);
-            let error = read.unwrap_err();
-            assert!(error.contains("their source gives no others"), "{error}");
-            assert!(error.contains(expired), "{error}");
-            *clock.lock().unwrap() = 30;
-            // Refused since, they are not used again.
-            assert_eq!(attempt(&container, vec![answer()]).0[0].2, "ID2");
-            *clock.lock().unwrap() = 60;
+            // Refused at once, the endpoint is asked once more.
             let (sent, read) = attempt(&container, vec![code(400, expired), answer()]);
             assert_eq!(
                 sent,
-                [at(host, "us-east-1", "ID2"), at(host, "us-east-1", "ID3")]
+                [at(host, "us-east-1", "ID1"), at(host, "us-east-1", "ID2")]
             );
             assert!(read.is_ok());
+            // Refused again within 30 s, it is not.
+            *clock.lock().unwrap() = 29;
+            let (sent, read) = attempt(&container, vec![code(400, expired)]);
+            assert_eq!(sent, [at(host, "us-east-1", "ID2")]);
+            let error = read.unwrap_err();
+            assert!(error.contains("their source gives no others"), "{error}");
+            assert!(error.contains(expired), "{error}");
+            // Another object is asked for with them all the same.
+            assert_eq!(attempt(&container, vec![answer()]).0[0].2, "ID2");
+            *clock.lock().unwrap() = 30;
+            assert_eq!(attempt(&container, vec![answer()]).0[0].2, "ID3");
             // Refused twice in one attempt: once is enough.
-            *clock.lock().unwrap() = 90;
+            *clock.lock().unwrap() = 60;
             let (sent, read) = attempt(&container, vec![code(400, expired), code(400, expired)]);
             assert_eq!(sent.len(), 2);
             assert!(read.is_err());

@@ -2103,13 +2103,24 @@ cargo build --release -p lasr-io --example read_source
 env -i HOME="$(mktemp -d)" PATH="$PATH" TERM="$TERM" bash --noprofile --norc
 ```
 
-In the shell that this opens, with the names of the bucket and the file, and
-two regions, that of the bucket and any other:
+In the shell that this opens, a bash whatever yours is, enter these lines alone,
+nothing after the closing brace, and answer the two questions one at a time. The
+braces keep a line that is pasted from being taken for an answer:
 
 ```sh
-read -rp 'key ID: ' AWS_ACCESS_KEY_ID
-read -rsp 'secret key (not shown): ' AWS_SECRET_ACCESS_KEY; echo
-export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+unset HISTFILE
+{
+  read -rp 'key ID: ' AWS_ACCESS_KEY_ID
+  read -rsp 'secret key (not shown): ' AWS_SECRET_ACCESS_KEY
+  echo
+  export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+}
+```
+
+When the prompt is back, with the names of the bucket and the file, and two
+regions, that of the bucket and any other:
+
+```sh
 file=s3://bucket/key
 its=eu-west-3 other=eu-central-1
 run=target/release/examples/read_source

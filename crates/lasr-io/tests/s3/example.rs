@@ -89,3 +89,29 @@ fn it_says_which_region_the_bucket_reported() {
     let report = read_source::report(&sources, "s3://bucket/key", 5);
     assert!(has(&report, "region    eu-west-3, reported by the bucket"));
 }
+
+/// A store that refuses the region that is given: the error names the
+/// store's, and no line says that none was reported.
+#[test]
+fn it_does_not_contradict_the_error() {
+    let server = TestServer::start();
+    server.faults(
+        "/bucket/key",
+        [Fault::Refuse {
+            status: 400,
+            headers: vec![("x-amz-bucket-region".to_string(), "eu-west-3".to_string())],
+            body: String::new(),
+        }],
+    );
+    let env = [KEYS[0], KEYS[1], ("AWS_REGION", "us-west-2")];
+    let sources = sources(&Fakes::new(), &server, &env);
+    let report = read_source::report(&sources, "s3://bucket/key", 5);
+    assert!(report.failed);
+    assert!(
+        report.errors[0].contains("eu-west-3"),
+        "{:?}",
+        report.errors
+    );
+    let region = report.lines.iter().find(|line| line.starts_with("region"));
+    assert_eq!(region, None);
+}

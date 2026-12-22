@@ -225,8 +225,8 @@ fn a_range_inside_the_object_is_never_short() {
 }
 
 /// Credentials that S3 keeps refusing, from an endpoint that has no others:
-/// however many reads follow, the endpoint is asked once in 30 s, and the
-/// reads say why they fail (IO-19).
+/// however many reads follow, the endpoint is asked once in 30 s for the
+/// refusals (IO-19).
 #[test]
 fn an_endpoint_whose_credentials_are_refused_is_asked_every_30_s() {
     let server = TestServer::start();
@@ -235,36 +235,97 @@ fn an_endpoint_whose_credentials_are_refused_is_asked_every_30_s() {
     fakes.answer(|_| ok(json("SAME", None)));
     let sources = sources(&fakes, &server, &[CONTAINER]);
     let source = open(&sources, "s3://bucket/key");
-    let read = |refusals| {
+    // The requests that a read sends, all of them refused.
+    let refused = |requests| {
+        let before = server.seen().len();
         server.faults(
             "/bucket/key",
-            std::iter::repeat_n(code(400, "ExpiredToken"), refusals),
+            std::iter::repeat_n(code(400, "ExpiredToken"), requests),
         );
-        source.read_all().map_err(|error| error.to_string())
+        let error = source.read_all().unwrap_err().to_string();
+        assert!(error.contains("(ExpiredToken)"), "{error}");
+        assert_eq!(server.seen().len() - before, requests);
     };
-    assert!(read(1).unwrap_err().contains("(ExpiredToken)"));
+    // The first look-up, and once more for the first refusal, at once.
+    refused(2);
+    assert_eq!(fakes.asked().len(), 2);
     for at in [0, 1, 29] {
         fakes.at(at);
         for _ in 0..10 {
-            let error = read(0).unwrap_err();
-            assert!(
-                error.contains("the container credential endpoint")
-                    && error.contains("S3 refused the credentials it gave"),
-                "{error}"
-            );
+            refused(1);
         }
     }
-    // Neither S3 nor the endpoint heard of those reads.
-    assert_eq!((fakes.asked().len(), server.seen().len()), (1, 1));
+    assert_eq!(fakes.asked().len(), 2);
+    // S3 takes them after a while: they work without a request for others.
+    assert_eq!(source.read_all().unwrap(), b"x");
+    assert_eq!(fakes.asked().len(), 2);
+    // After 30 s the next read asks before it sends anything.
     fakes.at(30);
-    assert!(read(1).is_err());
-    assert_eq!((fakes.asked().len(), server.seen().len()), (2, 2));
-    assert!(read(0).is_err());
+    refused(1);
+    refused(1);
+    assert_eq!(fakes.asked().len(), 3);
     fakes.answer(|_| ok(json("NEW", None)));
     fakes.at(60);
-    assert_eq!(read(0).unwrap(), b"x");
-    assert_eq!((fakes.asked().len(), server.seen().len()), (3, 3));
-    assert_eq!(signed_by(&server.seen()[2]), Some("NEW"));
+    assert_eq!(source.read_all().unwrap(), b"x");
+    assert_eq!(fakes.asked().len(), 4);
+    assert_eq!(signed_by(server.seen().last().unwrap()), Some("NEW"));
+    // An endpoint that fails when it is asked for others: its failure, once.
+    server.faults("/bucket/key", [code(400, "ExpiredToken")]);
+    fakes.answer(|_| status(403));
+    let sent = server.seen().len();
+    fakes.at(90);
+    for _ in 0..10 {
+        let error = source.read_all().unwrap_err().to_string();
+        assert!(error.contains("it answered 403"), "{error}");
+    }
+    assert_eq!((fakes.asked().len(), server.seen().len()), (5, sent + 1));
+}
+
+/// A bucket that refuses the credentials does not keep those that take them
+/// from being read (IO-19).
+#[test]
+fn a_bucket_that_refuses_the_credentials_stops_no_other() {
+    let server = TestServer::start();
+    let fakes = Fakes::new();
+    fakes.answer(|_| ok(json("SAME", None)));
+    let sources = sources(&fakes, &server, &[CONTAINER]);
+    server.put("/good/key", b"x".to_vec());
+    server.faults(
+        "/bad/key",
+        std::iter::repeat_n(code(400, "InvalidToken"), 11),
+    );
+    for at in 0..10 {
+        fakes.at(at);
+        let error = open(&sources, "s3://bad/key").read_all().unwrap_err();
+        assert!(error.to_string().contains("(InvalidToken)"), "{error}");
+        assert_eq!(open(&sources, "s3://good/key").read_all().unwrap(), b"x");
+    }
+    assert_eq!(fakes.asked().len(), 2);
+}
+
+/// The region that a bucket reports is given only when it is written as
+/// those of AWS are: a server may send back a key.
+#[test]
+fn a_reported_region_that_is_no_name_of_one_is_not_given() {
+    let server = TestServer::start();
+    server.put("/bucket/key", b"x".to_vec());
+    server.faults(
+        "/bucket/key",
+        [Fault::Refuse {
+            status: 400,
+            headers: vec![("x-amz-bucket-region".to_string(), "AKIAQZXJ".to_string())],
+            body: String::new(),
+        }],
+    );
+    let sources = sources(&Fakes::new(), &server, &KEYS);
+    let source = open(&sources, "s3://bucket/key");
+    assert_eq!(source.read_all().unwrap(), b"x");
+    let authorization = server.seen()[1]
+        .header("authorization")
+        .unwrap()
+        .to_string();
+    assert!(authorization.contains("/AKIAQZXJ/"), "it was followed");
+    assert_eq!(sources.reported_region(source.location()), None);
 }
 
 /// Of the body of a refusal, 64 KiB are read and no more, whatever its size.

@@ -628,7 +628,7 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   (`Content-Range`), never from a separate request. A later answer that gives
   another length is a final error: the object changed while it was read. So is
   an answer to a range that gives no length, and fewer bytes than the range has
-  within the length that is known: a read never comes back short in silence. An
+  within the length that is known: no range comes back short in silence. An
   answer whose end only the end of the connection marks gives no length
   (IO-15). Local files, HTTP objects and S3 objects are byte sources. Readers
   never assume a file system.
@@ -1061,17 +1061,18 @@ proxy; and URLs with their query string at the trace level of its logs
   failure the next attempt is made 30 s later, and the failure is an error
   once the credentials have expired. Credentials that an endpoint gives after
   they have expired are an error too. When S3 refuses the credentials of a
-  request (`ExpiredToken`, `InvalidToken`, `TokenRefreshRequired`), those of an
-  endpoint are dropped if they are still the ones at hand, and the request is
-  signed again, once, with those that the endpoint gives then; an endpoint that
-  was asked within 30 s has no others, nor have the environment and the shared
-  files, and the read fails. Until the 30 s are over, every other read that
-  needs the credentials of the endpoint fails too, with an error that says that
-  S3 refused them, and sends nothing: an endpoint that keeps giving what S3
-  refuses is not asked once for each read. When the clock of the machine is
-  more than 15 minutes off, S3 refuses every signature, and the message says
-  that it is the clock. What an endpoint sends is read up to
-  64 KiB, and a shared file up to 1 MiB; a file that is not a regular one,
+  request (`ExpiredToken`, `InvalidToken`, `InvalidTokenId`,
+  `TokenRefreshRequired`), their endpoint is asked for others if they are still
+  the ones at hand, also when it gave them a moment ago, and the request is
+  signed again, once, with what it gives. However many requests S3 refuses, it
+  is asked for that reason once in 30 s. Until these are over, the credentials
+  it gave last are used on: the read that S3 refuses fails, with what S3 said,
+  and one of a bucket that takes them does not. When the endpoint fails instead
+  of giving any, its failure is the error of every read for the 30 s. The
+  environment and the shared files have no others, and the read fails. When the
+  clock of the machine is more than 15 minutes off, S3 refuses every signature,
+  and the message says that it is the clock. What an endpoint sends is read up
+  to 64 KiB, and a shared file up to 1 MiB; a file that is not a regular one,
   which could make a read wait, is not read, but for the null device.
 
   No message shows what a variable, a shared file or an endpoint holds, the

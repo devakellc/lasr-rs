@@ -96,8 +96,10 @@ struct State {
     /// When a source was last asked, and why that failed if it did.
     asked: Option<SystemTime>,
     fault: Option<Fault>,
-    /// Whether S3 refused the credentials at hand: they are not used again.
+    /// Whether S3 refused the credentials at hand for some request.
     refused: bool,
+    /// Whether a source was last asked because of such a refusal.
+    for_refusal: bool,
 }
 
 /// What the chain found.
@@ -118,32 +120,6 @@ enum Source {
     /// The EC2 metadata service at this base, such as
     /// `http://169.254.169.254`.
     Metadata(String),
-}
-
-impl Source {
-    /// What messages call it.
-    fn place(&self) -> &'static str {
-        match self {
-            Self::Container(_) => CONTAINER,
-            Self::Metadata(_) => METADATA,
-        }
-    }
-
-    /// S3 refused the credentials that it gave.
-    fn gave_refused(&self) -> Fault {
-        let cause = format!(
-            "S3 refused the credentials it gave, as expired or withdrawn; it is asked for others \
-             {} s after it was asked last",
-            RETRY_AFTER.as_secs()
-        );
-        Fault::endpoint(
-            self.place(),
-            EndpointFailure {
-                transient: true,
-                cause,
-            },
-        )
-    }
 }
 
 /// What to do for a thread that needs credentials now.
@@ -196,8 +172,7 @@ impl CredentialChain {
     /// expire within [`RENEW_BEFORE`]; when that fails, those at hand are
     /// used until they expire, and an attempt is made again every
     /// [`RETRY_AFTER`]. The errors: a setup that is not supported (IO-20),
-    /// one that cannot be used, an endpoint that gives no credentials, and one
-    /// that gave some within [`RETRY_AFTER`] which S3 refused.
+    /// one that cannot be used, and an endpoint that gives no credentials.
     pub fn credentials(&self) -> Result<Option<Arc<Credentials>>, Error> {
         let _asking = match self.next_step() {
             Step::Use(credentials) => return Ok(credentials),
@@ -218,7 +193,10 @@ impl CredentialChain {
             Step::Fail(fault) => return Err(fault.into()),
             Step::Ask { meanwhile } => meanwhile,
         };
-        let known = self.state().found.clone();
+        let (known, for_refusal) = {
+            let state = self.state();
+            (state.found.clone(), state.refused)
+        };
         // `asking` is held and `state` is not: other threads look at it.
         let outcome = match &known {
             Some(Found::Renewed(source, _)) => self
@@ -229,6 +207,7 @@ impl CredentialChain {
         let now = (self.outside.clock)();
         let mut state = self.state();
         state.asked = Some(now);
+        state.for_refusal = for_refusal;
         match outcome {
             Ok(found) => {
                 state.fault = None;
@@ -252,19 +231,21 @@ impl CredentialChain {
     /// withdrawn. Returns whether [`CredentialChain::credentials`] may give
     /// others now, so that the request is worth signing again.
     ///
-    /// Credentials of an endpoint are dropped when the chain still has them,
-    /// and asked for again with the next request; when another thread has
-    /// renewed them since, the newer ones stay. Those that an endpoint gave
-    /// within [`RETRY_AFTER`] are not asked for again before that time is over,
-    /// and until then it is an error to ask for any; those of
-    /// the environment and the shared files stay for the run: there are no
-    /// others.
+    /// Credentials of an endpoint are asked for again with the next request
+    /// when the chain still has them; when another thread has renewed them
+    /// since, the newer ones stay. An endpoint that was asked for that reason
+    /// within [`RETRY_AFTER`] is not asked again: however many requests S3
+    /// refuses, it gets one request in that time. Until then the credentials
+    /// it gave are used on, since one bucket may refuse what another takes.
+    /// Those of the environment and the shared files stay for the run: there
+    /// are no others.
     pub fn refused(&self, credentials: &Arc<Credentials>) -> bool {
         let now = (self.outside.clock)();
         let mut state = self.state();
         match &state.found {
             Some(Found::Renewed(_, current)) if Arc::ptr_eq(current, credentials) => {
-                let again = !state.just_asked(now);
+                let failed = state.just_asked(now) && state.fault.is_some();
+                let again = !failed && !state.held(now);
                 state.refused = true;
                 again
             }
@@ -566,6 +547,13 @@ impl State {
             .is_some_and(|since| since < RETRY_AFTER)
     }
 
+    /// Whether the endpoint of credentials that S3 refused is not asked for
+    /// others now: it was, for a refusal, within [`RETRY_AFTER`], and gave
+    /// those at hand.
+    fn held(&self, now: SystemTime) -> bool {
+        self.just_asked(now) && self.for_refusal && self.fault.is_none()
+    }
+
     /// What a thread that needs credentials at `now` does.
     fn step(&self, now: SystemTime) -> Step {
         let just_asked = self.just_asked(now);
@@ -577,14 +565,13 @@ impl State {
                     None => Step::Ask { meanwhile: None },
                 };
             }
-            // Those that S3 refused are as good as expired. An endpoint asked
-            // just now has no others yet, whichever read needs them: many
-            // reads would each send it a request otherwise.
-            Some(Found::Renewed(source, _)) if self.refused => {
-                return if just_asked {
-                    Step::Fail(failed().unwrap_or_else(|| source.gave_refused()))
-                } else {
-                    Step::Ask { meanwhile: None }
+            // Those that S3 refused are as good as expired, until their
+            // endpoint was asked for others and has none: then they are used
+            // on, since another bucket may take them.
+            Some(Found::Renewed(..)) if self.refused && !self.held(now) => {
+                return match failed() {
+                    Some(fault) => Step::Fail(fault),
+                    None => Step::Ask { meanwhile: None },
                 };
             }
             Some(Found::Renewed(_, credentials)) => match credentials.expires() {

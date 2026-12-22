@@ -95,10 +95,16 @@ pub fn report(sources: &ByteSources, text: &str, limit: u64) -> Report {
     report.failed = error.is_some();
     report.errors.extend(error.map(|e| format!("error: {e}")));
     if let Ok(location @ Location::S3 { .. }) = &location {
-        report.lines.push(match sources.reported_region(location) {
-            Some(region) => format!("region    {region}, reported by the bucket"),
-            None => "region    not reported by the bucket".to_string(),
-        });
+        match sources.reported_region(location) {
+            Some(region) => report
+                .lines
+                .push(format!("region    {region}, reported by the bucket")),
+            // The error of a read that failed may name one that was reported.
+            None if report.failed => {}
+            None => report
+                .lines
+                .push("region    not reported by the bucket".to_string()),
+        }
     }
     let total = sources.counts().total;
     report.lines.extend([
