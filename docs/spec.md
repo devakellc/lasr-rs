@@ -102,6 +102,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D37 | LAS versions other than 1.0 to 1.5 | Refused, with a message that names the version, as LAS 1.5 is (IO-22). lasR warns and reads (V70). Answers OQ-35 with option (b) | User, 2026-12-22 |
 | D38 | Extra-bytes descriptors in an ordinary and an extended record | Those of the variable-length records; those of extended records only when no variable-length record holds a whole descriptor, so that a file whose descriptors are in variable-length records costs no request for its extended records when it is opened (DM-3, IO-33). LASlib lets those of an extended record replace the others, and lasR shows its attribute (V71) | User, 2026-12-22 |
 | D39 | Extra-bytes attributes that read as 0 | At most 16 typed attributes that the point records do not hold whole read as 0 (IO-24), so that the memory a read allocates stays bounded by what the file holds: 16 attributes of at most 8 bytes add at most 128 bytes a point. Without a limit, a file of 22 MB whose descriptors declared 13,640 such attributes made one read ask for 109 GB; the files of lasR issue 117 have one or two. Beyond 16 they are dropped, with one warning that names those read as 0 and counts those dropped. lasR has no such limit and keeps them all (V72) | User, 2026-12-22 |
+| D40 | Rule of the limit of requests in flight | Rule E of OQ-37 (IO-6): the limit is capped at the rate measured in an interval in which requests waited, over twice the minimum rate of D33; it grows by probing, a raise by half being kept only when the bytes of the next interval in which requests waited rose by 10 %, else taken back and followed by a pause of five such intervals; an interval without demand is no baseline; and it is halved at most once in an interval. It replaces the rule of draft 1 (A), which after one wave of throttling answers stayed at 1 for the rest of the run, went to the ceiling on bursts whatever the link, and let 34 to 40 of 40 reads fail on slow links whose rate varies. What the choice rests on, as the owner was told: a comparison by its author, in a simulation of a link (a fluid model, not a measurement) on 15 cases, and two probes on the real scheduler at settings ten times faster than the defaults; its tables were printed again and match its summary; the independent reviewer had not checked the comparison yet; the constants still need a real server in phase 2b. The simpler alternative offered was D (the same cap, growth by half in each interval in which requests waited and nothing failed, one halving in an interval). Left to P2b-4, with OQ-6: the margin of the cap (twice the minimum rate), the pause after a probe that brought nothing, the hold of 5 s, whether one halving in an interval is enough against a real server's throttling, whether the gain of a probe shows through the variation of a real link, and how S3 and others answer 64 connections. Building it raised OQ-38, which the comparison did not show. Answers OQ-37 with option (e) | User, 2026-12-22 |
 
 ## 2. Terms
 
@@ -636,43 +637,68 @@ of tiles, 487 of the 1,592 tiles having more than one request
 (`docs/benchmarks.md`).
 
 - **IO-6.** The number of requests in flight is limited globally, not per
-  reader. The limit adapts. It starts at 8. At the end of every interval (a
-  setting, default 1 s) the bytes received during that interval are compared
-  with those of the interval before: when they grew by 10 % or more, the
-  limit becomes `ceil(1.5 × limit)`, up to a ceiling of 64. On a throttling
-  answer (HTTP 429 or 503), a timeout or a reset connection, the limit
-  becomes `max(1, floor(limit / 2))` and does not grow for the next 5 s. The
-  start value, the interval, the ceiling, the growth threshold and factor
-  and the hold are settings. The bytes are those of the bodies of answers,
-  counted as each read of a body returns (IO-13), whatever their host and
-  kind; the interval before the first received nothing, so that the first
-  intervals of a run grow the limit, usually twice (8, 12, 18), the first
-  holding the wait for the first headers. Each throttling answer, timeout
-  or lost connection halves the limit, also when they come from requests
-  sent together, so that such a wave takes the limit to 1; a connection
-  that cannot be opened and the other transient statuses of IO-9 do not
-  halve it. The limit grows whether or not requests wait for a place. Each
-  time something changes (a request queued or ended, an interval or a
-  back-off over), every request that the limit lets start is started at
-  once, in the order of need, which is the order in which the requests
-  were queued; the end of an interval is an event of its own while
-  requests wait for a place under a limit that can still grow. As
-  specified, the rule has three flaws that P1-5 showed, in a simulation
-  and on the scheduler itself, and that OQ-37 asks about: on a steady
-  server the bytes of an interval do not grow once the limit stops, so a
-  wave of throttling answers leaves the limit at 1 for the rest of the run;
-  an interval without bytes followed by one with bytes grows the limit
-  whatever the link, so that bursts of reads with idle gaps ratchet it to
-  the ceiling; and on a link slower than the ceiling times the minimum rate
-  of IO-8 (64 KiB/s), whose rate varies by 10 % from one interval to the
-  next, the limit is back at the ceiling within half a minute of each
-  halving and every request can run out of retries. Phase 0 measured one
-  host and one dataset: the rate was proportional to the number of
-  connections up to 32 and grew 1.69 times from 32 to 64, without a
-  throttling answer; by arithmetic on the measured request time, not by
-  measurement, a limit growing by one per step would
-  have reached 32 only when the benchmark query was nearly fetched. P2b-4
-  confirms these defaults on a second host that the owner names (OQ-6).
+  reader, and the limit adapts (D40). It starts at 8 and stays between 1 and a
+  ceiling of 64. The run is cut into intervals of 1 s that follow each other
+  from its start. For each interval the scheduler knows the bytes of the
+  bodies of answers received in it, counted as each read of a body returns
+  (IO-13), whatever their host and kind, and whether requests waited in it, at
+  any moment, for a place under the limit; a request held back by the bytes
+  that readers have not taken (IO-14) does not wait for a place. The limit
+  moves in three ways, and in no other:
+  - **The cap.** At the end of an interval in which requests waited, the limit
+    becomes at most the bytes of the interval divided by what one request
+    receives in it at twice the minimum rate of IO-8 (2 KiB in 1 s with the
+    defaults), rounded down, and at least 1, so that at the rate measured each
+    request keeps twice the rate under which its body would be cut. The cap
+    also applies in a hold and in a pause. Without a minimum rate there is
+    none.
+  - **The probe.** At the end of an interval in which requests waited, in
+    which nothing halved the limit and which ends 5 s or more after the last
+    failure that halves or holds it, the limit is raised to `ceil(1.5 ×
+    limit)`, the cap and the ceiling permitting. At the end of the next
+    interval in which requests waited, the raise is kept if its bytes are at
+    least 10 % more than those of the interval before the raise, and the limit
+    is raised again at once; if not, the limit goes back to what it was before
+    the raise, and five more intervals in which requests waited pass before
+    the next one. A failure that halves or holds the limit forgets the raise
+    on trial and the pause.
+  - **The halving.** On a throttling answer (HTTP 429 or 503), a timeout or a
+    lost connection, the limit becomes `max(1, floor(limit / 2))`, at most
+    once in an interval, since the answers of requests sent together tell one
+    state of the server. Each such failure, also one that does not halve the
+    limit, holds it: no raise for 5 s from then. A connection that cannot be
+    opened and the other transient statuses of IO-9 do neither.
+
+  An interval in which no request waited changes nothing and is no baseline,
+  neither for a raise nor for a pause: idle time and a demand smaller than the
+  limit say nothing about the link. A limit that falls stops no request in
+  flight; none starts until fewer than the limit are. Each of these numbers is
+  a setting (`SchedulerSettings`): the start, `initial_limit` (8); `ceiling`
+  (64); `interval` (1 s; with 0 nothing is measured, the limit is never raised
+  or capped, and every failure halves it); the threshold,
+  `growth_threshold_percent` (10); the raise, `growth_percent` (150); the
+  pause, `probe_pause` (5 intervals); the margin of the cap,
+  `rate_margin_percent` (200, of the setting `min_body_rate`; 0: no cap); and
+  the hold, `hold_after_halving` (5 s). That the halving is by half, once in
+  an interval, is not.
+
+  Each time something changes (a request queued or ended, an interval or a
+  back-off over), every request that the limit lets start is started at once,
+  in the order of need, which is the order in which the requests were queued.
+  The end of an interval in which requests waited is an event of its own, also
+  at the ceiling and when every place is taken, so that the cap follows a link
+  that slows while no request ends.
+
+  The cap takes the bytes of an interval for what the link can carry, which
+  they are not when the requests are small or the interval was spent waiting
+  for headers: the limit then falls, to 1 at worst, with no body in danger
+  (OQ-38). Phase 0 measured one host and one dataset: the rate was
+  proportional to the number of connections up to 32 and grew 1.69 times from
+  32 to 64, without a throttling answer; by arithmetic on the measured request
+  time, not by measurement, a limit growing by one per step would have reached
+  32 only when the benchmark query was nearly fetched. P2b-4 confirms these
+  defaults on a second host that the owner names (OQ-6), with the questions
+  that D40 leaves to it.
 - **IO-7.** Connections are kept open and reused. The pool of idle
   connections per host is at least as large as the ceiling of IO-6: it is
   the ceiling, per host and in all.
@@ -2346,7 +2372,7 @@ they stay cheap:
 | OQ-3 | Embed an EPSG table (code to WKT) so that `set_crs` with a code can feed COPC and LAS 1.4 writers. The `crs-definitions` crate (CC0) has about 6,000 horizontal definitions and no vertical ones. Answered on 2026-12-12 (D19): the table is embedded in phase 1 (DM-40, P1-1) | Answered |
 | OQ-4 | FlatGeobuf: the `flatgeobuf` crate and its dependencies, or a writer of our own without spatial index | Phase 5 |
 | OQ-5 | LAS 1.5 (approved in August 2025: a 393-byte header, formats 6 to 10 only, a new LAZ item version that `laz` supports): read it, and from when? Answered on 2026-12-12: refused in version 1 (D14) | Answered |
-| OQ-6 | Defaults of the I/O scheduler (IO-6, IO-10, IO-12, IO-14). Phase 0 measured one host and one dataset (`docs/benchmarks.md`): IO-6 now proposes a ceiling of 64 and growth by half; the limits of IO-12 and IO-14 were never approached (peaks of 26 MB kept, computed from the hierarchy for chunks in row order, and 6 MB waiting, measured), and a model of a wider query needs about 100 MB kept (computed); nothing was learned about IO-10 or about halving after throttling, which never occurred. P1-5 builds IO-6 and IO-10 with these values as settings and tests the halving against the local server throttling; P2a-4 checks IO-12 on the recorded replay (QR-4); P2b-4 runs the remote benchmark at default settings on a second host that the owner names, and confirms or changes the defaults | Phase 2b (P2b-4) |
+| OQ-6 | Defaults of the I/O scheduler (IO-6, IO-10, IO-12, IO-14). Phase 0 measured one host and one dataset (`docs/benchmarks.md`): IO-6 now proposes a ceiling of 64 and growth by half; the limits of IO-12 and IO-14 were never approached (peaks of 26 MB kept, computed from the hierarchy for chunks in row order, and 6 MB waiting, measured), and a model of a wider query needs about 100 MB kept (computed); nothing was learned about IO-10 or about halving after throttling, which never occurred. P1-5 builds IO-6 and IO-10 with these values as settings and tests the halving against the local server throttling; P2a-4 checks IO-12 on the recorded replay (QR-4); P2b-4 runs the remote benchmark at default settings on a second host that the owner names, and confirms or changes the defaults. D40 replaced the rule of IO-6 on a simulation, and leaves to that run: the margin of the cap, the pause after a probe that brought nothing, the hold, whether one halving in an interval is enough against real throttling, whether the gain of a probe shows through real variation, and how S3 and others answer 64 connections | Phase 2b (P2b-4) |
 | OQ-7 | The split target of EN-12 and the constants of the memory estimates. lasR's best result on a 58-million-point query was about 36 chunks, for a pipeline without buffer | Phase 2 |
 | OQ-8 | Triangulation: a port of lasR's patched delaunator and of its incremental code, or the `spade` crate for both | Phase 3 |
 | OQ-9 | Edge-strip cache so each plain file is decoded once per run (5.9): worth its complexity? | Phase 3 |
@@ -2377,7 +2403,8 @@ they stay cheap:
 | OQ-34 | A point record length shorter than the point format needs. LASlib warns ("point size 27 too small by 1 bytes for point type 1. assuming point_size of 28") and reads records of the size of the format: every point after the first is read from the wrong bytes, and a file of format 1 whose records are 20 bytes long fails after 71 of its 100 points ("end-of-file"), both run in the reference image. Options: (a) as lasR; (b) as built in P1-2: an error that names the length and the format. Recommendation: (b). Answered on 2026-12-22 (D36): neither: when the size of the point data is the count times the format's length, only the field is wrong (lasR then reads every point right) and the records are read at that length; otherwise an error. With V69 | Answered |
 | OQ-35 | LAS versions other than 1.0 to 1.5. LASlib warns ("unknown version 1.6 (allowed 1.0-1.5)") and reads: a file marked 1.6 as LAS 1.5, so that a header of 375 bytes is refused ("header_size should at least be 393") and one of 393 read; a file marked 2.0 with a header of 227 bytes as LAS 1.0 to 1.2, all its points read. Options: (a) as LASlib; (b) as built in P1-2: refused as LAS 1.5 is (IO-22), with a message that names the version, and so is a major version other than 1. Recommendation: (b): no such version exists, and D14 refuses 1.5. Answered on 2026-12-22 (D37): (b), with V70 | Answered |
 | OQ-36 | Extra-bytes attributes named as an alias of appendix A. D34 reserves the canonical names of DM-2, compared exactly, so an extra-bytes attribute may be named `z`, `intensity`, `class`, `Red`, `nir` or `x`, and is read under that name. lasR reads it too, but in conditions and metrics the alias wins: an extra byte `z` of 7 gives a `z_max` of 119.709, which is Z. Its `add_attribute` refuses such names as reserved words, and `flags` and `ScanAngleRank` break or hide in its callback (run in the reference image by the reviewer of P1-2). With DM-5, which accepts the aliases in conditions and metrics, such an attribute cannot be reached there; stage parameters, which take the exact name, reach it. Options: (a) reserve the aliases too, as D34 reserves the canonical names: the attribute is carried as opaque bytes under `extrabytes_<k>`, kept but unreadable; (b) as lasR: the attribute is read and reachable by its exact name in stage parameters only, an alias in a condition or a metric naming the canonical attribute, with one warning per run and attribute when a schema holds an attribute named as an alias; (c) as (a), but carried as a typed attribute under `extrabytes_<k>`, so that its values stay reachable under that name. Recommendation: (c): no alias becomes ambiguous, and the values stay readable; the warning of D34 says where they went | Phase 2a (P2a-2, which builds the aliases) |
-| OQ-37 | The rule of the limit of IO-6. P1-5 built it as specified and found three flaws, in a simulation that drives the rules of the scheduler and the minimum rate of IO-8 (D33) with the defaults in virtual time (`crates/lasr-io/src/scheduler/sim.rs`, a fluid model, not a measurement; its tables are printed by the ignored test `tables`), and on the scheduler itself at settings ten times faster: (1) on a steady server the bytes of an interval no longer grow once the limit stops, so one wave of throttling answers, which halves it once per answer, leaves it at 1 for the rest of the run (1,200 reads of a server answering in 20 ms: 120 s, against 1.9 s at a fixed 64; on the scheduler at scaled settings, 2.8 s, against 0.7 s with candidates D and E below); a server that throttles above 20 requests in flight leaves it at 1 too (263 s instead of 15 s at a fixed 24); (2) an interval without bytes is a baseline, so bursts of 40 reads 2 s apart ratchet it to 64 whatever the link; (3) a run completes on a steady slow link only while the bytes of an interval vary by less than the threshold: at 4 or 16 KiB/s varying by 10 % or 30 % from one second to the next, 34 to 40 of 40 reads of 200 KiB run out of retries, the limit climbing back to the ceiling within 30 s of each halving and the minimum rate cutting every body once a minute. Candidates, compared on 15 cases (fast links, a link limited in total, throttling, bursts, slow links steady and varying, a link that falls from fast to slow): (A) IO-6 as specified; (B) a cap of the limit at the rate measured in an interval in which requests waited, over twice the minimum rate, and growth by probing: when requests waited, raise by half and keep the raise only if the bytes of the next interval rose by the threshold, else step back and pause five intervals, intervals without demand being no baseline; (C) the same cap, and growth by half each interval in which requests waited and nothing failed; (D) C with at most one halving per interval, since the answers of requests sent together tell one state of the server, as TCP takes one decrease per round trip; (E) B with the halving of D. B to E complete every read of every case; A fails 34 to 40 of 40 on the slow varying links. They are within 1.11 of the best fixed limit everywhere but after throttling, where D and E end sooner: 1.46 against a server throttling above 20, with 20 throttling answers in 3,000 requests, against 4.06 and 35 for B and C; after one wave, on a job of 2 s at best, 6 times the best for D and E and 7 times for B and C, the hold of 5 s costing most. E opens no more requests than bring bytes (27 on a link limited to 10 MB/s, where C and D open 64; 8 to 12 for bursts, where D opens 41), at up to 8 % more time where more requests would have helped. Options: (a) keep A and say what it does; (b) to (e) as above. Recommendation: (e), B with one halving per interval: every read completes, throttling is recovered from quickly, and no more connections are opened than bring bytes, which a ceiling that is a politeness limit (OQ-6) asks for; (d) if the owner prefers the simpler rule. What only a real second host can settle (P2b-4, OQ-6): the margin of the cap (twice the minimum rate), the pause after a probe that brought nothing, the hold, whether one halving per interval is enough against a real server's throttling, whether a probe's gain is visible through real variation, and how S3 and others answer 64 connections | Phase 2b (P2b-4); the owner may answer before |
+| OQ-37 | The rule of the limit of IO-6, as first specified. P1-5 built it and found three flaws, in a simulation that drives the rules of the scheduler and the minimum rate of IO-8 (D33) with the defaults in virtual time (`crates/lasr-io/src/scheduler/sim.rs`, a fluid model, not a measurement; its tables are printed by the ignored test `tables`, with the rules not chosen kept in `candidates.rs`), and on the scheduler itself at settings ten times faster: (1) on a steady server the bytes of an interval no longer grow once the limit stops, so one wave of throttling answers, which halves it once per answer, leaves it at 1 for the rest of the run (1,200 reads of a server answering in 20 ms: 120 s, against 1.9 s at a fixed 64; on the scheduler at scaled settings, 2.8 s, against 0.7 s with candidates D and E below); a server that throttles above 20 requests in flight leaves it at 1 too (263 s instead of 15 s at a fixed 24); (2) an interval without bytes is a baseline, so bursts of 40 reads 2 s apart ratchet it to 64 whatever the link; (3) a run completes on a steady slow link only while the bytes of an interval vary by less than the threshold: at 4 or 16 KiB/s varying by 10 % or 30 % from one second to the next, 34 to 40 of 40 reads of 200 KiB run out of retries, the limit climbing back to the ceiling within 30 s of each halving and the minimum rate cutting every body once a minute. Candidates, compared on 15 cases (fast links, a link limited in total, throttling, bursts, slow links steady and varying, a link that falls from fast to slow): (A) IO-6 as first specified: the limit grows by half at the end of each interval whose bytes grew by 10 % over those of the interval before, whether or not requests waited, and each throttling answer, timeout or lost connection halves it and holds it for 5 s; (B) a cap of the limit at the rate measured in an interval in which requests waited, over twice the minimum rate, and growth by probing: when requests waited, raise by half and keep the raise only if the bytes of the next interval rose by the threshold, else step back and pause five intervals, intervals without demand being no baseline; (C) the same cap, and growth by half each interval in which requests waited and nothing failed; (D) C with at most one halving per interval, since the answers of requests sent together tell one state of the server, as TCP takes one decrease per round trip; (E) B with the halving of D. B to E complete every read of every case; A fails 34 to 40 of 40 on the slow varying links. They are within 1.11 of the best fixed limit everywhere but after throttling, where D and E end sooner: 1.46 against a server throttling above 20, with 20 throttling answers in 3,000 requests, against 4.06 and 35 for B and C; after one wave, on a job of 2 s at best, 6 times the best for D and E and 7 times for B and C, the hold of 5 s costing most. E opens no more requests than bring bytes (27 on a link limited to 10 MB/s, where C and D open 64; 8 to 12 for bursts, where D opens 41), at up to 8 % more time where more requests would have helped. Options: (a) keep A and say what it does; (b) to (e) as above. Recommendation: (e), B with one halving per interval: every read completes, throttling is recovered from quickly, and no more connections are opened than bring bytes, which a ceiling that is a politeness limit (OQ-6) asks for; (d) if the owner prefers the simpler rule. What only a real second host can settle (P2b-4, OQ-6): the margin of the cap (twice the minimum rate), the pause after a probe that brought nothing, the hold, whether one halving per interval is enough against a real server's throttling, whether a probe's gain is visible through real variation, and how S3 and others answer 64 connections Answered on 2026-12-22 (D40): (e); IO-6 states the rule as built, and what only a real second host can settle stays with P2b-4 under OQ-6 | Answered |
+| OQ-38 | The cap of IO-6 where the bytes of an interval do not show what the link can carry. Building rule E (D40) showed what its comparison (OQ-37) could not, whose cases handed reads over at the start of an interval, read 10 KB or more at a time and had their headers within 0.3 s. The cap divides the bytes of an interval in which requests waited by twice the minimum rate, whatever kept them low: (1) many small reads: 8 requests in flight of 375 bytes, the header of a LAS file, 0.28 s away bring some 10 KB/s, which caps the limit at 4 or 5, fewer requests bring less, and so on down to 1, where it stays for as long as the reads are small: 2,000 such reads take 691 s, against 11 s at a fixed 64 and 14.5 s with the first rule (A); at 0.1 s away, 19 s against 5 s; (2) a server whose headers take longer than an interval: an interval that receives nothing caps at 1, and 1,000 tiles of 250 KB, 1.5 s to the first byte, take 1,588 s against 30 s, and 36 s with A; (3) reads handed over near the end of an interval: what is left of it brings nothing, the limit falls from 8 to 1 at once, and 1,000 tiles take 25 s against 11 s. No body is in danger in any of these, and every read completes; candidate D has the same cap and the same fault. Simulated as for OQ-37 (`where_the_cap_misjudges`, and the last cases of `tables`), not measured. Options: (a) keep IO-6 as chosen and as built; (b) candidate F: an interval caps the limit only when the body of a request flowed through the whole of it, the only bodies the minimum rate can cut: 14.5 s, 8 s, 39 s and 14 s in the cases above, and on the 15 cases of OQ-37 every read completes, in the same time to 0.1 %, with 12 bodies cut instead of 8 of 40 on the links of 4 KiB/s; the scheduler must then know when each body starts, which the client can tell it; (c) no cap in an interval that receives nothing: a smaller change, which gives 39 s and 14 s in the second and third cases and leaves the 15 cases of OQ-37 as they are, but not the small reads, 691 s still. Recommendation: (b): it caps exactly where the minimum rate can cut a body, and keeps what E was chosen for. Built as (a) until the owner answers: the rule chosen, slow in these cases but safe | Before P2a-4 reads remote catalogs; the owner may answer now |
 
 ## 15. References
 
@@ -2895,3 +2922,23 @@ no backpressure, and three flaws of the rule of IO-6. The changes:
 - OQ-37 now holds the comparison of five rules for IO-6 and recommends B
   with one halving per interval; IO-6 is not changed until the owner
   answers.
+
+The second round on pull request 12 found why one test hung on Windows and
+built the rule the owner chose for IO-6. The changes:
+
+- IO-6 is rewritten as rule E of OQ-37 (D40), with its constants and which
+  of them are settings; two are new, the pause and the margin of the cap.
+  OQ-37 is answered; OQ-6 names what only a real second host can settle.
+- Building the rule showed three things that its simulation, which looks at
+  the limit at every step, could not. The scheduler did not wake at the end
+  of an interval when the limit was at the ceiling, nor could it when every
+  worker held a request, so that a link that slows would have been capped
+  only at the next event, up to a minute later: it now wakes at the end of
+  every interval in which requests waited, one worker more than the ceiling
+  watching the clock. A request held back by IO-14 counted as waiting for a
+  place. And the cap takes few bytes for a slow link: OQ-38.
+- The test on Windows did not hang: every request took 0.2 s there. Idle
+  workers of the scheduler woke each other without end while anything was
+  due later, and kept the lock from the worker that ended a request. A fault
+  of the scheduler on every system, no rule of this specification: on Linux
+  it cost processor time only.
