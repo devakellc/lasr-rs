@@ -356,8 +356,7 @@ def damaged(small: bytes, two_pages: bytes) -> dict:
         # of the entry of another empty place takes its room.
         "parent-left-out": patched((empty[0], "<iiii", 3, 7, 7, 7)),
         # The same of a node in the root page, for a query of the south-west,
-        # which needs no other page: nothing it loads shows that one is
-        # missing.
+        # which needs no other page.
         "node-left-out-of-a-page": bytes(without),
         # The page of 1-1-1-1 lists a node of the west under it.
         "foreign-node": patched((foreign[0], "<iiii", 2, 0, 3, 0)),
