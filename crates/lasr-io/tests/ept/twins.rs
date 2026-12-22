@@ -1,0 +1,476 @@
+//! EPT datasets against the same points stored otherwise.
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use lasr_core::cloud::PointCloud;
+use lasr_core::grid::BoundingBox;
+use lasr_io::ept::{EptDataset, EptKey, EptQuery, MissingUnits};
+use lasr_io::las::{LasFile, Selection};
+use lasr_io::{Error, LocalFile, WarningKind};
+
+use super::{
+    Copy, MULTI, Row, SYNTHETIC, dataset, golden, key, keys, open, places, read, read_all, rows,
+    sources,
+};
+
+fn file(path: PathBuf) -> LasFile {
+    LasFile::open(Arc::new(LocalFile::open(path).unwrap())).unwrap()
+}
+
+fn whole(file: &LasFile) -> PointCloud {
+    file.read(0..file.point_count(), &file.select(&Selection::all()))
+        .unwrap()
+}
+
+/// The LAS twin of the synthetic dataset.
+fn twin() -> (LasFile, PointCloud) {
+    let twin = file(golden::path("tests/data/synthetic/pdrf6/dataset.las"));
+    let cloud = whole(&twin);
+    (twin, cloud)
+}
+
+/// The points of clouds that lie in a box, edges included.
+fn rows_in(clouds: &[PointCloud], b: &BoundingBox) -> Vec<Row> {
+    let mut found = Vec::new();
+    for cloud in clouds {
+        let [x, y, _] = cloud.schema().coordinates();
+        // Not sorted yet: the rows of one cloud, a point at a time, would be.
+        for row in rows([cloud]) {
+            let (px, py) = (x.coordinate(row.0[0]), y.coordinate(row.0[1]));
+            if px >= b.xmin() && px <= b.xmax() && py >= b.ymin() && py <= b.ymax() {
+                found.push(row);
+            }
+        }
+    }
+    found.sort_unstable();
+    found
+}
+
+#[test]
+fn the_synthetic_dataset_equals_its_las_twin() {
+    let ept = open(&dataset(SYNTHETIC));
+    let clouds = read_all(&ept);
+    let (file, cloud) = twin();
+    assert_eq!(rows(&clouds), rows([&cloud]));
+    assert_eq!(ept.schema(), file.schema());
+    let point_format = ept.probe().1.header().point_format();
+    assert_eq!(point_format.id(), 6);
+    // PDAL's count of the dataset, and of its bounds.
+    let manifest = golden::json(&golden::path("tests/data/synthetic/MANIFEST.json"));
+    let pdal = &manifest["files"]["pdrf6/ept/ept.json"]["pdal"];
+    let count: usize = clouds.iter().map(PointCloud::len).sum();
+    assert_eq!(pdal["count"], count);
+    let bounds = golden::bounds(&cloud).unwrap();
+    let of_pdal = pdal["bounds"].as_array().unwrap();
+    let of_pdal: Vec<f64> = of_pdal.iter().map(|b| b.as_f64().unwrap()).collect();
+    assert_eq!(of_pdal, bounds);
+    assert_eq!(ept.info().bounds(), bounds);
+    assert_eq!(keys(&[ept.probe().0]), ["0-0-0-0"]);
+}
+
+/// Boxes of every size and place: the tiles of the region give each point of
+/// the box that the whole dataset has, once, and no tile is read whose cube
+/// is away from it.
+#[test]
+fn a_region_loses_no_point() {
+    let sources = sources();
+    let mut seed = 0x2545_F491_4F6C_DD1Du64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    for (relative, rounds, whole) in [
+        (SYNTHETIC, 60, vec![twin().1]),
+        (MULTI, 12, read_all(&open(&dataset(MULTI)))),
+    ] {
+        let ept = open(&dataset(relative));
+        let cube = ept.info().cube();
+        let side = cube[3] - cube[0];
+        let mut fewer = 0;
+        for round in 0..rounds {
+            // Some boxes lie on the edges of cubes, some are a point.
+            let snap = |share: f64| match round % 3 {
+                0 => (share * 8.0).round() / 8.0,
+                _ => share,
+            };
+            let (x, y) = (snap(next()) * side, snap(next()) * side);
+            let size = if round % 5 == 1 {
+                0.0
+            } else {
+                next() * side / 3.0
+            };
+            let region = BoundingBox::new(
+                cube[0] + x,
+                cube[1] + y,
+                cube[0] + x + size,
+                cube[1] + y + size,
+            )
+            .unwrap();
+            let query = EptQuery {
+                region: Some(region),
+                depth: None,
+            };
+            let read = read(&ept, &sources, &query).unwrap();
+            fewer += usize::from(read.len() < whole.len().max(4));
+            for (node, _) in &read {
+                let c = node.key.cube(cube);
+                assert!(c[0] <= region.xmax() + 0.005 && c[3] >= region.xmin() - 0.005);
+                assert!(c[1] <= region.ymax() + 0.005 && c[4] >= region.ymin() - 0.005);
+            }
+            let clouds: Vec<_> = read.into_iter().map(|(_, cloud)| cloud).collect();
+            assert_eq!(rows_in(&clouds, &region), rows_in(&whole, &region));
+        }
+        assert!(fewer > rounds / 3, "{fewer}");
+    }
+}
+
+/// The nodes of a region whose edge is the edge of cubes: both sides.
+#[test]
+fn a_region_on_an_edge_takes_the_cubes_that_touch_it() {
+    let ept = open(&dataset(SYNTHETIC));
+    let nodes = |xmin: f64, xmax: f64| {
+        let region = BoundingBox::new(xmin, 4_400_000.0, xmax, 4_400_001.0).unwrap();
+        let query = EptQuery {
+            region: Some(region),
+            depth: Some(1),
+        };
+        keys(&ept.nodes(&sources(), &query).unwrap())
+    };
+    let both = ["0-0-0-0", "1-0-0-0", "1-1-0-0"];
+    assert_eq!(nodes(500_032.0, 500_040.0), both);
+    assert_eq!(nodes(500_000.0, 500_032.0), both);
+    assert_eq!(nodes(500_000.0, 500_031.99), ["0-0-0-0", "1-0-0-0"]);
+    // Within half a step of the scale, 0.005: a point may have been rounded
+    // across the edge after its writer chose its node.
+    assert_eq!(nodes(500_032.004, 500_040.0), both);
+    assert_eq!(nodes(500_032.006, 500_040.0), ["0-0-0-0", "1-1-0-0"]);
+}
+
+/// Nodes come by depth, then X, Y and Z as numbers, with the counts of the
+/// hierarchy.
+#[test]
+fn nodes_come_in_the_order_of_their_keys() {
+    let ept = open(&dataset(SYNTHETIC));
+    let nodes = ept.nodes(&sources(), &EptQuery::default()).unwrap();
+    assert_eq!(
+        keys(&nodes),
+        [
+            "0-0-0-0", "1-0-0-0", "1-1-0-0", "2-1-0-0", "2-1-0-1", "2-1-1-0", "2-1-1-1", "2-2-0-0",
+            "2-2-0-1", "2-2-1-0"
+        ]
+    );
+    let counts: Vec<u64> = nodes.iter().map(|n| n.points).collect();
+    assert_eq!(counts, [31, 71, 53, 639, 7, 847, 53, 706, 47, 548]);
+    assert!(key("2-0-0-0") < key("10-0-0-0"));
+}
+
+/// Every LAZ file of the tests, of every point format, with and without
+/// extra bytes and wave packets, from LAStools, PDAL and lasR, as the only
+/// tile of a dataset: the points, schema and CRS of the file.
+#[test]
+fn every_laz_file_reads_as_a_tile() {
+    let mut files: Vec<PathBuf> = Vec::new();
+    for dir in ["laszip", "laszip-chunk30", "laszip-variable", "pdal"] {
+        let dir = golden::path(&format!("tests/golden/laz/made/{dir}"));
+        let made = fs::read_dir(dir).unwrap().map(|e| e.unwrap().path());
+        files.extend(made.filter(|p| p.extension().is_some_and(|e| e == "laz")));
+    }
+    files.push(golden::path("tests/data/lasr/example.copc.laz"));
+    assert!(files.len() > 60, "{}", files.len());
+    let mut formats = std::collections::BTreeSet::new();
+    for path in files {
+        let name = path.display();
+        let file = file(path.clone());
+        let expected = whole(&file);
+        let page = format!(r#"{{"0-0-0-0":{}}}"#, expected.len());
+        let copy = Copy::made(
+            "every-laz",
+            &[("0-0-0-0", &page)],
+            &[("0-0-0-0", fs::read(&path).unwrap())],
+        );
+        let ept = open(&copy.location());
+        assert_eq!(ept.schema(), file.schema(), "{name}");
+        assert_eq!(ept.crs(), file.crs().unwrap().as_ref(), "{name}");
+        assert_eq!(rows(&read_all(&ept)), rows([&expected]), "{name}");
+        formats.insert(file.header().point_format().id());
+    }
+    assert_eq!(formats.len(), 11, "{formats:?}");
+}
+
+/// Sets the scale and offset of X of a LAS or LAZ file.
+fn rescale(bytes: &mut [u8], scale: f64, offset: f64) {
+    bytes[131..139].copy_from_slice(&scale.to_le_bytes());
+    bytes[155..163].copy_from_slice(&offset.to_le_bytes());
+}
+
+/// Tiles of other scales and offsets than the probe tile's are read into
+/// its, where lasR gives their stored integers the probe tile's scale (V124):
+/// moved by whole steps without a warning, else rounded, with one.
+#[test]
+fn tiles_of_other_scales_keep_their_coordinates() {
+    let tiles = ["2-1-0-0", "2-1-1-0", "2-2-0-0"];
+    for (scale, offset, warns) in [(0.01, 499_000.0, false), (0.003, 500_000.004, true)] {
+        let copy = Copy::new("scales", SYNTHETIC);
+        for tile in tiles {
+            let name = format!("ept-data/{tile}.laz");
+            let mut bytes = copy.bytes(&name);
+            rescale(&mut bytes, scale, offset);
+            copy.write(&name, bytes);
+        }
+        let ept = open(&copy.location());
+        let read = read(&ept, &sources(), &EptQuery::default()).unwrap();
+        let mut seen = 0;
+        for (node, cloud) in &read {
+            assert_eq!(cloud.schema(), ept.schema());
+            let own = whole(&file(
+                copy.path().join(format!("ept-data/{}.laz", node.key)),
+            ));
+            let (own_places, found) = (
+                places(std::slice::from_ref(&own)),
+                places(std::slice::from_ref(cloud)),
+            );
+            for (a, b) in own_places.iter().zip(&found) {
+                assert!((a[0] - b[0]).abs() < 0.005_001, "{a:?} {b:?}");
+                assert_eq!(a[1], b[1]);
+            }
+            assert_eq!(own_places.len(), found.len());
+            seen += usize::from(tiles.contains(&node.key.to_string().as_str()));
+        }
+        assert_eq!(seen, tiles.len());
+        let warnings = ept.warnings();
+        assert_eq!(warnings.len(), usize::from(warns), "{warnings:?}");
+        assert!(
+            warnings
+                .iter()
+                .all(|w| matches!(w.kind, WarningKind::CoordinatesRounded { .. }))
+        );
+    }
+}
+
+/// A coordinate that the scale of the dataset cannot hold fails the run even
+/// when units may be missing: the tile was read (DM-14).
+#[test]
+fn a_coordinate_that_does_not_fit_is_never_left_out() {
+    let copy = Copy::new("unfit", SYNTHETIC);
+    let name = "ept-data/2-1-0-0.laz";
+    let mut bytes = copy.bytes(name);
+    rescale(&mut bytes, 1e6, 0.0);
+    copy.write(name, bytes);
+    let ept = EptDataset::open(&sources(), &copy.location(), MissingUnits::Skip).unwrap();
+    match read(&ept, &sources(), &EptQuery::default()) {
+        Err(Error::Coordinate { location, axis, .. }) => {
+            assert!(location.ends_with("2-1-0-0.laz"), "{location}");
+            assert_eq!(axis, "X");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(ept.skipped().is_empty());
+}
+
+/// A tile whose points do not have the attributes of the probe tile is an
+/// error that names both, not points with zeros in their place.
+#[test]
+fn a_tile_of_other_attributes_is_refused() {
+    let made = |name: &str| {
+        let path = format!("tests/golden/laz/made/laszip/{name}.laz");
+        fs::read(golden::path(&path)).unwrap()
+    };
+    let with_time = made("formats_las1.2_pdrf1");
+    for (other, what) in [
+        ("formats_las1.2_pdrf0", "attributes"),
+        ("formats_las1.2_pdrf3", "attributes"),
+        ("formats_las1.4_pdrf6", "'ScanAngle'"),
+    ] {
+        let copy = Copy::made(
+            "other-format",
+            &[("0-0-0-0", r#"{"0-0-0-0":50,"1-0-0-0":50}"#)],
+            &[("0-0-0-0", with_time.clone()), ("1-0-0-0", made(other))],
+        );
+        let ept = open(&copy.location());
+        let error = read(&ept, &sources(), &EptQuery::default()).unwrap_err();
+        assert!(matches!(error, Error::UnsupportedLas { .. }), "{error}");
+        let text = error.to_string();
+        assert!(text.contains("1-0-0-0.laz"), "{text}");
+        assert!(text.contains(what), "{text}");
+    }
+}
+
+/// The probe tile (D21): the lowest key by depth, then X, Y, Z as numbers,
+/// among the tiles that hold points and can be opened, whichever page lists
+/// it, reading no page of higher keys.
+#[test]
+fn the_probe_tile_is_the_lowest_that_can_be_opened() {
+    let tile = |scale: f64| {
+        let path = format!("{SYNTHETIC}/ept-data/2-1-0-1.laz");
+        let mut bytes = fs::read(golden::path(&path)).unwrap();
+        rescale(&mut bytes, scale, 0.0);
+        bytes
+    };
+    let bad = b"LASF, but not much of it".to_vec();
+    type Case<'a> = (&'a [(&'a str, &'a str)], &'a [(&'a str, Vec<u8>)], &'a str);
+    let cases: &[Case<'_>] = &[
+        // Numbers, not text: lasR takes 10-0-0-0 (V60).
+        (
+            &[("0-0-0-0", r#"{"10-0-0-0":7,"2-0-0-0":7}"#)],
+            &[("10-0-0-0", tile(1.0)), ("2-0-0-0", tile(2.0))],
+            "2-0-0-0",
+        ),
+        // Empty, absent and damaged tiles are passed over.
+        (
+            &[(
+                "0-0-0-0",
+                r#"{"0-0-0-0":0,"1-0-0-0":7,"1-0-0-1":7,"1-0-1-0":7}"#,
+            )],
+            &[
+                ("0-0-0-0", tile(1.0)),
+                ("1-0-0-1", bad.clone()),
+                ("1-0-1-0", tile(3.0)),
+            ],
+            "1-0-1-0",
+        ),
+        // Below a page, when its node comes first.
+        (
+            &[
+                ("0-0-0-0", r#"{"1-0-0-0":-1,"2-3-3-3":7}"#),
+                ("1-0-0-0", r#"{"1-0-0-0":7,"2-0-0-0":7}"#),
+            ],
+            &[("1-0-0-0", tile(4.0)), ("2-3-3-3", tile(5.0))],
+            "1-0-0-0",
+        ),
+        // The page of 2-0-0-0 is not there: it is not needed.
+        (
+            &[("0-0-0-0", r#"{"1-1-1-1":7,"2-0-0-0":-1}"#)],
+            &[("1-1-1-1", tile(6.0))],
+            "1-1-1-1",
+        ),
+    ];
+    for (pages, tiles, expected) in cases {
+        let copy = Copy::made("probe", pages, tiles);
+        let ept = open(&copy.location());
+        let (node, file) = ept.probe();
+        assert_eq!(node.key, key(expected));
+        let (_, bytes) = tiles.iter().find(|(k, _)| k == expected).unwrap();
+        let scale = f64::from_le_bytes(bytes[131..139].try_into().unwrap());
+        assert_eq!(ept.schema().coordinates()[0].scale(), scale);
+        assert_eq!(file.header().scaling()[0].scale(), scale);
+    }
+    // None: the error counts them and gives the first reason.
+    let copy = Copy::made(
+        "no-probe",
+        &[("0-0-0-0", r#"{"0-0-0-0":7,"1-0-0-0":7}"#)],
+        &[("0-0-0-0", bad)],
+    );
+    let error = EptDataset::open(&sources(), &copy.location(), MissingUnits::Skip).unwrap_err();
+    let text = error.to_string();
+    assert!(text.contains("none of the 2 tiles"), "{text}");
+    assert!(text.contains("0-0-0-0.laz"), "{text}");
+}
+
+/// The CRS of a dataset without `srs` is that of its probe tile (DM-35).
+#[test]
+fn the_crs_falls_back_to_the_probe_tile() {
+    let copy = Copy::new("crs", SYNTHETIC);
+    let mut info = golden::json(&copy.path().join("ept.json"));
+    for srs in [serde_json::json!({}), serde_json::Value::Null] {
+        info["srs"] = srs;
+        copy.write("ept.json", info.to_string());
+        let ept = open(&copy.location());
+        assert_eq!(ept.crs(), ept.probe().1.crs().unwrap().as_ref());
+        assert_eq!(ept.crs().unwrap().info().code, Some(26917));
+    }
+}
+
+/// The hierarchy counts other points than a tile holds: those it holds are
+/// read, with a warning. lasR reads them too, PDAL as many as are counted.
+#[test]
+fn a_count_that_differs_is_a_warning() {
+    let copy = Copy::new("count", SYNTHETIC);
+    copy.page(
+        "1-1-0-0",
+        r#"{"1-1-0-0":53,"2-2-0-0":5,"2-2-0-1":47,"2-2-1-0":900}"#,
+    );
+    let ept = open(&copy.location());
+    assert_eq!(rows(&read_all(&ept)), rows([&twin().1]));
+    // Reading again does not warn again.
+    read_all(&ept);
+    let mut found: Vec<_> = ept.warnings().into_iter().map(|w| w.kind).collect();
+    found.sort_by_key(|kind| format!("{kind:?}"));
+    assert_eq!(
+        found,
+        [
+            WarningKind::TileCountDiffers {
+                listed: 5,
+                held: 706
+            },
+            WarningKind::TileCountDiffers {
+                listed: 900,
+                held: 548
+            },
+        ]
+    );
+}
+
+/// The bytes of a tile are estimated from those opened (IO-42).
+#[test]
+fn bytes_are_estimated_from_the_tiles_opened() {
+    let ept = open(&dataset(SYNTHETIC));
+    let sources = sources();
+    let nodes = ept.nodes(&sources, &EptQuery::default()).unwrap();
+    let size = |key: EptKey| {
+        let path = golden::path(&format!("{SYNTHETIC}/ept-data/{key}.laz"));
+        fs::metadata(path).unwrap().len()
+    };
+    // Only the root tile was opened.
+    let (root, deep) = (nodes[0], nodes[3]);
+    assert_eq!(ept.estimated_bytes(&root), size(root.key));
+    let by_root = (size(root.key) * deep.points).div_ceil(root.points);
+    assert_eq!(ept.estimated_bytes(&deep), by_root);
+    for tile in ept.tiles(&sources, &nodes[3..4]).unwrap() {
+        tile.unwrap().open().unwrap().unwrap();
+    }
+    assert_eq!(ept.estimated_bytes(&deep), size(deep.key));
+}
+
+/// One coordinator, and threads that open and read what it fetched (EN-19).
+#[test]
+fn tiles_are_read_by_other_threads_than_fetch_them() {
+    let ept = open(&dataset(SYNTHETIC));
+    let sources = sources();
+    let nodes = ept.nodes(&sources, &EptQuery::default()).unwrap();
+    let clouds: Vec<PointCloud> = std::thread::scope(|scope| {
+        let tiles = ept.tiles(&sources, &nodes).unwrap();
+        let readers: Vec<_> = tiles
+            .map(|fetched| {
+                scope.spawn(move || {
+                    let tile = fetched.unwrap().open().unwrap().unwrap();
+                    tile.read_whole(&Selection::all()).unwrap().unwrap()
+                })
+            })
+            .collect();
+        readers.into_iter().map(|r| r.join().unwrap()).collect()
+    });
+    assert_eq!(rows(&clouds), rows([&twin().1]));
+}
+
+/// What the LAZ reader tolerates in a tile is a warning of the dataset.
+#[test]
+fn a_tile_without_chunk_table_reads_with_a_warning() {
+    let copy = Copy::new("no-table", SYNTHETIC);
+    let name = "ept-data/2-1-0-0.laz";
+    let mut bytes = copy.bytes(name);
+    let data = u32::from_le_bytes(bytes[96..100].try_into().unwrap()) as usize;
+    // The offset of the table is the start of the point data, as a
+    // compressor that was interrupted leaves it.
+    bytes[data..data + 8].copy_from_slice(&(data as u64).to_le_bytes());
+    copy.write(name, bytes);
+    let ept = open(&copy.location());
+    assert_eq!(rows(&read_all(&ept)), rows([&twin().1]));
+    let warnings = ept.warnings();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0].kind.name(), "LazSequential");
+    assert!(warnings[0].to_string().contains("2-1-0-0.laz"));
+}

@@ -12,6 +12,8 @@ bin = [
     { name = "las_open", path = "fuzz_targets/las_open.rs", test = false, doc = false, bench = false },
     { name = "las_read", path = "fuzz_targets/las_read.rs", test = false, doc = false, bench = false },
     { name = "laz_read", path = "fuzz_targets/laz_read.rs", test = false, doc = false, bench = false },
+    { name = "ept_info", path = "fuzz_targets/ept_info.rs", test = false, doc = false, bench = false },
+    { name = "ept_hierarchy", path = "fuzz_targets/ept_hierarchy.rs", test = false, doc = false, bench = false },
 ]
 
 [package]
@@ -36,6 +38,9 @@ lasr-core = { path = "../crates/lasr-core" }
 # Without `remote`: the targets read bytes in memory, and the native code of
 # the TLS stack would only slow the instrumented build.
 lasr-io = { path = "../crates/lasr-io", default-features = false }
+# What the EPT parsers read is compared with a tree of the same JSON, which
+# they do not make (src/ept.rs); lasr-io has the same crate.
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 
 [lints.rust]
 missing_docs = "warn"

@@ -43,11 +43,20 @@ does not find from those in a run of minutes, or at all.
   which the decoder makes its models; `budget_laz_units.laz` has the most
   chunks for its size.
 
-Every file opens, and its points read, but for the two that are refused. They
+  `ept/` holds those of the EPT reader. In `pages.json` the pages of a dataset
+  follow one another, `;` between them, as the target reads them; no page of
+  the fixtures points to more than one. `budget_nodes.json` and
+  `budget_pages.json` list the most nodes, and nodes and pages, for their size;
+  `budget_text.json` and `budget_info_wkt.json` hold the WKT that costs the
+  most to decode and to parse. In `info_schema_64k.json` most of the text is
+  values that the reader passes over: a tree of them fails its budget.
+
+Every LAS and LAZ file opens, and its points read, but for the two that are refused. They
 are made from the headers and points of two synthetic fixtures, byte by byte,
 and the chunk tables with the arithmetic coder of LASzip (`Encoder`).
 """
 
+import json
 import random
 import struct
 import sys
@@ -292,6 +301,46 @@ def laz_seeds() -> dict:
     }
 
 
+def ept_seeds() -> dict:
+    # Keys of one digit a number, the shortest there are, then longer ones.
+    keys = sorted(("%d-%d-%d-%d" % (d, x, y, z) for d in range(10)
+                   for x in range(min(12, 2 ** d))
+                   for y in range(min(12, 2 ** d))
+                   for z in range(min(12, 2 ** d))), key=len)
+    page = {
+        # Pages that point to each other, to the root and to nodes twice.
+        "pages": [{"0-0-0-0": 5, "1-0-0-0": -1, "1-1-1-1": -1, "2-1-1-1": 9},
+                  {"0-0-0-0": -1, "1-0-0-0": 7, "2-0-0-0": -1, "2-1-1-1": 8},
+                  {"1-1-1-1": 0, "1-0-0-0": -1, "2-3-3-3": 3},
+                  {"2-0-0-0": 1e3, "31-0-0-2147483647": 1}],
+        # One more than a size at which the set of nodes grows.
+        "budget_nodes": [dict.fromkeys(keys[:7169], 1)],
+        "budget_pages": [{k: 1 if i % 2 else -1
+                          for i, k in enumerate(keys[1:7171], 1)}],
+    }
+    made = {f"ept/{name}.json": b";".join(
+        json.dumps(p, separators=(",", ":")).encode() for p in pages)
+        for name, pages in page.items()}
+    least = {"dataType": "laszip", "bounds": [0, 0, 0, 1, 1, 1]}
+
+    def info(more: dict) -> bytes:
+        return json.dumps(least | more, separators=(",", ":")).encode()
+    return made | {
+        "ept/info_codes.json": info({
+            "boundsConforming": [0.1, 0.2, 0.3, 0.5, 0.5, 0.5], "points": 1e3,
+            "srs": {"authority": "EPSG", "horizontal": 26917,
+                    "vertical": "5703", "wkt": ""}}),
+        # A text whose every character is escaped, just past a size at which
+        # the text it is decoded into grows.
+        "ept/budget_text.json": info({
+            "srs": {"wkt": "\"" * ((32 << 10) + 1)}}),
+        "ept/budget_info_wkt.json": info({
+            "srs": {"wkt": "A[" + "1," * 16384 + "1]"}}),
+        # Values that are not read: a tree of them would hold 32 bytes for 2.
+        "ept/info_schema_64k.json": info({"schema": [1] * (32 << 10)}),
+    }
+
+
 def seeds() -> dict:
     las12, las14 = "las1.2_pdrf0.las", "las1.4_pdrf6.las"
     amplitude = descriptor(b"Amplitude", 3)
@@ -330,6 +379,7 @@ def seeds() -> dict:
         "budget_wkt.las": las(
             las12, [vlr(PROJECTION, 2112, b"A[" + b"1," * 16384 + b"1]")], 1),
         **laz_seeds(),
+        **ept_seeds(),
     }
 
 
@@ -338,10 +388,11 @@ def main() -> int:
         sys.exit(__doc__)
     made = seeds()
     if not sys.argv[1:]:
-        SEEDS.mkdir(exist_ok=True)
+        (SEEDS / "ept").mkdir(parents=True, exist_ok=True)
         for name, data in made.items():
             (SEEDS / name).write_bytes(data)
-    there = {p.name: p.read_bytes() for p in SEEDS.glob("*")}
+    there = {p.relative_to(SEEDS).as_posix(): p.read_bytes()
+             for p in SEEDS.rglob("*") if p.is_file()}
     wrong = sorted(n for n in made.keys() | there.keys()
                    if made.get(n) != there.get(n))
     if wrong:

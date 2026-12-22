@@ -113,7 +113,7 @@ def seeds(target: str) -> tuple:
         found += fit
         long += [p for p in files if p not in fit]
     for p in long:
-        if p.parent == MADE:
+        if MADE in p.parents:
             sys.exit(f"{target}: the seed {p} is longer than {most} bytes")
     return found, long
 

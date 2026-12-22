@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lasr_fuzz::budget::{Budget, Meter};
-use lasr_fuzz::{las, laz, meter};
+use lasr_fuzz::{ept, las, laz, meter};
 
 /// The meter counts what every thread allocates: one test at a time.
 fn alone() -> MutexGuard<'static, ()> {
@@ -40,10 +40,13 @@ fn files(dir: &str) -> Vec<PathBuf> {
 fn the_seeds_stay_within_the_budgets() {
     let _alone = alone();
     let made = files("fuzz/seeds");
-    assert!(made.len() >= 14, "{made:?}");
-    let fixtures = files("tests/data")
-        .into_iter()
-        .filter(|p| p.extension().is_some_and(|e| e == "las" || e == "laz"));
+    assert!(made.len() >= 21, "{made:?}");
+    let fixtures = files("tests/data").into_iter().filter(|p| {
+        let extension = p.extension();
+        extension.is_some_and(|e| e == "las" || e == "laz")
+            || p.components().any(|c| c.as_os_str() == "ept-hierarchy")
+            || p.ends_with("ept.json")
+    });
     let mut seen = 0;
     for path in made
         .into_iter()
@@ -53,6 +56,16 @@ fn the_seeds_stay_within_the_budgets() {
         // Shown when a body fails.
         println!("{}", path.display());
         let data = std::fs::read(&path).expect("a seed");
+        // An artifact has no extension, and goes through every body.
+        let extension = path.extension();
+        if extension.is_none_or(|e| e == "json") {
+            let info = ept::info(&data, meter::peak);
+            let pages = ept::hierarchy(&data, meter::peak);
+            assert!(extension.is_none() || info != pages, "one of the two");
+        }
+        if extension.is_some_and(|e| e == "json") {
+            continue;
+        }
         las::open(&data, meter::peak);
         las::read(&data, meter::peak);
         let read = laz::read(&data, meter::peak);
