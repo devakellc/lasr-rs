@@ -2838,6 +2838,31 @@
       ]
     },
     {
+      "id": "rasterize_scales_chunks",
+      "file": "tests/corpus/rasterize_scales_chunks.json",
+      "handwritten": false,
+      "description": "rasterize the count at 2 m on two overlapping files of other scales, cut into 10 m chunks.",
+      "covers": "the cell of a point that the scale of a chunk rounds over a cell line (DM-14, DM-29, DM-32, D136)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V8",
+            "V160"
+          ],
+          "touches": "cells beside the edges between chunks",
+          "fields": [
+            "scales_count.tif#band:count"
+          ]
+        }
+      ]
+    },
+    {
       "id": "rasterize_streaming_filter",
       "file": "tests/corpus/rasterize_streaming_filter.json",
       "handwritten": false,
@@ -2928,6 +2953,44 @@
       "handwritten": false,
       "description": "rasterize at 5 m with a window of 11 m on Topography.las.",
       "covers": "window (FX-15), buffer need of a window",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "rasterize_window_chunks",
+      "file": "tests/corpus/rasterize_window_chunks.json",
+      "handwritten": false,
+      "description": "rasterize z_mean at 4 m with a window of 12 m, cut into 10 m chunks.",
+      "covers": "the buffer of a window at an edge between chunks, one within a cell, one on a cell line (FX-15, DM-30, DM-32, D138)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V161"
+          ],
+          "touches": "the cells that two chunks write",
+          "fields": [
+            "window_chunks.tif#band:z_mean"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rasterize_window_whole",
+      "file": "tests/corpus/rasterize_window_whole.json",
+      "handwritten": false,
+      "description": "rasterize z_mean at 4 m with a window of 12 m, in one chunk: what rasterize_window_chunks computes in three.",
+      "covers": "window (FX-15), a raster in one chunk and in several (VF-4)",
       "shows": "",
       "golden": true,
       "golden_stdout": false,
@@ -4392,6 +4455,38 @@
           "touches": "npoints_per_return above 7",
           "fields": [
             "/0/summary/npoints_per_return"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "summarise_scales_chunks",
+      "file": "tests/corpus/summarise_scales_chunks.json",
+      "handwritten": false,
+      "description": "summarise on two overlapping files of other scales, cut into 10 m chunks.",
+      "covers": "by-grid ownership of points that the scale of a chunk rounds over an edge between chunks (DM-14, DM-21, D136)",
+      "shows": "54 points for 53: the chunk in the middle, which coarse.las gives steps of 0.25, counts two points of fine.las that the first chunk counts too, and a third point is counted by no chunk (V160)",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V160"
+          ],
+          "touches": "two points counted twice and one never, in 13, 30 and 11 points for 13, 29 and 11",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density",
+            "/0/summary/metrics/count"
           ]
         }
       ]

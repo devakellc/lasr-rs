@@ -9,8 +9,8 @@ golden.py:
 
 For each raster case of CASES, it computes the raster the specification
 asks for from the input points, on the grid of lasR's raster: one grid for
-the whole raster (DM-28, DM-29, DM-32), the metrics of FX-11, the mask of
-DM-31 for circles, unless the disc holds the box it is clipped to, which is
+the whole raster (DM-28, DM-29, DM-32), the metrics of FX-11, the windows of
+FX-15, the mask of DM-31 for circles, unless the disc holds the box it is clipped to, which is
 then that box (DM-19), a VRT that lists the file of every chunk (IO-58). It
 compares that raster with lasR's (the file in /runs/<id>/out) and writes the
 cells that differ, per band, to tests/corpus/cells/<id>.json:
@@ -52,6 +52,9 @@ DATA = Path("/data")
 BCTS = [DATA / "lasr" / "bcts" / f"bcts_{i}.laz" for i in range(1, 5)]
 TOPO = [DATA / "lasr" / "Topography.las"]
 CELL_LINES = [TESTDATA / "synthetic" / "edges" / "cell_lines.las"]
+SCALES = [TESTDATA / "synthetic" / "edges" / "scales" / n
+          for n in ("coarse.las", "fine.las")]
+WINDOW = [TESTDATA / "synthetic" / "edges" / "window.las"]
 MODE = ["V26"]
 MOMENT = ["V44"]
 CHUNKED = ["V1", "V8", "V21"]
@@ -92,6 +95,17 @@ CASES = {
     "rasterize_negative": (
         "negative_1m.tif", [TESTDATA / "synthetic" / "edges" / "negative.las"],
         {"max": [], "count": []}, "grid"),
+    # Two files of other scales in chunks: the cells of the coordinates that the
+    # files give, whatever chunk reads them (DM-29, D136).
+    "rasterize_scales_chunks": (
+        "scales_count.tif", SCALES, {"count": ["V8", "V160"]}, "grid"),
+    # Windows (FX-15), in one chunk and in three.
+    "rasterize_window": (
+        "topo_window.tif", TOPO, {"z_mean": []}, ("window", 11.0)),
+    "rasterize_window_whole": (
+        "window_whole.tif", WINDOW, {"z_mean": []}, ("window", 12.0)),
+    "rasterize_window_chunks": (
+        "window_chunks.tif", WINDOW, {"z_mean": ["V161"]}, ("window", 12.0)),
     # Circles: one that crosses the box of the file (V16 until lasR v0.23),
     # one whose disc holds that box.
     "rasterize_circle_edge": (
@@ -275,6 +289,28 @@ def expected_grid(gt, shape, bands: list, pts: dict, circle=None) -> list:
     return out
 
 
+def expected_window(gt, shape, bands: list, pts: dict, window: float) -> list:
+    """FX-15: each point in every cell that the square around it meets,
+    truncated towards zero as lasR does, clipped to the grid."""
+    h, w = shape
+    x0, r, y1 = gt[0], gt[1], gt[3]
+    half = (window - r) / 2
+    x, y = pts["x"], pts["y"]
+    c0 = np.maximum(np.trunc((x - half - x0) / r).astype(np.int64), 0)
+    c1 = np.minimum(np.trunc((x + half - x0) / r).astype(np.int64), w - 1)
+    r0 = np.maximum(np.trunc((y1 - y - half) / r).astype(np.int64), 0)
+    r1 = np.minimum(np.trunc((y1 - y + half) / r).astype(np.int64), h - 1)
+    cells, index = [], []
+    for dc in range(int((c1 - c0).max()) + 1):
+        for dr in range(int((r1 - r0).max()) + 1):
+            keep = (c0 + dc <= c1) & (r0 + dr <= r1)
+            cells.append(((r0 + dr) * w + c0 + dc)[keep])
+            index.append(np.nonzero(keep)[0])
+    cell, index = np.concatenate(cells), np.concatenate(index)
+    sub = {k: v[index] for k, v in pts.items()}
+    return [compute(b, cell, sub, w * h).reshape(h, w) for b in bands]
+
+
 def golden_align(v: float, r: float, upper: bool = False) -> float:
     """DM-28: round((v - r/2) / r) * r, plus r for an upper edge."""
     q = (v - r / 2) / r
@@ -318,10 +354,14 @@ def case_cells(case_id: str, spec, runs: Path, scratch: Path) -> list:
             return [{"ids": ids, "field": f"{name}#band:{band}", "cells": "all"}]
     else:
         pts = points(inputs, scratch)
-        circle = rule if isinstance(rule, tuple) else None
+        kind = rule[0] if isinstance(rule, tuple) else rule
+        circle = rule if kind == "circle" else None
         if circle and holds_clipped_box(circle, catalog_box(inputs)):
             circle = None  # the clipped box, a rectangle: no mask (DM-19)
-        mine = expected_grid(gt, shape, list(bands), pts, circle)
+        if kind == "window":
+            mine = expected_window(gt, shape, list(bands), pts, rule[1])
+        else:
+            mine = expected_grid(gt, shape, list(bands), pts, circle)
     entries = []
     for (band, ids), m, g in zip(bands.items(), mine, gold):
         cells = [[int(r), int(c)] for r, c in np.argwhere(differing(band, m, g))]

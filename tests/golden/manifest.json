@@ -280,6 +280,14 @@
       "size": 4735,
       "sha256": "fa6fe4f504ec07c6c36eb7b735389ddc7930a184ca37dd52062be290bfb188b8"
     },
+    "@TESTDATA@/synthetic/edges/scales/coarse.las": {
+      "size": 675,
+      "sha256": "13a0e14b847d15ac7efa08de5d58f9471ad43945bf219b669d97215e5e44a452"
+    },
+    "@TESTDATA@/synthetic/edges/scales/fine.las": {
+      "size": 1263,
+      "sha256": "de94d438a39992b4b7a2e0abd06b0e516425a02da7dd00723376ec7b40f735b2"
+    },
     "@TESTDATA@/synthetic/edges/tiles.vpc": {
       "size": 1579,
       "sha256": "1843da3ba63a235e4ec7d54efc90d61af626fc1641f11b06f75e494a6b020fa6"
@@ -291,6 +299,10 @@
     "@TESTDATA@/synthetic/edges/tiles/west.las": {
       "size": 3391,
       "sha256": "7741525881d5d4917c937d0b52a11007689f2d957133ed58dd16573b341cae66"
+    },
+    "@TESTDATA@/synthetic/edges/window.las": {
+      "size": 6947,
+      "sha256": "9876d30bc3512063d48ac9bc852ff0b8b3a9a7113d95ac1e0efaa53bfecfeab1"
     },
     "@TESTDATA@/synthetic/extrabytes/all_types.las": {
       "size": 18829,
@@ -15289,6 +15301,49 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "rasterize_scales_chunks": {
+      "description": "rasterize the count at 2 m on two overlapping files of other scales, cut into 10 m chunks.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V8",
+            "V160"
+          ],
+          "touches": "cells beside the edges between chunks",
+          "fields": [
+            "scales_count.tif#band:count"
+          ],
+          "cells": {
+            "scales_count.tif#band:count": [
+              [
+                0,
+                5
+              ],
+              [
+                1,
+                5
+              ],
+              [
+                3,
+                5
+              ],
+              [
+                3,
+                9
+              ]
+            ]
+          }
+        }
+      ],
+      "files": [
+        "result.json",
+        "scales_count.tif.json",
+        "scales_count.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "rasterize_streaming_filter": {
       "description": "rasterize max and count at 5 m on Topography.las with a stage filter that keeps the ground points.",
       "handwritten": false,
@@ -15541,6 +15596,52 @@
         "result.json",
         "topo_window.tif.json",
         "topo_window.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "rasterize_window_chunks": {
+      "description": "rasterize z_mean at 4 m with a window of 12 m, cut into 10 m chunks.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V161"
+          ],
+          "touches": "the cells that two chunks write",
+          "fields": [
+            "window_chunks.tif#band:z_mean"
+          ],
+          "cells": {
+            "window_chunks.tif#band:z_mean": [
+              [
+                0,
+                2
+              ],
+              [
+                1,
+                2
+              ]
+            ]
+          }
+        }
+      ],
+      "files": [
+        "result.json",
+        "window_chunks.tif.json",
+        "window_chunks.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "rasterize_window_whole": {
+      "description": "rasterize z_mean at 4 m with a window of 12 m, in one chunk: what rasterize_window_chunks computes in three.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "window_whole.tif.json",
+        "window_whole.tif.f32"
       ],
       "reference_only": [],
       "other_outputs": []
@@ -16864,6 +16965,34 @@
           "touches": "npoints_per_return above 7",
           "fields": [
             "/0/summary/npoints_per_return"
+          ]
+        }
+      ],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "summarise_scales_chunks": {
+      "description": "summarise on two overlapping files of other scales, cut into 10 m chunks.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V160"
+          ],
+          "touches": "two points counted twice and one never, in 13, 30 and 11 points for 13, 29 and 11",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density",
+            "/0/summary/metrics/count"
           ]
         }
       ],

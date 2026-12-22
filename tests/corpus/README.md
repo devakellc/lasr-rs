@@ -105,7 +105,7 @@ regenerating changes nothing when nothing changed.
 
 ## What the corpus covers
 
-195 cases: 184 made by lasR and 11 hand-written; 185 have golden files, 10
+199 cases: 188 made by lasR and 11 hand-written; 189 have golden files, 10
 check an error or a crash.
 
 - The reader in its three forms (`reader_*`, `summarise_*`, `query_*`): by
@@ -133,7 +133,8 @@ check an error or a crash.
   `stop_if` in both forms and in both modes, `nothing` in its three forms.
 - `rasterize` without `connect`: metrics that stream and others, a window,
   `default_value`, merged, per-chunk, tags and `.vrt` outputs, circles at
-  buffer 0 and 10, points on cell lines, negative coordinates, `dsm()`.
+  buffer 0 and 10, a window in one chunk and in three, two files of other
+  scales in chunks, points on cell lines, negative coordinates, `dsm()`.
 - `write_las` to LAS and LAZ, merged and per chunk, with and without
   `keep_buffer`, with `version` and `pdrf`, bounded COPC and EPT queries.
 - The processing options (`processing_*`): the four strategies, `buffer`,
