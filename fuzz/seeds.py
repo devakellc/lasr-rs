@@ -57,6 +57,12 @@ does not find from those in a run of minutes, or at all.
   that are parsed; and, not seeds, the WKT and the features that cost the
   most.
 
+  `s3_*.aws` are shared files of AWS, `s3_*.json` answers of a credential
+  endpoint (IO-19), with keys made for this. `s3_names_64k.aws` has long names
+  of a section and of a setting with thousands of short settings under them:
+  its cost is out of proportion if any of them takes a copy of the long name.
+  `budget_*.aws` and `budget_*.json` cost the most for their size, as above.
+
 Every LAS and LAZ file opens, and its points read, but for the two that are
 refused. They are made from the headers and points of two synthetic fixtures,
 byte by byte, and the chunk tables with the arithmetic coder of LASzip (`Encoder`).
@@ -449,10 +455,83 @@ def seeds() -> dict:
     }
 
 
+SHARED_FILE = b"""\
+# made for the fuzz targets
+[default]
+region = us-east-2
+aws_access_key_id = MADEUPID
+aws_secret_access_key = made/up+key=
+aws_session_token = made/up+token==
+
+[profile dev]
+sso_session = my-sso
+services = local
+s3 =
+    max_concurrent_requests=10
+    endpoint_url = http://localhost
+[sso-session my-sso]
+sso_region = us-east-1
+[services local]
+s3 =
+  endpoint_url = http://localhost:9000
+[profile "with space"]
+credential_process = /bin/x --option
+  continued
+"""
+
+ANSWER = (b'{"Code":"Success","LastUpdated":"2012-04-26T16:39:16Z",'
+          b'"Type":"AWS-HMAC","AccessKeyId":"MADEUPID",'
+          b'"SecretAccessKey":"made/up+key=","Token":"made/up+token==",'
+          b'"Expiration":"2017-05-17T15:09:54.5+02:00","Other":[1,{"a":null}]}')
+
+
+def fill(size: int, line) -> bytes:
+    """line(0), line(1)... as long as they fit in `size` bytes."""
+    out = bytearray()
+    for i in range(size):
+        more = line(i)
+        if len(out) + len(more) > size:
+            break
+        out += more
+    return bytes(out)
+
+
+def s3_seeds() -> dict:
+    long = b"a" * (WINDOW // 4)
+    setting = lambda i: b"%x=\n" % i
+    nested = lambda i: b" %x=\n" % i
+    deep = b'{"":' * 120 + b"0" + b"}" * 120 + b","
+    return {
+        "s3_shared_file.aws": SHARED_FILE,
+        "s3_windows.aws": b"\xef\xbb\xbf" + SHARED_FILE.replace(b"\n",
+                                                                b"\r\n"),
+        "s3_names_64k.aws": (b"[" + long + b"]\n" + fill(WINDOW // 4, setting)
+                             + b"z" + long + b"=\n"
+                             + fill(WINDOW // 4 - 8, nested)),
+        # A node of a map for each section, and one for its nested setting.
+        "budget_sections.aws": fill(WINDOW, lambda i: b"[%x]\na=\n b=\n" % i),
+        "s3_answer.json": ANSWER,
+        "s3_container.json": (b'{"AccessKeyId":"MADEUPID",'
+                              b'"SecretAccessKey":"key","Token":"token",'
+                              b'"Expiration":"2017-05-17T15:09:54Z"}'),
+        # A token that goes on with a line end, which no header may hold.
+        "s3_continued.aws": (b"[default]\naws_access_key_id = MADEUPID\n"
+                             b"aws_secret_access_key = key\n"
+                             b"aws_session_token = to\n  ken\n"),
+        "s3_refused_line_end.json": ANSWER.replace(b"token==", b"to\\nken"),
+        "s3_refused_failed.json": (b'{"Code" : "Failed", '
+                                   b'"Message" : "\\u00e9"}'),
+        # Objects of one member, one in the other.
+        "budget_objects.json": (
+            b'{"AccessKeyId":"A","SecretAccessKey":"S","x":['
+            + deep * ((WINDOW - 50) // len(deep)) + b"0]}"),
+    }
+
+
 def main() -> int:
     if sys.argv[1:] not in ([], ["--check"]):
         sys.exit(__doc__)
-    made = seeds()
+    made = seeds() | s3_seeds()
     if not sys.argv[1:]:
         (SEEDS / "crs").mkdir(parents=True, exist_ok=True)
         for name, data in made.items():

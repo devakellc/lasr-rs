@@ -64,6 +64,9 @@ FUZZ = Path(__file__).resolve().parent
 ROOT = FUZZ.parent
 MADE = FUZZ / "seeds"
 KEPT = FUZZ / "kept"
+# Seconds that GitHub has for each answer: without a limit, one that never
+# comes would hold the job until its own, of six hours.
+ANSWER = 60
 WORKFLOW = ".github/workflows/nightly.yml"
 MAX_LEN = 256 << 10
 TIMEOUT = 10
@@ -178,7 +181,8 @@ def known(target: str) -> None:
 def github(path: str) -> dict:
     """What the API of GitHub answers to a GET of this path."""
     out = subprocess.run(["gh", "api", "--method", "GET", path], check=True,
-                         capture_output=True, text=True).stdout
+                         capture_output=True, text=True,
+                         timeout=ANSWER).stdout
     return json.loads(out)
 
 
@@ -228,12 +232,15 @@ def fetch(target: str) -> None:
         subprocess.run(["gh", "run", "download", str(run), "--repo",
                         repository, "--name", f"fuzz-corpus-{target}",
                         "--dir", str(kept)], check=True, capture_output=True,
-                       text=True)
-    except (OSError, subprocess.CalledProcessError, ValueError, KeyError,
-            TypeError) as e:
+                       text=True, timeout=ANSWER)
+    except (OSError, subprocess.CalledProcessError,
+            subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as e:
         if kept.exists():
             shutil.rmtree(kept)
-        why = getattr(e, "stderr", None) or repr(e)
+        # Of a command that failed, what it said; what it had said when its
+        # time was up can be bytes.
+        said = getattr(e, "stderr", None)
+        why = said if said and isinstance(said, str) else repr(e)
         print(f"::warning::{target}: the corpus of the last run was not "
               f"fetched, the run starts from the seeds alone: "
               f"{' '.join(why.split())}")

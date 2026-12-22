@@ -1,17 +1,18 @@
 //! The bodies of the fuzz targets with the counting allocator of this
 //! package, on stable, without libFuzzer: the budgets hold for every seed,
-//! and what they are for goes beyond them. Every body runs on every file,
-//! those of the other targets included: none may fail, whatever the bytes.
+//! and what they are for goes beyond them. A seed goes through the bodies of
+//! its own parser, by its extension.
 //!
 //! An input that a run of a target failed on, copied to
-//! `fuzz/artifacts/<target>/`, is run here too.
+//! `fuzz/artifacts/<target>/`, is run here too, through every body: it has no
+//! extension.
 
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lasr_fuzz::budget::{Budget, Meter};
-use lasr_fuzz::{crs, las, laz, meter, vpc};
+use lasr_fuzz::{crs, las, laz, meter, s3, vpc};
 
 /// The meter counts what every thread allocates: one test at a time.
 fn alone() -> MutexGuard<'static, ()> {
@@ -41,12 +42,12 @@ fn files(dir: &str) -> Vec<PathBuf> {
 fn the_seeds_stay_within_the_budgets() {
     let _alone = alone();
     let made = files("fuzz/seeds");
-    assert!(made.len() >= 31, "{made:?}");
+    assert!(made.len() >= 41, "{made:?}");
     let fixtures = files("tests/data").into_iter().filter(|p| {
         p.extension()
             .is_some_and(|e| e == "las" || e == "laz" || e == "vpc" || e == "wkt")
     });
-    let mut seen = 0;
+    let (mut seen, mut seen_s3, mut seen_crs) = (0, 0, 0);
     for path in made
         .into_iter()
         .chain(fixtures)
@@ -60,12 +61,29 @@ fn the_seeds_stay_within_the_budgets() {
         if extension.is_none_or(|e| e == "vpc") {
             vpc::parse(&data, meter::peak);
         }
-        if extension.is_some_and(|e| e == "vpc") {
+        let of_s3 = extension.is_some_and(|e| e == "aws" || e == "json");
+        if extension.is_none() || of_s3 {
+            let file = s3::shared_file(&data, meter::peak);
+            let answer = s3::credentials(&data, meter::peak);
+            // Every seed of S3 is read but the answers that must be refused.
+            if of_s3 {
+                let name = path.file_name().expect("a name").to_string_lossy();
+                assert_eq!(file, name.ends_with(".aws"), "{name}");
+                let good = name.ends_with(".json") && !name.contains("refused");
+                assert_eq!(answer, good, "{name}");
+                seen_s3 += 1;
+            }
+        }
+        let of_crs = extension.is_some_and(|e| e == "wkt" || e == "keys");
+        if extension.is_none() || of_crs {
+            crs::read(&data, meter::peak);
+            seen_crs += usize::from(of_crs);
+        }
+        if of_s3 || of_crs || extension.is_some_and(|e| e == "vpc") {
             continue;
         }
         las::open(&data, meter::peak);
         las::read(&data, meter::peak);
-        crs::read(&data, meter::peak);
         let read = laz::read(&data, meter::peak);
         // A seed that no longer reads has lost its purpose.
         let name = path.file_name().expect("a name").to_string_lossy();
@@ -87,6 +105,8 @@ fn the_seeds_stay_within_the_budgets() {
         }
     }
     assert_eq!(seen, 8, "seeds of the LAZ reader");
+    assert_eq!(seen_s3, 10, "seeds of S3 access");
+    assert!(seen_crs >= 47, "{seen_crs} seeds of the CRS");
 }
 
 /// The most bytes held at once while `work` runs.
