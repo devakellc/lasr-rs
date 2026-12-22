@@ -166,12 +166,11 @@ fn each_read_has_its_own_most() {
             is_refused(&source.read_all_metadata(999).unwrap_err(), 999);
             assert_eq!(source.read_all_metadata(1000).unwrap(), pattern(1000));
             assert_eq!(source.read_metadata(10..20).unwrap(), pattern(1000)[10..20]);
-            // Past the end too, of which there is nothing.
-            assert_eq!(
-                source.read_metadata(990..2000).unwrap(),
-                pattern(1000)[990..]
-            );
-            assert!(source.read_metadata(5000..6000).unwrap().is_empty());
+            // Past the end too, by a source that does not know the length.
+            let other = sources.open(&location).unwrap();
+            let end = other.read_metadata(990..2000).unwrap();
+            assert_eq!(end, pattern(1000)[990..]);
+            assert!(other.read_metadata(5000..6000).unwrap().is_empty());
             assert_eq!(server.seen().len(), before + 3);
         }
     }
