@@ -44,11 +44,13 @@ mod quadtree;
 use std::fmt;
 use std::io::ErrorKind;
 use std::ops::Range;
+use std::sync::Arc;
 
 use lasr_core::cloud::PointCloud;
+use lasr_core::schema::Schema;
 
 use self::quadtree::{Bounds, MAX_LEVELS, Place, Quadtree};
-use super::coordinates::Conversion;
+use super::coordinates::{Conversion, ROUNDINGS};
 use super::file::{LasFile, Selected};
 use super::laz::Unit;
 use super::region::Region;
@@ -115,18 +117,32 @@ pub struct Candidates {
     members: Vec<(u64, usize)>,
     bounds: Vec<Bounds>,
     /// How far X and Y may have moved when the points are read, for the
-    /// cells to be all those the region can take points from.
-    moved: [f64; 2],
+    /// cells to be all those the region can take points from; `None` when
+    /// they must not have changed at all.
+    moved: [Option<f64>; 2],
 }
 
 /// What to read at once of the records an index gave: those of one read unit
 /// of a file (IO-29), so that each unit is fetched and decoded once
 /// ([`LasFile::candidate_reads`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct CandidateRead {
+    /// The schema of the file it is for, to tell that file.
+    file: Arc<Schema>,
     unit: Unit,
     records: Vec<Range<u64>>,
 }
+
+impl PartialEq for CandidateRead {
+    /// The same records of the same unit of the same open file.
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.file, &other.file)
+            && self.unit == other.unit
+            && self.records == other.records
+    }
+}
+
+impl Eq for CandidateRead {}
 
 impl CandidateRead {
     /// The unit that holds the records: a chunk of a LAZ file, the whole
@@ -444,20 +460,16 @@ impl LaxIndex {
     /// into another scale and offset are rounded into them first and can
     /// enter the region so: [`LasFile::candidates`] takes that into account.
     pub fn candidates(&self, region: &Region) -> Candidates {
-        self.within_reach(region, [0.0; 2], [0.0; 2])
+        self.within_reach(region, [None; 2])
     }
 
     /// The candidates of a region for points that move by at most `moved`
-    /// along X and Y before it is tested on them, and by the rounding of
-    /// `f64` on numbers as large as `size`.
-    fn within_reach(&self, region: &Region, moved: [f64; 2], size: [f64; 2]) -> Candidates {
+    /// along X and Y before it is tested on them ([`Conversion::moves`]), and
+    /// by the rounding of coordinates as large as those of the region.
+    fn within_reach(&self, region: &Region, moved: [Option<f64>; 2]) -> Candidates {
         let largest = region.largest();
         let reach = [0, 1].map(|axis| {
-            if moved[axis] == 0.0 {
-                return 0.0;
-            }
-            // Fewer than eight roundings, each of a number no larger.
-            moved[axis] + 8.0 * f64::EPSILON * (largest[axis] + size[axis] + moved[axis])
+            moved[axis].map_or(0.0, |moved| moved + ROUNDINGS * (largest[axis] + moved))
         });
         let mut touched: Vec<(usize, Bounds)> = Vec::new();
         self.tree
@@ -565,9 +577,7 @@ impl LasFile {
     /// step of the scale they are read into (DM-14, DM-23), since rounding
     /// carries a point into the region from there.
     pub fn candidates(&self, index: &LaxIndex, region: &Region, selected: &Selected) -> Candidates {
-        let (own, to) = (self.schema().coordinates(), selected.schema().coordinates());
-        let size = [0, 1].map(|axis| own[axis].offset().abs() + to[axis].offset().abs());
-        index.within_reach(region, selected.moves(), size)
+        index.within_reach(region, selected.moves())
     }
 
     /// The records an index gave, grouped in the reads that get them with
@@ -577,12 +587,22 @@ impl LasFile {
     /// for an uncompressed file, one for each interval, cut every
     /// [`MAX_READ`] records. They depend on the file and the records alone.
     /// Any number of threads read them at once
-    /// ([`read_candidates`](Self::read_candidates)).
+    /// ([`read_candidates`](Self::read_candidates)) with `selected`.
     ///
     /// # Errors
     ///
-    /// Records beyond those of the file; those of [`units`](Self::units).
-    pub fn candidate_reads(&self, candidates: &Candidates) -> Result<Vec<CandidateRead>, Error> {
+    /// A selection prepared for another file, or one that moves the points
+    /// farther than the candidates were asked for
+    /// ([`candidates`](Self::candidates)): they may lack some that the
+    /// rounding carries into the region, and be none at all. Records beyond
+    /// those of the file; those of [`units`](Self::units).
+    pub fn candidate_reads(
+        &self,
+        candidates: &Candidates,
+        selected: &Selected,
+    ) -> Result<Vec<CandidateRead>, Error> {
+        self.check(selected)?;
+        self.check_moved(selected.moves(), candidates)?;
         let intervals = candidates.intervals();
         if let Some(last) = intervals.last()
             && last.end > self.point_count()
@@ -608,6 +628,7 @@ impl LasFile {
                     let at = |record: u64| start.saturating_add(record.saturating_mul(length));
                     let records = first..end;
                     reads.push(CandidateRead {
+                        file: Arc::clone(self.token()),
                         unit: Unit::chunk(records.clone(), at(first)..at(end)),
                         records: vec![records],
                     });
@@ -623,6 +644,7 @@ impl LasFile {
             // An empty unit has none.
             if from < to {
                 reads.push(CandidateRead {
+                    file: Arc::clone(self.token()),
                     unit: unit.clone(),
                     records: intervals[from..to]
                         .iter()
@@ -645,7 +667,7 @@ impl LasFile {
     ///
     /// # Errors
     ///
-    /// Those of [`check_candidates`](Self::check_candidates) and
+    /// A read of another file. Those of [`check_candidates`](Self::check_candidates) and
     /// [`read`](Self::read).
     pub fn read_candidates(
         &self,
@@ -653,6 +675,9 @@ impl LasFile {
         candidates: &Candidates,
         selected: &Selected,
     ) -> Result<PointCloud, Error> {
+        if !Arc::ptr_eq(&read.file, self.token()) {
+            return Err(self.invalid(None, "the read was made for another file".into()));
+        }
         let cloud = match &read.records[..] {
             [range] if !self.is_compressed() => self.read(range.clone(), selected)?,
             ranges => self.read_ranges(&read.unit, ranges, selected)?,
@@ -697,15 +722,9 @@ impl LasFile {
         }
         let (own, to) = (self.schema().coordinates(), cloud.schema().coordinates());
         let moved = [0, 1].map(|axis| Conversion::new(own[axis], to[axis]).moves(to[axis]));
-        if (0..2).any(|axis| moved[axis] > candidates.moved[axis]) {
-            return Err(self.invalid(
-                None,
-                "its records were selected for a region of points read into another scale and \
-                 offset, and points that rounding carries into the region may not be among them"
-                    .into(),
-            ));
-        }
-        let tolerance = [0, 1].map(|axis| own[axis].scale().abs() + moved[axis]);
+        self.check_moved(moved, candidates)?;
+        let tolerance =
+            [0, 1].map(|axis| own[axis].scale().abs() + moved[axis].unwrap_or_default());
         match candidates.misplaced(records, cloud, tolerance) {
             None => Ok(()),
             Some((record, x, y)) => Err(Error::IndexMismatch {
@@ -715,5 +734,20 @@ impl LasFile {
                 y,
             }),
         }
+    }
+
+    /// That points moved by at most `moved` along X and Y are no farther from
+    /// where the file has them than the candidates allow for.
+    fn check_moved(&self, moved: [Option<f64>; 2], candidates: &Candidates) -> Result<(), Error> {
+        // `None`, no change at all, is less than any move, one of 0 included.
+        if (0..2).all(|axis| moved[axis] <= candidates.moved[axis]) {
+            return Ok(());
+        }
+        Err(self.invalid(
+            None,
+            "its records were selected for a region of points read into another scale and \
+             offset, and points that rounding carries into the region may not be among them"
+                .into(),
+        ))
     }
 }

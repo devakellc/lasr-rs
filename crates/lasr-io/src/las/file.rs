@@ -98,9 +98,10 @@ impl Selected {
         &self.schema
     }
 
-    /// How far reading with it can move X and Y from where the file has them,
-    /// `f64` rounding aside (DM-14): 0 in the scale and offset of the file.
-    pub(super) fn moves(&self) -> [f64; 2] {
+    /// How far reading with it can move X and Y from where the file has them
+    /// (DM-14, [`Conversion::moves`]): `None` in the scale and offset of the
+    /// file.
+    pub(super) fn moves(&self) -> [Option<f64>; 2] {
         let to = self.schema.coordinates();
         [0, 1].map(|axis| self.conversions[axis].moves(to[axis]))
     }
@@ -840,8 +841,14 @@ impl LasFile {
         }
     }
 
+    /// What tells this file from another: its schema, the one it made when it
+    /// was opened.
+    pub(super) fn token(&self) -> &Arc<Schema> {
+        &self.schema
+    }
+
     /// That `selected` was prepared for this file.
-    fn check(&self, selected: &Selected) -> Result<(), Error> {
+    pub(super) fn check(&self, selected: &Selected) -> Result<(), Error> {
         if Arc::ptr_eq(&selected.file, &self.schema) {
             Ok(())
         } else {

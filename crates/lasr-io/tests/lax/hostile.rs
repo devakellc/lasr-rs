@@ -317,7 +317,7 @@ fn an_index_of_the_same_points_in_another_order() {
         index.check(file.point_count(), bounds).unwrap();
         let selected = file.select(&Selection::of(["Intensity"]));
         let candidates = file.candidates(&index, &region, &selected);
-        file.candidate_reads(&candidates)
+        file.candidate_reads(&candidates, &selected)
             .unwrap()
             .iter()
             .map(|r| file.read_candidates(r, &candidates, &selected))

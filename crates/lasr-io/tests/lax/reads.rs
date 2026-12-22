@@ -82,7 +82,7 @@ fn indexed(
     keep: &dyn Fn(f64, f64) -> bool,
 ) -> Result<Vec<(u64, Vec<u8>)>, Error> {
     let candidates = file.candidates(index, region, selected);
-    let reads = file.candidate_reads(&candidates)?;
+    let reads = file.candidate_reads(&candidates, selected)?;
     // Together the reads give the intervals, cut.
     let mut records = reads.iter().flat_map(|r| r.records().iter().cloned());
     for interval in candidates.intervals() {
@@ -350,22 +350,28 @@ fn an_indexed_read_gives_the_points_of_the_whole_file() {
 fn an_indexed_read_into_another_scale_gives_the_points_of_the_whole_file() {
     let mut random = Random(0x2545_F491_4F6C_DD1D);
     let (mut found, mut lost, mut extra, mut records) = (0, 0, 0, 0);
-    for round in 0..150 {
+    for round in 0..160 {
         let made = made(&mut random);
         let (file, _) = counting(made.data);
         let index = LaxIndex::parse(&made.index.write()).unwrap();
-        // Coarser, coarser by a part of a step, coarser than the cells, half
-        // a step beside, finer, and whole steps beside, which is exact.
-        let (scale, offset) = [
-            (0.25, 0.0),
-            (0.25, 0.07),
-            (3.0, 0.0),
-            (0.01, 0.005),
-            (0.001, 0.0),
-            (0.01, 3.0),
-        ][round % 6];
+        // For X and Y: coarser, coarser by a part of a step, coarser than
+        // the cells; half a step beside; finer; whole steps beside; the same;
+        // and a scale below 0, whose steps go west and south.
+        let (coarse, part, coarsest) = ((0.25, 0.0), (0.25, 0.07), (3.0, 0.0));
+        let (beside, finer, whole, same) = ((0.01, 0.005), (0.001, 0.0), (0.01, 3.0), (0.01, 0.0));
+        let scales = [
+            [coarse, coarse],
+            [part, coarsest],
+            [coarsest, finer],
+            [same, coarse],
+            [coarse, same],
+            [beside, whole],
+            [whole, beside],
+            [(-0.25, 1.0), (-0.4, 0.0)],
+        ][round % 8];
         let to = |axis: usize| {
             let own = file.schema().coordinates()[axis];
+            let (scale, offset) = scales[axis];
             Scaling::new(scale, own.offset() + offset).unwrap()
         };
         let z = file.schema().coordinates()[2];
@@ -376,7 +382,7 @@ fn an_indexed_read_into_another_scale_gives_the_points_of_the_whole_file() {
             let inside = |x, y| region.contains(x, y);
             let expected = filtered(&whole, 0, &inside);
             let points = indexed(&file, &index, &region, &selected, &inside).unwrap();
-            assert_eq!(points, expected, "{scale} {offset}: {region:?}");
+            assert_eq!(points, expected, "{scales:?}: {region:?}");
             // What the cells that the region itself touches would give.
             let bare = index.candidates(&region);
             let held = |record: &u64| bare.intervals().iter().any(|r| r.contains(record));
@@ -390,35 +396,162 @@ fn an_indexed_read_into_another_scale_gives_the_points_of_the_whole_file() {
     assert!(extra < records / 2, "{extra} more than {records}");
 }
 
+/// A file of three points along an axis, the second at `place`, whose index
+/// has a cell line at `line`; read into `to`, the first and the last being
+/// in other cells. Returns the points that the whole file has from
+/// `edge` on, and the second's record when the index gives it.
+fn beside_a_line(
+    axis: usize,
+    from: Scaling,
+    to: Scaling,
+    stored: i32,
+    line: f64,
+    edge: f64,
+) -> (usize, bool) {
+    let along = |stored: i32| if axis == 0 { (stored, 0) } else { (0, stored) };
+    let steps = (32.0 / from.scale()) as i32;
+    let points = [stored, stored - steps, stored + steps].map(along);
+    let place = |(x, y): (i32, i32)| {
+        let v = from.coordinate(if axis == 0 { x } else { y });
+        if axis == 0 { (v, 0.0) } else { (0.0, v) }
+    };
+    let places = points.map(place);
+    let ((x0, y0), (x1, y1)) = (places[1], places[2]);
+    let offsets = if axis == 0 {
+        [from.offset(), 0.0]
+    } else {
+        [0.0, from.offset()]
+    };
+    let mut data = las(&points, offsets, [x0, y0, x1, y1]);
+    data[131 + 8 * axis..139 + 8 * axis].copy_from_slice(&from.scale().to_le_bytes());
+    let (file, _) = counting(data);
+    // Cells of 8 m; the other coordinate is 0, within its cells.
+    let (low, high) = (line as f32 - 64.0, line as f32 + 64.0);
+    let edges = if axis == 0 {
+        [low, high, -64.0, 64.0]
+    } else {
+        [-64.0, 64.0, low, high]
+    };
+    let index = LaxIndex::parse(&Index::of(&places, 4, edges, 0, 0).write()).unwrap();
+    index.check(3, [x0, y0, x1, y1]).unwrap();
+    let mut scales = file.schema().coordinates();
+    scales[axis] = to;
+    let selected = file.select_scaled(&Selection::all(), scales);
+    let whole = file.read(0..3, &selected).unwrap();
+    let end = edge + 20.0;
+    let region = if axis == 0 {
+        BoundingBox::new(edge, -1.0, end, 1.0)
+    } else {
+        BoundingBox::new(-1.0, edge, 1.0, end)
+    };
+    let region = Region::Rectangle(region.unwrap());
+    let inside = |x, y| region.contains(x, y);
+    let expected = filtered(&whole, 0, &inside);
+    let points = indexed(&file, &index, &region, &selected, &inside).unwrap();
+    let bare = index.candidates(&region);
+    assert!(
+        bare.intervals().iter().all(|r| !r.contains(&0)),
+        "no candidate by its cell"
+    );
+    (expected.len(), points == expected && !points.is_empty())
+}
+
+/// A point just west or south of a cell line that reading moves over it, on
+/// each axis: by `f64` alone, when the offsets are whole steps apart and the
+/// stored integer is exact; and by as much as half a step.
+#[test]
+fn a_point_that_reading_carries_over_a_cell_line() {
+    let scaling = |scale, offset| Scaling::new(scale, offset).unwrap();
+    for axis in 0..2 {
+        // 99.99999999999977 in the file, and 100 once read.
+        let (from, to) = (scaling(0.01, 1244.1), scaling(0.01, 15844.41));
+        assert!(from.coordinate(-114_410) < 100.0);
+        assert_eq!(
+            beside_a_line(axis, from, to, -114_410, 100.0, 100.0),
+            (1, true)
+        );
+        // Offsets that count as the same, half a millionth of a step apart.
+        let (from, to) = (scaling(0.01, 100.0 - 3e-9), scaling(0.01, 100.0 + 2e-9));
+        assert_eq!(
+            beside_a_line(axis, from, to, 0, 100.0, 100.0 + 1e-9),
+            (1, true)
+        );
+        // A step of 1/1024 before the line at 128, half a step of 0.25 from
+        // the coordinate it becomes, 1/1024 less than half a step beyond the
+        // line. Every number is exact in f64.
+        let step = 1.0 / 1024.0;
+        let from = scaling(step, 0.0);
+        for scale in [0.25, -0.25] {
+            let to = scaling(scale, 0.125 - step);
+            let edge = 128.125 - step;
+            let found = beside_a_line(axis, from, to, 128 * 1024 - 1, 128.0, edge);
+            assert_eq!(found, (1, true), "{scale}");
+        }
+    }
+}
+
 /// Candidates asked for with a selection that keeps the scale of the file
-/// may lack points of a coarser one: reading them into it is an error, as is
-/// a check of another number of points than of records.
+/// may lack points of a coarser one: reading them into it is an error, along
+/// either axis, also when there is no candidate; as is a read of another
+/// file, and a check of another number of points than of records.
 #[test]
 fn candidates_of_another_scale_are_refused() {
     let file = open(&golden::path("tests/data/lasr/Example.laz"));
     let index = file.lax_index().0.unwrap();
     let region = table("Example").asked[0].region;
     let own = file.schema().coordinates();
-    let coarse = own.map(|s| Scaling::new(0.25, s.offset()).unwrap());
-    let coarser = own.map(|s| Scaling::new(0.5, s.offset()).unwrap());
-    let [same, coarse, coarser] =
-        [own, coarse, coarser].map(|to| file.select_scaled(&Selection::all(), to));
+    let into = |x: f64, y: f64| {
+        let to = |axis: usize, scale| Scaling::new(scale, own[axis].offset()).unwrap();
+        file.select_scaled(&Selection::all(), [to(0, x), to(1, y), own[2]])
+    };
+    let [sx, sy] = [own[0].scale(), own[1].scale()];
+    // Whole steps beside: the stored integers are exact, the coordinates in
+    // f64 are not the same.
+    let beside = own.map(|s| Scaling::new(s.scale(), s.offset() + 100.0 * s.scale()).unwrap());
+    let beside = file.select_scaled(&Selection::all(), beside);
+    let (same, coarse, coarser) = (into(sx, sy), into(0.25, 0.25), into(0.5, 0.5));
+    let nowhere = Region::Circle {
+        x: 0.0,
+        y: 0.0,
+        radius: -1.0,
+    };
     for (asked, read, fits) in [
         (&same, &same, true),
-        (&same, &coarse, false),
+        (&same, &beside, false),
+        (&same, &into(0.25, sy), false),
+        (&same, &into(sx, 0.25), false),
         (&coarse, &coarse, true),
         (&coarse, &same, true),
+        (&coarse, &beside, true),
+        (&coarse, &into(0.25, 0.5), false),
+        (&coarse, &into(0.5, 0.25), false),
         (&coarse, &coarser, false),
     ] {
+        let refused = |r: Result<(), Error>| match r {
+            Ok(()) => assert!(fits),
+            Err(e) => assert!(!fits && e.to_string().contains("another scale"), "{e}"),
+        };
+        for region in [&region, &nowhere] {
+            let candidates = file.candidates(&index, region, asked);
+            refused(file.candidate_reads(&candidates, read).map(drop));
+        }
+        // One who did not ask with the selection it reads with.
         let candidates = file.candidates(&index, &region, asked);
-        let [r] = &file.candidate_reads(&candidates).unwrap()[..] else {
+        let [r] = &file.candidate_reads(&candidates, asked).unwrap()[..] else {
             panic!("one chunk")
         };
-        match file.read_candidates(r, &candidates, read) {
-            Ok(_) => assert!(fits),
-            Err(e) => assert!(!fits && e.to_string().contains("another scale"), "{e}"),
-        }
+        refused(file.read_candidates(r, &candidates, read).map(drop));
     }
+    let other = open(&golden::path("tests/data/lasr/Example.laz"));
+    let selected = other.select(&Selection::all());
+    let candidates = other.candidates(&index, &region, &selected);
+    let foreign = file.candidate_reads(&candidates, &same).unwrap();
+    let e = other.read_candidates(&foreign[0], &candidates, &selected);
+    assert!(
+        e.unwrap_err()
+            .to_string()
+            .ends_with("the read was made for another file")
+    );
     let candidates = file.candidates(&index, &region, &same);
     let cloud = file.read(0..29, &same).unwrap();
     let e = file.check_candidates(std::slice::from_ref(&(0..30)), &cloud, &candidates);
@@ -540,7 +673,7 @@ fn each_chunk_is_read_once() {
             }
             reads += expected.len();
             chunks += units.len();
-            for read in file.candidate_reads(&candidates).unwrap() {
+            for read in file.candidate_reads(&candidates, &selected).unwrap() {
                 several += usize::from(read.records().len() > 1);
                 most = most.max(read.records().len());
             }
@@ -609,7 +742,7 @@ fn a_long_interval_is_cut() {
     let region = Region::Rectangle(BoundingBox::new(0.0, 0.0, 2.0, 2.0).unwrap());
     let selected = file.select(&Selection::of(["Intensity"]));
     let candidates = file.candidates(&index, &region, &selected);
-    let reads = file.candidate_reads(&candidates).unwrap();
+    let reads = file.candidate_reads(&candidates, &selected).unwrap();
     let [first, last] = &reads[..] else {
         panic!("{reads:?}")
     };
@@ -619,7 +752,7 @@ fn a_long_interval_is_cut() {
     // An index of a longer file, whose records this one does not hold.
     let short = counting(las(&[(100, 100); 3], [0.0, 0.0], [1.0; 4])).0;
     assert!(matches!(
-        short.candidate_reads(&candidates),
+        short.candidate_reads(&candidates, &short.select(&Selection::all())),
         Err(Error::PointRange { count: 3, .. })
     ));
 }
@@ -645,7 +778,7 @@ fn an_index_that_does_not_fit_a_laz_file() {
     let (x, y) = places[40];
     let region = Region::Circle { x, y, radius: 1.0 };
     let candidates = file.candidates(&index, &region, &selected);
-    let reads = file.candidate_reads(&candidates).unwrap();
+    let reads = file.candidate_reads(&candidates, &selected).unwrap();
     let mismatch = |r: Result<(), Error>| matches!(r, Err(Error::IndexMismatch { .. }));
     assert!(
         reads

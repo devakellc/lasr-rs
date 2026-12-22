@@ -1591,7 +1591,11 @@ a neighbour, or the area of a query.
     from a cell it does not touch. A cell is then taken larger on each side,
     along X and Y, by how far reading moves a point: half a step of the scale
     read into, and the rounding of `f64`; nothing when the coordinates keep
-    the scale and offset of the file. The intervals are therefore asked for
+    the scale and offset of the file. Offsets a whole number of steps apart
+    leave the stored integers exact but round the coordinate differently: with
+    a scale of 0.01, X is 99.99999999999977 from an offset of 1244.1 and 100
+    from 15844.41, on the other side of a cell line. The intervals are
+    therefore asked for
     with the selection that reads them, and reading them with one that moves
     the points farther is an error (V87).
   - The cells on the outer edges of the tree hold the points beyond them,
@@ -1624,8 +1628,10 @@ a neighbour, or the area of a query.
   - The intervals of a LAZ file are cut at its chunks and grouped: each chunk
     that holds a candidate is fetched whole and decoded once, from its first
     point to its last candidate, and the others are not touched. A read holds
-    the bytes of one chunk and its candidates. The points before and between
-    the candidates of a chunk are decoded too: for the 71 regions of
+    the bytes of one chunk, about 2.1 times the size of its candidates, as
+    records and then as columns, and the decoder, 1.5 to 2.5 MB (measured by
+    the reviewer of P1-10). The points before and between the candidates of a
+    chunk are decoded too: for the 71 regions of
     `tests/golden/lax` the `bcts` tiles decode 2.0 to 2.2 times their
     candidates (3.1 to 3.8 times when each interval was read on its own).
     An interval of an uncompressed file is cut every million records, and
@@ -1633,11 +1639,11 @@ a neighbour, or the area of a query.
     and the region alone, and any number of threads take them.
   - A file read as one sequential unit (IO-29) is one read for a query: the
     bytes of all its points are fetched, and it is decoded once from its
-    first point to its last candidate. The read holds those bytes and all
-    the candidates of the region. The index spares it the points after the
-    last candidate and the columns of the others, little: over the same
-    regions the `bcts` tiles, if they had no chunk table, would decode 80 to
-    87 % of their points. Each query costs such a read, until phase 2a
+    first point to its last candidate. The read holds those bytes and, as
+    above, all the candidates of the region. The index spares it the points
+    after the last candidate and the columns of the others, little: over the
+    same regions the `bcts` tiles, if they had no chunk table, would decode
+    80 to 87 % of their points. Each query costs such a read, until phase 2a
     streams these files (D44).
 - **IO-49.** Otherwise the file is decoded and filtered by position. While
   doing so the reader records the bounding box of each LAZ chunk and keeps it
@@ -2847,7 +2853,7 @@ they stay cheap:
 | OQ-41 | An endpoint in the profile: `endpoint_url`, or a `services` section with an `endpoint_url` for `s3`, which AWS documents beside the variables and its command line reads. IO-21 does not name them, and GDAL ignores them. Ignored, the requests signed with the keys of another store would go to AWS. Options: (a) refused by name, with the variable to set instead; (b) read, after the variables, the entry for `s3` of the `services` section before the plain `endpoint_url`, with an error for a section that is named and missing, and the profile's own `ignore_configured_endpoint_urls`; (c) ignored, as GDAL. Answered on 2026-12-22 (D52): (b) | Answered |
 | OQ-42 | How a bucket is named at a custom endpoint. IO-21 said both that `AWS_VIRTUAL_HOSTING` defaults to true as in GDAL and that a custom endpoint uses path-style addressing. The AWS command line names it in the path; the default that the AWS SDK for Go documents is the host, as GDAL's. Options: (a) as built: `AWS_S3_ENDPOINT`, the variable of GDAL, follows GDAL, the bucket in the host unless `AWS_VIRTUAL_HOSTING` is false; the endpoints of AWS's variables name it in the path unless it is true; (b) every custom endpoint names it in the path unless `AWS_VIRTUAL_HOSTING` is true, which breaks no store but differs from GDAL's default; (c) every one in the host, as GDAL. Answered on 2026-12-22 (D53): (a) | Answered |
 | OQ-43 | A `.lax` file that cannot be used: damaged, cut short, or not fitting its file. lasR fails the run on a damaged one, hangs when its intervals pass the end of the points, and loses points silently when it is that of another file (V86). Options: (a) the index is not used, a warning names it and says why, and the file is decoded whole; (b) an error that names it, for every such index; (c) as lasR for a damaged one, an error, and (a) for one that does not fit. Recommendation: (a), as built: the index is only an accelerator, the result is right without it, and the user may not be able to write beside the data. Its cost is a run that is slower than the user expects, which the warning explains. Answered on 2026-12-22 (D55): (a) | Answered |
-| OQ-44 | An index found wrong while points are read. An index made before its file was sorted, or for another file of the same number of points in the same box, passes every check made when it is opened; the first and last records of its intervals, read with the points, then lie outside their cells (IO-48). lasR does not look and loses points. When one chunk finds the index wrong, the chunks already finished through it may have lost points too, and may have written results. What the check sees, for 400 circles of 2 to 20 m on `Topography`, `Megaplot` and `MixedConifer`, measured by the reviewer of P1-10: a file sorted by X or by Z, reversed or shifted, all 400; reversed in groups of 50, all but 2, which were right; 2 % of the records swapped, 85, 39 and 59 errors against 279, 318 and 312 silent losses; two records swapped, 2, 7 and 26 silent losses. Nor does it see most damage to the number of a cell: 55, 102 and 90 single bits of the indexes of these files lose points in at least one of 144 regions, a 12 by 12 grid of the box, and finer regions show more (IO-48). Options: (a) the planner drops the index with the warning of V86 and starts the chunk again on the whole file; (b) the run fails with an error that names the file, its index and the record, and says to delete the index or to write it again; (c) as (a), and the check is made on every record read, each looked up in the tree; (d) as (a), and the index is dropped for the whole run, every chunk already finished through it being read again. Of (c), on the damaged indexes that pass every check of IO-48, it would see 61 of 133, 211 of 472 and 231 of 621 silent reads, about half or less; on edited files it was not measured. Recommendation: (d) where the finished chunks can be read again before their results are out, and (b) elsewhere, streaming mode included; (a) alone leaves results that may have lost points. The reader as built returns an error and gives no point of the interval | P2a-3 |
+| OQ-44 | An index found wrong while points are read. An index made before its file was sorted, or for another file of the same number of points in the same box, passes every check made when it is opened; the first and last records of its intervals, read with the points, then lie outside their cells (IO-48). lasR does not look and loses points. When one chunk finds the index wrong, the chunks already finished through it may have lost points too, and may have written results. What the check sees, for 400 circles of 2 to 20 m on `Topography`, `Megaplot` and `MixedConifer`, measured by the reviewer of P1-10: a file sorted by X or by Z, reversed or shifted, all 400; reversed in groups of 50, all but 2, which were right; 2 % of the records swapped, 85, 39 and 59 errors against 279, 318 and 312 silent losses; two records swapped, 2, 7 and 26 silent losses. Nor does it see most damage to the number of a cell: 55, 102 and 90 single bits of the indexes of these files lose points in at least one of 144 regions, a 12 by 12 grid of the box, and finer regions show more (IO-48). Options: (a) the planner drops the index with the warning of V86 and starts the chunk again on the whole file; (b) the run fails with an error that names the file, its index and the record, and says to delete the index or to write it again; (c) as (a), and the check is made on every record read, each looked up in the tree; (d) as (a), and the index is dropped for the whole run, every chunk already finished through it being read again. Of (c), on the damaged indexes that pass every check of IO-48, it would see 61 of 133, 211 of 472 and 231 of 621 silent reads, about half or less; on edited files it was not measured. Recommendation: (d) where the finished chunks can be read again before their results are out, and (b) elsewhere, streaming mode included; (a) alone leaves results that may have lost points. The error can come late: with two cells of the index of `bcts_3` exchanged, 4 of 21 queries that met it did at their first read, and the others had given 1.57 million records before it (measured by the same reviewer). The reader as built returns an error and gives no point of the interval | P2a-3 |
 | OQ-50 | The CRS of a VPC, which may be written in four forms. lasR reads `proj:wkt2`, else `proj:epsg`, and takes a WKT it cannot read for the CRS although a code stands beside it. `proj:code` (`"EPSG:3005"`) is the form that version 2 of the projection extension puts in the place of `proj:epsg`, and `proj:projjson` the one that holds PROJ's JSON; lasR reads neither, and the CRS is then empty. Options: (a) as built in P1-9: `proj:wkt2` first, a warning when `proj:epsg` contradicts it or when it cannot be read; the other two are not read, a warning says so, and the CRS is that of the file once opened; (b) as (a), and `proj:code` is read as `proj:epsg` when its authority is EPSG; (c) as (b), and `proj:projjson` gives the EPSG code of its `id`, else a CRS that no form of `lasr-core` can hold yet; and for a WKT that cannot be read beside a code of the EPSG table: (d) the code is the CRS, with the warning. Recommendation: (b): the code is as sure as `proj:epsg`, while (c) needs a CRS form of its own and (d) replaces what was declared, against DM-35 Answered on 2026-12-22 (D70): (b), built. (d) was not put to the owner and stays open: as built the WKT stands, with a warning, as DM-35 has it for the records of a file; the author and the reviewer would keep that | When such a VPC is met |
 | OQ-51 | A source with points whose bounds, in the header of a file or in the `proj:bbox` of a VPC, are not finite or are inside out. lasR reads 0 points of such a file and warns, or all of them with an area of 0, and leaves such a feature out silently (V104). Options: (a) as built in P1-9: an error before any point is read; (b) as lasR; (c) the bounds are computed from the points when the catalog is built, with a warning, at the cost of reading the file once more. Recommendation: (a), and (c) if such files are met. Answered on 2026-12-22 (D71): (a) | Answered |
 | OQ-52 | A feature of a VPC whose `pc:count` is 0. IO-44 leaves a source of zero points out, "as in lasR", but lasR does so for files only (V100). A count of 0 in a VPC is a claim of its writer, which may be stale or stand for "unknown". Options: (a) as built in P1-9: left out with a warning; (b) as lasR: kept; (c) its file is opened when the catalog is built, as when `pc:count` is absent, and left out only when the header counts 0 too. Recommendation: (c): it costs one header for a rare case, and no point is lost to a wrong count Answered on 2026-12-22 (D72): (c) | Answered |
@@ -3698,7 +3704,13 @@ once. The changes:
   it gave the cost of reading each interval on its own.
 - IO-48 applies DM-23 to the cells of the index: reading into another scale
   moves a point by up to half a step, and a cell counts as that much larger.
-  Before, 211 of 1.48 million points that the regions of a test hold were
+  Before, 123 of 1.56 million points that the regions of a test hold were
   not among the candidates. V87 records that lasR loses such points.
+- The review found a point lost all the same when the offsets are a whole
+  number of steps apart: only the scale and offset of the file leave the
+  coordinates as they are. A selection that moves the points farther than the
+  candidates were asked for is refused when the reads are made, also when
+  there is none, and so is a read of another file. IO-48 gives the memory of
+  a read as it was measured, and OQ-44 how late the error can come.
 - Points of a unit decoded whole, for several queries or from a cache, can be
   checked against the index too.
