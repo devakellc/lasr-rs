@@ -4,10 +4,12 @@
 //!
 //! The property is that nothing panics, hangs or allocates out of
 //! proportion to the input, and that what the index gives holds together,
-//! against a reader of the cells written here, which knows nothing of the
-//! tree: an index that is accepted ends where its counts say; a region of the
+//! against a reader of the cells written here, which shares nothing with
+//! the product: an index that is accepted ends where its counts say; a region of the
 //! whole plane gives every record of every interval and none that is far
-//! from one; the intervals of any region are sorted and disjoint; those of a
+//! from one; a point in the box of a cell, computed here from its number,
+//! gives the intervals of that cell and no other; the intervals of any region
+//! are sorted and disjoint; those of a
 //! region hold those of a region within it; and an index that fits a file
 //! gives every record of the file and no other.
 //!
@@ -56,7 +58,8 @@ pub fn index(data: &[u8], meter: Meter) -> bool {
             return false;
         }
     };
-    let (edges, held) = cells(data).expect("the cells of an index that is accepted");
+    let (edges, cells) = cells(data).expect("the cells of an index that is accepted");
+    let held: Held = cells.iter().flat_map(|c| c.1.iter().copied()).collect();
     let ask = |region: &Region| {
         let given = CANDIDATES.run(meter, "the records of a region", size, || {
             index.candidates(region)
@@ -86,6 +89,24 @@ pub fn index(data: &[u8], meter: Meter) -> bool {
         "{} records are given of {least} held",
         plane.records()
     );
+
+    // A point in a cell: the choice of cells. Up to 8 cells, the first and
+    // the last of the file among them.
+    let step = cells.len().div_ceil(7).max(1);
+    for (number, intervals) in cells.iter().step_by(step).chain(cells.last()) {
+        let Some((x, y)) = inside(*number, edges) else {
+            continue;
+        };
+        let expected = joined(intervals.iter().copied());
+        for region in [rectangle(x, y, x, y), Region::Circle { x, y, radius: 0.0 }] {
+            let given = ask(&region);
+            let given = joined(given.intervals().iter().map(|r| (r.start, r.end - 1)));
+            assert!(
+                given == expected,
+                "a point in the cell {number} gives {given:?}, and the cell holds {expected:?}"
+            );
+        }
+    }
 
     // Regions of the tree, each within the one before it: its square, a
     // disc in it, a square in the disc, a point.
@@ -183,9 +204,38 @@ fn joined(intervals: impl IntoIterator<Item = (u64, u64)>) -> Vec<Range<u64>> {
 /// Intervals of records, both ends included, as a file holds them.
 type Held = Vec<(u64, u64)>;
 
-/// The edges of the tree, `[xmin, xmax, ymin, ymax]`, and the intervals of
-/// every cell of a `.lax` file; `None` when it ends before its counts say.
-fn cells(data: &[u8]) -> Option<([f32; 4], Held)> {
+/// The number of each cell of a file, and its intervals.
+type Cells = Vec<(u32, Held)>;
+
+/// The middle of the cell `number` of a tree of these edges, `[xmin, xmax,
+/// ymin, ymax]`: levels are numbered one after the other, and in a level the
+/// quarters of a cell follow each other, west to east, then the north. `None`
+/// when the cell is thinner than two `f32`s, and has no middle.
+fn inside(number: u32, edges: [f32; 4]) -> Option<(f64, f64)> {
+    let (mut place, mut level) = (number, 0);
+    while place >= 4u32.pow(level) {
+        place -= 4u32.pow(level);
+        level += 1;
+    }
+    let [mut west, mut east, mut south, mut north] = edges;
+    for up in (0..level).rev() {
+        let quarter = place / 4u32.pow(up) % 4;
+        let (x, y) = ((west + east) / 2.0, (south + north) / 2.0);
+        *(if quarter % 2 == 0 {
+            &mut east
+        } else {
+            &mut west
+        }) = x;
+        *(if quarter < 2 { &mut north } else { &mut south }) = y;
+    }
+    let middle =
+        |low: f32, high: f32| (low < high).then(|| f64::midpoint(f64::from(low), f64::from(high)));
+    middle(west, east).zip(middle(south, north))
+}
+
+/// The edges of the tree, `[xmin, xmax, ymin, ymax]`, and the number and the
+/// intervals of every cell of a `.lax` file; `None` when it ends before its counts say.
+fn cells(data: &[u8]) -> Option<([f32; 4], Cells)> {
     // The oldest files have neither the signature of the tree nor its
     // version.
     let tree = if data.get(16..20)? == b"LASQ" { 24 } else { 16 };
@@ -207,13 +257,15 @@ fn cells(data: &[u8]) -> Option<([f32; 4], Held)> {
             low
         })
     };
-    let mut intervals = Vec::new();
+    let mut cells = Vec::new();
     for _ in 0..count {
-        let (_cell, held) = (number(false)?, number(false)?);
+        let (cell, held) = (number(false)? as u32, number(false)?);
         let _points = number(wide)?;
+        let mut intervals = Held::new();
         for _ in 0..held {
             intervals.push((number(wide)?, number(wide)?));
         }
+        cells.push((cell, intervals));
     }
-    Some((edges, intervals))
+    Some((edges, cells))
 }
