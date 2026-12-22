@@ -4,7 +4,8 @@ A rewrite of the [lasR](https://github.com/r-lidar/lasR) point cloud
 processing engine in Rust.
 
 Status: phase 1 of the plan. `lasr info` prints the headers of local LAS, LAZ
-and COPC files, directories and virtual point clouds; no pipeline runs yet.
+and COPC files, directories and virtual point clouds, whose tiles may be named
+by URL; no pipeline runs yet.
 
 ```sh
 lasr info tiles/ --json

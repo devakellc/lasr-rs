@@ -1042,19 +1042,30 @@ batch, a batch being one chunk of a LAZ file:
 Starting the threads and allocating the columns are timed; freeing them is
 not, and is reported apart. After every run, timed or not, the count and a sum
 of each column kept, which depends on the order of the points, must be those
-of the reference, the file that LAStools' `las2las` decompressed; of a stream
-only the count is checked. A reader that reads nothing is stopped by these
-checks at the start of the script.
+of the reference, the file that LAStools' `las2las` decompressed, whose records
+the harness takes apart itself, not with the reader it measures. Of a stream
+that is timed only the count is checked; after the last round each stream runs
+once more, untimed, and is summed. A reader that reads nothing is stopped by
+these checks at the start of the script.
 
 `tools/bench/readers.sh` measures, with the CPU sets, the untimed run and the
 seven rounds of P0-7, and lasR through the program of P0-4
 (`spikes/lasr/decode.R`):
 
 - QR-1 from paired rounds, a process of the readers and one of lasR one after
-  the other, at 1, 4, 8 and 16 threads; P1-0 paired one thread only;
-- QR-2 from the rounds of the series, as P0-7 took it;
-- the rates of every series, with 14 threads for the readers as well;
+  the other, at 1, 4, 8, 14 and 16 threads; P1-0 paired one thread only. The
+  target is held against `load`, which reads the file as lasR does; the
+  baselines of QR-1 are of the load from memory, whose ratio stands beside;
+- QR-2 from the rounds of the series, as P0-7 took it, for `load` and, beside,
+  from memory as its baselines. It holds for point formats 6 and above, stored
+  in layers: a chunk of formats 0 to 5 is decoded whole, and a trial on a file
+  of format 1 gave next to nothing;
+- the rates of every series;
 - an uncompressed file by sizes of batch, for EN-40 (plan, notes of phase 1).
+
+lasR asked for 16 threads runs 14 workers, one per performance CPU online, and
+warns, while the readers run the 16 they are asked for: the column 14 compares
+equals, and the column 16 is what a user who asks both for 16 gets.
 
 Not like for like with phase 0: each batch has columns of its own, where the
 program of phase 0 filled one set of columns for the file; `zc` keeps the four
@@ -1068,21 +1079,24 @@ reference written beside it, then the run and its tables:
 
 ```sh
 REF=$LASR_RS_DATA/ref
-mkdir -p /dev/shm/lasr-rs-bench tools/bench/results
+mkdir -p /dev/shm/lasr-rs-bench
+LOG=/dev/shm/lasr-rs-bench/p1-11-readers.log
 cp $LASR_RS_DATA/benchmark/USGS_LPC_CA_NorthCoastRanges_B23_502378.laz \
     /dev/shm/lasr-rs-bench/input.laz
 tools/bench/readers.sh /dev/shm/lasr-rs-bench/input.laz $REF/rlib-c16f7aa9 \
     $REF/src/LAStools-c46290e/bin64 7 \
-    > tools/bench/results/p1-11-readers.log 2>&1
-python3 tools/bench/readers.py tools/bench/results/p1-11-readers.log
+    > $LOG 2>&1
+python3 tools/bench/readers.py $LOG
+mkdir -p tools/bench/results && cp $LOG tools/bench/results/
 rm -r /dev/shm/lasr-rs-bench
 ```
 
-The log is committed and the tables go into this section. The log gives, for
-each series, how busy the performance cores were in the second before it.
-`PARTS=decoder`, after a run that left the reference in place, pairs the
-readers with the decoder of phase 0, which tells what the reader costs above
-it.
+The log is written outside the repository, so that it does not count as a
+change in what the log says of the tree. It is committed and the tables go into
+this section. The log gives, for each series, how busy the performance cores
+were in the second before it. `PARTS=decoder`, after a run that left the
+reference in place, pairs the readers with the decoder of phase 0, which tells
+what the reader costs above it.
 
 ## P0-6: the remote stack
 

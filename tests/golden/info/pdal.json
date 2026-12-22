@@ -5,6 +5,9 @@
   "large/lasr/Megaplot.las.json": [
    {
     "source": "lasr/Megaplot.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 81590,
     "bounds": [
      684766.39,
@@ -23,12 +26,28 @@
      0,
      0,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "by LAStools of rapidlasso GmbH",
+      40
+     ]
     ]
    }
   ],
   "large/lasr/MixedConifer.las.json": [
    {
     "source": "lasr/MixedConifer.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 37657,
     "bounds": [
      481260,
@@ -47,12 +66,34 @@
      0,
      0,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26912,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Spec",
+      4,
+      "by LAStools of rapidlasso GmbH",
+      192
+     ],
+     [
+      "LASF_Projection",
+      34735,
+      "by LAStools of rapidlasso GmbH",
+      40
+     ]
     ]
    }
   ],
   "large/lasr/Topography.las.json": [
    {
     "source": "lasr/Topography.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 73403,
     "bounds": [
      273357.1447,
@@ -71,12 +112,28 @@
      270000,
      5270000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 2949,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "by LAStools of rapidlasso GmbH",
+      16
+     ]
     ]
    }
   ],
   "large/lasr/bcts.json": [
    {
     "source": "lasr/bcts/bcts_1.laz",
+    "kind": "laz",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 531662,
     "bounds": [
      885022.37,
@@ -95,10 +152,44 @@
      0,
      0,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 3005,
+     "vertical_epsg": 5713,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "GeoTIFF GeoKeyDirectoryTag",
+      88
+     ],
+     [
+      "LASF_Projection",
+      34737,
+      "GeoTIFF GeoAsciiParamsTag",
+      32
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      778
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "by laszip of LAStools (221128)",
+      46
+     ]
     ]
    },
    {
     "source": "lasr/bcts/bcts_2.laz",
+    "kind": "laz",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 823945,
     "bounds": [
      885024.09,
@@ -117,10 +208,44 @@
      0,
      0,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 3005,
+     "vertical_epsg": 5713,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "GeoTIFF GeoKeyDirectoryTag",
+      88
+     ],
+     [
+      "LASF_Projection",
+      34737,
+      "GeoTIFF GeoAsciiParamsTag",
+      32
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      778
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "by laszip of LAStools (221128)",
+      46
+     ]
     ]
    },
    {
     "source": "lasr/bcts/bcts_3.laz",
+    "kind": "laz",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 887254,
     "bounds": [
      885026.3,
@@ -139,10 +264,44 @@
      0,
      0,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 3005,
+     "vertical_epsg": 5713,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "GeoTIFF GeoKeyDirectoryTag",
+      88
+     ],
+     [
+      "LASF_Projection",
+      34737,
+      "GeoTIFF GeoAsciiParamsTag",
+      32
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      778
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "by laszip of LAStools (221128)",
+      46
+     ]
     ]
    },
    {
     "source": "lasr/bcts/bcts_4.laz",
+    "kind": "laz",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 591489,
     "bounds": [
      885028.41,
@@ -161,12 +320,46 @@
      0,
      0,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 3005,
+     "vertical_epsg": 5713,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "GeoTIFF GeoKeyDirectoryTag",
+      88
+     ],
+     [
+      "LASF_Projection",
+      34737,
+      "GeoTIFF GeoAsciiParamsTag",
+      32
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      778
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "by laszip of LAStools (221128)",
+      46
+     ]
     ]
    }
   ],
   "large/lasr/bcts/bcts.vpc.json": [
    {
     "source": "lasr/bcts/bcts_1.laz",
+    "kind": "laz",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 531662,
     "bounds": [
      885022.37,
@@ -185,10 +378,44 @@
      0,
      0,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 3005,
+     "vertical_epsg": 5713,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "GeoTIFF GeoKeyDirectoryTag",
+      88
+     ],
+     [
+      "LASF_Projection",
+      34737,
+      "GeoTIFF GeoAsciiParamsTag",
+      32
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      778
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "by laszip of LAStools (221128)",
+      46
+     ]
     ]
    },
    {
     "source": "lasr/bcts/bcts_2.laz",
+    "kind": "laz",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 823945,
     "bounds": [
      885024.09,
@@ -207,10 +434,44 @@
      0,
      0,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 3005,
+     "vertical_epsg": 5713,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "GeoTIFF GeoKeyDirectoryTag",
+      88
+     ],
+     [
+      "LASF_Projection",
+      34737,
+      "GeoTIFF GeoAsciiParamsTag",
+      32
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      778
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "by laszip of LAStools (221128)",
+      46
+     ]
     ]
    },
    {
     "source": "lasr/bcts/bcts_3.laz",
+    "kind": "laz",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 887254,
     "bounds": [
      885026.3,
@@ -229,10 +490,44 @@
      0,
      0,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 3005,
+     "vertical_epsg": 5713,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "GeoTIFF GeoKeyDirectoryTag",
+      88
+     ],
+     [
+      "LASF_Projection",
+      34737,
+      "GeoTIFF GeoAsciiParamsTag",
+      32
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      778
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "by laszip of LAStools (221128)",
+      46
+     ]
     ]
    },
    {
     "source": "lasr/bcts/bcts_4.laz",
+    "kind": "laz",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 591489,
     "bounds": [
      885028.41,
@@ -251,12 +546,46 @@
      0,
      0,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 3005,
+     "vertical_epsg": 5713,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "GeoTIFF GeoKeyDirectoryTag",
+      88
+     ],
+     [
+      "LASF_Projection",
+      34737,
+      "GeoTIFF GeoAsciiParamsTag",
+      32
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      778
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "by laszip of LAStools (221128)",
+      46
+     ]
     ]
    }
   ],
   "large/lasr/bcts/bcts_1.laz.json": [
    {
     "source": "lasr/bcts/bcts_1.laz",
+    "kind": "laz",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 531662,
     "bounds": [
      885022.37,
@@ -275,12 +604,46 @@
      0,
      0,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 3005,
+     "vertical_epsg": 5713,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "GeoTIFF GeoKeyDirectoryTag",
+      88
+     ],
+     [
+      "LASF_Projection",
+      34737,
+      "GeoTIFF GeoAsciiParamsTag",
+      32
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      778
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "by laszip of LAStools (221128)",
+      46
+     ]
     ]
    }
   ],
   "large/lasr/bcts/bcts_2.laz.json": [
    {
     "source": "lasr/bcts/bcts_2.laz",
+    "kind": "laz",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 823945,
     "bounds": [
      885024.09,
@@ -299,12 +662,46 @@
      0,
      0,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 3005,
+     "vertical_epsg": 5713,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "GeoTIFF GeoKeyDirectoryTag",
+      88
+     ],
+     [
+      "LASF_Projection",
+      34737,
+      "GeoTIFF GeoAsciiParamsTag",
+      32
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      778
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "by laszip of LAStools (221128)",
+      46
+     ]
     ]
    }
   ],
   "large/lasr/bcts/bcts_3.laz.json": [
    {
     "source": "lasr/bcts/bcts_3.laz",
+    "kind": "laz",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 887254,
     "bounds": [
      885026.3,
@@ -323,12 +720,46 @@
      0,
      0,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 3005,
+     "vertical_epsg": 5713,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "GeoTIFF GeoKeyDirectoryTag",
+      88
+     ],
+     [
+      "LASF_Projection",
+      34737,
+      "GeoTIFF GeoAsciiParamsTag",
+      32
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      778
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "by laszip of LAStools (221128)",
+      46
+     ]
     ]
    }
   ],
   "large/lasr/bcts/bcts_4.laz.json": [
    {
     "source": "lasr/bcts/bcts_4.laz",
+    "kind": "laz",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 591489,
     "bounds": [
      885028.41,
@@ -347,12 +778,46 @@
      0,
      0,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 3005,
+     "vertical_epsg": 5713,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "GeoTIFF GeoKeyDirectoryTag",
+      88
+     ],
+     [
+      "LASF_Projection",
+      34737,
+      "GeoTIFF GeoAsciiParamsTag",
+      32
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      778
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "by laszip of LAStools (221128)",
+      46
+     ]
     ]
    }
   ],
   "lasr/Example.las.json": [
    {
     "source": "lasr/Example.las",
+    "kind": "las",
+    "version": "1.0",
+    "point_format": 1,
     "point_count": 30,
     "bounds": [
      339002.889,
@@ -371,12 +836,34 @@
      600000,
      6500000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "by LAStools of rapidlasso GmbH",
+      40
+     ],
+     [
+      "LAStools",
+      10,
+      "tile without buffer ",
+      28
+     ]
     ]
    }
   ],
   "lasr/Example.laz.json": [
    {
     "source": "lasr/Example.laz",
+    "kind": "laz",
+    "version": "1.0",
+    "point_format": 1,
     "point_count": 30,
     "bounds": [
      339002.889,
@@ -395,12 +882,40 @@
      600000,
      6500000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "by LAStools of rapidlasso GmbH",
+      40
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "by laszip of LAStools (201011)",
+      46
+     ],
+     [
+      "LAStools",
+      10,
+      "tile without buffer ",
+      28
+     ]
     ]
    }
   ],
   "lasr/ept-test-multi/ept-data/1-0-0-0.laz.json": [
    {
     "source": "lasr/ept-test-multi/ept-data/1-0-0-0.laz",
+    "kind": "laz",
+    "version": "1.4",
+    "point_format": 7,
     "point_count": 18806,
     "bounds": [
      273357.15,
@@ -419,12 +934,40 @@
      0,
      0,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 2949,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC Transformation Record",
+      641
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      641
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "http://laszip.org",
+      46
+     ]
     ]
    }
   ],
   "lasr/ept-test-multi/ept-data/1-0-1-0.laz.json": [
    {
     "source": "lasr/ept-test-multi/ept-data/1-0-1-0.laz",
+    "kind": "laz",
+    "version": "1.4",
+    "point_format": 7,
     "point_count": 11041,
     "bounds": [
      273357.14,
@@ -443,12 +986,40 @@
      0,
      0,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 2949,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC Transformation Record",
+      641
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      641
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "http://laszip.org",
+      46
+     ]
     ]
    }
   ],
   "lasr/ept-test-multi/ept-data/1-1-0-0.laz.json": [
    {
     "source": "lasr/ept-test-multi/ept-data/1-1-0-0.laz",
+    "kind": "laz",
+    "version": "1.4",
+    "point_format": 7,
     "point_count": 20250,
     "bounds": [
      273500.02,
@@ -467,12 +1038,40 @@
      0,
      0,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 2949,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC Transformation Record",
+      641
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      641
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "http://laszip.org",
+      46
+     ]
     ]
    }
   ],
   "lasr/ept-test-multi/ept-data/1-1-1-0.laz.json": [
    {
     "source": "lasr/ept-test-multi/ept-data/1-1-1-0.laz",
+    "kind": "laz",
+    "version": "1.4",
+    "point_format": 7,
     "point_count": 23306,
     "bounds": [
      273500.03,
@@ -491,12 +1090,40 @@
      0,
      0,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 2949,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC Transformation Record",
+      641
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      641
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "http://laszip.org",
+      46
+     ]
     ]
    }
   ],
   "lasr/example.copc.laz.json": [
    {
     "source": "lasr/example.copc.laz",
+    "kind": "copc",
+    "version": "1.4",
+    "point_format": 6,
     "point_count": 30,
     "bounds": [
      339002.889,
@@ -515,12 +1142,40 @@
      600000,
      6500000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "by LAStools of rapidlasso GmbH",
+      620
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "by laszip of LAStools (221128)",
+      40
+     ],
+     [
+      "LAStools",
+      10,
+      "tile without buffer ",
+      28
+     ]
     ]
    }
   ],
   "lasr/extra_byte.las.json": [
    {
     "source": "lasr/extra_byte.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 62,
     "bounds": [
      286299.189,
@@ -539,12 +1194,46 @@
      286553,
      578790,
      39
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "GeoKeyDirectoryTag (mandatory)",
+      208
+     ],
+     [
+      "LASF_Projection",
+      34736,
+      "GeoDoubleParamsTag (optional)",
+      64
+     ],
+     [
+      "LASF_Projection",
+      34737,
+      "GeoASCIIParamsTag (optional)",
+      18
+     ],
+     [
+      "LASF_Spec",
+      4,
+      "RIEGL Extra Bytes",
+      384
+     ]
     ]
    }
   ],
   "lasr/extra_byte_datatype0.las.json": [
    {
     "source": "lasr/extra_byte_datatype0.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 0,
     "point_count": 10,
     "bounds": [
      0,
@@ -563,12 +1252,28 @@
      0,
      0,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "LASF_Spec",
+      4,
+      "repro #320 extra bytes",
+      384
+     ]
     ]
    }
   ],
   "lasr/extra_byte_deprecated.las.json": [
    {
     "source": "lasr/extra_byte_deprecated.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 0,
     "point_count": 10,
     "bounds": [
      0,
@@ -587,12 +1292,28 @@
      0,
      0,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "LASF_Spec",
+      4,
+      "repro #320 extra bytes",
+      384
+     ]
     ]
    }
   ],
   "lasr/las14_pdrf6.laz.json": [
    {
     "source": "lasr/las14_pdrf6.laz",
+    "kind": "laz",
+    "version": "1.4",
+    "point_format": 6,
     "point_count": 135,
     "bounds": [
      487805.976,
@@ -611,12 +1332,82 @@
      487968.9,
      5313450.5,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "LeicaGeo",
+      1002,
+      "MissionInfo",
+      22
+     ],
+     [
+      "LeicaGeo",
+      1003,
+      "UserInputs",
+      54
+     ],
+     [
+      "LeicaGeo",
+      1005,
+      "IbrcInfo",
+      1536
+     ],
+     [
+      "LeicaGeo",
+      2001,
+      "PulseWidthTable",
+      32
+     ],
+     [
+      "LeicaGeo",
+      1008,
+      "IntScaleAndOffset",
+      64
+     ],
+     [
+      "LeicaGeo",
+      1009,
+      "Number of bits for the intensity",
+      1
+     ],
+     [
+      "LeicaGeo",
+      1001,
+      "Intensity Histogram",
+      20480
+     ],
+     [
+      "LeicaGeo",
+      1101,
+      "Corrected Intensity Histogram",
+      20480
+     ],
+     [
+      "LASF_Projection",
+      2112,
+      "WKT Information",
+      693
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "by laszip of LAStools (210117)",
+      40
+     ]
     ]
    }
   ],
   "lasr/malformed_extrabytes.las.json": [
    {
     "source": "lasr/malformed_extrabytes.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 0,
     "point_count": 10,
     "bounds": [
      0,
@@ -635,12 +1426,28 @@
      0,
      0,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "LASF_Spec",
+      4,
+      "Extra Bytes VLR",
+      192
+     ]
     ]
    }
   ],
   "lasr/nocrs.las.json": [
    {
     "source": "lasr/nocrs.las",
+    "kind": "las",
+    "version": "1.0",
+    "point_format": 1,
     "point_count": 30,
     "bounds": [
      339002.889,
@@ -659,6 +1466,19 @@
      600000,
      6500000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "LAStools",
+      10,
+      "tile without buffer ",
+      28
+     ]
     ]
    }
   ],
@@ -666,6 +1486,9 @@
    {
     "source": "laz-crate/formats_las1.3_pdrf4.laz",
     "copy": "synthetic/formats/las1.3_pdrf4.las, the file it was compressed from; the point format byte says 1: format 4 (DM-4)",
+    "kind": "las",
+    "version": "1.3",
+    "point_format": 1,
     "point_count": 100,
     "bounds": [
      400000.57,
@@ -684,6 +1507,19 @@
      400010,
      3000010,
      100
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "LASF_Spec",
+      100,
+      "Waveform packet descriptor 1",
+      26
+     ]
     ]
    }
   ],
@@ -691,6 +1527,9 @@
    {
     "source": "laz-crate/formats_las1.3_pdrf5.laz",
     "copy": "synthetic/formats/las1.3_pdrf5.las, the file it was compressed from; the point format byte says 3: format 5 (DM-4)",
+    "kind": "las",
+    "version": "1.3",
+    "point_format": 3,
     "point_count": 100,
     "bounds": [
      400000.01,
@@ -709,12 +1548,28 @@
      400010,
      3000010,
      100
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "LASF_Spec",
+      100,
+      "Waveform packet descriptor 1",
+      26
+     ]
     ]
    }
   ],
   "synthetic/crs.json": [
    {
     "source": "synthetic/crs/geotiff_custom_projection.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -733,10 +1588,38 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "GeoKeyDirectoryTag",
+      120
+     ],
+     [
+      "LASF_Projection",
+      34736,
+      "GeoDoubleParamsTag",
+      40
+     ],
+     [
+      "LASF_Projection",
+      34737,
+      "GeoAsciiParamsTag",
+      37
+     ]
     ]
    },
    {
     "source": "synthetic/crs/geotiff_geographic.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -755,10 +1638,26 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 4269,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "GeoKeyDirectoryTag",
+      40
+     ]
     ]
    },
    {
     "source": "synthetic/crs/geotiff_projected.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -777,10 +1676,32 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "GeoKeyDirectoryTag",
+      48
+     ],
+     [
+      "LASF_Projection",
+      34737,
+      "GeoAsciiParamsTag",
+      22
+     ]
     ]
    },
    {
     "source": "synthetic/crs/geotiff_projected_vertical.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -799,10 +1720,26 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": 5703,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "GeoKeyDirectoryTag",
+      56
+     ]
     ]
    },
    {
     "source": "synthetic/crs/geotiff_user_defined.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -821,10 +1758,38 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "GeoKeyDirectoryTag",
+      152
+     ],
+     [
+      "LASF_Projection",
+      34736,
+      "GeoDoubleParamsTag",
+      56
+     ],
+     [
+      "LASF_Projection",
+      34737,
+      "GeoAsciiParamsTag",
+      34
+     ]
     ]
    },
    {
     "source": "synthetic/crs/none.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -843,10 +1808,19 @@
      500000,
      4400000,
      0
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    },
    {
     "source": "synthetic/crs/wkt1_compound.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -865,10 +1839,26 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": 5703,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC WKT",
+      869
+     ]
     ]
    },
    {
     "source": "synthetic/crs/wkt2_compound.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -887,10 +1877,26 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": 5703,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC WKT",
+      1072
+     ]
     ]
    },
    {
     "source": "synthetic/crs/wkt2_compound_root_code.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -909,10 +1915,26 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC WKT",
+      1271
+     ]
     ]
    },
    {
     "source": "synthetic/crs/wkt_and_geotiff.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -931,10 +1953,32 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC WKT",
+      616
+     ],
+     [
+      "LASF_Projection",
+      34735,
+      "GeoKeyDirectoryTag",
+      40
+     ]
     ]
    },
    {
     "source": "synthetic/crs/wkt_bytes_after_nul.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -953,10 +1997,26 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC WKT",
+      1485
+     ]
     ]
    },
    {
     "source": "synthetic/crs/wkt_empty_and_geotiff.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -975,10 +2035,38 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC WKT",
+      16
+     ],
+     [
+      "LASF_Projection",
+      34735,
+      "GeoKeyDirectoryTag",
+      48
+     ],
+     [
+      "LASF_Projection",
+      34737,
+      "GeoAsciiParamsTag",
+      22
+     ]
     ]
    },
    {
     "source": "synthetic/crs/wkt_esri_authority.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -997,10 +2085,26 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC WKT",
+      636
+     ]
     ]
    },
    {
     "source": "synthetic/crs/wkt_evlr.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -1019,10 +2123,26 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC WKT",
+      616
+     ]
     ]
    },
    {
     "source": "synthetic/crs/wkt_evlr_and_geotiff.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -1041,10 +2161,32 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "GeoKeyDirectoryTag",
+      40
+     ],
+     [
+      "LASF_Projection",
+      2112,
+      "OGC WKT",
+      616
+     ]
     ]
    },
    {
     "source": "synthetic/crs/wkt_vlr.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -1063,12 +2205,28 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC WKT",
+      616
+     ]
     ]
    }
   ],
   "synthetic/crs/geotiff_custom_projection.las.json": [
    {
     "source": "synthetic/crs/geotiff_custom_projection.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -1087,12 +2245,40 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "GeoKeyDirectoryTag",
+      120
+     ],
+     [
+      "LASF_Projection",
+      34736,
+      "GeoDoubleParamsTag",
+      40
+     ],
+     [
+      "LASF_Projection",
+      34737,
+      "GeoAsciiParamsTag",
+      37
+     ]
     ]
    }
   ],
   "synthetic/crs/geotiff_geographic.las.json": [
    {
     "source": "synthetic/crs/geotiff_geographic.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -1111,12 +2297,28 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 4269,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "GeoKeyDirectoryTag",
+      40
+     ]
     ]
    }
   ],
   "synthetic/crs/geotiff_projected.las.json": [
    {
     "source": "synthetic/crs/geotiff_projected.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -1135,12 +2337,34 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "GeoKeyDirectoryTag",
+      48
+     ],
+     [
+      "LASF_Projection",
+      34737,
+      "GeoAsciiParamsTag",
+      22
+     ]
     ]
    }
   ],
   "synthetic/crs/geotiff_projected_vertical.las.json": [
    {
     "source": "synthetic/crs/geotiff_projected_vertical.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -1159,12 +2383,28 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": 5703,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "GeoKeyDirectoryTag",
+      56
+     ]
     ]
    }
   ],
   "synthetic/crs/geotiff_user_defined.las.json": [
    {
     "source": "synthetic/crs/geotiff_user_defined.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -1183,12 +2423,40 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "GeoKeyDirectoryTag",
+      152
+     ],
+     [
+      "LASF_Projection",
+      34736,
+      "GeoDoubleParamsTag",
+      56
+     ],
+     [
+      "LASF_Projection",
+      34737,
+      "GeoAsciiParamsTag",
+      34
+     ]
     ]
    }
   ],
   "synthetic/crs/none.las.json": [
    {
     "source": "synthetic/crs/none.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -1207,12 +2475,21 @@
      500000,
      4400000,
      0
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/crs/wkt1_compound.las.json": [
    {
     "source": "synthetic/crs/wkt1_compound.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -1231,12 +2508,28 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": 5703,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC WKT",
+      869
+     ]
     ]
    }
   ],
   "synthetic/crs/wkt2_compound.las.json": [
    {
     "source": "synthetic/crs/wkt2_compound.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -1255,12 +2548,28 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": 5703,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC WKT",
+      1072
+     ]
     ]
    }
   ],
   "synthetic/crs/wkt2_compound_root_code.las.json": [
    {
     "source": "synthetic/crs/wkt2_compound_root_code.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -1279,12 +2588,28 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC WKT",
+      1271
+     ]
     ]
    }
   ],
   "synthetic/crs/wkt_and_geotiff.las.json": [
    {
     "source": "synthetic/crs/wkt_and_geotiff.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -1303,12 +2628,34 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC WKT",
+      616
+     ],
+     [
+      "LASF_Projection",
+      34735,
+      "GeoKeyDirectoryTag",
+      40
+     ]
     ]
    }
   ],
   "synthetic/crs/wkt_bytes_after_nul.las.json": [
    {
     "source": "synthetic/crs/wkt_bytes_after_nul.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -1327,12 +2674,28 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC WKT",
+      1485
+     ]
     ]
    }
   ],
   "synthetic/crs/wkt_empty_and_geotiff.las.json": [
    {
     "source": "synthetic/crs/wkt_empty_and_geotiff.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -1351,12 +2714,40 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC WKT",
+      16
+     ],
+     [
+      "LASF_Projection",
+      34735,
+      "GeoKeyDirectoryTag",
+      48
+     ],
+     [
+      "LASF_Projection",
+      34737,
+      "GeoAsciiParamsTag",
+      22
+     ]
     ]
    }
   ],
   "synthetic/crs/wkt_esri_authority.las.json": [
    {
     "source": "synthetic/crs/wkt_esri_authority.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -1375,12 +2766,28 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC WKT",
+      636
+     ]
     ]
    }
   ],
   "synthetic/crs/wkt_evlr.las.json": [
    {
     "source": "synthetic/crs/wkt_evlr.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -1399,12 +2806,28 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC WKT",
+      616
+     ]
     ]
    }
   ],
   "synthetic/crs/wkt_evlr_and_geotiff.las.json": [
    {
     "source": "synthetic/crs/wkt_evlr_and_geotiff.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -1423,12 +2846,34 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "GeoKeyDirectoryTag",
+      40
+     ],
+     [
+      "LASF_Projection",
+      2112,
+      "OGC WKT",
+      616
+     ]
     ]
    }
   ],
   "synthetic/crs/wkt_vlr.las.json": [
    {
     "source": "synthetic/crs/wkt_vlr.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 50,
     "bounds": [
      499991.08,
@@ -1447,12 +2892,28 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC WKT",
+      616
+     ]
     ]
    }
   ],
   "synthetic/defects/count_smaller_than_file.las.json": [
    {
     "source": "synthetic/defects/count_smaller_than_file.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 60,
     "bounds": [
      299990.12,
@@ -1471,13 +2932,22 @@
      300000,
      5000000,
      0
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/defects/counts_legacy_larger.las.json": [
    {
     "source": "synthetic/defects/counts_legacy_larger.las",
     "copy": "the 64-bit point count set to the legacy count, 100, the count that matches the records the file holds, as IO-24 reads the file",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 100,
     "bounds": [
      299990.12,
@@ -1496,13 +2966,22 @@
      300000,
      5000000,
      0
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/defects/counts_legacy_larger.laz.json": [
    {
     "source": "synthetic/defects/counts_legacy_larger.laz",
     "copy": "the 64-bit point count set to the legacy count, 100, the count that matches the records the file holds, as IO-24 reads the file",
+    "kind": "laz",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 100,
     "bounds": [
      299990.12,
@@ -1521,12 +3000,28 @@
      300000,
      5000000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "laszip encoded",
+      22204,
+      "by laszip of LAStools (260326)",
+      46
+     ]
     ]
    }
   ],
   "synthetic/defects/counts_legacy_smaller.las.json": [
    {
     "source": "synthetic/defects/counts_legacy_smaller.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 100,
     "bounds": [
      299990.12,
@@ -1545,12 +3040,21 @@
      300000,
      5000000,
      0
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/defects/counts_legacy_smaller.laz.json": [
    {
     "source": "synthetic/defects/counts_legacy_smaller.laz",
+    "kind": "laz",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 100,
     "bounds": [
      299990.12,
@@ -1569,12 +3073,28 @@
      300000,
      5000000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "laszip encoded",
+      22204,
+      "by laszip of LAStools (260326)",
+      46
+     ]
     ]
    }
   ],
   "synthetic/defects/extrabytes_bad_record_length.las.json": [
    {
     "source": "synthetic/defects/extrabytes_bad_record_length.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 100,
     "bounds": [
      299990.12,
@@ -1593,12 +3113,28 @@
      300000,
      5000000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "LASF_Spec",
+      4,
+      "Extra Bytes",
+      200
+     ]
     ]
    }
   ],
   "synthetic/defects/extrabytes_unbacked.las.json": [
    {
     "source": "synthetic/defects/extrabytes_unbacked.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 100,
     "bounds": [
      299990.12,
@@ -1617,12 +3153,28 @@
      300000,
      5000000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "LASF_Spec",
+      4,
+      "Extra Bytes",
+      384
+     ]
     ]
    }
   ],
   "synthetic/defects/geokeys_count_too_large.las.json": [
    {
     "source": "synthetic/defects/geokeys_count_too_large.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 100,
     "bounds": [
      299990.12,
@@ -1641,12 +3193,28 @@
      300000,
      5000000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "GeoKeyDirectoryTag",
+      40
+     ]
     ]
    }
   ],
   "synthetic/defects/header_bounds_stale.las.json": [
    {
     "source": "synthetic/defects/header_bounds_stale.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 100,
     "bounds": [
      299992.12,
@@ -1665,13 +3233,22 @@
      300000,
      5000000,
      0
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/defects/vlr_count_too_large.las.json": [
    {
     "source": "synthetic/defects/vlr_count_too_large.las",
     "copy": "the header counts the 1 variable-length record present, as IO-24 reads the file",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 100,
     "bounds": [
      299990.12,
@@ -1690,12 +3267,28 @@
      300000,
      5000000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "GeoKeyDirectoryTag",
+      40
+     ]
     ]
    }
   ],
   "synthetic/edges/cell_lines.las.json": [
    {
     "source": "synthetic/edges/cell_lines.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 161,
     "bounds": [
      700,
@@ -1714,12 +3307,21 @@
      700.5,
      1400.5,
      0
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/edges/negative.las.json": [
    {
     "source": "synthetic/edges/negative.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 161,
     "bounds": [
      -49,
@@ -1738,12 +3340,21 @@
      0,
      0,
      0
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/edges/tiles.json": [
    {
     "source": "synthetic/edges/tiles/east.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 112,
     "bounds": [
      1099.99,
@@ -1762,10 +3373,19 @@
      1100,
      2000,
      0
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    },
    {
     "source": "synthetic/edges/tiles/west.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 113,
     "bounds": [
      1000,
@@ -1784,12 +3404,21 @@
      1100,
      2000,
      0
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/edges/tiles.vpc.json": [
    {
     "source": "synthetic/edges/tiles/west.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 113,
     "bounds": [
      1000,
@@ -1808,10 +3437,19 @@
      1100,
      2000,
      0
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    },
    {
     "source": "synthetic/edges/tiles/east.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 112,
     "bounds": [
      1099.99,
@@ -1830,12 +3468,21 @@
      1100,
      2000,
      0
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/edges/tiles/east.las.json": [
    {
     "source": "synthetic/edges/tiles/east.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 112,
     "bounds": [
      1099.99,
@@ -1854,12 +3501,21 @@
      1100,
      2000,
      0
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/edges/tiles/west.las.json": [
    {
     "source": "synthetic/edges/tiles/west.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 113,
     "bounds": [
      1000,
@@ -1878,12 +3534,21 @@
      1100,
      2000,
      0
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/extrabytes/all_types.las.json": [
    {
     "source": "synthetic/extrabytes/all_types.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 6,
     "point_count": 100,
     "bounds": [
      400000.18,
@@ -1902,12 +3567,28 @@
      400010,
      3000010,
      100
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "LASF_Spec",
+      4,
+      "Extra Bytes",
+      4800
+     ]
     ]
    }
   ],
   "synthetic/formats/las1.0_pdrf0.las.json": [
    {
     "source": "synthetic/formats/las1.0_pdrf0.las",
+    "kind": "las",
+    "version": "1.0",
+    "point_format": 0,
     "point_count": 100,
     "bounds": [
      400000.02,
@@ -1926,12 +3607,21 @@
      400010,
      3000010,
      100
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/formats/las1.0_pdrf1.las.json": [
    {
     "source": "synthetic/formats/las1.0_pdrf1.las",
+    "kind": "las",
+    "version": "1.0",
+    "point_format": 1,
     "point_count": 100,
     "bounds": [
      400000.03,
@@ -1950,12 +3640,21 @@
      400010,
      3000010,
      100
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/formats/las1.1_pdrf0.las.json": [
    {
     "source": "synthetic/formats/las1.1_pdrf0.las",
+    "kind": "las",
+    "version": "1.1",
+    "point_format": 0,
     "point_count": 100,
     "bounds": [
      400000.08,
@@ -1974,12 +3673,21 @@
      400010,
      3000010,
      100
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/formats/las1.1_pdrf1.las.json": [
    {
     "source": "synthetic/formats/las1.1_pdrf1.las",
+    "kind": "las",
+    "version": "1.1",
+    "point_format": 1,
     "point_count": 100,
     "bounds": [
      400000,
@@ -1998,12 +3706,21 @@
      400010,
      3000010,
      100
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/formats/las1.2_pdrf0.las.json": [
    {
     "source": "synthetic/formats/las1.2_pdrf0.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 0,
     "point_count": 100,
     "bounds": [
      400000.48,
@@ -2022,12 +3739,21 @@
      400010,
      3000010,
      100
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/formats/las1.2_pdrf1.las.json": [
    {
     "source": "synthetic/formats/las1.2_pdrf1.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
     "point_count": 100,
     "bounds": [
      400000.36,
@@ -2046,12 +3772,21 @@
      400010,
      3000010,
      100
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/formats/las1.2_pdrf2.las.json": [
    {
     "source": "synthetic/formats/las1.2_pdrf2.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 2,
     "point_count": 100,
     "bounds": [
      400000.09,
@@ -2070,12 +3805,21 @@
      400010,
      3000010,
      100
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/formats/las1.2_pdrf3.las.json": [
    {
     "source": "synthetic/formats/las1.2_pdrf3.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 3,
     "point_count": 100,
     "bounds": [
      400000.5,
@@ -2094,12 +3838,21 @@
      400010,
      3000010,
      100
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/formats/las1.3_pdrf0.las.json": [
    {
     "source": "synthetic/formats/las1.3_pdrf0.las",
+    "kind": "las",
+    "version": "1.3",
+    "point_format": 0,
     "point_count": 100,
     "bounds": [
      400000.01,
@@ -2118,12 +3871,21 @@
      400010,
      3000010,
      100
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/formats/las1.3_pdrf1.las.json": [
    {
     "source": "synthetic/formats/las1.3_pdrf1.las",
+    "kind": "las",
+    "version": "1.3",
+    "point_format": 1,
     "point_count": 100,
     "bounds": [
      400000.12,
@@ -2142,12 +3904,21 @@
      400010,
      3000010,
      100
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/formats/las1.3_pdrf2.las.json": [
    {
     "source": "synthetic/formats/las1.3_pdrf2.las",
+    "kind": "las",
+    "version": "1.3",
+    "point_format": 2,
     "point_count": 100,
     "bounds": [
      400000.02,
@@ -2166,12 +3937,21 @@
      400010,
      3000010,
      100
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/formats/las1.3_pdrf3.las.json": [
    {
     "source": "synthetic/formats/las1.3_pdrf3.las",
+    "kind": "las",
+    "version": "1.3",
+    "point_format": 3,
     "point_count": 100,
     "bounds": [
      400000.46,
@@ -2190,13 +3970,22 @@
      400010,
      3000010,
      100
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/formats/las1.3_pdrf4.las.json": [
    {
     "source": "synthetic/formats/las1.3_pdrf4.las",
     "copy": "the point format byte says 1: format 4 (DM-4)",
+    "kind": "las",
+    "version": "1.3",
+    "point_format": 1,
     "point_count": 100,
     "bounds": [
      400000.57,
@@ -2215,6 +4004,19 @@
      400010,
      3000010,
      100
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "LASF_Spec",
+      100,
+      "Waveform packet descriptor 1",
+      26
+     ]
     ]
    }
   ],
@@ -2222,6 +4024,9 @@
    {
     "source": "synthetic/formats/las1.3_pdrf5.las",
     "copy": "the point format byte says 3: format 5 (DM-4)",
+    "kind": "las",
+    "version": "1.3",
+    "point_format": 3,
     "point_count": 100,
     "bounds": [
      400000.01,
@@ -2240,12 +4045,28 @@
      400010,
      3000010,
      100
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "LASF_Spec",
+      100,
+      "Waveform packet descriptor 1",
+      26
+     ]
     ]
    }
   ],
   "synthetic/formats/las1.4_pdrf0.las.json": [
    {
     "source": "synthetic/formats/las1.4_pdrf0.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 0,
     "point_count": 100,
     "bounds": [
      400000.03,
@@ -2264,12 +4085,21 @@
      400010,
      3000010,
      100
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/formats/las1.4_pdrf1.las.json": [
    {
     "source": "synthetic/formats/las1.4_pdrf1.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 100,
     "bounds": [
      400000.45,
@@ -2288,13 +4118,22 @@
      400010,
      3000010,
      100
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/formats/las1.4_pdrf10.las.json": [
    {
     "source": "synthetic/formats/las1.4_pdrf10.las",
     "copy": "the point format byte says 8: format 10 (DM-4)",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 8,
     "point_count": 100,
     "bounds": [
      400000.09,
@@ -2313,12 +4152,28 @@
      400010,
      3000010,
      100
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "LASF_Spec",
+      100,
+      "Waveform packet descriptor 1",
+      26
+     ]
     ]
    }
   ],
   "synthetic/formats/las1.4_pdrf2.las.json": [
    {
     "source": "synthetic/formats/las1.4_pdrf2.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 2,
     "point_count": 100,
     "bounds": [
      400000.62,
@@ -2337,12 +4192,21 @@
      400010,
      3000010,
      100
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/formats/las1.4_pdrf3.las.json": [
    {
     "source": "synthetic/formats/las1.4_pdrf3.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 3,
     "point_count": 100,
     "bounds": [
      400000.1,
@@ -2361,13 +4225,22 @@
      400010,
      3000010,
      100
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/formats/las1.4_pdrf4.las.json": [
    {
     "source": "synthetic/formats/las1.4_pdrf4.las",
     "copy": "the point format byte says 1: format 4 (DM-4)",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 1,
     "point_count": 100,
     "bounds": [
      400000.27,
@@ -2386,6 +4259,19 @@
      400010,
      3000010,
      100
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "LASF_Spec",
+      100,
+      "Waveform packet descriptor 1",
+      26
+     ]
     ]
    }
   ],
@@ -2393,6 +4279,9 @@
    {
     "source": "synthetic/formats/las1.4_pdrf5.las",
     "copy": "the point format byte says 3: format 5 (DM-4)",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 3,
     "point_count": 100,
     "bounds": [
      400000.34,
@@ -2411,12 +4300,28 @@
      400010,
      3000010,
      100
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "LASF_Spec",
+      100,
+      "Waveform packet descriptor 1",
+      26
+     ]
     ]
    }
   ],
   "synthetic/formats/las1.4_pdrf6.las.json": [
    {
     "source": "synthetic/formats/las1.4_pdrf6.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 6,
     "point_count": 100,
     "bounds": [
      400000.24,
@@ -2435,12 +4340,21 @@
      400010,
      3000010,
      100
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/formats/las1.4_pdrf7.las.json": [
    {
     "source": "synthetic/formats/las1.4_pdrf7.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 7,
     "point_count": 100,
     "bounds": [
      400000.03,
@@ -2459,12 +4373,21 @@
      400010,
      3000010,
      100
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/formats/las1.4_pdrf8.las.json": [
    {
     "source": "synthetic/formats/las1.4_pdrf8.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 8,
     "point_count": 100,
     "bounds": [
      400000.17,
@@ -2483,13 +4406,22 @@
      400010,
      3000010,
      100
-    ]
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
    }
   ],
   "synthetic/formats/las1.4_pdrf9.las.json": [
    {
     "source": "synthetic/formats/las1.4_pdrf9.las",
     "copy": "the point format byte says 6: format 9 (DM-4)",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 6,
     "point_count": 100,
     "bounds": [
      400000.16,
@@ -2508,12 +4440,28 @@
      400010,
      3000010,
      100
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": [
+     [
+      "LASF_Spec",
+      100,
+      "Waveform packet descriptor 1",
+      26
+     ]
     ]
    }
   ],
   "synthetic/pdrf6/dataset.copc.laz.json": [
    {
     "source": "synthetic/pdrf6/dataset.copc.laz",
+    "kind": "copc",
+    "version": "1.4",
+    "point_format": 6,
     "point_count": 3002,
     "bounds": [
      500016,
@@ -2532,12 +4480,34 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "laszip encoded",
+      22204,
+      "lazperf variant",
+      40
+     ],
+     [
+      "LASF_Projection",
+      2112,
+      "",
+      615
+     ]
     ]
    }
   ],
   "synthetic/pdrf6/dataset.las.json": [
    {
     "source": "synthetic/pdrf6/dataset.las",
+    "kind": "las",
+    "version": "1.4",
+    "point_format": 6,
     "point_count": 3002,
     "bounds": [
      500016,
@@ -2556,12 +4526,28 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC WKT",
+      616
+     ]
     ]
    }
   ],
   "synthetic/pdrf6/dataset.laz.json": [
    {
     "source": "synthetic/pdrf6/dataset.laz",
+    "kind": "laz",
+    "version": "1.4",
+    "point_format": 6,
     "point_count": 3002,
     "bounds": [
      500016,
@@ -2580,12 +4566,40 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC Transformation Record",
+      616
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      616
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "http://laszip.org",
+      40
+     ]
     ]
    }
   ],
   "synthetic/pdrf6/ept/ept-data/0-0-0-0.laz.json": [
    {
     "source": "synthetic/pdrf6/ept/ept-data/0-0-0-0.laz",
+    "kind": "laz",
+    "version": "1.4",
+    "point_format": 6,
     "point_count": 31,
     "bounds": [
      500016.45,
@@ -2604,12 +4618,40 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC Transformation Record",
+      616
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      616
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "http://laszip.org",
+      40
+     ]
     ]
    }
   ],
   "synthetic/pdrf6/ept/ept-data/1-0-0-0.laz.json": [
    {
     "source": "synthetic/pdrf6/ept/ept-data/1-0-0-0.laz",
+    "kind": "laz",
+    "version": "1.4",
+    "point_format": 6,
     "point_count": 71,
     "bounds": [
      500016.63,
@@ -2628,12 +4670,40 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC Transformation Record",
+      616
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      616
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "http://laszip.org",
+      40
+     ]
     ]
    }
   ],
   "synthetic/pdrf6/ept/ept-data/1-1-0-0.laz.json": [
    {
     "source": "synthetic/pdrf6/ept/ept-data/1-1-0-0.laz",
+    "kind": "laz",
+    "version": "1.4",
+    "point_format": 6,
     "point_count": 53,
     "bounds": [
      500032.09,
@@ -2652,12 +4722,40 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC Transformation Record",
+      616
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      616
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "http://laszip.org",
+      40
+     ]
     ]
    }
   ],
   "synthetic/pdrf6/ept/ept-data/2-1-0-0.laz.json": [
    {
     "source": "synthetic/pdrf6/ept/ept-data/2-1-0-0.laz",
+    "kind": "laz",
+    "version": "1.4",
+    "point_format": 6,
     "point_count": 639,
     "bounds": [
      500016,
@@ -2676,12 +4774,40 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC Transformation Record",
+      616
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      616
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "http://laszip.org",
+      40
+     ]
     ]
    }
   ],
   "synthetic/pdrf6/ept/ept-data/2-1-0-1.laz.json": [
    {
     "source": "synthetic/pdrf6/ept/ept-data/2-1-0-1.laz",
+    "kind": "laz",
+    "version": "1.4",
+    "point_format": 6,
     "point_count": 7,
     "bounds": [
      500030.23,
@@ -2700,12 +4826,40 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC Transformation Record",
+      616
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      616
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "http://laszip.org",
+      40
+     ]
     ]
    }
   ],
   "synthetic/pdrf6/ept/ept-data/2-1-1-0.laz.json": [
    {
     "source": "synthetic/pdrf6/ept/ept-data/2-1-1-0.laz",
+    "kind": "laz",
+    "version": "1.4",
+    "point_format": 6,
     "point_count": 847,
     "bounds": [
      500016.04,
@@ -2724,12 +4878,40 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC Transformation Record",
+      616
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      616
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "http://laszip.org",
+      40
+     ]
     ]
    }
   ],
   "synthetic/pdrf6/ept/ept-data/2-1-1-1.laz.json": [
    {
     "source": "synthetic/pdrf6/ept/ept-data/2-1-1-1.laz",
+    "kind": "laz",
+    "version": "1.4",
+    "point_format": 6,
     "point_count": 53,
     "bounds": [
      500020.18,
@@ -2748,12 +4930,40 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC Transformation Record",
+      616
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      616
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "http://laszip.org",
+      40
+     ]
     ]
    }
   ],
   "synthetic/pdrf6/ept/ept-data/2-2-0-0.laz.json": [
    {
     "source": "synthetic/pdrf6/ept/ept-data/2-2-0-0.laz",
+    "kind": "laz",
+    "version": "1.4",
+    "point_format": 6,
     "point_count": 706,
     "bounds": [
      500032.02,
@@ -2772,12 +4982,40 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC Transformation Record",
+      616
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      616
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "http://laszip.org",
+      40
+     ]
     ]
    }
   ],
   "synthetic/pdrf6/ept/ept-data/2-2-0-1.laz.json": [
    {
     "source": "synthetic/pdrf6/ept/ept-data/2-2-0-1.laz",
+    "kind": "laz",
+    "version": "1.4",
+    "point_format": 6,
     "point_count": 47,
     "bounds": [
      500032.03,
@@ -2796,12 +5034,40 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC Transformation Record",
+      616
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      616
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "http://laszip.org",
+      40
+     ]
     ]
    }
   ],
   "synthetic/pdrf6/ept/ept-data/2-2-1-0.laz.json": [
    {
     "source": "synthetic/pdrf6/ept/ept-data/2-2-1-0.laz",
+    "kind": "laz",
+    "version": "1.4",
+    "point_format": 6,
     "point_count": 548,
     "bounds": [
      500032.01,
@@ -2820,6 +5086,31 @@
      500000,
      4400000,
      0
+    ],
+    "crs": {
+     "horizontal_epsg": 26917,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC Transformation Record",
+      616
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      616
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "http://laszip.org",
+      40
+     ]
     ]
    }
   ]

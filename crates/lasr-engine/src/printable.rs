@@ -24,6 +24,27 @@ pub fn printable(text: &str) -> Cow<'_, str> {
     Cow::Owned(shown)
 }
 
+/// A JSON text with the same characters as `\uXXXX`, which a parser reads as
+/// the characters themselves: JSON asks to escape those below U+0020 only, and
+/// serde_json escapes no other. Outside strings a JSON text is ASCII, whose
+/// line ends stay.
+pub(crate) fn printable_json(json: String) -> String {
+    let hidden = |c: char| c > '\u{1f}' && acts(c);
+    if !json.chars().any(hidden) {
+        return json;
+    }
+    let mut shown = String::with_capacity(json.len());
+    for c in json.chars() {
+        if hidden(c) {
+            // All of them are below U+10000: one escape each.
+            let _ = write!(shown, "\\u{:04x}", u32::from(c));
+        } else {
+            shown.push(c);
+        }
+    }
+    shown
+}
+
 /// Whether a character acts rather than shows: a control character, a line or
 /// paragraph separator, or one of Unicode's `Bidi_Control`.
 fn acts(c: char) -> bool {
@@ -40,7 +61,42 @@ fn acts(c: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::printable;
+    use super::{printable, printable_json};
+
+    /// Unicode's `Bidi_Control`, one by one.
+    const BIDI: [char; 12] = [
+        '\u{61c}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}',
+        '\u{202e}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+    ];
+
+    /// Every character that acts, in both forms, and neighbours that do not.
+    #[test]
+    fn every_character_that_acts_is_escaped() {
+        let control = (0..0x20).chain(0x7f..0xa0).chain([0x2028, 0x2029]);
+        for c in control.filter_map(char::from_u32).chain(BIDI) {
+            let shown = printable(&c.to_string()).into_owned();
+            assert!(
+                shown.is_ascii() && shown.starts_with('\\'),
+                "{c:?}: {shown}"
+            );
+            let json = printable_json(serde_json::json!({ "a": c }).to_string());
+            assert!(
+                json.bytes().all(|b| (0x20..0x7f).contains(&b)),
+                "{c:?}: {json}"
+            );
+            let read: serde_json::Value = serde_json::from_str(&json).unwrap();
+            assert_eq!(read["a"], c.to_string());
+        }
+        for c in [
+            ' ', '~', '\u{a0}', '\u{200d}', '\u{2027}', '\u{202f}', '\u{2065}', '\u{206a}',
+        ] {
+            assert_eq!(printable(&c.to_string()), c.to_string());
+            assert_eq!(printable_json(c.to_string()), c.to_string());
+        }
+        // The line ends of an indented text stay.
+        let text = "{\n  \"a\": 1\n}";
+        assert_eq!(printable_json(text.into()), text);
+    }
 
     #[test]
     fn control_characters_are_escaped_and_the_rest_is_kept() {

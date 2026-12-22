@@ -28,9 +28,15 @@ fn read(name: &str, mode: Mode, select: &str, threads: usize, batch: u64) -> Che
     checksum
 }
 
+/// What the raw records of a LAS file hold.
 fn reference(name: &str) -> Checksum {
+    measure::reference(&fixture(name)).unwrap().unwrap()
+}
+
+/// What the reader reads of a file, batch by batch.
+fn streamed(name: &str) -> Checksum {
     let subject = Subject::new(&fixture(name), false).unwrap();
-    subject.reference(1).unwrap()
+    subject.streamed(&selection("all").unwrap(), 2, 30).unwrap()
 }
 
 const LAS: &str = "synthetic/pdrf6/dataset.las";
@@ -46,10 +52,6 @@ fn every_mode_reads_the_points_of_the_reference() {
         (LAZ, LAS),
         (LAS, LAS),
         (CHUNKS, "synthetic/defects/counts_legacy_smaller.las"),
-        (
-            "synthetic/extrabytes/all_types.las",
-            "synthetic/extrabytes/all_types.las",
-        ),
     ] {
         let expected = reference(twin);
         for threads in [1, 3] {
@@ -65,8 +67,42 @@ fn every_mode_reads_the_points_of_the_reference() {
                 }
                 let streamed = read(name, Mode::Stream, "all", threads, batch);
                 assert_eq!(streamed.points, expected.points);
+                let subject = Subject::new(&fixture(name), false).unwrap();
+                let summed = subject.streamed(&selection("all").unwrap(), threads, batch);
+                assert_eq!(summed.unwrap(), expected, "{name} {threads} {batch}");
             }
         }
+    }
+}
+
+/// The reference is made from the bytes of the records, apart from the reader:
+/// both give the same for every version and format it knows, whose fixtures
+/// vary every field.
+#[test]
+fn the_reference_does_not_need_the_reader() {
+    let mut compared = 0;
+    for entry in std::fs::read_dir(fixture("synthetic/formats")).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        let name = format!("synthetic/formats/{name}");
+        let known = measure::reference(&fixture(&name)).unwrap();
+        assert_eq!(
+            known.is_none(),
+            ["pdrf4", "pdrf5", "pdrf9", "pdrf10"]
+                .iter()
+                .any(|f| name.contains(f))
+        );
+        if let Some(known) = known {
+            assert_eq!(streamed(&name), known, "{name}");
+            compared += 1;
+        }
+    }
+    assert_eq!(compared, 19);
+    // Compressed, or with extra bytes: refused, not taken for something else.
+    for name in [LAZ, "synthetic/extrabytes/all_types.las"] {
+        assert!(
+            measure::reference(&fixture(name)).unwrap().is_none(),
+            "{name}"
+        );
     }
 }
 
@@ -87,7 +123,7 @@ fn the_checks_see_what_is_wrong() {
     wrong.points -= 1;
     assert!(!wrong.is_of(&expected, 4));
     // The points of the COPC file are those of the LAS file in another order.
-    let copc = reference("synthetic/pdrf6/dataset.copc.laz");
+    let copc = streamed("synthetic/pdrf6/dataset.copc.laz");
     assert_eq!(copc.points, expected.points);
     assert!(!copc.is_of(&expected, 0));
 }

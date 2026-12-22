@@ -354,7 +354,8 @@ fn exit_statuses_and_streams_of_failures() {
 }
 
 /// A signed URL is refused, or fails, without its query string or its password
-/// (IO-4).
+/// (IO-4), also one that lost its scheme and is taken for a local path, as an
+/// argument or as the `href` of a VPC.
 #[test]
 fn no_message_holds_a_query_string() {
     for arguments in [
@@ -363,6 +364,17 @@ fn no_message_holds_a_query_string() {
         &["http://127.0.0.1:1/a.laz?sig=secret"],
         &["version", "http://127.0.0.1:1/a.laz?sig=secret"],
         &["info", "--json=secret", "a.las"],
+        &[
+            "info",
+            "bucket.s3.amazonaws.com/a.laz?X-Amz-Signature=secret",
+        ],
+        &["info", "//127.0.0.1/a.laz?sig=secret"],
+        &["info", "htps:/h/a.laz?sig=secret"],
+        &["info", "u:secret@h/a.laz"],
+        &["info", "u:se?cret@h/a.laz?x=@secret"],
+        &["info", "https://h:secret/a.laz"],
+        &["info", "https://u:secret/a.laz"],
+        &["info", "http://[::1]:secret/a.laz"],
     ] {
         let (status, out, error) = run(arguments);
         assert!(matches!(status, Some(1 | 2)), "{arguments:?}");
@@ -371,6 +383,30 @@ fn no_message_holds_a_query_string() {
             "{error}"
         );
     }
+}
+
+/// What is left out of the name of a file that cannot be opened is said; the
+/// name of one that is there is whole, whatever it holds.
+#[test]
+fn a_name_is_cut_only_when_the_file_cannot_be_opened() {
+    let (_, _, error) = run(&["info", "no/a.laz?sig=secret"]);
+    assert!(error.contains("cannot open no/a.laz: "), "{error}");
+    assert!(error.contains("a part of the name"), "{error}");
+    let (_, _, error) = run(&["info", "no/such.las"]);
+    assert!(!error.contains("a part of the name"), "{error}");
+    let dir = Scratch::new();
+    dir.changed("synthetic/crs/none.las", "u@v.las", |_| {});
+    let output = lasr(&dir.0, &["info", "u@v.las"]);
+    assert!(output.stdout.starts_with(b"u@v.las\n"));
+    // And of a VPC, whose file names its tiles.
+    dir.vpc("a.vpc", "h.example/a.laz?sig=secret", "");
+    let output = lasr(&dir.0, &["info", "a.vpc"]);
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        error.contains("a.laz") && !error.contains("secret"),
+        "{error}"
+    );
 }
 
 /// A scratch directory, removed when it is dropped.
@@ -390,6 +426,18 @@ impl Scratch {
         let mut bytes = fs::read(repository().join("tests/data").join(fixture)).unwrap();
         change(&mut bytes);
         fs::write(self.0.join(name), bytes).unwrap();
+    }
+
+    /// Writes a VPC of one feature that counts 50 points, the box of the files
+    /// of `synthetic/crs`, with more properties.
+    fn vpc(&self, name: &str, href: &str, properties: &str) {
+        let text = format!(
+            r#"{{"type": "FeatureCollection", "features": [{{"type": "Feature",
+            "stac_version": "1.0.0", "assets": {{"data": {{"href": "{href}"}}}},
+            "properties": {{"pc:count": 50, "proj:bbox":
+            [499991.08, 4399990.91, -41.25, 500009.39, 4400009.64, 196.32]{properties}}}}}]}}"#
+        );
+        fs::write(self.0.join(name), text).unwrap();
     }
 }
 
@@ -431,6 +479,89 @@ fn the_text_of_a_file_does_not_act_on_the_terminal() {
     );
 }
 
+/// The same of everything else that a file or its name gives: the name of the
+/// file, a description, the name of a unit, a WKT. The characters are DEL, a
+/// one-character CSI, the change of direction, and one that is not UTF-8,
+/// which becomes U+FFFD. The JSON holds none of them as they are, and is read
+/// back as what they were.
+#[test]
+fn nothing_that_a_file_gives_acts_in_either_form() {
+    let dir = Scratch::new();
+    let acts = "\u{7f}\u{9b}\u{202e}";
+    dir.changed("synthetic/crs/geotiff_projected.las", "a.las", |bytes| {
+        // The description of the first record, after its header of 22 bytes.
+        let at = 375 + 22;
+        bytes[at..at + 32].fill(0);
+        bytes[at] = b'd';
+        bytes[at + 1..at + 1 + acts.len()].copy_from_slice(acts.as_bytes());
+        bytes[at + 1 + acts.len()] = 0xff;
+    });
+    let wkt = format!(r#"PROJCS[\"n{acts}\",GEOGCS[\"g\"],UNIT[\"u{acts}\",0.5]]"#);
+    dir.vpc("a.vpc", "a.las", &format!(r#", "proj:wkt2": "{wkt}""#));
+    let escaped = r"\u{7f}\u{9b}\u{202e}";
+    let output = lasr(&dir.0, &["info", "a.vpc"]);
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(!text.contains(['\u{7f}', '\u{9b}', '\u{202e}']), "{text}");
+    for part in [
+        format!(", d{escaped}\u{fffd}\n"),
+        format!("  unit         u{escaped} (0.5 m)\n"),
+        format!("PROJCS[\"n{escaped}\""),
+    ] {
+        assert!(text.contains(&part), "{part} in {text}");
+    }
+    let json = lasr(&dir.0, &["info", "--json", "a.vpc"]).stdout;
+    let json = String::from_utf8(json).unwrap();
+    assert!(!json.contains(['\u{7f}', '\u{9b}', '\u{202e}']), "{json}");
+    let escaped = r"\u007f\u009b\u202e";
+    assert_eq!(json.matches(escaped).count(), 1 + 2 * 3, "{json}");
+    assert!(json.contains(&format!("\"d{escaped}\u{fffd}\"")), "{json}");
+    assert!(json.contains("\"factor\": 0.5"), "{json}");
+}
+
+/// A name with a character that acts, where the file system allows one.
+#[cfg(unix)]
+#[test]
+fn the_name_of_a_file_does_not_act() {
+    let dir = Scratch::new();
+    dir.changed("synthetic/crs/none.las", "a\u{1b}[2J.las", |_| {});
+    let text = lasr(&dir.0, &["info", "a\u{1b}[2J.las"]).stdout;
+    assert!(text.starts_with(br"a\u{1b}[2J.las"));
+}
+
+/// The factor of a unit is the CRS's: that of the US survey foot.
+#[test]
+fn the_unit_of_a_crs_in_feet() {
+    let dir = Scratch::new();
+    dir.changed("synthetic/crs/none.las", "a.las", |_| {});
+    let path = repository().join("tests/data/wkt/gdal_2263_wkt1.wkt");
+    let wkt = fs::read_to_string(path).unwrap().replace('"', "\\\"");
+    dir.vpc("a.vpc", "a.las", &format!(r#", "proj:wkt2": "{wkt}""#));
+    let json = String::from_utf8(lasr(&dir.0, &["info", "--json", "a.vpc"]).stdout).unwrap();
+    assert!(json.contains("\"horizontal_epsg\": 2263"), "{json}");
+    assert!(json.contains("\"factor\": 0.304800609601219"), "{json}");
+    assert!(json.contains("\"name\": \"US survey foot\""), "{json}");
+}
+
+/// The length of a record that is cut at the point data is what is read of it
+/// (CL-4).
+#[test]
+fn a_record_that_is_cut_has_the_length_kept() {
+    let dir = Scratch::new();
+    dir.changed(
+        "synthetic/crs/geotiff_projected_vertical.las",
+        "a.las",
+        |bytes| {
+            // The length its header gives, 56, at 20.
+            bytes[375 + 20..375 + 22].copy_from_slice(&500u16.to_le_bytes());
+        },
+    );
+    let output = lasr(&dir.0, &["info", "a.las"]);
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("LASF_Projection 34735, 56 bytes"), "{text}");
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains("500 bytes long"), "{error}");
+}
+
 /// The edges of Z are not checked when the catalog is built (IO-44): one that
 /// is not a number is `null` in the JSON, which stays JSON, and does not hide
 /// that of another source.
@@ -452,9 +583,58 @@ fn an_edge_that_is_not_a_number_is_null() {
     assert!(text.contains("  z            100.08 to 120\n"), "{text}");
 }
 
+/// Warnings are bounded over the catalog, those of extended records that only
+/// `info` lists among them: 4 of a kind, then the count of the others (IO-47).
+#[test]
+fn warnings_of_many_files_are_bounded() {
+    let dir = Scratch::new();
+    for i in 0..12 {
+        dir.changed(
+            "synthetic/crs/wkt_vlr.las",
+            &format!("{i:02}.las"),
+            bad_extended_keys,
+        );
+    }
+    let output = lasr(&dir.0, &["info", "."]);
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(
+        error.matches("counts 3 keys and holds 1").count(),
+        4,
+        "{error}"
+    );
+    assert!(
+        error.contains("8 more warnings of the kind GeoKeysTruncated"),
+        "{error}"
+    );
+    assert_eq!(error.lines().count(), 5, "{error}");
+}
+
+/// One file that cannot be read ends the command, and nothing is said of the
+/// others. The owner decided otherwise (D104): the second half of P1-11 prints
+/// the readable sources, names every other on standard error and in the JSON,
+/// and keeps the exit status 1. This test is then to be changed.
+#[test]
+fn one_unreadable_file_hides_the_others_until_d104_is_built() {
+    let dir = Scratch::new();
+    dir.changed("synthetic/crs/none.las", "a.las", |_| {});
+    for bad in ["b.las", "c.las"] {
+        dir.changed("synthetic/crs/none.las", bad, |bytes| bytes.truncate(100));
+    }
+    for arguments in [&["info", "."][..], &["info", "--json", "."]] {
+        let output = lasr(&dir.0, arguments);
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        assert!(
+            error.contains("b.las") && !error.contains("c.las"),
+            "{error}"
+        );
+    }
+}
+
 /// The records are part of what is printed: extended records that the header
 /// counts and the file does not hold are an error that names the file, though
-/// the points could be read (OQ-71).
+/// the points could be read (D103).
 #[test]
 fn extended_records_that_are_not_there_are_an_error() {
     let dir = Scratch::new();
@@ -474,6 +654,22 @@ fn extended_records_that_are_not_there_are_an_error() {
     );
 }
 
+/// Adds to a LAS 1.4 file an extended record, a GeoTIFF key directory that
+/// counts 3 keys and holds 1, and bytes past the first read of a file.
+fn bad_extended_keys(bytes: &mut Vec<u8>) {
+    let end = bytes.len() as u64;
+    bytes[235..243].copy_from_slice(&end.to_le_bytes());
+    bytes[243..247].copy_from_slice(&1u32.to_le_bytes());
+    let keys = [1u16, 1, 0, 3, 3072, 0, 1, 26917];
+    bytes.extend([0; 2]);
+    bytes.extend(b"LASF_Projection\0");
+    bytes.extend(34735u16.to_le_bytes());
+    bytes.extend((2 * keys.len() as u64).to_le_bytes());
+    bytes.extend([0; 32]);
+    bytes.extend(keys.iter().flat_map(|k| k.to_le_bytes()));
+    bytes.resize(bytes.len() + (70 << 10), 0);
+}
+
 /// What is tolerated in an extended record is told once: by the catalog, when
 /// it looks for the CRS there, or when the records are listed for `info`
 /// alone, the CRS being in an ordinary record. The file is longer than the
@@ -482,20 +678,7 @@ fn extended_records_that_are_not_there_are_an_error() {
 fn a_warning_of_an_extended_record_is_given_once() {
     for fixture in ["synthetic/crs/none.las", "synthetic/crs/wkt_vlr.las"] {
         let dir = Scratch::new();
-        dir.changed(fixture, "a.las", |bytes| {
-            let end = bytes.len() as u64;
-            bytes[235..243].copy_from_slice(&end.to_le_bytes());
-            bytes[243..247].copy_from_slice(&1u32.to_le_bytes());
-            // A GeoTIFF key directory that counts 3 keys and holds 1.
-            let keys = [1u16, 1, 0, 3, 3072, 0, 1, 26917];
-            bytes.extend([0; 2]);
-            bytes.extend(b"LASF_Projection\0");
-            bytes.extend(34735u16.to_le_bytes());
-            bytes.extend((2 * keys.len() as u64).to_le_bytes());
-            bytes.extend([0; 32]);
-            bytes.extend(keys.iter().flat_map(|k| k.to_le_bytes()));
-            bytes.resize(bytes.len() + (70 << 10), 0);
-        });
+        dir.changed(fixture, "a.las", bad_extended_keys);
         let output = lasr(&dir.0, &["info", "a.las"]);
         let text = String::from_utf8(output.stdout).unwrap();
         assert!(text.contains("LASF_Projection 34735, 16 bytes"), "{text}");
@@ -553,4 +736,98 @@ fn a_closed_standard_output() {
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(output.stderr, b"");
+}
+
+/// A result that cannot be written is a failure that says so.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_disk() {
+    let full = fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_lasr"))
+        .arg("version")
+        .stdout(full)
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        error.starts_with("error: cannot write to standard output: "),
+        "{error}"
+    );
+}
+
+/// The files a VPC names by URL are read over HTTP, each with one request,
+/// whether the VPC says how many points it holds or its file must be opened to
+/// build the catalog: a file is never read twice for `info`, so that what is
+/// printed of it is of one file. Nothing of the credentials is printed.
+#[cfg(feature = "remote")]
+#[test]
+fn the_remote_files_of_a_vpc_are_read_once() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::sync::{Arc, Mutex};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let requests: Arc<Mutex<Vec<String>>> = Arc::default();
+    let seen = Arc::clone(&requests);
+    let file = fs::read(repository().join("tests/data/synthetic/crs/wkt_evlr.las")).unwrap();
+    // Ends with the process of the test.
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+            let head: Vec<String> = lines
+                .by_ref()
+                .map_while(Result::ok)
+                .take_while(|line| !line.is_empty())
+                .collect();
+            let Some(first) = head.first() else { continue };
+            seen.lock().unwrap().push(first.clone());
+            let length = file.len();
+            let _ = write!(
+                stream,
+                "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-{}/{length}\r\n\
+                 Content-Length: {length}\r\nConnection: close\r\n\r\n",
+                length - 1
+            );
+            let _ = stream.write_all(&file);
+        }
+    });
+    let dir = Scratch::new();
+    let href = format!("http://u:secret@127.0.0.1:{port}/a.las?sig=secret");
+    dir.vpc("a.vpc", &href, "");
+    let declared = fs::read_to_string(dir.0.join("a.vpc")).unwrap();
+    let silent = declared.replace("\"pc:count\": 50, ", "");
+    assert_ne!(declared, silent);
+    fs::write(dir.0.join("b.vpc"), silent).unwrap();
+    for vpc in ["a.vpc", "b.vpc"] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
+        // No proxy of the machine that runs the tests.
+        for name in ["http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"] {
+            command.env_remove(name);
+        }
+        let output = command
+            .args(["info", vpc])
+            .current_dir(&dir.0)
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(0), "{error}");
+        assert!(
+            text.starts_with(&format!("http://127.0.0.1:{port}/a.las\n")),
+            "{text}"
+        );
+        assert!(text.contains("LASF_Projection 2112, 616 bytes"), "{text}");
+        assert!(
+            !text.contains("secret") && !error.contains("secret"),
+            "{text}{error}"
+        );
+        let made = std::mem::take(&mut *requests.lock().unwrap());
+        assert_eq!(made, ["GET /a.las?sig=secret HTTP/1.1"], "{vpc}");
+    }
 }

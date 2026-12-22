@@ -7,10 +7,13 @@ Tables, all by default:
 
 - qr1: per number of threads, how many times faster than lasR's
   `nothing(read = TRUE)` the readers load the file, by paired rounds, with the
-  target of QR-1, at least 1; the same for lasR's `nothing(stream = TRUE)`;
+  target of QR-1, at least 1; the same from memory, as the baselines of QR-1
+  were measured; and beside lasR's `nothing(stream = TRUE)`;
 - qr2: how many times faster than every attribute the readers load X, Y, Z
   and the classification, by the rounds of the series, whose untimed runs leave
-  both the same memory, as in P0-7, with the target of QR-2, at least 1.5;
+  both the same memory, as in P0-7, with the target of QR-2, at least 1.5, and
+  from memory, as its baselines were measured. Only point formats 6 and above
+  have layers to leave out: for another file no target applies;
 - rates: million points per second of every series, median (best);
 - decoder: the readers against the decoder of phase 0, when the log has them;
 - batches: rates of an uncompressed file by size of batch.
@@ -31,10 +34,11 @@ def results(log: str) -> list:
     fields."""
     found = []
     section = ""
-    points = 0
+    points = point_format = 0
     for line in log.splitlines():
         if line.startswith("FILE "):
-            points = int(dict(FIELD.findall(line))["points"])
+            facts = dict(FIELD.findall(line))
+            points, point_format = int(facts["points"]), int(facts["format"])
         if line.startswith("== "):
             section = line[3:].split(" threads=")[0]
         m = re.match(r"(?:ROUND (\d+) )?RESULT (\S+) (.*)", line)
@@ -42,7 +46,7 @@ def results(log: str) -> list:
             fields = dict(FIELD.findall(m[3]))
             found.append({"round": m[1] and int(m[1]), "name": m[2], "section": section,
                           "threads": int(fields["threads"]), "fields": fields,
-                          "points": points})
+                          "points": points, "format": point_format})
     return found
 
 
@@ -93,6 +97,8 @@ RATIO = ["Pair", "Threads", "Median", "Range", "Rounds", "Target met"]
 def qr1(found: list) -> None:
     rows = ratio_rows("load / lasR `nothing(read = TRUE)`",
                       paired(found, "lasr-read", "readers-load-all", "paired rounds"), 1.0)
+    rows += ratio_rows("load from memory, as the baseline / lasR `nothing(read = TRUE)`",
+                       paired(found, "lasr-read", "readers-memory-all", "paired rounds"), None)
     rows += ratio_rows("stream / lasR `nothing(stream = TRUE)`",
                        paired(found, "lasr-stream", "readers-stream-all", "paired rounds"), None)
     table("QR-1, speed of the readers over that of lasR (target 1)", RATIO, rows)
@@ -101,9 +107,17 @@ def qr1(found: list) -> None:
 def qr2(found: list) -> None:
     runs = {(r["name"], r["threads"]): [float(s) for s in r["fields"]["runs"][1:-1].split()]
             for r in found if r["section"].startswith("series")}
-    ratios = {threads: [a / b for a, b in zip(seconds, runs["readers-load-zc", threads])]
-              for (name, threads), seconds in sorted(runs.items()) if name == "readers-load-all"}
-    rows = ratio_rows("X, Y, Z and classification / all", ratios, 1.5)
+    layered = all(r["format"] >= 6 for r in found if r["section"].startswith("series"))
+    rows = []
+    for mode, label, target in (("load", "load", 1.5 if layered else None),
+                                ("memory", "load from memory, as the baseline", None)):
+        ratios = {threads: [a / b for a, b in zip(seconds, runs[f"readers-{mode}-zc", threads])]
+                  for (name, threads), seconds in sorted(runs.items())
+                  if name == f"readers-{mode}-all"}
+        rows += ratio_rows(f"{label}: X, Y, Z and classification / all", ratios, target)
+    if rows and not layered:
+        print("The file has a point format below 6, whose points are decoded whole: "
+              "QR-2 says nothing of it.\n")
     table("QR-2, speed of a pruned load over that of a whole one (target 1.5)", RATIO, rows)
 
 

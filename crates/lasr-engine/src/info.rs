@@ -1,26 +1,24 @@
 //! What `lasr info` prints (CL-4): the headers of the sources and what their
 //! catalog says of them together.
 //!
-//! The specification does not say which crate this belongs to. It is here
-//! because the command line depends on this crate alone (AR-1) and because
+//! It is here (D100) because the command line depends on this crate alone (AR-1) and because
 //! JSON is written here and in lasr-io only (QR-12).
 //!
-//! The catalog ([`Catalog`], IO-43 to IO-47) is built first and says which
-//! sources there are, in which order, and what is wrong with them. It does not
-//! keep everything CL-4 asks for: a run has no use for the version, the point
-//! format and the list of records of a file, and listing extended records can
-//! cost a request that IO-33 spares it. So each source is opened here for them,
-//! and the files of a VPC, which the catalog has not opened, are handed to it,
-//! so that they are opened once. No point is read.
+//! Everything comes from the catalog ([`Catalog`], IO-43 to IO-47), which is
+//! built with the records of its files ([`Catalog::build_with_records`]) and
+//! opens each file once: what is told of a source is told of one file, though
+//! another may take its place meanwhile, and a remote one costs its requests
+//! once. No point is read.
 
 use std::fmt;
 
+use lasr_core::attribute::Scaling;
 use lasr_core::crs::Crs;
-use lasr_io::las::LasFile;
 use lasr_io::{ByteSources, Catalog, CatalogSource, Error, Location, Warning};
 use serde_json::{Value, json};
 
 use crate::printable;
+use crate::printable::printable_json;
 
 /// The headers of the sources of a catalog, and the catalog (CL-4).
 /// [`to_json`](Self::to_json) gives them as JSON, `Display` as text.
@@ -71,35 +69,19 @@ struct RecordText {
 }
 
 impl Info {
-    /// Builds the catalog of the inputs and reads the header and the records
-    /// of each of its sources.
+    /// Builds the catalog of the inputs, with the header and the records of
+    /// each of its sources.
     ///
     /// # Errors
     ///
-    /// Those of [`Catalog::build`]; a source that cannot be read, or whose
-    /// extended records cannot be listed.
+    /// Those of [`Catalog::build_with_records`] and [`Catalog::fill_all`]: the
+    /// first source that cannot be read ends it, which D104 changes in the
+    /// second half of P1-11.
     pub fn read(inputs: &[Location], sources: &ByteSources) -> Result<Self, Error> {
-        let catalog = Catalog::build(inputs, sources)?;
-        let mut infos = Vec::with_capacity(catalog.sources().len());
-        let mut late = Vec::new();
-        for (index, source) in catalog.sources().iter().enumerate() {
-            let file = LasFile::open(sources.open(source.location())?)?;
-            if source.is_filled() {
-                // The catalog gave the warnings of opening the file and of
-                // reading its CRS: only those that listing the extended
-                // records adds are new.
-                file.crs()?;
-                let given = file.warnings().len();
-                file.extended_records()?;
-                late.extend(file.warnings().into_iter().skip(given));
-            } else {
-                file.extended_records()?;
-                catalog.fill(index, &file)?;
-            }
-            infos.push(SourceInfo::of(source, &file)?);
-        }
+        let catalog = Catalog::build_with_records(inputs, sources)?;
+        catalog.fill_all(sources)?;
+        let infos: Vec<SourceInfo> = catalog.sources().iter().map(SourceInfo::of).collect();
         let mut warnings = catalog.warnings();
-        warnings.extend(late);
         warnings.extend(catalog.totals());
         let horizontal = catalog.bounds();
         // `f64::min` and `max` pass over an edge that is not a number.
@@ -129,7 +111,8 @@ impl Info {
     }
 
     /// The JSON object of CL-4, indented by two spaces, without a line end
-    /// after it. The members of an object are in the order of their names. An
+    /// after it. Characters that act on a terminal are escaped, as JSON lets any
+    /// be. The members of an object are in the order of their names. An
     /// edge of the bounds that is not a finite number, which only Z can be, is
     /// `null`: JSON has no such number.
     pub fn to_json(&self) -> String {
@@ -143,25 +126,25 @@ impl Info {
                 "crs": self.crs.to_json(),
             },
         });
-        format!("{object:#}")
+        printable_json(format!("{object:#}"))
     }
 }
 
 impl SourceInfo {
-    /// What CL-4 gives of a source: what the catalog says of it, which for a
-    /// VPC is what the VPC declares (IO-47), and the rest from its file.
-    fn of(source: &CatalogSource, file: &LasFile) -> Result<Self, Error> {
-        let header = file.header();
+    /// What CL-4 gives of a source that is filled: of one of a VPC, the count,
+    /// the bounds and the CRS that the VPC declares (IO-47).
+    fn of(source: &CatalogSource) -> Self {
         let horizontal = source.bounds();
-        // Known: the source is filled.
+        // Every field is known: the source is filled.
         let [zmin, zmax] = source.z().unwrap_or([f64::NAN; 2]);
-        let scaling = file.schema().coordinates();
-        let (major, minor) = header.version();
-        Ok(Self {
+        let scaling = source.scaling().unwrap_or([Scaling::IDENTITY; 3]);
+        let (major, minor) = source.version().unwrap_or_default();
+        let records = source.records().unwrap_or_default();
+        Self {
             location: source.location().to_string(),
             kind: source.kind().map_or("", |k| k.name()),
             version: format!("{major}.{minor}"),
-            point_format: header.point_format().id(),
+            point_format: source.point_format().map_or(0, |f| f.id()),
             point_count: source.point_count(),
             bounds: [
                 horizontal.xmin(),
@@ -175,18 +158,16 @@ impl SourceInfo {
             offset: scaling.map(|s| s.offset()),
             crs: CrsText::of(source.crs()),
             index: source.index().map_or("", |i| i.name()),
-            records: file
-                .records()
+            records: records
                 .iter()
-                .chain(file.extended_records()?)
                 .map(|record| RecordText {
-                    user_id: text(record.user()),
+                    user_id: text(&record.user_id),
                     record_id: record.record_id,
-                    description: text(record.description()),
-                    length: record.payload.len(),
+                    description: text(&record.description),
+                    length: record.length,
                 })
                 .collect(),
-        })
+        }
     }
 
     fn to_json(&self) -> Value {

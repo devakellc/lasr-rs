@@ -157,6 +157,120 @@ impl Checksum {
     }
 }
 
+/// The checksum of the points of an uncompressed LAS file, taken from the bytes
+/// of its records here, without the reader that is measured: a fault of its
+/// unpacking would else be in both sides of the comparison. Point formats 0 to
+/// 3 and 6 to 8 without extra bytes; `None` for any other file.
+pub fn reference(path: &Path) -> std::io::Result<Option<Checksum>> {
+    use std::io::{BufReader, Error, ErrorKind, Read, Seek, SeekFrom};
+    let mut file = BufReader::with_capacity(1 << 20, std::fs::File::open(path)?);
+    let mut header = [0; 255];
+    file.read_exact(&mut header[..227])?;
+    let long = |at: usize| u32::from_le_bytes([0, 1, 2, 3].map(|k| header[at + k]));
+    let (format, length) = (header[104], u16::from_le_bytes([header[105], header[106]]));
+    let points_at = long(96);
+    let sizes = [20, 28, 26, 34, 0, 0, 30, 36, 38];
+    if &header[..4] != b"LASF" || sizes.get(usize::from(format)) != Some(&length) {
+        return Ok(None);
+    }
+    let count = if header[25] >= 4 {
+        file.read_exact(&mut header[227..])?;
+        u64::from_le_bytes([0, 1, 2, 3, 4, 5, 6, 7].map(|k| header[247 + k]))
+    } else {
+        u64::from(long(107))
+    };
+    if count == 0 {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "the reference holds no point",
+        ));
+    }
+    file.seek(SeekFrom::Start(u64::from(points_at)))?;
+
+    let modern = format >= 6;
+    let mut names = vec![
+        "X",
+        "Y",
+        "Z",
+        "Intensity",
+        "ReturnNumber",
+        "NumberOfReturns",
+    ];
+    names.extend([
+        "Classification",
+        "ScanAngle",
+        "UserData",
+        "PointSourceID",
+        "flags",
+    ]);
+    if modern {
+        names.push("ScannerChannel");
+    }
+    if modern || matches!(format, 1 | 3) {
+        names.push("gpstime");
+    }
+    // The offset of the colours, in the formats that have some.
+    let colours = match format {
+        2 => Some(20),
+        3 => Some(28),
+        7 | 8 => Some(30),
+        _ => None,
+    };
+    if colours.is_some() {
+        names.extend(["R", "G", "B"]);
+    }
+    if format == 8 {
+        names.push("NIR");
+    }
+    let mut sums = vec![0u64; names.len()];
+    let mut record = vec![0; usize::from(length)];
+    for index in 0..count {
+        file.read_exact(&mut record)?;
+        let r = &record;
+        let short = |at: usize| u64::from(u16::from_le_bytes([r[at], r[at + 1]]));
+        // Signed values are extended to 64 bits, as `Checksum::add` does.
+        let int = |at: usize| i32::from_le_bytes([r[at], r[at + 1], r[at + 2], r[at + 3]]) as u64;
+        let byte = |at: usize| u64::from(r[at]);
+        let mut values = vec![int(0), int(4), int(8), short(12)];
+        if modern {
+            // The low bits of byte 15 are the four flags of the
+            // classification, 6 and 7 the scan direction and the edge.
+            values.extend([
+                byte(14) & 15,
+                byte(14) >> 4,
+                byte(16),
+                short(18) as i16 as u64,
+            ]);
+            values.extend([byte(17), short(20), byte(15) & 0xcf, (byte(15) >> 4) & 3]);
+        } else {
+            // The flags of formats 0 to 5, put where those of 6 to 10 are.
+            let flags = byte(15) >> 5 | byte(14) & 0xc0;
+            values.extend([byte(14) & 7, (byte(14) >> 3) & 7, byte(15) & 31]);
+            values.extend([r[16] as i8 as u64, byte(17), short(18), flags]);
+        }
+        if modern || matches!(format, 1 | 3) {
+            let at = if modern { 22 } else { 20 };
+            values.push(u64::from_le_bytes(
+                [0, 1, 2, 3, 4, 5, 6, 7].map(|k| r[at + k]),
+            ));
+        }
+        if let Some(at) = colours {
+            values.extend([short(at), short(at + 2), short(at + 4)]);
+        }
+        if format == 8 {
+            values.push(short(36));
+        }
+        for (sum, value) in sums.iter_mut().zip(values) {
+            *sum = sum.wrapping_add(mix(index, value));
+        }
+    }
+    let columns = names.iter().map(|n| (*n).to_owned()).zip(sums).collect();
+    Ok(Some(Checksum {
+        points: count,
+        columns,
+    }))
+}
+
 /// The finaliser of SplitMix64 over a value and the number of its point.
 fn mix(index: u64, value: u64) -> u64 {
     let mut z = value ^ index.wrapping_mul(0x9e37_79b9_7f4a_7c15);
@@ -237,11 +351,17 @@ impl Subject {
         LasFile::open(Arc::new(LocalFile::open(path)?))
     }
 
-    /// The checksum of every attribute of the file, read a batch at a time.
-    pub fn reference(&self, threads: usize) -> Result<Checksum, Error> {
+    /// The checksum of what a [`Mode::Stream`] run reads, by the same reads in
+    /// the same batches, each summed before it is dropped: not to be timed.
+    pub fn streamed(
+        &self,
+        selection: &Selection,
+        threads: usize,
+        batch: u64,
+    ) -> Result<Checksum, Error> {
         let file = self.open()?;
-        let selected = file.select(&Selection::all());
-        let batches = batches(&file, 1 << 16)?;
+        let selected = file.select(selection);
+        let batches = batches(&file, batch)?;
         let sums = on_threads(threads, &batches, |sum: &mut Checksum, _, batch| {
             sum.add(batch.start, &file.read(batch, &selected)?);
             Ok(())
@@ -251,7 +371,8 @@ impl Subject {
 
     /// One run: the time it took, and the checksum of what it read. The points
     /// of a [`Mode::Stream`] run are counted and not summed, which would be
-    /// timed: its checksum has no column.
+    /// timed: its checksum has no column, and [`streamed`](Self::streamed)
+    /// gives one.
     pub fn run(
         &self,
         mode: Mode,

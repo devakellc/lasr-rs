@@ -180,15 +180,20 @@ seconds; without the data directory, `--check` leaves the summaries of the
 `bcts` tiles out.
 
 `info` changes no golden file of `lasr info --json`: `tests/golden/info` holds
-what lasr-rs prints, written by a test of `lasr-cli`. The step reads with
-`pdal info --metadata` every source those files list, and fails when a count, a
-scale or an offset is another, or an edge of the bounds beyond the 10
-significant digits PDAL prints. The files that PDAL refuses or reads otherwise
-are read from the copies of `inputs`. What a VPC declares is compared with the
-VPC. Without `--check` it records PDAL's values in `tests/golden/info/pdal.json`,
-for which it needs the data directory; `--check` leaves the files of
-`large/` out without it. It needs no run of the corpus and takes some
-seconds.
+what lasr-rs prints, written by a test of `lasr-cli`. The step reads with `pdal
+info --metadata` every source those files list, and fails when the kind,
+version, point format, count, a scale, an offset, a record, an EPSG code or the
+name of the linear unit is another, or an edge of the bounds beyond the 10
+significant digits PDAL prints; the bounds are also compared to the bit with
+the header, and the index with the files beside, which the script reads itself.
+The script lists the two files whose CRS PDAL reads otherwise, and why. What
+rests on review alone: the factor of the unit, the text of the WKT, and the
+headers of the records of the user `copc`, which PDAL does not list. The files
+that PDAL refuses or reads otherwise are read from the copies of `inputs`. What
+a VPC declares is compared with the VPC. Without `--check` it records PDAL's
+values in `tests/golden/info/pdal.json`, for which it needs the data directory;
+`--check` leaves the files of `large/` out without it. It needs no run of the
+corpus and takes some seconds.
 
 `fixtures` runs [generate.py](../fixtures/generate.py) of the synthetic
 fixtures with the PDAL and the LAStools of the image, which make the LAZ,

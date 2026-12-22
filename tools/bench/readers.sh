@@ -17,11 +17,12 @@
 #
 # - setup: the versions, the builds, the reference records;
 # - selftest: a reader that reads nothing must be stopped by the checks;
-# - series: the readers, then lasR, REPS rounds in one process, for 1, 4, 8 and
-#   16 threads, and the readers with 14, one per online performance core: the
-#   rates, and the ratio of QR-2 from the rounds of the readers;
-# - paired: REPS rounds, each a process of the readers and one of lasR one
-#   after the other, for 1, 4, 8 and 16 threads: the ratio of QR-1;
+# - series: the readers, then lasR, REPS rounds in one process, for 1, 4, 8, 14
+#   and 16 threads: the rates, and the ratio of QR-2 from the rounds of the
+#   readers;
+# - paired: REPS rounds, each a process of the readers that opens and loads the
+#   file, one that loads it from memory and one of lasR, one after the other,
+#   for the same threads: the ratio of QR-1;
 # - batches: the reference, an uncompressed file, by sizes of batch, for 1 and
 #   16 threads (the plan's note on EN-40);
 # - decoder: rounds that pair the readers with the decoder of phase 0
@@ -29,12 +30,14 @@
 #   default.
 #
 # The CPU sets are those of the development machine, an i9-14900K on which
-# logical CPUs 0 to 15 are the performance cores and 4 and 5 are offline. THREADS
-# replaces "1 4 8 16", and CPUS, a list for taskset, every set: for a trial.
+# logical CPUs 0 to 15 are the performance cores and 4 and 5 are offline: 14 are
+# online, and lasR asked for 16 threads runs 14, so that 14 is the like for like.
+# THREADS replaces "1 4 8 14 16", and CPUS, a list for taskset, every set: for a
+# trial.
 set -euo pipefail
 
 if [ $# -lt 3 ]; then
-    sed -n '2,33p' "$0" >&2
+    sed -n '2,36p' "$0" >&2
     exit 2
 fi
 FILE=$1
@@ -42,7 +45,7 @@ RLIB=$2
 LASTOOLS=$3
 REPS=${4:-7}
 REFERENCE=${FILE%.laz}.las
-THREADS=${THREADS:-1 4 8 16}
+THREADS=${THREADS:-1 4 8 14 16}
 cd "$(dirname "$0")/../.."
 READERS=target/release/examples/readers
 
@@ -126,10 +129,6 @@ series() {
         readers "$t" --reps "$REPS" --variants load-all,load-zc,memory-all,memory-zc,stream-all
         header "$t" "series, lasR"
         lasr "$t" "$REPS"
-        if [ "$t" = 16 ]; then
-            header 14 "series, readers, one thread per online CPU"
-            readers 14 --reps "$REPS" --variants load-all,load-zc,memory-all,memory-zc,stream-all
-        fi
     done
 }
 
@@ -151,6 +150,7 @@ paired() {
         header "$t" "paired rounds"
         for ((i = 1; i <= REPS; i++)); do
             in_round "$i" readers "$t" --reps 1 --warmup 0 --variants load-all,stream-all
+            in_round "$i" readers "$t" --reps 1 --warmup 0 --variants memory-all
             in_round "$i" lasr "$t" 1 0 read,stream
         done
     done

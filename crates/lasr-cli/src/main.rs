@@ -7,9 +7,12 @@
 //! says which of three things happened (CL-1): 0, done; 1, the command failed;
 //! 2, the command line is not one.
 //!
-//! No message repeats what the command line holds beyond the names of commands
-//! and options: a location may be a signed URL (IO-4), and the messages of
-//! lasr-io print those without their query string.
+//! A location may be a signed URL (IO-4). An argument that is refused is
+//! repeated only when it can be the name of a command or an option; the
+//! messages of lasr-io show a location without its query string and its
+//! password, and a local path that cannot be opened, which may be a URL without
+//! its scheme, without what could be either. The name of a file that was opened
+//! is shown whole.
 
 #![forbid(unsafe_code)]
 
@@ -143,7 +146,11 @@ enum Given {
     Value(OsString),
 }
 
-/// The next argument. No option takes a value: `--json=yes` is an error.
+/// The options there are. None takes a value.
+const OPTIONS: &[&str] = &["--json", "--help", "-h", "--version", "-V"];
+
+/// The next argument. An option with a value, `--json=yes`, is an error, and so
+/// are options of one letter that are joined, `-hV`.
 fn next(parser: &mut Parser) -> Result<Option<Given>, Failure> {
     let given = match parser.next() {
         Ok(None) => return Ok(None),
@@ -154,10 +161,11 @@ fn next(parser: &mut Parser) -> Result<Option<Given>, Failure> {
         Err(_) => return Err(usage("an option cannot be read")),
     };
     match (given, parser.optional_value()) {
-        (Given::Option(name), Some(_)) if is_option(&name) => {
-            Err(usage(format!("the option `{name}` takes no value")))
-        }
-        (_, Some(_)) => Err(unknown_option("")),
+        (Given::Option(name), Some(_)) if OPTIONS.contains(&name.as_str()) => Err(usage(format!(
+            "the option `{name}` takes no value and is not joined with another"
+        ))),
+        (Given::Option(name), Some(_)) => Err(unknown_option(&name)),
+        (Given::Value(_), Some(_)) => Err(usage("an argument cannot be read")),
         (given, None) => Ok(Some(given)),
     }
 }
@@ -293,13 +301,18 @@ mod tests {
             (&["info", "-j", "a.las"], "unknown option `-j`"),
             (
                 &["info", "--json=secret", "a"],
-                "the option `--json` takes no value",
+                "the option `--json` takes no value and is not joined with another",
+            ),
+            (&["info", "--k=secret", "a"], "unknown option `--k`"),
+            (&["info", "-ksecret", "a"], "unknown option `-k`"),
+            (
+                &["-Vh"],
+                "the option `-V` takes no value and is not joined with another",
             ),
             (
-                &["info", "--k=secret", "a"],
-                "the option `--k` takes no value",
+                &["info", "-hx"],
+                "the option `-h` takes no value and is not joined with another",
             ),
-            (&["info", "-ksecret", "a"], "the option `-k` takes no value"),
             (&["--secret1"], "unknown option"),
             (&["https://h/a.laz?sig=secret"], "unknown command"),
             (&["version", "secret"], "this command takes no argument"),

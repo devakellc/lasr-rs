@@ -11,11 +11,19 @@ Run inside the reference image, through run.sh:
 The golden files are this project's own: `cargo test -p lasr-cli --test info`
 writes and checks them, and its head says how. This script changes none. For
 every source of every golden file, `pdal info --metadata` reads the file, and
-its count, bounds, scales and offsets must be those of the golden file; the
-catalog of each must hold the number of its sources, the sum of their counts
-and the union of their bounds. PDAL prints 10 significant digits, 1 mm for a
-Y of 5,000,000 m: two numbers are equal when they are within half a unit of the
-10th.
+its kind, version, point format, count, bounds, scales, offsets, records,
+EPSG codes and the name of its linear unit must be those of the golden file; the
+catalog of each must hold the number of its sources, the sum of their counts,
+the union of their bounds and the CRS of the first. PDAL prints 10 significant
+digits, 1 mm for a Y of 5,000,000 m: two numbers are equal when they are within
+half a unit of the 10th. The bounds are compared to the bit with the header,
+which this script reads itself. The spatial index must be `copc` for a COPC
+file, else `lax` when a .lax file lies beside the file.
+
+PDAL does not list the records of the user `copc`, which are passed over. Where
+it gives another CRS than the specification, CRS_DIFFERS says why. The factor of
+the unit and the text of the WKT are not compared: they rest on review and on
+the tests of lasr-core.
 
 The count and the bounds of a source of a .vpc file are those the file declares
 (IO-47): they are compared with its `pc:count` and `proj:bbox`, exactly, and
@@ -30,8 +38,11 @@ under large/ are in the data directory; without it, --check leaves them out.
 """
 
 import argparse
+import base64
 import json
 import math
+import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -65,26 +76,69 @@ def copy_of(source: str):
     return None
 
 
+# Sources whose CRS PDAL gives otherwise: the fields not compared, and why.
+CRS_DIFFERS = {
+    "synthetic/crs/wkt2_compound_root_code.las": (
+        ("horizontal_epsg", "vertical_epsg"),
+        "the code is on the root alone, and the parts take theirs from the EPSG table (D29)"),
+    "synthetic/defects/geokeys_count_too_large.las": (
+        ("horizontal_epsg", "linear_unit"),
+        "GDAL refuses the key directory, whose keys are read as far as they go (IO-24)"),
+}
+
+
+def header_bounds(path: Path) -> list:
+    """The bounds of a LAS header, in the order of CL-4."""
+    with path.open("rb") as f:
+        xmax, xmin, ymax, ymin, zmax, zmin = struct.unpack_from("<6d", f.read(227), 179)
+    return [xmin, ymin, zmin, xmax, ymax, zmax]
+
+
+def code_of(wkt: str):
+    """The EPSG code of the root of a WKT 1 of PDAL, None without one."""
+    m = re.search(r'AUTHORITY\["EPSG","(\d+)"\]\]$', wkt)
+    return int(m[1]) if m else None
+
+
+def crs_of(srs: dict) -> dict:
+    unit = srs["units"]["horizontal"]
+    return {"horizontal_epsg": code_of(srs["horizontal"]),
+            "vertical_epsg": code_of(srs["vertical"]),
+            "linear_unit": None if unit in ("", "unknown") else unit}
+
+
+def records_of(m: dict) -> list:
+    """The records PDAL lists, as [user ID, record ID, description, length]."""
+    names = sorted((k for k in m if re.fullmatch(r"vlr_\d+", k)), key=lambda k: int(k[4:]))
+    return [[m[k]["user_id"], m[k]["record_id"], m[k]["description"],
+             len(base64.b64decode(m[k]["data"]))] for k in names]
+
+
 def pdal(path: Path) -> dict:
     """The fields of CL-4 that PDAL gives, in the names of CL-4."""
-    run = subprocess.run(["pdal", "info", "--metadata", str(path)],
+    run = subprocess.run(["pdal", "info", "--driver", "readers.las", "--metadata", str(path)],
                          capture_output=True, text=True)
     if run.returncode != 0:
         lines = [line for line in run.stderr.splitlines() if line.strip()]
         return {"error": lines[-1] if lines else f"exit status {run.returncode}"}
     m = json.loads(run.stdout)["metadata"]
     return {
+        "kind": "copc" if m["copc"] else "laz" if m["compressed"] else "las",
+        "version": f"{m['major_version']}.{m['minor_version']}",
+        "point_format": m["dataformat_id"],
         "point_count": m["count"],
         "bounds": [m[k] for k in ("minx", "miny", "minz", "maxx", "maxy", "maxz")],
         "scale": [m[f"scale_{a}"] for a in "xyz"],
         "offset": [m[f"offset_{a}"] for a in "xyz"],
+        "crs": crs_of(m["srs"]),
+        "records": records_of(m),
     }
 
 
 def equal(a, b) -> bool:
     if isinstance(a, list):
         return len(a) == len(b) and all(map(equal, a, b))
-    if isinstance(a, int) and isinstance(b, int):
+    if not isinstance(a, float) and not isinstance(b, float):
         return a == b
     if a == b:
         return True
@@ -99,6 +153,11 @@ def declared_faults(golden: dict, vpc: Path) -> list:
     declared = [(f["properties"]["pc:count"], f["properties"]["proj:bbox"]) for f in features]
     given = [(s["point_count"], s["bounds"]) for s in golden["sources"]]
     return [] if given == declared else [f"its counts and bounds are {given}, not {declared}"]
+
+
+def given_records(source: dict) -> list:
+    return [[r["user_id"], r["record_id"], r["description"], r["length"]]
+            for r in source["records"]]
 
 
 def catalog_faults(golden: dict) -> list:
@@ -140,12 +199,14 @@ def main() -> int:
             faults += [f"{name}: {fault}" for fault in catalog_faults(golden)]
             large = name.startswith("large/")
             root = LARGE if large else DATA
-            fields = ["point_count", "scale", "offset", "bounds"]
+            fields = ["kind", "version", "point_format", "point_count", "scale", "offset",
+                      "bounds", "records", "crs", "index"]
+            declared = False
             source_name = name.removeprefix("large/").removesuffix(".json")
             if source_name.endswith(".vpc"):
                 faults += [f"{name}: {fault}"
                            for fault in declared_faults(golden, root / source_name)]
-                fields.remove("bounds")
+                declared = True
             record[name] = []
             for source in golden["sources"]:
                 location = source["location"]
@@ -166,9 +227,41 @@ def main() -> int:
                     faults.append(f"{name}: PDAL does not read {location}: {entry['error']}")
                     continue
                 for field in fields:
-                    if not equal(source[field], entry[field]):
-                        faults.append(f"{name}: the {field} of {location} is "
-                                      f"{source[field]}, and {entry[field]} for PDAL")
+                    if declared and field == "bounds":
+                        continue
+                    if field == "point_format" and "point format byte" in entry.get("copy", ""):
+                        # Of the file, not of the copy.
+                        expected = (root / location).read_bytes()[104] & 0x3F
+                    elif field == "kind" and location.startswith("laz-crate/"):
+                        expected = "laz"
+                    elif field == "records" and location.startswith("laz-crate/"):
+                        # The twin is not compressed: it has no LASzip record.
+                        given = [r for r in given_records(source) if r[0] != "laszip encoded"]
+                        if given != entry["records"]:
+                            faults.append(f"{name}: the records of {location} are {given}, "
+                                          f"not {entry['records']}")
+                        continue
+                    elif field == "index":
+                        beside = (root / location).with_suffix(".lax").is_file()
+                        expected = ("copc" if entry["kind"] == "copc"
+                                    else "lax" if beside else "none")
+                    else:
+                        expected = entry[field]
+                    given = source[field]
+                    if field == "records":
+                        given = [r for r in given_records(source) if r[0] != "copc"]
+                    elif field == "crs":
+                        skipped = CRS_DIFFERS.get(location, ((), ""))[0]
+                        unit = given["linear_unit"]
+                        given = {**given, "linear_unit": unit and unit["name"]}
+                        given = {k: given[k] for k in expected if k not in skipped}
+                        expected = {k: v for k, v in expected.items() if k not in skipped}
+                    if not equal(given, expected):
+                        faults.append(f"{name}: the {field} of {location} is {given}, and "
+                                      f"{expected} by PDAL or the file")
+                    if field == "bounds" and given != header_bounds(root / location):
+                        faults.append(f"{name}: the bounds of {location} are not to the bit "
+                                      "those of its header")
     if faults:
         print("\n".join(faults), file=sys.stderr)
         print(f"{len(faults)} differences with PDAL", file=sys.stderr)

@@ -13,10 +13,12 @@
 //! points of a batch: 1 by default for a LAZ file, whose batches are then its
 //! chunks, and 65,536 for a LAS file.
 //!
-//! After every run, timed or not, the points it read are checked against the
-//! reference, a LAS file with the points of FILE in the same order that another
-//! program decompressed, else FILE itself read once before: the count, and of
-//! what a run kept a sum of each column. The program stops when they differ.
+//! The reference is a LAS file with the points of FILE in the same order, which
+//! another program decompressed; a FILE that is not compressed is its own. Its
+//! records are read here without the reader. After every run, timed or not, the
+//! points it read are checked against it: the count, and of what a run kept a
+//! sum of each column. A stream keeps nothing, and is run once more at the end
+//! to be summed. The program stops when they differ.
 //!
 //! `tools/bench/readers.sh` runs it beside lasR, and `docs/benchmarks.md`
 //! says how the measurement of record is made.
@@ -121,9 +123,20 @@ fn measure(options: &Options) -> Result<bool, Error> {
         file.header().point_format().id(),
         measure::batches(&file, batch)?.len(),
     );
-    let reference = match &options.reference {
-        Some(reference) => Subject::new(Path::new(reference), false)?.reference(threads)?,
-        None => subject.reference(threads)?,
+    let from = options.reference.as_ref().unwrap_or(&options.file);
+    let reference = match measure::reference(Path::new(from)) {
+        Ok(Some(reference)) => reference,
+        Ok(None) => {
+            eprintln!(
+                "{from} cannot be the reference: it must be a LAS file, not compressed, of a \
+                 point format of 0 to 3 or 6 to 8, without extra bytes"
+            );
+            return Ok(false);
+        }
+        Err(e) => {
+            eprintln!("{from}: {e}");
+            return Ok(false);
+        }
     };
     println!(
         "REFERENCE {} points={} {}",
@@ -154,6 +167,17 @@ fn measure(options: &Options) -> Result<bool, Error> {
             }
             if round >= options.warmup {
                 times.push(time);
+            }
+        }
+    }
+
+    for (name, mode, selection) in &variants {
+        if *mode == Mode::Stream {
+            let checksum = subject.streamed(selection, threads, batch)?;
+            let columns = file.select(selection).schema().attributes().len();
+            if !checksum.is_of(&reference, columns) {
+                eprintln!("{name}: wrong points: columns {:x?}", checksum.columns);
+                return Ok(false);
             }
         }
     }

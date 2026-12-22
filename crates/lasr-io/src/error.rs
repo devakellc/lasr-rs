@@ -12,7 +12,7 @@ use std::io;
 use std::ops::Range;
 use std::path::PathBuf;
 
-use crate::location::Url;
+use crate::location::{Url, redact};
 
 /// An error of lasr-io. Each message names the location, the byte range and
 /// the cause, never a query string or a credential (IO-4).
@@ -320,7 +320,21 @@ impl fmt::Display for Error {
                 path,
                 range: None,
                 error,
-            } => write!(f, "cannot open {}: {error}", path.display()),
+            } => {
+                // What a user typed may be a URL that lost its scheme, whose
+                // signature or password must not be shown (IO-4).
+                let whole = path.to_string_lossy();
+                let shown = redact(&whole);
+                write!(f, "cannot open {shown}: {error}")?;
+                if shown != whole {
+                    write!(
+                        f,
+                        " (a part of the name that could be a signature or a password is left \
+                         out; a URL starts with https:// or http://)"
+                    )?;
+                }
+                Ok(())
+            }
             Self::File { path, range, error } => write!(
                 f,
                 "cannot read {} of {}: {error}",
