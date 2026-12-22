@@ -286,6 +286,20 @@ impl Laz {
         out: &mut Vec<u8>,
     ) -> Result<Option<usize>, Fault> {
         let size = self.record_size;
+        // Every chunk starts with its first point raw. A decompressor of laz
+        // allocates models for each byte of its items, about 10 KB per
+        // extra byte of a layered record: it is made only for a chunk that
+        // holds one record at least, so that what it allocates follows the
+        // bytes of the file.
+        if bytes.len() < size && take > 0 {
+            return Err(Fault::at(
+                bytes.len(),
+                format!(
+                    "the chunk is {} bytes long, less than its first point of {size} bytes",
+                    bytes.len()
+                ),
+            ));
+        }
         if self.layered {
             // The first point raw, then the count of the chunk (laz reads it
             // and drops it, `LayeredPointRecordDecompressor`).
@@ -393,18 +407,22 @@ impl Laz {
                         .decode_chunk(&bytes[at..], held, n, selection, out)
                         .map_err(|f| Fault::at(at + f.at, f.reason))?;
                     first += n;
+                    // A layered chunk skips the layers that are not
+                    // selected, which may lie beyond the bytes.
+                    if let Some(c) = consumed
+                        && at + c > bytes.len()
+                    {
+                        return Err(Fault::at(
+                            bytes.len(),
+                            "a chunk runs past the end of the point data".into(),
+                        ));
+                    }
                     if first < take {
                         // Decoded whole, so its end is known.
                         let Some(consumed) = consumed else {
                             return Err(Fault::at(at, "the end of a chunk is not known".into()));
                         };
                         at += consumed;
-                        if at > bytes.len() {
-                            return Err(Fault::at(
-                                bytes.len(),
-                                "a chunk runs past the end of the point data".into(),
-                            ));
-                        }
                     }
                 }
                 Ok(())

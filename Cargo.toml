@@ -34,3 +34,9 @@ unsafe_op_in_unsafe_fn = "deny"
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"
 missing_safety_doc = "deny"
+
+# The LAZ codec decodes some hundred times slower unoptimised, and the tests
+# of lasr-io decode many thousands of chunks. Optimised, it keeps the checks
+# of overflow and the debug assertions of the dev profile.
+[profile.dev.package.laz]
+opt-level = 3

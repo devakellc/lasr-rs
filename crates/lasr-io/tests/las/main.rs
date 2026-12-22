@@ -14,7 +14,9 @@
 //! - `laz`: LAZ files against what LAStools and PDAL read from them, and
 //!   against their LAS twins;
 //! - `laz_reads`: ranges, units in memory, threads, selections, files
-//!   without chunk table, counts, and coordinates read into a chunk's scale.
+//!   without chunk table, counts, and coordinates read into a chunk's scale;
+//! - `laz_hostile`: LAZ files whose tables, records and chunks lie, in
+//!   bounded time.
 
 // Miri isolates the tests from the file system.
 #![cfg(not(miri))]
@@ -31,6 +33,7 @@ mod defects;
 mod fixtures;
 mod hostile;
 mod laz;
+mod laz_hostile;
 mod laz_reads;
 mod partial;
 
