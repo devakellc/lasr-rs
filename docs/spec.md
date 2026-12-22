@@ -2574,7 +2574,10 @@ added (FX-16).
     `r = NN / 100 × (n − 1) + 1`, every operation of `r` in 32 bits up to 2²⁴
     values, as lasR computes it (`MetricManager::percentile`; R's quantile
     type 7), and in 64 bits beyond, from the decimal number NN (V152); `p0`
-    is the least value and `p100` the greatest; `median` is `p50`;
+    is the least value and `p100` the greatest; `median` is `p50`. Up to 2²⁴
+    values this is lasR's result to the last bit, but for `p0` and `p100` with
+    an infinite value at that end: they are infinite, where the formula gives
+    a value that is no number, and the result JSON has `null` for both;
   - `aboveNN` is the number of values strictly above NN divided by n, in
     32 bits;
   - NN is a decimal number (`z_p97.5`, `z_above2.5`), read as an `f32`, as

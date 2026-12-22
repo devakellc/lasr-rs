@@ -717,6 +717,7 @@ def filter_seeds() -> dict:
              for i, t in enumerate(conditions)}
     made |= {f"filter_flag_{i:02}.txt": [t] for i, t in enumerate(flags)}
     made |= {f"filter_refused_{i:02}.txt": [t] for i, t in enumerate(refused)}
+    made |= {f"metric_name_{i:02}.txt": [t] for i, t in enumerate(metrics)}
     made |= {f"metric_refused_{i:02}.txt": [t] for i, t in enumerate(names)}
     return {n: "\n".join(t).encode() for n, t in made.items()}
 
