@@ -20,7 +20,10 @@
 # only in LAS 1.4, and with it the header size and the offset to the point data
 # [wkt_evlr_and_geotiff.las#header:version,
 # wkt_evlr_and_geotiff.las#header:header_size,
-# wkt_evlr_and_geotiff.las#header:offset_to_point_data]
+# wkt_evlr_and_geotiff.las#header:offset_to_point_data]; V15: PointSourceID
+# above 32767, which lasR clamps
+# [wkt_evlr_and_geotiff.las#attribute:PointSourceID,
+# wkt_evlr_and_geotiff.las#points]
 pipeline <- reader() + summarise() + write_las(out("wkt_evlr_and_geotiff.las")) +
   rasterize(10, "max", ofile = out("wkt_evlr_and_geotiff.tif"))
 on <- fixture("synthetic", "crs", "wkt_evlr_and_geotiff.las")

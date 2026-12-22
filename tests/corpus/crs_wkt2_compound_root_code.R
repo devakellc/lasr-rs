@@ -15,7 +15,10 @@
 # in LAS 1.4, and with it the header size and the offset to the point data
 # [wkt2_compound_root_code.las#header:version,
 # wkt2_compound_root_code.las#header:header_size,
-# wkt2_compound_root_code.las#header:offset_to_point_data]
+# wkt2_compound_root_code.las#header:offset_to_point_data]; V15: PointSourceID
+# above 32767, which lasR clamps
+# [wkt2_compound_root_code.las#attribute:PointSourceID,
+# wkt2_compound_root_code.las#points]
 pipeline <- reader() + summarise() + write_las(out("wkt2_compound_root_code.las")) +
   rasterize(10, "max", ofile = out("wkt2_compound_root_code.tif"))
 on <- fixture("synthetic", "crs", "wkt2_compound_root_code.las")

@@ -13,7 +13,9 @@
 # LAS 1.4, and with it the header size and the offset to the point data
 # [wkt_bytes_after_nul.las#header:version,
 # wkt_bytes_after_nul.las#header:header_size,
-# wkt_bytes_after_nul.las#header:offset_to_point_data]
+# wkt_bytes_after_nul.las#header:offset_to_point_data]; V15: PointSourceID above
+# 32767, which lasR clamps [wkt_bytes_after_nul.las#attribute:PointSourceID,
+# wkt_bytes_after_nul.las#points]
 pipeline <- reader() + summarise() + write_las(out("wkt_bytes_after_nul.las")) +
   rasterize(10, "max", ofile = out("wkt_bytes_after_nul.tif"))
 on <- fixture("synthetic", "crs", "wkt_bytes_after_nul.las")

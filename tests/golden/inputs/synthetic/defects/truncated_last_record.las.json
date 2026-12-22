@@ -1,0 +1,4 @@
+{
+  "source": "synthetic/defects/truncated_last_record.las",
+  "error": "PDAL: readers.las: Invalid point count: 100. Number of points too large for file size."
+}

@@ -1,0 +1,4 @@
+{
+  "source": "synthetic/defects/count_larger_than_file.las",
+  "error": "PDAL: readers.las: Invalid point count: 150. Number of points too large for file size."
+}

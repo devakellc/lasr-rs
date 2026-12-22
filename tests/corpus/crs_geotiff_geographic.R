@@ -8,7 +8,9 @@
 # raster (V22)
 # Deviations: V49: guid and file_source_id, which lasR sets to 0
 # [geotiff_geographic.las#header:guid,
-# geotiff_geographic.las#header:file_source_id]
+# geotiff_geographic.las#header:file_source_id]; V15: PointSourceID above 32767,
+# which lasR clamps [geotiff_geographic.las#attribute:PointSourceID,
+# geotiff_geographic.las#points]
 pipeline <- reader() + summarise() + write_las(out("geotiff_geographic.las")) +
   rasterize(10, "max", ofile = out("geotiff_geographic.tif"))
 on <- fixture("synthetic", "crs", "geotiff_geographic.las")

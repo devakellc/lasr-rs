@@ -12,7 +12,10 @@
 # geotiff_projected_vertical.las#header:offset_to_point_data]; V49: guid and
 # file_source_id, which lasR sets to 0
 # [geotiff_projected_vertical.las#header:guid,
-# geotiff_projected_vertical.las#header:file_source_id]
+# geotiff_projected_vertical.las#header:file_source_id]; V15: PointSourceID
+# above 32767, which lasR clamps
+# [geotiff_projected_vertical.las#attribute:PointSourceID,
+# geotiff_projected_vertical.las#points]
 pipeline <- reader() + summarise() + write_las(out("geotiff_projected_vertical.las")) +
   rasterize(10, "max", ofile = out("geotiff_projected_vertical.tif"))
 on <- fixture("synthetic", "crs", "geotiff_projected_vertical.las")

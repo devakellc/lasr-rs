@@ -14,7 +14,10 @@
 # the keys and writes their records only (IO-23, IO-26)
 # [wkt_empty_and_geotiff.las#records,
 # wkt_empty_and_geotiff.las#header:number_of_vlrs,
-# wkt_empty_and_geotiff.las#header:offset_to_point_data]
+# wkt_empty_and_geotiff.las#header:offset_to_point_data]; V15: PointSourceID
+# above 32767, which lasR clamps
+# [wkt_empty_and_geotiff.las#attribute:PointSourceID,
+# wkt_empty_and_geotiff.las#points]
 pipeline <- reader() + summarise() + write_las(out("wkt_empty_and_geotiff.las")) +
   rasterize(10, "max", ofile = out("wkt_empty_and_geotiff.tif"))
 on <- fixture("synthetic", "crs", "wkt_empty_and_geotiff.las")
