@@ -480,10 +480,71 @@ def s3_seeds() -> dict:
     }
 
 
+# Every stage and every key that the reader of pipelines knows, a query of each
+# kind, and one key that it does not know.
+PIPELINE = b"""\
+{"_comment": "made for the fuzz targets",
+"processing": {"ncores": [2, 3], "strategy": "nested", "progress": false,
+ "verbose": true, "buffer": 5.0, "chunk": 0, "independent_files": false,
+ "progress_file": "p", "log_file": "l", "profile_file": "t"},
+"pipeline": [
+{"algoname": "build_catalog", "files": ["a.las", "s3://bucket/b.laz"],
+ "buffer": 5.0, "chunk": 0.0, "noprocess": [false, true], "type": "files",
+ "independent_files": false, "filter": [], "output": "", "uid": "c"},
+{"algoname": "stop_if", "condition": "outside_bbox", "xmin": 0, "ymin": 1,
+ "xmax": 2, "ymax": 3, "uid": "stage-3"},
+{"algoname": "stop_if", "condition": "chunk_id_below", "index": 2},
+{"algoname": "reader", "xcenter": [1.5, 2], "ycenter": [3, 4],
+ "radius": [5, 6], "xmin": 7, "ymin": 8, "xmax": 9, "ymax": 1e1,
+ "filter": ["-keep_first", "Z > 1", ""], "output": "", "uid": "r"},
+{"algoname": "info", "unknown": [{"a": null}]},
+{"algoname": "summarise", "zwbin": 1.5, "iwbin": 25, "metrics": ["z_max",
+ "count"], "filter": "Classification == 2"},
+{"algoname": "filter", "filter": ["Z %between% 1 2"]},
+{"algoname": "edit_attribute", "attribute": "Classification", "value": 2.5},
+{"algoname": "add_attribute", "data_type": "double", "name": "A\\u00e9",
+ "description": "d", "scale": 0.01, "offset": -5},
+{"algoname": "remove_attribute", "name": "A"},
+{"algoname": "remove_attributes", "names": ["B", "C"]},
+{"algoname": "keep_attributes", "keep": ["Intensity"]},
+{"algoname": "add_rgb"}, {"algoname": "remove_rgb"},
+{"algoname": "set_crs", "epsg": 26917, "wkt": "PROJCS[\\"x\\"]"},
+{"algoname": "nothing", "read": true, "stream": true, "loop": false},
+{"algoname": "rasterize", "res": 1, "window": 3.0, "method": ["max", "z_mean"],
+ "default_value": -1, "output": "*.tif"},
+{"algoname": "write_las", "output": "{XMIN}.laz", "keep_buffer": true,
+ "version": 4, "pdrf": 7.0}]}
+"""
+
+
+def pipeline_seeds() -> dict:
+    head = b'{"processing":{"files":["a"]},"pipeline":[{"algoname":"reader"'
+    end = b"}]}"
+    room = WINDOW - len(head) - len(end) - 40
+    return {
+        "every_key.pipeline": PIPELINE,
+        # The shortest stage, one more than a power of two.
+        "budget_stages.pipeline": (head + b"}" + b',{"algoname":"info"}' * 2048
+                                   + b"]}"),
+        # A list of the shortest texts, and the shortest numbers of queries.
+        "budget_texts.pipeline": (head + b',"filter":["1"'
+                                  + b',"1"' * (room // 4) + b"]" + end),
+        "budget_files.pipeline": head.replace(
+            b'["a"]', b'["a"' + b',"a"' * 8192 + b"]") + end,
+        "budget_queries.pipeline": head + b"".join(
+            b',"%s":[%s]' % (key, b",".join([value] * 8193))
+            for key, value in ((b"xcenter", b"0"), (b"ycenter", b"0"),
+                               (b"radius", b"1"))) + end,
+        # Keys that the stage does not have, each a node of its map.
+        "budget_keys.pipeline": head + fill(
+            room, lambda i: b',"%x":0' % i) + end,
+    }
+
+
 def main() -> int:
     if sys.argv[1:] not in ([], ["--check"]):
         sys.exit(__doc__)
-    made = seeds() | s3_seeds()
+    made = seeds() | s3_seeds() | pipeline_seeds()
     if not sys.argv[1:]:
         SEEDS.mkdir(exist_ok=True)
         for name, data in made.items():

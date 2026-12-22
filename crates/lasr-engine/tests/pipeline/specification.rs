@@ -1,0 +1,293 @@
+//! What the reader supports, refuses and reads, against the tables of the
+//! specification: section 8 (EN-8), EN-6 and appendix B.
+
+use serde_json::{Value, json};
+
+use super::{document, path, read, refusal, warnings};
+
+fn specification() -> String {
+    std::fs::read_to_string(path("docs/spec.md")).unwrap()
+}
+
+/// The rows of the tables between two texts, without their headers.
+fn rows<'a>(text: &'a str, start: &str, end: &str) -> Vec<Vec<&'a str>> {
+    let from = text.find(start).unwrap_or_else(|| panic!("{start}"));
+    let text = &text[from..];
+    let text = &text[..text[1..].find(end).unwrap_or_else(|| panic!("{end}"))];
+    let rows: Vec<&str> = text.lines().filter(|line| line.starts_with('|')).collect();
+    let mut found = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        let next = rows.get(i + 1).unwrap_or(&"");
+        if !row.starts_with("|---") && !next.starts_with("|---") {
+            let row = row.trim().trim_matches('|');
+            found.push(row.split('|').map(str::trim).collect());
+        }
+    }
+    found
+}
+
+/// The texts between backticks.
+fn ticks(cell: &str) -> Vec<&str> {
+    cell.split('`').skip(1).step_by(2).collect()
+}
+
+/// The least that a stage of phase 2 needs.
+fn least(algoname: &str) -> Value {
+    let mut stage = match algoname {
+        "edit_attribute" => json!({"attribute": "Intensity"}),
+        "add_attribute" => json!({"data_type": "int", "name": "A", "description": "d"}),
+        "remove_attribute" => json!({"name": "Intensity"}),
+        "remove_attributes" => json!({"names": ["Intensity"]}),
+        "keep_attributes" => json!({"keep": ["Intensity"]}),
+        "set_crs" => json!({"epsg": 26917}),
+        "stop_if" => json!({"condition": "chunk_id_below", "index": 1}),
+        "rasterize" => json!({"res": 1, "method": "max"}),
+        "write_las" => json!({"output": "a.las"}),
+        _ => json!({}),
+    };
+    stage["algoname"] = algoname.into();
+    stage
+}
+
+/// A pipeline that holds this stage once, after a reader unless it is one.
+fn with(stage: Value) -> Value {
+    match stage["algoname"].as_str().unwrap() {
+        "build_catalog" => json!({"pipeline": [stage, {"algoname": "reader"}]}),
+        "reader" | "reader_las" => document(json!([stage])),
+        _ => document(json!([{"algoname": "reader"}, stage])),
+    }
+}
+
+/// Every stage of the table of section 8 is read, or refused with a message
+/// that names it and says whether it is planned (EN-8).
+#[test]
+fn every_stage_of_the_catalogue_has_its_outcome() {
+    let text = specification();
+    let rows = rows(&text, "## 8. Stage catalogue", "### 8.1");
+    let (mut supported, mut refused) = (0, Vec::new());
+    for row in &rows {
+        let (cell, phase, notes) = (row[0], row[2], row[3]);
+        // The stage, and what of it the row is about.
+        let (names, form) = match cell.split_once(" with ") {
+            Some((names, _)) if names == "`rasterize`" => {
+                (ticks(names), json!({"connect": "uid", "res": 1}))
+            }
+            Some((names, _)) => {
+                assert_eq!(cell, "`write_las` with `.copc.laz`");
+                (ticks(names), json!({"output": "a.copc.laz"}))
+            }
+            None => {
+                let names = cell.split(" without ").next().unwrap();
+                (ticks(names), json!({}))
+            }
+        };
+        for name in names {
+            if phase == "2" {
+                if name != "build_catalog" {
+                    read(&with(least(name))).unwrap_or_else(|e| panic!("{e}"));
+                }
+                supported += 1;
+                continue;
+            }
+            let mut stage = form.clone();
+            stage["algoname"] = name.into();
+            // Whatever else the stage holds, and wherever it is.
+            stage["res"] = json!({});
+            let message = refusal(&with(stage));
+            let expected = match phase {
+                "Deferred" => "is not supported: it is deferred to a later version (".to_owned(),
+                "Not planned" => "is not supported and not planned: ".to_owned(),
+                phase if notes == "Optional" => {
+                    format!("is not supported: it is optional in phase {phase} of lasr-rs")
+                }
+                phase => {
+                    assert!(phase.parse::<u8>().is_ok(), "{phase}");
+                    format!("is not supported yet: it is planned for phase {phase} of lasr-rs")
+                }
+            };
+            assert!(
+                message.starts_with(&format!("stage 2, '{name}' ")),
+                "{message}"
+            );
+            assert!(message.contains(&expected), "{message}, not {expected}");
+            refused.push(name.to_owned());
+        }
+    }
+    assert_eq!(supported, 18, "the stages of phase 2");
+    assert_eq!(refused.len(), 31, "{refused:?}");
+
+    // Every other name that lasR's parser knows (`Engine::parse`, with the
+    // stages of R) is in the table.
+    for name in [
+        "classify_with_csf",
+        "classify_with_ptd",
+        "classify_with_ipf",
+        "classify_with_ivf",
+        "classify_with_sor",
+        "filter_grid",
+        "focal",
+        "hulls",
+        "load_matrix",
+        "load_raster",
+        "local_maximum",
+        "neighborhood_metrics",
+        "pit_fill",
+        "sampling_pixel",
+        "sampling_poisson",
+        "sampling_voxel",
+        "spikefree",
+        "sort",
+        "svd",
+        "transform_with",
+        "triangulate",
+        "write_cog",
+        "write_vpc",
+        "write_pcd",
+        "write_lax",
+        "region_growing",
+        "aggregate",
+        "callback",
+        "xptr",
+    ] {
+        assert!(refused.iter().any(|r| r == name), "{name}");
+    }
+}
+
+#[test]
+fn what_the_messages_of_unsupported_stages_say() {
+    let refused = |stage: Value| refusal(&with(stage));
+    assert_eq!(
+        refused(json!({"algoname": "triangulate", "max_edge": 0})),
+        "stage 2, 'triangulate' is not supported yet: it is planned for phase 3 of lasr-rs"
+    );
+    assert_eq!(
+        refused(json!({"algoname": "rasterize", "connect": "a", "res": 1})),
+        "stage 2, 'rasterize' with `connect` is not supported yet: it is planned for phase 3 of \
+         lasr-rs"
+    );
+    for output in ["a.copc.laz", "*.COPC.LAZ"] {
+        assert_eq!(
+            refused(json!({"algoname": "write_las", "output": output})),
+            "stage 2, 'write_las' to a `.copc.laz` file is not supported yet: it is planned for \
+             phase 5 of lasr-rs"
+        );
+    }
+    assert_eq!(
+        refused(json!({"algoname": "write_vpc"})),
+        "stage 2, 'write_vpc' is not supported: it is deferred to a later version (it needs the \
+         footprints of the files in WGS 84)"
+    );
+    assert_eq!(
+        refused(json!({"algoname": "callback"})),
+        "stage 2, 'callback' is not supported and not planned: it runs R or Python code"
+    );
+    for kind in ["dataframe", "externalptr"] {
+        assert_eq!(
+            refused(json!({"algoname": "build_catalog", "type": kind})),
+            "stage 1, 'build_catalog' of a `type` other than `files` is not supported and not \
+             planned: it reads an object of R"
+        );
+    }
+    assert_eq!(
+        refused(json!({"algoname": "summarize"})),
+        "stage 2, 'summarize' is not a stage of lasR"
+    );
+    // Before the reader that it has not, and before anything of a later one.
+    assert!(refusal(&document(json!([{"algoname": "sort"}]))).contains("phase 3"));
+}
+
+/// The keys of the table of appendix B, and those that every stage has, are
+/// read as the shapes that appendix B gives them; any other is a warning.
+#[test]
+fn every_key_of_appendix_b_is_read_in_its_shape() {
+    let text = specification();
+    let shapes = rows(&text, "\nValue shapes.", "## Appendix C.");
+    let shape_of = |stage: &str, key: &str| -> String {
+        let mut found = None;
+        for row in &shapes {
+            let (stages, keys) = match row[0].split_once("`: ") {
+                Some((stages, keys)) => (ticks(stages), keys),
+                None => (Vec::new(), row[0]),
+            };
+            let scoped = stages.contains(&stage);
+            if ticks(keys).contains(&key) && (scoped || stages.is_empty() && found.is_none()) {
+                found = Some(row[1].split('.').next().unwrap().to_owned());
+            }
+        }
+        let shape = found.unwrap_or_else(|| panic!("no shape for `{stage}`.`{key}`"));
+        shape.replace(", or string", "")
+    };
+    let phase2 = [
+        "build_catalog",
+        "reader",
+        "info",
+        "summarise",
+        "filter",
+        "edit_attribute",
+        "add_attribute",
+        "remove_attribute",
+        "remove_attributes",
+        "keep_attributes",
+        "add_rgb",
+        "remove_rgb",
+        "set_crs",
+        "stop_if",
+        "nothing",
+        "rasterize",
+        "write_las",
+    ];
+    let mut checked = 0;
+    for row in rows(&text, "## Appendix B.", "\nValue shapes.") {
+        for stage in ticks(row[0]) {
+            if !phase2.contains(&stage) {
+                continue;
+            }
+            let words = ticks(row[1]).into_iter();
+            let mut keys: Vec<&str> = words
+                .filter(|w| w.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
+                .filter(|w| !matches!(*w, "filter" | "connect" | "keep_attributes"))
+                .filter(|w| !matches!(*w, "outside_bbox" | "chunk_id_below" | "remove_attributes"))
+                .collect();
+            if stage != "build_catalog" {
+                keys.extend(["uid", "output", "filter"]);
+            }
+            for key in keys {
+                let mut one = least(stage);
+                if stage == "stop_if" && key.starts_with(['x', 'y']) {
+                    one = json!({"algoname": stage, "condition": "outside_bbox",
+                        "xmin": 0, "ymin": 0, "xmax": 1, "ymax": 1});
+                }
+                one[key] = json!({});
+                let message = refusal(&with(one));
+                let shape = shape_of(stage, key);
+                let article = if shape.starts_with(['a', 'i']) {
+                    "an"
+                } else {
+                    "a"
+                };
+                let expected = format!("`{key}` must be {article} {shape}, and is an object");
+                assert!(message.ends_with(&expected), "{message}, not {expected}");
+                checked += 1;
+            }
+            if stage != "build_catalog" {
+                let mut one = least(stage);
+                one["foo"] = json!({});
+                let expected = format!("stage 2, '{stage}': the key 'foo' is unknown");
+                let expected = expected.replace("stage 2, 'reader'", "stage 1, 'reader'");
+                assert!(warnings(&with(one))[0].starts_with(&expected), "{stage}");
+            }
+        }
+    }
+    assert!(checked > 80, "{checked}");
+
+    for row in rows(&text, "- **EN-6.**", "- **EN-7.**") {
+        for key in ticks(row[0]) {
+            let mut one = document(json!([{"algoname": "reader"}]));
+            one["processing"][key] = json!({});
+            let message = refusal(&one);
+            let shape = shape_of("processing", key);
+            assert!(message.contains(&format!("`{key}` must be a")), "{message}");
+            assert!(message.contains(&shape), "{message}, not {shape}");
+        }
+    }
+}

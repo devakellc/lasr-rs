@@ -1,0 +1,707 @@
+//! The reader of lasR's JSON document (EN-4 to EN-7, EN-50).
+//!
+//! [`read`] is a function of the text and of nothing else: it opens no file,
+//! so that a fuzz target calls it as it is. The members of an object are kept
+//! as slices of the text, one object at a time, and only the values that a
+//! stage has are decoded, each into its own type: no tree of the document is
+//! made (EN-42).
+
+use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
+use std::path::PathBuf;
+
+use lasr_core::{Attribute, BoundingBox, Scaling, StorageType};
+use lasr_io::{Location, MAX_WARNINGS_PER_KIND};
+use serde_json::value::RawValue;
+
+use super::catalogue::{self, Unsupported};
+use super::error::shown;
+use super::{
+    CatalogOptions, INDEPENDENT_FILES, Metrics, Operation, Options, Pipeline, PipelineError,
+    PipelineWarning, Query, Stage, StageName, StopCondition,
+};
+
+/// What a document holds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Document {
+    /// The pipeline.
+    pub pipeline: Pipeline,
+    /// What was passed over (EN-8), a bounded number of warnings.
+    pub warnings: Vec<PipelineWarning>,
+}
+
+/// Reads the JSON document of a pipeline, as lasR writes it.
+///
+/// # Errors
+///
+/// A text that is not such a document, a stage that lasr-rs does not
+/// support, a value that has no meaning where it is, and what
+/// [`Pipeline::new`] refuses.
+pub fn read(text: &[u8]) -> Result<Document, PipelineError> {
+    let invalid = |reason: String| PipelineError::Document(reason);
+    let text = std::str::from_utf8(text)
+        .map_err(|e| invalid(format!("it is not UTF-8 text at byte {}", e.valid_up_to())))?;
+    // lasR's parser passes over a byte-order mark too.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    // An error of syntax gives the line and the column, and quotes nothing.
+    let whole: &RawValue =
+        serde_json::from_str(text).map_err(|e| invalid(format!("it is not JSON: {e}")))?;
+    let Some(mut top) = Object::new(whole) else {
+        return Err(invalid("it is not a JSON object".into()));
+    };
+    if top.take("drawflow").is_some() {
+        return Err(invalid("Drawflow documents are not supported".into()));
+    }
+    // Absent, every option takes its default, as in lasR.
+    let mut processing = match top.take("processing") {
+        None => Object::default(),
+        Some(raw) if raw.get() == "null" => Object::default(),
+        Some(raw) => {
+            Object::new(raw).ok_or_else(|| invalid("its `processing` is not an object".into()))?
+        }
+    };
+    let elements = top
+        .take("pipeline")
+        .and_then(|raw| elements(raw.get()))
+        .ok_or_else(|| invalid("it has no `pipeline`, an array of stages".into()))?;
+    drop(top);
+
+    let mut warnings = Warnings::default();
+    let options = options(&mut processing).map_err(PipelineError::Options)?;
+    let count = elements.clone().count();
+    let mut elements = (1..).zip(elements).peekable();
+
+    let declared = match elements.peek() {
+        Some(&(number, raw)) => {
+            let (name, object) = stage_object(number, raw)?;
+            (name == "build_catalog").then_some((StageName::new(Some(number), &name), object))
+        }
+        None => None,
+    };
+    let first = if declared.is_some() {
+        elements.next();
+        2
+    } else {
+        1
+    };
+    let catalog = catalog(declared, &mut processing, &mut warnings)?;
+    warnings.unknown(None, processing);
+
+    let mut stages = Vec::with_capacity(count);
+    for (number, raw) in elements {
+        stages.push(stage(number, raw, &mut warnings)?);
+    }
+    Ok(Document {
+        pipeline: Pipeline::numbered(catalog, options, stages, first)?,
+        warnings: warnings.finish(),
+    })
+}
+
+/// The `processing` of a document but for what makes the catalog (EN-6).
+fn options(processing: &mut Object<'_>) -> Result<Options, String> {
+    let ncores = processing.list("ncores", INTEGERS, whole)?;
+    let strategy = processing.text("strategy")?;
+    let core = |at: usize| match ncores.as_ref().and_then(|n| n.get(at)) {
+        Some(&n) if n >= 1 => Ok(usize::try_from(n).unwrap_or(usize::MAX)),
+        Some(_) => Err("`ncores` must hold numbers of threads from 1".to_owned()),
+        None if at == 0 => Ok(1),
+        None => Err("the strategy `nested` needs two numbers in `ncores`".to_owned()),
+    };
+    let ncores = match strategy.as_deref() {
+        Some("sequential") => 1,
+        None | Some("concurrent-points" | "concurrent-files") => core(0)?,
+        Some("nested") => core(0)?.saturating_mul(core(1)?),
+        Some(other) => {
+            return Err(format!(
+                "`strategy` must be `sequential`, `concurrent-points`, `concurrent-files` or \
+                 `nested`, and is '{}'",
+                shown(other)
+            ));
+        }
+    };
+    let mut file = |key| -> Result<Option<PathBuf>, String> {
+        let name = processing.text(key)?;
+        Ok(name.filter(|name| !name.is_empty()).map(PathBuf::from))
+    };
+    let (progress_file, log_file) = (file("progress_file")?, file("log_file")?);
+    let profile_file = file("profile_file")?;
+    Ok(Options {
+        ncores: NonZeroUsize::new(ncores).unwrap_or(NonZeroUsize::MIN),
+        progress: processing.boolean("progress")?.unwrap_or(true),
+        verbose: processing.boolean("verbose")?.unwrap_or(false),
+        progress_file,
+        log_file,
+        profile_file,
+    })
+}
+
+/// The catalog: that of `build_catalog` when the document has one, else that
+/// of `processing` (EN-5, EN-7).
+fn catalog(
+    declared: Option<(StageName, Object<'_>)>,
+    processing: &mut Object<'_>,
+    warnings: &mut Warnings,
+) -> Result<CatalogOptions, PipelineError> {
+    let wrong = PipelineError::Options;
+    let buffer = processing.number("buffer").map_err(wrong)?;
+    let chunk = processing.number("chunk").map_err(wrong)?;
+    let independent = processing.boolean("independent_files").map_err(wrong)?;
+
+    let mut no_effect = |key, reason| {
+        warnings.push(PipelineWarning::NoEffect {
+            stage: None,
+            key,
+            reason,
+        });
+    };
+    let options = match declared {
+        None => {
+            if chunk.is_some_and(|chunk| chunk != 0.0) {
+                no_effect("chunk", "it is read from `build_catalog` only");
+            }
+            CatalogOptions {
+                files: locations(processing).map_err(wrong)?,
+                buffer: buffer.unwrap_or(0.0),
+                chunk: 0.0,
+                noprocess: Vec::new(),
+                independent_files: independent.unwrap_or(false),
+            }
+        }
+        Some((stage, mut object)) => {
+            const DECLARED: &str = "`build_catalog` gives another value, which is used";
+            let refused = |reason| PipelineError::Stage {
+                stage: stage.clone(),
+                reason,
+            };
+            match object.text("type").map_err(refused)?.as_deref() {
+                None | Some("files") => {}
+                Some("dataframe" | "externalptr") => {
+                    return Err(PipelineError::Unsupported {
+                        stage,
+                        form: Some("of a `type` other than `files`"),
+                        support: catalogue::R_OBJECTS,
+                    });
+                }
+                Some(other) => {
+                    let reason = format!("`type` must be `files`, and is '{}'", shown(other));
+                    return Err(refused(reason));
+                }
+            }
+            if processing.take("files").is_some() {
+                no_effect("files", "`build_catalog` gives the files");
+            }
+            let made = (|| {
+                Ok(CatalogOptions {
+                    files: locations(&mut object)?,
+                    buffer: object.number("buffer")?.unwrap_or(0.0),
+                    chunk: object.number("chunk")?.unwrap_or(0.0),
+                    noprocess: object
+                        .list("noprocess", "an array of booleans", |raw| raw.parse().ok())?
+                        .unwrap_or_default(),
+                    independent_files: object.boolean("independent_files")?.unwrap_or(false),
+                })
+            })();
+            let mut made = made.map_err(refused)?;
+            if buffer.is_some_and(|buffer| buffer != made.buffer) {
+                no_effect("buffer", DECLARED);
+            }
+            if chunk.is_some_and(|chunk| chunk != made.chunk) {
+                no_effect("chunk", DECLARED);
+            }
+            made.independent_files = independent.unwrap_or(made.independent_files);
+            // No name of a stage and no filter has a meaning here.
+            for key in ["uid", "output", "filter"] {
+                object.take(key);
+            }
+            warnings.unknown(Some(&stage), object);
+            made
+        }
+    };
+    // The values of `processing` count here even beside a `build_catalog`, as
+    // in lasR.
+    let asked = |value: Option<f64>| value.is_some_and(|value| value != 0.0);
+    if options.independent_files && (asked(buffer) || asked(chunk)) {
+        return Err(wrong(INDEPENDENT_FILES.into()));
+    }
+    Ok(options)
+}
+
+/// The `files` of an object, none when it has none.
+fn locations(object: &mut Object<'_>) -> Result<Vec<Location>, String> {
+    // The error shows the location as IO-4 allows.
+    let mut refused = None;
+    let files = object.list("files", TEXTS, |raw| {
+        Location::parse(&text(raw)?)
+            .map_err(|error| refused = Some(format!("in `files`: {error}")))
+            .ok()
+    });
+    match refused {
+        Some(refused) => Err(refused),
+        None => Ok(files?.unwrap_or_default()),
+    }
+}
+
+/// The `algoname` of an element of `pipeline`, and its other members.
+fn stage_object(number: usize, raw: &RawValue) -> Result<(String, Object<'_>), PipelineError> {
+    let refused = |reason: String| {
+        let reason = format!("stage {number} {reason}");
+        PipelineError::Document(reason)
+    };
+    let mut object = Object::new(raw).ok_or_else(|| refused("is not an object".into()))?;
+    let name = object
+        .text("algoname")
+        .map_err(|reason| refused(format!("is not readable: {reason}")))?
+        .ok_or_else(|| refused("has no `algoname`".into()))?;
+    Ok((name, object))
+}
+
+/// A stage other than `build_catalog`.
+fn stage(number: usize, raw: &RawValue, warnings: &mut Warnings) -> Result<Stage, PipelineError> {
+    let (name, mut object) = stage_object(number, raw)?;
+    let stage_name = StageName::new(Some(number), &name);
+    let refused = |fault: Fault| match fault {
+        Fault::Reason(reason) => PipelineError::Stage {
+            stage: stage_name.clone(),
+            reason,
+        },
+        Fault::Unsupported(form, support) => PipelineError::Unsupported {
+            stage: stage_name.clone(),
+            form,
+            support,
+        },
+    };
+    let operation = operation(&name, &mut object).map_err(refused)?;
+    let common = (|| {
+        Ok((
+            object.text("uid")?,
+            object.text("output")?.unwrap_or_default(),
+            object.filter()?,
+        ))
+    })();
+    let (uid, output, filter) = common.map_err(|reason: String| refused(reason.into()))?;
+    let without = |key| PipelineWarning::NoEffect {
+        stage: Some(stage_name.clone()),
+        key,
+        reason: "the stage does not use it",
+    };
+    if !output.is_empty() && !operation.takes_output() {
+        warnings.push(without("output"));
+    }
+    if filter.iter().any(|text| !text.is_empty()) && !operation.takes_filter() {
+        warnings.push(without("filter"));
+    }
+    warnings.unknown(Some(&stage_name), object);
+    let stage = Stage::new(operation, filter, &output).map_err(|error| match error {
+        PipelineError::Stage { reason, .. } => refused(reason.into()),
+        PipelineError::Unsupported { form, support, .. } => {
+            refused(Fault::Unsupported(form, support))
+        }
+        other => other,
+    })?;
+    Ok(match uid {
+        Some(uid) => stage.with_uid(&uid),
+        None => stage,
+    })
+}
+
+/// Why a stage is refused.
+enum Fault {
+    Reason(String),
+    Unsupported(Option<&'static str>, Unsupported),
+}
+
+impl From<String> for Fault {
+    fn from(reason: String) -> Self {
+        Self::Reason(reason)
+    }
+}
+
+impl From<&str> for Fault {
+    fn from(reason: &str) -> Self {
+        Self::Reason(reason.into())
+    }
+}
+
+/// The operation of a stage, its keys taken from `object` (appendix B). A key
+/// that is absent takes the default of the `set_parameters` of lasR's stage.
+fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
+    Ok(match name {
+        "reader" | "reader_las" => Operation::Reader(queries(object)?),
+        "info" => Operation::Info,
+        "summarise" => Operation::Summarise {
+            zwbin: object.number("zwbin")?.unwrap_or(2.0),
+            iwbin: object.number("iwbin")?.unwrap_or(50.0),
+            metrics: Metrics::new(object.texts("metrics")?.unwrap_or_default())?,
+        },
+        "filter" => Operation::DeletePoints,
+        "edit_attribute" => Operation::EditAttribute {
+            attribute: object.text("attribute")?.unwrap_or_default(),
+            value: object.number("value")?.unwrap_or(0.0),
+        },
+        "add_attribute" => {
+            let data_type = object.required("data_type", Object::text)?;
+            let scale = object.number("scale")?.unwrap_or(1.0);
+            let offset = object.number("offset")?.unwrap_or(0.0);
+            Operation::AddAttribute(Box::new(Attribute::new(
+                object.required("name", Object::text)?,
+                storage(&data_type)?,
+                scaling(scale, offset)?,
+                object.required("description", Object::text)?,
+            )))
+        }
+        "remove_attribute" | "remove_attributes" | "keep_attributes" => {
+            let one = object.text("name")?;
+            let names = object.texts("names")?;
+            let keep = object.texts("keep")?;
+            match (one, names, keep) {
+                (None, None, Some(keep)) => Operation::KeepAttributes(keep),
+                (Some(_), ..) | (_, Some(_), _) if name == "keep_attributes" => {
+                    return Err("it takes the attributes to keep in `keep`, no other key".into());
+                }
+                (Some(name), None, None) => Operation::RemoveAttributes(vec![name]),
+                (None, Some(names), None) => Operation::RemoveAttributes(names),
+                (None, None, None) => {
+                    return Err("it names no attribute, in `name`, `names` or `keep`".into());
+                }
+                _ => return Err("it takes one of `name`, `names` and `keep`, not several".into()),
+            }
+        }
+        "add_rgb" => Operation::AddRgb,
+        "remove_rgb" => Operation::RemoveRgb,
+        "set_crs" => {
+            let epsg = object.integer("epsg")?.unwrap_or(0);
+            let epsg = u32::try_from(epsg).map_err(|_| "`epsg` is not an EPSG code")?;
+            Operation::SetCrs {
+                epsg: Some(epsg).filter(|&code| code != 0),
+                wkt: object.text("wkt")?.filter(|wkt| !wkt.is_empty()),
+            }
+        }
+        "stop_if" => {
+            let condition = object.required("condition", Object::text)?;
+            Operation::StopIf(match condition.as_str() {
+                "outside_bbox" => {
+                    let mut edge = |key| object.required(key, Object::number);
+                    let edges = [edge("xmin")?, edge("ymin")?, edge("xmax")?, edge("ymax")?];
+                    StopCondition::OutsideBox(rectangle(edges).ok_or("its box is inside out")?)
+                }
+                "chunk_id_below" => {
+                    StopCondition::ChunkIdBelow(object.required("index", Object::integer)?)
+                }
+                other => {
+                    let reason = format!(
+                        "`condition` must be `outside_bbox` or `chunk_id_below`, and is '{}'",
+                        shown(other)
+                    );
+                    return Err(reason.into());
+                }
+            })
+        }
+        "nothing" => Operation::Nothing {
+            read: object.boolean("read")?.unwrap_or(false),
+            stream: object.boolean("stream")?.unwrap_or(false),
+            r#loop: object.boolean("loop")?.unwrap_or(false),
+        },
+        "rasterize" => {
+            if object.take("connect").is_some() {
+                let form = Some("with `connect`");
+                return Err(Fault::Unsupported(form, catalogue::TRIANGULATION));
+            }
+            let res = object.required("res", Object::number)?;
+            Operation::Rasterize {
+                res,
+                window: object.number("window")?.unwrap_or(res),
+                method: Metrics::new(object.required("method", Object::texts)?)?,
+                // Rounded as lasR rounds it.
+                default_value: object.number("default_value")?.map(|value| value as f32),
+            }
+        }
+        "write_las" => {
+            let mut small = |key| -> Result<Option<u8>, String> {
+                // What does not fit is out of the range of both keys too.
+                let value = object.integer(key)?;
+                Ok(value.map(|value| u8::try_from(value).unwrap_or(u8::MAX)))
+            };
+            Operation::WriteLas {
+                version: small("version")?,
+                pdrf: small("pdrf")?,
+                keep_buffer: object.boolean("keep_buffer")?.unwrap_or(false),
+            }
+        }
+        "build_catalog" => {
+            return Err("it must be the first stage, and the only one of its name".into());
+        }
+        other => return Err(Fault::Unsupported(None, catalogue::unsupported(other))),
+    })
+}
+
+/// The queries of a reader, circles first (DM-19).
+fn queries(object: &mut Object<'_>) -> Result<Vec<Query>, Fault> {
+    let mut queries = Vec::new();
+    if let Some([x, y, radius]) = columns(object, ["xcenter", "ycenter", "radius"])? {
+        queries.reserve_exact(x.len());
+        for ((x, y), radius) in x.into_iter().zip(y).zip(radius) {
+            queries.push(Query::Circle { x, y, radius });
+        }
+    }
+    if let Some(edges) = columns(object, ["xmin", "ymin", "xmax", "ymax"])? {
+        let [xmin, ymin, xmax, ymax] = edges;
+        queries.reserve_exact(xmin.len());
+        for (i, &west) in xmin.iter().enumerate() {
+            let query = rectangle([west, ymin[i], xmax[i], ymax[i]]);
+            let inside_out = || format!("rectangle {} has a minimum above its maximum", i + 1);
+            queries.push(Query::Rectangle(query.ok_or_else(inside_out)?));
+        }
+    }
+    Ok(queries)
+}
+
+/// The lists that describe the queries of one kind, of one length; `None` when
+/// the reader has none of them.
+fn columns<const N: usize>(
+    object: &mut Object<'_>,
+    keys: [&str; N],
+) -> Result<Option<[Vec<f64>; N]>, Fault> {
+    if keys.iter().all(|key| !object.members.contains_key(*key)) {
+        return Ok(None);
+    }
+    let mut lists = [const { Vec::new() }; N];
+    for (key, list) in keys.iter().zip(&mut lists) {
+        *list = object.list(key, NUMBERS, number)?.unwrap_or_default();
+    }
+    let all = keys.map(|key| format!("`{key}`")).join(", ");
+    if lists.iter().any(|list| list.len() != lists[0].len()) {
+        return Err(format!("{all} must hold as many numbers as one another").into());
+    }
+    if lists[0].is_empty() {
+        // lasR reads the whole catalog then (V141).
+        return Err(format!("{all} hold no query").into());
+    }
+    Ok(Some(lists))
+}
+
+fn rectangle([xmin, ymin, xmax, ymax]: [f64; 4]) -> Option<BoundingBox> {
+    BoundingBox::new(xmin, ymin, xmax, ymax).ok()
+}
+
+/// The storage that a `data_type` of `add_attribute` names.
+pub(super) fn storage(data_type: &str) -> Result<StorageType, String> {
+    Ok(match data_type {
+        "uchar" => StorageType::U8,
+        "char" => StorageType::I8,
+        "ushort" => StorageType::U16,
+        "short" => StorageType::I16,
+        "uint" => StorageType::U32,
+        "int" => StorageType::I32,
+        "uint64" => StorageType::U64,
+        "int64" => StorageType::I64,
+        "float" => StorageType::F32,
+        "double" => StorageType::F64,
+        other => {
+            return Err(format!(
+                "`data_type` must be `uchar`, `char`, `ushort`, `short`, `uint`, `int`, \
+                 `uint64`, `int64`, `float` or `double`, and is '{}'",
+                shown(other)
+            ));
+        }
+    })
+}
+
+pub(super) fn scaling(scale: f64, offset: f64) -> Result<Scaling, String> {
+    Scaling::new(scale, offset)
+        .map_err(|_| "`scale` must be a number other than 0, and `offset` a number".into())
+}
+
+const TEXTS: &str = "an array of strings";
+const NUMBERS: &str = "an array of numbers";
+const INTEGERS: &str = "an array of integers";
+
+/// The members of a JSON object, those that were not taken yet. Of members of
+/// one name the last counts, as in lasR's parser.
+#[derive(Default)]
+struct Object<'a> {
+    members: BTreeMap<String, &'a RawValue>,
+}
+
+impl<'a> Object<'a> {
+    fn new(raw: &'a RawValue) -> Option<Self> {
+        let members = serde_json::from_str(raw.get()).ok()?;
+        Some(Self { members })
+    }
+
+    fn take(&mut self, key: &str) -> Option<&'a RawValue> {
+        self.members.remove(key)
+    }
+
+    /// The value of a key, which `decode` must read.
+    fn value<T>(
+        &mut self,
+        key: &str,
+        shape: &str,
+        mut decode: impl FnMut(&str) -> Option<T>,
+    ) -> Result<Option<T>, String> {
+        let Some(raw) = self.take(key) else {
+            return Ok(None);
+        };
+        let value = decode(raw.get()).ok_or_else(|| wrong_shape(key, shape, raw.get()))?;
+        Ok(Some(value))
+    }
+
+    fn text(&mut self, key: &str) -> Result<Option<String>, String> {
+        self.value(key, "a string", text)
+    }
+
+    fn number(&mut self, key: &str) -> Result<Option<f64>, String> {
+        self.value(key, "a number", number)
+    }
+
+    fn integer(&mut self, key: &str) -> Result<Option<i64>, String> {
+        self.value(key, "an integer", whole)
+    }
+
+    fn boolean(&mut self, key: &str) -> Result<Option<bool>, String> {
+        self.value(key, "a boolean", |raw| raw.parse().ok())
+    }
+
+    fn texts(&mut self, key: &str) -> Result<Option<Vec<String>>, String> {
+        self.list(key, TEXTS, text)
+    }
+
+    /// A list: an array, or its only element alone; `null` is as absent
+    /// (`get_vector` in `src/LASRcore/Stage.h`). R's own writer of JSON
+    /// writes a vector of one element so.
+    fn list<T>(
+        &mut self,
+        key: &str,
+        shape: &str,
+        mut decode: impl FnMut(&str) -> Option<T>,
+    ) -> Result<Option<Vec<T>>, String> {
+        let found = self.value(key, shape, |raw| {
+            if raw == "null" {
+                Some(None)
+            } else if let Some(elements) = elements(raw) {
+                // Counted first: a list that grows holds three times its size.
+                let mut list = Vec::with_capacity(elements.clone().count());
+                for element in elements {
+                    list.push(decode(element.get())?);
+                }
+                Some(Some(list))
+            } else {
+                Some(Some(vec![decode(raw)?]))
+            }
+        })?;
+        Ok(found.flatten())
+    }
+
+    /// The texts of a filter: here `null` is no list, as in lasR.
+    fn filter(&mut self) -> Result<Vec<String>, String> {
+        let null = |raw: &&RawValue| raw.get() == "null";
+        if self.members.get("filter").is_some_and(null) {
+            return Err(wrong_shape("filter", TEXTS, "null"));
+        }
+        Ok(self.texts("filter")?.unwrap_or_default())
+    }
+
+    /// The value of a key without default.
+    fn required<T>(
+        &mut self,
+        key: &str,
+        get: impl FnOnce(&mut Self, &str) -> Result<Option<T>, String>,
+    ) -> Result<T, String> {
+        get(self, key)?.ok_or_else(|| format!("the key `{key}` is missing"))
+    }
+}
+
+/// The elements of a valid JSON array, found one at a time; `None` when the
+/// value is not one.
+fn elements(raw: &str) -> Option<Elements<'_>> {
+    let inside = raw.strip_prefix('[')?.strip_suffix(']')?;
+    Some(Elements(inside))
+}
+
+#[derive(Clone)]
+struct Elements<'a>(&'a str);
+
+impl<'a> Iterator for Elements<'a> {
+    type Item = &'a RawValue;
+
+    fn next(&mut self) -> Option<&'a RawValue> {
+        let mut values = serde_json::Deserializer::from_str(self.0).into_iter::<&RawValue>();
+        let value = values.next()?.ok()?;
+        let after = self.0.get(values.byte_offset()..)?.trim_ascii_start();
+        self.0 = after.strip_prefix(',').unwrap_or(after);
+        Some(value)
+    }
+}
+
+/// Says what a key must hold and what it holds, without quoting it.
+fn wrong_shape(key: &str, shape: &str, raw: &str) -> String {
+    let found = match raw.as_bytes().first() {
+        Some(b'"') => "is a string",
+        Some(b'[') => "is an array",
+        Some(b'{') => "is an object",
+        Some(b't' | b'f') => "is a boolean",
+        Some(b'n') => "is null",
+        _ => "is another number",
+    };
+    let found = match (found, shape) {
+        ("is an array", _) if shape.starts_with("an array") => "holds something else",
+        ("is another number", _) if !shape.ends_with("integer") && !shape.ends_with("number") => {
+            "is a number"
+        }
+        _ => found,
+    };
+    format!("`{key}` must be {shape}, and {found}")
+}
+
+fn text(raw: &str) -> Option<String> {
+    serde_json::from_str(raw).ok()
+}
+
+fn number(raw: &str) -> Option<f64> {
+    serde_json::from_str(raw).ok()
+}
+
+/// A whole number, also written `4.0`, up to 2^53, beyond which an `f64` no
+/// longer tells whole numbers apart.
+fn whole(raw: &str) -> Option<i64> {
+    serde_json::from_str(raw).ok().or_else(|| {
+        number(raw)
+            .filter(|n| n.fract() == 0.0 && n.abs() <= 9_007_199_254_740_992.0)
+            // Exact: a whole number that both types hold.
+            .map(|n| n as i64)
+    })
+}
+
+/// The warnings on a document, a bounded number of them.
+#[derive(Default)]
+struct Warnings {
+    kept: Vec<PipelineWarning>,
+    omitted: usize,
+}
+
+impl Warnings {
+    fn push(&mut self, warning: PipelineWarning) {
+        if self.kept.len() < MAX_WARNINGS_PER_KIND {
+            self.kept.push(warning);
+        } else {
+            self.omitted += 1;
+        }
+    }
+
+    /// The keys that nothing took.
+    fn unknown(&mut self, stage: Option<&StageName>, object: Object<'_>) {
+        for key in object.members.keys() {
+            self.push(PipelineWarning::UnknownKey {
+                stage: stage.cloned(),
+                key: shown(key),
+            });
+        }
+    }
+
+    fn finish(mut self) -> Vec<PipelineWarning> {
+        if self.omitted > 0 {
+            self.kept.push(PipelineWarning::Omitted(self.omitted));
+        }
+        self.kept
+    }
+}

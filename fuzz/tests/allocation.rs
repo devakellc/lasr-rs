@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lasr_fuzz::budget::{Budget, Meter};
-use lasr_fuzz::{las, laz, meter, s3, vpc};
+use lasr_fuzz::{las, laz, meter, pipeline, s3, vpc};
 
 /// The meter counts what every thread allocates: one test at a time.
 fn alone() -> MutexGuard<'static, ()> {
@@ -40,11 +40,21 @@ fn files(dir: &str) -> Vec<PathBuf> {
 fn the_seeds_stay_within_the_budgets() {
     let _alone = alone();
     let made = files("fuzz/seeds");
-    assert!(made.len() >= 30, "{made:?}");
+    assert!(made.len() >= 36, "{made:?}");
     let fixtures = files("tests/data").into_iter().filter(|p| {
         p.extension()
             .is_some_and(|e| e == "las" || e == "laz" || e == "vpc")
     });
+    let corpus = files("tests/corpus")
+        .into_iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "json"));
+    let mut pipelines = 0;
+    for path in corpus {
+        println!("{}", path.display());
+        let data = std::fs::read(&path).expect("a pipeline");
+        pipelines += usize::from(pipeline::read(&data, meter::peak));
+    }
+    assert_eq!(pipelines, 193, "pipelines of the corpus");
     let (mut seen, mut seen_s3) = (0, 0);
     for path in made
         .into_iter()
@@ -59,6 +69,11 @@ fn the_seeds_stay_within_the_budgets() {
         if extension.is_none_or(|e| e == "vpc") {
             vpc::parse(&data, meter::peak);
         }
+        let is_pipeline = extension.is_some_and(|e| e == "pipeline");
+        if extension.is_none() || is_pipeline {
+            let read = pipeline::read(&data, meter::peak);
+            assert!(read || !is_pipeline, "{} is refused", path.display());
+        }
         let of_s3 = extension.is_some_and(|e| e == "aws" || e == "json");
         if extension.is_none() || of_s3 {
             let file = s3::shared_file(&data, meter::peak);
@@ -72,7 +87,7 @@ fn the_seeds_stay_within_the_budgets() {
                 seen_s3 += 1;
             }
         }
-        if of_s3 || extension.is_some_and(|e| e == "vpc") {
+        if of_s3 || is_pipeline || extension.is_some_and(|e| e == "vpc") {
             continue;
         }
         las::open(&data, meter::peak);

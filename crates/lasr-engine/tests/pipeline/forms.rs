@@ -1,0 +1,608 @@
+//! The forms of a document that lasR's builders do not write, and the
+//! documents that are refused (EN-1, EN-2, EN-4 to EN-8, EN-50).
+
+use std::num::NonZeroUsize;
+
+use lasr_engine::pipeline::{self, Operation, Pipeline};
+use lasr_io::Location;
+use serde_json::{Value, json};
+
+use super::{document, read, refusal, warnings};
+
+fn pipeline(document: &Value) -> Pipeline {
+    read(document)
+        .unwrap_or_else(|e| panic!("{e}: {document}"))
+        .pipeline
+}
+
+/// A document whose stages are a reader and this one.
+fn after_reader(stage: Value) -> Value {
+    document(json!([{"algoname": "reader"}, stage]))
+}
+
+/// A document of a `build_catalog` with these keys, and of these options.
+fn cataloged(keys: &Value, processing: Value) -> Value {
+    let mut catalog = json!({"algoname": "build_catalog", "files": ["a.las"]});
+    let keys = keys.as_object().unwrap().clone();
+    catalog.as_object_mut().unwrap().extend(keys);
+    json!({"processing": processing, "pipeline": [catalog, {"algoname": "reader"}]})
+}
+
+#[test]
+fn texts_that_hold_no_pipeline() {
+    let good = document(json!([{"algoname": "reader"}])).to_string();
+    for (text, expected) in [
+        (
+            "",
+            "it is not JSON: EOF while parsing a value at line 1 column 0",
+        ),
+        ("{\"a\":", "it is not JSON: EOF"),
+        ("[]", "it is not a JSON object"),
+        ("7", "it is not a JSON object"),
+        ("{}", "it has no `pipeline`, an array of stages"),
+        (
+            "{\"pipeline\":null}",
+            "it has no `pipeline`, an array of stages",
+        ),
+        (
+            "{\"pipeline\":{}}",
+            "it has no `pipeline`, an array of stages",
+        ),
+        (
+            "{\"processing\":[],\"pipeline\":[]}",
+            "its `processing` is not an object",
+        ),
+        ("{\"drawflow\":{}}", "Drawflow documents are not supported"),
+        ("{\"pipeline\":[1]}", "stage 1 is not an object"),
+        ("{\"pipeline\":[{}]}", "stage 1 has no `algoname`"),
+        (
+            "{\"pipeline\":[{\"algoname\":1}]}",
+            "stage 1 is not readable: `algoname` must be a string",
+        ),
+        // lasR passes over what follows the document (V140).
+        (&format!("{good} x"), "it is not JSON: trailing characters"),
+    ] {
+        let message = pipeline::read(text.as_bytes()).expect_err(text).to_string();
+        let expected = format!("cannot read the pipeline: {expected}");
+        assert!(message.starts_with(&expected), "{message}, not {expected}");
+    }
+    let message = pipeline::read(b"{\"\xff\":1}").unwrap_err().to_string();
+    assert!(
+        message.ends_with("it is not UTF-8 text at byte 2"),
+        "{message}"
+    );
+    // A byte-order mark is passed over, as by lasR.
+    assert!(pipeline::read(format!("\u{feff}{good}\r\n").as_bytes()).is_ok());
+}
+
+/// EN-1, EN-2: which stages make a pipeline.
+#[test]
+fn readers_and_identifiers() {
+    let reader = json!({"algoname": "reader"});
+    let summarise = json!({"algoname": "summarise"});
+    let info = json!({"algoname": "info"});
+    for (stages, expected) in [
+        (json!([]), "invalid pipeline: it has no reader"),
+        (json!([info]), "invalid pipeline: it has no reader"),
+        (
+            json!([reader, reader]),
+            "stage 2, 'reader': the pipeline has a reader already",
+        ),
+        (
+            json!([summarise, reader]),
+            "stage 1, 'summarise': it needs points, and no reader",
+        ),
+        (
+            json!([{"algoname": "nothing", "stream": true}, reader]),
+            "stage 1, 'nothing': it needs points",
+        ),
+        (
+            json!([{"algoname": "reader", "uid": "a"}, info, {"algoname": "info", "uid": "a"}]),
+            "stage 3, 'info': another stage has its `uid`, 'a'",
+        ),
+        (
+            json!([reader, {"algoname": "build_catalog"}]),
+            "stage 2, 'build_catalog': it must be the first stage",
+        ),
+    ] {
+        let message = refusal(&document(stages));
+        assert!(message.starts_with(expected), "{message}, not {expected}");
+    }
+    // The number is that of the element of the document.
+    let mut twice = cataloged(&json!({}), json!({}));
+    twice["pipeline"]
+        .as_array_mut()
+        .unwrap()
+        .push(reader.clone());
+    assert!(refusal(&twice).starts_with("stage 3, 'reader'"));
+
+    // Stages that need no points may come before the reader.
+    let stop = json!({"algoname": "stop_if", "condition": "chunk_id_below", "index": 2});
+    let crs = json!({"algoname": "set_crs", "epsg": 3005});
+    let nothing = json!({"algoname": "nothing"});
+    let before = pipeline(&document(json!([
+        info, stop, crs, nothing, reader, summarise
+    ])));
+    let uids: Vec<_> = before.stages().iter().map(|s| s.uid().unwrap()).collect();
+    assert_eq!(
+        uids,
+        [
+            "stage-1", "stage-2", "stage-3", "stage-4", "stage-5", "stage-6"
+        ]
+    );
+
+    // A name that is made is not one that is given.
+    let taken = json!([reader, {"algoname": "info", "uid": "stage-1"}, {"algoname": "info", "uid": "stage-1_"}]);
+    let taken = pipeline(&document(taken));
+    assert_eq!(taken.stages()[0].uid(), Some("stage-1__"));
+}
+
+/// EN-5: which of `build_catalog` and `processing` counts.
+#[test]
+fn the_catalog_comes_from_one_place() {
+    let own = pipeline(&json!({
+        "processing": {"files": ["b.las", "s3://bucket/c.laz"], "buffer": 2.5},
+        "pipeline": [{"algoname": "reader"}],
+    }));
+    let files = ["b.las", "s3://bucket/c.laz"].map(|f| Location::parse(f).unwrap());
+    assert_eq!(own.catalog().files, files);
+    // lasR truncates it to 2 (V146).
+    assert_eq!(own.catalog().buffer, 2.5);
+
+    let keys = json!({"buffer": 5, "chunk": 100, "noprocess": [true, false]});
+    let both = cataloged(
+        &keys,
+        json!({"files": "b.las", "buffer": 1, "chunk": 100.0}),
+    );
+    let catalog = pipeline(&both).catalog().clone();
+    assert_eq!(catalog.files, [Location::parse("a.las").unwrap()]);
+    assert_eq!((catalog.buffer, catalog.chunk), (5.0, 100.0));
+    assert_eq!(catalog.noprocess, [true, false]);
+    assert_eq!(
+        warnings(&both),
+        [
+            "`processing`: the key 'files' has no effect: `build_catalog` gives the files",
+            "`processing`: the key 'buffer' has no effect: `build_catalog` gives another value, \
+             which is used",
+        ]
+    );
+    let ignored = json!({
+        "processing": {"files": ["b.las"], "chunk": 100, "ncore": 2},
+        "pipeline": [{"algoname": "reader"}],
+    });
+    assert_eq!(pipeline(&ignored).catalog().chunk, 0.0);
+    assert_eq!(
+        warnings(&ignored),
+        [
+            "`processing`: the key 'chunk' has no effect: it is read from `build_catalog` only",
+            "`processing`: the key 'ncore' is unknown and is ignored",
+        ]
+    );
+    // Without `processing` at all, or with `null`, every option has its default.
+    let mut without = cataloged(&json!({}), Value::Null);
+    let options = pipeline(&without).options().clone();
+    without.as_object_mut().unwrap().remove("processing");
+    assert_eq!(*pipeline(&without).options(), options);
+    assert_eq!(options, pipeline::Options::default());
+}
+
+/// EN-6: files processed alone.
+#[test]
+fn independent_files() {
+    let asked = json!({"independent_files": true});
+    for (keys, processing, expected) in [
+        (json!({}), json!({}), false),
+        (asked.clone(), json!({}), true),
+        (json!({}), asked.clone(), true),
+        // `processing` counts first.
+        (asked.clone(), json!({"independent_files": false}), false),
+        (json!({"independent_files": false}), asked.clone(), true),
+        (
+            asked.clone(),
+            json!({"independent_files": false, "buffer": 5}),
+            false,
+        ),
+    ] {
+        let made = pipeline(&cataloged(&keys, processing));
+        assert_eq!(made.catalog().independent_files, expected, "{keys}");
+    }
+    let refused = "invalid pipeline: `independent_files` requires a `buffer` and a `chunk` of 0";
+    for (keys, processing) in [
+        (json!({"independent_files": true, "buffer": 5}), json!({})),
+        (json!({"independent_files": true, "chunk": 5}), json!({})),
+        // Also when they count for nothing else, as in lasR.
+        (asked.clone(), json!({"buffer": 5})),
+        (asked.clone(), json!({"chunk": 5})),
+        (json!({"buffer": 5}), asked.clone()),
+    ] {
+        assert_eq!(refusal(&cataloged(&keys, processing)), refused);
+    }
+    let own = json!({
+        "processing": {"files": "a.las", "chunk": 5, "independent_files": true},
+        "pipeline": [{"algoname": "reader"}],
+    });
+    assert_eq!(refusal(&own), refused);
+}
+
+/// EN-6: one thread count.
+#[test]
+fn threads() {
+    let threads = |processing: Value| {
+        let options = pipeline(&cataloged(&json!({}), processing))
+            .options()
+            .clone();
+        options.threads(NonZeroUsize::new(12).unwrap()).get()
+    };
+    for (processing, expected) in [
+        (json!({}), 1),
+        (json!({"ncores": [4, 0]}), 4),
+        (json!({"ncores": 4}), 4),
+        (json!({"ncores": 4.0}), 4),
+        (json!({"ncores": []}), 1),
+        (json!({"ncores": null}), 1),
+        (json!({"ncores": [40, 0]}), 12),
+        (
+            json!({"ncores": [4, 0], "strategy": "concurrent-points"}),
+            4,
+        ),
+        (json!({"ncores": [4, 0], "strategy": "concurrent-files"}), 4),
+        (json!({"ncores": [4, 0], "strategy": "sequential"}), 1),
+        (json!({"ncores": [2, 3], "strategy": "nested"}), 6),
+        (json!({"ncores": [4, 4], "strategy": "nested"}), 12),
+        (
+            json!({"ncores": [i64::MAX, i64::MAX], "strategy": "nested"}),
+            12,
+        ),
+    ] {
+        assert_eq!(threads(processing.clone()), expected, "{processing}");
+    }
+    for (processing, expected) in [
+        (json!({"ncores": [0, 0]}), "from 1"),
+        (json!({"ncores": [-3, 0]}), "from 1"),
+        (json!({"ncores": [2, 0], "strategy": "nested"}), "from 1"),
+        (json!({"ncores": [2], "strategy": "nested"}), "two numbers"),
+        (
+            json!({"ncores": [1.5]}),
+            "`ncores` must be an array of integers",
+        ),
+        (json!({"strategy": "foo"}), "and is 'foo'"),
+        (
+            json!({"progress": 1}),
+            "`progress` must be a boolean, and is a number",
+        ),
+    ] {
+        let message = refusal(&cataloged(&json!({}), processing));
+        assert!(message.starts_with("invalid pipeline: "), "{message}");
+        assert!(message.contains(expected), "{message}, not {expected}");
+    }
+}
+
+/// EN-50: what stands for a list, a whole number or nothing.
+#[test]
+fn forms_that_lasr_reads() {
+    let one = after_reader(json!({"algoname": "summarise", "metrics": "z_max", "filter": "Z > 1"}));
+    let list = after_reader(
+        json!({"algoname": "summarise", "metrics": ["z_max"], "filter": ["", "Z > 1"]}),
+    );
+    assert_eq!(pipeline(&one), pipeline(&list));
+    let none = after_reader(json!({"algoname": "summarise", "metrics": null, "filter": []}));
+    let empty = after_reader(json!({"algoname": "summarise", "metrics": [], "filter": ""}));
+    assert_eq!(pipeline(&none), pipeline(&empty));
+    let circle = |x: Value, y: Value, r: Value| {
+        document(json!([{"algoname": "reader", "xcenter": x, "ycenter": y, "radius": r}]))
+    };
+    assert_eq!(
+        pipeline(&circle(json!(1), json!(2), json!(3))),
+        pipeline(&circle(json!([1.0]), json!([2.0]), json!([3.0])))
+    );
+    let version =
+        |v: Value| after_reader(json!({"algoname": "write_las", "output": "a", "version": v}));
+    assert_eq!(pipeline(&version(json!(2.0))), pipeline(&version(json!(2))));
+
+    // Of keys of one name the last counts.
+    let text = after_reader(json!({"algoname": "summarise", "zwbin": 3})).to_string();
+    let twice = text.replace("\"zwbin\":3", "\"zwbin\":\"x\",\"zwbi\\u006e\":3");
+    assert_ne!(text, twice);
+    assert_eq!(
+        pipeline::read(twice.as_bytes()),
+        pipeline::read(text.as_bytes())
+    );
+
+    // Top-level keys are ignored.
+    let mut commented = after_reader(json!({"algoname": "info"}));
+    commented["_comment"] = json!("a comment");
+    assert_eq!(warnings(&commented), [""; 0]);
+}
+
+/// Values that lasR takes for something else than they say, or passes over
+/// (V140 to V144), and those it refuses as well.
+#[test]
+fn values_that_are_refused() {
+    let coordinates = "editing the coordinates of points is not allowed";
+    for (stage, expected) in [
+        (
+            json!({"algoname": "summarise", "filter": null}),
+            "`filter` must be an array of strings, and is null",
+        ),
+        (
+            json!({"algoname": "summarise", "filter": 5}),
+            "`filter` must be an array of strings, and is a number",
+        ),
+        (
+            json!({"algoname": "summarise", "filter": ["Z > 1", 5]}),
+            "`filter` must be an array of strings, and holds something else",
+        ),
+        (
+            json!({"algoname": "summarise", "zwbin": "2"}),
+            "`zwbin` must be a number, and is a string",
+        ),
+        (
+            json!({"algoname": "summarise", "zwbin": true}),
+            "`zwbin` must be a number, and is a boolean",
+        ),
+        (
+            json!({"algoname": "summarise", "zwbin": null}),
+            "`zwbin` must be a number, and is null",
+        ),
+        (
+            json!({"algoname": "summarise", "zwbin": 0}),
+            "`zwbin` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "summarise", "iwbin": -2}),
+            "`iwbin` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "edit_attribute", "value": 1}),
+            "`attribute`, the name of the attribute to edit, is missing",
+        ),
+        (
+            json!({"algoname": "edit_attribute", "attribute": "x"}),
+            coordinates,
+        ),
+        (
+            json!({"algoname": "add_attribute", "name": "A", "description": ""}),
+            "the key `data_type` is missing",
+        ),
+        (
+            json!({"algoname": "add_attribute", "data_type": "int", "description": ""}),
+            "the key `name` is missing",
+        ),
+        (
+            json!({"algoname": "add_attribute", "data_type": "int", "name": "A"}),
+            "the key `description` is missing",
+        ),
+        (
+            json!({"algoname": "add_attribute", "data_type": "int", "name": "A", "description": "", "scale": 0}),
+            "`scale` must be a number other than 0, and `offset` a number",
+        ),
+        (
+            json!({"algoname": "remove_attributes"}),
+            "it names no attribute, in `name`, `names` or `keep`",
+        ),
+        (
+            json!({"algoname": "remove_attributes", "names": ["Z"]}),
+            "removing the coordinates of points is not allowed",
+        ),
+        (
+            json!({"algoname": "remove_attributes", "names": ["A"], "keep": ["B"]}),
+            "it takes one of `name`, `names` and `keep`, not several",
+        ),
+        (
+            json!({"algoname": "keep_attributes", "names": ["A"]}),
+            "it takes the attributes to keep in `keep`, no other key",
+        ),
+        (
+            json!({"algoname": "keep_attributes", "name": "A", "keep": ["A"]}),
+            "it takes the attributes to keep in `keep`, no other key",
+        ),
+        (
+            json!({"algoname": "set_crs"}),
+            "it gives no CRS: neither an EPSG code above 0 in `epsg` nor a `wkt`",
+        ),
+        (
+            json!({"algoname": "set_crs", "epsg": 0, "wkt": ""}),
+            "it gives no CRS: neither an EPSG code above 0 in `epsg` nor a `wkt`",
+        ),
+        (
+            json!({"algoname": "set_crs", "epsg": -5}),
+            "`epsg` is not an EPSG code",
+        ),
+        (
+            json!({"algoname": "set_crs", "epsg": 26917.5}),
+            "`epsg` must be an integer, and is another number",
+        ),
+        (
+            json!({"algoname": "stop_if"}),
+            "the key `condition` is missing",
+        ),
+        (
+            json!({"algoname": "stop_if", "condition": "foo"}),
+            "`condition` must be `outside_bbox` or `chunk_id_below`, and is 'foo'",
+        ),
+        (
+            json!({"algoname": "stop_if", "condition": "chunk_id_below"}),
+            "the key `index` is missing",
+        ),
+        (
+            json!({"algoname": "stop_if", "condition": "outside_bbox", "xmin": 0, "xmax": 1, "ymin": 0}),
+            "the key `ymax` is missing",
+        ),
+        (
+            json!({"algoname": "stop_if", "condition": "outside_bbox", "xmin": 2, "xmax": 1, "ymin": 0, "ymax": 1}),
+            "its box is inside out",
+        ),
+        (
+            json!({"algoname": "rasterize", "method": "max"}),
+            "the key `res` is missing",
+        ),
+        (
+            json!({"algoname": "rasterize", "res": 1}),
+            "the key `method` is missing",
+        ),
+        (
+            json!({"algoname": "rasterize", "res": 1, "method": []}),
+            "`method` names no metric",
+        ),
+        (
+            json!({"algoname": "rasterize", "res": 0, "method": "max"}),
+            "`res` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "rasterize", "res": 1, "method": "max", "default_value": 1e300}),
+            "`default_value` does not fit in a 32-bit number",
+        ),
+        (
+            json!({"algoname": "write_las"}),
+            "`output`, the file to write, is missing",
+        ),
+        (
+            json!({"algoname": "write_las", "output": "a", "version": 2.9}),
+            "`version` must be an integer, and is another number",
+        ),
+        (
+            json!({"algoname": "write_las", "output": "a", "version": 258}),
+            "`version` must be a minor version of LAS from 0 to 4",
+        ),
+        (
+            json!({"algoname": "write_las", "output": "a", "version": -1}),
+            "`version` must be a minor version of LAS from 0 to 4",
+        ),
+        (
+            json!({"algoname": "write_las", "output": "a", "pdrf": 255}),
+            "`pdrf` must be a point format from 0 to 10",
+        ),
+        (
+            json!({"algoname": "write_las", "output": "a", "version": 2, "pdrf": 7}),
+            "`pdrf` 7 needs a `version` of 4 or more, and `version` is 2",
+        ),
+    ] {
+        let name = stage["algoname"].as_str().unwrap().to_owned();
+        let message = refusal(&after_reader(stage));
+        assert_eq!(message, format!("stage 2, '{name}': {expected}"));
+    }
+    for (reader, expected) in [
+        // lasR reads the whole catalog (V141).
+        (
+            json!({"xcenter": [], "ycenter": [], "radius": []}),
+            "`xcenter`, `ycenter`, `radius` hold no query",
+        ),
+        (
+            json!({"xcenter": null, "ycenter": null, "radius": null}),
+            "`xcenter`, `ycenter`, `radius` hold no query",
+        ),
+        (
+            json!({"xmin": [], "ymin": [], "xmax": [], "ymax": []}),
+            "`xmin`, `ymin`, `xmax`, `ymax` hold no query",
+        ),
+        (
+            json!({"xcenter": [1, 2], "ycenter": [1], "radius": [1]}),
+            "`xcenter`, `ycenter`, `radius` must hold as many numbers as one another",
+        ),
+        (
+            json!({"radius": [1]}),
+            "`xcenter`, `ycenter`, `radius` must hold as many numbers as one another",
+        ),
+        (
+            json!({"xcenter": [1, 2], "ycenter": [1, 2], "radius": [1, 0]}),
+            "the radius of circle 2 is not above 0",
+        ),
+        (
+            json!({"xmin": [0, 5], "ymin": [0, 0], "xmax": [1, 4], "ymax": [1, 1]}),
+            "rectangle 2 has a minimum above its maximum",
+        ),
+        (
+            json!({"xmin": ["0"], "ymin": [0], "xmax": [1], "ymax": [1]}),
+            "`xmin` must be an array of numbers, and holds something else",
+        ),
+    ] {
+        let mut stage = reader;
+        stage["algoname"] = "reader".into();
+        let message = refusal(&document(json!([stage])));
+        assert_eq!(message, format!("stage 1, 'reader': {expected}"));
+    }
+    for (keys, expected) in [
+        (
+            json!({"files": []}),
+            "invalid pipeline: it names no input file",
+        ),
+        (
+            json!({"files": null}),
+            "invalid pipeline: it names no input file",
+        ),
+        (
+            json!({"buffer": -5}),
+            "invalid pipeline: `buffer` must be a number from 0",
+        ),
+        (
+            json!({"chunk": -5}),
+            "invalid pipeline: `chunk` must be a number from 0",
+        ),
+        (
+            json!({"type": "foo"}),
+            "stage 1, 'build_catalog': `type` must be `files`, and is 'foo'",
+        ),
+        (
+            json!({"noprocess": [1]}),
+            "stage 1, 'build_catalog': `noprocess` must be an array of booleans, and holds something else",
+        ),
+    ] {
+        assert_eq!(refusal(&cataloged(&keys, json!({}))), expected);
+    }
+}
+
+/// What a stage does not use is passed over with a warning (V144).
+#[test]
+fn filters_and_outputs_without_effect() {
+    let stage = json!({"algoname": "add_rgb", "filter": ["Z > 1"], "output": "a.tif", "foo": 1});
+    assert_eq!(
+        warnings(&after_reader(stage)),
+        [
+            "stage 2, 'add_rgb': the key 'output' has no effect: the stage does not use it",
+            "stage 2, 'add_rgb': the key 'filter' has no effect: the stage does not use it",
+            "stage 2, 'add_rgb': the key 'foo' is unknown and is ignored",
+        ]
+    );
+    let used = json!({"algoname": "rasterize", "res": 1, "method": "max", "filter": "Z > 1"});
+    let made = pipeline(&after_reader(used));
+    let raster = &made.stages()[1];
+    assert_eq!((raster.output(), raster.filter().texts().len()), (None, 1));
+    assert!(matches!(
+        raster.operation(),
+        Operation::Rasterize { window: 1.0, .. }
+    ));
+}
+
+/// Neither a message nor `Debug` shows what a location hides (IO-4), nor what
+/// acts on a terminal.
+#[test]
+fn messages_quote_no_secret() {
+    let signed = "https://user:pass@h.example/a.laz?sig=secret";
+    let good = cataloged(&json!({"files": [signed]}), json!({}));
+    let shown = format!("{:?}", read(&good).unwrap());
+    assert!(shown.contains("h.example") && !shown.contains("secret") && !shown.contains("pass"));
+
+    let bad = [
+        cataloged(&json!({"files": ["gs://bucket/a?sig=secret"]}), json!({})),
+        cataloged(&json!({"files": ["x https://h/a?sig=secret"]}), json!({})),
+        cataloged(&json!({"files": {"a": "secret"}}), json!({})),
+        cataloged(&json!({"buffer": "secret"}), json!({})),
+        cataloged(
+            &json!({"files": [signed], "noprocess": ["secret"]}),
+            json!({}),
+        ),
+    ];
+    for document in &bad {
+        let message = refusal(document);
+        assert!(!message.contains("secret"), "{message}");
+    }
+    assert!(refusal(&bad[0]).contains("in `files`: URLs of the scheme 'gs'"));
+
+    let name = format!("\u{1b}[31m\u{202e}{}", "a".repeat(100));
+    let message = refusal(&after_reader(json!({"algoname": name})));
+    let expected = format!("\\u{{1b}}[31m\\u{{202e}}{}...", "a".repeat(34));
+    assert_eq!(
+        message,
+        format!("stage 2, '{expected}' is not a stage of lasR")
+    );
+}

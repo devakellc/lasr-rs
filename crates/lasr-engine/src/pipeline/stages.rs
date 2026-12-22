@@ -1,0 +1,349 @@
+//! Constructors of stages that mirror lasR's `src/LASRapi/api.h` (EN-3): the
+//! same names, the same arguments in the same order and the same checks, the
+//! defaults of lasR given with each. A stage that lasr-rs does not support
+//! has no constructor.
+//!
+//! `filter` holds the conditions of a stage, `&[]` for none. A default that
+//! lasR writes as a value that means nothing (-99999, 0xFF, a depth of -1) is
+//! `None` here, and an argument that lasR ignores (`select`) is left out.
+//!
+//! ```
+//! use lasr_engine::pipeline::{CatalogOptions, Options, Pipeline, stages};
+//! use lasr_io::Location;
+//!
+//! let files = vec![Location::parse("tiles")?];
+//! let pipeline = Pipeline::new(
+//!     CatalogOptions::new(files),
+//!     Options::default(),
+//!     vec![
+//!         stages::reader_coverage(&["Classification == 2"], None)?,
+//!         stages::rasterize(1.0, 1.0, &["max"], &[], "ground.tif", None)?,
+//!     ],
+//! )?;
+//! assert_eq!(pipeline.stages()[1].uid(), Some("stage-2"));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+
+use lasr_core::{Attribute, BoundingBox};
+
+use super::json::{scaling, storage};
+use super::{Metrics, Operation, PipelineError, Query, Stage, StageName, StopCondition};
+
+type Result = std::result::Result<Stage, PipelineError>;
+
+fn owned(texts: &[&str]) -> Vec<String> {
+    texts.iter().map(|&text| text.to_owned()).collect()
+}
+
+fn refused(algoname: &str, reason: impl Into<String>) -> PipelineError {
+    PipelineError::Stage {
+        stage: StageName::new(None, algoname),
+        reason: reason.into(),
+    }
+}
+
+/// A stage that has neither a filter nor an output.
+fn plain(operation: Operation) -> Result {
+    Stage::new(operation, Vec::new(), "")
+}
+
+/// Adds an extra-bytes attribute (ST-5). `data_type` is one of `uchar`,
+/// `char`, `ushort`, `short`, `uint`, `int`, `uint64`, `int64`, `float` and
+/// `double`; lasR's scale is 1 and its offset 0.
+///
+/// # Errors
+///
+/// Another `data_type`, an empty name, a scale of 0, a scale or an offset that
+/// is not finite.
+pub fn add_attribute(
+    data_type: &str,
+    name: &str,
+    description: &str,
+    scale: f64,
+    offset: f64,
+) -> Result {
+    let refused = |reason| refused("add_attribute", reason);
+    plain(Operation::AddAttribute(Box::new(Attribute::new(
+        name.to_owned(),
+        storage(data_type).map_err(refused)?,
+        scaling(scale, offset).map_err(refused)?,
+        description.to_owned(),
+    ))))
+}
+
+/// Adds `R`, `G` and `B` (ST-7).
+///
+/// # Errors
+///
+/// None.
+pub fn add_rgb() -> Result {
+    plain(Operation::AddRgb)
+}
+
+/// Deletes the points that match the filter (EN-29).
+///
+/// # Errors
+///
+/// No condition: a document may say so and delete every point, lasR's
+/// constructor does not.
+pub fn delete_points(filter: &[&str]) -> Result {
+    let stage = Stage::new(Operation::DeletePoints, owned(filter), "")?;
+    if stage.filter().is_empty() {
+        return Err(refused("filter", "`delete_points` needs a filter"));
+    }
+    Ok(stage)
+}
+
+/// Sets an attribute of the points that match the filter (ST-4); lasR's
+/// value is 0.
+///
+/// # Errors
+///
+/// No attribute, or a coordinate; a value that is not finite.
+pub fn edit_attribute(filter: &[&str], attribute: &str, value: f64) -> Result {
+    let operation = Operation::EditAttribute {
+        attribute: attribute.to_owned(),
+        value,
+    };
+    Stage::new(operation, owned(filter), "")
+}
+
+/// Prints what the header of each file says (ST-2).
+///
+/// # Errors
+///
+/// None.
+pub fn info() -> Result {
+    plain(Operation::Info)
+}
+
+/// Makes a raster of metrics (ST-8). lasR's metric is `max`; its R function
+/// gives `window` the value of `res`; without `ofile`, empty, the raster is
+/// not written.
+///
+/// # Errors
+///
+/// A `res` that is not above 0, no metric, a `window` or a `default_value`
+/// that is not finite.
+pub fn rasterize(
+    res: f64,
+    window: f64,
+    operators: &[&str],
+    filter: &[&str],
+    ofile: &str,
+    default_value: Option<f32>,
+) -> Result {
+    let method = Metrics::new(owned(operators)).map_err(|e| refused("rasterize", e))?;
+    let operation = Operation::Rasterize {
+        res,
+        window,
+        method,
+        default_value,
+    };
+    Stage::new(operation, owned(filter), ofile)
+}
+
+/// Reads the whole catalog (ST-1). A `depth` limits that of octree sources
+/// (FX-6).
+///
+/// # Errors
+///
+/// A filter that cannot be read.
+pub fn reader_coverage(filter: &[&str], depth: Option<u32>) -> Result {
+    reader(Vec::new(), filter, depth)
+}
+
+/// Reads discs, one chunk each (DM-19). `r` holds a radius for each centre, or
+/// one for all.
+///
+/// # Errors
+///
+/// No centre, lists of other lengths, a radius that is not above 0, a filter
+/// that cannot be read.
+pub fn reader_circles(
+    xc: &[f64],
+    yc: &[f64],
+    r: &[f64],
+    filter: &[&str],
+    depth: Option<u32>,
+) -> Result {
+    if xc.len() != yc.len() {
+        return Err(refused("reader", "`xc` and `yc` differ in length"));
+    }
+    if r.len() != xc.len() && r.len() != 1 {
+        let reason = "`r` holds neither one radius nor one for each centre";
+        return Err(refused("reader", reason));
+    }
+    let radius = r.iter().cycle();
+    let circles = xc.iter().zip(yc).zip(radius);
+    let queries = circles.map(|((&x, &y), &radius)| Query::Circle { x, y, radius });
+    some_queries(queries.collect(), filter, depth)
+}
+
+/// Reads rectangles, one chunk each (DM-19).
+///
+/// # Errors
+///
+/// No rectangle, lists of other lengths, a rectangle whose minimum is above
+/// its maximum, a filter that cannot be read.
+pub fn reader_rectangles(
+    xmin: &[f64],
+    ymin: &[f64],
+    xmax: &[f64],
+    ymax: &[f64],
+    filter: &[&str],
+    depth: Option<u32>,
+) -> Result {
+    if [ymin, xmax, ymax].iter().any(|l| l.len() != xmin.len()) {
+        let reason = "`xmin`, `ymin`, `xmax` and `ymax` differ in length";
+        return Err(refused("reader", reason));
+    }
+    let boxes = (0..xmin.len()).map(|i| BoundingBox::new(xmin[i], ymin[i], xmax[i], ymax[i]));
+    let queries: std::result::Result<Vec<Query>, _> =
+        boxes.map(|b| b.map(Query::Rectangle)).collect();
+    let queries = queries.map_err(|e| refused("reader", e.to_string()))?;
+    some_queries(queries, filter, depth)
+}
+
+fn some_queries(queries: Vec<Query>, filter: &[&str], depth: Option<u32>) -> Result {
+    if queries.is_empty() {
+        return Err(refused("reader", "it is given no query"));
+    }
+    reader(queries, filter, depth)
+}
+
+fn reader(queries: Vec<Query>, filter: &[&str], depth: Option<u32>) -> Result {
+    let mut filter = owned(filter);
+    filter.extend(depth.map(|depth| format!("-depth {depth}")));
+    Stage::new(Operation::Reader(queries), filter, "")
+}
+
+/// Removes an attribute (ST-6).
+///
+/// # Errors
+///
+/// A coordinate.
+pub fn remove_attribute(name: &str) -> Result {
+    remove_attributes(&[name])
+}
+
+/// Removes attributes (ST-6).
+///
+/// # Errors
+///
+/// A coordinate among them.
+pub fn remove_attributes(names: &[&str]) -> Result {
+    plain(Operation::RemoveAttributes(owned(names)))
+}
+
+/// Removes `R`, `G` and `B`.
+///
+/// # Errors
+///
+/// None.
+pub fn remove_rgb() -> Result {
+    plain(Operation::RemoveRgb)
+}
+
+/// Removes every attribute but these and the coordinates (ST-6).
+///
+/// # Errors
+///
+/// None.
+pub fn keep_attributes(names: &[&str]) -> Result {
+    plain(Operation::KeepAttributes(owned(names)))
+}
+
+/// Replaces the CRS by that of an EPSG code (DM-37).
+///
+/// # Errors
+///
+/// A code of 0.
+pub fn set_crs_epsg(epsg: u32) -> Result {
+    let epsg = Some(epsg).filter(|&code| code != 0);
+    plain(Operation::SetCrs { epsg, wkt: None })
+}
+
+/// Replaces the CRS by that of a WKT (DM-37).
+///
+/// # Errors
+///
+/// An empty WKT.
+pub fn set_crs_wkt(wkt: &str) -> Result {
+    plain(Operation::SetCrs {
+        epsg: None,
+        wkt: Some(wkt.to_owned()),
+    })
+}
+
+/// Skips the later stages for the chunks outside a box (EN-47).
+///
+/// # Errors
+///
+/// A box whose minimum is above its maximum.
+pub fn stop_if_outside(xmin: f64, ymin: f64, xmax: f64, ymax: f64) -> Result {
+    let bbox = BoundingBox::new(xmin, ymin, xmax, ymax);
+    let bbox = bbox.map_err(|e| refused("stop_if", e.to_string()))?;
+    plain(Operation::StopIf(StopCondition::OutsideBox(bbox)))
+}
+
+/// Skips the later stages for the chunks whose index, from 0, is less than
+/// `index` less 1 (EN-47).
+///
+/// # Errors
+///
+/// None.
+pub fn stop_if_chunk_id_below(index: i64) -> Result {
+    plain(Operation::StopIf(StopCondition::ChunkIdBelow(index)))
+}
+
+/// Counts points and describes them (ST-3). lasR's bins are 2 and 50 wide, and
+/// it has no metric.
+///
+/// # Errors
+///
+/// The width of a bin that is not above 0.
+pub fn summarise(zwbin: f64, iwbin: f64, metrics: &[&str], filter: &[&str]) -> Result {
+    let metrics = Metrics::new(owned(metrics)).map_err(|e| refused("summarise", e))?;
+    let operation = Operation::Summarise {
+        zwbin,
+        iwbin,
+        metrics,
+    };
+    Stage::new(operation, owned(filter), "")
+}
+
+/// Writes LAS or LAZ files (ST-9). lasR writes no buffer point, and chooses
+/// the version and the format when they are not given.
+///
+/// # Errors
+///
+/// No `ofile`, a `.copc.laz` file, a version or a format that LAS does not
+/// have, or that do not go together.
+pub fn write_las(
+    ofile: &str,
+    filter: &[&str],
+    keep_buffer: bool,
+    version: Option<u8>,
+    pdrf: Option<u8>,
+) -> Result {
+    let operation = Operation::WriteLas {
+        keep_buffer,
+        version,
+        pdrf,
+    };
+    Stage::new(operation, owned(filter), ofile)
+}
+
+/// Does nothing but ask for points, for tests.
+///
+/// # Errors
+///
+/// None.
+pub fn nothing(read: bool, stream: bool, r#loop: bool) -> Result {
+    plain(Operation::Nothing {
+        read,
+        stream,
+        r#loop,
+    })
+}
