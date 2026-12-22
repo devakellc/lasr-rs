@@ -196,6 +196,9 @@ fn constructors_make_what_the_reader_reads() {
         assert_eq!(found.catalog(), made.catalog(), "{name}");
         assert_eq!(found.options(), made.options(), "{name}");
         assert_eq!(found.stages(), made.stages(), "{name}");
+        // The place of the first stage, 2 here and 1 there, is not compared.
+        assert_eq!(found, made, "{name}");
+        assert_ne!(found.stage_name(0), made.stage_name(0), "{name}");
         seen.extend(elements.iter().map(|e| string(&e["algoname"]).to_owned()));
     }
     // Every stage of phase 2 but the names that lasR's builders never write.

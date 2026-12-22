@@ -216,6 +216,19 @@ fn check(stage: &Stage, element: &Value) {
         other => other,
     };
     assert_eq!(stage.operation().algoname(), expected);
+    let takes_none = matches!(
+        stage.operation(),
+        Operation::Info
+            | Operation::AddAttribute(_)
+            | Operation::RemoveAttributes(_)
+            | Operation::KeepAttributes(_)
+            | Operation::AddRgb
+            | Operation::RemoveRgb
+            | Operation::SetCrs { .. }
+            | Operation::StopIf(_)
+            | Operation::Nothing { .. }
+    );
+    assert!(filter.is_empty() || !takes_none, "a filter without effect");
     match stage.operation() {
         Operation::Reader(queries) => {
             let circles = list(&element["xcenter"]).len();

@@ -454,6 +454,11 @@ fn values_that_are_refused() {
             json!({"algoname": "set_crs", "epsg": 0, "wkt": ""}),
             "it gives no CRS: neither an EPSG code above 0 in `epsg` nor a `wkt`",
         ),
+        // Beyond the 32 bits with a sign in which lasR reads it.
+        (
+            json!({"algoname": "set_crs", "epsg": 3000000000u32}),
+            "`epsg` is not an EPSG code",
+        ),
         (
             json!({"algoname": "set_crs", "epsg": -5}),
             "`epsg` is not an EPSG code",
@@ -676,14 +681,21 @@ fn filters_and_outputs_without_effect() {
     let refused = "it takes no `filter`, and would change every point";
     let message = refusal(&after_reader(stage));
     assert_eq!(message, format!("stage 2, 'add_rgb': {refused}"));
-    for name in ["info", "set_crs", "nothing", "stop_if", "remove_rgb"] {
+    let changing = refused;
+    let refused = "it takes no `filter`";
+    for name in ["info", "set_crs", "nothing", "stop_if"] {
         let mut stage = json!({"algoname": name, "filter": "Z > 1", "epsg": 1});
         stage["condition"] = "chunk_id_below".into();
         stage["index"] = 1.into();
         assert!(refusal(&after_reader(stage)).ends_with(refused), "{name}");
     }
     let made = Stage::new(Operation::AddRgb, vec!["Z > 1".into()], "");
-    assert!(made.unwrap_err().to_string().ends_with(refused));
+    assert!(made.unwrap_err().to_string().ends_with(changing));
+    let keys = json!({"filter": [""], "output": "a.tif", "uid": "a"});
+    assert_eq!(
+        warnings(&cataloged(&keys, json!({}))),
+        ["stage 1, 'build_catalog': the key 'output' has no effect: the stage does not use it"]
+    );
     let keys = json!({"filter": "Z > 1", "output": "", "uid": "a"});
     let message = refusal(&cataloged(&keys, json!({})));
     assert_eq!(message, format!("stage 1, 'build_catalog': {refused}"));

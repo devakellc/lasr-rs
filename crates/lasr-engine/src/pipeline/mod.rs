@@ -1,7 +1,7 @@
 //! The model of a pipeline (EN-1 to EN-3): an ordered list of stages, the
 //! files they run over and the options of the run.
 //!
-//! A pipeline is made in one of two ways, which give the same value:
+//! A pipeline is made in one of two ways, which give equal pipelines (EN-3):
 //!
 //! - [`read`] reads the JSON document that lasR writes (EN-4 to EN-7);
 //! - the functions of [`stages`] make stages with the arguments of lasR's
@@ -80,8 +80,8 @@ impl CatalogOptions {
     }
 }
 
-/// Ignored, the stage would change points that were meant to be left (D112).
-const UNUSED_FILTER: &str = "it takes no `filter`, and would change every point";
+/// A filter given to what uses none (D112).
+const UNUSED_FILTER: &str = "it takes no `filter`";
 
 const INDEPENDENT_FILES: &str = "`independent_files` requires a `buffer` and a `chunk` of 0";
 
@@ -156,7 +156,14 @@ impl Stage {
         let on_reader = matches!(operation, Operation::Reader(_));
         let filter = Filter::new(filter, on_reader).map_err(refused)?;
         if !filter.is_empty() && !operation.takes_filter() {
-            return Err(refused(UNUSED_FILTER.into()));
+            // Ignored, the filter would not leave the points it was meant to.
+            let changes = match operation.needs_points() {
+                true if !matches!(operation, Operation::Nothing { .. }) => {
+                    ", and would change every point"
+                }
+                _ => "",
+            };
+            return Err(refused(format!("{UNUSED_FILTER}{changes}")));
         }
         if matches!(operation, Operation::WriteLas { .. }) {
             if output.is_empty() {
@@ -482,13 +489,29 @@ fn check_format(version: Option<u8>, pdrf: Option<u8>) -> Result<(), String> {
 }
 
 /// A pipeline: the files, the options and the stages of a run.
-#[derive(Clone, Debug, PartialEq)]
+///
+/// Two pipelines are equal when these are, the identifiers of the stages
+/// included, wherever the first stage stood in a document.
+#[derive(Clone, Debug)]
 pub struct Pipeline {
     catalog: CatalogOptions,
     options: Options,
     stages: Vec<Stage>,
     /// The place of the first stage: 2 after a `build_catalog`.
     first: usize,
+}
+
+impl PartialEq for Pipeline {
+    fn eq(&self, other: &Self) -> bool {
+        // Named one by one, so that a new field is not forgotten.
+        let Self {
+            catalog,
+            options,
+            stages,
+            first: _,
+        } = self;
+        *catalog == other.catalog && *options == other.options && *stages == other.stages
+    }
 }
 
 impl Pipeline {
