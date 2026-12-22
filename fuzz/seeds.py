@@ -53,8 +53,10 @@ does not find from those in a run of minutes, or at all.
 
   `ept/` holds those of the EPT reader. In `pages.json` the pages of a dataset
   follow one another, `;` between them, as the target reads them; no page of
-  the fixtures points to more than one. `budget_nodes.json` and
-  `budget_pages.json` list the most nodes, and nodes and pages, for their size;
+  the fixtures points to more than one. `nodes.json` is long enough for a tree
+  of its values to fail the budget. `budget_nodes.json`, `budget_pages.json`
+  and `budget_only_pages.json` list the most nodes, pages or both for their
+  size;
   `budget_text.json` and `budget_info_wkt.json` hold the WKT that costs the
   most to decode and to parse. In `info_schema_64k.json` most of the text is
   values that the reader passes over: a tree of them fails its budget.
@@ -416,15 +418,18 @@ def ept_seeds() -> dict:
                    for y in range(min(12, 2 ** d))
                    for z in range(min(12, 2 ** d))), key=len)
     page = {
-        # Pages that point to each other, to the root and to nodes twice.
+        # Pages below pages, two that lead to one, and a node in two of them.
         "pages": [{"0-0-0-0": 5, "1-0-0-0": -1, "1-1-1-1": -1, "2-1-1-1": 9},
-                  {"0-0-0-0": -1, "1-0-0-0": 7, "2-0-0-0": -1, "2-1-1-1": 8},
-                  {"1-1-1-1": 0, "1-0-0-0": -1, "2-3-3-3": 3},
-                  {"2-0-0-0": 1e3, "31-0-0-2147483647": 1}],
+                  {"1-0-0-0": 7, "2-0-0-0": -1, "2-1-1-1": 8},
+                  {"1-1-1-1": 0, "2-3-3-3": 3},
+                  {"2-0-0-0": 1e3, "31-0-0-536870911": 1}],
+        # Long enough for a tree of it to fail the budget.
+        "nodes": [dict.fromkeys(keys[:1500], 1)],
         # One more than a size at which the set of nodes grows.
         "budget_nodes": [dict.fromkeys(keys[:7169], 1)],
         "budget_pages": [{k: 1 if i % 2 else -1
                           for i, k in enumerate(keys[1:7171], 1)}],
+        "budget_only_pages": [dict.fromkeys(keys[1:7170], -1)],
     }
     made = {f"ept/{name}.json": b";".join(
         json.dumps(p, separators=(",", ":")).encode() for p in pages)

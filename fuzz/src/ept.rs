@@ -30,9 +30,10 @@ const INFO: Budget = Budget::new(4).with_fixed(16 << 10);
 const CRS: Budget = Budget::new(100);
 
 /// Of taking a page: its entries, of 32 bytes for 12 of text at least, and
-/// the sets of the nodes and pages it gives, which grow. The most measured is
-/// 9.7 a byte (`fuzz/seeds/ept/budget_nodes.json`).
-const PAGE: Budget = Budget::new(16).with_fixed(16 << 10);
+/// the sets of the nodes and pages it gives. The most measured is 7.4 a byte
+/// (`fuzz/seeds/ept/budget_nodes.json`). A tree of a page takes 9 a byte and
+/// more by itself, so that one made beside them, or instead, is a finding.
+const PAGE: Budget = Budget::new(8).with_fixed(4 << 10);
 
 /// Of listing the nodes: 24 bytes for 12 of text at least.
 const NODES: Budget = Budget::new(4).with_fixed(16 << 10);
@@ -131,6 +132,7 @@ pub fn hierarchy(data: &[u8], meter: Meter) -> bool {
             };
             assert_eq!(format!("{depth}-{x}-{y}-{z}"), *name);
             let count = value.as_f64().expect("a count");
+            assert!(count >= 0.0 || count == -1.0, "the count {count}");
             if count > 0.0 {
                 let count = value.as_u64().unwrap_or(count as u64);
                 let known = expected.entry((depth, x, y, z)).or_default();
@@ -171,20 +173,11 @@ pub fn hierarchy(data: &[u8], meter: Meter) -> bool {
             && c[1] <= region.ymax()
             && c[4] >= region.ymin()
     };
-    // A node whose page is reached through one away from the region is not
-    // found: pages list what lies below their node, and these may lie. Its
-    // count may be the smaller one, too.
-    let all: BTreeMap<EptKey, u64> = all.into_iter().map(|n| (n.key, n.points)).collect();
-    for node in &some {
-        assert!(touches(node), "a node away from the region: {node:?}");
-        assert!(node.points <= all[&node.key], "{node:?}");
-    }
-    if texts.len() == 1 {
-        let kept = all
-            .keys()
-            .filter(|&&key| touches(&EptNode { key, points: 1 }));
-        assert_eq!(kept.count(), some.len(), "the nodes of a region");
-    }
+    // A page lists nodes below its own, so that one that touches the region
+    // is reached through nodes that do: every node, with its count, is found,
+    // whatever the pages.
+    let kept = all.iter().filter(|node| touches(node)).copied();
+    assert_eq!(kept.collect::<Vec<_>>(), some, "the nodes of a region");
     true
 }
 
