@@ -67,7 +67,8 @@ def rules_of(runs, rules):
 
 
 def row(cells):
-    return "| " + " | ".join(cells) + " |"
+    # A `*` in the name of a rule is no emphasis.
+    return "| " + " | ".join(cell.replace("*", "\\*") for cell in cells) + " |"
 
 
 def seconds(value):

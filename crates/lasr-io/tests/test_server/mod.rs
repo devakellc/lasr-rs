@@ -255,6 +255,8 @@ pub struct Shape {
     /// When given, this share of the requests, by chance, meets this fault
     /// after its delay.
     pub at_random: Option<(f64, Fault)>,
+    /// Another number gives other requests that chance.
+    pub luck: u64,
 }
 
 impl TestServer {
@@ -579,7 +581,8 @@ impl Shared {
             state.second = Some(second);
             state.asked += 1;
             // SplitMix64 of the number of the request, as a share.
-            let mut z = state.asked.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            let asked = state.asked + (shape.luck << 32);
+            let mut z = asked.wrapping_mul(0x9e37_79b9_7f4a_7c15);
             z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
             z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
             let drawn = ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64;

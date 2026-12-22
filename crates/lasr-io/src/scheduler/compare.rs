@@ -11,7 +11,8 @@
 //!     scheduler::compare::simulated -- --ignored --nocapture
 //! ```
 //!
-//! `measured` takes the same variables, and `RUNS` for the runs of each and
+//! `LUCK` gives other requests the failures by chance. `measured` takes the
+//! same variables, and `RUNS` for the runs of each and
 //! `GIVE_UP` for the seconds after which a run is stopped. `CASES` holds
 //! parts of names; without it every workload runs. `drawn 7` is workload 7 of
 //! those that `searched` draws.
@@ -297,6 +298,7 @@ fn simulate(work: &Workload, name: &str, horizon: f64) -> Outturn {
     let mut taken = vec![(0u64, 0usize); work.hosts.len()];
     let mut stalled = vec![false; work.reads.len()];
     let mut out = Outturn::default();
+    let luck = luck();
     let (mut ids, mut draws, mut step, mut busy) = (0u64, 0u64, 0u64, 0.0);
     while out.done + out.failed < work.reads.len() {
         if step as f64 * STEP > horizon {
@@ -332,7 +334,7 @@ fn simulate(work: &Workload, name: &str, horizon: f64) -> Outturn {
                 .count();
             let mut ill = (on_host + 1 > host.at_most).then(|| host.over.failure());
             draws += 1;
-            if ill.is_none() && noise(17, draws) < host.at_random {
+            if ill.is_none() && noise(17 + (luck << 32), draws) < host.at_random {
                 ill = Some(host.ill.failure());
             }
             if taken[read.host].0 != step / 20 {
@@ -476,6 +478,7 @@ fn measure(work: &Workload, name: &str, give_up: f64) -> Outturn {
             delay: Duration::from_secs_f64(host.headers),
             each: Duration::from_secs_f64(host.each),
             at_most: (host.at_most < usize::MAX).then(|| (host.at_most, host.over.fault())),
+            luck: luck(),
             at_random: (host.at_random > 0.0).then(|| (host.at_random, host.ill.fault())),
             per_second: (host.per_second < usize::MAX).then_some(host.per_second),
         });
@@ -756,6 +759,15 @@ fn workloads() -> Vec<Workload> {
         vec![fast.clone()],
         many(200, 8 << 20, 0.0),
     );
+
+    // What a remote catalog asks: 64 KiB of each file, for its header.
+    for (count, headers) in [(3000, 0.28), (3000, 1.5), (300, 1.5)] {
+        add(
+            format!("[2] {count} headers of files, 64 KiB, headers {headers} s"),
+            vec![Host::at(headers)],
+            many(count, 64 << 10, 0.0),
+        );
+    }
 
     // Phases and bursts.
     for i in 0..20 {
@@ -1039,6 +1051,12 @@ fn workloads() -> Vec<Workload> {
         spread(40, 200 << 10, 0.0),
     );
     all
+}
+
+/// `LUCK`: another number gives other requests the failures by chance.
+fn luck() -> u64 {
+    let luck = std::env::var("LUCK").ok();
+    luck.and_then(|luck| luck.parse().ok()).unwrap_or(0)
 }
 
 fn chosen() -> (Vec<Workload>, Vec<String>) {
@@ -1455,7 +1473,8 @@ fn refusals_by_chance() {
 }
 
 /// Small reads among tiles on a slow link, and a server that answers 500
-/// above 20 requests: what H was tuned on.
+/// above 20 requests: what H was tuned on. The first is mended here only: on
+/// the real scheduler the tuned rule still had 16 bodies cut.
 #[test]
 fn what_the_tuned_h_mends() {
     let mixed = named("[9] 16 KiB/s, 40 tiles among 400 of 375 B");

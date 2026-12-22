@@ -2079,38 +2079,56 @@ cargo test --manifest-path spikes/Cargo.toml --release
 ## P1-5c: rules for the limit of requests in flight
 
 For OQ-38 of the specification: rule E, which the scheduler has, falls to one
-request at a time in ordinary use, and the owner decides on another with this
-table (D49). Measured on 2026-12-22 on the development machine of this
-document, with its other work going on; nothing here touched a remote host.
+request at a time in ordinary use, and the owner decides on another with these
+tables (D49). Measured on 2026-12-22 on the development machine of this
+document, shared with other work; nothing here touched a remote host. This is
+the second round: an independent review of the first found that the rule then
+recommended, H, sticks low when a server refuses now and then, that the
+workloads drawn at random did not hold such servers, and that G' had not had
+the care H had.
 
 ### The rules
 
-Every rule starts at 8 requests in flight, stays between 1 and 64, and works
-in intervals of 1 s; only an interval in which requests waited for a place
-moves the limit. A throttling answer, a timeout or a lost connection halves
-it, at most once in an interval, and holds it for 5 s (A: each one halves
-it). A raise is by half. The share of a request is twice the minimum rate of
-D33: 2 KiB/s.
+Every rule but 64 starts at 8 requests in flight, stays between 1 and 64, and
+works in intervals of 1 s; only an interval in which requests waited for a
+place moves the limit. A 503 or 429, a timeout or a lost connection halves it,
+at most once in an interval, and holds it for 5 s (A: each one halves it). A
+raise is by half. The share of a request is twice the minimum rate of D33: 2
+KiB/s.
 
 | Rule | Raises | Is taken down, besides halving |
 |---|---|---|
 | A, IO-6 as first specified | When the bytes of an interval rose by 10 % | Never |
 | E, the scheduler's (D40) | On trial; kept when the next interval brought 10 % more bytes, else taken back, with a pause of five intervals | To the bytes of the interval over a share |
-| F | As E | As E, but only by an interval through which a body flowed |
-| G, the second reviewer's | As E | As E, but only when the bodies that flowed through the interval received less than a share on average (5 % of tolerance, as its author ran it) |
-| F', G' | As F and G, but a raise is judged only on an interval that starts after a request started since the raise has had its headers | As F and G |
-| N | At every interval, unless one of the last 5 s failed | As G |
-| H | At an interval with a proof: a request started since the last raise had its headers within 15 s, half of what they may take, and its body received 1.1 shares or more over its last 5 s, or ended within 1 s | To the sum of what the requests in flight count for: a body, its rate over its last 5 s in shares, 1.5 at most; any other request, 1.5 |
-| K | As N | Never; it starts at 64 |
-| 8, 16, 64 | Never | Never, also not by a failure |
+| G' | As E, but a raise is judged only on an interval that starts after a request started since the raise has had its headers | As E, but only when the bodies that flowed through the interval received less than 95 % of a share on average |
+| G'w, G' tuned | As G', bytes being the mean over as many intervals as twice the time to the headers, 6 at most | As G', the bodies being those that flowed through three intervals |
+| H | At an interval with a proof: a request started since the last raise was answered in full, or has flowed for 1 s, its headers within 15 s, half of what they may take, and its body at 1.1 shares or more over its last 5 s (or ended within 1 s); and no more than one in twenty requests that ended failed | To the sum of what the requests in flight count for, when that is under 95 % of the limit: a body that flowed for 1 s, its rate over its last 5 s in shares, 1.5 at most; any other request, 1.5 with a proof and 1 without |
+| H-4 | As H, without its memory (below) | As H |
+| H-4w, H-4 tuned | As H-4, but not while a quarter of the requests in flight are bodies at less than 95 % of a share | As H-4; and a raise after which more than one in twenty requests fail in a way that does not halve the limit is taken back, and the limit held for 5 s |
+| 64 | Never; it is a yardstick, not a candidate | Never, also not by a failure |
 
-H also remembers: when a failure halves the limit again within two minutes,
-after a raise, the limit stays below where it failed for a minute, and for
-twice as long each time that happens again, 16 minutes at most.
+H remembers: when a failure halves the limit after a raise, within two minutes
+of the failure before, whatever the limit then is, the limit stays below that
+for a minute, and for twice as long each time that happens again, 16 minutes
+at most.
 
-H was drawn up here. Its first form was N with a finer cap, and lost reads:
-the raises went on before any answer had come. The proof was added for that,
-the memory for a server that refuses more than so many long requests.
+Two variants, written after a rule's name, answer the reviewer's point that
+every rule halves on any single refusal:
+
+- **+**: a failure that would halve the limit does so only when such failures
+  are more than one in twenty of the requests that ended in the interval and
+  the two before. A share, not a number of refusals in an interval: at 200
+  answers a second, 1 % of refusals is two in every interval. With fewer than
+  20 answers in that time, one failure halves the limit as before.
+- **\***: the same, and the failures that do not halve the limit today (500,
+  502, 504, a connection that cannot be opened) count too, and halve it when
+  they are more than one in twenty.
+
+The first round also compared F, F', G, N (growth at every interval without a
+failure, under the cap of G) and K (64, halved by failures, with no cap). F
+and G take back raises that no request can have shown yet; N and K lose most
+reads of a slow link or of a server that queues. They are left out here, and
+stay in the code.
 
 ### How
 
@@ -2123,273 +2141,391 @@ in two ways, with the defaults of the product.
 - **Measured**: the scheduler itself, with its client and threads, on the wall
   clock, against the test server on the loopback interface, whose answers wait
   for the time the workload says and share a link of the rate it says. Each
-  test process ran on two processors of its own, up to nine at once; the load
-  of the machine at the start of a run was 0.0 to 13.7 on 30 processors.
+  test process ran on two processors of its own, six at once in this round,
+  beside simulations at times (about 13 at once in the first round); the load
+  of the machine at the start of a run was 1.0 to 54.1 on 30 processors.
 
 The seconds are from the first read handed over to the end of the last. "Cut"
-counts attempts that timed out or were cut by the minimum rate, "503"
-refusals; "failed" counts reads whose retries ran out. A tile is 250 KB, one
-request receives 800 KB/s at most, unless the name says otherwise.
+counts attempts that timed out, were cut by the minimum rate, lost their
+connection or were answered 500, "503" refusals; "failed" counts reads whose
+retries ran out. A tile is 250 KB, one request receives 800 KB/s at most,
+unless the name says otherwise. `tools/limit/tables.py` makes the tables from
+what the tests print, and says how to run them:
+
+```sh
+CASES='600 tiles' RULES="A;H-4w*;G'w*" RUNS=3 cargo test --release \
+    -p lasr-io --lib scheduler::compare::measured -- --ignored --nocapture \
+    > runs.tsv
+python3 tools/limit/tables.py named runs.tsv
+```
 
 ### Measured
 
-The median, the lowest and the highest when they differ, and the number of
-runs when there were several. Rules left out of a workload were not run on it.
+The median, the lowest and the highest when they differ, the most that failed
+in a run, and the number of runs in brackets when there were several. The rows
+of 64 KiB are what a remote catalog asks, one read for the header of each
+file; the second half of the catalog measured the same case with rule E on a
+server without a rate: 3,000 files at 0.28 s in 16.6 s, 300 files at 1.5 s in
+373.5 s. The time of every workload here is ruled by the delays and rates of
+the test server, not by this machine, except in part those of tiles without a
+slow link, which carry tens of megabytes a second. "–": not run. Where no
+request fails, a rule and its variants are the same rule: a run is then given
+under each rule that the simulation takes through the very same run. The runs
+of E, but for the headers of files, are those of the first round.
 
-| Workload | A | E | F | F' | G | G' | N | H | 16 | 64 |
+| Workload | A | E | H | H-4 | H-4w | H-4w\* | G' | G'w | G'w\* | 64 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 4 KiB/s steady, 40 tiles | – | 2,044, 8 cut | – | 2,050, 12 cut | – | – | – | 2,043, 8 cut | – | – |
-| wave of 8 503s, 1200 of 10 KB | 24.4 (24.2 to 24.4), 8 503 ×6 | 6.1 (6.0 to 6.1), 8 503 ×6 | 6.1 (6.0 to 6.1), 8 503 ×6 | 6.1, 8 503 ×6 | – | – | 6.1 (6.0 to 6.1), 8 503 ×6 | 6.1, 8 503 ×3 | – | – |
-| 2000 of 375 B, headers 0.28 s | 12.3 ×3 | 548 ×3 | 12.4 ×3 | 14.8 (14.8 to 14.9) ×3 | 12.4 ×3 | 14.8 ×3 | 12.3 ×3 | 12.3 ×6 | 35.1 ×3 | 9.0 ×3 |
-| 2000 of 375 B, headers 1.5 s | 53.5 ×3 | – | 234 ×3 | 215 ×3 | – | – | – | 54.5 ×3 | – | 48.0 ×3 |
-| 2000 of 375 B, headers 3 s | 105 ×2 | – | 700 ×2 | 133 ×2 | – | – | – | 109 ×2 | – | 96.0 ×2 |
-| 600 tiles, headers 0.28 s | 9.1 (9.1 to 9.2) ×3 | – | 9.3 (9.2 to 9.3) ×3 | 11.7 ×3 | 9.3 (9.2 to 9.3) ×3 | 11.7 ×3 | 9.1 ×3 | 9.1 ×3 | 22.4 (22.3 to 22.4) ×3 | 5.9 ×3 |
-| 600 tiles, headers 1.5 s | 24.5 ×3 | 39.3 ×6 | 30.7 ×3 | 54.4 ×3 | 30.7 ×3 | 54.4 (54.4 to 58.6) ×3 | 21.3 ×3 | 24.5 ×3 | 68.8 ×3 | 18.1 ×3 |
-| 200 tiles at 15 phases, 0 to 0.7 s | 5.2 (4.9 to 5.5) ×15 | 5.2 (4.9 to 5.5) ×15 | 5.2 (4.9 to 5.5) ×15 | 7.0 (6.6 to 7.1) ×15 | 5.2 (4.9 to 5.5) ×15 | – | 5.2 (4.9 to 5.5) ×15 | 5.5 (5.2 to 5.9) ×15 | – | 2.4 ×15 |
-| 200 tiles at 5 phases, 0.75 to 0.95 s | 5.7 (5.6 to 5.8) ×5 | 16.2 (16.1 to 16.3) ×5 | 4.7 (4.6 to 4.8) ×5 | 6.5 (6.5 to 6.6) ×5 | 4.7 (4.6 to 4.8) ×5 | – | 4.7 (4.6 to 4.8) ×5 | 5.7 (5.6 to 5.8) ×5 | – | 2.4 ×5 |
-| 30 bursts of 100 of 375 B every 1.35 s | – | 829 (828 to 829) ×2 | – | 39.7 | – | – | – | 39.7 | – | – |
-| 1 body at 5 KB/s among 2000 of 375 B | 127 | 491 | 135 | 139 | 125 | – | 126 | 125 | – | 125 |
-| 1 stalled first, then 2000 of 375 B | 31.2 (31.0 to 31.3), 1 cut ×3 | 581, 1 cut ×2 | 50.7, 1 cut ×3 | 56.8, 1 cut ×3 | 50.7, 1 cut ×3 | – | – | 31.1 (31.1 to 31.2), 1 cut ×3 | – | 31.2 (30.8 to 31.3), 1 cut ×3 |
-| 20 tiles of a 16 KiB/s host among 2000 of 375 B | 307, 18 cut | – | – | 248 | 248 | – | 248 | 306, 18 cut | – | 399, 18 failed, 118 cut |
-| 4 reads of a dead host first, then 2000 of 375 B | 544, 4 failed, 24 cut | – | – | 266 (230 to 266), 4 failed, 24 cut ×2 | – | – | – | 427 (339 to 427), 4 failed, 24 cut ×2 | – | – |
-| 8 stalled first, then 2000 of 375 B | 33.0 (32.7 to 33.0), 8 cut ×3 | – | 51.1, 8 cut ×3 | 57.3, 8 cut ×3 | 51.1, 8 cut ×3 | – | – | 51.1, 8 cut ×3 | – | 31.2, 8 cut ×3 |
-| 16 KiB/s ±0.3 at random (1), 40 tiles | 514, 31 failed, 211 cut | 492 | 492 | 492 | 492 | – | 492 | 492 | – | 371, 40 failed, 240 cut |
-| 32 KiB/s, headers 1.5 s, 100 tiles | – | – | – | 625 | – | – | 1,021, 51 failed, 455 cut | 625 | – | 705, 76 failed, 576 cut |
-| 503 above 2, 1000 of 10 KB | 20.3 (20.1 to 20.3), 8 503 ×6 | 13.9 (13.7 to 14.3), 205 503 ×6 | 13.9 (13.8 to 17.3), 201 503 ×6 | 14.1 (13.9 to 14.1), 200 503 ×6 | – | – | 14.3 (13.9 to 16.9), 206 503 ×6 | 13.9 (13.9 to 14.1), 201 503 ×3 | – | – |
-| 503 above 20, headers 0.28 s, 600 tiles | 70.1, 86 503 ×6 | 27.0 (26.4 to 27.0), 69 503 ×6 | 27.0 (26.4 to 27.0), 70 503 ×6 | 26.1 (25.9 to 26.1), 46 503 ×6 | – | – | 27.0 (26.4 to 27.0), 66 503 ×6 | 26.6, 41 503 ×3 | – | – |
-| 503 above 8, headers 0.28 s, 60 of 8 MiB | – | – | – | 114, 15 503 | – | – | – | 86.1, 14 503 | 22.3, 44 failed, 302 503 | – |
-| 503 above 8, headers 0.28 s, 600 tiles | – | – | – | 73.9, 33 503 ×3 | – | – | – | 48.8, 10 503 ×3 | – | – |
-| one request at a time, 1 s each, 200 of 375 B | – | 204 | – | 200 ×2 | 200 | – | 823, 163 failed, 981 cut | 200 ×2 | 200 | 521, 170 failed, 1020 cut |
-| 10 MB/s, nothing for 1.5 s of every 10, 1500 tiles | 46.3 | 347 | 345 | 537 (534 to 537) ×2 | 347 (345 to 347) ×2 | – | 80.2 | 45.4 (45.3 to 45.4) ×4 | – | 50.1 |
-| 2.5 KiB/s for each request, 200 tiles | 327 | – | – | 335 | – | – | – | 333 | – | – |
+| wave of 8 503s, 1200 of 10 KB | 24.5 (24.4 to 24.5), 8 × 503 [3] | 6.0 (6.0 to 6.1), 8 × 503 [6] | 6.1, 8 × 503 [3] | 6.1, 8 × 503 [3] | 6.1, 8 × 503 [3] | 6.1, 8 × 503 [3] | 6.1 (6.1 to 6.2), 8 × 503 [3] | 6.1, 8 × 503 [3] | 6.1 (6.1 to 6.2), 8 × 503 [3] | 0.4, 8 × 503 [3] |
+| 4 KiB/s steady, 40 tiles | – | 2,044, 8 cut | 2,043, 8 cut | 2,043, 8 cut | 2,043, 8 cut | 2,043, 8 cut | – | 2,046, 18 cut | 2,046, 18 cut | – |
+| 2000 of 375 B, headers 0.28 s | 12.3 [3] | 548 [3] | 12.3 [3] | 12.3 [3] | 12.3 [3] | 12.3 [3] | 14.9 (14.8 to 14.9) [3] | 14.9 (14.8 to 14.9) [3] | 14.9 (14.8 to 14.9) [3] | 9.0 [3] |
+| 2000 of 375 B, headers 1.5 s | 53.5 [3] | – | 54.5 [3] | 54.5 [3] | 54.5 [3] | 54.5 [3] | 215 [3] | 64.0 [3] | 64.0 [3] | 48.0 [3] |
+| 2000 of 375 B, headers 3 s | 105 | – | 109 | 109 | 109 | 109 | 133 | 122 | 122 | 96.0 |
+| 600 tiles, headers 0.28 s | 9.1 (9.1 to 9.2) [3] | 9.1 (9.1 to 9.2) [3] | 9.2 [3] | 9.1 (9.1 to 9.2) [3] | 9.1 (9.1 to 9.2) [3] | 9.1 (9.1 to 9.2) [3] | 11.7 [3] | 11.7 [3] | 11.7 [3] | 5.9 [3] |
+| 600 tiles, headers 1.5 s | 24.5 [3] | 39.3 [6] | 24.5 [3] | 24.5 [3] | 24.5 [3] | 24.5 [3] | 54.4 (53.5 to 61.0) [3] | 34.0 (34.0 to 34.1) [3] | 34.0 (34.0 to 34.1) [3] | 18.2 (18.1 to 18.2) [3] |
+| 3000 headers of files, 64 KiB, headers 0.28 s | 20.6 [2] | 20.6 (20.6 to 20.7) [2] | 20.6 [2] | 20.6 [2] | 20.6 [2] | 20.6 [2] | 23.3 [2] | 23.3 [2] | 23.3 (23.3 to 23.4) [2] | 17.1 [2] |
+| 3000 headers of files, 64 KiB, headers 1.5 s | 80.8 | – | 81.7 | 81.7 | 81.7 | 81.7 | 191 | 91.1 | 91.1 | 74.4 |
+| 300 headers of files, 64 KiB, headers 1.5 s | 14.3 | 89.5 | 14.8 | 14.8 | 14.8 | 14.8 | 34.3 | 22.5 | 22.5 | 8.0 |
+| 200 tiles at the worst phase | 5.8 | 16.3 | 5.9 | 5.9 | 5.9 | 5.9 | 7.1 | 7.1 | 7.1 | 2.4 |
+| 1 stalled first, then 2000 of 375 B | 31.2, 1 cut [2] | 581, 1 cut [2] | 31.1 (31.1 to 31.2), 1 cut [2] | 31.2, 1 cut [2] | 31.2, 1 cut [2] | 31.2, 1 cut [2] | 56.8, 1 cut [2] | 56.2, 1 cut [2] | 56.2, 1 cut [2] | 30.9, 1 cut [2] |
+| 8 stalled first, then 2000 of 375 B | 33.0 (33.0 to 33.1), 8 cut [2] | – | 51.1, 8 cut [2] | 51.1, 8 cut [2] | 51.1, 8 cut [2] | 51.1, 8 cut [2] | 57.3, 8 cut [2] | 57.0, 8 cut [2] | 57.0, 8 cut [2] | 31.0 (31.0 to 31.1), 8 cut [2] |
+| 4 reads of a dead host first, then 2000 of 375 B | 548, 4 failed, 24 cut | – | 335, 4 failed, 24 cut | 335, 4 failed, 24 cut | 335, 4 failed, 24 cut | 335, 4 failed, 24 cut | 271, 4 failed, 24 cut | 271, 4 failed, 24 cut | 271, 4 failed, 24 cut | 189, 4 failed, 24 cut |
+| 20 tiles of a 16 KiB/s host among 2000 of 375 B | 307, 18 cut | 248 | 306, 18 cut | 306, 18 cut | 308, 18 cut | 308, 18 cut | 248 | 248 | 248 | 399, 18 failed, 118 cut |
+| 16 KiB/s ±0.3 at random, worst seed, 40 tiles | – | 492 | 492 | 492 | 492 | 492 | 492 | 538, 12 cut | 538, 12 cut | – |
+| 32 KiB/s, headers 1.5 s, 100 tiles | 625 | – | 625 | 625 | 625 | 625 | 625 | 625 | 625 | – |
+| 503 above 2, 1000 of 10 KB | 20.4 (20.4 to 20.5), 8 × 503 [3] | 13.8 (13.7 to 14.3), 205 × 503 [6] | 17.1 (14.1 to 17.1), 201 × 503 [3] | 16.8 (16.4 to 17.7), 203 × 503 [3] | 16.9 (16.0 to 18.9), 186 × 503 [3] | 17.3 (13.9 to 19.2), 207 × 503 [3] | 16.6 (15.6 to 18.3), 194 × 503 [3] | 16.4 (13.9 to 16.6), 196 × 503 [3] | 14.0 (13.9 to 14.2), 209 × 503 [3] | 9.3 (9.3 to 9.4), 924 failed, 5,910 × 503 [3] |
+| 503 above 8, headers 0.28 s, 600 tiles | 92.9 (92.9 to 125), 67 × 503 [2] | – | 53.6 (53.6 to 58.9), 16 × 503 [2] | 77.6 (77.6 to 78.2), 57 × 503 [2] | 77.6 (77.6 to 78.0), 56 × 503 [2] | 77.6 (77.6 to 78.2), 67 × 503 [2] | 74.2 (74.2 to 74.5), 38 × 503 [2] | 74.0 (74.0 to 74.2), 34 × 503 [2] | 74.0 (74.0 to 74.5), 49 × 503 [2] | 22.4, 570 failed, 3,530 × 503 [2] |
+| 503 above 20, headers 0.28 s, 600 tiles | 70.1, 85 × 503 [3] | 26.5 (26.4 to 27.0), 69 × 503 [6] | 27.1 (26.6 to 27.2), 55 × 503 [3] | 26.5 (26.4 to 26.5), 65 × 503 [3] | 26.5 (26.4 to 26.5), 52 × 503 [3] | 27.1 (26.5 to 27.1), 96 × 503 [3] | 25.7 (25.7 to 28.1), 43 × 503 [3] | 25.6 (25.6 to 26.0), 46 × 503 [3] | 26.1, 60 × 503 [3] | 22.3 (22.3 to 22.4), 470 failed, 3,358 × 503 [3] |
+| one request at a time, 1 s each, 200 of 375 B | 200 | 204 | 200 | 200 | 200 | 200 | 200 | 200 | 200 | 522, 170 failed, 1,020 cut |
+| 3 in 1000 answered 503, 8000 of 375 B | 130 (114 to 201), 30 × 503 [5] | – | 168 (134 to 1,192), 30 × 503 [5] | 112 (95.4 to 170), 30 × 503 [5] | 95.4, 18 × 503 | 38.8 (38.6 to 39.3), 30 × 503 [4] | 140 (131 to 225), 30 × 503 [5] | 131, 18 × 503 | 41.9 (41.7 to 42.0), 30 × 503 [4] | 35.4 (35.4 to 35.6), 30 × 503 [7] |
+| 1 in 100 answered 503, 3000 tiles | 184 (154 to 232), 39 × 503 [3] | – | 890 (660 to 1,343), 39 × 503 [3] | 160 (136 to 203), 39 × 503 [3] | 158, 35 × 503 | 31.7 (31.7 to 35.8), 39 × 503 [2] | 173 (173 to 241), 35 × 503 [2] | 244, 35 × 503 | 34.6, 27 × 503 | 28.2 (28.2 to 28.3), 35 × 503 [2] |
+| 3 in 1000 lost, 8000 of 375 B | 114, 18 cut | – | – | 95.4, 18 cut | 95.4, 18 cut | 38.7, 18 cut | 131, 18 cut | 131, 18 cut | 41.8, 18 cut | 35.4, 18 cut |
+| 500 above 20, 1500 tiles | 77.3 (77.3 to 86.4), 1,305 failed, 8,374 cut [2] | – | 94.9 (94.9 to 96.8), 1,308 failed, 8,331 cut [2] | 95.8 (95.8 to 96.4), 1,319 failed, 8,349 cut [2] | 55.6 (55.6 to 56.4), 693 cut [2] | 65.9 (65.9 to 66.5), 230 cut [2] | 65.3 (65.3 to 65.7), 1,513 cut [2] | 66.0 (66.0 to 66.3), 1,508 cut [2] | 62.7 (62.7 to 62.8), 149 cut [2] | 45.2 (45.2 to 46.0), 1,373 failed, 8,754 cut [2] |
+| 503 above 10, 3000 tiles | 712, 322 × 503 | 281, 276 × 503 | 210, 19 × 503 | 281, 276 × 503 | 281, 281 × 503 | 281, 376 × 503 | 271, 201 × 503 | 271, 192 × 503 | 271, 281 × 503 | 85.3, 2,963 failed, 17,913 × 503 |
+| 503 above 50 requests a second, 5000 of 375 B | 316, 263 × 503 | – | 126, 23 × 503 | 143, 201 × 503 | 145, 213 × 503 | 177, 406 × 503 | 169, 154 × 503 | 173, 184 × 503 | 143, 274 × 503 | 92.4, 1,007 failed, 15,752 × 503 |
+| 16 KiB/s, 40 tiles among 400 of 375 B | 610, 27 cut | – | 566, 19 cut | 566, 19 cut | 561, 16 cut | 561, 16 cut | 507 | 507 | 507 | 384, 40 failed, 240 cut |
+| 10 MB/s, nothing for 1.5 s of every 10, 1500 tiles | 47.6 | 347 | 45.4 | 45.4 | 45.4 | 45.4 | 540 | 51.1 | 51.1 | 47.0 |
 
-The runs of H on servers that refuse above a number of requests have its memory;
-its other runs were made before the memory was added, which acts only on
-failures that come again, and changes none of those workloads in the
-simulation. N and 64 on the server that takes one request at a time were run
-once more, their first run having ended in a fault of the test server.
+Failures by chance fall on other requests in each run, on the same ones for
+each rule, so that their spread shows which requests fail, not noise. The
+review measured H at 3 in 1000 with yet others: stopped at 900 s with 6,307 of
+8,000 reads done. In the simulation, with 20 draws of the refusals:
 
-E on 600 tiles with headers at 1.5 s took 39 s in all of its six runs here;
-the second reviewer measured 246 s on 200 tiles, and the simulation gives
-948 s on 600. How far E falls there rests on how the answers lie to the ends
-of the intervals.
+| Workload | A | H | H-4 | H-4w\* | G' | G'w\* | 64 |
+|---|---|---|---|---|---|---|---|
+| 3 in 1000 answered 503, 8000 of 375 B | 170 (127 to 258), 34 × 503 [20] | 284 (110 to 1,358), 39 × 503 [20] | 128 (79.8 to 184), 34 × 503 [20] | 47.4 (47.4 to 53.9), 33 × 503 [20] | 155 (92.0 to 213), 32 × 503 [20] | 50.9 (50.8 to 58.2), 35 × 503 [20] | 44.1 (44.1 to 44.6), 34 × 503 [20] |
+| 1 in 100 answered 503, 3000 tiles | 186 (148 to 295), 45 × 503 [20] | 1,062 (149 to 1,280), 39 × 503 [20] | 151 (119 to 190), 38 × 503 [20] | 34.3 (34.2 to 52.0), 38 × 503 [20] | 173 (127 to 260), 39 × 503 [20] | 37.5 (37.4 to 52.9), 41 × 503 [20] | 30.9 (30.9 to 31.4), 35 × 503 [20] |
 
-The first workloads drawn at random (see below) that take 8 to 100 s
-under every rule in the simulation, measured once:
+Workloads drawn at random (below), measured too, once each: the first twelve
+that take 10 to 110 s under every rule of the table in the simulation, the
+slowest at least 1.5 times the fastest, so that they show the rules apart:
 
-| Workload | A | E | F' | H | 64 |
+| Workload | A | H | H-4w\* | G'w\* | 64 |
 |---|---|---|---|---|---|
-| drawn 100000 | 33.9, 1 cut | 33.6, 1 cut | 34.1, 1 cut | 33.8, 1 cut | 32.3, 1 cut |
-| drawn 100001 | 86.6, 2 cut | 86.4, 2 cut | 90.7, 2 cut | 90.6, 2 cut | 82.5, 2 cut |
-| drawn 100003 | 21.8 | 21.8 | 21.8 | 21.8 | 21.9 |
-| drawn 100005 | 54.0, 15 503 | 49.8, 32 503 | 47.6, 29 503 | 37.3, 25 503 | 21.7, 81 failed, 565 503 |
-| drawn 100007 | 20.6 | 20.6 | 20.6 | 20.6 | 20.6 |
-| drawn 100009 | 10.9 | 10.9 | 10.9 | 10.9 | 10.9 |
-| drawn 100013 | 40.4, 2 cut | 40.1, 2 cut | 40.4, 2 cut | 40.3, 2 cut | 40.1, 2 cut |
-| drawn 100014 | 15.3 | 15.3 | 15.3 | 15.3 | 15.3 |
-| drawn 100020 | 33.1, 10 503 | 50.2, 4 503 | 25.9, 11 503 | 26.0, 13 503 | 13.8, 33 failed, 254 503 |
-| drawn 100021 | 35.7, 1 cut | 35.8, 1 cut | 36.7, 1 cut | 35.3, 1 cut | 32.3, 1 cut |
-| drawn 100022 | 16.6, 4 503 | 31.4, 4 503 | 15.6, 4 503 | 14.8, 4 503 | 12.6, 4 503 |
-| drawn 100024 | 18.2 | 27.6 | 18.8 | 18.2 | 18.0 |
-| drawn 100029 | 69.0, 5 cut | 69.1, 5 cut | 79.3, 5 cut | 69.0, 5 cut | 64.5, 5 cut |
-| drawn 100031 | 89.6, 1 cut, 66 503 | 52.3, 1 cut, 48 503 | 51.2, 1 cut, 40 503 | 60.1, 1 cut, 40 503 | 35.8, 186 failed, 1343 503 |
-| drawn 100032 | 30.4, 1 cut | 30.6, 1 cut | 30.6, 1 cut | 30.2, 1 cut | 1.0, 13 503 |
-| drawn 100033 | 58.2, 3 cut, 3 503 | 52.2, 3 cut, 3 503 | 57.4, 3 cut, 3 503 | 54.4, 3 cut, 3 503 | 51.6, 3 cut, 3 503 |
-| drawn 100034 | 17.6 | 17.6 | 17.6 | 17.6 | 17.6 |
-| drawn 100035 | 32.6, 1 cut | 59.2, 1 cut | 38.2, 1 cut | 32.5, 1 cut | 31.2, 1 cut |
-| drawn 100036 | 43.1, 1 cut, 6 503 | 34.4, 1 cut, 8 503 | 34.8, 1 cut, 10 503 | 34.8, 1 cut, 3 503 | 11.0, 845 failed, 7081 503 |
-| drawn 100037 | 15.2 | 15.2 | 15.2 | 15.2 | 15.2 |
-| drawn 100038 | 12.0 | 12.0 | 12.0 | 12.0 | 12.0 |
-| drawn 100041 | 55.4, 1 cut | 59.9, 1 cut | 55.5, 1 cut | 56.4, 1 cut | 55.5, 1 cut |
-| drawn 100050 | 10.4 | 77.3 | 13.5 | 13.7 | 9.7 |
-| drawn 100053 | 9.0 | 9.8 | 9.0 | 9.0 | 9.0 |
+| drawn 2000001 [b] | 18.2 | 26.6 | 26.6 | 29.6 | 11.2 |
+| drawn 2000011 [g] | 44.7, 1 cut | 47.3, 1 cut | 46.9, 1 cut | 73.3, 1 cut | 42.8, 1 cut |
+| drawn 2000016 [lx] | 54.4 | 56.3 | 56.3 | 79.1 | 34.0 |
+| drawn 2000026 [cs] | 96.0, 17 × 503 | 77.0, 15 × 503 | 78.1, 14 × 503 | 73.9, 10 × 503 | 38.2, 16 failed, 152 × 503 |
+| drawn 2000031 [gs] | 58.2, 2 cut | 95.6, 2 cut | 97.0, 2 cut | 95.4, 2 cut | 57.2, 2 cut |
+| drawn 2000045 [isx] | 46.0, 2 cut | 45.4, 2 cut | 45.5, 2 cut | 83.1, 2 cut | 42.6, 2 cut |
+| drawn 2000048 [qx] | 68.2, 9 cut | 50.8 | 50.8 | 50.7 | 83.7, 17 cut |
+| drawn 2000052 [ilx] | 49.1 | 27.1 | 27.1 | 49.5 | 24.5 |
+| drawn 2000089 [x] | 21.9 | 23.1 | 23.1 | 41.6 | 21.9 |
+| drawn 2000131 [cis] | 108, 18 × 503 | 108, 10 × 503 | 108, 19 × 503 | 108, 8 × 503 | 13.6, 30 failed, 230 × 503 |
+| drawn 2000133 [c] | 46.6, 8 × 503 | 21.7, 6 × 503 | 21.6, 6 × 503 | 21.4, 10 × 503 | 25.6, 746 × 503 |
+| drawn 2000138 [c] | 21.2, 7 × 503 | 19.2, 13 × 503 | 14.6, 9 × 503 | 21.1, 11 × 503 | 12.5, 15 failed, 172 × 503 |
 
 ### Simulated
 
 The same workloads and the others. The 20 hand-over phases and the three seeds
 of each random link are given by their worst.
 
-| Workload | A | E | F | F' | G | G' | N | H | K | 16 | 64 |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| fast, 3000 tiles | 33.8 | 33.8 | 33.8 | 36.8 | 33.8 | 36.8 | 33.8 | 33.8 | 30.4 | 120 | 30.4 |
-| 10 MB/s in all, 3000 tiles | 79.2 | 83.4 | 83.4 | 83.1 | 83.4 | 83.1 | 78.2 | 78.3 | 76.9 | 121 | 76.9 |
-| wave of 8 503s, 1200 of 10 KB | 120, 8 503 | 11.3, 8 503 | 11.3, 8 503 | 13.9, 8 503 | 11.3, 8 503 | 13.9, 8 503 | 11.3, 8 503 | 11.3, 8 503 | 3.7, 8 503 | 7.6, 8 503 | 1.9, 8 503 |
-| 503 above 20, 3000 of 10 KB | 263, 7 503 | 22.4, 20 503 | 22.4, 20 503 | 21.0, 20 503 | 22.4, 20 503 | 21.0, 20 503 | 22.4, 20 503 | 22.4, 20 503 | 20.8, 175 503 | 18.8 | 17.4, 6276 503 |
-| bursts of 40 every 2 s | 18.1 | 18.5 | 18.5 | 18.4 | 18.5 | 18.4 | 18.1 | 18.1 | 18.1 | 18.3 | 18.1 |
-| 4 KiB/s steady, 40 tiles | 2,045, 18 cut | 2,043, 8 cut | 2,045, 12 cut | 2,046, 12 cut | 2,044, 12 cut | 2,043, 12 cut | 2,043, 12 cut | 2,042, 8 cut | 408, 40 failed, 240 cut | 1,092, 40 failed, 240 cut | 370, 40 failed, 240 cut |
-| 16 KiB/s steady, 40 tiles | 559, 18 cut | 496 | 496 | 496 | 496 | 496 | 496 | 496 | 414, 38 failed, 237 cut | 822, 32 failed, 192 cut | 370, 40 failed, 240 cut |
-| 64 KiB/s steady, 40 tiles | 124 | 124 | 124 | 124 | 124 | 124 | 124 | 124 | 124 | 124 | 124 |
-| 4 KiB/s ±10 % in turn, 40 tiles | 474, 40 failed, 240 cut | 2,044, 8 cut | 2,044, 12 cut | 2,050, 12 cut | 2,043, 12 cut | 2,050, 12 cut | 2,043, 12 cut | 2,042, 8 cut | 408, 40 failed, 240 cut | 1,092, 40 failed, 240 cut | 370, 40 failed, 240 cut |
-| 16 KiB/s ±10 % in turn, 40 tiles | 472, 34 failed, 220 cut | 496 | 496 | 496 | 496 | 496 | 496 | 496 | 414, 38 failed, 237 cut | 496 | 370, 40 failed, 240 cut |
-| 64 KiB/s ±10 % in turn, 40 tiles | 124 | 124 | 124 | 124 | 124 | 124 | 124 | 124 | 124 | 124 | 124 |
-| 4 KiB/s ±30 % in turn, 40 tiles | 474, 40 failed, 240 cut | 2,043, 8 cut | 2,044, 12 cut | 2,050, 12 cut | 2,044, 12 cut | 2,050, 12 cut | 2,044, 12 cut | 2,043, 8 cut | 408, 40 failed, 240 cut | 1,092, 40 failed, 240 cut | 370, 40 failed, 240 cut |
-| 16 KiB/s ±30 % in turn, 40 tiles | 472, 34 failed, 220 cut | 496 | 496 | 496 | 558, 18 cut | 496 | 558, 18 cut | 496 | 414, 38 failed, 237 cut | 822, 32 failed, 192 cut | 370, 40 failed, 240 cut |
-| 64 KiB/s ±30 % in turn, 40 tiles | 124 | 124 | 124 | 124 | 124 | 124 | 124 | 124 | 124 | 124 | 124 |
-| 40 MB/s, 32 KiB/s from 10 s, 2000 tiles | 10,364, 33 cut | 10,355, 30 cut | 10,355, 30 cut | 12,440, 52 cut | 10,355, 30 cut | 12,440, 52 cut | 10,350, 30 cut | 10,350, 30 cut | 7,356, 903 failed, 5977 cut | 13,393 | 6,063, 1025 failed, 6240 cut |
-| 2000 of 375 B, headers 0.02 s | 6.5 | 6.5 | 6.5 | 9.0 | 6.5 | 9.0 | 6.5 | 6.5 | 3.2 | 12.5 | 3.2 |
-| 2000 of 375 B, headers 0.1 s | 8.2 | 23.3 | 8.2 | 10.7 | 8.2 | 10.7 | 8.2 | 8.2 | 4.8 | 18.8 | 4.8 |
-| 2000 of 375 B, headers 0.28 s | 14.5 | 691 | 14.5 | 17.1 | 14.5 | 17.1 | 14.5 | 14.5 | 11.2 | 43.8 | 11.2 |
-| 2000 of 375 B, headers 1.5 s | 55.0 | 3,089 | 235 | 222 | 235 | 222 | 52.6 | 56.0 | 49.6 | 194 | 49.6 |
-| 2000 of 375 B, headers 3 s | 107 | 6,079 | 700 | 189 | 700 | 189 | 99.6 | 111 | 97.6 | 381 | 97.6 |
-| 600 tiles, headers 0.28 s | 9.8 | 9.8 | 9.8 | 12.2 | 9.8 | 12.2 | 9.8 | 9.8 | 6.5 | 24.7 | 6.5 |
-| 600 tiles, headers 0.7 s | 13.6 | 13.7 | 13.7 | 16.4 | 13.7 | 16.4 | 13.6 | 17.4 | 10.5 | 39.9 | 10.5 |
-| 600 tiles, headers 1.5 s | 24.8 | 948 | 26.9 | 33.6 | 26.9 | 33.6 | 21.6 | 24.8 | 18.5 | 70.3 | 18.5 |
-| 600 tiles, headers 3 s | 43.5 | 1,386 | 211 | 43.8 | 211 | 43.8 | 36.5 | 46.8 | 33.5 | 127 | 33.5 |
-| 200 of 8 MiB, headers 0.28 s | 43.2 | 43.2 | 43.2 | 44.2 | 43.2 | 44.2 | 43.2 | 44.4 | 43.2 | 140 | 43.2 |
-| 200 tiles at the worst of 20 phases | 7.8 | 16.6 | 5.7 | 7.6 | 5.7 | 7.6 | 5.7 | 6.2 | 2.6 | 8.4 | 2.6 |
-| 20 bursts of 200 tiles every 10.35 s | 199 | 199 | 199 | 199 | 199 | 199 | 199 | 199 | 199 | 205 | 199 |
-| 30 bursts of 100 of 375 B every 1.35 s | 39.9 | 1,041 | 39.9 | 39.9 | 39.9 | 39.9 | 39.9 | 39.9 | 39.9 | 65.8 | 39.9 |
-| 1 body at 5 KB/s among 2000 of 375 B | 100 | 585 | 119 | 117 | 100 | 100 | 100 | 100 | 100 | 100 | 100 |
-| 1 body at 1.2 KB/s among 2000 of 375 B | 100 | 791 | 118 | 124 | 118 | 124 | 118 | 100 | 100 | 100 | 100 |
-| 1 stalled first, then 2000 of 375 B | 30.9, 1 cut | 722, 1 cut | 52.8, 1 cut | 59.1, 1 cut | 52.8, 1 cut | 59.1, 1 cut | 52.8, 1 cut | 30.9, 1 cut | 30.9, 1 cut | 45.9, 1 cut | 30.9, 1 cut |
-| 4 stalled first, then 2000 of 375 B | 30.9, 4 cut | 728, 4 cut | 53.1, 4 cut | 59.4, 4 cut | 53.1, 4 cut | 59.4, 4 cut | 53.1, 4 cut | 46.0, 4 cut | 30.9, 4 cut | 51.5, 4 cut | 30.9, 4 cut |
-| 8 stalled first, then 2000 of 375 B | 56.2, 8 cut | 733, 8 cut | 53.2, 8 cut | 59.5, 8 cut | 53.2, 8 cut | 59.5, 8 cut | 53.2, 8 cut | 53.2, 8 cut | 31.0, 8 cut | 59.1, 8 cut | 31.0, 8 cut |
-| 4 reads of a dead host first, then 2000 of 375 B | 541, 4 failed, 24 cut | 1,327, 4 failed, 24 cut | 262, 4 failed, 24 cut | 266, 4 failed, 24 cut | 262, 4 failed, 24 cut | 266, 4 failed, 24 cut | 197, 4 failed, 24 cut | 335, 4 failed, 24 cut | 197, 4 failed, 24 cut | 189, 4 failed, 24 cut | 189, 4 failed, 24 cut |
-| 20 tiles of a 16 KiB/s host among 2000 tiles | 299, 15 cut | 299, 15 cut | 299, 15 cut | 296, 14 cut | 299, 15 cut | 296, 14 cut | 298, 15 cut | 298, 15 cut | 342, 29 cut | 248 | 453, 14 failed, 114 cut |
-| 20 tiles of a 16 KiB/s host among 2000 of 375 B | 304, 17 cut | 248 | 248 | 248 | 248 | 248 | 248 | 303, 17 cut | 411, 49 cut | 248 | 410, 17 failed, 117 cut |
-| 4 KiB/s ±0.1 at random, worst of 3, 40 tiles | 751, 40 failed, 240 cut | 2,045, 8 cut | 2,046, 12 cut | 2,051, 12 cut | 2,045, 12 cut | 2,051, 12 cut | 2,045, 12 cut | 2,044, 8 cut | 408, 40 failed, 240 cut | 1,092, 40 failed, 240 cut | 370, 40 failed, 240 cut |
-| 16 KiB/s ±0.1 at random, worst of 3, 40 tiles | 637, 22 failed, 189 cut | 497 | 497 | 497 | 497 | 497 | 497 | 497 | 414, 38 failed, 237 cut | 1,185, 8 failed, 122 cut | 370, 40 failed, 240 cut |
-| 32 KiB/s ±0.1 at random, worst of 3, 200 tiles | 1,967, 36 failed, 782 cut | 1,252 | 1,252 | 1,252 | 1,252 | 1,252 | 1,252 | 1,252 | 1,490, 159 failed, 1127 cut | 1,252 | 1,158, 199 failed, 1199 cut |
-| 4 KiB/s ±0.3 at random, worst of 3, 40 tiles | 520, 40 failed, 240 cut | 2,048, 8 cut | 2,049, 12 cut | 2,054, 12 cut | 2,187, 23 cut | 2,053, 12 cut | 2,353, 32 cut | 2,049, 8 cut | 408, 40 failed, 240 cut | 1,092, 40 failed, 240 cut | 370, 40 failed, 240 cut |
-| 16 KiB/s ±0.3 at random, worst of 3, 40 tiles | 506, 34 failed, 220 cut | 499 | 499 | 499 | 499 | 499 | 499 | 499 | 414, 38 failed, 237 cut | 1,174, 10 failed, 127 cut | 370, 40 failed, 240 cut |
-| 32 KiB/s ±0.3 at random, worst of 3, 200 tiles | 1,643, 124 failed, 1008 cut | 1,256 | 1,256 | 1,256 | 1,256 | 1,256 | 1,256 | 1,256 | 1,482, 161 failed, 1129 cut | 1,256 | 1,159, 199 failed, 1199 cut |
-| 4 KiB/s ±0.6 at random, worst of 3, 40 tiles | 502, 40 failed, 240 cut | 2,052, 8 cut | 2,052, 12 cut | 2,057, 12 cut | 2,174, 23 cut | 2,056, 12 cut | 2,864, 1 failed, 65 cut | 2,052, 8 cut | 408, 40 failed, 240 cut | 1,092, 40 failed, 240 cut | 370, 40 failed, 240 cut |
-| 16 KiB/s ±0.6 at random, worst of 3, 40 tiles | 489, 34 failed, 219 cut | 503 | 503 | 503 | 549, 15 cut | 503 | 556, 18 cut | 503 | 414, 38 failed, 237 cut | 1,166, 10 failed, 128 cut | 370, 40 failed, 240 cut |
-| 32 KiB/s ±0.6 at random, worst of 3, 200 tiles | 1,598, 134 failed, 1044 cut | 1,261 | 1,261 | 1,261 | 1,264, 17 cut | 1,261 | 1,393, 77 cut | 1,261 | 1,472, 163 failed, 1127 cut | 1,261 | 1,160, 199 failed, 1199 cut |
-| 4 KiB/s ±0.9 at random, worst of 3, 40 tiles | 500, 40 failed, 240 cut | 2,055, 8 cut | 2,055, 12 cut | 2,062, 12 cut | 2,344, 32 cut | 2,062, 12 cut | 3,531, 6 failed, 120 cut | 2,069, 12 cut | 408, 40 failed, 240 cut | 1,092, 40 failed, 240 cut | 370, 40 failed, 240 cut |
-| 16 KiB/s ±0.9 at random, worst of 3, 40 tiles | 472, 35 failed, 224 cut | 509 | 509 | 511 | 610, 18 cut | 612, 18 cut | 642, 35 cut | 508 | 416, 38 failed, 237 cut | 1,144, 11 failed, 127 cut | 370, 40 failed, 240 cut |
-| 32 KiB/s ±0.9 at random, worst of 3, 200 tiles | 1,565, 145 failed, 1075 cut | 1,266 | 1,267 | 1,272 | 1,268 | 1,270 | 1,716, 244 cut | 1,264 | 1,467, 164 failed, 1125 cut | 1,264 | 1,161, 199 failed, 1199 cut |
-| 4 KiB/s, headers 1.5 s, 100 tiles | 5,054, 18 cut | 5,056, 8 cut | 5,058, 18 cut | 5,125, 12 cut | 5,124, 23 cut | 5,051, 12 cut | 7,672, 60 failed, 450 cut | 5,058, 8 cut | 978, 97 failed, 597 cut | 2,508, 96 failed, 582 cut | 615, 100 failed, 600 cut |
-| 32 KiB/s, headers 1.5 s, 100 tiles | 625 | 629 | 625 | 625 | 625 | 625 | 994, 57 failed, 461 cut | 625 | 775, 64 failed, 479 cut | 625 | 710, 76 failed, 576 cut |
-| 4 KiB/s, headers 3 s, 100 tiles | 5,061, 12 cut | 5,065, 8 cut | 5,067, 12 cut | 5,201, 12 cut | 5,060, 12 cut | 5,057, 12 cut | 3,597, 96 failed, 580 cut | 5,075, 8 cut | 1,004, 97 failed, 594 cut | 2,565, 96 failed, 582 cut | 630, 100 failed, 600 cut |
-| 32 KiB/s, headers 3 s, 100 tiles | 626 | 694 | 626 | 626 | 626 | 626 | 877, 53 failed, 467 cut | 626 | 842, 57 failed, 497 cut | 626 | 724, 76 failed, 576 cut |
-| 16 KiB/s, 40 of 2 MiB | 5,136, 18 cut | 5,073 | 5,073 | 5,073 | 5,073 | 5,073 | 5,073 | 5,073 | 493, 39 failed, 238 cut | 1,724, 32 failed, 192 cut | 370, 40 failed, 240 cut |
-| 1.5 KiB/s, 20 tiles | 3,822, 54 cut | 2,703, 8 cut | 2,985, 4 failed, 40 cut | 2,985, 4 failed, 40 cut | 2,985, 4 failed, 40 cut | 2,985, 4 failed, 40 cut | 3,111, 4 failed, 46 cut | 2,703, 8 cut | 396, 20 failed, 120 cut | 487, 20 failed, 120 cut | 370, 20 failed, 120 cut |
-| 32 KiB/s shared 1 to 5 by chance, 100 tiles | 629, 3 cut | 629, 3 cut | 629, 3 cut | 627, 2 cut | 628, 3 cut | 628, 3 cut | 670, 32 cut | 637, 8 cut | 762, 49 failed, 440 cut | 649, 16 cut | 670, 82 failed, 582 cut |
-| 4 KiB/s, 2000 of 375 B | 186 | 798 | 224 | 209 | 224 | 209 | 235 | 209 | 194 | 225 | 194 |
-| 16 KiB/s, 200 of 30 KB | 367 | 367 | 367 | 367 | 367 | 367 | 367 | 367 | 1,286, 123 failed, 1029 cut | 367 | 1,153, 199 failed, 1199 cut |
-| 16 KiB/s, 500 of 375 B then 40 tiles | 571, 40 cut | 665 | 578, 40 cut | 572, 40 cut | 578, 40 cut | 572, 40 cut | 589, 45 cut | 630, 72 cut | 437, 37 failed, 232 cut | 548, 8 cut | 384, 40 failed, 240 cut |
-| 503 above 1, 1000 of 10 KB | 100, 7 503 | 100, 63 503 | 100, 63 503 | 100, 63 503 | 100, 63 503 | 100, 63 503 | 100, 63 503 | 100, 49 503 | 100, 648 503 | 42.2, 633 failed, 5502 503 | 15.2, 926 failed, 5827 503 |
-| 503 above 2, 1000 of 10 KB | 99.9, 6 503 | 81.9, 37 503 | 81.9, 37 503 | 76.1, 35 503 | 81.9, 37 503 | 76.1, 35 503 | 81.9, 37 503 | 53.0, 27 503 | 79.5, 592 503 | 41.2, 284 failed, 4858 503 | 15.8, 846 failed, 5642 503 |
-| 503 above 4, 1000 of 10 KB | 99.7, 4 503 | 39.1, 10 503 | 39.1, 10 503 | 37.6, 10 503 | 39.1, 10 503 | 37.6, 10 503 | 39.1, 10 503 | 29.7, 7 503 | 36.1, 505 503 | 28.2, 2848 503 | 15.2, 679 failed, 5242 503 |
-| 503 above 6, 1000 of 10 KB | 49.8, 2 503 | 23.3, 11 503 | 23.3, 11 503 | 22.6, 8 503 | 23.3, 11 503 | 22.6, 8 503 | 23.3, 11 503 | 24.1, 8 503 | 22.4, 444 503 | 18.1, 1620 503 | 14.8, 510 failed, 4821 503 |
-| 503 above 2, headers 0.28 s, 600 tiles | 353, 76 503 | 346, 159 503 | 346, 159 503 | 298, 52 503 | 346, 159 503 | 298, 52 503 | 346, 159 503 | 205, 21 503 | 346, 343 503 | 85.4, 589 failed, 3579 503 | 26.4, 596 failed, 3586 503 |
-| 503 above 8, headers 0.28 s, 600 tiles | 168, 104 503 | 84.7, 25 503 | 84.7, 25 503 | 80.3, 19 503 | 84.7, 25 503 | 80.3, 19 503 | 84.3, 39 503 | 53.6, 10 503 | 81.2, 192 503 | 83.4, 545 failed, 3484 503 | 27.3, 569 failed, 3529 503 |
-| 503 above 20, headers 0.28 s, 600 tiles | 87.7, 105 503 | 29.5, 69 503 | 29.5, 69 503 | 27.6, 32 503 | 29.5, 69 503 | 27.6, 32 503 | 29.5, 69 503 | 30.1, 58 503 | 27.5, 146 503 | 24.7 | 26.1, 464 failed, 3346 503 |
-| one request at a time, 0.02 s each, 1000 of 375 B | 20.1 | 20.1 | 20.1 | 20.1 | 20.1 | 20.1 | 20.1 | 20.1 | 20.1 | 20.1 | 20.1 |
-| one request at a time, 0.2 s each, 400 of 375 B | 80.1 | 119 | 80.1 | 80.1 | 80.1 | 80.1 | 80.1 | 80.1 | 80.1 | 80.1 | 80.1 |
-| one request at a time, 1 s each, 200 of 375 B | 200 | 219 | 200 | 200 | 200 | 200 | 816, 167 failed, 1002 cut | 200 | 824, 171 failed, 1026 cut | 200 | 519, 171 failed, 1026 cut |
-| one request at a time, 3 s each, 60 of 375 B | 522, 114 cut | 185 | 328, 49 cut | 214, 11 cut | 328, 49 cut | 214, 11 cut | 255, 50 failed, 300 cut | 216, 12 cut | 224, 51 failed, 306 cut | 638, 51 failed, 306 cut | 188, 51 failed, 306 cut |
-| 503 above 2, headers 0.28 s, 60 of 8 MiB | 360, 34 503 | 416, 65 503 | 416, 65 503 | 472, 66 503 | 416, 65 503 | 472, 66 503 | 416, 67 503 | 328, 13 503 | 419, 237 503 | 23.6, 56 failed, 346 503 | 10.9, 58 failed, 348 503 |
-| 503 above 8, headers 0.28 s, 60 of 8 MiB | 122, 28 503 | 106, 11 503 | 106, 11 503 | 114, 15 503 | 106, 11 503 | 114, 15 503 | 106, 17 503 | 86.4, 14 503 | 106, 140 503 | 22.2, 44 failed, 292 503 | 10.8, 52 failed, 312 503 |
-| 503 above 2, headers 3 s, 200 of 375 B | 635, 199 503 | 607, 6 503 | 466, 15 503 | 518, 112 503 | 466, 15 503 | 518, 112 503 | 646, 595 503 | 325, 16 503 | 625, 656 503 | 218, 72 failed, 973 503 | 66.3, 172 failed, 1112 503 |
-| 503 above 5 requests a second, 1000 of 375 B | 198, 10 failed, 991 503 | 199, 10 failed, 1019 503 | 198, 9 failed, 1036 503 | 198, 9 failed, 1036 503 | 198, 9 failed, 1036 503 | 198, 9 failed, 1036 503 | 198, 9 failed, 1036 503 | 198, 9 failed, 1036 503 | 190, 56 failed, 1577 503 | 42.4, 788 failed, 5607 503 | 15.4, 923 failed, 5857 503 |
-| 503 above 50 requests a second, 1000 of 375 B | 96.0, 9 503 | 26.0, 50 503 | 26.0, 50 503 | 26.0, 50 503 | 26.0, 50 503 | 26.0, 50 503 | 26.0, 50 503 | 23.0, 25 503 | 24.7, 556 503 | 21.4, 53 failed, 1892 503 | 14.6, 363 failed, 4211 503 |
-| 1.5 KiB/s for each request, 200 tiles | 532 | 25,845 | 12,405 | 14,060 | 12,405 | 14,060 | 12,405 | 25,845 | 529 | 1,759 | 529 |
-| 2.5 KiB/s for each request, 200 tiles | 320 | 325 | 323 | 327 | 320 | 328 | 320 | 327 | 318 | 1,057 | 318 |
-| 5 KiB/s for each request, 200 tiles | 162 | 162 | 162 | 166 | 162 | 166 | 162 | 165 | 160 | 530 | 160 |
-| headers 12 s, 600 of 375 B | 157 | 7,146 | 699 | 149 | 699 | 149 | 124 | 161 | 120 | 458 | 120 |
-| headers 20 s, 600 of 375 B | 261 | 11,890 | 1,050 | 245 | 1,050 | 245 | 204 | 1,504 | 200 | 762 | 200 |
-| 10 MB/s, nothing for 1.5 s of every 10, 1500 tiles | 46.8 | 401 | 401 | 586 | 401 | 586 | 81.2 | 46.2 | 52.2 | 75.8 | 52.2 |
-| 10 MB/s, nothing for 5 s of every 20, 1500 tiles | 60.5 | 100 | 100 | 153 | 100 | 153 | 68.5 | 50.5 | 54.7 | 85.7 | 54.7 |
-| 10 MB/s, nothing for 20 s of every 60, 1500 tiles | 65.8 | 73.8 | 73.8 | 82.5 | 73.8 | 82.5 | 39.9 | 40.0 | 64.5 | 85.5 | 64.5 |
-| 10 MB/s, nothing for 1.5 s of every 10, 100 of 8 MiB | 100 | 262 | 262 | 572 | 262 | 572 | 98.3 | 100 | 98.0 | 108 | 98.0 |
-| 10 MB/s, nothing for 3 s of every 6, 1500 tiles | 80.8 | 956 | 1,076 | 1,158 | 1,076 | 1,158 | 663 | 330 | 86.3 | 123 | 86.3 |
-| 40 MB/s, 64 KiB/s from 10 s, 300 of 2 MiB | 5,626, 4 cut | 5,645 | 5,645 | 6,905 | 5,645 | 6,905 | 5,621 | 7,370 | 2,860, 48 failed, 304 cut | 7,913 | 3,012, 43 failed, 295 cut |
-| 4 KiB/s, 500 of 375 B then 100 tiles | 5,096, 27 cut | 5,186 | 5,116, 12 cut | 5,114, 8 cut | 5,116, 12 cut | 5,106, 8 cut | 5,106, 8 cut | 5,098, 12 cut | 912, 100 failed, 600 cut | 2,508, 97 failed, 597 cut | 655, 100 failed, 600 cut |
-| 4 KiB/s, headers 0.02 s, 40 tiles | 2,043, 12 cut | 2,042, 8 cut | 2,043, 12 cut | 2,043, 12 cut | 2,043, 12 cut | 2,043, 12 cut | 2,043, 12 cut | 2,042, 8 cut | 406, 40 failed, 240 cut | 1,088, 40 failed, 240 cut | 368, 40 failed, 240 cut |
+| Workload | A | E | H | H-4 | H-4w | H-4w\* | G' | G'w | G'w\* | 64 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| fast, 3000 tiles | 33.8 | 33.8 | 33.8 | 33.8 | 33.8 | 33.8 | 36.8 | 36.8 | 36.8 | 30.4 |
+| 10 MB/s in all, 3000 tiles | 79.2 | 83.4 | 78.3 | 78.3 | 78.3 | 78.3 | 83.1 | 83.1 | 83.1 | 76.9 |
+| wave of 8 503s, 1200 of 10 KB | 120, 8 × 503 | 11.3, 8 × 503 | 11.3, 8 × 503 | 11.3, 8 × 503 | 11.3, 8 × 503 | 11.3, 8 × 503 | 13.9, 8 × 503 | 13.9, 8 × 503 | 13.9, 8 × 503 | 1.9, 8 × 503 |
+| 503 above 20, 3000 of 10 KB | 263, 7 × 503 | 22.4, 20 × 503 | 22.4, 20 × 503 | 22.4, 20 × 503 | 22.4, 20 × 503 | 21.6, 85 × 503 | 21.0, 20 × 503 | 21.0, 20 × 503 | 20.2, 85 × 503 | 16.8, 6,272 × 503 |
+| bursts of 40 every 2 s | 18.1 | 18.5 | 18.1 | 18.1 | 18.1 | 18.1 | 18.4 | 18.4 | 18.4 | 18.1 |
+| 4 KiB/s steady, 40 tiles | 2,045, 18 cut | 2,043, 8 cut | 2,042, 8 cut | 2,042, 8 cut | 2,042, 8 cut | 2,042, 8 cut | 2,043, 12 cut | 2,045, 18 cut | 2,045, 18 cut | 370, 40 failed, 240 cut |
+| 16 KiB/s steady, 40 tiles | 559, 18 cut | 496 | 496 | 496 | 496 | 496 | 496 | 559, 18 cut | 559, 18 cut | 370, 40 failed, 240 cut |
+| 64 KiB/s steady, 40 tiles | 124 | 124 | 124 | 124 | 124 | 124 | 124 | 124 | 124 | 124 |
+| 4 KiB/s ±10 % in turn, 40 tiles | 474, 40 failed, 240 cut | 2,044, 8 cut | 2,042, 8 cut | 2,042, 8 cut | 2,042, 8 cut | 2,042, 8 cut | 2,050, 12 cut | 2,047, 18 cut | 2,047, 18 cut | 370, 40 failed, 240 cut |
+| 16 KiB/s ±10 % in turn, 40 tiles | 472, 34 failed, 220 cut | 496 | 496 | 496 | 496 | 496 | 496 | 559, 18 cut | 559, 18 cut | 370, 40 failed, 240 cut |
+| 64 KiB/s ±10 % in turn, 40 tiles | 124 | 124 | 124 | 124 | 124 | 124 | 124 | 124 | 124 | 124 |
+| 4 KiB/s ±30 % in turn, 40 tiles | 474, 40 failed, 240 cut | 2,043, 8 cut | 2,043, 8 cut | 2,043, 8 cut | 2,043, 8 cut | 2,043, 8 cut | 2,050, 12 cut | 2,052, 18 cut | 2,052, 18 cut | 370, 40 failed, 240 cut |
+| 16 KiB/s ±30 % in turn, 40 tiles | 472, 34 failed, 220 cut | 496 | 496 | 496 | 496 | 496 | 496 | 559, 18 cut | 559, 18 cut | 370, 40 failed, 240 cut |
+| 64 KiB/s ±30 % in turn, 40 tiles | 124 | 124 | 124 | 124 | 124 | 124 | 124 | 124 | 124 | 124 |
+| 40 MB/s, 32 KiB/s from 10 s, 2000 tiles | 10,364, 33 cut | 10,355, 30 cut | 10,350, 30 cut | 10,350, 30 cut | 10,350, 30 cut | 10,350, 30 cut | 12,440, 52 cut | 12,440, 52 cut | 12,440, 52 cut | 6,059, 1,026 failed, 6,241 cut |
+| 2000 of 375 B, headers 0.02 s | 6.5 | 6.5 | 6.5 | 6.5 | 6.5 | 6.5 | 9.0 | 9.0 | 9.0 | 3.2 |
+| 2000 of 375 B, headers 0.1 s | 8.2 | 23.3 | 8.2 | 8.2 | 8.2 | 8.2 | 10.7 | 10.7 | 10.7 | 4.8 |
+| 2000 of 375 B, headers 0.28 s | 14.5 | 691 | 14.5 | 14.5 | 14.5 | 14.5 | 17.1 | 17.1 | 17.1 | 11.2 |
+| 2000 of 375 B, headers 1.5 s | 55.0 | 3,089 | 56.0 | 56.0 | 56.0 | 56.0 | 222 | 63.0 | 63.0 | 49.6 |
+| 2000 of 375 B, headers 3 s | 107 | 6,079 | 111 | 111 | 111 | 111 | 189 | 122 | 122 | 97.6 |
+| 600 tiles, headers 0.28 s | 9.8 | 9.8 | 9.8 | 9.8 | 9.8 | 9.8 | 12.2 | 12.2 | 12.2 | 6.5 |
+| 600 tiles, headers 0.7 s | 13.6 | 13.7 | 17.4 | 17.4 | 17.4 | 17.4 | 16.4 | 18.7 | 18.7 | 10.5 |
+| 600 tiles, headers 1.5 s | 24.8 | 948 | 24.8 | 24.8 | 24.8 | 24.8 | 33.6 | 31.6 | 31.6 | 18.5 |
+| 600 tiles, headers 3 s | 43.5 | 1,386 | 46.8 | 46.8 | 46.8 | 46.8 | 43.8 | 57.0 | 57.0 | 33.5 |
+| 200 of 8 MiB, headers 0.28 s | 43.2 | 43.2 | 44.4 | 44.4 | 44.4 | 44.4 | 44.2 | 44.2 | 44.2 | 43.2 |
+| 3000 headers of files, 64 KiB, headers 0.28 s | 22.4 | 22.8 | 22.4 | 22.4 | 22.4 | 22.4 | 25.0 | 25.0 | 25.0 | 18.8 |
+| 3000 headers of files, 64 KiB, headers 1.5 s | 81.6 | 4,190 | 82.4 | 82.4 | 82.4 | 82.4 | 113 | 89.6 | 89.6 | 75.2 |
+| 300 headers of files, 64 KiB, headers 1.5 s | 14.4 | 410 | 14.8 | 14.8 | 14.8 | 14.8 | 31.4 | 20.8 | 20.8 | 8.0 |
+| 200 tiles at the worst phase | 7.8 | 16.6 | 6.2 | 6.2 | 6.2 | 6.2 | 7.6 | 7.6 | 7.6 | 2.6 |
+| 20 bursts of 200 tiles every 10.35 s | 199 | 199 | 199 | 199 | 199 | 199 | 199 | 199 | 199 | 199 |
+| 30 bursts of 100 of 375 B every 1.35 s | 39.9 | 1,041 | 39.9 | 39.9 | 39.9 | 39.9 | 39.9 | 39.9 | 39.9 | 39.9 |
+| 1 body at 5 KB/s among 2000 of 375 B | 100 | 585 | 100 | 100 | 100 | 100 | 100 | 100 | 100 | 100 |
+| 1 body at 1.2 KB/s among 2000 of 375 B | 100 | 791 | 100 | 100 | 100 | 100 | 124 | 124 | 124 | 100 |
+| 1 stalled first, then 2000 of 375 B | 31.0, 1 cut | 722, 1 cut | 31.0, 1 cut | 31.0, 1 cut | 31.0, 1 cut | 31.0, 1 cut | 59.1, 1 cut | 58.6, 1 cut | 58.6, 1 cut | 31.0, 1 cut |
+| 4 stalled first, then 2000 of 375 B | 31.0, 4 cut | 728, 4 cut | 46.0, 4 cut | 46.0, 4 cut | 53.0, 4 cut | 53.0, 4 cut | 59.4, 4 cut | 59.0, 4 cut | 59.0, 4 cut | 31.0, 4 cut |
+| 8 stalled first, then 2000 of 375 B | 56.2, 8 cut | 733, 8 cut | 53.2, 8 cut | 53.2, 8 cut | 53.2, 8 cut | 53.2, 8 cut | 59.5, 8 cut | 59.4, 8 cut | 59.4, 8 cut | 31.0, 8 cut |
+| 4 reads of a dead host first, then 2000 of 375 B | 541, 4 failed, 24 cut | 1,327, 4 failed, 24 cut | 277, 4 failed, 24 cut | 277, 4 failed, 24 cut | 277, 4 failed, 24 cut | 277, 4 failed, 24 cut | 229, 4 failed, 24 cut | 229, 4 failed, 24 cut | 229, 4 failed, 24 cut | 188, 4 failed, 24 cut |
+| 20 tiles of a 16 KiB/s host among 2000 tiles | 299, 15 cut | 299, 15 cut | 298, 15 cut | 298, 15 cut | 283, 10 cut | 283, 10 cut | 296, 14 cut | 296, 14 cut | 296, 14 cut | 443, 15 failed, 115 cut |
+| 20 tiles of a 16 KiB/s host among 2000 of 375 B | 304, 17 cut | 248 | 303, 17 cut | 303, 17 cut | 304, 17 cut | 304, 17 cut | 248 | 248 | 248 | 419, 16 failed, 116 cut |
+| 4 KiB/s ±0.1 at random, worst seed, 40 tiles | 751, 40 failed, 240 cut | 2,045, 8 cut | 2,044, 8 cut | 2,044, 8 cut | 2,044, 8 cut | 2,044, 8 cut | 2,051, 12 cut | 2,053, 18 cut | 2,053, 18 cut | 370, 40 failed, 240 cut |
+| 16 KiB/s ±0.1 at random, worst seed, 40 tiles | 637, 22 failed, 189 cut | 497 | 497 | 497 | 497 | 497 | 497 | 560, 18 cut | 560, 18 cut | 370, 40 failed, 240 cut |
+| 32 KiB/s ±0.1 at random, worst seed, 200 tiles | 1,967, 36 failed, 782 cut | 1,252 | 1,252 | 1,252 | 1,252 | 1,252 | 1,252 | 1,252 | 1,252 | 1,157, 199 failed, 1,199 cut |
+| 4 KiB/s ±0.3 at random, worst seed, 40 tiles | 520, 40 failed, 240 cut | 2,048, 8 cut | 2,049, 8 cut | 2,049, 8 cut | 2,049, 8 cut | 2,049, 8 cut | 2,053, 12 cut | 2,055, 18 cut | 2,055, 18 cut | 370, 40 failed, 240 cut |
+| 16 KiB/s ±0.3 at random, worst seed, 40 tiles | 506, 34 failed, 220 cut | 499 | 499 | 499 | 499 | 499 | 499 | 562, 18 cut | 562, 18 cut | 370, 40 failed, 240 cut |
+| 32 KiB/s ±0.3 at random, worst seed, 200 tiles | 1,643, 124 failed, 1,008 cut | 1,256 | 1,256 | 1,256 | 1,256 | 1,256 | 1,256 | 1,256 | 1,256 | 1,158, 199 failed, 1,199 cut |
+| 4 KiB/s ±0.6 at random, worst seed, 40 tiles | 502, 40 failed, 240 cut | 2,052, 8 cut | 2,052, 8 cut | 2,052, 8 cut | 2,052, 8 cut | 2,052, 8 cut | 2,056, 12 cut | 2,058, 18 cut | 2,058, 18 cut | 370, 40 failed, 240 cut |
+| 16 KiB/s ±0.6 at random, worst seed, 40 tiles | 489, 34 failed, 219 cut | 503 | 503 | 503 | 503 | 503 | 503 | 613, 32 cut | 613, 32 cut | 370, 40 failed, 240 cut |
+| 32 KiB/s ±0.6 at random, worst seed, 200 tiles | 1,598, 134 failed, 1,044 cut | 1,261 | 1,261 | 1,261 | 1,261 | 1,261 | 1,261 | 1,261 | 1,261 | 1,159, 199 failed, 1,199 cut |
+| 4 KiB/s ±0.9 at random, worst seed, 40 tiles | 500, 40 failed, 240 cut | 2,055, 8 cut | 2,069, 12 cut | 2,069, 12 cut | 2,069, 12 cut | 2,069, 12 cut | 2,062, 12 cut | 2,120, 22 cut | 2,120, 22 cut | 370, 40 failed, 240 cut |
+| 16 KiB/s ±0.9 at random, worst seed, 40 tiles | 472, 35 failed, 224 cut | 509 | 508 | 508 | 508 | 508 | 612, 18 cut | 611, 18 cut | 611, 18 cut | 370, 40 failed, 240 cut |
+| 32 KiB/s ±0.9 at random, worst seed, 200 tiles | 1,565, 145 failed, 1,075 cut | 1,266 | 1,264 | 1,264 | 1,264 | 1,264 | 1,270 | 1,274, 11 cut | 1,274, 11 cut | 1,160, 199 failed, 1,199 cut |
+| 4 KiB/s, headers 1.5 s, 100 tiles | 5,054, 18 cut | 5,056, 8 cut | 5,058, 8 cut | 5,058, 8 cut | 5,058, 8 cut | 5,058, 8 cut | 5,051, 12 cut | 5,056, 18 cut | 5,056, 18 cut | 615, 100 failed, 600 cut |
+| 32 KiB/s, headers 1.5 s, 100 tiles | 625 | 629 | 625 | 625 | 625 | 625 | 625 | 625 | 625 | 702, 76 failed, 576 cut |
+| 4 KiB/s, headers 3 s, 100 tiles | 5,061, 12 cut | 5,065, 8 cut | 5,075, 8 cut | 5,075, 8 cut | 5,075, 8 cut | 5,075, 8 cut | 5,057, 12 cut | 5,059, 18 cut | 5,059, 18 cut | 630, 100 failed, 600 cut |
+| 32 KiB/s, headers 3 s, 100 tiles | 626 | 694 | 626 | 626 | 626 | 626 | 626 | 626 | 626 | 716, 76 failed, 576 cut |
+| 16 KiB/s, 40 of 2 MiB | 5,136, 18 cut | 5,073 | 5,073 | 5,073 | 5,073 | 5,073 | 5,073 | 5,136, 18 cut | 5,136, 18 cut | 370, 40 failed, 240 cut |
+| 1.5 KiB/s, 20 tiles | 3,822, 54 cut | 2,703, 8 cut | 2,703, 8 cut | 2,703, 8 cut | 2,703, 8 cut | 2,703, 8 cut | 2,985, 4 failed, 40 cut | 3,615, 1 failed, 68 cut | 3,615, 1 failed, 68 cut | 369, 20 failed, 120 cut |
+| 32 KiB/s shared 1 to 5 by chance, 100 tiles | 629, 3 cut | 629, 3 cut | 637, 8 cut | 643, 12 cut | 629, 4 cut | 629, 4 cut | 628, 3 cut | 628, 3 cut | 628, 3 cut | 661, 82 failed, 582 cut |
+| 4 KiB/s, 2000 of 375 B | 186 | 798 | 209 | 209 | 209 | 209 | 209 | 232 | 232 | 194 |
+| 16 KiB/s, 200 of 30 KB | 367 | 367 | 367 | 367 | 367 | 367 | 367 | 367 | 367 | 1,153, 199 failed, 1,199 cut |
+| 16 KiB/s, 500 of 375 B then 40 tiles | 571, 40 cut | 665 | 630, 72 cut | 630, 72 cut | 630, 72 cut | 630, 72 cut | 572, 40 cut | 572, 40 cut | 572, 40 cut | 385, 40 failed, 240 cut |
+| 503 above 1, 1000 of 10 KB | 100, 7 × 503 | 100, 63 × 503 | 100, 49 × 503 | 100, 63 × 503 | 100, 63 × 503 | 100, 79 × 503 | 100, 63 × 503 | 100, 63 × 503 | 100, 79 × 503 | 15.6, 924 failed, 5,824 × 503 |
+| 503 above 2, 1000 of 10 KB | 99.9, 6 × 503 | 81.9, 37 × 503 | 53.0, 27 × 503 | 81.9, 37 × 503 | 81.9, 37 × 503 | 79.6, 60 × 503 | 76.1, 35 × 503 | 76.1, 35 × 503 | 74.2, 54 × 503 | 15.6, 858 failed, 5,651 × 503 |
+| 503 above 4, 1000 of 10 KB | 99.7, 4 × 503 | 39.1, 10 × 503 | 29.7, 7 × 503 | 39.1, 10 × 503 | 39.1, 10 × 503 | 37.3, 32 × 503 | 37.6, 10 × 503 | 37.6, 10 × 503 | 36.4, 28 × 503 | 15.3, 697 failed, 5,262 × 503 |
+| 503 above 6, 1000 of 10 KB | 49.8, 2 × 503 | 23.3, 11 × 503 | 24.1, 8 × 503 | 23.3, 11 × 503 | 23.3, 11 × 503 | 23.0, 29 × 503 | 22.6, 8 × 503 | 22.6, 8 × 503 | 22.5, 20 × 503 | 14.8, 515 failed, 4,821 × 503 |
+| 503 above 2, headers 0.28 s, 600 tiles | 353, 76 × 503 | 346, 159 × 503 | 205, 21 × 503 | 346, 159 × 503 | 346, 159 × 503 | 346, 159 × 503 | 298, 52 × 503 | 298, 52 × 503 | 298, 52 × 503 | 27.1, 595 failed, 3,585 × 503 |
+| 503 above 8, headers 0.28 s, 600 tiles | 168, 104 × 503 | 84.7, 25 × 503 | 53.6, 10 × 503 | 84.3, 39 × 503 | 84.3, 39 × 503 | 84.3, 61 × 503 | 80.3, 19 × 503 | 80.3, 19 × 503 | 80.5, 59 × 503 | 26.9, 571 failed, 3,531 × 503 |
+| 503 above 20, headers 0.28 s, 600 tiles | 87.7, 105 × 503 | 29.5, 69 × 503 | 30.1, 58 × 503 | 29.5, 69 × 503 | 29.5, 69 × 503 | 29.5, 75 × 503 | 27.6, 32 × 503 | 27.6, 32 × 503 | 27.6, 39 × 503 | 25.7, 478 failed, 3,366 × 503 |
+| one request at a time, 0.02 s each, 1000 of 375 B | 20.1 | 20.1 | 20.1 | 20.1 | 20.1 | 20.1 | 20.1 | 20.1 | 20.1 | 20.1 |
+| one request at a time, 0.2 s each, 400 of 375 B | 80.1 | 119 | 80.1 | 80.1 | 80.1 | 80.1 | 80.1 | 80.1 | 80.1 | 80.1 |
+| one request at a time, 1 s each, 200 of 375 B | 200 | 219 | 200 | 200 | 200 | 200 | 200 | 200 | 200 | 519, 171 failed, 1,026 cut |
+| one request at a time, 3 s each, 60 of 375 B | 522, 114 cut | 185 | 216, 12 cut | 216, 12 cut | 216, 12 cut | 216, 12 cut | 214, 11 cut | 216, 12 cut | 216, 12 cut | 189, 51 failed, 306 cut |
+| 503 above 2, headers 0.28 s, 60 of 8 MiB | 360, 34 × 503 | 416, 65 × 503 | 328, 13 × 503 | 367, 48 × 503 | 367, 48 × 503 | 367, 48 × 503 | 472, 66 × 503 | 472, 66 × 503 | 472, 66 × 503 | 10.8, 58 failed, 348 × 503 |
+| 503 above 8, headers 0.28 s, 60 of 8 MiB | 122, 28 × 503 | 106, 11 × 503 | 86.4, 14 × 503 | 86.4, 28 × 503 | 86.4, 28 × 503 | 86.4, 28 × 503 | 114, 15 × 503 | 114, 15 × 503 | 114, 15 × 503 | 10.8, 52 failed, 312 × 503 |
+| 503 above 2, headers 3 s, 200 of 375 B | 635, 199 × 503 | 607, 6 × 503 | 325, 16 × 503 | 523, 103 × 503 | 523, 103 × 503 | 523, 103 × 503 | 518, 112 × 503 | 458, 85 × 503 | 458, 85 × 503 | 65.8, 172 failed, 1,111 × 503 |
+| 503 above 5 requests a second, 1000 of 375 B | 201, 11 failed, 992 × 503 | 197, 16 failed, 1,014 × 503 | 198, 11 failed, 1,036 × 503 | 198, 11 failed, 1,036 × 503 | 198, 11 failed, 1,036 × 503 | 198, 11 failed, 1,036 × 503 | 198, 11 failed, 1,036 × 503 | 198, 11 failed, 1,036 × 503 | 198, 11 failed, 1,036 × 503 | 15.8, 921 failed, 5,856 × 503 |
+| 503 above 50 requests a second, 1000 of 375 B | 96.0, 9 × 503 | 26.0, 50 × 503 | 23.0, 25 × 503 | 26.0, 50 × 503 | 26.0, 50 × 503 | 26.0, 60 × 503 | 26.0, 50 × 503 | 26.0, 50 × 503 | 26.0, 60 × 503 | 14.3, 352 failed, 4,233 × 503 |
+| 1.5 KiB/s for each request, 200 tiles | 532 | 25,845 | 25,845 | 25,845 | 25,845 | 25,845 | 14,060 | 8,999 | 8,999 | 529 |
+| 2.5 KiB/s for each request, 200 tiles | 320 | 325 | 327 | 327 | 327 | 327 | 328 | 328 | 328 | 318 |
+| 5 KiB/s for each request, 200 tiles | 162 | 162 | 165 | 165 | 165 | 165 | 166 | 166 | 166 | 160 |
+| headers 12 s, 600 of 375 B | 157 | 7,146 | 161 | 161 | 161 | 161 | 149 | 193 | 193 | 120 |
+| headers 20 s, 600 of 375 B | 261 | 11,890 | 1,504 | 1,504 | 1,504 | 1,504 | 245 | 265 | 265 | 200 |
+| 3 in 1000 answered 503, 8000 of 375 B | 214, 33 × 503 | 2,802, 34 × 503 | 1,221, 32 × 503 | 180, 35 × 503 | 180, 35 × 503 | 47.5, 34 × 503 | 199, 31 × 503 | 199, 31 × 503 | 50.9, 25 × 503 | 44.4, 22 × 503 |
+| 1 in 100 answered 503, 3000 tiles | 195, 33 × 503 | 166, 30 × 503 | 994, 36 × 503 | 181, 36 × 503 | 181, 36 × 503 | 34.8, 28 × 503 | 201, 31 × 503 | 201, 31 × 503 | 37.4, 28 × 503 | 31.1, 28 × 503 |
+| 3 in 1000 lost, 8000 of 375 B | 214, 33 cut | 2,802, 34 cut | 1,221, 32 cut | 180, 35 cut | 180, 35 cut | 47.5, 34 cut | 199, 31 cut | 199, 31 cut | 50.9, 25 cut | 44.4, 22 cut |
+| 3 in 10000 answered 503, 30000 of 375 B | 244, 6 × 503 | 10,494, 10 × 503 | 203, 9 × 503 | 191, 9 × 503 | 191, 9 × 503 | 168, 8 × 503 | 207, 11 × 503 | 207, 11 × 503 | 171, 10 × 503 | 164, 5 × 503 |
+| 500 above 20, 1500 tiles | 118, 1,333 failed, 8,397 cut | 62.0, 576 cut | 117, 1,333 failed, 8,397 cut | 117, 1,333 failed, 8,397 cut | 62.0, 602 cut | 79.8, 229 cut | 69.0, 1,107 cut | 69.0, 1,107 cut | 69.3, 113 cut | 56.0, 1,365 failed, 8,747 cut |
+| 503 above 10, 3000 tiles | 766, 319 × 503 | 308, 285 × 503 | 207, 25 × 503 | 308, 285 × 503 | 308, 285 × 503 | 354, 338 × 503 | 294, 136 × 503 | 294, 136 × 503 | 294, 203 × 503 | 105, 2,953 failed, 17,903 × 503 |
+| 503 above 50 requests a second, 5000 of 375 B | 338, 112 × 503 | 1,741 | 135, 110 × 503 | 131, 121 × 503 | 131, 121 × 503 | 174, 413 × 503 | 147, 152 × 503 | 147, 152 × 503 | 136, 293 × 503 | 93.3, 531 failed, 11,515 × 503 |
+| 16 KiB/s, 40 tiles among 400 of 375 B | 547, 11 cut | 507 | 600, 23 cut | 600, 23 cut | 506 | 506 | 506 | 506 | 506 | 392, 39 failed, 239 cut |
+| 10 MB/s, nothing for 1.5 s of every 10, 1500 tiles | 46.8 | 401 | 46.2 | 46.2 | 52.9 | 52.9 | 586 | 52.2 | 52.2 | 52.2 |
+| 10 MB/s, nothing for 5 s of every 20, 1500 tiles | 60.5 | 100 | 50.5 | 50.5 | 51.0 | 51.0 | 153 | 153 | 153 | 54.7 |
+| 10 MB/s, nothing for 20 s of every 60, 1500 tiles | 65.8 | 73.8 | 40.0 | 40.0 | 40.0 | 40.0 | 82.5 | 82.5 | 82.5 | 64.5 |
+| 10 MB/s, nothing for 1.5 s of every 10, 100 of 8 MiB | 100 | 262 | 100 | 100 | 100 | 100 | 572 | 100 | 100 | 98.0 |
+| 10 MB/s, nothing for 3 s of every 6, 1500 tiles | 80.8 | 956 | 330 | 330 | 224 | 224 | 1,158 | 332 | 332 | 86.3 |
+| 40 MB/s, 64 KiB/s from 10 s, 300 of 2 MiB | 5,626, 4 cut | 5,645 | 7,370 | 7,370 | 7,370 | 7,370 | 6,905 | 6,905 | 6,905 | 3,849, 12 failed, 130 cut |
+| 4 KiB/s, 500 of 375 B then 100 tiles | 5,096, 27 cut | 5,186 | 5,098, 12 cut | 5,098, 12 cut | 5,098, 12 cut | 5,098, 12 cut | 5,106, 8 cut | 5,095, 18 cut | 5,095, 18 cut | 657, 100 failed, 600 cut |
+| 4 KiB/s, headers 0.02 s, 40 tiles | 2,043, 12 cut | 2,042, 8 cut | 2,042, 8 cut | 2,042, 8 cut | 2,042, 8 cut | 2,042, 8 cut | 2,043, 12 cut | 2,043, 12 cut | 2,043, 12 cut | 368, 40 failed, 240 cut |
 
 ### Workloads drawn at random
 
 6,000 workloads drawn from a seed, simulated under every rule: one or two
-hosts, headers from 0.02 to 5 s, links from 3 KiB/s to 20 MB/s, steady,
-varying, falling or stopping now and then, servers that refuse above a number
-of requests or answer one at a time, one to three groups of reads of 300 bytes
-to 4 MB, a few of them slow or stalled. "Lost more" counts the workloads in
-which the rule failed more reads than the best rule did, "not ended" those
-still going after 12,000 s. The times are relative to the fastest rule that
-failed no more reads than the best, over the other workloads.
+hosts, headers from 0.02 to 25 s, links from 3 KiB/s to 20 MB/s, steady,
+varying, falling or stopping now and then, from 1.2 KiB/s for each request,
+servers that refuse or break above a number of requests, refuse above a number
+of requests a second, answer one at a time, or fail 1 in 10,000 to 1 in 100
+requests by chance, a dead host at times, one to three groups of reads of 300
+bytes to 4 MB, one after the other or interleaved, a few of them slow or
+stalled. They leave out loss that slows a connection, connections that open
+slowly, refusals that last for a while and then stop, and any order among
+hosts but that of the reads.
 
-| Rule | Lost more | Not ended | Time, median | 9 in 10 under | 99 in 100 under | Worst | Cut | 503 | In flight on average |
-|---|---|---|---|---|---|---|---|---|---|
-| A | 198 | 8 | 1.02 | 2.0 | 4.2 | 113 | 186,765 | 125,533 | 13.1 |
-| E | 14 | 8 | 1.07 | 9.9 | 45.8 | 120 | 7,763 | 43,759 | 6.2 |
-| F | 14 | 4 | 1.04 | 2.4 | 16.3 | 110 | 26,013 | 58,459 | 8.6 |
-| F' | 1 | 4 | 1.04 | 2.3 | 12.1 | 102 | 8,029 | 45,820 | 8.2 |
-| G | 16 | 4 | 1.04 | 2.3 | 13.3 | 113 | 28,188 | 59,768 | 8.8 |
-| G' | 1 | 4 | 1.03 | 2.2 | 11.3 | 102 | 8,498 | 47,301 | 8.4 |
-| N | 311 | 1 | 1.01 | 1.6 | 3.4 | 69 | 285,220 | 289,432 | 15.0 |
-| H | 3 | 1 | 1.01 | 1.5 | 3.7 | 113 | 9,275 | 26,957 | 13.5 |
-| K | 721 | 1 | 1.00 | 1.1 | 2.3 | 11 | 520,498 | 417,303 | 20.8 |
-| 8 | 508 | 8 | 1.04 | 3.5 | 7.7 | 78 | 24,653 | 879,280 | 5.7 |
-| 16 | 790 | 3 | 1.01 | 2.0 | 3.9 | 38 | 97,558 | 1,334,242 | 9.5 |
-| 64 | 1305 | 0 | 1.00 | 1.0 | 1.4 | 4 | 683,104 | 2,204,087 | 25.0 |
+"Lost more" counts the workloads in which the rule failed more reads than the
+best rule did, "not ended" those still going after 12,000 s. The times are
+relative to the fastest rule that failed no more reads than the best, over the
+other workloads.
 
-H was changed twice on what the first 6,000 workloads showed; these are 6,000
-others, drawn after the last change.
+6,000 workloads.
+
+| Rule | Lost more | Not ended | Median | 90 % | 99 % | Worst | Failed reads | Cut | 503 | In flight |
+|---|---|---|---|---|---|---|---|---|---|---|
+| A | 355 | 15 | 1.07 | 2.5 | 7.1 | 219.4 | 245,148 | 1,706,546 | 326,596 | 16.7 |
+| E | 69 | 167 | 1.21 | 21.1 | 57.3 | 180.3 | 12,930 | 203,316 | 91,312 | 6.8 |
+| H | 163 | 29 | 1.03 | 2.6 | 13.7 | 180.2 | 166,115 | 1,174,804 | 58,580 | 15.8 |
+| H-4 | 167 | 34 | 1.05 | 2.4 | 12.3 | 180.2 | 171,045 | 1,214,543 | 226,882 | 16.1 |
+| H-4w | 109 | 34 | 1.05 | 2.4 | 11.5 | 180.2 | 67,985 | 585,460 | 227,667 | 16.0 |
+| H-4w+ | 112 | 34 | 1.04 | 2.2 | 10.4 | 180.2 | 67,997 | 588,414 | 237,274 | 16.4 |
+| H-4w\* | 18 | 36 | 1.04 | 2.2 | 10.3 | 180.2 | 1,641 | 87,281 | 235,633 | 16.3 |
+| G' | 140 | 19 | 1.09 | 3.3 | 21.8 | 205.8 | 147,758 | 996,255 | 124,203 | 10.5 |
+| G'w | 146 | 12 | 1.07 | 2.7 | 11.7 | 205.8 | 160,000 | 1,072,137 | 128,907 | 11.4 |
+| G'w+ | 146 | 12 | 1.06 | 2.6 | 11.0 | 205.8 | 161,187 | 1,076,674 | 136,462 | 11.9 |
+| G'w\* | 14 | 13 | 1.06 | 2.6 | 10.7 | 205.8 | 1,610 | 52,033 | 136,264 | 11.6 |
+| 64 | 1,497 | 5 | 1.00 | 1.0 | 1.3 | 3.9 | 1,204,964 | 2,517,600 | 5,718,319 | 32.5 |
+
+Lost more + not ended, by letter:
+
+| Letter | Workloads | A | E | H | H-4 | H-4w | H-4w+ | H-4w\* | G' | G'w | G'w+ | G'w\* | 64 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| b | 352 | 179 + 2 | 51 + 11 | 153 + 5 | 155 + 5 | 96 + 5 | 97 + 5 | 3 + 7 | 129 + 5 | 134 + 3 | 134 + 3 | 2 + 4 | 221 + 0 |
+| c | 1,086 | 36 + 12 | 14 + 39 | 9 + 6 | 12 + 11 | 11 + 11 | 13 + 11 | 8 + 11 | 9 + 7 | 9 + 6 | 9 + 6 | 4 + 6 | 689 + 3 |
+| d | 301 | 17 + 2 | 1 + 11 | 10 + 3 | 12 + 3 | 3 + 3 | 3 + 3 | 0 + 4 | 10 + 2 | 10 + 2 | 10 + 2 | 1 + 1 | 66 + 0 |
+| g | 869 | 72 + 1 | 11 + 28 | 25 + 6 | 25 + 6 | 16 + 6 | 17 + 6 | 3 + 7 | 24 + 7 | 25 + 4 | 25 + 4 | 5 + 4 | 211 + 0 |
+| i | 1,968 | 149 + 4 | 28 + 65 | 66 + 15 | 67 + 16 | 44 + 16 | 45 + 16 | 6 + 17 | 60 + 7 | 65 + 4 | 65 + 4 | 5 + 5 | 571 + 1 |
+| l | 937 | 61 + 7 | 6 + 59 | 25 + 17 | 25 + 19 | 15 + 19 | 15 + 19 | 1 + 20 | 21 + 8 | 22 + 7 | 22 + 7 | 2 + 7 | 221 + 1 |
+| none | 846 | 0 + 0 | 0 + 16 | 0 + 0 | 0 + 0 | 0 + 0 | 0 + 0 | 0 + 0 | 0 + 0 | 0 + 0 | 0 + 0 | 0 + 0 | 0 + 0 |
+| p | 235 | 16 + 0 | 2 + 22 | 4 + 11 | 4 + 11 | 3 + 11 | 3 + 11 | 1 + 11 | 4 + 4 | 6 + 2 | 6 + 2 | 1 + 2 | 67 + 1 |
+| q | 752 | 54 + 7 | 6 + 22 | 25 + 2 | 25 + 6 | 19 + 6 | 19 + 6 | 3 + 6 | 19 + 4 | 20 + 3 | 20 + 3 | 2 + 3 | 260 + 5 |
+| r | 762 | 42 + 1 | 13 + 17 | 18 + 4 | 19 + 4 | 15 + 4 | 15 + 4 | 9 + 4 | 15 + 5 | 19 + 2 | 19 + 2 | 10 + 1 | 297 + 0 |
+| s | 1,752 | 214 + 2 | 23 + 42 | 45 + 6 | 47 + 7 | 32 + 7 | 33 + 7 | 10 + 7 | 42 + 4 | 43 + 3 | 43 + 3 | 7 + 3 | 709 + 2 |
+| x | 1,727 | 101 + 5 | 23 + 48 | 45 + 9 | 48 + 9 | 33 + 9 | 35 + 9 | 8 + 9 | 47 + 3 | 50 + 1 | 50 + 1 | 9 + 2 | 445 + 1 |
+
+The letters: `s` a link under 64 KiB/s, `l` headers later than 5 s, `p` under
+4 KiB/s for each request, `c` 503 above a number of requests at once, `b` 500
+above it, `r` a limit on requests a second, `x` failures by chance, `q` one
+request at a time, `g` a link with gaps, `d` a dead host, `i` groups of reads
+interleaved, "none" none of these.
+
+Every rule was tuned at most once, and before these workloads were drawn; the
+variant \* was found on others, by asking what the losses had in common:
+servers that answer 500 above a number of requests (letter `b`), which no
+other rule comes down for.
+
+Changing one constant at a time, on 3,000 other drawn workloads: the 1.1
+shares to 1.0 or 1.4, the 5 s to 2.5 or 10 s, the quarter of starved bodies to
+a half or an eighth, the one in twenty to one in ten or in fifty, the three
+intervals of G'w to 2 or 5 and its window to one or three times the headers
+moved "lost more" by 1 to 3 of 60 or 84, and the 99 % time of G'w between 8.7
+and 12.3. The one that matters is how late headers may come for H's proof:
+with a third of their timeout instead of half, 29 workloads do not end instead
+of 24; with four fifths, 15.
 
 ### What embarrasses each rule
 
-- **A**: a slow link whose rate varies: most or all reads fail. One wave of
-  503 answers: the limit stays at 1.
-- **E**: many small reads, headers later than an interval, a batch handed
-  over late in an interval: 40 to 60 times the best time.
-- **F and G**: headers at 1.5 s or later: a raise is judged before anything it
-  started can have answered, taken back, and followed by a pause (234 s
-  against 48 s, measured). F' and G' judge later, and are little faster at 1.5
-  s, since the bytes of an interval still go up and down with the answers. A
-  link that stops for 1.5 s every 10 s: the limit falls to 1 at each stop and
-  the probes climb back slowly (345 s, and 537 s with F', against 45 s with H,
-  measured). One stalled body holds them at 1 until it times out. On a link of
-  1.5 KiB/s all four lose 4 of 20 reads.
-- **N**: a server that takes one request at a time, or a slow link whose
-  headers come late: the limit is at 64 before the first signs come, and half
-  of the reads or more fail.
-- **K and 64**: any slow link: most reads fail. 64 also loses reads to every
-  server that refuses above fewer.
-- **16**: links under some 20 KiB/s, and servers that refuse above fewer than
-  16; and it is 2 to 4 times slower than need be where latency rules.
-- **H**: a server that gives each request less than its share, however many
-  there are: at 1.5 KiB/s each, the limit falls to 1 and stays (2.6 × 10⁴ s
-  against 530 s). E, F and G fall too, to a lesser degree, A does not. Headers
-  at 20 s are no proof, so the limit stays at 8: 1,504 s against 200 s. Eight
-  stalled bodies at the start of a run hold every place until they time out,
-  as for every rule but those that grow whatever happens (51 s against 31 s,
-  measured). A link that stops half of the time: 330 s against 81 s for A. A
-  dead host whose reads come first: 339 and 427 s in two runs, against 230 and
-  266 s with F'. 20 tiles of a slow host among small reads of a fast one: 306
-  s and 18 attempts cut, against 248 s and none with F' (measured). It loses a
-  read or more that another rule kept in 3 of the 6,000 drawn workloads.
+- **A**: a slow link whose rate varies: most or all reads fail. A wave of
+  refusals: the limit stays at 1.
+- **H**: failures now and then, whatever the load: each one sets a ceiling
+  under the last. At 3 in 1000 134 to 1,192 s by which requests are refused,
+  and at 1 in 100 660 to 1,343 s, against 35 and 28 s at a fixed 64
+  (measured).
+- **H, H-4 and H-4w**: small and large reads sharing a slow link, or a slow
+  host beside a fast one: the small ones count 1.5 each, the limit grows to 46
+  before the tiles are seen to starve, and tiles are cut (19 attempts of 40
+  tiles with H and H-4, 16 with H-4w, none with G' and G'w, measured). The
+  tuning of H-4w was meant to mend this and does so in the simulation, not on
+  the real scheduler.
+- **H and H-4**: a server that answers 500 above 20 requests: at 27 in flight
+  nearly every request fails, and 1,308 to 1,319 of 1,500 reads are lost
+  (measured).
+- **H-4w**: a server whose headers take longer than 15 s is no proof, so the
+  limit stays at 8 (1,504 s against 200 s at 20 s). A server that gives each
+  request less than a share, however many there are: the limit falls to 1 (2.6
+  × 10⁴ s against 530 s at 1.5 KiB/s each). Eight stalled bodies first hold
+  every place until they time out.
+- **G'**: links that stop for 1.5 s now and then (12 times slower), and
+  headers later than an interval (4 times).
+- **G'w**: those two are mended (51 s against 540 s, 64 s against 215 s,
+  measured). What stays: one stalled body holds the limit at 1 until it times
+  out; the limit climbs more slowly, one raise in two intervals; a link of 4
+  to 16 KiB/s gets a few more bodies cut at the start, since starvation takes
+  three intervals to show; on 1.5 KiB/s, 1 read of 20 is lost.
+- **Every rule without + or \***: 1 % of refusals by chance makes a run 4 to 6
+  times slower than a fixed 64.
+- **Every rule without \***: a server that breaks with 500 above a few
+  requests.
+- **64**: any slow link, and every server that refuses above fewer.
 
-Each part of H is there for a workload: without the proof, a slow link with
-late headers fails 99 of 100 reads; with a proof that does not look at how
-late the headers came, a server that takes one request at a time cuts 106
-attempts in 200 reads instead of none; with the rate over one interval instead
-of 5 s, the link that stops takes 88 s instead of 46 s; without the memory,
-a server that refuses above 8 long requests is refused 54 times instead of 10
-(measured), and takes 78 s instead of 49 s.
+### What the variants cost
+
+Simulated, on servers that refuse above a number of requests at once or a
+second. The variant lets the limit stay a little above what the server takes,
+and more requests are refused: up to three and a half times as many with H-4w,
+twice with G'w, at 5,000 small reads against a limit of 50 a second. No read
+is lost to it, and the time changes little either way. The gain is above: with
+3 refusals in 1,000 by chance, 39 to 42 s instead of 95 to 225 s (measured).
+
+| Workload | H-4w | H-4w+ | G'w | G'w+ |
+|---|---|---|---|---|
+| 503 above 20, 3000 of 10 KB | 22.4, 20 × 503 | 21.6, 85 × 503 | 21.0, 20 × 503 | 20.2, 85 × 503 |
+| 503 above 1, 1000 of 10 KB | 100, 63 × 503 | 100, 79 × 503 | 100, 63 × 503 | 100, 79 × 503 |
+| 503 above 2, 1000 of 10 KB | 81.9, 37 × 503 | 79.6, 60 × 503 | 76.1, 35 × 503 | 74.2, 54 × 503 |
+| 503 above 4, 1000 of 10 KB | 39.1, 10 × 503 | 37.3, 32 × 503 | 37.6, 10 × 503 | 36.4, 28 × 503 |
+| 503 above 6, 1000 of 10 KB | 23.3, 11 × 503 | 23.0, 29 × 503 | 22.6, 8 × 503 | 22.5, 20 × 503 |
+| 503 above 2, headers 0.28 s, 600 tiles | 346, 159 × 503 | 346, 159 × 503 | 298, 52 × 503 | 298, 52 × 503 |
+| 503 above 8, headers 0.28 s, 600 tiles | 84.3, 39 × 503 | 84.3, 61 × 503 | 80.3, 19 × 503 | 80.5, 59 × 503 |
+| 503 above 20, headers 0.28 s, 600 tiles | 29.5, 69 × 503 | 29.5, 75 × 503 | 27.6, 32 × 503 | 27.6, 39 × 503 |
+| 503 above 2, headers 0.28 s, 60 of 8 MiB | 367, 48 × 503 | 367, 48 × 503 | 472, 66 × 503 | 472, 66 × 503 |
+| 503 above 8, headers 0.28 s, 60 of 8 MiB | 86.4, 28 × 503 | 86.4, 28 × 503 | 114, 15 × 503 | 114, 15 × 503 |
+| 503 above 2, headers 3 s, 200 of 375 B | 523, 103 × 503 | 523, 103 × 503 | 458, 85 × 503 | 458, 85 × 503 |
+| 503 above 5 requests a second, 1000 of 375 B | 198, 11 failed, 1,036 × 503 | 198, 11 failed, 1,036 × 503 | 198, 11 failed, 1,036 × 503 | 198, 11 failed, 1,036 × 503 |
+| 503 above 50 requests a second, 1000 of 375 B | 26.0, 50 × 503 | 26.0, 60 × 503 | 26.0, 50 × 503 | 26.0, 60 × 503 |
+| 503 above 10, 3000 tiles | 308, 285 × 503 | 354, 338 × 503 | 294, 136 × 503 | 294, 203 × 503 |
+| 503 above 50 requests a second, 5000 of 375 B | 131, 121 × 503 | 174, 413 × 503 | 147, 152 × 503 | 136, 293 × 503 |
 
 ### What each would cost to build
 
-Estimates, from the test code that exists. All but N need the arrival of the
-headers of each request (F, F') or that and the bytes of each body (G, G', N,
-H), which the client already sees: some 60 lines in the scheduler and one more
-call of its observer. The rule itself: F or G some 40 lines more than E, F' or
-G' 20 more; N some 30 fewer than E; H about as long as E, its probe, threshold
-and pause gone, the proof, the sum and the memory (some 25 lines) in their
-place.
+Estimates, from the test code that exists. Every candidate needs from the
+client when the headers of the object arrive, which is not at a redirect on
+the way to it nor at an error page, and the bytes of each body: some 60 lines
+in the scheduler and one more call of its observer. The observer of the
+product has no such call today, so the early start that the review found was
+in the test code only; the second stage has to place the call where the
+comparison now has it.
+
+- **G'**: some 60 lines more than E's rule. **G'w**: 40 more.
+- **H-4**: about as long as E's rule, whose probe, threshold and pause it
+  replaces. **H-4w**: 20 more. **H**: the memory, 25 more.
+- **+ and \***: some 40 lines beside any rule, and a new sentence of IO-6: a
+  single failure no longer halves the limit, and with * 500, 502 and 504
+  count.
+
+### Between H-4w\* and G'w\*
+
+The tables single out the variant \*, not the rule under it. Both lose the
+fewest reads of the drawn workloads, and neither sticks low on any workload
+that the reviews found.
+
+- **For H-4w\***: it starts faster. 600 tiles take 9.1 s against 11.7 s, 2,000
+  small reads with headers at 1.5 s 54.5 s against 64.0 s, 3,000 file headers
+  at 1.5 s 82 s against 91 s; one stalled body does not hold the others back
+  (31 s against 56 s); and on five of the twelve drawn workloads measured it
+  took 0.55 to 0.75 of the time.
+- **For G'w\***: it opens fewer connections (12 in flight on average over the
+  drawn workloads, against 16), is refused less, ends more of the slowest
+  workloads (13 not ended against 36, most of them for headers later than 15
+  s), and does not cut bodies where small reads or a fast host share the run
+  with a slow link: no cut against 16 to 18, 507 s against 561 s and 248 s
+  against 308 s.
+
+The author recommends H-4w\*, by a small margin: its start is faster in every
+run, while what it does worse needs a link of some tens of KiB/s, on which a
+body cut costs a retry and no read is lost; and it is the smaller rule to
+build. G'w\* is the choice where fewer connections and refusals matter more
+than those seconds. The reviewer, before this round, ranked H-4 first and G'
+second, on the same grounds; it has not seen the tuned rules nor the variants.
 
 ### What is not known
 
 - Everything here is a model of a link: in the simulation and on the loopback
   interface alike, no round trips, no window that opens slowly, no loss, no
-  other traffic, no TLS. Links shared unevenly were only simulated.
-- How a real server throttles (S3 refuses by the rate of requests, others by
-  connections), and whether 64 requests in flight are welcome.
-- The constants of H were set on these workloads. On the drawn ones they
-  matter little: with a proof at 1.0 or 1.4 shares instead of 1.1, the rate over
-  2.5 or 10 s instead of 5 s, or a memory of 30 or 120 s instead of 60 s, 2 to 9
-  workloads lost more reads (9 with 30 s of memory) and the times moved by
-  under 3 % at each of the quantiles above.
-- The time of runs whose link carries megabytes a second rests on this machine
-  too; those where the server's delays rule do not.
+  other traffic, no TLS. Links shared unevenly were only simulated. The
+  reviewer's own model, which has round trips and connections that open slowly
+  but no server that answers 500 in its drawn workloads, was run with the
+  rules of this round: over 3,000 of them no rule but A and 64 lost a read
+  that another kept, and 9 in 10 of the times were under 1.9 times the best
+  with H-4w\*, 2.5 with G'w\*, 2.0 with H-4 and 2.6 with G'.
+- How a real server throttles. S3 answers 503 and asks a client to slow down;
+  whether 5 % of refusals let pass is within what it accepts is not known, nor
+  whether 64 requests in flight are welcome.
