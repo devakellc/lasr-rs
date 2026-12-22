@@ -42,7 +42,8 @@ n intervals, both ends included. Numbers read back exactly.
 
 defects.txt says what lasR does with indexes that are damaged or do not fit
 their file, made here from that of Topography.las: the outcome of a
-`summarise` of a rectangle that holds 1,522 points; and, for four odd indexes
+`summarise` of a rectangle that holds 1,522 points; what it reads of two files
+of different scales, with and without an index; and, for four odd indexes
 of Example.las, the intervals LASlib selects.
 """
 
@@ -321,6 +322,8 @@ def defects(exe: Path, tmp: Path) -> bytes:
             outcome = f"{find(r, 'npoints')} points"
         lines.append(f"{name}: {outcome}")
 
+    lines += scales(tmp)
+
     # Four odd indexes, of which only the intervals are asked.
     example = ROOT / "tests/data/lasr/Example.las"
     head = example.with_suffix(".lax").read_bytes()
@@ -347,6 +350,47 @@ def defects(exe: Path, tmp: Path) -> bytes:
     return ("# What lasR does with .lax files that are damaged or do not fit their file.\n"
             "# Written by tools/reference/lax.py, which describes them. Do not edit.\n"
             + "\n".join(lines) + "\n").encode()
+
+
+def scales(tmp: Path) -> list:
+    """What lasR reads in a rectangle from two files of scales 0.25 and 0.01,
+    whose points it converts to the scale of the first: the second has a
+    point at x = 2.15, which becomes 2.25, on the west edge of the rectangle,
+    and which its index puts in a cell that ends at 2.2."""
+    def las(path: Path, scale: float, points: list) -> None:
+        xs, ys = [p[0] for p in points], [p[1] for p in points]
+        h = bytearray(227)
+        h[0:4], h[24:26] = b"LASF", b"\x01\x02"
+        struct.pack_into("<HII", h, 94, 227, 227, 0)
+        struct.pack_into("<BHI", h, 104, 0, 20, len(points))
+        struct.pack_into("<3d", h, 131, scale, scale, scale)
+        struct.pack_into("<4d", h, 179, max(xs), min(xs), max(ys), min(ys))
+        path.write_bytes(bytes(h) + b"".join(
+            struct.pack("<3iH4BH", round(x / scale), round(y / scale), 0, 0,
+                        0x11, 1, 0, 0, 0) for x, y in points))
+
+    work = tmp / "scales"
+    work.mkdir()
+    coarse, fine = work / "coarse.las", work / "fine.las"
+    las(coarse, 0.25, [(2.5, 1), (3, 1)])
+    # The points of the first and the last cell are more than 1,000 records
+    # apart, so that their intervals are not joined.
+    las(fine, 0.01, [(2.15, 1), *[(1, 3)] * 1500, (2.5, 1)])
+    head = (b"LASX" + bytes(4) + b"LASS" + bytes(4) + b"LASQ" + bytes(4)
+            + struct.pack("<3I4f", 1, 0, 0, 0.2, 4.2, 0, 4))
+    lines = []
+    for name, lax in [
+            ("without index", None),
+            ("with one", index(head, [[1, 1, [(0, 0)]], [2, 1, [(1501, 1501)]],
+                                      [3, 1500, [(1, 1500)]]]))]:
+        if lax:
+            fine.with_suffix(".lax").write_bytes(lax)
+        r = lasr(work, [coarse, fine], [
+            reader(2.25, 0.5, 3.0, 1.5),
+            {"algoname": "summarise", "iwbin": 50.0, "zwbin": 2.0}])
+        lines.append("a point that rounding to the scale of another file carries "
+                     f"into the rectangle, {name}: {find(r, 'npoints')} points")
+    return lines
 
 
 def find(value, key: str):

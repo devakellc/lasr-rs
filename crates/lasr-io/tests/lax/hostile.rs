@@ -315,12 +315,12 @@ fn an_index_of_the_same_points_in_another_order() {
     let read = |stored: &[(i32, i32)]| {
         let file = open(las(stored, [0.0, 0.0], bounds));
         index.check(file.point_count(), bounds).unwrap();
-        let candidates = index.candidates(&region);
         let selected = file.select(&Selection::of(["Intensity"]));
-        candidates
-            .intervals()
+        let candidates = file.candidates(&index, &region, &selected);
+        file.candidate_reads(&candidates, &selected)
+            .unwrap()
             .iter()
-            .map(|r| file.read_candidates(r.clone(), &candidates, &selected))
+            .map(|r| file.read_candidates(r, &candidates, &selected))
             .collect::<Result<Vec<_>, Error>>()
     };
     assert!(read(&rows).is_ok());
@@ -351,7 +351,8 @@ fn an_index_of_the_same_points_in_another_order() {
         };
         assert_eq!(*r, 4040..5960);
         let selected = file.select(&Selection::of(["Intensity"]));
-        file.read_candidates(r.clone(), &candidates, &selected)
+        let cloud = file.read(r.clone(), &selected).unwrap();
+        file.check_candidates(std::slice::from_ref(r), &cloud, &candidates)
     };
     for (near, far) in [(-1, -2), (10, 11)] {
         assert!(read(&moved(near, near)).is_ok(), "{near}");
@@ -367,7 +368,9 @@ fn an_index_of_the_same_points_in_another_order() {
     let selected = file.select(&Selection::all());
     let last = r.end - 1;
     for part in [r.start..r.start + 1, last..r.end] {
-        assert!(file.read_candidates(part, &candidates, &selected).is_err());
+        let cloud = file.read(part.clone(), &selected).unwrap();
+        let part = std::slice::from_ref(&part);
+        assert!(file.check_candidates(part, &cloud, &candidates).is_err());
     }
 }
 
