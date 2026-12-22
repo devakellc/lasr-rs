@@ -274,9 +274,16 @@ fn a_page_that_cannot_be_read_fails_the_query() {
     let asked = remote.counts().metadata.requests;
     assert_eq!(file.list_but_missing(&Query::default()).unwrap().0, nodes);
     assert_eq!(remote.counts().metadata.requests, asked);
-    // Who does not is given the whole hierarchy.
-    assert_eq!(file.list(&Query::default()).unwrap().len(), 149);
-    assert_eq!(file.missing().1, 0);
+    // Who does not is refused, and the report stays: other queries were
+    // answered without those pages (IO-36).
+    for query in [Query::default(), west] {
+        let e = file.list(&query).unwrap_err().to_string();
+        assert!(e.contains("the page of the node 1-1-0-0"), "{e}");
+        assert!(e.contains("answered without it"), "{e}");
+    }
+    assert_eq!(file.missing().0.len(), 2);
+    assert_eq!(file.list_but_missing(&Query::default()).unwrap().0, nodes);
+    assert_eq!(remote.counts().metadata.requests, asked);
 
     let other = Remote::serve(&made("pages"), false);
     let fresh = other.open();

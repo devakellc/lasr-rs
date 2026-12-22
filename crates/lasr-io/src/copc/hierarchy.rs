@@ -37,9 +37,10 @@ pub(crate) const ENTRY: usize = 32;
 
 /// The most bytes of the pages of a file, which are all read, each whole:
 /// 8,388,608 entries, a file of 80 thousand million points at 10,000 a node.
-/// More is a size that lies, over a file with holes or behind a server that
-/// sends what it is asked for, and asking for its memory could end the
-/// process.
+/// More is most likely a size that lies, over a file with holes or behind a
+/// server that sends what it is asked for, and asking for its memory could end
+/// the process. A sound hierarchy of that size takes about 1.2 GB at its peak
+/// when it is loaded (D87).
 const MAX_HIERARCHY: u64 = 256 << 20;
 
 /// The deepest node a key can name: X, Y and Z are 32-bit integers with a
@@ -160,6 +161,8 @@ pub(super) struct Limits {
 pub(super) struct Fault {
     pub(super) at: u64,
     pub(super) reason: String,
+    /// Whether it is no damage, but more pages than are read.
+    pub(super) too_large: bool,
 }
 
 /// Bytes of the file that a node or a page takes.
@@ -187,6 +190,8 @@ pub(super) struct Tree {
     points: u64,
     /// The bytes of the pages.
     paged: u64,
+    /// Whether these passed [`MAX_HIERARCHY`].
+    too_large: bool,
     /// The first fault found: the hierarchy cannot be used from then on.
     fault: Option<Fault>,
 }
@@ -202,6 +207,7 @@ impl Tree {
             pending: BTreeMap::new(),
             points: 0,
             paged: 0,
+            too_large: false,
             fault: None,
         };
         if root.is_empty() {
@@ -211,6 +217,7 @@ impl Tree {
             tree.fault = Some(Fault {
                 at: root.start,
                 reason,
+                too_large: tree.too_large,
             });
         }
         tree
@@ -263,6 +270,7 @@ impl Tree {
                     "the file ends within the page of the node {key} of its COPC hierarchy, of \
                      {wanted} bytes"
                 ),
+                too_large: false,
             });
             return;
         }
@@ -271,6 +279,7 @@ impl Tree {
                 self.fault = Some(Fault {
                     at: range.start + (i * ENTRY) as u64,
                     reason,
+                    too_large: self.too_large,
                 });
                 return;
             }
@@ -351,20 +360,24 @@ impl Tree {
                  whole number of entries of {ENTRY}"
             ));
         }
-        self.paged = self.paged.saturating_add(size);
-        if self.paged > MAX_HIERARCHY {
-            return Err(format!(
-                "the pages of its COPC hierarchy take {} bytes up to that of the node {key}, \
-                 more than the {MAX_HIERARCHY} that are read",
-                self.paged
-            ));
-        }
         if !self.pages.insert(key) {
             return Err(format!(
                 "its COPC hierarchy points to two pages of the node {key}"
             ));
         }
         self.claim(key, bytes.clone(), 0)?;
+        // After the end of the file, which shows a size that lies.
+        self.paged = self.paged.saturating_add(size);
+        if self.paged > MAX_HIERARCHY {
+            self.too_large = true;
+            return Err(format!(
+                "its COPC hierarchy is too large: its pages take {} bytes up to that of the \
+                 node {key}, and at most {MAX_HIERARCHY} are read, those of {} nodes; the file \
+                 may be sound",
+                self.paged,
+                MAX_HIERARCHY / ENTRY as u64
+            ));
+        }
         self.pending.insert(key, bytes);
         Ok(())
     }
@@ -428,6 +441,7 @@ impl Tree {
                     "the nodes of its COPC hierarchy hold {} points, and its header counts {}",
                     self.points, self.limits.points
                 ),
+                too_large: false,
             });
         }
     }
@@ -484,6 +498,11 @@ impl Index {
     fn new(mut entries: Vec<Entry>) -> Self {
         entries.sort_by_cached_key(|e| (e.key.place(), e.key.depth));
         Self { entries }
+    }
+
+    /// The number of nodes.
+    pub(super) fn len(&self) -> usize {
+        self.entries.len()
     }
 
     /// The nodes at or above the depth `limit` for which `touched` holds, in
@@ -719,8 +738,13 @@ mod tests {
         assert_eq!(root(MAX_HIERARCHY).fault(), None);
         let tree = root(MAX_HIERARCHY + 32);
         let reason = &tree.fault().unwrap().reason;
-        assert!(reason.contains("more than the 268435456"), "{reason}");
+        assert!(reason.contains("at most 268435456 are read"), "{reason}");
+        assert!(tree.fault().unwrap().too_large);
         assert_eq!(tree.pending().count(), 0, "a page that would be read");
+        // One that the file cannot hold is a size that lies.
+        let beyond = Tree::new(10_000..(1 << 40) + 10_016, limits);
+        let fault = beyond.fault().unwrap();
+        assert!(!fault.too_large, "{}", fault.reason);
         // The root page and two more, together.
         let half = MAX_HIERARCHY / 2;
         for (size, refused) in [(half - 64, false), (half - 32, true)] {

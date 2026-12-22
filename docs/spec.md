@@ -127,6 +127,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D84 | A damaged COPC hierarchy | On a local file a warning, and the file is read as plain LAZ, as lasR does; on a remote file an error that names the damage, so that nobody downloads a whole file unasked. Built with the planner (P2a-3); the reader reports the damage as an error of its own kind (IO-34, V115). The owner was told that lasR warns, drops the hierarchy and reads the file whole, which gives the right points, and that a bad LAX index is ignored with a warning. Answers OQ-59 with option (c) | User, 2026-12-22 |
 | D85 | The cubes of COPC nodes when nodes are chosen | Each is widened by one coordinate step of the file (IO-34, V114). The owner was told that PDAL assigns a point to its node before it rounds the coordinates; that without the step lasR and PDAL both return 371 of 439 points in one rectangle of a file that PDAL wrote; and that in 9,000 test queries the widening caused no harm. That the step into which the points are read counts as well (DM-23) corrects a defect | User, 2026-12-22 |
 | D86 | Points of a COPC node outside its cube | A query of a region that left nodes out is an error, since it may have missed points; a read of the whole file, or a query that left nothing out, gives a warning (IO-34, V116). The owner was told that on a file with two nodes swapped lasR and PDAL return 40 of 47 points in silence, and that a read of the whole file loses nothing | User, 2026-12-22 |
+| D87 | The largest COPC hierarchy that is read | 256 MiB of pages, without a setting for now (IO-34). The owner was told that this is 8.4 million nodes, roughly 84 billion points; that at that size the first query takes about 8 s and about 1.2 GB of memory, where a million nodes take half a second; and that a larger file gets an error that says it is too large, a local one then being read whole as plain LAZ and a remote one refused, as for a damaged hierarchy (D84). The other options were 64 MiB, and 256 MiB with a setting | User, 2026-12-22 |
 
 ## 2. Terms
 
@@ -1453,23 +1454,32 @@ proxy; and URLs with their query string at the trace level of its logs
   of the file (V115): the planner then reads a local file as the LAZ file it
   is, every point tested, with a warning, and refuses a depth limit on it, as
   lasR does; a remote file is an error that names the damage, so that nobody
-  downloads a whole file unasked (D84). A point decoded outside the cube of its
-  node, as taken above, shows that the hierarchy does not say where the points
-  are: it is an error of the same kind when the query left out nodes by their
-  cubes, since it may have missed points, and a warning when it left none out,
-  with a region or without (V116, D86).
+  downloads a whole file unasked (D84). A hierarchy whose pages take more than
+  the 256 MiB may be sound: it is an error that says it is too large, of
+  another kind, and the file is treated in the same way (D87). At that size
+  loading it took 7.9 s and about 1.2 GB beside the file at its peak (one run
+  in the review, an optimised build with debug checks), and of a remote file
+  the raw pages are also kept for the run (IO-11). A point decoded outside the
+  cube of its node, as taken above, shows that the hierarchy does not say where
+  the points are: it is an error of the same kind when the query left out nodes
+  by their cubes, since it may have missed points, and a warning when it left
+  none out, with a region or without (V116, D86).
 
   What these checks cannot see is a cube in the info record that is not the
   cube of the nodes. It makes a query miss the points of the nodes that it
   leaves out, and it shows only when a node that is decoded holds points
-  outside its cube, or by a warning when the box of the header reaches beyond
-  the cube by more than a stored step along X or Y. That box is no error, since
-  it may be the one that is wrong, and since the points of a writer whose cube
-  was too small are found, being in the nearest nodes. Of 2,000 small
-  rectangles on the file of five depths, 265 were short in silence with the
-  cube moved by 5 m, 116 with its half size 4 m less, and 148 with it 32 m
-  more; lasR and PDAL miss them too. Nor can points two steps and more outside
-  their node be seen by a query that does not decode it.
+  outside its cube, or by a warning: when the box of the header reaches beyond
+  the cube by more than a stored step along X or Y, or when a node, which holds
+  points, lies beside that box and on no side of the root cube, where it could
+  hold points beyond the cube. Neither is an error, since the box may be the
+  one that is wrong, and since the points of a writer whose cube was too small
+  are found, being in the nearest nodes. Of 2,000 small rectangles on the file
+  of five depths, 265 were short in silence with the cube moved by 5 m, 116
+  with its half size 4 m less, and 148 with it 32 m more; lasR and PDAL miss
+  them too. A warning tells of the first (10 nodes of 149 lie beside the box)
+  and the last (82), and none of a move by 1 m, for which 50 rectangles were
+  short. Nor can points two steps and more outside their node be seen by a
+  query that does not decode it.
 - **IO-35.** The depth limit comes from the reader option `-depth N` (lasR).
   With no limit all depths are read. The nodes at the limit are read, those of
   hierarchy pages reached through −1 included, COPC's and EPT's (lasR skips
@@ -1484,11 +1494,12 @@ proxy; and URLs with their query string at the trace level of its logs
   a missing unit of IO-17, and the nodes below its node are left out. That is
   settled when the hierarchy is loaded, for the whole run: each page is asked
   for once, with its retries, and one that could be read later stays missing,
-  so that every chunk is answered from the same nodes. Pages that one request
-  was to bring are missing together. Every check of IO-34 is made but the last:
-  the points cannot be added up to those of the header, so that a node which a
-  page that was read leaves out cannot be told from those of the missing pages.
-  The report gives the pages with their keys, and the number of points of the
+  so that every chunk is answered from the same nodes. A query that allows no
+  missing page is then an error on that file. Pages that one request was to
+  bring are missing together. Every check of IO-34 is made but the last: the
+  points cannot be added up to those of the header, so that a node which a page
+  that was read leaves out cannot be told from those of the missing pages. The
+  report gives the pages with their keys, and the number of points of the
   header that no page read lists, which is theirs together. A node that cannot
   be fetched, or whose bytes do not decode to the points it counts, is a
   missing unit too, reported with its key and count. A fault of the hierarchy,
@@ -3813,3 +3824,12 @@ The first review of P1-7 (2026-12-22) and the owner's answers changed:
 - IO-36 says what a run that allows missing units does with pages, nodes and
   faults of the hierarchy (D84).
 - V117 no longer says that lasR always warns.
+
+The second review of P1-7 changed:
+
+- IO-36 holds whichever call comes next: a query that allows no missing page
+  used to load the hierarchy again, and the report of the missing pages was
+  lost.
+- IO-34 warns of nodes that lie beside the box of the header, which shows
+  wrong cubes that the box alone does not; says what a hierarchy of 256 MiB
+  costs; and tells one that is too large from one that is damaged (D87).

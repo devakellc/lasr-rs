@@ -293,6 +293,8 @@ struct Watched {
     memory: MemorySource,
     fails_at: Option<u64>,
     cancelled: bool,
+    /// The length it says it has, when not its own.
+    says: Option<u64>,
     reads: AtomicUsize,
 }
 
@@ -301,7 +303,7 @@ impl ByteSource for Watched {
         self.memory.location()
     }
     fn length(&self) -> Option<u64> {
-        self.memory.length()
+        self.says.or(self.memory.length())
     }
     fn read(&self, range: Range<u64>) -> Result<Vec<u8>, Error> {
         self.memory.read(range)
@@ -335,6 +337,7 @@ fn watched(data: Vec<u8>, fails_at: Option<u64>, cancelled: bool) -> (Arc<Watche
         memory: MemorySource::new(Location::Local("made.copc.laz".into()), data),
         fails_at,
         cancelled,
+        says: None,
         reads: AtomicUsize::new(0),
     });
     let file = CopcFile::open(Arc::clone(&source) as Arc<dyn ByteSource>).unwrap();
@@ -411,4 +414,37 @@ fn a_cancelled_run_has_no_missing_pages() {
     let e = file.list_but_missing(&Query::default()).unwrap_err();
     assert!(matches!(e, Error::Cancelled { .. }), "{e}");
     assert_eq!(file.missing().0.len(), 0);
+}
+
+/// A hierarchy of more bytes than are read, in a file that is as long as it
+/// says: an error that says it is too large, of a kind that is not that of
+/// damage (D87), before any of it is asked for.
+#[test]
+fn a_hierarchy_too_large_is_not_called_damaged() {
+    let mut data = bytes(&made("small"));
+    let at = 375 + 54 + 48;
+    data[at..at + 8].copy_from_slice(&((256u64 << 20) + 32).to_le_bytes());
+    let source = Arc::new(Watched {
+        memory: MemorySource::new(Location::Local("made.copc.laz".into()), data),
+        fails_at: None,
+        cancelled: false,
+        says: Some(1 << 40),
+        reads: AtomicUsize::new(0),
+    });
+    let file = CopcFile::open(Arc::clone(&source) as Arc<dyn ByteSource>).unwrap();
+    for _ in 0..2 {
+        for e in [
+            file.list(&down_to(0)).unwrap_err(),
+            file.list_but_missing(&west()).unwrap_err(),
+        ] {
+            assert!(matches!(e, Error::CopcTooLarge { .. }), "{e:?}");
+            let text = e.to_string();
+            assert!(text.contains("made.copc.laz"), "{text}");
+            assert!(
+                text.contains("too large") && text.contains("may be sound"),
+                "{text}"
+            );
+        }
+    }
+    assert_eq!(source.reads.load(Ordering::SeqCst), 0);
 }

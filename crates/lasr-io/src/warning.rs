@@ -228,6 +228,15 @@ pub enum WarningKind {
         /// How far, as the bits of an `f64`.
         by: u64,
     },
+    /// Nodes of a COPC file whose cubes lie beside the box of the header, though
+    /// they hold points: the box or the cube of the octree is wrong. When it is
+    /// the cube, queries of a region lose points (IO-34).
+    NodesBesideBounds {
+        /// The nodes beside the box.
+        nodes: u64,
+        /// The nodes with points of the file.
+        of: u64,
+    },
     /// Nodes of a COPC file hold points outside their cubes. Every point asked
     /// for was read, since no node was left out for its place; a query that
     /// leaves some out is refused (IO-34).
@@ -345,6 +354,7 @@ impl WarningKind {
             Self::PointDataUncounted { .. } => "PointDataUncounted",
             Self::CoordinatesRounded { .. } => "CoordinatesRounded",
             Self::BoundsBeyondCube { .. } => "BoundsBeyondCube",
+            Self::NodesBesideBounds { .. } => "NodesBesideBounds",
             Self::PointsOutsideNodes { .. } => "PointsOutsideNodes",
             Self::Omitted { .. } => "Omitted",
             Self::NoPoints => "NoPoints",
@@ -622,6 +632,12 @@ impl fmt::Display for Warning {
                 "the box of its header reaches {} beyond the cube of its COPC hierarchy: when the \
                  cube is the one that is wrong, queries of a region of the file miss points",
                 f64::from_bits(*by)
+            ),
+            WarningKind::NodesBesideBounds { nodes, of } => write!(
+                f,
+                "{nodes} of the {of} nodes of its COPC hierarchy lie beside the box of its \
+                 header: when the cube of the hierarchy is the one that is wrong, queries of a \
+                 region of the file miss points"
             ),
             WarningKind::PointsOutsideNodes { points, nodes } => write!(
                 f,

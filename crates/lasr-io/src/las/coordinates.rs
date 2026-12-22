@@ -134,6 +134,33 @@ mod tests {
         }
     }
 
+    /// No conversion moves a coordinate by more than it says: offsets that
+    /// are taken for whole steps apart though they are not quite, and scales
+    /// that round.
+    #[test]
+    fn no_coordinate_moves_farther_than_said() {
+        // 0.0078 of a step beside a whole number of steps, near 9 x 10^12,
+        // where the tolerance is close to that.
+        let shifted = (s(1.0, 9e12), s(1.0, 9e12 + 7.0078125));
+        for (from, to) in [
+            shifted,
+            (s(0.01, 500_000.0), s(0.25, 500_000.1)),
+            (s(0.01, 5.0), s(-0.7, 3.3)),
+        ] {
+            let c = Conversion::new(from, to);
+            let mut most: f64 = 0.0;
+            for i in -500..500 {
+                let mut v = [i];
+                c.apply(&mut v).unwrap();
+                most = most.max((to.coordinate(v[0]) - from.coordinate(i)).abs());
+            }
+            assert!(most > 0.7 * c.most_moved(), "{c:?} moves by {most}");
+            assert!(most <= c.most_moved() + 1e-9, "{c:?} moves by {most}");
+        }
+        assert!(steps(Conversion::new(shifted.0, shifted.1)).is_some());
+        assert_eq!(Conversion::Same.most_moved(), 0.0);
+    }
+
     /// Offsets as decimals of real files, near eastings and northings of
     /// UTM in steps of a centimetre to a tenth of a millimetre: those a
     /// whole number of steps apart are a shift by that number, whatever

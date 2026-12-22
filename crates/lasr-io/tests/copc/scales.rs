@@ -129,6 +129,16 @@ fn nodes_are_read_into_the_scale_they_were_chosen_for() {
             .contains("selected for points read into another scale"),
         "{e}"
     );
+    // Coarser along one axis alone.
+    let [x, y, z] = file.las().schema().coordinates();
+    let wide = |s: Scaling| Scaling::new(0.25, s.offset()).unwrap();
+    for one in [[wide(x), y, z], [x, wide(y), z]] {
+        let one = file.las().select_scaled(&Selection::all(), one);
+        assert!(file.read(&nodes[0], &one).is_err());
+    }
+    // Z is no part of a region.
+    let deep = file.las().select_scaled(&Selection::all(), [x, y, wide(z)]);
+    assert!(file.read(&nodes[0], &deep).is_ok());
     let nodes = file.nodes(&query, &coarse).unwrap();
     assert!(file.read(&nodes[0], &own).is_ok());
     for node in file.nodes(&Query::default(), &own).unwrap() {
@@ -196,4 +206,70 @@ fn a_point_two_steps_from_its_node_is_seen() {
             Points::of(all.clouds.clone(), query.region).len()
         );
     }
+}
+
+/// Steps equal and offsets a whole number of them apart: the shift moves
+/// nothing, but the two offsets round one coordinate differently. A point at
+/// 99.99999999999977 in the file, west of the plane at 100, is at 100 once
+/// read, in a region that starts there. (Found in the review of the LAX
+/// reader, where the point was lost.)
+#[test]
+fn a_shift_that_rounds_over_a_plane_loses_no_point() {
+    // The header of `small`, whose records end at 683, and two nodes of one
+    // point each: the point raw, the count, and layers of nothing.
+    let mut data = bytes(&made("small"))[..691].to_vec();
+    let mut put = |at: usize, value: f64| data[at..at + 8].copy_from_slice(&value.to_le_bytes());
+    put(131, 0.01);
+    put(155, 1244.1);
+    // The largest and smallest X; the centre of the cube, and its half size.
+    put(179, 110.0);
+    put(187, 99.99);
+    put(375 + 54, 100.0);
+    put(375 + 54 + 24, 50.0);
+    let mut entries = Vec::new();
+    for (place, stored) in [(0, -114_410i32), (1, -113_410)] {
+        let start = data.len() as u64;
+        let mut point = [0u8; 30];
+        point[..4].copy_from_slice(&stored.to_le_bytes());
+        data.extend(point);
+        data.extend(1u32.to_le_bytes());
+        // Of X and Y, 8 bytes, and of the 8 other layers none.
+        data.extend(8u32.to_le_bytes());
+        data.extend([0; 4 * 8 + 8]);
+        for v in [1i32, place, 1, 1] {
+            entries.extend(v.to_le_bytes());
+        }
+        entries.extend(start.to_le_bytes());
+        entries.extend((data.len() as i32 - start as i32).to_le_bytes());
+        entries.extend(1i32.to_le_bytes());
+    }
+    let root = data.len() as u64;
+    data.extend(entries);
+    data[375 + 54 + 40..][..8].copy_from_slice(&root.to_le_bytes());
+    data[375 + 54 + 48..][..8].copy_from_slice(&64u64.to_le_bytes());
+    data[247..255].copy_from_slice(&2u64.to_le_bytes());
+
+    let file = open_bytes(data).unwrap();
+    let own = file.las().schema().coordinates();
+    let to = [Scaling::new(0.01, 15844.41).unwrap(), own[1], own[2]];
+    assert_eq!(own[0].coordinate(-114_410), 99.99999999999977);
+    let selected = file.las().select_scaled(&Selection::all(), to);
+    assert!(selected.warning().is_none(), "a shift");
+    // From the plane east, which needs the western node for its point; then
+    // everything, which leaves nothing out.
+    let east = within(rectangle([100.0, 2_999_000.0, 120.0, 3_001_000.0]));
+    for query in [east, Query::default()] {
+        let nodes = file.nodes(&query, &selected).unwrap();
+        assert_eq!(nodes.len(), 2);
+        let points = read(&file, &query, &selected);
+        assert_eq!(points.len(), 2);
+        assert_eq!(to[0].coordinate(points.clouds[0].x()[0]), 100.0);
+    }
+    assert!(file.warnings().is_empty(), "{:?}", file.warnings());
+    // And the other way, which leaves the eastern node out: read there it is
+    // on the plane, inside its node as `decode` sees it.
+    let west = within(rectangle([60.0, 2_999_000.0, 99.98, 3_001_000.0]));
+    let nodes = file.nodes(&west, &selected).unwrap();
+    assert_eq!(nodes.len(), 1);
+    assert!(file.read(&nodes[0], &selected).is_ok());
 }

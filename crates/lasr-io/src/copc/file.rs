@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use lasr_core::attribute::Scaling;
 use lasr_core::cloud::PointCloud;
+use lasr_core::grid::BoundingBox;
 
 use super::hierarchy::{Fault, Index, Limits, Node, Tree, VoxelKey};
 use super::info::{CopcInfo, beyond_cube};
@@ -46,6 +48,8 @@ struct Loaded {
     missing: Vec<Arc<MissingPage>>,
     /// The points of the header that no page read lists.
     unlisted: u64,
+    /// The nodes whose cubes lie beside the box of the header.
+    beside: u64,
 }
 
 /// What is known of the hierarchy of a file.
@@ -82,6 +86,19 @@ pub struct CopcFile {
 /// changed: each is changed in one step.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// [`CopcFile::slack`] along an axis, for points stored as `own` says, read as
+/// `read` says, which moves them by `moved` at most.
+fn slack(own: Scaling, read: Scaling, moved: f64) -> f64 {
+    // Of the coordinates as either scale and offset gives them, which an
+    // offset far from the points makes large.
+    let rounding = if moved == 0.0 {
+        0.0
+    } else {
+        8.0 * f64::EPSILON * (own.offset().abs() + read.offset().abs())
+    };
+    own.scale().abs() + moved + rounding
 }
 
 impl CopcFile {
@@ -163,7 +180,9 @@ impl CopcFile {
     /// # Errors
     ///
     /// A selection prepared for another file; a page that cannot be read,
-    /// after which the next call reads the hierarchy again;
+    /// after which the next call reads the hierarchy again, unless
+    /// [`nodes_but_missing`](Self::nodes_but_missing) was called for this file
+    /// and went on without it; [`Error::CopcTooLarge`];
     /// [`Error::CopcHierarchy`], for a hierarchy that contradicts itself or
     /// the file, or that does not hold the points the header counts, which
     /// every later call refuses too.
@@ -220,7 +239,7 @@ impl CopcFile {
         let touched = |key: VoxelKey| {
             query
                 .region
-                .is_none_or(|region| region.touches_closed(self.info.reach(key, slack)))
+                .is_none_or(|region| region.touches_node(self.info.reach(key, slack)))
         };
         let above = |key: VoxelKey| query.depth.is_none_or(|limit| key.depth <= limit);
         let (found, left_out) = loaded.index.select(query.depth, &touched);
@@ -247,15 +266,17 @@ impl CopcFile {
         (nodes, missing.cloned().collect())
     }
 
-    /// The hierarchy, loaded once. One that pages are missing from is loaded
-    /// again for a caller that does not allow it.
+    /// The hierarchy, loaded once. One that pages are missing from stays so
+    /// for the file (IO-36), and is an error for a caller that does not allow
+    /// it.
     fn load(&self, allow_missing: bool) -> Result<Arc<Loaded>, Error> {
         let known = || match &*lock(&self.hierarchy) {
-            Hierarchy::Known(loaded) if allow_missing || loaded.missing.is_empty() => {
-                Some(Ok(Arc::clone(loaded)))
-            }
+            Hierarchy::Known(loaded) => Some(match loaded.missing.first() {
+                Some(page) if !allow_missing => Err(self.gone_on_without(page)),
+                _ => Ok(Arc::clone(loaded)),
+            }),
             Hierarchy::Damaged(fault) => Some(Err(self.wrong(fault))),
-            _ => None,
+            Hierarchy::Unknown => None,
         };
         if let Some(known) = known() {
             return known;
@@ -272,13 +293,44 @@ impl CopcFile {
             return Err(error);
         }
         let (index, unlisted) = tree.into_index();
+        let beside = self.beside_the_box(&index);
         let loaded = Arc::new(Loaded {
             index,
             missing,
             unlisted,
+            beside,
         });
         *lock(&self.hierarchy) = Hierarchy::Known(Arc::clone(&loaded));
         Ok(loaded)
+    }
+
+    /// How many nodes cannot hold a point of the box of the header, by their
+    /// cubes: they hold points, so either the box or the cube is wrong. None
+    /// when the box is not one.
+    fn beside_the_box(&self, index: &Index) -> u64 {
+        let [xmin, ymin, _, xmax, ymax, _] = self.las.header().bounds();
+        let Ok(bounds) = BoundingBox::new(xmin, ymin, xmax, ymax) else {
+            return 0;
+        };
+        let own = self.las.schema().coordinates();
+        let step = [own[0].scale().abs(), own[1].scale().abs()];
+        let region = Region::Rectangle(bounds);
+        let touched = |key| region.touches_node(self.info.reach(key, step));
+        (index.len() - index.select(None, &touched).0.len()) as u64
+    }
+
+    /// The error of a query that allows no missing page, on a file whose
+    /// hierarchy was loaded without this one.
+    fn gone_on_without(&self, page: &MissingPage) -> Error {
+        Error::InvalidLas {
+            location: self.las.location().to_string(),
+            offset: Some(page.bytes.start),
+            reason: format!(
+                "the page of the node {} of its COPC hierarchy could not be read, and earlier \
+                 queries of the file were answered without it ({})",
+                page.key, page.error
+            ),
+        }
     }
 
     /// Reads the pages of the hierarchy, those of one depth at once, and the
@@ -345,24 +397,24 @@ impl CopcFile {
         let own = self.las.schema().coordinates();
         let read = selected.schema().coordinates();
         let moved = selected.most_moved();
-        [0, 1].map(|axis| {
-            // Of the coordinates as either scale and offset gives them, which
-            // an offset far from the points makes large.
-            let rounding = if moved[axis] == 0.0 {
-                0.0
-            } else {
-                8.0 * f64::EPSILON * (own[axis].offset().abs() + read[axis].offset().abs())
-            };
-            own[axis].scale().abs() + moved[axis] + rounding
-        })
+        [0, 1].map(|axis| slack(own[axis], read[axis], moved[axis]))
     }
 
     /// A fault of the hierarchy, as an error of a kind of its own: the planner
     /// reads a local file as the LAZ file it is, with a warning, refuses a
     /// remote one (D84), and skips neither (IO-17).
+    /// One too large to be read is treated the same way, and said not to be
+    /// damaged (D87).
     fn wrong(&self, fault: &Fault) -> Error {
+        let location = self.las.location().to_string();
+        if fault.too_large {
+            return Error::CopcTooLarge {
+                location,
+                reason: fault.reason.clone(),
+            };
+        }
         Error::CopcHierarchy {
-            location: self.las.location().to_string(),
+            location,
             offset: fault.at,
             reason: fault.reason.clone(),
         }
@@ -449,6 +501,7 @@ impl CopcFile {
                         cube[1],
                         cube[4]
                     ),
+                    too_large: false,
                 }));
             }
             let points = (first..cloud.len()).filter(outside).count() as u64;
@@ -468,7 +521,8 @@ impl CopcFile {
     }
 
     /// What the reader tolerated: the warnings of [`LasFile::warnings`], a
-    /// header whose box reaches beyond the root cube, and the points that
+    /// header whose box reaches beyond the root cube, nodes that lie beside
+    /// that box, once the hierarchy is loaded, and the points that
     /// nodes decoded so far hold outside their cubes.
     pub fn warnings(&self) -> Vec<Warning> {
         let mut warnings = self.las.warnings();
@@ -476,6 +530,17 @@ impl CopcFile {
             warnings.push(Warning {
                 location: self.las.location().clone(),
                 kind: WarningKind::BoundsBeyondCube { by: by.to_bits() },
+            });
+        }
+        if let Hierarchy::Known(loaded) = &*lock(&self.hierarchy)
+            && loaded.beside > 0
+        {
+            warnings.push(Warning {
+                location: self.las.location().clone(),
+                kind: WarningKind::NodesBesideBounds {
+                    nodes: loaded.beside,
+                    of: loaded.index.len() as u64,
+                },
             });
         }
         let misplaced = lock(&self.misplaced);
@@ -489,5 +554,64 @@ impl CopcFile {
             });
         }
         warnings
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An offset far from the points makes their coordinates coarse, and the
+    /// slack has room for it: the coordinates computed there are off by more
+    /// than the step and the half step alone.
+    #[test]
+    fn an_offset_far_away_adds_its_rounding() {
+        let own = Scaling::new(1e-6, 500_000.0).unwrap();
+        // Steps of a micrometre from 10^15, where an f64 has steps of 0.125.
+        let read = Scaling::new(1e-6, 1e15).unwrap();
+        assert_eq!(slack(own, own, 0.0), 1e-6);
+        let far = slack(own, read, 0.5e-6);
+        let off = (1..100)
+            .map(|i| {
+                let x = own.coordinate(i * 10_007);
+                let back = read.offset() + read.scale() * ((x - read.offset()) / read.scale());
+                (back - x).abs()
+            })
+            .fold(0.0, f64::max);
+        assert!(off > 1.5e-6 && far > off, "{far} for {off}");
+    }
+
+    /// A region that starts where the reach of a node ends selects it, and one
+    /// that starts just beyond does not: the test of a node has all its edges,
+    /// where that of a cell of a LAX index has two.
+    #[test]
+    fn a_node_has_its_east_and_north_edges() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/golden/copc/made/small.copc.laz"
+        );
+        let file = CopcFile::open(Arc::new(crate::LocalFile::open(path).unwrap())).unwrap();
+        let selected = file.las.select(&crate::las::Selection::all());
+        let node = VoxelKey {
+            depth: 1,
+            x: 0,
+            y: 0,
+            z: 1,
+        };
+        let [_, _, xmax, ymax] = file.info.reach(node, file.slack(&selected));
+        let far = 1e9;
+        for (x, y, touched) in [
+            (xmax, -far, true),
+            (xmax.next_up(), -far, false),
+            (-far, ymax, true),
+            (-far, ymax.next_up(), false),
+        ] {
+            let query = Query {
+                region: Some(Region::Rectangle(BoundingBox::new(x, y, far, far).unwrap())),
+                depth: Some(1),
+            };
+            let nodes = file.nodes(&query, &selected).unwrap();
+            assert_eq!(nodes.iter().any(|n| n.key == node), touched, "{x} {y}");
+        }
     }
 }

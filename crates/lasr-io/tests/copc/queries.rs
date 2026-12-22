@@ -334,9 +334,28 @@ fn a_cube_that_is_not_that_of_the_nodes_gives_a_warning() {
     assert_eq!(kinds(&moved(0, 16.02)), ["BoundsBeyondCube"]);
     assert_eq!(kinds(&moved(1, 5.0)), ["BoundsBeyondCube"]);
     assert_eq!(kinds(&moved(3, -20.0)), ["BoundsBeyondCube"]);
-    // This one is not seen by its box: the cube is wider than the points.
+    // These are not seen by the box, since the cube is wider than the points,
+    // but by the nodes beside it, once the hierarchy is loaded; a move by 1 m
+    // is seen by neither. Nodes on a side of the root cube do not count: they
+    // may hold points beyond it.
+    let listed = |field, by| {
+        let file = moved(field, by);
+        assert!(kinds(&file).is_empty());
+        file.list(&down_to(0)).unwrap();
+        let warnings = file.warnings();
+        match warnings.first().map(|w| &w.kind) {
+            Some(&WarningKind::NodesBesideBounds { nodes, of }) => {
+                assert_eq!((warnings.len(), of), (1, 149));
+                assert!(warnings[0].to_string().contains("beside the box"));
+                nodes
+            }
+            None => 0,
+            other => panic!("{other:?}"),
+        }
+    };
+    let beside = [(0, -5.0), (3, 32.0), (0, 0.0), (0, -1.0)].map(|(f, by)| listed(f, by));
+    assert_eq!(beside, [10, 82, 0, 0]);
     let file = moved(0, -5.0);
-    assert!(kinds(&file).is_empty());
     let region = rectangle([500_018.0, 4_400_000.0, 500_030.0, 4_400_032.0]);
     let nodes = file.list(&within(region)).unwrap();
     let selected = file.las().select(&Selection::all());
