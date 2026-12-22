@@ -20,7 +20,7 @@
     "ubuntu_snapshot": "20261201T000000Z",
     "platform": "linux/x86_64",
     "reference_sources": {
-      "Dockerfile": "73c5e3ad17c96ade004fc7b868ef3c7c7e92a3e5cafc54fc7d3c522af3637a70",
+      "Dockerfile": "6277d74aa4bb90ee07c4824689609922c41a3f5054377b78de05cccb43058a2e",
       "lasr_run.py": "20aba874e5d67411c44b4b53dc9868dd0ae3ed1b6b4b294b6e8e9a0e6638a98c",
       "versions.py": "1875c6a3aa91c00a19f91145fa4bc5081abb77fd60914394024aa4ad5e0fd949"
     }
@@ -236,9 +236,17 @@
       "size": 3175,
       "sha256": "94c323d82de87d267ad8ae5130af74599373d83789587c305771d5611e2e7839"
     },
+    "@TESTDATA@/synthetic/defects/counts_legacy_larger.laz": {
+      "size": 2728,
+      "sha256": "9c66ba1061fc727eb1abdf30ec9f05f8b641529a6ea8aed43710041dcdc85ef2"
+    },
     "@TESTDATA@/synthetic/defects/counts_legacy_smaller.las": {
       "size": 3175,
       "sha256": "8b309a0d7c15a39fd67f2a15ad983f0ac4a5e3b938897092b2fd89564c48785e"
+    },
+    "@TESTDATA@/synthetic/defects/counts_legacy_smaller.laz": {
+      "size": 2728,
+      "sha256": "8f6f2266762bfec23eb28358f8860f158cb89deb333f846e450c87e2a58049ff"
     },
     "@TESTDATA@/synthetic/defects/extrabytes_bad_record_length.las": {
       "size": 3481,
@@ -383,6 +391,14 @@
     "@TESTDATA@/synthetic/formats/las1.4_pdrf9.las": {
       "size": 6355,
       "sha256": "3e5bbe49b3249137a9b75783090445ccd798ed7e5dcd3aad3cbfd17b82704068"
+    },
+    "@TESTDATA@/synthetic/las15/pdrf6.las": {
+      "size": 91123,
+      "sha256": "e54f8f8c97b06a60480ab34dc081e5f734c83cac83c669966511e3357785012e"
+    },
+    "@TESTDATA@/synthetic/las15/pdrf6.laz": {
+      "size": 28748,
+      "sha256": "4fbfb7fce7561a9f34db0988c1f5eb666eedbb75e3b07cf1b2ebf6ad6817124a"
     },
     "@TESTDATA@/synthetic/pdrf6/dataset.copc.laz": {
       "size": 30630,
@@ -1566,6 +1582,16 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "defect_counts_legacy_larger_laz": {
+      "description": "summarise on the synthetic file defects/counts_legacy_larger.laz, the LAZ twin of defects/counts_legacy_larger.las in 10 chunks of 10 points.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "defect_counts_legacy_smaller": {
       "description": "summarise on the synthetic file defects/counts_legacy_smaller.las.",
       "handwritten": false,
@@ -1575,6 +1601,35 @@
             "V27"
           ],
           "touches": "the points counted, 60 in lasR, 100 in lasr-rs",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/nwithheld",
+            "/0/summary/nsynthetic",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density"
+          ]
+        }
+      ],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "defect_counts_legacy_smaller_laz": {
+      "description": "summarise on the synthetic file defects/counts_legacy_smaller.laz, the LAZ twin of defects/counts_legacy_smaller.las in 10 chunks of 10 points.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V27"
+          ],
+          "touches": "the points counted, 60 in lasR, 100 in lasr-rs, the count that the chunk table allows",
           "fields": [
             "/0/summary/npoints",
             "/0/summary/nsingle",
@@ -16453,6 +16508,26 @@
       "description": "summarise on the two edge tiles processed as independent files.",
       "handwritten": false,
       "deviations": [],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "summarise_las15": {
+      "description": "summarise on the LAS 1.5 files that LAStools made from the synthetic dataset of format 6 (las15/pdrf6.las and las15/pdrf6.laz), each file processed alone.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V20"
+          ],
+          "touches": "lasr-rs refuses both files with the message of IO-22",
+          "fields": [
+            "/0/summary"
+          ]
+        }
+      ],
       "files": [
         "result.json"
       ],
