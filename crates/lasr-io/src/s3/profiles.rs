@@ -61,6 +61,7 @@ impl Section {
     }
 
     /// The settings of this section, and those of `other` that it has not.
+    #[cfg(feature = "remote")]
     pub(super) fn over(&self, other: &Self) -> Self {
         let mut settings = other.settings.clone();
         settings.extend(self.settings.clone());
@@ -151,6 +152,8 @@ pub fn parse_shared_file(bytes: &[u8], file: SharedFile) -> Result<Sections, Par
     // The setting last read and its indentation: a line indented further
     // continues it.
     let mut last: Option<(String, usize)> = None;
+    // How the default profile of a config file is written, when it is there.
+    let mut default: Option<bool> = None;
 
     for (index, line) in bytes.split(|&b| b == b'\n').enumerate() {
         let error = |reason| ParseError {
@@ -174,8 +177,18 @@ pub fn parse_shared_file(bytes: &[u8], file: SharedFile) -> Result<Sections, Par
             if !(after.is_empty() || after.starts_with(['#', ';'])) {
                 return Err(error("has text after the ] of a section"));
             }
-            target = section(name.trim(), file);
+            let name = name.trim();
+            target = section(name, file);
             last = None;
+            if file == SharedFile::Config
+                && matches!(&target, Target::Profile(profile) if profile == "default")
+                && *default.get_or_insert(name == "default") != (name == "default")
+            {
+                // The SDKs do not agree on which of the two counts.
+                return Err(error(
+                    "names the default profile in a second way: keep [default] or [profile default]",
+                ));
+            }
             match &target {
                 Target::Profile(name) => {
                     sections.profiles.entry(name.clone()).or_default();
@@ -352,6 +365,19 @@ mod tests {
         assert_eq!(default.get("aws_secret_access_key"), Some("a+b/c=d#e;f:g"));
         assert_eq!(default.get("region"), Some("eu-west-1"));
         assert_eq!(default.get("output"), None);
+        // The default profile in either form, not in both.
+        for text in [
+            "[default]\nregion = a\n[default]\noutput = b\n",
+            "[profile default]\nregion = a\n",
+        ] {
+            assert_eq!(config(text).profiles["default"].get("region"), Some("a"));
+        }
+        let both = b"[default]\nregion = a\n[profile default]\noutput = b\n";
+        let error = parse_shared_file(both, SharedFile::Config).unwrap_err();
+        assert_eq!(error.line, 3);
+        assert!(error.to_string().contains("[profile default]"), "{error}");
+        let sections = parse_shared_file(both, SharedFile::Credentials).unwrap();
+        assert_eq!(sections.profiles.len(), 2);
         // A comment in another encoding is no text to read.
         assert!(parse_shared_file(b"# caf\xe9\n[default]\n", SharedFile::Config).is_ok());
         assert_eq!(config(""), Sections::default());

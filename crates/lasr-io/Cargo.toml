@@ -12,13 +12,13 @@ publish.workspace = true
 default = ["remote"]
 # Network access: HTTPS and S3 sources (AR-4). Without it, lasr-io and the
 # crates above it hold no native code, and a remote location is an error.
-remote = ["dep:serde_json", "dep:ureq", "dep:webpki-root-certs"]
+remote = ["dep:ureq", "dep:webpki-root-certs"]
 
 [dependencies]
 lasr-core = { path = "../lasr-core" }
-# The JSON of the credential endpoints of S3 (IO-19), feature `remote`. EPT
-# and VPC will need it in every build.
-serde_json = { version = "1.0.157", optional = true }
+# The JSON of the credential endpoints of S3 (IO-19), whose parser exists in
+# every build; EPT and VPC will need it too.
+serde_json = "1.0.157"
 # QR-12: ureq pinned to its minor version, because connections are counted
 # through its `unversioned` transport API (IO-13); only its feature `rustls`,
 # whose crypto provider is the native code that D5 allows. Not `gzip`, which

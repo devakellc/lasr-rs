@@ -8,9 +8,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::sign::{EMPTY_PAYLOAD, Parts, sign};
 use super::*;
+use crate::env::Environment;
+use crate::error::Error;
 use crate::http::test_server::{Fault as ServerFault, Seen, TestServer};
 use crate::http::{HttpClient, RequestOptions};
-use crate::{EndpointClient, HttpSettings};
+use crate::{EndpointClient, HttpSettings, Url};
 
 const ID: &str = "AKIDEXAMPLE";
 const SECRET: &str = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY";
@@ -35,6 +37,7 @@ fn outside(pairs: &[(&str, &str)]) -> Outside {
         files: Arc::new(NoFiles),
         endpoints: Arc::new(EndpointClient::new(env.clone())),
         clock: Arc::new(now),
+        wait: Arc::new(|pause| panic!("a wait of {pause:?}")),
         env,
     }
 }
@@ -94,9 +97,9 @@ fn check_signature(seen: &Seen, region: &str) {
 }
 
 /// Sends a request as the byte source of the second half of P1-6 will.
-fn send(request: S3Request, range: Option<Range<u64>>) -> Result<Vec<u8>, Error> {
+fn send(request: S3Request) -> Result<Vec<u8>, Error> {
     let client = HttpClient::new(&HttpSettings::default(), &Environment::default()).unwrap();
-    let url = request.url().clone();
+    let (url, range) = (request.url().clone(), request.range());
     let options = RequestOptions {
         follow_redirects: false,
         headers: request.into_headers(),
@@ -133,7 +136,7 @@ fn what_the_client_sends_is_what_was_signed() {
             .get("data.bucket", key, range.as_ref(), None)
             .unwrap();
         assert_eq!(request.url().host(), "127.0.0.1");
-        let bytes = send(request, range.clone()).unwrap();
+        let bytes = send(request).unwrap();
         let range = range.unwrap_or(0..100);
         assert_eq!(
             bytes,
@@ -151,6 +154,43 @@ fn what_the_client_sends_is_what_was_signed() {
     }
 }
 
+/// `Host` is signed as the client writes it: the URL's, in lower case,
+/// whatever the capitals of a region or of an endpoint (the review of part 1
+/// found the region's signed as given).
+#[test]
+fn the_host_that_is_signed_is_the_host_of_the_url() {
+    let keys = [("AWS_ACCESS_KEY_ID", ID), ("AWS_SECRET_ACCESS_KEY", SECRET)];
+    for (env, host, region) in [
+        (
+            vec![("AWS_REGION", "RegionOne")],
+            "bucket.s3.regionone.amazonaws.com",
+            "RegionOne",
+        ),
+        (
+            vec![("AWS_S3_ENDPOINT", "Store.Example:9000")],
+            "bucket.store.example:9000",
+            "us-east-1",
+        ),
+        (
+            vec![("AWS_S3_ENDPOINT", "https://Store.Example:443")],
+            "bucket.store.example",
+            "us-east-1",
+        ),
+    ] {
+        let access = S3Access::new(outside(&[&keys[..], &env].concat())).unwrap();
+        let request = access.get("bucket", "key", None, None).unwrap();
+        let mut headers = vec![("host".to_string(), host.to_string())];
+        headers.extend(request.headers().iter().cloned());
+        let seen = Seen {
+            connection: 0,
+            method: "GET".to_string(),
+            target: "/key".to_string(),
+            headers,
+        };
+        check_signature(&seen, region);
+    }
+}
+
 #[test]
 fn a_request_without_credentials_has_no_signature() {
     let server = TestServer::start();
@@ -164,7 +204,7 @@ fn a_request_without_credentials_has_no_signature() {
     .unwrap();
     let request = access.get("bucket", "key", None, None).unwrap();
     assert!(request.headers().is_empty());
-    assert_eq!(send(request, None).unwrap(), b"x");
+    assert_eq!(send(request).unwrap(), b"x");
     let seen = server.seen().pop().unwrap();
     assert_eq!(seen.header("authorization"), None);
     assert!(
@@ -254,6 +294,18 @@ fn no_secret_is_logged_or_printed() {
 
     assert_no_secret("S3Request", &format!("{request:?}"));
     assert_no_secret("S3Access", &format!("{access:?}"));
+    // What the client of the endpoints was asked, and what it answered.
+    let url = Url::parse(&server.url(&path)).unwrap();
+    let asked = EndpointRequest {
+        method: Method::Get,
+        url: &url,
+        headers: vec![("Authorization", "SECRETCONTAINER-4711".to_string())],
+        deadline: std::time::Instant::now() + Duration::from_secs(60),
+    };
+    assert_no_secret("EndpointRequest", &format!("{asked:?}"));
+    let answer = outside.endpoints.send(&asked).unwrap();
+    assert!(String::from_utf8_lossy(&answer.body).contains("SECRETKEY-4711"));
+    assert_no_secret("EndpointAnswer", &format!("{answer:?}"));
     let found = access.chain().credentials().unwrap().unwrap();
     assert_no_secret("Credentials", &format!("{found:?}"));
     let options = RequestOptions {
@@ -262,10 +314,10 @@ fn no_secret_is_logged_or_printed() {
     };
     assert_no_secret("RequestOptions", &format!("{options:?}"));
 
-    assert_eq!(send(request, Some(0..1)).unwrap(), b"x");
+    assert_eq!(send(request).unwrap(), b"x");
     server.faults(&object, [ServerFault::Status(403)]);
     let request = access.get("bucket", "key", Some(&(0..1)), None).unwrap();
-    let error = send(request, Some(0..1)).unwrap_err();
+    let error = send(request).unwrap_err();
     assert_no_secret("the error of S3", &format!("{error} {error:?}"));
 
     server.put(&path, credentials[..100].to_vec());

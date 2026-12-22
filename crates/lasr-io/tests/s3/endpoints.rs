@@ -55,6 +55,43 @@ fn chain(env: &[(&str, &str)]) -> CredentialChain {
     })
 }
 
+/// The proxies that `ureq` reads are those of the process, which only another
+/// process can be given: this test starts its own program again with them,
+/// to run the ignored test below.
+#[test]
+fn the_proxies_of_the_process_are_not_used() {
+    let server = TestServer::start();
+    let proxy = TestServer::start();
+    server.put("/container", json("CONTAINER", None));
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child.args(["--ignored", "--exact", "--nocapture"]);
+    child.arg("endpoints::ask_in_a_process_with_proxies");
+    child.env("LASR_TEST_ENDPOINT", server.url("/container"));
+    for name in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] {
+        child.env(name, proxy.url(""));
+        child.env(name.to_lowercase(), proxy.url(""));
+    }
+    child.env_remove("NO_PROXY").env_remove("no_proxy");
+    let output = child.output().unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{output:?}");
+    // It did run, and `ureq` would have found the proxy.
+    assert!(text.contains("found CONTAINER"), "{text}");
+    assert_eq!(server.seen().len(), 1);
+    assert_eq!(proxy.connections(), 0);
+}
+
+#[test]
+#[ignore = "run by the_proxies_of_the_process_are_not_used"]
+fn ask_in_a_process_with_proxies() {
+    // Nothing to ask when the ignored tests are run by hand.
+    let Ok(url) = std::env::var("LASR_TEST_ENDPOINT") else {
+        return;
+    };
+    let found = id(&chain(&[("AWS_CONTAINER_CREDENTIALS_FULL_URI", &url)]));
+    println!("found {}", found.unwrap());
+}
+
 /// Both endpoints, played by the test server, while a proxy is set for
 /// every scheme: it sees nothing (IO-16).
 #[test]
@@ -116,7 +153,9 @@ fn the_endpoints_are_asked_directly() {
 }
 
 /// The plan's test: the probe of a metadata service that never answers gives
-/// up within 1.5 s. The time of a loaded machine is not the probe's, so the
+/// up within 1.5 s. That every request of every probe has its deadline is
+/// tested on fakes, `every_request_has_the_deadline_of_its_source`; this shows
+/// that the client keeps it. The time of a loaded machine is not the probe's, so the
 /// fastest of up to twenty counts; that every probe ends is `within`'s to
 /// say.
 #[test]
@@ -127,14 +166,20 @@ fn the_metadata_probe_gives_up_within_a_second_and_a_half() {
     let roles = "/latest/meta-data/iam/security-credentials/";
     stalling.put(roles, "role");
     stalling.faults(roles, std::iter::repeat_n(Fault::Stall, 20));
-    for base in [silent.url(""), stalling.url("")] {
+    // The second gave a token before it stalled: an error, as soon.
+    for (base, answered) in [(silent.url(""), false), (stalling.url(""), true)] {
         let fastest = (0..20)
             .map(|_| {
                 let probe = chain(&[("AWS_EC2_METADATA_SERVICE_ENDPOINT", &base)]);
                 within(move || {
                     let start = Instant::now();
-                    assert_eq!(id(&probe), None);
-                    start.elapsed()
+                    let found = probe.credentials();
+                    let elapsed = start.elapsed();
+                    match found {
+                        Ok(found) => assert!(found.is_none() && !answered),
+                        Err(error) => assert!(error.is_transient() && answered, "{error}"),
+                    }
+                    elapsed
                 })
             })
             .find(|elapsed| *elapsed < Duration::from_millis(1500));
@@ -227,9 +272,15 @@ fn an_https_endpoint_trusts_what_the_environment_adds() {
     let failure = get(&[], &server.url("/x"), LONG).unwrap_err();
     assert!(failure.cause.starts_with("TLS"), "{failure:?}");
     assert!(!failure.transient);
+    // A certificate for another host, without the name of the one asked.
+    let other = TestServer::start_tls_other_name();
+    let failure = get(&env, &other.url("/x"), LONG).unwrap_err();
+    assert!(failure.cause.starts_with("TLS"), "{failure:?}");
+    assert!(!failure.cause.contains("127.0.0.1"), "{failure:?}");
     let env = [("AWS_CA_BUNDLE", "/no/such/bundle.pem")];
     let failure = get(&env, &server.url("/x"), LONG).unwrap_err();
     assert!(failure.cause.contains("AWS_CA_BUNDLE"), "{failure:?}");
+    assert!(!failure.cause.contains("/no/such"), "{failure:?}");
 }
 
 /// A directory of this test process.

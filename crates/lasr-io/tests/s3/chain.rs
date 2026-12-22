@@ -6,7 +6,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use lasr_io::Error;
-use lasr_io::s3::{EndpointFailure, Method, PROBE_TIMEOUT};
+use lasr_io::s3::{
+    ATTEMPT_PAUSE, ENDPOINT_TIMEOUT, EndpointAnswer, EndpointFailure, Method, PROBE_TIMEOUT,
+    S3Access,
+};
 
 use super::{Fakes, error, id, instance, json, lock, ok, refused, status};
 
@@ -132,7 +135,7 @@ fn the_profile_is_the_one_the_environment_names() {
     // name.
     let message = error(&fakes.chain(&[HOME, ("AWS_PROFILE", "c")]));
     assert!(
-        message.contains("AWS_PROFILE: no AWS profile is named 'c'"),
+        message.contains("AWS_PROFILE: no AWS profile has the name"),
         "{message}"
     );
 }
@@ -145,7 +148,7 @@ fn both_keys_and_the_token_come_from_one_file() {
     let chain = fakes.chain(&[HOME]);
     let message = error(&chain);
     assert!(
-        message.contains("/home/user/.aws/credentials")
+        message.contains("the AWS profile in ~/.aws/credentials")
             && message.contains("no aws_secret_access_key"),
         "{message}"
     );
@@ -176,7 +179,7 @@ fn where_the_shared_files_are() {
     // need not, nor a home directory.
     let message = error(&fakes.chain(&[HOME, ("AWS_CONFIG_FILE", "/etc/none")]));
     assert!(
-        message.contains("/etc/none, named by AWS_CONFIG_FILE"),
+        message.contains("the file named by AWS_CONFIG_FILE"),
         "{message}"
     );
     assert_eq!(id(&fakes.chain(&[HOME])), None);
@@ -191,14 +194,14 @@ fn a_shared_file_that_cannot_be_used_is_an_error() {
     fakes.file(CONFIG_FILE, "[default]\nregion = eu-west-1\nSECRET\n");
     let message = error(&fakes.chain(&[HOME]));
     assert!(
-        message.contains("/home/user/.aws/config: line 3 is neither a setting nor a section"),
+        message.contains("~/.aws/config: line 3 is neither a setting nor a section"),
         "{message}"
     );
     assert!(!message.contains("SECRET"), "{message}");
     fakes.broken_file(CONFIG_FILE, io::ErrorKind::InvalidData);
     let message = error(&fakes.chain(&[HOME]));
     assert!(
-        message.contains("/home/user/.aws/config: cannot read it"),
+        message.contains("~/.aws/config: cannot read it"),
         "{message}"
     );
 }
@@ -353,8 +356,8 @@ fn where_a_full_container_url_may_lead() {
 #[test]
 fn a_container_endpoint_that_fails_is_an_error() {
     let uri = ("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/SECRET-id");
-    type Answer = fn() -> Result<lasr_io::s3::EndpointAnswer, EndpointFailure>;
-    let cases: [(Answer, usize, &str); 6] = [
+    type Failing = fn() -> Result<EndpointAnswer, EndpointFailure>;
+    let cases: [(Failing, usize, &str); 6] = [
         (|| Err(refused()), 3, "the connection was refused"),
         (|| status(503), 3, "it answered 503"),
         (|| status(403), 1, "it answered 403"),
@@ -383,6 +386,12 @@ fn a_container_endpoint_that_fails_is_an_error() {
         );
         assert!(!message.contains("SECRET"), "{message}");
         assert_eq!(fakes.asked().len(), requests, "{reason}");
+        // A pause between two attempts, none after the last.
+        assert_eq!(*lock(&fakes.waits), vec![ATTEMPT_PAUSE; requests - 1]);
+        assert_eq!(ATTEMPT_PAUSE, Duration::from_secs(1));
+        // The error says whether the call may succeed later.
+        let refused = chain.credentials().unwrap_err();
+        assert_eq!(refused.is_transient(), requests > 1, "{reason}");
         // The failure is remembered: a second thread does not ask again.
         assert_eq!(error(&chain), message);
         assert_eq!(fakes.asked().len(), requests, "{reason}");
@@ -436,16 +445,19 @@ fn the_metadata_service_is_asked_with_a_token() {
     );
 }
 
+type Answer = fn(&super::Asked) -> Result<EndpointAnswer, EndpointFailure>;
+
 /// Without a metadata service, or a role, requests are unsigned; the run
 /// asks once.
 #[test]
 fn a_failed_probe_is_remembered_for_the_run() {
-    type Answer = fn(&super::Asked) -> Result<lasr_io::s3::EndpointAnswer, EndpointFailure>;
-    let cases: [(Answer, usize); 5] = [
+    let cases: [(Answer, usize); 6] = [
         (|_| Err(refused()), 1),
         // Version 1 only: it is not asked.
         (|_| status(404), 1),
+        (|_| status(500), 1),
         (|_| ok("not a header\nvalue\u{e9}"), 1),
+        // A service, which says that the instance has no role.
         (
             |asked| match asked.method {
                 Method::Put => ok("token"),
@@ -456,7 +468,7 @@ fn a_failed_probe_is_remembered_for_the_run() {
         (
             |asked| match asked.method {
                 Method::Put => ok("token"),
-                Method::Get => ok(""),
+                Method::Get => ok("\n"),
             },
             2,
         ),
@@ -471,6 +483,103 @@ fn a_failed_probe_is_remembered_for_the_run() {
             assert_eq!(fakes.asked().len(), requests);
         }
     }
+}
+
+/// A service that gave a token is there: what goes wrong after it is an
+/// error that names it, kept for 30 s and not for the run, and it stays one
+/// when the service does not even give a token the next time.
+#[test]
+fn a_metadata_service_that_falters_is_an_error() {
+    let cases: [(Answer, &str, bool); 6] = [
+        (|_| Err(refused()), "the connection was refused", true),
+        (|_| status(500), "it answered 500", true),
+        (|_| status(429), "it answered 429", true),
+        (|_| status(401), "it answered 401", false),
+        (|_| status(302), "it answered 302", false),
+        (|_| ok("a role\n"), "the name of the role", false),
+    ];
+    for (answer, reason, transient) in cases {
+        let fakes = Fakes::new();
+        fakes.answer(move |asked| match asked.method {
+            Method::Put => ok("token"),
+            Method::Get => answer(asked),
+        });
+        let chain = fakes.chain(&[]);
+        let refused_now = chain.credentials().unwrap_err();
+        let message = refused_now.to_string();
+        assert!(message.contains("the EC2 metadata service"), "{message}");
+        assert!(message.contains(reason), "{message}");
+        assert_eq!(refused_now.is_transient(), transient, "{reason}");
+        assert_eq!(error(&chain), message);
+        assert_eq!(fakes.asked().len(), 2);
+        // Nothing answers any more: not a machine without the service.
+        fakes.answer(|_| Err(refused()));
+        fakes.at(30);
+        assert!(error(&chain).contains("the EC2 metadata service"));
+        assert_eq!(fakes.asked().len(), 3);
+        // It works again.
+        fakes.answer(|asked| instance(asked, &json("INSTANCE", None)));
+        fakes.at(60);
+        assert_eq!(id(&chain).as_deref(), Some("INSTANCE"));
+    }
+}
+
+/// Every request has the deadline that bounds its source, on every probe and
+/// not on the fastest of many: a second for a probe, its requests together;
+/// 2 s for an endpoint that is known.
+#[test]
+fn every_request_has_the_deadline_of_its_source() {
+    assert_eq!(PROBE_TIMEOUT, Duration::from_secs(1));
+    assert_eq!(ENDPOINT_TIMEOUT, Duration::from_secs(2));
+    for _ in 0..20 {
+        let fakes = Fakes::new();
+        fakes.answer(|asked| instance(asked, &json("OLD", Some(600))));
+        let chain = fakes.chain(&[]);
+        id(&chain);
+        fakes.at(400);
+        id(&chain);
+        let asked = fakes.asked();
+        assert_eq!(asked.len(), 6);
+        for (requests, timeout) in [
+            (&asked[..3], PROBE_TIMEOUT),
+            (&asked[3..], ENDPOINT_TIMEOUT),
+        ] {
+            for request in requests {
+                assert!(request.given <= timeout, "{request:?}");
+                assert_eq!(request.deadline, requests[0].deadline);
+            }
+        }
+        let fakes = Fakes::new();
+        let chain = fakes.chain(&[("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/x")]);
+        error(&chain);
+        assert_eq!(fakes.asked().len(), 3);
+        for request in fakes.asked() {
+            assert!(request.given <= ENDPOINT_TIMEOUT, "{request:?}");
+        }
+    }
+}
+
+/// The shared files are read once for a run, for the region and the endpoint
+/// as for the keys, and the settings of the credentials file go before
+/// those of the config file.
+#[test]
+fn the_shared_files_are_read_once() {
+    let fakes = Fakes::new();
+    fakes.file(
+        CREDENTIALS_FILE,
+        "[default]\naws_access_key_id = FILE\naws_secret_access_key = s\nregion = first\n",
+    );
+    fakes.file(CONFIG_FILE, "[default]\nregion = second\n");
+    let access = S3Access::new(fakes.outside(&[HOME])).unwrap();
+    assert_eq!(access.region().map(|region| region.name()), Some("first"));
+    for _ in 0..3 {
+        let request = access.get("bucket", "key", None, None).unwrap();
+        assert_eq!(request.credentials().unwrap().access_key_id(), "FILE");
+    }
+    assert_eq!(
+        *lock(&fakes.read),
+        [PathBuf::from(CREDENTIALS_FILE), PathBuf::from(CONFIG_FILE)]
+    );
 }
 
 /// An instance whose role is named and gives no credentials is one whose

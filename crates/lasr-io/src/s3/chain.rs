@@ -7,7 +7,8 @@
 //! service. A source that is set up and cannot be used is an error, never a
 //! step to the next one: the requests would go out as someone else, or as
 //! nobody. The one exception is the metadata service, which nothing sets up
-//! and which most machines do not have.
+//! and which most machines do not have: it is one source more until it has
+//! given a token, and from then on a failure of it is an error too.
 //!
 //! What was found is kept for the run. Every wait is bounded: a request to
 //! an endpoint has a deadline, and the threads that need credentials while
@@ -18,14 +19,15 @@ use std::fmt;
 use std::io;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
 use std::time::{Duration, Instant, SystemTime};
 
+use super::access::{Fault, GIVE_KEYS, switch};
 use super::credentials::{Credentials, MAX_ANSWER, is_visible, parse_credentials};
 use super::outside::{EndpointAnswer, EndpointFailure, EndpointRequest, Method, Outside};
 use super::profiles::{MAX_SHARED_FILE, Section, Sections, SharedFile, parse_shared_file};
 use super::sign::uri_encode;
-use super::{Fault, switch};
 use crate::env::Environment;
 use crate::error::Error;
 use crate::location::Url;
@@ -51,9 +53,12 @@ pub const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 /// The time one attempt on an endpoint known to exist has.
 pub const ENDPOINT_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// The attempts on the container endpoint, one after the other, while its
-/// failures are transient.
+/// The attempts on the container endpoint while its failures are transient.
 const CONTAINER_ATTEMPTS: usize = 3;
+
+/// The pause between two of these attempts, as botocore makes it. With the
+/// attempts it bounds the wait for a container endpoint to 8 s.
+pub const ATTEMPT_PAUSE: Duration = Duration::from_secs(1);
 
 /// The hosts of the container endpoints of ECS and EKS, which a full URL may
 /// name over plain HTTP besides the machine itself.
@@ -75,6 +80,8 @@ pub struct CredentialChain {
     state: Mutex<State>,
     /// Held by the thread that asks a source for credentials.
     asking: Mutex<()>,
+    /// Whether the EC2 metadata service gave a token: there is one.
+    metadata_answered: AtomicBool,
 }
 
 #[derive(Default)]
@@ -122,8 +129,9 @@ pub(super) struct Profile {
     /// Its settings; those of the credentials file go before those of the
     /// config file.
     settings: Section,
-    credentials: Option<(PathBuf, Section)>,
-    config: Option<(PathBuf, Section)>,
+    /// What each file holds of it, with the name of the file for messages.
+    credentials: Option<(String, Section)>,
+    config: Option<(String, Section)>,
     /// The config file, for its `services` sections.
     pub(super) sections: Sections,
 }
@@ -142,6 +150,7 @@ impl CredentialChain {
             profile: OnceLock::new(),
             state: Mutex::default(),
             asking: Mutex::default(),
+            metadata_answered: AtomicBool::new(false),
         }
     }
 
@@ -247,7 +256,13 @@ impl CredentialChain {
         // AWS documents `false` as a value, "Use IMDS to obtain credentials".
         if switch(env, "AWS_EC2_METADATA_DISABLED")? != Some(true) {
             let base = metadata_base(env)?;
-            if let Some(credentials) = self.ask_metadata(&base, PROBE_TIMEOUT)? {
+            // A service that answered before is not probed for: it is there.
+            let timeout = if self.metadata_answered.load(Ordering::SeqCst) {
+                ENDPOINT_TIMEOUT
+            } else {
+                PROBE_TIMEOUT
+            };
+            if let Some(credentials) = self.ask_metadata(&base, timeout)? {
                 let source = Source::Metadata(base);
                 return Ok(Found::Renewed(source, usable(credentials, METADATA, self)?));
             }
@@ -291,20 +306,18 @@ impl CredentialChain {
                 headers: headers.clone(),
                 deadline: Instant::now() + timeout,
             });
-            let (transient, reason) = match sent {
+            let failure = match sent {
                 Ok(EndpointAnswer { status: 200, body }) => {
                     return parse_credentials(&body).map_err(|e| Fault::setup(PLACE, e));
                 }
-                Ok(EndpointAnswer { status, .. }) => (
-                    matches!(status, 429 | 500 | 502 | 503 | 504),
-                    format!("it answered {status}"),
-                ),
-                Err(EndpointFailure { transient, cause }) => (transient, cause),
+                Ok(EndpointAnswer { status, .. }) => refusal(status),
+                Err(failure) => failure,
             };
-            if !transient || attempt == CONTAINER_ATTEMPTS {
-                return Err(Fault::setup(PLACE, reason));
+            if !failure.transient || attempt == CONTAINER_ATTEMPTS {
+                return Err(Fault::endpoint(PLACE, failure));
             }
             attempt += 1;
+            (self.outside.wait)(ATTEMPT_PAUSE);
         }
     }
 
@@ -317,7 +330,10 @@ impl CredentialChain {
                 .outside
                 .files
                 .read(Path::new(path), MAX_ANSWER)
-                .map_err(|e| Fault::setup(TOKEN_FILE, format!("cannot read {path}: {e}")))?;
+                // Not the path: it may be the token, put in the wrong variable.
+                .map_err(|e| {
+                    Fault::setup(TOKEN_FILE, format!("the file it names cannot be read: {e}"))
+                })?;
             let token = String::from_utf8(bytes)
                 .map_err(|_| Fault::setup(TOKEN_FILE, "the token is not text"))?;
             (TOKEN_FILE, token.trim_end().to_string())
@@ -339,55 +355,94 @@ impl CredentialChain {
 
     /// The credentials of the EC2 metadata service, version 2: a token by
     /// PUT, the name of the role of the instance, its credentials, all within
-    /// `timeout`. `None` when there is no such service or no role. Once a
-    /// role is named, a failure is an error: this is an instance whose role
-    /// should work.
+    /// `timeout`.
+    ///
+    /// `None` when there is no such service, that is when it never gave a
+    /// token, and when it says that the instance has no role, by a 404 or an
+    /// empty list. Anything else is an error: this is an instance, and
+    /// unsigned requests would hide why its role does not work.
     fn ask_metadata(&self, base: &str, timeout: Duration) -> Result<Option<Credentials>, Fault> {
+        const ROLES: &str = "/latest/meta-data/iam/security-credentials/";
+        const TOKEN_HEADER: &str = "X-aws-ec2-metadata-token";
         let deadline = Instant::now() + timeout;
         let send = |method, path: &str, header: (&'static str, String)| {
             // The base was parsed when it was chosen, and nothing added to it
             // can make it invalid.
-            let url = Url::parse(&format!("{base}{path}"))
-                .map_err(|_| "its address is not a URL".to_string())?;
+            let url = Url::parse(&format!("{base}{path}")).map_err(|_| EndpointFailure {
+                transient: false,
+                cause: "its address is not a URL".to_string(),
+            })?;
             let answer = self.outside.endpoints.send(&EndpointRequest {
                 method,
                 url: &url,
                 headers: vec![header],
                 deadline,
-            });
-            match answer {
-                Ok(EndpointAnswer { status: 200, body }) => Ok(body),
-                Ok(EndpointAnswer { status, .. }) => Err(format!("it answered {status}")),
-                Err(failure) => Err(failure.cause),
-            }
+            })?;
+            Ok::<_, EndpointFailure>((answer.status, answer.body))
         };
-        const ROLES: &str = "/latest/meta-data/iam/security-credentials/";
-        const TOKEN_HEADER: &str = "X-aws-ec2-metadata-token";
         // The token serves this exchange alone.
         let lifetime = ("X-aws-ec2-metadata-token-ttl-seconds", "60".to_string());
-        let Ok(token) = send(Method::Put, "/latest/api/token", lifetime) else {
-            return Ok(None);
+        let token = match send(Method::Put, "/latest/api/token", lifetime) {
+            Ok((200, body)) => header_value(&body).ok_or_else(|| EndpointFailure {
+                transient: false,
+                cause: "it gave no token".to_string(),
+            }),
+            Ok((status, _)) => Err(refusal(status)),
+            Err(failure) => Err(failure),
         };
-        let Some(token) = header_value(&token) else {
-            return Ok(None);
+        let token = match token {
+            Ok(token) => token,
+            Err(failure) if self.metadata_answered.load(Ordering::SeqCst) => {
+                return Err(Fault::endpoint(METADATA, failure));
+            }
+            Err(_) => return Ok(None),
         };
-        let Ok(roles) = send(Method::Get, ROLES, (TOKEN_HEADER, token.clone())) else {
-            return Ok(None);
+        self.metadata_answered.store(true, Ordering::SeqCst);
+
+        let roles = match send(Method::Get, ROLES, (TOKEN_HEADER, token.clone())) {
+            Ok((200, body)) => body,
+            Ok((404, _)) => return Ok(None),
+            Ok((status, _)) => return Err(Fault::endpoint(METADATA, refusal(status))),
+            Err(failure) => return Err(Fault::endpoint(METADATA, failure)),
         };
-        let first = roles.split(|&b| b == b'\n').next().unwrap_or_default();
-        let Some(role) = header_value(first) else {
+        if roles.trim_ascii().is_empty() {
             return Ok(None);
-        };
+        }
+        let first = roles.trim_ascii().split(|&b| b == b'\n').next();
+        let role = first.and_then(header_value).ok_or_else(|| {
+            Fault::setup(METADATA, "the name of the role of this instance is not one")
+        })?;
         let path = format!("{ROLES}{}", uri_encode(&role, false));
-        send(Method::Get, &path, (TOKEN_HEADER, token))
-            .and_then(|body| parse_credentials(&body))
-            .map(Some)
-            .map_err(|reason| {
-                Fault::setup(
-                    METADATA,
-                    format!("it names a role for this instance and gives no credentials: {reason}"),
-                )
-            })
+        let failure = match send(Method::Get, &path, (TOKEN_HEADER, token)) {
+            Ok((200, body)) => match parse_credentials(&body) {
+                Ok(credentials) => return Ok(Some(credentials)),
+                Err(cause) => EndpointFailure {
+                    transient: false,
+                    cause,
+                },
+            },
+            Ok((status, _)) => refusal(status),
+            Err(failure) => failure,
+        };
+        Err(Fault::endpoint(
+            METADATA,
+            EndpointFailure {
+                cause: format!(
+                    "it names a role for this instance and gives no credentials: {}",
+                    failure.cause
+                ),
+                ..failure
+            },
+        ))
+    }
+}
+
+/// An answer that is not what was asked for, by its status. Those of IO-9
+/// may be another a moment later.
+fn refusal(status: u16) -> EndpointFailure {
+    EndpointFailure {
+        transient: matches!(status, 408 | 429 | 500 | 502 | 503 | 504),
+        cause: format!("it answered {status}"),
     }
 }
 
@@ -487,7 +542,7 @@ fn is_set(env: &Environment, variable: &str) -> bool {
 fn web_identity(variables: &str) -> Fault {
     Fault::unsupported(
         format!("a role taken with a web identity token ({variables})"),
-        super::GIVE_KEYS,
+        GIVE_KEYS,
     )
 }
 
@@ -517,32 +572,32 @@ fn of_environment(env: &Environment) -> Result<Option<Credentials>, Fault> {
         .map_err(|reason| Fault::setup("the credentials of the environment", reason))
 }
 
-/// Reads the shared files and picks the profile.
+/// Reads the shared files and picks the profile. A file is named in messages
+/// by its variable or its usual place, not by its path, which may be what a
+/// variable holds.
 fn read_profile(outside: &Outside) -> Result<Profile, Fault> {
     let named = outside
         .env
         .first_set(&["AWS_PROFILE", "AWS_DEFAULT_PROFILE"]);
     let name = named.map_or("default", |(_, name)| name);
-    let read = |variable, default, file| -> Result<Option<(PathBuf, Sections)>, Fault> {
+    let read = |variable: &str, default, file| -> Result<Option<(String, Sections)>, Fault> {
         let Some((path, given)) = shared_file(&outside.env, variable, default) else {
             return Ok(None);
         };
-        let place = || {
-            if given {
-                format!("{}, named by {variable}", path.display())
-            } else {
-                path.display().to_string()
-            }
+        let place = if given {
+            format!("the file named by {variable}")
+        } else {
+            format!("~/.aws/{default}")
         };
         let bytes = match outside.files.read(&path, MAX_SHARED_FILE) {
             Ok(bytes) => bytes,
             // Most machines have neither file.
             Err(e) if !given && absent(&e) => return Ok(None),
-            Err(e) => return Err(Fault::setup(place(), format!("cannot read it: {e}"))),
+            Err(e) => return Err(Fault::setup(place, format!("cannot read it: {e}"))),
         };
-        let sections =
-            parse_shared_file(&bytes, file).map_err(|e| Fault::setup(place(), e.to_string()))?;
-        Ok(Some((path, sections)))
+        let sections = parse_shared_file(&bytes, file)
+            .map_err(|e| Fault::setup(place.as_str(), e.to_string()))?;
+        Ok(Some((place, sections)))
     };
     let credentials = read(
         "AWS_SHARED_CREDENTIALS_FILE",
@@ -551,33 +606,33 @@ fn read_profile(outside: &Outside) -> Result<Profile, Fault> {
     )?;
     let config = read("AWS_CONFIG_FILE", "config", SharedFile::Config)?;
 
-    let of = |file: &Option<(PathBuf, Sections)>| {
-        let (path, sections) = file.as_ref()?;
-        Some((path.clone(), sections.profiles.get(name)?.clone()))
+    let of = |file: &Option<(String, Sections)>| {
+        let (place, sections) = file.as_ref()?;
+        Some((place.clone(), sections.profiles.get(name)?.clone()))
     };
-    let profile = Profile {
-        credentials: of(&credentials),
-        config: of(&config),
-        settings: Section::default(),
-        sections: config.map(|(_, sections)| sections).unwrap_or_default(),
-    };
-    if let Some((variable, name)) = named
-        && profile.credentials.is_none()
-        && profile.config.is_none()
-    {
-        return Err(Fault::setup(
-            variable,
-            format!("no AWS profile is named '{}'", name.escape_debug()),
-        ));
-    }
-    let settings = match (&profile.credentials, &profile.config) {
+    let (credentials, config, sections) = (
+        of(&credentials),
+        of(&config),
+        config.map(|(_, sections)| sections).unwrap_or_default(),
+    );
+    let settings = match (&credentials, &config) {
         (Some((_, first)), Some((_, second))) => first.over(second),
         (Some((_, only)), None) | (None, Some((_, only))) => only.clone(),
-        (None, None) => Section::default(),
+        (None, None) => match named {
+            Some((variable, _)) => {
+                return Err(Fault::setup(
+                    variable,
+                    "no AWS profile has the name it gives",
+                ));
+            }
+            None => Section::default(),
+        },
     };
     Ok(Profile {
         settings,
-        ..profile
+        credentials,
+        config,
+        sections,
     })
 }
 
@@ -633,15 +688,15 @@ fn of_profile(profile: &Profile) -> Result<Option<Credentials>, Fault> {
         };
         return Err(Fault::unsupported(
             format!("an AWS profile that sets {name}"),
-            super::GIVE_KEYS,
+            GIVE_KEYS,
         ));
     }
     // Both keys and the token come from one file, never one from each.
-    for (path, section) in [&profile.credentials, &profile.config]
+    for (file, section) in [&profile.credentials, &profile.config]
         .into_iter()
         .flatten()
     {
-        let place = || format!("the AWS profile in {}", path.display());
+        let place = || format!("the AWS profile in {file}");
         let (id, secret) = match (
             section.get("aws_access_key_id"),
             section.get("aws_secret_access_key"),

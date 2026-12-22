@@ -6,7 +6,9 @@ use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use lasr_io::s3::{CredentialChain, LAST_MINUTE, RENEW_BEFORE, RETRY_AFTER};
+use lasr_io::s3::{
+    CredentialChain, LAST_MINUTE, Method, RENEW_BEFORE, RETRY_AFTER, S3Access, S3Request,
+};
 
 use super::{Fakes, error, id, instance, json, lock, ok, refused, status};
 
@@ -66,6 +68,14 @@ fn the_metadata_service_gives_new_credentials_too() {
     assert_eq!(id(&chain).as_deref(), Some("NEW"));
     fakes.at(4200);
     let message = error(&chain);
+    assert!(message.contains("it answered 404"), "{message}");
+    // Or the service is there, and the role is gone.
+    fakes.answer(|asked| match asked.method {
+        Method::Put => ok("token"),
+        Method::Get => status(404),
+    });
+    fakes.at(4230);
+    let message = error(&chain);
     assert!(message.contains("no longer does"), "{message}");
 }
 
@@ -106,6 +116,74 @@ fn a_failed_renewal_is_tried_again() {
     // A clock set back does not hold up anything.
     fakes.at(0);
     assert_eq!(id(&chain).as_deref(), Some("NEW"));
+}
+
+/// EKS writes a new token to the file: each request sends what it holds
+/// then.
+#[test]
+fn the_token_file_is_read_for_each_renewal() {
+    let fakes = Fakes::new();
+    numbered(&fakes, 3600);
+    let file = ("AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", "/run/token");
+    let chain = fakes.chain(&[CONTAINER[0], file]);
+    for (at, token) in [(0, "first"), (3300, "second"), (6600, "third")] {
+        fakes.file("/run/token", token);
+        fakes.at(at);
+        id(&chain);
+        let asked = fakes.asked().pop().unwrap();
+        let sent = asked
+            .headers
+            .iter()
+            .find(|(name, _)| *name == "Authorization");
+        assert_eq!(sent.unwrap().1, token);
+    }
+    assert_eq!(fakes.asked().len(), 3);
+}
+
+/// Threads that waited for a request that failed share its failure: each
+/// asking again, one after the other, would take minutes.
+#[test]
+fn threads_that_waited_share_a_failure() {
+    let fakes = Fakes::new();
+    let gate = Arc::new(Gate::default());
+    let at = Arc::clone(&gate);
+    fakes.answer(move |_| {
+        at.wait();
+        status(403)
+    });
+    let chain = Arc::new(fakes.chain(&CONTAINER));
+    let (sender, receiver) = mpsc::channel();
+    for _ in 0..8 {
+        let (chain, sender) = (Arc::clone(&chain), sender.clone());
+        thread::spawn(move || sender.send(error(&chain)));
+    }
+    gate.until_reached();
+    fakes.until_ticks(9);
+    gate.open();
+    for _ in 0..8 {
+        let message = receiver.recv_timeout(Duration::from_secs(60)).unwrap();
+        assert!(message.contains("it answered 403"), "{message}");
+    }
+    assert_eq!(fakes.asked().len(), 1);
+}
+
+/// What a request was signed with tells the credentials that S3 refused from
+/// those that another thread has brought since.
+#[test]
+fn a_request_says_which_credentials_signed_it() {
+    let fakes = Fakes::new();
+    numbered(&fakes, 3600);
+    let access = S3Access::new(fakes.outside(&CONTAINER)).unwrap();
+    let get = || access.get("bucket", "key", Some(&(0..1)), None).unwrap();
+    let (old, same) = (get(), get());
+    fakes.at(3300);
+    let new = get();
+    let signed = |request: &S3Request| Arc::clone(request.credentials().unwrap());
+    assert!(Arc::ptr_eq(&signed(&old), &signed(&same)));
+    assert!(!Arc::ptr_eq(&signed(&old), &signed(&new)));
+    let current = access.chain().credentials().unwrap().unwrap();
+    assert!(Arc::ptr_eq(&signed(&new), &current));
+    assert_eq!(new.range(), Some(0..1));
 }
 
 /// The first look-up fails: it is made again after 30 s, so that a service

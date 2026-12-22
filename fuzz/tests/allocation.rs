@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lasr_fuzz::budget::{Budget, Meter};
-use lasr_fuzz::{las, meter};
+use lasr_fuzz::{las, meter, s3};
 
 /// The meter counts what every thread allocates: one test at a time.
 fn alone() -> MutexGuard<'static, ()> {
@@ -40,7 +40,8 @@ fn files(dir: &str) -> Vec<PathBuf> {
 fn the_seeds_stay_within_the_budgets() {
     let _alone = alone();
     let made = files("fuzz/seeds");
-    assert!(made.len() >= 6, "{made:?}");
+    assert!(made.len() >= 14, "{made:?}");
+    let seeds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fuzz/seeds");
     let fixtures = files("tests/data")
         .into_iter()
         .filter(|p| p.extension().is_some_and(|e| e == "las" || e == "laz"));
@@ -54,6 +55,15 @@ fn the_seeds_stay_within_the_budgets() {
         let data = std::fs::read(&path).expect("a seed");
         las::open(&data, meter::peak);
         las::read(&data, meter::peak);
+        let file = s3::shared_file(&data, meter::peak);
+        let answer = s3::credentials(&data, meter::peak);
+        // Every seed of S3 is read but the answer that is a failure.
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if path.starts_with(&seeds) {
+            assert_eq!(file, name.ends_with(".aws"), "{name}");
+            let good = name.ends_with(".json") && name != "s3_failed.json";
+            assert_eq!(answer, good, "{name}");
+        }
     }
 }
 

@@ -3,9 +3,9 @@
 
 use std::net::Ipv4Addr;
 
+use super::access::{Fault, switch};
 use super::profiles::{Section, Sections};
 use super::sign::uri_encode;
-use super::{Fault, switch};
 use crate::env::Environment;
 use crate::error::Error;
 use crate::location::Url;
@@ -87,8 +87,7 @@ pub(super) enum Endpoint {
     /// Another store.
     Custom {
         https: bool,
-        /// The host and the port, the port left out when it is that of the
-        /// scheme, as the `Host` header leaves it out.
+        /// The host and the port.
         authority: String,
         /// What precedes the bucket or the key in the path, empty or
         /// starting with `/`, of characters that need no encoding.
@@ -175,16 +174,11 @@ impl Endpoint {
         let scheme = if https { "https" } else { "http" };
         let url = Url::parse(&format!("{scheme}://{authority}")).map_err(|_| NOT_A_HOST)?;
         let host = url.host();
-        let default_port = if https { 443 } else { 80 };
-        let authority = match url.port() {
-            port if port == default_port => host.to_string(),
-            port => format!("{host}:{port}"),
-        };
         // A bucket cannot be put before an address.
         let address = host.starts_with('[') || host.parse::<Ipv4Addr>().is_ok();
         Ok(Self::Custom {
             https,
-            authority,
+            authority: authority.to_string(),
             prefix: prefix.to_string(),
             virtual_hosting: virtual_hosting && !address,
         })
@@ -210,12 +204,11 @@ impl Endpoint {
             Self::Aws { virtual_hosting } => {
                 aws_host = match region.filter(|region| !region.is_global()) {
                     None => GLOBAL_HOST.to_string(),
-                    // The partition of China has a domain of its own.
                     Some(region) => {
-                        let tld = if region.name().starts_with("cn-") {
-                            "com.cn"
-                        } else {
-                            "com"
+                        let tld = match domain(region) {
+                            Domain::Com => "com",
+                            Domain::ComCn => "com.cn",
+                            Domain::Other => return Err(apart().into()),
                         };
                         format!("s3.{}.amazonaws.{tld}", region.name())
                     }
@@ -231,8 +224,79 @@ impl Endpoint {
         let scheme = if https { "https" } else { "http" };
         // Encoded, the path holds none of `@`, `?`, `#` and spaces.
         let url = Url::parse(&format!("{scheme}://{host}{}", uri_encode(&path, true)))?;
+        // What the client sends, which is what must be signed: the host as
+        // the URL has it, in lower case, and the port unless it is that of
+        // the scheme.
+        let host = match url.port() {
+            port if port == if https { 443 } else { 80 } => url.host().to_string(),
+            port => format!("{}:{port}", url.host()),
+        };
         Ok(Target { url, host, path })
     }
+}
+
+/// The domain of the hosts of a region.
+enum Domain {
+    /// `amazonaws.com`: the regions of the world, and those of GovCloud.
+    Com,
+    /// `amazonaws.com.cn`: China.
+    ComCn,
+    /// Another one: the European Sovereign Cloud and the regions of the
+    /// intelligence services, `partitions.json` of botocore. lasr-rs keeps no
+    /// list of them.
+    Other,
+}
+
+fn domain(region: &Region) -> Domain {
+    let name = region.name().to_ascii_lowercase();
+    if name.starts_with("cn-") {
+        Domain::ComCn
+    } else if ["eusc-", "us-iso", "eu-iso"]
+        .iter()
+        .any(|start| name.starts_with(start))
+    {
+        Domain::Other
+    } else {
+        Domain::Com
+    }
+}
+
+fn apart() -> Fault {
+    Fault::unsupported(
+        "the endpoint of a region of the European Sovereign Cloud or of an isolated partition \
+         of AWS",
+        "give it in AWS_ENDPOINT_URL_S3",
+    )
+}
+
+/// Refuses the kinds of endpoint of S3 itself that lasr-rs does not know, when
+/// the environment or, if it was read, the profile asks for one: requests
+/// that must stay on FIPS endpoints must not go elsewhere without a word. An
+/// endpoint that is given goes before both.
+pub(super) fn refuse_kinds(env: &Environment, profile: Option<&Section>) -> Result<(), Fault> {
+    for (kind, variable, setting) in [
+        ("a FIPS", "AWS_USE_FIPS_ENDPOINT", "use_fips_endpoint"),
+        (
+            "a dual-stack",
+            "AWS_USE_DUALSTACK_ENDPOINT",
+            "use_dualstack_endpoint",
+        ),
+    ] {
+        let asked = match switch(env, variable)? {
+            Some(asked) => asked.then_some(variable.to_string()),
+            None => profile
+                .and_then(|profile| profile.get(setting))
+                .filter(|value| !value.eq_ignore_ascii_case("false"))
+                .map(|_| format!("{setting} of the AWS profile")),
+        };
+        if let Some(by) = asked {
+            return Err(Fault::unsupported(
+                format!("{kind} endpoint of S3 ({by})"),
+                "give the endpoint in AWS_ENDPOINT_URL_S3",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Refuses a profile that names an endpoint, itself or through its

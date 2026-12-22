@@ -4,11 +4,13 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The last second of the year 9999, past which neither form is defined.
+#[cfg(any(feature = "remote", test))]
 const LAST: u64 = 253_402_300_799;
 
 /// The time of a signature in UTC, `YYYYMMDD'T'HHMMSS'Z'`, the fraction of a
 /// second dropped. A time before 1970 is given as 1970, and one after 9999 as
 /// the end of 9999: S3 refuses both, as it refuses any clock that is wrong.
+#[cfg(any(feature = "remote", test))]
 pub(super) fn amz_date(time: SystemTime) -> String {
     let seconds = time
         .duration_since(UNIX_EPOCH)
@@ -87,6 +89,7 @@ pub(super) fn parse_iso8601(text: &str) -> Option<SystemTime> {
 /// The year, month and day of a number of days since 1970-01-01, by Howard
 /// Hinnant's `civil_from_days` ("chrono-Compatible Low-Level Date
 /// Algorithms"), for days that are not negative.
+#[cfg(any(feature = "remote", test))]
 fn civil(days: u64) -> (u64, u64, u64) {
     let z = days + 719_468;
     let era = z / 146_097;

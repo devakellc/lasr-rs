@@ -218,9 +218,8 @@ fn how_buckets_are_addressed() {
             "bucket",
             "https://[::1]:9000/bucket",
         ),
-        // The port of the scheme is left out, as the Host header leaves it.
-        (&[(ANY, "https://H:443")], "bucket", "https://h/bucket"),
-        (&[(ANY, "http://h:80")], "bucket", "http://h/bucket"),
+        (&[(ANY, "https://H:443")], "bucket", "https://h:443/bucket"),
+        (&[(ANY, "http://h:80")], "bucket", "http://h:80/bucket"),
     ];
     for (env, bucket, expected) in cases {
         assert_eq!(url(env, bucket), format!("{expected}/{path}"), "{env:?}");
@@ -292,6 +291,118 @@ fn an_endpoint_in_the_profile_is_refused_by_name() {
     open(&[]).unwrap();
 }
 
+/// The profile may give the region and the endpoint that the environment does
+/// not, wherever the keys come from: one that cannot be read is an error
+/// until the variables of both hide it (IO-19).
+#[test]
+fn keys_of_the_environment_alone_do_not_hide_the_shared_files() {
+    const REGION: (&str, &str) = ("AWS_REGION", "eu-west-1");
+    const ENDPOINT: (&str, &str) = ("AWS_ENDPOINT_URL_S3", "https://store.example");
+    const IGNORE: (&str, &str) = ("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "true");
+    const PROFILE: (&str, &str) = ("AWS_PROFILE", "unknown");
+    const FILE: (&str, &str) = ("AWS_CONFIG_FILE", "/etc/none");
+    let damaged = |path| {
+        let fakes = Fakes::new();
+        fakes.file(path, "[default]\nno setting\n");
+        fakes
+    };
+    let (config, credentials) = (
+        damaged("/home/user/.aws/config"),
+        damaged("/home/user/.aws/credentials"),
+    );
+    for (fakes, more, named) in [
+        (&config, None, "~/.aws/config: line 2"),
+        (&credentials, None, "~/.aws/credentials: line 2"),
+        (&Fakes::new(), Some(PROFILE), "AWS_PROFILE: "),
+        (
+            &Fakes::new(),
+            Some(FILE),
+            "the file named by AWS_CONFIG_FILE: ",
+        ),
+    ] {
+        let open = |env: &[(&str, &str)]| {
+            let more: Vec<_> = more.into_iter().collect();
+            S3Access::new(fakes.outside(&[&KEYS[..], env, &more].concat()))
+        };
+        for env in [&[][..], &[REGION], &[ENDPOINT], &[IGNORE]] {
+            let message = open(env).unwrap_err().to_string();
+            assert!(message.contains(named), "{env:?}: {message}");
+        }
+        lock(&fakes.read).clear();
+        for env in [[REGION, ENDPOINT], [REGION, IGNORE]] {
+            let access = open(&env).unwrap();
+            let request = access.get("bucket", "key", None, None).unwrap();
+            assert_eq!(request.credentials().unwrap().access_key_id(), "AKID");
+        }
+        assert!(lock(&fakes.read).is_empty());
+    }
+}
+
+/// The endpoints of S3 whose names lasr-rs does not know are refused by name
+/// (IO-20), until one is given.
+#[test]
+fn endpoints_of_other_kinds_are_refused() {
+    const GIVEN: (&str, &str) = ("AWS_ENDPOINT_URL_S3", "https://s3-fips.example");
+    for region in [
+        "eusc-de-east-1",
+        "us-iso-east-1",
+        "us-isob-east-1",
+        "EU-ISOE-WEST-1",
+    ] {
+        let env = [("AWS_REGION", region)];
+        let refused = access(&env).unwrap().get("bucket", "key", None, None);
+        let refused = refused.unwrap_err();
+        assert!(
+            matches!(refused, Error::S3Unsupported { .. }),
+            "{refused:?}"
+        );
+        assert!(refused.to_string().contains("AWS_ENDPOINT_URL_S3"));
+        // One that the bucket reports, too.
+        let reported = Region::parse(region).unwrap();
+        let access_of_none = access(&[]).unwrap();
+        assert!(
+            access_of_none
+                .get("bucket", "key", None, Some(&reported))
+                .is_err()
+        );
+        assert_eq!(
+            requested(&[env[0], GIVEN], "bucket", None),
+            (
+                "https://s3-fips.example/bucket/dir/a%20b.laz".to_string(),
+                region.to_string()
+            )
+        );
+    }
+    assert!(
+        url(&[("AWS_REGION", "us-gov-west-1")], "bucket").contains("us-gov-west-1.amazonaws.com/")
+    );
+    for (variable, setting, kind) in [
+        ("AWS_USE_FIPS_ENDPOINT", "use_fips_endpoint", "FIPS"),
+        (
+            "AWS_USE_DUALSTACK_ENDPOINT",
+            "use_dualstack_endpoint",
+            "dual-stack",
+        ),
+    ] {
+        let message = access(&[(variable, "true")]).unwrap_err().to_string();
+        assert!(
+            message.contains(variable) && message.contains(kind),
+            "{message}"
+        );
+        access(&[(variable, "false")]).unwrap();
+        access(&[(variable, "true"), GIVEN]).unwrap();
+        let fakes = Fakes::new();
+        fakes.file(
+            "/home/user/.aws/config",
+            &format!("[default]\n{setting} = true\n"),
+        );
+        let message = S3Access::new(fakes.outside(&KEYS)).unwrap_err().to_string();
+        assert!(message.contains(setting), "{message}");
+        // The variable goes before the profile.
+        S3Access::new(fakes.outside(&[&KEYS[..], &[(variable, "false")]].concat())).unwrap();
+    }
+}
+
 /// A public bucket can be read whatever the shared files hold.
 #[test]
 fn unsigned_access_reads_no_file() {
@@ -350,6 +461,9 @@ fn odd_ranges_are_signed_as_the_client_sends_them() {
     let access = access(&[]).unwrap();
     let signed = |range: std::ops::Range<u64>| {
         let request = access.get("bucket", "key", Some(&range), None).unwrap();
+        // The range to ask for is the one signed.
+        let asked = (range.end > range.start).then_some(range);
+        assert_eq!(request.range(), asked);
         let (_, authorization) = request.headers().last().unwrap().clone();
         authorization.contains("host;range;")
     };

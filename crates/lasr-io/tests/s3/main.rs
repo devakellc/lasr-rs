@@ -10,10 +10,20 @@
 #[path = "../test_server/mod.rs"]
 mod test_server;
 
+// The bodies of the fuzz targets `s3_shared_file` and `s3_credentials`
+// (QR-8), which the nightly job runs under libFuzzer; here on stable, over
+// the mutations of `hostile`. Nothing counts allocations here; the tests of
+// the fuzz package do.
+#[path = "../../../../fuzz/src/budget.rs"]
+mod budget;
+#[path = "../../../../fuzz/src/s3.rs"]
+mod fuzz_s3;
+
 mod access;
 mod chain;
 mod endpoints;
 mod hostile;
+mod messages;
 mod renewal;
 
 use std::collections::BTreeMap;
@@ -49,6 +59,8 @@ struct Fakes {
     answers: Mutex<Arc<Answers>>,
     asked: Mutex<Vec<Asked>>,
     now: Mutex<SystemTime>,
+    /// The pauses made between attempts, none of which takes time.
+    waits: Mutex<Vec<Duration>>,
     /// How often the clock was read.
     ticks: Mutex<usize>,
     ticked: Condvar,
@@ -72,6 +84,7 @@ impl Fakes {
             answers: Mutex::new(Arc::new(|_: &Asked| Err(refused()))),
             asked: Mutex::default(),
             now: Mutex::new(start()),
+            waits: Mutex::default(),
             ticks: Mutex::default(),
             ticked: Condvar::new(),
         })
@@ -103,6 +116,7 @@ impl Fakes {
 
     fn outside(self: &Arc<Self>, env: &[(&str, &str)]) -> Outside {
         let fakes = Arc::clone(self);
+        let waiting = Arc::clone(self);
         Outside {
             env: Environment::from_pairs(env.iter().copied()),
             files: Arc::clone(self) as Arc<dyn Files>,
@@ -112,6 +126,7 @@ impl Fakes {
                 fakes.ticked.notify_all();
                 *lock(&fakes.now)
             }),
+            wait: Arc::new(move |pause| lock(&waiting.waits).push(pause)),
         }
     }
 
@@ -214,9 +229,7 @@ fn id(chain: &CredentialChain) -> Option<String> {
     credentials.map(|credentials| credentials.access_key_id().to_string())
 }
 
-/// The message of what a chain fails with, its paths written with `/` on
-/// every system.
+/// The message of what a chain fails with.
 fn error(chain: &CredentialChain) -> String {
-    let message = chain.credentials().unwrap_err().to_string();
-    message.replace('\\', "/")
+    chain.credentials().unwrap_err().to_string()
 }

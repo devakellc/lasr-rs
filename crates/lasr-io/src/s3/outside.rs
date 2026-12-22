@@ -5,7 +5,7 @@ use std::fmt;
 use std::io::{self, Read};
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::env::Environment;
 use crate::http::EndpointClient;
@@ -13,6 +13,9 @@ use crate::location::Url;
 
 /// The time of day, `SystemTime::now` outside tests.
 pub type Clock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
+
+/// Waits for as long as it is told, `thread::sleep` outside tests.
+pub type Wait = Arc<dyn Fn(Duration) + Send + Sync>;
 
 /// Reads small files: the shared credentials and config files, and the token
 /// of the container endpoint.
@@ -127,7 +130,8 @@ impl fmt::Debug for EndpointAnswer {
 pub struct EndpointFailure {
     /// Whether the same request may succeed a moment later.
     pub transient: bool,
-    /// What happened, in words that hold no header, body or path.
+    /// What happened, in words that hold nothing of the request or the
+    /// answer.
     pub cause: String,
 }
 
@@ -150,6 +154,8 @@ pub struct Outside {
     pub endpoints: Arc<dyn Endpoints>,
     /// The time of day.
     pub clock: Clock,
+    /// The pause between two attempts on an endpoint.
+    pub wait: Wait,
 }
 
 impl Outside {
@@ -159,6 +165,7 @@ impl Outside {
             files: Arc::new(SystemFiles),
             endpoints: Arc::new(EndpointClient::new(env.clone())),
             clock: Arc::new(SystemTime::now),
+            wait: Arc::new(std::thread::sleep),
             env,
         }
     }

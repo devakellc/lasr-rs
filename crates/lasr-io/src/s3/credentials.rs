@@ -11,6 +11,14 @@ use super::time::parse_iso8601;
 /// An answer with credentials holds about 1.5 KB.
 pub const MAX_ANSWER: usize = 64 << 10;
 
+/// What the EC2 metadata service answers as `Code` instead of `Success`, for
+/// messages.
+const CODES: [&str; 3] = [
+    "AssumeRoleUnauthorizedAccess",
+    "Failed",
+    "InstanceProfileNotFound",
+];
+
 /// Keys that sign requests, and until when. Nothing prints them: `Debug`
 /// says only what kind of credentials they are, and nothing of them has a
 /// `Display`.
@@ -102,8 +110,8 @@ pub(super) fn is_visible(text: &str) -> bool {
 /// says `Success`. Without `Expiration` the credentials do not expire.
 ///
 /// It uses the bytes and nothing else, takes at most [`MAX_ANSWER`] of them,
-/// and its error, in fixed words, shows nothing of them but a `Code` made of
-/// letters and digits.
+/// and its error, in fixed words, shows nothing of them: a `Code` is named
+/// when it is one that the metadata service is known to give.
 pub fn parse_credentials(bytes: &[u8]) -> Result<Credentials, String> {
     if bytes.len() > MAX_ANSWER {
         return Err(format!("the answer is longer than {MAX_ANSWER} bytes"));
@@ -120,9 +128,7 @@ pub fn parse_credentials(bytes: &[u8]) -> Result<Credentials, String> {
     if let Some(code) = text("Code")?
         && code != "Success"
     {
-        let plain =
-            (1..=64).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_alphanumeric());
-        return Err(if plain {
+        return Err(if CODES.contains(&code) {
             format!("the answer says {code} instead of Success")
         } else {
             "the answer does not say Success".to_string()
@@ -219,7 +225,7 @@ mod tests {
                 r#"{"Code":"AssumeRoleUnauthorizedAccess"}"#,
                 "says AssumeRoleUnauthorizedAccess",
             ),
-            (r#"{"Code":"SECRET key/+="}"#, "does not say Success"),
+            (r#"{"Code":"SECRET"}"#, "does not say Success"),
         ];
         for (json, expected) in cases {
             let error = parse_credentials(json.as_bytes()).unwrap_err();

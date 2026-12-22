@@ -25,7 +25,6 @@ mod http;
 pub mod las;
 mod location;
 mod memory;
-#[cfg(feature = "remote")]
 pub mod s3;
 mod settings;
 mod source;

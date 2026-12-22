@@ -20,7 +20,7 @@ use ureq::unversioned::transport::DefaultConnector;
 
 use super::{NamingResolver, classify, roots};
 use crate::env::Environment;
-use crate::error::Failure;
+use crate::error::{Error, Failure};
 use crate::s3::{EndpointAnswer, EndpointFailure, EndpointRequest, Endpoints, MAX_ANSWER, Method};
 
 /// Sends requests to the credential endpoints over the network. The bundles
@@ -50,7 +50,13 @@ impl EndpointClient {
         }
         let (roots, _) = roots::trusted_roots(&self.env).map_err(|error| EndpointFailure {
             transient: false,
-            cause: error.to_string(),
+            // Without the path, which is what the variable holds.
+            cause: match error {
+                Error::Bundle {
+                    variable, reason, ..
+                } => format!("the certificate bundle named by {variable} cannot be read: {reason}"),
+                _ => "the trusted certificates cannot be read".to_string(),
+            },
         })?;
         Ok(agent_made.insert(agent(Some(roots))).clone())
     }
@@ -82,7 +88,9 @@ impl Endpoints for EndpointClient {
     fn send(&self, request: &EndpointRequest<'_>) -> Result<EndpointAnswer, EndpointFailure> {
         let failure = |(failure, cause): (Failure, String)| EndpointFailure {
             transient: failure.is_transient(),
-            cause,
+            // TLS names the host that a certificate is not for, which is part
+            // of what a variable holds.
+            cause: cause.replace(request.url.host(), "the host of the endpoint"),
         };
         let agent = if request.url.is_https() {
             self.https()?

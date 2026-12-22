@@ -1,9 +1,11 @@
 //! Hostile input for the parsers of external data, in bounded time: files
 //! and answers cut at every offset, bytes set at random by a deterministic
-//! loop that stands in for the fuzz targets of the second half of P1-6, and
-//! input made to cost more than its size. What a parser refuses, its error
+//! loop, through the bodies of the fuzz targets of both parsers
+//! (`fuzz/src/s3.rs`, QR-8), and input made to cost more than its size. What a parser refuses, its error
 //! never quotes.
 
+use super::budget::unmetered;
+use super::fuzz_s3;
 use lasr_io::s3::{
     Credentials, MAX_ANSWER, MAX_SHARED_FILE, Region, SharedFile, parse_credentials,
     parse_shared_file,
@@ -41,7 +43,8 @@ const ANSWER: &str = r#"{"Code":"Success","LastUpdated":"2012-04-26T16:39:16Z",
 /// of the letters together, never make them.
 const SECRET: &str = "QZXJ";
 
-/// Everything a caller does with a shared file. Returns whether it parsed.
+/// Everything a caller does with a shared file, and the body of its fuzz
+/// target, which agrees. Returns whether it parsed.
 fn exercise_file(bytes: &[u8]) -> bool {
     let mut parsed = false;
     for kind in [SharedFile::Credentials, SharedFile::Config] {
@@ -73,7 +76,15 @@ fn exercise_file(bytes: &[u8]) -> bool {
             }
         }
     }
+    assert_eq!(fuzz_s3::shared_file(bytes, unmetered), parsed);
     parsed
+}
+
+/// The same for the answer of an endpoint.
+fn exercise_answer(bytes: &[u8]) -> bool {
+    let read = check(parse_credentials(bytes));
+    assert_eq!(fuzz_s3::credentials(bytes, unmetered), read);
+    read
 }
 
 /// Credentials that were taken can be sent; an error shows none of them.
@@ -105,9 +116,9 @@ fn cut_at_every_offset() {
     }
     assert!(parsed > 0 && parsed < FILE.len());
     for end in 0..ANSWER.len() {
-        assert!(!check(parse_credentials(&ANSWER.as_bytes()[..end])));
+        assert!(!exercise_answer(&ANSWER.as_bytes()[..end]));
     }
-    assert!(check(parse_credentials(ANSWER.as_bytes())));
+    assert!(exercise_answer(ANSWER.as_bytes()));
 }
 
 #[test]
@@ -147,7 +158,7 @@ fn deterministic_mutations() {
     const ROUNDS: usize = 20_000;
     for _ in 0..ROUNDS {
         files += usize::from(exercise_file(&mutate(FILE.as_bytes())));
-        answers += usize::from(check(parse_credentials(&mutate(ANSWER.as_bytes()))));
+        answers += usize::from(exercise_answer(&mutate(ANSWER.as_bytes())));
         let region = mutate(b"us-west-2");
         if let Some(region) = Region::parse(&String::from_utf8_lossy(&region)) {
             assert!(!region.name().contains(['.', '/', ':', '@', '\r', '\n']));
@@ -157,6 +168,24 @@ fn deterministic_mutations() {
     for read in [files, answers] {
         assert!(read > ROUNDS / 20 && read < ROUNDS, "{read} of {ROUNDS}");
     }
+}
+
+/// The seeds of the two targets, those that cost the most among them.
+#[test]
+fn the_seeds_of_the_fuzz_targets() {
+    let seeds = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fuzz/seeds");
+    let mut read = 0;
+    for entry in std::fs::read_dir(seeds).unwrap() {
+        let path = entry.unwrap().path();
+        let data = std::fs::read(&path).unwrap();
+        match path.extension().and_then(|extension| extension.to_str()) {
+            Some("aws") => assert!(exercise_file(&data), "{}", path.display()),
+            Some("json") => drop(exercise_answer(&data)),
+            _ => continue,
+        }
+        read += 1;
+    }
+    assert_eq!(read, 8);
 }
 
 /// Input whose cost could grow faster than its size: a copy of a long name
@@ -195,8 +224,8 @@ fn the_cost_of_a_file_is_that_of_its_size() {
 fn deeply_nested_json_is_refused() {
     for open in ["[", "{\"a\":"] {
         let deep = open.repeat(MAX_ANSWER / open.len());
-        assert!(!check(parse_credentials(deep.as_bytes())));
+        assert!(!exercise_answer(deep.as_bytes()));
     }
     let wide = format!("[{}0]", "0,".repeat(MAX_ANSWER / 2 - 2));
-    assert!(!check(parse_credentials(wide.as_bytes())));
+    assert!(!exercise_answer(wide.as_bytes()));
 }

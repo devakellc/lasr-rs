@@ -63,6 +63,10 @@ pub enum Error {
         place: String,
         /// What is wrong.
         reason: String,
+        /// Whether it is the failure of an endpoint that may work again a
+        /// moment later. The credential chain asks it again
+        /// `s3::RETRY_AFTER` after the failure, not before.
+        transient: bool,
     },
     /// A local file that cannot be opened or read.
     File {
@@ -189,6 +193,16 @@ impl Error {
         }
     }
 
+    /// Whether the same call may succeed later: a request that IO-9 retries,
+    /// or a credential endpoint that did not answer.
+    pub fn is_transient(&self) -> bool {
+        match self {
+            Self::Request { failure, .. } => failure.is_transient(),
+            Self::S3Setup { transient, .. } => *transient,
+            _ => false,
+        }
+    }
+
     /// Whether the error says that the object or the file does not exist,
     /// remote or local (IO-17).
     pub fn is_not_found(&self) -> bool {
@@ -243,7 +257,7 @@ impl fmt::Display for Error {
             Self::S3Unsupported { setup, instead } => {
                 write!(f, "lasr-rs does not support {setup}: {instead}")
             }
-            Self::S3Setup { place, reason } => {
+            Self::S3Setup { place, reason, .. } => {
                 write!(f, "cannot set up S3 access: {place}: {reason}")
             }
             Self::File {
