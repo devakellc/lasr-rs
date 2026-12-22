@@ -948,7 +948,9 @@ of tiles, 487 of the 1,592 tiles having more than one request
   always an error. lasR always warns and continues (section 12, V14; D15).
   The scheduler gives each read of a batch its own bytes or its own error,
   after the retries, and goes on with the others; the reader decides, and
-  cancels the run when the unit fails it.
+  cancels the run when the unit fails it. An error that says that the run has
+  ended, by a cancel or by a panic of the scheduler (D130), is of no unit:
+  it is never skipped nor listed as missing, and the reader stops with it.
 
 When a run is cancelled (EN-43, EN-45), no request starts or is retried any
 more, every read that waits for the scheduler ends at once with an error
@@ -963,8 +965,9 @@ given back, every read waiting for it gets the error, metadata included,
 and the scheduler goes on. A panic in the scheduler's own bookkeeping, which
 may leave it half updated, cancels the run instead (D130): requests in flight
 are ended as above, and every read that waits or comes later ends with a
-final error that says that the scheduler panicked and gives the panic's
-message, not that the run was cancelled. So it is on a thread of the
+error of its own kind that says that the scheduler panicked and gives the
+panic's message, cut at 300 characters, not that the run was cancelled. Of
+several panics the first is the one reported. So it is on a thread of the
 scheduler and on that of a reader that hands reads over, takes their bytes or
 drops them, which then goes on. A run that was cancelled before stays
 cancelled, and says so.
@@ -2056,7 +2059,10 @@ pub trait StreamingStage: Stage {
   D25). No
   element is added for failed chunks, because the result is the array of
   stage results that lasR's front ends read, and an element that is not a
-  stage's would break them.
+  stage's would break them. An error that says that the run has ended, by a
+  cancel or by a panic of the scheduler (IO-17, D130), is not that of a
+  chunk: the run stops with it, as EN-43 says, since every later remote read
+  would fail with it too.
 - **EN-45.** An interrupt signal cancels the run the same way as an error.
 - **EN-46.** When a chunk has no point left after a stage, the remaining
   stages are skipped for that chunk, as in lasR; `summarise` with metrics
@@ -3414,6 +3420,12 @@ making a rule of the limit panic (D130). The changes:
   cancelled, one of metadata hung, with every later read of the same bytes,
   although other workers lived, and the next read hung when no other worker
   was idle; a later one could start a worker and be answered.
+- The review found that the error could not be told from that of a unit that
+  cannot be read, so that a reader with `--allow-missing` would have skipped
+  every remaining unit and a run with `--keep-going` failed chunk by chunk.
+  It is now an error of its own kind, and IO-17 and EN-44 say that neither
+  option passes over one that ended the run, a cancel included. This follows
+  from D130, by which the run is cancelled.
 
 P1-2 part 2 added the LAS 1.5 files of LAStools, the LAZ files whose
 counts disagree and the fuzz targets of the LAS reader. The changes:
