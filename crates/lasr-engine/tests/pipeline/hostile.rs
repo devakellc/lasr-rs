@@ -15,11 +15,10 @@ fn exercise(bytes: &[u8]) -> bool {
 /// The seeds of the fuzz target and the files that cost the most.
 #[test]
 fn seeds_through_the_fuzz_target() {
-    let read = cases()
-        .iter()
-        .filter(|(_, file)| exercise(&std::fs::read(file).unwrap()))
-        .count();
-    assert_eq!(read, 193);
+    for (name, file) in cases() {
+        let read = exercise(&std::fs::read(file).unwrap());
+        assert_eq!(read, !fuzz_pipeline::REFUSED.contains(&&*name), "{name}");
+    }
     let mut made = 0;
     for entry in std::fs::read_dir(path("fuzz/seeds")).unwrap() {
         let file = entry.unwrap().path();
@@ -30,7 +29,7 @@ fn seeds_through_the_fuzz_target() {
             made += 1;
         }
     }
-    assert!(made >= 8, "{made}");
+    assert!(made >= 11, "{made}");
 }
 
 /// A document with every stage and every key that is read.
@@ -136,7 +135,7 @@ fn texts_made_to_cost() {
             )),
             false,
         ),
-        (document(&format!(",\"ncores\":[{zeros}]"), reader), false),
+        (document(&format!(",\"ncores\":[{zeros}]"), reader), true),
         (
             document(&format!(",\"buffer\":{}", "9".repeat(n)), reader),
             false,

@@ -523,6 +523,22 @@ def pipeline_seeds() -> dict:
     room = WINDOW - len(head) - len(end) - 40
     return {
         "every_key.pipeline": PIPELINE,
+        # The types of attributes, and a name that is made and taken twice.
+        "types.pipeline": head + b"}" + b"".join(
+            b',{"algoname":"add_attribute","data_type":"%s","name":"%s",'
+            b'"description":"","uid":"stage-1%s"}' % (kind, kind, b"_" * i)
+            for i, kind in enumerate((b"uchar", b"char", b"ushort", b"short",
+                                      b"uint", b"int", b"uint64", b"int64",
+                                      b"float", b"double"))) + b"]}",
+        "threads.pipeline": head.replace(
+            b"{", b'{"processing":{"ncores":[0,2],"strategy":"nested"},',
+            1).replace(b'"processing":{"files":["a"]},', b"", 1).replace(
+                b'"nested"', b'"nested","files":["a"]') + end,
+        # Values that lasR wraps, or skips.
+        "refused_version.pipeline": (
+            head + b'},{"algoname":"write_las","output":"a","version":260}'
+            + b"]}"),
+        "refused_null.pipeline": head + b',"filter":["Z > 1",null]' + end,
         # The shortest stage, one more than a power of two.
         "budget_stages.pipeline": (head + b"}" + b',{"algoname":"info"}' * 2048
                                    + b"]}"),

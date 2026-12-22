@@ -44,6 +44,9 @@ fn cases() -> Vec<(String, PathBuf)> {
         }
     }
     found.sort();
+    // None is missing: the index lists them all.
+    let index = load(&path("tests/corpus/index.json"));
+    assert_eq!(found.len(), index["cases"].as_array().unwrap().len());
     found
 }
 

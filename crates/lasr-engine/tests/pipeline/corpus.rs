@@ -8,29 +8,28 @@ use lasr_engine::pipeline::{
 use lasr_io::Location;
 use serde_json::Value;
 
-use super::{cases, load, path, read};
+use super::{cases, fuzz_pipeline, load, path, read};
 
-/// The case that lasR refuses when it reads the document, and its message.
-const REFUSED: (&str, &str) = (
+/// The messages of the cases that are refused, in their order.
+const REFUSED: [(&str, &str); 1] = [(
     "processing_independent_files_query",
     "stage 2, 'reader': `independent_files` cannot be combined with queries",
-);
+)];
 
 #[test]
 fn every_pipeline_is_read_without_a_warning() {
-    let cases = cases();
-    assert_eq!(cases.len(), 194, "the cases of the corpus");
-    let mut refused = 0;
-    for (name, file) in cases {
+    let mut refused = Vec::new();
+    for (name, file) in cases() {
         match read(&load(&file)) {
             Ok(document) => assert_eq!(document.warnings, [], "{name}"),
             Err(error) => {
-                assert_eq!((name.as_str(), error.to_string().as_str()), REFUSED);
-                refused += 1;
+                refused.push((name, error.to_string()));
             }
         }
     }
-    assert_eq!(refused, 1);
+    let expected = REFUSED.map(|(name, message)| (name.to_owned(), message.to_owned()));
+    assert_eq!(refused, expected);
+    assert_eq!(REFUSED.map(|(name, _)| name), fuzz_pipeline::REFUSED);
 }
 
 fn texts(value: &Value) -> Vec<&str> {
@@ -118,7 +117,7 @@ fn construct(json: &Value) -> Stage {
         }
         "stop_if" => {
             assert_eq!(take("condition"), "chunk_id_below");
-            stages::stop_if_chunk_id_below(take("index").as_i64().unwrap())
+            stages::stop_if_chunk_id_below(take("index").as_i64().unwrap().try_into().unwrap())
         }
         "nothing" => {
             let [r, s, l] = ["read", "stream", "loop"].map(|k| boolean(take(k)));
@@ -155,7 +154,7 @@ fn constructors_make_what_the_reader_reads() {
     let mut seen = std::collections::BTreeSet::new();
     for (name, file) in cases() {
         // Those written by hand leave out keys that lasR always writes.
-        if name.starts_with("hw_") || name == REFUSED.0 {
+        if name.starts_with("hw_") || fuzz_pipeline::REFUSED.contains(&&*name) {
             continue;
         }
         println!("{name}");
@@ -180,13 +179,11 @@ fn constructors_make_what_the_reader_reads() {
                     .collect(),
                 buffer: number(&catalog["buffer"]),
                 chunk: number(&catalog["chunk"]),
-                noprocess: noprocess
-                    .map(|n| n.iter().map(boolean).collect())
-                    .unwrap_or_default(),
+                noprocess: noprocess.map(|n| n.iter().map(boolean).collect()),
                 independent_files: boolean(&catalog["independent_files"]),
             },
             Options {
-                ncores: NonZeroUsize::new(ncores as usize).unwrap(),
+                ncores: NonZeroUsize::new(ncores as usize),
                 progress: boolean(&processing["progress"]),
                 verbose: boolean(&processing["verbose"]),
                 progress_file: file("progress_file").map(Into::into),
@@ -195,7 +192,10 @@ fn constructors_make_what_the_reader_reads() {
             },
             elements.iter().map(construct).collect(),
         );
-        assert_eq!(read(&json).unwrap().pipeline, made.unwrap(), "{name}");
+        let (found, made) = (read(&json).unwrap().pipeline, made.unwrap());
+        assert_eq!(found.catalog(), made.catalog(), "{name}");
+        assert_eq!(found.options(), made.options(), "{name}");
+        assert_eq!(found.stages(), made.stages(), "{name}");
         seen.extend(elements.iter().map(|e| string(&e["algoname"]).to_owned()));
     }
     // Every stage of phase 2 but the names that lasR's builders never write.
@@ -213,21 +213,23 @@ fn handwritten(name: &str) -> Document {
 fn absent_keys_take_the_defaults_of_lasr() {
     let last = |name: &str| handwritten(name).pipeline.stages().last().unwrap().clone();
     let summarise = stages::summarise(2.0, 50.0, &[], &[]).unwrap();
-    let uid = |stage: Stage| stage.with_uid("stage-2");
+    let uid = |stage: Stage| stage.with_uid("stage-3");
 
     let minimal = handwritten("hw_minimal_keys").pipeline;
     let files = vec![Location::parse("@TESTDATA@/lasr/Example.las").unwrap()];
     assert_eq!(*minimal.catalog(), CatalogOptions::new(files));
     assert_eq!(*minimal.options(), Options::default());
-    assert_eq!(minimal.options().ncores.get(), 1);
+    assert_eq!(minimal.options().ncores, NonZeroUsize::new(1));
     assert!(minimal.options().progress);
     let reader = stages::reader_coverage(&[], None).unwrap();
     assert_eq!(
         minimal.stages(),
-        [reader.with_uid("stage-1"), uid(summarise.clone())]
+        [reader.with_uid("stage-1"), summarise.with_uid("stage-2")]
     );
     for alias in ["hw_reader_las_alias", "hw_build_catalog_type"] {
-        assert_eq!(handwritten(alias).pipeline.stages(), minimal.stages());
+        let stages = handwritten(alias).pipeline.stages().to_vec();
+        let same = |(a, b): (&Stage, &Stage)| a.operation() == b.operation();
+        assert!(stages.iter().zip(minimal.stages()).all(same) && stages.len() == 2);
     }
 
     let raster = "@OUT@/topo_defaults.tif";
@@ -382,4 +384,24 @@ fn versions_and_formats_agree() {
         }
         assert!(stages::write_las("a.las", &[], false, None, Some(pdrf)).is_ok());
     }
+}
+
+/// What [`Pipeline::new`] checks, which no document can hold.
+#[test]
+fn pipelines_check_their_numbers() {
+    let file = || vec![Location::parse("a.las").unwrap()];
+    for bad in [f64::INFINITY, f64::NAN, -1.0] {
+        for (key, buffer, chunk) in [("buffer", bad, 0.0), ("chunk", 0.0, bad)] {
+            let mut catalog = CatalogOptions::new(file());
+            (catalog.buffer, catalog.chunk) = (buffer, chunk);
+            let reader = stages::reader_coverage(&[], None).unwrap();
+            let made = Pipeline::new(catalog, Options::default(), vec![reader]);
+            let expected = format!("invalid pipeline: `{key}` must be a number from 0");
+            assert_eq!(made.unwrap_err().to_string(), expected);
+        }
+    }
+    // Keeping the coordinates is no mistake: they are kept anyway (ST-6).
+    let keep = stages::keep_attributes(&["X", "Intensity"]).unwrap();
+    let kept = Operation::KeepAttributes(vec!["X".into(), "Intensity".into()]);
+    assert_eq!(*keep.operation(), kept);
 }

@@ -46,9 +46,10 @@ pub struct CatalogOptions {
     /// The size of by-grid chunks (DM-18), 0 for none.
     pub chunk: f64,
     /// Whether each source serves as a buffer only (DM-17), one value for each
-    /// source of the catalog; empty when none does. The files of a directory
-    /// are sources, so only the planner can compare the numbers.
-    pub noprocess: Vec<bool>,
+    /// source of the catalog; `None` when nothing was said. The files of a
+    /// directory are sources, so only the planner can compare the numbers: a
+    /// list that is there and empty is one of the wrong length, as in lasR.
+    pub noprocess: Option<Vec<bool>>,
     /// Whether each file is processed alone (EN-6).
     pub independent_files: bool,
 }
@@ -60,35 +61,36 @@ impl CatalogOptions {
             files,
             buffer: 0.0,
             chunk: 0.0,
-            noprocess: Vec::new(),
+            noprocess: None,
             independent_files: false,
         }
     }
 
-    fn check(&self) -> Result<(), PipelineError> {
+    /// Checks each value alone.
+    fn check(&self) -> Result<(), String> {
         if self.files.is_empty() {
-            return Err(PipelineError::Options("it names no input file".into()));
+            return Err("it names no input file".into());
         }
         for (name, value) in [("buffer", self.buffer), ("chunk", self.chunk)] {
             if !(value >= 0.0 && value.is_finite()) {
-                let reason = format!("`{name}` must be a number from 0");
-                return Err(PipelineError::Options(reason));
+                return Err(format!("`{name}` must be a number from 0"));
             }
-        }
-        if self.independent_files && (self.buffer != 0.0 || self.chunk != 0.0) {
-            return Err(PipelineError::Options(INDEPENDENT_FILES.into()));
         }
         Ok(())
     }
 }
+
+/// Ignored, the stage would change points that were meant to be left (D112).
+const UNUSED_FILTER: &str = "it takes no `filter`, and would change every point";
 
 const INDEPENDENT_FILES: &str = "`independent_files` requires a `buffer` and a `chunk` of 0";
 
 /// The options of a run: the `processing` of a document (EN-6).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Options {
-    /// The number of threads asked for: [`Options::threads`] caps it.
-    pub ncores: NonZeroUsize,
+    /// The number of threads asked for, `None` for all that can run at once:
+    /// [`Options::threads`] gives that of the run.
+    pub ncores: Option<NonZeroUsize>,
     /// Whether progress is shown.
     pub progress: bool,
     /// Whether the run says more of what it does.
@@ -105,7 +107,7 @@ impl Default for Options {
     /// Those of a document whose `processing` is empty.
     fn default() -> Self {
         Self {
-            ncores: NonZeroUsize::MIN,
+            ncores: Some(NonZeroUsize::MIN),
             progress: true,
             verbose: false,
             progress_file: None,
@@ -119,7 +121,7 @@ impl Options {
     /// The number of threads of a run where `available` can run at once
     /// (EN-6).
     pub fn threads(&self, available: NonZeroUsize) -> NonZeroUsize {
-        self.ncores.min(available)
+        self.ncores.map_or(available, |asked| asked.min(available))
     }
 }
 
@@ -153,6 +155,9 @@ impl Stage {
         operation.check().map_err(refused)?;
         let on_reader = matches!(operation, Operation::Reader(_));
         let filter = Filter::new(filter, on_reader).map_err(refused)?;
+        if !filter.is_empty() && !operation.takes_filter() {
+            return Err(refused(UNUSED_FILTER.into()));
+        }
         if matches!(operation, Operation::WriteLas { .. }) {
             if output.is_empty() {
                 return Err(refused("`output`, the file to write, is missing".into()));
@@ -174,13 +179,15 @@ impl Stage {
     }
 
     /// The same stage with this identifier, by which later stages connect to
-    /// it. Without one, the pipeline gives it one (EN-2).
+    /// it. Without one, the pipeline gives it one (EN-2). A stage that is used
+    /// twice in a pipeline has the same one twice (D111).
     pub fn with_uid(mut self, uid: &str) -> Self {
         self.uid = Some(uid.into());
         self
     }
 
-    /// The identifier: always there in a [`Pipeline`].
+    /// The identifier: always there in a [`Pipeline`], where several stages
+    /// may have the same (D111).
     pub fn uid(&self) -> Option<&str> {
         self.uid.as_deref()
     }
@@ -310,7 +317,7 @@ pub enum StopCondition {
     /// `outside_bbox`: its box does not meet this one.
     OutsideBox(BoundingBox),
     /// `chunk_id_below`: its index, from 0, is less than this number less 1.
-    ChunkIdBelow(i64),
+    ChunkIdBelow(i32),
 }
 
 impl Operation {
@@ -480,18 +487,19 @@ pub struct Pipeline {
     catalog: CatalogOptions,
     options: Options,
     stages: Vec<Stage>,
+    /// The place of the first stage: 2 after a `build_catalog`.
+    first: usize,
 }
 
 impl Pipeline {
     /// Puts a pipeline together. A stage without identifier gets
-    /// `stage-<n>`, `n` its place from 1 (EN-2), so that the same stages
-    /// always have the same identifiers.
+    /// `stage-<n>`, `n` its place (EN-2), so that the same stages always have
+    /// the same identifiers.
     ///
     /// # Errors
     ///
     /// No reader, or more than one; a stage that needs points before the
-    /// reader (EN-1); two stages with one identifier (EN-2); no input file, a
-    /// negative buffer or chunk, or `independent_files` with a buffer, chunks
+    /// reader (EN-1); no input file, a negative buffer or chunk, or `independent_files` with a buffer, chunks
     /// or queries (EN-6).
     pub fn new(
         catalog: CatalogOptions,
@@ -508,7 +516,10 @@ impl Pipeline {
         mut stages: Vec<Stage>,
         first: usize,
     ) -> Result<Self, PipelineError> {
-        catalog.check()?;
+        catalog.check().map_err(PipelineError::Options)?;
+        if catalog.independent_files && (catalog.buffer != 0.0 || catalog.chunk != 0.0) {
+            return Err(PipelineError::Options(INDEPENDENT_FILES.into()));
+        }
         let mut has_reader = false;
         for (number, stage) in (first..).zip(&stages) {
             let refused = |reason: &str| {
@@ -532,12 +543,22 @@ impl Pipeline {
         if !has_reader {
             return Err(PipelineError::Options("it has no reader".into()));
         }
-        name_stages(&mut stages, first)?;
+        name_stages(&mut stages, first);
         Ok(Self {
             catalog,
             options,
             stages,
+            first,
         })
+    }
+
+    /// Names a stage for a message, given its index in
+    /// [`Pipeline::stages`]: its place is that of the document it was read
+    /// from, where `build_catalog` counts (EN-8).
+    pub fn stage_name(&self, index: usize) -> Option<StageName> {
+        let stage = self.stages.get(index)?;
+        let place = Some(self.first + index);
+        Some(StageName::new(place, stage.operation.algoname()))
     }
 
     /// The files and how they are cut into chunks.
@@ -556,34 +577,17 @@ impl Pipeline {
     }
 }
 
-/// Checks that no two stages have one identifier, and gives one to those that
-/// have none (EN-2).
-fn name_stages(stages: &mut [Stage], first: usize) -> Result<(), PipelineError> {
-    let mut made = Vec::new();
-    {
-        let mut given: HashSet<&str> = HashSet::with_capacity(stages.len());
-        for (number, stage) in (first..).zip(&*stages) {
-            if let Some(uid) = stage.uid()
-                && !given.insert(uid)
-            {
-                return Err(PipelineError::Stage {
-                    stage: StageName::new(Some(number), stage.operation.algoname()),
-                    reason: format!("another stage has its `uid`, '{}'", error::shown(uid)),
-                });
+/// Gives an identifier to the stages that have none, one that no stage was
+/// given (EN-2).
+fn name_stages(stages: &mut [Stage], first: usize) {
+    let given: HashSet<Box<str>> = stages.iter().filter_map(|s| s.uid.clone()).collect();
+    for (place, stage) in (first..).zip(stages) {
+        if stage.uid.is_none() {
+            let mut uid = format!("stage-{place}");
+            while given.contains(uid.as_str()) {
+                uid.push('_');
             }
-        }
-        for (at, stage) in stages.iter().enumerate() {
-            if stage.uid.is_none() {
-                let mut uid = format!("stage-{}", at + 1);
-                while given.contains(uid.as_str()) {
-                    uid.push('_');
-                }
-                made.push((at, uid.into_boxed_str()));
-            }
+            stage.uid = Some(uid.into());
         }
     }
-    for (at, uid) in made {
-        stages[at].uid = Some(uid);
-    }
-    Ok(())
 }

@@ -293,7 +293,7 @@ pub fn stop_if_outside(xmin: f64, ymin: f64, xmax: f64, ymax: f64) -> Result {
 /// # Errors
 ///
 /// None.
-pub fn stop_if_chunk_id_below(index: i64) -> Result {
+pub fn stop_if_chunk_id_below(index: i32) -> Result {
     plain(Operation::StopIf(StopCondition::ChunkIdBelow(index)))
 }
 

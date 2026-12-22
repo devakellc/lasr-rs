@@ -122,6 +122,11 @@ a default that a later step must confirm with evidence; the step is named.
 | D72 | A VPC feature that counts 0 points | Its file is opened when the catalog is built, and the feature is left out, with the warning of IO-44, only when the header counts 0 too. The owner was told that lasR keeps such a feature and reads the points its file has, that the count may be stale, and that PDAL writes an empty file with a box of zeros, which would stretch the catalog to the origin. Answers OQ-52 with option (c) | User, 2026-12-22 |
 | D73 | One file reached twice | The run is refused with an error that gives both names, whatever they are: a directory and a file in it, a relative and an absolute path, a link (IO-43, V106). The owner was told that lasR reads the file twice, every point counting double, and that two spellings of one file gave 452 points for a file of 113. The author recommended to read twice with a warning, the reviewer to refuse, since double points corrupt counts and densities and are hardly ever wanted | User, 2026-12-22 |
 | D110 | Start of phase 2a | Work packages P2a-1 (the pipeline model and its JSON) and P2a-2 (conditions, reader flags and metrics) start before phase 1 has exited, because they need nothing that phase 1 still has open; the rest of phase 2a waits for the exit of phase 1 (plan, section 6). The lasR pin stays at `v0.23`, `c16f7aa9`: checked for this phase start, upstream has three commits past it, `8a9e03a3`, `c2440bfa` ("Fix #381") and `8ae28eb2`, which touch only `src/LASRstages/callback.cpp`, `callback.h` and tests, the stage of R and Python code that lasr-rs does not have | User, 2026-12-22 |
+| D111 | A stage object used twice | Accepted, and run as in lasR: two stages may have one `uid`, and each gives its own element of the result, in pipeline order (EN-2, EN-9). It is an error only when a stage refers to a `uid` that two stages have, which phase 3a checks with the connections. The owner was told that lasR's R package writes both stages with one `uid` and runs them (`summarise_twice`: 30 points, then 12), that EN-2 made it an error, and that no stage of phase 2 refers to another; the other options were a warning each time and the error | User, 2026-12-22 |
+| D112 | A `filter` or an `output` on a stage that uses neither | A condition in the `filter` is an error before anything is read; an `output` is passed over with a warning (EN-8, V144). The owner was told that lasR ignores the filter without a word, so that the stage changes every point, and lists an output file that it never wrote; that the author would warn in both cases and the reviewer would stop on the filter; and that no builder of lasR writes either. Answers OQ-79 | User, 2026-12-22 |
+| D113 | A reader whose lists of queries are empty or differ in length | An error (EN-50, V141). The owner was told that lasR reads the whole catalog for the first, and past the end of the shorter list for the second. Answers OQ-76 with option (a) | User, 2026-12-22 |
+| D114 | `set_crs` with neither a code nor a WKT | An error (EN-50, V142); a way to remove a CRS on purpose can be added when somebody asks. The owner was told that lasR removes the CRS. Answers OQ-77 with option (a) | User, 2026-12-22 |
+| D115 | One metric given twice to `summarise` | One array, with the values of the metric (V145). The owner was told that lasR returns `null` for it. Answers OQ-78 with option (a) | User, 2026-12-22 |
 
 ## 2. Terms
 
@@ -1709,11 +1714,13 @@ and optional connections to earlier stages by identifier.
   the stage expects. Violations are reported before anything is read. No
   stage of phase 2 has a connection: they are checked from the first stage
   that has one, in phase 3.
-- **EN-2.** A stage without `uid` gets a generated one, `stage-<n>` with its
-  place `n`, from 1, among the stages other than `build_catalog`, followed by
-  underscores when another stage was given that name: the same pipeline
-  always has the same identifiers (lasR's builders draw them at random). Two
-  stages with the same `uid` are an error.
+- **EN-2.** A stage without `uid` gets a generated one, `stage-<n>` with the
+  place `n` that messages give (EN-8), followed by underscores when another
+  stage was given that name: the same document always has the same
+  identifiers (lasR's builders draw them at random). Several stages may have
+  the same `uid`, as those that lasR's builders write for a stage object used
+  twice (`summarise_twice`): each runs, and returns its own result. A
+  connection to a `uid` that several stages have is an error (D111).
 - **EN-3.** The library exposes typed constructors for stages that mirror
   lasR's `api.h`: one function for each constructor of a supported stage,
   with its name, its arguments and its checks. JSON is one way to build a
@@ -1743,7 +1750,7 @@ and optional connections to earlier stages by identifier.
 
 | Key | Meaning |
 |---|---|
-| `ncores`, `strategy` | Mapped to a thread count: `sequential` gives 1; `concurrent-points` (the default) and `concurrent-files` give `ncores[0]`; `nested` gives `ncores[0] × ncores[1]`. The result is capped by the number of available threads. Without `ncores`, one thread (lasR takes half the threads of the current OpenMP team, which is 1 there). lasR's builders write `[n, 0]`, or `[n1, n2]` with `nested`. A command-line thread count takes precedence |
+| `ncores`, `strategy` | Mapped to a thread count: `sequential` gives 1; `concurrent-points` (the default) and `concurrent-files` give `ncores[0]`; `nested` gives `ncores[0] × ncores[1]`. The result is capped by the number of available threads. Without `ncores`, one thread (lasR takes half the threads of the current OpenMP team, which is 1 there). 0 is every thread available, as in lasR, whose OpenMP takes it so (`ncores` 0 runs the chunks on 4 threads with 4 CPUs; `processing_ncores_zero`), but as the second number of `nested`, where it adds none; a number under 0 is an error, as it fails in lasR (OQ-75). lasR's builders write `[n, 0]`, or `[n1, n2]` with `nested`. A command-line thread count takes precedence |
 | `files`, `buffer` | Used only when the pipeline has no `build_catalog` stage. lasR's builders always write `build_catalog`, and never `files` here |
 | `chunk` | The `chunk` of `build_catalog`, written again by lasR's builders. Read only to refuse `independent_files` with a `chunk` |
 | `independent_files` | Each file is processed alone: no buffer, no neighbours. Requires `buffer` 0 and `chunk` 0 |
@@ -1772,19 +1779,23 @@ and optional connections to earlier stages by identifier.
 
   An unknown key of a supported stage produces a warning, and so does an
   unknown key of `processing`; an unknown top-level key is ignored (EN-4). A
-  known key that has no effect where it is produces a warning too: a `filter`
-  that holds a condition or an `output` on a stage that uses neither (V144);
-  in `processing`, `files` beside a `build_catalog`, `buffer` and `chunk` when
+  known key that has no effect where it is produces a warning too: an
+  `output` on a stage that writes none (V144); in `processing`, `files` beside a `build_catalog`, `buffer` and `chunk` when
   the `build_catalog` gives other values, and `chunk` without one (EN-5). The
-  warnings on one document are bounded, those left out counted.
+  warnings on one document are bounded, those left out counted. A `filter`
+  that holds a condition, on a stage that uses none, is an error: the stage
+  would change points that the filter was meant to leave (D112).
 - **EN-50.** Documents are also written by hand, and by other programs than
   lasR's builders. What of them is read, beyond the shapes of appendix B:
   - a list of one element may be given as the element alone, and `null` as a
     list is an empty list, as lasR reads both (`get_vector` in `Stage.h`;
-    R writes a vector of one element so); `null` for any other key, and for
-    `filter`, is an error, as in lasR;
-  - an integer may be written `4.0`; a number with a fraction is an error
-    where an integer is asked for (V140);
+    R writes a vector of one element so); but `names`, `keep` and
+    `noprocess` must be arrays, as in lasR, and `null` for these, for
+    `filter` and for any key that is no list is an error, as in lasR. An
+    empty `noprocess` is a list of the wrong length, not an absent one;
+  - an integer may be written `4.0`; a number with a fraction, or one beyond
+    the range of the key, is an error where an integer is asked for, and so
+    is a boolean where a number is (V140);
   - `processing` may be absent or `null`, every option then having its
     default, as in lasR;
   - of keys of one name in an object the last counts, and a byte-order mark
@@ -1794,19 +1805,33 @@ and optional connections to earlier stages by identifier.
   A value of another shape, or one that has no meaning, is an error that
   names the stage and the key, says what the key must hold, and quotes the
   value only when it is a word such as a `condition`: a location may hold a
-  signature (IO-4). The values without meaning are a `buffer` or a `chunk`
-  under 0, an `ncores` under 1 or missing for `nested`, an unknown
-  `strategy`, a `zwbin`, an `iwbin` or a `res` that is not above 0, an empty
-  `method`, a `scale` of 0, a box whose minimum is above its maximum, a
-  radius that is not above 0, a `write_las` without `output`, a `set_crs`
-  that gives neither code nor WKT, and a reader whose lists of queries are
-  empty or differ in length (V140 to V143, provisional: OQ-75 to OQ-77).
+  signature (IO-4). The values without meaning are:
+  - of the options: a `buffer` or a `chunk` under 0, an `ncores` under 0 or
+    missing for `nested`, an unknown `strategy`;
+  - of a reader: lists of queries that are empty, or `null`, or differ in
+    length (D113), those of one kind beside a valid query of the other
+    included; a radius that is not above 0, a rectangle whose minimum is
+    above its maximum;
+  - of a `set_crs`: neither a code nor a WKT (D114), or a code under 0, also
+    beside a WKT;
+  - of the other stages: a `zwbin`, an `iwbin` or a `res` that is not above 0;
+    an empty `method`; a `default_value` that 32 bits do not hold; an unknown
+    `data_type`; an empty name of an attribute to add or to edit; a `scale` of
+    0; several of `name`, `names` and `keep`, or `names` for
+    `keep_attributes`; a `stop_if` whose box has a minimum above its maximum,
+    or whose `index` does not fit in 32 bits with a sign; a `version` that is
+    not from 0 to 4, a `pdrf` that is not from 0 to 10, or the two together
+    against IO-25; a `write_las` without `output`.
+
+  V140 to V143 say what lasR does with them; but for D113 and D114 they are
+  provisional (OQ-75).
   Drawflow documents are refused by name (1.2).
 - **EN-9.** The result of a run is a JSON array with one element per stage
   that returns something, in pipeline order, as `Engine::to_json` builds it,
   and nothing else (failed chunks are listed in the run report, EN-44).
   An element is an object with one key, which is lasR's internal name of the
-  stage, not its `algoname`. A stage that wrote no file returns nothing, and
+  stage, not its `algoname`. Stages that share a `uid` have each their
+  element (D111). A stage that wrote no file returns nothing, and
   has no element, as in lasR (run in the reference image: a `write_las` whose
   reader keeps no point). The text is laid out as in the golden files: keys in
   byte order, two spaces for each level, a line end after the last bracket.
@@ -2339,7 +2364,8 @@ is an execution detail and does not change results.
   which chunks count, OQ-15); `density`, `npoints / area`;
   `pulse_density`, the first returns over `area`, both 0 when `area` is 0,
   as in lasR; and, with `metrics`, an object with one array per metric
-  holding one `f32` per chunk whose area counts (OQ-15), in chunk order. A
+  holding one `f32` per chunk whose area counts (OQ-15), in chunk order,
+  empty when none counts (lasR then gives `null` for the object, V148). A
   chunk without core points, emptied by a filter or a stage or holding
   buffer points only, gives 0 for a metric whose function is `count` and
   `null` for the others, as lasR since v0.23 (lasR issue 249;
@@ -2773,13 +2799,15 @@ v0.23 did not change how lasR reads EPT tiles.
 | V105 | A file of a VPC that does not exist is left out without a word when a neighbour covers its box (116 of 234 points, exit status 0), and so is one whose `href` is a `file://` URL or is percent-encoded; with other boxes the run fails when the chunk is reached (run in the reference image) | An error that names it when the catalog is built (IO-44) | No tile is lost silently, nor found missing hours into a run |
 | V106 | A file given twice is read twice, each of its points counted double (226 for a file of 113); under two spellings, `west.las` and `./west.las`, each chunk reads the other copy too: 452 points (run in the reference image) | The run is refused, with both names (IO-43, D73) | Double points corrupt counts and densities |
 | V107 | `write_vpc` writes `proj:bbox` with 3 decimals whatever the unit. For a copy of `Example.laz` in EPSG:4326 the box is the point (-83.132, 47.366), 41 m from the data, and lasR then reads 0 of its 30 points from that VPC, without a word (run in the reference image) | A warning gives the edge that is the farthest from the header's once the file is opened (IO-47); points outside the declared box are kept (DM-24) | A VPC that lasR wrote is read without losing points |
-| V140 | Forms of a pipeline document are passed over or changed without a word: text after the document is not read; a number with a fraction is truncated where an integer is asked for (`version` 2.9 writes LAS 1.2); an entry of `filter` that is not a string is skipped; an unknown `strategy` and an `ncores` under 1 run on one thread; two stages have one `uid`; `keep_attributes` with `names` removes the attributes it names, and `names` beside `keep` is not read (run in the reference image). lasR's builders write none of them | Errors that name the key (EN-2, EN-50); provisional, OQ-75 | A mistake in a document written by hand is found before anything is read |
-| V141 | A reader whose lists of queries are empty, or `null`, reads the whole catalog (`reader_circles` with no centre: the 30 points of `Example.las`); lists of different lengths are read beyond the shorter ones; a radius of 0 or less and a rectangle whose minimum is above its maximum give 0 points without a warning (run in the reference image) | Errors that name the lists or the query (EN-50); provisional, OQ-76 | A selection that came out empty does not process, and write, everything |
-| V142 | `set_crs` with neither a code above 0 nor a WKT, a negative code included, removes the CRS of the source (`epsg` 0 and an empty WKT for 26917, run in the reference image) | An error (EN-50, DM-37); provisional, OQ-77 | A code or a WKT that got lost does not lose the CRS |
-| V143 | Values without meaning are used: a `buffer` of -5 shrinks the chunk (0 points of 30); a `chunk` under 0 is none; a `zwbin` of 0 puts every point in the bin -2147483648, and a negative one mirrors the bins; a `stop_if` whose box is inside out stops no chunk; an attribute with a `scale` of 0 reads as 0 whatever is set; `write_las` without `output` lists a file without name (run in the reference image) | Errors that name the key (EN-50); provisional, OQ-75 | As V140 |
-| V144 | A `filter` on a stage that does not use it (`add_rgb`, `set_crs`, `info`) is ignored without a word, and an `output` on such a stage makes an element of the result that names a file never written (`filter` with `output` "x": `{"filter": "x"}`, run in the reference image) | Ignored with a warning, and no element (EN-8, EN-9); provisional, OQ-79 | No filter is ignored without a word, as V61; the result names the files written |
-| V145 | A metric given twice to `summarise` is `null` (`metrics` of `z_max`, `z_max` and `count` on `Example.las`: `z_max` is `[null]` for 978.34, run in the reference image): each name gets two rows for a chunk, and the first, which is empty, is kept | One array, with the values of the metric (EN-9, ST-3); provisional, OQ-78 | The value the user asked for |
+| V140 | Forms of a pipeline document that no builder of lasR writes are passed over or changed without a word: text after the document is not read; a number with a fraction is truncated where an integer is asked for (`version` 2.9 writes LAS 1.2), one beyond the type wraps (`epsg` 4294970245 is 2949, `version` 260 is 4, `pdrf` 256 is 0, an `index` of 4294967298 is 2), and `true` is 1; `version` -1 and 255 stand for none; an entry of `filter` that is not a string is skipped; an unknown `strategy` runs on one thread; a `chunk` under 0 is none; an unknown `data_type` is an attribute without type, and aborts the process when a file is written; `keep_attributes` with `names` removes the attributes it names; of `name`, `names` and `keep` given together one is read; a negative `epsg` beside a WKT gives way to it (run in the reference image) | Errors that name the key (EN-50); provisional, OQ-75 | A mistake in a document written by hand is found before anything is read |
+| V141 | A reader whose lists of queries are empty, or `null`, reads the whole catalog (`reader_circles` with no centre: the 30 points of `Example.las`), and so does one that has `ycenter` or `ymin` without `xcenter` or `xmin`; empty lists of one kind beside a query of the other are passed over; lists of different lengths are read beyond the shorter ones (one million `xcenter` with one `ycenter` made 5 chunks) (run in the reference image) | Errors that name the lists (EN-50, D113) | A selection that came out empty does not process, and write, everything |
+| V142 | `set_crs` with neither a code above 0 nor a WKT, a negative code included, removes the CRS of the source (`epsg` 0 and an empty WKT for 26917, run in the reference image) | An error (EN-50, DM-37, D114) | A code or a WKT that got lost does not lose the CRS |
+| V143 | Values without meaning that lasR's builders write are used (run in the reference image, from pipelines made in R). `add_extrabytes(scale = 0)`: an attribute set to 5 reads 0 for `int` and `null` for `double`, and is written as 2147483647 or infinity under a scale of 0; with an empty name, a descriptor without name is written. `stop_if_outside` with a box inside out stops every chunk but those that span the inverted interval (`area` 0 for 5, 5, 1, 1). `write_las("")` writes a LAS file named `.txt` in the current directory, and lists `""`. A `buffer` under 0 loses points at the edges of the chunks when the pipeline streams (0 of 30 for -5 on `Example.las`, 200 of 242 on the edge tiles). A `zwbin` of 0 puts every point in the bin -2147483648, and a negative one mirrors the bins. A `default_value` of 1e39 is infinity. A radius of 0 or less and a rectangle whose minimum is above its maximum give 0 points and no warning | Errors that name the key (EN-50); provisional, OQ-75 | Each loses points, or writes what nobody asked for, without a word |
+| V144 | A `filter` on a stage that does not use it (`add_rgb`, `set_crs`, `info`) is ignored without a word, and an `output` on such a stage makes an element of the result that names a file never written (`filter` with `output` "x": `{"filter": "x"}`, run in the reference image) | An error for a condition; a warning, and no element, for an `output` (EN-8, EN-9, D112) | The stage would change points that the filter was meant to leave; the result names the files written |
+| V145 | A metric given twice to `summarise` is `null` (`metrics` of `z_max`, `z_max` and `count` on `Example.las`: `z_max` is `[null]` for 978.34, run in the reference image): each name gets two rows for a chunk, and the first, which is empty, is kept | One array, with the values of the metric (EN-9, ST-3, D115) | The value the user asked for |
 | V146 | Without `build_catalog`, the `buffer` of `processing` is truncated to an integer (2.5 is 2, run in the reference image; `execute.cpp`) | The number given (EN-5) | The value the user asked for; lasR reads that of `build_catalog` as given |
+| V147 | An `info` or a `set_crs` before the reader crashes the process (signal 11, run in the reference image) | Accepted: they need no point (EN-1, 8.1) | No crash; the order means what it says |
+| V148 | The `metrics` of a `summarise` are `null` when no chunk counts, every chunk being stopped or every query outside the catalog (`{"metrics": null}`, run in the reference image) | An object with an empty array for each metric (ST-3) | The arrays line up with the chunks that count, here none (D25), and the keys are always there |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -2846,11 +2874,11 @@ they stay cheap:
 | OQ-53 | The box of a source whose VPC declares another than the header of its file, known once the file is opened (IO-47). The box decides the chunks, the box of the catalog, the area, which sources a query or a buffer reads. lasR uses the VPC's and never compares (V107). Options: (a) as built in P1-9: the VPC's stands, with a warning; (b) the header's replaces it, with the warning: the chunks of a run then depend on whether the files were opened before planning, unless the planner always opens them, which a VPC is there to avoid; (c) the VPC's stands for a run whose chunks are planned, and the planner opens the files first when the CRS declared is geographic, where the rounding of lasR's writer matters, and uses the header's. Recommendation: (a), and (c) if VPC files in degrees are met: chunks are planned from the declared box, and DM-24 keeps the points outside it | Phase 2a (P2a-3, which makes the chunks) |
 | OQ-54 | The `href` of a VPC as a URI. STAC says that an `href` is a URI, so that a space is `%20` and an absolute path may be a `file://` URL; lasR writes and reads plain paths, and leaves out silently the tile of either URI form (V105). Options: (a) as built in P1-9: plain paths and the locations of IO-2; a percent-encoded name is a file that is not found, and a `file://` URL is refused, both errors that name it; (b) a local `href` that is not found as written is looked for again with its percent-encoding decoded, and `file://` followed by an absolute path is that path. Recommendation: (a) until such a VPC is met: nothing is lost silently, and (b) makes two names for one file | When such a VPC is met |
 | OQ-65 | `AWS_EC2_METADATA_SERVICE_ENDPOINT` set, and nothing at that address gives a token. As built there is then no metadata service, as without the variable, and requests are not signed. Options: (a) as built: the variable only says where a service would be; the implementer of P1-6 recommends it; (b) an error under D50: somebody set the source up, so it must work; the reviewer recommends it, having run the AWS command line with the variable naming a local server that answers 404, then a port where nothing listens: it moves on, but ends with "Unable to locate credentials" and sends no request to S3. With (b), `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` alone would not count as setting the source up, and the error would name `AWS_NO_SIGN_REQUEST=YES` and `AWS_EC2_METADATA_DISABLED=true` as the ways out | P1-6, second half |
-| OQ-75 | Documents written by hand: forms and values that lasR passes over, changes or uses although they mean nothing, listed in V140 and V143. lasR's builders write none of them but two: they check neither the sign of `buffer` nor the values of `zwbin` and `iwbin`. Options: (a) as built in P2a-1, an error for each, that names the stage and the key; a document that lasR runs in spite of such a mistake is then refused; (b) as lasR; (c) lasR's reading with a warning, which keeps every document that lasR runs and needs a meaning for each value here too (a buffer under 0, bins of width 0). Recommendation: (a): the document is refused before anything is read, the correction is a word, and none of these values gives what it says. The value of `processing.buffer`, truncated by lasR without `build_catalog`, is read as given (V146) | Phase 2a (P2a-8, which first runs documents) |
-| OQ-76 | A reader whose lists of queries are empty, which `reader_circles` writes when a selection of plots comes out empty. lasR then reads the whole catalog (V141). Options: (a) as built in P2a-1: an error, with one for lists of different lengths, a radius that is not above 0 and a rectangle that is inside out; (b) as lasR, the whole catalog, with a warning; (c) no chunk at all, and an empty result, with a warning. Recommendation: (a): the pipeline asked for queries, (b) can process and write terabytes by mistake, and (c) looks like a success; a program that expects empty selections can test for them | Phase 2a (P2a-3) |
-| OQ-77 | `set_crs` that gives neither a code nor a WKT (`epsg` 0, a negative code, an empty `wkt`). lasR removes the CRS (V142); DM-37 does not say. Options: (a) as built in P2a-1: an error; (b) as lasR: the outputs have no CRS, with a warning; (c) an error, and a form that says it on purpose, if somebody needs to remove a wrong CRS. Recommendation: (a), and (c) when asked: setting the right CRS is what `set_crs` is for | Phase 2a (P2a-6) |
-| OQ-78 | A metric given twice to `summarise`. lasR gives `null` for it (V145). Options: (a) as the type of the result built in P2a-1 has it: one array for each name, with the values of the metric, the second mention changing nothing; (b) an error that names the metric; (c) as lasR. Recommendation: (a): the result is an object, whose keys are the names, and the second mention asks for nothing else. `rasterize` is not concerned: it makes a band for each mention, as lasR | Phase 2a (P2a-6) |
-| OQ-79 | A `filter` or an `output` on a stage that uses neither, such as a condition on `add_rgb` or `set_crs`. lasR ignores the filter without a word, and lists an output that is never written in its result (V144). Options: (a) as built in P2a-1: a warning, and the key is ignored; (b) an error, as for reader flags on another stage (V9) and `head n` (V61). Recommendation: (a): lasR's constructors for these stages take no filter, so only a document written by hand has one, and EN-8 makes an unknown key a warning too; (b) if a condition that is not applied is held to be worse than a run that stops | Phase 2a (P2a-8) |
+| OQ-75 | Values and forms of a pipeline that lasR passes over, changes or uses although they mean nothing. **What a builder of lasR writes**, with what lasR then does (V143): `ncores` 0, which is every thread available, with the results of any other number; an `ncores` under 0, which fails ("libgomp: Out of memory"), but as the second number of `nested`; `add_extrabytes` with a `scale` of 0, an attribute that reads 0 or `null` whatever is set, or with an empty name; `stop_if_outside` with a box inside out, which stops nearly every chunk; `write_las("")`, a file named `.txt`; a `buffer` under 0, which loses points when the pipeline streams; bins of width 0 or less; a `default_value` beyond 32 bits, infinity; a radius of 0 or less and a rectangle inside out, 0 points. A `res` of 0 or less and an empty `method` fail in lasR too. Options: (a) as built: `ncores` 0 is read as lasR reads it, the others are errors that name the stage and the key; (b) all are errors; (c) all as lasR. Recommendation: (a): 0 threads has a use and gives right results; each of the others loses points or writes what nobody asked for, without a word. **What only a document written by hand holds** (V140): text after it, fractions, numbers beyond their type and booleans for integers, entries of `filter` that are no string, an unknown `strategy` or `data_type`, a `chunk` under 0, `keep_attributes` with `names`, several of `name`, `names` and `keep`, a negative `epsg` beside a WKT. Options: (a) as built, an error for each; (b) as lasR; (c) lasR's reading with a warning. Recommendation: (a): the document says something else than lasR does, and the correction is a word | Phase 2a (P2a-8, which first runs documents) |
+| OQ-76 | A reader whose lists of queries are empty, which `reader_circles` writes when a selection of plots comes out empty. lasR then reads the whole catalog (V141). Options: (a) as built in P2a-1: an error, with one for lists of different lengths, a radius that is not above 0 and a rectangle that is inside out; (b) as lasR, the whole catalog, with a warning; (c) no chunk at all, and an empty result, with a warning. Recommendation: (a): the pipeline asked for queries, (b) can process and write terabytes by mistake, and (c) looks like a success; a program that expects empty selections can test for them. Answered on 2026-12-22 (D113): (a) for lists that are empty or differ in length; the radius and the rectangle are asked in OQ-75 | Answered |
+| OQ-77 | `set_crs` that gives neither a code nor a WKT (`epsg` 0, a negative code, an empty `wkt`). lasR removes the CRS (V142); DM-37 does not say. Options: (a) as built in P2a-1: an error; (b) as lasR: the outputs have no CRS, with a warning; (c) an error, and a form that says it on purpose, if somebody needs to remove a wrong CRS. Recommendation: (a), and (c) when asked: setting the right CRS is what `set_crs` is for. Answered on 2026-12-22 (D114): (a) | Answered |
+| OQ-78 | A metric given twice to `summarise`. lasR gives `null` for it (V145). Options: (a) as the type of the result built in P2a-1 has it: one array for each name, with the values of the metric, the second mention changing nothing; (b) an error that names the metric; (c) as lasR. Recommendation: (a): the result is an object, whose keys are the names, and the second mention asks for nothing else. `rasterize` is not concerned: it makes a band for each mention, as lasR. Answered on 2026-12-22 (D115): (a) | Answered |
+| OQ-79 | A `filter` or an `output` on a stage that uses neither, such as a condition on `add_rgb` or `set_crs`. lasR ignores the filter without a word, and lists an output that is never written in its result (V144). Options: (a) as built in P2a-1: a warning, and the key is ignored; (b) an error, as for reader flags on another stage (V9) and `head n` (V61). Recommendation: (a): lasR's constructors for these stages take no filter, so only a document written by hand has one, and EN-8 makes an unknown key a warning too; (b) if a condition that is not applied is held to be worse than a run that stops. Answered on 2026-12-22 (D112): (b) for a `filter`, (a) for an `output` | Answered |
 
 ## 15. References
 
@@ -3606,11 +3634,19 @@ not write were run in the reference image. The changes:
 - EN-9 says that a stage that wrote no file has no element, and how the text
   is laid out; FX-12 how numbers under 1e-4 and from 1e16 on are written, and
   which of two shortest forms equally near. The text written from the values
-  of each of the 184 golden results is that golden file byte for byte, the
+  of each golden result is that golden file byte for byte, the
   densities computed again from the counts and the area; the numbers equal
   Python's `repr`, which the driver writes, on 199,776 random `f64`.
-- V140 to V146 list where the reader differs from lasR's, and OQ-75 to OQ-79
-  ask the owner about them.
+- V140 to V148 list where the reader and the result differ from lasR's, and
+  OQ-75 to OQ-79 asked the owner about them.
+- The independent review (2026-12-22) found that lasR's builders do write
+  some of the values that were said to be written by hand only. OQ-75 now
+  tells the two kinds apart, each made in R and run in the reference image,
+  and `ncores` 0 is every thread available, as in lasR (EN-6). EN-50 says
+  which lists must be arrays and names every value that is refused, and
+  V147 and V148 are new. The owner answered on the same day: a stage object
+  may be used twice (D111, EN-2), a filter that a stage would ignore is an
+  error (D112), and OQ-76 to OQ-78 are settled (D113 to D115).
 - QR-8 gives the bounds of memory of the fuzz target `pipeline_read`. The
   most measured, on documents of 4 KB to 256 KiB made to cost the most, in
   times the input: 26.2, a list of files whose names have one letter, 4 bytes

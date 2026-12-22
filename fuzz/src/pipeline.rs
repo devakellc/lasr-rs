@@ -3,10 +3,12 @@
 //!
 //! The property is that nothing panics, hangs or allocates out of
 //! proportion to the input, and that what the reader gives holds together: a
-//! pipeline has one reader, before the stages that need points, and stages
-//! whose identifiers differ; a refusal and a warning are one short line;
+//! pipeline has one reader, before the stages that need points, and every
+//! stage an identifier; a refusal and a warning are one short line;
 //! and what is read of a stage is what `serde_json` reads there with a tree
-//! of the whole text, which the reader does without.
+//! of the whole text, which the reader does without: every value of the
+//! options, the catalog and the stages, but for the queries of a reader
+//! beyond the eighth. What a refusal or a warning is about is not checked.
 //!
 //! Each call has a budget of memory in proportion to the input
 //! (`budget.rs`), which the meter that the caller gives counts.
@@ -19,7 +21,8 @@
 use std::collections::HashSet;
 use std::fmt::{Display, Write as _};
 
-use lasr_engine::pipeline::{self, Document, Operation, Query, Stage};
+use lasr_engine::pipeline::{self, Document, Operation, Options, Query, Stage, StopCondition};
+use lasr_io::Location;
 use serde_json::Value;
 
 use super::budget::{Budget, Meter};
@@ -36,6 +39,10 @@ const PRINT: Budget = Budget {
     per_byte: 4,
     fixed: 16 << 10,
 };
+
+/// The documents of the corpus that are refused (`tests/corpus`), for the
+/// tests that go through it.
+pub const REFUSED: &[&str] = &["processing_independent_files_query"];
 
 /// The most warnings a document gives, whatever it holds.
 const WARNINGS: usize = 5;
@@ -89,13 +96,12 @@ fn walk(document: &Document, size: usize, meter: Meter) {
 
     let pipeline = &document.pipeline;
     let mut has_reader = false;
-    let mut uids = HashSet::new();
     for stage in pipeline.stages() {
         let is_reader = matches!(stage.operation(), Operation::Reader(_));
         assert!(!(is_reader && has_reader), "two readers");
         has_reader |= is_reader;
         assert!(has_reader || !stage.operation().needs_points());
-        assert!(uids.insert(stage.uid().expect("a uid")), "one uid twice");
+        assert!(stage.uid().is_some(), "no uid");
         assert!(stage.filter().texts().iter().all(|text| !text.is_empty()));
     }
     assert!(has_reader, "no reader");
@@ -121,7 +127,13 @@ fn compare(document: &Document, data: &[u8]) {
 
     let pipeline = &document.pipeline;
     let catalog = pipeline.catalog();
-    assert_eq!(catalog.files.len(), list(&declared["files"]).len());
+    let files = list(&declared["files"]).into_iter();
+    let files = files.map(|f| Location::parse(f.as_str().expect("a file")).expect("a location"));
+    assert!(catalog.files.iter().cloned().eq(files), "the files");
+    let noprocess = declared["noprocess"].as_array().filter(|_| has_catalog);
+    let noprocess = noprocess.map(|n| n.iter().map(|b| b.as_bool().expect("a boolean")).collect());
+    assert_eq!(catalog.noprocess, noprocess);
+    check_options(pipeline.options(), processing);
     assert_eq!(catalog.buffer, declared["buffer"].as_f64().unwrap_or(0.0));
     let chunk = declared["chunk"].as_f64().filter(|_| has_catalog);
     assert_eq!(catalog.chunk, chunk.unwrap_or(0.0));
@@ -135,8 +147,46 @@ fn compare(document: &Document, data: &[u8]) {
         stages.len(),
         "the number of stages"
     );
-    for (stage, element) in pipeline.stages().iter().zip(stages) {
+    let given: HashSet<&str> = stages.iter().filter_map(|s| s["uid"].as_str()).collect();
+    let first = elements.len() - stages.len() + 1;
+    for (i, (stage, element)) in pipeline.stages().iter().zip(stages).enumerate() {
         check(stage, element);
+        if element["uid"].is_null() {
+            let uid = stage.uid().expect("a uid");
+            let place = uid.trim_end_matches('_').strip_prefix("stage-");
+            assert_eq!(place, Some((first + i).to_string().as_str()), "{uid}");
+            assert!(!given.contains(uid), "{uid} was given to a stage");
+        }
+    }
+}
+
+/// The options, against the `processing` they were read from.
+fn check_options(options: &Options, processing: &Value) {
+    let ncores = list(&processing["ncores"]);
+    let core = |at: usize| {
+        ncores
+            .get(at)
+            .map_or(1.0, |n| n.as_f64().expect("a number"))
+    };
+    let expected = match processing["strategy"].as_str() {
+        Some("sequential") => 1.0,
+        Some("nested") => core(0) * core(1).max(1.0),
+        _ => core(0),
+    };
+    let found = options.ncores.map_or(0, |n| n.get());
+    // The product of two large numbers is cut.
+    assert_eq!(found as f64, expected.min(usize::MAX as f64), "ncores");
+    let boolean = |key: &str, default| processing[key].as_bool().unwrap_or(default);
+    assert_eq!(options.progress, boolean("progress", true));
+    assert_eq!(options.verbose, boolean("verbose", false));
+    for (key, found) in [
+        ("progress_file", &options.progress_file),
+        ("log_file", &options.log_file),
+        ("profile_file", &options.profile_file),
+    ] {
+        let expected = processing[key].as_str().filter(|name| !name.is_empty());
+        let found = found.as_ref().map(|f| f.to_str().expect("UTF-8"));
+        assert_eq!(found, expected, "{key}");
     }
 }
 
@@ -216,6 +266,20 @@ fn check(stage: &Stage, element: &Value) {
         Operation::AddAttribute(attribute) => {
             assert_eq!(attribute.name(), text("name"));
             assert_eq!(attribute.description(), text("description"));
+            let storage = match text("data_type") {
+                "uchar" => "u8",
+                "char" => "i8",
+                "ushort" => "u16",
+                "short" => "i16",
+                "uint" => "u32",
+                "int" => "i32",
+                "uint64" => "u64",
+                "int64" => "i64",
+                "float" => "f32",
+                "double" => "f64",
+                other => panic!("a type {other:?}"),
+            };
+            assert_eq!(attribute.storage().to_string(), storage);
             assert_eq!(attribute.scaling().scale(), number("scale", 1.0));
             assert_eq!(attribute.scaling().offset(), number("offset", 0.0));
         }
@@ -227,6 +291,15 @@ fn check(stage: &Stage, element: &Value) {
         Operation::SetCrs { epsg, wkt } => {
             assert_eq!(f64::from(epsg.unwrap_or(0)), number("epsg", 0.0));
             assert_eq!(wkt.as_deref().unwrap_or_default(), text("wkt"));
+        }
+        Operation::StopIf(StopCondition::OutsideBox(b)) => {
+            assert_eq!(text("condition"), "outside_bbox");
+            let expected = ["xmin", "ymin", "xmax", "ymax"].map(|k| element[k].as_f64());
+            assert_eq!([b.xmin(), b.ymin(), b.xmax(), b.ymax()].map(Some), expected);
+        }
+        Operation::StopIf(StopCondition::ChunkIdBelow(index)) => {
+            assert_eq!(text("condition"), "chunk_id_below");
+            assert_eq!(Some(f64::from(*index)), element["index"].as_f64());
         }
         Operation::Nothing {
             read,
@@ -258,6 +331,7 @@ fn check(stage: &Stage, element: &Value) {
                 assert_eq!(found.map(f64::from), element[key].as_f64(), "{key}");
             }
         }
-        _ => {}
+        Operation::Info | Operation::DeletePoints | Operation::AddRgb | Operation::RemoveRgb => {}
+        other => panic!("an operation that is not compared: {other:?}"),
     }
 }

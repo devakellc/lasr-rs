@@ -1,0 +1,1 @@
+{"processing":{"ncores":[0,2],"strategy":"nested","files":["a"]},"pipeline":[{"algoname":"reader"}]}

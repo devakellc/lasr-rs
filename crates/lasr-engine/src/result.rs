@@ -50,7 +50,8 @@ pub struct Summary {
     pub area: f64,
     /// The values of each metric, by its name as the pipeline writes it, one
     /// for each chunk whose area counts, `None` for a chunk that gives none.
-    /// Empty for a `summarise` without metrics.
+    /// Each metric of the stage must be there, once, with an empty array when
+    /// no chunk counts (V148). Empty for a `summarise` without metrics.
     pub metrics: BTreeMap<String, Vec<Option<f32>>>,
 }
 

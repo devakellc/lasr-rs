@@ -18,7 +18,7 @@ use super::catalogue::{self, Unsupported};
 use super::error::{shown, shown_message};
 use super::{
     CatalogOptions, INDEPENDENT_FILES, Metrics, Operation, Options, Pipeline, PipelineError,
-    PipelineWarning, Query, Stage, StageName, StopCondition,
+    PipelineWarning, Query, Stage, StageName, StopCondition, UNUSED_FILTER,
 };
 
 /// What a document holds.
@@ -104,15 +104,19 @@ fn options(processing: &mut Object<'_>) -> Result<Options, String> {
     let ncores = processing.list("ncores", INTEGERS, whole)?;
     let strategy = processing.text("strategy")?;
     let core = |at: usize| match ncores.as_ref().and_then(|n| n.get(at)) {
-        Some(&n) if n >= 1 => Ok(usize::try_from(n).unwrap_or(usize::MAX)),
-        Some(_) => Err("`ncores` must hold numbers of threads from 1".to_owned()),
+        Some(&n) if n >= 0 => Ok(usize::try_from(n).unwrap_or(usize::MAX)),
+        Some(_) => Err("`ncores` must hold numbers of threads from 0".to_owned()),
         None if at == 0 => Ok(1),
         None => Err("the strategy `nested` needs two numbers in `ncores`".to_owned()),
     };
     let ncores = match strategy.as_deref() {
         Some("sequential") => 1,
         None | Some("concurrent-points" | "concurrent-files") => core(0)?,
-        Some("nested") => core(0)?.saturating_mul(core(1)?),
+        Some("nested") => {
+            // A second number of 0 adds no thread, as in lasR.
+            let inner = core(1)?.max(1);
+            core(0)?.saturating_mul(inner)
+        }
         Some(other) => {
             return Err(format!(
                 "`strategy` must be `sequential`, `concurrent-points`, `concurrent-files` or \
@@ -128,7 +132,8 @@ fn options(processing: &mut Object<'_>) -> Result<Options, String> {
     let (progress_file, log_file) = (file("progress_file")?, file("log_file")?);
     let profile_file = file("profile_file")?;
     Ok(Options {
-        ncores: NonZeroUsize::new(ncores).unwrap_or(NonZeroUsize::MIN),
+        // OpenMP takes 0 for all the threads there are.
+        ncores: NonZeroUsize::new(ncores),
         progress: processing.boolean("progress")?.unwrap_or(true),
         verbose: processing.boolean("verbose")?.unwrap_or(false),
         progress_file,
@@ -165,7 +170,7 @@ fn catalog(
                 files: locations(processing).map_err(wrong)?,
                 buffer: buffer.unwrap_or(0.0),
                 chunk: 0.0,
-                noprocess: Vec::new(),
+                noprocess: None,
                 independent_files: independent.unwrap_or(false),
             }
         }
@@ -198,8 +203,7 @@ fn catalog(
                     buffer: object.number("buffer")?.unwrap_or(0.0),
                     chunk: object.number("chunk")?.unwrap_or(0.0),
                     noprocess: object
-                        .list("noprocess", "an array of booleans", |raw| raw.parse().ok())?
-                        .unwrap_or_default(),
+                        .array("noprocess", "an array of booleans", |raw| raw.parse().ok())?,
                     independent_files: object.boolean("independent_files")?.unwrap_or(false),
                 })
             })();
@@ -210,12 +214,18 @@ fn catalog(
             if chunk.is_some_and(|chunk| chunk != made.chunk) {
                 no_effect("chunk", DECLARED);
             }
+            made.check().map_err(refused)?;
             made.independent_files = independent.unwrap_or(made.independent_files);
             // It is no stage of the pipeline: its identifier names nothing.
             object.text("uid").map_err(refused)?;
             let output = object.text("output").map_err(refused)?;
             let filter = object.filter().map_err(refused)?;
-            warnings.unused(&stage, &output.unwrap_or_default(), &filter);
+            if filter.iter().any(|text| !text.is_empty()) {
+                return Err(refused(UNUSED_FILTER.into()));
+            }
+            if output.is_some_and(|output| !output.is_empty()) {
+                warnings.unused_output(&stage);
+            }
             warnings.unknown(Some(&stage), object);
             made
         }
@@ -282,16 +292,9 @@ fn stage(number: usize, raw: &RawValue, warnings: &mut Warnings) -> Result<Stage
         ))
     })();
     let (uid, output, filter) = common.map_err(|reason: String| refused(reason.into()))?;
-    let output_used = operation.takes_output() || output.is_empty();
-    warnings.unused(
-        &stage_name,
-        if output_used { "" } else { &output },
-        if operation.takes_filter() {
-            &[]
-        } else {
-            &filter
-        },
-    );
+    if !output.is_empty() && !operation.takes_output() {
+        warnings.unused_output(&stage_name);
+    }
     warnings.unknown(Some(&stage_name), object);
     let stage = Stage::new(operation, filter, &output).map_err(|error| match error {
         PipelineError::Stage { reason, .. } => refused(reason.into()),
@@ -353,8 +356,8 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
         }
         "remove_attribute" | "remove_attributes" | "keep_attributes" => {
             let one = object.text("name")?;
-            let names = object.texts("names")?;
-            let keep = object.texts("keep")?;
+            let names = object.array("names", TEXTS, text)?;
+            let keep = object.array("keep", TEXTS, text)?;
             match (one, names, keep) {
                 (None, None, Some(keep)) => Operation::KeepAttributes(keep),
                 (Some(_), ..) | (_, Some(_), _) if name == "keep_attributes" => {
@@ -372,7 +375,10 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
         "remove_rgb" => Operation::RemoveRgb,
         "set_crs" => {
             let epsg = object.integer("epsg")?.unwrap_or(0);
-            let epsg = u32::try_from(epsg).map_err(|_| "`epsg` is not an EPSG code")?;
+            let epsg = u32::try_from(epsg)
+                .ok()
+                .filter(|&code| code <= i32::MAX as u32);
+            let epsg = epsg.ok_or("`epsg` is not an EPSG code")?;
             Operation::SetCrs {
                 epsg: Some(epsg).filter(|&code| code != 0),
                 wkt: object.text("wkt")?.filter(|wkt| !wkt.is_empty()),
@@ -387,7 +393,9 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
                     StopCondition::OutsideBox(rectangle(edges).ok_or("its box is inside out")?)
                 }
                 "chunk_id_below" => {
-                    StopCondition::ChunkIdBelow(object.required("index", Object::integer)?)
+                    let index = object.required("index", Object::integer)?;
+                    let index = i32::try_from(index);
+                    StopCondition::ChunkIdBelow(index.map_err(|_| "`index` is out of range")?)
                 }
                 other => {
                     let reason = format!(
@@ -597,6 +605,19 @@ impl<'a> Object<'a> {
         Ok(found.flatten())
     }
 
+    /// A list that lasR reads from an array alone (`get<std::vector>`).
+    fn array<T>(
+        &mut self,
+        key: &str,
+        shape: &str,
+        decode: impl FnMut(&str) -> Option<T>,
+    ) -> Result<Option<Vec<T>>, String> {
+        match self.members.get(key) {
+            Some(raw) if !raw.get().starts_with('[') => Err(wrong_shape(key, shape, raw.get())),
+            _ => self.list(key, shape, decode),
+        }
+    }
+
     /// The texts of a filter: here `null` is no list, as in lasR.
     fn filter(&mut self) -> Result<Vec<String>, String> {
         let null = |raw: &&RawValue| raw.get() == "null";
@@ -641,18 +662,20 @@ impl<'a> Iterator for Elements<'a> {
 /// Says what a key must hold and what it holds, without quoting it.
 fn wrong_shape(key: &str, shape: &str, raw: &str) -> String {
     let found = match raw.as_bytes().first() {
+        Some(b'"') if text(raw).is_none() => "holds an escape that is no character",
         Some(b'"') => "is a string",
         Some(b'[') => "is an array",
         Some(b'{') => "is an object",
         Some(b't' | b'f') => "is a boolean",
         Some(b'n') => "is null",
-        _ => "is another number",
+        _ if !shape.ends_with("integer") && shape != "a number" => "is a number",
+        _ => match number(raw) {
+            Some(n) if n.fract() != 0.0 => "has a fraction",
+            _ => "is too large",
+        },
     };
     let found = match (found, shape) {
         ("is an array", _) if shape.starts_with("an array") => "holds something else",
-        ("is another number", _) if !shape.ends_with("integer") && !shape.ends_with("number") => {
-            "is a number"
-        }
         _ => found,
     };
     format!("`{key}` must be {shape}, and {found}")
@@ -693,18 +716,13 @@ impl Warnings {
         }
     }
 
-    /// The output and the filter of a stage that uses neither.
-    fn unused(&mut self, stage: &StageName, output: &str, filter: &[String]) {
-        let has_condition = filter.iter().any(|text| !text.is_empty());
-        for (key, is_there) in [("output", !output.is_empty()), ("filter", has_condition)] {
-            if is_there {
-                self.push(PipelineWarning::NoEffect {
-                    stage: Some(stage.clone()),
-                    key,
-                    reason: "the stage does not use it",
-                });
-            }
-        }
+    /// The output of a stage that writes none.
+    fn unused_output(&mut self, stage: &StageName) {
+        self.push(PipelineWarning::NoEffect {
+            stage: Some(stage.clone()),
+            key: "output",
+            reason: "the stage does not use it",
+        });
     }
 
     /// The keys that nothing took.

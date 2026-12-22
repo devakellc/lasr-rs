@@ -34,6 +34,7 @@ fn ticks(cell: &str) -> Vec<&str> {
 /// The least that a stage of phase 2 needs.
 fn least(algoname: &str) -> Value {
     let mut stage = match algoname {
+        "build_catalog" => json!({"files": ["a.las"]}),
         "edit_attribute" => json!({"attribute": "Intensity"}),
         "add_attribute" => json!({"data_type": "int", "name": "A", "description": "d"}),
         "remove_attribute" => json!({"name": "Intensity"}),

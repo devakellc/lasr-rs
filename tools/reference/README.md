@@ -134,7 +134,7 @@ for `fixtures`),
 the data directory read-only at `/data` and the runs at `/runs`.
 
 To add a case: write `tests/corpus/<id>.R`, then run `corpus`, `run <id>`,
-`cells` and `golden`, and commit the results. A full run of the 194 cases
+`cells` and `golden`, and commit the results. A full run of the cases
 takes about 40 seconds.
 
 `golden --check` regenerates the golden files into

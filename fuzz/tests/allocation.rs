@@ -40,7 +40,7 @@ fn files(dir: &str) -> Vec<PathBuf> {
 fn the_seeds_stay_within_the_budgets() {
     let _alone = alone();
     let made = files("fuzz/seeds");
-    assert!(made.len() >= 38, "{made:?}");
+    assert!(made.len() >= 41, "{made:?}");
     let fixtures = files("tests/data").into_iter().filter(|p| {
         p.extension()
             .is_some_and(|e| e == "las" || e == "laz" || e == "vpc")
@@ -52,9 +52,15 @@ fn the_seeds_stay_within_the_budgets() {
     for path in corpus {
         println!("{}", path.display());
         let data = std::fs::read(&path).expect("a pipeline");
-        pipelines += usize::from(pipeline::read(&data, meter::peak));
+        let name = path.file_stem().expect("a name").to_string_lossy();
+        let read = pipeline::read(&data, meter::peak);
+        // `cells/` holds no pipeline, nor does the index.
+        let in_cells = path.parent().is_some_and(|dir| dir.ends_with("cells"));
+        let refused = in_cells || name == "index" || pipeline::REFUSED.contains(&&*name);
+        assert_eq!(read, !refused, "{name}");
+        pipelines += usize::from(read);
     }
-    assert_eq!(pipelines, 193, "pipelines of the corpus");
+    assert!(pipelines > 150, "{pipelines} pipelines of the corpus");
     let (mut seen, mut seen_s3) = (0, 0);
     for path in made
         .into_iter()

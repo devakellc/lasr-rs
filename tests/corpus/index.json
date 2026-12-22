@@ -2184,6 +2184,20 @@
       "deviations": []
     },
     {
+      "id": "processing_ncores_zero",
+      "file": "tests/corpus/processing_ncores_zero.json",
+      "handwritten": false,
+      "description": "ncores = 0, which OpenMP, and so lasR, takes for every thread there is.",
+      "covers": "ncores of 0 (EN-6)",
+      "shows": "the result of any other number of threads",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
       "id": "processing_nested",
       "file": "tests/corpus/processing_nested.json",
       "handwritten": false,
@@ -4215,6 +4229,20 @@
           ]
         }
       ]
+    },
+    {
+      "id": "summarise_twice",
+      "file": "tests/corpus/summarise_twice.json",
+      "handwritten": false,
+      "description": "One summarise() object used twice, before and after delete_points: lasR writes both stages with one uid, and runs both.",
+      "covers": "two stages with one uid (EN-2, D111), one element per stage (EN-9)",
+      "shows": "30 points, then the 12 left",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
     },
     {
       "id": "write_las_buffer_only_chunk",

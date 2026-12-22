@@ -20,7 +20,10 @@ fn golden() -> Vec<(String, String)> {
             Some((name, text))
         })
         .collect();
-    assert_eq!(found.len(), 184, "the golden files");
+    let index = load(&path("tests/corpus/index.json"));
+    let cases = index["cases"].as_array().unwrap().iter();
+    let golden = cases.filter(|case| case["golden"] == true).count();
+    assert_eq!(found.len(), golden, "the golden files");
     found
 }
 
@@ -120,6 +123,9 @@ fn stages_return_the_elements_of_the_golden_files() {
             .iter()
             .flat_map(|e| e.as_object().unwrap().keys().cloned())
             .collect();
+        if super::fuzz_pipeline::REFUSED.contains(&&*name) {
+            continue;
+        }
         let pipeline = read(&load(&file)).unwrap().pipeline;
         let expected: Vec<&str> = pipeline
             .stages()
@@ -144,6 +150,13 @@ fn results_without_values() {
         StageResult::Rasterize(Vec::new()),
     ];
     assert_eq!(to_json(&nothing), "[]\n");
+
+    // Metrics of a run in which no chunk counts: each has its array (V148).
+    let none = to_json(&[StageResult::Summary(Summary {
+        metrics: [("z_max".to_owned(), Vec::new())].into(),
+        ..Summary::default()
+    })]);
+    assert!(none.contains("\"z_max\": []"), "{none}");
 
     // No point, no area: densities of 0, and no `metrics`.
     let empty = to_json(&[StageResult::Summary(Summary::default())]);
