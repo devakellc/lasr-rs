@@ -85,6 +85,37 @@ pub enum Error {
         /// What is wrong.
         reason: &'static str,
     },
+    /// A LAS or LAZ file that cannot be read safely (IO-24): a field that
+    /// contradicts the file or another field, a record or a point record
+    /// that runs past what the file holds.
+    InvalidLas {
+        /// The file, as its location prints it (IO-4).
+        location: String,
+        /// The byte of the file where the fault was found, when one is.
+        offset: Option<u64>,
+        /// What was found and what was expected.
+        reason: String,
+    },
+    /// A LAS or LAZ file in a form that lasr-rs does not read: LAS 1.5
+    /// (IO-22, D14), a version other than 1.0 to 1.4, a point format above
+    /// 10, the points of a LAZ file (LAZ decoding comes with work package
+    /// P1-3).
+    UnsupportedLas {
+        /// The file, as its location prints it (IO-4).
+        location: String,
+        /// What is not supported.
+        reason: String,
+    },
+    /// Point records asked for beyond those of a file: a fault of the
+    /// caller, not of the file.
+    PointRange {
+        /// The file, as its location prints it (IO-4).
+        location: String,
+        /// The records asked for, from 0.
+        range: Range<u64>,
+        /// The number of point records of the file.
+        count: u64,
+    },
     /// A remote read that did not complete because the run was cancelled
     /// (EN-43, EN-45).
     Cancelled {
@@ -230,6 +261,28 @@ impl fmt::Display for Error {
             Self::Proxy { variable, reason } => {
                 write!(f, "the proxy given by {variable} cannot be used: {reason}")
             }
+            Self::InvalidLas {
+                location,
+                offset: Some(offset),
+                reason,
+            } => write!(f, "cannot read {location}: at byte {offset}, {reason}"),
+            Self::InvalidLas {
+                location,
+                offset: None,
+                reason,
+            } => write!(f, "cannot read {location}: {reason}"),
+            Self::UnsupportedLas { location, reason } => {
+                write!(f, "cannot read {location}: {reason}")
+            }
+            Self::PointRange {
+                location,
+                range,
+                count,
+            } => write!(
+                f,
+                "point records {}..{} asked of {location}, which holds {count}",
+                range.start, range.end
+            ),
             Self::Cancelled { url, range } => write!(
                 f,
                 "the read of {} of {url} was stopped: the run was cancelled",

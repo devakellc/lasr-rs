@@ -120,6 +120,14 @@ pub enum Error {
         /// The code.
         code: u32,
     },
+    /// Opaque extra bytes whose descriptor describes another number of
+    /// bytes (DM-3).
+    DescriptorWidth {
+        /// The width of the attribute.
+        width: u16,
+        /// The bytes its descriptor describes.
+        size: usize,
+    },
 }
 
 impl fmt::Display for Error {
@@ -198,6 +206,11 @@ impl fmt::Display for Error {
             Self::EpsgNotInTable { code } => {
                 write!(f, "EPSG code {code} is not in the EPSG table of lasr-rs")
             }
+            Self::DescriptorWidth { width, size } => write!(
+                f,
+                "an extra-bytes descriptor of {size} bytes cannot describe an attribute of \
+                 {width} bytes"
+            ),
         }
     }
 }

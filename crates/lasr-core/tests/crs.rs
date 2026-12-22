@@ -13,6 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use lasr_core::crs::{self, CrsKind, CrsSource};
+use lasr_core::record::Payload;
 use lasr_core::{Crs, Record};
 
 fn repository(parts: &[&str]) -> PathBuf {
@@ -47,7 +48,7 @@ fn las_records(path: &Path) -> Vec<Record> {
         record_id: u16_at(at + 18),
         description: b[description..description + 32].try_into().unwrap(),
         extended,
-        payload: b[data..data + len].to_vec(),
+        payload: Payload::Bytes(b[data..data + len].to_vec()),
     };
     let header_size = usize::from(u16_at(94));
     let points = u32_at(96) as usize;

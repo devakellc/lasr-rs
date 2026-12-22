@@ -32,7 +32,7 @@ pub mod raster;
 pub mod record;
 pub mod schema;
 
-pub use attribute::{Attribute, Scaling, StorageType};
+pub use attribute::{Attribute, EXTRA_BYTES_DESCRIPTOR, Scaling, StorageType, extra_bytes_size};
 pub use cloud::{GpsTimeType, Header, PointCloud};
 pub use column::{Column, Element, Values, ValuesMut};
 pub use crs::{Crs, CrsInfo, CrsKind, CrsSource, LinearUnit};
@@ -40,7 +40,7 @@ pub use error::Error;
 pub use flags::Flag;
 pub use grid::{BoundingBox, Cell, Grid, IntegerGrid, Refusal};
 pub use raster::{Band, NODATA, Raster};
-pub use record::Record;
+pub use record::{Payload, Record};
 pub use schema::{AttributeId, Schema};
 
 /// Version of lasr-rs. Every crate of the workspace has the same version.

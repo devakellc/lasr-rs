@@ -5,12 +5,14 @@
 # GeoTIFF (IO-56)
 # Golden: yes
 # Deviations: V49: guid and file_source_id, which lasR sets to 0
-# [wkt2_compound.las#header:guid, wkt2_compound.las#header:file_source_id];
-# V59: the version, LAS 1.2 in lasR and 1.4 in lasr-rs, since a file of format
-# 1 holds a WKT record only in LAS 1.4, and with it the header size and the
-# offset to the point data [wkt2_compound.las#header:version,
+# [wkt2_compound.las#header:guid, wkt2_compound.las#header:file_source_id]; V59:
+# the version, LAS 1.2 in lasR and 1.4 in lasr-rs, since a file of format 1
+# holds a WKT record only in LAS 1.4, and with it the header size and the offset
+# to the point data [wkt2_compound.las#header:version,
 # wkt2_compound.las#header:header_size,
-# wkt2_compound.las#header:offset_to_point_data]
+# wkt2_compound.las#header:offset_to_point_data]; V15: PointSourceID above
+# 32767, which lasR clamps [wkt2_compound.las#attribute:PointSourceID,
+# wkt2_compound.las#points]
 pipeline <- reader() + summarise() + write_las(out("wkt2_compound.las")) +
   rasterize(10, "max", ofile = out("wkt2_compound.tif"))
 on <- fixture("synthetic", "crs", "wkt2_compound.las")

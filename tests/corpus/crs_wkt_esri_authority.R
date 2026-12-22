@@ -13,7 +13,9 @@
 # LAS 1.4, and with it the header size and the offset to the point data
 # [wkt_esri_authority.las#header:version,
 # wkt_esri_authority.las#header:header_size,
-# wkt_esri_authority.las#header:offset_to_point_data]
+# wkt_esri_authority.las#header:offset_to_point_data]; V15: PointSourceID above
+# 32767, which lasR clamps [wkt_esri_authority.las#attribute:PointSourceID,
+# wkt_esri_authority.las#points]
 pipeline <- reader() + summarise() + write_las(out("wkt_esri_authority.las")) +
   rasterize(10, "max", ofile = out("wkt_esri_authority.tif"))
 on <- fixture("synthetic", "crs", "wkt_esri_authority.las")

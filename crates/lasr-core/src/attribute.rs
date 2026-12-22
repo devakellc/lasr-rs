@@ -148,12 +148,37 @@ impl Scaling {
 /// An attribute: a name, a storage type, a scale and offset, and a
 /// description (4.1). Its value is `offset + scale × stored`; the scaling of
 /// opaque bytes is not used.
+///
+/// An attribute of opaque bytes read from the extra bytes of LAS records
+/// keeps the extra-bytes descriptor that described them, if one did, so
+/// that a writer writes it back unchanged (DM-3, IO-23, D26).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Attribute {
     name: Cow<'static, str>,
     storage: StorageType,
     scaling: Scaling,
     description: Cow<'static, str>,
+    descriptor: Option<Box<[u8; EXTRA_BYTES_DESCRIPTOR]>>,
+}
+
+/// The bytes of a LAS extra-bytes descriptor (record 4 of `LASF_Spec`).
+pub const EXTRA_BYTES_DESCRIPTOR: usize = 192;
+
+/// The number of bytes of a point record that an extra-bytes descriptor
+/// describes, as LASzip computes it (`LASattribute::get_size` in
+/// `lasattributer.hpp` of the LASzip vendored in lasR at `c16f7aa9`,
+/// Apache-2.0): for type 0 its options byte; for a type `t` above 0 the size
+/// of the element type `(t − 1) mod 10` times `(t − 1) / 10 + 1` elements,
+/// which gives the deprecated arrays of types 11 to 30 their 2 or 3
+/// elements, and the reserved types above 30 LASzip's reading of them.
+pub fn extra_bytes_size(descriptor: &[u8; EXTRA_BYTES_DESCRIPTOR]) -> usize {
+    let (data_type, options) = (descriptor[2], descriptor[3]);
+    if data_type == 0 {
+        return usize::from(options);
+    }
+    const SIZES: [usize; 10] = [1, 1, 2, 2, 4, 4, 8, 8, 4, 8];
+    let t = usize::from(data_type) - 1;
+    SIZES[t % 10] * (t / 10 + 1)
 }
 
 impl Attribute {
@@ -169,7 +194,41 @@ impl Attribute {
             storage,
             scaling,
             description: description.into(),
+            descriptor: None,
         }
+    }
+
+    /// An attribute of `width` opaque bytes read from the extra bytes of
+    /// LAS records (DM-3), with the extra-bytes descriptor that described
+    /// them, or none for bytes that no descriptor covers. Its scaling is the
+    /// identity, and unused.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::DescriptorWidth`] when the descriptor describes another
+    /// number of bytes than `width` ([`extra_bytes_size`]).
+    pub fn extra_bytes(
+        name: impl Into<Cow<'static, str>>,
+        width: NonZeroU16,
+        descriptor: Option<[u8; EXTRA_BYTES_DESCRIPTOR]>,
+        description: impl Into<Cow<'static, str>>,
+    ) -> Result<Self, Error> {
+        if let Some(d) = &descriptor {
+            let size = extra_bytes_size(d);
+            if size != usize::from(width.get()) {
+                return Err(Error::DescriptorWidth {
+                    width: width.get(),
+                    size,
+                });
+            }
+        }
+        Ok(Self {
+            name: name.into(),
+            storage: StorageType::Bytes(width),
+            scaling: Scaling::IDENTITY,
+            description: description.into(),
+            descriptor: descriptor.map(Box::new),
+        })
     }
 
     /// A canonical attribute, with an offset of 0.
@@ -184,6 +243,7 @@ impl Attribute {
             storage,
             scaling: Scaling { scale, offset: 0.0 },
             description: Cow::Borrowed(description),
+            descriptor: None,
         }
     }
 
@@ -205,6 +265,12 @@ impl Attribute {
     /// The description.
     pub fn description(&self) -> &str {
         &self.description
+    }
+
+    /// The extra-bytes descriptor of an attribute of opaque bytes read from
+    /// LAS records, as the file held it.
+    pub fn descriptor(&self) -> Option<&[u8; EXTRA_BYTES_DESCRIPTOR]> {
+        self.descriptor.as_deref()
     }
 }
 
@@ -414,6 +480,52 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn opaque_extra_bytes_keep_their_descriptor() {
+        let mut descriptor = [0u8; EXTRA_BYTES_DESCRIPTOR];
+        descriptor[2] = 0;
+        descriptor[3] = 3;
+        let width = NonZeroU16::new(3).unwrap();
+        let raw = Attribute::extra_bytes("raw", width, Some(descriptor), "undocumented").unwrap();
+        assert_eq!(raw.storage(), StorageType::Bytes(width));
+        assert_eq!(raw.scaling(), Scaling::IDENTITY);
+        assert_eq!(raw.descriptor(), Some(&descriptor));
+        assert_eq!(raw.description(), "undocumented");
+        let trailing = Attribute::extra_bytes("extrabytes_9", width, None, "").unwrap();
+        assert_eq!(trailing.descriptor(), None);
+        // The descriptor is part of the attribute.
+        assert_ne!(
+            raw,
+            Attribute::extra_bytes("raw", width, None, "undocumented").unwrap()
+        );
+        assert_eq!(canonical::INTENSITY.descriptor(), None);
+        // A descriptor that describes another width cannot be carried.
+        let four = NonZeroU16::new(4).unwrap();
+        assert_eq!(
+            Attribute::extra_bytes("raw", four, Some(descriptor), ""),
+            Err(Error::DescriptorWidth { width: 4, size: 3 })
+        );
+    }
+
+    #[test]
+    fn sizes_of_extra_bytes_descriptors() {
+        let size = |data_type: u8, options: u8| {
+            let mut d = [0u8; EXTRA_BYTES_DESCRIPTOR];
+            d[2] = data_type;
+            d[3] = options;
+            extra_bytes_size(&d)
+        };
+        assert_eq!(size(0, 7), 7);
+        assert_eq!(size(0, 0), 0);
+        let typed: Vec<usize> = (1..=10).map(|t| size(t, 0)).collect();
+        assert_eq!(typed, [1, 1, 2, 2, 4, 4, 8, 8, 4, 8]);
+        assert_eq!(size(13, 0), 4);
+        assert_eq!(size(24, 0), 6);
+        assert_eq!(size(30, 0), 24);
+        assert_eq!(size(31, 0), 4);
+        assert_eq!(size(255, 0), 104);
     }
 
     #[test]

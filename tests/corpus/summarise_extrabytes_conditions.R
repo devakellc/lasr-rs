@@ -16,7 +16,20 @@
 # /13/summary/npoints, /13/summary/nsingle, /13/summary/nwithheld,
 # /13/summary/nsynthetic, /13/summary/npoints_per_return,
 # /13/summary/npoints_per_class, /13/summary/z_histogram,
-# /13/summary/i_histogram, /13/summary/density, /13/summary/pulse_density]
+# /13/summary/i_histogram, /13/summary/density, /13/summary/pulse_density]; V29:
+# the points of return numbers above 7, counted as 6 or 7 by lasR
+# [/0/summary/npoints_per_return, /1/summary/npoints_per_return,
+# /2/summary/npoints_per_return, /3/summary/npoints_per_return,
+# /4/summary/npoints_per_return, /5/summary/npoints_per_return,
+# /6/summary/npoints_per_return, /7/summary/npoints_per_return,
+# /8/summary/npoints_per_return, /9/summary/npoints_per_return,
+# /10/summary/npoints_per_return, /11/summary/npoints_per_return,
+# /12/summary/npoints_per_return, /13/summary/npoints_per_return,
+# /14/summary/npoints_per_return, /15/summary/npoints_per_return,
+# /16/summary/npoints_per_return, /17/summary/npoints_per_return,
+# /18/summary/npoints_per_return, /19/summary/npoints_per_return,
+# /20/summary/npoints_per_return, /21/summary/npoints_per_return,
+# /22/summary/npoints_per_return]
 s <- function(f) summarise(zwbin = 100, iwbin = 100000, filter = f)
 pipeline <- reader() +
   s("t1_raw > 134.5") + s("t1_scaled > 1001") +

@@ -19,7 +19,7 @@
 //! rate of a full link varies by 10 % from one second to the next, the
 //! limit grows back to the ceiling within half a minute of each halving,
 //! and on a link slower than the ceiling times 1 KiB/s (64 KiB/s) every read
-//! runs out of retries (OQ-36).
+//! runs out of retries (OQ-37).
 
 use std::time::{Duration, Instant};
 
@@ -260,7 +260,7 @@ fn a_link_that_slows_after_the_limit_grew() {
 /// to the ceiling within 10 s, and within 30 s of each halving, 5 s of hold
 /// included; the bodies then get 0.06 KiB/s and every one is cut at the
 /// end of its window, once a minute. Six such waves and every read has run
-/// out of retries: all 40 fail. A finding for the owner (OQ-36).
+/// out of retries: all 40 fail. A finding for the owner (OQ-37).
 #[test]
 fn a_varying_link_slower_than_the_ceiling_times_the_minimum_rate() {
     let (settings, http) = defaults();
