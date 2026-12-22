@@ -29,16 +29,10 @@ use super::budget::{Budget, Meter};
 
 /// Of reading a document. `fuzz/seeds.py` keeps the inputs that cost the most
 /// (docs/spec.md, appendix C).
-const READ: Budget = Budget {
-    per_byte: 32,
-    fixed: 64 << 10,
-};
+const READ: Budget = Budget::new(32);
 
 /// Of printing what was read, an error or the warnings, which are bounded.
-const PRINT: Budget = Budget {
-    per_byte: 4,
-    fixed: 16 << 10,
-};
+const PRINT: Budget = Budget::new(4).with_fixed(16 << 10);
 
 /// The documents of the corpus that are refused (`tests/corpus`), for the
 /// tests that go through it.

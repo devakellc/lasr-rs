@@ -28,24 +28,15 @@ use super::budget::{Budget, Meter};
 /// Of reading a shared file. The most measured is 123: sections of one letter
 /// or two with one setting that has one setting nested under it, 12 bytes of
 /// text for a node of each of the two maps, which has room for eleven.
-const SHARED_FILE: Budget = Budget {
-    per_byte: 160,
-    fixed: 64 << 10,
-};
+const SHARED_FILE: Budget = Budget::new(160);
 
 /// Of reading the credentials of an answer. The most measured is 126: objects
 /// of one member with an empty name, one in the other, 5 bytes of text for a
 /// node of the map of an object, which has room for eleven too.
-const CREDENTIALS: Budget = Budget {
-    per_byte: 160,
-    fixed: 64 << 10,
-};
+const CREDENTIALS: Budget = Budget::new(160);
 
 /// Of printing what was read, or an error: it does not grow with the input.
-const PRINT: Budget = Budget {
-    per_byte: 0,
-    fixed: 16 << 10,
-};
+const PRINT: Budget = Budget::new(0).with_fixed(16 << 10);
 
 /// Reads `data` as a credentials file and as a config file, and everything a
 /// caller can ask of them. Returns whether one of the two could be read.

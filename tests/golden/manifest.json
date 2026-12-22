@@ -224,6 +224,10 @@
       "size": 2545,
       "sha256": "4f2e44051164abda6fd1c1d735b83307b5eca42326a67c9d9e5b885182e52426"
     },
+    "@TESTDATA@/synthetic/crs/wkt_evlr_long.las": {
+      "size": 101837,
+      "sha256": "9603fbbc89e2c6717c2556708d95f19e1021f8696f9c113cb9c2aa54127d3f62"
+    },
     "@TESTDATA@/synthetic/crs/wkt_vlr.las": {
       "size": 2445,
       "sha256": "59ba3a793f75cc788f2472283aad2d32307aeef056b25dfdccb420b427993b36"
@@ -1512,6 +1516,54 @@
         "wkt_evlr_and_geotiff.las",
         "wkt_evlr_and_geotiff.tif.json",
         "wkt_evlr_and_geotiff.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "crs_wkt_evlr_long": {
+      "description": "The synthetic file crs/wkt_evlr_long.las through summarise, write_las and rasterize: the CRS each one reports or writes.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V49"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "wkt_evlr_long.las#header:guid",
+            "wkt_evlr_long.las#header:file_source_id"
+          ]
+        },
+        {
+          "ids": [
+            "V53"
+          ],
+          "touches": "the record of 34,466 bytes that lasR writes, where lasr-rs writes the whole WKT into an extended record, which makes the file LAS 1.4, and with it the header size, the number of variable-length records and the offset to the point data",
+          "fields": [
+            "wkt_evlr_long.las#records",
+            "wkt_evlr_long.las#header:number_of_vlrs",
+            "wkt_evlr_long.las#header:version",
+            "wkt_evlr_long.las#header:header_size",
+            "wkt_evlr_long.las#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V15"
+          ],
+          "touches": "PointSourceID above 32767, which lasR clamps",
+          "fields": [
+            "wkt_evlr_long.las#attribute:PointSourceID",
+            "wkt_evlr_long.las#points"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "wkt_evlr_long.las.json",
+        "wkt_evlr_long.las",
+        "wkt_evlr_long.tif.json",
+        "wkt_evlr_long.tif.f32"
       ],
       "reference_only": [],
       "other_outputs": []

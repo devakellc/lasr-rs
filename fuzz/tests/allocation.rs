@@ -1,16 +1,18 @@
 //! The bodies of the fuzz targets with the counting allocator of this
 //! package, on stable, without libFuzzer: the budgets hold for every seed,
-//! and what they are for goes beyond them.
+//! and what they are for goes beyond them. A seed goes through the bodies of
+//! its own parser, by its extension.
 //!
 //! An input that a run of a target failed on, copied to
-//! `fuzz/artifacts/<target>/`, is run here too.
+//! `fuzz/artifacts/<target>/`, is run here too, through every body: it has no
+//! extension.
 
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lasr_fuzz::budget::{Budget, Meter};
-use lasr_fuzz::{las, laz, meter, pipeline, s3, vpc};
+use lasr_fuzz::{crs, las, lax, laz, meter, pipeline, s3, vpc};
 
 /// The meter counts what every thread allocates: one test at a time.
 fn alone() -> MutexGuard<'static, ()> {
@@ -40,11 +42,9 @@ fn files(dir: &str) -> Vec<PathBuf> {
 fn the_seeds_stay_within_the_budgets() {
     let _alone = alone();
     let made = files("fuzz/seeds");
-    assert!(made.len() >= 41, "{made:?}");
-    let fixtures = files("tests/data").into_iter().filter(|p| {
-        p.extension()
-            .is_some_and(|e| e == "las" || e == "laz" || e == "vpc")
-    });
+    assert!(made.len() >= 50, "{made:?}");
+    let (mut points, mut indexes) = (0, 0);
+    let (mut seen, mut seen_s3, mut seen_crs) = (0, 0, 0);
     let corpus = files("tests/corpus")
         .into_iter()
         .filter(|p| p.extension().is_some_and(|e| e == "json"));
@@ -61,66 +61,81 @@ fn the_seeds_stay_within_the_budgets() {
         pipelines += usize::from(read);
     }
     assert!(pipelines > 150, "{pipelines} pipelines of the corpus");
-    let (mut seen, mut seen_s3) = (0, 0);
     for path in made
         .into_iter()
-        .chain(fixtures)
+        .chain(files("tests/data"))
+        .chain(files("tests/golden/lax"))
         .chain(files("fuzz/artifacts"))
     {
+        let name = path.file_name().expect("a name").to_string_lossy();
+        let has = |names: &[&str]| {
+            let extension = path.extension().and_then(|e| e.to_str());
+            extension.is_some_and(|e| names.contains(&e))
+        };
+        // What a run failed on has no extension: through every body.
+        let any = path.extension().is_none() && path.iter().any(|p| p == "artifacts");
+        // The other JSON files are not answers of a credential endpoint.
+        let of_s3 = has(&["aws", "json"]) && path.iter().any(|p| p == "seeds");
+        let of_crs = has(&["wkt", "keys"]);
         // Shown when a body fails.
         println!("{}", path.display());
         let data = std::fs::read(&path).expect("a seed");
-        // An artifact has no extension, and goes through every body.
-        let extension = path.extension();
-        if extension.is_none_or(|e| e == "vpc") {
+        if any || has(&["vpc"]) {
             vpc::parse(&data, meter::peak);
         }
-        let is_pipeline = extension.is_some_and(|e| e == "pipeline");
-        if extension.is_none() || is_pipeline {
+        let is_pipeline = has(&["pipeline"]);
+        if any || is_pipeline {
             let read = pipeline::read(&data, meter::peak);
             let refused = path.to_string_lossy().contains("refused");
             assert!(read != refused || !is_pipeline, "{}", path.display());
         }
-        let of_s3 = extension.is_some_and(|e| e == "aws" || e == "json");
-        if extension.is_none() || of_s3 {
+        if any || has(&["lax"]) {
+            assert!(lax::index(&data, meter::peak) || any);
+            indexes += 1;
+        }
+        if any || of_s3 {
             let file = s3::shared_file(&data, meter::peak);
             let answer = s3::credentials(&data, meter::peak);
             // Every seed of S3 is read but the answers that must be refused.
             if of_s3 {
-                let name = path.file_name().expect("a name").to_string_lossy();
                 assert_eq!(file, name.ends_with(".aws"), "{name}");
                 let good = name.ends_with(".json") && !name.contains("refused");
                 assert_eq!(answer, good, "{name}");
                 seen_s3 += 1;
             }
         }
-        if of_s3 || is_pipeline || extension.is_some_and(|e| e == "vpc") {
-            continue;
+        if any || of_crs {
+            crs::read(&data, meter::peak);
+            seen_crs += usize::from(of_crs);
         }
-        las::open(&data, meter::peak);
-        las::read(&data, meter::peak);
-        let read = laz::read(&data, meter::peak);
-        // A seed that no longer reads has lost its purpose.
-        let name = path.file_name().expect("a name").to_string_lossy();
-        match &*name {
-            "laz_deep.laz"
-            | "laz_deep_no_table.laz"
-            | "laz_table_past_64k.laz"
-            | "laz_counts_disagree.laz"
-            | "budget_laz_extra.laz"
-            | "budget_laz_units.laz" => {
-                assert!(read, "{name} does not read");
-                seen += 1;
+        if any || has(&["las", "laz"]) {
+            las::open(&data, meter::peak);
+            las::read(&data, meter::peak);
+            points += 1;
+            let read = laz::read(&data, meter::peak);
+            // A seed that no longer reads has lost its purpose.
+            match &*name {
+                "laz_deep.laz"
+                | "laz_deep_no_table.laz"
+                | "laz_table_past_64k.laz"
+                | "laz_counts_disagree.laz"
+                | "budget_laz_extra.laz"
+                | "budget_laz_units.laz" => {
+                    assert!(read, "{name} does not read");
+                    seen += 1;
+                }
+                "laz_extra_60000.laz" | "laz_items_65535.laz" => {
+                    assert!(!read, "{name} reads");
+                    seen += 1;
+                }
+                _ => {}
             }
-            "laz_extra_60000.laz" | "laz_items_65535.laz" => {
-                assert!(!read, "{name} reads");
-                seen += 1;
-            }
-            _ => {}
         }
     }
+    assert!(points >= 90 && indexes >= 18, "{points} {indexes}");
     assert_eq!(seen, 8, "seeds of the LAZ reader");
     assert_eq!(seen_s3, 10, "seeds of S3 access");
+    assert!(seen_crs >= 47, "{seen_crs} seeds of the CRS");
 }
 
 /// The most bytes held at once while `work` runs.
@@ -159,10 +174,9 @@ fn the_meter_counts_what_is_held_at_once() {
 #[should_panic(expected = "allocation out of proportion to the input: the work held")]
 fn work_beyond_its_budget_fails() {
     let _alone = alone();
-    let budget = Budget {
-        per_byte: 10,
-        fixed: 1000,
-    };
-    budget.run(meter::peak, "the work", 100, || vec![0u8; 1500]);
-    budget.run(meter::peak, "the work", 100, || vec![0u8; 10_000]);
+    let budget = Budget::new(10).and_first(20, 100);
+    let allowed = (64 << 10) + 10 * 1000 + 20 * 100;
+    assert_eq!(budget.bytes(1000), allowed);
+    budget.run(meter::peak, "the work", 1000, || vec![0u8; allowed - 8192]);
+    budget.run(meter::peak, "the work", 1000, || vec![0u8; allowed + 8192]);
 }
