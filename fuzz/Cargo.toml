@@ -25,9 +25,12 @@ publish = false
 cargo-fuzz = true
 
 [dependencies]
-# libFuzzer and the `fuzz_target!` macro; its build compiles libFuzzer's C++
-# (NCSA), which only fuzzing links.
+# libFuzzer and the `fuzz_target!` macro; its build compiles libFuzzer's C++,
+# which only fuzzing links (its license: deny.toml, D46).
 libfuzzer-sys = "0.4.13"
+# The allocator that counts for the budgets of memory (src/meter.rs, QR-8).
+# Pinned: the budgets are measured with its way of counting.
+peak_alloc = "=0.3.0"
 lasr-core = { path = "../crates/lasr-core" }
 # Without `remote`: the targets read bytes in memory, and the native code of
 # the TLS stack would only slow the instrumented build.

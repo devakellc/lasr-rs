@@ -14,6 +14,7 @@
 use lasr_io::las::Selection;
 use lasr_io::{Error, WarningKind};
 
+use super::budget::unmetered;
 use super::{bytes, fuzz_las, open_bytes};
 
 /// Everything a caller does with a file. Returns the error of `open`, if
@@ -295,10 +296,10 @@ fn deterministic_mutations() {
                     _ => (r >> 52) as u8,
                 };
             }
-            if fuzz_las::open(&d) {
+            if fuzz_las::open(&d, unmetered) {
                 opened += 1;
             }
-            fuzz_las::read(&d);
+            fuzz_las::read(&d, unmetered);
             total += 1;
         }
     }
@@ -314,15 +315,16 @@ const REFUSED: [&str; 4] = [
     "synthetic/las15/pdrf6.laz",
 ];
 
-/// Every LAS and LAZ file of `tests/data`, as it is, through the bodies of
-/// the fuzz targets, whose seeds they are: each opens but those that IO-22
-/// and IO-24 refuse, and the points of each uncompressed one that opens
-/// read.
+/// Every LAS and LAZ file of `tests/data` and `fuzz/seeds`, as it is, through
+/// the bodies of the fuzz targets, whose seeds most are: each opens but those
+/// that IO-22 and IO-24 refuse, and the points of each uncompressed one that
+/// opens read.
 #[test]
 fn fixtures_through_the_fuzz_targets() {
     let root = super::golden::path("tests/data");
+    let made = super::golden::path("fuzz/seeds");
     let mut files = Vec::new();
-    let mut dirs = vec![root.clone()];
+    let mut dirs = vec![root.clone(), made.clone()];
     while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();
@@ -338,19 +340,20 @@ fn fixtures_through_the_fuzz_targets() {
     for path in &files {
         let name = path
             .strip_prefix(&root)
+            .or_else(|_| path.strip_prefix(&made))
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
         let data = std::fs::read(path).unwrap();
-        let opened = fuzz_las::open(&data);
-        let read = fuzz_las::read(&data);
+        let opened = fuzz_las::open(&data, unmetered);
+        let read = fuzz_las::read(&data, unmetered);
         if !opened {
             refused.push(name.clone());
         }
         let uncompressed = name.ends_with(".las");
         assert_eq!(read, opened && uncompressed, "{name}");
     }
-    assert!(files.len() >= 80, "{} files", files.len());
+    assert!(files.len() >= 90, "{} files", files.len());
     assert_eq!(refused, REFUSED);
 }
 

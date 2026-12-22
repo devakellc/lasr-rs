@@ -1,0 +1,102 @@
+//! The bodies of the fuzz targets with the counting allocator of this
+//! package, on stable, without libFuzzer: the budgets hold for every seed,
+//! and what they are for goes beyond them.
+//!
+//! An input that a run of a target failed on, copied to
+//! `fuzz/artifacts/<target>/`, is run here too.
+
+use std::hint::black_box;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use lasr_fuzz::budget::{Budget, Meter};
+use lasr_fuzz::{las, meter};
+
+/// The meter counts what every thread allocates: one test at a time.
+fn alone() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The files under a directory of the repository, none when it is not there.
+fn files(dir: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut dirs = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(dir)];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten() {
+            let path = entry.expect("a directory entry").path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn the_seeds_stay_within_the_budgets() {
+    let _alone = alone();
+    let made = files("fuzz/seeds");
+    assert!(made.len() >= 5, "{made:?}");
+    let fixtures = files("tests/data")
+        .into_iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "las" || e == "laz"));
+    for path in made
+        .into_iter()
+        .chain(fixtures)
+        .chain(files("fuzz/artifacts"))
+    {
+        // Shown when a body fails.
+        println!("{}", path.display());
+        let data = std::fs::read(&path).expect("a seed");
+        las::open(&data, meter::peak);
+        las::read(&data, meter::peak);
+    }
+}
+
+/// The most bytes held at once while `work` runs.
+fn peak(mut work: impl FnMut()) -> usize {
+    (meter::peak as Meter)(&mut work).expect("a count")
+}
+
+#[test]
+fn the_meter_counts_what_is_held_at_once() {
+    let _alone = alone();
+    // The harness allocates and frees a little beside a test, as it starts
+    // the next one: sizes of a megabyte and more, give or take 64 KiB.
+    const MB: usize = 1 << 20;
+    let about = |n: usize| n - (64 << 10)..n + (64 << 10);
+    // Never written to, and freed before the end: counted all the same.
+    let reserved = peak(|| drop(black_box(Vec::<u8>::with_capacity(160 * MB))));
+    assert!(about(160 * MB).contains(&reserved), "{reserved}");
+    let zeroed = peak(|| drop(black_box(vec![0u8; MB])));
+    assert!(about(MB).contains(&zeroed), "{zeroed}");
+    // One after the other, at most one is held; together, all of them.
+    let one = peak(|| (0..16).for_each(|_| drop(black_box(vec![1u8; MB]))));
+    assert!(about(MB).contains(&one), "{one}");
+    let all = peak(|| {
+        let many: Vec<_> = (0..16).map(|_| vec![1u8; MB]).collect();
+        drop(black_box(many));
+    });
+    assert!(about(16 * MB).contains(&all), "{all}");
+    // A list that grows holds its old block and the new one; the old one was
+    // there before.
+    let mut list = vec![1u8; MB];
+    let grown = peak(|| list.reserve_exact(2 * MB));
+    assert!(about(3 * MB).contains(&grown), "{grown}");
+}
+
+#[test]
+#[should_panic(expected = "allocation out of proportion to the input: the work held")]
+fn work_beyond_its_budget_fails() {
+    let _alone = alone();
+    let budget = Budget {
+        per_byte: 10,
+        fixed: 1000,
+    };
+    budget.run(meter::peak, "the work", 100, || vec![0u8; 1500]);
+    budget.run(meter::peak, "the work", 100, || vec![0u8; 10_000]);
+}

@@ -51,6 +51,9 @@ jobs:
       # nightly job runs with a nightly toolchain; here built on stable.
       - run: cargo fmt --manifest-path fuzz/Cargo.toml --check
       - run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
+      # Their bodies with the allocator that counts, over the seeds: the
+      # budgets of memory, which the tests of lasr-io cannot check.
+      - run: cargo test --manifest-path fuzz/Cargo.toml
 
   fixtures:
     name: Synthetic fixtures

@@ -21,7 +21,11 @@ mod golden;
 
 // The bodies of the fuzz targets `las_open` and `las_read` (QR-8), which
 // the nightly job runs under libFuzzer; here on stable, over the mutations
-// of `hostile` and every LAS and LAZ fixture.
+// of `hostile`, every LAS and LAZ fixture and the files of `fuzz/seeds`.
+// Nothing counts allocations here (`budget::unmetered`); the tests of the
+// fuzz package have the allocator that does.
+#[path = "../../../../fuzz/src/budget.rs"]
+mod budget;
 #[path = "../../../../fuzz/src/las.rs"]
 mod fuzz_las;
 

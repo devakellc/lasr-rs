@@ -7,5 +7,5 @@
 #![no_main]
 
 libfuzzer_sys::fuzz_target!(|data: &[u8]| {
-    lasr_fuzz::las::open(data);
+    lasr_fuzz::las::open(data, lasr_fuzz::meter::peak);
 });

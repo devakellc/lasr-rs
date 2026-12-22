@@ -14,11 +14,15 @@
 //! a remote object served without it (IO-15), where the reader cannot check
 //! the point count against the file before the points are read.
 //!
+//! Each call of the reader has a budget of memory in proportion to the input
+//! (`budget.rs`), which the meter that the caller gives counts. Without one,
+//! only the size of the columns read is checked.
+//!
 //! This file is the body of the targets `las_open` and `las_read` of the
 //! fuzz package, and it is compiled into the tests of `lasr-io` on stable as
 //! well (`crates/lasr-io/tests/las/hostile.rs`), which run it over a
 //! deterministic loop of mutations of the fixtures. It uses nothing but the
-//! public interface of `lasr-io` and `lasr-core`.
+//! public interface of `lasr-io` and `lasr-core`, and `budget.rs`.
 
 use std::fmt::Write as _;
 use std::ops::Range;
@@ -27,22 +31,52 @@ use std::sync::Arc;
 
 use lasr_core::cloud::PointCloud;
 use lasr_core::schema::AttributeId;
-use lasr_io::las::{LasFile, Selection};
+use lasr_io::las::{LasFile, Selected, Selection};
 use lasr_io::{ByteSource, Error, Location, MemorySource};
+
+use super::budget::{Budget, Meter};
 
 /// The name the bytes are read under, which every message must give.
 pub const NAME: &str = "fuzz-input.las";
+
+// The budgets of memory, per byte of input, over the most that was measured:
+// on the fixtures, on files made to cost the most (`fuzz/seeds.py` keeps the
+// worst) and on what libFuzzer made of them (docs/spec.md, appendix C).
+
+/// Of opening a file and of all that is read of it but its CRS and points.
+/// The most measured is 7.7: extra-bytes descriptors of one byte whose names
+/// and descriptions are not UTF-8.
+const OPEN: Budget = Budget {
+    per_byte: 16,
+    fixed: 64 << 10,
+};
+
+/// Of reading points. The most is 8.5, as MAX_ZERO_ATTRIBUTES bounds it: a
+/// record of 20 bytes, read, gives 20 bytes of values and flags and 16
+/// attributes of 8 bytes that read as 0.
+const READ: Budget = Budget {
+    per_byte: 12,
+    fixed: 64 << 10,
+};
+
+/// Of the CRS. The most measured is 62: the tree of a WKT keeps 48 bytes for
+/// a child that takes 2 bytes of text, and three times that while the list
+/// of children grows.
+const CRS: Budget = Budget {
+    per_byte: 100,
+    fixed: 64 << 10,
+};
 
 /// Opens `data` as a LAS or LAZ file and walks everything a caller can
 /// reach: the header, the schema, the variable-length and extended records,
 /// the CRS, the header fields a writer needs, the warnings and their text.
 /// Returns whether the file opened from the source whose length is known.
-pub fn open(data: &[u8]) -> bool {
+pub fn open(data: &[u8], meter: Meter) -> bool {
     let mut opened = false;
     for (known, source) in sources(data) {
-        match LasFile::open(source) {
+        match OPEN.run(meter, "opening", data.len(), || LasFile::open(source)) {
             Ok(file) => {
-                walk(&file);
+                walk(&file, data.len(), meter);
                 opened |= known;
             }
             Err(e) => check_error(&e),
@@ -55,11 +89,11 @@ pub fn open(data: &[u8]) -> bool {
 /// ranges, with selections of attributes, and with requests that must be
 /// refused. Returns whether the points of the file, opened from the source
 /// whose length is known, were read.
-pub fn read(data: &[u8]) -> bool {
+pub fn read(data: &[u8], meter: Meter) -> bool {
     let mut read = false;
     for (known, source) in sources(data) {
-        match LasFile::open(source) {
-            Ok(file) => read |= read_points(&file, known, data),
+        match OPEN.run(meter, "opening", data.len(), || LasFile::open(source)) {
+            Ok(file) => read |= read_points(&file, known, data, meter),
             Err(e) => check_error(&e),
         }
     }
@@ -106,7 +140,7 @@ fn check_error(e: &Error) {
 }
 
 /// Everything a caller can reach from an opened file but its points.
-fn walk(file: &LasFile) {
+fn walk(file: &LasFile, size: usize, meter: Meter) {
     let mut out = String::new();
     let header = file.header();
     let _ = write!(out, "{header:?}");
@@ -162,7 +196,9 @@ fn walk(file: &LasFile) {
     }
     // A failed listing is tried again by the next call.
     for _ in 0..2 {
-        match file.extended_records() {
+        match OPEN.run(meter, "listing the extended records", size, || {
+            file.extended_records()
+        }) {
             Ok(records) => {
                 for record in records {
                     let _ = write!(out, "{record:?} {}", record.payload.len());
@@ -171,7 +207,7 @@ fn walk(file: &LasFile) {
             Err(e) => check_error(&e),
         }
     }
-    match file.crs() {
+    match CRS.run(meter, "the CRS", size, || file.crs()) {
         Ok(Some(crs)) => {
             let _ = write!(
                 out,
@@ -184,14 +220,16 @@ fn walk(file: &LasFile) {
         Ok(None) => {}
         Err(e) => check_error(&e),
     }
-    match file.cloud_header() {
+    match OPEN.run(meter, "the header for a writer", size, || {
+        file.cloud_header()
+    }) {
         Ok(fields) => {
             let _ = write!(out, "{fields:?}");
         }
         Err(e) => check_error(&e),
     }
     // Asked for last: the extended records were listed above.
-    for warning in file.warnings() {
+    for warning in OPEN.run(meter, "the warnings", size, || file.warnings()) {
         let text = warning.to_string();
         assert!(
             text.starts_with(NAME),
@@ -199,7 +237,9 @@ fn walk(file: &LasFile) {
         );
         let _ = write!(out, "{text} {} {warning:?}", warning.kind.name());
     }
-    let selected = file.select(&Selection::all());
+    let selected = OPEN.run(meter, "a selection", size, || {
+        file.select(&Selection::all())
+    });
     assert_eq!(
         selected.schema().attributes().len(),
         schema.attributes().len()
@@ -209,10 +249,15 @@ fn walk(file: &LasFile) {
 
 /// Reads the points of a file in every way a caller can, and checks that
 /// the reads agree. Returns whether the whole read succeeded.
-fn read_points(file: &LasFile, known: bool, data: &[u8]) -> bool {
+fn read_points(file: &LasFile, known: bool, data: &[u8], meter: Meter) -> bool {
+    let read = |range: Range<u64>, selected: &Selected| {
+        READ.run(meter, "reading points", data.len(), || {
+            file.read(range, selected)
+        })
+    };
     let n = file.point_count();
     let all = file.select(&Selection::all());
-    let whole = match file.read(0..n, &all) {
+    let whole = match read(0..n, &all) {
         Ok(cloud) => cloud,
         Err(e) => {
             check_error(&e);
@@ -228,6 +273,14 @@ fn read_points(file: &LasFile, known: bool, data: &[u8]) -> bool {
         }
     };
     assert_eq!(whole.len() as u64, n, "the whole read");
+    // What the points hold, without a meter: the check that the tests of
+    // `lasr-io` make on every platform.
+    let columns = whole.columns().iter().map(|c| c.as_bytes().len());
+    READ.check(
+        "the columns read",
+        columns.sum::<usize>() + whole.flags().len(),
+        data.len(),
+    );
     // `n` is the length of a cloud, so it fits in usize.
     let len = whole.len();
 
@@ -236,8 +289,7 @@ fn read_points(file: &LasFile, known: bool, data: &[u8]) -> bool {
     let cuts = [0, len / 3, 2 * len / 3, len];
     let mut pieces = Vec::new();
     for w in cuts.windows(2) {
-        let piece = file
-            .read(w[0] as u64..w[1] as u64, &all)
+        let piece = read(w[0] as u64..w[1] as u64, &all)
             .unwrap_or_else(|e| panic!("range {}..{} of a file read whole: {e}", w[0], w[1]));
         assert_eq!(piece.len(), w[1] - w[0]);
         pieces.push(piece);
@@ -259,7 +311,7 @@ fn read_points(file: &LasFile, known: bool, data: &[u8]) -> bool {
         .collect();
     assert_eq!(flags, whole.flags(), "the flags of the ranges");
     if len > 0 {
-        let last = file.read(n - 1..n, &all).expect("the last point");
+        let last = read(n - 1..n, &all).expect("the last point");
         assert_eq!(last.x(), &whole.x()[len - 1..]);
     }
 
@@ -281,8 +333,7 @@ fn read_points(file: &LasFile, known: bool, data: &[u8]) -> bool {
         (vec!["no such attribute".to_owned()], 0..len),
     ] {
         let selected = file.select(&Selection::of(names));
-        let part = file
-            .read(range.start as u64..range.end as u64, &selected)
+        let part = read(range.start as u64..range.end as u64, &selected)
             .unwrap_or_else(|e| panic!("a selection of a file read whole: {e}"));
         compare(&whole, &part, range);
     }
@@ -290,24 +341,18 @@ fn read_points(file: &LasFile, known: bool, data: &[u8]) -> bool {
     // Requests that must be refused: beyond the records, reversed, or with
     // a selection prepared for another file.
     if let Some(beyond) = n.checked_add(1) {
-        assert!(
-            file.read(0..beyond, &all).is_err(),
-            "a range beyond the records"
-        );
+        assert!(read(0..beyond, &all).is_err(), "a range beyond the records");
     }
     if n > 0 {
-        assert!(file.read(n..0, &all).is_err(), "a reversed range");
+        assert!(read(n..0, &all).is_err(), "a reversed range");
     }
-    assert_eq!(file.read(n..n, &all).map(|c| c.len()).ok(), Some(0));
+    assert_eq!(read(n..n, &all).map(|c| c.len()).ok(), Some(0));
     if let Ok(other) = LasFile::open(Arc::new(MemorySource::new(
         Location::Local(PathBuf::from(NAME)),
         data.to_vec(),
     ))) {
         let foreign = other.select(&Selection::all());
-        assert!(
-            file.read(0..n, &foreign).is_err(),
-            "a selection of another file"
-        );
+        assert!(read(0..n, &foreign).is_err(), "a selection of another file");
     }
     true
 }
