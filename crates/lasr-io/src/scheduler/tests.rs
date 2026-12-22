@@ -1551,3 +1551,58 @@ fn metadata_is_kept_once() {
     assert!(kept[0].whole && kept[0].bytes.len() == 1000);
     assert_eq!(kept[0].bytes.capacity(), 1000);
 }
+
+/// Once an object of 1 MiB came from a host, others of it reserve 2 MiB each:
+/// of 12 tiles never read, two start under a bound of 4 MiB.
+#[test]
+fn objects_received_say_what_the_next_reserve() {
+    let settings = SchedulerSettings {
+        initial_limit: 12,
+        max_held_bytes: 4 << 20,
+        ..SchedulerSettings::default()
+    };
+    let rig = Rig::new(settings, Jitter::fixed([1.0]));
+    let paths = rig.objects(13, 1 << 20);
+    rig.source(&paths[0]).read_all(MOST).unwrap();
+    rig.server.limit_rate();
+    let batch = Batch::new(
+        paths[1..]
+            .iter()
+            .map(|path| BatchRead::whole(rig.source(path), ReadKind::Points, MOST)),
+    );
+    assert_eq!(
+        (rig.scheduler.in_flight(), rig.scheduler.waiting()),
+        (2, 10)
+    );
+    drop(batch);
+    rig.server.grant(1 << 30, None);
+}
+
+/// Beside a whole object nothing is kept, whichever arrives last, and what is
+/// kept takes no more room than its bytes.
+#[test]
+fn nothing_is_kept_beside_a_whole_object() {
+    let mut cache = Cache::default();
+    let url = Url::parse("http://host/a").unwrap();
+    for asked in [
+        Asked::Range(0..10),
+        Asked::Whole { most: 1000 },
+        Asked::Range(20..30),
+        Asked::Whole { most: 2000 },
+    ] {
+        let mut bytes = Vec::with_capacity(5000);
+        bytes.extend(match &asked {
+            Asked::Range(range) => vec![1; (range.end - range.start) as usize],
+            Asked::Whole { .. } => vec![2; 100],
+        });
+        let key = CacheKey {
+            url: url.clone(),
+            asked,
+        };
+        cache.resolve(key, bytes);
+        let kept = &cache.ready[&url];
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].bytes.capacity(), kept[0].bytes.len());
+    }
+    assert!(cache.ready[&url][0].whole);
+}
