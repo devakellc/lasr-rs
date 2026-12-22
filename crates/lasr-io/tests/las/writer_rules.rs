@@ -1320,6 +1320,24 @@ fn a_copy_gives_attributes_their_own_names_back() {
     }
 }
 
+/// A description that is not UTF-8 is written back as its bytes for the
+/// second attribute of an alias too, not only for the first of its name.
+#[test]
+fn the_second_of_an_alias_keeps_the_bytes_of_its_description() {
+    let (mut data, _) = named(&[(3, "z"), (3, "z")]).write(&LAS);
+    // The second descriptor of the record that follows the header.
+    let at = 375 + 54 + 192;
+    assert_eq!((data[at + 4], data[at + 160]), (b'z', b'1'));
+    data[at + 160..at + 163].copy_from_slice(b"\xE9t\xE9");
+    let input = Input::of(
+        open_bytes("latin.las", data.clone()).unwrap(),
+        &Selection::all(),
+    );
+    let (out, kinds) = input.write(&LAS);
+    assert_eq!(kinds, []);
+    assert_eq!(out[at..at + 192], data[at..at + 192]);
+}
+
 /// What stages make of attributes that have another name in their file.
 #[test]
 fn stages_and_attributes_that_have_another_name_in_their_file() {
