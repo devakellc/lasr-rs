@@ -233,11 +233,87 @@ impl EptTile<'_> {
     /// The points of the records `range`, in file order. The error of a tile
     /// that cannot be decoded is for [`leave_out`](Self::leave_out).
     ///
+    /// A point that lies farther outside the cube of its node than the
+    /// rounding of its writer and of this read explains shows that the
+    /// hierarchy does not say where the points are. When the query that gave
+    /// the node left out others on its word
+    /// ([`EptNode::others_left_out`]), that is an error, since points of its
+    /// region may be in one of them; else a warning of the dataset. A point
+    /// that only the coarser scale of this tile explains is a warning (D132).
+    ///
     /// # Errors
     ///
-    /// Those of [`LasFile::read`].
+    /// Those of [`LasFile::read`]; [`Error::EptPlaces`] for a point outside
+    /// its cube, or for a selection that moves points farther than the one its
+    /// node was selected for, which [`leave_out`](Self::leave_out) gives back:
+    /// it is no fault of this tile alone.
     pub fn read(&self, range: Range<u64>, selected: &Selected) -> Result<PointCloud, Error> {
-        self.file.read(range, selected)
+        let to = selected.schema().coordinates();
+        let chosen = self.dataset.slack(self.dataset.schema().coordinates(), to);
+        if let Some(slack) = self.node.slack
+            && (0..2).any(|axis| chosen[axis] as f32 > slack[axis])
+        {
+            return Err(self.misplaced(
+                "its node was selected for points read into another scale: this one moves them \
+                 farther, and nodes with points of the region may have been left out"
+                    .to_owned(),
+            ));
+        }
+        let cloud = self.file.read(range, selected)?;
+        self.check_places(&cloud, chosen)?;
+        Ok(cloud)
+    }
+
+    /// Checks that the points lie in the cube of the node, or as far outside
+    /// as [`read`](Self::read) says; nodes are chosen for `chosen`.
+    fn check_places(&self, cloud: &PointCloud, chosen: [f64; 2]) -> Result<(), Error> {
+        let to = cloud.schema().coordinates();
+        let own = self.dataset.slack(self.file.schema().coordinates(), to);
+        let cube = self.dataset.info.cube();
+        let near = self.node.key.reach(cube, chosen);
+        let far = [0, 1].map(|axis| own[axis].max(chosen[axis]));
+        let far = self.node.key.reach(cube, far);
+        let mut rounded = false;
+        for (axis, stored) in [cloud.x(), cloud.y()].into_iter().enumerate() {
+            // The extremes say it all: a coordinate grows with its integer, or
+            // falls with it.
+            let ends = stored.iter().fold(None, |ends: Option<(i32, i32)>, &v| {
+                Some(ends.map_or((v, v), |(low, high)| (low.min(v), high.max(v))))
+            });
+            let Some((low, high)) = ends else {
+                return Ok(());
+            };
+            for at in [low, high].map(|v| to[axis].coordinate(v)) {
+                let outside = |reach: &[f64; 4]| at < reach[axis] || at > reach[axis + 2];
+                if outside(&far) {
+                    if self.node.others_left_out() {
+                        let cube = self.node.key.cube(cube);
+                        return Err(self.misplaced(format!(
+                            "it holds a point at {} {at}, outside the cube of its node, {} to \
+                             {}: the hierarchy does not say where the points are, and a query of \
+                             a region would miss some",
+                            ["X", "Y"][axis],
+                            cube[axis],
+                            cube[axis + 3]
+                        )));
+                    }
+                    lock(&self.dataset.ledger).found_outside(self.node.key, true);
+                    return Ok(());
+                }
+                rounded |= outside(&near);
+            }
+        }
+        if rounded {
+            lock(&self.dataset.ledger).found_outside(self.node.key, false);
+        }
+        Ok(())
+    }
+
+    fn misplaced(&self, reason: String) -> Error {
+        Error::EptPlaces {
+            location: self.file.location().to_string(),
+            reason,
+        }
     }
 
     /// Every point of the tile, or `None` when it cannot be decoded and is
@@ -298,7 +374,7 @@ impl EptDataset {
         Ok(())
     }
 
-    fn warn(&self, warning: Warning) {
+    pub(super) fn warn(&self, warning: Warning) {
         lock(&self.ledger).warn(warning);
     }
 

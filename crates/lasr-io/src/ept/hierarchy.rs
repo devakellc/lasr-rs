@@ -91,14 +91,34 @@ impl EptKey {
         })
     }
 
-    /// Whether the cube of the node touches a region in X and Y, edges
-    /// included (IO-34).
-    fn touches(self, root: [f64; 6], region: &BoundingBox) -> bool {
+    /// Where the points of the node may lie in X and Y, `[xmin, ymin, xmax,
+    /// ymax]`: its cube, grown by `slack` along each axis, and without end on
+    /// a side that is one of the root cube, since a writer puts a point beyond
+    /// that cube in the nearest node (IO-34, IO-40).
+    pub(super) fn reach(self, root: [f64; 6], slack: [f64; 2]) -> [f64; 4] {
         let cube = self.cube(root);
-        !(cube[3] < region.xmin()
-            || cube[0] > region.xmax()
-            || cube[4] < region.ymin()
-            || cube[1] > region.ymax())
+        let last = (1u64 << self.depth) - 1;
+        let mut reach = [0.0; 4];
+        for (axis, place) in [self.x, self.y].into_iter().enumerate() {
+            reach[axis] = match place {
+                0 => f64::NEG_INFINITY,
+                _ => cube[axis] - slack[axis],
+            };
+            reach[axis + 2] = match u64::from(place) == last {
+                true => f64::INFINITY,
+                false => cube[axis + 3] + slack[axis],
+            };
+        }
+        reach
+    }
+
+    /// Whether the reach of the node touches a region, edges included.
+    fn touches(self, root: [f64; 6], slack: [f64; 2], region: &BoundingBox) -> bool {
+        let reach = self.reach(root, slack);
+        !(reach[2] < region.xmin()
+            || reach[0] > region.xmax()
+            || reach[3] < region.ymin()
+            || reach[1] > region.ymax())
     }
 }
 
@@ -110,20 +130,34 @@ impl fmt::Display for EptKey {
 
 /// A node that holds points: its key and the count that the hierarchy gives,
 /// which its tile may contradict.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EptNode {
     /// Its key.
     pub key: EptKey,
     /// The points the hierarchy counts in it, at least 1.
     pub points: u64,
+    /// When the query that gave it left out nodes by their cubes: how far
+    /// outside the cubes, along X and Y, it looked for points.
+    pub(super) slack: Option<[f32; 2]>,
+}
+
+impl EptNode {
+    /// Whether the query that gave this node left out others because the
+    /// hierarchy places them away from its region. A point of this node that
+    /// lies outside its cube is then an error: others may have been missed
+    /// (IO-40, D132).
+    pub fn others_left_out(&self) -> bool {
+        self.slack.is_some()
+    }
 }
 
 /// What a query selects of a dataset: all of it by default.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct EptQuery {
     /// The nodes whose cube touches this region in X and Y, edges included
-    /// (IO-34): the region of a chunk with its buffer. `None` for every
-    /// node, whatever the cubes say.
+    /// (IO-34): the region of a chunk with its buffer. A side of a cube that
+    /// is one of the root cube counts as open. `None` for every node, whatever
+    /// the cubes say.
     pub region: Option<BoundingBox>,
     /// The nodes at this depth and above, `-depth` (IO-35), those of pages
     /// reached through a node at that depth included (V33).
@@ -210,13 +244,17 @@ impl Page {
 }
 
 /// The pages of a dataset read so far. Each is read once, whatever points to
-/// it; and a page leads to deeper nodes only, so a walk ends after at most
-/// [`EptKey::MAX_DEPTH`] rounds.
+/// it; and a page leads to deeper nodes only, so a walk ends after at most 32
+/// rounds, one for each depth from 0 to [`EptKey::MAX_DEPTH`].
 #[derive(Debug)]
 pub struct EptHierarchy {
     cube: [f64; 6],
     /// `None` for a page that could not be read and is left out.
     pages: HashMap<EptKey, Option<Page>>,
+    /// Whether every page listed is known, read or left out.
+    whole: bool,
+    /// The number of pages known when that was last asked.
+    looked: usize,
 }
 
 impl EptHierarchy {
@@ -226,6 +264,8 @@ impl EptHierarchy {
         Self {
             cube,
             pages: HashMap::new(),
+            whole: false,
+            looked: 0,
         }
     }
 
@@ -234,11 +274,45 @@ impl EptHierarchy {
         self.pages.len()
     }
 
-    /// Starts to select the nodes of a query.
+    /// Whether every page that a page lists is known, as of the last
+    /// [`total`](Self::total).
+    pub(super) fn is_whole(&self) -> bool {
+        self.whole
+    }
+
+    /// The points of all its nodes, each counted once: given once, when every
+    /// page listed has been read, and never when one was left out (D133).
+    pub(super) fn total(&mut self) -> Option<u64> {
+        if self.whole || self.looked == self.pages.len() {
+            return None;
+        }
+        self.looked = self.pages.len();
+        let mut listed = self.pages.values().flatten().flat_map(|page| &page.0);
+        if !listed.all(|(node, l)| *l != Listed::Page || self.pages.contains_key(node)) {
+            return None;
+        }
+        self.whole = true;
+        if self.pages.values().any(Option::is_none) {
+            return None;
+        }
+        let walk = self.walk(EptQuery::default());
+        let sum = walk.nodes.values().map(|&n| u128::from(n)).sum::<u128>();
+        Some(u64::try_from(sum).unwrap_or(u64::MAX))
+    }
+
+    /// Starts to select the nodes of a query, by their cubes as they are.
     pub fn walk(&mut self, query: EptQuery) -> EptWalk<'_> {
+        self.walk_within(query, [0.0; 2])
+    }
+
+    /// Starts to select the nodes of a query whose points may lie `slack`
+    /// outside their cubes along X and Y.
+    pub(super) fn walk_within(&mut self, query: EptQuery, slack: [f64; 2]) -> EptWalk<'_> {
         let mut walk = EptWalk {
             hierarchy: self,
             query,
+            slack,
+            left_out: false,
             reached: HashSet::from([EptKey::ROOT]),
             nodes: HashMap::new(),
             wanted: Vec::new(),
@@ -275,6 +349,9 @@ impl EptHierarchy {
 pub struct EptWalk<'h> {
     hierarchy: &'h mut EptHierarchy,
     query: EptQuery,
+    slack: [f64; 2],
+    /// Whether nodes or pages were left out by their cubes.
+    left_out: bool,
     /// The pages needed so far, read or not.
     reached: HashSet<EptKey>,
     nodes: HashMap<EptKey, u64>,
@@ -309,10 +386,11 @@ impl EptWalk<'_> {
     /// The nodes selected in the pages given, in the order of their keys,
     /// each once.
     pub fn finish(self) -> Vec<EptNode> {
+        let slack = self.left_out.then(|| self.slack.map(|s| s as f32));
         let mut nodes: Vec<EptNode> = self
             .nodes
             .into_iter()
-            .map(|(key, points)| EptNode { key, points })
+            .map(|(key, points)| EptNode { key, points, slack })
             .collect();
         nodes.sort_unstable_by_key(|node| node.key);
         nodes
@@ -330,13 +408,18 @@ impl EptWalk<'_> {
                     continue;
                 }
             };
-            let (query, cube) = (self.query, self.hierarchy.cube);
+            let (query, cube, slack) = (self.query, self.hierarchy.cube, self.slack);
+            let touches =
+                move |node: EptKey| query.region.is_none_or(|r| node.touches(cube, slack, &r));
+            let deep = move |node: EptKey| query.depth.is_some_and(|d| node.depth > d);
             let selected = || {
-                page.0.iter().filter(move |(node, _)| {
-                    query.depth.is_none_or(|d| node.depth <= d)
-                        && query.region.is_none_or(|r| node.touches(cube, &r))
-                })
+                let listed = page.0.iter();
+                listed.filter(move |(node, _)| !deep(*node) && touches(*node))
             };
+            self.left_out = self.left_out
+                || page.0.iter().any(|&(node, listed)| {
+                    listed != Listed::Points(0) && !deep(node) && !touches(node)
+                });
             // Counted first: a set that grows holds three times its entries.
             let leads = selected().filter(|(_, l)| *l == Listed::Page).count();
             self.reached.reserve(leads);
@@ -368,7 +451,7 @@ impl EptWalk<'_> {
 }
 
 /// What a search comes to next.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Step {
     /// The page of this node has to be read, or left out.
     Page(EptKey),
@@ -392,7 +475,11 @@ impl Search<'_> {
     pub(super) fn step(&mut self) -> Option<Step> {
         while let Some(Reverse((key, points))) = self.next.pop() {
             if let Some(points) = points {
-                return Some(Step::Node(EptNode { key, points }));
+                return Some(Step::Node(EptNode {
+                    key,
+                    points,
+                    slack: None,
+                }));
             }
             match self.hierarchy.pages.get(&key) {
                 None => {

@@ -41,7 +41,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use lasr_core::attribute::Scaling;
 use lasr_core::cloud::Header;
 use lasr_core::crs::Crs;
-use lasr_core::grid::BoundingBox;
 use lasr_core::schema::Schema;
 
 pub use hierarchy::{EptHierarchy, EptKey, EptNode, EptQuery, EptWalk};
@@ -64,13 +63,13 @@ use crate::warning::{Warning, WarningKind};
 /// thousand; the schema and the WKT are what may be long.
 pub const MAX_INFO: u64 = 16 << 20;
 
-/// The longest hierarchy file that is read, in bytes: some 6 million nodes,
-/// for a dataset that splits its hierarchy into no other files.
-pub const MAX_PAGE: u64 = 128 << 20;
+/// The longest hierarchy file that is read, in bytes: some 1.5 million nodes
+/// (D109).
+pub const MAX_PAGE: u64 = 32 << 20;
 
-/// The longest tile that is read, in bytes: what the scheduler lets wait by
-/// default (IO-14). A tile is held whole while it is read.
-pub const MAX_TILE: u64 = 512 << 20;
+/// The longest tile that is read, in bytes (D109). A tile is held whole while
+/// it is read.
+pub const MAX_TILE: u64 = 64 << 20;
 
 /// The most tiles that the search for the probe tile tries: when so many in a
 /// row, in the order of their keys, do not serve, the dataset is not opened
@@ -234,20 +233,28 @@ impl EptDataset {
     /// query reaches and that were not read yet, those of one depth together.
     ///
     /// The region is tested on the points as they are read, so the nodes given
-    /// are those that hold a point that lies in it then: a little more than
-    /// those whose cube touches it. The region is grown by half a step of the
-    /// scales of the dataset, by which a writer that finds the node of a point
-    /// before it rounds the coordinates may leave it outside its cube, and by
-    /// half a step of the scales the points are read into, by which reading
-    /// may move it on. The scale of a tile is not known before it is read: of
-    /// one coarser than the probe tile, whose writer rounded so, a point at
-    /// the edge of a region may still be lost.
+    /// are those that may hold a point that lies in it then: a little more
+    /// than those whose cube touches it. A cube is taken larger by half a step
+    /// of the scales of the dataset, by which a writer that finds the node of a
+    /// point before it rounds the coordinates may leave it outside, and by half
+    /// a step of the scales the points are read into, by which reading may move
+    /// it on (D131); and without end on the sides of the root cube, beyond
+    /// which a point is in the nearest node. The scale of a tile is not known
+    /// before it is read: of one coarser than the probe tile, whose writer
+    /// rounded so, a point at the edge of a region may still be lost, of which
+    /// a tile that is read warns.
+    ///
+    /// The hierarchy of a local dataset is read whole first, whatever the
+    /// query. Once every page is known, here or for a remote dataset whose
+    /// queries reached them all, its points are counted against those that
+    /// `ept.json` declares; a difference is a warning (D133). Of a remote
+    /// dataset, a tile that a page not read leaves out is missed in silence.
     ///
     /// # Errors
     ///
     /// A page that cannot be read, unless it may be missing; a run that was
-    /// cancelled. A page that the query does not reach is not read, and what
-    /// is wrong with it not known.
+    /// cancelled. Of a remote dataset, a page that the query does not reach is
+    /// not read, and what is wrong with it not known.
     pub fn nodes(&self, sources: &ByteSources, query: &EptQuery) -> Result<Vec<EptNode>, Error> {
         self.nodes_scaled(sources, query, self.schema().coordinates())
     }
@@ -265,13 +272,26 @@ impl EptDataset {
         query: &EptQuery,
         coordinates: [Scaling; 3],
     ) -> Result<Vec<EptNode>, Error> {
-        let query = EptQuery {
-            region: query.region.map(|region| self.grown(region, coordinates)),
-            ..*query
-        };
-        let policy = self.policy();
+        let slack = self.slack(self.schema().coordinates(), coordinates);
         let mut hierarchy = lock(&self.hierarchy);
-        let mut walk = hierarchy.walk(query);
+        self.count(&mut hierarchy);
+        if !self.location.is_remote() && !hierarchy.is_whole() {
+            let all = hierarchy.walk(EptQuery::default());
+            self.fetch_pages(sources, all)?;
+            self.count(&mut hierarchy);
+        }
+        let nodes = self.fetch_pages(sources, hierarchy.walk_within(*query, slack))?;
+        self.count(&mut hierarchy);
+        Ok(nodes)
+    }
+
+    /// Reads the pages that a walk needs and were not read yet, and ends it.
+    fn fetch_pages(
+        &self,
+        sources: &ByteSources,
+        mut walk: EptWalk<'_>,
+    ) -> Result<Vec<EptNode>, Error> {
+        let policy = self.policy();
         loop {
             let wanted = walk.wanted();
             if wanted.is_empty() {
@@ -328,7 +348,7 @@ impl EptDataset {
     /// [`MAX_WARNINGS_PER_KIND`](crate::MAX_WARNINGS_PER_KIND) of a kind over
     /// the whole dataset, then a count of the others of that kind.
     pub fn warnings(&self) -> Vec<Warning> {
-        lock(&self.ledger).warnings()
+        lock(&self.ledger).warnings(&self.location)
     }
 
     /// The units left out so far, every one, once, in the order of their keys
@@ -344,31 +364,32 @@ impl EptDataset {
         }
     }
 
-    /// The region that the cubes of nodes are tested against for points read
-    /// into the scales `to`.
-    fn grown(&self, region: BoundingBox, to: [Scaling; 3]) -> BoundingBox {
-        let own = self.schema().coordinates();
+    /// Counts the points of the hierarchy against `points` of `ept.json`,
+    /// once, when every page has been read (D133).
+    fn count(&self, hierarchy: &mut EptHierarchy) {
+        if let Some(listed) = hierarchy.total()
+            && let Some(declared) = self.info.point_count()
+            && listed != declared
+        {
+            self.warn(Warning {
+                location: self.location.clone(),
+                kind: WarningKind::EptCountDiffers { listed, declared },
+            });
+        }
+    }
+
+    /// How far outside the cube of their node, along X and Y, points may lie
+    /// whose writer rounded them to the scales `own` after it found the node,
+    /// and that are read into the scales `to`: half a step of each, and what
+    /// the rounding of the coordinates and of the cubes may add up to.
+    fn slack(&self, own: [Scaling; 3], to: [Scaling; 3]) -> [f64; 2] {
         let cube = self.info.cube();
-        // The half steps, and what the rounding of the coordinates, of the
-        // cubes and of this sum may add up to.
-        let margin = |axis: usize, edges: [f64; 2]| {
+        [0, 1].map(|axis| {
             let (own, to) = (own[axis], to[axis]);
             let far = [cube[axis], cube[axis + 3], own.offset(), to.offset()];
-            let far = far
-                .iter()
-                .chain(&edges)
-                .fold(0.0, |m: f64, v| m.max(v.abs()));
+            let far = far.iter().fold(0.0, |m: f64, v| m.max(v.abs()));
             (own.scale().abs() + to.scale().abs()) / 2.0 + 8.0 * f64::EPSILON * far
-        };
-        let x = margin(0, [region.xmin(), region.xmax()]);
-        let y = margin(1, [region.ymin(), region.ymax()]);
-        BoundingBox::new(
-            region.xmin() - x,
-            region.ymin() - y,
-            region.xmax() + x,
-            region.ymax() + y,
-        )
-        .unwrap_or(region)
+        })
     }
 }
 

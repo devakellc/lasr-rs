@@ -165,8 +165,16 @@ pub fn hierarchy(data: &[u8], meter: Meter) -> bool {
         meter,
     )
     .expect("pages that are known");
+    // A side of a cube that is one of the root cube is open.
     let touches = |node: &EptNode| {
-        let c = node.key.cube(cube);
+        let mut c = node.key.cube(cube);
+        for side in &mut c {
+            *side = match *side {
+                0.0 => f64::NEG_INFINITY,
+                1024.0 => f64::INFINITY,
+                inner => inner,
+            };
+        }
         Some(node.key.depth()) <= query.depth
             && c[0] <= region.xmax()
             && c[3] >= region.xmin()
@@ -176,7 +184,13 @@ pub fn hierarchy(data: &[u8], meter: Meter) -> bool {
     // A page lists nodes below its own, so that one that touches the region
     // is reached through nodes that do: every node, with its count, is found,
     // whatever the pages.
-    let kept = all.iter().filter(|node| touches(node)).copied();
+    let named = |node: &EptNode| (node.key, node.points);
+    let kept = all.iter().filter(|node| touches(node)).map(named);
+    // Each says that others were left out when one of the depths asked for was.
+    let away = |node: &EptNode| Some(node.key.depth()) <= query.depth && !touches(node);
+    let left_out = all.iter().any(away);
+    assert!(some.iter().all(|node| node.others_left_out() || !left_out));
+    let some: Vec<_> = some.iter().map(named).collect();
     assert_eq!(kept.collect::<Vec<_>>(), some, "the nodes of a region");
     true
 }

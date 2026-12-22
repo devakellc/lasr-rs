@@ -225,6 +225,29 @@ pub enum WarningKind {
         /// The member.
         field: &'static str,
     },
+    /// The tiles that the hierarchy of an EPT dataset lists do not hold the
+    /// points that its `ept.json` counts: tiles may be missing from the
+    /// hierarchy, or the count is out of date (IO-39).
+    EptCountDiffers {
+        /// The points of the hierarchy.
+        listed: u64,
+        /// `points` of `ept.json`.
+        declared: u64,
+    },
+    /// Tiles of an EPT dataset hold points outside the cubes of their nodes.
+    /// Every point asked for was read, since no node was left out for its
+    /// place; a query that leaves some out is refused (IO-40).
+    PointsOutsideTiles {
+        /// The tiles found so far.
+        tiles: u64,
+    },
+    /// Tiles of an EPT dataset, of a coarser scale than its probe tile, hold
+    /// points that lie farther outside their cubes than nodes are chosen for:
+    /// a query of a region may miss some at its edge (IO-40).
+    CoarseTiles {
+        /// The tiles found so far.
+        tiles: u64,
+    },
     /// A tile does not hold the points that the hierarchy of its dataset
     /// counts in it: those it holds are read (IO-40).
     TileCountDiffers {
@@ -350,6 +373,9 @@ impl WarningKind {
             Self::CoordinatesRounded { .. } => "CoordinatesRounded",
             Self::UnitSkipped { .. } => "UnitSkipped",
             Self::EptFieldIgnored { .. } => "EptFieldIgnored",
+            Self::EptCountDiffers { .. } => "EptCountDiffers",
+            Self::PointsOutsideTiles { .. } => "PointsOutsideTiles",
+            Self::CoarseTiles { .. } => "CoarseTiles",
             Self::TileCountDiffers { .. } => "TileCountDiffers",
             Self::GpsTimeTypeDiffers { .. } => "GpsTimeTypeDiffers",
             Self::Omitted { .. } => "Omitted",
@@ -632,6 +658,22 @@ impl fmt::Display for Warning {
                      passed over"
                 )
             }
+            WarningKind::EptCountDiffers { listed, declared } => write!(
+                f,
+                "its hierarchy lists tiles of {listed} points in all, and ept.json counts \
+                 {declared}: tiles may be missing from the hierarchy, or the count is out of date"
+            ),
+            WarningKind::PointsOutsideTiles { tiles } => write!(
+                f,
+                "{tiles} of its tiles hold points outside the cubes of their nodes: they are \
+                 read, and a query of a part of the dataset is refused"
+            ),
+            WarningKind::CoarseTiles { tiles } => write!(
+                f,
+                "{tiles} of its tiles, of a coarser scale than the first, hold points farther \
+                 outside the cubes of their nodes than is allowed for: a query of a region may \
+                 miss some at its edge"
+            ),
             WarningKind::TileCountDiffers { listed, held } => write!(
                 f,
                 "the hierarchy counts {listed} points in this tile, which holds {held}; {held} \

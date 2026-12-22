@@ -41,6 +41,9 @@ pub(super) struct Ledger {
     /// The tiles whose warnings were taken.
     examined: HashSet<EptKey>,
     skipped: BTreeMap<(EptKey, EptUnit), SkippedUnit>,
+    /// The tiles that hold points outside their cubes, and whether they lie
+    /// farther out than their own scale explains.
+    outside: BTreeMap<EptKey, bool>,
     /// Per depth, the points and the bytes of the tiles opened.
     sizes: BTreeMap<u32, (u128, u128)>,
 }
@@ -64,11 +67,33 @@ impl Ledger {
         self.examined.insert(key)
     }
 
+    /// Notes that a tile holds points outside its cube, `misplaced` when its
+    /// scale does not explain them.
+    pub(super) fn found_outside(&mut self, key: EptKey, misplaced: bool) {
+        *self.outside.entry(key).or_default() |= misplaced;
+    }
+
     /// The warnings kept, in the order they came, then for each kind that
-    /// came more often how many more did.
-    pub(super) fn warnings(&self) -> Vec<Warning> {
+    /// came more often how many more did, then those that count the tiles
+    /// with points outside their cubes, of the dataset at `location`.
+    pub(super) fn warnings(&self, location: &Location) -> Vec<Warning> {
         let kept = self.warnings.kept().iter().cloned();
-        kept.chain(self.warnings.omitted()).collect()
+        let mut warnings: Vec<_> = kept.chain(self.warnings.omitted()).collect();
+        let misplaced = self.outside.values().filter(|&&m| m).count() as u64;
+        let rounded = self.outside.len() as u64 - misplaced;
+        for (tiles, kind) in [
+            (
+                misplaced,
+                WarningKind::PointsOutsideTiles { tiles: misplaced },
+            ),
+            (rounded, WarningKind::CoarseTiles { tiles: rounded }),
+        ] {
+            if tiles > 0 {
+                let location = location.clone();
+                warnings.push(Warning { location, kind });
+            }
+        }
+        warnings
     }
 
     /// Lists a unit left out, once, with a warning.
@@ -126,6 +151,7 @@ mod tests {
         EptNode {
             key: EptKey::new(depth, 0, 0, 0).unwrap(),
             points,
+            slack: None,
         }
     }
 
@@ -166,7 +192,11 @@ mod tests {
                 });
             }
         }
-        let names: Vec<_> = ledger.warnings().iter().map(|w| w.kind.name()).collect();
+        let names: Vec<_> = ledger
+            .warnings(&Location::Local("ept.json".into()))
+            .iter()
+            .map(|w| w.kind.name())
+            .collect();
         let differs = "TileCountDiffers";
         assert_eq!(
             names,
@@ -180,7 +210,11 @@ mod tests {
             ]
         );
         assert_eq!(
-            ledger.warnings().last().unwrap().kind,
+            ledger
+                .warnings(&Location::Local("ept.json".into()))
+                .last()
+                .unwrap()
+                .kind,
             WarningKind::OmittedInCatalog {
                 kind: differs,
                 count: 6

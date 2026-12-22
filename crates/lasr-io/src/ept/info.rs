@@ -303,6 +303,23 @@ mod tests {
             ]
         );
         assert_eq!(with(r#""srs":"EPSG:2949""#).ignored(), ["srs"]);
+        // Away from the cube along one axis is away from it.
+        for away in ["[9,1,1,9.5,2,2]", "[1,-3,1,2,-1,2]", "[1,1,8.5,2,2,9]"] {
+            let info = with(&format!(r#""boundsConforming":{away}"#));
+            assert_eq!(info.ignored(), ["boundsConforming"], "{away}");
+            assert_eq!(info.bounds(), info.cube());
+        }
+        assert!(
+            with(r#""boundsConforming":[8,1,1,9,2,2]"#)
+                .ignored()
+                .is_empty()
+        );
+        // The WKT says what the codes of another authority do.
+        let beside = |wkt: &str| {
+            let srs = r#""srs":{"authority":"ESRI","horizontal":"102100","vertical":"7","wkt":"#;
+            with(&format!(r#"{srs}"{wkt}"}}"#)).ignored().len()
+        };
+        assert_eq!((beside("PROJCRS[]"), beside(" ")), (0, 2));
         // Nothing given is nothing ignored.
         let info = with(
             r#""boundsConforming":null,"points":null,

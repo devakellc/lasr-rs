@@ -9,7 +9,7 @@ use lasr_io::{ByteSources, Environment, Error, HttpSettings, Location};
 
 use super::missing::{BELOW, one_unit_missing, others};
 use super::test_server::{Fault, TestServer};
-use super::{Copy, SYNTHETIC, golden, key, read, rows};
+use super::{Copy, SYNTHETIC, dataset, golden, key, open, read, rows};
 
 /// What a signed URL carries, which no message may show (IO-4).
 const QUERY: &str = "X-Sig=S3CR3Tabc%2Fdef&token=T0K3N";
@@ -246,11 +246,11 @@ fn files_without_end_are_refused() {
     let skipped = ept.skipped();
     assert_eq!(skipped.len(), 2);
     assert!(
-        skipped[0].reason.contains("134217729 bytes long"),
+        skipped[0].reason.contains("33554433 bytes long"),
         "{skipped:?}"
     );
     assert!(
-        skipped[1].reason.contains("536870913 bytes long"),
+        skipped[1].reason.contains("67108865 bytes long"),
         "{skipped:?}"
     );
     let paths = requests(&server);
@@ -353,10 +353,10 @@ fn a_cancelled_run_leaves_nothing_out() {
     sources.cancel();
     let error = ept.nodes(&sources, &EptQuery::default()).unwrap_err();
     assert!(matches!(error, Error::Cancelled { .. }), "{error}");
-    let node = lasr_io::ept::EptNode {
-        key: key("2-1-0-0"),
-        points: 639,
-    };
+    let local = open(&dataset(SYNTHETIC));
+    let nodes = local.nodes(&quick(), &EptQuery::default()).unwrap();
+    let node = nodes[3];
+    assert_eq!(node.key, key("2-1-0-0"));
     let tile = ept.tiles(&sources, &[node]).unwrap().next().unwrap();
     assert!(matches!(tile, Err(Error::Cancelled { .. })), "{tile:?}");
     assert!(ept.skipped().is_empty());

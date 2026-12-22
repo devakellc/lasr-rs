@@ -16,6 +16,8 @@ use super::{
     sources,
 };
 
+const MADE: &str = "tests/golden/laz/made/laszip";
+
 fn file(path: PathBuf) -> LasFile {
     LasFile::open(Arc::new(LocalFile::open(path).unwrap())).unwrap()
 }
@@ -160,6 +162,8 @@ fn a_region_is_grown_by_a_step_on_every_side() {
     let (x, y) = (500_000.0, 4_400_000.0);
     let own = ept.schema().coordinates();
     let coarse = [Scaling::new(0.25, 0.0).unwrap(); 3];
+    // Each axis by its own step.
+    let mixed = [coarse[0], own[1], own[2]];
     let found = |to: [Scaling; 3], b: [f64; 4]| {
         let region = BoundingBox::new(x + b[0], y + b[1], x + b[2], y + b[3]).unwrap();
         let query = EptQuery {
@@ -179,6 +183,14 @@ fn a_region_is_grown_by_a_step_on_every_side() {
         assert_eq!(found(to, [10.0, 20.0, 16.0 - out, 21.0]), expected, "xmax");
         assert_eq!(found(to, [20.0, 32.0 + out, 21.0, 40.0]), expected, "ymin");
         assert_eq!(found(to, [20.0, 10.0, 21.0, 16.0 - out]), expected, "ymax");
+    }
+    for (out, along_x, along_y) in [
+        (0.009, true, true),
+        (0.1, true, false),
+        (0.131, false, false),
+    ] {
+        assert_eq!(found(mixed, [32.0 + out, 20.0, 40.0, 21.0]), along_x);
+        assert_eq!(found(mixed, [20.0, 32.0 + out, 21.0, 40.0]), along_y);
     }
 }
 
@@ -261,7 +273,7 @@ fn a_region_loses_no_point_in_other_scales() {
                         for (node, x) in &whole {
                             let held = x.iter().filter(|&&x| x >= xmin && x <= xmax).count();
                             assert!(
-                                held == 0 || nodes.contains(node),
+                                held == 0 || nodes.iter().any(|n| n.key == node.key),
                                 "{relative} into {to:?}: {held} points of {} in {xmin}..{xmax}",
                                 node.key
                             );
@@ -361,7 +373,7 @@ fn every_laz_file_reads_as_a_tile() {
 }
 
 /// Sets the scale and offset of X of a LAS or LAZ file.
-fn rescale(bytes: &mut [u8], scale: f64, offset: f64) {
+pub(super) fn rescale(bytes: &mut [u8], scale: f64, offset: f64) {
     bytes[131..139].copy_from_slice(&scale.to_le_bytes());
     bytes[155..163].copy_from_slice(&offset.to_le_bytes());
 }
@@ -400,13 +412,10 @@ fn tiles_of_other_scales_keep_their_coordinates() {
             seen += usize::from(tiles.contains(&node.key.to_string().as_str()));
         }
         assert_eq!(seen, tiles.len());
-        let warnings = ept.warnings();
-        assert_eq!(warnings.len(), usize::from(warns), "{warnings:?}");
-        assert!(
-            warnings
-                .iter()
-                .all(|w| matches!(w.kind, WarningKind::CoordinatesRounded { .. }))
-        );
+        // The stored integers mean other places now, away from the cubes.
+        let names: Vec<_> = ept.warnings().iter().map(|w| w.kind.name()).collect();
+        let expected = ["CoordinatesRounded", "PointsOutsideTiles"];
+        assert_eq!(names, expected[usize::from(!warns)..]);
     }
 }
 
@@ -459,7 +468,7 @@ fn a_tile_of_other_attributes_is_refused() {
 }
 
 /// A LAS file of one point with a typed attribute in its extra bytes.
-fn las_with(name: &str, data_type: u8, width: u16, scale: f64) -> Vec<u8> {
+pub(super) fn las_with(name: &str, data_type: u8, width: u16, scale: f64) -> Vec<u8> {
     let mut b = vec![0u8; 227 + 54 + 192 + 20 + usize::from(width)];
     b[..4].copy_from_slice(b"LASF");
     (b[24], b[25]) = (1, 2);
@@ -539,6 +548,29 @@ fn a_tile_of_the_other_gps_time_type_is_a_warning() {
     assert!(warnings[0].to_string().contains("2-1-0-0.laz"));
 }
 
+/// The bit that says the type of GPS times says nothing in a format without
+/// them.
+#[test]
+fn a_format_without_gps_time_has_no_type_of_it() {
+    let bytes = |name| fs::read(golden::path(&format!("{MADE}/{name}.laz"))).unwrap();
+    for (name, warns) in [
+        ("formats_las1.2_pdrf0", false),
+        ("formats_las1.2_pdrf1", true),
+    ] {
+        let mut other = bytes(name);
+        other[6] ^= 1;
+        let copy = Copy::made(
+            "no-gps",
+            &[("0-0-0-0", r#"{"0-0-0-0":50,"1-0-0-0":50}"#)],
+            &[("0-0-0-0", bytes(name)), ("1-0-0-0", other)],
+        );
+        let ept = open(&copy.location());
+        read_all(&ept);
+        let mut kinds = ept.warnings().into_iter().map(|w| w.kind.name());
+        assert_eq!(kinds.any(|kind| kind == "GpsTimeTypeDiffers"), warns);
+    }
+}
+
 /// What `ept.json` holds and cannot be used is a warning of the dataset.
 #[test]
 fn what_is_passed_over_in_ept_json_is_a_warning() {
@@ -572,10 +604,11 @@ fn warnings_not_given_are_counted_once() {
     let ept = open(&copy.location());
     for _ in 0..3 {
         read_all(&ept);
+        // The first says that the hierarchy counts other points.
         let warnings = ept.warnings();
-        assert_eq!(warnings.len(), 5, "{warnings:?}");
+        assert_eq!(warnings.len(), 6, "{warnings:?}");
         assert_eq!(
-            warnings[4].kind,
+            warnings[5].kind,
             WarningKind::OmittedInCatalog {
                 kind: "TileCountDiffers",
                 count: 2
@@ -687,6 +720,10 @@ fn a_count_that_differs_is_a_warning() {
     assert_eq!(
         found,
         [
+            WarningKind::EptCountDiffers {
+                listed: 2653,
+                declared: 3002
+            },
             WarningKind::TileCountDiffers {
                 listed: 5,
                 held: 706

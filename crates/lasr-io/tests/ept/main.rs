@@ -9,6 +9,8 @@
 //!   tile; the CRS;
 //! - `missing`: pages and tiles that are not there or cannot be read, with
 //!   and without leave to skip them (IO-17), read locally;
+//! - `places`: points outside the cubes of their nodes, and tiles that the
+//!   hierarchy leaves out;
 //! - `remote`: the same over HTTP, from the local test server, with the
 //!   requests that a dataset costs and the query string of its URL;
 //! - `hostile`: pages that point to each other, counts that lie, and
@@ -33,6 +35,7 @@ mod test_server;
 mod cases;
 mod hostile;
 mod missing;
+mod places;
 #[cfg(feature = "remote")]
 mod remote;
 mod twins;
