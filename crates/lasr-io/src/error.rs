@@ -122,6 +122,14 @@ pub enum Error {
         /// What is wrong.
         reason: String,
     },
+    /// Two sources of a run that are one file, whose points would count
+    /// twice (IO-43, D73).
+    SameFile {
+        /// The first, as its location prints it (IO-4).
+        first: String,
+        /// The second.
+        second: String,
+    },
     /// An input that is neither a directory nor a file of a known type
     /// (IO-43).
     UnknownInput {
@@ -303,6 +311,16 @@ impl fmt::Display for Error {
                 range.start, range.end
             ),
             Self::Catalog { reason } => write!(f, "cannot build the catalog: {reason}"),
+            Self::SameFile { first, second } if first == second => write!(
+                f,
+                "cannot build the catalog: {first} is given twice, and its points would count \
+                 twice"
+            ),
+            Self::SameFile { first, second } => write!(
+                f,
+                "cannot build the catalog: {first} and {second} are the same file, and its \
+                 points would count twice"
+            ),
             Self::UnknownInput { location } => write!(
                 f,
                 "cannot read {location}: an input is a .las, .laz or .vpc file, a directory or \

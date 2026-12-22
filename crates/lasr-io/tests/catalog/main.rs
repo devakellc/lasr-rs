@@ -13,6 +13,14 @@
 #[path = "../golden/mod.rs"]
 mod golden;
 
+// The body of the fuzz target `vpc_parse` (QR-8), which the nightly job runs
+// under libFuzzer; here on stable, over what `hostile` makes. Nothing counts
+// allocations here; the tests of the fuzz package do.
+#[path = "../../../../fuzz/src/budget.rs"]
+mod budget;
+#[path = "../../../../fuzz/src/vpc.rs"]
+mod fuzz_vpc;
+
 mod bcts;
 mod hostile;
 mod inputs;
@@ -74,6 +82,13 @@ fn kinds(warnings: &[Warning]) -> Vec<(String, WarningKind)> {
             (name, w.kind.clone())
         })
         .collect()
+}
+
+/// What a caller reports of a catalog: its warnings, then their totals.
+fn told(catalog: &Catalog) -> Vec<Warning> {
+    let mut told = catalog.warnings();
+    told.extend(catalog.totals());
+    told
 }
 
 /// A directory of the test's own, removed when it is dropped.

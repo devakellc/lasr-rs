@@ -7,6 +7,7 @@
 //! (IO-45) by changing this function alone; its callers rely on the order of
 //! its answers and on nothing about when a file is opened.
 
+use std::fs::Metadata;
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
@@ -126,7 +127,7 @@ pub(super) fn read_all(
 
 /// Refuses what is not a regular file: opening a named pipe that the files of
 /// a VPC may name would wait for ever (EN-42).
-fn regular(path: &Path) -> Result<(), Error> {
+fn regular(path: &Path) -> Result<Metadata, Error> {
     let error = |error| Error::File {
         path: path.to_path_buf(),
         range: None,
@@ -134,12 +135,53 @@ fn regular(path: &Path) -> Result<(), Error> {
     };
     let metadata = std::fs::metadata(path).map_err(error)?;
     if metadata.is_file() {
-        return Ok(());
+        return Ok(metadata);
     }
     Err(error(io::Error::new(
         io::ErrorKind::InvalidInput,
         "it is not a regular file",
     )))
+}
+
+/// What tells a file from another, whatever the names it is reached by.
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub(super) enum Identity<'a> {
+    /// The device and the number of the file on it: two spellings of a path,
+    /// links and hard links are one file.
+    #[cfg(unix)]
+    Node(u64, u64),
+    /// The path with its links followed: two hard links are two files.
+    #[cfg(not(unix))]
+    Path(std::path::PathBuf),
+    /// A remote object is its location, its query string included.
+    Remote(&'a Location),
+}
+
+/// Asks the file system what file a location is, without opening it.
+///
+/// # Errors
+///
+/// A local file that does not exist or is not a regular file.
+pub(super) fn identity(location: &Location) -> Result<Identity<'_>, Error> {
+    let Location::Local(path) = location else {
+        return Ok(Identity::Remote(location));
+    };
+    let metadata = regular(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok(Identity::Node(metadata.dev(), metadata.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        let path = path.canonicalize().map_err(|error| Error::File {
+            path: path.clone(),
+            range: None,
+            error,
+        })?;
+        Ok(Identity::Path(path))
+    }
 }
 
 /// Whether a file is COPC (IO-32): its first variable-length record is the

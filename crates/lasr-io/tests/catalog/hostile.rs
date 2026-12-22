@@ -1,29 +1,34 @@
 //! Hostile VPC files (QR-8, EN-42): cut at every byte, mutated, nested, and
-//! made of many small values. The parser is a function of bytes, which the
-//! fuzz target of the second half of P1-9 calls as `exercise` does; until
-//! then these loops stand in for it.
+//! made of many small values, all through the body of the fuzz target of the
+//! parser (`fuzz/src/vpc.rs`), which compares what is read with a tree of the
+//! same JSON.
 
 use std::time::Instant;
 
 use lasr_io::catalog::vpc::{self, Vpc};
-use lasr_io::{Location, MAX_WARNINGS_PER_KIND, WarningKind};
+use lasr_io::{MAX_WARNINGS_PER_KIND, WarningKind};
 
-use super::{Scratch, build, fixture};
+use super::budget::unmetered;
+use super::{Scratch, build, fixture, fuzz_vpc};
 
-/// Parses, and resolves what a catalog resolves: nothing of it panics, and
-/// what is kept is bounded by the text.
+/// The body of the fuzz target, then what it read.
 fn exercise(bytes: &[u8]) -> Option<Vpc> {
-    let vpc = vpc::parse(bytes).ok()?;
-    // The shortest feature that is read takes more than 80 bytes.
-    assert!(vpc.items.len() * 80 <= bytes.len());
-    let base = Location::Local("dir/a.vpc".into());
-    for item in &vpc.items {
-        let _ = base.resolve(&item.href);
-        if let Some(b) = item.bounds {
-            assert!(b.xmin() <= b.xmax() && b.ymin() <= b.ymax());
+    fuzz_vpc::parse(bytes, unmetered).then(|| vpc::parse(bytes).unwrap())
+}
+
+/// The seeds of the fuzz target and the files that cost the most.
+#[test]
+fn seeds_through_the_fuzz_target() {
+    let mut read = 0;
+    for entry in std::fs::read_dir(super::golden::path("fuzz/seeds")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "vpc") {
+            let data = std::fs::read(&path).unwrap();
+            assert!(exercise(&data).is_some(), "{}", path.display());
+            read += 1;
         }
     }
-    Some(vpc)
+    assert!(read >= 5, "{read}");
 }
 
 /// Features of every form that is read.
@@ -135,20 +140,21 @@ fn texts_made_to_cost() {
             collection(&feature("a", &format!(",\"pc:count\":{}", "9".repeat(n)))),
             false,
         ),
+        // Kept as text, not parsed (D75).
         (
             collection(&feature(
                 "a",
                 &format!(",\"proj:wkt2\":\"{}\"", "A[".repeat(n)),
             )),
-            false,
+            true,
         ),
         (collection(&good.replace("{\"href\":\"a\"}", &deep)), false),
         ("[".repeat(n), false),
         ("\"".repeat(n), false),
         (format!("\"{}", "\\".repeat(n)), false),
         // An href as long as the text.
-        (collection(&feature(&"../".repeat(n), "")), true),
-        (collection(&feature(&"a/".repeat(n), "")), true),
+        (collection(&feature(&"../".repeat(n), "")), false),
+        (collection(&feature(&"a/".repeat(n), "")), false),
     ] {
         let vpc = exercise(text.as_bytes());
         assert_eq!(vpc.is_some(), readable, "{}", &text[..text.len().min(200)]);
@@ -177,23 +183,22 @@ fn a_crs_in_every_feature() {
             )
         })
         .collect();
+    for i in 0..5_000 {
+        dir.write(&i.to_string(), "");
+    }
     let path = dir.write("a.vpc", collection(&distinct.join(",")));
     let catalog = build(&[path]).unwrap();
     assert_eq!(catalog.sources().len(), 5_000);
-    let warnings = catalog.warnings();
-    let kinds: Vec<&WarningKind> = warnings.iter().map(|w| &w.kind).collect();
-    assert_eq!(kinds.len(), MAX_WARNINGS_PER_KIND + 2);
-    assert_eq!(
-        kinds[MAX_WARNINGS_PER_KIND..MAX_WARNINGS_PER_KIND + 1],
-        [&WarningKind::Omitted {
-            kind: "VpcCrsConflict",
-            count: 5_000 - MAX_WARNINGS_PER_KIND as u64
-        }]
-    );
-    assert!(matches!(
-        kinds.last(),
-        Some(WarningKind::MixedCrs { count: 4_999, .. })
-    ));
+    assert_eq!(catalog.warnings().len(), MAX_WARNINGS_PER_KIND);
+    let totals: Vec<WarningKind> = catalog.totals().into_iter().map(|w| w.kind).collect();
+    let [counted, WarningKind::MixedCrs { count: 4_999, .. }] = &totals[..] else {
+        panic!("{totals:?}")
+    };
+    let expected = WarningKind::OmittedInCatalog {
+        kind: "VpcCrsConflict",
+        count: 5_000 - MAX_WARNINGS_PER_KIND as u64,
+    };
+    assert_eq!(*counted, expected);
 }
 
 /// The files a VPC lists are its writer's choice: one that is no regular
@@ -219,6 +224,11 @@ fn devices_and_pipes_are_not_waited_for() {
     let text = collection(&feature("p.las", "")).replace("\"pc:count\":1,", "");
     let message = refused(&[dir.write("b.vpc", text)]);
     assert!(message.contains("not a regular file"), "{message}");
+    // As an input, whatever its name says.
+    for name in ["q.las", "q.vpc", "ept.json"] {
+        let message = refused(&[pipe(name)]);
+        assert!(message.contains("an input is a"), "{message}");
+    }
     pipe("west.lax");
     let west = dir.copy("synthetic/edges/tiles/west.las", "west.las");
     let index = build(&[west]).unwrap().sources()[0].index();

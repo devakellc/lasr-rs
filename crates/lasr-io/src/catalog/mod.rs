@@ -5,13 +5,14 @@
 //! directories, or one `.vpc` file. The headers of files are read when the
 //! catalog is built; the files of a `.vpc` file are not opened, unless the
 //! VPC does not say where they are or how many points they hold, without
-//! which there is no catalog (lasR opens a file without `proj:bbox` too).
+//! which there is no catalog (lasR opens a file without `proj:bbox` too);
+//! the file system is asked whether the local ones are there.
 //! What else a VPC leaves out is filled when a source is first opened
-//! ([`CatalogSource::fill`]), or for all of them when a stage needs it before
+//! ([`Catalog::fill`]), or for all of them when a stage needs it before
 //! ([`Catalog::fill_all`]).
 //!
 //! The library prints nothing: what was tolerated is in
-//! [`Catalog::warnings`].
+//! [`Catalog::warnings`] and [`Catalog::totals`].
 //!
 //! This is the first half of work package P1-9: sources of the local file
 //! system. An input that is remote, or an `ept.json`, is told apart and
@@ -25,13 +26,13 @@ mod header;
 mod json;
 pub mod vpc;
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use lasr_core::attribute::Scaling;
-use lasr_core::crs::{Crs, CrsSource};
+use lasr_core::crs::{Crs, CrsInfo, CrsKind, CrsSource};
 use lasr_core::grid::BoundingBox;
 use lasr_core::schema::Schema;
 
@@ -41,7 +42,7 @@ use crate::error::Error;
 use crate::las::LasFile;
 use crate::location::Location;
 use crate::source::{ByteSource, ByteSources, LocalFile};
-use crate::warning::{Warning, WarningKind};
+use crate::warning::{Gathered, Warning, WarningKind};
 
 /// The sources of a run, in catalog order (IO-43).
 #[derive(Debug)]
@@ -49,8 +50,7 @@ pub struct Catalog {
     sources: Vec<CatalogSource>,
     bounds: BoundingBox,
     point_count: u64,
-    /// Those of building the catalog, but for those of the headers kept.
-    warnings: Vec<Warning>,
+    warnings: Mutex<Gathered>,
 }
 
 /// One source of a catalog (IO-47). Its location, its horizontal bounds and
@@ -136,7 +136,8 @@ impl Catalog {
     /// The order is that of the inputs; the `.las` and `.laz` files of a
     /// directory, not those of its own directories, come in the byte order of
     /// their names (V19), and those of a VPC in the order of its features. A
-    /// source of zero points is left out, with a warning (IO-44).
+    /// source of zero points is left out, with a warning (IO-44). One file
+    /// reached twice, whatever its names, is refused (D73).
     ///
     /// # Errors
     ///
@@ -179,6 +180,7 @@ impl Catalog {
                 _ => {}
             }
         }
+        check_distinct(files.iter())?;
         let headers = header::read_all(sources, &files.iter().collect::<Vec<_>>())?;
         let mut builder = Builder::default();
         for (location, header) in files.into_iter().zip(headers) {
@@ -208,6 +210,7 @@ impl Catalog {
         };
         let vpc = vpc::parse(&bytes).map_err(invalid)?;
         drop(bytes);
+        let declared = vpc.warnings(&base);
         let mut items = Vec::with_capacity(vpc.items.len());
         for (number, item) in (1u64..).zip(vpc.items) {
             let fault = |reason| {
@@ -230,27 +233,31 @@ impl Catalog {
             }
             items.push((location, item));
         }
+        check_distinct(items.iter().map(|(location, _)| location))?;
         // Without its bounds or its count a source cannot be planned: its
-        // file is opened now, unless it is left out in any case.
-        let incomplete = |item: &vpc::VpcItem| {
-            item.point_count != Some(0) && (item.bounds.is_none() || item.point_count.is_none())
-        };
+        // file is opened now. So is that of a feature that counts no point,
+        // which may be stale (D72): the parser gives it no bounds.
+        let incomplete = |item: &vpc::VpcItem| item.bounds.is_none() || item.point_count.is_none();
         let missing: Vec<&Location> = items
             .iter()
             .filter(|(_, item)| incomplete(item))
             .map(|(location, _)| location)
             .collect();
         let mut headers = header::read_all(sources, &missing)?.into_iter();
-        let mut builder = Builder {
-            warnings: vpc.warnings.finish(&base),
-            ..Builder::default()
-        };
+        let mut builder = Builder::default();
+        for warning in declared {
+            builder.warnings.push(warning);
+        }
         for (location, item) in items {
             let header = incomplete(&item).then(|| headers.next()).flatten();
-            let count = item
-                .point_count
-                .or(header.as_ref().map(|h| h.point_count))
-                .unwrap_or_default();
+            let held = header.as_ref().map_or(0, |h| h.point_count);
+            let count = item.point_count.filter(|&n| n > 0).unwrap_or(held);
+            if item.point_count == Some(0) && held > 0 {
+                builder.warnings.push(Warning {
+                    location: location.clone(),
+                    kind: WarningKind::VpcCountDiffers { declared: 0, held },
+                });
+            }
             builder.push(location, count, |location| {
                 let bounds = match (item.bounds, &header) {
                     (Some(bounds), _) => bounds,
@@ -300,7 +307,8 @@ impl Catalog {
     ///
     /// # Errors
     ///
-    /// That of the first source, in catalog order, that cannot be read.
+    /// That of the first source, in catalog order, that cannot be read; then
+    /// none is filled.
     pub fn fill_all(&self, sources: &ByteSources) -> Result<(), Error> {
         let closed: Vec<&CatalogSource> = self
             .sources
@@ -309,22 +317,63 @@ impl Catalog {
             .collect();
         let locations: Vec<&Location> = closed.iter().map(|s| &s.location).collect();
         for (source, header) in closed.iter().zip(header::read_all(sources, &locations)?) {
-            source.header.get_or_init(|| header);
+            self.set(source, header);
         }
         Ok(())
     }
 
-    /// What was tolerated so far: when the catalog was built, in the sources
-    /// opened so far, in catalog order, and last, when the CRS known so far
-    /// differ, the warning of DM-39. A caller that fills sources asks again,
-    /// and reports each warning once.
-    pub fn warnings(&self) -> Vec<Warning> {
-        let mut warnings = self.warnings.clone();
-        for source in &self.sources {
-            source.push_warnings(&mut warnings);
+    /// Fills what is not known yet of the source at `index` from its file,
+    /// opened by a caller that is about to read its points (IO-47). Does
+    /// nothing when it is all known.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`LasFile::crs`]; an index beyond the sources; a file that is
+    /// not that source.
+    pub fn fill(&self, index: usize, file: &LasFile) -> Result<(), Error> {
+        let source = self.sources.get(index);
+        let Some(source) = source.filter(|s| s.location == *file.location()) else {
+            return Err(Error::Catalog {
+                reason: format!("{} is not its source {index}", file.location()),
+            });
+        };
+        if !source.is_filled() {
+            self.set(source, SourceHeader::of(file)?);
         }
-        warnings.extend(self.mixed_crs());
-        warnings
+        Ok(())
+    }
+
+    /// Keeps the header of a source, with its warnings, unless another thread
+    /// did.
+    fn set(&self, source: &CatalogSource, header: SourceHeader) {
+        if source.header.set(header).is_ok() {
+            source.warn(&mut self.gathered());
+        }
+    }
+
+    fn gathered(&self) -> MutexGuard<'_, Gathered> {
+        self.warnings.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What was tolerated so far, when the catalog was built and in the
+    /// sources opened since, at most
+    /// [`MAX_WARNINGS_PER_KIND`](crate::MAX_WARNINGS_PER_KIND) of each kind
+    /// over the whole catalog. What it gave once stays, at the same place:
+    /// filling sources only adds to its end, so that a caller that reported
+    /// `n` warnings reports those after the first `n`.
+    pub fn warnings(&self) -> Vec<Warning> {
+        self.gathered().kept().to_vec()
+    }
+
+    /// What is counted over the sources known so far: for each kind of
+    /// warning that occurred more often than [`warnings`](Self::warnings)
+    /// gives it, how many more, and, when the CRS differ, the warning of
+    /// DM-39. These change as sources are filled: a caller reports them once,
+    /// when it fills no more.
+    pub fn totals(&self) -> Vec<Warning> {
+        let mut totals: Vec<Warning> = self.gathered().omitted().collect();
+        totals.extend(self.mixed_crs());
+        totals
     }
 
     /// The warning of DM-39: how many of the sources whose CRS is known have
@@ -420,34 +469,17 @@ impl CatalogSource {
         self.header().is_some()
     }
 
-    /// Fills what is not known yet from the file, opened by a caller that is
-    /// about to read its points (IO-47). Does nothing when it is all known.
-    ///
-    /// # Errors
-    ///
-    /// Those of [`LasFile::crs`]; a file that is not this source.
-    pub fn fill(&self, file: &LasFile) -> Result<(), Error> {
-        if *file.location() != self.location {
-            return Err(Error::Catalog {
-                reason: format!("{} is not {}", file.location(), self.location),
-            });
-        }
-        if !self.is_filled() {
-            let header = SourceHeader::of(file)?;
-            self.header.get_or_init(|| header);
-        }
-        Ok(())
-    }
-
     fn header(&self) -> Option<&SourceHeader> {
         self.header.get()
     }
 
     /// The warnings of the header, and where it contradicts the VPC: a stale
     /// VPC, whose values stand.
-    fn push_warnings(&self, warnings: &mut Vec<Warning>) {
+    fn warn(&self, warnings: &mut Gathered) {
         let Some(header) = self.header() else { return };
-        warnings.extend(header.warnings.iter().cloned());
+        for warning in &header.warnings {
+            warnings.push(warning.clone());
+        }
         let mut push = |kind| {
             warnings.push(Warning {
                 location: self.location.clone(),
@@ -460,12 +492,111 @@ impl CatalogSource {
                 held: header.point_count,
             });
         }
-        let code = |crs: &Option<Arc<Crs>>| crs.as_ref().and_then(|c| c.info().horizontal);
-        if let (Some(declared), Some(held)) = (code(&self.declared_crs), code(&header.crs))
-            && declared != held
-        {
-            push(WarningKind::VpcCrsDiffers { declared, held });
+        if let Some(kind) = self.bounds_differ(header) {
+            push(kind);
         }
+        if let (Some(declared), Some(held)) = (&self.declared_crs, &header.crs)
+            && contradict(declared.info(), held.info())
+        {
+            push(WarningKind::VpcCrsDiffers {
+                declared: describe(declared.info()),
+                held: describe(held.info()),
+            });
+        }
+    }
+
+    /// The edge of the box of the VPC that is the farthest from that of the
+    /// header, when it is farther than about a centimetre: 0.01 of a linear
+    /// unit, 1e-7 of a degree. lasR writes `proj:bbox` with 3 decimals
+    /// whatever the unit, which moves an edge by half a millimetre or by up
+    /// to 55 m.
+    fn bounds_differ(&self, header: &SourceHeader) -> Option<WarningKind> {
+        let [xmin, ymin, zmin, xmax, ymax, zmax] = header.bounds;
+        let kind = [header.crs.as_deref(), self.declared_crs.as_deref()]
+            .into_iter()
+            .find_map(|crs| crs?.info().horizontal_kind);
+        // Without a CRS, coordinates that can be degrees are taken for some.
+        let degrees = kind.map_or(
+            [xmin, xmax].iter().all(|x| x.abs() <= 360.0)
+                && [ymin, ymax].iter().all(|y| y.abs() <= 90.0),
+            |kind| kind == CrsKind::Geographic,
+        );
+        // A little more than the round number, for the last bits of the
+        // difference of two edges.
+        const LINEAR: f64 = 0.010_01;
+        let xy = if degrees { 1.001e-7 } else { LINEAR };
+        let b = self.bounds;
+        let mut edges = vec![
+            ("xmin", b.xmin(), xmin, xy),
+            ("ymin", b.ymin(), ymin, xy),
+            ("xmax", b.xmax(), xmax, xy),
+            ("ymax", b.ymax(), ymax, xy),
+        ];
+        if let Some([low, high]) = self.declared_z {
+            edges.extend([("zmin", low, zmin, LINEAR), ("zmax", high, zmax, LINEAR)]);
+        }
+        edges
+            .into_iter()
+            .map(|(edge, declared, held, tolerance)| {
+                let kind = WarningKind::VpcBoundsDiffer {
+                    edge,
+                    declared: declared.to_bits(),
+                    held: held.to_bits(),
+                };
+                let far = (declared - held).abs() / tolerance;
+                // An edge that is not a number is the farthest.
+                (if far.is_nan() { f64::INFINITY } else { far }, kind)
+            })
+            .filter(|(far, _)| *far > 1.0)
+            .max_by(|(a, _), (b, _)| a.total_cmp(b))
+            .map(|(_, kind)| kind)
+    }
+}
+
+/// Whether two CRS cannot be one: their horizontal codes differ, or, where
+/// one has none, the kinds or the linear units of their horizontal parts; or
+/// their vertical codes do, or one alone has a vertical part. What one of
+/// them does not say contradicts nothing.
+fn contradict(a: &CrsInfo, b: &CrsInfo) -> bool {
+    if a.kind.is_none() || b.kind.is_none() {
+        return false;
+    }
+    let horizontal = if let (Some(a), Some(b)) = (a.horizontal, b.horizontal) {
+        a != b
+    } else {
+        let kinds = a.horizontal_kind.zip(b.horizontal_kind);
+        let units = a.linear_unit.as_ref().zip(b.linear_unit.as_ref());
+        kinds.is_some_and(|(a, b)| a != b)
+            // The foot and the US survey foot differ by 2e-6; the digits
+            // that writers give one unit, by less than 1e-9.
+            || units.is_some_and(|(a, b)| (a.factor / b.factor - 1.0).abs() > 1e-7)
+    };
+    let vertical = a.vertical.zip(b.vertical);
+    let has_vertical = |i: &CrsInfo| matches!(i.kind, Some(CrsKind::Compound | CrsKind::Vertical));
+    horizontal || vertical.is_some_and(|(a, b)| a != b) || has_vertical(a) != has_vertical(b)
+}
+
+/// A CRS in a few words, for a message: `EPSG:26917 with the vertical
+/// EPSG:5703`, `a geographic CRS without code`.
+fn describe(info: &CrsInfo) -> String {
+    let kind = match info.horizontal_kind {
+        Some(CrsKind::Projected) => "a projected CRS",
+        Some(CrsKind::Geographic) => "a geographic CRS",
+        Some(CrsKind::Geocentric) => "a geocentric CRS",
+        _ => "a CRS",
+    };
+    let horizontal = match (info.horizontal, &info.linear_unit) {
+        (Some(code), _) => format!("EPSG:{code}"),
+        // The factor and not the name, which is the file's to choose.
+        (None, Some(unit)) => format!("{kind} without code, in units of {} m", unit.factor),
+        (None, None) => format!("{kind} without code"),
+    };
+    match (info.vertical, info.kind) {
+        (Some(code), _) => format!("{horizontal} with the vertical EPSG:{code}"),
+        (None, Some(CrsKind::Compound)) => {
+            format!("{horizontal} with a vertical part without code")
+        }
+        _ => horizontal,
     }
 }
 
@@ -513,11 +644,33 @@ fn list(directory: &Path) -> Result<Vec<PathBuf>, Error> {
     Ok(names.into_iter().map(|n| directory.join(n)).collect())
 }
 
+/// Refuses two sources that are one file (D73), asking the file system about
+/// the local ones and opening none.
+///
+/// # Errors
+///
+/// The first file, in this order, that does not exist, is not a regular file
+/// or is one before it.
+fn check_distinct<'a>(locations: impl Iterator<Item = &'a Location>) -> Result<(), Error> {
+    let mut files = HashMap::new();
+    for location in locations {
+        if let Some(first) = files.insert(header::identity(location)?, location) {
+            return Err(Error::SameFile {
+                first: first.to_string(),
+                second: location.to_string(),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Gathers the sources of a catalog in their order.
 #[derive(Default)]
 struct Builder {
     sources: Vec<CatalogSource>,
-    warnings: Vec<Warning>,
+    warnings: Gathered,
+    /// Whether a source was left out for holding no point.
+    empty: bool,
 }
 
 impl Builder {
@@ -531,26 +684,20 @@ impl Builder {
         make: impl FnOnce(Location) -> Result<CatalogSource, Error>,
     ) -> Result<(), Error> {
         if point_count == 0 {
+            self.empty = true;
             self.warnings.push(Warning {
                 location,
                 kind: WarningKind::NoPoints,
             });
-        } else {
-            self.sources.push(make(location)?);
+            return Ok(());
         }
+        let source = make(location)?;
+        source.warn(&mut self.warnings);
+        self.sources.push(source);
         Ok(())
     }
 
-    fn finish(mut self) -> Result<Catalog, Error> {
-        let mut seen = HashSet::new();
-        for source in &self.sources {
-            if !seen.insert(&source.location) {
-                self.warnings.push(Warning {
-                    location: source.location.clone(),
-                    kind: WarningKind::RepeatedSource,
-                });
-            }
-        }
+    fn finish(self) -> Result<Catalog, Error> {
         let error = |reason: &str| Error::Catalog {
             reason: reason.into(),
         };
@@ -573,23 +720,17 @@ impl Builder {
                 .ok_or_else(|| error("the point counts of the sources add up to 2^64 or more"))?;
         }
         let bounds = bounds.ok_or_else(|| {
-            error(
-                if self
-                    .warnings
-                    .iter()
-                    .any(|w| w.kind == WarningKind::NoPoints)
-                {
-                    "there is nothing to read: every source holds zero points"
-                } else {
-                    "there is nothing to read: the inputs hold no LAS or LAZ file"
-                },
-            )
+            error(if self.empty {
+                "there is nothing to read: every source holds zero points"
+            } else {
+                "there is nothing to read: the inputs hold no LAS or LAZ file"
+            })
         })?;
         Ok(Catalog {
             sources: self.sources,
             bounds,
             point_count,
-            warnings: self.warnings,
+            warnings: Mutex::new(self.warnings),
         })
     }
 }

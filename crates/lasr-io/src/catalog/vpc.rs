@@ -15,25 +15,39 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use lasr_core::crs::{Crs, CrsInfo};
+use lasr_core::crs::{Crs, CrsInfo, CrsSource};
 use lasr_core::grid::BoundingBox;
 
 use super::json::Json;
-use crate::warning::{Collector, WarningKind};
+use crate::location::Location;
+use crate::warning::{Collector, Warning, WarningKind};
 
-/// The longest `proj:wkt2` read, in bytes: what a variable-length record of
-/// a LAS file can hold. Real ones take a few kilobytes. Extracting the codes
-/// of a WKT takes memory in proportion to its length, some 60 times it, so
-/// that a WKT as long as the file would cost 60 times the file (EN-42).
+/// The longest `proj:wkt2` that is parsed, in bytes: what a variable-length
+/// record of a LAS file can hold. Real ones take a few kilobytes. Extracting
+/// the codes of a WKT takes memory in proportion to its length, some 60 times
+/// it, so that a WKT as long as the file would cost 60 times the file
+/// (EN-42). A longer one is kept as text, with a warning (D75).
 pub const MAX_WKT: usize = u16::MAX as usize;
+
+/// The longest `href` read, in bytes: twice the longest path of Linux, and
+/// what web servers take of a URL. A message that names the file shows it.
+pub const MAX_HREF: usize = 8192;
 
 /// What a `.vpc` file holds.
 #[derive(Debug)]
 pub struct Vpc {
     /// Its features, in their order (IO-43).
     pub items: Vec<VpcItem>,
-    /// What was tolerated, bounded in number.
-    pub(super) warnings: Collector,
+    warnings: Collector,
+}
+
+impl Vpc {
+    /// What was tolerated in the file, which is at `location`: at most
+    /// [`MAX_WARNINGS_PER_KIND`](crate::MAX_WARNINGS_PER_KIND) of each kind,
+    /// and a count of the others.
+    pub fn warnings(&self, location: &Location) -> Vec<Warning> {
+        self.warnings.clone().finish(location)
+    }
 }
 
 /// One feature of a `.vpc` file: a point cloud file and what is declared of
@@ -44,14 +58,15 @@ pub struct VpcItem {
     /// Where the file is, as written: a location, or a reference to resolve
     /// against that of the `.vpc` file (IO-41).
     pub href: String,
-    /// The horizontal bounds, from `proj:bbox`.
+    /// The horizontal bounds, from `proj:bbox`; `None` too for a feature that
+    /// counts no point, whose box means nothing.
     pub bounds: Option<BoundingBox>,
     /// The lowest and highest Z, as declared, when `proj:bbox` has three
     /// dimensions.
     pub z: Option<[f64; 2]>,
     /// The number of points, `pc:count`.
     pub point_count: Option<u64>,
-    /// The CRS, from `proj:wkt2`, else `proj:epsg`. Features that declare the
+    /// The CRS, from `proj:wkt2`, else `proj:epsg`, else `proj:code`. Features that declare the
     /// same CRS share it.
     pub crs: Option<Arc<Crs>>,
     /// Whether the file has a spatial index, `index:indexed`.
@@ -145,13 +160,18 @@ fn item<'a>(
         .map(|i| i.boolean().ok_or("its 'index:indexed' is not a boolean"))
         .transpose()?;
     let (bounds, z) = match bbox {
+        // The box of nothing means nothing, as in the header of an empty
+        // file (IO-44).
+        Some(_) if point_count == Some(0) => (None, None),
         Some(bbox) => {
             let (bounds, z) = bounds(bbox)?;
             (Some(bounds), z)
         }
         None => (None, None),
     };
-    let crs = crs(wkt, epsg, number, known, warnings)?;
+    let epsg = epsg.map(epsg_code).transpose()?.flatten();
+    let read = code.map(authority_code).transpose()?.flatten();
+    let crs = crs(wkt, epsg, read, number, known, warnings)?;
     if crs.is_none() {
         // The CRS is then that of the file, once it is opened (IO-47).
         for (form, value) in [("proj:projjson", projjson), ("proj:code", code)] {
@@ -215,11 +235,22 @@ fn href(assets: Json<'_>) -> Result<String, &'static str> {
         .or(with_role.map(|(_, asset)| asset))
         .or(only.filter(|_| count == 1))
         .ok_or("none of its 'assets' is named 'data' or has the role 'data'")?;
-    asset
+    let href = asset
         .members(["href"])
         .and_then(|[href]| href?.text())
-        .filter(|href| !href.trim().is_empty())
-        .ok_or("its data asset has no 'href'")
+        .ok_or("its data asset has no 'href'")?;
+    let href = href.trim();
+    if href.is_empty() {
+        return Err("its data asset has no 'href'");
+    }
+    if href.len() > MAX_HREF {
+        return Err("its 'href' is longer than 8192 bytes");
+    }
+    // They would act on the terminal that shows a message.
+    if href.contains(char::is_control) {
+        return Err("its 'href' holds a control character");
+    }
+    Ok(href.to_owned())
 }
 
 /// The horizontal and the vertical bounds of a `proj:bbox` of 4 or 6 numbers.
@@ -243,29 +274,23 @@ fn bounds(bbox: Json<'_>) -> Result<(BoundingBox, Option<[f64; 2]>), &'static st
 }
 
 /// The CRS of a feature: its `proj:wkt2` when it holds more than whitespace
-/// before its first NUL (as DM-35 reads a WKT record), whatever `proj:epsg`
-/// says, as in lasR; else its `proj:epsg`, when it is neither 0 nor 32767,
-/// which names no CRS (V41); else none. A `proj:epsg` that says otherwise
-/// than the WKT is given in a warning.
+/// before its first NUL (as DM-35 reads a WKT record), whatever the codes
+/// say, as in lasR; else its `proj:epsg`; else its `proj:code` when that is
+/// an EPSG code (D70); else none. A WKT that is not or cannot be parsed gives
+/// a warning, and so does a code that says otherwise than what is used.
 fn crs<'a>(
     wkt: Option<Json<'a>>,
-    epsg: Option<Json<'a>>,
-    number: u64,
+    epsg: Option<u32>,
+    code: Option<u32>,
+    feature: u64,
     known: &mut Known<'a>,
     warnings: &mut Collector,
 ) -> Result<Option<Arc<Crs>>, String> {
-    let code = epsg
-        .map(|e| {
-            e.whole()
-                .and_then(|code| u32::try_from(code).ok())
-                .ok_or("its 'proj:epsg' is not an EPSG code")
-        })
-        .transpose()?
-        .filter(|&code| code != 0 && code != 32767);
-    if wkt.is_none() && code.is_none() {
+    let used = epsg.or(code);
+    if wkt.is_none() && used.is_none() {
         return Ok(None);
     }
-    let made = known.get(&(wkt, code)).map(Arc::clone);
+    let made = known.get(&(wkt, used)).map(Arc::clone);
     let crs = match (made, wkt) {
         (Some(crs), _) => crs,
         (None, wkt) => {
@@ -274,40 +299,73 @@ fn crs<'a>(
                 .transpose()?
                 .unwrap_or_default();
             let text = text.split('\0').next().unwrap_or_default();
-            if text.len() > MAX_WKT {
-                return Err(format!(
-                    "its 'proj:wkt2' is {} bytes long, more than {MAX_WKT}",
-                    text.len()
-                ));
-            }
-            let crs = if !text.trim_ascii().is_empty() {
-                Crs::from_wkt(text)
-            } else if code.is_some() {
-                Crs::from_codes(code, None)
+            let crs = if text.trim_ascii().is_empty() {
+                if used.is_none() {
+                    return Ok(None);
+                }
+                Crs::from_codes(used, None)
+            } else if text.len() > MAX_WKT {
+                Crs::from_unparsed_wkt(text)
             } else {
-                return Ok(None);
+                Crs::from_wkt(text)
             };
             let crs = Arc::new(crs);
-            known.insert((wkt, code), Arc::clone(&crs));
+            known.insert((wkt, used), Arc::clone(&crs));
             crs
         }
     };
-    if let Some(code) = code
-        && !agrees(crs.info(), code)
-    {
+    let form = match crs.source() {
+        CrsSource::Wkt(text) if text.len() > MAX_WKT => {
+            let length = text.len() as u64;
+            warnings.push(WarningKind::VpcWktNotParsed { feature, length });
+            return Ok(Some(crs));
+        }
+        CrsSource::Wkt(_) if crs.info().kind.is_none() => {
+            warnings.push(WarningKind::VpcWktInvalid { feature });
+            return Ok(Some(crs));
+        }
+        CrsSource::Wkt(_) => "proj:wkt2",
+        _ => "proj:epsg",
+    };
+    let given = [("proj:epsg", epsg), ("proj:code", code)];
+    let other = given
+        .into_iter()
+        .find_map(|(other, code)| Some((other, code.filter(|&c| !agrees(crs.info(), c))?)));
+    if let Some((other, code)) = other {
         warnings.push(WarningKind::VpcCrsConflict {
-            feature: number,
+            feature,
+            used: form,
+            other,
             code,
         });
     }
     Ok(Some(crs))
 }
 
+/// The code of a `proj:epsg`; none for 0 and 32767, which name no CRS (V41).
+fn epsg_code(value: Json<'_>) -> Result<Option<u32>, &'static str> {
+    let code = value.whole().and_then(|code| u32::try_from(code).ok());
+    let code = code.ok_or("its 'proj:epsg' is not an EPSG code")?;
+    Ok(Some(code).filter(|&code| code != 0 && code != 32767))
+}
+
+/// The code of a `proj:code`, `EPSG:3005`, by the rules of [`epsg_code`];
+/// none for a code of another authority, which is no code to lasr-rs (D27).
+fn authority_code(value: Json<'_>) -> Result<Option<u32>, &'static str> {
+    const NOT_A_CODE: &str = "its 'proj:code' is not a code of an authority, such as EPSG:3005";
+    let text = value.text().ok_or(NOT_A_CODE)?;
+    let (authority, code) = text.split_once(':').ok_or(NOT_A_CODE)?;
+    if !authority.trim().eq_ignore_ascii_case("EPSG") {
+        return Ok(None);
+    }
+    let code: u32 = code.trim().parse().map_err(|_| NOT_A_CODE)?;
+    Ok(Some(code).filter(|&code| code != 0 && code != 32767))
+}
+
 /// Whether a code can be the code of the CRS that `info` describes: the code
 /// of the CRS or of its horizontal part, or a compound code of that part.
 /// When the CRS has no code, whether both have a horizontal part of one kind,
-/// so that a projected CRS never passes for a geographic one; a WKT that
-/// cannot be read agrees with no code.
+/// so that a projected CRS never passes for a geographic one.
 fn agrees(info: &CrsInfo, code: u32) -> bool {
     if info.code == Some(code) || info.horizontal == Some(code) {
         return true;

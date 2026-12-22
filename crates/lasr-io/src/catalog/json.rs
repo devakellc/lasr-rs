@@ -193,6 +193,9 @@ mod tests {
     fn the_last_member_of_a_name_counts_however_it_is_escaped() {
         let [a] = json(r#"{"a":1,"\u0061":2,"b":3}"#).members(["a"]).unwrap();
         assert_eq!(a.unwrap().whole(), Some(2));
+        // `null` too: the member is then absent.
+        let [a] = json(r#"{"a":1,"a":null}"#).members(["a"]).unwrap();
+        assert_eq!(a, None);
     }
 
     #[test]

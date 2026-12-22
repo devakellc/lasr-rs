@@ -10,7 +10,7 @@ use lasr_io::{Catalog, SourceKind, SpatialIndex};
 use serde_json::Value;
 
 use super::golden::Manifest;
-use super::{build, fixture, names, sources};
+use super::{Scratch, build, names, sources, told};
 
 const TILES: [&str; 4] = ["bcts_1.laz", "bcts_2.laz", "bcts_3.laz", "bcts_4.laz"];
 
@@ -39,7 +39,12 @@ fn assert_count_and_bounds(catalog: &Catalog, golden: &Value) {
 
 #[test]
 fn the_vpc_gives_what_lasr_reads_from_it() {
-    let catalog = build(&[fixture("lasr/bcts/bcts.vpc")]).unwrap();
+    // The tiles are not in the repository. Empty files in their place: the
+    // catalog asks whether they are there and opens none.
+    let dir = Scratch::new();
+    let vpc = dir.copy("lasr/bcts/bcts.vpc", "bcts.vpc");
+    let paths = TILES.map(|tile| dir.write(tile, ""));
+    let catalog = build(&[&vpc]).unwrap();
     assert_eq!(names(&catalog), TILES);
     let golden = summary("summarise_bcts_vpc");
     assert_count_and_bounds(&catalog, &golden);
@@ -54,18 +59,23 @@ fn the_vpc_gives_what_lasr_reads_from_it() {
     assert_eq!((info.code, info.kind), (None, Some(CrsKind::Compound)));
     assert_eq!((info.horizontal, info.vertical), (Some(3005), Some(5713)));
     assert_eq!(info.horizontal_kind, Some(CrsKind::Projected));
-    // The tiles are not in the repository: nothing was opened. The VPC says
-    // nothing of an index, and the rest waits for the files.
+    // Nothing was opened. The VPC says nothing of an index, and the rest
+    // waits for the files.
     for source in catalog.sources() {
         assert_eq!(source.is_indexed(), None);
         assert!(!source.is_filled() && source.is_crs_known());
         assert!(source.kind().is_none() && source.schema().is_none());
     }
     assert_eq!(catalog.sources()[0].z(), Some([325.83, 358.28]));
-    assert_eq!(catalog.warnings(), []);
-    let error = catalog.fill_all(&sources()).unwrap_err();
+    assert_eq!(told(&catalog), []);
+    let message = catalog.fill_all(&sources()).unwrap_err().to_string();
+    assert!(message.contains("bcts_1.laz"), "{message}");
+    assert!(message.contains("not a LAS file"), "{message}");
+    // A tile that is not there is told before anything is read (IO-44).
+    std::fs::remove_file(&paths[2]).unwrap();
+    let error = build(&[&vpc]).unwrap_err();
     assert!(error.is_not_found(), "{error}");
-    assert!(error.to_string().contains("bcts_1.laz"), "{error}");
+    assert!(error.to_string().contains("bcts_3.laz"), "{error}");
 }
 
 /// The files themselves, 12 MB that are not in the repository.
@@ -86,10 +96,10 @@ fn large_fixtures_files_directory_and_vpc_agree() {
         let info = catalog.crs().unwrap().info();
         assert_eq!(info.code.map(u64::from), golden["crs"]["epsg"].as_u64());
         assert_eq!((info.horizontal, info.vertical), (Some(3005), Some(5713)));
-        assert_eq!(catalog.warnings(), []);
+        assert_eq!(told(catalog), []);
     }
     vpc.fill_all(&sources()).unwrap();
-    assert_eq!(vpc.warnings(), []);
+    assert_eq!(told(&vpc), []);
     for catalog in [&files, &directory, &vpc] {
         assert_eq!(names(catalog), TILES);
         assert_eq!(catalog.bounds(), files.bounds());

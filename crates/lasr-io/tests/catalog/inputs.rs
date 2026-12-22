@@ -1,11 +1,16 @@
 //! What the inputs of a run may be (IO-43), what is left out or fails
 //! (IO-44), what is kept of a file (IO-47), and the warning of DM-39.
 
+use std::path::PathBuf;
+
 use lasr_core::crs::{Crs, CrsKind};
 use lasr_io::las::LasFile;
-use lasr_io::{Catalog, Error, LocalFile, Location, SourceKind, SpatialIndex, WarningKind};
+use lasr_io::{
+    Catalog, Error, LocalFile, Location, MAX_WARNINGS_PER_KIND, SourceKind, SpatialIndex,
+    WarningKind,
+};
 
-use super::{Scratch, build, fixture, golden, kinds, names, refused, sources};
+use super::{Scratch, build, fixture, golden, kinds, names, refused, sources, told};
 
 const WEST: &str = "synthetic/edges/tiles/west.las";
 const EAST: &str = "synthetic/edges/tiles/east.las";
@@ -38,7 +43,9 @@ fn each_fixture_gives_what_its_manifest_says() {
     for (name, entry) in manifest["files"].as_object().unwrap() {
         let kind = match name.rsplit_once('.').unwrap().1 {
             // Those of `defects/` count otherwise than their headers.
-            _ if name.starts_with("defects/") || name.contains("/ept/") => continue,
+            // LAS 1.5 is not read (IO-22).
+            _ if ["defects/", "las15/"].iter().any(|d| name.starts_with(d)) => continue,
+            _ if name.contains("/ept/") => continue,
             "las" => SourceKind::Las,
             "laz" if name.ends_with(".copc.laz") => SourceKind::Copc,
             "laz" => SourceKind::Laz,
@@ -106,7 +113,29 @@ fn a_file_is_copc_by_its_first_record_not_by_its_name() {
             b.splice(375..375, [0, 0]);
         }),
     );
-    let catalog = build(&[copc, plain, other, longer]).unwrap();
+    // LAS 1.3 with a header of 375 bytes, and a file that is not compressed.
+    let las13 = dir.write(
+        "las13.laz",
+        edited("synthetic/pdrf6/dataset.copc.laz", |b| {
+            b[25] = 3;
+            b[107..111].copy_from_slice(&10u32.to_le_bytes());
+        }),
+    );
+    let uncompressed = dir.write(
+        "uncompressed.las",
+        edited("synthetic/formats/las1.4_pdrf6.las", |b| {
+            let points = u32::from_le_bytes(b[96..100].try_into().unwrap());
+            let records = u32::from_le_bytes(b[100..104].try_into().unwrap());
+            b[96..100].copy_from_slice(&(points + 54 + 160).to_le_bytes());
+            b[100..104].copy_from_slice(&(records + 1).to_le_bytes());
+            let mut record = vec![0; 54 + 160];
+            record[2..6].copy_from_slice(b"copc");
+            record[18..20].copy_from_slice(&1u16.to_le_bytes());
+            record[20..22].copy_from_slice(&160u16.to_le_bytes());
+            b.splice(375..375, record);
+        }),
+    );
+    let catalog = build(&[copc, plain, other, longer, las13, uncompressed]).unwrap();
     let found: Vec<_> = catalog.sources().iter().map(|s| s.kind()).collect();
     assert_eq!(
         found,
@@ -114,7 +143,9 @@ fn a_file_is_copc_by_its_first_record_not_by_its_name() {
             SourceKind::Copc,
             SourceKind::Laz,
             SourceKind::Laz,
-            SourceKind::Laz
+            SourceKind::Laz,
+            SourceKind::Laz,
+            SourceKind::Las,
         ]
         .map(Some)
     );
@@ -189,7 +220,31 @@ fn the_catalog_adds_up_its_sources() {
     assert_eq!((b.xmin(), b.xmax()), (w.xmin(), e.xmax()));
     assert_eq!(b.ymin(), w.ymin().min(e.ymin()));
     assert_eq!(b.ymax(), w.ymax().max(e.ymax()));
-    assert_eq!(catalog.warnings(), []);
+    assert_eq!(told(&catalog), []);
+    // Each edge from another source, whatever their order.
+    let dir = Scratch::new();
+    let with = |name: &str, bounds: [f64; 4]| {
+        let bytes = edited(WEST, |b| {
+            for (at, value) in [187, 203, 179, 195].into_iter().zip(bounds) {
+                b[at..at + 8].copy_from_slice(&value.to_le_bytes());
+            }
+        });
+        dir.write(name, bytes)
+    };
+    let mut files = [
+        with("a.las", [0.0, 5.0, 6.0, 6.0]),
+        with("b.las", [5.0, 1.0, 7.0, 7.0]),
+        with("c.las", [4.0, 4.0, 9.0, 5.0]),
+        with("d.las", [3.0, 3.0, 4.0, 8.0]),
+    ];
+    for _ in 0..4 {
+        files.rotate_left(1);
+        let b = build(&files).unwrap().bounds();
+        assert_eq!(
+            [b.xmin(), b.ymin(), b.xmax(), b.ymax()],
+            [0.0, 1.0, 9.0, 8.0]
+        );
+    }
 }
 
 #[test]
@@ -199,7 +254,7 @@ fn a_file_of_zero_points_is_left_out_with_a_warning() {
     let catalog = build(&[zero.clone(), fixture(WEST)]).unwrap();
     assert_eq!(names(&catalog), ["west.las"]);
     assert_eq!(catalog.bounds(), catalog.sources()[0].bounds());
-    let warnings = catalog.warnings();
+    let warnings = told(&catalog);
     assert_eq!(
         kinds(&warnings),
         [("zero.las".into(), WarningKind::NoPoints)]
@@ -235,7 +290,7 @@ fn inputs_that_do_not_mix() {
         let message = refused(&inputs);
         assert!(message.contains("cannot be mixed"), "{message}");
     }
-    assert!(build(&[&tiles, &las]).is_ok());
+    assert!(build(&[&tiles, &fixture("synthetic/edges/negative.las")]).is_ok());
 }
 
 #[test]
@@ -314,26 +369,110 @@ fn bounds_that_are_none_are_an_error() {
     assert_eq!(catalog.sources()[0].z().unwrap()[1], -1e9);
 }
 
+/// The two names of one file that a run is refused for (D73).
+fn same_file(paths: &[&PathBuf]) -> (String, String) {
+    match build(paths) {
+        Err(Error::SameFile { first, second }) => (first, second),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// lasR reads it twice, with every point counted double.
 #[test]
-fn a_file_given_twice_is_read_twice_with_a_warning() {
-    let west = fixture(WEST);
-    let catalog = build(&[&west, &fixture(EAST), &west]).unwrap();
-    assert_eq!(names(&catalog), ["west.las", "east.las", "west.las"]);
-    assert_eq!(catalog.point_count(), 113 + 112 + 113);
+fn a_file_given_twice_is_refused() {
+    let (west, east) = (fixture(WEST), fixture(EAST));
+    let shown = west.display().to_string();
     assert_eq!(
-        kinds(&catalog.warnings()),
-        [("west.las".into(), WarningKind::RepeatedSource)]
+        same_file(&[&west, &east, &west]),
+        (shown.clone(), shown.clone())
     );
+    let message = refused(&[&west, &west]);
+    assert!(
+        message.contains(&format!("{shown} is given twice")),
+        "{message}"
+    );
+    // Before any header is read, and for a file of zero points too.
+    let dir = Scratch::new();
+    let bad = dir.write("bad.las", "not a LAS file");
+    let zero = dir.write("zero.las", empty());
+    same_file(&[&bad, &west, &west]);
+    same_file(&[&zero, &west, &zero]);
+}
+
+/// However it is spelled or linked. lasR reads the points of two spellings
+/// four times (`west.las` and `./west.las`: 452 points for 113).
+#[test]
+fn a_file_reached_twice_is_refused_whatever_its_names() {
+    let dir = Scratch::new();
+    let west = dir.copy(WEST, "d/west.las");
+    let same = dir.0.join("d");
+    let mut others = vec![
+        dir.0.join("d").join("..").join("d").join("west.las"),
+        // `.` is no part of a path to Rust, but is in what a user gives.
+        format!("{}/./west.las", same.display()).into(),
+    ];
+    #[cfg(unix)]
+    {
+        let link = dir.0.join("link.las");
+        std::os::unix::fs::symlink(&west, &link).unwrap();
+        let hard = dir.0.join("hard.las");
+        std::fs::hard_link(&west, &hard).unwrap();
+        std::os::unix::fs::symlink(&same, dir.0.join("ld")).unwrap();
+        others.extend([link, hard, dir.0.join("ld").join("west.las")]);
+    }
+    for other in &others {
+        let expected = (west.display().to_string(), other.display().to_string());
+        assert_eq!(same_file(&[&west, other]), expected);
+        // A directory and a file inside it.
+        assert_eq!(same_file(&[&same, other]), expected);
+        let message = refused(&[&west, other]);
+        assert!(
+            message.contains(&expected.0) && message.contains(&expected.1),
+            "{message}"
+        );
+    }
+    // Relative and absolute, from the directory the tests run in.
+    let relative = PathBuf::from("../../tests/data/synthetic/edges/tiles/west.las");
+    let (_, second) = same_file(&[&fixture(WEST), &relative]);
+    assert_eq!(second, relative.display().to_string());
+    // Two files of the same bytes are two files.
+    let copy = dir.copy(WEST, "copy.las");
+    assert_eq!(build(&[&west, &copy]).unwrap().sources().len(), 2);
+}
+
+/// The warnings are bounded over the whole catalog, with a count of the
+/// others.
+#[test]
+fn the_warnings_of_a_catalog_are_bounded() {
+    let dir = Scratch::new();
+    for i in 0..10 {
+        dir.write(&format!("tiles/z{i}.las"), empty());
+    }
+    let catalog = build(&[dir.0.join("tiles"), fixture(WEST)]).unwrap();
+    let counted = |kind, count| WarningKind::OmittedInCatalog { kind, count };
+    assert_eq!(catalog.warnings().len(), MAX_WARNINGS_PER_KIND);
+    assert_eq!(
+        kinds(&catalog.totals()),
+        [("z4.las".into(), counted("NoPoints", 6))]
+    );
+    // Those of the headers too.
+    let copies = Vec::from_iter((0..7).map(|i| {
+        dir.copy(
+            "synthetic/defects/counts_legacy_smaller.las",
+            &format!("{i}.las"),
+        )
+    }));
+    let totals = kinds(&build(&copies).unwrap().totals());
+    assert!(totals.contains(&("4.las".into(), counted("PointCountsDisagree", 3))));
 }
 
 #[test]
 fn what_a_header_tolerates_is_among_the_warnings() {
     let path = fixture("synthetic/defects/counts_legacy_smaller.las");
     let catalog = build(&[fixture(WEST), path]).unwrap();
-    let [(name, WarningKind::PointCountsDisagree { used: 100, .. })] =
-        &kinds(&catalog.warnings())[..]
+    let [(name, WarningKind::PointCountsDisagree { used: 100, .. })] = &kinds(&told(&catalog))[..]
     else {
-        panic!("{:?}", catalog.warnings())
+        panic!("{:?}", told(&catalog))
     };
     assert_eq!(name, "counts_legacy_smaller.las");
 }
@@ -347,7 +486,7 @@ fn sources_of_several_crs_give_a_warning_and_the_first_is_used() {
         let catalog = build(&names.iter().map(|n| crs(n)).collect::<Vec<_>>()).unwrap();
         let first = catalog.sources()[0].crs().cloned();
         assert_eq!(catalog.crs(), first.as_ref());
-        let warnings = catalog.warnings();
+        let warnings = told(&catalog);
         assert!(warnings.len() <= 1, "{warnings:?}");
         warnings.first().map(|w| {
             let WarningKind::MixedCrs { first, count } = &w.kind else {
@@ -388,7 +527,7 @@ fn sources_of_several_crs_give_a_warning_and_the_first_is_used() {
         let dir = Scratch::new();
         let copy = dir.copy(&format!("synthetic/crs/{name}.las"), "copy.las");
         let catalog = build(&[crs(name), copy]).unwrap();
-        assert_eq!(catalog.warnings(), [], "{name}");
+        assert_eq!(told(&catalog), [], "{name}");
     }
 }
 
@@ -412,7 +551,7 @@ fn key_records_are_compared_by_what_they_declare() {
             catalog.sources()[0].crs().map(Crs::source),
             catalog.sources()[1].crs().map(Crs::source)
         );
-        assert_eq!(catalog.warnings(), [], "{name}");
+        assert_eq!(told(&catalog), [], "{name}");
         let kind = catalog.crs().unwrap().info().horizontal_kind;
         assert_eq!(kind, Some(CrsKind::Projected));
     }
@@ -424,9 +563,12 @@ fn a_source_is_filled_only_by_its_own_file() {
     let open = |s: &str| LasFile::open(std::sync::Arc::new(LocalFile::open(fixture(s)).unwrap()));
     let (west, east) = (open(WEST).unwrap(), open(EAST).unwrap());
     let [w, e] = catalog.sources() else { panic!() };
-    assert!(matches!(w.fill(&east), Err(Error::Catalog { .. })));
-    assert!(!w.is_filled());
-    w.fill(&west).unwrap();
+    for (index, file) in [(0, &east), (1, &west), (2, &west)] {
+        let error = catalog.fill(index, file).unwrap_err();
+        assert!(matches!(error, Error::Catalog { .. }), "{error}");
+    }
+    assert!(!w.is_filled() && !e.is_filled());
+    catalog.fill(0, &west).unwrap();
     assert!(w.is_filled() && !e.is_filled());
     assert_eq!(w.schema().unwrap().as_ref(), west.schema());
 }

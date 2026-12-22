@@ -167,6 +167,17 @@ impl Crs {
         }
     }
 
+    /// A CRS read as a WKT string that is not parsed, because it is too long
+    /// to be (D75): it is kept as text, with nothing extracted from it, as
+    /// one that cannot be parsed is.
+    pub fn from_unparsed_wkt(wkt: impl Into<Vec<u8>>) -> Self {
+        Self {
+            source: CrsSource::Wkt(wkt.into()),
+            info: CrsInfo::default(),
+            table_code: None,
+        }
+    }
+
     /// A CRS read from the GeoTIFF key records of a LAS file (DM-36). The
     /// code and the kind of the horizontal part come from keys 3072, 2048
     /// and 1024 by the rule below; the vertical code from key 4096. A
