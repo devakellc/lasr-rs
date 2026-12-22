@@ -106,6 +106,8 @@ a default that a later step must confirm with evidence; the step is named.
 | D42 | A LAZ count that ends within a chunk | The count of the header is read, whatever the point format, with a warning when whole chunks lie beyond it (IO-24). The owner was told that lasR and LASzip fail on such a file of formats 0 to 5, confirmed on 28 files, and read it for formats 6 to 10, that lasR reads the count of an uncompressed file, and that PDAL reads the count (V73) | User, 2026-12-22 |
 | D43 | A LAZ count that its bytes cannot hold | A file is refused when one of its units counts more than 4,096 points per byte of its compressed points (IO-29). The owner was told that the densest files `laszip` wrote in the review held 500 to 665 identical points a byte, that the models of LASzip cap it near 1,900, and that this is a sanity check on the count, not a bound on memory, which IO-29 bounds otherwise; and chose 4,096 over the 2,048 of the review, as twice that cap, so that an error in the estimate cannot refuse a valid file | User, 2026-12-22 |
 | D44 | LAZ files without a usable chunk table | Streamed through a sequential cursor, in one pass with the memory of one batch, built in phase 2a with the engine's reading (P2a-4). The owner was told that such a file decodes only from its start, so that until then each read of a range decodes it from the first point and fetches its bytes again (IO-29): reading the last 10 of 59.6 million points took 12.7 s, and 4.7 GB before the memory of a read was bounded in P1-3 | User, 2026-12-22 |
+| D47 | LASzip items labelled version 2 that LASzip and `laz` do not both have | A WAVEPACKET13 (formats 4 and 5) of version 2 is read; the items of formats 6 to 10 of version 2, of LASzip's prototype, stay refused (IO-29, V75). The owner was told that `laz` labels its wave packets 2 by default, though the data are those of LASzip's version 1; that programs built on it therefore write such files, among them the Rust `las` crate and laspy with its lazrs backend (their sources read, not run); that LASzip and lasR refuse them ("WAVEPACKET13 has version > 1"); that lasr-rs decoded nine files that the compressor of `laz` wrote, of both formats and three kinds of data, with and without extra bytes, to the values of their source; and that with that label alone changed to 1, `laszip` gave back the source records of all nine byte for byte. Answers the question that P1-3 raised with its option (b), against the recommendation of its author to refuse both (V76) | User, 2026-12-22 |
+| D48 | Extra bytes of a LAZ file | A LAZ file whose points carry more than 4,096 extra bytes, described or not, is refused when it is opened (IO-29). The owner was told that the decoder builds its models for every extra byte, selected or not, for each chunk on each thread: about 2.4 KB an extra byte for formats 0 to 5 and four times that for formats 6 to 10 with four scanner channels, so 9 and 39 MB for 4,096 extra bytes, 139 and 558 MB for 60,000; that a valid file of 4.8 MB with 60,000 took 583 MB on 1 thread, 4.5 GB on 8 and 8.8 GB on 16; that typical files carry under 100, no survey of real files having been made; and that LASzip and lasR accept any record length (V77). 4,096 was chosen over 1,024, which would also refuse plausible files, such as one with 512 floating-point values a point | User, 2026-12-22 |
 
 ## 2. Terms
 
@@ -1090,11 +1092,16 @@ proxy; and URLs with their query string at the trace level of its logs
   decode with the code of that version, each shown by a file that LASzip's own
   encoder wrote (`tests/golden/laz`): 1 and 2 of POINT10, GPSTIME11 and RGB12,
   2 of BYTE, 1 of WAVEPACKET13, point by point; 3 and 4 of POINT14, RGB14,
-  RGBNIR14, WAVEPACKET14 and BYTE14, in layers. Otherwise the file is refused
-  when it is opened: among others extra bytes (BYTE) of version 1, which `laz`
-  0.14.0 decodes with the code of version 2 (D41, V74), a WAVEPACKET13 of
-  version 2, which LASzip does not have, and a version 2 of the items of
-  formats 6 to 10 (V75; OQ-38). A file that LAStools wrote in its compatibility
+  RGBNIR14, WAVEPACKET14 and BYTE14, in layers. A WAVEPACKET13 of version 2 is
+  read too: it is LASzip's version 1 under the label that the encoder of `laz`
+  gives it, shown by files of that encoder (`tests/data/laz-crate`), and LASzip
+  refuses the label (D47, V76). Otherwise the file is refused when it is
+  opened: among others extra bytes (BYTE) of version 1, which `laz` 0.14.0
+  decodes with the code of version 2 (D41, V74), and a version 2 of the items
+  of formats 6 to 10 (D47, V75). So is a file whose points carry more than
+  4,096 extra bytes (D48, V77), the record length less the length of the point
+  format, which is the size of the BYTE or BYTE14 item, whether descriptors
+  describe the bytes or not. A file that LAStools wrote in its compatibility
   mode (formats 6 to 10 as formats 0 to 5 with extra bytes named `LAS 1.4 ...`)
   is read as the format it has. A chunk is decoded from its own bytes with the
   record decompressors of `laz`, chosen by LAZ item version, not with the
@@ -1111,16 +1118,21 @@ proxy; and URLs with their query string at the trace level of its logs
   them and never by a count or a record length of the file; and a chunk decodes
   from its first point, but the records before the range asked for are not
   kept, so that what a read holds follows its range and the bytes of its units.
-  A decompressor of `laz` allocates models of about 2.4 KB for each extra byte
-  of a record (141 MB for the longest records), for a layered chunk up to four
-  times that, once for each scanner channel it meets: it is made only for a
-  chunk that holds a first point. A range of a file read as one sequential unit
-  decodes the file from its first point and fetches the bytes of all its
-  points, whatever the range: its time and the bytes it holds do not follow the
-  range, and reading it in batches takes a pass for each. EN-27 is not true of
-  such a file before phase 2a, which streams it through a sequential cursor
-  (D44, P2a-4). A unit can be decoded from bytes that the caller holds (a COPC
-  node, a cached unit), and gives the points that reading it gives.
+  The buffer of the records at most doubles as they are decoded, up to what the
+  range asks for. A decompressor of `laz` allocates models of about 2.4 KB for
+  each extra byte of a record, selected or not, for a layered chunk up to four
+  times that, once for each scanner channel it meets: at most about 9 MB for
+  formats 0 to 5 and 39 MB for formats 6 to 10, at the 4,096 extra bytes that
+  are read (D48). It is made for each chunk that a thread decodes and dropped
+  with it, so a process holds that much for each thread that decodes at once;
+  and only for a chunk that holds a first point. A range of a file read as one
+  sequential unit decodes the file from its first point and fetches the bytes
+  of all its points, whatever the range: its time and the bytes it holds do not
+  follow the range, and reading it in batches takes a pass for each. EN-27 is
+  not true of such a file before phase 2a, which streams it through a
+  sequential cursor (D44, P2a-4). A unit can be decoded from bytes that the
+  caller holds (a COPC node, a cached unit), and gives the points that reading
+  it gives.
 - **IO-30.** For point formats 6 to 10 the reader decodes only the layers that
   hold the attributes the pipeline uses (EN-11). The mapping is the one of the
   `laz` crate: Z, classification, flags, intensity, scan angle, user data,
@@ -2310,7 +2322,9 @@ v0.23 did not change how lasR reads EPT tiles.
 | V72 | Every typed extra-bytes attribute that the point records do not hold whole is kept in the schema and reads as 0 (`LASio.cpp`, `populate_header`, lasR issue 117): a file whose descriptors declare thousands of them gives a point thousands of attributes (read in lasR's code; the file of 13,640 is made in `crates/lasr-io/tests/las/hostile.rs`, `many_descriptors_the_records_do_not_hold`) | At most 16 read as 0, the others dropped with one warning that counts them (IO-24, D39) | What a read allocates stays bounded by what the file holds |
 | V73 | A LAZ file of point-wise chunks (formats 0 to 5) whose header counts fewer points than its chunks hold, the count ending within a chunk, fails at the end of the read: "'chunk with index 2 of 5 is corrupt' when reaching end of encoding" for a count of 40, and "index 4" for 95, of a file of 100 points of format 3 in chunks of 30 (LASzip checks where the next chunk starts once the last point counted is read); a file of layered chunks reads the count. A count one above the points of such a file fails too: "'end-of-file during chunk with index 3' after 100 of 101 points". Run in the reference image on copies of `tests/golden/laz/made/laszip-chunk30/formats_las1.2_pdrf3.laz` and `formats_las1.4_pdrf6.laz` | The count is read, whatever the chunks, with a warning when whole chunks lie beyond it (IO-24, D42); a count above what the chunks hold is an error (`laz_reads.rs`, `counts_against_the_chunks`) | IO-24 reads the count, as lasR does for layered chunks and for uncompressed files |
 | V74 | A LAZ file of formats 0 to 5 whose items are of version 1 (LASzip 1.x) and whose points have extra bytes is read, as `laszip` reads it: `write_las` gives back the records of the source (run in the reference image on `tests/golden/laz/made/laszip-items-refused`, files that LASzip's encoder wrote). PDAL 2.9 gives wrong values from the second point on | Refused when it is opened, with an error that names the cause (IO-29, D41; `laz_limits.rs`, `extra_bytes_of_version_1_are_refused`) | `laz` 0.14.0 decodes these extra bytes with the code of version 2, and every value of the file is then wrong; the files are rare, and `laszip` decompresses them |
-| V75 | Proposed in P1-3, for the owner to confirm (OQ-38). A LAZ file of formats 6 to 10 whose items are of version 2, which LASzip calls that of its prototype (`lasreadpoint.cpp`), is read as version 3 (run in the reference image on a copy of `tests/golden/laz/made/laszip-chunk30/formats_las1.4_pdrf8.laz` relabelled 2) | Refused when it is opened, with an error that lists the items (IO-29) | `laz` has no such version, LASzip has no encoder for it, and no such file is known to check a reader on |
+| V75 | A LAZ file of formats 6 to 10 whose items are of version 2, which LASzip calls that of its prototype (`lasreadpoint.cpp`), is read as version 3 (run in the reference image on a copy of `tests/golden/laz/made/laszip-chunk30/formats_las1.4_pdrf8.laz` relabelled 2) | Refused when it is opened, with an error that lists the items (IO-29, D47) | `laz` has no such version, LASzip has no encoder for it, and no such file is known to check a reader on |
+| V76 | A LAZ file of formats 4 and 5 whose WAVEPACKET13 item is of version 2 is refused: "WAVEPACKET13 has version > 1" (run in the reference image on a copy of `tests/golden/laz/made/laszip-chunk30/formats_las1.3_pdrf5.laz` relabelled 2) | Read as version 1, which it is (IO-29, D47; `laz_limits.rs`, `wave_packets_that_the_laz_crate_labels_version_2_are_read`; `laszip` gives back the records of the source from copies of `tests/data/laz-crate` relabelled 1) | The encoder of `laz` writes this label, so files that programs built on it wrote exist, and their values are read exactly |
+| V77 | A LAZ file whose points carry any number of extra bytes, up to the 65,535 bytes of a record, is read (LASzip checks no limit, `LASzip::check` in `laszip.cpp`; `laszip` wrote and read files of 60,000 in the review) | Refused when it is opened above 4,096 extra bytes (IO-29, D48; `laz_limits.rs`, `more_than_4096_extra_bytes_of_a_laz_file_are_refused`); an uncompressed file has no such limit | The decoder holds models for each extra byte on each thread: a file of 4.8 MB took 8.8 GB on 16 threads |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -2366,7 +2380,6 @@ they stay cheap:
 | OQ-34 | A point record length shorter than the point format needs. LASlib warns ("point size 27 too small by 1 bytes for point type 1. assuming point_size of 28") and reads records of the size of the format: every point after the first is read from the wrong bytes, and a file of format 1 whose records are 20 bytes long fails after 71 of its 100 points ("end-of-file"), both run in the reference image. Options: (a) as lasR; (b) as built in P1-2: an error that names the length and the format. Recommendation: (b). Answered on 2026-12-22 (D36): neither: when the size of the point data is the count times the format's length, only the field is wrong (lasR then reads every point right) and the records are read at that length; otherwise an error. With V69 | Answered |
 | OQ-35 | LAS versions other than 1.0 to 1.5. LASlib warns ("unknown version 1.6 (allowed 1.0-1.5)") and reads: a file marked 1.6 as LAS 1.5, so that a header of 375 bytes is refused ("header_size should at least be 393") and one of 393 read; a file marked 2.0 with a header of 227 bytes as LAS 1.0 to 1.2, all its points read. Options: (a) as LASlib; (b) as built in P1-2: refused as LAS 1.5 is (IO-22), with a message that names the version, and so is a major version other than 1. Recommendation: (b): no such version exists, and D14 refuses 1.5. Answered on 2026-12-22 (D37): (b), with V70 | Answered |
 | OQ-36 | Extra-bytes attributes named as an alias of appendix A. D34 reserves the canonical names of DM-2, compared exactly, so an extra-bytes attribute may be named `z`, `intensity`, `class`, `Red`, `nir` or `x`, and is read under that name. lasR reads it too, but in conditions and metrics the alias wins: an extra byte `z` of 7 gives a `z_max` of 119.709, which is Z. Its `add_attribute` refuses such names as reserved words, and `flags` and `ScanAngleRank` break or hide in its callback (run in the reference image by the reviewer of P1-2). With DM-5, which accepts the aliases in conditions and metrics, such an attribute cannot be reached there; stage parameters, which take the exact name, reach it. Options: (a) reserve the aliases too, as D34 reserves the canonical names: the attribute is carried as opaque bytes under `extrabytes_<k>`, kept but unreadable; (b) as lasR: the attribute is read and reachable by its exact name in stage parameters only, an alias in a condition or a metric naming the canonical attribute, with one warning per run and attribute when a schema holds an attribute named as an alias; (c) as (a), but carried as a typed attribute under `extrabytes_<k>`, so that its values stay reachable under that name. Recommendation: (c): no alias becomes ambiguous, and the values stay readable; the warning of D34 says where they went | Phase 2a (P2a-2, which builds the aliases) |
-| OQ-38 | LASzip items of a version 2 that LASzip and `laz` do not both have, found in P1-3 when every pair of item type and version was checked. (1) A WAVEPACKET13 (formats 4 and 5) of version 2: LASzip has only version 1, and lasR refuses the file ("WAVEPACKET13 has version > 1"); the encoder of `laz` names its version 1 so by default, so files that a program wrote with it exist, and `laz` decodes them. (2) Items of formats 6 to 10 of version 2, of LASzip's prototype: LASzip reads them as version 3, `laz` refuses them, and nothing writes them (V75). Options: (a) refuse both, as built; (b) read (1), whose code is that of version 1, with a deviation row since lasR refuses it, and refuse (2); (c) read (1), and (2) as version 3. Recommendation: (a), as lasR does for (1), until a user meets such a file: wave packets are not kept (DM-4), and (2) cannot be checked | Open |
 
 ## 15. References
 
@@ -2866,8 +2879,7 @@ The first review round of P1-3 (2026-12-22) and the owner's answers changed:
 - IO-29 lists the item versions that are read, each shown by a file that
   LASzip's own encoder wrote: `laz` decodes extra bytes of version 1 and
   a WAVEPACKET13 of version 2 with the code of another version. Files with
-  the first are refused (D41, V74), and so are files with the second, as in
-  lasR; V75 and OQ-38 put the versions 2 to the owner.
+  the first are refused (D41, V74).
 - IO-29 says what bounds the memory of a read, that the records before a
   range are not kept, that a unit counting more than 4,096 points a byte is
   refused as a sanity check (D43), and what a range of a file without a
@@ -2880,3 +2892,12 @@ The first review round of P1-3 (2026-12-22) and the owner's answers changed:
   with them, where 10⁻⁶ of a step gave the warning of rounding to 23 % of
   the pairs of offsets near 9,400,000 in steps of 0.001; the error of a
   value that does not fit names the coordinate, not the stored integer.
+
+The second pass of that review (2026-12-22) and the owner's answers changed:
+
+- IO-29 reads a WAVEPACKET13 of version 2, the label that the encoder of
+  `laz` gives LASzip's version 1, which lasR refuses, and keeps refusing
+  the version 2 of LASzip's prototype (D47, V75, V76).
+- IO-29 refuses LAZ files whose points carry more than 4,096 extra bytes,
+  which lasR reads, and gives what a decompressor holds, for each thread
+  (D48, V77).
