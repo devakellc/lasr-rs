@@ -75,7 +75,10 @@ fn settings_reach_the_agent() {
         connect_timeout: Duration::from_secs(2),
         read_timeout: Duration::from_secs(3),
         headers_timeout: Duration::from_secs(4),
-        idle_connections: 5,
+        scheduler: crate::settings::SchedulerSettings {
+            ceiling: 5,
+            ..Default::default()
+        },
         ..HttpSettings::default()
     };
     let client = HttpClient::new(&settings, &Environment::default()).unwrap();

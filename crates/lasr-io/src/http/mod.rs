@@ -136,8 +136,10 @@ impl HttpClient {
             .timeout_per_read(Some(settings.read_timeout))
             .timeout_per_write(Some(settings.read_timeout))
             .timeout_recv_response(Some(settings.headers_timeout))
-            .max_idle_connections(settings.idle_connections)
-            .max_idle_connections_per_host(settings.idle_connections)
+            // IO-7: the pool keeps as many idle connections as the ceiling of
+            // IO-6 lets be busy at once, per host and in all.
+            .max_idle_connections(settings.scheduler.ceiling())
+            .max_idle_connections_per_host(settings.scheduler.ceiling())
             .build();
         // The chain of `ureq`'s `DefaultConnector` (proxy tunnel, socket,
         // TLS), with the meter of `meter` on the socket, below TLS. It leaves

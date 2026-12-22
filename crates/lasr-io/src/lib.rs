@@ -31,7 +31,7 @@ pub use error::{Error, Failure};
 #[cfg(feature = "remote")]
 pub use http::{Answer, HttpClient, HttpObject};
 pub use location::{Location, Url};
-pub use settings::HttpSettings;
+pub use settings::{HttpSettings, SchedulerSettings};
 pub use source::{ByteSource, ByteSources, LocalFile};
 
 /// Version of lasr-rs. Every crate of the workspace has the same version.

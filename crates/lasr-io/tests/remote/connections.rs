@@ -93,23 +93,26 @@ fn two_waves(client: &Arc<HttpClient>, server: &TestServer, wave: usize) -> usiz
     server.connections()
 }
 
-/// The idle pool keeps as many connections per host as the setting asks
-/// (IO-7); `ureq` would keep 3.
+/// The idle pool keeps as many connections per host as the ceiling of IO-6
+/// lets be busy at once (IO-7); `ureq` would keep 3.
 #[test]
 fn the_idle_pool_keeps_every_connection_of_a_wave() {
     let server = TestServer::start();
     let mut settings = HttpSettings::default();
-    settings.idle_connections = 16;
+    settings.scheduler.ceiling = 16;
     let client = client_with(settings, &[]);
     // The second wave reuses the 16 connections of the first.
     assert_eq!(two_waves(&client, &server, 16), 16);
 }
 
+/// The client alone does not limit the requests in flight, which is the
+/// scheduler's work: a wave larger than the ceiling leaves more connections
+/// than the pool keeps, and those beyond it are closed.
 #[test]
 fn a_smaller_idle_pool_closes_the_connections_beyond_it() {
     let server = TestServer::start();
     let mut settings = HttpSettings::default();
-    settings.idle_connections = 4;
+    settings.scheduler.ceiling = 4;
     let client = client_with(settings, &[]);
     // 4 connections of the first wave are kept; the second opens 12.
     assert_eq!(two_waves(&client, &server, 16), 28);
@@ -117,7 +120,7 @@ fn a_smaller_idle_pool_closes_the_connections_beyond_it() {
 
 #[test]
 fn the_default_idle_pool_is_the_ceiling_of_io6() {
-    assert_eq!(HttpSettings::default().idle_connections, 64);
+    assert_eq!(HttpSettings::default().scheduler.ceiling, 64);
     let server = TestServer::start();
     let client = client(&[]);
     assert_eq!(two_waves(&client, &server, 64), 64);
