@@ -172,6 +172,34 @@ fn cubes_are_closed_on_every_edge() {
     }
 }
 
+/// What counts as left out by its cube: a node with points, or a page, no
+/// deeper than the limit, away from the region.
+#[test]
+fn nodes_say_whether_others_were_left_out() {
+    // The region lies in 1-0-0-0; 1-1-1-1 and what is below it is away.
+    let left_out = |others: &str, depth: Option<u32>| {
+        let mut hierarchy = EptHierarchy::new([0.0, 0.0, 0.0, 8.0, 8.0, 8.0]);
+        let page = format!(r#"{{"0-0-0-0":5,"1-0-0-0":5{others}}}"#);
+        let mut walk = hierarchy.walk(EptQuery {
+            region: BoundingBox::new(1.0, 1.0, 2.0, 2.0).ok(),
+            depth,
+        });
+        walk.wanted();
+        walk.page(EptKey::ROOT, page.as_bytes()).unwrap();
+        let nodes = walk.finish();
+        assert_eq!(keys(&nodes), ["0-0-0-0", "1-0-0-0"]);
+        let all = nodes[0].others_left_out();
+        assert!(nodes.iter().all(|node| node.others_left_out() == all));
+        all
+    };
+    assert!(!left_out("", None));
+    assert!(left_out(r#","1-1-1-1":1"#, None));
+    assert!(left_out(r#","1-1-1-1":-1"#, None));
+    assert!(!left_out(r#","1-1-1-1":0"#, None));
+    assert!(left_out(r#","2-3-3-3":1"#, Some(2)));
+    assert!(!left_out(r#","2-3-3-3":1"#, Some(1)));
+}
+
 /// A page for each node down to the deepest key there is, and none deeper.
 #[test]
 fn the_deepest_tree_ends() {
