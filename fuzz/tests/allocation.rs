@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lasr_fuzz::budget::{Budget, Meter};
-use lasr_fuzz::{las, laz, meter};
+use lasr_fuzz::{copc, las, laz, meter};
 
 /// The meter counts what every thread allocates: one test at a time.
 fn alone() -> MutexGuard<'static, ()> {
@@ -40,11 +40,12 @@ fn files(dir: &str) -> Vec<PathBuf> {
 fn the_seeds_stay_within_the_budgets() {
     let _alone = alone();
     let made = files("fuzz/seeds");
-    assert!(made.len() >= 14, "{made:?}");
+    assert!(made.len() >= 17, "{made:?}");
     let fixtures = files("tests/data")
         .into_iter()
+        .chain(files("tests/golden/copc/made"))
         .filter(|p| p.extension().is_some_and(|e| e == "las" || e == "laz"));
-    let mut seen = 0;
+    let (mut seen, mut seen_copc) = (0, 0);
     for path in made
         .into_iter()
         .chain(fixtures)
@@ -56,6 +57,7 @@ fn the_seeds_stay_within_the_budgets() {
         las::open(&data, meter::peak);
         las::read(&data, meter::peak);
         let read = laz::read(&data, meter::peak);
+        let read_copc = copc::read(&data, meter::peak);
         // A seed that no longer reads has lost its purpose.
         let name = path.file_name().expect("a name").to_string_lossy();
         match &*name {
@@ -72,10 +74,22 @@ fn the_seeds_stay_within_the_budgets() {
                 assert!(!read, "{name} reads");
                 seen += 1;
             }
+            "copc_pages_31_deep.laz" => {
+                assert!(read_copc, "{name} does not read");
+                seen += 1;
+            }
+            _ if name.ends_with(".copc.laz") => {
+                // Two of the damaged ones read whole: no point is lost.
+                let sound = !path.components().any(|c| c.as_os_str() == "damaged")
+                    || ["parent-left-out.copc.laz", "nodes-swapped.copc.laz"].contains(&&*name);
+                assert_eq!(read_copc, sound, "{name}");
+                seen_copc += 1;
+            }
             _ => {}
         }
     }
-    assert_eq!(seen, 8, "seeds of the LAZ reader");
+    assert_eq!(seen, 9, "seeds of the LAZ and COPC readers");
+    assert!(seen_copc >= 15, "{seen_copc} COPC files");
 }
 
 /// The most bytes held at once while `work` runs.

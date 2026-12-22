@@ -22,6 +22,7 @@
 #![forbid(unsafe_code)]
 
 pub mod budget;
+pub mod copc;
 pub mod las;
 pub mod laz;
 pub mod meter;

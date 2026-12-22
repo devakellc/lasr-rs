@@ -43,7 +43,16 @@ does not find from those in a run of minutes, or at all.
   which the decoder makes its models; `budget_laz_units.laz` has the most
   chunks for its size.
 
-Every file opens, and its points read, but for the two that are refused. They
+  `copc_*.laz` and `budget_copc_*.laz` are for the target of the COPC
+  reader. `copc_pages_31_deep.laz` has a page at every depth a key can have,
+  each reached from the one above it, as deep as a hierarchy can be.
+  `budget_copc_nodes.laz` has the most nodes for its size, of one byte each,
+  whose points do not decode, and `budget_copc_pages.laz` the most pages, of
+  one entry each: what the reader keeps of a hierarchy is the largest beside
+  them.
+
+Every file opens, and its points read, but for the two that are refused and
+the budgets of the COPC reader, whose hierarchies only are read. They
 are made from the headers and points of two synthetic fixtures, byte by byte,
 and the chunk tables with the arithmetic coder of LASzip (`Encoder`).
 """
@@ -256,6 +265,55 @@ def layered(points: int, extra: int, xy: bytes) -> bytes:
             + bytes(4 * (8 + extra)) + xy)
 
 
+def copc(count: int, pages: list, points: bytes) -> bytes:
+    """A COPC file of `count` points with the header of a synthetic fixture,
+    and these bytes as its points. Each page is a list of (key, offset, size, count), the root
+    page first, one after the other after the points; the offset of a node
+    counts from the first byte of the points, and that of a page, for a
+    count of -1, is its number."""
+    record = struct.pack("<HHBBHIIqqHHHH", 3, 0, 3, 4, 3, 0, 0xFFFFFFFF, -1,
+                         -1, 1, 10, 30, 3)
+    vlrs = [vlr(b"copc", 1, bytes(160)), vlr(b"laszip encoded", 22204, record)]
+    out = bytearray(las("las1.4_pdrf6.las", vlrs, 0))
+    out[104] |= 0x80
+    first = len(out) + 8
+    # An interrupted compressor: nothing here reads the chunk table.
+    out += struct.pack("<q", len(out)) + points
+    places, at = [], len(out) + 60
+    for page in pages:
+        places.append((at, 32 * len(page)))
+        at += 32 * len(page)
+    body = b"".join(
+        struct.pack("<iiiiQii", *key, *places[offset], n) if n == -1
+        else struct.pack("<iiiiQii", *key, first + offset, size, n)
+        for page in pages for key, offset, size, n in page)
+    struct.pack_into("<QIQ", out, 235, len(out), 1, count)
+    struct.pack_into("<5dQQ2d", out, 375 + 54, 400_010, 3_000_010, 100, 16, 1,
+                     *places[0], 0, 0)
+    return bytes(out + evlr(b"copc", 1000, body))
+
+
+def copc_seeds() -> dict:
+    def node(i: int, depth: int = 13) -> tuple:
+        return (depth, i, 0, 0)
+
+    # One node at the bottom of 31 pages, of two points: the first raw, and
+    # the changes of the second, zeros.
+    chunk = layered(2, 0, bytes(8))
+    chain = [[((d + 1, 0, 0, 0), d + 1, 0, -1)] for d in range(31)]
+    chain.append([((31, 0, 0, 0), 0, len(chunk), 2)])
+    room = (256 << 10) - 1000
+    many, paged = room // 33, room // 65
+    return {
+        "copc_pages_31_deep.laz": copc(2, chain, chunk),
+        "budget_copc_nodes.laz": copc(many, [
+            [(node(i), i, 1, 1) for i in range(many)]], bytes(many)),
+        "budget_copc_pages.laz": copc(paged, [
+            [(node(i, 12), i + 1, 0, -1) for i in range(paged)]] + [
+            [(node(i, 12), i, 1, 1)] for i in range(paged)], bytes(paged)),
+    }
+
+
 def laz_seeds() -> dict:
     las12, las14 = "las1.2_pdrf0.las", "las1.4_pdrf6.las"
     random.seed(6)
@@ -328,6 +386,7 @@ def seeds() -> dict:
         "budget_wkt.las": las(
             las12, [vlr(PROJECTION, 2112, b"A[" + b"1," * 16384 + b"1]")], 1),
         **laz_seeds(),
+        **copc_seeds(),
     }
 
 
