@@ -6,18 +6,22 @@
 //! default (AR-4): without it the crate holds no native code, and opening a
 //! remote location is an error that says so.
 //!
-//! What is built so far is the ground of section 5.1 and of part of 5.2:
-//! locations ([`Location`], IO-2 to IO-4), byte sources ([`ByteSource`],
-//! IO-1, IO-5) and, with `remote`, the HTTP client that remote sources read
-//! through (`HttpClient`, IO-7, IO-8, IO-15, IO-16 and the connections of
-//! IO-13); bytes in memory read as a source ([`MemorySource`]); and the LAS
-//! reader of section 5.4 ([`las`], IO-22 to IO-24), whose tolerances come
-//! back to the caller as [`Warning`]s. With `remote` there is also what S3
-//! needs of section 5.3 before its objects can be opened (`s3`, IO-18 to
-//! IO-21): signed requests, credentials, regions and endpoints.
+//! What is built so far is sections 5.1 and 5.2 but the cache of read units
+//! and the read-ahead (IO-12, IO-14): locations ([`Location`], IO-2 to
+//! IO-4), byte sources ([`ByteSource`], IO-1, IO-5) and batches of reads
+//! ([`Batch`]), bytes in memory read as a source ([`MemorySource`]), and,
+//! with `remote`, the I/O scheduler that every remote read of a run goes
+//! through (IO-6, IO-9 to IO-11, IO-13, IO-17), on the HTTP client
+//! (`HttpClient`, IO-7, IO-8, IO-15, IO-16); and the LAS reader of section
+//! 5.4 ([`las`], IO-22 to IO-24), whose tolerances come back to the caller
+//! as [`Warning`]s. What S3 needs of section 5.3 before its objects can be
+//! opened is in [`s3`] (IO-18 to IO-21): signed requests, credentials,
+//! regions and endpoints.
 
 #![forbid(unsafe_code)]
 
+mod batch;
+mod counters;
 mod env;
 mod error;
 #[cfg(feature = "remote")]
@@ -26,17 +30,21 @@ pub mod las;
 mod location;
 mod memory;
 pub mod s3;
+#[cfg(feature = "remote")]
+mod scheduler;
 mod settings;
 mod source;
 mod warning;
 
+pub use batch::{Batch, BatchRead, ReadKind};
+pub use counters::{Counts, HostCounts, IoCounts};
 pub use env::Environment;
 pub use error::{Error, Failure};
 #[cfg(feature = "remote")]
 pub use http::{Answer, EndpointClient, HttpClient, HttpObject};
 pub use location::{Location, Url};
 pub use memory::MemorySource;
-pub use settings::HttpSettings;
+pub use settings::{HttpSettings, SchedulerSettings};
 pub use source::{ByteSource, ByteSources, LocalFile};
 pub use warning::{MAX_WARNINGS_PER_KIND, Warning, WarningKind};
 

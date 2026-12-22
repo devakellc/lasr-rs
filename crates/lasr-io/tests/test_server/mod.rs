@@ -7,8 +7,12 @@
 //! body, a connection dropped or reset, a truncated body, `Range` ignored, a
 //! redirect, an extra header, a connection closed after the answer, and a
 //! hold that answers a number of requests only once they have all arrived.
-//! It records every request with its headers and counts the connections it
-//! accepts, so that tests assert on requests and bytes, never on wall time.
+//! It can also limit its rate as a link would, the test granting the bytes
+//! that each body may send ([`TestServer::limit_rate`]). It records every
+//! request with its headers and counts the connections it accepts and the
+//! bytes of bodies it sends, so that tests assert on requests and bytes,
+//! never on wall time. For a test that hangs, [`TestServer::describe`] says
+//! what it did and when.
 //!
 //! It belongs to no crate. Test targets include this file with `#[path]`:
 //! the unit and integration tests of lasr-io now, those of lasr-engine and
@@ -25,7 +29,7 @@
 
 #![allow(dead_code)]
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -33,7 +37,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The certificate of the private CA that signed the server's certificate,
 /// as PEM: the bundle that `SSL_CERT_FILE` or `AWS_CA_BUNDLE` names.
@@ -41,6 +45,12 @@ pub const CA_PEM: &[u8] = include_bytes!("tls/ca.pem");
 const SERVER_PEM: &[u8] = include_bytes!("tls/server.pem");
 const OTHER_NAME_PEM: &[u8] = include_bytes!("tls/other-name.pem");
 const SERVER_KEY: &[u8] = include_bytes!("tls/server-key.pem");
+
+/// A port of 127.0.0.1 where nothing listens, for tests of a host that
+/// refuses connections. A port taken from the system and given back would
+/// not do: the next server to start may get it, of another test or another
+/// run of the tests, and answer. The system never gives this one.
+pub const CLOSED_PORT: u16 = 1;
 
 /// The longest request line or header line read.
 const MAX_LINE: usize = 16 << 10;
@@ -155,6 +165,13 @@ impl Seen {
     }
 }
 
+/// Something the server did, for [`TestServer::describe`].
+struct Event {
+    at: Instant,
+    connection: usize,
+    what: String,
+}
+
 /// A test server, listening on 127.0.0.1 until dropped.
 pub struct TestServer {
     addr: SocketAddr,
@@ -175,6 +192,7 @@ enum Mode {
 struct Shared {
     state: Mutex<State>,
     held: Condvar,
+    granted: Condvar,
     stopping: AtomicBool,
 }
 
@@ -190,11 +208,24 @@ struct State {
     /// shut down when the server stops. A connection removes its own when it
     /// ends, so that closing its socket closes the connection.
     sockets: HashMap<usize, Vec<TcpStream>>,
-    handlers: Vec<JoinHandle<()>>,
+    /// The thread of each connection, by its index.
+    handlers: Vec<(usize, JoinHandle<()>)>,
     /// Requests held by [`Fault::Hold`], per count, and the number of
     /// releases so far.
     holding: HashMap<usize, usize>,
     releases: u64,
+    /// Whether bodies wait for grants ([`TestServer::limit_rate`]).
+    rate_limited: bool,
+    /// The connections whose body waits for a grant, in the order accepted,
+    /// with the bytes it has left to send.
+    unsent: BTreeMap<usize, u64>,
+    /// The bytes each of them may send now.
+    allowance: HashMap<usize, u64>,
+    /// Bytes of bodies sent, every answer together, counted before they
+    /// are written.
+    body_bytes: u64,
+    /// What happened on each connection, in order.
+    events: Vec<Event>,
 }
 
 impl TestServer {
@@ -292,8 +323,126 @@ impl TestServer {
     pub fn connections(&self) -> usize {
         self.shared.lock().connections
     }
+
+    /// From now on, the body of each answer is sent only as
+    /// [`TestServer::grant`] allows, as on a link whose rate the test sets:
+    /// the headers go at once, then the body waits. Faults that write their
+    /// own body are not limited.
+    pub fn limit_rate(&self) {
+        self.shared.lock().rate_limited = true;
+    }
+
+    /// Lets each body that waits send up to `each` more bytes, and all of
+    /// them together at most `link`, shared equally in the order the
+    /// connections were accepted. Returns the bytes they will send: what is
+    /// granted beyond the end of a body is lost.
+    pub fn grant(&self, each: u64, link: Option<u64>) -> u64 {
+        let mut state = self.shared.lock();
+        let waiting: Vec<(usize, u64)> = state.unsent.iter().map(|(c, left)| (*c, *left)).collect();
+        let count = waiting.len() as u64;
+        let mut total = 0;
+        for (i, (connection, left)) in waiting.into_iter().enumerate() {
+            let share = match link {
+                Some(link) if count > 0 => {
+                    let extra = u64::from((i as u64) < link % count);
+                    each.min(link / count + extra)
+                }
+                _ => each,
+            };
+            state.allowance.insert(connection, share);
+            total += share.min(left);
+        }
+        drop(state);
+        self.shared.granted.notify_all();
+        total
+    }
+
+    /// The bodies that wait for a grant.
+    pub fn waiting(&self) -> usize {
+        self.shared.lock().unsent.len()
+    }
+
+    /// The bytes of bodies sent so far, every answer together, counted
+    /// before they are written: a client never holds bytes the count does
+    /// not have yet.
+    pub fn body_bytes(&self) -> u64 {
+        self.shared.lock().body_bytes
+    }
+
+    /// What the server knows, as text for the failure of a test that hangs:
+    /// its counts, each open connection with the last thing that happened on
+    /// it, the longest times in which nothing happened, and the last events.
+    /// The times are those of this call minus those of the events.
+    pub fn describe(&self) -> String {
+        let now = Instant::now();
+        let state = self.shared.lock();
+        let ago = |at: Instant| {
+            format!(
+                "{:.3} s ago",
+                now.saturating_duration_since(at).as_secs_f64()
+            )
+        };
+        let show = |event: &Event| {
+            format!(
+                "    {}: connection {}: {}\n",
+                ago(event.at),
+                event.connection,
+                event.what
+            )
+        };
+        let mut text = format!(
+            "the test server at {}: {} requests on {} connections, {} bytes of bodies; {} \
+             bodies wait for a grant, {} requests are held\n  open connections:\n",
+            self.addr,
+            state.seen.len(),
+            state.connections,
+            state.body_bytes,
+            state.unsent.len(),
+            state.holding.values().sum::<usize>(),
+        );
+        let mut open: Vec<usize> = state.sockets.keys().copied().collect();
+        open.sort_unstable();
+        for index in open {
+            if let Some(last) = state.events.iter().rev().find(|e| e.connection == index) {
+                text.push_str(&show(last));
+            }
+        }
+        let mut gaps: Vec<(Duration, &Event, &Event)> = state
+            .events
+            .windows(2)
+            .map(|pair| {
+                let gap = pair[1].at.saturating_duration_since(pair[0].at);
+                (gap, &pair[0], &pair[1])
+            })
+            .collect();
+        gaps.sort_by_key(|(gap, _, _)| std::cmp::Reverse(*gap));
+        text.push_str("  the longest times without an event:\n");
+        for (gap, before, after) in gaps.iter().take(12) {
+            text.push_str(&format!("   {:.3} s between\n", gap.as_secs_f64()));
+            text.push_str(&show(before));
+            text.push_str(&show(after));
+        }
+        text.push_str("  the last events:\n");
+        let skipped = state.events.len().saturating_sub(24);
+        for event in &state.events[skipped..] {
+            text.push_str(&show(event));
+        }
+        text
+    }
 }
 
+/// How long a stopping server waits for its connections to end before it
+/// fails the test.
+const STOP_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Stops the server: its connections are shut down and their threads
+/// joined. A thread blocked reading a connection that its client keeps open
+/// is woken by the shutdown on Linux and macOS, but not on Windows, where it
+/// waits until the client closes the connection, or for the 120 s after
+/// which the system drops a half-closed connection. A test must therefore
+/// close its clients, or drop them, before its servers; one that does not
+/// fails here after 10 s, naming the server and the connections still open,
+/// instead of hanging.
 impl Drop for TestServer {
     fn drop(&mut self) {
         self.shared.stopping.store(true, Ordering::SeqCst);
@@ -310,11 +459,30 @@ impl Drop for TestServer {
             )
         };
         self.shared.held.notify_all();
+        self.shared.granted.notify_all();
         for socket in sockets.values().flatten() {
             let _ = socket.shutdown(Shutdown::Both);
         }
-        for handler in handlers {
-            let _ = handler.join();
+        let deadline = Instant::now() + STOP_TIMEOUT;
+        let mut stuck = Vec::new();
+        for (index, handler) in handlers {
+            while !handler.is_finished() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(1));
+            }
+            if handler.is_finished() {
+                let _ = handler.join();
+            } else {
+                stuck.push(index);
+            }
+        }
+        if !stuck.is_empty() && !thread::panicking() {
+            panic!(
+                "the test server at {} could not stop within {} s: its connections {stuck:?} \
+                 are still open, their client keeping them; close or drop every client of a \
+                 server before the server",
+                self.addr,
+                STOP_TIMEOUT.as_secs()
+            );
         }
     }
 }
@@ -334,8 +502,25 @@ impl Shared {
         own.or_else(|| state.any_faults.pop_front())
     }
 
-    fn record(&self, seen: Seen) {
+    fn record(&self, seen: Seen, fault: Option<&Fault>) {
+        let what = match fault {
+            Some(fault) => format!("{} {}, to meet {fault:?}", seen.method, seen.target),
+            None => format!("{} {}", seen.method, seen.target),
+        };
+        self.event(seen.connection, what);
         self.lock().seen.push(seen);
+    }
+
+    fn event(&self, connection: usize, what: impl Into<String>) {
+        let what = what.into();
+        let mut state = self.lock();
+        // Under the lock, so that the events are in the order of their times.
+        let at = Instant::now();
+        state.events.push(Event {
+            at,
+            connection,
+            what,
+        });
     }
 
     fn object(&self, path: &str) -> Option<Arc<Vec<u8>>> {
@@ -354,6 +539,57 @@ impl Shared {
         }
         file.push(relative);
         fs::read(file).ok().map(Arc::new)
+    }
+
+    /// Sends `body` as grants allow, then returns.
+    fn write_granted(&self, index: usize, stream: &mut impl Write, body: &[u8]) -> io::Result<()> {
+        self.lock().unsent.insert(index, body.len() as u64);
+        let mut sent = 0;
+        let written = loop {
+            if sent == body.len() {
+                break Ok(());
+            }
+            let allowed = {
+                let mut state = self.lock();
+                loop {
+                    if self.stopping() {
+                        break None;
+                    }
+                    if let Some(allowance) = state.allowance.remove(&index)
+                        && allowance > 0
+                    {
+                        break Some(allowance.min((body.len() - sent) as u64) as usize);
+                    }
+                    state = self
+                        .granted
+                        .wait(state)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+            };
+            let Some(allowed) = allowed else {
+                break Err(io::Error::from(io::ErrorKind::Interrupted));
+            };
+            {
+                // Together and before the write: a client that has the bytes
+                // may grant more at once, which counts what is left.
+                let mut state = self.lock();
+                state.body_bytes += allowed as u64;
+                if let Some(left) = state.unsent.get_mut(&index) {
+                    *left -= allowed as u64;
+                }
+            }
+            if let Err(error) = stream
+                .write_all(&body[sent..sent + allowed])
+                .and_then(|()| stream.flush())
+            {
+                break Err(error);
+            }
+            sent += allowed;
+        };
+        let mut state = self.lock();
+        state.unsent.remove(&index);
+        state.allowance.remove(&index);
+        written
     }
 
     /// Waits until `count` requests are held, then releases them all.
@@ -389,6 +625,11 @@ fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>, mode: &Mode) {
         let mut state = shared.lock();
         let index = state.connections;
         state.connections += 1;
+        state.events.push(Event {
+            at: Instant::now(),
+            connection: index,
+            what: "accepted".to_string(),
+        });
         if let Ok(clone) = stream.try_clone() {
             state.sockets.insert(index, vec![clone]);
         }
@@ -397,7 +638,7 @@ fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>, mode: &Mode) {
             let mode = mode.clone();
             thread::spawn(move || handle(&shared, index, stream, &mode))
         };
-        state.handlers.push(handler);
+        state.handlers.push((index, handler));
     }
 }
 
@@ -441,6 +682,7 @@ struct Unregister<'a> {
 impl Drop for Unregister<'_> {
     fn drop(&mut self) {
         self.shared.lock().sockets.remove(&self.index);
+        self.shared.event(self.index, "closed");
     }
 }
 
@@ -506,12 +748,15 @@ fn serve(
         let path = target.split('?').next().unwrap_or_default().to_string();
         let fault = shared.next_fault(&path);
         if fault == Some(Fault::Reset) {
-            shared.record(Seen {
-                connection: index,
-                method,
-                target,
-                headers: Vec::new(),
-            });
+            shared.record(
+                Seen {
+                    connection: index,
+                    method,
+                    target,
+                    headers: Vec::new(),
+                },
+                fault.as_ref(),
+            );
             return;
         }
         let Some(headers) = read_headers(&mut stream) else {
@@ -519,25 +764,30 @@ fn serve(
         };
         let client_closes =
             header(&headers, "connection").is_some_and(|value| value.eq_ignore_ascii_case("close"));
-        shared.record(Seen {
-            connection: index,
-            method: method.clone(),
-            target: target.clone(),
-            headers: headers.clone(),
-        });
+        shared.record(
+            Seen {
+                connection: index,
+                method: method.clone(),
+                target: target.clone(),
+                headers: headers.clone(),
+            },
+            fault.as_ref(),
+        );
         if method == "CONNECT" && !https {
             drop(stream);
             tunnel(shared, index, raw, &target, fault);
             return;
         }
         let keep_open = if method == "GET" || method == "PUT" {
-            answer(shared, &mut stream, wire, &path, &headers, fault)
+            answer(shared, index, &mut stream, wire, &path, &headers, fault)
         } else {
             write_head(&mut stream, 405, &[], Some(0)).is_ok()
         };
         if !keep_open || client_closes {
+            shared.event(index, "over, to be closed by the server");
             return;
         }
+        shared.event(index, "answered");
     }
 }
 
@@ -545,6 +795,7 @@ fn serve(
 /// the EC2 metadata service is asked for a token. Returns whether the connection stays open.
 fn answer(
     shared: &Shared,
+    index: usize,
     stream: &mut (impl Read + Write),
     wire: &Mutex<Option<Duration>>,
     path: &str,
@@ -654,6 +905,41 @@ fn answer(
         return false;
     }
     let cut = |bytes: usize| &body[..bytes.min(body.len())];
+    // The bytes of the body that a write below sends, when it succeeds.
+    let body_sent = match &fault {
+        Some(Fault::StallBody(bytes) | Fault::Truncate(bytes)) => cut(*bytes).len(),
+        Some(Fault::Unframed(bytes) | Fault::Chunked(bytes)) => {
+            cut(bytes.unwrap_or(body.len())).len()
+        }
+        Some(Fault::Endless | Fault::ContentLength(_)) => 0,
+        _ => body.len(),
+    };
+    // Faults that write a body of their own are not limited in rate.
+    let own_body = matches!(
+        fault,
+        Some(
+            Fault::TrickleBody(_)
+                | Fault::StallBody(_)
+                | Fault::Truncate(_)
+                | Fault::Unframed(_)
+                | Fault::Chunked(_)
+                | Fault::EndlessTrailers { .. }
+                | Fault::TrickleFraming(_)
+                | Fault::Endless
+                | Fault::ContentLength(_)
+        )
+    );
+    let granted = {
+        let mut state = shared.lock();
+        let granted = state.rate_limited && !own_body;
+        // Counted before the bytes are written, so that a client never has
+        // them before the count does; a write that fails still counts. A
+        // body sent as grants allow counts as it goes.
+        if !granted {
+            state.body_bytes += body_sent as u64;
+        }
+        granted
+    };
     let written = match &fault {
         Some(Fault::TrickleBody(every)) => write_trickle(stream, body, *every),
         Some(Fault::StallBody(bytes) | Fault::Truncate(bytes)) => stream.write_all(cut(*bytes)),
@@ -689,6 +975,8 @@ fn answer(
             }
             written
         }
+        // Counted as it goes.
+        _ if granted => return shared.write_granted(index, stream, body).is_ok(),
         _ => stream.write_all(body),
     };
     let written = written.and_then(|()| stream.flush());

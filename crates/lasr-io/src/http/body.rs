@@ -4,6 +4,7 @@
 
 use std::io::{self, Read};
 
+use super::Observer;
 use super::meter::{Call, Limits, Tripped};
 use crate::error::Failure;
 
@@ -11,16 +12,21 @@ use crate::error::Failure;
 /// a longer body grows the buffer as it arrives.
 const MAX_RESERVED: u64 = 64 << 20;
 
-/// The body reader of a call, which tells the meter what it delivers.
+/// The body reader of a call, which tells the meter and the observer what
+/// it delivers, as it arrives.
 struct Delivering<'a, R> {
     reader: R,
     call: &'a Call,
+    observer: &'a dyn Observer,
 }
 
 impl<R: Read> Read for Delivering<'_, R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let read = self.reader.read(buf)?;
         self.call.delivered(read as u64);
+        if read > 0 {
+            self.observer.received(read as u64);
+        }
         Ok(read)
     }
 }
@@ -30,6 +36,7 @@ impl<R: Read> Read for Delivering<'_, R> {
 pub(crate) fn read(
     call: &Call,
     limits: &Limits,
+    observer: &dyn Observer,
     body: ureq::Body,
     limit: Option<u64>,
     expected: u64,
@@ -39,6 +46,7 @@ pub(crate) fn read(
     let mut reader = Delivering {
         reader: body.into_reader(),
         call,
+        observer,
     };
     let read = match limit {
         Some(limit) => (&mut reader).take(limit).read_to_end(&mut bytes),
@@ -60,12 +68,13 @@ pub(crate) fn read(
 pub(crate) fn drain(
     call: &Call,
     limits: &Limits,
+    observer: &dyn Observer,
     body: ureq::Body,
     content_length: Option<u64>,
     limit: u64,
 ) {
     if content_length.is_some_and(|length| length <= limit) {
-        let _ = read(call, limits, body, Some(limit), 0);
+        let _ = read(call, limits, observer, body, Some(limit), 0);
     }
 }
 

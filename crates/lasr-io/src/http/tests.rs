@@ -1,6 +1,9 @@
 //! Unit tests of the client: what the public API cannot reach, the options
 //! of P1-6 and the clock of the minimum rate.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
+use std::thread;
 use std::time::Duration;
 
 use super::test_server::{Fault, TestServer};
@@ -75,7 +78,10 @@ fn settings_reach_the_agent() {
         connect_timeout: Duration::from_secs(2),
         read_timeout: Duration::from_secs(3),
         headers_timeout: Duration::from_secs(4),
-        idle_connections: 5,
+        scheduler: crate::settings::SchedulerSettings {
+            ceiling: 5,
+            ..Default::default()
+        },
         ..HttpSettings::default()
     };
     let client = HttpClient::new(&settings, &Environment::default()).unwrap();
@@ -210,4 +216,99 @@ fn proxy_refusals_are_final_and_its_failures_transient() {
         assert_eq!(found, failure, "{reason}");
         assert!(text.contains(cause), "{reason}: {text}");
     }
+}
+
+/// Counts what a call tells its observer.
+#[derive(Default)]
+struct Seen {
+    sent: AtomicU64,
+    received: AtomicU64,
+    reads: AtomicU64,
+}
+
+impl Observer for Seen {
+    fn sent(&self) {
+        self.sent.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn received(&self, bytes: u64) {
+        self.received.fetch_add(bytes, Ordering::SeqCst);
+        self.reads.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// The observer learns of every request sent, a redirect followed
+/// included, and of every byte of every body read, the redirect's page
+/// included, as the reads return.
+#[test]
+fn the_observer_sees_each_request_and_each_byte() {
+    let server = TestServer::start();
+    let bytes: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+    server.put("/moved", bytes.clone());
+    server.faults("/object", [Fault::Redirect(302, "/moved".into())]);
+    let client = client(&[]);
+    let url = Url::parse(&server.url("/object")).unwrap();
+    let seen = Seen::default();
+    let answer = client
+        .get_observed(&url, None, &RequestOptions::default(), &seen)
+        .unwrap();
+    assert_eq!(answer.bytes, bytes);
+    assert_eq!(seen.sent.load(Ordering::SeqCst), 2);
+    assert_eq!(seen.received.load(Ordering::SeqCst), 200_000);
+    // The body came in more than one read: the bytes were told as they
+    // arrived, not once at the end.
+    assert!(seen.reads.load(Ordering::SeqCst) > 1);
+
+    // A failed request is a request sent; an error page is bytes received.
+    server.put("/page", b"x".to_vec());
+    server.faults("/page", [Fault::Status(503)]);
+    let url = Url::parse(&server.url("/page")).unwrap();
+    let seen = Seen::default();
+    let error = client
+        .get_observed(&url, Some(0..1), &RequestOptions::default(), &seen)
+        .unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::Throttled));
+    assert_eq!(seen.sent.load(Ordering::SeqCst), 1);
+}
+
+/// Shutting the client down interrupts a request blocked on a read at once,
+/// with timeouts of an hour that would otherwise hold it, and fails the
+/// requests made after it without reaching the server.
+#[test]
+fn shutdown_interrupts_a_request_in_flight() {
+    let server = TestServer::start();
+    server.put("/tile.laz", vec![7; 100]);
+    server.faults("/tile.laz", [Fault::Stall]);
+    let hour = Duration::from_secs(3600);
+    let settings = HttpSettings {
+        read_timeout: hour,
+        headers_timeout: hour,
+        ..HttpSettings::default()
+    };
+    let client = Arc::new(HttpClient::new(&settings, &Environment::default()).unwrap());
+    let url = Url::parse(&server.url("/tile.laz")).unwrap();
+    let (sender, receiver) = mpsc::channel();
+    {
+        let client = Arc::clone(&client);
+        let url = url.clone();
+        thread::spawn(move || {
+            let _ = sender.send(client.get(&url, Some(0..10)));
+        });
+    }
+    // The request reached the server, which holds it.
+    while server.seen().is_empty() {
+        thread::yield_now();
+    }
+    client.shutdown();
+    let error = receiver
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the request did not end within a minute of the shutdown")
+        .unwrap_err();
+    assert!(
+        error.failure().is_some_and(Failure::is_transient),
+        "{error}"
+    );
+    let before = server.seen().len();
+    assert!(client.get(&url, Some(0..10)).is_err());
+    assert_eq!(server.seen().len(), before);
 }

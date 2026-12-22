@@ -1,15 +1,17 @@
 //! Settings of remote access, with the defaults of the specification
-//! (IO-7, IO-8 and D33; OQ-6: a default that the specification gives as a
+//! (IO-6 to IO-10 and D33; OQ-6: a default that the specification gives as a
 //! number is a setting).
 
 use std::time::Duration;
 
-/// Settings of the HTTP client. They exist in every build, so that a
-/// configuration reads the same with and without the feature `remote`.
+/// Settings of remote access: the HTTP client, and the I/O scheduler that
+/// sends every remote request of a run through it. They exist in every
+/// build, so that a configuration reads the same with and without the
+/// feature `remote`.
 ///
-/// Together they bound every request in time (IO-8): name resolution and
-/// connection have their timeouts; then the headers of the answer must
-/// arrive within `headers_timeout`, no read may wait longer than
+/// Together the client's settings bound every request in time (IO-8): name
+/// resolution and connection have their timeouts; then the headers of the
+/// answer must arrive within `headers_timeout`, no read may wait longer than
 /// `read_timeout`, and the bytes that arrive from the network for the body
 /// must keep up `min_body_rate` over each `body_rate_window`, while what the
 /// answer sends beyond its body stays within `answer_overhead` and a quarter
@@ -49,11 +51,10 @@ pub struct HttpSettings {
     /// fewer than about 24 bytes and TLS records of fewer than about 88
     /// bytes cost more and are refused, which a larger value allows.
     pub answer_overhead: u64,
-    /// The idle connections kept open for reuse, per host and in all (IO-7).
-    /// Default 64, the ceiling of the requests in flight of IO-6: no more
-    /// connections than that are ever busy at once, so none is closed that
-    /// could be used again.
-    pub idle_connections: usize,
+    /// The I/O scheduler: the limit of requests in flight, retries and
+    /// merged ranges (IO-6, IO-9, IO-10). Its ceiling also sizes the pool of
+    /// idle connections (IO-7).
+    pub scheduler: SchedulerSettings,
 }
 
 impl Default for HttpSettings {
@@ -66,7 +67,151 @@ impl Default for HttpSettings {
             min_body_rate: 1024,
             body_rate_window: Duration::from_secs(60),
             answer_overhead: 1 << 20,
-            idle_connections: 64,
+            scheduler: SchedulerSettings::default(),
         }
+    }
+}
+
+impl HttpSettings {
+    /// The rate under which a body is cut (D33), in bytes per second: 0 when
+    /// none is, the rate or its window being 0.
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
+    pub(crate) fn cut_rate(&self) -> u64 {
+        if self.body_rate_window.is_zero() {
+            0
+        } else {
+            self.min_body_rate
+        }
+    }
+}
+
+/// Settings of the I/O scheduler, with the numbers of the specification as
+/// defaults (OQ-6): the adaptive limit of requests in flight (IO-6), the
+/// retries (IO-9) and the merging of ranges (IO-10).
+///
+/// The limit of IO-6 (D40) starts at `initial_limit`. It moves at the end of
+/// every `interval` in which requests waited for a place under it. It is
+/// capped so that each request keeps `rate_margin_percent` of
+/// [`HttpSettings::min_body_rate`], at the rate at which the interval
+/// received bytes. And it is raised on trial to `growth_percent` of itself,
+/// rounded up, at most `ceiling`: the raise is kept, and the next one made at
+/// once, when the bytes of the next such interval rose by
+/// `growth_threshold_percent` or more; else the limit steps back and waits
+/// for `probe_pause` such intervals. A throttling answer, a timeout or a lost
+/// connection halves it, at most once in an interval and to no less than 1,
+/// and it is not raised for `hold_after_halving`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SchedulerSettings {
+    /// The limit of requests in flight when a run starts (IO-6). Default 8.
+    /// It is at least 1 and at most `ceiling`.
+    pub initial_limit: usize,
+    /// The highest limit of requests in flight (IO-6). Default 64; a value
+    /// of 0 counts as 1. It is also the number of idle connections kept open
+    /// for reuse, per host and in all (IO-7): no more connections than that
+    /// are ever busy at once, so none is closed that could be used again.
+    pub ceiling: usize,
+    /// The interval over which the bytes received are measured, and in which
+    /// the limit is halved at most once (IO-6). Default 1 s. With zero
+    /// nothing is measured: the limit is never raised or capped, and each
+    /// throttling answer, timeout or lost connection halves it.
+    pub interval: Duration,
+    /// How much the bytes of an interval must rise over those of the
+    /// interval before a raise for the raise to be kept, in percent (IO-6).
+    /// Default 10.
+    pub growth_threshold_percent: u32,
+    /// What the limit becomes when it is raised, in percent of itself,
+    /// rounded up (IO-6). Default 150: `ceil(1.5 × limit)`. A value of 100 or
+    /// less never raises the limit.
+    pub growth_percent: u32,
+    /// How many intervals in which requests wait pass, after a raise that
+    /// brought nothing, before the next one (IO-6). Default 5.
+    pub probe_pause: u32,
+    /// The rate that the cap of the limit leaves each request on average, in
+    /// percent of [`HttpSettings::min_body_rate`], the rate under which a
+    /// body is cut (IO-6, D33). Default 200: twice that rate. Zero, or no
+    /// minimum rate, sets no cap.
+    pub rate_margin_percent: u32,
+    /// How long after a throttling answer, a timeout or a lost connection
+    /// the limit is not raised (IO-6). Default 5 s.
+    pub hold_after_halving: Duration,
+    /// The most retries of a request whose failure is transient (IO-9).
+    /// Default 5: six attempts in all.
+    pub retries: u32,
+    /// The wait before the first retry, before jitter (IO-9). Retry `k`,
+    /// counted from 0, waits this times `2^k` times a factor drawn
+    /// uniformly in [0.5, 1.5]. Default 200 ms.
+    pub backoff: Duration,
+    /// The longest wait before a retry (IO-9). Default 20 s.
+    pub max_backoff: Duration,
+    /// The largest gap, in bytes, between ranges of one object that are
+    /// merged into one request (IO-10). Default 64 KiB.
+    pub merge_gap: u64,
+    /// The largest request, in bytes, that merged ranges make (IO-10).
+    /// Default 8 MiB. A single range larger than this is asked for alone.
+    pub merge_max: u64,
+    /// The bytes of point data received that the scheduler holds for
+    /// readers that have not taken them from their batch, past which no
+    /// request of point data starts (IO-14): requests in flight are not
+    /// stopped, and their known sizes count, those of ranges, and of whole
+    /// objects whose length an earlier answer gave. The first read of a
+    /// whole object, an EPT tile, counts only once it is received: such
+    /// reads can pass this by the bytes of the requests in flight. Default 512 MiB, the limit of
+    /// IO-14. A batch that holds nothing and has nothing in flight may
+    /// still start one request, so that no reader waits for ever; metadata
+    /// is never held back. The cache of read units of P2a-4 counts bytes
+    /// until they are decoded.
+    pub max_held_bytes: u64,
+}
+
+impl Default for SchedulerSettings {
+    fn default() -> Self {
+        Self {
+            initial_limit: 8,
+            ceiling: 64,
+            interval: Duration::from_secs(1),
+            growth_threshold_percent: 10,
+            growth_percent: 150,
+            probe_pause: 5,
+            rate_margin_percent: 200,
+            hold_after_halving: Duration::from_secs(5),
+            retries: 5,
+            backoff: Duration::from_millis(200),
+            max_backoff: Duration::from_secs(20),
+            merge_gap: 64 << 10,
+            merge_max: 8 << 20,
+            max_held_bytes: 512 << 20,
+        }
+    }
+}
+
+impl SchedulerSettings {
+    /// The ceiling, at least 1.
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
+    pub(crate) fn ceiling(&self) -> usize {
+        self.ceiling.max(1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No body is cut without a minimum rate or without a window to measure
+    /// it over (D33), so nothing is to be capped for it (IO-6).
+    #[test]
+    fn without_a_rate_or_a_window_no_body_is_cut() {
+        let defaults = HttpSettings::default();
+        assert_eq!(defaults.cut_rate(), 1024);
+        let no_window = HttpSettings {
+            body_rate_window: Duration::ZERO,
+            ..defaults.clone()
+        };
+        assert_eq!(no_window.cut_rate(), 0);
+        let no_rate = HttpSettings {
+            min_body_rate: 0,
+            ..defaults
+        };
+        assert_eq!(no_rate.cut_rate(), 0);
     }
 }
