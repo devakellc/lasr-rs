@@ -277,6 +277,14 @@ holds, for the file `tests/data/<path>`:
   `offset + scale × stored` as `f64` (GPS time, float extra bytes, and
   64-bit integers too large for an `f64` to hold exactly). The six flags
   are attributes, 0 or 1;
+- `header`: the fields of the public header block as `pdal info
+  --metadata` reports them (file source ID, global encoding, GUID as PDAL
+  prints it, its 16 bytes in file order grouped 4, 2, 2, 2 and 6, version,
+  point format, record length, header size, offset to the point data,
+  creation date, scales, offsets, the bounds the header declares with 15
+  significant digits, system identifier and generating software); PDAL
+  gives no global encoding for LAS 1.0 and 1.1, and the point format of a
+  copy is left out;
 - `copy`, when PDAL read a copy of the file made the way the specification
   reads it: formats 4, 5, 9 and 10 relabelled 1, 3, 6 and 8 (DM-4), which
   PDAL refuses; `defects/vlr_count_too_large.las` with the 1 record it holds

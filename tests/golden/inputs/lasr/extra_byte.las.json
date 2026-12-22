@@ -1,6 +1,38 @@
 {
   "source": "lasr/extra_byte.las",
   "count": 62,
+  "header": {
+    "bounds": [
+      286299.189,
+      580699.582,
+      20.124,
+      286318.741,
+      580701.586,
+      41.419
+    ],
+    "creation_day": 301,
+    "creation_year": 2016,
+    "file_source_id": 0,
+    "generating_software": "las2las (version 201011)",
+    "global_encoding": 0,
+    "guid": "00000000-0000-0000-0000-000000000000",
+    "header_size": 227,
+    "offset": [
+      286553,
+      578790,
+      39
+    ],
+    "offset_to_point_data": 1117,
+    "point_format": 1,
+    "point_record_length": 32,
+    "scale": [
+      0.001,
+      0.001,
+      0.001
+    ],
+    "system_identifier": "LAStools (c) by rapidlasso GmbH",
+    "version": "1.2"
+  },
   "bounds": [
     286299.189,
     580699.582,

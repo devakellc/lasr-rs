@@ -26,6 +26,13 @@ order. `kind` says what the values are:
 
 The six flags are attributes, 0 or 1, under their names of DM-2.
 
+`header` holds the fields of the public header block as `pdal info
+--metadata` reports them: file source ID, global encoding, GUID (PDAL's
+`project_id`), version, point format, record length, header size, offset to
+the point data, creation date, scales, offsets, the bounds the header
+declares, system identifier and generating software. For a copy, the fields
+the copy changed are left out.
+
 PDAL reads the extra-bytes descriptors of LAS 1.4 files only, scaled as DM-3
 says. For an older file it reads the typed attributes the descriptors
 describe when told their types (its option `extra_dims`), as stored
@@ -261,6 +268,34 @@ def pdal_points(path: Path, tmp: Path, dims: dict):
     return columns, None
 
 
+def pdal_header(path: Path, changed: tuple) -> dict:
+    """The fields of the header PDAL reports, without those in `changed`."""
+    run = subprocess.run(["pdal", "info", "--metadata", str(path)],
+                         capture_output=True, text=True, check=True)
+    m = json.loads(run.stdout)["metadata"]
+    names = {
+        "file_source_id": "filesource_id",
+        "global_encoding": "global_encoding",
+        "guid": "project_id",
+        "point_format": "dataformat_id",
+        "point_record_length": "point_length",
+        "header_size": "header_size",
+        "offset_to_point_data": "dataoffset",
+        "creation_day": "creation_doy",
+        "creation_year": "creation_year",
+        "system_identifier": "system_id",
+        "generating_software": "software_id",
+    }
+    # PDAL leaves out the fields that a version lacks (the global encoding
+    # of LAS 1.0 and 1.1).
+    header = {k: m[v] for k, v in names.items() if v in m}
+    header["version"] = f"{m['major_version']}.{m['minor_version']}"
+    header["scale"] = [m["scale_x"], m["scale_y"], m["scale_z"]]
+    header["offset"] = [m["offset_x"], m["offset_y"], m["offset_z"]]
+    header["bounds"] = [m["minx"], m["miny"], m["minz"], m["maxx"], m["maxy"], m["maxz"]]
+    return {k: v for k, v in sorted(header.items()) if k not in changed}
+
+
 def entry(relative: str, tmp: Path) -> dict:
     path = DATA / relative
     data = path.read_bytes()
@@ -268,7 +303,9 @@ def entry(relative: str, tmp: Path) -> dict:
     h = header(data)
     fmt = h["point_format"]
     change = None
+    changed = ()
     if fmt in RELABEL:
+        changed = ("point_format",)
         result["copy"] = (f"the point format byte says {RELABEL[fmt]}: format {fmt} "
                           f"read as {RELABEL[fmt]}, its wave packet dropped (DM-4)")
         change = relabel
@@ -285,6 +322,7 @@ def entry(relative: str, tmp: Path) -> dict:
         return result
     count = len(columns["X"])
     result["count"] = count
+    result["header"] = pdal_header(path, changed)
     extended = fmt >= 6
     attributes = {}
     xyz = []

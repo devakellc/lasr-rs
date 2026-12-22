@@ -1,6 +1,38 @@
 {
   "source": "lasr/extra_byte_datatype0.las",
   "count": 10,
+  "header": {
+    "bounds": [
+      0,
+      0,
+      0,
+      9,
+      9,
+      0.9
+    ],
+    "creation_day": 0,
+    "creation_year": 0,
+    "file_source_id": 0,
+    "generating_software": "make_las.py",
+    "global_encoding": 0,
+    "guid": "00000000-0000-0000-0000-000000000000",
+    "header_size": 227,
+    "offset": [
+      0,
+      0,
+      0
+    ],
+    "offset_to_point_data": 665,
+    "point_format": 0,
+    "point_record_length": 28,
+    "scale": [
+      0.01,
+      0.01,
+      0.01
+    ],
+    "system_identifier": "REPRO #320",
+    "version": "1.2"
+  },
   "bounds": [
     0.0,
     0.0,

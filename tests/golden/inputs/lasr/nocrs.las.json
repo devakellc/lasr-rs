@@ -1,6 +1,37 @@
 {
   "source": "lasr/nocrs.las",
   "count": 30,
+  "header": {
+    "bounds": [
+      339002.889,
+      5248000.001,
+      973.145,
+      339015.116,
+      5248001.244,
+      978.345
+    ],
+    "creation_day": 343,
+    "creation_year": 2011,
+    "file_source_id": 0,
+    "generating_software": "las2las (version 221128)",
+    "guid": "00000000-0000-0000-0000-000000000000",
+    "header_size": 227,
+    "offset": [
+      600000,
+      6500000,
+      0
+    ],
+    "offset_to_point_data": 311,
+    "point_format": 1,
+    "point_record_length": 28,
+    "scale": [
+      0.001,
+      0.001,
+      0.001
+    ],
+    "system_identifier": "LAStools (c) by rapidlasso GmbH",
+    "version": "1.0"
+  },
   "bounds": [
     339002.88899999997,
     5248000.001,
