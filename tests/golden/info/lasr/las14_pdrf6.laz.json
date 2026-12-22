@@ -1,0 +1,116 @@
+{
+  "catalog": {
+    "bounds": [
+      487805.976,
+      5313781.176,
+      680.724,
+      487842.961,
+      5313818.661,
+      697.797
+    ],
+    "crs": {
+      "horizontal_epsg": null,
+      "linear_unit": null,
+      "vertical_epsg": null,
+      "wkt": "COMPD_CS[\"Projected\", PROJCS[\"UTM_10N\", GEOGCS [ \"WGS84\", DATUM [ \"WGS84\", SPHEROID [\"WGS 84\", 6378137.000, 298.257223563 ], TOWGS84 [ 0.000, 0.000, 0.000, 0.0000000000, 0.0000000000, 0.0000000000, 0.0000000000 ] ], PRIMEM [ \"Greenwich\", 0.000000 ], UNIT [ \"metres\", 1.00000000] ], PROJECTION[\"Transverse_Mercator\"], PARAMETER[\"Latitude_of_Origin\",0.0000000000], PARAMETER[\"Central_Meridian\",-123.0000000000], PARAMETER[\"Scale_Factor\",0.9996000000], PARAMETER[\"False_Easting\",500000.000], PARAMETER[\"False_Northing\",0.000], UNIT [ \"metres\", 1.00000000]] ], VERT_CS[\"NAVD88 (Geoid03) ContUS\", VERT_DATUM[\"./Resources/CoordSysData/navd88_geo03_contus.bin\", 1 ], UNIT [ \"metres\", 1.00000000] ] ]"
+    },
+    "point_count": 135,
+    "sources": 1
+  },
+  "sources": [
+    {
+      "bounds": [
+        487805.976,
+        5313781.176,
+        680.724,
+        487842.961,
+        5313818.661,
+        697.797
+      ],
+      "crs": {
+        "horizontal_epsg": null,
+        "linear_unit": null,
+        "vertical_epsg": null,
+        "wkt": "COMPD_CS[\"Projected\", PROJCS[\"UTM_10N\", GEOGCS [ \"WGS84\", DATUM [ \"WGS84\", SPHEROID [\"WGS 84\", 6378137.000, 298.257223563 ], TOWGS84 [ 0.000, 0.000, 0.000, 0.0000000000, 0.0000000000, 0.0000000000, 0.0000000000 ] ], PRIMEM [ \"Greenwich\", 0.000000 ], UNIT [ \"metres\", 1.00000000] ], PROJECTION[\"Transverse_Mercator\"], PARAMETER[\"Latitude_of_Origin\",0.0000000000], PARAMETER[\"Central_Meridian\",-123.0000000000], PARAMETER[\"Scale_Factor\",0.9996000000], PARAMETER[\"False_Easting\",500000.000], PARAMETER[\"False_Northing\",0.000], UNIT [ \"metres\", 1.00000000]] ], VERT_CS[\"NAVD88 (Geoid03) ContUS\", VERT_DATUM[\"./Resources/CoordSysData/navd88_geo03_contus.bin\", 1 ], UNIT [ \"metres\", 1.00000000] ] ]"
+      },
+      "index": "none",
+      "kind": "laz",
+      "location": "lasr/las14_pdrf6.laz",
+      "offset": [
+        487968.9,
+        5313450.5,
+        0.0
+      ],
+      "point_count": 135,
+      "point_format": 6,
+      "records": [
+        {
+          "description": "MissionInfo",
+          "length": 22,
+          "record_id": 1002,
+          "user_id": "LeicaGeo"
+        },
+        {
+          "description": "UserInputs",
+          "length": 54,
+          "record_id": 1003,
+          "user_id": "LeicaGeo"
+        },
+        {
+          "description": "IbrcInfo",
+          "length": 1536,
+          "record_id": 1005,
+          "user_id": "LeicaGeo"
+        },
+        {
+          "description": "PulseWidthTable",
+          "length": 32,
+          "record_id": 2001,
+          "user_id": "LeicaGeo"
+        },
+        {
+          "description": "IntScaleAndOffset",
+          "length": 64,
+          "record_id": 1008,
+          "user_id": "LeicaGeo"
+        },
+        {
+          "description": "Number of bits for the intensity",
+          "length": 1,
+          "record_id": 1009,
+          "user_id": "LeicaGeo"
+        },
+        {
+          "description": "Intensity Histogram",
+          "length": 20480,
+          "record_id": 1001,
+          "user_id": "LeicaGeo"
+        },
+        {
+          "description": "Corrected Intensity Histogram",
+          "length": 20480,
+          "record_id": 1101,
+          "user_id": "LeicaGeo"
+        },
+        {
+          "description": "WKT Information",
+          "length": 693,
+          "record_id": 2112,
+          "user_id": "LASF_Projection"
+        },
+        {
+          "description": "by laszip of LAStools (210117)",
+          "length": 40,
+          "record_id": 22204,
+          "user_id": "laszip encoded"
+        }
+      ],
+      "scale": [
+        0.001,
+        0.001,
+        0.001
+      ],
+      "version": "1.4"
+    }
+  ]
+}
