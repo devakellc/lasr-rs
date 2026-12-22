@@ -7,7 +7,10 @@
 //! so that the bytes of each interval are those the test chose.
 //!
 //! The tests wait for states, never for time: a state not reached within a
-//! minute fails the test instead of hanging the suite.
+//! minute fails the test instead of hanging the suite. The client's own
+//! bounds run on the wall clock (IO-8, D33): the tests whose requests wait
+//! at the server for the test turn them off, so that only the test's clock
+//! counts.
 
 use std::sync::mpsc;
 use std::thread;
@@ -67,8 +70,14 @@ struct Rig {
 }
 
 impl Rig {
+    /// With the client's bounds in time turned off: an hour for a read or
+    /// the headers, no minimum rate.
     fn new(settings: SchedulerSettings, jitter: Jitter) -> Self {
+        let hour = Duration::from_secs(3600);
         let http = HttpSettings {
+            read_timeout: hour,
+            headers_timeout: hour,
+            min_body_rate: 0,
             scheduler: settings,
             ..HttpSettings::default()
         };
@@ -375,12 +384,17 @@ fn retries_wait_as_io9_says() {
 #[test]
 fn every_kind_of_failure_through_the_retries() {
     let http = HttpSettings {
-        read_timeout: Duration::from_millis(300),
         scheduler: SchedulerSettings {
             backoff: Duration::ZERO,
             ..SchedulerSettings::default()
         },
         ..HttpSettings::default()
+    };
+    // A stall ends by the idle timeout, on the wall clock: a second, far
+    // longer than the answer of the retry takes even on a loaded machine.
+    let stalled = HttpSettings {
+        read_timeout: SECOND,
+        ..http.clone()
     };
     let transient = [
         (Fault::Status(429), Failure::Throttled, 4),
@@ -395,7 +409,12 @@ fn every_kind_of_failure_through_the_retries() {
         (Fault::Stall, Failure::Timeout, 4),
     ];
     for (fault, failure, limit) in transient {
-        let rig = Rig::with_http(&http, Jitter::fixed([1.0]));
+        let settings = if fault == Fault::Stall {
+            &stalled
+        } else {
+            &http
+        };
+        let rig = Rig::with_http(settings, Jitter::fixed([1.0]));
         rig.server.put("/x", pattern(100, 0));
         rig.server.faults("/x", [fault.clone()]);
         let read = rig.source("/x").read(0..10);

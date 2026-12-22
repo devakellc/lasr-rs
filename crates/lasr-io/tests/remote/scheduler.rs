@@ -321,14 +321,21 @@ fn a_missing_unit_fails_or_is_skipped_as_asked() {
     assert!(skipped[&4].to_string().contains("(6 attempts)"));
 
     // Without the option, the first unit that cannot be read fails the run;
-    // later reads fail as cancelled, without a request.
+    // later reads fail as cancelled, without a request. (Requests of the
+    // batch that were in flight when it was cancelled may still reach the
+    // server: what is checked is that the later read never does.)
     let strict = sources(quick());
     let error = read_tiles(&strict, &server, false).unwrap_err();
     assert!(error.is_not_found(), "{error}");
-    let before = server.seen().len();
-    let after = open(&strict, &server.url("/ept-data/0-0-0-0.laz")).read_all();
+    server.put("/ept-data/later.laz", pattern(10));
+    let after = open(&strict, &server.url("/ept-data/later.laz")).read_all();
     assert!(matches!(after, Err(Error::Cancelled { .. })), "{after:?}");
-    assert_eq!(server.seen().len(), before);
+    assert!(
+        server
+            .seen()
+            .iter()
+            .all(|seen| seen.path() != "/ept-data/later.laz")
+    );
 }
 
 /// The errors that the scheduler makes, after the retries and on

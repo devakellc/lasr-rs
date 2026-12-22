@@ -257,7 +257,7 @@ fn a_link_that_slows_after_the_limit_grew() {
 /// each, as a full link varies: the rules as specified do not let the run
 /// complete. Each interval of 1.1 times the rate grows over the one before
 /// by 22 %, so the limit grows by half every other second on a full link,
-/// to the ceiling within 9 s, and within 29 s of each halving, 5 s of hold
+/// to the ceiling within 10 s, and within 30 s of each halving, 5 s of hold
 /// included; the bodies then get 0.06 KiB/s and every one is cut at the
 /// end of its window, once a minute. Six such waves and every read has run
 /// out of retries: all 40 fail. A finding for the owner (OQ-36).
@@ -278,7 +278,7 @@ fn a_varying_link_slower_than_the_ceiling_times_the_minimum_rate() {
         report.limits[..10],
         [12, 18, 18, 27, 27, 41, 41, 62, 62, 64]
     );
-    // Cut at 60 s, held at 1, back at the ceiling 29 s later.
+    // Cut at 60 s, held at 1, back at the ceiling 30 s later.
     assert_eq!((report.limits[60], report.limits[89]), (1, 64));
     assert_eq!((report.done, report.failed), (0, 40));
     assert_eq!((report.cut, report.most_attempts), (240, 6));
@@ -302,4 +302,27 @@ fn a_varying_link_as_fast_as_the_ceiling_times_the_minimum_rate() {
     let report = run(&settings, &http, link, &sizes, 6 * 3600);
     assert_eq!(report.limits[9], 64);
     assert_eq!((report.done, report.failed, report.cut), (40, 0, 0));
+}
+
+/// The same at 16 KiB/s: reads small enough to complete between two waves
+/// do, the others run out of retries, 30 to 38 of 40 as they grow from
+/// 100 KiB to 2 MiB.
+#[test]
+fn a_varying_link_of_16_kib_per_second() {
+    let (settings, http) = defaults();
+    let link = steady(|t| {
+        16.0 * KIB
+            * if (t as u64).is_multiple_of(2) {
+                0.9
+            } else {
+                1.1
+            }
+    });
+    let mut failed = Vec::new();
+    for size in [100 << 10, 200 << 10, 400 << 10, 2 << 20] {
+        let report = run(&settings, &http, link, &vec![size; 40], 6 * 3600);
+        assert_eq!(report.done + report.failed, 40);
+        failed.push(report.failed);
+    }
+    assert_eq!(failed, [30, 34, 37, 38]);
 }
