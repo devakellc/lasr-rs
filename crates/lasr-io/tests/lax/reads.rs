@@ -310,8 +310,9 @@ fn an_indexed_read_gives_the_points_of_the_whole_file() {
 fn the_index_beside_a_file() {
     let dir = std::env::temp_dir().join(format!("lasr-rs-lax-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let las = dir.join("Example.las");
-    let lax = dir.join("Example.lax");
+    // The index has the name of its file, the last extension replaced.
+    let las = dir.join("a.tile.las");
+    let lax = dir.join("a.tile.lax");
     std::fs::write(&las, bytes("tests/data/lasr/Example.las")).unwrap();
     let file = open(&las);
     assert!(matches!(file.lax_index(), (None, None)));
@@ -347,10 +348,43 @@ fn the_index_beside_a_file() {
             )
         );
     }
-    // One that is there and cannot be read.
+    // One too long for the 30 points, of which nothing is read: it says so
+    // although its first bytes are those of the good one, and one byte
+    // fewer is read, what follows the cells being ignored.
+    std::fs::write(&lax, &good).unwrap();
+    let resize = |length: u64| {
+        let made = std::fs::File::options().write(true).open(&lax).unwrap();
+        made.set_len(length).unwrap();
+    };
+    let reason = || match file.lax_index() {
+        (None, Some(warning)) => match warning.kind {
+            WarningKind::IndexNotUsed { reason, .. } => reason,
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    };
+    resize(64 + 32 * 30);
+    assert!(matches!(file.lax_index(), (Some(_), None)));
+    resize(64 + 32 * 30 + 1);
+    assert_eq!(
+        reason(),
+        "it holds 1025 bytes, and an index of 30 points holds at most 1024"
+    );
+    // What is not a file: a directory, and a pipe, which would never end.
     std::fs::remove_file(&lax).unwrap();
     std::fs::create_dir(&lax).unwrap();
-    let (index, warning) = file.lax_index();
-    assert!(index.is_none() && warning.is_some());
+    assert_eq!(reason(), "it is not a regular file");
+    std::fs::remove_dir(&lax).unwrap();
+    #[cfg(unix)]
+    {
+        let made = std::process::Command::new("mkfifo").arg(&lax).status();
+        assert!(made.unwrap().success());
+        let (send, receive) = std::sync::mpsc::channel();
+        let las = las.clone();
+        std::thread::spawn(move || send.send(open(&las).lax_index().1.map(|w| w.to_string())));
+        let answer = receive.recv_timeout(std::time::Duration::from_secs(60));
+        let warning = answer.expect("the index beside the file hangs").unwrap();
+        assert!(warning.contains("it is not a regular file"), "{warning}");
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }

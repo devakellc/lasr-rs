@@ -52,6 +52,11 @@ impl Place {
         }
     }
 
+    /// Whether `other` is this cell or below it.
+    pub(super) fn covers(self, other: Self) -> bool {
+        self.level <= other.level && self.first <= other.first && other.first < self.end()
+    }
+
     /// The position after the last cell of the deepest level it covers.
     fn end(self) -> u32 {
         self.first + Self::width(self.level)
@@ -129,8 +134,8 @@ impl Quadtree {
         [low(0), low(1), high(2), high(3)]
     }
 
-    /// Calls `found` with the position in `places`, sorted and distinct, of
-    /// each cell the region touches, and its bounds.
+    /// Calls `found` with the position in `places`, sorted and none below
+    /// another, of each cell the region touches, and its bounds.
     pub(super) fn touched(
         &self,
         places: &[Place],
@@ -160,15 +165,11 @@ impl Quadtree {
         if !region.touches(open) {
             return;
         }
-        let (mut places, mut at) = (places, at);
+        // No cell of an index is below another.
         if *first == node {
-            found(at, open);
-            places = &places[1..];
-            at += 1;
+            return found(at, open);
         }
-        if places.is_empty() {
-            return;
-        }
+        let (mut places, mut at) = (places, at);
         for quadrant in 0..4 {
             let child = node.child(quadrant);
             let n = places.partition_point(|p| p.first < child.end());

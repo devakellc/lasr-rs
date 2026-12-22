@@ -12,35 +12,36 @@
 //! that holds points, the intervals of the records that lie in it. An
 //! interval may also hold records of other cells: LASlib joins those of a
 //! cell that are close, and joins again those of the cells of a query when
-//! at most [`THRESHOLD`] records separate them. What an index gives is
+//! fewer than [`THRESHOLD`] records lie between them. What an index gives is
 //! therefore a superset: whoever reads the records tests their position.
 //!
 //! # Where the port leaves its source
 //!
 //! For a region that lasR asks for and an index that lasR or LAStools wrote,
-//! the intervals are those of LASlib (`tests/golden/lax`). They differ, by
-//! more records or by none read from the index at all, where LASlib would
-//! lose points (V85 and V86 of the specification):
+//! the intervals are those of LASlib (`tests/golden/lax`). They differ where
+//! LASlib would lose points (V85 and V86 of the specification):
 //!
 //! - a region is closed: a cell whose west or south edge is the east or
 //!   north edge of the region is selected (LASlib leaves it out, and lasR
 //!   grows its regions by 1e-9 to get it);
 //! - a cell on the outer edge of the tree is taken to extend beyond it,
 //!   since LASlib puts there the points that lie beyond, those outside a
-//!   stale header box (V28), and then does not find them;
+//!   stale header box (V28) or outside a tree whose `f32` edges were rounded
+//!   inwards, and then does not find them;
 //! - records are ordered by 64-bit numbers, where LASlib orders by their
 //!   lower 32 bits and drops intervals beyond record 2^32;
-//! - a cell above another that is listed too is selected with it, where
-//!   LASlib selects one of the two;
 //! - an index that is malformed, or that does not fit its file
 //!   ([`LaxIndex::check`], [`LasFile::read_candidates`]), is not used.
+//!
+//! Every record LASlib selects is selected here, but for a box without width
+//! or height that lies on a cell line: LASlib gives the cell before the line,
+//! this module the one after it, where the points on the line are.
 
 mod quadtree;
 
 use std::fmt;
 use std::io::ErrorKind;
 use std::ops::Range;
-use std::path::PathBuf;
 
 use lasr_core::cloud::PointCloud;
 
@@ -52,8 +53,9 @@ use crate::location::Location;
 use crate::source::{ByteSource, LocalFile};
 use crate::warning::{Warning, WarningKind};
 
-/// The most records between two intervals of a query that are read as one
-/// (`LASinterval`, whose default no reader changes).
+/// Two intervals of a query are read as one when the first record of the
+/// second is at most this far from the last record of the first: 999 records
+/// between them (`LASinterval`, whose default no reader changes).
 pub const THRESHOLD: u64 = 1000;
 
 /// Why a `.lax` file cannot be used.
@@ -203,7 +205,8 @@ impl LaxIndex {
     ///
     /// Bytes that are not an index or end within it; a tree of more than 15
     /// levels, or whose edges are not finite or not in order; a cell that is
-    /// not of the tree, or listed twice; an interval that ends before it
+    /// not of the tree, listed twice, or listed with one above it, which
+    /// holds its points already; an interval that ends before it
     /// starts; a version or a kind of tree that no writer writes.
     pub fn parse(bytes: &[u8]) -> Result<Self, LaxFault> {
         let mut b = Bytes {
@@ -286,6 +289,13 @@ impl LaxIndex {
         if let Some(twice) = found.windows(2).find(|w| w[0].0 == w[1].0) {
             return fault(format!("it lists the cell {} twice", twice[0].1));
         }
+        // A cell sorts just before those below it.
+        if let Some(nested) = found.windows(2).find(|w| w[0].0.covers(w[1].0)) {
+            return fault(format!(
+                "it lists the cell {} and the cell {} above it",
+                nested[1].1, nested[0].1
+            ));
+        }
         Ok(Self {
             tree,
             places: found.iter().map(|c| c.0).collect(),
@@ -302,7 +312,8 @@ impl LaxIndex {
     /// the header changed since.
     ///
     /// Two files of the same number of points in the same box pass for each
-    /// other here; [`LasFile::read_candidates`] tells them apart.
+    /// other here; [`LasFile::read_candidates`] tells most of them apart. A
+    /// damage to the number of a cell can pass too.
     ///
     /// # Errors
     ///
@@ -366,20 +377,27 @@ impl LaxIndex {
     /// The records to read for a region, so that every point of the file
     /// that lies in it or on its edge is read (`LASindex::intersect_rectangle`
     /// and `intersect_circle`): the intervals of the cells it touches, joined
-    /// when at most [`THRESHOLD`] records separate them. Those of a single
-    /// cell are given as they are, joined only where they overlap.
+    /// when they are at most [`THRESHOLD`] apart. Those of a single cell are
+    /// given as they are, joined only where they overlap.
     pub fn candidates(&self, region: &Region) -> Candidates {
-        let mut members = Vec::new();
-        let mut bounds = Vec::new();
-        let mut intervals: Vec<Interval> = Vec::new();
+        let mut touched: Vec<(usize, Bounds)> = Vec::new();
         self.tree.touched(&self.places, region, &mut |cell, b| {
-            for &(first, last) in &self.intervals[self.cells[cell].intervals.clone()] {
-                members.push((first, bounds.len()));
-                members.push((last, bounds.len()));
+            if !self.cells[cell].intervals.is_empty() {
+                touched.push((cell, b));
+            }
+        });
+        let of = |cell: usize| &self.intervals[self.cells[cell].intervals.clone()];
+        let count = touched.iter().map(|t| of(t.0).len()).sum();
+        let mut intervals: Vec<Interval> = Vec::with_capacity(count);
+        let mut members = Vec::with_capacity(2 * count);
+        for (k, t) in touched.iter().enumerate() {
+            for &(first, last) in of(t.0) {
+                members.push((first, k));
+                members.push((last, k));
                 intervals.push((first, last));
             }
-            bounds.push(b);
-        });
+        }
+        let bounds: Vec<Bounds> = touched.into_iter().map(|t| t.1).collect();
         members.sort_unstable();
         intervals.sort_unstable();
         let threshold = if bounds.len() > 1 { THRESHOLD } else { 0 };
@@ -402,8 +420,9 @@ impl LaxIndex {
 impl LasFile {
     /// The index in the `.lax` file beside a local file, if there is one
     /// that can be used, and otherwise the warning that says why it is not:
-    /// it cannot be read, is malformed ([`LaxIndex::parse`]) or does not fit
-    /// this file ([`LaxIndex::check`]). A file without index gives neither,
+    /// it is not a regular file or cannot be read, is longer than an index of
+    /// so many points can be, is malformed ([`LaxIndex::parse`]) or does not
+    /// fit this file ([`LaxIndex::check`]). A file without index gives neither,
     /// and so does a remote one, whose directory is not probed (IO-48).
     /// Without index the file is decoded whole and its points filtered by
     /// position (IO-49), which loses none.
@@ -412,18 +431,43 @@ impl LasFile {
             return (None, None);
         };
         let path = path.with_extension("lax");
-        let source = match LocalFile::open(&path) {
-            Err(Error::File { error, .. }) if error.kind() == ErrorKind::NotFound => {
-                return (None, None);
-            }
-            opened => opened,
+        // Opening a pipe would wait for someone to write to it.
+        let bytes = match std::fs::metadata(&path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return (None, None),
+            Err(e) => Err(e.to_string()),
+            Ok(m) if !m.is_file() => Err("it is not a regular file".to_owned()),
+            Ok(_) => LocalFile::open(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|source| self.index_bytes(&source)),
         };
-        match source.and_then(|s| s.read_all()) {
-            Ok(bytes) => match self.fitting_index(&bytes) {
-                Ok(index) => (Some(index), None),
-                Err(fault) => (None, Some(self.unused(path, fault.to_string()))),
-            },
-            Err(e) => (None, Some(self.unused(path, e.to_string()))),
+        let index = bytes.and_then(|bytes| {
+            self.fitting_index(&bytes)
+                .map_err(|fault| fault.to_string())
+        });
+        match index {
+            Ok(index) => (Some(index), None),
+            Err(reason) => {
+                let kind = WarningKind::IndexNotUsed {
+                    index: Location::Local(path),
+                    reason,
+                };
+                let location = self.location().clone();
+                (None, Some(Warning { location, kind }))
+            }
+        }
+    }
+
+    /// The bytes of a `.lax` file, when it is not longer than an index of
+    /// this file can be: a cell of 16 bytes and an interval of 16, the wider
+    /// form, for each point.
+    fn index_bytes(&self, source: &LocalFile) -> Result<Vec<u8>, String> {
+        let most = self.point_count().saturating_mul(32).saturating_add(64);
+        match source.length() {
+            Some(length) if length > most => Err(format!(
+                "it holds {length} bytes, and an index of {} points holds at most {most}",
+                self.point_count()
+            )),
+            _ => source.read_all().map_err(|e| e.to_string()),
         }
     }
 
@@ -433,16 +477,6 @@ impl LasFile {
         let [xmin, ymin, _, xmax, ymax, _] = self.header().bounds();
         index.check(self.point_count(), [xmin, ymin, xmax, ymax])?;
         Ok(index)
-    }
-
-    fn unused(&self, index: PathBuf, reason: String) -> Warning {
-        Warning {
-            location: self.location().clone(),
-            kind: WarningKind::IndexNotUsed {
-                index: Location::Local(index),
-                reason,
-            },
-        }
     }
 
     /// The points of the records `range` that an index gave for a region:

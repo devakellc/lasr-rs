@@ -102,6 +102,25 @@ fn fields_that_lie() {
     let mut index = Index::read(&good);
     index.cells.push(index.cells[3].clone());
     assert!(refused(&index.write()).ends_with("twice"));
+    // The parent of a cell, and the root, which is above all: LASlib never
+    // writes one with the cells it replaces, and reads only one of the two.
+    // A damage to the number of a cell often gives such a pair.
+    index.cells.pop();
+    let (parent, child) = ((28 - 21) / 4 + 5, 28);
+    assert_eq!(index.cells[0].0, child);
+    for above in [parent, 0] {
+        for first in [true, false] {
+            let mut nested = index.clone();
+            let at = if first { 0 } else { nested.cells.len() };
+            nested.cells.insert(at, (above, 0, Vec::new()));
+            let message = refused(&nested.write());
+            assert!(
+                message.ends_with(&format!(" and the cell {above} above it")),
+                "{message}"
+            );
+        }
+    }
+    index.cells.push(index.cells[3].clone());
     // The last number of 64 bits has no record after it.
     index.cells.pop();
     index.version = 1;
@@ -131,10 +150,11 @@ fn the_other_forms_of_the_file() {
     }
 }
 
-/// Where LASlib loses records of an odd index (`defects.txt`), none is
-/// lost: beyond record 2^32, and in a cell above another.
+/// The intervals of indexes that LASlib does not write for small files or
+/// reads otherwise (`defects.txt`): beyond record 2^32, where it loses some,
+/// out of order, overlapping, and at the distance over which they are joined.
 #[test]
-fn records_that_laslib_loses() {
+fn intervals_are_ordered_and_joined() {
     let far = 1u64 << 32;
     let mut index = Index {
         levels: 1,
@@ -153,11 +173,10 @@ fn records_that_laslib_loses() {
         ends.collect::<Vec<_>>()
     };
     assert_eq!(given(&index), [(100, 201), (far + 5, far + 15)]);
+    // A cell without interval holds nothing; LASlib gives record 0.
     index.version = 0;
-    index.cells = vec![(0, 10, vec![(0, 9)]), (4, 10, vec![(5000, 5009)])];
-    assert_eq!(given(&index), [(0, 10), (5000, 5010)]);
-    index.cells.reverse();
-    assert_eq!(given(&index), [(0, 10), (5000, 5010)]);
+    index.cells = vec![(4, 0, Vec::new())];
+    assert_eq!(given(&index), []);
     // Intervals that overlap, of one cell and of two, are read once.
     index.cells = vec![(4, 1, vec![(50, 60), (10, 20), (15, 30)])];
     assert_eq!(given(&index), [(10, 31), (50, 61)]);
@@ -236,6 +255,10 @@ fn indexes_of_other_files() {
             "{message}"
         );
     }
+    // A square whose edges were rounded each its own way is still one.
+    let mut changed = good.clone();
+    changed.edges[1] = changed.edges[1].next_up();
+    assert_eq!(check(&changed), Ok(()));
     // One edge moved out: a damage that would put every cell elsewhere.
     let mut changed = good.clone();
     changed.edges[2] -= 40.0;
@@ -300,18 +323,36 @@ fn an_index_of_the_same_points_in_another_order() {
         "{message}"
     );
     // The same points two metres to the east.
-    let moved: Vec<_> = rows.iter().map(|&(x, y)| (x + 200, y)).collect();
-    assert!(matches!(read(&moved), Err(Error::IndexMismatch { .. })));
-    // One stored unit off, a point of the next cell by the rounding of
-    // whoever made the index, is not out of place; three are.
-    let nudged = |by: i32| {
-        rows.iter()
-            .map(|&(x, y)| (x - by, y - by))
-            .collect::<Vec<_>>()
+    let moved = |dx: i32, dy: i32| -> Vec<(i32, i32)> {
+        rows.iter().map(|&(x, y)| (x + dx, y + dy)).collect()
     };
-    assert!(read(&nudged(1)).is_ok());
-    assert!(read(&nudged(3)).is_err());
+    assert!(matches!(
+        read(&moved(200, 0)),
+        Err(Error::IndexMismatch { .. })
+    ));
+    // Along each axis and each way. The cell of this region is a square of
+    // 2 m from (4, 4), and its records go from the point (4, 4) to the
+    // point (5.9, 5.9). One stored unit beyond an edge, by the rounding of
+    // whoever made the index, is not out of place; two are.
+    let region = rectangle(5.0, 5.0, 5.5, 5.5);
+    let read = |stored: &[(i32, i32)]| {
+        let file = open(las(stored, [0.0, 0.0], bounds));
+        let candidates = index.candidates(&region);
+        let [r] = candidates.intervals() else {
+            panic!("{candidates:?}")
+        };
+        assert_eq!(*r, 4040..5960);
+        let selected = file.select(&Selection::of(["Intensity"]));
+        file.read_candidates(r.clone(), &candidates, &selected)
+    };
+    for (near, far) in [(-1, -2), (10, 12)] {
+        assert!(read(&moved(near, near)).is_ok(), "{near}");
+        for (dx, dy) in [(far, 0), (0, far)] {
+            assert!(read(&moved(dx, dy)).is_err(), "{dx} {dy}");
+        }
+    }
     // A part of an interval is checked where its records are.
+    let region = rectangle(5.0, 1.0, 5.5, 1.5);
     let file = open(las(&columns, [0.0, 0.0], bounds));
     let candidates = index.candidates(&region);
     let r = candidates.intervals()[0].clone();
