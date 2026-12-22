@@ -1286,7 +1286,10 @@ proxy; and URLs with their query string at the trace level of its logs
 
 - **IO-32.** A file is treated as COPC when its first variable length record
   is the COPC info record (user `copc`, record 1) placed right after a LAS 1.4
-  header. The reader then requires point format 6, 7 or 8.
+  header, of 375 bytes, and its points are compressed. The reader then
+  requires point format 6, 7 or 8. A file that has the record elsewhere is a
+  LAZ file like any other: it reads whole, and has no nodes and no depths
+  (V117).
 - **IO-33.** Opening a remote LAS, LAZ or COPC file reads its first 64 KiB (a
   setting). One more request is allowed when the header says the records
   extend further. Extended records, the LAZ chunk table and COPC hierarchy
@@ -1307,13 +1310,43 @@ proxy; and URLs with their query string at the trace level of its logs
   cube touches the region asked for (a closed test) and its depth is at most
   the depth limit. Each node is one LAZ chunk with its own point count,
   decoded from memory. Ownership is still tested for every point (DM-21).
+  For this test the cube of a COPC node is taken larger than the info record
+  and the key make it, so that a query loses no point: by one stored step
+  along each axis and the rounding of `f64`, since writers choose the node of
+  a point before they round it to the scale of the file, which can carry it
+  over the edge of the cube (V114); and without end on the sides that are
+  sides of the root cube, since a point beyond that cube (DM-24) is put in
+  the nearest node. The region is a rectangle or a disc, and a disc is not
+  its bounding box. The nodes come in the order of the file, as lasR reads
+  them.
+
+  The hierarchy is checked as its pages are loaded: a key names a node of the
+  octree, at most 31 deep; a page lists only its own node and nodes below it,
+  and points only to pages of nodes strictly below its own, so that pages
+  form no cycle; no node with points and no page is listed twice; the bytes
+  of nodes and pages lie between the start of the point data and the end of
+  the file, and none belongs to two of them; a node counts at most 4,096
+  points per byte (D43); and the nodes count together no more points than
+  the header, and as many once every page is loaded. A node whose parent is
+  not listed is read (V113). A chunk must hold the count of its node and end
+  where the node ends (IO-29). A hierarchy that fails a check is an error
+  that names the byte, for every later query of the file too (V115, OQ-59). A
+  query that loads a part of the pages checks that part: that a page not
+  loaded leaves nodes out is not seen (OQ-60). A point decoded outside the
+  cube of its node, as taken above, shows that the hierarchy does not say
+  where the points are: it is an error when the node was selected for a
+  region, and a warning otherwise, since no node was then left out (V116).
 - **IO-35.** The depth limit comes from the reader option `-depth N` (lasR).
-  With no limit all depths are read. The nodes at the limit are read, those
-  of EPT hierarchy pages reached through −1 included (lasR skips them, V33,
-  `reader_ept_depth`).
+  With no limit all depths are read. The nodes at the limit are read, those of
+  hierarchy pages reached through −1 included, COPC's and EPT's (lasR skips
+  those of EPT, V33, `reader_ept_depth`).
 - **IO-36.** The hierarchy gives the number of points and the compressed size
   of every selected node before any point is read. The planner uses these for
-  its estimates (EN-13).
+  its estimates (EN-13). The nodes that a query needs are known once the pages
+  that lead to them are loaded: the root page, and each page whose node the
+  query selects. The pages of one depth are read together, as metadata
+  (IO-11), each once in a run. A page that cannot be read is a missing unit
+  of IO-17.
 
 ### 5.7 EPT, reading
 
@@ -2284,7 +2317,8 @@ v0.23 did not change how lasR reads EPT tiles.
   strings) are fuzzed. A crash or a hang found by fuzzing is a bug of the
   highest priority, and so is an allocation out of proportion to the input. A
   parser gets its fuzz target in `fuzz/` with the work package that adds it;
-  the LAS reader has the first two, the LAZ reader the third. The nightly job
+  the LAS reader has the first two, the LAZ reader the third, the COPC reader
+  the fourth. The nightly job
   runs them with libFuzzer; the body of a target is a function that uses only
   the public interface of its crate and that the tests of that crate also run
   on stable, over mutations of the fixtures.
@@ -2319,6 +2353,10 @@ v0.23 did not change how lasR reads EPT tiles.
     attributes that read as 0 (D39);
   - 2,600 for each of the first 4,096 extra bytes, four times that for
     formats 6 to 10, once for each scanner channel.
+
+  Loading the hierarchy of a COPC file and listing the nodes of a query may
+  hold 16 KiB plus 10 `n`; opening the file and decoding a node may hold what
+  they may of a LAZ file.
 
   An input is at most 256 KiB long, four times what the reader asks for at once,
   and 512 KiB for the LAZ reader: a chunk table longer than the 64 KiB it asks
@@ -2501,6 +2539,11 @@ v0.23 did not change how lasR reads EPT tiles.
 | V75 | A LAZ file of formats 6 to 10 whose items are of version 2, which LASzip calls that of its prototype (`lasreadpoint.cpp`), is read as version 3 (run in the reference image on a copy of `tests/golden/laz/made/laszip-chunk30/formats_las1.4_pdrf8.laz` relabelled 2) | Refused when it is opened, with an error that lists the items (IO-29, D47) | `laz` has no such version, LASzip has no encoder for it, and no such file is known to check a reader on |
 | V76 | A LAZ file of formats 4 and 5 whose WAVEPACKET13 item is of version 2 is refused: "WAVEPACKET13 has version > 1" (run in the reference image on a copy of `tests/golden/laz/made/laszip-chunk30/formats_las1.3_pdrf5.laz` relabelled 2) | Read as version 1, which it is (IO-29, D47; `laz_limits.rs`, `wave_packets_that_the_laz_crate_labels_version_2_are_read`; `laszip` gives back the records of the source from copies of `tests/data/laz-crate` relabelled 1) | The encoder of `laz` writes this label, so files that programs built on it wrote exist, and their values are read exactly |
 | V77 | A LAZ file whose points carry any number of extra bytes, up to the 65,535 bytes of a record, is read (LASzip checks no limit, `LASzip::check` in `laszip.cpp`; `laszip` wrote and read files of 60,000 in the review) | Refused when it is opened above 4,096 extra bytes (IO-29, D48; `laz_limits.rs`, `more_than_4096_extra_bytes_of_a_laz_file_are_refused`); an uncompressed file has no such limit | The decoder holds models for each extra byte on each thread: a file of 4.8 MB took 8.8 GB on 16 threads |
+| V113 | A COPC node whose parent has no entry in the hierarchy is left out without a word, of the whole file too: LASlib goes down from the root node (`COPCindex::query_intervals` in `lascopc.cpp`). Without the entry of an empty node, a file of 100 points gives 93; PDAL 2.9 gives 93 too (`tests/golden/copc/damaged/parent-left-out.json`) | Every node listed is read (IO-34; `damaged.rs`, `nodes_whose_parent_is_not_listed_are_read`) | No silent holes |
+| V114 | A COPC query leaves out points that rounding to the scale of the file carried over the edge of the cube of their node: LASlib tests the bare cube against the region, grown by 2e-8. Of a file that PDAL wrote with a scale of 0.25 from coordinates of 0.01, lasR and PDAL 2.9 read 371 of the 439 points of a rectangle (`tests/golden/copc/coarse.json`) | The cube is taken one stored step larger, and without end at the sides of the root cube (IO-34) | No silent holes |
+| V115 | A COPC hierarchy whose counts do not add up to the header's, or with a page out of the record that holds it, is dropped with a warning: the file is read as an ordinary LAZ file, its queries by testing every point, and a depth limit is an error ("queries with a depth limit are restrited to COPC files"; `tests/golden/copc/damaged/node-left-out.json`) | An error that names the byte (IO-34), until OQ-59 is answered | A hierarchy that lies cannot say which points a query misses |
+| V116 | A COPC node that holds the points of another place is not seen: with the places of two nodes exchanged, a rectangle gives 40 of 47 points without a word, in PDAL 2.9 too (`tests/golden/copc/damaged/nodes-swapped.json`) | An error when a node read for a region holds a point outside its cube, a warning when no region was asked for (IO-34) | No silent holes; what is not decoded cannot be checked |
+| V117 | A LAZ file whose COPC info record is not its first variable-length record is read by its hierarchy, with a warning, depth limits included (`tests/golden/copc/damaged/info-second.json`); PDAL 2.9 refuses it | A LAZ file like any other (IO-32) | The COPC specification places the record; every point is read, and a depth limit is refused as on any LAZ file |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -2558,6 +2601,8 @@ they stay cheap:
 | OQ-36 | Extra-bytes attributes named as an alias of appendix A. D34 reserves the canonical names of DM-2, compared exactly, so an extra-bytes attribute may be named `z`, `intensity`, `class`, `Red`, `nir` or `x`, and is read under that name. lasR reads it too, but in conditions and metrics the alias wins: an extra byte `z` of 7 gives a `z_max` of 119.709, which is Z. Its `add_attribute` refuses such names as reserved words, and `flags` and `ScanAngleRank` break or hide in its callback (run in the reference image by the reviewer of P1-2). With DM-5, which accepts the aliases in conditions and metrics, such an attribute cannot be reached there; stage parameters, which take the exact name, reach it. Options: (a) reserve the aliases too, as D34 reserves the canonical names: the attribute is carried as opaque bytes under `extrabytes_<k>`, kept but unreadable; (b) as lasR: the attribute is read and reachable by its exact name in stage parameters only, an alias in a condition or a metric naming the canonical attribute, with one warning per run and attribute when a schema holds an attribute named as an alias; (c) as (a), but carried as a typed attribute under `extrabytes_<k>`, so that its values stay reachable under that name. Recommendation: (c): no alias becomes ambiguous, and the values stay readable; the warning of D34 says where they went | Phase 2a (P2a-2, which builds the aliases) |
 | OQ-37 | The rule of the limit of IO-6, as first specified. P1-5 built it and found three flaws, in a simulation that drives the rules of the scheduler and the minimum rate of IO-8 (D33) with the defaults in virtual time (`crates/lasr-io/src/scheduler/sim.rs`, a fluid model, not a measurement; its tables are printed by the ignored test `tables`, with the rules not chosen kept in `candidates.rs`), and on the scheduler itself at settings ten times faster: (1) on a steady server the bytes of an interval no longer grow once the limit stops, so one wave of throttling answers, which halves it once per answer, leaves it at 1 for the rest of the run (1,200 reads of a server answering in 20 ms: 120 s, against 1.9 s at a fixed 64; on the scheduler at scaled settings, 2.8 s, against 0.7 s with candidates D and E below); a server that throttles above 20 requests in flight leaves it at 1 too (263 s instead of 15 s at a fixed 24); (2) an interval without bytes is a baseline, so bursts of 40 reads 2 s apart ratchet it to 64 whatever the link; (3) a run completes on a steady slow link only while the bytes of an interval vary by less than the threshold: at 4 or 16 KiB/s varying by 10 % or 30 % from one second to the next, 34 to 40 of 40 reads of 200 KiB run out of retries, the limit climbing back to the ceiling within 30 s of each halving and the minimum rate cutting every body once a minute. Candidates, compared on 15 cases (fast links, a link limited in total, throttling, bursts, slow links steady and varying, a link that falls from fast to slow): (A) IO-6 as first specified: the limit grows by half at the end of each interval whose bytes grew by 10 % over those of the interval before, whether or not requests waited, and each throttling answer, timeout or lost connection halves it and holds it for 5 s; (B) a cap of the limit at the rate measured in an interval in which requests waited, over twice the minimum rate, and growth by probing: when requests waited, raise by half and keep the raise only if the bytes of the next interval rose by the threshold, else step back and pause five intervals, intervals without demand being no baseline; (C) the same cap, and growth by half each interval in which requests waited and nothing failed; (D) C with at most one halving per interval, since the answers of requests sent together tell one state of the server, as TCP takes one decrease per round trip; (E) B with the halving of D. B to E complete every read of every case; A fails 34 to 40 of 40 on the slow varying links. They are within 1.11 of the best fixed limit everywhere but after throttling, where D and E end sooner: 1.46 against a server throttling above 20, with 20 throttling answers in 3,000 requests, against 4.06 and 35 for B and C; after one wave, on a job of 2 s at best, 6 times the best for D and E and 7 times for B and C, the hold of 5 s costing most. E opens no more requests than bring bytes (27 on a link limited to 10 MB/s, where C and D open 64; 8 to 12 for bursts, where D opens 41), at up to 8 % more time where more requests would have helped. Options: (a) keep A and say what it does; (b) to (e) as above. Recommendation: (e), B with one halving per interval: every read completes, throttling is recovered from quickly, and no more connections are opened than bring bytes, which a ceiling that is a politeness limit (OQ-6) asks for; (d) if the owner prefers the simpler rule. What only a real second host can settle (P2b-4, OQ-6): the margin of the cap (twice the minimum rate), the pause after a probe that brought nothing, the hold, whether one halving per interval is enough against a real server's throttling, whether a probe's gain is visible through real variation, and how S3 and others answer 64 connections Answered on 2026-12-22 (D40): (e); IO-6 states the rule as built, and what only a real second host can settle stays with P2b-4 under OQ-6 | Answered |
 | OQ-38 | The rule of the limit of IO-6, again: rule E (D40), which the pull request that built it merges with (D49), falls to one request at a time in ordinary use. Its cap divides the bytes of an interval in which requests waited by twice the minimum rate, whatever kept them low, and its comparison (OQ-37) had no such case: it handed reads over at the start of an interval, read 10 KB or more at a time and had the headers within 0.3 s. Every read completes in all that follows, and no body was in danger in these three cases. (1) Many small reads: a few requests of 375 bytes, the header of a LAS file, bring few bytes, the limit falls, fewer requests bring fewer, down to 1 for as long as the reads are small. (2) A server whose headers take longer than an interval: an interval that receives nothing caps at 1. (3) A batch that starts with less than one header latency left in the interval: what is left brings nothing, and the limit falls to 1 at once. This is common, not special: with 0.28 s to headers it takes 7 of 20 hand-over phases, and it strikes in mid-run too (in 20 bursts of 200 tiles the limit fell from 41 or 62 to 1 several times). **Measured** on the real scheduler, with the product's defaults, against the local test server, which delays its headers, one run each, by the second review: 2,000 reads of 375 bytes, 0.28 s to headers: 549.6 s with E, 12.5 s with A (the rule first specified), 12.5 s with a prototype of F, 9.0 s at a fixed 64. 200 tiles of 250 KB, 1.5 s to headers: 246 s with E, 24.5 s with F, 6.5 s at a fixed 64. 200 tiles, 0.28 s: 4.0 s with E when handed over 0.1 s into an interval, 14.5 s when 0.85 s into it. 600 tiles, 1.5 s to headers: 71.0 s with F, 20.5 s with A, 15.5 s at a fixed 64. **Simulated**, not measured: the same small reads, 691 s with E, 14.5 s with A and F, 11 s at a fixed 64; 1,000 tiles, 1.5 s to headers, 1,588 s with E, 36 s with A, 39 s with F, 30 s at a fixed 64; 1,000 tiles handed over 0.1 s before the end of an interval, 25 s with E, 14 s with F, 11 s at a fixed 64 (`where_the_cap_misjudges` and the last cases of `tables`); the 7 of 20 phases, 200 tiles taking about 16.5 s instead of 5.2 to 5.7 s, and the bursts, in the reviewer's own model. There, without any cap, 3 to 37 reads fail in seven of nine slow links whose rate varies at random: a cap must stay, or something in its place. Candidates. (a) E as it is. (b) F: an interval caps only when the body of a request flowed through the whole of it; in the simulation it completes every read of the 15 cases of OQ-37 in the same time to 0.1 %, with 12 bodies cut instead of 8 of 40 on the links of 4 KiB/s. The client must tell when each body starts, a small change. It leaves three gaps: one slow body among small reads holds the limit at 3 or 4 while it lasts (simulated, a body at 5 KB/s); one stalled body takes it lower still, down to 1 (simulated), and the reads beside it wait (measured, 1,000 small reads: 46.8 s with F, 16.6 s with A, 5.1 s at a fixed 64); and headers slower than an interval, a fault of the probe that E shares, which judges a raise on an interval that the requests it started cannot have reached (measured, the 600 tiles above, the limit staying at 12 to 18; the simulated 39 s flatters F). (c) No cap in an interval that receives nothing: the smallest change, which cures cases 2 and 3 in the simulation, not the small reads. (d) G, proposed by the reviewer: an interval caps only when the bodies that flowed through the whole of it received on average less than their share, 2 KiB/s. In the simulation, the only place it was run, it closes the first gap of F, not the other two, and equals F on the slow links; it needs the bytes of each body. (e) A simpler rule without probing, to be drawn up. With (b), (c) or (d), the reviewer proposes to judge a raise only once requests started after it could have answered: with an interval of 5 s in place of 1 s, F takes 70 s instead of 351 s for 1,000 tiles at 3 s to headers, but 27 s instead of 14 s at 0.28 s (simulated), so that the wait should follow the latency. The author recommends (b) and the reviewer (d), (b) being a fair first step; neither has compared all of them on the real scheduler. P1-5c does (the plan), and the owner decides with its table. Until then the product runs (a), slow in these cases but safe, and nothing reads remote catalogs, or remote data in earnest | P1-5c, directly after the pull request of P1-5 part 2 |
+| OQ-59 | A COPC file whose hierarchy is damaged. (a) An error that names the byte, as built. (b) As lasR (V115), and as decided for a damaged LAX index: a warning, and the file is read as a LAZ file through its chunk table, every point tested; only a depth limit is an error. The answer is then right, and a remote query costs the whole file. (c) As (b) for local files, an error for remote ones. A fault found only when a node is decoded (V116) comes too late for (b) unless the chunk is read again. Recommendation: (c). It touches the planner, not the reader: `CopcFile` holds the LAZ file, whose units are its chunks | P2a-3 |
+| OQ-60 | How much of a COPC hierarchy a query checks. (a) The pages it loads, as built and as EN-14 and IO-33 ask: a node left out below a page that is loaded is not seen until every page is. (b) Every page for local files, where they cost nothing to speak of. (c) Every page always, as lasR, which reads the whole record: 32 bytes a node. Recommendation: (a), with the plan of a whole file, which loads every page, making the check | P2a-3 |
 
 ## 15. References
 
@@ -3206,3 +3251,28 @@ The fuzz target of the LAZ reader (2026-12-22) changed:
   of some hundred bytes whose counts disagree, 93 % of it held by one of 526
   bytes: opening a LAZ file has 128 KiB beside its 16 `n`, as listing the
   units has (`fuzz/seeds/laz_counts_disagree.laz`).
+
+P1-7, the COPC reader, read files of PDAL, of lasR's writer and of this
+repository under rectangles, discs and depth limits, against what lasR and
+PDAL read of them, a new step of the reference tooling (`run.sh copc`,
+`tests/golden/copc`), and against each file decoded whole and tested. The
+changes:
+
+- IO-34 says how much larger than its cube a node is taken, what is checked
+  of a hierarchy and when, and that a point outside its node is an error for
+  a query of a region. Three of the differences are points that lasR and PDAL
+  lose without a word (V113, V114, V116).
+- IO-32 says what a file is whose info record is not the first (V117), IO-35
+  that nodes at the limit reached through a page of their own are read, and
+  IO-36 which pages a query loads.
+- OQ-59 and OQ-60 ask what a damaged hierarchy means and how much of one a
+  query checks.
+- QR-8 gives the budget of the hierarchy. The most measured is 6.1 `n`, for
+  7,913 nodes of one byte of points each, and 5.8 `n` for 4,017 pages of one
+  entry each; the most of a file of less than 10,000 bytes is 7,056 bytes.
+- A node costs about 0.19 ms to decode whatever it holds, the decoder building
+  its models: 38 microseconds a point for nodes of 5 points, 8.7 for 27, 0.8
+  for 600, 0.4 from 10,000 (release, one thread, format 6, one run on a shared
+  machine, not a benchmark). In a COPC file that PDAL made of 3 million points
+  of the first benchmark tile, the 16 of 156 nodes below 1,000 points hold
+  0.3 % of the points: small nodes cost nothing to speak of there.
