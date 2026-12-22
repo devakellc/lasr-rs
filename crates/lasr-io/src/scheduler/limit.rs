@@ -12,7 +12,29 @@ use std::time::{Duration, Instant};
 
 use crate::settings::SchedulerSettings;
 
-/// The limit of requests in flight and what moves it.
+/// A rule that sets the limit of requests in flight: the one of IO-6
+/// ([`Limit`]) in the product, others in the tests that compare them
+/// (OQ-37). It is given the time of each event and never reads a clock.
+pub(crate) trait Rule: Send + std::fmt::Debug {
+    /// The number of requests that may be in flight.
+    fn get(&self) -> usize;
+    /// The highest limit.
+    fn ceiling(&self) -> usize;
+    /// When the interval open now ends; `None` when the limit never grows.
+    fn next_end(&self) -> Option<Instant>;
+    /// `bytes` received in the interval open now.
+    fn add(&mut self, bytes: u64);
+    /// Requests waited for a place under the limit in the interval open
+    /// now. The rule of IO-6 does not look at it.
+    fn waited(&mut self) {}
+    /// Closes the intervals that ended by `now`. Returns whether the limit
+    /// changed.
+    fn tick(&mut self, now: Instant) -> bool;
+    /// A throttling answer, a timeout or a lost connection at `now`.
+    fn halve(&mut self, now: Instant) -> bool;
+}
+
+/// The limit of requests in flight of IO-6 and what moves it.
 #[derive(Debug)]
 pub(crate) struct Limit {
     value: usize,
@@ -153,6 +175,32 @@ impl Limit {
         self.value = (self.value / 2).max(1);
         self.halved = Some(now);
         self.value != before
+    }
+}
+
+impl Rule for Limit {
+    fn get(&self) -> usize {
+        Limit::get(self)
+    }
+
+    fn ceiling(&self) -> usize {
+        Limit::ceiling(self)
+    }
+
+    fn next_end(&self) -> Option<Instant> {
+        Limit::next_end(self)
+    }
+
+    fn add(&mut self, bytes: u64) {
+        Limit::add(self, bytes);
+    }
+
+    fn tick(&mut self, now: Instant) -> bool {
+        Limit::tick(self, now)
+    }
+
+    fn halve(&mut self, now: Instant) -> bool {
+        Limit::halve(self, now)
     }
 }
 

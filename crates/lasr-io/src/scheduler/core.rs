@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::limit::Limit;
+use super::limit::{Limit, Rule};
 use super::retry::backoff;
 use crate::batch::ReadKind;
 use crate::counters::Counts;
@@ -99,7 +99,7 @@ impl Kinds {
 /// The state of a scheduler.
 #[derive(Debug)]
 pub(crate) struct Core<J> {
-    limit: Limit,
+    limit: Box<dyn Rule>,
     retries: u32,
     backoff: Duration,
     max_backoff: Duration,
@@ -114,10 +114,15 @@ pub(crate) struct Core<J> {
 }
 
 impl<J> Core<J> {
-    /// A scheduler whose run starts at `now`.
+    /// A scheduler whose run starts at `now`, with the limit of IO-6.
     pub(crate) fn new(settings: &SchedulerSettings, now: Instant) -> Self {
+        Self::with_rule(settings, Box::new(Limit::new(settings, now)))
+    }
+
+    /// A scheduler whose limit `rule` sets.
+    pub(crate) fn with_rule(settings: &SchedulerSettings, rule: Box<dyn Rule>) -> Self {
         Self {
-            limit: Limit::new(settings, now),
+            limit: rule,
             retries: settings.retries,
             backoff: settings.backoff,
             max_backoff: settings.max_backoff,
@@ -173,7 +178,13 @@ impl<J> Core<J> {
         mut gate: impl FnMut(&J) -> Gate,
     ) -> Option<Job<J>> {
         self.tick(now);
-        if self.cancelled || self.in_flight >= self.limit.get() {
+        if self.cancelled {
+            return None;
+        }
+        if self.in_flight >= self.limit.get() {
+            if !self.ready.is_empty() {
+                self.limit.waited();
+            }
             return None;
         }
         let mut chosen = None;
@@ -235,7 +246,9 @@ impl<J> Core<J> {
         bytes: u64,
     ) -> bool {
         self.counts(host, kind).bytes += bytes;
-        self.limit.received(now, bytes)
+        let changed = self.limit.tick(now);
+        self.limit.add(bytes);
+        changed
     }
 
     /// A read unit of `host` fetched again, as the reader that dropped it

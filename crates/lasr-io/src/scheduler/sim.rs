@@ -23,7 +23,9 @@
 
 use std::time::{Duration, Instant};
 
+use super::candidates::{Fixed, Grow, Probe};
 use super::core::{Core, Gate, Job, Outcome};
+use super::limit::{Limit, Rule};
 use crate::batch::ReadKind;
 use crate::error::Failure;
 use crate::http::RateGuard;
@@ -49,12 +51,16 @@ struct Report {
     retries: u64,
     /// Attempts cut by the minimum rate of D33.
     cut: u64,
+    /// Throttling answers.
+    throttled: u64,
     /// The most attempts of a read.
     most_attempts: u32,
     /// When the last read ended, in seconds.
     end: f64,
     /// The limit at the end of each second.
     limits: Vec<usize>,
+    /// The requests in flight at the end of each second.
+    in_flight: Vec<usize>,
 }
 
 /// An attempt in flight.
@@ -66,6 +72,8 @@ struct Attempt {
     received: f64,
     /// The minimum rate of D33, from the start of the body.
     guard: Option<RateGuard>,
+    /// Whether the server answers it 429 or 503, with its headers.
+    throttled: bool,
 }
 
 /// Jitter from a fixed seed (SplitMix64), so that runs repeat.
@@ -82,9 +90,63 @@ impl Seeded {
     }
 }
 
-/// Reads `sizes` bytes, one request each, over `link`, with the settings
-/// of the scheduler and of D33 given, until every read has ended or
-/// `horizon` seconds have passed.
+/// A case: a link, the reads and when they are handed over, and a server
+/// that throttles.
+#[derive(Clone)]
+struct Scenario {
+    name: &'static str,
+    link: Link,
+    /// Each read: when it is handed over, in seconds, and its size.
+    reads: Vec<(f64, u64)>,
+    /// Whether the server throttles an attempt: by the number of attempts
+    /// made before it and the requests in flight with it.
+    throttle: fn(u64, usize) -> bool,
+    /// When the run is given up, in seconds.
+    horizon: u64,
+}
+
+fn never(_: u64, _: usize) -> bool {
+    false
+}
+
+/// The rules compared (OQ-37).
+#[derive(Clone, Copy, Debug)]
+enum Which {
+    /// IO-6 as specified.
+    A,
+    /// A cap, and growth by probing.
+    B,
+    /// A cap, and growth while requests wait.
+    C,
+    /// C with at most one halving per interval.
+    D,
+    /// B with at most one halving per interval.
+    E,
+    /// A fixed limit, the reference.
+    Fixed(usize),
+}
+
+impl Which {
+    fn rule(
+        self,
+        settings: &SchedulerSettings,
+        http: &HttpSettings,
+        now: Instant,
+    ) -> Box<dyn Rule> {
+        match self {
+            Self::A => Box::new(Limit::new(settings, now)),
+            Self::B => Box::new(Probe::new(settings, http.min_body_rate, now)),
+            Self::C => Box::new(Grow::new(settings, http.min_body_rate, now)),
+            Self::D => Box::new(Grow::once(settings, http.min_body_rate, now)),
+            Self::E => Box::new(Probe::once(settings, http.min_body_rate, now)),
+            Self::Fixed(limit) => Box::new(Fixed(limit)),
+        }
+    }
+}
+
+/// Reads `sizes` bytes, one request each, all handed over at once, over
+/// `link`, with the rule of IO-6, until every read has ended or `horizon`
+/// seconds have passed.
 fn run(
     settings: &SchedulerSettings,
     http: &HttpSettings,
@@ -92,33 +154,68 @@ fn run(
     sizes: &[u64],
     horizon: u64,
 ) -> Report {
+    let scenario = Scenario {
+        name: "",
+        link,
+        reads: sizes.iter().map(|size| (0.0, *size)).collect(),
+        throttle: never,
+        horizon,
+    };
+    simulate(&scenario, Which::A, settings, http)
+}
+
+/// Runs `scenario` with the rule `which`.
+fn simulate(
+    scenario: &Scenario,
+    which: Which,
+    settings: &SchedulerSettings,
+    http: &HttpSettings,
+) -> Report {
+    let link = scenario.link;
+    let sizes: Vec<u64> = scenario.reads.iter().map(|(_, size)| *size).collect();
     let start = Instant::now();
     let at = |step: u64| start + Duration::from_millis(step * STEP_MS);
     let host: std::sync::Arc<str> = std::sync::Arc::from("link:443");
-    let mut core: Core<usize> = Core::new(settings, start);
-    for read in 0..sizes.len() {
-        core.submit(start, std::sync::Arc::clone(&host), ReadKind::Points, read);
-    }
+    let mut core: Core<usize> = Core::with_rule(settings, which.rule(settings, http, start));
+    let mut queued: Vec<(u64, usize)> = scenario
+        .reads
+        .iter()
+        .enumerate()
+        .map(|(read, (when, _))| (((when * 1000.0) as u64).div_ceil(STEP_MS), read))
+        .collect();
+    queued.sort();
+    queued.reverse();
     let headers = (link.headers.as_millis() as u64).div_ceil(STEP_MS);
     let mut jitter = Seeded(0x5eed);
     let mut in_flight: Vec<Attempt> = Vec::new();
     let mut report = Report::default();
+    let mut attempts_made = 0u64;
     let dt = STEP_MS as f64 / 1000.0;
     let mut step = 0;
-    while report.done + report.failed < sizes.len() && step * STEP_MS < horizon * 1000 {
+    while report.done + report.failed < sizes.len() && step * STEP_MS < scenario.horizon * 1000 {
         let now = at(step);
+        while queued.last().is_some_and(|(when, _)| *when <= step) {
+            let (_, read) = queued.pop().unwrap_or_default();
+            core.submit(now, std::sync::Arc::clone(&host), ReadKind::Points, read);
+        }
         while let Some(job) = core.start(now, |_| Gate::Start) {
             core.sent(&host, ReadKind::Points);
             report.most_attempts = report.most_attempts.max(job.attempts());
+            let throttled = (scenario.throttle)(attempts_made, in_flight.len() + 1);
+            attempts_made += 1;
             in_flight.push(Attempt {
                 job,
                 body_from: step + headers,
                 received: 0.0,
                 guard: None,
+                throttled,
             });
         }
         let then = at(step + 1);
-        let flowing = in_flight.iter().filter(|a| step >= a.body_from).count();
+        let flowing = in_flight
+            .iter()
+            .filter(|a| step >= a.body_from && !a.throttled)
+            .count();
         let share = if flowing == 0 {
             0.0
         } else {
@@ -127,6 +224,10 @@ fn run(
         let mut ended = Vec::new();
         for (i, attempt) in in_flight.iter_mut().enumerate() {
             if step < attempt.body_from {
+                continue;
+            }
+            if attempt.throttled {
+                ended.push((i, Err(Failure::Throttled)));
                 continue;
             }
             let guard = attempt.guard.get_or_insert_with(|| {
@@ -145,8 +246,10 @@ fn run(
         }
         for (i, result) in ended.into_iter().rev() {
             let attempt = in_flight.swap_remove(i);
-            if result.is_err() {
-                report.cut += 1;
+            match result {
+                Err(Failure::Timeout) => report.cut += 1,
+                Err(Failure::Throttled) => report.throttled += 1,
+                _ => {}
             }
             match core.finished(then, attempt.job, result, || jitter.draw()) {
                 Outcome::Done(_) => report.done += 1,
@@ -158,9 +261,13 @@ fn run(
         step += 1;
         if step % (1000 / STEP_MS) == 0 {
             report.limits.push(core.limit());
+            report.in_flight.push(in_flight.len());
         }
     }
-    report.retries = core.hosts_at(at(step))[&host].points.retries;
+    report.retries = core
+        .hosts_at(at(step))
+        .get(&host)
+        .map_or(0, |kinds| kinds.points.retries);
     report
 }
 
@@ -325,4 +432,371 @@ fn a_varying_link_of_16_kib_per_second() {
         failed.push(report.failed);
     }
     assert_eq!(failed, [30, 34, 37, 38]);
+}
+
+/// The cases on which the rules are compared (OQ-37), with the defaults.
+fn scenarios() -> Vec<Scenario> {
+    // A link of the host of P0-6: 0.28 s to the headers, 800 KB/s for one
+    // request, the rate growing with the requests.
+    let fast = Link {
+        capacity: |_| 1e12,
+        per_request: 800e3,
+        headers: Duration::from_millis(280),
+    };
+    // A server that answers in 20 ms, small bodies.
+    let quick = Link {
+        capacity: |_| 1e12,
+        per_request: 800e3,
+        headers: Duration::from_millis(20),
+    };
+    let slow = |capacity: fn(f64) -> f64| Link {
+        capacity,
+        per_request: 800e3,
+        headers: Duration::from_millis(300),
+    };
+    // Sizes 20 % below and above `size`, spread evenly in a fixed order, so
+    // that requests do not move in step.
+    let vary = |i: usize, size: u64| {
+        let spread = ((i as f64 * 0.618_034) % 1.0) * 0.4 + 0.8;
+        (size as f64 * spread) as u64
+    };
+    let all =
+        |count: usize, size: u64| (0..count).map(|i| (0.0, vary(i, size))).collect::<Vec<_>>();
+    let tiles = all(40, 200 << 10);
+    let hours = 12 * 3600;
+    let case = |name, link, reads, throttle, horizon| Scenario {
+        name,
+        link,
+        reads,
+        throttle,
+        horizon,
+    };
+    vec![
+        case(
+            "fast, rate grows with requests",
+            fast,
+            all(3000, 250_000),
+            never,
+            hours,
+        ),
+        case(
+            "10 MB/s in all",
+            Link {
+                capacity: |_| 10e6,
+                ..fast
+            },
+            all(3000, 250_000),
+            never,
+            hours,
+        ),
+        case(
+            "one throttling wave, then steady",
+            quick,
+            all(1200, 10_000),
+            |attempt, _| attempt < 8,
+            hours,
+        ),
+        case(
+            "throttles above 20 in flight",
+            quick,
+            all(3000, 10_000),
+            |_, in_flight| in_flight > 20,
+            hours,
+        ),
+        case(
+            "bursts of 40 every 2 s",
+            quick,
+            (0..400)
+                .map(|i| (2.0 * (i / 40) as f64, vary(i, 10_000)))
+                .collect(),
+            never,
+            hours,
+        ),
+        case(
+            "steady 4 KiB/s",
+            slow(|_| 4.0 * KIB),
+            tiles.clone(),
+            never,
+            hours,
+        ),
+        case(
+            "steady 16 KiB/s",
+            slow(|_| 16.0 * KIB),
+            tiles.clone(),
+            never,
+            hours,
+        ),
+        case(
+            "steady 64 KiB/s",
+            slow(|_| 64.0 * KIB),
+            tiles.clone(),
+            never,
+            hours,
+        ),
+        case(
+            "4 KiB/s ±10 %",
+            slow(|t| {
+                4.0 * KIB
+                    * if (t as u64).is_multiple_of(2) {
+                        0.9
+                    } else {
+                        1.1
+                    }
+            }),
+            tiles.clone(),
+            never,
+            hours,
+        ),
+        case(
+            "16 KiB/s ±10 %",
+            slow(|t| {
+                16.0 * KIB
+                    * if (t as u64).is_multiple_of(2) {
+                        0.9
+                    } else {
+                        1.1
+                    }
+            }),
+            tiles.clone(),
+            never,
+            hours,
+        ),
+        case(
+            "64 KiB/s ±10 %",
+            slow(|t| {
+                64.0 * KIB
+                    * if (t as u64).is_multiple_of(2) {
+                        0.9
+                    } else {
+                        1.1
+                    }
+            }),
+            tiles.clone(),
+            never,
+            hours,
+        ),
+        case(
+            "4 KiB/s ±30 %",
+            slow(|t| {
+                4.0 * KIB
+                    * if (t as u64).is_multiple_of(2) {
+                        0.7
+                    } else {
+                        1.3
+                    }
+            }),
+            tiles.clone(),
+            never,
+            hours,
+        ),
+        case(
+            "16 KiB/s ±30 %",
+            slow(|t| {
+                16.0 * KIB
+                    * if (t as u64).is_multiple_of(2) {
+                        0.7
+                    } else {
+                        1.3
+                    }
+            }),
+            tiles.clone(),
+            never,
+            hours,
+        ),
+        case(
+            "64 KiB/s ±30 %",
+            slow(|t| {
+                64.0 * KIB
+                    * if (t as u64).is_multiple_of(2) {
+                        0.7
+                    } else {
+                        1.3
+                    }
+            }),
+            tiles.clone(),
+            never,
+            hours,
+        ),
+        case(
+            "40 MB/s, then 32 KiB/s from 10 s",
+            Link {
+                capacity: |t| if t < 10.0 { 40e6 } else { 32.0 * KIB },
+                ..fast
+            },
+            all(2000, 250_000),
+            never,
+            hours,
+        ),
+    ]
+}
+
+/// The fixed limits a case is also run with, the best of which, among
+/// those that complete every read, is the reference.
+const FIXED: [usize; 9] = [1, 2, 4, 8, 16, 24, 32, 48, 64];
+
+/// The best fixed limit of a case and its time, among those that complete
+/// every read.
+fn best(
+    scenario: &Scenario,
+    settings: &SchedulerSettings,
+    http: &HttpSettings,
+) -> Option<(usize, f64)> {
+    FIXED
+        .iter()
+        .filter_map(|&limit| {
+            let report = simulate(scenario, Which::Fixed(limit), settings, http);
+            (report.failed == 0 && report.done == scenario.reads.len())
+                .then_some((limit, report.end))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+}
+
+/// A time no rule can beat: every byte carried at the most the link and
+/// the ceiling of requests allow; every request's headers and body, one
+/// alone, spread over the ceiling of requests; the last read handed over
+/// waiting at least its own.
+fn bound(scenario: &Scenario, ceiling: usize) -> f64 {
+    let link = scenario.link;
+    let total: u64 = scenario.reads.iter().map(|(_, size)| *size).sum();
+    let dt = STEP_MS as f64 / 1000.0;
+    let (mut carried, mut time) = (0.0, 0.0);
+    while carried < total as f64 {
+        carried += (link.capacity)(time).min(ceiling as f64 * link.per_request) * dt;
+        time += dt;
+    }
+    let one = |size: u64| link.headers.as_secs_f64() + size as f64 / link.per_request;
+    let last = scenario
+        .reads
+        .iter()
+        .map(|(when, size)| when + one(*size))
+        .fold(0.0, f64::max);
+    let busy: f64 = scenario
+        .reads
+        .iter()
+        .map(|(_, size)| one(*size))
+        .sum::<f64>()
+        / ceiling as f64;
+    time.max(last).max(busy)
+}
+
+/// Prints the tables of OQ-37: `cargo test --release -p lasr-io --lib
+/// scheduler::sim::tables -- --ignored --nocapture`.
+#[test]
+#[ignore = "prints the tables of OQ-37; slow in a debug build"]
+fn tables() {
+    let (settings, http) = defaults();
+    println!(
+        "| Case | Rule | Read | Failed | Time (s) | Bound (s) | Best fixed (limit: s) | Time / best fixed | Limit at 1, 2, 5, 10, 30 s, peak, end | Retries | Throttled | Cut |"
+    );
+    println!("|---|---|---|---|---|---|---|---|---|---|---|---|");
+    for scenario in scenarios() {
+        let best = best(&scenario, &settings, &http);
+        let bound = bound(&scenario, settings.ceiling);
+        for which in [Which::A, Which::B, Which::C, Which::D, Which::E] {
+            let report = simulate(&scenario, which, &settings, &http);
+            let peak = report.limits.iter().copied().max().unwrap_or(0);
+            let limit = |second: usize| {
+                report
+                    .limits
+                    .get(second - 1)
+                    .map_or("-".to_string(), ToString::to_string)
+            };
+            let best_text = best.map_or("none".to_string(), |(limit, time)| {
+                format!("{limit}: {time:.1}")
+            });
+            let ratio = match best {
+                Some((_, time)) if report.failed == 0 => format!("{:.2}", report.end / time),
+                _ => "-".to_string(),
+            };
+            println!(
+                "| {} | {:?} | {}/{} | {} | {:.1} | {:.1} | {} | {} | {}, {}, {}, {}, {}, {}, {} | {} | {} | {} |",
+                scenario.name,
+                which,
+                report.done,
+                scenario.reads.len(),
+                report.failed,
+                report.end,
+                bound,
+                best_text,
+                ratio,
+                limit(1),
+                limit(2),
+                limit(5),
+                limit(10),
+                limit(30),
+                peak,
+                report.limits.last().copied().unwrap_or(0),
+                report.retries,
+                report.throttled,
+                report.cut,
+            );
+        }
+    }
+}
+
+/// The comparison of OQ-37, pinned: in each case, what each rule gives, as
+/// reads completed, reads failed, retries, and the limit at the end. The
+/// table of the report prints the rest (`tables`).
+#[test]
+fn the_rules_compared() {
+    let (settings, http) = defaults();
+    let cases = scenarios();
+    let case = |name: &str| {
+        cases
+            .iter()
+            .find(|case| case.name == name)
+            .unwrap_or_else(|| panic!("no case {name}"))
+    };
+    let outcome = |name: &str, which: Which| {
+        let report = simulate(case(name), which, &settings, &http);
+        (
+            report.done,
+            report.failed,
+            report.retries,
+            report.limits.last().copied().unwrap_or(0),
+        )
+    };
+    // After one throttling wave on a steady server, the rule of IO-6 stays
+    // at 1 to the end; D and E halve once and grow back.
+    assert_eq!(
+        outcome("one throttling wave, then steady", Which::A),
+        (1200, 0, 8, 1)
+    );
+    assert_eq!(
+        outcome("one throttling wave, then steady", Which::D),
+        (1200, 0, 8, 48)
+    );
+    assert_eq!(
+        outcome("one throttling wave, then steady", Which::E),
+        (1200, 0, 8, 48)
+    );
+    // Bursts with idle gaps ratchet the rule of IO-6 to the ceiling; E grows
+    // only while a probe pays.
+    assert_eq!(outcome("bursts of 40 every 2 s", Which::A).3, 64);
+    assert_eq!(outcome("bursts of 40 every 2 s", Which::E).3, 8);
+    // Slow links that vary: the rule of IO-6 fails reads, D and E complete.
+    for name in [
+        "4 KiB/s ±10 %",
+        "16 KiB/s ±10 %",
+        "4 KiB/s ±30 %",
+        "16 KiB/s ±30 %",
+    ] {
+        assert!(outcome(name, Which::A).1 > 0, "{name}");
+        for which in [Which::B, Which::C, Which::D, Which::E] {
+            assert_eq!(outcome(name, which).1, 0, "{name} {which:?}");
+        }
+    }
+    // A server that throttles above 20 in flight: one halving per interval
+    // throttles less and ends sooner.
+    let throttles = |which| {
+        simulate(
+            case("throttles above 20 in flight"),
+            which,
+            &settings,
+            &http,
+        )
+    };
+    let (c, d) = (throttles(Which::C), throttles(Which::D));
+    assert_eq!((c.throttled, d.throttled), (35, 20));
+    assert!(d.end < c.end / 2.0, "{} {}", d.end, c.end);
 }

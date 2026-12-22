@@ -62,6 +62,8 @@
 //! or open a TCP connection to their timeouts (IO-8), their results
 //! dropped.
 
+#[cfg(test)]
+mod candidates;
 mod clock;
 mod core;
 mod limit;
@@ -395,13 +397,42 @@ impl Scheduler {
         jitter: Jitter,
     ) -> Self {
         let now = clock.now();
+        Self::with_core(client, settings, clock, jitter, Core::new(settings, now))
+    }
+
+    /// A scheduler whose limit `rule` sets, for the tests that compare
+    /// rules (OQ-37).
+    #[cfg(test)]
+    fn with_rule(
+        client: Arc<HttpClient>,
+        settings: &SchedulerSettings,
+        clock: Clock,
+        jitter: Jitter,
+        rule: Box<dyn self::limit::Rule>,
+    ) -> Self {
+        Self::with_core(
+            client,
+            settings,
+            clock,
+            jitter,
+            Core::with_rule(settings, rule),
+        )
+    }
+
+    fn with_core(
+        client: Arc<HttpClient>,
+        settings: &SchedulerSettings,
+        clock: Clock,
+        jitter: Jitter,
+        core: Core<Job>,
+    ) -> Self {
         let shared = Arc::new_cyclic(|this| Shared {
             this: this.clone(),
             client,
             clock: clock.clone(),
             settings: settings.clone(),
             state: Mutex::new(State {
-                core: Core::new(settings, now),
+                core,
                 handoff: VecDeque::new(),
                 jitter,
                 workers: 0,

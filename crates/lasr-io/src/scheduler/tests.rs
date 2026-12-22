@@ -795,3 +795,119 @@ fn a_reader_goes_on_while_another_batch_holds_the_bytes() {
     drop(held);
     wait_for("nothing held", || rig.scheduler.held() == 0);
 }
+
+/// The rules compared on the real scheduler and client.
+#[derive(Clone, Copy, Debug)]
+enum Candidate {
+    A,
+    D,
+    E,
+}
+
+impl Candidate {
+    fn rule(self, settings: &SchedulerSettings) -> Box<dyn super::limit::Rule> {
+        let now = Instant::now();
+        let min_rate = HttpSettings::default().min_body_rate;
+        match self {
+            Self::A => Box::new(super::limit::Limit::new(settings, now)),
+            Self::D => Box::new(super::candidates::Grow::once(settings, min_rate, now)),
+            Self::E => Box::new(super::candidates::Probe::once(settings, min_rate, now)),
+        }
+    }
+}
+
+/// A scheduler on the system clock with `candidate` for its limit, at
+/// settings ten times faster than the defaults: an interval of 100 ms, a
+/// hold of 500 ms, a first back-off of 20 ms.
+fn scaled(candidate: Candidate) -> (TestServer, Arc<Scheduler>) {
+    let settings = SchedulerSettings {
+        interval: Duration::from_millis(100),
+        hold_after_halving: Duration::from_millis(500),
+        backoff: Duration::from_millis(20),
+        ..SchedulerSettings::default()
+    };
+    let http = HttpSettings {
+        scheduler: settings.clone(),
+        ..HttpSettings::default()
+    };
+    let client = Arc::new(HttpClient::new(&http, &Environment::default()).unwrap());
+    let rule = candidate.rule(&settings);
+    let scheduler = Arc::new(Scheduler::with_rule(
+        client,
+        &settings,
+        Clock::System,
+        Jitter::fixed([1.0]),
+        rule,
+    ));
+    (TestServer::start(), scheduler)
+}
+
+/// The two probes of the review of pull request 12 on the real scheduler,
+/// for the rule of IO-6 (A) and candidates D and E (OQ-37), at scaled
+/// settings: eight throttling answers then a server that answers each of
+/// 1,200 reads in 2 ms, the limit printed at the end of each interval; and
+/// bursts of 40 reads 200 ms apart, the limit printed at each burst. An
+/// experiment on the wall clock: run with `--ignored --nocapture`.
+#[test]
+#[ignore = "an experiment on the system clock for OQ-37; prints what it sees"]
+fn the_probes_of_the_review_on_the_real_scheduler() {
+    for candidate in [Candidate::A, Candidate::D, Candidate::E] {
+        let (server, scheduler) = scaled(candidate);
+        let paths: Vec<String> = (0..1200).map(|i| format!("/o/{i}")).collect();
+        for path in &paths {
+            server.put(path, pattern(10_000, 0));
+        }
+        server.faults_any(vec![Fault::Status(503); 8]);
+        server.faults_any(vec![Fault::Delay(Duration::from_millis(2)); 3000]);
+        let started = Instant::now();
+        let reads: Vec<BatchRead> = paths
+            .iter()
+            .map(|path| {
+                let url = Url::parse(&server.url(path)).unwrap();
+                let source: Arc<dyn ByteSource> =
+                    Arc::new(ScheduledObject::new(Arc::clone(&scheduler), url));
+                BatchRead::whole(source, ReadKind::Points)
+            })
+            .collect();
+        let batch = Batch::new(reads);
+        let reader = thread::spawn(move || batch.filter(|(_, read)| read.is_ok()).count());
+        let mut limits = Vec::new();
+        while !reader.is_finished() && started.elapsed() < Duration::from_secs(60) {
+            thread::sleep(Duration::from_millis(100));
+            limits.push(scheduler.limit());
+        }
+        let read = reader.join().unwrap();
+        println!(
+            "PROBE wave {candidate:?}: {read} read in {:.2} s; limit per 100 ms: {limits:?}",
+            started.elapsed().as_secs_f64()
+        );
+        scheduler.shared.client.shutdown();
+        drop(server);
+
+        let (server, scheduler) = scaled(candidate);
+        let mut seen = Vec::new();
+        let mut readers = Vec::new();
+        for burst in 0..10 {
+            let reads: Vec<BatchRead> = (0..40)
+                .map(|i| {
+                    let path = format!("/b/{burst}/{i}");
+                    server.put(&path, pattern(10_000, 0));
+                    let url = Url::parse(&server.url(&path)).unwrap();
+                    let source: Arc<dyn ByteSource> =
+                        Arc::new(ScheduledObject::new(Arc::clone(&scheduler), url));
+                    BatchRead::whole(source, ReadKind::Points)
+                })
+                .collect();
+            let batch = Batch::new(reads);
+            readers.push(thread::spawn(move || batch.count()));
+            thread::sleep(Duration::from_millis(200));
+            seen.push(scheduler.limit());
+        }
+        for reader in readers {
+            reader.join().unwrap();
+        }
+        println!("PROBE bursts {candidate:?}: limit at each burst: {seen:?}");
+        scheduler.shared.client.shutdown();
+        drop(server);
+    }
+}
