@@ -59,14 +59,27 @@ fn within<T>(receiver: &mpsc::Receiver<T>) -> T {
         .expect("the reads did not end within a minute")
 }
 
-/// A scheduler on a test clock, before a test server.
+/// A scheduler on a test clock, before a test server. Its client is shut
+/// down before the server stops (see `Drop`).
 struct Rig {
-    server: TestServer,
     clock: Arc<ManualClock>,
     scheduler: Arc<Scheduler>,
     /// Requests seen by the server so far, and the sum of the times, since
     /// the clock was made, at which they reached it.
     arrivals: Mutex<(usize, Duration)>,
+    /// Declared last, so dropped last.
+    server: TestServer,
+}
+
+/// The client's connections are closed before the server stops: the
+/// scheduler's workers, which hold the client, end only some time after the
+/// scheduler is dropped, and on Windows a server cannot stop while a client
+/// keeps a connection open (CI of pull request 12: every test of a rig took
+/// 120 s there).
+impl Drop for Rig {
+    fn drop(&mut self) {
+        self.scheduler.shared.client.shutdown();
+    }
 }
 
 impl Rig {
@@ -95,10 +108,10 @@ impl Rig {
             jitter,
         ));
         Self {
-            server,
             clock,
             scheduler,
             arrivals: Mutex::new((0, Duration::ZERO)),
+            server,
         }
     }
 

@@ -36,7 +36,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The certificate of the private CA that signed the server's certificate,
 /// as PEM: the bundle that `SSL_CERT_FILE` or `AWS_CA_BUNDLE` names.
@@ -194,7 +194,8 @@ struct State {
     /// shut down when the server stops. A connection removes its own when it
     /// ends, so that closing its socket closes the connection.
     sockets: HashMap<usize, Vec<TcpStream>>,
-    handlers: Vec<JoinHandle<()>>,
+    /// The thread of each connection, by its index.
+    handlers: Vec<(usize, JoinHandle<()>)>,
     /// Requests held by [`Fault::Hold`], per count, and the number of
     /// releases so far.
     holding: HashMap<usize, usize>,
@@ -206,7 +207,8 @@ struct State {
     unsent: BTreeMap<usize, u64>,
     /// The bytes each of them may send now.
     allowance: HashMap<usize, u64>,
-    /// Bytes of bodies sent, every answer together.
+    /// Bytes of bodies sent, every answer together, counted before they
+    /// are written.
     body_bytes: u64,
 }
 
@@ -344,12 +346,26 @@ impl TestServer {
         self.shared.lock().unsent.len()
     }
 
-    /// The bytes of bodies sent so far, every answer together.
+    /// The bytes of bodies sent so far, every answer together, counted
+    /// before they are written: a client never holds bytes the count does
+    /// not have yet.
     pub fn body_bytes(&self) -> u64 {
         self.shared.lock().body_bytes
     }
 }
 
+/// How long a stopping server waits for its connections to end before it
+/// fails the test.
+const STOP_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Stops the server: its connections are shut down and their threads
+/// joined. A thread blocked reading a connection that its client keeps open
+/// is woken by the shutdown on Linux and macOS, but not on Windows, where it
+/// waits until the client closes the connection, or for the 120 s after
+/// which the system drops a half-closed connection. A test must therefore
+/// close its clients, or drop them, before its servers; one that does not
+/// fails here after 10 s, naming the server and the connections still open,
+/// instead of hanging.
 impl Drop for TestServer {
     fn drop(&mut self) {
         self.shared.stopping.store(true, Ordering::SeqCst);
@@ -370,8 +386,26 @@ impl Drop for TestServer {
         for socket in sockets.values().flatten() {
             let _ = socket.shutdown(Shutdown::Both);
         }
-        for handler in handlers {
-            let _ = handler.join();
+        let deadline = Instant::now() + STOP_TIMEOUT;
+        let mut stuck = Vec::new();
+        for (index, handler) in handlers {
+            while !handler.is_finished() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(1));
+            }
+            if handler.is_finished() {
+                let _ = handler.join();
+            } else {
+                stuck.push(index);
+            }
+        }
+        if !stuck.is_empty() && !thread::panicking() {
+            panic!(
+                "the test server at {} could not stop within {} s: its connections {stuck:?} \
+                 are still open, their client keeping them; close or drop every client of a \
+                 server before the server",
+                self.addr,
+                STOP_TIMEOUT.as_secs()
+            );
         }
     }
 }
@@ -441,6 +475,7 @@ impl Shared {
             let Some(allowed) = allowed else {
                 break Err(io::Error::from(io::ErrorKind::Interrupted));
             };
+            self.lock().body_bytes += allowed as u64;
             if let Err(error) = stream
                 .write_all(&body[sent..sent + allowed])
                 .and_then(|()| stream.flush())
@@ -449,7 +484,6 @@ impl Shared {
             }
             sent += allowed;
             let mut state = self.lock();
-            state.body_bytes += allowed as u64;
             if let Some(left) = state.unsent.get_mut(&index) {
                 *left -= allowed as u64;
             }
@@ -501,7 +535,7 @@ fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>, mode: &Mode) {
             let mode = mode.clone();
             thread::spawn(move || handle(&shared, index, stream, &mode))
         };
-        state.handlers.push(handler);
+        state.handlers.push((index, handler));
     }
 }
 
@@ -767,7 +801,32 @@ fn answer(
         Some(Fault::Endless | Fault::ContentLength(_)) => 0,
         _ => body.len(),
     };
-    let rate_limited = shared.lock().rate_limited;
+    // Faults that write a body of their own are not limited in rate.
+    let own_body = matches!(
+        fault,
+        Some(
+            Fault::TrickleBody(_)
+                | Fault::StallBody(_)
+                | Fault::Truncate(_)
+                | Fault::Unframed(_)
+                | Fault::Chunked(_)
+                | Fault::EndlessTrailers { .. }
+                | Fault::TrickleFraming(_)
+                | Fault::Endless
+                | Fault::ContentLength(_)
+        )
+    );
+    let granted = {
+        let mut state = shared.lock();
+        let granted = state.rate_limited && !own_body;
+        // Counted before the bytes are written, so that a client never has
+        // them before the count does; a write that fails still counts. A
+        // body sent as grants allow counts as it goes.
+        if !granted {
+            state.body_bytes += body_sent as u64;
+        }
+        granted
+    };
     let written = match &fault {
         Some(Fault::TrickleBody(every)) => write_trickle(stream, body, *every),
         Some(Fault::StallBody(bytes) | Fault::Truncate(bytes)) => stream.write_all(cut(*bytes)),
@@ -804,7 +863,7 @@ fn answer(
             written
         }
         // Counted as it goes.
-        _ if rate_limited => return shared.write_granted(index, stream, body).is_ok(),
+        _ if granted => return shared.write_granted(index, stream, body).is_ok(),
         _ => stream.write_all(body),
     };
     let written = written.and_then(|()| stream.flush());
@@ -812,7 +871,6 @@ fn answer(
     if written.is_err() {
         return false;
     }
-    shared.lock().body_bytes += body_sent as u64;
     match fault {
         Some(Fault::StallBody(_)) => {
             read_until_closed(stream);
