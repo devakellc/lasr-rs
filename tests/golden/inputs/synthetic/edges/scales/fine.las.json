@@ -1,6 +1,6 @@
 {
   "source": "synthetic/edges/scales/fine.las",
-  "count": 37,
+  "count": 39,
   "header": {
     "bounds": [
       1000.5,
@@ -44,139 +44,139 @@
   "attributes": {
     "Classification": {
       "kind": "stored",
-      "sum": 74,
+      "sum": 78,
       "min": 2,
       "max": 2,
-      "sha256": "b57cf6751ba0085ffbb6b205cf3dd567b5897edd9ab442c058604c4c34f30a5c",
-      "sha256_sorted": "b57cf6751ba0085ffbb6b205cf3dd567b5897edd9ab442c058604c4c34f30a5c"
+      "sha256": "b9d2c50f4815b21294109eaae3afd5d32216b8b92239d44d02d6d6d97719698b",
+      "sha256_sorted": "b9d2c50f4815b21294109eaae3afd5d32216b8b92239d44d02d6d6d97719698b"
     },
     "EdgeOfFlightline": {
       "kind": "stored",
       "sum": 0,
       "min": 0,
       "max": 0,
-      "sha256": "250f52cb2d6f1966a29f6ac771fa1cd185b8f8531396c8a4026c0fe635617e0c",
-      "sha256_sorted": "250f52cb2d6f1966a29f6ac771fa1cd185b8f8531396c8a4026c0fe635617e0c"
+      "sha256": "6287e17fe5efcb191aec8a2578e685d0a1040a0ab53bd1f02c7f49cc6c8fced7",
+      "sha256_sorted": "6287e17fe5efcb191aec8a2578e685d0a1040a0ab53bd1f02c7f49cc6c8fced7"
     },
     "Intensity": {
       "kind": "stored",
       "sum": 0,
       "min": 0,
       "max": 0,
-      "sha256": "250f52cb2d6f1966a29f6ac771fa1cd185b8f8531396c8a4026c0fe635617e0c",
-      "sha256_sorted": "250f52cb2d6f1966a29f6ac771fa1cd185b8f8531396c8a4026c0fe635617e0c"
+      "sha256": "6287e17fe5efcb191aec8a2578e685d0a1040a0ab53bd1f02c7f49cc6c8fced7",
+      "sha256_sorted": "6287e17fe5efcb191aec8a2578e685d0a1040a0ab53bd1f02c7f49cc6c8fced7"
     },
     "Keypoint": {
       "kind": "stored",
       "sum": 0,
       "min": 0,
       "max": 0,
-      "sha256": "250f52cb2d6f1966a29f6ac771fa1cd185b8f8531396c8a4026c0fe635617e0c",
-      "sha256_sorted": "250f52cb2d6f1966a29f6ac771fa1cd185b8f8531396c8a4026c0fe635617e0c"
+      "sha256": "6287e17fe5efcb191aec8a2578e685d0a1040a0ab53bd1f02c7f49cc6c8fced7",
+      "sha256_sorted": "6287e17fe5efcb191aec8a2578e685d0a1040a0ab53bd1f02c7f49cc6c8fced7"
     },
     "NumberOfReturns": {
       "kind": "stored",
-      "sum": 37,
+      "sum": 39,
       "min": 1,
       "max": 1,
-      "sha256": "ec37504372901fc76c27a11cf01f4ea1f0b30ca7257611d71d54a1a85be99518",
-      "sha256_sorted": "ec37504372901fc76c27a11cf01f4ea1f0b30ca7257611d71d54a1a85be99518"
+      "sha256": "cbc712cc220c8c5ef110b6a8f7b803bb9b1acfe6062957a96ea933e3dfe550d9",
+      "sha256_sorted": "cbc712cc220c8c5ef110b6a8f7b803bb9b1acfe6062957a96ea933e3dfe550d9"
     },
     "Overlap": {
       "kind": "stored",
       "sum": 0,
       "min": 0,
       "max": 0,
-      "sha256": "250f52cb2d6f1966a29f6ac771fa1cd185b8f8531396c8a4026c0fe635617e0c",
-      "sha256_sorted": "250f52cb2d6f1966a29f6ac771fa1cd185b8f8531396c8a4026c0fe635617e0c"
+      "sha256": "6287e17fe5efcb191aec8a2578e685d0a1040a0ab53bd1f02c7f49cc6c8fced7",
+      "sha256_sorted": "6287e17fe5efcb191aec8a2578e685d0a1040a0ab53bd1f02c7f49cc6c8fced7"
     },
     "PointSourceID": {
       "kind": "stored",
-      "sum": 37,
+      "sum": 39,
       "min": 1,
       "max": 1,
-      "sha256": "ec37504372901fc76c27a11cf01f4ea1f0b30ca7257611d71d54a1a85be99518",
-      "sha256_sorted": "ec37504372901fc76c27a11cf01f4ea1f0b30ca7257611d71d54a1a85be99518"
+      "sha256": "cbc712cc220c8c5ef110b6a8f7b803bb9b1acfe6062957a96ea933e3dfe550d9",
+      "sha256_sorted": "cbc712cc220c8c5ef110b6a8f7b803bb9b1acfe6062957a96ea933e3dfe550d9"
     },
     "ReturnNumber": {
       "kind": "stored",
-      "sum": 37,
+      "sum": 39,
       "min": 1,
       "max": 1,
-      "sha256": "ec37504372901fc76c27a11cf01f4ea1f0b30ca7257611d71d54a1a85be99518",
-      "sha256_sorted": "ec37504372901fc76c27a11cf01f4ea1f0b30ca7257611d71d54a1a85be99518"
+      "sha256": "cbc712cc220c8c5ef110b6a8f7b803bb9b1acfe6062957a96ea933e3dfe550d9",
+      "sha256_sorted": "cbc712cc220c8c5ef110b6a8f7b803bb9b1acfe6062957a96ea933e3dfe550d9"
     },
     "ScanAngle": {
       "kind": "stored",
       "sum": 0,
       "min": 0,
       "max": 0,
-      "sha256": "250f52cb2d6f1966a29f6ac771fa1cd185b8f8531396c8a4026c0fe635617e0c",
-      "sha256_sorted": "250f52cb2d6f1966a29f6ac771fa1cd185b8f8531396c8a4026c0fe635617e0c"
+      "sha256": "6287e17fe5efcb191aec8a2578e685d0a1040a0ab53bd1f02c7f49cc6c8fced7",
+      "sha256_sorted": "6287e17fe5efcb191aec8a2578e685d0a1040a0ab53bd1f02c7f49cc6c8fced7"
     },
     "ScanDirectionFlag": {
       "kind": "stored",
       "sum": 0,
       "min": 0,
       "max": 0,
-      "sha256": "250f52cb2d6f1966a29f6ac771fa1cd185b8f8531396c8a4026c0fe635617e0c",
-      "sha256_sorted": "250f52cb2d6f1966a29f6ac771fa1cd185b8f8531396c8a4026c0fe635617e0c"
+      "sha256": "6287e17fe5efcb191aec8a2578e685d0a1040a0ab53bd1f02c7f49cc6c8fced7",
+      "sha256_sorted": "6287e17fe5efcb191aec8a2578e685d0a1040a0ab53bd1f02c7f49cc6c8fced7"
     },
     "Synthetic": {
       "kind": "stored",
       "sum": 0,
       "min": 0,
       "max": 0,
-      "sha256": "250f52cb2d6f1966a29f6ac771fa1cd185b8f8531396c8a4026c0fe635617e0c",
-      "sha256_sorted": "250f52cb2d6f1966a29f6ac771fa1cd185b8f8531396c8a4026c0fe635617e0c"
+      "sha256": "6287e17fe5efcb191aec8a2578e685d0a1040a0ab53bd1f02c7f49cc6c8fced7",
+      "sha256_sorted": "6287e17fe5efcb191aec8a2578e685d0a1040a0ab53bd1f02c7f49cc6c8fced7"
     },
     "UserData": {
       "kind": "stored",
-      "sum": 16,
+      "sum": 24,
       "min": 0,
-      "max": 3,
-      "sha256": "bd84775e4079f1c4baf2103d0a242556cd69c7cef8d81cb34433e653d2d399d3",
-      "sha256_sorted": "bd84775e4079f1c4baf2103d0a242556cd69c7cef8d81cb34433e653d2d399d3"
+      "max": 4,
+      "sha256": "eb5af5f9fcd9fdbf157ef5873769023733d676d5bc08be0a9bfc9c45cec64702",
+      "sha256_sorted": "eb5af5f9fcd9fdbf157ef5873769023733d676d5bc08be0a9bfc9c45cec64702"
     },
     "Withheld": {
       "kind": "stored",
       "sum": 0,
       "min": 0,
       "max": 0,
-      "sha256": "250f52cb2d6f1966a29f6ac771fa1cd185b8f8531396c8a4026c0fe635617e0c",
-      "sha256_sorted": "250f52cb2d6f1966a29f6ac771fa1cd185b8f8531396c8a4026c0fe635617e0c"
+      "sha256": "6287e17fe5efcb191aec8a2578e685d0a1040a0ab53bd1f02c7f49cc6c8fced7",
+      "sha256_sorted": "6287e17fe5efcb191aec8a2578e685d0a1040a0ab53bd1f02c7f49cc6c8fced7"
     },
     "X": {
       "kind": "stored",
-      "sum": 54996,
+      "sum": 57996,
       "min": 50,
       "max": 2950,
-      "sha256": "fe0796d4410a7e2856fd18fe99579eebe800dc988ca8f9b926aa010c5a254e1c",
-      "sha256_sorted": "29aa6d0a9cba7de90aa400147bab030b4c179381ee7fcbd3e02e96652f169f90"
+      "sha256": "b76cf5fe23f6616cbe9af3da5c516974694d3191ffc84c02f857697fc2318e96",
+      "sha256_sorted": "4833af35579092f67a63c64e62581364d8203c6923c90a57314ede6da39f78f6"
     },
     "Y": {
       "kind": "stored",
-      "sum": 19710,
+      "sum": 20960,
       "min": 200,
       "max": 850,
-      "sha256": "32d2eed69cb263c6023796cc1e51988ce7b46d55a2e0f08e39483ea1f620ab79",
-      "sha256_sorted": "a48a1f9011c359fd9ac04b8ea11df10bd3783b5be19dd209ff659e5b21533531"
+      "sha256": "cc2b20910792769d1bdc8c4aea8b169f7d729df078e489c51fe673fc1a9e5d6d",
+      "sha256_sorted": "4345b423b02e8058ca075a16ec4b745ca53e27fdcfe4de85b5d8f521f835d814"
     },
     "Z": {
       "kind": "stored",
-      "sum": 3700,
+      "sum": 3900,
       "min": 100,
       "max": 100,
-      "sha256": "e65f299dc71d76ad0658cb7f0ac6b20bff123f760b6be730a2697c08a91128ad",
-      "sha256_sorted": "e65f299dc71d76ad0658cb7f0ac6b20bff123f760b6be730a2697c08a91128ad"
+      "sha256": "47443b3f9a48b5182ee5ee7e72b08a2dcf09ec636eb8260fa9743699bd810166",
+      "sha256_sorted": "47443b3f9a48b5182ee5ee7e72b08a2dcf09ec636eb8260fa9743699bd810166"
     },
     "gpstime": {
       "kind": "value",
-      "sum": 666.0,
+      "sum": 741.0,
       "min": 0.0,
-      "max": 36.0,
-      "sha256": "bf42f0f25257b251418436a81c080fe29ffa8026c21b738eea84a275c9daf2bf",
-      "sha256_sorted": "bf42f0f25257b251418436a81c080fe29ffa8026c21b738eea84a275c9daf2bf"
+      "max": 38.0,
+      "sha256": "4123c9baf3b3d61109303dc636599d875ca755719dbc7f106943ecb21f6d9503",
+      "sha256_sorted": "4123c9baf3b3d61109303dc636599d875ca755719dbc7f106943ecb21f6d9503"
     }
   }
 }

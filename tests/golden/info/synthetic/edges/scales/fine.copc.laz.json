@@ -14,7 +14,7 @@
       "vertical_epsg": null,
       "wkt": ""
     },
-    "point_count": 37,
+    "point_count": 39,
     "sources": 1
   },
   "sources": [
@@ -41,7 +41,7 @@
         2000.0,
         0.0
       ],
-      "point_count": 37,
+      "point_count": 39,
       "point_format": 6,
       "records": [
         {

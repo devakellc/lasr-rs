@@ -38,7 +38,7 @@ made, and again at `v0.23`, which gave the same points, messages and errors.
 | `defects/` | 12 | Header defects a tolerant reader must survive (IO-24), and stale header bounds (DM-24); two of them also as LAZ |
 | `crs/` | 17 | The same 50 points with each kind of CRS record (DM-35, DM-36), a WKT too long to be parsed among them (D75) |
 | `extrabytes/` | 1 | Extra-bytes descriptors of types 1 to 10 with and without scale and offset, type 0, a deprecated array type, trailing bytes (DM-3) |
-| `edges/` | 9 | Two tiles sharing an edge and their VPC, points on 1 m and 7 m cell lines, negative coordinates (DM-20, DM-21, DM-28, DM-29); two files of other scales whose points round over edges between chunks, one of them also as COPC (DM-14, D136), and a lattice for a raster window (FX-15, D138) |
+| `edges/` | 17 | Two tiles sharing an edge and their VPC, points on 1 m and 7 m cell lines, negative coordinates (DM-20, DM-21, DM-28, DM-29); pairs of files of other scales whose points round over edges between chunks, along X and along Y, one file also as COPC (DM-14, D136), a lattice for a raster window (FX-15, D138), and three tiles around an empty corner, at positive and at negative coordinates (DM-30) |
 | `pdrf6/` | 16 | One format 6 dataset as LAS, LAZ, COPC and EPT with the same scale and offset (VF-4) |
 | `las15/` | 2 | That dataset as LAS 1.5, LAS and LAZ, made by LAStools: refused (IO-22, D14) |
 

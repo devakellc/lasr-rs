@@ -3394,6 +3394,204 @@
     "records": []
    }
   ],
+  "synthetic/edges/l_shape/ne.las.json": [
+   {
+    "source": "synthetic/edges/l_shape/ne.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
+    "point_count": 65,
+    "bounds": [
+     1021,
+     2020,
+     0,
+     1038.5,
+     2038,
+     96
+    ],
+    "scale": [
+     0.01,
+     0.01,
+     0.01
+    ],
+    "offset": [
+     0,
+     0,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
+   }
+  ],
+  "synthetic/edges/l_shape/nw.las.json": [
+   {
+    "source": "synthetic/edges/l_shape/nw.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
+    "point_count": 67,
+    "bounds": [
+     1000.5,
+     2020,
+     0,
+     1020,
+     2038,
+     96
+    ],
+    "scale": [
+     0.01,
+     0.01,
+     0.01
+    ],
+    "offset": [
+     0,
+     0,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
+   }
+  ],
+  "synthetic/edges/l_shape/se.las.json": [
+   {
+    "source": "synthetic/edges/l_shape/se.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
+    "point_count": 64,
+    "bounds": [
+     1020.5,
+     2000.5,
+     0,
+     1038,
+     2018,
+     63
+    ],
+    "scale": [
+     0.01,
+     0.01,
+     0.01
+    ],
+    "offset": [
+     0,
+     0,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
+   }
+  ],
+  "synthetic/edges/l_shape_negative/ne.las.json": [
+   {
+    "source": "synthetic/edges/l_shape_negative/ne.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
+    "point_count": 65,
+    "bounds": [
+     -2038,
+     -1019,
+     0,
+     -2020,
+     -1001.5,
+     96
+    ],
+    "scale": [
+     0.01,
+     0.01,
+     0.01
+    ],
+    "offset": [
+     0,
+     0,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
+   }
+  ],
+  "synthetic/edges/l_shape_negative/nw.las.json": [
+   {
+    "source": "synthetic/edges/l_shape_negative/nw.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
+    "point_count": 67,
+    "bounds": [
+     -2038,
+     -1039.5,
+     0,
+     -2020,
+     -1020,
+     96
+    ],
+    "scale": [
+     0.01,
+     0.01,
+     0.01
+    ],
+    "offset": [
+     0,
+     0,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
+   }
+  ],
+  "synthetic/edges/l_shape_negative/se.las.json": [
+   {
+    "source": "synthetic/edges/l_shape_negative/se.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
+    "point_count": 64,
+    "bounds": [
+     -2018,
+     -1019.5,
+     0,
+     -2000.5,
+     -1002,
+     63
+    ],
+    "scale": [
+     0.01,
+     0.01,
+     0.01
+    ],
+    "offset": [
+     0,
+     0,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
+   }
+  ],
   "synthetic/edges/negative.las.json": [
    {
     "source": "synthetic/edges/negative.las",
@@ -3460,13 +3658,46 @@
     "records": []
    }
   ],
+  "synthetic/edges/scales/coarse_y.las.json": [
+   {
+    "source": "synthetic/edges/scales/coarse_y.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
+    "point_count": 16,
+    "bounds": [
+     1001.1,
+     2011.1,
+     1,
+     1001.1,
+     2018.6,
+     1
+    ],
+    "scale": [
+     0.25,
+     0.25,
+     0.01
+    ],
+    "offset": [
+     1000.1,
+     2000.1,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
+   }
+  ],
   "synthetic/edges/scales/fine.copc.laz.json": [
    {
     "source": "synthetic/edges/scales/fine.copc.laz",
     "kind": "copc",
     "version": "1.4",
     "point_format": 6,
-    "point_count": 37,
+    "point_count": 39,
     "bounds": [
      1000.5,
      2002,
@@ -3506,13 +3737,46 @@
     "kind": "las",
     "version": "1.2",
     "point_format": 1,
-    "point_count": 37,
+    "point_count": 39,
     "bounds": [
      1000.5,
      2002,
      1,
      1029.5,
      2008.5,
+     1
+    ],
+    "scale": [
+     0.01,
+     0.01,
+     0.01
+    ],
+    "offset": [
+     1000,
+     2000,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
+   }
+  ],
+  "synthetic/edges/scales/fine_y.las.json": [
+   {
+    "source": "synthetic/edges/scales/fine_y.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
+    "point_count": 39,
+    "bounds": [
+     1002,
+     2000.5,
+     1,
+     1008.5,
+     2029.5,
      1
     ],
     "scale": [
