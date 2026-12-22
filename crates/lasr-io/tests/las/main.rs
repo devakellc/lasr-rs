@@ -17,7 +17,7 @@
 //! - `laz_reads`: ranges, units in memory, threads, selections, files
 //!   without chunk table, counts, and coordinates read into a chunk's scale;
 //! - `laz_hostile`: LAZ files whose tables, records and chunks lie, in
-//!   bounded time;
+//!   bounded time, the mutations through the bodies of the fuzz targets;
 //! - `laz_limits`: the item versions, layers, counts and tables at the edge
 //!   of what the LAZ reader accepts, one test per rule.
 
@@ -27,15 +27,20 @@
 #[path = "../golden/mod.rs"]
 mod golden;
 
-// The bodies of the fuzz targets `las_open` and `las_read` (QR-8), which
-// the nightly job runs under libFuzzer; here on stable, over the mutations
-// of `hostile`, every LAS and LAZ fixture and the files of `fuzz/seeds`.
+// The bodies of the fuzz targets `las_open`, `las_read` and `laz_read`
+// (QR-8), which the nightly job runs under libFuzzer; here on stable, over the
+// mutations of `hostile` and `laz_hostile`, every LAS and LAZ fixture and the
+// files of `fuzz/seeds`.
 // Nothing counts allocations here (`budget::unmetered`); the tests of the
 // fuzz package have the allocator that does.
 #[path = "../../../../fuzz/src/budget.rs"]
 mod budget;
 #[path = "../../../../fuzz/src/las.rs"]
 mod fuzz_las;
+#[path = "../../../../fuzz/src/laz.rs"]
+mod fuzz_laz;
+// The name `laz.rs` knows it by.
+use fuzz_las as las;
 
 #[cfg(feature = "remote")]
 #[path = "../test_server/mod.rs"]

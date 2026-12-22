@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lasr_fuzz::budget::{Budget, Meter};
-use lasr_fuzz::{las, meter};
+use lasr_fuzz::{las, laz, meter};
 
 /// The meter counts what every thread allocates: one test at a time.
 fn alone() -> MutexGuard<'static, ()> {
@@ -40,7 +40,7 @@ fn files(dir: &str) -> Vec<PathBuf> {
 fn the_seeds_stay_within_the_budgets() {
     let _alone = alone();
     let made = files("fuzz/seeds");
-    assert!(made.len() >= 6, "{made:?}");
+    assert!(made.len() >= 12, "{made:?}");
     let fixtures = files("tests/data")
         .into_iter()
         .filter(|p| p.extension().is_some_and(|e| e == "las" || e == "laz"));
@@ -54,6 +54,7 @@ fn the_seeds_stay_within_the_budgets() {
         let data = std::fs::read(&path).expect("a seed");
         las::open(&data, meter::peak);
         las::read(&data, meter::peak);
+        laz::read(&data, meter::peak);
     }
 }
 

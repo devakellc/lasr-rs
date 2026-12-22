@@ -46,7 +46,7 @@ pub const NAME: &str = "fuzz-input.las";
 /// Of opening a file and of all that is read of it but its CRS and points.
 /// The most measured is 7.7: extra-bytes descriptors of one byte whose names
 /// and descriptions are not UTF-8.
-const OPEN: Budget = Budget {
+pub(super) const OPEN: Budget = Budget {
     per_byte: 16,
     fixed: 64 << 10,
 };
@@ -103,7 +103,7 @@ pub fn read(data: &[u8], meter: Meter) -> bool {
 }
 
 /// The two sources of `data`: of known length, then of unknown length.
-fn sources(data: &[u8]) -> [(bool, Arc<dyn ByteSource>); 2] {
+pub(super) fn sources(data: &[u8]) -> [(bool, Arc<dyn ByteSource>); 2] {
     let memory = MemorySource::new(Location::Local(PathBuf::from(NAME)), data.to_vec());
     [
         (true, Arc::new(memory.clone())),
@@ -133,7 +133,7 @@ impl ByteSource for Unsized {
 
 /// Takes what is printed and keeps nothing, so that the memory of printing
 /// is that of the product.
-struct Discard;
+pub(super) struct Discard;
 
 impl std::fmt::Write for Discard {
     fn write_str(&mut self, s: &str) -> std::fmt::Result {
@@ -143,7 +143,7 @@ impl std::fmt::Write for Discard {
 }
 
 /// An error names the file (IO-24) and formats without failing.
-fn check_error(e: &Error, size: usize, meter: Meter) {
+pub(super) fn check_error(e: &Error, size: usize, meter: Meter) {
     OPEN.run(meter, "the message of an error", size, || {
         let text = e.to_string();
         assert!(
@@ -272,7 +272,12 @@ fn walk(file: &LasFile, size: usize, meter: Meter) {
 
 /// A selection of the attributes and flags of these names, or of all,
 /// prepared for `file`.
-fn select(file: &LasFile, names: Option<Vec<String>>, size: usize, meter: Meter) -> Selected {
+pub(super) fn select(
+    file: &LasFile,
+    names: Option<Vec<String>>,
+    size: usize,
+    meter: Meter,
+) -> Selected {
     OPEN.run(meter, "a selection", size, || {
         file.select(&names.map_or_else(Selection::all, Selection::of))
     })
@@ -386,7 +391,7 @@ fn read_points(file: &LasFile, known: bool, data: &[u8], meter: Meter) -> bool {
 
 /// The columns and flags of `part`, read with a selection over `range`, are
 /// those of the same attributes and flags of `whole` over that range.
-fn compare(whole: &PointCloud, part: &PointCloud, range: Range<usize>) {
+pub(super) fn compare(whole: &PointCloud, part: &PointCloud, range: Range<usize>) {
     assert_eq!(part.len(), range.len());
     let mut mask = 0;
     for flag in part.schema().flags() {

@@ -1,0 +1,40 @@
+# Tokens of LAZ files for libFuzzer (-dict), used by the target laz_read: the
+# LASzip record, its items by type, size and version, chunk sizes, and the
+# offsets and heads of chunk tables (IO-28 to IO-30). Integers are
+# little-endian, as in the files.
+
+user_laszip="laszip encoded"
+record_laszip="\xbc\x56"
+compressor_none="\x00\x00\x00\x00"
+compressor_pointwise="\x01\x00\x00\x00"
+compressor_chunked="\x02\x00\x00\x00"
+compressor_layered="\x03\x00\x00\x00"
+chunk_size_variable="\xff\xff\xff\xff"
+chunk_size_50000="\x50\xc3\x00\x00"
+chunk_size_1="\x01\x00\x00\x00"
+
+item_point10="\x06\x00\x14\x00\x02\x00"
+item_point10_v1="\x06\x00\x14\x00\x01\x00"
+item_gpstime11="\x07\x00\x08\x00\x02\x00"
+item_rgb12="\x08\x00\x06\x00\x02\x00"
+item_wavepacket13="\x09\x00\x1d\x00\x01\x00"
+item_wavepacket13_v2="\x09\x00\x1d\x00\x02\x00"
+item_point14="\x0a\x00\x1e\x00\x03\x00"
+item_point14_v4="\x0a\x00\x1e\x00\x04\x00"
+item_rgb14="\x0b\x00\x06\x00\x03\x00"
+item_rgbnir14="\x0c\x00\x08\x00\x03\x00"
+item_wavepacket14="\x0d\x00\x1d\x00\x03\x00"
+item_byte_4096="\x00\x00\x00\x10\x02\x00"
+item_byte14_4096="\x0e\x00\x00\x10\x03\x00"
+
+format_0="\x80"
+format_1="\x81"
+format_3="\x83"
+format_5="\x85"
+format_6="\x86"
+format_8="\x88"
+format_10="\x8a"
+
+table_at_the_end="\xff\xff\xff\xff\xff\xff\xff\xff"
+table_of_one_chunk="\x00\x00\x00\x00\x01\x00\x00\x00"
+table_of_no_chunk="\x00\x00\x00\x00\x00\x00\x00\x00"

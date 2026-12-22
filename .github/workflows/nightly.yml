@@ -127,8 +127,8 @@ jobs:
   #   counted by the allocator of the fuzz package;
   # - an input that runs 10 s, and a leak;
   # - libFuzzer's absolute limits, whatever the size of the input, which is at
-  #   most 256 KiB: one allocation above 256 MB (-malloc_limit_mb), or more
-  #   than 2 GB of memory in use (-rss_limit_mb).
+  #   most 256 KiB (512 for laz_read): one allocation above 256 MB
+  #   (-malloc_limit_mb), or more than 2 GB of memory in use (-rss_limit_mb).
   # The input that caused it is kept as the artifact fuzz-<target>;
   # fuzz/README.md says how to run it again. The inputs that a run found are
   # kept as fuzz-corpus-<target>, whether it failed or not; the next run does

@@ -1,52 +1,21 @@
 //! Hostile LAZ files, in bounded time: "a file that cannot be read safely is
 //! an error, never a crash" (IO-24, QR-8). Chunk tables that lie, truncated
 //! chunks, LASzip records that lie, chunk bytes replaced by noise, and a
-//! deterministic loop of mutations of every part of LAZ files of every kind
-//! that stands in for the fuzz target of chunk tables. Each file goes
-//! through what a caller does with it: open, list its units, read ranges of
-//! points with selections, decode each unit from memory, read the warnings.
+//! deterministic loop of mutations of every part of LAZ files of every kind,
+//! each through the bodies of the fuzz targets `las_open` and `laz_read`
+//! (`fuzz/src/las.rs`, `fuzz/src/laz.rs`, QR-8), which the nightly job runs
+//! under libFuzzer: open, list the units, read ranges of points with
+//! selections, decode units from memory, read the warnings.
 
+use lasr_io::WarningKind;
 use lasr_io::las::Selection;
-use lasr_io::{Error, WarningKind};
 
-use super::{open_bytes, read_all};
+use super::budget::unmetered;
+use super::{fuzz_las, fuzz_laz, open_bytes, read_all};
 
 fn made_bytes(name: &str) -> Vec<u8> {
     let path = super::golden::path(&format!("tests/golden/laz/made/{name}"));
     std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
-
-/// The most points a test reads at once: a mutated count or chunk size can
-/// make a unit claim billions of points, which a caller reads by batches.
-const BATCH: u64 = 70_000;
-
-/// Everything a caller does with a file; the error of `open`, if any. Reads
-/// are bounded by `BATCH`, as the engine bounds its batches (EN-27).
-fn exercise(name: &str, data: Vec<u8>) -> Result<(), Error> {
-    let file = open_bytes(name, data.clone())?;
-    let n = file.point_count();
-    let all = file.select(&Selection::all());
-    let some = file.select(&Selection::of(["Intensity", "Withheld", "gpstime", "R"]));
-    if let Ok(Some(units)) = file.units() {
-        for unit in units.iter().take(3) {
-            let range = unit.records().start..unit.records().end.min(unit.records().start + BATCH);
-            let _ = file.read(range, &some);
-            if let Some(bytes) = usize::try_from(unit.bytes().start)
-                .ok()
-                .zip(usize::try_from(unit.bytes().end).ok())
-                .and_then(|(s, e)| data.get(s..e))
-                && unit.len() <= BATCH
-            {
-                let _ = file.decode(unit, bytes, &all);
-            }
-        }
-    }
-    if let Ok(cloud) = file.read(0..n.min(BATCH), &all) {
-        assert_eq!(cloud.len() as u64, n.min(BATCH));
-    }
-    let _ = file.read(n / 2..n.min(n / 2 + 100), &all);
-    let _ = file.warnings();
-    Ok(())
 }
 
 /// LAZ files of every kind: point by point and layered, fixed and variable
@@ -322,9 +291,8 @@ fn chunks_replaced_by_noise() {
 }
 
 /// A deterministic loop of mutations of every part of LAZ files of every
-/// kind, which stands in for the fuzz target of chunk tables (QR-8): bits
-/// and bytes of the LASzip record, the table offset, the table, the chunks
-/// and the counts of the header, and cuts. Each mutated file is exercised.
+/// kind, through the bodies of the fuzz targets (QR-8): bits and bytes of the LASzip record, the table offset, the table, the chunks
+/// and the counts of the header, and cuts.
 #[test]
 fn mutations_of_every_part() {
     let mut seed = 0x9E37_79B9_7F4A_7C15u64;
@@ -334,7 +302,7 @@ fn mutations_of_every_part() {
         seed ^= seed << 17;
         seed
     };
-    let mut opened = 0;
+    let (mut opened, mut read) = (0, 0);
     let mut total = 0;
     for name in FILES {
         let data = made_bytes(name);
@@ -389,11 +357,11 @@ fn mutations_of_every_part() {
                 }
             }
             total += 1;
-            if exercise(name, d).is_ok() {
-                opened += 1;
-            }
+            opened += u32::from(fuzz_las::open(&d, unmetered));
+            read += u32::from(fuzz_laz::read(&d, unmetered));
         }
     }
     assert_eq!(total, 1800);
     assert!(opened > 500, "{opened} of {total} opened");
+    assert!(read > 100 && read < opened, "{read} of {opened} read");
 }
