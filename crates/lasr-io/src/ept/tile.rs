@@ -5,7 +5,7 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
-use lasr_core::attribute::canonical;
+use lasr_core::attribute::{Scaling, canonical};
 use lasr_core::cloud::PointCloud;
 use lasr_core::schema::Schema;
 
@@ -215,8 +215,15 @@ impl EptTile<'_> {
     /// into the scales and offsets of the dataset (DM-14). A dataset gives one
     /// warning for all the tiles whose coordinates are rounded.
     pub fn select(&self, selection: &Selection) -> Selected {
-        let to = self.dataset.schema().coordinates();
-        let selected = self.file.select_scaled(selection, to);
+        self.select_scaled(selection, self.dataset.schema().coordinates())
+    }
+
+    /// As [`select`](Self::select), with the coordinates read into the scales
+    /// and offsets `coordinates`, those of a chunk whose first source is
+    /// another (DM-14): from those of the tile, rounded once. The nodes are
+    /// then selected for them too ([`EptDataset::nodes_scaled`]).
+    pub fn select_scaled(&self, selection: &Selection, coordinates: [Scaling; 3]) -> Selected {
+        let selected = self.file.select_scaled(selection, coordinates);
         if let Some(warning) = selected.warning() {
             self.dataset.warn(warning.clone());
         }
@@ -241,8 +248,17 @@ impl EptTile<'_> {
     /// Those of [`LasFile::read`], unless the tile may be missing; a
     /// coordinate that does not fit the scale and offset of the dataset.
     pub fn read_whole(&self, selection: &Selection) -> Result<Option<PointCloud>, Error> {
-        let selected = self.select(selection);
-        match self.read(0..self.point_count(), &selected) {
+        self.whole(&self.select(selection))
+    }
+
+    /// As [`read_whole`](Self::read_whole), with a selection prepared for this
+    /// tile, by [`select_scaled`](Self::select_scaled) for one.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`read_whole`](Self::read_whole).
+    pub fn whole(&self, selected: &Selected) -> Result<Option<PointCloud>, Error> {
+        match self.read(0..self.point_count(), selected) {
             Ok(cloud) => Ok(Some(cloud)),
             Err(error) => {
                 self.leave_out(error)?;

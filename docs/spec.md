@@ -1477,30 +1477,34 @@ proxy; and URLs with their query string at the trace level of its logs
   several pages is one node, with the largest of its counts (V121).
 - **IO-40.** The read units are the tiles `ept-data/D-X-Y-Z.laz`. A tile is a
   complete LAZ file, fetched whole in one request. Its header gives its own
-  scale and offset; points are converted to those of the chunk (DM-14; lasR
-  does not, V124). Nodes are selected with the closed test of IO-34, the region
-  grown by half a step of the scale of the dataset: a writer that finds the
-  node of a point before it rounds the coordinates may leave the point that far
-  outside its cube (D92). The scale is that of the probe tile: where a tile has
-  a coarser one and its writer rounds so, a point at the edge of a region can
-  still be missed, since the scale of a tile is not known before it is read. A
-  tile whose points do not have the attributes of
-  the probe tile, by name, order, storage and, but for the coordinates, scale,
-  is refused as a unit that cannot be read (D90, V125). A tile gives the
-  points it holds; a warning says when the hierarchy counts others, and one
-  when its GPS times are of the other type than the probe tile's, which are
-  read as they are. The reader holds, for each tile a caller works on, its
-  bytes, those of the chunks being decoded once more, and the points asked for.
-  The tiles of a remote dataset that are asked for together are all handed to
-  the scheduler; those that arrived and were not taken wait within the bound of
-  IO-14, which the first reads of whole objects can pass by the requests in
-  flight: at most 512 MiB and the limit of IO-6 times the size of a tile, with
-  the defaults. The hierarchy takes 32 bytes a node, and for a remote dataset
-  its text too, which IO-11 keeps, some 20 bytes a node; up to twice that
-  while a page is read. So that a server that sends without end does not fill
-  the memory (EN-42), a file longer than 16 MiB for an `ept.json`, 128 MiB for
-  a page or 512 MiB for a tile is not read, whatever its answer announces
-  (V138, OQ-89).
+  scale and offset; points are converted to those of the chunk (DM-14; lasR does
+  not, V124). The nodes selected for a region must include every node that holds
+  a point which lies in the region once converted: the region is tested on the
+  points as they are read (DM-23), and rounding may have moved a point out of
+  the cube of its node. So nodes are selected with the closed test of IO-34, the
+  region grown by half a step of the scale of the dataset, since a writer that
+  finds the node of a point before it rounds the coordinates may leave the point
+  that far outside its cube (D92), and by half a step of the scale the points
+  are read into, that of the dataset or of the chunk (DM-14): the caller says
+  which when it selects the nodes. The rule has one exception: where a tile has
+  a coarser scale than the probe tile and its writer rounds so, a point at the
+  edge of a region can still be missed, since the scale of a tile is not known
+  before it is read. A tile whose points do not have the attributes of the probe
+  tile, by name, order, storage and, but for the coordinates, scale, is refused
+  as a unit that cannot be read (D90, V125). A tile gives the points it holds; a
+  warning says when the hierarchy counts others, and one when its GPS times are
+  of the other type than the probe tile's, which are read as they are. The
+  reader holds, for each tile a caller works on, its bytes, those of the chunks
+  being decoded once more, and the points asked for. The tiles of a remote
+  dataset that are asked for together are all handed to the scheduler; those
+  that arrived and were not taken wait within the bound of IO-14, which the
+  first reads of whole objects can pass by the requests in flight: at most 512
+  MiB and the limit of IO-6 times the size of a tile, with the defaults. The
+  hierarchy takes 32 bytes a node, and for a remote dataset its text too, which
+  IO-11 keeps, some 20 bytes a node; up to twice that while a page is read. So
+  that a server that sends without end does not fill the memory (EN-42), a file
+  longer than 16 MiB for an `ept.json`, 128 MiB for a page or 512 MiB for a tile
+  is not read, whatever its answer announces (V138, OQ-89).
 - **IO-41.** The locations of hierarchy files and tiles are derived from the
   location of `ept.json`, and those of the files of a virtual point cloud
   from the location of the `.vpc` file and its hrefs (IO-46), by one rule
@@ -3670,6 +3674,12 @@ The review of P1-8 (2026-12-22) and the owner's answers changed:
 - IO-40 said that tiles wait in memory without a bound: the bound of IO-14
   holds for them, but for those in flight. It says what a remote hierarchy
   holds, and the longest file of each kind that is read (V138, OQ-89).
+- IO-40 selects the nodes for the scale that the points are read into, and
+  grows a region by half a step of it beside the half step of D92. With the
+  half step alone, a point that its writer and then the reader rounded was
+  lost, and so were points read into the scale of another source. On the
+  review's queries, most of which lie on the edges of cubes, both take 0.4 to
+  4.5 % more tiles than the closed test.
 - IO-37 passes over bounds outside the cube and codes of another authority
   with a warning, where they were taken or dropped without one. V126 records
   the refusal of bounds that are not a cube.

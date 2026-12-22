@@ -4,9 +4,10 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use lasr_core::attribute::Scaling;
 use lasr_core::cloud::PointCloud;
 use lasr_core::grid::BoundingBox;
-use lasr_io::ept::{EptDataset, EptKey, EptQuery, MissingUnits};
+use lasr_io::ept::{EptDataset, EptKey, EptNode, EptQuery, MissingUnits};
 use lasr_io::las::{LasFile, Selection};
 use lasr_io::{Error, LocalFile, WarningKind};
 
@@ -118,8 +119,8 @@ fn a_region_loses_no_point() {
             fewer += usize::from(read.len() < whole.len().max(4));
             for (node, _) in &read {
                 let c = node.key.cube(cube);
-                assert!(c[0] <= region.xmax() + 0.005 && c[3] >= region.xmin() - 0.005);
-                assert!(c[1] <= region.ymax() + 0.005 && c[4] >= region.ymin() - 0.005);
+                assert!(c[0] <= region.xmax() + 0.0101 && c[3] >= region.xmin() - 0.0101);
+                assert!(c[1] <= region.ymax() + 0.0101 && c[4] >= region.ymin() - 0.0101);
             }
             let clouds: Vec<_> = read.into_iter().map(|(_, cloud)| cloud).collect();
             assert_eq!(rows_in(&clouds, &region), rows_in(&whole, &region));
@@ -143,34 +144,169 @@ fn a_region_on_an_edge_takes_the_cubes_that_touch_it() {
     let both = ["0-0-0-0", "1-0-0-0", "1-1-0-0"];
     assert_eq!(nodes(500_032.0, 500_040.0), both);
     assert_eq!(nodes(500_000.0, 500_032.0), both);
-    assert_eq!(nodes(500_000.0, 500_031.99), ["0-0-0-0", "1-0-0-0"]);
-    // Within half a step of the scale, 0.005: a point may have been rounded
-    // across the edge after its writer chose its node.
-    assert_eq!(nodes(500_032.004, 500_040.0), both);
-    assert_eq!(nodes(500_032.006, 500_040.0), ["0-0-0-0", "1-1-0-0"]);
+    assert_eq!(nodes(500_000.0, 500_031.98), ["0-0-0-0", "1-0-0-0"]);
+    // Within a step of the scale, 0.01: a point may have been rounded across
+    // the edge after its writer chose its node, and again when it is read.
+    assert_eq!(nodes(500_032.009, 500_040.0), both);
+    assert_eq!(nodes(500_032.011, 500_040.0), ["0-0-0-0", "1-1-0-0"]);
 }
 
-/// The half step holds on the four sides of a region, and is no more.
+/// The step holds on the four sides of a region, and is no more: half of it
+/// for the writer, half for the reader, here of one scale and of another.
 #[test]
-fn a_region_is_grown_by_half_a_step_on_every_side() {
+fn a_region_is_grown_by_a_step_on_every_side() {
     let ept = open(&dataset(SYNTHETIC));
     // The cube of 2-1-1-0 is [16, 32] from these in X and Y.
     let (x, y) = (500_000.0, 4_400_000.0);
-    let found = |b: [f64; 4]| {
+    let own = ept.schema().coordinates();
+    let coarse = [Scaling::new(0.25, 0.0).unwrap(); 3];
+    let found = |to: [Scaling; 3], b: [f64; 4]| {
         let region = BoundingBox::new(x + b[0], y + b[1], x + b[2], y + b[3]).unwrap();
         let query = EptQuery {
             region: Some(region),
             depth: None,
         };
-        let nodes = ept.nodes(&sources(), &query).unwrap();
+        let nodes = ept.nodes_scaled(&sources(), &query, to).unwrap();
         keys(&nodes).contains(&"2-1-1-0".to_owned())
     };
-    for (out, expected) in [(0.004, true), (0.006, false)] {
-        assert_eq!(found([32.0 + out, 20.0, 40.0, 21.0]), expected, "xmin");
-        assert_eq!(found([10.0, 20.0, 16.0 - out, 21.0]), expected, "xmax");
-        assert_eq!(found([20.0, 32.0 + out, 21.0, 40.0]), expected, "ymin");
-        assert_eq!(found([20.0, 10.0, 21.0, 16.0 - out]), expected, "ymax");
+    for (to, out, expected) in [
+        (own, 0.009, true),
+        (own, 0.011, false),
+        (coarse, 0.129, true),
+        (coarse, 0.131, false),
+    ] {
+        assert_eq!(found(to, [32.0 + out, 20.0, 40.0, 21.0]), expected, "xmin");
+        assert_eq!(found(to, [10.0, 20.0, 16.0 - out, 21.0]), expected, "xmax");
+        assert_eq!(found(to, [20.0, 32.0 + out, 21.0, 40.0]), expected, "ymin");
+        assert_eq!(found(to, [20.0, 10.0, 21.0, 16.0 - out]), expected, "ymax");
     }
+}
+
+/// The points of nodes, read into the scales `to`.
+fn read_into(ept: &EptDataset, nodes: &[EptNode], to: [Scaling; 3]) -> Vec<PointCloud> {
+    let sources = sources();
+    let tiles = ept.tiles(&sources, nodes).unwrap();
+    tiles
+        .map(|fetched| {
+            let tile = fetched.unwrap().open().unwrap().unwrap();
+            let selected = tile.select_scaled(&Selection::all(), to);
+            tile.whole(&selected).unwrap().unwrap()
+        })
+        .collect()
+}
+
+/// A dataset read into the scales of another source (DM-14): a region is
+/// tested on the points as they are read, which rounding may have moved out
+/// of the cube of their node, so the nodes selected are those that hold a
+/// point that lies in the region then. Regions whose edges lie near the
+/// planes between cubes, for several scales and offsets, against the whole
+/// dataset read into them.
+#[test]
+fn a_region_loses_no_point_in_other_scales() {
+    let mut on_the_wrong_side = 0;
+    // The planes between cubes, and the tiles of another scale than the
+    // probe tile's.
+    for (relative, planes, rescaled) in [
+        (MULTI, vec![273_500.0], vec![]),
+        (SYNTHETIC, vec![500_032.0, 500_016.0], vec![]),
+        (
+            SYNTHETIC,
+            vec![500_032.0],
+            vec!["2-1-0-0", "2-1-1-0", "2-2-1-0"],
+        ),
+    ] {
+        let copy = Copy::new("other-scales", relative);
+        for tile in rescaled {
+            let name = format!("ept-data/{tile}.laz");
+            let mut bytes = copy.bytes(&name);
+            // The same places, a tenth of the step apart from the others.
+            rescale(&mut bytes, 0.01, 500_000.001);
+            copy.write(&name, bytes);
+        }
+        let ept = open(&copy.location());
+        let own = ept.schema().coordinates();
+        let all = ept.nodes(&sources(), &EptQuery::default()).unwrap();
+        let at = |step: f64, offset: f64| [Scaling::new(step, offset).unwrap(); 3];
+        for to in [
+            own,
+            // Values near a plane and not on it, on either side.
+            at(0.25, 0.06),
+            at(0.25, 0.19),
+            at(1.0, 0.3),
+            at(1.0, 0.7),
+            at(0.1, 0.03),
+            at(0.05, 0.0123),
+            at(-0.2, 0.05),
+            at(0.004, 0.001),
+        ] {
+            // The X of the points of each node; the regions hold every Y.
+            let x_of = |cloud: &PointCloud| -> Vec<f64> {
+                cloud.x().iter().map(|&x| to[0].coordinate(x)).collect()
+            };
+            let whole: Vec<_> = all
+                .iter()
+                .map(|node| (*node, x_of(&read_into(&ept, &[*node], to)[0])))
+                .collect();
+            let step = to[0].scale().abs();
+            for plane in &planes {
+                for quarter in -6..=6 {
+                    let edge = plane + f64::from(quarter) * step / 4.0;
+                    for (xmin, xmax) in [(edge, edge + 3.0), (edge - 3.0, edge)] {
+                        let region = BoundingBox::new(xmin, 0.0, xmax, 1e7).unwrap();
+                        let query = EptQuery {
+                            region: Some(region),
+                            depth: None,
+                        };
+                        let nodes = ept.nodes_scaled(&sources(), &query, to).unwrap();
+                        for (node, x) in &whole {
+                            let held = x.iter().filter(|&&x| x >= xmin && x <= xmax).count();
+                            assert!(
+                                held == 0 || nodes.contains(node),
+                                "{relative} into {to:?}: {held} points of {} in {xmin}..{xmax}",
+                                node.key
+                            );
+                            let cube = node.key.cube(ept.info().cube());
+                            let away = cube[0] > xmax || cube[3] < xmin;
+                            on_the_wrong_side += usize::from(away) * held;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // The case is there: points that the cubes alone would lose.
+    assert!(on_the_wrong_side > 100, "{on_the_wrong_side}");
+}
+
+/// A writer that rounded a point after it chose its node, in a tile of a
+/// finer scale than the probe tile's: half a step of the tile, and then half
+/// a step of the dataset when it is read, on the same side.
+#[test]
+fn a_point_rounded_by_its_writer_and_by_the_reader_is_found() {
+    let one = |scale: f64, offset: f64| {
+        let mut bytes = las_with("amplitude", 3, 2, 0.5);
+        rescale(&mut bytes, scale, offset);
+        bytes
+    };
+    // The plane between 1-0-1-1 and 1-1-1-1 is 0. The point is 0.0005 beyond
+    // it, and 0.0054 once it is read.
+    let copy = Copy::made(
+        "rounded-twice",
+        &[("0-0-0-0", r#"{"0-0-0-0":1,"1-0-1-1":1}"#)],
+        &[
+            ("0-0-0-0", one(0.01, 0.0054)),
+            ("1-0-1-1", one(0.001, 0.0005)),
+        ],
+    );
+    let ept = open(&copy.location());
+    let region = BoundingBox::new(0.0053, -1.0, 1.0, 1.0).unwrap();
+    let query = EptQuery {
+        region: Some(region),
+        depth: None,
+    };
+    let read = read(&ept, &sources(), &query).unwrap();
+    let clouds: Vec<_> = read.into_iter().map(|(_, cloud)| cloud).collect();
+    assert_eq!(rows_in(&clouds, &region).len(), 2);
 }
 
 /// Nodes come by depth, then X, Y and Z as numbers, with the counts of the

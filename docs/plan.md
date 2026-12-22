@@ -362,9 +362,12 @@ What P1-8 leaves to the packages that build on it:
   `ByteSources::open_whole` gives it a maximum (OQ-89).
 - P1-7. `MissingUnits`, `SkippedUnit` and the warning `UnitSkipped` are IO-17
   for EPT; a COPC file has nodes for tiles and may share them.
-- P2a-3. `EptDataset::nodes` takes the region of a chunk with its buffer and
-  gives the nodes with their counts; the bytes are `estimated_bytes`, from the
-  tiles opened so far. Ownership, DM-23 and DM-24 are not applied here.
+- P2a-3. `EptDataset::nodes_scaled` takes the region of a chunk with its buffer
+  and the scales and offsets of the chunk (DM-14), and gives the nodes with
+  their counts; the tiles are then read with `EptTile::select_scaled` and the
+  same scales, else points at the edges are lost; the bytes are
+  `estimated_bytes`, from the tiles opened so far. Ownership, DM-23 and DM-24
+  are not applied here.
 - P2a-4. `EptDataset::tiles` hands every read it is asked for to the
   scheduler. What arrives and is not taken stays within the bound of IO-14, and
   passes it by the tiles in flight, whose length is not known (reviewed: 1,000

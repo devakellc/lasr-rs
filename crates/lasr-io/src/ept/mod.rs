@@ -38,6 +38,7 @@ mod tile;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use lasr_core::attribute::Scaling;
 use lasr_core::cloud::Header;
 use lasr_core::crs::Crs;
 use lasr_core::grid::BoundingBox;
@@ -234,12 +235,15 @@ impl EptDataset {
     /// then X, Y and Z (FX-16), each once. Reads the hierarchy files that the
     /// query reaches and that were not read yet, those of one depth together.
     ///
-    /// The region is grown by half a step of the scales before cubes are
-    /// tested against it: a writer that finds the node of a point before it
-    /// rounds the coordinates may leave it that far outside its cube. The
-    /// scales are those of the probe tile: a tile of a coarser one that was
-    /// rounded so may still lose a point at the edge of a region, since its
-    /// scale is not known before it is read.
+    /// The region is tested on the points as they are read, so the nodes given
+    /// are those that hold a point that lies in it then: a little more than
+    /// those whose cube touches it. The region is grown by half a step of the
+    /// scales of the dataset, by which a writer that finds the node of a point
+    /// before it rounds the coordinates may leave it outside its cube, and by
+    /// half a step of the scales the points are read into, by which reading
+    /// may move it on. The scale of a tile is not known before it is read: of
+    /// one coarser than the probe tile, whose writer rounded so, a point at
+    /// the edge of a region may still be lost.
     ///
     /// # Errors
     ///
@@ -247,8 +251,24 @@ impl EptDataset {
     /// cancelled. A page that the query does not reach is not read, and what
     /// is wrong with it not known.
     pub fn nodes(&self, sources: &ByteSources, query: &EptQuery) -> Result<Vec<EptNode>, Error> {
+        self.nodes_scaled(sources, query, self.schema().coordinates())
+    }
+
+    /// As [`nodes`](Self::nodes), for points that are read into the scales and
+    /// offsets `coordinates` ([`EptTile::select_scaled`]), those of a chunk
+    /// whose first source is another (DM-14).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`nodes`](Self::nodes).
+    pub fn nodes_scaled(
+        &self,
+        sources: &ByteSources,
+        query: &EptQuery,
+        coordinates: [Scaling; 3],
+    ) -> Result<Vec<EptNode>, Error> {
         let query = EptQuery {
-            region: query.region.map(|region| self.grown(region)),
+            region: query.region.map(|region| self.grown(region, coordinates)),
             ..*query
         };
         let policy = self.policy();
@@ -326,11 +346,24 @@ impl EptDataset {
         }
     }
 
-    fn grown(&self, region: BoundingBox) -> BoundingBox {
-        let [x, y, _] = self
-            .schema()
-            .coordinates()
-            .map(|scaling| scaling.scale().abs() / 2.0);
+    /// The region that the cubes of nodes are tested against for points read
+    /// into the scales `to`.
+    fn grown(&self, region: BoundingBox, to: [Scaling; 3]) -> BoundingBox {
+        let own = self.schema().coordinates();
+        let cube = self.info.cube();
+        // The half steps, and what the rounding of the coordinates, of the
+        // cubes and of this sum may add up to.
+        let margin = |axis: usize, edges: [f64; 2]| {
+            let (own, to) = (own[axis], to[axis]);
+            let far = [cube[axis], cube[axis + 3], own.offset(), to.offset()];
+            let far = far
+                .iter()
+                .chain(&edges)
+                .fold(0.0, |m: f64, v| m.max(v.abs()));
+            (own.scale().abs() + to.scale().abs()) / 2.0 + 8.0 * f64::EPSILON * far
+        };
+        let x = margin(0, [region.xmin(), region.xmax()]);
+        let y = margin(1, [region.ymin(), region.ymax()]);
         BoundingBox::new(
             region.xmin() - x,
             region.ymin() - y,
