@@ -1,5 +1,5 @@
 //! The most that is read of the records of a file, whatever its header or a
-//! server claims (EN-42, OQ-92): files that tell the truth just below and just
+//! server claims (EN-42, D134): files that tell the truth just below and just
 //! above each limit, and headers and servers that lie. From the local test
 //! server, whose requests say what was asked for.
 

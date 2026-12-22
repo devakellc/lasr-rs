@@ -63,7 +63,7 @@ const POINTS_PER_BYTE: u64 = 4096;
 /// 50,000 that LASzip makes. The table counts them and a few bytes can stand
 /// for any number of equal ones, which take 16 bytes each once decoded, while
 /// the bytes of the chunks, against which the count is checked, may be a claim
-/// of a server or a hole in a sparse file (OQ-92, provisional).
+/// of a server or a hole in a sparse file (IO-33).
 const MAX_CHUNKS: u32 = 10_000_000;
 /// The most chunks whose entries are kept of a table that was read only to
 /// decide between two point counts (IO-24): 1 MiB of them. Those of a longer
@@ -72,8 +72,8 @@ const KEPT_CHUNKS: usize = 1 << 16;
 /// The most bytes that are read of a table for that decision: some 300,000
 /// chunks, 15 billion points in those of LASzip.
 pub(crate) const DECISION_BYTES: u64 = 1 << 20;
-/// The most bytes of a chunk table: 6 for each of so many chunks (OQ-92,
-/// provisional).
+/// The most bytes of a chunk table: 6 for each of so many chunks
+/// (IO-33).
 pub(crate) const MAX_TABLE_BYTES: u64 = 64 << 20;
 
 /// The most extra bytes a point of a LAZ file may carry, whether descriptors
@@ -1053,7 +1053,7 @@ mod tests {
     }
 
     /// The chunks that a table counts are read up to a limit, whatever the
-    /// bytes that they are said to have (OQ-92): a server may claim any.
+    /// bytes that they are said to have (IO-33): a server may claim any.
     #[test]
     fn a_table_counts_so_many_chunks_and_no_more() {
         let table = |n: u32| {

@@ -293,7 +293,7 @@ What the first two parts of P1-9 leave:
   `an_s3_location_in_a_vpc_read_over_http_is_refused` then say otherwise of
   `Error::S3NotBuilt`, and one is owed that a VPC read from S3 may name
   `s3://` files (D106).
-- The limits of records of IO-33 (OQ-92) are three constants of
+- The limits of records of IO-33 (D134) are three constants of
   `las/records.rs` and two of `las/laz.rs`. They do not cover point data: a
   chunk whose length a table claims is asked for whole, up to 4 GiB, and a
   file without a usable chunk table up to the length that its server gives;

@@ -17,7 +17,7 @@
 //! What a header says of lengths and counts is a claim, and so is the length
 //! that a server gives to an object: no read of records asks for more than
 //! [`MAX_VLR_BYTES`] or [`MAX_EVLR_BYTES`], nor lists more than
-//! [`MAX_EVLRS`], whatever they claim (EN-42, OQ-92). A local file has the
+//! [`MAX_EVLRS`], whatever they claim (EN-42, D134). A local file has the
 //! same limits, since a sparse one claims as cheaply.
 
 use std::ops::Range;
@@ -44,16 +44,15 @@ pub(crate) const EXTRA_BYTES: u16 = 4;
 const EVLR_WINDOW: u64 = 64 << 10;
 
 /// The most bytes from the start of a file that are read for its header and
-/// its variable-length records: 64 records of the greatest length. Provisional
-/// (OQ-92).
+/// its variable-length records: 64 records of the greatest length (D134).
 pub const MAX_VLR_BYTES: u64 = 4 << 20;
 /// The most bytes of extended records that are read when they are listed, all
 /// those of a CRS or of extra-bytes descriptors together: ten times the
-/// longest WKT that is parsed, or 5,461 descriptors. Provisional (OQ-92).
+/// longest WKT that is parsed, or 5,461 descriptors (D134).
 pub const MAX_EVLR_BYTES: u64 = 1 << 20;
 /// The most extended records that are listed, and so the most windows of
 /// 64 KiB that are read for their headers when they lie far apart, one held
-/// at a time. Provisional (OQ-92).
+/// at a time (D134).
 pub const MAX_EVLRS: u32 = 1_000;
 
 /// Whether the payload of an extended record is read when it is listed:

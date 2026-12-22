@@ -467,7 +467,7 @@ impl LasFile {
 
     /// The CRS of the file (DM-35): its first WKT record that holds
     /// something, ordinary records before extended ones, none when that is an
-    /// extended one too long to be read (OQ-92), else its GeoTIFF
+    /// extended one too long to be read (D134), else its GeoTIFF
     /// key records. The extended records are listed only when no ordinary
     /// record holds a WKT and the file has some.
     ///
