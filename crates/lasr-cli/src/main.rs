@@ -1,33 +1,332 @@
-//! Command line of lasr-rs: the `lasr` binary.
+//! Command line of lasr-rs: the `lasr` binary (section 9 of the
+//! specification).
 //!
-//! For now it prints its version. Commands come with later work packages:
-//! `lasr info` in phase 1, `lasr run` in phase 2a.
+//! It has `lasr version` (CL-3) and `lasr info` (CL-4); `lasr run` and `lasr
+//! plan` come with phase 2a. What a command was asked for goes to standard
+//! output, warnings and errors to standard error (CL-2), and the exit status
+//! says which of three things happened (CL-1): 0, done; 1, the command failed;
+//! 2, the command line is not one.
+//!
+//! No message repeats what the command line holds beyond the names of commands
+//! and options: a location may be a signed URL (IO-4), and the messages of
+//! lasr-io print those without their query string.
 
 #![forbid(unsafe_code)]
 
-/// The line `lasr` prints: name, version, and whether network access is
-/// compiled in.
-fn version_line() -> String {
-    let remote = if lasr_engine::REMOTE { "on" } else { "off" };
-    format!("lasr {} (remote: {remote})", lasr_engine::VERSION)
+use std::ffi::OsString;
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use lasr_engine::{ByteSources, Environment, HttpSettings, Info, Location, printable};
+use lexopt::{Arg, Parser, ValueExt};
+
+const HELP: &str = "\
+Usage:
+  lasr info <source>... [--json]   print the headers of the sources and what
+                                   their catalog holds, reading no point
+  lasr version                     print the version, and the lasR commit
+                                   that is followed
+  lasr help                        print this text
+
+A source is a LAS or LAZ file, a directory of such files, or one .vpc file.
+";
+
+/// What the command line asks for.
+#[derive(Debug, PartialEq, Eq)]
+enum Command {
+    Help,
+    Version,
+    Info { sources: Vec<Location>, json: bool },
 }
 
-fn main() {
-    println!("{}", version_line());
+/// Why a command ended without doing what it was asked.
+enum Failure {
+    /// The command line is invalid: exit status 2.
+    Usage(String),
+    /// The command failed: exit status 1.
+    Failed(String),
+    /// Standard output was closed by who read it: exit status 1, nothing said.
+    Closed,
+}
+
+fn main() -> ExitCode {
+    let failure = match parse(std::env::args_os().skip(1)).and_then(run) {
+        Ok(()) => return ExitCode::SUCCESS,
+        Err(failure) => failure,
+    };
+    match failure {
+        Failure::Usage(message) => {
+            say(&format!("error: {message}"));
+            say("`lasr help` lists the commands");
+            ExitCode::from(2)
+        }
+        Failure::Failed(message) => {
+            say(&format!("error: {message}"));
+            ExitCode::from(1)
+        }
+        Failure::Closed => ExitCode::from(1),
+    }
+}
+
+/// Prints a line on standard error, with nothing in it that acts on the
+/// terminal. There is nowhere to say that this failed.
+fn say(line: &str) {
+    let _ = writeln!(io::stderr(), "{}", printable(line));
+}
+
+/// The command that the arguments, without the name of the program, give.
+fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Command, Failure> {
+    let mut parser = Parser::from_args(arguments);
+    let command = match next(&mut parser)? {
+        None => return Err(usage("no command is given")),
+        Some(Given::Option(name)) => match name.as_str() {
+            "-h" | "--help" => Command::Help,
+            "-V" | "--version" => Command::Version,
+            _ => return Err(unknown_option(&name)),
+        },
+        Some(Given::Value(name)) => match name.to_str() {
+            Some("help") => Command::Help,
+            Some("version") => Command::Version,
+            Some("info") => return parse_info(&mut parser),
+            Some(name @ ("run" | "plan")) => {
+                return Err(usage(format!(
+                    "`lasr {name}` is not built yet: it comes with phase 2a"
+                )));
+            }
+            name => {
+                let named = name.filter(|n| is_name(n)).map(|n| format!(" `{n}`"));
+                return Err(usage(format!(
+                    "unknown command{}",
+                    named.unwrap_or_default()
+                )));
+            }
+        },
+    };
+    match next(&mut parser)? {
+        None => Ok(command),
+        Some(_) => Err(usage("this command takes no argument")),
+    }
+}
+
+/// The arguments of `lasr info`, in any order.
+fn parse_info(parser: &mut Parser) -> Result<Command, Failure> {
+    let mut sources = Vec::new();
+    let mut json = false;
+    while let Some(given) = next(parser)? {
+        match given {
+            Given::Option(name) if name == "--json" => json = true,
+            Given::Option(name) if name == "-h" || name == "--help" => return Ok(Command::Help),
+            Given::Option(name) => return Err(unknown_option(&name)),
+            Given::Value(value) => sources.push(location(value)?),
+        }
+    }
+    if sources.is_empty() {
+        return Err(usage("`lasr info` needs at least one source"));
+    }
+    Ok(Command::Info { sources, json })
+}
+
+/// The location an argument names. One that is not Unicode can only be a
+/// local path.
+fn location(value: OsString) -> Result<Location, Failure> {
+    match value.string() {
+        Ok(text) => Location::parse(&text).map_err(|e| usage(e.to_string())),
+        Err(lexopt::Error::NonUnicodeValue(value)) => Ok(Location::Local(PathBuf::from(value))),
+        Err(_) => Err(usage("an argument cannot be read")),
+    }
+}
+
+/// An argument: an option by its name, with its dashes, or a value.
+enum Given {
+    Option(String),
+    Value(OsString),
+}
+
+/// The next argument. No option takes a value: `--json=yes` is an error.
+fn next(parser: &mut Parser) -> Result<Option<Given>, Failure> {
+    let given = match parser.next() {
+        Ok(None) => return Ok(None),
+        Ok(Some(Arg::Long(name))) => Given::Option(format!("--{name}")),
+        Ok(Some(Arg::Short(name))) => Given::Option(format!("-{name}")),
+        Ok(Some(Arg::Value(value))) => return Ok(Some(Given::Value(value))),
+        // The messages of lexopt quote the argument.
+        Err(_) => return Err(usage("an option cannot be read")),
+    };
+    match (given, parser.optional_value()) {
+        (Given::Option(name), Some(_)) if is_option(&name) => {
+            Err(usage(format!("the option `{name}` takes no value")))
+        }
+        (_, Some(_)) => Err(unknown_option("")),
+        (given, None) => Ok(Some(given)),
+    }
+}
+
+fn usage(message: impl Into<String>) -> Failure {
+    Failure::Usage(message.into())
+}
+
+fn unknown_option(name: &str) -> Failure {
+    usage(if is_option(name) {
+        format!("unknown option `{name}`")
+    } else {
+        "unknown option".into()
+    })
+}
+
+/// Whether a word can be the name of an option, and so be repeated.
+fn is_option(word: &str) -> bool {
+    word.starts_with('-') && is_name(word.trim_start_matches('-'))
+}
+
+/// Whether a word can be the name of a command: a short one, of letters and
+/// dashes. Anything else may be a location or a secret.
+fn is_name(word: &str) -> bool {
+    (1..=20).contains(&word.len()) && word.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-')
+}
+
+fn run(command: Command) -> Result<(), Failure> {
+    match command {
+        Command::Help => print(HELP),
+        Command::Version => print(&version()),
+        Command::Info { sources, json } => {
+            let bytes = ByteSources::new(HttpSettings::default(), Environment::from_process());
+            let info = Info::read(&sources, &bytes).map_err(|e| Failure::Failed(e.to_string()))?;
+            for warning in info.warnings() {
+                say(&format!("warning: {warning}"));
+            }
+            if json {
+                print(&(info.to_json() + "\n"))
+            } else {
+                print(&info.to_string())
+            }
+        }
+    }
+}
+
+/// What `lasr version` prints (CL-3): the version and whether network access
+/// is compiled in, then the lasR commit.
+fn version() -> String {
+    let remote = if lasr_engine::REMOTE { "on" } else { "off" };
+    format!(
+        "lasr {} (remote: {remote})\nfollows lasR {}, commit {}\n",
+        lasr_engine::VERSION,
+        lasr_engine::LASR_VERSION,
+        lasr_engine::LASR_COMMIT
+    )
+}
+
+/// Writes the result of a command to standard output (CL-2). One that was not
+/// written whole is a failure: a script must not take half a JSON for one.
+fn print(text: &str) -> Result<(), Failure> {
+    let mut out = io::stdout().lock();
+    out.write_all(text.as_bytes())
+        .and_then(|()| out.flush())
+        .map_err(|e| match e.kind() {
+            io::ErrorKind::BrokenPipe => Failure::Closed,
+            _ => Failure::Failed(format!("cannot write to standard output: {e}")),
+        })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::version_line;
+    use super::*;
 
-    #[test]
-    fn version_line_names_binary_and_version() {
-        let expected = format!("lasr {} ", env!("CARGO_PKG_VERSION"));
-        assert!(version_line().starts_with(&expected), "{}", version_line());
+    fn parsed(arguments: &[&str]) -> Result<Command, String> {
+        parse(arguments.iter().map(OsString::from)).map_err(|failure| match failure {
+            Failure::Usage(message) => message,
+            Failure::Failed(_) | Failure::Closed => panic!("not a usage error"),
+        })
+    }
+
+    fn info(sources: &[&str], json: bool) -> Command {
+        Command::Info {
+            sources: sources
+                .iter()
+                .map(|s| Location::parse(s).unwrap())
+                .collect(),
+            json,
+        }
     }
 
     #[test]
     fn remote_feature_matches_lasr_engine() {
         assert_eq!(lasr_engine::REMOTE, cfg!(feature = "remote"));
+    }
+
+    #[test]
+    fn commands_and_their_arguments() {
+        for help in [
+            &["help"][..],
+            &["--help"],
+            &["-h"],
+            &["info", "a.las", "-h"],
+        ] {
+            assert_eq!(parsed(help), Ok(Command::Help));
+        }
+        for version in [["version"], ["--version"], ["-V"]] {
+            assert_eq!(parsed(&version), Ok(Command::Version));
+        }
+        assert_eq!(parsed(&["info", "a.las"]), Ok(info(&["a.las"], false)));
+        for json in [
+            ["info", "--json", "a.las", "b"],
+            ["info", "a.las", "--json", "b"],
+            ["info", "a.las", "b", "--json"],
+        ] {
+            assert_eq!(parsed(&json), Ok(info(&["a.las", "b"], true)));
+        }
+        // After `--`, a name that starts with a dash is a source.
+        assert_eq!(
+            parsed(&["info", "--", "--json"]),
+            Ok(info(&["--json"], false))
+        );
+    }
+
+    #[test]
+    fn refusals_name_the_option_and_never_quote_a_value() {
+        for (arguments, message) in [
+            (&[][..], "no command is given"),
+            (&["ifno", "a.las"], "unknown command `ifno`"),
+            (&["info"], "`lasr info` needs at least one source"),
+            (&["info", "--json"], "`lasr info` needs at least one source"),
+            (&["info", "--jsn", "a.las"], "unknown option `--jsn`"),
+            (&["info", "-j", "a.las"], "unknown option `-j`"),
+            (
+                &["info", "--json=secret", "a"],
+                "the option `--json` takes no value",
+            ),
+            (
+                &["info", "--k=secret", "a"],
+                "the option `--k` takes no value",
+            ),
+            (&["info", "-ksecret", "a"], "the option `-k` takes no value"),
+            (&["--secret1"], "unknown option"),
+            (&["https://h/a.laz?sig=secret"], "unknown command"),
+            (&["version", "secret"], "this command takes no argument"),
+            (
+                &["run", "a.json"],
+                "`lasr run` is not built yet: it comes with phase 2a",
+            ),
+        ] {
+            assert_eq!(parsed(arguments), Err(message.to_owned()), "{arguments:?}");
+        }
+        // A location that cannot be parsed is an invalid command line, and is
+        // shown without what may be a secret (IO-4).
+        for bad in ["gs://b/a.laz?secret", "https://?secret", "/vsizip/a", ""] {
+            let message = parsed(&["info", bad]).unwrap_err();
+            assert!(!message.contains("secret"), "{message}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_name_that_is_not_unicode_is_a_local_path() {
+        use std::os::unix::ffi::OsStringExt;
+        let name = OsString::from_vec(b"a\xff.las".to_vec());
+        let arguments = [OsString::from("info"), name.clone()];
+        let Ok(Command::Info { sources, .. }) = parse(arguments) else {
+            panic!("refused");
+        };
+        assert_eq!(sources, [Location::Local(name.into())]);
     }
 }

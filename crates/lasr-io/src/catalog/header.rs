@@ -46,6 +46,28 @@ pub enum SpatialIndex {
     Copc,
 }
 
+impl SourceKind {
+    /// The name of the kind, as `lasr info` gives it (CL-4).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Las => "las",
+            Self::Laz => "laz",
+            Self::Copc => "copc",
+        }
+    }
+}
+
+impl SpatialIndex {
+    /// The name of the index, as `lasr info` gives it (CL-4).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Lax => "lax",
+            Self::Copc => "copc",
+        }
+    }
+}
+
 /// What a file says of itself, kept once the file is closed: a catalog of
 /// thousands of files holds none of them open.
 #[derive(Clone, Debug)]

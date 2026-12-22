@@ -21,6 +21,8 @@ remote = ["lasr-engine/remote"]
 # Without its default features, so that `--no-default-features` turns
 # `remote` off in the whole graph.
 lasr-engine = { path = "../lasr-engine", default-features = false }
+# QR-12: the parser of the command line. It has no dependency of its own.
+lexopt = "0.3"
 
 [lints]
 workspace = true
