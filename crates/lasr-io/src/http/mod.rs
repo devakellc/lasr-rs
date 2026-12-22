@@ -14,6 +14,10 @@
 //! of requests belong to the scheduler (IO-6, IO-9, IO-13), which uses this
 //! client from as many threads as it likes. Every failure says what kind it
 //! is ([`Failure`]) so that the scheduler can treat each as IO-6 and IO-9 say.
+//! An [`Observer`] learns of each request sent and of the bytes of a body as
+//! they are read, which the rate of IO-6 and the counters of IO-13 need
+//! before the body is complete; [`HttpClient::shutdown`] interrupts the
+//! requests in flight when a run is cancelled (EN-43).
 //!
 //! What `ureq` does by default and this client changes, from the source of
 //! `ureq` 3.6.0 (`docs/benchmarks.md`, P0-6): an idle pool of 3 connections
@@ -101,6 +105,22 @@ impl Default for RequestOptions {
             headers: Vec::new(),
         }
     }
+}
+
+/// What the scheduler learns of a call while it runs: the requests it sends
+/// and the bytes of the bodies it reads, as they arrive.
+pub(crate) trait Observer {
+    /// A request is about to be sent: an attempt, or a redirect followed.
+    fn sent(&self);
+    /// `bytes` of a body were read: the object's, or an error page's or a
+    /// redirect's read so that its connection is reused.
+    fn received(&self, bytes: u64);
+}
+
+/// Observes nothing.
+impl Observer for () {
+    fn sent(&self) {}
+    fn received(&self, _: u64) {}
 }
 
 /// An HTTP client shared by every remote source of a run, and by any number
@@ -191,6 +211,19 @@ impl HttpClient {
         range: Option<Range<u64>>,
         options: &RequestOptions,
     ) -> Result<Answer, Error> {
+        self.get_observed(url, range, options, &())
+    }
+
+    /// [`HttpClient::get_with`], telling `observer` of each request sent and
+    /// of the bytes of each body read. The body is read to its end inside
+    /// the call, on the calling thread, whose meter bounds it (D33).
+    pub(crate) fn get_observed(
+        &self,
+        url: &Url,
+        range: Option<Range<u64>>,
+        options: &RequestOptions,
+        observer: &dyn Observer,
+    ) -> Result<Answer, Error> {
         if let Some(range) = &range
             && range.end <= range.start
         {
@@ -209,7 +242,13 @@ impl HttpClient {
         let mut headers = options.headers.as_slice();
         let mut hops = 0;
         loop {
-            let outcome = self.attempt(&target, range.as_ref(), headers, options.use_proxy);
+            let outcome = self.attempt(
+                &target,
+                range.as_ref(),
+                headers,
+                options.use_proxy,
+                observer,
+            );
             let after = |cause: String| match hops {
                 0 => cause,
                 _ => format!("{cause} (after a redirect to {target})"),
@@ -249,6 +288,7 @@ impl HttpClient {
         range: Option<&Range<u64>>,
         headers: &[(String, String)],
         use_proxy: bool,
+        observer: &dyn Observer,
     ) -> Result<Outcome, (Failure, String)> {
         let mut request = self.agent.get(url.request_uri());
         if let Some(range) = range {
@@ -264,6 +304,7 @@ impl HttpClient {
             None
         };
         let call = Call::start(Arc::clone(&self.clock), self.limits);
+        observer.sent();
         let response = match proxy {
             // A configuration for this request alone, a copy of the agent's
             // with a proxy. Its connections share the pool, where the proxy
@@ -278,8 +319,18 @@ impl HttpClient {
         let head = Head::of(response.headers());
         let body = response.into_body();
         let limits = &self.limits;
-        let read = |body, limit, expected| body::read(&call, limits, body, limit, expected);
-        let drain = |body| body::drain(&call, limits, body, head.content_length, MAX_DRAINED);
+        let read =
+            |body, limit, expected| body::read(&call, limits, observer, body, limit, expected);
+        let drain = |body| {
+            body::drain(
+                &call,
+                limits,
+                observer,
+                body,
+                head.content_length,
+                MAX_DRAINED,
+            )
+        };
         let final_failure = |cause: &str| (Failure::Final, cause.to_string());
 
         if matches!(status, 200 | 206) {
@@ -420,6 +471,18 @@ impl HttpClient {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// Shuts the client down for good, interrupting its requests: every
+    /// connection it holds is closed, idle or in use, so that a request
+    /// blocked on a read or a write, a TLS handshake or a proxy's tunnel
+    /// among them, fails at once; later requests fail at once too. Name
+    /// resolution and a TCP connect in progress are not interrupted: they
+    /// end within their timeouts (IO-8). This is `ureq`'s `Agent::shutdown`,
+    /// which reaches the sockets that its TCP connector registers, below
+    /// the meter and TLS.
+    pub fn shutdown(&self) {
+        self.agent.clone().shutdown();
     }
 
     /// The variable whose proxy serves `url`, `None` for a direct
