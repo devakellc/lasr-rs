@@ -383,11 +383,14 @@ What P1-5 part 2 leaves to the packages that build on it:
   those received from its host, and what arrives beyond a reservation counts
   (P1-5e); those that start before anything arrived can still pass the bound, by
   the limit of requests in flight times the maximum of a tile at most, which
-  P2a-4 counts in the budget. And while the gate is shut, `Core::start` looks at
-  every request queued, at each event and under the lock: 0.05 ms for 10,000
-  queued, 0.41 ms for 50,000, 1.4 ms for 100,000 (measured), so that a run of
-  100,000 tiles with a slow reader would spend a minute or more there
-  (extrapolated); the order by chunk that P2a-4 brings must not scan the queue.
+  P2a-4 counts in the budget. A real bound on what arrives: when what is held
+  and what arrived pass the setting, abort the newest requests and queue them
+  again; the mean stays, for which requests start. And while the gate is shut,
+  `Core::start` looks at every request queued, at each event and under the lock:
+  0.05 ms for 10,000 queued, 0.41 ms for 50,000, 1.4 ms for 100,000 (measured),
+  so that a run of 100,000 tiles with a slow reader would spend a minute or more
+  there (extrapolated); the order by chunk that P2a-4 brings must not scan the
+  queue.
 - P2a-5. The run report prints `ByteSources::counts()`; a failed or
   interrupted run calls `ByteSources::cancel()`, after which a request
   that resolves a name or opens a TCP connection still ends within those

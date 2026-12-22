@@ -351,12 +351,15 @@ struct Cached {
 }
 
 impl Cached {
-    /// Whether it holds every byte asked for.
+    /// Whether it holds every byte asked for: a whole object holds those of
+    /// any range, also of one past its end, which has none.
     fn holds(&self, asked: &Asked) -> bool {
         match asked {
             Asked::Whole { .. } => self.whole,
             Asked::Range(range) => {
-                self.start <= range.start && range.end <= self.start + self.bytes.len() as u64
+                self.whole
+                    || self.start <= range.start
+                        && range.end <= self.start + self.bytes.len() as u64
             }
         }
     }

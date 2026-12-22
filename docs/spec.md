@@ -875,14 +875,18 @@ of tiles, 487 of the 1,592 tiles having more than one request
   no other starts once bodies without end fill the setting. To reserve the
   maximum from the start would let 8 tiles of 64 MiB in flight, whatever their
   real size; to hold requests back before anything arrived would hide from the
-  rule of IO-6 that requests wait. The requests that started before their bytes
-  showed what they are can still pass the setting: at most by the limit of IO-6
-  times the maximum of an object, 64 tiles of 64 MiB, or 4 GiB, with the
-  defaults, from a server that sends small tiles first and tiles without end
-  once the limit has grown to its ceiling; 8 tiles, or 512 MiB, from one that
-  does so from the start, when the limit is 8. P2a-4 takes this into the budget
-  (EN-22); it also counts the bytes until they are decoded, and orders the
-  requests by chunk.
+  rule of IO-6 that requests wait. Twice the mean uses about half of the
+  setting, so that fewer than 64 requests are in flight once the tiles of a host
+  average more than 4 MiB, with the defaults (measured in the review: 200 tiles
+  of 8 MiB in 4.4 s, where 2.8 s without it). The requests that started before
+  their bytes showed what they are can still pass the setting: at most by the
+  limit of IO-6 times the maximum of an object, 64 tiles of 64 MiB, or 4 GiB,
+  with the defaults, beside the bytes already held for readers. A hostile server
+  reaches that from the start, when it lets its bodies drip until the limit has
+  grown to its ceiling and then sends them without end (run in the review at
+  smaller settings: 283 MiB under 32). P2a-4 takes this into the budget (EN-22);
+  it also counts the bytes until they are decoded, and orders the requests by
+  chunk.
 - **IO-15.** Requests ask for no content encoding: they send
   `Accept-Encoding: identity`, and an answer with any value of any
   `Content-Encoding` header other than `identity`, or with a transfer coding
@@ -935,9 +939,9 @@ of tiles, 487 of the 1,592 tiles having more than one request
   one object that take different numbers are requests of their own (IO-10), and
   metadata that is kept is refused to a read that takes less than it holds
   (IO-11). Once the length of an object is known, a whole read whose end only
-  the end of the connection marks must give as many bytes, else the object
-  changed (IO-1): it may have been cut. An HTTP/1.0 answer in chunks, which that
-  version does not have, is a final error.
+  the end of the connection marks is held against it: a shorter body is a lost
+  connection (IO-9), a longer one an object that changed (IO-1). An HTTP/1.0
+  answer in chunks, which that version does not have, is a final error.
 
   Each kind of file that is read whole has its number (D109): 16 MiB for an
   `ept.json`; 32 MiB for a page of its hierarchy; 64 MiB for a tile, a setting
@@ -2880,7 +2884,7 @@ they stay cheap:
 | OQ-56 | The length up to which a WKT is parsed. D75 first set 65,535 bytes, what an ordinary record holds, before it was known that lasR, through GDAL, reads up to 100,000 bytes and keeps a longer WKT without its codes, as D75 does. Options: (a) 65,535 bytes; (b) 100,000 bytes: the codes are those of lasR at every length, and a hostile WKT costs about 6 MB instead of 4. No real WKT is known to lie between the two. Answered on 2026-12-22 (D75): (b) | Answered |
 | OQ-65 | `AWS_EC2_METADATA_SERVICE_ENDPOINT` set, and nothing at that address gives a token. As built there is then no metadata service, as without the variable, and requests are not signed. Options: (a) as built: the variable only says where a service would be; the implementer of P1-6 recommends it; (b) an error under D50: somebody set the source up, so it must work; the reviewer recommends it, having run the AWS command line with the variable naming a local server that answers 404, then a port where nothing listens: it moves on, but ends with "Unable to locate credentials" and sends no request to S3. With (b), `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` alone would not count as setting the source up, and the error would name `AWS_NO_SIGN_REQUEST=YES` and `AWS_EC2_METADATA_DISABLED=true` as the ways out | P1-6, second half |
 | OQ-89 | The most bytes of each kind of file that is read whole (IO-15). Without one, an `ept.json` that a server sent without end took 1.5 GB in 0.4 s and went on, and a remote `.vpc` the same until the process was killed (run in two reviews). Proposed: 16 MiB for `ept.json`: the ones seen hold 1 to 3 KB, and this leaves room for a schema of thousands of attributes and any WKT that is parsed (D75). 128 MiB for a hierarchy page: some 6 million nodes, where the largest page seen holds 488, enough for a writer that makes one page of a dataset of 3 · 10¹¹ points at 50,000 a node. 512 MiB for a tile: the largest of 77 seen holds 0.4 MB. 1 GiB for a remote `.vpc`: a feature like those of lasR's `bcts.vpc` takes 2.8 KB, so 200,000 make a file of 567 MB, and 1 GiB holds 370,000. A local `.vpc` file has 4 GiB, built: its length is known, and no server can make it grow. What a longer file means: an `ept.json` or a `.vpc` stops the run; a page or a tile is a unit that cannot be read (IO-17). What the user is told: the file, its length when it is known, and the most; for a `.vpc`, where real catalogs can come near the number, also to download the file, which is then read as a local one, or to raise the setting. Options: (a) these numbers, that of a remote `.vpc` being a setting (`HttpSettings`) and the others fixed, since a file so much longer than any seen is damaged or hostile; (b) every number a setting; (c) one number for all, a setting. Recommendation: (a) The review proposed less, for what it measured: up to 64 objects arrive at once, so the maximum of a tile counts 64 times (IO-14), that of a page as often as a server lists one (OQ-93), and parsing a `.vpc` of the smallest features takes 4.7 times its length. Answered on 2026-12-22 (D109): the numbers of the review | Answered |
-| OQ-93 | A bound of the metadata kept for the run (IO-11). It is kept without limit, and what is kept is what servers list and callers open: the pages of an EPT or a COPC hierarchy, as many as the hierarchy names, of 32 MiB each at most (D109; measured in the review: 32 pages of 16 MiB leave 546 MiB), and the first 64 KiB of each remote file of a catalog, 625 MiB for 10,000 files. The 280 pages of the dataset of the remote benchmark hold 1.2 MB. Options: (a) at most 256 MiB, a setting, as for the read units of IO-12: beyond it, what was used longest ago is dropped, and fetched again if it is asked for again, so that no run fails and a run of many files costs requests; a page that a reader has parsed is not asked for again; (b) the same number, beyond which a run fails; (c) no bound, the memory being accounted for by P2a-4. Recommendation: (a) | P2a-4, or the first large remote catalog (P1-9) |
+| OQ-93 | A bound of the metadata kept for the run (IO-11). It is kept without limit, and what is kept is what servers list and callers open: the pages of an EPT or a COPC hierarchy, as many as the hierarchy names, of 32 MiB each at most (D109; measured in the review: 32 pages of 16 MiB leave 546 MiB), and the first 64 KiB of each remote file of a catalog, 625 MiB for 10,000 files. Metadata on its way is not bounded either, since IO-14 never holds it back: as much as the limit of IO-6 times the maximum of the files asked for (measured in the review: 64 objects without end, of 16 MiB at most, held 1,050 MiB with `max_held_bytes` at 32 MiB). The options below bound what is kept, not what arrives. The 280 pages of the dataset of the remote benchmark hold 1.2 MB. Options: (a) at most 256 MiB, a setting, as for the read units of IO-12: beyond it, what was used longest ago is dropped, and fetched again if it is asked for again, so that no run fails and a run of many files costs requests; a page that a reader has parsed is not asked for again; (b) the same number, beyond which a run fails; (c) no bound, the memory being accounted for by P2a-4. Recommendation: (a) | P2a-4, or the first large remote catalog (P1-9) |
 
 ## 15. References
 
@@ -3738,4 +3742,7 @@ sends without end. The changes:
   a length that a server claims beyond the maximum no longer holds other reads
   back (measured in the review: 40 reads for 3.28 s where 0.30 s was due).
 - IO-15 also refuses chunks in an HTTP/1.0 answer, whose framing was taken for
-  the object, and a cut body when the length of the object is known.
+  the object, and tells a cut body when the length of the object is known.
+- The second look at P1-5e corrected the worst case in IO-14, which a server
+  can reach from the start, and measured what the reservation costs large
+  tiles.

@@ -1606,3 +1606,48 @@ fn nothing_is_kept_beside_a_whole_object() {
     }
     assert!(cache.ready[&url][0].whole);
 }
+
+/// Metadata is never held back, and holds no point data back (IO-14): what
+/// arrives of it does not count, and its length says nothing of tiles.
+#[test]
+fn metadata_counts_for_no_tile() {
+    let settings = SchedulerSettings {
+        initial_limit: 12,
+        max_held_bytes: 2 << 20,
+        ..SchedulerSettings::default()
+    };
+    let rig = Rig::new(settings, Jitter::fixed([1.0]));
+    rig.server.limit_rate();
+    let paths = rig.objects(5, 4 << 20);
+    let source = rig.source(&paths[0]);
+    let metadata = background(move || source.read_all_metadata(MOST));
+    wait_for("the request", || rig.server.waiting() == 1);
+    rig.server.grant(3 << 20, None);
+    wait_for("3 MiB to arrive", || {
+        rig.scheduler.counts().total.metadata.bytes == 3 << 20
+    });
+    let beyond = || rig.scheduler.shared.beyond.load(Ordering::Relaxed);
+    assert_eq!(beyond(), 0);
+    let tiles = |paths: &[String]| {
+        let whole = |path: &String| BatchRead::whole(rig.source(path), ReadKind::Points, MOST);
+        Batch::new(paths.iter().map(whole).collect::<Vec<_>>())
+    };
+    let first = tiles(&paths[1..3]);
+    assert_eq!((rig.scheduler.in_flight(), rig.scheduler.waiting()), (3, 0));
+    wait_for("their bodies", || rig.server.waiting() == 3);
+    drop(first);
+    rig.server.grant(1 << 30, None);
+    assert_eq!(within(&metadata).unwrap().len(), 4 << 20);
+    wait_for("no request in flight", || rig.scheduler.in_flight() == 0);
+    // The two tiles, and not the metadata.
+    let (_, objects) = *rig
+        .scheduler
+        .shared
+        .lock()
+        .sizes
+        .received
+        .values()
+        .next()
+        .unwrap();
+    assert_eq!(objects, 2);
+}

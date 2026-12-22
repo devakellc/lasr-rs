@@ -166,6 +166,12 @@ fn each_read_has_its_own_most() {
             is_refused(&source.read_all_metadata(999).unwrap_err(), 999);
             assert_eq!(source.read_all_metadata(1000).unwrap(), pattern(1000));
             assert_eq!(source.read_metadata(10..20).unwrap(), pattern(1000)[10..20]);
+            // Past the end too, of which there is nothing.
+            assert_eq!(
+                source.read_metadata(990..2000).unwrap(),
+                pattern(1000)[990..]
+            );
+            assert!(source.read_metadata(5000..6000).unwrap().is_empty());
             assert_eq!(server.seen().len(), before + 3);
         }
     }
@@ -184,8 +190,9 @@ fn the_most_may_be_the_largest_number() {
 }
 
 /// An answer whose end only the end of the connection marks may have been
-/// cut. Once the length of the object is known, a body of another length is
-/// not taken for the object.
+/// cut. Once the length of the object is known, a shorter body is a lost
+/// connection, which the scheduler tries again, and a longer one an object
+/// that changed.
 #[test]
 fn a_cut_body_is_told_by_the_length_known() {
     let server = TestServer::start();
@@ -195,7 +202,7 @@ fn a_cut_body_is_told_by_the_length_known() {
         .open(&Location::parse(&server.url("/a")).unwrap())
         .unwrap();
     let direct: Arc<dyn ByteSource> = Arc::new(object(&client(&[]), &server.url("/a")));
-    for source in [scheduled, direct] {
+    for (source, retries) in [(direct, false), (scheduled, true)] {
         // The length is not known: the body is taken.
         server.faults("/a", [Fault::Unframed(Some(500))]);
         assert_eq!(source.read_all(2000).unwrap().len(), 500);
@@ -203,13 +210,23 @@ fn a_cut_body_is_told_by_the_length_known() {
         assert_eq!(source.read_all(2000).unwrap().len(), 1000);
         server.faults("/a", [Fault::Unframed(None), Fault::Unframed(Some(500))]);
         assert_eq!(source.read_all(2000).unwrap().len(), 1000);
+        let cut = source.read_all(2000);
+        if retries {
+            assert_eq!(cut.unwrap(), pattern(1000));
+        } else {
+            assert_eq!(cut.unwrap_err().failure(), Some(Failure::ConnectionLost));
+        }
+        server.put("/a", pattern(1200));
+        server.faults("/a", [Fault::Unframed(None)]);
         let error = source.read_all(2000).unwrap_err();
         assert_eq!(error.failure(), Some(Failure::Final));
         assert!(
             error.to_string().contains("changed while it was read"),
             "{error}"
         );
+        server.put("/a", pattern(1000));
     }
+    assert_eq!(sources.counts().total.points.retries, 1);
 }
 
 /// A server that answers every request with these bytes, then closes.
