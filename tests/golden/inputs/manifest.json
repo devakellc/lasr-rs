@@ -23,6 +23,7 @@
     "synthetic/crs/wkt_esri_authority.las.json",
     "synthetic/crs/wkt_evlr.las.json",
     "synthetic/crs/wkt_evlr_and_geotiff.las.json",
+    "synthetic/crs/wkt_evlr_long.las.json",
     "synthetic/crs/wkt_vlr.las.json",
     "synthetic/defects/count_larger_than_file.las.json",
     "synthetic/defects/count_smaller_than_file.las.json",

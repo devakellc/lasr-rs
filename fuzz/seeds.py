@@ -18,6 +18,14 @@ does not find from those in a run of minutes, or at all.
   without bytes, times points, as fit in it: without the limit
   las::MAX_ZERO_ATTRIBUTES its points take 34 bytes per byte of file.
 
+  The fourth, `long_wkt_64k.las`, holds in an extended record a WKT of
+  159,992 bytes, more than the 100,000 that are parsed (crs::MAX_PARSED_WKT,
+  D75), of nodes in nodes: parsed, it would take 54 times its length. The
+  seed `crs/long.wkt` is that text for the target `crs`, whose other seeds
+  here, `crs/*.keys`, are the key directories of the synthetic fixtures. The
+  fifth, `two_wkt_64k.las`, has a WKT in an ordinary record, which is the CRS,
+  and one that is too long in an extended record, which is not.
+
   `laz_*.laz` are for the target of the LAZ reader. Their chunks are zeros
   after the first point, which decode to the same point again and again,
   hundreds a byte: `laz_deep.laz` holds more points in a chunk than the body
@@ -35,13 +43,17 @@ does not find from those in a run of minutes, or at all.
   hold, is refused before the crate `laz` makes room for them.
 
   `budget_*` are not seeds: they cost the most memory for their size, of
-  the files known, and the budgets of src/las.rs stand on them. The tests of
-  the fuzz package run them. They take 10 to 30 ms a run under libFuzzer,
+  the files known, and the budgets of src/ stand on them. The tests of
+  the fuzz package run them. The LAS and LAZ files take 10 to 30 ms a run under libFuzzer,
   against 1 ms for most LAS seeds, and the inputs it makes of them would take
   most of its time. `budget_laz_extra.laz` has the most extra bytes a point
   that are read, and noise that meets the four scanner channels, for each of
   which the decoder makes its models; `budget_laz_units.laz` has the most
   chunks for its size.
+
+  `form_*.lax` are the forms of an index (IO-48) that no fixture has: with
+  intervals of 64 bits, some beyond record 2^32; with a quadtree without
+  signature; and with a deep tree, whose cells are on every level.
 
   The `*.vpc` files are those of the target of virtual point clouds, and
   every one is read: every form of what is read; many values that are not,
@@ -56,8 +68,9 @@ does not find from those in a run of minutes, or at all.
   `budget_*.aws` and `budget_*.json` cost the most for their size, as above.
 
 Every LAS and LAZ file opens, and its points read, but for the two that are
-refused. They are made from the headers and points of two synthetic fixtures, byte by byte,
-and the chunk tables with the arithmetic coder of LASzip (`Encoder`).
+refused, and every index is accepted. They are made from the headers and points
+of two synthetic fixtures, byte by byte, and the chunk tables with the
+arithmetic coder of LASzip (`Encoder`).
 """
 
 import random
@@ -67,7 +80,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SEEDS = ROOT / "fuzz" / "seeds"
-FORMATS = ROOT / "tests" / "data" / "synthetic" / "formats"
+SYNTHETIC = ROOT / "tests" / "data" / "synthetic"
+FORMATS = SYNTHETIC / "formats"
 WINDOW = 64 << 10
 PROJECTION = b"LASF_Projection"
 SPEC = b"LASF_Spec"
@@ -112,6 +126,72 @@ def las(fixture: str, vlrs: list, points: int, extra: int = 0,
         struct.pack_into("<QIQ", out, 235, len(out) if evlrs else 0,
                          len(evlrs), points)
     return bytes(out + b"".join(evlrs))
+
+
+def lax(levels: int, found: list, wide: bool = False, old: bool = False) -> bytes:
+    """An index of these cells, (number, intervals with both ends), over a
+    square of 64 m; each interval counts one point."""
+    tree = b"" if old else b"LASQ" + struct.pack("<I", 0)
+    out = [b"LASX", struct.pack("<I", 0), b"LASS", struct.pack("<I", 0), tree,
+           struct.pack("<3I4f", levels, 0, 0, 0, 64, 0, 64),
+           b"LASV", struct.pack("<2I", int(wide), len(found))]
+    number = "Q" if wide else "I"
+    for cell, intervals in found:
+        out.append(struct.pack(f"<2I{number}", cell, len(intervals),
+                               len(intervals)))
+        out += [struct.pack(f"<2{number}", *i) for i in intervals]
+    return b"".join(out)
+
+
+def first_cell(level: int) -> int:
+    """The number of the first cell of a level."""
+    return (4**level - 1) // 3
+
+
+def indexes() -> dict:
+    far = 2**32
+    few = [(1, [(0, 9), (2000, 2009)]), (9, [(10, 19)]), (10, [(20, 1999)])]
+    # In each level the last quarter is cut again: the others are cells.
+    deep = [(first_cell(level) + 4**level - 4 + q, [(3 * level + q,) * 2])
+            for level in range(1, 16) for q in range(3)]
+    return {
+        # Up to the last record that an interval can end at.
+        "form_wide.lax": lax(2, few + [(20, [(far - 5, far + 5),
+                                             (2**64 - 9, 2**64 - 2)])],
+                             wide=True),
+        "form_old.lax": lax(2, few, old=True),
+        "form_deep.lax": lax(15, deep),
+        # One more than a power of two, at which the lists grow.
+        "budget_cells.lax": lax(8, [(first_cell(8) + i, [])
+                                    for i in range(4097)]),
+        "budget_intervals.lax": lax(8, [(first_cell(8),
+                                         [(2000 * i,) * 2 for i in range(4097)])]),
+    }
+
+
+def values_wkt(count: int) -> bytes:
+    """A WKT node of `count` children of one digit, 2 bytes of text each."""
+    return b"A[" + b"1," * (count - 1) + b"1]"
+
+
+# 62 WKT nodes, each in the one before: 3 bytes of text each and a list of
+# four children.
+NESTED = b"A[" * 62 + b"1" + b"]" * 62
+
+
+def key_directories() -> dict:
+    """The GeoTIFF key directories of the CRS fixtures, by their names."""
+    found = {}
+    for path in sorted((SYNTHETIC / "crs").glob("*.las")):
+        data = path.read_bytes()
+        at = struct.unpack_from("<H", data, 94)[0]
+        for _ in range(struct.unpack_from("<I", data, 100)[0]):
+            record_id, length = struct.unpack_from("<HH", data, at + 18)
+            keys = data[at + 54:at + 54 + length]
+            if record_id == 34735 and keys not in found.values():
+                found[f"crs/{path.stem}.keys"] = keys
+            at += 54 + length
+    return found
 
 
 def feature(more: str, href: str = "a") -> str:
@@ -379,6 +459,7 @@ def seeds() -> dict:
     opaque = [struct.pack("<2xBB32s124x32s", 0, 1,
                           b"%05d" % i + b"\xff" * 27, b"\xff" * 32)
               for i in range(376)]
+    long = b"A[" + (NESTED + b",") * 851 + b"1]"
     return clouds() | {
         # A WKT across the 64 KiB, then the descriptor of the extra bytes.
         "records_past_64k.las": las(
@@ -393,6 +474,20 @@ def seeds() -> dict:
              evlr(PROJECTION, 2112, WKT.ljust(600, b" ")),
              evlr(SPEC, 4, amplitude)]),
         "zero_columns_64k.las": las(las12, records, room // 20),
+        "long_wkt_64k.las": las(
+            las14, [], 10, 0, [evlr(PROJECTION, 2112, long)]),
+        "crs/long.wkt": long,
+        "two_wkt_64k.las": las(
+            las14, [vlr(PROJECTION, 2112, WKT)], 10, 0,
+            [evlr(PROJECTION, 2112, WKT.ljust(100001, b" "))]),
+        **key_directories(),
+        # The most for its size: children one more than a power of two, so
+        # that their list has just grown and its old block is still there.
+        "crs/budget_values.wkt": values_wkt(16385),
+        # The most of all that are parsed, in just under 100,000 bytes: the
+        # same for the root, whose first children are nodes in nodes.
+        "crs/budget_nodes.wkt":
+            b"A[" + (NESTED + b",") * 183 + b"1," * (32768 - 183) + b"1]",
         "budget_descriptors.las": las(las12, descriptors(opaque), 1,
                                       len(opaque)),
         # Points that cost the most under that limit: records of 20 bytes
@@ -400,9 +495,8 @@ def seeds() -> dict:
         "budget_points.las": las(
             las12, descriptors(unbacked[:16]),
             (WINDOW - 227 - 54 - 16 * 192) // 20),
-        # A child of a WKT node in 2 bytes, one more than a power of two.
         "budget_wkt.las": las(
-            las12, [vlr(PROJECTION, 2112, b"A[" + b"1," * 16384 + b"1]")], 1),
+            las12, [vlr(PROJECTION, 2112, values_wkt(16385))], 1),
         **laz_seeds(),
     }
 
@@ -483,12 +577,13 @@ def s3_seeds() -> dict:
 def main() -> int:
     if sys.argv[1:] not in ([], ["--check"]):
         sys.exit(__doc__)
-    made = seeds() | s3_seeds()
+    made = seeds() | indexes() | s3_seeds()
     if not sys.argv[1:]:
-        SEEDS.mkdir(exist_ok=True)
+        (SEEDS / "crs").mkdir(parents=True, exist_ok=True)
         for name, data in made.items():
             (SEEDS / name).write_bytes(data)
-    there = {p.name: p.read_bytes() for p in SEEDS.glob("*")}
+    there = {p.relative_to(SEEDS).as_posix(): p.read_bytes()
+             for p in SEEDS.rglob("*") if p.is_file()}
     wrong = sorted(n for n in made.keys() | there.keys()
                    if made.get(n) != there.get(n))
     if wrong:
