@@ -563,7 +563,7 @@ fn the_hrefs_of_a_remote_vpc_resolve_against_its_location() {
 
 /// Names that writers put into hrefs as they are, beside a remote VPC: what a
 /// URL cannot hold is encoded, so that the file of that name is asked for and
-/// never another (OQ-54). The same VPC on disk names the files themselves.
+/// never another (D107). The same VPC on disk names the files themselves.
 #[test]
 fn names_in_a_remote_vpc_are_those_of_its_files() {
     let server = TestServer::start();
@@ -576,6 +576,7 @@ fn names_in_a_remote_vpc_are_those_of_its_files() {
         ("a@b.las", "/v/a%40b.las?sig=1"),
         ("100%.las", "/v/100%25.las?sig=1"),
         ("sub dir/{a}.las", "/v/sub%20dir/%7Ba%7D.las?sig=1"),
+        ("a[1].las", "/v/a%5B1%5D.las?sig=1"),
     ];
     for (href, target) in &cases {
         dir.copy(KEYS, &format!("v/{}", href.trim_start_matches("./")));
@@ -608,13 +609,39 @@ fn names_in_a_remote_vpc_are_those_of_its_files() {
     assert_eq!(targets[1..], expected);
     // Full URLs in a VPC on disk too.
     let before = server.seen().len();
-    let vpc = dir.write("b.vpc", listed(&cases[8..]));
+    let vpc = dir.write("b.vpc", listed(&cases[9..]));
     Catalog::build(&[Location::Local(vpc)], &sources(1)).unwrap();
     let targets: Vec<String> = server.seen()[before..]
         .iter()
         .map(|s| s.target.clone())
         .collect();
-    assert_eq!(targets, expected[8..]);
+    assert_eq!(targets, expected[9..]);
+    // What stands before the path is no name: user information is sent as it
+    // is written, and an address of IPv6 keeps its brackets.
+    server.put("/w/d%20e.las", bytes(KEYS));
+    for (user, sent) in [("u:50%", "dTo1MCU="), ("u:p%23w", "dTpwJTIzdw==")] {
+        let host = server
+            .url("")
+            .replace("http://", &format!("http://{user}@"));
+        let href = format!("{host}/w/d e.las");
+        let vpc = dir.write("c.vpc", listed(&[(&href, "")]));
+        Catalog::build(&[Location::Local(vpc)], &sources(1)).unwrap();
+        let seen = server.seen();
+        let last = seen.last().unwrap();
+        assert_eq!(last.target, "/w/d%20e.las");
+        let sent = format!("Basic {sent}");
+        assert_eq!(last.header("authorization"), Some(sent.as_str()));
+    }
+    let v6 = listed_without_opening("http://[::1]:9/a b[1].las");
+    assert_eq!(v6, "http://[::1]:9/a%20b%5B1%5D.las");
+}
+
+/// The location of a file with this href in a VPC on disk, not opened.
+fn listed_without_opening(href: &str) -> String {
+    let dir = Scratch::new();
+    let vpc = dir.write("a.vpc", collection(&[feature(href, json!({}))]));
+    let catalog = super::build(&[vpc]).unwrap();
+    catalog.sources()[0].location().to_string()
 }
 
 /// An S3 location is asked with the credentials of the user: a VPC that came

@@ -155,7 +155,8 @@ fn beside(redirected: Option<&str>, error: Error) -> Error {
 /// other characters than those of ASCII, a `%` that starts no code, and `#`,
 /// which would cut the name and ask for another file; in a name without
 /// scheme or host, `@` too, which a location given refuses (IO-2). A `%20`
-/// stays what it is in a URL, and `?` starts a query string (OQ-54). An href
+/// stays what it is in a URL, and `?` starts a query string (D107). What
+/// stands before the path of a full URL is no name and is left as written. An href
 /// beside a local VPC or one on S3 is a name, and is not changed.
 fn as_reference<'a>(base: &Location, href: &'a str) -> Cow<'a, str> {
     let starts = |start: &str| {
@@ -163,20 +164,33 @@ fn as_reference<'a>(base: &Location, href: &'a str) -> Cow<'a, str> {
             .is_some_and(|s| s.eq_ignore_ascii_case(start))
     };
     let url = ["http://", "https://", "/vsicurl/"].into_iter().any(starts);
-    let relative = !url && !href.starts_with("//");
     if !url && !matches!(base, Location::Http(_)) {
         return Cow::Borrowed(href);
     }
-    let bytes = href.as_bytes();
+    // The host, and the user information before it, are what they are: what
+    // follows them is a name. Without a path after the host there is none.
+    let host = match href.find("//") {
+        Some(at) if url || at == 0 => at + 2,
+        _ => 0,
+    };
+    let path = match href[host..].find(['/', '?', '#']) {
+        _ if host == 0 => 0,
+        Some(at) if href[host + at..].starts_with('/') => host + at,
+        _ => return Cow::Borrowed(href),
+    };
+    let relative = host == 0;
+    let bytes = &href.as_bytes()[path..];
     let is_code = |at: usize| {
         let digits = bytes.get(at + 1..at + 3);
         digits.is_some_and(|d| d.iter().all(u8::is_ascii_hexdigit))
     };
     let mut text = String::with_capacity(href.len());
+    text.push_str(&href[..path]);
     for (at, &byte) in bytes.iter().enumerate() {
         let encode = match byte {
             b'%' => !is_code(at),
-            b'#' | b' ' | b'"' | b'<' | b'>' | b'\\' | b'^' | b'`' | b'{' | b'|' | b'}' => true,
+            b'#' | b' ' | b'"' | b'<' | b'>' | b'[' | b'\\' | b']' | b'^' | b'`' | b'{' | b'|'
+            | b'}' => true,
             b'@' => relative,
             _ => !byte.is_ascii(),
         };
