@@ -7,8 +7,9 @@ use std::sync::Arc;
 
 use super::chain::CredentialChain;
 use super::credentials::Credentials;
-use super::endpoint::{self, Endpoint, Region};
+use super::endpoint::{self, Endpoint, Target};
 use super::outside::{Clock, EndpointFailure, Outside};
+use super::region::Region;
 use super::sign::{EMPTY_PAYLOAD, Parts, sign};
 use super::time;
 use crate::env::Environment;
@@ -154,6 +155,7 @@ pub struct S3Request {
     range: Option<Range<u64>>,
     headers: Vec<(String, String)>,
     credentials: Option<Arc<Credentials>>,
+    region: String,
 }
 
 impl S3Request {
@@ -174,6 +176,11 @@ impl S3Request {
     /// `Arc::ptr_eq` tells the two apart.
     pub fn credentials(&self) -> Option<&Arc<Credentials>> {
         self.credentials.as_ref()
+    }
+
+    /// The region it was signed for, `us-east-1` when none is known.
+    pub fn region(&self) -> &str {
+        &self.region
     }
 
     /// The headers to add, by name and value: those of the signature, and
@@ -259,11 +266,20 @@ impl S3Access {
         })
     }
 
-    /// The region that the environment or the profile gives. Without one, it
-    /// is the one the bucket reports in the header `x-amz-bucket-region` of
-    /// its answers, which [`S3Access::get`] takes.
+    /// The region that the environment or the profile gives. The one that a
+    /// bucket reports is for [`S3Access::get`] to take.
     pub fn region(&self) -> Option<&Region> {
         self.region.as_ref()
+    }
+
+    /// The region that is given, `aws-global` being none.
+    pub(super) fn given_region(&self) -> Option<&Region> {
+        self.region.as_ref().filter(|region| !region.is_global())
+    }
+
+    /// Whether requests go to S3 itself, not to another store.
+    pub(super) fn is_aws(&self) -> bool {
+        matches!(self.endpoint, Endpoint::Aws { .. })
     }
 
     /// What was tolerated to set up S3 access, once a request was made.
@@ -276,20 +292,19 @@ impl S3Access {
         &self.chain
     }
 
-    /// The request for `range` of an object, or for the whole of it, signed
-    /// for now with the credentials of now; not signed when there are none.
-    /// `reported` is the region the bucket reported, used when none was
-    /// given; with neither, the request goes to the endpoint of S3 without
-    /// region, whose answer reports it. An empty range counts as none.
-    ///
-    /// It may ask a credential endpoint, for a bounded time.
-    pub fn get(
-        &self,
+    /// Where an object is requested, as long as its bucket reported no region.
+    pub(super) fn url(&self, bucket: &str, key: &str) -> Result<Url, Error> {
+        self.target(bucket, key, None).map(|(_, target)| target.url)
+    }
+
+    /// The region and the target of a request, `reported` being the region
+    /// that the bucket reported.
+    fn target<'a>(
+        &'a self,
         bucket: &str,
         key: &str,
-        range: Option<&Range<u64>>,
-        reported: Option<&Region>,
-    ) -> Result<S3Request, Error> {
+        reported: Option<&'a Region>,
+    ) -> Result<(Option<&'a Region>, Target), Error> {
         let invalid = |reason| Error::InvalidLocation {
             location: Location::S3 {
                 bucket: bucket.to_string(),
@@ -312,14 +327,35 @@ impl S3Access {
             )
             .into());
         }
-        // `aws-global` settles the region against the profile, and is none:
-        // the one the bucket reports is used all the same.
-        let given = self.region.as_ref();
-        let region = given
-            .filter(|region| !region.is_global())
-            .or(reported)
-            .or(given);
-        let target = self.endpoint.target(bucket, key, region)?;
+        // At S3 itself the bucket knows best (D98); at another store, the
+        // region that is given does. `aws-global` settles the region against
+        // the profile, and is none.
+        let given = self.given_region();
+        let region = if self.is_aws() {
+            reported.or(given)
+        } else {
+            given.or(reported)
+        }
+        .or(self.region.as_ref());
+        Ok((region, self.endpoint.target(bucket, key, region)?))
+    }
+
+    /// The request for `range` of an object, or for the whole of it, signed
+    /// for now with the credentials of now; not signed when there are none.
+    /// `reported` is the region the bucket reported: at S3 itself it goes
+    /// before the one that is given (D98), at another store it is used when
+    /// none is. With neither, the request goes to the endpoint of S3 without
+    /// region, whose answer reports it. An empty range counts as none.
+    ///
+    /// It may ask a credential endpoint, for a bounded time.
+    pub fn get(
+        &self,
+        bucket: &str,
+        key: &str,
+        range: Option<&Range<u64>>,
+        reported: Option<&Region>,
+    ) -> Result<S3Request, Error> {
+        let (region, target) = self.target(bucket, key, reported)?;
         let range = range.filter(|range| range.end > range.start).cloned();
         let credentials = self.chain.credentials()?;
         let mut headers = Vec::new();
@@ -358,6 +394,7 @@ impl S3Access {
             url: target.url,
             range,
             credentials,
+            region: Region::to_sign(region).to_string(),
             headers: headers
                 .into_iter()
                 .map(|(name, value)| (name.to_string(), value))

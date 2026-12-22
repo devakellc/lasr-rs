@@ -5,57 +5,15 @@ use std::net::Ipv4Addr;
 
 use super::access::{Fault, switch, yes_or_no};
 use super::profiles::{Section, Sections};
+use super::region::Region;
 use super::sign::uri_encode;
 use crate::env::Environment;
 use crate::error::Error;
 use crate::location::Url;
 
-/// The region that signs a request whose region is not known: that of S3's
-/// global endpoint, and the one MinIO and other stores take.
-const DEFAULT_REGION: &str = "us-east-1";
-
 /// The host of S3 without a region, which `AWS_S3_ENDPOINT` of GDAL defaults
 /// to.
 const GLOBAL_HOST: &str = "s3.amazonaws.com";
-
-/// A region, checked: it becomes part of the host that a signed request is
-/// sent to and of its signature, and it may come from a server.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Region(String);
-
-impl Region {
-    /// The region named by `text`, spaces around it ignored, or `None` when
-    /// it has not the characters of one: 1 to 63 letters, digits, `-` and
-    /// `_`. Letters keep their case, since stores other than AWS name
-    /// regions as they like. The value of an answer's
-    /// `x-amz-bucket-region` is read with it.
-    pub fn parse(text: &str) -> Option<Self> {
-        let text = text.trim();
-        let valid = (1..=63).contains(&text.len())
-            && text
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-        valid.then(|| Self(text.to_string()))
-    }
-
-    /// The name of the region.
-    pub fn name(&self) -> &str {
-        &self.0
-    }
-
-    /// `aws-global`, the name AWS gives to S3's endpoint without a region: it
-    /// says that the region of a bucket is not known.
-    pub(super) fn is_global(&self) -> bool {
-        self.0 == "aws-global"
-    }
-
-    /// The region that `region` signs for.
-    pub(super) fn to_sign(region: Option<&Self>) -> &str {
-        region
-            .filter(|region| !region.is_global())
-            .map_or(DEFAULT_REGION, Self::name)
-    }
-}
 
 /// The region of the environment, `AWS_REGION` before `AWS_DEFAULT_REGION`.
 pub(super) fn region_of_environment(env: &Environment) -> Result<Option<Region>, Fault> {
