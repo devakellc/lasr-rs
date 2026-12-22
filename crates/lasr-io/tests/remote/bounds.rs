@@ -96,14 +96,16 @@ fn a_trickled_tls_record_ends_by_the_minimum_rate() {
 }
 
 /// A chunk whose size line carries an extension of 1,000 bytes, sent a byte
-/// every millisecond: framing that gives no body, which the rate ends.
+/// every 10 ms: framing that gives no body, which the rate ends. The line
+/// takes 10 s: a client that a busy machine stops until it is complete would
+/// refuse it, `ureq` taking no size line of more than 20 bytes.
 #[test]
 fn trickled_chunk_framing_ends_by_the_minimum_rate() {
     let server = TestServer::start();
     server.put("/tile.laz", pattern(1000));
     server.faults(
         "/tile.laz",
-        [Fault::TrickleFraming(Duration::from_millis(1))],
+        [Fault::TrickleFraming(Duration::from_millis(10))],
     );
     let client = client_with(settings(), &[]);
     let tile = object(&client, &server.url("/tile.laz"));
