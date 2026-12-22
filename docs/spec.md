@@ -123,6 +123,11 @@ a default that a later step must confirm with evidence; the step is named.
 | D72 | A VPC feature that counts 0 points | Its file is opened when the catalog is built, and the feature is left out, with the warning of IO-44, only when the header counts 0 too. The owner was told that lasR keeps such a feature and reads the points its file has, that the count may be stale, and that PDAL writes an empty file with a box of zeros, which would stretch the catalog to the origin. Answers OQ-52 with option (c) | User, 2026-12-22 |
 | D73 | One file reached twice | The run is refused with an error that gives both names, whatever they are: a directory and a file in it, a relative and an absolute path, a link (IO-43, V106). The owner was told that lasR reads the file twice, every point counting double, and that two spellings of one file gave 452 points for a file of 113. The author recommended to read twice with a warning, the reviewer to refuse, since double points corrupt counts and densities and are hardly ever wanted | User, 2026-12-22 |
 | D75 | A WKT longer than GDAL reads | A WKT of more than 100,000 bytes is kept as text and not parsed, with a warning: the CRS has its text and no code, kind or unit, as one that cannot be parsed (DM-36), and a writer gets the text back (IO-26). The rule holds for every WKT that is read: a record of a LAS file, the `srs` of an EPT dataset, a VPC. A hostile WKT costs the parser about 62 times its text, and in an extended record it has no limit of length: 1 GB of WKT would ask for about 60 GB. The alternatives were to refuse the file and to leave it as it was. The owner first set 65,535 bytes, what an ordinary record can hold. The work then showed that GDAL, and so lasR, reads the codes of a WKT of up to 100,000 bytes and keeps a longer one as text; the owner took that limit the same day, so that the codes are those of lasR at every length. A hostile WKT then costs about 6 MB instead of 4, and no real WKT, which takes a few kilobytes, is known between the two sizes. Answers OQ-56 with option (b) | User, 2026-12-22 |
+| D100 | Where the code of `lasr info` is | In `lasr-engine` (`lasr_engine::info`), which makes the text and the JSON; `lasr-cli` parses the command line, prints and gives the exit status. Section 3 did not say. The owner was told that `lasr-cli` may depend on `lasr-engine` alone (AR-1); QR-12 gives it no JSON either | User, 2026-12-22 |
+| D101 | Exit status of `lasr info` when a source cannot be read | 1; 2 is kept for mistakes in the command line itself, so that a script can tell its own mistake from a bad file (CL-1). The owner was told that CL-1, read literally, gave 2. `lasr run` gives 2 for the same missing file, a refusal at plan time (EN-10). Answers OQ-69 with option (a) | User, 2026-12-22 |
+| D102 | Stream of the text of `lasr info` and `lasr version` | Standard output, so that `lasr info x \| less` works; the first sentence of CL-2, by which only JSON went there, is reworded. Answers OQ-70 with option (a) | User, 2026-12-22 |
+| D103 | A file whose header counts extended records that it does not hold | An error of `lasr info`, exit status 1, with nothing printed of the file. The owner was told of the alternative, to print what could be listed with a warning, from which a script could not tell that the list is short. Answers OQ-71 with option (a) | User, 2026-12-22 |
+| D104 | One file of several that `lasr info` cannot read | The readable sources are printed, every unreadable one is named on standard error, and the exit status is 1; with `--json` the object also lists what could not be read, so that a script that ignores the status still sees it (CL-4). The owner was told that a run fails on the first bad file, as `info` did when built, that one bad file then hides the report on thousands of good ones, and that this needs the catalog to go on past a failure: it is built in the second half of P1-11 | User, 2026-12-22 |
 
 ## 2. Terms
 
@@ -663,7 +668,16 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   `?` or `#`), and with its scheme only when that has the characters of one. No
   logger may enable the trace level of `ureq`, at which it prints the URLs it
   requests with their query string, and every byte it sends and receives, the
-  signatures and the credentials of section 5.3 included.
+  signatures and the credentials of section 5.3 included. A local path that
+  a user or a VPC gives and that is not there may be a URL that lost its scheme:
+  it is printed as a location that cannot be parsed is, and the message says so
+  when a part was left out. A file that is there is no URL, and is named whole
+  when it cannot be opened (IO-44): one that the user may not read, that is not
+  a regular file, or that a directory holds, a link to nothing among them. A URL
+  that is malformed twice over is not told from a name: without its scheme and
+  with a query string that starts with `&` or `%3F`, or with a password and no
+  `@`, it is printed. What stands for the port of a URL and is not a number is not
+  printed.
 - **IO-5.** Local files are read with positional reads from the calling
   thread. They do not go through the I/O scheduler.
 
@@ -2389,12 +2403,27 @@ Options common to `run` and `plan`:
 - **CL-1.** Exit status: 0 on success; 1 when the run failed or, with
   `--keep-going`, when a chunk failed; 2 when the command line or the pipeline
   is invalid, which includes every refusal at plan time (EN-10); 130 when
-  the run was interrupted.
-- **CL-2.** Nothing but the result JSON is written to standard output.
+  the run was interrupted. For `lasr run` and `lasr plan` a source that is
+  missing or cannot be read is found when the catalog is built, at plan time,
+  and gives 2. `lasr info` has no plan: it gives 1 when a source is missing or
+  cannot be read or the inputs make no catalog, and 2 only for what is wrong in
+  the command line itself, before any source is looked at (D101). A result that
+  cannot be written whole to standard output gives 1. A standard output that
+  was closed before the program started is the null device, on which Rust opens
+  it, and what is written there is written.
+- **CL-2.** Standard output carries what the command was asked for and nothing
+  else: the result JSON of `lasr run`, the plan of `lasr plan`, the JSON or the
+  text of `lasr info`, the text of `lasr version` and `lasr help` (D102).
   Progress, warnings, errors and the text of `info` stages go to standard
-  error.
+  error. Characters that act on a terminal, the controls and those that change
+  the direction of text, are printed as escapes when they come from a file or
+  a name; in JSON as `\u009b`, which a parser reads as the character. An
+  argument that is refused is repeated only when it can be the name of a
+  command or an option, up to 20 letters and dashes: another may be a signed
+  URL (IO-4).
 - **CL-3.** `lasr version` prints the version of the program and the lasR
-  commit whose JSON and behaviour it follows.
+  commit whose JSON and behaviour it follows, with its tag, and whether
+  network access is compiled in (AR-4).
 - **CL-4.** `lasr info` builds the catalog of its sources (IO-43 to IO-47)
   and reads no point; the files of a VPC are opened for what the VPC does
   not supply. With `--json` it writes one JSON object to standard output:
@@ -2406,13 +2435,47 @@ Options common to `run` and `plan`:
     `wkt` (empty when none is known), `horizontal_epsg` and `vertical_epsg`
     (DM-36, DM-40; null when absent) and `linear_unit` (the name, as the
     CRS writes it, and the factor to metres of the linear unit of the
-    horizontal part, null when unknown); `index` (`none`, `lax`, `copc` or
-    `ept`); and `records`, one object per variable-length or extended record
-    with its `user_id`, `record_id`, `description` and `length` (for EPT, those
-    of the probe tile, IO-38);
+    horizontal part, as the members `name` and `factor`, null when unknown);
+    `index` (`none`, `lax`, `copc` or `ept`); and `records`, one object per
+    variable-length or extended record with its `user_id`, `record_id`,
+    `description` and `length` (for EPT, those of the probe tile, IO-38);
   - `catalog`: `sources`, the number of sources; `point_count`, their sum;
     `bounds`, the union of their bounds; and `crs`, the CRS that DM-39
     selects, in the form above.
+
+  Every file is opened once, so that what is told of a source is told of one
+  file, though another may take its place meanwhile.
+
+  A file of a directory or of a VPC that cannot be read, or that is not there,
+  does not hide the others (D104, built in the second
+  half of P1-11; until then the first one ends the command). The sources that
+  can be read are printed, each other one is named on standard error with its
+  error, and the exit status is 1. The JSON object then has a third member,
+  `unreadable`, always there and empty when every source was read: one object
+  per source that could not be, in catalog order, with `location` and `error`,
+  the message; both show the name as the message on standard error does, by the
+  rule of IO-4. `catalog` counts, adds up and joins the sources of `sources`
+  alone, so that its totals are short whenever `unreadable` is not empty; for a
+  VPC this drops the count and the box that the VPC declares for the tile too.
+  When no source is left, because each is unreadable or, beside an unreadable
+  one, holds zero points, `sources` is empty, `sources` and `point_count` of
+  `catalog` are 0, its `bounds` `null` and its `crs` that of a source without
+  CRS; inputs that are all read and hold no point stay an error (IO-43). What
+  concerns no single file still ends the command with nothing printed: inputs
+  that do not mix, one of an unknown kind (`README.md`), an `ept.json` or a
+  remote input while those are not built, a `.vpc` file that cannot be parsed,
+  one file reached twice. Whether a file that the command line names itself is
+  one of the unreadable is asked in OQ-90; until then it ends the command.
+
+  A source that the catalog leaves out (IO-44) is not in either. The count,
+  the bounds and the CRS of a source of a VPC are those the VPC declares, the
+  rest comes from its file (IO-47). An edge of Z that is not a finite number,
+  which IO-44 does not refuse, is `null`. Bytes of a record or a WKT that are
+  not UTF-8 become U+FFFD, and so do those of a path in `location`, which then
+  does not name the file: a script that needs it reads the names itself. The
+  `length` of a record that is cut at the point data (IO-24) is what is read of
+  it, not what its header gives. The chunk table of a LAZ file is not read, but
+  when its counts disagree (IO-24), so what is wrong in it is not told.
 
   Without `--json` the same is printed as text, whose layout is not
   specified.
@@ -2836,6 +2899,10 @@ they stay cheap:
 | OQ-55 | How a fuzz run starts from the inputs that the last run found. The nightly workflow runs only when started by hand. Its job uploads what it found as artifacts, about 5 to 7 MB a target, kept 30 days, but an artifact of another run can only be downloaded with the permission `actions: read`, and the workflow has `contents: read` alone. Options: (a) give the job `fuzz` that permission, to read and not to write, and let it download the corpus of the last run on `main` and make it smaller (`cargo fuzz cmin`): about a minute more per target and run, nothing between runs, and a run more than 30 days after the last one starts from the seeds; (b) a cache of GitHub: no permission, no cost, but it is dropped after 7 days without use, the default, so that a run started by hand would often find none; the settings of the repository can lengthen that, for a private one with a payment method or a paid plan up to 365 days, and it shares 10 GB with the other caches, which push it out when they are full; (c) that cache and a weekly schedule: about 7 minutes of runner time per target at 300 s, 21 a week for the three targets and more with each target added; (d) the smaller corpora committed to the repository by hand: no permission and no runner time, some megabytes that grow the repository each time. Answered on 2026-12-22: (a). The job `fuzz` alone has the permission, and a run that passes leaves its corpus, made smaller, for the next one; only a run of the nightly workflow on `main` is started from (`fuzz/targets.py`) | Answered |
 | OQ-56 | The length up to which a WKT is parsed. D75 first set 65,535 bytes, what an ordinary record holds, before it was known that lasR, through GDAL, reads up to 100,000 bytes and keeps a longer WKT without its codes, as D75 does. Options: (a) 65,535 bytes; (b) 100,000 bytes: the codes are those of lasR at every length, and a hostile WKT costs about 6 MB instead of 4. No real WKT is known to lie between the two. Answered on 2026-12-22 (D75): (b) | Answered |
 | OQ-65 | `AWS_EC2_METADATA_SERVICE_ENDPOINT` set, and nothing at that address gives a token. As built there is then no metadata service, as without the variable, and requests are not signed. Options: (a) as built: the variable only says where a service would be; the implementer of P1-6 recommends it; (b) an error under D50: somebody set the source up, so it must work; the reviewer recommends it, having run the AWS command line with the variable naming a local server that answers 404, then a port where nothing listens: it moves on, but ends with "Unable to locate credentials" and sends no request to S3. With (b), `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` alone would not count as setting the source up, and the error would name `AWS_NO_SIGN_REQUEST=YES` and `AWS_EC2_METADATA_DISABLED=true` as the ways out | P1-6, second half |
+| OQ-69 | The exit status of `lasr info` when a source cannot be read. CL-1 gives 2 to an invalid command line and to "every refusal at plan time (EN-10)", which for `lasr run` includes everything found while the catalog is built, a missing or damaged file among them; `lasr info` builds a catalog and has no plan. Options: (a) as built in P1-11: 2 when the words of the command line are refused before any source is looked at (an unknown command or option, no source, a location that cannot be parsed), 1 when a source is missing, damaged or of an unknown kind, or the inputs make no catalog; a script can tell its own mistake from a bad file, but the same missing file gives 1 from `info` and 2 from `run`; (b) the letter of CL-1 for both: 2 for all of these, and 1 only when the result cannot be written; the two commands agree, and 2 says little. The implementer and the reviewer of P1-11 recommended (a). Answered by the owner on 2026-12-22: (a), as D101 | Answered |
+| OQ-70 | The stream of the text of `lasr info` and of `lasr version`. CL-2 says that nothing but the result JSON goes to standard output; CL-4 names standard output for `--json` only, and CL-3 says "prints". Options: (a) as built in P1-11: what a command is asked for goes to standard output, whatever its form, so that `lasr info tiles \| less` and `lasr version > file` work as they do for other programs; warnings and errors go to standard error; (b) the letter of CL-2: the text goes to standard error, and only JSON is ever on standard output, which protects a script that forgot `--json` from parsing text, and gives it nothing. CL-2 was written for `lasr run`, whose `info` stages print to standard error (V23) in both options. The implementer and the reviewer of P1-11 recommended (a). Answered by the owner on 2026-12-22: (a), as D102 | Answered |
+| OQ-71 | `lasr info` on a file whose extended records cannot be listed: the header counts records that the file does not hold. A run reads its points when an ordinary record gives the CRS; otherwise building the catalog lists the extended records too (IO-33), and a run fails as `info` does. CL-4 prints the records. Options: (a) as built in P1-11: an error that names the file, exit status 1, and nothing is printed, as for any source that cannot be read (IO-44); the person who runs `info` to learn what is wrong gets the message and not the header; (b) the source is printed with the records that could be listed, with a warning; a script that reads the JSON cannot tell that the list is short unless a member says so. The implementer and the reviewer of P1-11 recommended (a), since a list that is silently short is worse than none. Answered by the owner on 2026-12-22: (a), as D103 | Answered |
+| OQ-90 | `lasr info a.las b.las mistyped.las`: a file given one by one that is missing or cannot be read. D104 was decided for a file of a directory or of a VPC. Options: (a) the same for a file that the command line names: the others are printed, this one is listed as unreadable, exit status 1; a long list of files made by a shell (`tiles/*.las`) then behaves as the directory does, and a mistyped name among several no longer stops the command; (b) it ends the command with nothing printed, as built: a mistake in the command line is seen at once, but `tiles/*.las` with one damaged file hides all the others. The implementer proposed (a), and the reviewer would choose it | P1-11, second half, when D104 is built |
 
 ## 15. References
 
@@ -3669,3 +3736,44 @@ on 16 indexes that are damaged or do not fit their file. The changes:
   intervals are grouped by chunk.
 - The bounded read of LAZ files, whose intervals must be grouped by chunk,
   comes with the second half.
+
+The first half of work package P1-11 (2026-12-22) builds `lasr version` and
+`lasr info` for what the catalog opens today, and the harness that measures
+QR-1 and QR-2 on the readers:
+
+- CL-1 and CL-2 say what `lasr info` and `lasr version` do where the text
+  could be read two ways, asked as OQ-69 and OQ-70. CL-4 names the
+  members of `linear_unit` and says what a VPC, an edge of Z that is no number
+  and text that is not UTF-8 give. OQ-71 asks about extended records that
+  cannot be listed.
+- D100 says where the code of `lasr info` is, which section 3 does not.
+- The command line is parsed with `lexopt`, as QR-12 lists it: version 0.3.2,
+  MIT, no dependency of its own. `clap` 4.6, the usual alternative, would bring
+  eleven crates, thirteen with its derive macros.
+- `lasr help`, `--help` and `--version` are accepted beside the commands of
+  section 9; `run` and `plan` are refused until phase 2a, with exit status 2.
+- The catalog keeps the version and the point format of a file, and when it is
+  asked, as `lasr info` asks, the headers of its records.
+- No parser of external data is added, so no fuzz target is owed (QR-8).
+- QR-1 and QR-2 are not measured yet: `docs/benchmarks.md` gives the commands.
+
+The review of that half (2026-12-22) and the owner's answers changed:
+
+- D100 to D104 record the answers. CL-1 says what `lasr run` does with a
+  missing file, CL-2 what standard output carries, CL-4 what the JSON will hold
+  for the sources that cannot be read, once D104 is built.
+- IO-4 covers a URL that lost its scheme, whose signature was printed with the
+  local path it was taken for, and what stands for a port and is no number.
+- The JSON of `lasr info` escapes the characters that act on a terminal, which
+  the text already did.
+- `lasr info` opened each file twice, and mixed two files when one took the
+  place of the other between: it opens them once, through the catalog, whose
+  bound on warnings now holds for those of extended records too.
+
+The second pass of the review (2026-12-22) changed:
+
+- IO-4 names a file that is there whole when it cannot be opened, where the
+  first fix cut the names of files that a directory holds.
+- CL-4 gives the names in `unreadable` the rule of the message, says which
+  failures still end the command and that the totals are then short. OQ-90 asks
+  about files that the command line names.

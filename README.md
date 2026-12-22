@@ -3,7 +3,14 @@
 A rewrite of the [lasR](https://github.com/r-lidar/lasR) point cloud
 processing engine in Rust.
 
-Status: design stage. Nothing is usable yet.
+Status: phase 1 of the plan. `lasr info` prints the headers of local LAS, LAZ
+and COPC files, directories and virtual point clouds, whose tiles may be named
+by URL; no pipeline runs yet.
+
+```sh
+lasr info tiles/ --json
+lasr version
+```
 
 ## Documents
 
@@ -12,7 +19,8 @@ Status: design stage. Nothing is usable yet.
   checked.
 - [Benchmarks](docs/benchmarks.md): the measurements of the plan, with the
   machine, the data and the commands. The programs of phase 0 that take them
-  are in `spikes/`, outside the workspace.
+  are in `spikes/`, outside the workspace; the readers are measured by
+  `tools/bench/readers.sh`.
 
 ## Building
 

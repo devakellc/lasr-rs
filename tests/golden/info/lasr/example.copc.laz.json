@@ -1,0 +1,92 @@
+{
+  "catalog": {
+    "bounds": [
+      339002.88899999997,
+      5248000.001,
+      973.145,
+      339015.11600000004,
+      5248001.244,
+      978.345
+    ],
+    "crs": {
+      "horizontal_epsg": 26917,
+      "linear_unit": {
+        "factor": 1.0,
+        "name": "metre"
+      },
+      "vertical_epsg": null,
+      "wkt": "PROJCS[\"NAD83 / NAD83 / UTM 17N\",GEOGCS[\"NAD83\",DATUM[\"North_American_Datum_1983\",SPHEROID[\"GRS 1980\",6378137,298.257222101,AUTHORITY[\"EPSG\",\"7019\"]],AUTHORITY[\"EPSG\",\"6269\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.01745329251994328,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4269\"]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"latitude_of_origin\",0],PARAMETER[\"central_meridian\",-81],PARAMETER[\"scale_factor\",0.9996],PARAMETER[\"false_easting\",500000],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"EPSG\",\"26917\"]]"
+    },
+    "point_count": 30,
+    "sources": 1
+  },
+  "sources": [
+    {
+      "bounds": [
+        339002.88899999997,
+        5248000.001,
+        973.145,
+        339015.11600000004,
+        5248001.244,
+        978.345
+      ],
+      "crs": {
+        "horizontal_epsg": 26917,
+        "linear_unit": {
+          "factor": 1.0,
+          "name": "metre"
+        },
+        "vertical_epsg": null,
+        "wkt": "PROJCS[\"NAD83 / NAD83 / UTM 17N\",GEOGCS[\"NAD83\",DATUM[\"North_American_Datum_1983\",SPHEROID[\"GRS 1980\",6378137,298.257222101,AUTHORITY[\"EPSG\",\"7019\"]],AUTHORITY[\"EPSG\",\"6269\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.01745329251994328,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4269\"]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"latitude_of_origin\",0],PARAMETER[\"central_meridian\",-81],PARAMETER[\"scale_factor\",0.9996],PARAMETER[\"false_easting\",500000],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"EPSG\",\"26917\"]]"
+      },
+      "index": "copc",
+      "kind": "copc",
+      "location": "lasr/example.copc.laz",
+      "offset": [
+        600000.0,
+        6500000.0,
+        -0.0
+      ],
+      "point_count": 30,
+      "point_format": 6,
+      "records": [
+        {
+          "description": "copc info",
+          "length": 160,
+          "record_id": 1,
+          "user_id": "copc"
+        },
+        {
+          "description": "by LAStools of rapidlasso GmbH",
+          "length": 620,
+          "record_id": 2112,
+          "user_id": "LASF_Projection"
+        },
+        {
+          "description": "by laszip of LAStools (221128)",
+          "length": 40,
+          "record_id": 22204,
+          "user_id": "laszip encoded"
+        },
+        {
+          "description": "tile without buffer ",
+          "length": 28,
+          "record_id": 10,
+          "user_id": "LAStools"
+        },
+        {
+          "description": "EPT hierarchy",
+          "length": 32,
+          "record_id": 1000,
+          "user_id": "copc"
+        }
+      ],
+      "scale": [
+        0.001,
+        0.001,
+        0.001
+      ],
+      "version": "1.4"
+    }
+  ]
+}
