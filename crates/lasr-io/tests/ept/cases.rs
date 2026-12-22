@@ -196,7 +196,7 @@ fn chunks_of_ept_test_multi_count_as_lasr() {
 fn the_synthetic_dataset_counts_as_lasr() {
     let ept = open(&dataset(SYNTHETIC));
     let clouds = read_all(&ept);
-    compare_summary("summarise_ept_synthetic", &clouds, &vec![true; 3002]);
+    compare_summary("summarise_ept_synthetic", &clouds, &[true; 3002]);
     let result = golden::Manifest::load()
         .case("summarise_ept_synthetic")
         .result();
@@ -226,7 +226,7 @@ fn a_depth_limit_reads_the_nodes_of_pages_at_the_limit() {
     let all = points(&|_| true);
     assert_eq!(all.iter().map(PointCloud::len).sum::<usize>(), 155);
     let lasr = points(&|key| key != "1-1-0-0");
-    compare_summary("reader_ept_depth", &lasr, &vec![true; 102]);
+    compare_summary("reader_ept_depth", &lasr, &[true; 102]);
 }
 
 /// A selection of attributes gives those of each tile.

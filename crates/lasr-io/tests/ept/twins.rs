@@ -474,3 +474,40 @@ fn a_tile_without_chunk_table_reads_with_a_warning() {
     assert_eq!(warnings[0].kind.name(), "LazSequential");
     assert!(warnings[0].to_string().contains("2-1-0-0.laz"));
 }
+
+/// A tile that holds no point, whatever the hierarchy counts in it, gives no
+/// schema and no scale.
+#[test]
+fn an_empty_tile_is_no_probe_tile() {
+    let empty = "tests/golden/laz/made/empty/laszip_formats_las1.2_pdrf1.laz";
+    let full = "tests/golden/laz/made/laszip/formats_las1.2_pdrf1.laz";
+    let bytes = |path| fs::read(golden::path(path)).unwrap();
+    let copy = Copy::made(
+        "empty-probe",
+        &[("0-0-0-0", r#"{"0-0-0-0":9,"1-0-0-0":9}"#)],
+        &[("0-0-0-0", bytes(empty)), ("1-0-0-0", bytes(full))],
+    );
+    let ept = open(&copy.location());
+    assert_eq!(ept.probe().0.key, key("1-0-0-0"));
+    let expected = whole(&file(golden::path(full)));
+    assert_eq!(rows(&read_all(&ept)), rows([&expected]));
+}
+
+/// The header for a writer has no GUID and no file source ID (D16), and the
+/// records of the probe tile.
+#[test]
+fn the_header_for_a_writer_names_no_file() {
+    let copy = Copy::new("guid", SYNTHETIC);
+    let name = "ept-data/0-0-0-0.laz";
+    let mut bytes = copy.bytes(name);
+    bytes[4..6].copy_from_slice(&77u16.to_le_bytes());
+    bytes[8..24].copy_from_slice(&[0xAB; 16]);
+    copy.write(name, bytes);
+    let ept = open(&copy.location());
+    let probe = ept.probe().1;
+    assert_eq!(probe.header().guid(), [0xAB; 16]);
+    assert_eq!(probe.header().file_source_id(), 77);
+    let header = ept.cloud_header().unwrap();
+    assert_eq!((header.guid, header.file_source_id), ([0; 16], 0));
+    assert_eq!(header.records.len(), probe.records().len());
+}
