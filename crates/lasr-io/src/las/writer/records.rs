@@ -1,0 +1,489 @@
+//! The records of a written file (IO-23, IO-26): those of the source passed
+//! through, the extra-bytes descriptors, the CRS and the LASzip record in the
+//! place of those they replace.
+//!
+//! Which records lasR drops, and the descriptors it writes, are read in
+//! `LASio.cpp` (GPL-3) and in the LASlib and LASzip vendored in lasR at
+//! `c16f7aa9` (`lasreader_las.cpp`, LGPL-2.1; `lasattributer.hpp`,
+//! Apache-2.0).
+
+use std::collections::HashMap;
+
+use lasr_core::attribute::{Attribute, EXTRA_BYTES_DESCRIPTOR, StorageType};
+use lasr_core::crs::{
+    Crs, CrsInfo, CrsKind, CrsSource, GEO_ASCII_PARAMS, GEO_DOUBLE_PARAMS, GEOGRAPHIC_TYPE,
+    GEOKEY_DIRECTORY, LASF_PROJECTION, MODEL_TYPE, PROJECTED_CS_TYPE, USER_DEFINED,
+    VERTICAL_CS_TYPE, WKT_RECORD, epsg,
+};
+use lasr_core::record::{Payload, Record};
+
+use super::super::extra_bytes::text;
+use super::super::laz::{LASZIP_RECORD, LASZIP_USER};
+use super::super::records::{EXTRA_BYTES, LASF_SPEC};
+use crate::warning::WarningKind;
+
+/// The most bytes a variable-length record holds.
+pub(super) const MAX_VLR: usize = u16::MAX as usize;
+/// The descriptors that fit in one variable-length record.
+const DESCRIPTORS_PER_RECORD: usize = MAX_VLR / EXTRA_BYTES_DESCRIPTOR;
+/// The bytes of the name and of the description of a descriptor.
+const TEXT_FIELD: usize = 32;
+/// The record of the waveform data packets (LAS 1.4 R15).
+const WAVEFORM_DATA: u16 = 65535;
+
+/// A record made here, with a description.
+fn made(user: &str, id: u16, extended: bool, description: &str, payload: Vec<u8>) -> Record {
+    let mut record = Record::new(user, id, extended, payload);
+    // The descriptions of this module are ASCII, shorter than the field.
+    record.description[..description.len()].copy_from_slice(description.as_bytes());
+    record
+}
+
+/// The LASzip record.
+pub(super) fn laszip(payload: Vec<u8>) -> Record {
+    made(LASZIP_USER, LASZIP_RECORD, false, "LASzip", payload)
+}
+
+fn is_keys(r: &Record) -> bool {
+    r.user() == LASF_PROJECTION.as_bytes()
+        && matches!(
+            r.record_id,
+            GEOKEY_DIRECTORY | GEO_DOUBLE_PARAMS | GEO_ASCII_PARAMS
+        )
+}
+
+fn is_wkt(r: &Record) -> bool {
+    r.is(LASF_PROJECTION, WKT_RECORD)
+}
+
+/// The CRS of a written file.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Projection {
+    /// No CRS record.
+    None,
+    /// The GeoTIFF key records of the source, where they are.
+    Source,
+    /// GeoTIFF key records.
+    Keys(Vec<Record>),
+    /// A WKT record, extended when its payload needs it.
+    Wkt(Record),
+}
+
+/// The CRS records of IO-26 for a file of formats 6 to 10 (`extended`) or 0
+/// to 5, of a version below 1.4 when the pipeline asks for one (`old`), from
+/// the CRS of its points and the records of their source.
+pub(super) fn projection(
+    crs: Option<&Crs>,
+    source: &[Record],
+    extended: bool,
+    old: bool,
+    warnings: &mut Vec<WarningKind>,
+) -> Result<Projection, String> {
+    let Some(crs) = crs else {
+        return Ok(Projection::None);
+    };
+    match crs.source() {
+        CrsSource::Wkt(wkt) => {
+            let end = wkt.iter().position(|&b| b == 0).unwrap_or(wkt.len());
+            let wkt = &wkt[..end];
+            if wkt.iter().all(u8::is_ascii_whitespace) {
+                // Declares nothing (D30).
+                return Ok(Projection::None);
+            }
+            // The source held both and its WKT is the CRS (V52).
+            if source.iter().any(is_keys)
+                && source.iter().any(is_wkt)
+                && Crs::from_las_records(source).as_ref() == Some(crs)
+            {
+                warnings.push(WarningKind::GeoKeysNotWritten);
+            }
+            if !old {
+                return Ok(Projection::Wkt(wkt_record(wkt, source)));
+            }
+            let kind = crs.info().horizontal.and_then(epsg::lookup).map(|e| e.kind);
+            keys(crs.info(), kind, warnings)
+                .map(Projection::Keys)
+                .ok_or_else(|| {
+                    "its CRS is a WKT without an EPSG code that lasr-rs knows, which only LAS \
+                     1.4 can hold: write it with version 4, or set the CRS with set_crs and an \
+                     EPSG code"
+                        .into()
+                })
+        }
+        CrsSource::GeoKeys(records) if !extended => {
+            let same = records.iter().eq(source.iter().filter(|r| is_keys(r)));
+            if same && records.iter().all(|r| !r.extended) {
+                return Ok(Projection::Source);
+            }
+            // Rebuilt as ordinary records when they fit, as a WKT is.
+            let mut records = records.clone();
+            for r in &mut records {
+                r.extended = r.payload.len() > MAX_VLR as u64;
+            }
+            Ok(Projection::Keys(records))
+        }
+        CrsSource::GeoKeys(_) | CrsSource::Codes { .. } => {
+            let info = crs.info();
+            if !extended {
+                if let Some(records) = keys(info, info.horizontal_kind, warnings) {
+                    return Ok(Projection::Keys(records));
+                }
+                // A geocentric CRS has no key: the WKT of the table.
+                match crs.wkt() {
+                    Some(_) if old => {
+                        return Err(format!(
+                            "its CRS, EPSG:{}, has no GeoTIFF key and needs a WKT record, which \
+                             only LAS 1.4 can hold: write it with version 4",
+                            info.code.unwrap_or_default()
+                        ));
+                    }
+                    Some(_) => {}
+                    None => {
+                        warnings.push(WarningKind::CrsNotWritten {
+                            reason: format!(
+                                "its CRS, known only by {}, is not written: the EPSG table of \
+                                 lasr-rs does not say of what kind it is",
+                                codes(info)
+                            ),
+                        });
+                        return Ok(Projection::None);
+                    }
+                }
+            }
+            match crs.wkt() {
+                Some(wkt) => Ok(Projection::Wkt(wkt_record(wkt, source))),
+                None => Err(format!(
+                    "point formats 6 to 10 hold their CRS as a WKT, and no WKT is known for its \
+                     CRS, known only by {}: set the CRS with set_crs and a WKT",
+                    match crs.source() {
+                        CrsSource::GeoKeys(_) => format!("GeoTIFF keys ({})", codes(info)),
+                        _ => codes(info),
+                    }
+                )),
+            }
+        }
+    }
+}
+
+/// The codes of a CRS, for messages.
+fn codes(info: &CrsInfo) -> String {
+    let codes: Vec<String> = [("horizontal", info.horizontal), ("vertical", info.vertical)]
+        .into_iter()
+        .filter_map(|(part, code)| Some(format!("the {part} EPSG code {}", code?)))
+        .collect();
+    if codes.is_empty() {
+        "no EPSG code".into()
+    } else {
+        codes.join(" and ")
+    }
+}
+
+/// The WKT record of a file: one NUL at the end, extended when it does not
+/// fit in an ordinary record, with the description of the record of the
+/// source it replaces.
+fn wkt_record(wkt: &[u8], source: &[Record]) -> Record {
+    let mut payload = wkt.to_vec();
+    payload.push(0);
+    let extended = payload.len() > MAX_VLR;
+    let mut record = made(
+        LASF_PROJECTION,
+        WKT_RECORD,
+        extended,
+        "OGC Coordinate System WKT",
+        payload,
+    );
+    if let Some(r) = source.iter().find(|r| is_wkt(r)) {
+        record.reserved = r.reserved;
+        record.description = r.description;
+    }
+    record
+}
+
+/// The GeoTIFF key records of the second form of IO-56, for a horizontal
+/// part of the kind `kind`: key 3072 or 2048 with the code, and key 4096 with
+/// that of the vertical part. `None` when there is no such key.
+fn keys(
+    info: &CrsInfo,
+    kind: Option<CrsKind>,
+    warnings: &mut Vec<WarningKind>,
+) -> Option<Vec<Record>> {
+    let key = |code: Option<u32>| {
+        code.and_then(|c| u16::try_from(c).ok())
+            .filter(|c| (1..USER_DEFINED).contains(c))
+    };
+    let (model, id) = match kind? {
+        CrsKind::Projected => (1, PROJECTED_CS_TYPE),
+        CrsKind::Geographic => (2, GEOGRAPHIC_TYPE),
+        _ => return None,
+    };
+    let horizontal = key(info.horizontal)?;
+    let vertical = key(info.vertical);
+    if vertical.is_none() && info.kind == Some(CrsKind::Compound) {
+        warnings.push(WarningKind::CrsNotWritten {
+            reason: format!(
+                "the vertical part of its CRS is not written: it has no EPSG code that a GeoTIFF \
+                 key can hold; its horizontal part is, as EPSG:{horizontal}"
+            ),
+        });
+    }
+    let mut entries = vec![(MODEL_TYPE, model), (id, horizontal)];
+    entries.extend(vertical.map(|v| (VERTICAL_CS_TYPE, v)));
+    // Version 1, revision 1.0, which LAS 1.4 R15 asks for whatever the keys
+    // (`wMinorRevision`, "Always 0"), where a GeoTIFF file is of revision 1.1
+    // with a vertical CRS (IO-56).
+    let mut words = vec![1, 1, 0, entries.len() as u16];
+    for (id, value) in entries {
+        words.extend([id, 0, 1, value]);
+    }
+    let payload = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    Some(vec![made(
+        LASF_PROJECTION,
+        GEOKEY_DIRECTORY,
+        false,
+        "GeoKeyDirectoryTag",
+        payload,
+    )])
+}
+
+/// The name and the description a source gave a typed attribute, as its
+/// bytes: they are not always UTF-8.
+type SourceText<'a> = HashMap<String, (&'a [u8], &'a [u8])>;
+
+fn until_nul(bytes: &[u8]) -> &[u8] {
+    &bytes[..bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len())]
+}
+
+fn source_text(source: &[Record]) -> SourceText<'_> {
+    let mut out = HashMap::new();
+    for payload in source
+        .iter()
+        .filter(|r| r.is(LASF_SPEC, EXTRA_BYTES))
+        .filter_map(|r| r.payload.bytes())
+    {
+        for d in payload.as_chunks::<EXTRA_BYTES_DESCRIPTOR>().0 {
+            out.entry(text(&d[4..36]))
+                .or_insert((until_nul(&d[4..36]), until_nul(&d[160..192])));
+        }
+    }
+    out
+}
+
+/// `text` as it fits in a field of 32 bytes: whole, else cut at a character
+/// so that a NUL ends it, as lasR cuts it (`strncpy_las`).
+fn cut(text: &str) -> &[u8] {
+    if text.len() <= TEXT_FIELD {
+        return text.as_bytes();
+    }
+    let mut end = TEXT_FIELD - 1;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text.as_bytes()[..end]
+}
+
+/// The extra-bytes records of the attributes `described`, in their order, as
+/// many records as their descriptors need, none for no attribute. A name
+/// longer than its field is cut, with a warning; two names that are then the
+/// same are an error.
+pub(super) fn descriptors(
+    described: &[&Attribute],
+    source: &[Record],
+    warnings: &mut Vec<WarningKind>,
+) -> Result<Vec<Record>, String> {
+    let source = source_text(source);
+    // The names written, whose they are, and whether they were cut.
+    let mut names: HashMap<Vec<u8>, (&str, bool)> = HashMap::new();
+    let mut out = Vec::new();
+    for group in described.chunks(DESCRIPTORS_PER_RECORD) {
+        let mut payload = Vec::with_capacity(group.len() * EXTRA_BYTES_DESCRIPTOR);
+        for attribute in group {
+            if let Some(d) = attribute.descriptor() {
+                payload.extend_from_slice(d);
+                names
+                    .entry(until_nul(&d[4..36]).to_vec())
+                    .or_insert((attribute.name(), false));
+                continue;
+            }
+            let (name, description) = match source.get(attribute.name()) {
+                Some(&(name, description)) if text(description) == attribute.description() => {
+                    (name, description)
+                }
+                Some(&(name, _)) => (name, cut(attribute.description())),
+                None => (cut(attribute.name()), cut(attribute.description())),
+            };
+            let is_cut = text(name) != attribute.name();
+            if is_cut {
+                warnings.push(WarningKind::AttributeNameCut {
+                    name: attribute.name().to_owned(),
+                    written: text(name),
+                });
+            }
+            // Names that were not cut are unique as the schema is, but for the
+            // bytes a source gave a name that was taken (D34).
+            if let Some((other, other_cut)) =
+                names.insert(name.to_vec(), (attribute.name(), is_cut))
+                && (is_cut || other_cut)
+            {
+                return Err(format!(
+                    "the attributes '{other}' and '{}' would both be written as '{}': a name of \
+                     more than {TEXT_FIELD} bytes is cut",
+                    attribute.name(),
+                    text(name)
+                ));
+            }
+            payload.extend_from_slice(&typed(attribute, name, description));
+        }
+        out.push(made(LASF_SPEC, EXTRA_BYTES, false, "Extra Bytes", payload));
+    }
+    Ok(out)
+}
+
+/// The descriptor of a typed attribute (IO-23), as lasR writes it: option
+/// bit 3 with a scale other than 1 and bit 4 with an offset other than 0, in
+/// the first of three slots; the other slots 1 and 0; no-data, minimum,
+/// maximum and reserved bytes 0.
+fn typed(attribute: &Attribute, name: &[u8], description: &[u8]) -> [u8; EXTRA_BYTES_DESCRIPTOR] {
+    let mut d = [0; EXTRA_BYTES_DESCRIPTOR];
+    d[2] = match attribute.storage() {
+        StorageType::U8 => 1,
+        StorageType::I8 => 2,
+        StorageType::U16 => 3,
+        StorageType::I16 => 4,
+        StorageType::U32 => 5,
+        StorageType::I32 => 6,
+        StorageType::U64 => 7,
+        StorageType::I64 => 8,
+        StorageType::F32 => 9,
+        StorageType::F64 => 10,
+        // Opaque bytes are not described here.
+        StorageType::Bytes(_) => 0,
+    };
+    let scaling = attribute.scaling();
+    let mut scales = [1.0; 3];
+    let mut offsets = [0.0; 3];
+    if scaling.scale() != 1.0 {
+        d[3] |= 0x08;
+        scales[0] = scaling.scale();
+    }
+    if scaling.offset() != 0.0 {
+        d[3] |= 0x10;
+        offsets[0] = scaling.offset();
+    }
+    d[4..4 + name.len()].copy_from_slice(name);
+    for (i, v) in scales.iter().chain(&offsets).enumerate() {
+        d[112 + 8 * i..120 + 8 * i].copy_from_slice(&v.to_le_bytes());
+    }
+    d[160..160 + description.len()].copy_from_slice(description);
+    d
+}
+
+/// Whether lasr-rs drops a record of a source: those that describe how the
+/// source is stored (LASzip, COPC), LAStools' own below 2000 and its tile
+/// record, which LASlib drops too, and waveform data (DM-4).
+fn is_dropped(r: &Record) -> bool {
+    let user = r.user();
+    user == LASZIP_USER.as_bytes()
+        // The info record, the hierarchy, and the extents of early files.
+        || (user == b"copc" && matches!(r.record_id, 1 | 1000 | 10_000))
+        || (user == b"LAStools" && r.record_id < 2000)
+        || user == b"lastools tile"
+        || r.is(LASF_SPEC, WAVEFORM_DATA)
+}
+
+/// The variable-length records and the extended ones of a written file, in
+/// order: those of the source, each rebuilt record in the place of the first
+/// it replaces, then those that replace none in the order extra bytes, CRS,
+/// LASzip.
+pub(super) fn assemble(
+    source: &[Record],
+    extra: Vec<Record>,
+    projection: Projection,
+    laszip: Option<Record>,
+) -> (Vec<Record>, Vec<Record>) {
+    let wkt_written = matches!(projection, Projection::Wkt(_));
+    let in_place = projection == Projection::Source;
+    let crs = match projection {
+        Projection::None | Projection::Source => Vec::new(),
+        Projection::Keys(records) => records,
+        Projection::Wkt(record) => vec![record],
+    };
+    // The place of the CRS: the first record of its own form, else the first
+    // of the other form.
+    let place = |extended: bool| {
+        let of =
+            |f: fn(&Record) -> bool| source.iter().position(|r| r.extended == extended && f(r));
+        if wkt_written {
+            of(is_wkt).or(of(is_keys))
+        } else {
+            of(is_keys).or(of(is_wkt))
+        }
+    };
+    let split = |extended: bool| -> (Option<usize>, Vec<Record>) {
+        let of_kind = |r: &&Record| r.extended == extended;
+        (
+            place(extended),
+            crs.iter().filter(of_kind).cloned().collect(),
+        )
+    };
+    let (crs_at, mut crs_vlrs) = split(false);
+    let (crs_extended_at, mut crs_evlrs) = split(true);
+    let mut extra = extra;
+    let mut laszip = laszip;
+    let mut vlrs = Vec::new();
+    let mut evlrs = Vec::new();
+    for (i, r) in source.iter().enumerate() {
+        let out = if r.extended { &mut evlrs } else { &mut vlrs };
+        if is_wkt(r) || is_keys(r) {
+            if in_place && is_keys(r) {
+                out.push(r.clone());
+            } else if !r.extended && crs_at == Some(i) {
+                out.append(&mut crs_vlrs);
+            } else if r.extended && crs_extended_at == Some(i) {
+                out.append(&mut crs_evlrs);
+            }
+        } else if r.is(LASF_SPEC, EXTRA_BYTES) {
+            if !r.extended {
+                out.append(&mut extra);
+            }
+        } else if !r.extended && r.is(LASZIP_USER, LASZIP_RECORD) {
+            out.extend(laszip.take());
+        } else if !(is_dropped(r) || wkt_written && r.is("liblas", WKT_RECORD)) {
+            out.push(r.clone());
+        }
+    }
+    vlrs.append(&mut extra);
+    vlrs.append(&mut crs_vlrs);
+    vlrs.extend(laszip);
+    evlrs.append(&mut crs_evlrs);
+    (vlrs, evlrs)
+}
+
+/// The header of a record as the file holds it.
+pub(super) fn header(record: &Record) -> Vec<u8> {
+    let mut out = Vec::with_capacity(60);
+    out.extend(record.reserved.to_le_bytes());
+    out.extend(record.user_id);
+    out.extend(record.record_id.to_le_bytes());
+    if record.extended {
+        out.extend(record.payload.len().to_le_bytes());
+    } else {
+        // At most `MAX_VLR`, which the plan checks.
+        out.extend((record.payload.len() as u16).to_le_bytes());
+    }
+    out.extend(record.description);
+    out
+}
+
+/// What a message calls a record.
+pub(super) fn name(record: &Record) -> String {
+    format!(
+        "{} {}",
+        String::from_utf8_lossy(record.user()),
+        record.record_id
+    )
+}
+
+/// Whether the payload of a record was read.
+pub(super) fn is_read(record: &Record) -> bool {
+    matches!(record.payload, Payload::Bytes(_))
+}

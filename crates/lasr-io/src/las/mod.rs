@@ -14,6 +14,9 @@
 //! chunk decodes to go through the same unpacking as those of an
 //! uncompressed file.
 //!
+//! [`LasPlan`] and [`LasWriter`] write point clouds to LAS and LAZ files
+//! (IO-23, IO-25 to IO-27, IO-31, DM-15).
+//!
 //! The behaviour of the reader where a file is defective follows LASlib,
 //! LASzip and lasR, whose sources each module names; the differences are
 //! proposals of section 12 of the specification.
@@ -26,9 +29,11 @@ mod header;
 mod laz;
 mod records;
 mod unpack;
+mod writer;
 
 pub use extra_bytes::MAX_ZERO_ATTRIBUTES;
 pub use file::{HEADER_READ, LasFile, Selected, Selection};
 pub use format::PointFormat;
 pub use header::{Las14Fields, LasHeader, PointCounts, ResolvedCount};
 pub use laz::Unit;
+pub use writer::{LasContent, LasOptions, LasPlan, LasWriter, RUN_POINTS, Run, Written};

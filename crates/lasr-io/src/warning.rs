@@ -10,7 +10,8 @@
 //! each kind and, for a kind that occurred more often, one that counts the
 //! others ([`WarningKind::Omitted`]): every kind that occurred is given,
 //! whatever the others, and a file cannot make its reader keep an unbounded
-//! list.
+//! list. The warnings of a written LAS or LAZ file are those of its plan
+//! ([`LasPlan::warnings`](crate::las::LasPlan::warnings)), and name that file.
 
 use std::collections::HashMap;
 use std::mem::{Discriminant, discriminant};
@@ -29,7 +30,8 @@ pub struct Warning {
 }
 
 /// What a reader tolerated. The first five are the defects of IO-24; the
-/// others are tolerated as LASlib, and therefore lasR, tolerates them.
+/// others are tolerated as LASlib, and therefore lasR, tolerates them; the last
+/// before [`Omitted`](Self::Omitted) are a writer's.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum WarningKind {
@@ -190,6 +192,31 @@ pub enum WarningKind {
         /// The scale and offset they are read into, the same way.
         to: [[u64; 2]; 3],
     },
+    /// Attributes that a written LAS or LAZ file does not hold, because its
+    /// point format has no field for them (IO-25).
+    AttributesNotWritten {
+        /// Their names.
+        attributes: Vec<String>,
+        /// The point format.
+        format: u8,
+    },
+    /// An extra-bytes attribute whose name is longer than the 32 bytes of a
+    /// descriptor: it is written under the start of its name, as lasR writes
+    /// it.
+    AttributeNameCut {
+        /// Its name.
+        name: String,
+        /// The name in the file.
+        written: String,
+    },
+    /// The source of a written file holds a CRS as a WKT and as GeoTIFF key
+    /// records: the WKT is written, not the keys (IO-26, V52).
+    GeoKeysNotWritten,
+    /// A CRS, or a part of it, that a written file does not hold (IO-26).
+    CrsNotWritten {
+        /// What is not written, and why.
+        reason: String,
+    },
     /// More warnings of one kind than [`MAX_WARNINGS_PER_KIND`] at once: how
     /// many more of that kind were not kept.
     Omitted {
@@ -220,6 +247,10 @@ impl WarningKind {
             Self::ChunksBeyondCount { .. } => "ChunksBeyondCount",
             Self::PointDataUncounted { .. } => "PointDataUncounted",
             Self::CoordinatesRounded { .. } => "CoordinatesRounded",
+            Self::AttributesNotWritten { .. } => "AttributesNotWritten",
+            Self::AttributeNameCut { .. } => "AttributeNameCut",
+            Self::GeoKeysNotWritten => "GeoKeysNotWritten",
+            Self::CrsNotWritten { .. } => "CrsNotWritten",
             Self::Omitted { .. } => "Omitted",
         }
     }
@@ -407,6 +438,22 @@ impl fmt::Display for Warning {
                 }
                 write!(f, "; each is rounded to the nearest, halves away from zero")
             }
+            WarningKind::AttributesNotWritten { attributes, format } => write!(
+                f,
+                "point format {format} has no field for {}, not written",
+                attributes.join(", ")
+            ),
+            WarningKind::AttributeNameCut { name, written } => write!(
+                f,
+                "the name of the attribute '{name}' is longer than the 32 bytes of an \
+                 extra-bytes descriptor; it is written as '{written}'"
+            ),
+            WarningKind::GeoKeysNotWritten => write!(
+                f,
+                "its source holds a CRS as a WKT and as GeoTIFF keys; the WKT is written, not \
+                 the keys"
+            ),
+            WarningKind::CrsNotWritten { reason } => write!(f, "{reason}"),
             WarningKind::Omitted { kind, count } => {
                 write!(f, "{count} more warnings of the kind {kind} are not given")
             }
