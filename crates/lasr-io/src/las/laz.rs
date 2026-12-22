@@ -908,6 +908,70 @@ mod tests {
         assert_eq!(layers(f8, Decode::U32(10)), S::Z | S::INTENSITY);
     }
 
+    /// The records of a LAS fixture of format 8 and their LASzip items, and
+    /// the records compressed by laz into one layered chunk.
+    fn format_8_chunk() -> (Vec<u8>, Laz, Vec<u8>) {
+        use ::laz::record::{LayeredPointRecordCompressor, RecordCompressor};
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/data/synthetic/formats/las1.4_pdrf8.las");
+        let las = std::fs::read(path).unwrap();
+        let start = u32::from_le_bytes(las[96..100].try_into().unwrap()) as usize;
+        let records = las[start..start + 100 * 38].to_vec();
+        let mut compressor = LayeredPointRecordCompressor::new(Cursor::new(Vec::new()));
+        compressor
+            .set_fields_from(
+                &::laz::LazItemRecordBuilder::default_for_point_format_id(8, 0).unwrap(),
+            )
+            .unwrap();
+        compressor.compress_many(&records).unwrap();
+        compressor.done().unwrap();
+        let chunk = compressor.into_inner().into_inner();
+        let format = PointFormat::new(8).unwrap();
+        let laz = Laz::from_record(&record(8, 0), format, 38).unwrap();
+        (records, laz, chunk)
+    }
+
+    /// IO-30: a layer that is not selected is not decoded, and its fields
+    /// keep the values of the first point of the chunk in every record. The
+    /// records are appended to a buffer that holds other values, which stay.
+    #[test]
+    fn skipped_layers_leave_the_values_of_the_first_point() {
+        type S = DecompressionSelection;
+        let (records, laz, chunk) = format_8_chunk();
+        let unit = Unit::chunk(0..100, 0..chunk.len() as u64);
+        let mut out = vec![0xAA; 77];
+        let z_only = DecompressionSelection(S::Z);
+        laz.decode_unit(&unit, &chunk, 100, z_only, &mut out)
+            .unwrap();
+        assert_eq!(out[..77], [0xAA; 77]);
+        let decoded = &out[77..];
+        assert_eq!(decoded.len(), records.len());
+        let field = |r: &[u8], i: usize, range: Range<usize>| r[i * 38..][range].to_vec();
+        let mut stale = 0;
+        for i in 0..100 {
+            // X, Y, Z, the return numbers decoded.
+            assert_eq!(field(decoded, i, 0..12), field(&records, i, 0..12), "{i}");
+            assert_eq!(field(decoded, i, 14..15), field(&records, i, 14..15));
+            // Intensity, classification, GPS time, RGB and NIR: those of
+            // the first point.
+            for r in [12..14, 16..17, 22..30, 30..38] {
+                assert_eq!(field(decoded, i, r.clone()), field(&records, 0, r.clone()));
+                stale += usize::from(field(&records, i, r.clone()) != field(&records, 0, r));
+            }
+        }
+        assert!(stale > 300, "{stale} stale fields");
+        // Every layer: the records.
+        let mut out = vec![0x55; 3];
+        laz.decode_unit(&unit, &chunk, 100, S::all(), &mut out)
+            .unwrap();
+        assert_eq!(out[3..], records[..]);
+        // The first 7 only.
+        let mut out = Vec::new();
+        laz.decode_unit(&unit, &chunk, 7, S::all(), &mut out)
+            .unwrap();
+        assert_eq!(out[..], records[..7 * 38]);
+    }
+
     #[test]
     fn chunk_tables_that_lie_are_unusable() {
         // A table written by laz: three chunks of variable size.
