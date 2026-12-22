@@ -901,39 +901,57 @@ fn idle_workers_sleep_while_nothing_happens() {
 }
 
 /// The worker that watches the clock hands the watch over when it takes a
-/// request: with every idle worker but one given a request that stalls, a
-/// retry still starts when its wait ends, on the system's clock.
+/// request. One worker watches for a retry an hour away; the others each
+/// make a request after that, so that they sleep behind it; then all the
+/// idle workers but one are given a request that stalls, and the one left
+/// must watch. Where a condition variable wakes its waiters in order, the
+/// one that watched is among those woken; where it does not, it may be the
+/// one left, and the test shows nothing but does not fail.
 #[test]
 fn the_watch_is_handed_over() {
     let hour = Duration::from_secs(3600);
     let http = HttpSettings {
         read_timeout: hour,
         headers_timeout: hour,
+        scheduler: SchedulerSettings {
+            backoff: hour,
+            max_backoff: hour,
+            ..SchedulerSettings::default()
+        },
         ..HttpSettings::default()
     };
     let rig = Rig::with_clock(&http, Jitter::fixed([1.0]), Clock::System);
+    // As many workers busy, the others idle, and one of these watching.
+    let watched = |busy: usize| {
+        let state = rig.scheduler.shared.lock();
+        state.core.in_flight() == busy
+            && state.handoff.is_empty()
+            && state.workers == state.idle + busy
+            && state.watch.is_some()
+    };
     // Five requests at once leave five idle workers or more.
     let paths = rig.objects(5, 100);
     rig.server.faults_any(vec![Fault::Hold(5); 5]);
     assert!(within(&rig.read_all(&paths)).iter().all(Result::is_ok));
     rig.server.put("/retried", pattern(100, 0));
     rig.server.faults("/retried", [Fault::Status(500)]);
-    let source = rig.source("/retried");
-    let retried = background(move || source.read(0..10));
-    // Its first attempt is over; on a slow machine the second may be too.
-    wait_for("a retry waiting", || {
-        rig.server.seen().len() >= 6 && rig.scheduler.in_flight() == 0
+    let retried = rig.read_all(&["/retried".to_string()]);
+    wait_for("a retry watched for", || {
+        rig.scheduler.deadlines().len() == 1 && watched(0)
     });
-    let idle = rig.scheduler.shared.lock().idle;
-    assert!((5..=8).contains(&idle), "{idle}");
-    let stalled = rig.objects(idle - 1, 100);
-    for path in &stalled {
-        rig.server.faults(path, [Fault::Stall]);
-    }
-    let stalled = rig.read_all(&stalled);
-    assert_eq!(within(&retried).unwrap(), pattern(100, 0)[..10]);
+    let others = rig.scheduler.shared.lock().idle - 1;
+    assert!((4..8).contains(&others), "{others}");
+    let paths = rig.objects(others, 100);
+    rig.server.faults_any(vec![Fault::Hold(others); others]);
+    assert!(within(&rig.read_all(&paths)).iter().all(Result::is_ok));
+    wait_for("the others asleep behind it", || watched(0));
+    rig.server.faults_any(vec![Fault::Stall; others]);
+    let stalled = rig.read_all(&paths);
+    wait_for("the worker left to watch", || watched(others));
     rig.scheduler.cancel();
-    assert!(within(&stalled).iter().all(Result::is_err));
+    for reads in [&stalled, &retried] {
+        assert!(within(reads).iter().all(Result::is_err));
+    }
 }
 
 /// A worker that wakes and finds nothing to do wakes no other, not even the
