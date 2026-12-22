@@ -579,18 +579,15 @@ impl LasFile {
         if let Some(listed) = self.units.get() {
             return Ok(listed);
         }
-        let listed = if self.point_count == 0 {
-            Listed::default()
-        } else {
-            let state = read_table(self.source.as_ref(), &self.header, laz, self.table_offset)?;
-            list(
-                &state,
-                laz,
-                &self.header,
-                self.point_count,
-                self.source.as_ref(),
-            )?
-        };
+        // Of a file that counts no point too: its chunks may hold some.
+        let state = read_table(self.source.as_ref(), &self.header, laz, self.table_offset)?;
+        let listed = list(
+            &state,
+            laz,
+            &self.header,
+            self.point_count,
+            self.source.as_ref(),
+        )?;
         Ok(self.units.get_or_init(|| listed))
     }
 
@@ -649,10 +646,16 @@ impl LasFile {
                 };
                 Decoded { records, selected }
             }
-            Some(_) if range.is_empty() => Decoded {
-                records: Vec::new(),
-                selected,
-            },
+            Some(laz) if range.is_empty() => {
+                if self.point_count == 0 {
+                    // The whole file: its warnings, as a read of any other.
+                    self.listed(laz)?;
+                }
+                Decoded {
+                    records: Vec::new(),
+                    selected,
+                }
+            }
             Some(laz) => {
                 let units = &self.listed(laz)?.units;
                 let first = units.partition_point(|u| u.records().end <= range.start);
@@ -996,7 +999,7 @@ fn list(
             }
             units
         }
-        TableState::Unusable(reason) if laz.chunking() == Chunking::Variable => {
+        TableState::Unusable(reason) if laz.chunking() == Chunking::Variable && count > 0 => {
             return Err(invalid(
                 Some(data),
                 format!(
@@ -1016,22 +1019,32 @@ fn list(
                 .filter(|f| f.number_of_evlrs() > 0)
                 .map(|f| f.start_of_first_evlr())
                 .filter(|&e| e > start && source.length().is_none_or(|l| e <= l));
-            let Some(end) = evlrs.or(source.length()) else {
+            let end = evlrs.or(source.length());
+            if count == 0 {
+                // Nothing to read, whatever the table: a warning when the
+                // point data hold a first point at least, as an interrupted
+                // compressor leaves them.
+                let bytes = end.map_or(0, |e| e.saturating_sub(start));
+                if bytes >= laz.record_size() as u64 {
+                    warnings.push(WarningKind::PointDataUncounted { bytes, reason });
+                }
+                return Ok(Listed {
+                    units: Vec::new(),
+                    warnings: warnings.finish(location),
+                });
+            }
+            let Some(end) = end else {
                 return Err(invalid(
                     Some(data),
                     format!("{reason}, and the end of its point data is not known"),
                 ));
             };
             warnings.push(WarningKind::LazSequential { reason });
-            if count == 0 {
-                Vec::new()
-            } else {
-                vec![laz::sequential_unit(
-                    laz.chunking(),
-                    count,
-                    start..end.max(start),
-                )]
-            }
+            vec![laz::sequential_unit(
+                laz.chunking(),
+                count,
+                start..end.max(start),
+            )]
         }
     };
     if let Some((unit, reason)) = units.iter().find_map(|u| Some((u, u.too_dense()?))) {

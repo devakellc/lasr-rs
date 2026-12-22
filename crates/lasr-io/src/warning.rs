@@ -170,6 +170,16 @@ pub enum WarningKind {
         /// fixed-size chunks hold the chunk size, and the last at least one.
         held: u64,
     },
+    /// The header of a LAZ file counts no point, its chunk table cannot be
+    /// used or it has none, and its point data hold bytes enough for one:
+    /// what a compressor that was interrupted leaves. No point is read
+    /// (IO-24).
+    PointDataUncounted {
+        /// The bytes after the start of the chunks.
+        bytes: u64,
+        /// Why the chunks are not known.
+        reason: String,
+    },
     /// The coordinates of a source are read into a scale and offset that
     /// they do not fit exactly: each is rounded to the nearest stored
     /// integer, halves away from zero (DM-14).
@@ -208,6 +218,7 @@ impl WarningKind {
             Self::RecordLengthShort { .. } => "RecordLengthShort",
             Self::LazSequential { .. } => "LazSequential",
             Self::ChunksBeyondCount { .. } => "ChunksBeyondCount",
+            Self::PointDataUncounted { .. } => "PointDataUncounted",
             Self::CoordinatesRounded { .. } => "CoordinatesRounded",
             Self::Omitted { .. } => "Omitted",
         }
@@ -379,6 +390,11 @@ impl fmt::Display for Warning {
                 f,
                 "the {chunks} chunks of its chunk table hold at least {held} points, more than \
                  the {count} its header counts; {count} are read"
+            ),
+            WarningKind::PointDataUncounted { bytes, reason } => write!(
+                f,
+                "its header counts no point, and its point data hold {bytes} bytes; no point is \
+                 read ({reason})"
             ),
             WarningKind::CoordinatesRounded { from, to } => {
                 write!(f, "its coordinates are read into another scale and offset")?;
