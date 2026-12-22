@@ -3,6 +3,7 @@
 //!
 //! This crate depends on lasr-core, lasr-io and lasr-algo (AR-1). Its Cargo
 //! feature `remote`, on by default, turns on the one of lasr-io (AR-4).
+//!
 
 #![deny(unsafe_code)]
 
@@ -11,10 +12,11 @@
 #[allow(unsafe_code)]
 mod platform;
 
+pub mod result;
+
 // Declared now so that the graph of AR-1 exists from the start; the code that
-// uses them comes with later work packages.
+// uses it comes with later work packages.
 use lasr_algo as _;
-use lasr_core as _;
 
 /// Version of lasr-rs. Every crate of the workspace has the same version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
