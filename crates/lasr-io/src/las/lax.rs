@@ -574,8 +574,9 @@ impl LasFile {
     /// that lies in it or on its edge once read is among them: as
     /// [`LaxIndex::candidates`] gives them when the coordinates keep the scale
     /// and offset of the file, and otherwise those of the cells within half a
-    /// step of the scale they are read into (DM-14, DM-23), since rounding
-    /// carries a point into the region from there.
+    /// step of the scale they are read into (DM-14), since rounding carries a
+    /// point into the region from there. That half step is a margin where
+    /// points are tested on the coordinates of the file (DM-23, D136).
     pub fn candidates(&self, index: &LaxIndex, region: &Region, selected: &Selected) -> Candidates {
         index.within_reach(region, selected.moves())
     }

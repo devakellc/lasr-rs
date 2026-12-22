@@ -342,8 +342,8 @@ fn an_indexed_read_gives_the_points_of_the_whole_file() {
     assert!(read * 3 < held * 2, "{read} of {held}");
 }
 
-/// Points read into another scale and offset are rounded before the region
-/// is tested on them (DM-14, DM-23): the index gives every point that lies
+/// Points read into another scale and offset are rounded (DM-14), and tested
+/// here after it, more than DM-23 asks for (D136): the index gives every point that lies
 /// in the region once read, those that rounding carries into it from a cell
 /// beside it among them, as the whole file read into that scale does.
 #[test]

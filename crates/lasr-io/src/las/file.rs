@@ -115,7 +115,9 @@ impl Selected {
 
     /// The most that reading moves the coordinates of each axis (DM-14), but
     /// for the rounding of `f64`: what a reader that selects units by where
-    /// their points are has to allow for (DM-23).
+    /// their points are has to allow for when points are tested once
+    /// converted. The engine tests them before (DM-23, D136), and what this
+    /// adds is a margin then.
     pub(crate) fn most_moved(&self) -> [f64; 3] {
         self.conversions.map(Conversion::most_moved)
     }
