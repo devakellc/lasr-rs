@@ -11,6 +11,11 @@
 //! decoded from bytes in memory gives what reading it gives; every message
 //! names the file.
 //!
+//! It compares the reader with itself, so it cannot see a wrong value that
+//! every read gives: a layer that is never decoded, or an item decoded with
+//! the code of another version. The tests of `lasr-io` against LAS twins and
+//! against what laszip decompresses are for those (`tests/las/laz.rs`).
+//!
 //! What a LAZ file decodes to is no measure of its size: a valid file holds
 //! hundreds of points a byte, and a header may count 4,096 (D43), a thousand
 //! million for the longest input. A caller reads by batches (EN-27), and so
@@ -31,7 +36,7 @@ use lasr_io::Error;
 use lasr_io::las::{LasFile, Selected, Selection, Unit};
 
 use super::budget::{Budget, Meter};
-use super::las::{Discard, NAME, OPEN, check_error, compare, select, sources};
+use super::las::{Discard, NAME, OPEN, check_error, compare, opening, select, sources};
 
 /// The most points a read asks for.
 const BATCH: u64 = 1000;
@@ -83,7 +88,7 @@ fn reading(file: &LasFile, asked: u64) -> Budget {
 pub fn read(data: &[u8], meter: Meter) -> bool {
     let mut read = false;
     for (known, source) in sources(data) {
-        match OPEN.run(meter, "opening", data.len(), || LasFile::open(source)) {
+        match opening(data).run(meter, "opening", data.len(), || LasFile::open(source)) {
             Ok(file) if file.is_compressed() => {
                 let whole = read_units(&file, known, data, meter);
                 read |= known && whole;

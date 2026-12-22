@@ -51,6 +51,20 @@ pub(super) const OPEN: Budget = Budget {
     fixed: 64 << 10,
 };
 
+/// The budget of opening `data`. Opening a LAZ file whose two point counts
+/// disagree reads its chunk table and lists its units (IO-24): the models of
+/// the table alone take 65 KB, so a LAZ file has the fixed part that listing
+/// the units has. The most measured of the smallest files is 69,893 bytes, for
+/// one of 2,728, and 67,406 of 568 for the seed `laz_counts_disagree.laz`.
+pub(super) fn opening(data: &[u8]) -> Budget {
+    // The byte of the point format, whose high bit marks compressed points.
+    let compressed = data.get(104).is_some_and(|format| format & 0x80 != 0);
+    Budget {
+        fixed: if compressed { 128 << 10 } else { OPEN.fixed },
+        ..OPEN
+    }
+}
+
 /// Of reading points. The most is 8.5, as MAX_ZERO_ATTRIBUTES bounds it: a
 /// record of 20 bytes, read, gives 22 bytes of values and flags and 16
 /// attributes of 8 bytes that read as 0.
@@ -74,7 +88,7 @@ const CRS: Budget = Budget {
 pub fn open(data: &[u8], meter: Meter) -> bool {
     let mut opened = false;
     for (known, source) in sources(data) {
-        match OPEN.run(meter, "opening", data.len(), || LasFile::open(source)) {
+        match opening(data).run(meter, "opening", data.len(), || LasFile::open(source)) {
             Ok(file) => {
                 walk(&file, data.len(), meter);
                 opened |= known;
@@ -93,7 +107,7 @@ pub fn open(data: &[u8], meter: Meter) -> bool {
 pub fn read(data: &[u8], meter: Meter) -> bool {
     let mut read = false;
     for (known, source) in sources(data) {
-        match OPEN.run(meter, "opening", data.len(), || LasFile::open(source)) {
+        match opening(data).run(meter, "opening", data.len(), || LasFile::open(source)) {
             Ok(file) if file.is_compressed() => {}
             Ok(file) => read |= read_points(&file, known, data, meter),
             Err(e) => check_error(&e, data.len(), meter),
@@ -382,7 +396,7 @@ fn read_points(file: &LasFile, known: bool, data: &[u8], meter: Meter) -> bool {
     }
     assert_eq!(read(n..n, &all).map(|c| c.len()).ok(), Some(0));
     let [(_, source), _] = sources(data);
-    if let Ok(other) = OPEN.run(meter, "opening", data.len(), || LasFile::open(source)) {
+    if let Ok(other) = opening(data).run(meter, "opening", data.len(), || LasFile::open(source)) {
         let foreign = select(&other, None, data.len(), meter);
         assert!(read(0..n, &foreign).is_err(), "a selection of another file");
     }

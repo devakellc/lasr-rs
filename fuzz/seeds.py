@@ -28,6 +28,9 @@ does not find from those in a run of minutes, or at all.
   bytes at least for each chunk, no such file is shorter than 400 KB.
   `laz_extra_60000.laz` has more extra bytes a point than are read, and is
   refused: without the limit it takes 139 MB to read one point.
+  `laz_counts_disagree.laz`, of one point, has a legacy count of 2: opening it
+  reads its chunk table, whose models take more than all else of so small a
+  file, so that it is the nearest here to the budget of opening.
   `laz_items_65535.laz`, whose LASzip record counts items that it does not
   hold, is refused before the crate `laz` makes room for them.
 
@@ -269,6 +272,8 @@ def laz_seeds() -> dict:
     assert len(chunk_table([(n, len(c)) for n, c in many], True)) > WINDOW
     items = bytearray(laz(las12, 0, 1000, 1, [(1, bytes(24))]))
     struct.pack_into("<H", items, 227 + 54 + 32, 65535)
+    disagree = bytearray(laz(las14, 0, 1000, 1, [(1, layered(1, 0, bytes(8)))]))
+    struct.pack_into("<I", disagree, 107, 2)
     return {
         "laz_deep.laz": laz(las14, 256, 200_000, 100_000, [
             (100_000, layered(100_000, 256, bytes(1024)))]),
@@ -276,6 +281,7 @@ def laz_seeds() -> dict:
             (0, bytes(8192))], table=False),
         "laz_table_past_64k.laz": long_table,
         "laz_items_65535.laz": bytes(items),
+        "laz_counts_disagree.laz": bytes(disagree),
         "laz_extra_60000.laz": laz(las12, 60_000, 1000, 1, [
             (1, bytes(60_020 + 64))]),
         "budget_laz_extra.laz": laz(las14, 4096, 1000, 30, [

@@ -40,10 +40,11 @@ fn files(dir: &str) -> Vec<PathBuf> {
 fn the_seeds_stay_within_the_budgets() {
     let _alone = alone();
     let made = files("fuzz/seeds");
-    assert!(made.len() >= 12, "{made:?}");
+    assert!(made.len() >= 14, "{made:?}");
     let fixtures = files("tests/data")
         .into_iter()
         .filter(|p| p.extension().is_some_and(|e| e == "las" || e == "laz"));
+    let mut seen = 0;
     for path in made
         .into_iter()
         .chain(fixtures)
@@ -54,8 +55,27 @@ fn the_seeds_stay_within_the_budgets() {
         let data = std::fs::read(&path).expect("a seed");
         las::open(&data, meter::peak);
         las::read(&data, meter::peak);
-        laz::read(&data, meter::peak);
+        let read = laz::read(&data, meter::peak);
+        // A seed that no longer reads has lost its purpose.
+        let name = path.file_name().expect("a name").to_string_lossy();
+        match &*name {
+            "laz_deep.laz"
+            | "laz_deep_no_table.laz"
+            | "laz_table_past_64k.laz"
+            | "laz_counts_disagree.laz"
+            | "budget_laz_extra.laz"
+            | "budget_laz_units.laz" => {
+                assert!(read, "{name} does not read");
+                seen += 1;
+            }
+            "laz_extra_60000.laz" | "laz_items_65535.laz" => {
+                assert!(!read, "{name} reads");
+                seen += 1;
+            }
+            _ => {}
+        }
     }
+    assert_eq!(seen, 8, "seeds of the LAZ reader");
 }
 
 /// The most bytes held at once while `work` runs.

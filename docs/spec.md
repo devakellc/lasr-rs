@@ -2292,14 +2292,18 @@ v0.23 did not change how lasR reads EPT tiles.
   the sizes of the blocks allocated by Rust code and not yet freed, at its
   highest during the call, less what it was when the call started, a block
   that is resized counting twice while it is. The input itself, held before
-  the call, is not in it. For an input of `n` bytes a call of the LAS reader,
-  and one that opens a LAZ file, may hold 64 KiB plus
+  the call, is not in it. For an input of `n` bytes a call of the LAS reader
+  may hold 64 KiB plus
 
   - 16 `n` to open a file, list its extended records, give the header fields
     for a writer or the warnings, prepare a selection, or print any of these
     or an error;
   - 12 `n` to read points;
   - 100 `n` to read the CRS.
+
+  Opening a LAZ file may hold 128 KiB plus 16 `n`: it includes reading the
+  chunk table and listing the units when the two point counts disagree
+  (IO-24), and the models of the table alone take 65 KB.
 
   The input says little of what a LAZ file decodes to: a valid one holds hundreds
   of points a byte (D43). A caller bounds what it asks for, by batches (EN-27),
@@ -3198,3 +3202,7 @@ The fuzz target of the LAZ reader (2026-12-22) changed:
 - The target found that a LASzip record of 34 bytes that counts 65,535 items
   made `laz` ask for 512 KB before it read one: the count is checked against
   the length of the record first.
+- The third pass of the review found the bound of opening thin for LAZ files
+  of some hundred bytes whose counts disagree, 93 % of it held by one of 526
+  bytes: opening a LAZ file has 128 KiB beside its 16 `n`, as listing the
+  units has (`fuzz/seeds/laz_counts_disagree.laz`).
