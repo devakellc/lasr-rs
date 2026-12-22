@@ -10,6 +10,9 @@
 #                                             as PDAL reads them
 #   tools/reference/run.sh lax [--check]      tests/golden/lax: what LASlib
 #                                             selects with .lax files
+#   tools/reference/run.sh laz [--check]      tests/golden/laz: LAZ files that
+#                                             laszip and PDAL make, and what
+#                                             laszip decompresses from them
 #   tools/reference/run.sh fixtures [--check] tests/data/synthetic: the
 #                                             synthetic fixtures, with PDAL
 #                                             and LAStools
@@ -18,11 +21,12 @@
 # Mounts: the repository read-only at /work, except the directory the step
 # writes (tests/corpus for corpus, tests/corpus/cells for cells, tests/golden
 # for golden, tests/golden/grid for grid, tests/golden/inputs for inputs,
-# tests/golden/lax for lax, tests/data for fixtures, which replaces
-# tests/data/synthetic); the data directory (LASR_RS_DATA, default data/ in the
-# repository) read-only at /data; the directory of runs (LASR_RS_RUNS, default
-# <data directory>/reference/runs) at /runs. The container runs as the calling
-# user, so that the files it writes are theirs, and is removed when it exits.
+# tests/golden/lax for lax, tests/golden/laz for laz, tests/data for fixtures,
+# which replaces tests/data/synthetic); the data directory (LASR_RS_DATA,
+# default data/ in the repository) read-only at /data; the directory of runs
+# (LASR_RS_RUNS, default <data directory>/reference/runs) at /runs. The
+# container runs as the calling user, so that the files it writes are theirs,
+# and is removed when it exits.
 # LASR_RS_CPUS, when set, is passed to --cpuset-cpus (for example 0 to pin
 # the run to one CPU).
 set -eu
@@ -33,7 +37,7 @@ data=${LASR_RS_DATA:-$repo/data}
 runs=${LASR_RS_RUNS:-$data/reference/runs}
 
 if [ $# -lt 1 ]; then
-    sed -n '2,17p' "$0" >&2
+    sed -n '2,20p' "$0" >&2
     exit 2
 fi
 step=$1
@@ -48,6 +52,7 @@ case $step in
     grid) cmd="python3 tools/reference/grid_cases.py"; writable=tests/golden/grid ;;
     inputs) cmd="python3 tools/reference/inputs.py"; writable=tests/golden/inputs ;;
     lax) cmd="python3 tools/reference/lax.py"; writable=tests/golden/lax ;;
+    laz) cmd="python3 tools/reference/laz.py"; writable=tests/golden/laz ;;
     fixtures) cmd="python3 tools/fixtures/generate.py"; writable=tests/data ;;
     shell) cmd="bash" ;;
     *) echo "unknown step: $step" >&2; exit 2 ;;

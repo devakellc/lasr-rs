@@ -19,6 +19,8 @@ without any tool (spec VF-1, VF-2).
 | [grid_cases.cpp](grid_cases.cpp), [grid_cases.py](grid_cases.py) | Compute grid alignment and cells of points with lasR's own `Grid`, into `tests/golden/grid` |
 | [inputs.py](inputs.py) | Records what PDAL reads from every LAS fixture, into `tests/golden/inputs` |
 | [lax_intervals.cpp](lax_intervals.cpp), [lax.py](lax.py) | Record the intervals of points LASlib selects with `.lax` files, and what lasR does with damaged ones, into `tests/golden/lax` |
+| [laz.py](laz.py) | Makes LAZ files with LAStools' `laszip` and PDAL from the synthetic LAS fixtures, and records what `laszip` decompresses from them and from every LAZ fixture, into `tests/golden/laz` |
+| [laz_items.cpp](laz_items.cpp) | Compresses a LAS file with LASzip's own encoder and given item versions, for `laz.py` |
 | [versions.py](versions.py) | Records the versions of the tools when the image is built |
 
 The corpus is described in [tests/corpus/README.md](../../tests/corpus/README.md)
@@ -115,6 +117,8 @@ tools/reference/run.sh inputs            # tests/golden/inputs from PDAL
 tools/reference/run.sh inputs --check    # fail if it would change
 tools/reference/run.sh lax               # tests/golden/lax from LASlib
 tools/reference/run.sh lax --check       # fail if it would change
+tools/reference/run.sh laz               # tests/golden/laz from laszip and PDAL
+tools/reference/run.sh laz --check       # fail if it would change
 tools/reference/run.sh fixtures          # tests/data/synthetic, PDAL, LAStools
 python3 tools/reference/check_keys.py --strict   # decision D8, no image
 tools/reference/run.sh shell             # a shell in the image
@@ -129,7 +133,7 @@ the calling user, with the repository read-only at `/work` except the
 directory the step writes (`tests/corpus` for `corpus`, `tests/corpus/cells`
 for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`,
 `tests/golden/inputs` for `inputs`, `tests/golden/lax` for `lax`,
-`tests/data` for `fixtures`),
+`tests/golden/laz` for `laz`, `tests/data` for `fixtures`),
 the data directory read-only at `/data` and the runs at `/runs`.
 
 To add a case: write `tests/corpus/<id>.R`, then run `corpus`, `run <id>`,
@@ -170,6 +174,22 @@ damaged or do not fit their file; one of them hangs lasR and is stopped after
 the benchmark tiles. What the data directory does not hold is left out, and
 its golden files are neither compared nor removed: the nightly job checks
 everything but the benchmark tiles.
+
+`laz` compresses the synthetic LAS fixtures with LAStools' `laszip` (one
+chunk, chunks of 30 and of 25 points, variable-size chunks) and with PDAL's
+own encoder, makes files of no point and of two chunks, compiles
+`laz_items.cpp` against the LASzip that lasR vendors to make files of the item
+versions and the compressor that `laszip` does not write, and writes for each,
+and for every LAZ fixture of `tests/data` and the `bcts` tiles of the data
+directory, the summary `golden.py` writes of a point cloud: the points as
+`laszip` decompresses them (spec IO-28 to IO-30; of a relabelled copy
+for `tests/data/laz-crate`, whose label laszip refuses; the layout is in
+[tests/golden/README.md](../../tests/golden/README.md)). It fails when
+`laszip` does not give back the records of a file it compressed. `laszip`
+exits with status 1 after a warning, which the step accepts when every line
+it printed is a warning. It needs no run of the corpus and takes a few
+seconds; without the data directory, `--check` leaves the summaries of the
+`bcts` tiles out.
 
 `fixtures` runs [generate.py](../fixtures/generate.py) of the synthetic
 fixtures with the PDAL and the LAStools of the image, which make the LAZ,
