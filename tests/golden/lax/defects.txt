@@ -17,5 +17,6 @@ every other cell left out: 1519 points
 a tree 40 m to the south-west: 741 points
 intervals past the end of the points: hangs (stopped after 10 s)
 records beyond 2^32 (cells 3: 100-200, 4: 4294967301-4294967310): -1 1 4294967301-4294967310
+a cell without interval (cell 4): -1 1 0-0
 a cell above another (cells 0: 0-9, 4: 5000-5009): -1 1 0-9
 a cell above another (cells 4: 5000-5009, 0: 0-9): -1 1 5000-5009

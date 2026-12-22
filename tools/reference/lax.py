@@ -42,7 +42,7 @@ n intervals, both ends included. Numbers read back exactly.
 
 defects.txt says what lasR does with indexes that are damaged or do not fit
 their file, made here from that of Topography.las: the outcome of a
-`summarise` of a rectangle that holds 1,522 points; and, for three odd indexes
+`summarise` of a rectangle that holds 1,522 points; and, for four odd indexes
 of Example.las, the intervals LASlib selects.
 """
 
@@ -321,7 +321,7 @@ def defects(exe: Path, tmp: Path) -> bytes:
             outcome = f"{find(r, 'npoints')} points"
         lines.append(f"{name}: {outcome}")
 
-    # Three odd indexes, of which only the intervals are asked.
+    # Four odd indexes, of which only the intervals are asked.
     example = ROOT / "tests/data/lasr/Example.las"
     head = example.with_suffix(".lax").read_bytes()
     _, *box = header(example)
@@ -329,6 +329,7 @@ def defects(exe: Path, tmp: Path) -> bytes:
     odd = [
         ("records beyond 2^32 (cells 3: 100-200, 4: 4294967301-4294967310)",
          index(head, [[3, 101, [(100, 200)]], [4, 10, [(far + 5, far + 14)]]], 1)),
+        ("a cell without interval (cell 4)", index(head, [[4, 0, []]])),
         ("a cell above another (cells 0: 0-9, 4: 5000-5009)",
          index(head, [[0, 10, [(0, 9)]], [4, 10, [(5000, 5009)]]])),
         ("a cell above another (cells 4: 5000-5009, 0: 0-9)",

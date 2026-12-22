@@ -1182,23 +1182,31 @@ a neighbour, or the area of a query.
   setting asks for it. Indexes embedded in a LAZ file are not used.
   - The index is asked for a rectangle or a circle, its edge included, the
     two kinds lasR asks for. The intervals it gives are those of the cells
-    the region touches, joined when at most 1,000 records separate them, as
+    the region touches, joined when at most 999 records lie between them, as
     in LASlib. They hold every point of the region and others, which are
     dropped by their position (DM-23).
   - The cells on the outer edges of the tree hold the points beyond them,
     those outside a stale header box, and are selected for a region there
     (V28, V85).
-  - An index is used only when it is well formed and fits its file: its
-    intervals hold every record that the file counts and no other, its cells
-    count each record once, and its tree is a square that covers the box of
-    the header, within the rounding of its 32-bit edges. Any other index is
-    not used, with a warning that says why, and the file is read as one
-    without index (IO-49) (V86, OQ-43).
+  - An index is used only when it is well formed and fits its file: it lists
+    no cell twice and none with a cell above it, its intervals hold every
+    record that the file counts and no other, its cells count each record
+    once, and its tree is a square that covers the box of the header, within
+    the rounding of its 32-bit edges. It is a regular file, no longer than
+    64 bytes and 32 for each point, a cell and an interval in the wider form.
+    Any other index is not used, with a warning that says why, and the file
+    is read as one without index (IO-49) (V86, OQ-43).
   - The first and the last record of each interval of a cell are points of
     that cell. When records are read through an index, those among them that
     do not lie in their cell, by more than one stored unit, make the read an
     error that names the record: the index was made for the same number of
     points in the same box but elsewhere or in another order (OQ-44).
+  - Damage inside the file can still go unseen and lose points: the format
+    has no checksum, and a cell whose number changed is not looked at by the
+    regions it no longer meets. Of the single bits of three indexes
+    (`Topography`, `Megaplot`, `MixedConifer`: 40,448, 4,928 and 9,152 bits),
+    112, 120 and 138 lose points without a word when flipped, 55, 102 and 90
+    of them in the number of a cell. A file that was cut is always refused.
 - **IO-49.** Otherwise the file is decoded and filtered by position. While
   doing so the reader records the bounding box of each LAZ chunk and keeps it
   for the run, so later reads of the same file decode only the chunks that
@@ -2081,7 +2089,7 @@ v0.23 did not change how lasR reads EPT tiles.
   strings) are fuzzed. A crash or a hang found by fuzzing is a bug of the
   highest priority, and so is an allocation out of proportion to the input.
   A parser gets its fuzz target in `fuzz/` with the work package that adds
-  it; the LAS reader has the first two. The nightly job runs them with
+  it; the LAS reader has the first two, the `.lax` index the third. The nightly job runs them with
   libFuzzer; the body of a target is a function that uses only the public
   interface of its crate and that the tests of that crate also run on
   stable, over mutations of the fixtures.
@@ -2098,8 +2106,13 @@ v0.23 did not change how lasR reads EPT tiles.
   - 12 `n` to read points;
   - 100 `n` to read the CRS.
 
-  An input is at most 256 KiB long, four times what the reader asks for at
-  once. A target of another parser sets the bounds of its calls in the same
+  A call on a `.lax` index (IO-48) may hold 64 KiB plus
+
+  - 20 `n` to parse it, check it against a file or print why it is refused;
+  - 16 `n` to give the records of a region.
+
+  An input is at most 256 KiB long, four times what the reader of LAS files
+  asks for at once. A target of another parser sets the bounds of its calls in the same
   way, from the inputs that cost the most.
 - **QR-9.** Supported platforms: Linux x86-64 and arm64, macOS arm64, Windows
   x86-64. Continuous integration builds and tests the first, third and fourth
@@ -2272,8 +2285,8 @@ v0.23 did not change how lasR reads EPT tiles.
 | V70 | A version other than 1.0 to 1.5 is read with a warning ("unknown version 2.0 (allowed 1.0-1.5)"): a file marked 2.0 with a header of 227 bytes gives all its points; a file marked 1.6 is read as LAS 1.5, and a header of 375 bytes is then refused ("header_size should at least be 393") | Refused, with a message that names the version (IO-22, D37) | No such version of LAS exists, and LAS 1.5 is refused (D14) |
 | V71 | Extra-bytes descriptors in an extended record replace those of the variable-length records (`init_attributes` in `lasreader_las.cpp`, lines 1401 to 1404 at the reference): with a descriptor in each, lasR shows the attribute of the extended record (`defects.rs`, `ordinary_descriptors_come_before_extended_ones`); with two extended records of a descriptor each, `p` then `q`, and none in a variable-length record, lasR shows `q` alone, read from the bytes of `p` (`several_extended_records_are_read_one_after_the_other`) | Those of the variable-length records; those of the extended records, read one after the other as those of variable-length records are, only when no variable-length record holds a whole descriptor (DM-3, D38) | The extended records of a file are not listed when it is opened only to look for descriptors that the variable-length records already give |
 | V72 | Every typed extra-bytes attribute that the point records do not hold whole is kept in the schema and reads as 0 (`LASio.cpp`, `populate_header`, lasR issue 117): a file whose descriptors declare thousands of them gives a point thousands of attributes (read in lasR's code; the file of 13,640 is made in `crates/lasr-io/tests/las/hostile.rs`, `many_descriptors_the_records_do_not_hold`) | At most 16 read as 0, the others dropped with one warning that counts them (IO-24, D39) | What a read allocates stays bounded by what the file holds |
-| V85 | The intervals LASlib takes from a `.lax` file can miss points of the region. A rectangle whose east or north edge is on a cell line leaves out the cells that begin there (lasR grows its regions by 1e-9 before it asks). Points outside the box of a stale header are put in the outermost cells, and a region beyond the tree, or a circle that reaches a cell only beyond the tree, selects none. Intervals are ordered by the lower 32 bits of their first record, and one that then comes before its predecessor is dropped: of the records 100 to 200 and 4,294,967,301 to 4,294,967,310, only the latter are read. Of a cell and another above it that are both listed, one is read, the first or the second as they lie in the file (`tests/golden/lax/defects.txt`). A cell without interval selects record 0. The odd indexes were run in the reference image, the outermost cells and the cell without interval read in LASlib's code | A region holds its edge; an outermost cell extends beyond the tree; records are ordered by 64-bit numbers; a cell and one above it are both selected; a cell without interval selects nothing (IO-48). For the regions lasR asks for, the intervals are LASlib's: 793 regions of 13 files, the `bcts` and benchmark tiles among them (`crates/lasr-io/tests/lax`) | An indexed read gives the points of the whole file filtered by position |
-| V86 | A `.lax` file that is damaged fails the run when the catalog is built ("(LASinterval): reading number of points in cell"). One whose intervals end beyond the points hangs lasR, on LAS and LAZ, on one thread and on 8. One of another file is used, and points are lost without a message: a rectangle of `Topography.las` that holds 1,522 points gives 0 with the index of `Megaplot.las`, 741 with a tree moved by 40 m, 1,519 when every other cell is missing. A cell listed twice is read once, with a warning; an interval format of version 2 is read as version 1 (`tests/golden/lax/defects.txt`) | None of these indexes is used: a warning says why, and the file is decoded whole. A read that shows a point outside the cell its index puts it in is an error (IO-48) | A wrong index costs time, never points |
+| V85 | The intervals LASlib takes from a `.lax` file can miss points of the region. A rectangle whose east or north edge is on a cell line leaves out the cells that begin there (lasR grows its regions by 1e-9 before it asks). Points outside the tree are put in its outermost cells, and a region beyond the tree, or a circle that reaches such a cell only beyond it, does not select them: points outside a stale header box, and, with a correct one, points at the edges when the cells are near or below the spacing of 32-bit numbers at the coordinates, so that the edges of the tree are rounded inwards (lasR's cells are 10 m or more; another writer's may not be). Intervals are ordered by the lower 32 bits of their first record, and one that then comes before its predecessor is dropped: of the records 100 to 200 and 4,294,967,301 to 4,294,967,310, only the latter are read. A cell without interval selects record 0. Each case was run in the reference image, those of the outermost cells by the reviewer of P1-10 (`tests/golden/lax/defects.txt` has the others) | A region holds its edge; an outermost cell extends beyond the tree; records are ordered by 64-bit numbers; a cell without interval selects nothing (IO-48). For the regions lasR asks for, the intervals are LASlib's: 793 regions of 13 files, the `bcts` and benchmark tiles among them (`crates/lasr-io/tests/lax`). Elsewhere they hold every record of LASlib's but in one case that lasR never asks for: for a box without width or height on a cell line LASlib gives the cell before the line, lasr-rs the one after it, which has the points on the line | An indexed read gives the points of the whole file filtered by position |
+| V86 | A `.lax` file that is damaged fails the run when the catalog is built ("(LASinterval): reading number of points in cell"). One whose intervals end well beyond the points hangs lasR, on LAS and LAZ, on one thread and on 8: it waits for the last record of an interval, which it never reaches (one record too many does not hang it). One of another file is used, and points are lost without a message: a rectangle of `Topography.las` that holds 1,522 points gives 0 with the index of `Megaplot.las`, 741 with a tree moved by 40 m, 1,519 when every other cell is missing. Of a cell and another above it that are both listed, one is read, the first or the second as they lie in the file. A cell listed twice is read once, with a warning; an interval format of version 2 is read as version 1 (`tests/golden/lax/defects.txt`). | None of these indexes is used: a warning says why, and the file is decoded whole. A read that shows a point outside the cell its index puts it in is an error (IO-48) | A wrong index that is noticed costs time, never points |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -2330,7 +2343,7 @@ they stay cheap:
 | OQ-35 | LAS versions other than 1.0 to 1.5. LASlib warns ("unknown version 1.6 (allowed 1.0-1.5)") and reads: a file marked 1.6 as LAS 1.5, so that a header of 375 bytes is refused ("header_size should at least be 393") and one of 393 read; a file marked 2.0 with a header of 227 bytes as LAS 1.0 to 1.2, all its points read. Options: (a) as LASlib; (b) as built in P1-2: refused as LAS 1.5 is (IO-22), with a message that names the version, and so is a major version other than 1. Recommendation: (b): no such version exists, and D14 refuses 1.5. Answered on 2026-12-22 (D37): (b), with V70 | Answered |
 | OQ-36 | Extra-bytes attributes named as an alias of appendix A. D34 reserves the canonical names of DM-2, compared exactly, so an extra-bytes attribute may be named `z`, `intensity`, `class`, `Red`, `nir` or `x`, and is read under that name. lasR reads it too, but in conditions and metrics the alias wins: an extra byte `z` of 7 gives a `z_max` of 119.709, which is Z. Its `add_attribute` refuses such names as reserved words, and `flags` and `ScanAngleRank` break or hide in its callback (run in the reference image by the reviewer of P1-2). With DM-5, which accepts the aliases in conditions and metrics, such an attribute cannot be reached there; stage parameters, which take the exact name, reach it. Options: (a) reserve the aliases too, as D34 reserves the canonical names: the attribute is carried as opaque bytes under `extrabytes_<k>`, kept but unreadable; (b) as lasR: the attribute is read and reachable by its exact name in stage parameters only, an alias in a condition or a metric naming the canonical attribute, with one warning per run and attribute when a schema holds an attribute named as an alias; (c) as (a), but carried as a typed attribute under `extrabytes_<k>`, so that its values stay reachable under that name. Recommendation: (c): no alias becomes ambiguous, and the values stay readable; the warning of D34 says where they went | Phase 2a (P2a-2, which builds the aliases) |
 | OQ-43 | A `.lax` file that cannot be used: damaged, cut short, or not fitting its file. lasR fails the run on a damaged one, hangs when its intervals pass the end of the points, and loses points silently when it is that of another file (V86). Options: (a) the index is not used, a warning names it and says why, and the file is decoded whole; (b) an error that names it, for every such index; (c) as lasR for a damaged one, an error, and (a) for one that does not fit. Recommendation: (a), as built: the index is only an accelerator, the result is right without it, and the user may not be able to write beside the data. Its cost is a run that is slower than the user expects, which the warning explains | P2a-3, which uses the index |
-| OQ-44 | An index found wrong while points are read. An index made before its file was sorted, or for another file of the same number of points in the same box, passes every check made when it is opened; the first and last records of its intervals, read with the points, then lie outside their cells (IO-48). lasR does not look and loses points. The records read before the first one out of place may have been given to stages already. The check sees only the cells of the region: an index that is wrong elsewhere, or a file changed only in the middle of its intervals, is not noticed. Options: (a) the planner drops the index with the warning of V86 and starts the chunk again on the whole file; (b) the run fails with an error that names the file, its index and the record, and says to delete the index or to write it again; (c) as (a), and the check is made on every record read, each looked up in the tree. Recommendation: (a) if P2a-3 can start a chunk again before its stages saw a point, which loading a chunk allows, and (b) in streaming mode. The reader as built returns an error and gives no point of the interval | P2a-3 |
+| OQ-44 | An index found wrong while points are read. An index made before its file was sorted, or for another file of the same number of points in the same box, passes every check made when it is opened; the first and last records of its intervals, read with the points, then lie outside their cells (IO-48). lasR does not look and loses points. When one chunk finds the index wrong, the chunks already finished through it may have lost points too, and may have written results. What the check sees, for 400 circles of 2 to 20 m on `Topography`, `Megaplot` and `MixedConifer`, measured by the reviewer of P1-10: a file sorted by X or by Z, reversed or shifted, all 400; reversed in groups of 50, all but 2, which were right; 2 % of the records swapped, 85, 39 and 59 errors against 279, 318 and 312 silent losses; two records swapped, 2, 7 and 26 silent losses. Nor does it see most damage to the number of a cell, 55 to 102 single bits of these files (IO-48). Options: (a) the planner drops the index with the warning of V86 and starts the chunk again on the whole file; (b) the run fails with an error that names the file, its index and the record, and says to delete the index or to write it again; (c) as (a), and the check is made on every record read, each looked up in the tree; (d) as (a), and the index is dropped for the whole run, every chunk already finished through it being read again. Of (c), on the damaged indexes that pass every check of IO-48, it would see 61 of 133, 211 of 472 and 231 of 621 silent reads, about half or less; on edited files it was not measured. Recommendation: (d) where the finished chunks can be read again before their results are out, and (b) elsewhere, streaming mode included; (a) alone leaves results that may have lost points. The reader as built returns an error and gives no point of the interval | P2a-3 |
 
 ## 15. References
 
@@ -2848,5 +2861,24 @@ on 16 indexes that are damaged or do not fit their file. The changes:
 - OQ-43 and OQ-44 ask what an index that cannot be used means, and one that
   the points show to be wrong. Until they are answered the reader gives a
   warning for the first and an error for the second.
+- The independent review found no lost point with 515 indexes that LASlib
+  wrote for random files and some 24,700 regions, and ran the cases of V85
+  that had only been read. It flipped every bit of three indexes: 531, 238
+  and 198 flips passed the checks and lost points in silence. IO-48 now
+  refuses a cell listed with one above it, which LASlib never writes, instead
+  of selecting both; 112, 120 and 138 are left. IO-48 also refuses a `.lax`
+  that is not a regular file, which hung the reader when it was a pipe, or
+  that is longer than an index can be, and says 999 records where it said
+  1,000. OQ-44 counts what the check of the points sees, and what to do with
+  the chunks finished before.
+- QR-8 gives the budgets of memory of the fuzz target `lax`. They come from
+  measuring every call on indexes of 8 to 256 KB with cells and intervals in
+  every number around the powers of two at which lists grow, in both forms:
+
+  | Call | Files made to cost the most | Allowed |
+  |---|---|---|
+  | Parsing and checking | 14.0: cells without interval, 12 bytes each | 20 |
+  | The records of a region | 12.0: one cell of many intervals, 8 bytes each | 16 |
+
 - The bounded read of LAZ files, whose intervals must be grouped by chunk,
-  and the fuzz target of QR-8 come with the second half.
+  comes with the second half.

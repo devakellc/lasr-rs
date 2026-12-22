@@ -338,9 +338,9 @@ tiles. For the last five, `lax/<name>.lax` is the index, written by lasR's
 `lax/defects.txt` says what lasR does with indexes that are damaged or are
 those of other files: a line `<index>: <outcome>` for a `summarise` of a
 rectangle of `Topography.las` that holds 1,522 points; and the intervals
-LASlib gives for three odd indexes of `Example.las`. It is kept for
+LASlib gives for four odd indexes of `Example.las`. It is kept for
 reference: the tests make the same indexes and name it.
 
 The tier 1 tests are in `crates/lasr-io/tests/lax`. The intervals of a region
-marked `lasr` must be LASlib's; those of a region marked `edge` hold LASlib's
-and more (V85).
+marked `lasr` must be LASlib's; those of a region marked `edge`, all of which
+have a width and a height, hold LASlib's and more (V85).
