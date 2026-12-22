@@ -98,9 +98,10 @@ a default that a later step must confirm with evidence; the step is named.
 | D33 | Bound of a request in time | Idle timeouts alone do not bound a request: a server that sends a byte now and then keeps it alive without limit (a byte every 29 s passes a read timeout of 30 s, and headers alone could take 22 days). Besides the three timeouts of IO-8, the headers of an answer must arrive within 30 s of the end of the request, and a body that receives fewer bytes than 1 KiB/s over a window of 60 s fails as a timeout, which IO-9 retries. Both are settings with those defaults (IO-8) | User, 2026-12-21 |
 | D34 | Extra-bytes attributes whose name is taken | The first extra-bytes attribute of a name is read; a later one of the same name, one without a name, and one named as any canonical attribute or flag of DM-2, whether the point format of the file has it or not, is carried as opaque bytes with its descriptor and a warning (DM-3). lasR loses or overwrites values (V67). Answers OQ-32 with option (b), extended to the names a format lacks | User, 2026-12-22 |
 | D35 | Scales that make no value | A header scale that is 0 or not finite, or an offset that is not finite, is an error that names the field (IO-24); an extra-bytes descriptor of type 1 to 10 with such a scale or offset is carried as opaque bytes with its descriptor and a warning (DM-3). lasR reads every value as the offset (V68). Answers OQ-33 with option (b) | User, 2026-12-22 |
-| D36 | A point record length shorter than the format needs | When the size of the point data is exactly the point count times the length the format needs, the header field is taken to be wrong and the records are read at that length, with a warning that says so on the evidence of the size. Otherwise an error that names the length and the format (IO-24). The size cannot tell full records from shorter ones followed by stray bytes that make up the difference (100 records of 27 bytes and 100 stray bytes, or 140 records of 20 bytes counted as 100): those are read misaligned, as lasR reads them; no cheap check tells them apart. lasR reads at the format's length whatever the size: right when only the field is wrong, misaligned values and a failure partway when the records are short (V69). Answers OQ-34 with an option of its own | User, 2026-12-22 |
+| D36 | A point record length shorter than the format needs | When the size of the point data is exactly the point count times the length the format needs, the header field is taken to be wrong and the records are read at that length, with a warning that says so on the evidence of the size. Otherwise an error that names the length and the format (IO-24). The size cannot tell full records from shorter ones followed by stray bytes that make up the difference (100 records of 27 bytes and 100 stray bytes, or 140 records of 20 bytes counted as 100): those are read misaligned, as lasR reads them; no cheap check tells them apart, and the owner kept the rule knowing it. lasR reads at the format's length whatever the size: right when only the field is wrong, misaligned values and a failure partway when the records are short (V69). Answers OQ-34 with an option of its own | User, 2026-12-22 |
 | D37 | LAS versions other than 1.0 to 1.5 | Refused, with a message that names the version, as LAS 1.5 is (IO-22). lasR warns and reads (V70). Answers OQ-35 with option (b) | User, 2026-12-22 |
 | D38 | Extra-bytes descriptors in an ordinary and an extended record | Those of the variable-length records; those of extended records only when no variable-length record holds a whole descriptor, so that a file whose descriptors are in variable-length records costs no request for its extended records when it is opened (DM-3, IO-33). LASlib lets those of an extended record replace the others, and lasR shows its attribute (V71) | User, 2026-12-22 |
+| D39 | Extra-bytes attributes that read as 0 | At most 16 typed attributes that the point records do not hold whole read as 0 (IO-24), so that the memory a read allocates stays bounded by what the file holds: 16 attributes of at most 8 bytes add at most 128 bytes a point. Without a limit, a file of 22 MB whose descriptors declared 13,640 such attributes made one read ask for 109 GB; the files of lasR issue 117 have one or two. Beyond 16 they are dropped, with one warning that names those read as 0 and counts those dropped. lasR has no such limit and keeps them all (V72) | User, 2026-12-22 |
 
 ## 2. Terms
 
@@ -884,9 +885,8 @@ proxy; and URLs with their query string at the trace level of its logs
     read allocates stays bounded by what the file holds: 16 attributes of
     at most 8 bytes add at most 128 bytes a point. The others, and the
     opaque bytes the records do not hold, are dropped, and the warning
-    names those read as 0 and counts those dropped. The limit of 16 is for
-    the owner to confirm: lasR keeps them all, and lasR issue 117 is about
-    one or two;
+    names those read as 0 and counts those dropped (D39; lasR keeps them
+    all, V72);
   - the header counts more variable length records than are present, or a
     GeoTIFF key directory counts more keys than it holds;
   - as LASlib tolerates them: a variable-length record whose payload runs
@@ -2229,6 +2229,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V69 | A point record length shorter than the format needs: LASlib warns ("point size 27 too small by 1 bytes for point type 1. assuming point_size of 28") and reads records of the format's length, right when only the field is wrong, misaligned when the records are short, failing after 96 of 100 points for records of 27 bytes and after 71 for 20 (`defects.rs`, `a_short_record_length_is_read_when_the_size_proves_it`) | The records are read at the format's length when the size of the point data is the count times that length, with a warning that the size is the only evidence; else an error before any point is read (IO-24, D36). Shorter records followed by stray bytes of the same size are read misaligned, as by lasR | Records whose size does not fit the format are refused before any point is read; where the size fits, it is the best evidence a reader has |
 | V70 | A version other than 1.0 to 1.5 is read with a warning ("unknown version 2.0 (allowed 1.0-1.5)"): a file marked 2.0 with a header of 227 bytes gives all its points; a file marked 1.6 is read as LAS 1.5, and a header of 375 bytes is then refused ("header_size should at least be 393") | Refused, with a message that names the version (IO-22, D37) | No such version of LAS exists, and LAS 1.5 is refused (D14) |
 | V71 | Extra-bytes descriptors in an extended record replace those of the variable-length records (`init_attributes` in `lasreader_las.cpp`, lines 1401 to 1404 at the reference): with a descriptor in each, lasR shows the attribute of the extended record (`defects.rs`, `ordinary_descriptors_come_before_extended_ones`); with two extended records of a descriptor each, `p` then `q`, and none in a variable-length record, lasR shows `q` alone, read from the bytes of `p` (`several_extended_records_are_read_one_after_the_other`) | Those of the variable-length records; those of the extended records, read one after the other as those of variable-length records are, only when no variable-length record holds a whole descriptor (DM-3, D38) | The extended records of a file are not listed when it is opened only to look for descriptors that the variable-length records already give |
+| V72 | Every typed extra-bytes attribute that the point records do not hold whole is kept in the schema and reads as 0 (`LASio.cpp`, `populate_header`, lasR issue 117): a file whose descriptors declare thousands of them gives a point thousands of attributes (read in lasR's code; the file of 13,640 is made in `crates/lasr-io/tests/las/hostile.rs`, `many_descriptors_the_records_do_not_hold`) | At most 16 read as 0, the others dropped with one warning that counts them (IO-24, D39) | What a read allocates stays bounded by what the file holds |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -2741,11 +2742,11 @@ against their golden files. The changes:
   one (D38), with V67 to V71. DM-3 no longer says that LASlib reads the
   latter only when the former are absent: it lets them replace the
   others. IO-24 bounds what a file can make a read allocate, 16 attributes
-  read as 0 at most, a limit for the owner to confirm, and the warnings of
-  a reading, 32; it defines the point data, which decide a record length
-  shorter than the format (D36). IO-33 says when extended records are
-  listed when a file is opened, and that a short window is enough when the
-  length of the object is not known.
+  read as 0 at most, which the owner confirmed as D39 (V72), and the
+  warnings of a reading, 32; it defines the point data, which decide a
+  record length shorter than the format (D36). IO-33 says when extended
+  records are listed when a file is opened, and that a short window is
+  enough when the length of the object is not known.
 - A second review: D36, IO-24 and V69 no longer say that misaligned values
   are never read, since stray bytes can give short records the size of full
   ones; the descriptors of extended records are used when no
@@ -2754,3 +2755,4 @@ against their golden files. The changes:
   reading are bounded per kind, so that each kind that occurred is given;
   V68 says what lasR does with a scale or offset that is not finite; OQ-36
   asks about extra-bytes attributes named as the aliases of appendix A.
+  The owner kept D36 on 2026-12-22, knowing that the size is not a proof.
