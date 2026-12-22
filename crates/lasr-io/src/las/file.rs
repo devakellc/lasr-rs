@@ -13,7 +13,7 @@ use lasr_core::flags::Flag;
 use lasr_core::record::Record;
 use lasr_core::schema::Schema;
 
-use super::extra_bytes;
+use super::extra_bytes::{self, DESCRIPTOR_SIZE};
 use super::format::{Decode, RESERVED_NAMES, canonical_fields};
 use super::header::{HeaderFault, LasHeader};
 use super::records::{EXTRA_BYTES, LASF_SPEC, geokeys_warning, parse_vlrs, read_evlrs, read_exact};
@@ -105,8 +105,9 @@ struct Extended {
 ///
 /// What the reader tolerated (IO-24) is in [`warnings`](Self::warnings),
 /// collected when the file is opened and when its extended records are
-/// listed, at most [`MAX_WARNINGS`](crate::warning::MAX_WARNINGS) each time;
-/// nothing is printed.
+/// listed, at most
+/// [`MAX_WARNINGS_PER_KIND`](crate::warning::MAX_WARNINGS_PER_KIND) of each
+/// kind each time; nothing is printed.
 #[derive(Debug)]
 pub struct LasFile {
     source: Arc<dyn ByteSource>,
@@ -138,8 +139,8 @@ impl LasFile {
     /// to 1.4 (IO-22, D37), whose header contradicts itself or the file,
     /// whose header counts more point records than the file holds, whose
     /// last record is cut, or whose record length is shorter than its point
-    /// format needs and its point data do not show records of the format's
-    /// length (IO-24, D36); and the errors of the source.
+    /// format needs while the size of its point data is not the count times
+    /// the format's length (IO-24, D36); and the errors of the source.
     pub fn open(source: Arc<dyn ByteSource>) -> Result<Self, Error> {
         let location = source.location().clone();
         let invalid = |offset: Option<u64>, reason: String| Error::InvalidLas {
@@ -209,20 +210,19 @@ impl LasFile {
                 let _ = extended.set(listed);
             }
         }
-        let ordinary: Vec<&[u8]> = descriptors(&vlrs);
-        let from_extended =
-            ordinary.is_empty() && header.extra_bytes() > 0 && header.number_of_evlrs() > 0;
+        // Those of an extended record only when no variable-length record
+        // holds a whole descriptor (D38); the variable-length records that
+        // hold none are still read first, for their warnings.
+        let mut records: Vec<&[u8]> = descriptors(&vlrs);
+        let from_extended = !records.iter().any(|r| r.len() >= DESCRIPTOR_SIZE)
+            && header.extra_bytes() > 0
+            && header.number_of_evlrs() > 0;
         if from_extended && extended.get().is_none() {
             let _ = extended.set(list_extended(source.as_ref(), &header, &location)?);
         }
-        let records = if from_extended {
-            extended
-                .get()
-                .map(|e| descriptors(&e.records))
-                .unwrap_or_default()
-        } else {
-            ordinary
-        };
+        if from_extended && let Some(e) = extended.get() {
+            records.extend(descriptors(&e.records));
+        }
         let (schema, decodes) = layout(&header, &records, &mut warnings);
 
         let (point_count, record_length) = points(&header, length, &invalid, &mut warnings)?;
@@ -269,7 +269,8 @@ impl LasFile {
 
     /// The length of a point record as the points are read: the header's,
     /// or the length the point format needs when the header gives less and
-    /// the point data show records of that length (IO-24, D36).
+    /// the size of the point data is the count times that length, the only
+    /// evidence that the records have it (IO-24, D36).
     pub fn record_length(&self) -> u16 {
         self.record_length
     }
@@ -358,7 +359,13 @@ impl LasFile {
     }
 
     /// What the reader tolerated in the file (IO-24): when it was opened,
-    /// and when its extended records were listed if they were.
+    /// and in its extended records once they were listed. They are listed
+    /// when the file is opened if the first read brought the whole file or
+    /// the extra-bytes descriptors are there, so their warnings come with
+    /// those of opening it; else only once [`crs`](Self::crs),
+    /// [`extended_records`](Self::extended_records) or
+    /// [`cloud_header`](Self::cloud_header) listed them, and a caller that
+    /// wants them all asks for one of those first.
     pub fn warnings(&self) -> Vec<Warning> {
         let mut warnings = self.warnings.clone();
         if let Some(listed) = self.extended.get() {

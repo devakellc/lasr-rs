@@ -392,11 +392,14 @@ fn many_descriptors_the_records_do_not_hold() {
     let f = open_bytes("held.las", data).unwrap();
     assert_eq!(f.schema().attributes().len(), canonical + 30_000);
     let warnings = f.warnings();
-    assert_eq!(warnings.len(), lasr_io::MAX_WARNINGS);
-    assert!(matches!(
+    assert_eq!(warnings.len(), lasr_io::MAX_WARNINGS_PER_KIND + 1);
+    assert_eq!(
         warnings.last().unwrap().kind,
-        WarningKind::Omitted { count: 29_968 }
-    ));
+        WarningKind::Omitted {
+            kind: "ExtraBytesRenamed",
+            count: 29_999 - lasr_io::MAX_WARNINGS_PER_KIND as u64
+        }
+    );
     let selected = f.select(&Selection::all());
     for _ in 0..3 {
         let cloud = f.read(0..10, &selected).unwrap();

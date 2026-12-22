@@ -460,3 +460,70 @@ fn extended_records_of_a_source_without_length() {
     let e = open_unsized("eb_evlr.las", data).unwrap_err().to_string();
     assert!(e.contains("record 1 would start at byte"), "{e}");
 }
+
+/// A selection prepared for one file cannot read another, even one of the
+/// same schema.
+#[test]
+fn a_selection_reads_only_the_file_it_was_prepared_for() {
+    let a = open("synthetic/formats/las1.2_pdrf1.las");
+    let b = open("synthetic/formats/las1.2_pdrf1.las");
+    let selected = a.select(&Selection::all());
+    let e = b.read(0..10, &selected).unwrap_err().to_string();
+    assert!(
+        e.contains("the selection was prepared for another file"),
+        "{e}"
+    );
+    assert_eq!(a.read(0..10, &selected).unwrap().len(), 10);
+}
+
+/// A source without length whose extended record is cut within its header:
+/// an error when they are listed, not a read beyond what came back.
+#[test]
+fn an_extended_record_cut_within_its_header() {
+    let mut data = bytes("synthetic/crs/wkt_evlr.las");
+    let start = u64::from_le_bytes(data[235..243].try_into().unwrap()) as usize;
+    data.truncate(start + 10);
+    let f = super::open_unsized("cut.las", data).unwrap();
+    let e = f.crs().unwrap_err().to_string();
+    assert!(
+        e.contains(&format!(
+            "record 0 would start at byte {start}, and the file ends at {}",
+            start + 10
+        )),
+        "{e}"
+    );
+}
+
+/// LAS 1.3 with waveform data inside the file, after the points (bit 1 of
+/// the global encoding): the point data end where they start, so their
+/// bytes are not taken for more records, and they do not count in the size
+/// that decides a short record length (IO-24, D36).
+#[test]
+fn the_point_data_end_at_the_waveform_data() {
+    let mut data = bytes("synthetic/formats/las1.3_pdrf4.las");
+    let end = data.len() as u64;
+    data.extend(vec![0xAB; 1_000]);
+    let encoding = u16::from_le_bytes([data[6], data[7]]) | 0b10;
+    data[6..8].copy_from_slice(&encoding.to_le_bytes());
+    data[227..235].copy_from_slice(&end.to_le_bytes());
+    let f = super::open_bytes("waveform.las", data.clone()).unwrap();
+    assert!(f.warnings().is_empty(), "{:?}", f.warnings());
+    assert_eq!(f.point_count(), 100);
+    // A record length one byte short: the size of the point data fits the
+    // 57 bytes of format 4.
+    data[105..107].copy_from_slice(&56u16.to_le_bytes());
+    let f = super::open_bytes("waveform56.las", data.clone()).unwrap();
+    assert_eq!(f.record_length(), 57);
+    assert_eq!(
+        read_all(&f),
+        read_all(&open("synthetic/formats/las1.3_pdrf4.las"))
+    );
+    // Without bit 1, the waveform data are not where the header says: the
+    // point data run to the end of the file.
+    let encoding = encoding & !0b10;
+    data[6..8].copy_from_slice(&encoding.to_le_bytes());
+    let e = super::open_bytes("external.las", data)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("the point data hold 6700 bytes"), "{e}");
+}

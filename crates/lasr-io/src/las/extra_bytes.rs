@@ -430,15 +430,55 @@ mod tests {
     fn records_are_cut_one_by_one() {
         let mut first = descriptor(3, 0, "a", 0.0, 0.0);
         first.extend([0xEE; 8]);
-        let second = descriptor(3, 0, "b", 0.0, 0.0);
+        let mut second = descriptor(3, 0, "b", 0.0, 0.0);
+        second.extend([0xEE; 3]);
+        let third = descriptor(3, 0, "c", 0.0, 0.0);
         let mut warnings = Collector::default();
-        let l = layout(&[&first, &second], 20, 4, &|_| false, &mut warnings);
-        assert_eq!(names(&l), [("a", Decode::U16(20)), ("b", Decode::U16(22))]);
+        let l = layout(&[&first, &second, &third], 20, 6, &|_| false, &mut warnings);
+        assert_eq!(
+            names(&l),
+            [
+                ("a", Decode::U16(20)),
+                ("b", Decode::U16(22)),
+                ("c", Decode::U16(24))
+            ]
+        );
+        // The warnings name each record by its index.
         assert_eq!(
             kinds(warnings),
-            [WarningKind::ExtraBytesLength {
-                record: 0,
-                length: 200
+            [
+                WarningKind::ExtraBytesLength {
+                    record: 0,
+                    length: 200
+                },
+                WarningKind::ExtraBytesLength {
+                    record: 1,
+                    length: 195
+                }
+            ]
+        );
+    }
+
+    /// An unbacked typed descriptor whose name is taken, by an attribute
+    /// read before it or by a reserved name, is dropped, not listed as read
+    /// as 0: every attribute listed as read as 0 is in the layout.
+    #[test]
+    fn unbacked_attributes_with_taken_names_are_dropped() {
+        let mut d = descriptor(3, 0, "a", 0.0, 0.0);
+        for name in ["a", "Intensity", "u", "u"] {
+            d.extend(descriptor(3, 0, name, 0.0, 0.0));
+        }
+        let mut warnings = Collector::default();
+        let l = layout(&[&d], 20, 2, &|n| n == "Intensity", &mut warnings);
+        assert_eq!(names(&l), [("a", Decode::U16(20)), ("u", Decode::Zero)]);
+        assert_eq!(
+            kinds(warnings),
+            [WarningKind::ExtraBytesUnbacked {
+                described: 10,
+                held: 2,
+                zero: vec!["u".into()],
+                dropped: vec!["a".into(), "Intensity".into(), "u".into()],
+                dropped_count: 3,
             }]
         );
     }
@@ -497,9 +537,10 @@ mod tests {
     }
 
     /// Many descriptors make a layout in time linear in their number, and
-    /// at most `MAX_WARNINGS` warnings.
+    /// at most `MAX_WARNINGS_PER_KIND` warnings of a kind, then their count.
     #[test]
     fn many_descriptors() {
+        use crate::warning::MAX_WARNINGS_PER_KIND;
         let mut d = Vec::new();
         for _ in 0..30_000 {
             d.extend(descriptor(1, 0, "same", 0.0, 0.0));
@@ -509,11 +550,12 @@ mod tests {
         assert_eq!(l.len(), 30_000);
         assert_eq!(l[0].attribute.name(), "same");
         let kinds = kinds(warnings);
-        assert_eq!(kinds.len(), crate::warning::MAX_WARNINGS);
+        assert_eq!(kinds.len(), MAX_WARNINGS_PER_KIND + 1);
         assert_eq!(
             kinds.last(),
             Some(&WarningKind::Omitted {
-                count: 30_000 - crate::warning::MAX_WARNINGS as u64
+                kind: "ExtraBytesRenamed",
+                count: 29_999 - MAX_WARNINGS_PER_KIND as u64
             })
         );
     }

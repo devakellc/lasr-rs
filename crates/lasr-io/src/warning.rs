@@ -5,10 +5,15 @@
 //! "produces a warning that names the file") and gives them with the opened
 //! source, once, however many batches are then read from it. A warning
 //! names its source and compares equal to the same warning of the same
-//! source, so that the engine can report each once per run. A source gives
-//! at most [`MAX_WARNINGS`] warnings each time it is read from, the last of
-//! which says how many more there were ([`WarningKind::Omitted`]): a file
-//! cannot make its reader keep an unbounded list.
+//! source, so that the engine can report each once per run. Each time a
+//! source is read from, it gives at most [`MAX_WARNINGS_PER_KIND`] warnings of
+//! each kind and, for a kind that occurred more often, one that counts the
+//! others ([`WarningKind::Omitted`]): every kind that occurred is given,
+//! whatever the others, and a file cannot make its reader keep an unbounded
+//! list.
+
+use std::collections::HashMap;
+use std::mem::{Discriminant, discriminant};
 
 use std::fmt;
 
@@ -135,8 +140,10 @@ pub enum WarningKind {
         size: u16,
     },
     /// The header gives a point record length shorter than the point format
-    /// needs, and the size of the point data shows that the records have the
-    /// length of the format: they are read at that length (IO-24, D36).
+    /// needs, and the size of the point data is the point count times the
+    /// length of the format: the records are read at that length on the
+    /// evidence of the size, which shorter records followed by stray bytes
+    /// would have too (IO-24, D36).
     RecordLengthShort {
         /// The length the header gives.
         length: u16,
@@ -145,44 +152,79 @@ pub enum WarningKind {
         /// The length the records are read at.
         used: u16,
     },
-    /// More warnings than [`MAX_WARNINGS`] at once: how many more were not
-    /// kept.
+    /// More warnings of one kind than [`MAX_WARNINGS_PER_KIND`] at once: how
+    /// many more of that kind were not kept.
     Omitted {
+        /// The kind, as [`WarningKind::name`] names it.
+        kind: &'static str,
         /// Their number.
         count: u64,
     },
 }
 
-/// The most warnings a source gives each time it is read from: when it is
-/// opened, and when its extended records are listed.
-pub const MAX_WARNINGS: usize = 32;
+impl WarningKind {
+    /// The name of the kind, as its variant is named.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::PointCountsDisagree { .. } => "PointCountsDisagree",
+            Self::MoreRecordsThanCounted { .. } => "MoreRecordsThanCounted",
+            Self::ExtraBytesLength { .. } => "ExtraBytesLength",
+            Self::ExtraBytesUnbacked { .. } => "ExtraBytesUnbacked",
+            Self::MissingRecords { .. } => "MissingRecords",
+            Self::GeoKeysTruncated { .. } => "GeoKeysTruncated",
+            Self::RecordCut { .. } => "RecordCut",
+            Self::ExtraBytesEmpty { .. } => "ExtraBytesEmpty",
+            Self::ExtraBytesRenamed { .. } => "ExtraBytesRenamed",
+            Self::ExtraBytesScaling { .. } => "ExtraBytesScaling",
+            Self::ShortHeader { .. } => "ShortHeader",
+            Self::RecordLengthShort { .. } => "RecordLengthShort",
+            Self::Omitted { .. } => "Omitted",
+        }
+    }
+}
+
+/// The most warnings of one kind a source gives each time it is read from:
+/// when it is opened, and when its extended records are listed.
+pub const MAX_WARNINGS_PER_KIND: usize = 4;
 
 /// Collects the warnings of one reading of a source, keeping at most
-/// [`MAX_WARNINGS`] of them and counting the others.
+/// [`MAX_WARNINGS_PER_KIND`] of each kind, in the order they were made, and
+/// counting the others of each kind.
 #[derive(Debug, Default)]
 pub(crate) struct Collector {
     kinds: Vec<WarningKind>,
-    omitted: u64,
+    /// Per kind, the warnings kept and those not, with the name of the kind,
+    /// in the order the kinds first occurred.
+    counts: HashMap<Discriminant<WarningKind>, (usize, u64)>,
+    omitted: Vec<(Discriminant<WarningKind>, &'static str)>,
 }
 
 impl Collector {
-    /// Keeps a warning, or counts it beyond the limit.
+    /// Keeps a warning, or counts it beyond the limit of its kind.
     pub(crate) fn push(&mut self, kind: WarningKind) {
-        if self.kinds.len() < MAX_WARNINGS - 1 {
+        let key = discriminant(&kind);
+        let (kept, left) = self.counts.entry(key).or_insert((0, 0));
+        if *kept < MAX_WARNINGS_PER_KIND {
+            *kept += 1;
             self.kinds.push(kind);
         } else {
-            self.omitted += 1;
+            if *left == 0 {
+                self.omitted.push((key, kind.name()));
+            }
+            *left += 1;
         }
     }
 
-    /// The warnings of `location`: those kept, then one that counts those
-    /// that were not, if any.
+    /// The warnings of `location`: those kept, then, for each kind that
+    /// occurred more often, one that counts those not kept.
     pub(crate) fn finish(self, location: &Location) -> Vec<Warning> {
-        let omitted = (self.omitted > 0).then_some(WarningKind::Omitted {
-            count: self.omitted,
+        let omitted = self.omitted.iter().map(|(key, name)| WarningKind::Omitted {
+            kind: name,
+            count: self.counts.get(key).map_or(0, |c| c.1),
         });
         self.kinds
-            .into_iter()
+            .iter()
+            .cloned()
             .chain(omitted)
             .map(|kind| Warning {
                 location: location.clone(),
@@ -290,9 +332,71 @@ impl fmt::Display for Warning {
             } => write!(
                 f,
                 "the point record length is {length}, less than the {used} bytes of point format \
-                 {format}, and the point data holds records of {used} bytes; they are read so"
+                 {format}; the records are read at {used} bytes on the evidence of the size of \
+                 the point data, the point count times {used}, which shorter records followed by \
+                 stray bytes would have too"
             ),
-            WarningKind::Omitted { count } => write!(f, "{count} more warnings are not given"),
+            WarningKind::Omitted { kind, count } => {
+                write!(f, "{count} more warnings of the kind {kind} are not given")
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every kind that occurred is given, whatever the others: at most
+    /// `MAX_WARNINGS_PER_KIND` of each, in the order made, then a count of
+    /// those of each kind not given.
+    #[test]
+    fn every_kind_is_given_and_each_is_bounded() {
+        let mut c = Collector::default();
+        for i in 0..40 {
+            c.push(WarningKind::ExtraBytesEmpty {
+                name: format!("e{i}"),
+            });
+        }
+        c.push(WarningKind::RecordLengthShort {
+            length: 27,
+            format: 1,
+            used: 28,
+        });
+        for i in 0..6 {
+            c.push(WarningKind::ExtraBytesLength {
+                record: i,
+                length: 200,
+            });
+        }
+        let location = Location::Local("f.las".into());
+        let warnings = c.finish(&location);
+        let kinds: Vec<&WarningKind> = warnings.iter().map(|w| &w.kind).collect();
+        assert_eq!(kinds.len(), 4 + 1 + 4 + 2);
+        assert_eq!(
+            kinds[4],
+            &WarningKind::RecordLengthShort {
+                length: 27,
+                format: 1,
+                used: 28
+            }
+        );
+        assert_eq!(
+            kinds[9..],
+            [
+                &WarningKind::Omitted {
+                    kind: "ExtraBytesEmpty",
+                    count: 36
+                },
+                &WarningKind::Omitted {
+                    kind: "ExtraBytesLength",
+                    count: 2
+                }
+            ]
+        );
+        assert_eq!(
+            warnings[9].to_string(),
+            "f.las: 36 more warnings of the kind ExtraBytesEmpty are not given"
+        );
     }
 }

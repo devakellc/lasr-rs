@@ -545,11 +545,13 @@ fn headers_where_the_specification_is_silent() {
 }
 
 /// D36: a record length shorter than the point format needs. When the size
-/// of the point data is the count times the format's length, only the field
-/// is wrong: the records are read at that length, with a warning, and give
-/// the points of the file. Otherwise an error, never misaligned values.
+/// of the point data is the count times the format's length, the field is
+/// taken to be wrong: the records are read at that length, with a warning,
+/// and give the points of the file. Otherwise an error. The size is the only
+/// evidence: short records followed by stray bytes of the same size are read
+/// misaligned, as lasR reads them.
 #[test]
-fn a_short_record_length_is_read_when_the_size_proves_it() {
+fn a_short_record_length_is_read_when_the_size_fits() {
     let with_length = |file: &str, length: u16| {
         let mut b = bytes(file);
         b[105..107].copy_from_slice(&length.to_le_bytes());
@@ -599,12 +601,33 @@ fn a_short_record_length_is_read_when_the_size_proves_it() {
             "{e}"
         );
     }
-    // Bytes after the points: the size does not prove it.
+    // Records really of 27 bytes followed by 100 stray bytes have the size
+    // of 100 records of 28: they are read at 28 bytes, misaligned, with the
+    // warning that the size is the only evidence (lasR misreads them too).
+    let mut b = src[..227].to_vec();
+    b[105..107].copy_from_slice(&27u16.to_le_bytes());
+    for i in 0..100 {
+        b.extend(&src[227 + 28 * i..227 + 28 * i + 27]);
+    }
+    b.extend([0u8; 100]);
+    let f = open_bytes("stray.las", b).unwrap();
+    assert_eq!(f.record_length(), 28);
+    assert!(
+        f.warnings()[0]
+            .to_string()
+            .contains("on the evidence of the size")
+    );
+    let x = read_all(&f).x()[1];
+    assert_ne!(
+        x,
+        read_all(&open("synthetic/formats/las1.2_pdrf1.las")).x()[1]
+    );
+    // Bytes after the points: the size does not fit.
     let mut b = with_length("synthetic/formats/las1.2_pdrf3.las", 33);
     b.extend([0u8; 5]);
     let e = open_bytes("trailing.las", b).unwrap_err().to_string();
     assert!(e.contains("the point data hold 3405 bytes"), "{e}");
-    // The length of the file not known: nothing proves it.
+    // The length of the file not known: no size to go by.
     let e = open_unsized(
         "unsized.las",
         with_length("synthetic/formats/las1.2_pdrf3.las", 33),
@@ -612,7 +635,8 @@ fn a_short_record_length_is_read_when_the_size_proves_it() {
     .unwrap_err()
     .to_string();
     assert!(e.contains("the length of the file is not known"), "{e}");
-    // A LAZ file: its point data are compressed and prove nothing (P1-3).
+    // A LAZ file: the size of its compressed point data tells nothing
+    // (P1-3).
     let e = open_bytes("short.laz", with_length("synthetic/pdrf6/dataset.laz", 29))
         .unwrap_err()
         .to_string();
@@ -709,4 +733,155 @@ fn ordinary_descriptors_come_before_extended_ones() {
     assert_eq!(column::<u16>(&f, "ordinary")[..2], [7000, 7001]);
     assert!(f.schema().find("extended").is_none());
     assert!(f.warnings().is_empty());
+}
+
+/// `formats/las1.4_pdrf6.las` with these extra-bytes payloads in
+/// variable-length records before its points and in extended records after
+/// them, and `extra(i)` after the 30 bytes of point `i`.
+fn format6_with(
+    ordinary: &[Vec<u8>],
+    extended: &[Vec<u8>],
+    extra: &dyn Fn(usize) -> Vec<u8>,
+) -> Vec<u8> {
+    let src = bytes("synthetic/formats/las1.4_pdrf6.las");
+    let at = u32::from_le_bytes(src[96..100].try_into().unwrap()) as usize;
+    let mut data = src[..at].to_vec();
+    for payload in ordinary {
+        data.extend(0u16.to_le_bytes());
+        data.extend(b"LASF_Spec\0\0\0\0\0\0\0");
+        data.extend(4u16.to_le_bytes());
+        data.extend((payload.len() as u16).to_le_bytes());
+        data.extend([0u8; 32]);
+        data.extend(payload);
+    }
+    let points_at = data.len() as u32;
+    data[96..100].copy_from_slice(&points_at.to_le_bytes());
+    let vlrs = u32::from_le_bytes(data[100..104].try_into().unwrap());
+    data[100..104].copy_from_slice(&(vlrs + ordinary.len() as u32).to_le_bytes());
+    let width = extra(0).len() as u16;
+    data[105..107].copy_from_slice(&(30 + width).to_le_bytes());
+    for i in 0..100 {
+        data.extend(&src[at + 30 * i..at + 30 * (i + 1)]);
+        data.extend(extra(i));
+    }
+    let start = data.len() as u64;
+    for payload in extended {
+        data.extend(0u16.to_le_bytes());
+        data.extend(b"LASF_Spec\0\0\0\0\0\0\0");
+        data.extend(4u16.to_le_bytes());
+        data.extend((payload.len() as u64).to_le_bytes());
+        data.extend([0u8; 32]);
+        data.extend(payload);
+    }
+    data[235..243].copy_from_slice(&start.to_le_bytes());
+    data[243..247].copy_from_slice(&(extended.len() as u32).to_le_bytes());
+    data
+}
+
+/// D38: the descriptors of an extended record are read when no
+/// variable-length record holds a whole descriptor, also when an
+/// extra-bytes record that holds none is there, empty or of 100 bytes (lasR
+/// reads `p` and `q` from both files, run in the reference image).
+#[test]
+fn an_ordinary_record_without_a_whole_descriptor_gives_way() {
+    let pq = [
+        descriptor(3, 0, "p", 0.0, 0.0),
+        descriptor(3, 0, "q", 0.0, 0.0),
+    ]
+    .concat();
+    let values = |i: usize| {
+        [
+            (100 + i as u16).to_le_bytes(),
+            (2000 + i as u16).to_le_bytes(),
+        ]
+        .concat()
+    };
+    for (name, ordinary, warning) in [
+        ("empty.las", vec![], None),
+        (
+            "short.las",
+            vec![0u8; 100],
+            Some(WarningKind::ExtraBytesLength {
+                record: 0,
+                length: 100,
+            }),
+        ),
+    ] {
+        let data = format6_with(&[ordinary], std::slice::from_ref(&pq), &values);
+        let f = open_bytes(name, data).unwrap();
+        assert_eq!(column::<u16>(&f, "p")[..2], [100, 101], "{name}");
+        assert_eq!(column::<u16>(&f, "q")[..2], [2000, 2001], "{name}");
+        let kinds: Vec<WarningKind> = f.warnings().into_iter().map(|w| w.kind).collect();
+        assert_eq!(kinds, warning.into_iter().collect::<Vec<_>>(), "{name}");
+    }
+}
+
+/// Several extra-bytes records among the extended records are read one
+/// after the other, as several variable-length records are (DM-3). LASlib
+/// lets each replace the descriptors read before it, so that lasR shows `q`
+/// alone, with the bytes of offset 0: 100 and 101 (V71, run in the
+/// reference image).
+#[test]
+fn several_extended_records_are_read_one_after_the_other() {
+    let values = |i: usize| {
+        [
+            (100 + i as u16).to_le_bytes(),
+            (2000 + i as u16).to_le_bytes(),
+        ]
+        .concat()
+    };
+    let data = format6_with(
+        &[],
+        &[
+            descriptor(3, 0, "p", 0.0, 0.0),
+            descriptor(3, 0, "q", 0.0, 0.0),
+        ],
+        &values,
+    );
+    let f = open_bytes("two_extended.las", data).unwrap();
+    assert_eq!(column::<u16>(&f, "p")[..2], [100, 101]);
+    assert_eq!(column::<u16>(&f, "q")[..2], [2000, 2001]);
+}
+
+/// Every kind of warning that occurred is given, whatever the others: a
+/// short record length behind 40 empty descriptors, and disagreeing counts
+/// behind 40 descriptors of one name (IO-24).
+#[test]
+fn every_kind_of_warning_is_given() {
+    use lasr_io::MAX_WARNINGS_PER_KIND;
+    let kinds =
+        |f: &LasFile| -> Vec<WarningKind> { f.warnings().into_iter().map(|w| w.kind).collect() };
+    let empty: Vec<u8> = (0..40)
+        .flat_map(|i| descriptor(0, 0, &format!("e{i}"), 0.0, 0.0))
+        .collect();
+    let mut data = with_extra_bytes(&[empty], &|_| vec![]);
+    data[105..107].copy_from_slice(&27u16.to_le_bytes());
+    let f = open_bytes("empty.las", data).unwrap();
+    let k = kinds(&f);
+    assert_eq!(k.len(), MAX_WARNINGS_PER_KIND + 2, "{k:?}");
+    assert!(k.contains(&WarningKind::RecordLengthShort {
+        length: 27,
+        format: 1,
+        used: 28
+    }));
+    assert!(k.contains(&WarningKind::Omitted {
+        kind: "ExtraBytesEmpty",
+        count: 40 - MAX_WARNINGS_PER_KIND as u64
+    }));
+    let same: Vec<u8> = (0..40)
+        .flat_map(|_| descriptor(1, 0, "same", 0.0, 0.0))
+        .collect();
+    let mut data = format6_with(&[same], &[], &|_| vec![7u8; 40]);
+    data[107..111].copy_from_slice(&60u32.to_le_bytes());
+    let f = open_bytes("same.las", data).unwrap();
+    let k = kinds(&f);
+    assert!(k.contains(&WarningKind::PointCountsDisagree {
+        legacy: 60,
+        extended: 100,
+        used: 100
+    }));
+    assert!(k.contains(&WarningKind::Omitted {
+        kind: "ExtraBytesRenamed",
+        count: 39 - MAX_WARNINGS_PER_KIND as u64
+    }));
 }
