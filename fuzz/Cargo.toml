@@ -1,0 +1,40 @@
+# The fuzz targets of lasr-rs (QR-8), run with cargo-fuzz and libFuzzer on a
+# nightly toolchain by the job `fuzz` of .github/workflows/nightly.yml. Not a
+# member of the workspace: the root Cargo.toml excludes this directory, which
+# has its own Cargo.lock. QR-12 does not bind the dependencies of fuzzing and
+# QR-14 checks them: `cargo deny --manifest-path fuzz/Cargo.toml check`.
+#
+# Adding a target is a file and a line: fuzz_targets/<name>.rs, which calls a
+# plain function of src/ (see src/lib.rs) and names its seeds and dictionary
+# in its first lines (see targets.py), and its line in `bin` below, which is
+# the list of targets that cargo-fuzz and the nightly job run.
+bin = [
+    { name = "las_open", path = "fuzz_targets/las_open.rs", test = false, doc = false, bench = false },
+    { name = "las_read", path = "fuzz_targets/las_read.rs", test = false, doc = false, bench = false },
+]
+
+[package]
+name = "lasr-fuzz"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-only"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+# libFuzzer and the `fuzz_target!` macro; its build compiles libFuzzer's C++,
+# which only fuzzing links (its license: deny.toml, D46).
+libfuzzer-sys = "0.4.13"
+# The allocator that counts for the budgets of memory (src/meter.rs, QR-8).
+# Pinned: the budgets are measured with its way of counting.
+peak_alloc = "=0.3.0"
+lasr-core = { path = "../crates/lasr-core" }
+# Without `remote`: the targets read bytes in memory, and the native code of
+# the TLS stack would only slow the instrumented build.
+lasr-io = { path = "../crates/lasr-io", default-features = false }
+
+[lints.rust]
+missing_docs = "warn"

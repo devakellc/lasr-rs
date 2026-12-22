@@ -45,6 +45,16 @@ allow = [
     "CDLA-Permissive-2.0", # webpki-roots, webpki-root-certs
     "CC0-1.0",             # crs-definitions
 ]
+# Licenses allowed for one crate only (D46). NCSA is what libfuzzer-sys
+# declares, `(MIT OR Apache-2.0) AND NCSA`, for the copy of LLVM's libFuzzer it
+# holds; the sources of that copy (0.4.13) say `Apache-2.0 WITH
+# LLVM-exception`. Both are permissive and compatible with GPL-3. Only the fuzz
+# targets of fuzz/ link the crate (QR-8), checked with
+# `cargo deny --manifest-path fuzz/Cargo.toml check`; no binary of the product
+# does, and any other crate under NCSA is refused.
+exceptions = [{ crate = "libfuzzer-sys", allow = ["NCSA"] }]
+# The workspace does not have that crate; not worth a warning each time.
+unused-license-exception = "allow"
 confidence-threshold = 0.9
 
 [bans]

@@ -1044,6 +1044,20 @@
       "deviations": []
     },
     {
+      "id": "defect_counts_legacy_larger_laz",
+      "file": "tests/corpus/defect_counts_legacy_larger_laz.json",
+      "handwritten": false,
+      "description": "summarise on the synthetic file defects/counts_legacy_larger.laz, the LAZ twin of defects/counts_legacy_larger.las in 10 chunks of 10 points.",
+      "covers": "header defects of a LAZ file (IO-24, V27), errors without a crash (EN-42)",
+      "shows": "lasR reads the legacy count, 100, without a warning, as for the LAS file; PDAL reads the 64-bit count, 60",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
       "id": "defect_counts_legacy_smaller",
       "file": "tests/corpus/defect_counts_legacy_smaller.json",
       "handwritten": false,
@@ -1061,6 +1075,39 @@
             "V27"
           ],
           "touches": "the points counted, 60 in lasR, 100 in lasr-rs",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/nwithheld",
+            "/0/summary/nsynthetic",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "defect_counts_legacy_smaller_laz",
+      "file": "tests/corpus/defect_counts_legacy_smaller_laz.json",
+      "handwritten": false,
+      "description": "summarise on the synthetic file defects/counts_legacy_smaller.laz, the LAZ twin of defects/counts_legacy_smaller.las in 10 chunks of 10 points.",
+      "covers": "header defects of a LAZ file (IO-24, V27), errors without a crash (EN-42)",
+      "shows": "lasR reads the legacy count, 60, without a warning, as for the LAS file; PDAL reads the 64-bit count, 100 (V27)",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V27"
+          ],
+          "touches": "the points counted, 60 in lasR, 100 in lasr-rs, the count that the chunk table allows",
           "fields": [
             "/0/summary/npoints",
             "/0/summary/nsingle",
@@ -3992,6 +4039,30 @@
         "outcome": "ok"
       },
       "deviations": []
+    },
+    {
+      "id": "summarise_las15",
+      "file": "tests/corpus/summarise_las15.json",
+      "handwritten": false,
+      "description": "summarise on the LAS 1.5 files that LAStools made from the synthetic dataset of format 6 (las15/pdrf6.las and las15/pdrf6.laz), each file processed alone.",
+      "covers": "LAS 1.5 refused (IO-22, D14)",
+      "shows": "lasR reads both files without a warning, 3002 points each with the CRS of the dataset, epsg 26917 (V20)",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V20"
+          ],
+          "touches": "lasr-rs refuses both files with the message of IO-22",
+          "fields": [
+            "/0/summary"
+          ]
+        }
+      ]
     },
     {
       "id": "summarise_metrics_bcts",

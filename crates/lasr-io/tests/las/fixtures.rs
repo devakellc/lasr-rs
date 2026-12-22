@@ -120,12 +120,19 @@ fn every_fixture_gives_what_pdal_reads() {
 #[test]
 fn counts_and_bounds_of_the_manifest() {
     let manifest = golden::json(&golden::path("tests/data/synthetic/MANIFEST.json"));
-    let mut checked = 0;
+    let (mut checked, mut refused) = (0, 0);
     for (name, facts) in manifest["files"].as_object().unwrap() {
         if !name.ends_with(".las") {
             continue;
         }
         let source = format!("synthetic/{name}");
+        if facts["las_version"] == "1.5" {
+            // Refused (IO-22, D14), whatever PDAL and lasR read.
+            let e = try_open(&source).unwrap_err().to_string();
+            assert!(e.contains("LAS 1.5 is not supported"), "{source}: {e}");
+            refused += 1;
+            continue;
+        }
         let expected = match (&facts["pdal"]["count"], &facts["lasr_observed"]["points"]) {
             // IO-24: the legacy count, 100, matches the records the file
             // holds; PDAL reads the 64-bit count, 60 (lasR the legacy one).
@@ -178,8 +185,9 @@ fn counts_and_bounds_of_the_manifest() {
         );
         checked += 1;
     }
-    // The 57 LAS files of the manifest but the two that IO-24 refuses.
-    assert_eq!(checked, 55);
+    // The 58 LAS files of the manifest but the two that IO-24 refuses and
+    // the one of LAS 1.5.
+    assert_eq!((checked, refused), (55, 1));
 }
 
 /// lasR's two fixtures of issue 320: an extra-bytes attribute of type 0, or

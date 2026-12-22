@@ -10,15 +10,19 @@ with its own origin and license:
 | `tests/data/wkt/` | 38 WKT strings for CRS extraction (P1-1) | GDAL 3.8.4 of the reference image; lasR's fixtures and results; a USGS 3DEP tile | See [WKT strings](#wkt-strings) |
 | Data directory, not committed | lasR's larger fixtures and four benchmark tiles | lasR at `c16f7aa9` (`v0.23`); USGS 3D Elevation Program | GPL-3; public domain |
 
-Everything committed under `tests/data` takes about 1 MB.
+Everything committed under `tests/data` takes about 1.2 MB.
 
 ## Synthetic fixtures
 
 [generate.py](../../tools/fixtures/generate.py) writes them with the Python
 standard library, byte by byte: a fixed seed, a fixed creation date (day 345
 of 2026) and no timestamp, so that two runs give the same bytes. PDAL
-compresses the LAZ files and writes the COPC file; the generator makes the
-EPT octree, its tiles before compression, `ept.json` and the hierarchy.
+compresses the LAZ files and writes the COPC file; LAStools, at the commit
+of the reference image, writes the LAS 1.5 files (`las2las -set_version 1.5`)
+and compresses the LAZ defect files in chunks of 10 points (`laszip
+-chunk_size 10`), whose header counts the generator then sets; the generator
+makes the EPT octree, its tiles before compression, `ept.json` and the
+hierarchy.
 
 [MANIFEST.json](synthetic/MANIFEST.json) lists every file with its purpose,
 the requirements of the specification it serves, its LAS version, point
@@ -30,11 +34,12 @@ made, and again at `v0.23`, which gave the same points, messages and errors.
 | Directory | Files | What for |
 |---|---|---|
 | `formats/` | 25 | Every valid pair of LAS version and point format: 1.0 and 1.1 with formats 0 and 1, 1.2 with 0 to 3, 1.3 with 0 to 5, 1.4 with 0 to 10. 100 points, every field varied, the extremes included (IO-22, DM-2, DM-4) |
-| `defects/` | 10 | Header defects a tolerant reader must survive (IO-24), and stale header bounds (DM-24) |
+| `defects/` | 12 | Header defects a tolerant reader must survive (IO-24), and stale header bounds (DM-24); two of them also as LAZ |
 | `crs/` | 10 | The same 50 points with each kind of CRS record (DM-35, DM-36) |
 | `extrabytes/` | 1 | Extra-bytes descriptors of types 1 to 10 with and without scale and offset, type 0, a deprecated array type, trailing bytes (DM-3) |
 | `edges/` | 5 | Two tiles sharing an edge and their VPC, points on 1 m and 7 m cell lines, negative coordinates (DM-20, DM-21, DM-28, DM-29) |
 | `pdrf6/` | 16 | One format 6 dataset as LAS, LAZ, COPC and EPT with the same scale and offset (VF-4) |
+| `las15/` | 2 | That dataset as LAS 1.5, LAS and LAZ, made by LAStools: refused (IO-22, D14) |
 
 The EPT dataset `pdrf6/ept` has a root tile `0-0-0-0` that holds points,
 three depths, and a hierarchy in two files: `0-0-0-0.json` gives node
@@ -48,6 +53,8 @@ What PDAL and lasR do with the defect files, as recorded in the manifest:
 |---|---|---|
 | `counts_legacy_smaller.las` (legacy 60, 64-bit 100, 100 held) | 100 points | 60 points |
 | `counts_legacy_larger.las` (legacy 100, 64-bit 60, 100 held) | 60 points | 100 points |
+| `counts_legacy_smaller.laz` (the same in 10 chunks of 10 points) | 100 points | 60 points |
+| `counts_legacy_larger.laz` (the same in 10 chunks of 10 points) | 60 points | 100 points |
 | `count_larger_than_file.las` (150 said, 100 held) | Fails: invalid point count | Fails: end-of-file after 100 of 150 points |
 | `count_smaller_than_file.las` (60 said, 100 held) | 60 points | 60 points |
 | `truncated_last_record.las` (100 said, 99 and a part held) | Fails: invalid point count | Fails: end-of-file after 99 of 100 points |
@@ -57,23 +64,39 @@ What PDAL and lasR do with the defect files, as recorded in the manifest:
 | `geokeys_count_too_large.las` | 100 points, GeoTIFF errors, no CRS | 100 points, a warning |
 | `header_bounds_stale.las` | 100 points | 64 points: drops those outside the header bounds |
 
+IO-24 reads 100 points from each of the four count files: the count that
+matches the 100 records of a LAS file, and the count that the chunk table of
+a LAZ file allows, more than 90 and at most 100 for 10 chunks of 10 points
+(in one chunk of 50,000 points, as PDAL and LAStools write by default, both
+counts would be allowed). The LAZ files are read by the LAZ reader (P1-3).
+
 PDAL does not read point formats 4, 5, 9 and 10 at all ("Unsupported LAS
 input point format"); lasR reads them.
+
+The LAS 1.5 files (`las15/`) have a header of 393 bytes, which adds the
+largest and smallest GPS times and a time offset, and the LAZ file holds the
+item `POINT14` of version 4, as `lasinfo` of the image reports. PDAL reads
+both, the points of `pdrf6/dataset.las`, and so does lasR, without a warning
+(V20); lasr-rs refuses them (IO-22, D14). No sample file of LAS 1.5 from
+ASPRS was found: the ASPRS LAS repository holds the specification only, LAS
+1.5 R00 of 2025-08-26 as a PDF, without data or a license for data.
 
 Regenerate, or check that the committed files are what the generator makes:
 
 ```sh
-python3 tools/fixtures/generate.py           # needs PDAL on PATH
-python3 tools/fixtures/generate.py --check   # no PDAL needed, run by CI
-python3 tools/fixtures/generate.py --no-pdal # keep the PDAL-made files
+tools/reference/run.sh fixtures              # in the reference image
+python3 tools/fixtures/generate.py           # needs PDAL, las2las, laszip
+python3 tools/fixtures/generate.py --check   # needs neither, run by CI
+python3 tools/fixtures/generate.py --no-pdal # keep the files tools made
 ```
 
 `--check` regenerates the files the generator writes itself in a temporary
 directory and compares them byte for byte, with the manifest. It does not
-remake the PDAL-made files, whose bytes depend on the PDAL version; it checks
-their SHA-256 against the manifest. A full run validates every file with
-`pdal info` and fails when a well-formed file does not give the count, bounds
-and CRS of the manifest.
+remake the files PDAL and LAStools made, whose bytes depend on their
+versions; it checks their SHA-256 against the manifest, which records the
+SHA-256 of the file each was made from and the command (`lastools`). A full
+run validates every file with `pdal info` and fails when a well-formed file
+does not give the count, bounds and CRS of the manifest.
 
 ## lasR's fixtures
 
