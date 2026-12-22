@@ -10,11 +10,26 @@ publish.workspace = true
 
 [features]
 default = ["remote"]
-# Network access: HTTPS and S3 sources (AR-4). Gates nothing yet.
-remote = []
+# Network access: HTTPS and S3 sources (AR-4). Without it, lasr-io and the
+# crates above it hold no native code, and a remote location is an error.
+remote = ["dep:ureq", "dep:webpki-root-certs"]
 
 [dependencies]
 lasr-core = { path = "../lasr-core" }
+# QR-12: ureq pinned to its minor version, because connections are counted
+# through its `unversioned` transport API (IO-13); only its feature `rustls`,
+# whose crypto provider is the native code that D5 allows. Not `gzip`, which
+# would decode answers whatever was asked (IO-15).
+ureq = { version = "~3.6", default-features = false, features = ["rustls"], optional = true }
+# The public roots that IO-16 trusts, as certificates, to which the bundles of
+# SSL_CERT_FILE and AWS_CA_BUNDLE are added (D20).
+webpki-root-certs = { version = "1.0.12", optional = true }
+
+[dev-dependencies]
+# The HTTPS side of the test server (tests/test_server, VF-6). It is the rustls
+# that ureq already brings, with the crypto provider ureq uses; as a
+# development dependency it is built for the tests even without `remote`.
+rustls = { version = "0.23.49", default-features = false, features = ["std", "aws_lc_rs"] }
 
 [lints]
 workspace = true

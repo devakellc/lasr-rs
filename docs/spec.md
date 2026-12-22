@@ -95,6 +95,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D30 | An empty WKT record beside key records | A WKT record that holds nothing but whitespace before its first NUL gives way to the next WKT record, then to the GeoTIFF key records: the CRS of the keys, written as those records in formats 0 to 5 (IO-26), the empty record not written (IO-23). lasR takes the empty record for the CRS, which then has neither code nor WKT, and copies it beside the keys (V64, `crs_wkt_empty_and_geotiff`). Answers OQ-29 with option (b) | User, 2026-12-21 |
 | D31 | GeoTIFF keys of a compound WKT with a code on its root only | A raster whose CRS is a compound WKT whose parts take their codes from the EPSG table (D29) gets the GeoTIFF keys of those codes, the second form of IO-56 (28992 and 5709 for `crs_wkt2_compound_root_code`). GDAL, which lasR lets write the keys, finds no code on the parts and writes user-defined keys (V65). Answers OQ-30 with option (a) | User, 2026-12-21 |
 | D32 | A WKT in an extended record beside key records | The WKT record is the CRS wherever it sits, in a variable-length or an extended record, before the GeoTIFF key records (DM-35). lasR v0.23 sets the CRS from key 3072, then from the WKT of an ordinary record, and reads a WKT in an extended record only when the CRS is not valid by then (`LASio.cpp`): with valid keys it takes the keys (V66, `crs_wkt_evlr_and_geotiff`) | User, 2026-12-21 |
+| D33 | Bound of a request in time | Idle timeouts alone do not bound a request: a server that sends a byte now and then keeps it alive without limit (a byte every 29 s passes a read timeout of 30 s, and headers alone could take 22 days). Besides the three timeouts of IO-8, the headers of an answer must arrive within 30 s of the end of the request, and a body that receives fewer bytes than 1 KiB/s over a window of 60 s fails as a timeout, which IO-9 retries. Both are settings with those defaults (IO-8) | User, 2026-12-21 |
 
 ## 2. Terms
 
@@ -143,7 +144,10 @@ lasr-core     schema, columns, point cloud, regions, raster grid, CRS, errors
 - **AR-3.** `lasr-io` MUST be usable on its own as a library to read and write
   the supported formats.
 - **AR-4.** Network access is behind the Cargo feature `remote`, on by default.
-  With the feature off, the workspace contains no native code.
+  With the feature off, the workspace contains no native code. This is a
+  statement about product builds, the libraries and the binary: the tests of
+  `lasr-io` build the TLS crypto provider for their test server whatever the
+  features, since Cargo has no optional development dependency.
 - **AR-5.** Calls to the operating system that the standard library does not
   offer (memory available and used, the limit of a control group, interrupt
   signals) live in one module, `platform`, of `lasr-engine`.
@@ -548,16 +552,47 @@ Version 1 carries the CRS and never transforms coordinates (D4).
 
 - **IO-1.** All readers work on a byte source: an object that answers "read
   this range". Its length is learned from the first ranged answer
-  (`Content-Range`), never from a separate request. Local files, HTTP objects
-  and S3 objects are byte sources. Readers never assume a file system.
+  (`Content-Range`), never from a separate request. A later answer that gives
+  another length is a final error: the object changed while it was read. An
+  answer whose end only the end of the connection marks gives no length
+  (IO-15). Local files, HTTP objects and S3 objects are byte sources. Readers
+  never assume a file system.
 - **IO-2.** Accepted locations: a local path; `http://` and `https://` URLs;
   `s3://bucket/key`. For compatibility with lasR pipelines, the prefixes
   `/vsicurl/` and `/vsis3/` are accepted and mapped to the two forms above.
-  Other `/vsi…/` prefixes are an error that names the prefix.
+  Other `/vsi…/` prefixes are an error that names the prefix, and so is a URL
+  of another scheme (`gs://`, `ftp://`, `file://`) for its scheme. Spaces
+  around a location are ignored. `http`, `https` or `s3` followed by `:` but
+  not `://`, or by `//` without `:`, is an invalid location, not a local
+  path, and its message shows the scheme alone; so is any other text that
+  holds `://`, such as a URL in quotes or after a byte-order mark. A URL may
+  carry user information (`user:password@host`), which is sent, as HTTP
+  basic authentication, and never printed (IO-4): it is what precedes the
+  last `@` before the host. An `@` after the host, in the path, the query
+  string or the fragment, makes the location invalid; it is written `%40`
+  there, and so a signed URL whose query string holds an `@`, as those of
+  Google's version 2 signing do, is given with `%40`. This rule holds for
+  the locations and proxy variables a user gives; the `Location` of a
+  redirect, which a server sends, is read by RFC 3986 alone (IO-15). The
+  bucket of an S3 location follows S3's rules for names: 3 to 63 lower-case
+  letters, digits, dots and hyphens, beginning and ending with a letter or a
+  digit, which leaves no room for user information. An S3 location takes no
+  query string and no fragment: a `?` or a `#` makes it invalid, its message
+  redacted and saying that a signed URL is an `https` URL, so that a key that
+  holds `?` or `#` cannot be named.
 - **IO-3.** The query string of a URL is sent with every request for that URL
   and for the URLs derived from it (IO-41), which is how signed URLs work.
 - **IO-4.** Query strings and credentials MUST NOT appear in errors, logs,
-  progress or reports. A URL is printed without its query string.
+  progress or reports. A URL is printed without its query string and its user
+  information. Since no `@` may follow the host of a URL a user gives (IO-2),
+  what is printed of such a URL, its scheme, host, port and path, can never be
+  part of a password that holds `/`, `?` or `#`; the target of a redirect, which
+  a server sends, is printed as RFC 3986 reads it. A location that cannot be
+  parsed is printed without any character that could be user information
+  (everything up to its last `@`) or a query string (everything from its first
+  `?` or `#`), and with its scheme only when that has the characters of one. No
+  logger may enable the trace level of `ureq`, at which it prints the URLs it
+  requests with their query string.
 - **IO-5.** Local files are read with positional reads from the calling
   thread. They do not go through the I/O scheduler.
 
@@ -586,15 +621,46 @@ of tiles, 487 of the 1,592 tiles having more than one request
   on a second host that the owner names (OQ-6).
 - **IO-7.** Connections are kept open and reused. The pool of idle
   connections per host is at least as large as the ceiling of IO-6.
-- **IO-8.** Every request has a name-resolution timeout (default 10 s), a
-  connection timeout (default 10 s) and an idle read timeout (default 30 s).
-  No request can block for ever.
+- **IO-8.** No request can block for ever (D33). Each attempt has these
+  bounds, settings with these defaults: a name-resolution timeout (10 s;
+  through a proxy, the proxy resolves the name of the host, and the proxy's
+  own name counts against the connection timeout); a connection timeout
+  (10 s for TCP, the TLS handshake and a proxy's tunnel together, shared
+  among the addresses of the host); an idle timeout of 30 s on each read
+  from and each write to the socket; the headers of the answer within 30 s
+  of the end of the request; and, from the end of the headers, a minimum
+  rate of 1 KiB/s over windows of 60 s that follow each other, counted on
+  the bytes that arrive from the network, below TLS: body, chunk framing,
+  trailers and TLS records alike. A window in which fewer than 60 KiB
+  arrive, the body not being complete, ends the attempt with a timeout. The
+  rate is checked after every read from the socket, which the idle timeout
+  ends at least every 30 s, whatever HTTP or TLS does with the bytes read.
+  Beyond its body an answer may send no more than 1 MiB (a setting) and a
+  quarter of its body (IO-15), and the body of an answer that is not used is
+  read only when its `Content-Length` announces at most 64 KiB, under the
+  same bounds. An attempt whose body has B bytes therefore ends within 80 s
+  before the body (10 + 10 s, then 30 s for the request, a GET of a few
+  hundred bytes written at once, and 30 s for the headers), and within
+  (1.25 B + 1.125 MiB) / (1 KiB/s) + 90 s for the body: at most 1.25 B +
+  1 MiB are counted, and one read of 128 KiB more before the check that ends
+  the attempt; every window that ended more than 30 s before the end brought
+  60 KiB; and the last window is not complete. The bytes of the read that
+  brought the end of the headers, up to 128 KiB, had arrived before the body
+  started and take none of its time. That is 3 h 13 min for 8 MiB.
+  Each redirect followed (IO-15) adds at most 80 s and 22 min for its page,
+  and each retry (IO-9) as much as the attempt.
 - **IO-9.** A failed request is retried up to 5 times with exponential
   back-off and jitter when the failure is transient: connection errors,
   timeouts, HTTP 408, 429, 500, 502, 503, 504. Retry k, counted from 0, waits
   `0.2 s × 2^k × u`, with `u` drawn uniformly in [0.5, 1.5], and at most
-  20 s. Other failures are final. The final error names the URL (IO-4), the
-  byte range and the last cause.
+  20 s. Other failures are final. The transient connection errors are: a name
+  that does not resolve, a connection refused or a host that cannot be
+  reached, a connection reset or ended before the answer was complete, and a
+  proxy that closes the connection without answering or answers 500, 502,
+  503 or 504 to `CONNECT`. Final failures include TLS and certificate errors,
+  a proxy's 4xx to `CONNECT` (407 asking for credentials), an answer that
+  breaks IO-15 and an object whose length changed (IO-1). The final error
+  names the URL (IO-4), the byte range and the last cause.
 - **IO-10.** Ranges of the same object are merged into one request when the
   gap between them is at most 64 KiB and the merged request is at most 8 MiB.
 - **IO-11.** Small metadata (headers, COPC hierarchy pages, `ept.json`, EPT
@@ -607,28 +673,87 @@ of tiles, 487 of the 1,592 tiles having more than one request
   received, connections opened, retries, read units fetched again after
   IO-12 dropped them, throttling answers, and time waiting; metadata and
   point data are counted apart. The counts are part of
-  the run report (EN-49). Connections opened are counted through the
-  `unversioned` transport API of `ureq`, which its semver promise does not
-  cover; QR-12 therefore pins `ureq` to one minor version.
+  the run report (EN-49). A connection opened is one established and ready
+  for requests: TCP, then TLS and a proxy's tunnel when there are. One whose
+  handshake or tunnel fails is not counted, and one through a proxy counts
+  once, for the host it reaches. Connections cannot be counted apart for
+  metadata and point data: one connection serves both. Connections opened are
+  counted through the `unversioned` transport API of `ureq`, which its semver
+  promise does not cover; QR-12 therefore pins `ureq` to one minor version.
 - **IO-14.** The scheduler fetches the read units of the next chunks ahead of
   time. The bytes waiting to be decoded are limited (default 512 MiB); when
   the limit is reached no request is issued until decoding catches up.
-- **IO-15.** Requests ask for no content encoding. The scheduler itself
-  inspects status codes. A server that ignores `Range` and answers 200 with
-  the whole object is an error, except when the whole object was asked for.
-  Redirects are followed for plain URLs and never for signed S3 requests.
-  Answers of any size are accepted: the HTTP client's default body limit does
-  not apply.
+- **IO-15.** Requests ask for no content encoding: they send
+  `Accept-Encoding: identity`, and an answer with any value of any
+  `Content-Encoding` header other than `identity`, or with a transfer coding
+  other than `chunked`, is a final error that names the coding, since its
+  bytes are not those of the object. lasr-rs itself inspects status codes. The
+  answer to a ranged request is 206 with a `Content-Range` that starts where
+  the range does and, when it gives the length of the object, ends where the
+  range or the object ends; 416 with `bytes */length` for a range that starts
+  at or after the end gives no bytes. The body of a 206 is read up to the
+  length of its `Content-Range` and one byte more, never to the end of its
+  framing: a longer body, a `Content-Length` that contradicts the range, or
+  chunks that end before the range does are a final error; a connection that
+  ends before the range is complete is a lost connection (IO-9). A server
+  that ignores `Range` and answers 200 with the whole object is an error,
+  except when the whole object was asked for: a request without range, or a
+  range from 0 that holds the whole object, as its `Content-Length` shows.
+  The body of a whole object whose end only the end of the connection marks
+  (neither `Content-Length` nor chunks) is taken, since HTTP cannot tell it
+  from a cut connection, but it gives no length (IO-1). Redirects (301, 302,
+  303, 307, 308) are followed for plain URLs, at most 10, and never for
+  signed S3 requests. The `Location` is resolved against the URL of the
+  request as RFC 3986 section 5.2 says, dot segments removed, and read by
+  that RFC alone: an `@` after its host is part of its path or query string,
+  which the rule of IO-2 for a URL a user gives would refuse; the redirected
+  request keeps `Range` but not the other headers that a request adds, such
+  as a signature, and takes its own proxy (IO-16). The body of an answer that
+  is not used, an error page or a redirect, is read so that its connection
+  is reused only when its `Content-Length` announces at most 64 KiB; any
+  other is not read, and its connection is closed. Beyond its body, an
+  answer may send no more than 1 MiB (a setting) and a quarter of its body,
+  counted on the bytes that arrive from the network from the first read
+  from the socket after the headers: chunk framing, trailers, which HTTP
+  lets go on without end, and TLS records. The bytes that arrived in the
+  same read as the end of the headers, up to one read of 128 KiB, are not
+  counted, so an answer may send up to that much more. Past the allowance
+  the request fails as final, with the bytes sent beyond the body. Framing
+  that costs a quarter of what it frames or less always passes; framing that
+  costs a share s above a quarter is refused once the body passes
+  1 MiB / (s − 0.25): chunks of fewer than about 24 bytes (from 8 MiB for
+  chunks of 16 bytes) and TLS records of fewer than about 88 bytes (TLS 1.3)
+  or 116 bytes (TLS 1.2). Such answers are honest but rare; the allowance is
+  a setting for them.
+  Answers of any size are accepted: the HTTP client's default body limit
+  does not apply.
 - **IO-16.** Proxies come from the environment: `HTTPS_PROXY` for `https`
   URLs, `HTTP_PROXY` for `http` URLs, and `ALL_PROXY` for both when the
   variable of the scheme is absent. Lower-case names (`https_proxy`,
   `http_proxy`, `all_proxy`, `no_proxy`) are accepted; when both forms of a
-  name are set, the upper-case one wins. `NO_PROXY` is honoured. The
-  credential endpoints of IO-19 never go through a proxy. Server
-  certificates are checked against the public roots bundled from
-  `webpki-root-certs` plus the certificates of the PEM bundles named by
-  `SSL_CERT_FILE` and `AWS_CA_BUNDLE`, when they are set (D20); a bundle that
-  cannot be read is an error that names it.
+  name are set, the upper-case one wins. A variable set to an empty value
+  counts as absent. `NO_PROXY` is read as curl 7.86 and later reads it, which
+  is how lasR reads it through GDAL: `*` matches every host; an IP address,
+  or a network in CIDR form (`10.0.0.0/8`, `fd00::/8`), matches addresses
+  only, since names are not resolved for it; any other entry is a name that
+  matches that host and the hosts of its domain, with or without a leading
+  `.` or `*.`, case ignored; an entry with a port matches nothing. The
+  prefix length of a network is digits only. An IPv4 address and an
+  IPv4-mapped IPv6 address (`::ffff:10.0.0.1`) are different addresses for
+  it, and a host with a zone identifier (`fe80::1%eth0`) is not an address
+  and is matched as a name. Only HTTP
+  and HTTPS proxies are supported: a SOCKS proxy is an error that names its
+  variable, not its value, which may hold credentials. Through an HTTP
+  proxy, an `http` URL is requested in a `CONNECT` tunnel to its port, 80 by
+  default, never in absolute form, as `ureq` 3.6 does; a proxy configured to
+  allow `CONNECT` to port 443 only refuses it (OQ-31). The credential
+  endpoints of IO-19 never go through a proxy. Server certificates are
+  checked against the public roots bundled from `webpki-root-certs` plus the
+  certificates of the PEM bundles named by `SSL_CERT_FILE` and
+  `AWS_CA_BUNDLE`, when they are set (D20). The bundles are read when the
+  first remote location is opened, so a run over local files never reads
+  them; a bundle that cannot be read, holds no certificate, or holds one
+  without the structure of an X.509 certificate is an error that names it.
 - **IO-17.** A read unit that a hierarchy lists and that cannot be read (not
   fetched after the retries of IO-9, not found locally, or not decoded) fails
   the run. With `--allow-missing` it is skipped with a warning, and the run
@@ -643,7 +768,16 @@ the engine must set: 3 idle connections kept per host (IO-7); no timeout
 (IO-8); answers decoded as gzip whatever was asked when the `gzip` feature is
 compiled in, a body limit of 10 MB, and `Authorization` dropped on a redirect
 that is followed (IO-15); proxy variables applied to every scheme, read when
-the agent is built, and no `SSL_CERT_FILE` (IO-16).
+the agent is built, and no `SSL_CERT_FILE` (IO-16). Building P1-5 found more,
+recorded there too: an idle pool of 10 connections in all besides the 3 per
+host; a read timeout that bounds each read but not the answer (D33); reads
+that go on inside one call as long as the bytes give no body, trailers
+without end, chunk framing, a TLS record not yet complete, so that the
+bounds of IO-8 are measured below TLS; a body read to the end of its
+framing, whatever its `Content-Range`; a name that does not resolve
+reported as an I/O error of no kind; `CONNECT` for `http` URLs through a
+proxy; and URLs with their query string at the trace level of its logs
+(IO-4).
 
 ### 5.3 S3
 
@@ -905,8 +1039,18 @@ the agent is built, and no `SSL_CERT_FILE` (IO-16).
   complete LAZ file, fetched whole in one request. Its header gives its own
   scale and offset; points are converted to those of the chunk (DM-14). Nodes
   are selected with the closed test of IO-34.
-- **IO-41.** The URLs of hierarchy files and tiles carry the query string of
-  the `ept.json` URL. Names are derived after removing it.
+- **IO-41.** The locations of hierarchy files and tiles are derived from the
+  location of `ept.json`, and those of the files of a virtual point cloud
+  from the location of the `.vpc` file and its hrefs (IO-46), by one rule
+  for local paths, URLs and S3 keys alike. A full URL, an `s3://` location or
+  a `/vsi…/` location is itself. Any other reference is resolved against the
+  base as RFC 3986 section 5.2 resolves it, dot segments removed: from the
+  root of the host, of the bucket or of the file system when it starts with
+  `/` (for a local path, any absolute path is itself), else from the
+  directory of the base. A URL keeps the query string of its base when the
+  reference, being neither a full URL nor `//host`, brings none (IO-3); a
+  reference with a query string replaces it, never added to it. Names are
+  derived from the path, without the query string.
 - **IO-42.** The declared bounds of the source are `boundsConforming` when
   present, else `bounds`; its point count is `points`. The hierarchy gives
   point counts but no byte sizes; bytes are estimated from the points and the
@@ -2049,6 +2193,7 @@ they stay cheap:
 | OQ-28 | Extra bytes that are not typed attributes, when a file is written: descriptors of type 0 and 11 to 30, and bytes that no descriptor covers. Until v0.23 lasR aborted when it wrote them; since v0.23 (lasR issue 320) it skips them when it reads and drops them, descriptors and bytes, from what it writes, with a warning for the deprecated types only (`extrabytes_all_types_write`: 122 bytes per record instead of 136; `extrabytes_datatype0_write` and `extrabytes_deprecated_write`: 24 instead of 28). Options: (a) as lasR v0.23: drop them, with a warning that names them; V43 is then no longer a deviation; (b) keep DM-3: write them back as opaque bytes with their descriptors, V43 recording the difference. Recommendation: (b): a copy that drops bytes of its source loses data without saying so, and LAS 1.4 gives a descriptor of type 0 the size of its bytes so that they can be carried without being understood. Answered on 2026-12-21 (D26): (b), with V43 | Answered |
 | OQ-29 | A WKT record that holds nothing before its first NUL, beside GeoTIFF key records. lasR takes the empty record for the CRS, which then has neither code nor WKT: `summarise` reports `epsg` 0 and an empty WKT, its raster gets no keys, and `write_las` copies the empty record beside the key records (`crs_wkt_empty_and_geotiff`, whose keys give 26917). Options: (a) as lasR: such a record is a CRS without code or WKT, and the key records give nothing; (b) the record gives way to the key records, as DM-35 proposes and `lasr-core` does: the CRS of the keys, written as those records (IO-26), the empty record not written, since a writer rebuilds the projection records (IO-23); a deviation row then records lasR's behaviour. Recommendation: (b): the keys hold the CRS the file declares, and an empty record declares nothing Answered on 2026-12-21 (D30): (b), with V64 | Answered |
 | OQ-30 | The GeoTIFF keys of a compound CRS read as a WKT whose root carries a code of the EPSG table and whose parts carry none. With D29 its parts have the codes of the table, so IO-56 writes its second form: keys 3072 and 4096 with those codes (28992 and 5709 for `crs_wkt2_compound_root_code`). lasR has GDAL write the keys, and GDAL, which finds no code on the parts, writes user-defined keys: 3072 and 4096 hold 32767 and 2048 the code of the geographic base (4289). Options: (a) IO-56 as written, with the codes of D29, and a deviation row; (b) the form of IO-56 for a CRS without part codes, the WKT in `<name>.tif.aux.xml` and no keys, as lasR's reading of the WKT gives none. Recommendation: (a): the keys then name the CRS the source declares, which a reader of the raster can use Answered on 2026-12-21 (D31): (a), with V65 | Answered |
+| OQ-31 | Proxies that `ureq` 3.6 cannot use. Through an HTTP proxy it requests an `http` URL in a `CONNECT` tunnel to its port, 80 by default, never in absolute form (`GET http://host/path`); a proxy configured to allow `CONNECT` to port 443 only, as many are, refuses it, and the request fails as final (IO-16). SOCKS proxies need its feature `socks-proxy`, outside QR-12; lasr-rs refuses them with an error that names the variable. Options when a deployment needs either: (a) requests in absolute form for `http` URLs, which `ureq` 3.6 does not offer, so a transport of lasr-rs's own through the `unversioned` API; (b) the feature `socks-proxy`, a change of QR-12; (c) neither, and the user reaches `http` data through an `https` URL or without proxy. Recommendation: (c) until a deployment asks | When a deployment needs it |
 
 ## 15. References
 
@@ -2425,3 +2570,54 @@ cases run through lasR v0.23 (`crs_geotiff_custom_projection`,
   are those of its amd64 build, without fused operations, gives the size of
   a grid and when none can be made; DM-29 says that lasR's snap compares
   with `<`.
+
+P1-5 part 1 (pull request 10), the byte sources and the HTTP client,
+checked sections 5.1 and 5.2 against its code, its tests against a local
+server that injects faults, and an independent review. The changes:
+
+- D33 records the owner's decision of 2026-12-21 that bounds a request in
+  time: idle timeouts alone let a server that sends a byte now and then hold
+  a request without limit. IO-8 now gives every bound of an attempt, the
+  headers timeout and the minimum rate of a body among them, and the worst
+  case of one attempt.
+- IO-1: a later answer may not contradict the length learned. IO-2: other
+  schemes are refused by name, a known scheme without `//` is an invalid
+  location, spaces around a location are ignored, and a URL may carry user
+  information, sent and never printed. IO-4: a location that cannot be
+  parsed prints nothing that could be user information or a query string,
+  and no logger may enable the trace level of `ureq`.
+- IO-9 says which failures are transient connection errors and which are
+  final. IO-13 says what a connection opened is, and that connections cannot
+  be split between metadata and point data.
+- IO-15 says what is asked and refused for encodings, what a ranged answer
+  must be, that its body is read no further than its `Content-Range`, when a
+  200 to a ranged request is accepted, how an answer without framing is
+  taken, and how redirects are followed and their `Location` resolved.
+- IO-16 gives the forms of `NO_PROXY`, CIDR included, says that an empty
+  value is absent, that SOCKS proxies are refused, that `http` URLs go in a
+  `CONNECT` tunnel through a proxy (OQ-31 asks what to do when a deployment
+  needs otherwise), when the bundles are read, and which bundles are errors.
+- IO-41 gives one rule for the locations derived from a base, EPT files and
+  the hrefs of a virtual point cloud, for local paths, URLs and S3 keys.
+- AR-4 says that "no native code" concerns product builds: the tests of
+  `lasr-io` build the TLS provider for their server whatever the features.
+- The closing paragraph of 5.2 lists what P1-5 learned of `ureq`'s defaults,
+  which `docs/benchmarks.md` records after P0-6's table.
+- A second review found that a call could still go on without end: `ureq`
+  reads inside one call as long as the bytes give no body, so endless
+  trailers, slow chunk framing and a TLS record sent slowly put off a check
+  made on the body. IO-8 now counts the minimum rate on the bytes that
+  arrive from the network, below TLS, checked after every read from the
+  socket, and states the worst case that follows; IO-15 bounds what an
+  answer may send beyond its body, and reads an unused body only when it is
+  short and its length announced. IO-2 and IO-4 refuse an `@` after the
+  host, so that what is printed of a URL can never be part of a password,
+  and refuse other text around a URL; IO-15 reads every content coding and
+  every transfer coding; IO-16 says how `NO_PROXY` reads prefix lengths,
+  IPv4-mapped addresses and zones.
+- A third pass: IO-15 says that the read that brought the end of the
+  headers is not counted, and which honest framing the allowance refuses, a
+  setting; IO-2 makes S3 buckets follow S3's rules for names and refuses a
+  query string or fragment in an S3 location, says that a signed URL with an
+  `@` in its query string is given with `%40`, and keeps its `@` rule for
+  what users give, a redirect's `Location` being read by RFC 3986 alone.

@@ -1,0 +1,276 @@
+//! The error type of lasr-io.
+//!
+//! Messages follow IO-4: a URL is printed without its query string and
+//! without credentials, which [`Url`] guarantees for every way it is
+//! formatted; a location that could not be parsed is redacted the same way
+//! before it is kept. A failed request carries the kind of failure that the
+//! retries (IO-9) and the adaptive limit (IO-6) treat differently, and tells
+//! a missing object apart (IO-17).
+
+use std::fmt;
+use std::io;
+use std::ops::Range;
+use std::path::PathBuf;
+
+use crate::location::Url;
+
+/// An error of lasr-io. Each message names the location, the byte range and
+/// the cause, never a query string or a credential (IO-4).
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Error {
+    /// A location that cannot be parsed (IO-2): an empty string, a URL
+    /// without host, an S3 location without bucket or key.
+    InvalidLocation {
+        /// The location, without query string or credentials.
+        location: String,
+        /// What is wrong.
+        reason: &'static str,
+    },
+    /// A `/vsi…/` prefix other than `/vsicurl/` and `/vsis3/` (IO-2).
+    UnsupportedPrefix {
+        /// The prefix, such as `/vsizip/`.
+        prefix: String,
+    },
+    /// A URL whose scheme is not `http`, `https` or `s3` (IO-2).
+    UnsupportedScheme {
+        /// The scheme, such as `gs`.
+        scheme: String,
+    },
+    /// A remote location in a build without the feature `remote` (AR-4).
+    NoNetwork {
+        /// The location.
+        location: String,
+    },
+    /// An S3 location: signed S3 access comes with work package P1-6.
+    S3NotBuilt {
+        /// The location.
+        location: String,
+    },
+    /// A local file that cannot be opened or read.
+    File {
+        /// The path.
+        path: PathBuf,
+        /// The bytes being read, or `None` when opening.
+        range: Option<Range<u64>>,
+        /// The cause.
+        error: io::Error,
+    },
+    /// A remote request that failed.
+    Request {
+        /// The URL asked for, boxed to keep the error small.
+        url: Box<Url>,
+        /// The bytes asked for, or `None` for the whole object.
+        range: Option<Range<u64>>,
+        /// The kind of failure.
+        failure: Failure,
+        /// What happened, in words that hold no query string or credential.
+        cause: String,
+    },
+    /// A certificate bundle named by `SSL_CERT_FILE` or `AWS_CA_BUNDLE` that
+    /// cannot be read (IO-16).
+    Bundle {
+        /// The variable that names it.
+        variable: &'static str,
+        /// The path it gives.
+        path: PathBuf,
+        /// What is wrong.
+        reason: String,
+    },
+    /// A proxy variable whose value is not a usable proxy (IO-16). The value
+    /// is not kept: it may hold credentials.
+    Proxy {
+        /// The variable, such as `HTTPS_PROXY`.
+        variable: &'static str,
+        /// What is wrong.
+        reason: &'static str,
+    },
+}
+
+/// The kind of failure of a request, as the retries (IO-9) and the adaptive
+/// limit of requests in flight (IO-6) need to know it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Failure {
+    /// A throttling answer, 429 or 503.
+    Throttled,
+    /// A timeout of IO-8: name resolution, connection, an idle read or
+    /// write, headers that did not arrive in time, or an answer whose bytes
+    /// came from the network slower than the minimum rate (D33).
+    Timeout,
+    /// The connection was reset or closed before the answer was complete,
+    /// a truncated body included.
+    ConnectionLost,
+    /// No connection could be opened: the name of the host could not be
+    /// resolved, the connection was refused or the host is unreachable, or a
+    /// proxy could not open the tunnel (500, 502, 503 or 504) or closed the
+    /// connection without answering.
+    ConnectFailed,
+    /// Another transient status: 408, 500, 502 or 504.
+    TransientStatus,
+    /// The object does not exist: 404 or 410 (IO-17).
+    NotFound,
+    /// Any other failure: another status, a TLS or certificate error, a
+    /// proxy that refuses the tunnel (4xx), an answer that breaks HTTP or
+    /// the rules of IO-15, among them one that sends too much beyond its
+    /// body, an object whose length changed while it was read.
+    Final,
+}
+
+impl Failure {
+    /// Whether IO-9 retries a request that failed this way: connection
+    /// errors, timeouts, and the statuses 408, 429, 500, 502, 503 and 504.
+    pub fn is_transient(self) -> bool {
+        matches!(
+            self,
+            Self::Throttled
+                | Self::Timeout
+                | Self::ConnectionLost
+                | Self::ConnectFailed
+                | Self::TransientStatus
+        )
+    }
+}
+
+impl Error {
+    /// The kind of failure of a request, `None` for any other error.
+    pub fn failure(&self) -> Option<Failure> {
+        match self {
+            Self::Request { failure, .. } => Some(*failure),
+            _ => None,
+        }
+    }
+
+    /// Whether the error says that the object or the file does not exist,
+    /// remote or local (IO-17).
+    pub fn is_not_found(&self) -> bool {
+        match self {
+            Self::Request { failure, .. } => *failure == Failure::NotFound,
+            Self::File { error, .. } => error.kind() == io::ErrorKind::NotFound,
+            _ => false,
+        }
+    }
+}
+
+/// Bytes of a request or a read, inclusive as in HTTP: `bytes 0-99`.
+struct Bytes<'a>(&'a Option<Range<u64>>);
+
+impl fmt::Display for Bytes<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(range) if range.end > range.start => {
+                write!(f, "bytes {}-{}", range.start, range.end - 1)
+            }
+            Some(range) => write!(f, "no bytes at {}", range.start),
+            None => write!(f, "the whole object"),
+        }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidLocation { location, reason } => {
+                write!(f, "invalid location '{location}': {reason}")
+            }
+            Self::UnsupportedPrefix { prefix } => write!(
+                f,
+                "the prefix {prefix} is not supported: lasr-rs reads /vsicurl/ and /vsis3/ \
+                 locations only"
+            ),
+            Self::UnsupportedScheme { scheme } => write!(
+                f,
+                "URLs of the scheme '{scheme}' are not supported: lasr-rs reads http, https \
+                 and s3 locations"
+            ),
+            Self::NoNetwork { location } => write!(
+                f,
+                "cannot read {location}: this build of lasr-rs has no network access (it was \
+                 built without the feature `remote`)"
+            ),
+            Self::S3NotBuilt { location } => write!(
+                f,
+                "cannot read {location}: S3 access is not built yet in this version of lasr-rs"
+            ),
+            Self::File {
+                path,
+                range: None,
+                error,
+            } => write!(f, "cannot open {}: {error}", path.display()),
+            Self::File { path, range, error } => write!(
+                f,
+                "cannot read {} of {}: {error}",
+                Bytes(range),
+                path.display()
+            ),
+            Self::Request {
+                url, range, cause, ..
+            } => write!(
+                f,
+                "the request for {} of {url} failed: {cause}",
+                Bytes(range)
+            ),
+            Self::Bundle {
+                variable,
+                path,
+                reason,
+            } => write!(
+                f,
+                "cannot read the certificate bundle {}, named by {variable}: {reason}",
+                path.display()
+            ),
+            Self::Proxy { variable, reason } => {
+                write!(f, "the proxy given by {variable} cannot be used: {reason}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transient_failures_are_those_of_io9() {
+        let transient = [
+            Failure::Throttled,
+            Failure::Timeout,
+            Failure::ConnectionLost,
+            Failure::ConnectFailed,
+            Failure::TransientStatus,
+        ];
+        for failure in transient {
+            assert!(failure.is_transient(), "{failure:?}");
+        }
+        for failure in [Failure::NotFound, Failure::Final] {
+            assert!(!failure.is_transient(), "{failure:?}");
+        }
+    }
+
+    #[test]
+    fn messages_name_the_location_and_the_range() {
+        let file = Error::File {
+            path: PathBuf::from("data").join("a.las"),
+            range: Some(100..200),
+            error: io::Error::from(io::ErrorKind::UnexpectedEof),
+        };
+        let message = file.to_string();
+        assert!(message.contains("bytes 100-199 of data"), "{message}");
+        assert!(message.contains("a.las"), "{message}");
+        let open = Error::File {
+            path: PathBuf::from("a.las"),
+            range: None,
+            error: io::Error::from(io::ErrorKind::NotFound),
+        };
+        assert!(open.to_string().starts_with("cannot open a.las: "));
+        assert!(open.is_not_found());
+        let prefix = Error::UnsupportedPrefix {
+            prefix: "/vsizip/".into(),
+        };
+        assert!(prefix.to_string().contains("/vsizip/"));
+        assert_eq!(prefix.failure(), None);
+        assert!(!prefix.is_not_found());
+    }
+}

@@ -1,0 +1,908 @@
+//! A local HTTP server for the tests of remote access (VF-6).
+//!
+//! It serves objects held in memory and the files of a directory, with byte
+//! ranges, over HTTP or HTTPS, and acts as an HTTP CONNECT proxy. Faults are
+//! scripted per request, for one path or for any: an answer with a status
+//! (throttling, transient or final), a delay, a stall before or within the
+//! body, a connection dropped or reset, a truncated body, `Range` ignored, a
+//! redirect, an extra header, a connection closed after the answer, and a
+//! hold that answers a number of requests only once they have all arrived.
+//! It records every request with its headers and counts the connections it
+//! accepts, so that tests assert on requests and bytes, never on wall time.
+//!
+//! It belongs to no crate. Test targets include this file with `#[path]`:
+//! the unit and integration tests of lasr-io now, those of lasr-engine and
+//! lasr-cli later (the replay of P2a-4). It is therefore never compiled into
+//! a product build, whatever the features, and adds no crate to the
+//! workspace (AR-1). It needs the standard library, and `rustls` for HTTPS,
+//! which a test target that includes it takes as a development dependency.
+//!
+//! Its certificate for 127.0.0.1 and `localhost` comes from a private CA
+//! whose certificate is [`CA_PEM`]; so does one for `other.example`, which
+//! [`TestServer::start_tls_other_name`] presents; `tls/make.sh` made them. Bind and
+//! connect use 127.0.0.1 with ephemeral ports, which works the same on Linux,
+//! macOS and Windows.
+
+#![allow(dead_code)]
+
+use std::collections::{HashMap, VecDeque};
+use std::fs;
+use std::io::{self, Read, Write};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+/// The certificate of the private CA that signed the server's certificate,
+/// as PEM: the bundle that `SSL_CERT_FILE` or `AWS_CA_BUNDLE` names.
+pub const CA_PEM: &[u8] = include_bytes!("tls/ca.pem");
+const SERVER_PEM: &[u8] = include_bytes!("tls/server.pem");
+const OTHER_NAME_PEM: &[u8] = include_bytes!("tls/other-name.pem");
+const SERVER_KEY: &[u8] = include_bytes!("tls/server-key.pem");
+
+/// The longest request line or header line read.
+const MAX_LINE: usize = 16 << 10;
+
+/// What the server does with one request instead of answering it plainly.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// Answer plainly: a place in a script.
+    Pass,
+    /// Answer with this status and an empty body: 429 or 503 to throttle,
+    /// 500 for a transient failure, 404 for a missing object.
+    Status(u16),
+    /// Wait this long, then answer plainly.
+    Delay(Duration),
+    /// Wait until this many requests with a `Hold` of the same count wait,
+    /// then answer them all plainly. With `n` requests held, `n` connections
+    /// are open at once, whatever the speed of the threads.
+    Hold(usize),
+    /// Never answer, and keep the connection open until the client closes it.
+    Stall,
+    /// Send the headers and this many bytes of the body, then stall.
+    StallBody(usize),
+    /// Close the connection without answering.
+    Drop,
+    /// Close the connection without reading the request's headers, which
+    /// makes the system reset it (RST) where it does so for unread data,
+    /// Linux and Windows among them.
+    Reset,
+    /// Send the headers, which announce the whole body, and this many bytes
+    /// of it, then close the connection.
+    Truncate(usize),
+    /// Answer 200 with the whole object, whatever `Range` asks.
+    IgnoreRange,
+    /// Answer with this redirect status and `Location`.
+    Redirect(u16, String),
+    /// Answer plainly, with this header added.
+    Header(String, String),
+    /// Answer plainly, with these headers added, in order; a name may come
+    /// more than once.
+    Headers(Vec<(String, String)>),
+    /// Answer plainly with `Connection: close`, then close the connection.
+    Close,
+    /// Send the headers a byte at a time, one every this long, then the
+    /// body.
+    TrickleHeaders(Duration),
+    /// Send the headers, then the body a byte at a time, one every this
+    /// long.
+    TrickleBody(Duration),
+    /// Frame the body with chunks instead of `Content-Length`; with a
+    /// number, end the chunks properly after that many bytes of the body.
+    Chunked(Option<usize>),
+    /// Frame the body with chunks and never end it: the body, then zeros,
+    /// until the client closes the connection.
+    Endless,
+    /// Announce this `Content-Length` instead of the body's, and send that
+    /// many bytes: the body, cut or followed by zeros.
+    ContentLength(u64),
+    /// Send neither `Content-Length` nor chunks, so that the body ends when
+    /// the connection closes: after this many bytes, or the whole body.
+    Unframed(Option<usize>),
+    /// Frame the body with chunks, end them, then send a trailer line every
+    /// `every` (`Duration::ZERO`: as fast as the connection takes them) and
+    /// never end the trailers. With a status, answer it instead of the
+    /// object, with a short page as the body, and `Location: /moved` for a
+    /// redirect.
+    EndlessTrailers {
+        /// The status of the answer, the object's when `None`.
+        status: Option<u16>,
+        /// The time between two trailer lines.
+        every: Duration,
+    },
+    /// Frame the body with chunks, the first one announced by a size line
+    /// whose extension of 1,000 bytes is sent a byte every this long.
+    TrickleFraming(Duration),
+    /// Answer with this status and a page of 1,000 bytes, announced by its
+    /// `Content-Length` and sent a byte every `every`.
+    TricklePage {
+        /// The status of the answer.
+        status: u16,
+        /// The time between two bytes of the page.
+        every: Duration,
+    },
+    /// Write the whole answer to the socket a byte every this long, below
+    /// TLS on an HTTPS server, so that a TLS record arrives slowly.
+    TrickleWire(Duration),
+}
+
+/// A request as the server received it.
+#[derive(Clone, Debug)]
+pub struct Seen {
+    /// The index of its connection, counted from 0 in the order accepted.
+    pub connection: usize,
+    /// `GET`, `CONNECT`...
+    pub method: String,
+    /// The request target: a path with its query string, or `host:port`
+    /// for `CONNECT`.
+    pub target: String,
+    /// The headers, in order. Empty for a request that a [`Fault::Reset`]
+    /// cut short.
+    pub headers: Vec<(String, String)>,
+}
+
+impl Seen {
+    /// The path of the target, without query string.
+    pub fn path(&self) -> &str {
+        self.target.split('?').next().unwrap_or_default()
+    }
+
+    /// The value of a header, by a name in any case.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        header(&self.headers, name)
+    }
+}
+
+/// A test server, listening on 127.0.0.1 until dropped.
+pub struct TestServer {
+    addr: SocketAddr,
+    https: bool,
+    shared: Arc<Shared>,
+    accept: Option<JoinHandle<()>>,
+}
+
+#[derive(Clone)]
+enum Mode {
+    Http,
+    Https(Arc<rustls::ServerConfig>),
+    /// Accept connections and never write: no answer, no TLS handshake.
+    Silent,
+}
+
+#[derive(Default)]
+struct Shared {
+    state: Mutex<State>,
+    held: Condvar,
+    stopping: AtomicBool,
+}
+
+#[derive(Default)]
+struct State {
+    objects: HashMap<String, Arc<Vec<u8>>>,
+    dir: Option<PathBuf>,
+    faults: HashMap<String, VecDeque<Fault>>,
+    any_faults: VecDeque<Fault>,
+    seen: Vec<Seen>,
+    connections: usize,
+    /// Clones of the sockets of each open connection, a tunnel's included,
+    /// shut down when the server stops. A connection removes its own when it
+    /// ends, so that closing its socket closes the connection.
+    sockets: HashMap<usize, Vec<TcpStream>>,
+    handlers: Vec<JoinHandle<()>>,
+    /// Requests held by [`Fault::Hold`], per count, and the number of
+    /// releases so far.
+    holding: HashMap<usize, usize>,
+    releases: u64,
+}
+
+impl TestServer {
+    /// An HTTP server, which is also an HTTP CONNECT proxy.
+    pub fn start() -> Self {
+        Self::spawn(Mode::Http)
+    }
+
+    /// An HTTPS server whose certificate, for 127.0.0.1, comes from the
+    /// private CA of [`CA_PEM`].
+    pub fn start_tls() -> Self {
+        Self::spawn(Mode::Https(Arc::new(tls_config(SERVER_PEM))))
+    }
+
+    /// An HTTPS server whose certificate, from the same CA, is for
+    /// `other.example` only: not for the host a client reaches it by.
+    pub fn start_tls_other_name() -> Self {
+        Self::spawn(Mode::Https(Arc::new(tls_config(OTHER_NAME_PEM))))
+    }
+
+    /// A server that accepts connections and never writes a byte: a TLS
+    /// handshake or a proxy tunnel asked of it never completes.
+    pub fn start_silent() -> Self {
+        Self::spawn(Mode::Silent)
+    }
+
+    fn spawn(mode: Mode) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind 127.0.0.1");
+        let addr = listener.local_addr().expect("local address");
+        let https = matches!(mode, Mode::Https(_));
+        let shared = Arc::new(Shared::default());
+        let accept = {
+            let shared = Arc::clone(&shared);
+            thread::spawn(move || accept_loop(&listener, &shared, &mode))
+        };
+        Self {
+            addr,
+            https,
+            shared,
+            accept: Some(accept),
+        }
+    }
+
+    /// The address it listens on.
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    /// The URL of `path` on this server, `path` starting with `/`, or empty
+    /// for the server itself, as a proxy URL.
+    pub fn url(&self, path: &str) -> String {
+        let scheme = if self.https { "https" } else { "http" };
+        format!("{scheme}://{}{path}", self.addr)
+    }
+
+    /// Serves `bytes` at `path`, ahead of the directory of
+    /// [`TestServer::serve_dir`].
+    pub fn put(&self, path: &str, bytes: impl Into<Vec<u8>>) {
+        self.shared
+            .lock()
+            .objects
+            .insert(path.to_string(), Arc::new(bytes.into()));
+    }
+
+    /// Serves the files of `dir`: the path `/a/b.laz` is the file `a/b.laz`
+    /// of `dir`. A path with `..` is not found.
+    pub fn serve_dir(&self, dir: impl Into<PathBuf>) {
+        self.shared.lock().dir = Some(dir.into());
+    }
+
+    /// Scripts the next requests for `path`, one fault each, in order; a
+    /// request beyond the script is answered plainly. For a `CONNECT`, the
+    /// path is the target `host:port`.
+    pub fn faults(&self, path: &str, faults: impl IntoIterator<Item = Fault>) {
+        self.shared
+            .lock()
+            .faults
+            .entry(path.to_string())
+            .or_default()
+            .extend(faults);
+    }
+
+    /// Scripts the next requests for any path, after the script of their
+    /// own path is spent.
+    pub fn faults_any(&self, faults: impl IntoIterator<Item = Fault>) {
+        self.shared.lock().any_faults.extend(faults);
+    }
+
+    /// Every request received so far, in order of arrival.
+    pub fn seen(&self) -> Vec<Seen> {
+        self.shared.lock().seen.clone()
+    }
+
+    /// The connections accepted so far.
+    pub fn connections(&self) -> usize {
+        self.shared.lock().connections
+    }
+}
+
+impl Drop for TestServer {
+    fn drop(&mut self) {
+        self.shared.stopping.store(true, Ordering::SeqCst);
+        // Wakes the accept loop, which then sees that the server stops.
+        let _ = TcpStream::connect(self.addr);
+        if let Some(accept) = self.accept.take() {
+            let _ = accept.join();
+        }
+        let (sockets, handlers) = {
+            let mut state = self.shared.lock();
+            (
+                std::mem::take(&mut state.sockets),
+                std::mem::take(&mut state.handlers),
+            )
+        };
+        self.shared.held.notify_all();
+        for socket in sockets.values().flatten() {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
+        for handler in handlers {
+            let _ = handler.join();
+        }
+    }
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn stopping(&self) -> bool {
+        self.stopping.load(Ordering::SeqCst)
+    }
+
+    fn next_fault(&self, path: &str) -> Option<Fault> {
+        let mut state = self.lock();
+        let own = state.faults.get_mut(path).and_then(VecDeque::pop_front);
+        own.or_else(|| state.any_faults.pop_front())
+    }
+
+    fn record(&self, seen: Seen) {
+        self.lock().seen.push(seen);
+    }
+
+    fn object(&self, path: &str) -> Option<Arc<Vec<u8>>> {
+        let state = self.lock();
+        if let Some(object) = state.objects.get(path) {
+            return Some(Arc::clone(object));
+        }
+        let mut file = state.dir.clone()?;
+        drop(state);
+        let relative = Path::new(path.trim_start_matches('/'));
+        if relative
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_)))
+        {
+            return None;
+        }
+        file.push(relative);
+        fs::read(file).ok().map(Arc::new)
+    }
+
+    /// Waits until `count` requests are held, then releases them all.
+    /// Returns false when the server stops first.
+    fn hold(&self, count: usize) -> bool {
+        let mut state = self.lock();
+        let held = state.holding.entry(count).or_default();
+        *held += 1;
+        if *held >= count {
+            *held = 0;
+            state.releases += 1;
+            self.held.notify_all();
+            return true;
+        }
+        let release = state.releases;
+        while state.releases == release && !self.stopping() {
+            state = self
+                .held
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        !self.stopping()
+    }
+}
+
+fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>, mode: &Mode) {
+    for stream in listener.incoming() {
+        if shared.stopping() {
+            break;
+        }
+        let Ok(stream) = stream else { continue };
+        let _ = stream.set_nodelay(true);
+        let mut state = shared.lock();
+        let index = state.connections;
+        state.connections += 1;
+        if let Ok(clone) = stream.try_clone() {
+            state.sockets.insert(index, vec![clone]);
+        }
+        let handler = {
+            let shared = Arc::clone(shared);
+            let mode = mode.clone();
+            thread::spawn(move || handle(&shared, index, stream, &mode))
+        };
+        state.handlers.push(handler);
+    }
+}
+
+/// The socket of a connection, whose writes [`Fault::TrickleWire`] slows to
+/// a byte at a time, below TLS on an HTTPS server.
+struct Wire {
+    stream: TcpStream,
+    every: Arc<Mutex<Option<Duration>>>,
+}
+
+impl Read for Wire {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.stream.read(buf)
+    }
+}
+
+impl Write for Wire {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let every = *self.every.lock().unwrap_or_else(PoisonError::into_inner);
+        match every {
+            Some(every) if !buf.is_empty() => {
+                self.stream.write_all(&buf[..1])?;
+                thread::sleep(every);
+                Ok(1)
+            }
+            _ => self.stream.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+/// Removes the sockets of a connection from the state when it ends.
+struct Unregister<'a> {
+    shared: &'a Shared,
+    index: usize,
+}
+
+impl Drop for Unregister<'_> {
+    fn drop(&mut self) {
+        self.shared.lock().sockets.remove(&self.index);
+    }
+}
+
+fn handle(shared: &Shared, index: usize, stream: TcpStream, mode: &Mode) {
+    let Ok(raw) = stream.try_clone() else { return };
+    // Declared after `stream` and `raw`, so dropped before them: the clone
+    // kept in the state is gone when the connection's own socket closes.
+    let _unregister = Unregister { shared, index };
+    match mode {
+        Mode::Silent => {
+            let mut stream = stream;
+            read_until_closed(&mut stream);
+        }
+        Mode::Http => {
+            let every = Arc::new(Mutex::new(None));
+            let wire = Wire {
+                stream,
+                every: Arc::clone(&every),
+            };
+            serve(shared, index, wire, &raw, &every, false);
+        }
+        Mode::Https(config) => {
+            let Ok(connection) = rustls::ServerConnection::new(Arc::clone(config)) else {
+                return;
+            };
+            let every = Arc::new(Mutex::new(None));
+            let wire = Wire {
+                stream,
+                every: Arc::clone(&every),
+            };
+            serve(
+                shared,
+                index,
+                rustls::StreamOwned::new(connection, wire),
+                &raw,
+                &every,
+                true,
+            );
+        }
+    }
+}
+
+/// Serves the requests of one connection until it closes or a fault closes
+/// it.
+fn serve(
+    shared: &Shared,
+    index: usize,
+    mut stream: impl Read + Write,
+    raw: &TcpStream,
+    wire: &Mutex<Option<Duration>>,
+    https: bool,
+) {
+    loop {
+        let Some(line) = read_line(&mut stream) else {
+            return;
+        };
+        if line.is_empty() {
+            continue;
+        }
+        let mut words = line.split(' ');
+        let method = words.next().unwrap_or_default().to_string();
+        let target = words.next().unwrap_or_default().to_string();
+        let path = target.split('?').next().unwrap_or_default().to_string();
+        let fault = shared.next_fault(&path);
+        if fault == Some(Fault::Reset) {
+            shared.record(Seen {
+                connection: index,
+                method,
+                target,
+                headers: Vec::new(),
+            });
+            return;
+        }
+        let Some(headers) = read_headers(&mut stream) else {
+            return;
+        };
+        let client_closes =
+            header(&headers, "connection").is_some_and(|value| value.eq_ignore_ascii_case("close"));
+        shared.record(Seen {
+            connection: index,
+            method: method.clone(),
+            target: target.clone(),
+            headers: headers.clone(),
+        });
+        if method == "CONNECT" && !https {
+            drop(stream);
+            tunnel(shared, index, raw, &target, fault);
+            return;
+        }
+        let keep_open = if method == "GET" {
+            answer(shared, &mut stream, wire, &path, &headers, fault)
+        } else {
+            write_head(&mut stream, 405, &[], Some(0)).is_ok()
+        };
+        if !keep_open || client_closes {
+            return;
+        }
+    }
+}
+
+/// Answers a GET. Returns whether the connection stays open.
+fn answer(
+    shared: &Shared,
+    stream: &mut (impl Read + Write),
+    wire: &Mutex<Option<Duration>>,
+    path: &str,
+    request: &[(String, String)],
+    fault: Option<Fault>,
+) -> bool {
+    let mut extra = Vec::new();
+    let mut ignore_range = false;
+    match &fault {
+        Some(Fault::EndlessTrailers {
+            status: Some(status),
+            every,
+        }) => {
+            // The connection is closed after the answer, and says so.
+            let mut headers = vec![
+                ("Transfer-Encoding".to_string(), "chunked".to_string()),
+                ("Connection".to_string(), "close".to_string()),
+            ];
+            if (300..400).contains(status) {
+                headers.push(("Location".to_string(), "/moved".to_string()));
+            }
+            let written = write_head(stream, *status, &headers, None)
+                .and_then(|()| write_chunk(stream, b"not the object"))
+                .and_then(|()| endless_trailers(stream, *every));
+            let _ = written;
+            return false;
+        }
+        Some(Fault::TricklePage { status, every }) => {
+            let page = [b'p'; 1000];
+            let close = [("Connection".to_string(), "close".to_string())];
+            let _ = write_head(stream, *status, &close, Some(page.len() as u64))
+                .and_then(|()| write_trickle(stream, &page, *every));
+            return false;
+        }
+        Some(Fault::TrickleWire(every)) => {
+            *wire.lock().unwrap_or_else(PoisonError::into_inner) = Some(*every);
+        }
+        Some(Fault::Status(status)) => return write_head(stream, *status, &[], Some(0)).is_ok(),
+        Some(Fault::Delay(delay)) => thread::sleep(*delay),
+        Some(Fault::Hold(count)) => {
+            if !shared.hold(*count) {
+                return false;
+            }
+        }
+        Some(Fault::Stall) => {
+            read_until_closed(stream);
+            return false;
+        }
+        Some(Fault::Drop | Fault::Reset) => return false,
+        Some(Fault::IgnoreRange) => ignore_range = true,
+        Some(Fault::Redirect(status, location)) => {
+            let headers = [("Location".to_string(), location.clone())];
+            return write_head(stream, *status, &headers, Some(0)).is_ok();
+        }
+        Some(Fault::Header(name, value)) => extra.push((name.clone(), value.clone())),
+        Some(Fault::Headers(headers)) => extra.extend(headers.iter().cloned()),
+        Some(Fault::Close | Fault::Unframed(_)) => {
+            extra.push(("Connection".to_string(), "close".to_string()));
+        }
+        Some(Fault::Chunked(_) | Fault::Endless | Fault::TrickleFraming(_)) => {
+            extra.push(("Transfer-Encoding".to_string(), "chunked".to_string()));
+        }
+        Some(Fault::EndlessTrailers { .. }) => {
+            extra.push(("Transfer-Encoding".to_string(), "chunked".to_string()));
+            extra.push(("Connection".to_string(), "close".to_string()));
+        }
+        _ => {}
+    }
+    let Some(object) = shared.object(path) else {
+        return write_head(stream, 404, &extra, Some(0)).is_ok();
+    };
+    let length = object.len() as u64;
+    let range = header(request, "range").and_then(parse_range);
+    let (status, body) = match range {
+        Some((first, last)) if !ignore_range => {
+            let last = last.map_or(length.saturating_sub(1), |last| last.min(length - 1));
+            if first >= length || last < first {
+                extra.push(("Content-Range".to_string(), format!("bytes */{length}")));
+                return write_head(stream, 416, &extra, Some(0)).is_ok();
+            }
+            extra.push((
+                "Content-Range".to_string(),
+                format!("bytes {first}-{last}/{length}"),
+            ));
+            (206, &object[first as usize..=last as usize])
+        }
+        _ => (200, &object[..]),
+    };
+    let content_length = match &fault {
+        Some(
+            Fault::Chunked(_)
+            | Fault::Endless
+            | Fault::Unframed(_)
+            | Fault::EndlessTrailers { .. }
+            | Fault::TrickleFraming(_),
+        ) => None,
+        Some(Fault::ContentLength(announced)) => Some(*announced),
+        _ => Some(body.len() as u64),
+    };
+    let head = match &fault {
+        Some(Fault::TrickleHeaders(every)) => {
+            write_trickle(stream, &head_text(status, &extra, content_length), *every)
+        }
+        _ => write_head(stream, status, &extra, content_length),
+    };
+    if head.is_err() {
+        return false;
+    }
+    let cut = |bytes: usize| &body[..bytes.min(body.len())];
+    let written = match &fault {
+        Some(Fault::TrickleBody(every)) => write_trickle(stream, body, *every),
+        Some(Fault::StallBody(bytes) | Fault::Truncate(bytes)) => stream.write_all(cut(*bytes)),
+        Some(Fault::Unframed(bytes)) => stream.write_all(cut(bytes.unwrap_or(body.len()))),
+        Some(Fault::Chunked(bytes)) => write_chunk(stream, cut(bytes.unwrap_or(body.len())))
+            .and_then(|()| stream.write_all(b"0\r\n\r\n")),
+        Some(Fault::EndlessTrailers { every, .. }) => {
+            write_chunk(stream, body).and_then(|()| endless_trailers(stream, *every))
+        }
+        Some(Fault::TrickleFraming(every)) => {
+            let size = format!("{:x};ext={}\r\n", body.len(), "e".repeat(1000));
+            write_trickle(stream, size.as_bytes(), *every)
+                .and_then(|()| stream.write_all(body))
+                .and_then(|()| stream.write_all(b"\r\n0\r\n\r\n"))
+        }
+        Some(Fault::Endless) => {
+            let zeros = [0; 16 << 10];
+            let mut written = write_chunk(stream, body);
+            while written.is_ok() {
+                written = write_chunk(stream, &zeros);
+            }
+            written
+        }
+        Some(Fault::ContentLength(announced)) => {
+            let announced = usize::try_from(*announced).unwrap_or(usize::MAX);
+            let mut written = stream.write_all(cut(announced));
+            let mut left = announced.saturating_sub(body.len());
+            let zeros = [0; 16 << 10];
+            while written.is_ok() && left > 0 {
+                let block = left.min(zeros.len());
+                written = stream.write_all(&zeros[..block]);
+                left -= block;
+            }
+            written
+        }
+        _ => stream.write_all(body),
+    };
+    let written = written.and_then(|()| stream.flush());
+    *wire.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    if written.is_err() {
+        return false;
+    }
+    match fault {
+        Some(Fault::StallBody(_)) => {
+            read_until_closed(stream);
+            false
+        }
+        Some(
+            Fault::Truncate(_)
+            | Fault::Close
+            | Fault::Unframed(_)
+            | Fault::Endless
+            | Fault::EndlessTrailers { .. },
+        ) => false,
+        _ => true,
+    }
+}
+
+/// Answers a CONNECT: opens the connection to `target` and copies bytes both
+/// ways until either side closes. [`Fault::Stall`] never answers it, and
+/// [`Fault::Status`] refuses it.
+fn tunnel(shared: &Shared, index: usize, client: &TcpStream, target: &str, fault: Option<Fault>) {
+    let Ok(mut client) = client.try_clone() else {
+        return;
+    };
+    match fault {
+        Some(Fault::Stall) => return read_until_closed(&mut client),
+        Some(Fault::Status(status)) => {
+            let _ = write_head(&mut client, status, &[], Some(0));
+            return;
+        }
+        _ => {}
+    }
+    let Ok(upstream) = TcpStream::connect(target) else {
+        let _ = write_head(&mut client, 502, &[], Some(0));
+        return;
+    };
+    if let Ok(clone) = upstream.try_clone() {
+        shared.lock().sockets.entry(index).or_default().push(clone);
+    }
+    if client
+        .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+        .is_err()
+    {
+        return;
+    }
+    let (Ok(mut from_client), Ok(mut to_client), Ok(mut from_upstream), mut to_upstream) = (
+        client.try_clone(),
+        client.try_clone(),
+        upstream.try_clone(),
+        upstream,
+    ) else {
+        return;
+    };
+    let downstream = thread::spawn(move || {
+        let _ = io::copy(&mut from_upstream, &mut to_client);
+        let _ = to_client.shutdown(Shutdown::Both);
+        let _ = from_upstream.shutdown(Shutdown::Both);
+    });
+    let _ = io::copy(&mut from_client, &mut to_upstream);
+    let _ = to_upstream.shutdown(Shutdown::Both);
+    let _ = from_client.shutdown(Shutdown::Both);
+    let _ = downstream.join();
+}
+
+/// `bytes=first-last` or `bytes=first-`.
+fn parse_range(value: &str) -> Option<(u64, Option<u64>)> {
+    let (first, last) = value.trim().strip_prefix("bytes=")?.split_once('-')?;
+    let first = first.trim().parse().ok()?;
+    let last = match last.trim() {
+        "" => None,
+        digits => Some(digits.parse().ok()?),
+    };
+    Some((first, last))
+}
+
+/// The status line and headers of an answer, with `Content-Length` when
+/// it is given.
+fn head_text(status: u16, headers: &[(String, String)], content_length: Option<u64>) -> Vec<u8> {
+    let reason = match status {
+        200 => "OK",
+        206 => "Partial Content",
+        301 => "Moved Permanently",
+        302 => "Found",
+        307 => "Temporary Redirect",
+        404 => "Not Found",
+        407 => "Proxy Authentication Required",
+        416 => "Range Not Satisfiable",
+        429 => "Too Many Requests",
+        503 => "Service Unavailable",
+        _ => "Status",
+    };
+    let mut head = format!("HTTP/1.1 {status} {reason}\r\n");
+    if let Some(length) = content_length {
+        head.push_str(&format!("Content-Length: {length}\r\n"));
+    }
+    for (name, value) in headers {
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    head.push_str("\r\n");
+    head.into_bytes()
+}
+
+fn write_head(
+    stream: &mut impl Write,
+    status: u16,
+    headers: &[(String, String)],
+    content_length: Option<u64>,
+) -> io::Result<()> {
+    stream.write_all(&head_text(status, headers, content_length))?;
+    stream.flush()
+}
+
+/// Writes `bytes` one at a time, one every `every`.
+fn write_trickle(stream: &mut impl Write, bytes: &[u8], every: Duration) -> io::Result<()> {
+    for byte in bytes {
+        stream.write_all(&[*byte])?;
+        stream.flush()?;
+        thread::sleep(every);
+    }
+    Ok(())
+}
+
+/// Ends a chunked body with its last chunk, then sends trailer lines of 100
+/// bytes, one every `every`, until the client closes the connection.
+fn endless_trailers(stream: &mut impl Write, every: Duration) -> io::Result<()> {
+    stream.write_all(b"0\r\n")?;
+    let line = format!("x-trailer: {}\r\n", "t".repeat(87));
+    loop {
+        stream.write_all(line.as_bytes())?;
+        stream.flush()?;
+        if !every.is_zero() {
+            thread::sleep(every);
+        }
+    }
+}
+
+/// Writes one chunk of a chunked body; an empty one is skipped, since it
+/// would end the body.
+fn write_chunk(stream: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
+    if bytes.is_empty() {
+        return Ok(());
+    }
+    stream.write_all(format!("{:x}\r\n", bytes.len()).as_bytes())?;
+    stream.write_all(bytes)?;
+    stream.write_all(b"\r\n")
+}
+
+/// Reads a line ending in CRLF, a byte at a time so that nothing after it is
+/// taken from the socket. `None` at the end of the connection.
+fn read_line(stream: &mut impl Read) -> Option<String> {
+    let mut line = Vec::new();
+    let mut byte = [0];
+    loop {
+        match stream.read(&mut byte) {
+            Ok(0) => return None,
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        }
+        if byte[0] == b'\n' {
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+            return String::from_utf8(line).ok();
+        }
+        line.push(byte[0]);
+        if line.len() > MAX_LINE {
+            return None;
+        }
+    }
+}
+
+fn read_headers(stream: &mut impl Read) -> Option<Vec<(String, String)>> {
+    let mut headers = Vec::new();
+    loop {
+        let line = read_line(stream)?;
+        if line.is_empty() {
+            return Some(headers);
+        }
+        let (name, value) = line.split_once(':')?;
+        headers.push((name.trim().to_string(), value.trim().to_string()));
+    }
+}
+
+fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    headers
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.as_str())
+}
+
+/// Reads until the other side closes the connection or the server stops.
+fn read_until_closed(stream: &mut impl Read) {
+    let mut buf = [0; 1024];
+    while matches!(stream.read(&mut buf), Ok(n) if n > 0) {}
+}
+
+fn tls_config(certificate: &[u8]) -> rustls::ServerConfig {
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+    let certificates = CertificateDer::pem_slice_iter(certificate)
+        .collect::<Result<Vec<_>, _>>()
+        .expect("the test server's certificate");
+    let key = PrivateKeyDer::from_pem_slice(SERVER_KEY).expect("the test server's key");
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("TLS versions")
+        .with_no_client_auth()
+        .with_single_cert(certificates, key)
+        .expect("the test server's identity")
+}
