@@ -550,7 +550,15 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   4096, EPT `srs` with both); a single code of the table gives its WKT
   (DM-40).
 - **DM-39.** Sources of one catalog with different CRS produce a warning, as
-  in lasR, and the CRS of the first source is used.
+  in lasR, and the CRS of the first source is used. Two CRS read as WKT are
+  the same when their texts are; two CRS known by GeoTIFF keys or codes when
+  their codes, kind and unit (DM-36) are, or, for user-defined keys, when the
+  contents of the key records are; a WKT and keys never are, even of one
+  code, as in lasR, which compares the code and the text of the WKT; and a
+  source without CRS differs from one that has one. The warning is one for
+  the catalog: it names the first source, the first that differs, and counts
+  those that differ. A CRS that a VPC does not declare is compared once its
+  file was opened (IO-47).
 - **DM-40.** The CRS module embeds a table of EPSG codes and their WKT, the
   `crs-definitions` crate (D19): 6,184 codes from 2000 to 32766. A code with
   a non-empty entry in the table gives its WKT and its kind, the root of
@@ -1148,10 +1156,18 @@ proxy; and URLs with their query string at the trace level of its logs
   `.vpc` file. Mixing these kinds is an error, as in lasR. Catalog order is
   the order given; the files of a directory are taken in byte order of their
   names (lasR takes the order of the operating system, V19); a VPC keeps the
-  order of its features.
+  order of its features. What an input is follows from the extension of its
+  name, in any case (V103); a `.lax` file is passed over, as in lasR, and any
+  other file is an error. The kinds are checked before any header is read. A
+  file given twice is read twice, as in lasR, with a warning. Inputs that
+  hold no file, or none with points, are an error, as in lasR.
 - **IO-44.** A source with zero points is left out of the catalog with a
-  warning, as in lasR. A source that cannot be read fails the run before any
-  point is read, and the message names it.
+  warning, as in lasR; so is a feature of a VPC whose `pc:count` is 0, which
+  lasR keeps (V100, OQ-52). A source that cannot be read fails the run before
+  any point is read, and the message names it; so does one with points whose
+  header declares horizontal bounds that are not finite or have a minimum
+  above their maximum (V104, OQ-51). The file of a VPC is found unreadable
+  when it is opened (IO-47).
 - **IO-45.** Headers of the sources are read in parallel through the I/O
   scheduler, with the requests of IO-33.
 - **IO-46.** A `.vpc` file (virtual point cloud, a STAC item collection) is
@@ -1160,13 +1176,40 @@ proxy; and URLs with their query string at the trace level of its logs
   accepted and a malformed `datetime` is ignored. Version 1.0.0 and 2.0.0 of
   the pointcloud extension are both read: lasR's `write_vpc` declares the
   second since v0.23 (lasR issue 336). `pc:count` is read as an unsigned
-  64-bit number, as lasR reads it since v0.23 (a 32-bit integer before).
+  64-bit number, as lasR reads it since v0.23 (a 32-bit integer before); a
+  whole number written as `113.0` is read too, a negative or a fractional one
+  is an error.
+  - A property that is absent or `null` is not supplied; one that is there
+    with a value of another type is an error, which gives the number of the
+    feature and quotes nothing of the file, whose hrefs may be signed (IO-4).
+  - The file is the `href` of the asset named `data`, else of the first asset
+    by name whose roles hold `data`, else of the only asset (V101), resolved
+    as IO-41 says. An `ept.json` is refused there.
+  - The bounds are `proj:bbox`, of 4 or 6 numbers; the `bbox` of the feature,
+    in WGS 84, is not used.
+  - The CRS is `proj:wkt2` when it holds more than whitespace before its
+    first NUL, whatever `proj:epsg` says and even when it cannot be parsed,
+    as in lasR and as DM-35 keeps a WKT record; else `proj:epsg`, when it is
+    neither 0 nor 32767; else it is not supplied. A `proj:epsg` that is
+    neither the code of the WKT, nor that of its horizontal part, nor a
+    compound code of that part, or for a WKT without code a code of another
+    kind, gives a warning. `proj:projjson` and `proj:code` are not read: when
+    they alone are there, a warning says so and the CRS is the file's
+    (OQ-50).
+  - What a VPC costs in memory is bounded by its size (EN-42): what is not
+    read is never stored, a `proj:wkt2` longer than the 65,535 bytes of a LAS
+    record is refused, and features that declare one CRS share it.
 - **IO-47.** For every source the catalog records: location, kind, bounds,
   point count as a 64-bit number, schema, scale and offset, CRS, and which
   spatial index is available (none, LAX, COPC, EPT). Fields a VPC does not
   supply, including the vertical bounds when absent, are filled when the
   source is first opened; a stage that needs them at plan time makes the
-  planner open the headers first.
+  planner open the headers first. Without `proj:bbox` or `pc:count` a source
+  cannot be planned, so its file is opened when the catalog is built (lasR
+  does so for `proj:bbox`). What the VPC supplies stands once the file is
+  opened, but for the index, which is what is found; a warning says when the
+  point count or the horizontal code of the file is another. A `.lax` file
+  counts as an index when it is a regular file that starts as one does.
 
 ### 5.9 Partial reads of plain files
 
@@ -2230,6 +2273,11 @@ v0.23 did not change how lasR reads EPT tiles.
 | V70 | A version other than 1.0 to 1.5 is read with a warning ("unknown version 2.0 (allowed 1.0-1.5)"): a file marked 2.0 with a header of 227 bytes gives all its points; a file marked 1.6 is read as LAS 1.5, and a header of 375 bytes is then refused ("header_size should at least be 393") | Refused, with a message that names the version (IO-22, D37) | No such version of LAS exists, and LAS 1.5 is refused (D14) |
 | V71 | Extra-bytes descriptors in an extended record replace those of the variable-length records (`init_attributes` in `lasreader_las.cpp`, lines 1401 to 1404 at the reference): with a descriptor in each, lasR shows the attribute of the extended record (`defects.rs`, `ordinary_descriptors_come_before_extended_ones`); with two extended records of a descriptor each, `p` then `q`, and none in a variable-length record, lasR shows `q` alone, read from the bytes of `p` (`several_extended_records_are_read_one_after_the_other`) | Those of the variable-length records; those of the extended records, read one after the other as those of variable-length records are, only when no variable-length record holds a whole descriptor (DM-3, D38) | The extended records of a file are not listed when it is opened only to look for descriptors that the variable-length records already give |
 | V72 | Every typed extra-bytes attribute that the point records do not hold whole is kept in the schema and reads as 0 (`LASio.cpp`, `populate_header`, lasR issue 117): a file whose descriptors declare thousands of them gives a point thousands of attributes (read in lasR's code; the file of 13,640 is made in `crates/lasr-io/tests/las/hostile.rs`, `many_descriptors_the_records_do_not_hold`) | At most 16 read as 0, the others dropped with one warning that counts them (IO-24, D39) | What a read allocates stays bounded by what the file holds |
+| V100 | A feature of a VPC whose `pc:count` is 0 stays in the catalog: its box counts in the box of the catalog, and its points are read when the file has some (run in the reference image on `edges/tiles.vpc` with the count of one tile, then of both, set to 0: 234 points each time, as without the change) | Left out with a warning, as a file of zero points is (IO-44) | One rule for every source; OQ-52 asks whether the file should be opened first |
+| V101 | A VPC is refused when its `stac_version` is not `1.0.0`, when `pc:count` is absent or when `pc:count`, `proj:wkt2` or `proj:epsg` is `null` ("type must be number, but is null"); a `pc:count` of -1 is read as 2^64 - 1; the file of a feature is its first asset by name, an overview named `a_overview` before `data`, which it then opens (run in the reference image on variants of `edges/tiles.vpc`) | STAC 1.x is read, `null` is an absent value, a missing `pc:count` is read from the header of the file, a negative one is an error, and the asset is the one named `data` or with that role (IO-46, IO-47) | STAC writes `null` for a CRS without code, and names the data asset |
+| V102 | A `proj:wkt2` of whitespace is the CRS, without code, also beside a `proj:epsg`; without `proj:bbox` the CRS of a feature is that of its file, whatever the VPC declares; a `proj:epsg` that says otherwise than the WKT is passed over silently (`read_vpc`; the first and the last run in the reference image) | A blank `proj:wkt2` gives way to `proj:epsg`; the CRS a VPC declares stands; a warning says when the two forms disagree (IO-46, DM-35) | A blank text declares nothing (D30); a source of a VPC has the CRS the VPC declares |
+| V103 | Extensions are read in lower or upper case only: `x.Las` is an unknown file type, and is passed over in a directory, as is a link to a file that does not exist; `x.VPC` is unknown (`FileCollection::parse_path`; run in the reference image but for the last) | Extensions are read in any case, and a link to nothing is a source that cannot be read (IO-43, IO-44) | No file of a directory is left out silently |
+| V104 | A file whose header has a minimum above its maximum gives a warning ("invalid bounding box") and 0 points; one whose X minimum is not a number gives all its points and an area of 0 (run in the reference image on copies of `edges/tiles/west.las`) | An error that names the file (IO-44) | No chunk can be made of such bounds, and no point is lost silently; OQ-51 asks for more |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -2285,6 +2333,9 @@ they stay cheap:
 | OQ-34 | A point record length shorter than the point format needs. LASlib warns ("point size 27 too small by 1 bytes for point type 1. assuming point_size of 28") and reads records of the size of the format: every point after the first is read from the wrong bytes, and a file of format 1 whose records are 20 bytes long fails after 71 of its 100 points ("end-of-file"), both run in the reference image. Options: (a) as lasR; (b) as built in P1-2: an error that names the length and the format. Recommendation: (b). Answered on 2026-12-22 (D36): neither: when the size of the point data is the count times the format's length, only the field is wrong (lasR then reads every point right) and the records are read at that length; otherwise an error. With V69 | Answered |
 | OQ-35 | LAS versions other than 1.0 to 1.5. LASlib warns ("unknown version 1.6 (allowed 1.0-1.5)") and reads: a file marked 1.6 as LAS 1.5, so that a header of 375 bytes is refused ("header_size should at least be 393") and one of 393 read; a file marked 2.0 with a header of 227 bytes as LAS 1.0 to 1.2, all its points read. Options: (a) as LASlib; (b) as built in P1-2: refused as LAS 1.5 is (IO-22), with a message that names the version, and so is a major version other than 1. Recommendation: (b): no such version exists, and D14 refuses 1.5. Answered on 2026-12-22 (D37): (b), with V70 | Answered |
 | OQ-36 | Extra-bytes attributes named as an alias of appendix A. D34 reserves the canonical names of DM-2, compared exactly, so an extra-bytes attribute may be named `z`, `intensity`, `class`, `Red`, `nir` or `x`, and is read under that name. lasR reads it too, but in conditions and metrics the alias wins: an extra byte `z` of 7 gives a `z_max` of 119.709, which is Z. Its `add_attribute` refuses such names as reserved words, and `flags` and `ScanAngleRank` break or hide in its callback (run in the reference image by the reviewer of P1-2). With DM-5, which accepts the aliases in conditions and metrics, such an attribute cannot be reached there; stage parameters, which take the exact name, reach it. Options: (a) reserve the aliases too, as D34 reserves the canonical names: the attribute is carried as opaque bytes under `extrabytes_<k>`, kept but unreadable; (b) as lasR: the attribute is read and reachable by its exact name in stage parameters only, an alias in a condition or a metric naming the canonical attribute, with one warning per run and attribute when a schema holds an attribute named as an alias; (c) as (a), but carried as a typed attribute under `extrabytes_<k>`, so that its values stay reachable under that name. Recommendation: (c): no alias becomes ambiguous, and the values stay readable; the warning of D34 says where they went | Phase 2a (P2a-2, which builds the aliases) |
+| OQ-50 | The CRS of a VPC, which may be written in four forms. lasR reads `proj:wkt2`, else `proj:epsg`, and takes a WKT it cannot read for the CRS although a code stands beside it. `proj:code` (`"EPSG:3005"`) is the form that version 2 of the projection extension puts in the place of `proj:epsg`, and `proj:projjson` the one that holds PROJ's JSON; lasR reads neither, and the CRS is then empty. Options: (a) as built in P1-9: `proj:wkt2` first, a warning when `proj:epsg` contradicts it or when it cannot be read; the other two are not read, a warning says so, and the CRS is that of the file once opened; (b) as (a), and `proj:code` is read as `proj:epsg` when its authority is EPSG; (c) as (b), and `proj:projjson` gives the EPSG code of its `id`, else a CRS that no form of `lasr-core` can hold yet; and for a WKT that cannot be read beside a code of the EPSG table: (d) the code is the CRS, with the warning. Recommendation: (b): the code is as sure as `proj:epsg`, while (c) needs a CRS form of its own and (d) replaces what was declared, against DM-35 | Phase 2a |
+| OQ-51 | A file with points whose header declares bounds that are not finite or are inside out. lasR reads 0 points of the first and warns, or all of them with an area of 0 (V104). Options: (a) as built in P1-9: the file fails the run before any point is read; (b) as lasR; (c) the bounds are computed from the points when the catalog is built, with a warning, at the cost of reading the file once more. Recommendation: (a), and (c) if such files are met: DM-24 already keeps the points outside bounds that are merely stale | Phase 2a (P2a-3, which makes the chunks) |
+| OQ-52 | A feature of a VPC whose `pc:count` is 0. IO-44 leaves a source of zero points out, "as in lasR", but lasR does so for files only (V100). A count of 0 in a VPC is a claim of its writer, which may be stale or stand for "unknown". Options: (a) as built in P1-9: left out with a warning; (b) as lasR: kept; (c) its file is opened when the catalog is built, as when `pc:count` is absent, and left out only when the header counts 0 too. Recommendation: (c): it costs one header for a rare case, and no point is lost to a wrong count | Phase 2a |
 
 ## 15. References
 
@@ -2756,3 +2807,20 @@ against their golden files. The changes:
   V68 says what lasR does with a scale or offset that is not finite; OQ-36
   asks about extra-bytes attributes named as the aliases of appendix A.
   The owner kept D36 on 2026-12-22, knowing that the size is not a proof.
+
+The first half of work package P1-9 (2026-12-22) builds the catalog of local
+files, directories and VPC files in `lasr-io` (`lasr_io::catalog`):
+
+- IO-43 says how the kind of an input is told, that `.lax` files are passed
+  over and that a file given twice is read twice with a warning; IO-44 that
+  bounds that are none are an error, and that it holds for a VPC too, where
+  lasR does otherwise (V100, V103, V104).
+- IO-46 says which asset of a feature is its file, which form of the CRS
+  counts and when a warning says that two forms disagree, what a value that
+  is absent, `null` or of another type becomes, and how the memory a VPC
+  costs is bounded (V101, V102). IO-47 says which files are opened when the
+  catalog is built, and that what a VPC supplies stands, but for the index.
+- DM-39 defines when two CRS are the same.
+- What lasR does was run in the reference image on variants of
+  `edges/tiles.vpc` and `edges/tiles/west.las`. OQ-50 to OQ-52 ask about the
+  forms of a CRS in a VPC, bounds that are none, and a count of 0 in a VPC.
