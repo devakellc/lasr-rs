@@ -1,0 +1,55 @@
+{
+  "catalog": {
+    "bounds": [
+      700.0,
+      1400.0,
+      90.04,
+      770.0,
+      1470.0,
+      109.94
+    ],
+    "crs": {
+      "horizontal_epsg": null,
+      "linear_unit": null,
+      "vertical_epsg": null,
+      "wkt": ""
+    },
+    "point_count": 161,
+    "sources": 1
+  },
+  "sources": [
+    {
+      "bounds": [
+        700.0,
+        1400.0,
+        90.04,
+        770.0,
+        1470.0,
+        109.94
+      ],
+      "crs": {
+        "horizontal_epsg": null,
+        "linear_unit": null,
+        "vertical_epsg": null,
+        "wkt": ""
+      },
+      "index": "none",
+      "kind": "las",
+      "location": "synthetic/edges/cell_lines.las",
+      "offset": [
+        700.5,
+        1400.5,
+        0.0
+      ],
+      "point_count": 161,
+      "point_format": 1,
+      "records": [],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "version": "1.2"
+    }
+  ]
+}

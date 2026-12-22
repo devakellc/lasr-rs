@@ -12,7 +12,9 @@
 # numbers of returns above 7, written as 6 or 7 by lasR
 # [all_types.las#attribute:ReturnNumber,
 # all_types.las#attribute:NumberOfReturns]; V15: PointSourceID above 32767,
-# which lasR clamps [all_types.las#attribute:PointSourceID]
+# which lasR clamps [all_types.las#attribute:PointSourceID]; V95: bit 4 of the
+# global encoding, which lasR leaves out of a file of formats 6 to 8 without a
+# CRS [all_types.las#header:global_encoding]
 pipeline <- reader() + write_las(out("all_types.las"))
 on <- fixture("synthetic", "extrabytes", "all_types.las")
 with <- list(ncores = sequential())

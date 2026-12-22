@@ -11,13 +11,29 @@
 #[allow(unsafe_code)]
 mod platform;
 
+pub mod info;
+mod printable;
+
 // Declared now so that the graph of AR-1 exists from the start; the code that
-// uses them comes with later work packages.
+// uses it comes with later work packages.
 use lasr_algo as _;
-use lasr_core as _;
+
+pub use info::Info;
+pub use printable::printable;
+
+// What a program on top of this crate needs to open sources: AR-1 lets
+// lasr-cli depend on this crate alone.
+pub use lasr_io::{ByteSources, Environment, HttpSettings, Location};
 
 /// Version of lasr-rs. Every crate of the workspace has the same version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The version of lasR whose JSON and behaviour lasr-rs follows (CL-3): the
+/// tag of the reference (plan 2.2, D22).
+pub const LASR_VERSION: &str = "v0.23";
+
+/// The commit of [`LASR_VERSION`].
+pub const LASR_COMMIT: &str = "c16f7aa913fdcdad23e0966850693570d5aaff7d";
 
 /// Whether network access, the Cargo feature `remote`, is compiled in.
 pub const REMOTE: bool = lasr_io::REMOTE;

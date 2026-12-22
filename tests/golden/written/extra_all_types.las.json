@@ -1,0 +1,778 @@
+{
+  "sha256": "b57843b16f8b0883992f5c8880f81187db8c2f78dbb36e91c2c8b314518aa460",
+  "laszip": {
+    "header": {
+      "version": "1.4",
+      "file_source_id": 0,
+      "global_encoding": 17,
+      "guid": "7273616c722d00736669787475726573",
+      "system_identifier": "",
+      "generating_software": "lasr-rs 0.0.0",
+      "creation_day": 345,
+      "creation_year": 2026,
+      "header_size": 375,
+      "offset_to_point_data": 5229,
+      "number_of_vlrs": 1,
+      "point_format_byte": 6,
+      "point_format": 6,
+      "compressed": false,
+      "point_record_length": 136,
+      "legacy_point_count": 0,
+      "legacy_points_by_return": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "offset": [
+        400010.0,
+        3000010.0,
+        100.0
+      ],
+      "bounds": [
+        400000.18,
+        3000000.1,
+        95.085,
+        400019.6,
+        3000019.96,
+        119.443
+      ],
+      "start_of_waveform_data": 0,
+      "start_of_first_evlr": 0,
+      "number_of_evlrs": 0,
+      "point_count": 100,
+      "points_by_return": [
+        25,
+        17,
+        6,
+        16,
+        8,
+        5,
+        3,
+        4,
+        4,
+        5,
+        2,
+        2,
+        1,
+        1,
+        1
+      ]
+    },
+    "records": [
+      {
+        "kind": "vlr",
+        "user_id": "LASF_Spec",
+        "record_id": 4,
+        "description": "Extra Bytes",
+        "length": 4800,
+        "sha256": "a4bf9700fcb5087118bcebf3ccef74afae6d7272aeb690123c849cc90496608f"
+      }
+    ],
+    "points": {
+      "count": 100,
+      "extra_bytes_per_record": 106,
+      "bounds": [
+        400000.18,
+        3000000.1,
+        95.085,
+        400019.6,
+        3000019.96,
+        119.443
+      ],
+      "attributes": {
+        "Classification": {
+          "sum": 12616,
+          "min": 0,
+          "max": 255,
+          "sha256": "42ac8e79c3785822175aceb46fbfc71e39efb14607b7bcf6011054e901a6df75",
+          "sha256_sorted": "5d9fc245a6c0ae7974298d60e2edf9e345f8628d1eed8df3495e9bd5b90e6ba1"
+        },
+        "EdgeOfFlightline": {
+          "sum": 44,
+          "min": 0,
+          "max": 1,
+          "sha256": "f8eaaa23b81bd55c1f2f3413753bee16aed91a281c25f6a5d6c1a4d8019779f9",
+          "sha256_sorted": "47dd4fc9b860457bce5d6eacc35cc443aaeb869fe737b3295adcd0f99e17f551"
+        },
+        "Intensity": {
+          "sum": 3484310,
+          "min": 0,
+          "max": 65535,
+          "sha256": "3708be0c3476e3bf9d9f433bb906af2e628db10ae6a9bf4719f1f2d7e32bb421",
+          "sha256_sorted": "5f7eec346739ad85714e03ea9ae2478ced22c9cf176319b34b5a05d36b04c199"
+        },
+        "Keypoint": {
+          "sum": 47,
+          "min": 0,
+          "max": 1,
+          "sha256": "663915aa2a2fd89824357e44cb7d90a2f526511a83c2385aea3b5a70312cc960",
+          "sha256_sorted": "9ab84bb9ff60bb001579ce5a4e0221fd254e293b5dcd31f7f5ee6cc46112f975"
+        },
+        "NumberOfReturns": {
+          "sum": 805,
+          "min": 1,
+          "max": 15,
+          "sha256": "bcdf92c7cee0c212919fb09de34a577615fe7c71ef037eb6677271fb13d30792",
+          "sha256_sorted": "f577f0d3a6aa26aee929637ec24de796d12cc56f59c3458e1b0567114488f137"
+        },
+        "Overlap": {
+          "sum": 51,
+          "min": 0,
+          "max": 1,
+          "sha256": "13b76c5e2ad37af38f682aac97b5764b5c36594819da70e374ead3833826a3a1",
+          "sha256_sorted": "c580b6ed3cd0ae0f4823d470b0dc23173f2c38426170967c8e5e6035adf7b98b"
+        },
+        "PointSourceID": {
+          "sum": 3068193,
+          "min": 0,
+          "max": 65535,
+          "sha256": "f35742bbb711aae1a9b3d608199ab6582770f06dfa70a9a8b29bddc4d58db2df",
+          "sha256_sorted": "d0c9625b428ca60c18c892f70a2d8dbd9a6df72ac54d5ca55e216aa487592870"
+        },
+        "ReturnNumber": {
+          "sum": 438,
+          "min": 1,
+          "max": 15,
+          "sha256": "62b816deccec8f7a6f912706d74720276615bae6ab3931c63e812f75075e2cf4",
+          "sha256_sorted": "a6743155b6ce64760a263f0bac197b7a316bf6b245d10c2e069a6b4bca47354c"
+        },
+        "ScanAngle": {
+          "sum": -29345,
+          "min": -15000,
+          "max": 15000,
+          "sha256": "13a5525a069eed9202601f9b84db73f4061f0350f235b8c6336c130908e855aa",
+          "sha256_sorted": "4274fde6787468f39dac98dd041ac3780d58ef842c45eaeaeab0d5b660d8354b"
+        },
+        "ScanDirectionFlag": {
+          "sum": 43,
+          "min": 0,
+          "max": 1,
+          "sha256": "e6fce04864de9e6c37d60bba623cda2d8607e1a04d54d15be32e01a760f302de",
+          "sha256_sorted": "8c5c699743ac95613cdb148b1b7c289a45170750f0991133777bc0ede7a08dba"
+        },
+        "ScannerChannel": {
+          "sum": 139,
+          "min": 0,
+          "max": 3,
+          "sha256": "3f258c0089666e8f13e68f8abb807085061e20fffc1f4e692e6d8738c3cf8f12",
+          "sha256_sorted": "02d60453737d612f4626f7fb2847b147522dd8079b1354a6521dbc908583f2e5"
+        },
+        "Synthetic": {
+          "sum": 52,
+          "min": 0,
+          "max": 1,
+          "sha256": "c099fd767f8288ced6225c1f649a80d1d8fafd3161cd889558df020cb07b36c0",
+          "sha256_sorted": "da10c1bbcb040fbd8d316bb6d1f75f28cc281d8a72ebffbb19d6c03a1d01a906"
+        },
+        "UserData": {
+          "sum": 14162,
+          "min": 0,
+          "max": 255,
+          "sha256": "3ee99ff868455b49fbf64956ac8afcb8b900e69b63f488dbb1b533da27ea707b",
+          "sha256_sorted": "6f49008505c2905ce2055b92d0f8dce16ab2dee0d29ec1ff5e11ea6d197dd14d"
+        },
+        "Withheld": {
+          "sum": 0,
+          "min": 0,
+          "max": 0,
+          "sha256": "67042dfda5683aead81b6055d19c4dba238341f9dd82f49c0e7cc0c19c5f10d1",
+          "sha256_sorted": "67042dfda5683aead81b6055d19c4dba238341f9dd82f49c0e7cc0c19c5f10d1"
+        },
+        "X": {
+          "sum": 3593,
+          "min": -982,
+          "max": 960,
+          "sha256": "6e0abf5dfebff6f280fbad860f8d45a5e38adaed2a8977782a692fd0346d095b",
+          "sha256_sorted": "0d28250a534c416c61a23c00d2148585c864dfcc090f7a885916c263e9e75a98"
+        },
+        "Y": {
+          "sum": -6103,
+          "min": -990,
+          "max": 996,
+          "sha256": "f3c5d24473c63d3833116dc19d7fea61aa296a2473e5a02f65c0c1a2e2aee81f",
+          "sha256_sorted": "e5fb1ed439a3b0924b07040b4d110f65a5cf9a25370d121d384a52bcb4d8b96b"
+        },
+        "Z": {
+          "sum": 756367,
+          "min": -4915,
+          "max": 19443,
+          "sha256": "25ed9c7011222fd171c7f4b1d7d0560a46120c032579f0ed6eaa15f7f3279980",
+          "sha256_sorted": "33f05cd30b245014dabc6a5df4a061a20ae83f4eba974ea7225ff5838469bbf2"
+        },
+        "gpstime": {
+          "sum": 30047833671.8545,
+          "min": 300008302.2631,
+          "max": 300992213.8217,
+          "sha256": "40279bf75333c8c9b2fb1f0c1b39c45f3b68a9050d1e3245b9fa472897a76d3b",
+          "sha256_sorted": "ad6c27005ca648dc94a76df60923c6716ae7fd6da6cc6d03706e52eb40f68ab8"
+        }
+      },
+      "extra_bytes_sha256": "2866d568135f72a522cc296e150487264e07589b5e838aab5ce647225328f78d",
+      "extra_bytes_sha256_sorted": "a9e685d3da03836c48d2b73844aa827ac0ae47c6e7ed86c4d6528ae78162e770",
+      "records_sha256": "a82c0fac649160ae23a41bd2186dff71c61296db691c5d2e94f174b46081db2b",
+      "records_sha256_sorted": "d962d9da65019cd2a47e6e88b261aa331122c13f9acb4f63ceb3be7a178f4722"
+    }
+  },
+  "lasinfo": {
+    "complaints": [
+      "WARNING: data type 24 of attribute 24 ('t24_deprecated_i16x3') is deprecated"
+    ]
+  },
+  "pdal": {
+    "count": 100,
+    "header": {
+      "bounds": [
+        400000.18,
+        3000000.1,
+        95.085,
+        400019.6,
+        3000019.96,
+        119.443
+      ],
+      "creation_day": 345,
+      "creation_year": 2026,
+      "file_source_id": 0,
+      "generating_software": "lasr-rs 0.0.0",
+      "global_encoding": 17,
+      "guid": "7273616C-722D-0073-6669-787475726573",
+      "header_size": 375,
+      "offset": [
+        400010,
+        3000010,
+        100
+      ],
+      "offset_to_point_data": 5229,
+      "point_format": 6,
+      "point_record_length": 136,
+      "scale": [
+        0.01,
+        0.01,
+        0.001
+      ],
+      "system_identifier": "",
+      "version": "1.4"
+    },
+    "bounds": [
+      400000.18,
+      3000000.1,
+      95.085,
+      400019.6,
+      3000019.96,
+      119.443
+    ],
+    "attributes": {
+      "Classification": {
+        "kind": "stored",
+        "sum": 12616,
+        "min": 0,
+        "max": 255,
+        "sha256": "42ac8e79c3785822175aceb46fbfc71e39efb14607b7bcf6011054e901a6df75",
+        "sha256_sorted": "5d9fc245a6c0ae7974298d60e2edf9e345f8628d1eed8df3495e9bd5b90e6ba1"
+      },
+      "EdgeOfFlightline": {
+        "kind": "stored",
+        "sum": 44,
+        "min": 0,
+        "max": 1,
+        "sha256": "f8eaaa23b81bd55c1f2f3413753bee16aed91a281c25f6a5d6c1a4d8019779f9",
+        "sha256_sorted": "47dd4fc9b860457bce5d6eacc35cc443aaeb869fe737b3295adcd0f99e17f551"
+      },
+      "Intensity": {
+        "kind": "stored",
+        "sum": 3484310,
+        "min": 0,
+        "max": 65535,
+        "sha256": "3708be0c3476e3bf9d9f433bb906af2e628db10ae6a9bf4719f1f2d7e32bb421",
+        "sha256_sorted": "5f7eec346739ad85714e03ea9ae2478ced22c9cf176319b34b5a05d36b04c199"
+      },
+      "Keypoint": {
+        "kind": "stored",
+        "sum": 47,
+        "min": 0,
+        "max": 1,
+        "sha256": "663915aa2a2fd89824357e44cb7d90a2f526511a83c2385aea3b5a70312cc960",
+        "sha256_sorted": "9ab84bb9ff60bb001579ce5a4e0221fd254e293b5dcd31f7f5ee6cc46112f975"
+      },
+      "NumberOfReturns": {
+        "kind": "stored",
+        "sum": 805,
+        "min": 1,
+        "max": 15,
+        "sha256": "bcdf92c7cee0c212919fb09de34a577615fe7c71ef037eb6677271fb13d30792",
+        "sha256_sorted": "f577f0d3a6aa26aee929637ec24de796d12cc56f59c3458e1b0567114488f137"
+      },
+      "Overlap": {
+        "kind": "stored",
+        "sum": 51,
+        "min": 0,
+        "max": 1,
+        "sha256": "13b76c5e2ad37af38f682aac97b5764b5c36594819da70e374ead3833826a3a1",
+        "sha256_sorted": "c580b6ed3cd0ae0f4823d470b0dc23173f2c38426170967c8e5e6035adf7b98b"
+      },
+      "PointSourceID": {
+        "kind": "stored",
+        "sum": 3068193,
+        "min": 0,
+        "max": 65535,
+        "sha256": "f35742bbb711aae1a9b3d608199ab6582770f06dfa70a9a8b29bddc4d58db2df",
+        "sha256_sorted": "d0c9625b428ca60c18c892f70a2d8dbd9a6df72ac54d5ca55e216aa487592870"
+      },
+      "ReturnNumber": {
+        "kind": "stored",
+        "sum": 438,
+        "min": 1,
+        "max": 15,
+        "sha256": "62b816deccec8f7a6f912706d74720276615bae6ab3931c63e812f75075e2cf4",
+        "sha256_sorted": "a6743155b6ce64760a263f0bac197b7a316bf6b245d10c2e069a6b4bca47354c"
+      },
+      "ScanAngle": {
+        "kind": "stored",
+        "sum": -29345,
+        "min": -15000,
+        "max": 15000,
+        "sha256": "13a5525a069eed9202601f9b84db73f4061f0350f235b8c6336c130908e855aa",
+        "sha256_sorted": "4274fde6787468f39dac98dd041ac3780d58ef842c45eaeaeab0d5b660d8354b"
+      },
+      "ScanDirectionFlag": {
+        "kind": "stored",
+        "sum": 43,
+        "min": 0,
+        "max": 1,
+        "sha256": "e6fce04864de9e6c37d60bba623cda2d8607e1a04d54d15be32e01a760f302de",
+        "sha256_sorted": "8c5c699743ac95613cdb148b1b7c289a45170750f0991133777bc0ede7a08dba"
+      },
+      "ScannerChannel": {
+        "kind": "stored",
+        "sum": 139,
+        "min": 0,
+        "max": 3,
+        "sha256": "3f258c0089666e8f13e68f8abb807085061e20fffc1f4e692e6d8738c3cf8f12",
+        "sha256_sorted": "02d60453737d612f4626f7fb2847b147522dd8079b1354a6521dbc908583f2e5"
+      },
+      "Synthetic": {
+        "kind": "stored",
+        "sum": 52,
+        "min": 0,
+        "max": 1,
+        "sha256": "c099fd767f8288ced6225c1f649a80d1d8fafd3161cd889558df020cb07b36c0",
+        "sha256_sorted": "da10c1bbcb040fbd8d316bb6d1f75f28cc281d8a72ebffbb19d6c03a1d01a906"
+      },
+      "UserData": {
+        "kind": "stored",
+        "sum": 14162,
+        "min": 0,
+        "max": 255,
+        "sha256": "3ee99ff868455b49fbf64956ac8afcb8b900e69b63f488dbb1b533da27ea707b",
+        "sha256_sorted": "6f49008505c2905ce2055b92d0f8dce16ab2dee0d29ec1ff5e11ea6d197dd14d"
+      },
+      "Withheld": {
+        "kind": "stored",
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "sha256": "67042dfda5683aead81b6055d19c4dba238341f9dd82f49c0e7cc0c19c5f10d1",
+        "sha256_sorted": "67042dfda5683aead81b6055d19c4dba238341f9dd82f49c0e7cc0c19c5f10d1"
+      },
+      "X": {
+        "kind": "stored",
+        "sum": 3593,
+        "min": -982,
+        "max": 960,
+        "sha256": "6e0abf5dfebff6f280fbad860f8d45a5e38adaed2a8977782a692fd0346d095b",
+        "sha256_sorted": "0d28250a534c416c61a23c00d2148585c864dfcc090f7a885916c263e9e75a98"
+      },
+      "Y": {
+        "kind": "stored",
+        "sum": -6103,
+        "min": -990,
+        "max": 996,
+        "sha256": "f3c5d24473c63d3833116dc19d7fea61aa296a2473e5a02f65c0c1a2e2aee81f",
+        "sha256_sorted": "e5fb1ed439a3b0924b07040b4d110f65a5cf9a25370d121d384a52bcb4d8b96b"
+      },
+      "Z": {
+        "kind": "stored",
+        "sum": 756367,
+        "min": -4915,
+        "max": 19443,
+        "sha256": "25ed9c7011222fd171c7f4b1d7d0560a46120c032579f0ed6eaa15f7f3279980",
+        "sha256_sorted": "33f05cd30b245014dabc6a5df4a061a20ae83f4eba974ea7225ff5838469bbf2"
+      },
+      "gpstime": {
+        "kind": "value",
+        "sum": 30047833671.8545,
+        "min": 300008302.2631,
+        "max": 300992213.8217,
+        "sha256": "40279bf75333c8c9b2fb1f0c1b39c45f3b68a9050d1e3245b9fa472897a76d3b",
+        "sha256_sorted": "ad6c27005ca648dc94a76df60923c6716ae7fd6da6cc6d03706e52eb40f68ab8"
+      },
+      "t10_raw": {
+        "kind": "value",
+        "sum": -22847825949302.465,
+        "min": -1000000000000000.0,
+        "max": 1000000000000000.0,
+        "sha256": "6a7349d3cbdf259c9c2dbf618a89e6ef3d3cf33872685d7f032b3923d5371e6e",
+        "sha256_sorted": "c5ea584e0c9542077d8368a8adbba24b4a1e37c837d079906cdc440badb6857e"
+      },
+      "t10_scaled": {
+        "kind": "value",
+        "sum": -444274269318.1556,
+        "min": -9999999999000.0,
+        "max": 10000000001000.0,
+        "sha256": "5e9d749c889a8fb70e897a49a12f185db74f8a379e04a7914c4651596ac0d553",
+        "sha256_sorted": "40fd0e69f89b7d014c9c664e8df930db7c971d014283487a1979201c4f4a18df"
+      },
+      "t1_raw": {
+        "kind": "stored",
+        "sum": 13367,
+        "min": 0,
+        "max": 255,
+        "sha256": "7aacd75bea7c9664d6eac3049f8460546fb30a1f5be9d8fa7e71f6f6f6da35d1",
+        "sha256_sorted": "7d6936fa2210fc44ebf658be70a4f9d5efb419e84ca5c6f0f89ea853c0b773b5"
+      },
+      "t1_scaled": {
+        "kind": "stored",
+        "sum": 11501,
+        "min": 0,
+        "max": 255,
+        "sha256": "f69aee48211db0df9d7aed5b2b0978fb6db2ca7781c538225a907d757aee5e0c",
+        "sha256_sorted": "d357e177398b7dde79debe66e13801b1fb670783035831b8a8c38c78856db147"
+      },
+      "t2_raw": {
+        "kind": "stored",
+        "sum": -660,
+        "min": -128,
+        "max": 127,
+        "sha256": "701416ced15e0317389579e55ebb5694298f4eb8632fbb402e53b7ff7ec58ff7",
+        "sha256_sorted": "918bdc743ba260fd8830bb3f9079919823b3366d08efb45c1f0b772574f6e4a0"
+      },
+      "t2_scaled": {
+        "kind": "stored",
+        "sum": 1158,
+        "min": -128,
+        "max": 127,
+        "sha256": "8115cd632206b0f3a8ebc1d6ea7928dd9beea48d65e55544480d03af5fc0228b",
+        "sha256_sorted": "34ead3666897d72e9d825b210ee26a705e401d77b42979fb07dc3379af8a16d5"
+      },
+      "t3_raw": {
+        "kind": "stored",
+        "sum": 3265432,
+        "min": 0,
+        "max": 65535,
+        "sha256": "d89dfe7c0e0d5b35f612fdca1fc46c198c4f24e8f46fa5356e1e769af6c5c862",
+        "sha256_sorted": "0111015f491db6eaeeb9fb35904a87f78d609aab9deb947663efd93aa93f6f14"
+      },
+      "t3_scaled": {
+        "kind": "stored",
+        "sum": 3280738,
+        "min": 0,
+        "max": 65535,
+        "sha256": "c6e0790d3cf4b0b9a60bff7416ded33cd48b9c66b8a438badb8ed41f80d77874",
+        "sha256_sorted": "a9727266c11a77c2d8448b92df5d1b166a9fbd423a4afd4cb1348f9c7dcd98cf"
+      },
+      "t4_offset_only": {
+        "kind": "stored",
+        "sum": -38803,
+        "min": -32768,
+        "max": 32767,
+        "sha256": "6800578447740ba5437cc3f7b842302042c7dddc3c12e39aa6fbd983f4db4a09",
+        "sha256_sorted": "1fe071d3215b8579367952f42ba693253cac93eb3b3727f4670f307b8c37448c"
+      },
+      "t4_raw": {
+        "kind": "stored",
+        "sum": 135348,
+        "min": -32768,
+        "max": 32767,
+        "sha256": "5ffe07cb555f49180850198ce0971af8b926fa61038af684c5a748552cb6ff50",
+        "sha256_sorted": "3fa53a8e1b4df6bbe2b89af02486f908791366b05350e5e090f5bd5056a2d32d"
+      },
+      "t4_scale_only": {
+        "kind": "stored",
+        "sum": -110975,
+        "min": -32768,
+        "max": 32767,
+        "sha256": "d7179c20e23b2b898ce7b55a5c8c9c0b72c3b91a61cd84004feff1614493baf3",
+        "sha256_sorted": "de0ec2268fa80cfa994f2918e2ad48db832faa0ba3123d2f22531663d44c34b3"
+      },
+      "t4_scaled": {
+        "kind": "stored",
+        "sum": -48453,
+        "min": -32768,
+        "max": 32767,
+        "sha256": "b554ac5c7ed828efaf68e9ded70287f1dcdea08dbbd7a7ba5abf976100adc1fb",
+        "sha256_sorted": "1011fcc8c64b13f24ffee2a14154d3535b5692457c1218e3f562e60cfb8eae65"
+      },
+      "t5_raw": {
+        "kind": "stored",
+        "sum": 205117669424,
+        "min": 0,
+        "max": 4294967295,
+        "sha256": "d2d5be0629b3f8e1f9cb43f26875ad75eee53d3b17824e2224774728b9cfaea3",
+        "sha256_sorted": "8c435db4fcadbd29a6422f553a00b6f507292118a24b5b165ed4ced8c6152538"
+      },
+      "t5_scaled": {
+        "kind": "stored",
+        "sum": 227942085503,
+        "min": 0,
+        "max": 4294967295,
+        "sha256": "e9e51d42726f8a4c74ba9ce31ddde86a5c3ae5e4c1791c5f3fab8fdaf67b448b",
+        "sha256_sorted": "b505364c0bf5d4a3b69d7f1eefcdc78ae86371cb9e6d4fd2c09c96b4dd3b9bbb"
+      },
+      "t6_nodata_min_max": {
+        "kind": "stored",
+        "sum": -14557517361,
+        "min": -2147483648,
+        "max": 2147483647,
+        "sha256": "c3e8d0dc2eccc25863b58ec1f60855116c4de2d4d5b856fc96d5d1472283f8cc",
+        "sha256_sorted": "9e9447ba6495f8b7017c7183aade5e25534fb1a5e07db489cdcb77a96f3d9ee4"
+      },
+      "t6_raw": {
+        "kind": "stored",
+        "sum": -1577790701,
+        "min": -2147483648,
+        "max": 2147483647,
+        "sha256": "35793b301c3bf1b53c1a40788c8f06ab1f70c00662317620caf93be7ff5b4d2a",
+        "sha256_sorted": "3e5770c2063b323b180a184c7f3d4c1a99e979dc13336d253bce27aab74e82e9"
+      },
+      "t6_scaled": {
+        "kind": "stored",
+        "sum": 13292132146,
+        "min": -2147483648,
+        "max": 2147483647,
+        "sha256": "c264c23248e485eb539fc82007a868b6828358418c57463882ea19a602d58dda",
+        "sha256_sorted": "74a06a681626753914741272424d81c682b95227d3f1710bb5d76ce4c46df4e6"
+      },
+      "t7_raw": {
+        "kind": "value",
+        "sum": 9.149184257798048e+20,
+        "min": 0.0,
+        "max": 1.8446744073709552e+19,
+        "sha256": "19f372d8168e82954a7b1c1685e6e77a10c49c404a7c79b11133fcbfdb3e546c",
+        "sha256_sorted": "00a689f1e09061f96b45f0a2e76825aab0c7a325ffb285b6567599d0028da67a"
+      },
+      "t7_scaled": {
+        "kind": "value",
+        "sum": 9.515032976788517e+18,
+        "min": 1000.0,
+        "max": 1.844674407370965e+17,
+        "sha256": "dc8171e4cdaa4611b05e3310905851e3bfe9857555276e7a14c912609de9cfa2",
+        "sha256_sorted": "7138fd00dfe89927b8f2bf14596b7094ad49d8438551eabed4c6525fd2dc0c25"
+      },
+      "t8_raw": {
+        "kind": "value",
+        "sum": 4.923692170528939e+19,
+        "min": -9.223372036854776e+18,
+        "max": 9.223372036854776e+18,
+        "sha256": "9881c31ad543fe549c45e8d59108c6d0dd6b44c70f90945ef71a0b825e4a2553",
+        "sha256_sorted": "5ce98ad693ec4e75a4c61d942d3003e38de34e807026b16e0135af0f0f60820e"
+      },
+      "t8_scaled": {
+        "kind": "value",
+        "sum": 1.2268087078245366e+17,
+        "min": -9.223372036854675e+16,
+        "max": 9.223372036854877e+16,
+        "sha256": "8097f90abe0f4c27c6104ec7d5b4c3cdb26b9b616b027af321edb6e2fc97dbca",
+        "sha256_sorted": "77c7c55d8aca43e00a897fbd4b556b19b07265ba85777ed609e2176454f50ae2"
+      },
+      "t9_raw": {
+        "kind": "value",
+        "sum": 6497188.625,
+        "min": -1048576.0,
+        "max": 1048575.875,
+        "sha256": "fd8369562513ff4f4de2fd4a5595bfba77ba83bc6ceb1ed40c2f9f67aa96d6cc",
+        "sha256_sorted": "d819f87a1a935b5ac302f59578994ce43076e569035c72a5e4509e89324f0fda"
+      },
+      "t9_scaled": {
+        "kind": "value",
+        "sum": 112665.1275,
+        "min": -9485.76,
+        "max": 11485.75875,
+        "sha256": "a407defe4bc9a147c9d74ced146f6de2e0bee1e546f3dc620589001769f0cbf9",
+        "sha256_sorted": "2b66666e14a53ddd80335b86895476f60b264bb2e244c030dba9e37b31f10244"
+      }
+    },
+    "extra_dimensions": [
+      "t10_raw",
+      "t10_scaled",
+      "t1_raw",
+      "t1_scaled",
+      "t24_deprecated_i16x30",
+      "t24_deprecated_i16x31",
+      "t24_deprecated_i16x32",
+      "t2_raw",
+      "t2_scaled",
+      "t3_raw",
+      "t3_scaled",
+      "t4_offset_only",
+      "t4_raw",
+      "t4_scale_only",
+      "t4_scaled",
+      "t5_raw",
+      "t5_scaled",
+      "t6_nodata_min_max",
+      "t6_raw",
+      "t6_scaled",
+      "t7_raw",
+      "t7_scaled",
+      "t8_raw",
+      "t8_scaled",
+      "t9_raw",
+      "t9_scaled"
+    ],
+    "epsg": null,
+    "vertical_epsg": null
+  },
+  "lasr": {
+    "points": {
+      "count": 100,
+      "extra_bytes_per_record": 92,
+      "bounds": [
+        400000.18,
+        3000000.1,
+        95.085,
+        400019.6,
+        3000019.96,
+        119.443
+      ],
+      "attributes": {
+        "Classification": {
+          "sum": 12616,
+          "min": 0,
+          "max": 255,
+          "sha256": "42ac8e79c3785822175aceb46fbfc71e39efb14607b7bcf6011054e901a6df75",
+          "sha256_sorted": "5d9fc245a6c0ae7974298d60e2edf9e345f8628d1eed8df3495e9bd5b90e6ba1"
+        },
+        "EdgeOfFlightline": {
+          "sum": 44,
+          "min": 0,
+          "max": 1,
+          "sha256": "f8eaaa23b81bd55c1f2f3413753bee16aed91a281c25f6a5d6c1a4d8019779f9",
+          "sha256_sorted": "47dd4fc9b860457bce5d6eacc35cc443aaeb869fe737b3295adcd0f99e17f551"
+        },
+        "Intensity": {
+          "sum": 3484310,
+          "min": 0,
+          "max": 65535,
+          "sha256": "3708be0c3476e3bf9d9f433bb906af2e628db10ae6a9bf4719f1f2d7e32bb421",
+          "sha256_sorted": "5f7eec346739ad85714e03ea9ae2478ced22c9cf176319b34b5a05d36b04c199"
+        },
+        "Keypoint": {
+          "sum": 47,
+          "min": 0,
+          "max": 1,
+          "sha256": "663915aa2a2fd89824357e44cb7d90a2f526511a83c2385aea3b5a70312cc960",
+          "sha256_sorted": "9ab84bb9ff60bb001579ce5a4e0221fd254e293b5dcd31f7f5ee6cc46112f975"
+        },
+        "NumberOfReturns": {
+          "sum": 567,
+          "min": 1,
+          "max": 7,
+          "sha256": "0ed28bb637173f4ab14642c74d8690f17a6574896a0a14a26939912612d841e0",
+          "sha256_sorted": "107492bd352c44545bd56f03ab58b14469f012297573668e3cdea97fc988b21c"
+        },
+        "Overlap": {
+          "sum": 51,
+          "min": 0,
+          "max": 1,
+          "sha256": "13b76c5e2ad37af38f682aac97b5764b5c36594819da70e374ead3833826a3a1",
+          "sha256_sorted": "c580b6ed3cd0ae0f4823d470b0dc23173f2c38426170967c8e5e6035adf7b98b"
+        },
+        "PointSourceID": {
+          "sum": 2318650,
+          "min": 0,
+          "max": 32767,
+          "sha256": "a9f10d7e984a55f9cdb37ba14f9a893eb9d7ae8cc76114c298b4c133bb0b0f59",
+          "sha256_sorted": "3fc4e7a8c87c867c8356a68c32ad36744a99702a13b04c9e31333441b683d7ef"
+        },
+        "ReturnNumber": {
+          "sum": 358,
+          "min": 1,
+          "max": 7,
+          "sha256": "c01024558d0f5c861e93e31917a3914c5893ef7625a14adeddc016ae53d349da",
+          "sha256_sorted": "4069a8b6832b228e3a4c9a2c8f233958d9327a41a86abe4fbee6eabc783a9326"
+        },
+        "ScanAngle": {
+          "sum": -29345,
+          "min": -15000,
+          "max": 15000,
+          "sha256": "13a5525a069eed9202601f9b84db73f4061f0350f235b8c6336c130908e855aa",
+          "sha256_sorted": "4274fde6787468f39dac98dd041ac3780d58ef842c45eaeaeab0d5b660d8354b"
+        },
+        "ScanDirectionFlag": {
+          "sum": 43,
+          "min": 0,
+          "max": 1,
+          "sha256": "e6fce04864de9e6c37d60bba623cda2d8607e1a04d54d15be32e01a760f302de",
+          "sha256_sorted": "8c5c699743ac95613cdb148b1b7c289a45170750f0991133777bc0ede7a08dba"
+        },
+        "ScannerChannel": {
+          "sum": 139,
+          "min": 0,
+          "max": 3,
+          "sha256": "3f258c0089666e8f13e68f8abb807085061e20fffc1f4e692e6d8738c3cf8f12",
+          "sha256_sorted": "02d60453737d612f4626f7fb2847b147522dd8079b1354a6521dbc908583f2e5"
+        },
+        "Synthetic": {
+          "sum": 52,
+          "min": 0,
+          "max": 1,
+          "sha256": "c099fd767f8288ced6225c1f649a80d1d8fafd3161cd889558df020cb07b36c0",
+          "sha256_sorted": "da10c1bbcb040fbd8d316bb6d1f75f28cc281d8a72ebffbb19d6c03a1d01a906"
+        },
+        "UserData": {
+          "sum": 14162,
+          "min": 0,
+          "max": 255,
+          "sha256": "3ee99ff868455b49fbf64956ac8afcb8b900e69b63f488dbb1b533da27ea707b",
+          "sha256_sorted": "6f49008505c2905ce2055b92d0f8dce16ab2dee0d29ec1ff5e11ea6d197dd14d"
+        },
+        "Withheld": {
+          "sum": 0,
+          "min": 0,
+          "max": 0,
+          "sha256": "67042dfda5683aead81b6055d19c4dba238341f9dd82f49c0e7cc0c19c5f10d1",
+          "sha256_sorted": "67042dfda5683aead81b6055d19c4dba238341f9dd82f49c0e7cc0c19c5f10d1"
+        },
+        "X": {
+          "sum": 3593,
+          "min": -982,
+          "max": 960,
+          "sha256": "6e0abf5dfebff6f280fbad860f8d45a5e38adaed2a8977782a692fd0346d095b",
+          "sha256_sorted": "0d28250a534c416c61a23c00d2148585c864dfcc090f7a885916c263e9e75a98"
+        },
+        "Y": {
+          "sum": -6103,
+          "min": -990,
+          "max": 996,
+          "sha256": "f3c5d24473c63d3833116dc19d7fea61aa296a2473e5a02f65c0c1a2e2aee81f",
+          "sha256_sorted": "e5fb1ed439a3b0924b07040b4d110f65a5cf9a25370d121d384a52bcb4d8b96b"
+        },
+        "Z": {
+          "sum": 756367,
+          "min": -4915,
+          "max": 19443,
+          "sha256": "25ed9c7011222fd171c7f4b1d7d0560a46120c032579f0ed6eaa15f7f3279980",
+          "sha256_sorted": "33f05cd30b245014dabc6a5df4a061a20ae83f4eba974ea7225ff5838469bbf2"
+        },
+        "gpstime": {
+          "sum": 30047833671.8545,
+          "min": 300008302.2631,
+          "max": 300992213.8217,
+          "sha256": "40279bf75333c8c9b2fb1f0c1b39c45f3b68a9050d1e3245b9fa472897a76d3b",
+          "sha256_sorted": "ad6c27005ca648dc94a76df60923c6716ae7fd6da6cc6d03706e52eb40f68ab8"
+        }
+      },
+      "extra_bytes_sha256": "b24da00bdfa21a683a8da3eee7d015a80c8fa0ecd0f244d339f249935664cbf3",
+      "extra_bytes_sha256_sorted": "1b50c1d5b15b2e49c142e2740ea375e3bf048bfee2910e0a3c9f6a90876e5965",
+      "records_sha256": "b2c144fba614904543f35154524aa38291f58cf0b0d809e7da45a1fcf722ffc3",
+      "records_sha256_sorted": "5a8048e6a2c34dd0d540ab69d34ca9eb0aef51cd71c64e155fec6b8aea3bfaf8"
+    },
+    "epsg": 0
+  }
+}

@@ -1,0 +1,68 @@
+{
+  "catalog": {
+    "bounds": [
+      499991.08,
+      4399990.91,
+      -41.25,
+      500009.39,
+      4400009.64,
+      196.32
+    ],
+    "crs": {
+      "horizontal_epsg": 26917,
+      "linear_unit": {
+        "factor": 1.0,
+        "name": "metre"
+      },
+      "vertical_epsg": 5703,
+      "wkt": ""
+    },
+    "point_count": 50,
+    "sources": 1
+  },
+  "sources": [
+    {
+      "bounds": [
+        499991.08,
+        4399990.91,
+        -41.25,
+        500009.39,
+        4400009.64,
+        196.32
+      ],
+      "crs": {
+        "horizontal_epsg": 26917,
+        "linear_unit": {
+          "factor": 1.0,
+          "name": "metre"
+        },
+        "vertical_epsg": 5703,
+        "wkt": ""
+      },
+      "index": "none",
+      "kind": "las",
+      "location": "synthetic/crs/geotiff_projected_vertical.las",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "point_count": 50,
+      "point_format": 1,
+      "records": [
+        {
+          "description": "GeoKeyDirectoryTag",
+          "length": 56,
+          "record_id": 34735,
+          "user_id": "LASF_Projection"
+        }
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "version": "1.4"
+    }
+  ]
+}

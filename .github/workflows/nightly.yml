@@ -105,6 +105,11 @@ jobs:
       # What LASlib selects with .lax files (IO-48), without the benchmark
       # tiles, which this job does not fetch.
       - run: tools/reference/run.sh lax --check
+      # What `lasr info --json` prints for every fixture, against `pdal info`
+      # (CL-4).
+      - run: tools/reference/run.sh info --check
+      # What lasR, PDAL and LAStools read from files that lasr-rs wrote.
+      - run: tools/reference/run.sh written --check
       # The tests that need lasR's large fixtures, fetched above, and not
       # those that need the network.
       - run: cargo test --workspace -- --ignored large_fixtures
