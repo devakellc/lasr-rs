@@ -299,18 +299,30 @@ What P1-7 leaves to the packages that build on it:
   of them should go.
 - P1-8. The keys of an octree (`copc::VoxelKey`, ordered as D21 orders them)
   and the closed test of a node against a region serve EPT as well. An EPT
-  node needs the slack of IO-34 for the same reasons.
+  node needs the slack of IO-34 for the same reasons, and the rule of DM-23:
+  the scale of the chunk, not of the dataset, says how far a point can move.
 - P1-10. `copc::Region` has the shape of the region of the LAX reader, whose
   test of a cell is half open: once both are merged, one type with both tests.
-- P2a-3. `CopcFile::nodes` gives, for the region of a chunk grown by its
-  buffer, the nodes with their points, bytes and cubes (EN-13, EN-14), in the
-  order of the file, and reads pages: on a coordinator thread (EN-19).
-  `CopcFile::batch` fetches them and `CopcFile::decode` decodes one, whose
-  points are not tested against the region (DM-23). A node is decoded whole,
-  so its count bounds what it holds. `nodes_but_missing` is for
-  `--allow-missing` (IO-17). A depth limit on a file that is not COPC has no
-  nodes to limit: the planner refuses it. OQ-59 and OQ-60 are for this
-  package.
+  The intervals of a LAX index must be chosen by the rule of DM-23 too: its
+  cells are tested in the coordinates of the file, and the points are tested
+  after they are read into the scale of the chunk.
+- P2a-3, whole files. The planner chooses files by their declared box, which
+  the rule of DM-23 concerns as well: a point on the edge of the box can be
+  rounded into a chunk that the box does not touch.
+- P2a-3. `CopcFile::nodes` gives, for the selection that will read them and
+  for the region of a chunk grown by its buffer, the nodes with their points,
+  bytes and cubes (EN-13, EN-14), in the order of the file, and reads pages:
+  on a coordinator thread (EN-19). `CopcFile::batch` fetches them and
+  `CopcFile::decode` decodes one, whose points are not tested against the
+  region (DM-23). A node is decoded whole, so its count bounds what it holds.
+  `nodes_but_missing` is for `--allow-missing` (IO-17), and IO-36 says what
+  the engine keeps of it. Each query of a region looks at every node loaded,
+  under a lock: with a million nodes, 0.56 s for the first and 39 ms for each
+  later one (one run in the review), and queries of several threads wait for
+  each other. A plan of many chunks should list the nodes of the whole region
+  once and share them out, or the reader gain an index by key. A depth limit
+  on a file that is not COPC has no nodes to limit: the planner refuses it.
+  OQ-59 and OQ-60 are for this package.
 - P2a-6. `lasr info` prints the points of each depth, from
   `nodes(&Query::default())`.
 - Phase 5, the COPC writer. The files of `tests/golden/copc` and the queries

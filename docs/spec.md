@@ -371,12 +371,19 @@ Ownership decides which chunk a point is a core point of.
   in the same reader as the circle inscribed in it (V45).
 - **DM-23.** A decoded point that is neither a core point nor inside the core
   region grown by the buffer is dropped. The grown region is closed; for a
-  circle it is the circle with the radius grown by the buffer. With a buffer
-  of 0 the grown region is the closed core region, so a point on its edge that
-  another chunk owns (DM-21) is kept as a buffer point; a per-chunk raster
-  then counts it, as lasR does (DM-33, `rasterize_tags`). A point that is kept
-  and is not a core point is flagged `buffered`. The engine does this in one
-  place, for every kind of source (V2).
+  circle it is the circle with the radius grown by the buffer. With a buffer of
+  0 the grown region is the closed core region, so a point on its edge that
+  another chunk owns (DM-21) is kept as a buffer point; a per-chunk raster then
+  counts it, as lasR does (DM-33, `rasterize_tags`). A point that is kept and
+  is not a core point is flagged `buffered`. The engine does this in one place,
+  for every kind of source (V2). It tests the coordinates of the chunk, after
+  the conversion of DM-14, which rounds: a point can enter a region, or cross
+  an edge between two chunks, by half a step of the chunk's scale. The units
+  read for a region, whatever says where their points are (the cube of a node
+  or a tile, the cells of a LAX index, the declared box of a file), must
+  therefore include every unit that holds a point which lies in the region once
+  converted. A selection made on the coordinates of the source alone loses
+  points that no chunk then owns.
 - **DM-24.** A point of a source that lies outside the declared bounds of that
   source (a stale header, or EPT bounds tighter than the data) is kept and
   owned as DM-20 and DM-21 say. The run report counts such points per source.
@@ -1308,34 +1315,50 @@ proxy; and URLs with their query string at the trace level of its logs
   whole file, they are listed from it, with no request.
 - **IO-34.** The read units are the octree nodes. A node is selected when its
   cube touches the region asked for (a closed test) and its depth is at most
-  the depth limit. Each node is one LAZ chunk with its own point count,
-  decoded from memory. Ownership is still tested for every point (DM-21).
-  For this test the cube of a COPC node is taken larger than the info record
-  and the key make it, so that a query loses no point: by one stored step
-  along each axis and the rounding of `f64`, since writers choose the node of
-  a point before they round it to the scale of the file, which can carry it
-  over the edge of the cube (V114); and without end on the sides that are
-  sides of the root cube, since a point beyond that cube (DM-24) is put in
-  the nearest node. The region is a rectangle or a disc, and a disc is not
-  its bounding box. The nodes come in the order of the file, as lasR reads
-  them.
+  the depth limit. Each node is one LAZ chunk with its own point count, decoded
+  from memory. Ownership is still tested for every point (DM-21). For this test
+  the cube of a COPC node is taken larger than the info record and the key make
+  it, so that a query loses no point: by one stored step along each axis and
+  the rounding of `f64`, since writers choose the node of a point before they
+  round it to the scale of the file, which can carry it over the edge of the
+  cube (V114); and without end on the sides that are sides of the root cube,
+  since a point beyond that cube (DM-24) is put in the nearest node; and by as
+  much as reading the points into the scale and offset of the chunk moves them,
+  half a step of that scale when they are rounded (DM-14, DM-23). The nodes are
+  therefore asked for with the selection that will read them, and one that
+  moves the points farther is refused. The region is a rectangle or a disc, and
+  a disc is not its bounding box. The nodes come in the order of the file, as
+  lasR reads them.
 
   The hierarchy is checked as its pages are loaded: a key names a node of the
   octree, at most 31 deep; a page lists only its own node and nodes below it,
-  and points only to pages of nodes strictly below its own, so that pages
-  form no cycle; no node with points and no page is listed twice; the bytes
-  of nodes and pages lie between the start of the point data and the end of
-  the file, and none belongs to two of them; a node counts at most 4,096
-  points per byte (D43); and the nodes count together no more points than
-  the header, and as many once every page is loaded. A node whose parent is
-  not listed is read (V113). A chunk must hold the count of its node and end
-  where the node ends (IO-29). A hierarchy that fails a check is an error
-  that names the byte, for every later query of the file too (V115, OQ-59). A
-  query that loads a part of the pages checks that part: that a page not
-  loaded leaves nodes out is not seen (OQ-60). A point decoded outside the
-  cube of its node, as taken above, shows that the hierarchy does not say
-  where the points are: it is an error when the node was selected for a
-  region, and a warning otherwise, since no node was then left out (V116).
+  and points only to pages of nodes strictly below its own, so that pages form
+  no cycle, and is at most 256 MiB long, 8,388,608 entries; no node with points
+  and no page is listed twice; the bytes of nodes and pages lie between the
+  start of the point data and the end of the file, and none belongs to two of
+  them; a node counts at most 4,096 points per byte (D43); and the nodes count
+  together no more points than the header, and as many once every page is
+  loaded. A node whose parent is not listed is read (V113). A chunk must hold
+  the count of its node and end where the node ends (IO-29). A hierarchy that
+  fails a check is an error that names the byte, for every later query of the
+  file too (V115, OQ-59). A point decoded outside the cube of its node, as
+  taken above, shows that the hierarchy does not say where the points are: it
+  is an error when the query left out nodes or pages by their cubes, and a
+  warning when it left none out, with a region or without (V116).
+
+  What these checks cannot see: that the counts add up is known only once every
+  page is loaded, so a query that loads some pages gives fewer points, without
+  a word, when a node is missing from one of them, also from a page it loaded
+  and for points in its region (V118, OQ-60). And a cube in the info record
+  that is not the cube of the nodes makes a query miss the points of the nodes
+  it leaves out: it is seen when a node that is decoded holds points outside
+  its cube, and by a warning when the box of the header reaches beyond the cube
+  by more than a stored step along X or Y. That box is no error, since it may
+  be the one that is wrong, and since the points of a writer whose cube was too
+  small are found, being in the nearest nodes. Of 2,000 small rectangles on the
+  file of five depths, 265 were short in silence with the cube moved by 5 m,
+  116 with its half size 4 m less, and 148 with it 32 m more; lasR and PDAL
+  miss them too.
 - **IO-35.** The depth limit comes from the reader option `-depth N` (lasR).
   With no limit all depths are read. The nodes at the limit are read, those of
   hierarchy pages reached through −1 included, COPC's and EPT's (lasR skips
@@ -1344,9 +1367,19 @@ proxy; and URLs with their query string at the trace level of its logs
   of every selected node before any point is read. The planner uses these for
   its estimates (EN-13). The nodes that a query needs are known once the pages
   that lead to them are loaded: the root page, and each page whose node the
-  query selects. The pages of one depth are read together, as metadata
-  (IO-11), each once in a run. A page that cannot be read is a missing unit
-  of IO-17.
+  query selects. The pages of one depth are read together, as metadata (IO-11),
+  each once in a run. A page that cannot be read is a missing unit of IO-17.
+
+  What a run does with `--allow-missing` (IO-17). It lists the nodes with the
+  call that gives the pages that could not be read, and keeps these by key: the
+  reader does not remember them, asks again with every retry when another chunk
+  needs one, and may then get it, so that a run that does not keep them could
+  give a chunk points that its neighbour lacks. Pages that one request was to
+  bring are missing together. A node that cannot be fetched, or whose bytes do
+  not decode to the points it counts, is a missing unit, reported with its key
+  and count. A fault of the hierarchy, a point outside its node among them, is
+  not: which points are missing cannot be told, so it fails the run, by an
+  error of its own kind (`Error::CopcHierarchy`), whatever is allowed.
 
 ### 5.7 EPT, reading
 
@@ -2540,10 +2573,11 @@ v0.23 did not change how lasR reads EPT tiles.
 | V76 | A LAZ file of formats 4 and 5 whose WAVEPACKET13 item is of version 2 is refused: "WAVEPACKET13 has version > 1" (run in the reference image on a copy of `tests/golden/laz/made/laszip-chunk30/formats_las1.3_pdrf5.laz` relabelled 2) | Read as version 1, which it is (IO-29, D47; `laz_limits.rs`, `wave_packets_that_the_laz_crate_labels_version_2_are_read`; `laszip` gives back the records of the source from copies of `tests/data/laz-crate` relabelled 1) | The encoder of `laz` writes this label, so files that programs built on it wrote exist, and their values are read exactly |
 | V77 | A LAZ file whose points carry any number of extra bytes, up to the 65,535 bytes of a record, is read (LASzip checks no limit, `LASzip::check` in `laszip.cpp`; `laszip` wrote and read files of 60,000 in the review) | Refused when it is opened above 4,096 extra bytes (IO-29, D48; `laz_limits.rs`, `more_than_4096_extra_bytes_of_a_laz_file_are_refused`); an uncompressed file has no such limit | The decoder holds models for each extra byte on each thread: a file of 4.8 MB took 8.8 GB on 16 threads |
 | V113 | A COPC node whose parent has no entry in the hierarchy is left out without a word, of the whole file too: LASlib goes down from the root node (`COPCindex::query_intervals` in `lascopc.cpp`). Without the entry of an empty node, a file of 100 points gives 93; PDAL 2.9 gives 93 too (`tests/golden/copc/damaged/parent-left-out.json`) | Every node listed is read (IO-34; `damaged.rs`, `nodes_whose_parent_is_not_listed_are_read`) | No silent holes |
-| V114 | A COPC query leaves out points that rounding to the scale of the file carried over the edge of the cube of their node: LASlib tests the bare cube against the region, grown by 2e-8. Of a file that PDAL wrote with a scale of 0.25 from coordinates of 0.01, lasR and PDAL 2.9 read 371 of the 439 points of a rectangle (`tests/golden/copc/coarse.json`) | The cube is taken one stored step larger, and without end at the sides of the root cube (IO-34) | No silent holes |
-| V115 | A COPC hierarchy whose counts do not add up to the header's, or with a page out of the record that holds it, is dropped with a warning: the file is read as an ordinary LAZ file, its queries by testing every point, and a depth limit is an error ("queries with a depth limit are restrited to COPC files"; `tests/golden/copc/damaged/node-left-out.json`) | An error that names the byte (IO-34), until OQ-59 is answered | A hierarchy that lies cannot say which points a query misses |
-| V116 | A COPC node that holds the points of another place is not seen: with the places of two nodes exchanged, a rectangle gives 40 of 47 points without a word, in PDAL 2.9 too (`tests/golden/copc/damaged/nodes-swapped.json`) | An error when a node read for a region holds a point outside its cube, a warning when no region was asked for (IO-34) | No silent holes; what is not decoded cannot be checked |
-| V117 | A LAZ file whose COPC info record is not its first variable-length record is read by its hierarchy, with a warning, depth limits included (`tests/golden/copc/damaged/info-second.json`); PDAL 2.9 refuses it | A LAZ file like any other (IO-32) | The COPC specification places the record; every point is read, and a depth limit is refused as on any LAZ file |
+| V114 | A COPC query leaves out points that rounding to the scale of the file carried over the edge of the cube of their node: LASlib tests the bare cube against the region, grown by 2e-8. Of a file that PDAL wrote with a scale of 0.25 from coordinates of 0.01, lasR and PDAL 2.9 read 371 of the 439 points of a rectangle (`tests/golden/copc/coarse.json`). Points beyond the root cube, in the nearest node, are left out in the same way by both (`clamped.json`) | The cube is taken one stored step larger, and without end at the sides of the root cube (IO-34) | No silent holes |
+| V115 | A COPC hierarchy whose counts do not add up to the header's, or with a page out of the record that holds it, is dropped with a warning: the file is read as an ordinary LAZ file, its queries by testing every point, and a depth limit is an error ("queries with a depth limit are restrited to COPC files"; `tests/golden/copc/damaged/node-left-out.json`) | An error that names the byte (IO-34; OQ-59) | A hierarchy that lies cannot say which points a query misses |
+| V116 | A COPC node that holds the points of another place is not seen: with the places of two nodes exchanged, a rectangle gives 40 of 47 points without a word, in PDAL 2.9 too (`tests/golden/copc/damaged/nodes-swapped.json`) | An error when a node holds a point outside its cube and the query left out others, a warning when it left none out (IO-34; `damaged.rs`, `nodes_with_the_points_of_others_are_seen`) | No silent holes; what is not decoded cannot be checked |
+| V117 | A LAZ file whose COPC info record is not its first variable-length record is read by its hierarchy, depth limits included (`tests/golden/copc/damaged/info-second.json`): without a word when the LASzip record alone is before it, which LASlib takes out of its list first, and with a warning ("COPC VLR info should be the first vlr") when another is, such as a WKT (both run in the reference image). PDAL 2.9 refuses the file | A LAZ file like any other (IO-32) | The COPC specification places the record; every point is read, and a depth limit is refused as on any LAZ file |
+| V118 | A node missing from a page of a COPC hierarchy is noticed, whatever is asked: LASlib reads every page when it opens the file, counts the points, and drops a hierarchy that does not count those of the header (V115). A rectangle whose nodes one page lists gives its 15 points when that page leaves out a node of 2 of the file (`tests/golden/copc/damaged/node-left-out-of-a-page.json`; PDAL 2.9 gives 14); of the file of five depths without a node of 50 points, 332 | A query that does not need every page gives what the listed nodes hold, 14 and 282, without a word: PENDING OQ-60 (`damaged.rs`, `a_node_left_out_of_a_page_that_a_query_loads`) | EN-14 and IO-33 load the pages that a query needs |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -2602,7 +2636,7 @@ they stay cheap:
 | OQ-37 | The rule of the limit of IO-6, as first specified. P1-5 built it and found three flaws, in a simulation that drives the rules of the scheduler and the minimum rate of IO-8 (D33) with the defaults in virtual time (`crates/lasr-io/src/scheduler/sim.rs`, a fluid model, not a measurement; its tables are printed by the ignored test `tables`, with the rules not chosen kept in `candidates.rs`), and on the scheduler itself at settings ten times faster: (1) on a steady server the bytes of an interval no longer grow once the limit stops, so one wave of throttling answers, which halves it once per answer, leaves it at 1 for the rest of the run (1,200 reads of a server answering in 20 ms: 120 s, against 1.9 s at a fixed 64; on the scheduler at scaled settings, 2.8 s, against 0.7 s with candidates D and E below); a server that throttles above 20 requests in flight leaves it at 1 too (263 s instead of 15 s at a fixed 24); (2) an interval without bytes is a baseline, so bursts of 40 reads 2 s apart ratchet it to 64 whatever the link; (3) a run completes on a steady slow link only while the bytes of an interval vary by less than the threshold: at 4 or 16 KiB/s varying by 10 % or 30 % from one second to the next, 34 to 40 of 40 reads of 200 KiB run out of retries, the limit climbing back to the ceiling within 30 s of each halving and the minimum rate cutting every body once a minute. Candidates, compared on 15 cases (fast links, a link limited in total, throttling, bursts, slow links steady and varying, a link that falls from fast to slow): (A) IO-6 as first specified: the limit grows by half at the end of each interval whose bytes grew by 10 % over those of the interval before, whether or not requests waited, and each throttling answer, timeout or lost connection halves it and holds it for 5 s; (B) a cap of the limit at the rate measured in an interval in which requests waited, over twice the minimum rate, and growth by probing: when requests waited, raise by half and keep the raise only if the bytes of the next interval rose by the threshold, else step back and pause five intervals, intervals without demand being no baseline; (C) the same cap, and growth by half each interval in which requests waited and nothing failed; (D) C with at most one halving per interval, since the answers of requests sent together tell one state of the server, as TCP takes one decrease per round trip; (E) B with the halving of D. B to E complete every read of every case; A fails 34 to 40 of 40 on the slow varying links. They are within 1.11 of the best fixed limit everywhere but after throttling, where D and E end sooner: 1.46 against a server throttling above 20, with 20 throttling answers in 3,000 requests, against 4.06 and 35 for B and C; after one wave, on a job of 2 s at best, 6 times the best for D and E and 7 times for B and C, the hold of 5 s costing most. E opens no more requests than bring bytes (27 on a link limited to 10 MB/s, where C and D open 64; 8 to 12 for bursts, where D opens 41), at up to 8 % more time where more requests would have helped. Options: (a) keep A and say what it does; (b) to (e) as above. Recommendation: (e), B with one halving per interval: every read completes, throttling is recovered from quickly, and no more connections are opened than bring bytes, which a ceiling that is a politeness limit (OQ-6) asks for; (d) if the owner prefers the simpler rule. What only a real second host can settle (P2b-4, OQ-6): the margin of the cap (twice the minimum rate), the pause after a probe that brought nothing, the hold, whether one halving per interval is enough against a real server's throttling, whether a probe's gain is visible through real variation, and how S3 and others answer 64 connections Answered on 2026-12-22 (D40): (e); IO-6 states the rule as built, and what only a real second host can settle stays with P2b-4 under OQ-6 | Answered |
 | OQ-38 | The rule of the limit of IO-6, again: rule E (D40), which the pull request that built it merges with (D49), falls to one request at a time in ordinary use. Its cap divides the bytes of an interval in which requests waited by twice the minimum rate, whatever kept them low, and its comparison (OQ-37) had no such case: it handed reads over at the start of an interval, read 10 KB or more at a time and had the headers within 0.3 s. Every read completes in all that follows, and no body was in danger in these three cases. (1) Many small reads: a few requests of 375 bytes, the header of a LAS file, bring few bytes, the limit falls, fewer requests bring fewer, down to 1 for as long as the reads are small. (2) A server whose headers take longer than an interval: an interval that receives nothing caps at 1. (3) A batch that starts with less than one header latency left in the interval: what is left brings nothing, and the limit falls to 1 at once. This is common, not special: with 0.28 s to headers it takes 7 of 20 hand-over phases, and it strikes in mid-run too (in 20 bursts of 200 tiles the limit fell from 41 or 62 to 1 several times). **Measured** on the real scheduler, with the product's defaults, against the local test server, which delays its headers, one run each, by the second review: 2,000 reads of 375 bytes, 0.28 s to headers: 549.6 s with E, 12.5 s with A (the rule first specified), 12.5 s with a prototype of F, 9.0 s at a fixed 64. 200 tiles of 250 KB, 1.5 s to headers: 246 s with E, 24.5 s with F, 6.5 s at a fixed 64. 200 tiles, 0.28 s: 4.0 s with E when handed over 0.1 s into an interval, 14.5 s when 0.85 s into it. 600 tiles, 1.5 s to headers: 71.0 s with F, 20.5 s with A, 15.5 s at a fixed 64. **Simulated**, not measured: the same small reads, 691 s with E, 14.5 s with A and F, 11 s at a fixed 64; 1,000 tiles, 1.5 s to headers, 1,588 s with E, 36 s with A, 39 s with F, 30 s at a fixed 64; 1,000 tiles handed over 0.1 s before the end of an interval, 25 s with E, 14 s with F, 11 s at a fixed 64 (`where_the_cap_misjudges` and the last cases of `tables`); the 7 of 20 phases, 200 tiles taking about 16.5 s instead of 5.2 to 5.7 s, and the bursts, in the reviewer's own model. There, without any cap, 3 to 37 reads fail in seven of nine slow links whose rate varies at random: a cap must stay, or something in its place. Candidates. (a) E as it is. (b) F: an interval caps only when the body of a request flowed through the whole of it; in the simulation it completes every read of the 15 cases of OQ-37 in the same time to 0.1 %, with 12 bodies cut instead of 8 of 40 on the links of 4 KiB/s. The client must tell when each body starts, a small change. It leaves three gaps: one slow body among small reads holds the limit at 3 or 4 while it lasts (simulated, a body at 5 KB/s); one stalled body takes it lower still, down to 1 (simulated), and the reads beside it wait (measured, 1,000 small reads: 46.8 s with F, 16.6 s with A, 5.1 s at a fixed 64); and headers slower than an interval, a fault of the probe that E shares, which judges a raise on an interval that the requests it started cannot have reached (measured, the 600 tiles above, the limit staying at 12 to 18; the simulated 39 s flatters F). (c) No cap in an interval that receives nothing: the smallest change, which cures cases 2 and 3 in the simulation, not the small reads. (d) G, proposed by the reviewer: an interval caps only when the bodies that flowed through the whole of it received on average less than their share, 2 KiB/s. In the simulation, the only place it was run, it closes the first gap of F, not the other two, and equals F on the slow links; it needs the bytes of each body. (e) A simpler rule without probing, to be drawn up. With (b), (c) or (d), the reviewer proposes to judge a raise only once requests started after it could have answered: with an interval of 5 s in place of 1 s, F takes 70 s instead of 351 s for 1,000 tiles at 3 s to headers, but 27 s instead of 14 s at 0.28 s (simulated), so that the wait should follow the latency. The author recommends (b) and the reviewer (d), (b) being a fair first step; neither has compared all of them on the real scheduler. P1-5c does (the plan), and the owner decides with its table. Until then the product runs (a), slow in these cases but safe, and nothing reads remote catalogs, or remote data in earnest | P1-5c, directly after the pull request of P1-5 part 2 |
 | OQ-59 | A COPC file whose hierarchy is damaged. (a) An error that names the byte, as built. (b) As lasR (V115), and as decided for a damaged LAX index: a warning, and the file is read as a LAZ file through its chunk table, every point tested; only a depth limit is an error. The answer is then right, and a remote query costs the whole file. (c) As (b) for local files, an error for remote ones. A fault found only when a node is decoded (V116) comes too late for (b) unless the chunk is read again. Recommendation: (c). It touches the planner, not the reader: `CopcFile` holds the LAZ file, whose units are its chunks | P2a-3 |
-| OQ-60 | How much of a COPC hierarchy a query checks. (a) The pages it loads, as built and as EN-14 and IO-33 ask: a node left out below a page that is loaded is not seen until every page is. (b) Every page for local files, where they cost nothing to speak of. (c) Every page always, as lasR, which reads the whole record: 32 bytes a node. Recommendation: (a), with the plan of a whole file, which loads every page, making the check | P2a-3 |
+| OQ-60 | How much of a COPC hierarchy a query checks. That a node is missing from a page shows only when every page is loaded and the counts are added up (IO-34, V118). As built, a query loads the pages it needs, and its answer is then short without a word, though the page that lacks the node was loaded and the points lie in its region: with each of the 149 nodes of the file of five depths left out in turn, 148 queries of the box of its points were short; lasR gives them all, PDAL does not. (a) As built, as EN-14 and IO-33 ask. (b) Every page for local files, before the first query is answered, and the pages needed for remote ones. (c) Every page always, as lasR, for remote files too: 32 bytes a node and a request for each depth of pages at least, 32 MB for a million nodes. Listing the 149 nodes of a local file took 43 microseconds, and a million half a second (one run in the review). Recommendation: (b), which closes the gap where it costs nothing to speak of | P1-7 |
 
 ## 15. References
 
@@ -3280,3 +3314,19 @@ changes:
   machine, not a benchmark). In a COPC file that PDAL made of 3 million points
   of the first benchmark tile, the 16 of 156 nodes below 1,000 points hold
   0.3 % of the points: small nodes cost nothing to speak of there.
+
+The first review of P1-7 changed:
+
+- DM-23 says that units are selected for the region as the points will be read:
+  the review read a file of steps of 0.01 into 0.25 and 1.0, and strips beside
+  the plane between two nodes lost up to 78 of 753 points, some of them in no
+  chunk at all. IO-34 adds half a step of the chunk's scale to the cubes.
+- IO-34 allows a point one stored step outside its node when it is decoded, as
+  when nodes are selected, where it allowed two; refuses points outside their
+  nodes only when the query left nodes out; warns of a header whose box
+  reaches beyond the cube; bounds a page at 256 MiB, where a file of 8 KB with
+  holes made the process ask for 8 GB; and says what its checks do not see
+  (V118, OQ-60).
+- IO-36 says what a run that allows missing units does with pages, nodes and
+  faults of the hierarchy.
+- V117 no longer says that lasR always warns.
