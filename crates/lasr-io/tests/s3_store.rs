@@ -4,8 +4,8 @@
 //!
 //! The server, its keys and its bucket are given in variables of this test
 //! alone, so that it never uses the AWS setup of who runs it. Without them it
-//! is skipped, and says so. The job `s3` of `.github/workflows/nightly.yml`
-//! starts a server, puts the files of a directory in a bucket with the AWS
+//! is skipped, and says so. The job `s3` of `.github/workflows/nightly.yml`,
+//! which comes with the choice of its server (OQ-66), starts one, puts the files of a directory in a bucket with the AWS
 //! command line, and runs this test:
 //!
 //! | Variable | What it gives |
