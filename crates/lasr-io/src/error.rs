@@ -98,13 +98,26 @@ pub enum Error {
     },
     /// A LAS or LAZ file in a form that lasr-rs does not read: LAS 1.5
     /// (IO-22, D14), a version other than 1.0 to 1.4, a point format above
-    /// 10, the points of a LAZ file (LAZ decoding comes with work package
-    /// P1-3).
+    /// 10, a LAZ compressor or item version that `laz` does not decode.
     UnsupportedLas {
         /// The file, as its location prints it (IO-4).
         location: String,
         /// What is not supported.
         reason: String,
+    },
+    /// A coordinate of a source that does not fit in the 32-bit stored
+    /// integers of the scale and offset it is read into (DM-14).
+    Coordinate {
+        /// The source, as its location prints it (IO-4).
+        location: String,
+        /// `X`, `Y` or `Z`.
+        axis: &'static str,
+        /// The coordinate.
+        coordinate: f64,
+        /// The scale it is read into.
+        scale: f64,
+        /// The offset it is read into.
+        offset: f64,
     },
     /// Point records asked for beyond those of a file: a fault of the
     /// caller, not of the file.
@@ -266,6 +279,18 @@ impl fmt::Display for Error {
             Self::UnsupportedLas { location, reason } => {
                 write!(f, "cannot read {location}: {reason}")
             }
+            Self::Coordinate {
+                location,
+                axis,
+                coordinate,
+                scale,
+                offset,
+            } => write!(
+                f,
+                "cannot read {location}: the {axis} coordinate {coordinate} of a point does not \
+                 fit in the 32-bit stored integers of the scale {scale} and offset {offset} it is \
+                 read into"
+            ),
             Self::PointRange {
                 location,
                 range,

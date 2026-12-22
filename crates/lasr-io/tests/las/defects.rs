@@ -267,19 +267,16 @@ fn other_forms_are_refused_with_what_was_expected() {
 }
 
 #[test]
-fn the_points_of_a_laz_file_are_refused_until_p1_3() {
+fn the_header_and_records_of_a_laz_file_are_read() {
     for file in ["lasr/Example.laz", "synthetic/pdrf6/dataset.laz"] {
         let f = open(file);
         assert!(f.is_compressed());
         assert!(f.point_count() > 0);
-        let e = f
+        // Its points too, which the tests of the LAZ reader compare (P1-3).
+        let cloud = f
             .read(0..1, &f.select(&lasr_io::las::Selection::all()))
-            .unwrap_err()
-            .to_string();
-        assert!(
-            e.contains("reading the points of a LAZ file is not built yet"),
-            "{e}"
-        );
+            .unwrap();
+        assert_eq!(cloud.len(), 1);
     }
     // The header, the records and the CRS of a LAZ file are read.
     let f = open("synthetic/pdrf6/dataset.laz");

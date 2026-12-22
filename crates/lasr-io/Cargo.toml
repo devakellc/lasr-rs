@@ -16,6 +16,10 @@ remote = ["dep:ureq", "dep:webpki-root-certs"]
 
 [dependencies]
 lasr-core = { path = "../lasr-core" }
+# QR-12, IO-28: the LAZ codec, 0.14 or later. Without its feature `parallel`:
+# each chunk is decoded from its own bytes with the record decompressors of
+# laz, and the engine runs the chunks on its own pool (IO-29).
+laz = { version = "0.14.0", default-features = false }
 # QR-12: ureq pinned to its minor version, because connections are counted
 # through its `unversioned` transport API (IO-13); only its feature `rustls`,
 # whose crypto provider is the native code that D5 allows. Not `gzip`, which

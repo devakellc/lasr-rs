@@ -11,8 +11,8 @@
 //! IO-1, IO-5) and, with `remote`, the HTTP client that remote sources read
 //! through (`HttpClient`, IO-7, IO-8, IO-15, IO-16 and the connections of
 //! IO-13); bytes in memory read as a source ([`MemorySource`]); and the LAS
-//! reader of section 5.4 ([`las`], IO-22 to IO-24), whose tolerances come
-//! back to the caller as [`Warning`]s.
+//! and LAZ reader of sections 5.4 and 5.5 ([`las`], IO-22 to IO-24, IO-28 to
+//! IO-30), whose tolerances come back to the caller as [`Warning`]s.
 
 #![forbid(unsafe_code)]
 
