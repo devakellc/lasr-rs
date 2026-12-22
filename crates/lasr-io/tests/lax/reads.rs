@@ -5,9 +5,10 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use lasr_core::attribute::Scaling;
 use lasr_core::cloud::PointCloud;
 use lasr_core::grid::BoundingBox;
-use lasr_io::las::{LasFile, LaxIndex, Region, Selection};
+use lasr_io::las::{LasFile, LaxIndex, MAX_READ, Region, Selected, Selection};
 use lasr_io::{ByteSource, Error, LocalFile, Location, MemorySource, WarningKind};
 
 use super::index::{Index, las};
@@ -71,20 +72,43 @@ fn filtered(
         .collect()
 }
 
-/// The points of a region read through the index, for which `keep` holds.
+/// The points of a region read through the index with `selected`, for which
+/// `keep` holds.
 fn indexed(
     file: &LasFile,
     index: &LaxIndex,
     region: &Region,
+    selected: &Selected,
     keep: &dyn Fn(f64, f64) -> bool,
 ) -> Result<Vec<(u64, Vec<u8>)>, Error> {
-    let candidates = index.candidates(region);
-    let selected = file.select(&Selection::all());
+    let candidates = file.candidates(index, region, selected);
+    let reads = file.candidate_reads(&candidates)?;
+    // Together the reads give the intervals, cut.
+    let mut records = reads.iter().flat_map(|r| r.records().iter().cloned());
+    for interval in candidates.intervals() {
+        let mut next = interval.start;
+        while next < interval.end {
+            let part = records.next().expect("a part of the interval");
+            assert_eq!(part.start, next);
+            next = part.end;
+        }
+        assert_eq!(next, interval.end);
+    }
+    assert!(records.next().is_none());
     let mut out = Vec::new();
-    for r in candidates.intervals() {
-        let cloud = file.read_candidates(r.clone(), &candidates, &selected)?;
-        assert_eq!(cloud.len() as u64, r.end - r.start);
-        out.extend(filtered(&cloud, r.start, keep));
+    for read in &reads {
+        let cloud = file.read_candidates(read, &candidates, selected)?;
+        assert_eq!(cloud.len() as u64, read.len());
+        let mut records = read.records().iter().cloned().flatten();
+        let points = filtered(&cloud, 0, &|_, _| true);
+        let [sx, sy, _] = cloud.schema().coordinates();
+        for (i, point) in points {
+            let record = records.next().unwrap();
+            let i = i as usize;
+            if keep(sx.coordinate(cloud.x()[i]), sy.coordinate(cloud.y()[i])) {
+                out.push((record, point));
+            }
+        }
     }
     Ok(out)
 }
@@ -93,9 +117,8 @@ fn indexed(
 /// file that lie in them, and as many as LASlib reads, whose boxes and
 /// circles do not hold their far edges. One region in `step` is read.
 fn regions_of_the_table(name: &str, file: &LasFile, index: &LaxIndex, step: usize) {
-    let whole = file
-        .read(0..file.point_count(), &file.select(&Selection::all()))
-        .unwrap();
+    let all = file.select(&Selection::all());
+    let whole = file.read(0..file.point_count(), &all).unwrap();
     let [sx, sy, _] = whole.schema().coordinates();
     let place = |record: u64| {
         let i = record as usize;
@@ -107,7 +130,7 @@ fn regions_of_the_table(name: &str, file: &LasFile, index: &LaxIndex, step: usiz
         let inside = |x, y| region.contains(x, y);
         let expected = filtered(&whole, 0, &inside);
         assert_eq!(
-            indexed(file, index, &region, &inside).unwrap(),
+            indexed(file, index, &region, &all, &inside).unwrap(),
             expected,
             "{name}: {region:?}"
         );
@@ -174,7 +197,7 @@ fn the_regions_of_the_large_fixtures() {
         let file = open(&path);
         let (index, warning) = file.lax_index();
         assert_eq!(warning, None, "{name}");
-        // Each interval of a LAZ file costs its chunks from their start.
+        // The LAZ files hold up to 887,254 points, slow to filter unoptimised.
         let step = if file.is_compressed() { 6 } else { 1 };
         regions_of_the_table(name, &file, &index.unwrap(), step);
     }
@@ -281,14 +304,13 @@ fn an_indexed_read_gives_the_points_of_the_whole_file() {
         index
             .check(file.point_count(), [xmin, ymin, xmax, ymax])
             .unwrap();
-        let whole = file
-            .read(0..file.point_count(), &file.select(&Selection::all()))
-            .unwrap();
+        let all = file.select(&Selection::all());
+        let whole = file.read(0..file.point_count(), &all).unwrap();
         for _ in 0..40 {
             let region = region(&mut random, &made.points);
             let inside = |x, y| region.contains(x, y);
             source.reads.lock().unwrap().clear();
-            let points = indexed(&file, &index, &region, &inside).unwrap();
+            let points = indexed(&file, &index, &region, &all, &inside).unwrap();
             assert_eq!(points, filtered(&whole, 0, &inside), "{region:?}");
             // It reads the records of the intervals and no other byte.
             let candidates = index.candidates(&region);
@@ -318,6 +340,324 @@ fn an_indexed_read_gives_the_points_of_the_whole_file() {
     // intervals over.
     assert!(found > 100_000 && beyond > 1_000, "{found} {beyond}");
     assert!(read * 3 < held * 2, "{read} of {held}");
+}
+
+/// Points read into another scale and offset are rounded before the region
+/// is tested on them (DM-14, DM-23): the index gives every point that lies
+/// in the region once read, those that rounding carries into it from a cell
+/// beside it among them, as the whole file read into that scale does.
+#[test]
+fn an_indexed_read_into_another_scale_gives_the_points_of_the_whole_file() {
+    let mut random = Random(0x2545_F491_4F6C_DD1D);
+    let (mut found, mut lost, mut extra, mut records) = (0, 0, 0, 0);
+    for round in 0..150 {
+        let made = made(&mut random);
+        let (file, _) = counting(made.data);
+        let index = LaxIndex::parse(&made.index.write()).unwrap();
+        // Coarser, coarser by a part of a step, coarser than the cells, half
+        // a step beside, finer, and whole steps beside, which is exact.
+        let (scale, offset) = [
+            (0.25, 0.0),
+            (0.25, 0.07),
+            (3.0, 0.0),
+            (0.01, 0.005),
+            (0.001, 0.0),
+            (0.01, 3.0),
+        ][round % 6];
+        let to = |axis: usize| {
+            let own = file.schema().coordinates()[axis];
+            Scaling::new(scale, own.offset() + offset).unwrap()
+        };
+        let z = file.schema().coordinates()[2];
+        let selected = file.select_scaled(&Selection::all(), [to(0), to(1), z]);
+        let whole = file.read(0..file.point_count(), &selected).unwrap();
+        for _ in 0..40 {
+            let region = region(&mut random, &made.points);
+            let inside = |x, y| region.contains(x, y);
+            let expected = filtered(&whole, 0, &inside);
+            let points = indexed(&file, &index, &region, &selected, &inside).unwrap();
+            assert_eq!(points, expected, "{scale} {offset}: {region:?}");
+            // What the cells that the region itself touches would give.
+            let bare = index.candidates(&region);
+            let held = |record: &u64| bare.intervals().iter().any(|r| r.contains(record));
+            lost += expected.iter().filter(|(record, _)| !held(record)).count();
+            found += expected.len();
+            extra += file.candidates(&index, &region, &selected).records() - bare.records();
+            records += bare.records();
+        }
+    }
+    assert!(found > 100_000 && lost > 100, "{found} {lost}");
+    assert!(extra < records / 2, "{extra} more than {records}");
+}
+
+/// Candidates asked for with a selection that keeps the scale of the file
+/// may lack points of a coarser one: reading them into it is an error, as is
+/// a check of another number of points than of records.
+#[test]
+fn candidates_of_another_scale_are_refused() {
+    let file = open(&golden::path("tests/data/lasr/Example.laz"));
+    let index = file.lax_index().0.unwrap();
+    let region = table("Example").asked[0].region;
+    let own = file.schema().coordinates();
+    let coarse = own.map(|s| Scaling::new(0.25, s.offset()).unwrap());
+    let coarser = own.map(|s| Scaling::new(0.5, s.offset()).unwrap());
+    let [same, coarse, coarser] =
+        [own, coarse, coarser].map(|to| file.select_scaled(&Selection::all(), to));
+    for (asked, read, fits) in [
+        (&same, &same, true),
+        (&same, &coarse, false),
+        (&coarse, &coarse, true),
+        (&coarse, &same, true),
+        (&coarse, &coarser, false),
+    ] {
+        let candidates = file.candidates(&index, &region, asked);
+        let [r] = &file.candidate_reads(&candidates).unwrap()[..] else {
+            panic!("one chunk")
+        };
+        match file.read_candidates(r, &candidates, read) {
+            Ok(_) => assert!(fits),
+            Err(e) => assert!(!fits && e.to_string().contains("another scale"), "{e}"),
+        }
+    }
+    let candidates = file.candidates(&index, &region, &same);
+    let cloud = file.read(0..29, &same).unwrap();
+    let e = file.check_candidates(std::slice::from_ref(&(0..30)), &cloud, &candidates);
+    assert!(
+        e.unwrap_err()
+            .to_string()
+            .ends_with("29 points were given for 30 records")
+    );
+}
+
+/// An index whose cells have many short intervals.
+fn fine_index(file: &LasFile, points: &PointCloud) -> LaxIndex {
+    let [sx, sy, _] = points.schema().coordinates();
+    let places: Vec<(f64, f64)> = points
+        .x()
+        .iter()
+        .zip(points.y())
+        .map(|(&x, &y)| (sx.coordinate(x), sy.coordinate(y)))
+        .collect();
+    let [xmin, ymin, _, xmax, ymax, _] = file.header().bounds();
+    let (west, south) = (xmin.floor() as f32 - 1.0, ymin.floor() as f32 - 1.0);
+    let side = ((xmax - xmin).max(ymax - ymin) as f32 + 4.0).ceil();
+    let edges = [west, west + side, south, south + side];
+    // Four cells: the points of each are all over a file of 100.
+    let index = Index::of(&places, 1, edges, 1, 0);
+    let index = LaxIndex::parse(&index.write()).unwrap();
+    index
+        .check(file.point_count(), [xmin, ymin, xmax, ymax])
+        .unwrap();
+    index
+}
+
+/// A LAZ file through an index: the points of the whole file, each chunk that
+/// holds a candidate fetched and decoded once, and no other; of every point
+/// format, in chunks of fixed and of variable size, by the encoders of
+/// laszip and of PDAL. A file without a chunk table is one unit, fetched once
+/// for a query. Units decoded whole pass the same check.
+#[test]
+fn each_chunk_is_read_once() {
+    let mut random = Random(0x6A09_E667_F3BC_C908);
+    let (mut sequential, mut chunks, mut reads) = (0, 0, 0);
+    // The reads of several ranges of a unit, and the most ranges of one.
+    let (mut several, mut most) = (0, 0);
+    let root = golden::path("tests/golden/laz/made");
+    let mut files = Vec::new();
+    for writer in [
+        "laszip-chunk25",
+        "laszip-chunk30",
+        "laszip-items",
+        "laszip-two-chunks",
+        "pdal-two-chunks",
+        "laszip-variable",
+    ] {
+        for entry in std::fs::read_dir(root.join(writer)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "laz") {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    // And the same without their chunk table, as an interrupted compressor
+    // leaves them: one unit of several chunks one after the other. A file of
+    // chunks of variable size cannot be read so.
+    let whole = files.iter().map(|path| (path, false));
+    let cut = files.iter().filter(|path| {
+        let name = path.to_string_lossy();
+        name.contains("chunk25") || name.contains("chunk30") || name.contains("two-chunks")
+    });
+    for (path, cut) in whole.chain(cut.map(|path| (path, true))) {
+        let mut data = std::fs::read(path).unwrap();
+        if cut {
+            let start = u32::from_le_bytes(data[96..100].try_into().unwrap());
+            let at = start as usize;
+            data[at..at + 8].copy_from_slice(&u64::from(start).to_le_bytes());
+        }
+        let (file, source) = counting(data);
+        let selected = file.select(&Selection::all());
+        let whole = file.read(0..file.point_count(), &selected).unwrap();
+        let index = fine_index(&file, &whole);
+        let units = file.units().unwrap().unwrap().to_vec();
+        assert!(!cut || units[0].is_sequential(), "{}", path.display());
+        let [xmin, ymin, _, xmax, ymax, _] = file.header().bounds();
+        let [sx, sy, _] = whole.schema().coordinates();
+        let queries = if whole.len() > 1_000 { 6 } else { 30 };
+        for query in 0..queries {
+            let (x, y) = (
+                xmin + (xmax - xmin) * random.unit(),
+                ymin + (ymax - ymin) * random.unit(),
+            );
+            let radius = (xmax - xmin) * random.unit() / 2.0;
+            // Every other one a point of the file, in one cell, whose
+            // intervals are not joined.
+            let i = random.next() as usize % whole.len();
+            let region = if query % 2 == 0 {
+                Region::Circle { x, y, radius }
+            } else {
+                let (x, y) = (sx.coordinate(whole.x()[i]), sy.coordinate(whole.y()[i]));
+                Region::Rectangle(BoundingBox::new(x, y, x, y).unwrap())
+            };
+            let inside = |x, y| region.contains(x, y);
+            source.reads.lock().unwrap().clear();
+            let points = indexed(&file, &index, &region, &selected, &inside).unwrap();
+            assert_eq!(points, filtered(&whole, 0, &inside), "{}", path.display());
+            // The bytes of the units that hold candidates, each once.
+            let candidates = file.candidates(&index, &region, &selected);
+            let holds = |r: &Range<u64>| {
+                let given = candidates.intervals();
+                given.iter().any(|i| i.start < r.end && r.start < i.end)
+            };
+            let expected: Vec<Range<u64>> = units
+                .iter()
+                .filter(|u| holds(&u.records()))
+                .map(|u| u.bytes())
+                .collect();
+            assert_eq!(*source.reads.lock().unwrap(), expected);
+            if units[0].is_sequential() {
+                sequential += 1;
+            }
+            reads += expected.len();
+            chunks += units.len();
+            for read in file.candidate_reads(&candidates).unwrap() {
+                several += usize::from(read.records().len() > 1);
+                most = most.max(read.records().len());
+            }
+            // Every unit of a file, against its first two queries.
+            for unit in units.iter().filter(|_| query < 2) {
+                let bytes = file.source().read(unit.bytes()).unwrap();
+                let cloud = file.decode(unit, &bytes, &selected).unwrap();
+                let records = unit.records();
+                file.check_candidates(std::slice::from_ref(&records), &cloud, &candidates)
+                    .unwrap();
+            }
+        }
+    }
+    assert!(sequential >= 900, "{sequential}");
+    assert!(reads < chunks, "{reads} of {chunks}");
+    assert!(several > 1_000 && most > 15, "{several} {most}");
+}
+
+/// The points of several ranges of records, one after the other, are each
+/// checked against the cell of their own record.
+#[test]
+fn the_points_of_several_ranges_are_checked() {
+    // A point in the south-west cell, 1,500 in the north-west one, a point in
+    // the south-east one.
+    let mut stored = vec![(100, 300); 1502];
+    (stored[0], stored[1501]) = ((100, 100), (300, 100));
+    let places: Vec<(f64, f64)> = stored
+        .iter()
+        .map(|&(x, y)| (0.01 * f64::from(x), 0.01 * f64::from(y)))
+        .collect();
+    let index = Index::of(&places, 1, [0.0, 4.0, 0.0, 4.0], 1000, 0);
+    let index = LaxIndex::parse(&index.write()).unwrap();
+    let open = |stored: &[(i32, i32)]| counting(las(stored, [0.0, 0.0], [1.0, 1.0, 3.0, 3.0])).0;
+    let file = open(&stored);
+    let selected = file.select(&Selection::all());
+    let region = Region::Rectangle(BoundingBox::new(0.5, 0.5, 3.5, 1.5).unwrap());
+    let candidates = file.candidates(&index, &region, &selected);
+    assert_eq!(candidates.intervals(), [0..1, 1501..1502]);
+    let check = |points: [(i32, i32); 2]| {
+        let two = open(&points);
+        let cloud = two.read(0..2, &two.select(&Selection::all())).unwrap();
+        file.check_candidates(candidates.intervals(), &cloud, &candidates)
+    };
+    assert!(check([stored[0], stored[1501]]).is_ok());
+    let error = check([stored[0], stored[0]]).unwrap_err();
+    assert!(
+        matches!(error, Error::IndexMismatch { record: 1501, .. }),
+        "{error}"
+    );
+}
+
+/// The interval of a large uncompressed file is cut in reads of a million
+/// records, so that no read holds the whole of it.
+#[test]
+fn a_long_interval_is_cut() {
+    let n = MAX_READ as usize + 1;
+    let (file, _) = counting(las(&vec![(100, 100); n], [0.0, 0.0], [1.0; 4]));
+    let index = Index {
+        levels: 0,
+        edges: [0.0, 2.0, 0.0, 2.0],
+        version: 0,
+        cells: vec![(0, n as u64, vec![(0, n as u64 - 1)])],
+    };
+    let index = LaxIndex::parse(&index.write()).unwrap();
+    index.check(n as u64, [1.0; 4]).unwrap();
+    let region = Region::Rectangle(BoundingBox::new(0.0, 0.0, 2.0, 2.0).unwrap());
+    let selected = file.select(&Selection::of(["Intensity"]));
+    let candidates = file.candidates(&index, &region, &selected);
+    let reads = file.candidate_reads(&candidates).unwrap();
+    let [first, last] = &reads[..] else {
+        panic!("{reads:?}")
+    };
+    assert_eq!((first.len(), last.len()), (MAX_READ, 1));
+    let cloud = file.read_candidates(last, &candidates, &selected).unwrap();
+    assert_eq!(cloud.z(), [MAX_READ as i32]);
+    // An index of a longer file, whose records this one does not hold.
+    let short = counting(las(&[(100, 100); 3], [0.0, 0.0], [1.0; 4])).0;
+    assert!(matches!(
+        short.candidate_reads(&candidates),
+        Err(Error::PointRange { count: 3, .. })
+    ));
+}
+
+/// The index of a LAZ file whose points were put in another order: found by
+/// the check of a read, and of a unit that was decoded whole.
+#[test]
+fn an_index_that_does_not_fit_a_laz_file() {
+    let path = "tests/golden/laz/made/laszip-chunk30/formats_las1.4_pdrf6.laz";
+    let (file, _) = counting(bytes(path));
+    let selected = file.select(&Selection::all());
+    let whole = file.read(0..100, &selected).unwrap();
+    let [sx, sy, _] = whole.schema().coordinates();
+    let mut places: Vec<(f64, f64)> = (0..100)
+        .map(|i| (sx.coordinate(whole.x()[i]), sy.coordinate(whole.y()[i])))
+        .collect();
+    places.rotate_left(17);
+    let [xmin, ymin, _, xmax, _, _] = file.header().bounds();
+    let side = (xmax - xmin) as f32 + 4.0;
+    let (west, south) = (xmin as f32 - 2.0, ymin as f32 - 2.0);
+    let index = Index::of(&places, 3, [west, west + side, south, south + side], 1, 0);
+    let index = LaxIndex::parse(&index.write()).unwrap();
+    let (x, y) = places[40];
+    let region = Region::Circle { x, y, radius: 1.0 };
+    let candidates = file.candidates(&index, &region, &selected);
+    let reads = file.candidate_reads(&candidates).unwrap();
+    let mismatch = |r: Result<(), Error>| matches!(r, Err(Error::IndexMismatch { .. }));
+    assert!(
+        reads
+            .iter()
+            .any(|r| { mismatch(file.read_candidates(r, &candidates, &selected).map(drop)) })
+    );
+    assert!(file.units().unwrap().unwrap().iter().any(|unit| {
+        let bytes = file.source().read(unit.bytes()).unwrap();
+        let cloud = file.decode(unit, &bytes, &selected).unwrap();
+        let records = unit.records();
+        mismatch(file.check_candidates(std::slice::from_ref(&records), &cloud, &candidates))
+    }));
 }
 
 /// The files beside a point file: none, an index that fits, and every way

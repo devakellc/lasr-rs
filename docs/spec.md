@@ -1586,6 +1586,14 @@ a neighbour, or the area of a query.
     the region touches, joined when at most 999 records lie between them, as
     in LASlib. They hold every point of the region and others, which are
     dropped by their position (DM-23).
+  - When the points are read into another scale or offset (DM-14), the region
+    is tested on the rounded coordinates (DM-23), and a point can enter it
+    from a cell it does not touch. A cell is then taken larger on each side,
+    along X and Y, by how far reading moves a point: half a step of the scale
+    read into, and the rounding of `f64`; nothing when the coordinates keep
+    the scale and offset of the file. The intervals are therefore asked for
+    with the selection that reads them, and reading them with one that moves
+    the points farther is an error (V87).
   - The cells on the outer edges of the tree hold the points beyond them,
     those outside a stale header box, and are selected for a region there
     (V28, V85).
@@ -1601,8 +1609,8 @@ a neighbour, or the area of a query.
     V86).
   - The first and the last record of each interval of a cell are points of
     that cell. When records are read through an index, those among them that
-    do not lie in their cell, by more than one stored unit, make the read an
-    error that names the record: the index was made for the same number of
+    do not lie in their cell, by more than one stored unit of the file and
+    what reading into another scale moved them, make the read an error that names the record: the index was made for the same number of
     points in the same box but elsewhere or in another order (OQ-44).
   - Damage inside the file can still go unseen and lose points: the format
     has no checksum, and a cell whose number changed is not looked at by the
@@ -1612,14 +1620,24 @@ a neighbour, or the area of a query.
     144 regions, a 12 by 12 grid of the box, 55, 102 and 90 of them in the
     number of a cell; finer regions show more. A file that was cut is always
     refused.
-  - The intervals of a LAZ file are read as any range of its records is: each
-    read decodes its chunks from their first point (IO-29), so that a chunk
-    is decoded again for each interval it holds. For the 71 regions of
-    `tests/golden/lax`, one after the other, the `bcts` tiles then decode 1.5
-    to 1.9 times the points that decoding each chunk once would, up to 2.7
-    times for one region; a file with many intervals a chunk costs more, and
-    one read as a sequential unit is decoded from its first point for every
-    interval. The second half of P1-10 groups the intervals by chunk.
+  - The intervals of a LAZ file are cut at its chunks and grouped: each chunk
+    that holds a candidate is fetched whole and decoded once, from its first
+    point to its last candidate, and the others are not touched. A read holds
+    the bytes of one chunk and its candidates. The points before and between
+    the candidates of a chunk are decoded too: for the 71 regions of
+    `tests/golden/lax` the `bcts` tiles decode 2.0 to 2.2 times their
+    candidates (3.1 to 3.8 times when each interval was read on its own).
+    An interval of an uncompressed file is cut every million records, and
+    only the bytes of the candidates are read. The reads depend on the file
+    and the region alone, and any number of threads take them.
+  - A file read as one sequential unit (IO-29) is one read for a query: the
+    bytes of all its points are fetched, and it is decoded once from its
+    first point to its last candidate. The read holds those bytes and all
+    the candidates of the region. The index spares it the points after the
+    last candidate and the columns of the others, little: over the same
+    regions the `bcts` tiles, if they had no chunk table, would decode 80 to
+    87 % of their points. Each query costs such a read, until phase 2a
+    streams these files (D44).
 - **IO-49.** Otherwise the file is decoded and filtered by position. While
   doing so the reader records the bounding box of each LAZ chunk and keeps it
   for the run, so later reads of the same file decode only the chunks that
@@ -2757,6 +2775,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V84 | GDAL takes any word other than `NO`, `FALSE`, `OFF` and `0` for yes, reads on when a shared file is damaged, goes on to the next source when a profile or a file that is named is missing or when a key stands alone, but for a secret alone in the environment, and with `AWS_VIRTUAL_HOSTING=TRUE` puts a bucket name with dots in the host | Errors that name the variable, the file or the profile (D50, IO-21); such a bucket is always in the path | No certificate of S3 matches a host name with the dots of a bucket |
 | V85 | The intervals LASlib takes from a `.lax` file can miss points of the region. A rectangle whose east or north edge is on a cell line leaves out the cells that begin there (lasR grows its regions by 1e-9 before it asks). Points outside the tree are put in its outermost cells, and a region beyond the tree, or a circle that reaches such a cell only beyond it, does not select them: points outside a stale header box, and, with a correct one, points at the edges when the cells are near or below the spacing of 32-bit numbers at the coordinates, so that the edges of the tree are rounded inwards (lasR's cells are 10 m or more; another writer's may not be). Intervals are ordered by the lower 32 bits of their first record, and one that then comes before its predecessor is dropped: of the records 100 to 200 and 4,294,967,301 to 4,294,967,310, only the latter are read. A cell without interval selects record 0. Each case was run in the reference image, those of the outermost cells by the reviewer of P1-10 (`tests/golden/lax/defects.txt` has the others) | A region holds its edge; an outermost cell extends beyond the tree; records are ordered by 64-bit numbers; a cell without interval selects nothing (IO-48). For the regions lasR asks for, the intervals are LASlib's: 793 regions of 13 files, the `bcts` and benchmark tiles among them (`crates/lasr-io/tests/lax`). Elsewhere they hold every record of LASlib's but in one case that lasR never asks for: for a box without width or height on a cell line LASlib gives the cell before the line, lasr-rs the one after it, which has the points on the line | An indexed read gives the points of the whole file filtered by position |
 | V86 | A `.lax` file that is damaged fails the run when the catalog is built ("(LASinterval): reading number of points in cell"). One whose intervals end well beyond the points hangs lasR, on LAS and LAZ, on one thread and on 8: it waits for the last record of an interval, which it never reaches (one record too many does not hang it). One of another file is used, and points are lost without a message: a rectangle of `Topography.las` that holds 1,522 points gives 0 with the index of `Megaplot.las`, 741 with a tree moved by 40 m, 1,519 when every other cell is missing. Of a cell and another above it that are both listed, one is read, the first or the second as they lie in the file. A cell listed twice is read once, with a warning; an interval format of version 2 is read as version 1 (`tests/golden/lax/defects.txt`). | None of these indexes is used: a warning says why, and the file is decoded whole. A read that shows a point outside the cell its index puts it in is an error (IO-48) | A wrong index that is noticed costs time, never points |
+| V87 | Files of different scales are read in the scale of the first (`LASreaderMerged`), and the region is tested on the converted coordinates, but the index is asked for the region as it is: a point that rounding carries into the region from a cell that the region does not touch is lost. Two files of scales 0.25 and 0.01, a rectangle from x = 2.25, and a point at 2.15 that becomes 2.25: 4 points without a `.lax` beside the second file, 3 with one (`tests/golden/lax/defects.txt`) | The cells within half a step of the scale read into are selected too (IO-48, DM-23) | An indexed read gives the points of the whole file read into that scale and filtered by position |
 | V100 | A feature of a VPC whose `pc:count` is 0 stays in the catalog: its box counts in the box of the catalog, and its points are read when the file has some (run in the reference image on `edges/tiles.vpc` with the count of one tile, then of both, set to 0: 234 points each time, as without the change) | Its file is opened when the catalog is built: left out with a warning when the header counts 0 too, else read with the count and the box of the header, with a warning (IO-44, D72) | An empty tile, whose box may be all zeros, does not stretch the catalog, and no point is lost to a stale count |
 | V101 | A VPC is refused when its `stac_version` is not `1.0.0`, when `pc:count` is absent or when `pc:count`, `proj:wkt2` or `proj:epsg` is `null` ("type must be number, but is null"); a `pc:count` of -1 is read as 2^64 - 1; the file of a feature is its first asset by name, an overview named `a_overview` before `data`, which it then opens (run in the reference image on variants of `edges/tiles.vpc`) | STAC 1.x is read, `null` is an absent value, a missing `pc:count` is read from the header of the file, a negative one is an error, and the asset is the one named `data` or with that role (IO-46, IO-47) | STAC writes `null` for a CRS without code, and names the data asset |
 | V102 | A `proj:wkt2` of whitespace is the CRS, without code, also beside a `proj:epsg`; without `proj:bbox` the CRS of a feature is that of its file, whatever the VPC declares; `proj:code` is not read; a `proj:epsg` that says otherwise than the WKT, a WKT that cannot be read, and a file whose CRS or count is not that of the VPC are passed over silently (run in the reference image) | A blank `proj:wkt2` gives way to the codes, `proj:code` among them; the CRS a VPC declares stands; warnings say when forms, or the VPC and the file, disagree (IO-46, IO-47, DM-35, D70) | A blank text declares nothing (D30); a source of a VPC has the CRS the VPC declares, and a wrong one is not silent |
@@ -3669,3 +3688,16 @@ on 16 indexes that are damaged or do not fit their file. The changes:
   intervals are grouped by chunk.
 - The bounded read of LAZ files, whose intervals must be grouped by chunk,
   comes with the second half.
+
+P1-10, second half, reads LAZ files through an index with each chunk decoded
+once. The changes:
+
+- IO-48 says how the intervals of a query are grouped, what a read costs and
+  holds, for a file with chunks and for one read as a sequential unit, where
+  it gave the cost of reading each interval on its own.
+- IO-48 applies DM-23 to the cells of the index: reading into another scale
+  moves a point by up to half a step, and a cell counts as that much larger.
+  Before, 211 of 1.48 million points that the regions of a test hold were
+  not among the candidates. V87 records that lasR loses such points.
+- Points of a unit decoded whole, for several queries or from a cache, can be
+  checked against the index too.

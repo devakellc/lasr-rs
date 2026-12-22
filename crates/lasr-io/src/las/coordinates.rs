@@ -84,6 +84,20 @@ impl Conversion {
         !matches!(self, Self::Rescale { .. })
     }
 
+    /// The farthest a coordinate can move when it is converted to the scale
+    /// and offset `to`, those this conversion was made for, `f64` rounding
+    /// aside: nothing for the same ones; what the offsets lack of a whole
+    /// number of steps for a shift; half a step of `to` otherwise.
+    pub(crate) fn moves(self, to: Scaling) -> f64 {
+        match self {
+            Self::Same => 0.0,
+            Self::Shift { steps, from } => {
+                (from.offset() - to.offset() - steps as f64 * from.scale()).abs()
+            }
+            Self::Rescale { .. } => to.scale().abs() / 2.0,
+        }
+    }
+
     /// Converts stored integers in place.
     pub(crate) fn apply(self, values: &mut [i32]) -> Result<(), OutOfRange> {
         match self {

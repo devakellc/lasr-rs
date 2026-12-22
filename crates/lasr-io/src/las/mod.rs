@@ -35,6 +35,6 @@ pub use extra_bytes::MAX_ZERO_ATTRIBUTES;
 pub use file::{HEADER_READ, LasFile, Selected, Selection};
 pub use format::PointFormat;
 pub use header::{Las14Fields, LasHeader, PointCounts, ResolvedCount};
-pub use lax::{Candidates, LaxFault, LaxIndex, THRESHOLD};
+pub use lax::{CandidateRead, Candidates, LaxFault, LaxIndex, MAX_READ, THRESHOLD};
 pub use laz::Unit;
 pub use region::Region;
