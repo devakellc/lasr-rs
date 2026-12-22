@@ -382,9 +382,7 @@ impl LaxIndex {
     pub fn candidates(&self, region: &Region) -> Candidates {
         let mut touched: Vec<(usize, Bounds)> = Vec::new();
         self.tree.touched(&self.places, region, &mut |cell, b| {
-            if !self.cells[cell].intervals.is_empty() {
-                touched.push((cell, b));
-            }
+            touched.push((cell, b));
         });
         let of = |cell: usize| &self.intervals[self.cells[cell].intervals.clone()];
         let count = touched.iter().map(|t| of(t.0).len()).sum();

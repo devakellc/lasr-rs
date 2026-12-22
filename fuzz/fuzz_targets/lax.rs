@@ -1,7 +1,9 @@
 //! A `.lax` index parsed from arbitrary bytes, checked against files, and
-//! asked for the records of regions (IO-48).
+//! asked for the records of regions (IO-48). The two longest indexes of the
+//! benchmark tiles are not seeds: the parser does nothing more in them, and
+//! what libFuzzer makes of them takes most of its time.
 //!
-//! seeds: tests/data/lasr/**/*.lax tests/golden/lax/*.lax fuzz/seeds/form_*.lax
+//! seeds: tests/data/lasr/**/*.lax tests/golden/lax/*_50337?.lax fuzz/seeds/form_*.lax
 //! dictionary: dictionaries/lax.dict
 
 #![no_main]
