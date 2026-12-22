@@ -4,8 +4,8 @@
 //!
 //! The server, its keys and its bucket are given in variables of this test
 //! alone, so that it never uses the AWS setup of who runs it. Without them it
-//! is skipped, and says so. The job `s3` of `.github/workflows/nightly.yml`,
-//! which comes with the choice of its server (OQ-66), starts one, puts the files of a directory in a bucket with the AWS
+//! is skipped, and says so. The job `s3` of `.github/workflows/nightly.yml`
+//! starts one, a fork of MinIO (D97), puts the files of a directory in a bucket with the AWS
 //! command line, and runs this test:
 //!
 //! | Variable | What it gives |
@@ -13,6 +13,7 @@
 //! | `LASR_S3_STORE` | host and port of the server, which serves plain HTTP and names buckets in the path and before that host |
 //! | `LASR_S3_STORE_REGION` | its region, one that is not `us-east-1` |
 //! | `LASR_S3_STORE_KEY`, `LASR_S3_STORE_SECRET` | the keys |
+//! | `LASR_S3_STORE_TEMP_KEY`, `LASR_S3_STORE_TEMP_SECRET`, `LASR_S3_STORE_TEMP_TOKEN` | temporary credentials, with their session token |
 //! | `LASR_S3_STORE_BUCKET` | the bucket |
 //! | `LASR_S3_STORE_FILES` | the directory whose files are its objects |
 
@@ -33,6 +34,8 @@ struct Store {
     region: String,
     key: String,
     secret: String,
+    /// Temporary credentials: key, secret and session token.
+    temporary: [String; 3],
     bucket: String,
     files: PathBuf,
 }
@@ -50,6 +53,7 @@ fn store() -> Option<Store> {
         region: given("REGION"),
         key: given("KEY"),
         secret: given("SECRET"),
+        temporary: [given("TEMP_KEY"), given("TEMP_SECRET"), given("TEMP_TOKEN")],
         bucket: given("BUCKET"),
         files: PathBuf::from(given("FILES")),
     })
@@ -183,15 +187,52 @@ fn a_real_store_is_read() {
         }
     }
 
+    // With a session token, which is signed too.
+    let base = [path, &[region]].concat();
+    let [temp_key, temp_secret, temp_token] = &store.temporary;
+    let temporary = [
+        ("AWS_ACCESS_KEY_ID", temp_key.as_str()),
+        ("AWS_SECRET_ACCESS_KEY", temp_secret.as_str()),
+        ("AWS_SESSION_TOKEN", temp_token.as_str()),
+    ];
+    let sources = store.sources(&and(&base, &temporary), none);
+    for (key, data) in &objects {
+        check(&store.open(&sources, key), data);
+    }
+    println!("read {} objects with a session token", objects.len());
+
     // What a server that checks signatures refuses, and the kind of each.
     let key = &objects[0].0;
     let fails = |sources: ByteSources, key: &str| -> Error {
         store.open(&sources, key).read(0..1).unwrap_err()
     };
-    let base = [path, &[region]].concat();
     let missing = fails(store.sources(&and(&base, &[]), none), "no/such/key");
     assert!(missing.is_not_found(), "{missing}");
+    let nowhere = Location::parse("s3://no-such-bucket-here/key").unwrap();
+    let nowhere = store.sources(&base, none).open(&nowhere).unwrap();
+    let nowhere = nowhere.read(0..1).unwrap_err();
+    assert!(nowhere.to_string().contains("NoSuchBucket"), "{nowhere}");
+    assert!(!nowhere.is_not_found(), "{nowhere}");
+    // At a store that is not AWS, the region that is given holds (D98): the
+    // error names the one that the server reports.
+    let elsewhere = format!("the bucket is in the region {}", store.region);
     for (what, sources, words) in [
+        (
+            "another region than the store's",
+            store.sources(&and(&base, &[("AWS_REGION", "us-west-2")]), none),
+            elsewhere.as_str(),
+        ),
+        (
+            "a session token that is not one",
+            store.sources(
+                &and(
+                    &base,
+                    &[temporary[0], temporary[1], ("AWS_SESSION_TOKEN", "x")],
+                ),
+                none,
+            ),
+            "the credentials have expired or were withdrawn",
+        ),
         (
             "a wrong secret",
             store.sources(&and(&base, &[("AWS_SECRET_ACCESS_KEY", "wrong")]), none),
@@ -217,7 +258,9 @@ fn a_real_store_is_read() {
         assert_eq!(error.failure(), Some(Failure::Final), "{what}: {error}");
         let message = error.to_string();
         assert!(message.contains(words), "{what}: {message}");
-        assert!(!message.contains(&store.secret) && !message.contains(&store.key));
+        for secret in [&store.secret, &store.key, temp_key, temp_secret, temp_token] {
+            assert!(!message.contains(secret.as_str()), "{what}");
+        }
         println!("refused as it should be, {what}");
     }
 }

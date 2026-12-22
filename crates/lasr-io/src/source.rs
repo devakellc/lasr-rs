@@ -296,9 +296,10 @@ impl ByteSources {
     }
 
     /// What was tolerated for the run as a whole and not for one source: the
-    /// settings of an AWS profile that S3 access passed over (D51), known
-    /// once an S3 object was read. The same list each time, whatever the
-    /// number of objects: the caller reports it once.
+    /// settings of an AWS profile that S3 access passed over (D51), and each
+    /// bucket that is not in the region that is set (D98), known once S3
+    /// objects were read. Each warning is there once, whatever the number of
+    /// objects and of calls: the caller reports the list once, at the end.
     pub fn warnings(&self) -> Vec<crate::warning::Warning> {
         #[cfg(feature = "remote")]
         if let Some(s3) = self

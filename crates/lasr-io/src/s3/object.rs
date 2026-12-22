@@ -3,7 +3,7 @@
 //!
 //! Two refusals are answered within the attempt, by the same request signed
 //! anew, each once: that of a request signed for another region than the
-//! bucket's, when nothing said which it is (IO-21), and that of credentials
+//! bucket's (IO-21, D98), and that of credentials
 //! that expired on the way or were withdrawn, when their source gives others
 //! (IO-19). An attempt sends three requests at most. Every other refusal is
 //! its failure, which IO-9 retries or not by its status.
@@ -18,8 +18,8 @@ use super::refusal::{Refusal, parse_refusal};
 use super::region::Region;
 use crate::error::{Error, Failure};
 use crate::http::{Answer, Refused, Reply};
-use crate::location::Url;
-use crate::warning::Warning;
+use crate::location::{Location, Url};
+use crate::warning::{Warning, WarningKind};
 
 /// S3 access for a run, shared by every object that is read, and the regions
 /// that buckets reported.
@@ -27,6 +27,8 @@ use crate::warning::Warning;
 pub(crate) struct S3Store {
     access: S3Access,
     regions: Mutex<HashMap<String, Region>>,
+    /// One for each bucket that is not in the region that is given.
+    warnings: Mutex<Vec<Warning>>,
 }
 
 impl S3Store {
@@ -35,11 +37,15 @@ impl S3Store {
         Ok(Self {
             access: S3Access::new(outside)?,
             regions: Mutex::default(),
+            warnings: Mutex::default(),
         })
     }
 
     pub(crate) fn warnings(&self) -> Vec<Warning> {
-        self.access.warnings()
+        let mut warnings = self.access.warnings();
+        let of_buckets = self.warnings.lock().unwrap_or_else(PoisonError::into_inner);
+        warnings.extend(of_buckets.iter().cloned());
+        warnings
     }
 
     /// The object `key` of `bucket`. Nothing is requested, no credentials
@@ -61,11 +67,32 @@ impl S3Store {
             .cloned()
     }
 
+    /// Keeps the region that `bucket` reported. The first report of a bucket
+    /// that contradicts the region that is given makes a warning.
     fn learn(&self, bucket: &str, region: Region) {
-        self.regions
+        let used = region.shown();
+        let known = self
+            .regions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(bucket.to_string(), region);
+        if known.is_none()
+            && let Some(given) = self.access.given_region()
+        {
+            self.warnings
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(Warning {
+                    location: Location::S3 {
+                        bucket: bucket.to_string(),
+                        key: String::new(),
+                    },
+                    kind: WarningKind::S3RegionOfBucket {
+                        given: given.shown(),
+                        used,
+                    },
+                });
+        }
     }
 }
 
@@ -178,12 +205,13 @@ impl S3Object {
                 .or_else(|| said.region.clone())
                 .filter(|region| region.name() != signed_for);
             if let Some(region) = reported {
-                let name = if region.is_usual() {
-                    format!("the region {}", region.name())
-                } else {
-                    "another region".to_string()
-                };
-                if self.store.access.has_region() {
+                // At another store the region is only what signs, and what the
+                // user says of it holds.
+                if self.store.access.given_region().is_some() && !self.store.access.is_aws() {
+                    let name = region.shown().map_or_else(
+                        || "another region".to_string(),
+                        |name| format!("the region {name}"),
+                    );
                     return fail(
                         Failure::Final,
                         &format!(
@@ -204,7 +232,7 @@ impl S3Object {
             }
         }
         match said.code {
-            Some("ExpiredToken" | "InvalidToken" | "TokenRefreshRequired") => {
+            Some("ExpiredToken" | "InvalidToken" | "InvalidTokenId" | "TokenRefreshRequired") => {
                 if !turns.credentials
                     && signed_by.is_some_and(|by| self.store.access.chain().refused(by))
                 {
@@ -429,19 +457,83 @@ mod tests {
         }
     }
 
-    /// Where the region is given, the bucket's is not followed: the error
-    /// names it.
+    /// At S3 itself, the region that a bucket reports goes before the one that
+    /// is given, for that bucket, with one warning that names both (D98).
     #[test]
-    fn a_region_that_is_given_and_wrong_is_an_error() {
-        let given = store(
-            &[KEYS[0], KEYS[1], ("AWS_REGION", "eu-west-1")],
-            &Arc::default(),
-        );
-        let (sent, read) = attempt(&given, vec![refuse(301, Some("us-west-2"), "")]);
+    fn at_s3_the_region_of_the_bucket_goes_before_the_one_given() {
+        let given = |region| {
+            let env = [KEYS[0], KEYS[1], ("AWS_REGION", region)];
+            store(&env, &Arc::default())
+        };
+        let west = given("eu-west-1");
+        // Asked for there first; no warning as long as nothing contradicts.
+        let first = at("bucket.s3.eu-west-1.amazonaws.com", "eu-west-1", "ENV");
         assert_eq!(
-            sent,
-            [at("bucket.s3.eu-west-1.amazonaws.com", "eu-west-1", "ENV")]
+            attempt(&west, vec![answer()]).0,
+            std::slice::from_ref(&first)
         );
+        assert!(west.warnings().is_empty());
+        let moved = || refuse(301, Some("us-west-2"), "");
+        let (sent, read) = attempt(&west, vec![moved(), answer()]);
+        let second = at("bucket.s3.us-west-2.amazonaws.com", "us-west-2", "ENV");
+        assert_eq!(sent, [first, second.clone()]);
+        assert!(read.is_ok());
+        for _ in 0..3 {
+            assert_eq!(
+                attempt(&west, vec![answer()]).0,
+                std::slice::from_ref(&second)
+            );
+        }
+        let warnings = west.warnings();
+        let [warning] = &warnings[..] else {
+            panic!("{warnings:?}")
+        };
+        let text = warning.to_string();
+        assert!(text.starts_with("s3://bucket/: "), "{text}");
+        assert!(
+            text.contains("the bucket is in the region us-west-2"),
+            "{text}"
+        );
+        assert!(text.contains("gives the region eu-west-1"), "{text}");
+        // Another bucket is asked for in the region that is given.
+        let other = west.object("other", "key").unwrap();
+        let read = other.attempt(None, |request| {
+            assert_eq!(request.region(), "eu-west-1");
+            Ok(answer())
+        });
+        assert!(read.is_ok());
+        // Many requests refused at once make one warning.
+        let once = given("eu-west-1");
+        for _ in 0..3 {
+            once.learn("bucket", Region::parse("us-west-2").unwrap());
+        }
+        assert_eq!(once.warnings().len(), 1);
+        // Names that are not those of regions of AWS are not shown.
+        let odd = given("QZXJ");
+        assert!(
+            attempt(&odd, vec![refuse(301, Some("AKIAQZXJ"), ""), answer()])
+                .1
+                .is_ok()
+        );
+        let warnings = odd.warnings();
+        assert_eq!(warnings.len(), 1);
+        let shown = format!("{} {warnings:?}", warnings[0]);
+        assert!(!shown.contains("QZXJ"), "{shown}");
+    }
+
+    /// At another store the region that is given holds, and a refusal for it
+    /// is an error that names the store's.
+    #[test]
+    fn at_another_store_the_region_given_holds() {
+        let env = [
+            KEYS[0],
+            KEYS[1],
+            ("AWS_REGION", "eu-west-1"),
+            ("AWS_ENDPOINT_URL", "http://store:9000"),
+        ];
+        let custom = store(&env, &Arc::default());
+        let (sent, read) = attempt(&custom, vec![refuse(400, Some("us-west-2"), "")]);
+        assert_eq!(sent, [at("store", "eu-west-1", "ENV")]);
         let error = read.unwrap_err();
         assert!(error.starts_with("Some(Final)"), "{error}");
         assert!(
@@ -449,8 +541,8 @@ mod tests {
             "{error}"
         );
         assert!(!error.contains("region eu-west-1"), "{error}");
-        // A name that is not that of a region of AWS is not shown.
-        let (_, read) = attempt(&given, vec![refuse(301, Some("AKIAQZXJ"), "")]);
+        assert!(custom.warnings().is_empty());
+        let (_, read) = attempt(&custom, vec![refuse(400, Some("AKIAQZXJ"), "")]);
         let error = read.unwrap_err();
         assert!(
             error.contains("in another region") && !error.contains("QZXJ"),
@@ -464,7 +556,12 @@ mod tests {
     #[test]
     fn credentials_that_are_refused_are_replaced() {
         let host = "bucket.s3.amazonaws.com";
-        for expired in ["ExpiredToken", "InvalidToken", "TokenRefreshRequired"] {
+        for expired in [
+            "ExpiredToken",
+            "InvalidToken",
+            "InvalidTokenId",
+            "TokenRefreshRequired",
+        ] {
             let clock = Arc::default();
             let container = store(&CONTAINER, &clock);
             assert_eq!(attempt(&container, vec![answer()]).0[0].2, "ID1");

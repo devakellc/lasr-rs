@@ -266,18 +266,20 @@ impl S3Access {
         })
     }
 
-    /// The region that the environment or the profile gives. Without one, it
-    /// is the one the bucket reports in the header `x-amz-bucket-region` of
-    /// its answers, which [`S3Access::get`] takes.
+    /// The region that the environment or the profile gives. The one that a
+    /// bucket reports is for [`S3Access::get`] to take.
     pub fn region(&self) -> Option<&Region> {
         self.region.as_ref()
     }
 
-    /// Whether the region is given, so that a bucket's own is not looked for.
-    pub(super) fn has_region(&self) -> bool {
-        self.region
-            .as_ref()
-            .is_some_and(|region| !region.is_global())
+    /// The region that is given, `aws-global` being none.
+    pub(super) fn given_region(&self) -> Option<&Region> {
+        self.region.as_ref().filter(|region| !region.is_global())
+    }
+
+    /// Whether requests go to S3 itself, not to another store.
+    pub(super) fn is_aws(&self) -> bool {
+        matches!(self.endpoint, Endpoint::Aws { .. })
     }
 
     /// What was tolerated to set up S3 access, once a request was made.
@@ -325,20 +327,24 @@ impl S3Access {
             )
             .into());
         }
-        // `aws-global` settles the region against the profile, and is none:
-        // the one the bucket reports is used all the same.
-        let given = self.region.as_ref();
-        let region = given
-            .filter(|region| !region.is_global())
-            .or(reported)
-            .or(given);
+        // At S3 itself the bucket knows best (D98); at another store, the
+        // region that is given does. `aws-global` settles the region against
+        // the profile, and is none.
+        let given = self.given_region();
+        let region = if self.is_aws() {
+            reported.or(given)
+        } else {
+            given.or(reported)
+        }
+        .or(self.region.as_ref());
         Ok((region, self.endpoint.target(bucket, key, region)?))
     }
 
     /// The request for `range` of an object, or for the whole of it, signed
     /// for now with the credentials of now; not signed when there are none.
-    /// `reported` is the region the bucket reported, used when none was
-    /// given; with neither, the request goes to the endpoint of S3 without
+    /// `reported` is the region the bucket reported: at S3 itself it goes
+    /// before the one that is given (D98), at another store it is used when
+    /// none is. With neither, the request goes to the endpoint of S3 without
     /// region, whose answer reports it. An empty range counts as none.
     ///
     /// It may ask a credential endpoint, for a bounded time.

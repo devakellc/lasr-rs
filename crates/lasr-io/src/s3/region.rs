@@ -49,6 +49,12 @@ impl Region {
                 .all(|word| made_of(word, |b| b.is_ascii_lowercase() || b.is_ascii_digit()))
     }
 
+    /// The name, for a message, when it is written as a region of AWS.
+    #[cfg(feature = "remote")]
+    pub(super) fn shown(&self) -> Option<String> {
+        self.is_usual().then(|| self.0.clone())
+    }
+
     /// `aws-global`, the name AWS gives to S3's endpoint without a region: it
     /// says that the region of a bucket is not known.
     #[cfg(feature = "remote")]

@@ -2080,8 +2080,8 @@ cargo test --manifest-path spikes/Cargo.toml --release
 
 Read by hand, by the owner, with keys made for the test: the plan asks for one
 recorded read of a bucket of AWS that only signed requests can read. The
-nightly job `s3`, to come with the answer to OQ-66, reads another S3 server on
-each run; this read says that S3 itself accepts the signatures.
+nightly job `s3` reads another S3 server, a fork of MinIO, on each run; this
+read says that S3 itself accepts the signatures.
 
 In a terminal of your own, with a bucket that is not public and a file in it
 of some tens of MB, so that several requests are made at once:

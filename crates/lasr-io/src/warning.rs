@@ -200,6 +200,16 @@ pub enum WarningKind {
         /// The scale and offset they are read into, the same way.
         to: [[u64; 2]; 3],
     },
+    /// A bucket of AWS S3 is in another region than the one that is set: the
+    /// bucket's is used for it (IO-21, D98). The location is the bucket.
+    S3RegionOfBucket {
+        /// The region that the environment or the AWS profile gives, `None`
+        /// when it is not written as a region of AWS: what a variable holds
+        /// may be a secret in the wrong place, and is not shown then.
+        given: Option<String>,
+        /// The region that the bucket reported, `None` as for the other.
+        used: Option<String>,
+    },
     /// More warnings of one kind than [`MAX_WARNINGS_PER_KIND`] at once: how
     /// many more of that kind were not kept.
     Omitted {
@@ -314,6 +324,7 @@ impl WarningKind {
             Self::ChunksBeyondCount { .. } => "ChunksBeyondCount",
             Self::PointDataUncounted { .. } => "PointDataUncounted",
             Self::CoordinatesRounded { .. } => "CoordinatesRounded",
+            Self::S3RegionOfBucket { .. } => "S3RegionOfBucket",
             Self::Omitted { .. } => "Omitted",
             Self::NoPoints => "NoPoints",
             Self::MixedCrs { .. } => "MixedCrs",
@@ -568,6 +579,21 @@ impl fmt::Display for Warning {
                     )?;
                 }
                 write!(f, "; each is rounded to the nearest, halves away from zero")
+            }
+            WarningKind::S3RegionOfBucket { given, used } => {
+                let named = |region: &Option<String>| {
+                    region.as_ref().map_or_else(
+                        || "another region".to_string(),
+                        |r| format!("the region {r}"),
+                    )
+                };
+                write!(
+                    f,
+                    "the bucket is in {}, which is used for it; AWS_REGION, AWS_DEFAULT_REGION or \
+                     the AWS profile gives {}",
+                    named(used),
+                    named(given)
+                )
             }
             WarningKind::Omitted { kind, count } => {
                 write!(f, "{count} more warnings of the kind {kind} are not given")

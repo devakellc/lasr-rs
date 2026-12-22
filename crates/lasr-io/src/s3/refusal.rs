@@ -13,8 +13,9 @@ use super::region::Region;
 pub const MAX_REFUSAL: usize = 64 << 10;
 
 /// The codes that a message may name: those of "Error responses", Amazon S3
-/// API Reference, that a GET of an object can meet. Any other is not kept.
-const CODES: [&str; 34] = [
+/// API Reference, that a GET of an object can meet, and `InvalidTokenId`,
+/// which MinIO and its fork send for `InvalidToken`. Any other is not kept.
+const CODES: [&str; 35] = [
     "AccessDenied",
     "AccountProblem",
     "AllAccessDisabled",
@@ -30,6 +31,7 @@ const CODES: [&str; 34] = [
     "InvalidRequest",
     "InvalidSecurity",
     "InvalidToken",
+    "InvalidTokenId",
     "InvalidURI",
     "KeyTooLongError",
     "MethodNotAllowed",
