@@ -129,6 +129,29 @@ impl Object {
         }
     }
 
+    /// The bytes of a read that the metadata kept holds, unless they are a
+    /// whole object longer than the `most` that this read takes.
+    fn check_whole(
+        &self,
+        bytes: Vec<u8>,
+        range: &Option<Range<u64>>,
+        most: u64,
+    ) -> Result<Vec<u8>, Error> {
+        if range.is_some() || bytes.len() as u64 <= most {
+            return Ok(bytes);
+        }
+        Err(Error::Request {
+            url: Box::new(self.url.clone()),
+            range: None,
+            failure: Failure::Final,
+            cause: format!(
+                "the object is {} bytes long, more than the {most} bytes that are read of it at \
+                 most",
+                bytes.len()
+            ),
+        })
+    }
+
     /// Learns the length an answer gives, or fails when it differs from the
     /// one learned before: the object changed while it was read (IO-1).
     fn learn(&self, answer: &Answer, range: &Option<Range<u64>>) -> Result<(), Error> {
@@ -215,6 +238,8 @@ struct Job {
     /// The batch whose point data it fetches; none for metadata, which is
     /// never held back.
     batch: Option<Arc<BatchState>>,
+    /// The most bytes of the object when it is asked for whole; else 0.
+    most: u64,
     /// The bytes reserved for it while it is in flight (IO-14): its size as
     /// it was known when it started.
     reserved: u64,
@@ -244,6 +269,8 @@ struct Part {
     /// The bytes of the read, inside those of the request; `None` for a
     /// whole object.
     range: Option<Range<u64>>,
+    /// The most bytes that a whole object may have.
+    most: u64,
     to: To,
 }
 
@@ -266,11 +293,14 @@ fn slice(bytes: &[u8], start: u64, range: &Option<Range<u64>>) -> Vec<u8> {
     bytes.get(from..to).map(<[u8]>::to_vec).unwrap_or_default()
 }
 
-/// What metadata is cached by: the object and the bytes asked for.
+/// What metadata is cached by: the object and the bytes asked for, or the
+/// most of a whole object: a read that takes more does not wait for a request
+/// that takes less.
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct CacheKey {
     url: Url,
     range: Option<Range<u64>>,
+    most: u64,
 }
 
 /// Metadata received, kept for the run (IO-11).
@@ -493,7 +523,7 @@ impl Scheduler {
         // The parts of each object and kind, in the order given.
         let mut groups: Vec<Group> = Vec::new();
         let mut group_of: HashMap<(*const Object, ReadKind), usize> = HashMap::new();
-        for (index, object, range, kind) in reads {
+        for (index, object, range, kind, most) in reads {
             let delivery = Delivery {
                 index,
                 link: Arc::clone(link),
@@ -507,12 +537,13 @@ impl Scheduler {
                 ReadKind::Points => To::Read(delivery),
                 ReadKind::Metadata => {
                     if let Some(bytes) = state.cache.get(&object.url, &range) {
-                        delivery.send(Ok(bytes));
+                        delivery.send(object.check_whole(bytes, &range, most));
                         continue;
                     }
                     let key = CacheKey {
                         url: object.url.clone(),
                         range: range.clone(),
+                        most,
                     };
                     if state.cache.wait(key.clone(), delivery) {
                         continue;
@@ -530,7 +561,7 @@ impl Scheduler {
                     });
                     groups.len() - 1
                 });
-            groups[group].parts.push((index, Part { range, to }));
+            groups[group].parts.push((index, Part { range, most, to }));
         }
         let mut jobs: Vec<(usize, ReadKind, Job)> = Vec::new();
         for group in groups {
@@ -750,7 +781,13 @@ impl Group {
             .into_iter()
             .partition(|(_, part)| part.range.is_none());
         let mut jobs = Vec::new();
-        if let Some(first) = whole.first().map(|(index, _)| *index) {
+        // One request for the reads that take as many bytes at most.
+        let mut wholes: BTreeMap<u64, Vec<(usize, Part)>> = BTreeMap::new();
+        for (index, part) in whole {
+            wholes.entry(part.most).or_default().push((index, part));
+        }
+        for (most, whole) in wholes {
+            let first = whole.iter().map(|(index, _)| *index).min().unwrap_or(0);
             jobs.push((
                 first,
                 self.kind,
@@ -760,6 +797,7 @@ impl Group {
                     parts: whole.into_iter().map(|(_, part)| part).collect(),
                     received: Arc::clone(received),
                     batch: batch.cloned(),
+                    most,
                     reserved: 0,
                 },
             ));
@@ -785,6 +823,7 @@ impl Group {
                     parts: parts.into_iter().map(|(_, part)| part).collect(),
                     received: Arc::clone(received),
                     batch: batch.cloned(),
+                    most: 0,
                     reserved: 0,
                 },
             ));
@@ -1021,7 +1060,10 @@ impl Shared {
         let answer = self.client.get_observed(
             &data.object.url,
             data.range.clone(),
-            &RequestOptions::default(),
+            &RequestOptions {
+                max_whole: data.most,
+                ..RequestOptions::default()
+            },
             &observer,
         )?;
         data.object.learn(&answer, &data.range)?;
@@ -1217,10 +1259,11 @@ impl ScheduledObject {
         }
     }
 
-    /// One read, waited for.
-    fn one(&self, range: Option<Range<u64>>, kind: ReadKind) -> Result<Vec<u8>, Error> {
+    /// One read, waited for: a range, or the whole object of at most `most`
+    /// bytes.
+    fn one(&self, range: Option<Range<u64>>, kind: ReadKind, most: u64) -> Result<Vec<u8>, Error> {
         let target = (Arc::clone(&self.scheduler), Arc::clone(&self.object));
-        let mut pending = Pending::start(vec![(0, target, range.clone(), kind)]);
+        let mut pending = Pending::start(vec![(0, target, range.clone(), kind, most)]);
         match pending.next() {
             Some((_, result)) => result,
             None => Err(Error::Cancelled {
@@ -1241,15 +1284,19 @@ impl ByteSource for ScheduledObject {
     }
 
     fn read(&self, range: Range<u64>) -> Result<Vec<u8>, Error> {
-        self.one(Some(range), ReadKind::Points)
+        self.one(Some(range), ReadKind::Points, 0)
     }
 
-    fn read_all(&self) -> Result<Vec<u8>, Error> {
-        self.one(None, ReadKind::Points)
+    fn read_all(&self, most: u64) -> Result<Vec<u8>, Error> {
+        self.one(None, ReadKind::Points, most)
     }
 
-    fn read_metadata(&self, range: Option<Range<u64>>) -> Result<Vec<u8>, Error> {
-        self.one(range, ReadKind::Metadata)
+    fn read_metadata(&self, range: Range<u64>) -> Result<Vec<u8>, Error> {
+        self.one(Some(range), ReadKind::Metadata, 0)
+    }
+
+    fn read_all_metadata(&self, most: u64) -> Result<Vec<u8>, Error> {
+        self.one(None, ReadKind::Metadata, most)
     }
 }
 
@@ -1262,9 +1309,12 @@ impl fmt::Debug for ScheduledObject {
     }
 }
 
-/// A read handed to a scheduler: its index in its batch, its object, its
-/// range or `None` for the whole object, and its kind.
-type Read = (usize, Arc<Object>, Option<Range<u64>>, ReadKind);
+/// A read handed to a scheduler: its index in its batch, its object or its
+/// [`Target`], its range or `None` for the whole object, its kind, and the most bytes that
+/// the whole object may have.
+pub(crate) type Handed<T> = (usize, T, Option<Range<u64>>, ReadKind, u64);
+
+type Read = Handed<Arc<Object>>;
 
 /// A source that a scheduler serves, as a batch hands its reads over.
 pub(crate) type Target = (Arc<Scheduler>, Arc<Object>);
@@ -1289,12 +1339,12 @@ pub(crate) struct Pending {
 
 impl Pending {
     /// Hands `reads` to the schedulers that serve them.
-    pub(crate) fn start(reads: Vec<(usize, Target, Option<Range<u64>>, ReadKind)>) -> Self {
+    pub(crate) fn start(reads: Vec<Handed<Target>>) -> Self {
         let (sender, receiver) = mpsc::channel();
         let mut waiting = BTreeMap::new();
         let mut groups: Vec<(Arc<Scheduler>, Arc<BatchState>)> = Vec::new();
         let mut reads_of: Vec<Vec<Read>> = Vec::new();
-        for (index, (scheduler, object), range, kind) in reads {
+        for (index, (scheduler, object), range, kind, most) in reads {
             let group = match groups.iter().position(|(s, _)| Arc::ptr_eq(s, &scheduler)) {
                 Some(group) => group,
                 None => {
@@ -1304,7 +1354,7 @@ impl Pending {
                 }
             };
             waiting.insert(index, (object.url.clone(), range.clone(), group));
-            reads_of[group].push((index, object, range, kind));
+            reads_of[group].push((index, object, range, kind, most));
         }
         for ((scheduler, batch), reads) in groups.iter().zip(reads_of) {
             let link = Arc::new(Link {

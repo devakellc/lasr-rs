@@ -46,20 +46,25 @@ pub trait ByteSource: Any + Send + Sync + fmt::Debug {
     /// nothing.
     fn read(&self, range: Range<u64>) -> Result<Vec<u8>, Error>;
 
-    /// The whole object, read in one request for a remote object, as an EPT
-    /// tile or a JSON file is (IO-40).
-    fn read_all(&self) -> Result<Vec<u8>, Error>;
+    /// The whole object, of at most `most` bytes, read in one request for a
+    /// remote object, as an EPT tile or a JSON file is (IO-40). How long it is
+    /// may not be known before it is read, and a server may send without end:
+    /// every caller says the most that it takes (EN-42), and a longer object
+    /// is an error that gives that number, not retried.
+    fn read_all(&self, most: u64) -> Result<Vec<u8>, Error>;
 
-    /// Small metadata: `range`, or the whole object when `None`, as `read`
-    /// and `read_all` read them (IO-11). A remote object keeps what it read
-    /// this way for the run, so that asking again for the same bytes, or
-    /// for bytes inside them, makes no request. The default reads as
-    /// `read` and `read_all` do, which is right for local files.
-    fn read_metadata(&self, range: Option<Range<u64>>) -> Result<Vec<u8>, Error> {
-        match range {
-            Some(range) => self.read(range),
-            None => self.read_all(),
-        }
+    /// Small metadata: the bytes of `range`, as `read` reads them (IO-11). A
+    /// remote object keeps what it read this way for the run, so that asking
+    /// again for the same bytes, or for bytes inside them, makes no request.
+    /// The default reads as `read` does, which is right for local files.
+    fn read_metadata(&self, range: Range<u64>) -> Result<Vec<u8>, Error> {
+        self.read(range)
+    }
+
+    /// Small metadata: the whole object, of at most `most` bytes, as
+    /// `read_all` reads it, and kept as `read_metadata` keeps it.
+    fn read_all_metadata(&self, most: u64) -> Result<Vec<u8>, Error> {
+        self.read_all(most)
     }
 }
 
@@ -115,6 +120,24 @@ impl LocalFile {
     }
 }
 
+/// That an object of `length` bytes, known before it is read, is not longer
+/// than the `most` its caller takes.
+pub(crate) fn check_length(path: &Path, length: u64, most: u64) -> Result<(), Error> {
+    if length <= most {
+        return Ok(());
+    }
+    Err(Error::File {
+        path: path.to_path_buf(),
+        range: None,
+        error: io::Error::new(
+            io::ErrorKind::FileTooLarge,
+            format!(
+                "it is {length} bytes long, more than the {most} bytes that are read of it at most"
+            ),
+        ),
+    })
+}
+
 #[cfg(unix)]
 fn positional_read(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
     std::os::unix::fs::FileExt::read_at(file, buf, offset)
@@ -157,7 +180,8 @@ impl ByteSource for LocalFile {
         Ok(bytes)
     }
 
-    fn read_all(&self) -> Result<Vec<u8>, Error> {
+    fn read_all(&self, most: u64) -> Result<Vec<u8>, Error> {
+        check_length(&self.path, self.length, most)?;
         self.read(0..self.length)
     }
 }

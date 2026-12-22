@@ -915,8 +915,18 @@ of tiles, 487 of the 1,592 tiles having more than one request
   chunks of 16 bytes) and TLS records of fewer than about 88 bytes (TLS 1.3)
   or 116 bytes (TLS 1.2). Such answers are honest but rare; the allowance is
   a setting for them.
-  Answers of any size are accepted: the HTTP client's default body limit
-  does not apply.
+  The body of a range is as long as the range at most. How long a whole
+  object is may not be known before it is read, and a server may send without
+  end: whoever reads one whole, remote or local, says the most bytes that it
+  takes. A longer object is a final error, which names the object and that
+  number and is not retried: before its body when its `Content-Length`
+  announces more, else once that many bytes and one more arrived; a local file
+  before it is read. The bytes read until then are counted (IO-13). Reads of
+  one object that take different numbers are requests of their own (IO-10), and
+  metadata that is kept is refused to a read that takes less than it holds
+  (IO-11). Each kind of file that is read whole has its number (OQ-89), 4 GiB
+  for a local `.vpc` file. The HTTP client's own default body limit, one number
+  for every answer, does not apply.
 - **IO-16.** Proxies come from the environment: `HTTPS_PROXY` for `https`
   URLs, `HTTP_PROXY` for `http` URLs, and `ALL_PROXY` for both when the
   variable of the scheme is absent. Lower-case names (`https_proxy`,
@@ -1504,7 +1514,7 @@ proxy; and URLs with their query string at the trace level of its logs
   IO-11 keeps, some 20 bytes a node; up to twice that while a page is read. So
   that a server that sends without end does not fill the memory (EN-42), a file
   longer than 16 MiB for an `ept.json`, 128 MiB for a page or 512 MiB for a tile
-  is not read, whatever its answer announces (V138, OQ-89).
+  is not read, whatever its answer announces (IO-15, V138, OQ-89).
 - **IO-41.** The locations of hierarchy files and tiles are derived from the
   location of `ept.json`, and those of the files of a virtual point cloud
   from the location of the `.vpc` file and its hrefs (IO-46), by one rule
@@ -2060,7 +2070,7 @@ pub trait StreamingStage: Stage {
 - **EN-42.** No input can make the process crash or hang. Malformed data is an
   error with context: stage, chunk, source, byte range. No allocation is
   sized from a field of an input without a bound derived from the size of
-  that input.
+  that input, and no input is read whole without a maximum (IO-15).
 - **EN-43.** The first error cancels the run: no new request is issued and
   running chunks stop at their next check. The error is reported once, with
   its context. A panic in a job is reported as an internal error with its
@@ -2798,6 +2808,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V124 | The points of an EPT tile whose scale or offset are not the probe tile's keep their stored integers and are read with the probe tile's: Z up to 2,119.3 for 219.28 with one tile at a scale of 0.001 for 0.01 (run in the reference image) | Converted (DM-14, IO-40) | Right coordinates |
 | V125 | An EPT tile of another point format than the probe tile's is read, and the attributes it lacks are 0 without a word: a probe tile of format 7 gives `R`, `G` and `B` of 0 to the 2,971 points of the others, of format 6 (run in the reference image) | The tile is refused, as a unit that cannot be read (IO-40, D90) | EPT gives a dataset one schema |
 | V126 | An `ept.json` whose `bounds` are not a cube is read. Whole, lasR and PDAL give every point; a region goes by what each takes for the cubes, lasR the X side for all three, PDAL each side for itself, and PDAL gave 303 of the 417 points of one box and 6 of the 435 of another (run in the reference image) | Refused (IO-37, D94) | No silent holes |
+| V138 | A file that is read whole, a `.vpc`, an `ept.json`, a hierarchy page or a tile of an EPT dataset, is read whatever its length (read in lasR's code: `EPTio::read_file_contents` reads until the server ends) | Each kind of file has a most (IO-15, OQ-89) | EN-42: a server that sends without end fills the memory |
 | V139 | The search for the probe tile tries every tile that the hierarchy lists, whatever the failures (`EPTio::find_probe_tile`) | Stops after 16 tiles in a row (IO-38, D108) | 3,000 tiles that a server refuses took 3,002 requests, one after another; behind a signature that expired, a large dataset takes hours to fail |
 
 A behaviour of lasR that looks like a defect and is not listed here is
@@ -2870,6 +2881,7 @@ they stay cheap:
 | OQ-63 | A hierarchy page of which a member has no meaning, or that gives a key twice (IO-39, V123). Options: (a) the whole page cannot be read: an error, or left out and listed with `--allow-missing`, as built; (b) pass over the member with a warning, as lasR does without one. Recommendation: (a): a member passed over is a hole of unknown size Answered on 2026-12-22 (D91): (a), built, for a page that lists a node not below its own or leaves its own out too | Answered |
 | OQ-64 | The half step of the scale by which a region is grown before the cubes of EPT nodes are tested (IO-40). No dataset at hand has a point outside its cube: neither fixture, nor 77 tiles of `AZ_BrawleyRillito_TL_2018` (1,357,952 points); it follows from how a writer may round, and costs a tile now and then. Options: (a) keep it, as built; (b) the closed test alone, as lasR. Recommendation: (a) Answered on 2026-12-22 (D92): (a), built | Answered |
 | OQ-65 | `AWS_EC2_METADATA_SERVICE_ENDPOINT` set, and nothing at that address gives a token. As built there is then no metadata service, as without the variable, and requests are not signed. Options: (a) as built: the variable only says where a service would be; the implementer of P1-6 recommends it; (b) an error under D50: somebody set the source up, so it must work; the reviewer recommends it, having run the AWS command line with the variable naming a local server that answers 404, then a port where nothing listens: it moves on, but ends with "Unable to locate credentials" and sends no request to S3. With (b), `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` alone would not count as setting the source up, and the error would name `AWS_NO_SIGN_REQUEST=YES` and `AWS_EC2_METADATA_DISABLED=true` as the ways out | P1-6, second half |
+| OQ-89 | The most bytes of each kind of file that is read whole (IO-15). Without one, an `ept.json` that a server sent without end took 1.5 GB in 0.4 s and went on, and a remote `.vpc` the same until the process was killed (run in two reviews). A read holds the file once, and up to twice its length while it arrives. Proposed: 16 MiB for `ept.json`: the ones seen hold 1 to 3 KB, and this leaves room for a schema of thousands of attributes and any WKT that is parsed (D75). 128 MiB for a hierarchy page: some 6 million nodes, where the largest page seen holds 488, enough for a writer that makes one page of a dataset of 3 · 10¹¹ points at 50,000 a node. 512 MiB for a tile, the default of IO-14 for all the tiles that wait together: the largest of 77 seen holds 0.4 MB. 1 GiB for a remote `.vpc`: a feature like those of lasR's `bcts.vpc` takes 2.8 KB, so 200,000 make a file of 567 MB, and 1 GiB holds 370,000; it takes up to 2 GiB while it arrives. A local `.vpc` file has 4 GiB, built: its length is known, and no server can make it grow. What a longer file means: an `ept.json` or a `.vpc` stops the run; a page or a tile is a unit that cannot be read (IO-17). What the user is told: the file, its length when it is known, and the most; for a `.vpc`, where real catalogs can come near the number, also to download the file, which is then read as a local one, or to raise the setting. Options: (a) these numbers, that of a remote `.vpc` being a setting (`HttpSettings`) and the others fixed, since a file so much longer than any seen is damaged or hostile; (b) every number a setting; (c) one number for all, a setting. Recommendation: (a) | The EPT reader (P1-8) and the remote catalog (P1-9) |
 
 ## 15. References
 
@@ -3643,6 +3655,19 @@ changes:
   members whatever it holds; a file of settings alone costs 31. The parsers
   exist in every build, so that the targets link no TLS stack.
 
+P1-5e gave every read of a whole object a maximum, after the reviews of the EPT
+reader and of the remote catalog had each filled the memory from a server that
+sends without end. The changes:
+
+- IO-15 said that answers of any size are accepted. It says now that whoever
+  reads a whole object says the most bytes that it takes, and what becomes of
+  a longer one; EN-42 names the rule.
+- A read cannot leave the number out: it is an argument of every function that
+  reads a whole object, and the HTTP client takes no byte of one for which no
+  number is given.
+- OQ-89 asks the owner for the numbers of the files of an EPT dataset and of a
+  remote `.vpc`; V138 records that lasR has none.
+
 P1-8, the EPT reader, was compared with lasR and PDAL in the reference image
 on the fixtures and on some 25 copies of the synthetic dataset with one thing
 changed, and with PDAL on 77 tiles of a public dataset written by Entwine
@@ -3671,7 +3696,7 @@ The review of P1-8 (2026-12-22) and the owner's answers changed:
 - IO-38: the search for the probe tile stops after 16 tiles (D108, V139).
 - IO-40 said that tiles wait in memory without a bound: the bound of IO-14
   holds for them, but for those in flight. It says what a remote hierarchy
-  holds, and the longest file of each kind that is read (V138, OQ-89).
+  holds, and the longest file of each kind that is read (IO-15, V138, OQ-89).
 - IO-40 selects the nodes for the scale that the points are read into, and
   grows a region by half a step of it beside the half step of D92. With the
   half step alone, a point that its writer and then the reader rounded was

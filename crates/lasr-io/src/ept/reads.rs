@@ -63,12 +63,10 @@ impl Iterator for Reads<'_> {
                 most,
             } => {
                 let (index, location) = left.next()?;
-                let read = sources
-                    .open(&location)
-                    .and_then(|source| match kind {
-                        ReadKind::Metadata => source.read_all_metadata(*most),
-                        ReadKind::Points => source.read_all(*most),
-                    });
+                let read = sources.open(&location).and_then(|source| match kind {
+                    ReadKind::Metadata => source.read_all_metadata(*most),
+                    ReadKind::Points => source.read_all(*most),
+                });
                 Some((index, read))
             }
         }

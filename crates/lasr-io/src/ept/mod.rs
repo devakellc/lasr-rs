@@ -119,9 +119,7 @@ impl EptInfo {
     ///
     /// A file that cannot be read; those of [`parse`](Self::parse).
     pub fn read(sources: &ByteSources, location: &Location) -> Result<Self, Error> {
-        let bytes = sources
-            .open(location)?
-            .read_all_metadata(MAX_INFO)?;
+        let bytes = sources.open(location)?.read_all_metadata(MAX_INFO)?;
         Self::parse(&bytes).map_err(|fault| {
             let location = location.to_string();
             match fault {

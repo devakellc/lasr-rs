@@ -7,6 +7,9 @@ use std::thread;
 
 use lasr_io::{ByteSource, ByteSources, Environment, Error, HttpSettings, LocalFile, Location};
 
+/// The most bytes that these tests read of a whole object.
+const MOST: u64 = 64 << 20;
+
 /// A file of `length` bytes, byte `i` being `i * 7 % 251`, in a directory of
 /// this test process: two runs of the tests at once do not share it.
 fn pattern_file(name: &str, length: usize) -> (PathBuf, Vec<u8>) {
@@ -45,7 +48,7 @@ fn reads_at_the_ends_of_a_file() {
     #[allow(clippy::reversed_empty_ranges)]
     let reversed = 600..500;
     assert!(file.read(reversed).unwrap().is_empty());
-    assert_eq!(file.read_all().unwrap(), bytes);
+    assert_eq!(file.read_all(MOST).unwrap(), bytes);
 }
 
 #[test]
@@ -54,7 +57,7 @@ fn an_empty_file() {
     let file = LocalFile::open(path).unwrap();
     assert_eq!(file.length(), Some(0));
     assert!(file.read(0..10).unwrap().is_empty());
-    assert!(file.read_all().unwrap().is_empty());
+    assert!(file.read_all(MOST).unwrap().is_empty());
 }
 
 /// Positional reads from several threads at once (IO-5): every thread reads
@@ -155,5 +158,22 @@ fn local_files_open_whatever_the_bundles() {
     let env = Environment::from_pairs([("SSL_CERT_FILE", "/no/such/bundle.pem")]);
     let sources = ByteSources::new(HttpSettings::default(), env);
     let file = sources.open(&Location::Local(path)).unwrap();
-    assert_eq!(file.read_all().unwrap(), bytes);
+    assert_eq!(file.read_all(MOST).unwrap(), bytes);
+}
+
+/// A local file of exactly the most is read whole, one of a byte more is
+/// refused before it is read, by its name, the most and its length.
+#[test]
+fn a_file_longer_than_the_most_is_refused() {
+    let (path, bytes) = pattern_file("most.bin", 1000);
+    let source = sources().open(&Location::Local(path)).unwrap();
+    assert_eq!(source.read_all(1000).unwrap(), bytes);
+    assert_eq!(source.read_all_metadata(1000).unwrap(), bytes);
+    for error in [source.read_all(999), source.read_all_metadata(999)] {
+        let text = error.unwrap_err().to_string();
+        for part in ["most.bin", "1000 bytes long", "more than the 999 bytes"] {
+            assert!(text.contains(part), "{text}");
+        }
+    }
+    assert_eq!(source.read(0..1000).unwrap(), bytes);
 }

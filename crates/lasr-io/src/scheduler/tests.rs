@@ -24,6 +24,8 @@ use crate::http::test_server::{CLOSED_PORT, Fault, TestServer};
 use crate::settings::HttpSettings;
 
 const KIB: usize = 1 << 10;
+/// The most bytes that these tests read of a whole object.
+const MOST: u64 = 64 << 20;
 const SECOND: Duration = Duration::from_secs(1);
 
 /// `length` bytes, byte `i` being `(i * 7 + seed) % 251`.
@@ -144,7 +146,7 @@ impl Rig {
     fn read_all(&self, paths: &[String]) -> mpsc::Receiver<Vec<Result<Vec<u8>, Error>>> {
         let reads: Vec<BatchRead> = paths
             .iter()
-            .map(|path| BatchRead::whole(self.source(path), ReadKind::Points))
+            .map(|path| BatchRead::whole(self.source(path), ReadKind::Points, MOST))
             .collect();
         let batch = Batch::new(reads);
         background(move || {
@@ -618,24 +620,24 @@ fn metadata_is_cached_and_point_data_is_not() {
     rig.server.put("/h.json", pattern(500, 4));
     let ept = rig.source("/ept.json");
     let hierarchy = rig.source("/h.json");
-    assert_eq!(ept.read_metadata(None).unwrap(), json);
-    assert_eq!(ept.read_metadata(None).unwrap(), json);
-    assert_eq!(ept.read_metadata(Some(10..20)).unwrap(), json[10..20]);
+    assert_eq!(ept.read_all_metadata(MOST).unwrap(), json);
+    assert_eq!(ept.read_all_metadata(MOST).unwrap(), json);
+    assert_eq!(ept.read_metadata(10..20).unwrap(), json[10..20]);
     assert_eq!(rig.server.seen().len(), 1);
     assert_eq!(
-        hierarchy.read_metadata(Some(100..300)).unwrap(),
+        hierarchy.read_metadata(100..300).unwrap(),
         pattern(500, 4)[100..300]
     );
     assert_eq!(
-        hierarchy.read_metadata(Some(150..160)).unwrap(),
+        hierarchy.read_metadata(150..160).unwrap(),
         pattern(500, 4)[150..160]
     );
     // Past the end, once the length is known: clamped, then found.
-    assert_eq!(hierarchy.read_metadata(Some(200..300)).unwrap().len(), 100);
+    assert_eq!(hierarchy.read_metadata(200..300).unwrap().len(), 100);
     assert_eq!(rig.server.seen().len(), 2);
     // Not inside what was read: a request.
     assert_eq!(
-        hierarchy.read_metadata(Some(0..10)).unwrap(),
+        hierarchy.read_metadata(0..10).unwrap(),
         pattern(500, 4)[..10]
     );
     assert_eq!(rig.server.seen().len(), 3);
@@ -657,11 +659,11 @@ fn metadata_is_cached_and_point_data_is_not() {
     rig.server.put("/p.json", pattern(300, 5));
     let first = rig.source("/p.json");
     let second = rig.source("/p.json");
-    let one = background(move || first.read_metadata(None));
+    let one = background(move || first.read_all_metadata(MOST));
     wait_for("the first request at the server", || {
         rig.server.waiting() == 1
     });
-    let two = background(move || second.read_metadata(None));
+    let two = background(move || second.read_all_metadata(MOST));
     wait_for("the second read to wait", || {
         rig.scheduler.metadata_waiting() == 2
     });
@@ -737,7 +739,7 @@ fn a_dropped_batch_abandons_its_reads() {
     let paths = rig.objects(10, 100);
     let reads: Vec<BatchRead> = paths
         .iter()
-        .map(|path| BatchRead::whole(rig.source(path), ReadKind::Points))
+        .map(|path| BatchRead::whole(rig.source(path), ReadKind::Points, MOST))
         .collect();
     let batch = Batch::new(reads);
     rig.settle();
@@ -817,10 +819,10 @@ fn a_panic_in_an_attempt_fails_its_request_and_nothing_else() {
     let boom = rig.source("/boom.json");
     let one = {
         let boom = Arc::clone(&boom);
-        background(move || boom.read_metadata(None))
+        background(move || boom.read_all_metadata(MOST))
     };
     wait_for("a metadata read queued", || rig.scheduler.waiting() == 1);
-    let two = background(move || boom.read_metadata(None));
+    let two = background(move || boom.read_all_metadata(MOST));
     wait_for("both reads of the metadata waiting", || {
         rig.scheduler.metadata_waiting() == 2
     });
@@ -1091,7 +1093,7 @@ fn bytes_for_a_dropped_batch_are_not_held() {
     let batch = Batch::new(
         paths
             .iter()
-            .map(|path| BatchRead::whole(rig.source(path), ReadKind::Points)),
+            .map(|path| BatchRead::whole(rig.source(path), ReadKind::Points, MOST)),
     );
     rig.settle();
     assert_eq!(rig.server.waiting(), 3);
@@ -1149,11 +1151,11 @@ fn metadata_that_failed_is_asked_for_again() {
     let source = rig.source("/ept.json");
     let read = {
         let source = Arc::clone(&source);
-        background(move || source.read_metadata(None))
+        background(move || source.read_all_metadata(MOST))
     };
     assert!(within(&read).unwrap_err().is_not_found());
     assert_eq!(rig.scheduler.counts().total.metadata.bytes, 1000);
-    let read = background(move || source.read_metadata(None));
+    let read = background(move || source.read_all_metadata(MOST));
     assert_eq!(within(&read).unwrap(), pattern(100, 0));
     assert_eq!(rig.server.seen().len(), 2);
 }
@@ -1180,7 +1182,7 @@ fn whole_objects_reserve_their_length_once_known() {
         Batch::new(
             sources
                 .iter()
-                .map(|source| BatchRead::whole(Arc::clone(source), ReadKind::Points)),
+                .map(|source| BatchRead::whole(Arc::clone(source), ReadKind::Points, MOST)),
         )
     };
     for (started, held) in [(12, 12 << 20), (2, 2 << 20)] {
@@ -1290,7 +1292,7 @@ fn a_reader_goes_on_while_another_batch_holds_the_bytes() {
     }
     rig.server.put("/ept.json", pattern(100, 7));
     assert_eq!(
-        rig.source("/ept.json").read_metadata(None).unwrap(),
+        rig.source("/ept.json").read_all_metadata(MOST).unwrap(),
         pattern(100, 7)
     );
     drop(held);
@@ -1369,7 +1371,7 @@ fn the_probes_of_the_review_on_the_real_scheduler() {
                 let url = Url::parse(&server.url(path)).unwrap();
                 let source: Arc<dyn ByteSource> =
                     Arc::new(ScheduledObject::new(Arc::clone(&scheduler), url));
-                BatchRead::whole(source, ReadKind::Points)
+                BatchRead::whole(source, ReadKind::Points, MOST)
             })
             .collect();
         let batch = Batch::new(reads);
@@ -1398,7 +1400,7 @@ fn the_probes_of_the_review_on_the_real_scheduler() {
                     let url = Url::parse(&server.url(&path)).unwrap();
                     let source: Arc<dyn ByteSource> =
                         Arc::new(ScheduledObject::new(Arc::clone(&scheduler), url));
-                    BatchRead::whole(source, ReadKind::Points)
+                    BatchRead::whole(source, ReadKind::Points, MOST)
                 })
                 .collect();
             let batch = Batch::new(reads);

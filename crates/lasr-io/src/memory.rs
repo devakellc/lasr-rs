@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use crate::error::Error;
 use crate::location::Location;
-use crate::source::ByteSource;
+use crate::source::{ByteSource, check_length};
 
 /// Bytes in memory, read as a byte source. The location says where they
 /// came from, for messages: the URL of a tile fetched whole, or any name a
@@ -48,7 +48,9 @@ impl ByteSource for MemorySource {
         Ok(self.bytes[start as usize..end as usize].to_vec())
     }
 
-    fn read_all(&self) -> Result<Vec<u8>, Error> {
+    fn read_all(&self, most: u64) -> Result<Vec<u8>, Error> {
+        let name = self.location.to_string();
+        check_length(name.as_ref(), self.bytes.len() as u64, most)?;
         Ok(self.bytes.to_vec())
     }
 }
@@ -80,7 +82,8 @@ mod tests {
         #[allow(clippy::reversed_empty_ranges)]
         let reversed = 50..10;
         assert!(source.read(reversed).unwrap().is_empty());
-        assert_eq!(source.read_all().unwrap(), bytes);
+        assert_eq!(source.read_all(100).unwrap(), bytes);
+        assert!(source.read_all(99).is_err());
         let empty = MemorySource::new(Location::Local(PathBuf::from("empty")), Vec::new());
         assert_eq!(empty.length(), Some(0));
         assert!(empty.read(0..1).unwrap().is_empty());

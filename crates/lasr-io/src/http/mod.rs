@@ -99,6 +99,11 @@ pub(crate) struct RequestOptions {
     /// Headers to send, such as those of a signature, computed for each
     /// attempt. They are not sent again after a redirect.
     pub(crate) headers: Vec<(String, String)>,
+    /// The most bytes of an object asked for whole (EN-42): a longer one is a
+    /// final error, before its body when its `Content-Length` says so, else
+    /// once that many bytes and one more arrived. 0 unless a caller says
+    /// otherwise, so that none reads a whole object without a maximum.
+    pub(crate) max_whole: u64,
 }
 
 /// Shows the names of the headers alone: a signature and a session token are
@@ -110,6 +115,7 @@ impl fmt::Debug for RequestOptions {
             .field("follow_redirects", &self.follow_redirects)
             .field("use_proxy", &self.use_proxy)
             .field("headers", &names)
+            .field("max_whole", &self.max_whole)
             .finish()
     }
 }
@@ -120,6 +126,7 @@ impl Default for RequestOptions {
             follow_redirects: true,
             use_proxy: true,
             headers: Vec::new(),
+            max_whole: 0,
         }
     }
 }
@@ -217,8 +224,20 @@ impl HttpClient {
     /// the range starts at 0 and the whole object, of a known length, fits
     /// in it: the whole object was then asked for. An answer encoded with a
     /// `Content-Encoding` other than `identity` is refused (IO-15).
-    pub fn get(&self, url: &Url, range: Option<Range<u64>>) -> Result<Answer, Error> {
-        self.get_with(url, range, &RequestOptions::default())
+    pub fn get(&self, url: &Url, range: Range<u64>) -> Result<Answer, Error> {
+        self.get_with(url, Some(range), &RequestOptions::default())
+    }
+
+    /// Requests a whole object with GET, once, as [`get`](Self::get) requests
+    /// a range: a 200 answer, of at most `most` bytes. A longer object is a
+    /// final error (EN-42): its body is not read when its `Content-Length`
+    /// says so, and is left after `most` bytes and one more when it does not.
+    pub fn get_whole(&self, url: &Url, most: u64) -> Result<Answer, Error> {
+        let options = RequestOptions {
+            max_whole: most,
+            ..RequestOptions::default()
+        };
+        self.get_with(url, None, &options)
     }
 
     /// [`HttpClient::get`] with the deviations of `options`.
@@ -264,6 +283,7 @@ impl HttpClient {
                 range.as_ref(),
                 headers,
                 options.use_proxy,
+                options.max_whole,
                 observer,
             );
             let after = |cause: String| match hops {
@@ -305,6 +325,7 @@ impl HttpClient {
         range: Option<&Range<u64>>,
         headers: &[(String, String)],
         use_proxy: bool,
+        max_whole: u64,
         observer: &dyn Observer,
     ) -> Result<Outcome, (Failure, String)> {
         let mut request = self.agent.get(url.request_uri());
@@ -456,7 +477,23 @@ impl HttpClient {
                 }
             }
             (200, None) => {
-                let bytes = read(body, None, head.content_length.unwrap_or(0))?;
+                let too_long = |length: String| {
+                    final_failure(&format!(
+                        "the object is {length} bytes long, more than the {max_whole} bytes that \
+                         are read of it at most"
+                    ))
+                };
+                if let Some(length) = head.content_length
+                    && length > max_whole
+                {
+                    // The body is not read, and the connection is closed.
+                    return Err(too_long(length.to_string()));
+                }
+                let limit = max_whole.saturating_add(1);
+                let bytes = read(body, Some(limit), head.content_length.unwrap_or(0))?;
+                if bytes.len() as u64 > max_whole {
+                    return Err(too_long(format!("at least {}", bytes.len())));
+                }
                 // Without Content-Length or chunks, the end of the body is the
                 // end of the connection, which a cut connection also is: the
                 // body is taken, but its length is not the object's.
@@ -909,13 +946,13 @@ impl ByteSource for HttpObject {
         if range.end <= range.start {
             return Ok(Vec::new());
         }
-        let answer = self.client.get(&self.url, Some(range.clone()))?;
+        let answer = self.client.get(&self.url, range.clone())?;
         self.learn(&answer, Some(range))?;
         Ok(answer.bytes)
     }
 
-    fn read_all(&self) -> Result<Vec<u8>, Error> {
-        let answer = self.client.get(&self.url, None)?;
+    fn read_all(&self, most: u64) -> Result<Vec<u8>, Error> {
+        let answer = self.client.get_whole(&self.url, most)?;
         self.learn(&answer, None)?;
         Ok(answer.bytes)
     }

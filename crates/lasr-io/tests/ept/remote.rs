@@ -223,7 +223,7 @@ fn files_without_end_are_refused() {
     let error = EptDataset::open(&sources, &location, MissingUnits::Skip).unwrap_err();
     let text = error.to_string();
     assert!(
-        text.contains("more than the 16777216 read of one of its kind"),
+        text.contains("more than the 16777216 bytes that are read of it"),
         "{text}"
     );
     assert_eq!(sources.counts().total.metadata.bytes, MAX_INFO + 1);
