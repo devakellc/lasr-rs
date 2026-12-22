@@ -632,6 +632,9 @@ def pipeline_seeds() -> dict:
         "refused_version.pipeline": (
             head + b'},{"algoname":"write_las","output":"a","version":260}'
             + b"]}"),
+        # A filter on a stage that would ignore it.
+        "refused_filter.pipeline": (
+            head + b'},{"algoname":"add_rgb","filter":"Z > 1"}' + b"]}"),
         "refused_null.pipeline": head + b',"filter":["Z > 1",null]' + end,
         # The shortest stage, one more than a power of two.
         "budget_stages.pipeline": (head + b"}" + b',{"algoname":"info"}' * 2048

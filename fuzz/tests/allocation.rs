@@ -42,7 +42,7 @@ fn files(dir: &str) -> Vec<PathBuf> {
 fn the_seeds_stay_within_the_budgets() {
     let _alone = alone();
     let made = files("fuzz/seeds");
-    assert!(made.len() >= 50, "{made:?}");
+    assert!(made.len() >= 51, "{made:?}");
     let (mut points, mut indexes) = (0, 0);
     let (mut seen, mut seen_s3, mut seen_crs) = (0, 0, 0);
     let corpus = files("tests/corpus")
