@@ -29,7 +29,6 @@
 
 mod hierarchy;
 mod info;
-mod json;
 mod ledger;
 mod reads;
 mod tile;

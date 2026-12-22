@@ -5,22 +5,19 @@
 //! A tree of the values (`serde_json::Value`) holds some 16 to 50 times the
 //! text of arrays of small values, which a hostile file is free to be made of
 //! (EN-42). Here what is not asked for costs a pass over its bytes.
-//!
-//! The catalog has the same view for `.vpc` files (P1-9): one of the two goes
-//! when both are on main.
 
 use serde_json::value::RawValue;
 
 /// One JSON value of a text that serde_json found valid, without the
 /// whitespace around it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct Json<'a>(&'a str);
+pub(crate) struct Json<'a>(&'a str);
 
 impl<'a> Json<'a> {
     /// Checks a text and gives its value. A byte-order mark is passed over,
     /// as lasR's JSON parser passes over it. The error says where the text is
     /// wrong and quotes none of it (IO-4).
-    pub(super) fn parse(bytes: &'a [u8]) -> Result<Self, String> {
+    pub(crate) fn parse(bytes: &'a [u8]) -> Result<Self, String> {
         let text = std::str::from_utf8(bytes)
             .map_err(|e| format!("it is not UTF-8 text at byte {}", e.valid_up_to()))?;
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -30,7 +27,7 @@ impl<'a> Json<'a> {
     }
 
     /// The text of the value, as the file writes it.
-    pub(super) fn raw(self) -> &'a str {
+    pub(crate) fn raw(self) -> &'a str {
         self.0
     }
 
@@ -40,7 +37,7 @@ impl<'a> Json<'a> {
     }
 
     /// The elements of an array; `None` when the value is not one.
-    pub(super) fn elements(self) -> Option<impl Iterator<Item = Json<'a>>> {
+    pub(crate) fn elements(self) -> Option<impl Iterator<Item = Json<'a>>> {
         let mut rest = self.0.strip_prefix('[')?;
         Some(std::iter::from_fn(move || next_value(&mut rest)))
     }
@@ -48,7 +45,7 @@ impl<'a> Json<'a> {
     /// The values of the members of an object that have these names, `None`
     /// for one that is absent or `null`. Of members of one name the last
     /// counts, as in lasR's parser. `None` when the value is not an object.
-    pub(super) fn members<const N: usize>(self, names: [&str; N]) -> Option<[Option<Self>; N]> {
+    pub(crate) fn members<const N: usize>(self, names: [&str; N]) -> Option<[Option<Self>; N]> {
         let mut found = [None; N];
         for (key, value) in self.all_members()? {
             for (name, slot) in names.iter().zip(&mut found) {
@@ -61,7 +58,7 @@ impl<'a> Json<'a> {
     }
 
     /// Every member of an object, its name as a JSON string.
-    pub(super) fn all_members(self) -> Option<impl Iterator<Item = (Json<'a>, Json<'a>)>> {
+    pub(crate) fn all_members(self) -> Option<impl Iterator<Item = (Json<'a>, Json<'a>)>> {
         let mut rest = self.0.strip_prefix('{')?;
         Some(std::iter::from_fn(move || {
             Some((next_value(&mut rest)?, next_value(&mut rest)?))
@@ -69,7 +66,7 @@ impl<'a> Json<'a> {
     }
 
     /// Whether the value is this string.
-    pub(super) fn is_text(self, text: &str) -> bool {
+    pub(crate) fn is_text(self, text: &str) -> bool {
         match self.0.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
             Some(raw) if !raw.contains('\\') => raw == text,
             Some(_) => self.text().is_some_and(|t| t == text),
@@ -78,18 +75,23 @@ impl<'a> Json<'a> {
     }
 
     /// The string the value is; `None` when it is not one.
-    pub(super) fn text(self) -> Option<String> {
+    pub(crate) fn text(self) -> Option<String> {
+        serde_json::from_str(self.0).ok()
+    }
+
+    /// The boolean the value is.
+    pub(crate) fn boolean(self) -> Option<bool> {
         serde_json::from_str(self.0).ok()
     }
 
     /// The number the value is, when an `f64` holds it.
-    pub(super) fn number(self) -> Option<f64> {
+    pub(crate) fn number(self) -> Option<f64> {
         serde_json::from_str(self.0).ok()
     }
 
     /// The whole number from 0 the value is, also written `113.0` or `1e6`
     /// up to 2^53, beyond which an `f64` no longer tells whole numbers apart.
-    pub(super) fn whole(self) -> Option<u64> {
+    pub(crate) fn whole(self) -> Option<u64> {
         serde_json::from_str(self.0).ok().or_else(|| {
             self.number()
                 .filter(|n| n.fract() == 0.0 && (0.0..=9_007_199_254_740_992.0).contains(n))

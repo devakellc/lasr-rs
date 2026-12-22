@@ -183,6 +183,7 @@ version = "0.0.0"
 dependencies = [
  "lasr-core",
  "laz",
+ "log",
  "rustls",
  "serde_json",
  "ureq",

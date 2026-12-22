@@ -52,10 +52,7 @@ const EXTRA_BYTES: usize = 4096;
 /// Of listing the units: an entry and a unit for each chunk, of 20 bytes at
 /// least, in lists that grow, and 65 KB for the models of the chunk table.
 /// The most measured is 7 a byte (`fuzz/seeds/budget_laz_units.laz`).
-const UNITS: Budget = Budget {
-    per_byte: 16,
-    fixed: 128 << 10,
-};
+const UNITS: Budget = Budget::new(16).with_fixed(128 << 10);
 
 /// The budget of a read of `asked` points of a file: 12 times the input, as
 /// for an uncompressed one, for its bytes and the schema of its points; for
@@ -76,10 +73,8 @@ fn reading(file: &LasFile, asked: u64) -> Budget {
     } else {
         1
     };
-    Budget {
-        per_byte: 12,
-        fixed: (6 << 20) + asked as usize * (2 * record + 160) + 2600 * channels * extra,
-    }
+    let points = asked as usize * (2 * record + 160);
+    Budget::new(12).with_fixed((6 << 20) + points + 2600 * channels * extra)
 }
 
 /// Opens `data` as a LAZ file, lists its units and reads points of some of

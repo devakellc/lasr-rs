@@ -3,7 +3,7 @@
 
 use lasr_core::crs::Crs;
 
-use super::json::Json;
+use crate::json::Json;
 
 /// What `ept.json` declares, as far as it is used.
 #[derive(Clone, Debug, PartialEq)]

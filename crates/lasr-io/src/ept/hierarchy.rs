@@ -8,7 +8,7 @@ use std::fmt;
 
 use lasr_core::grid::BoundingBox;
 
-use super::json::Json;
+use crate::json::Json;
 
 /// The key of a node of the octree, `D-X-Y-Z`: its depth and its place among
 /// the 2^D cubes along each axis. Keys are ordered by depth, then X, Y and Z,

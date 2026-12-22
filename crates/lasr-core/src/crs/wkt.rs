@@ -17,7 +17,7 @@
 
 use std::borrow::Cow;
 
-use super::{CrsInfo, CrsKind, LinearUnit, epsg};
+use super::{CrsInfo, CrsKind, LinearUnit, MAX_PARSED_WKT, epsg};
 use crate::Error;
 
 /// Nesting deeper than this is refused, so that a hostile string cannot
@@ -41,8 +41,13 @@ enum Child<'a> {
     Value(&'a [u8]),
 }
 
-/// What DM-36 extracts from a WKT string, with the part codes of D29.
+/// What DM-36 extracts from a WKT string, with the part codes of D29. Every
+/// WKT that lasr-rs reads is parsed here, and one longer than
+/// [`MAX_PARSED_WKT`] is refused before anything is made of it (D75).
 pub(crate) fn info(text: &[u8]) -> Result<CrsInfo, Error> {
+    if text.len() > MAX_PARSED_WKT {
+        return Err(Error::WktTooLong { length: text.len() });
+    }
     let root = parse(text)?;
     let mut info = summarize(&root);
     if let Some((horizontal, vertical)) = table_parts(&root, &info) {

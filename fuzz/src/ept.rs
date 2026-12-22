@@ -24,30 +24,18 @@ use super::budget::{Budget, Meter};
 /// Of reading an `ept.json`, or printing what it gives: the WKT, decoded into
 /// a text that grows. The most measured is 1.5 a byte
 /// (`fuzz/seeds/ept/budget_text.json`).
-const INFO: Budget = Budget {
-    per_byte: 4,
-    fixed: 16 << 10,
-};
+const INFO: Budget = Budget::new(4).with_fixed(16 << 10);
 
 /// Of making its CRS: that of parsing a WKT, as for a LAS file.
-const CRS: Budget = Budget {
-    per_byte: 100,
-    fixed: 64 << 10,
-};
+const CRS: Budget = Budget::new(100);
 
 /// Of taking a page: its entries, of 32 bytes for 12 of text at least, and
 /// the sets of the nodes and pages it gives, which grow. The most measured is
 /// 9.7 a byte (`fuzz/seeds/ept/budget_nodes.json`).
-const PAGE: Budget = Budget {
-    per_byte: 16,
-    fixed: 16 << 10,
-};
+const PAGE: Budget = Budget::new(16).with_fixed(16 << 10);
 
 /// Of listing the nodes: 24 bytes for 12 of text at least.
-const NODES: Budget = Budget {
-    per_byte: 4,
-    fixed: 16 << 10,
-};
+const NODES: Budget = Budget::new(4).with_fixed(16 << 10);
 
 /// The most pages that an input is given for.
 const PAGES: usize = 8;

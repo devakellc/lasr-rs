@@ -1,16 +1,18 @@
 //! The bodies of the fuzz targets with the counting allocator of this
 //! package, on stable, without libFuzzer: the budgets hold for every seed,
-//! and what they are for goes beyond them.
+//! and what they are for goes beyond them. A seed goes through the bodies of
+//! its own parser, by its extension.
 //!
 //! An input that a run of a target failed on, copied to
-//! `fuzz/artifacts/<target>/`, is run here too.
+//! `fuzz/artifacts/<target>/`, is run here too, through every body: it has no
+//! extension.
 
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lasr_fuzz::budget::{Budget, Meter};
-use lasr_fuzz::{ept, las, laz, meter};
+use lasr_fuzz::{crs, ept, las, laz, meter, s3, vpc};
 
 /// The meter counts what every thread allocates: one test at a time.
 fn alone() -> MutexGuard<'static, ()> {
@@ -36,18 +38,25 @@ fn files(dir: &str) -> Vec<PathBuf> {
     found
 }
 
+/// Whether a file is an `ept.json` or a hierarchy file, or a seed of theirs.
+fn is_ept(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "json")
+        && path
+            .components()
+            .any(|c| c.as_os_str() == "ept" || c.as_os_str() == "ept-test-multi")
+}
+
 #[test]
 fn the_seeds_stay_within_the_budgets() {
     let _alone = alone();
     let made = files("fuzz/seeds");
-    assert!(made.len() >= 21, "{made:?}");
+    assert!(made.len() >= 48, "{made:?}");
     let fixtures = files("tests/data").into_iter().filter(|p| {
-        let extension = p.extension();
-        extension.is_some_and(|e| e == "las" || e == "laz")
-            || p.components().any(|c| c.as_os_str() == "ept-hierarchy")
-            || p.ends_with("ept.json")
+        p.extension()
+            .is_some_and(|e| e == "las" || e == "laz" || e == "vpc" || e == "wkt")
+            || is_ept(p)
     });
-    let mut seen = 0;
+    let (mut seen, mut seen_s3, mut seen_crs) = (0, 0, 0);
     for path in made
         .into_iter()
         .chain(fixtures)
@@ -58,12 +67,36 @@ fn the_seeds_stay_within_the_budgets() {
         let data = std::fs::read(&path).expect("a seed");
         // An artifact has no extension, and goes through every body.
         let extension = path.extension();
-        if extension.is_none_or(|e| e == "json") {
+        if extension.is_none() || is_ept(&path) {
             let info = ept::info(&data, meter::peak);
             let pages = ept::hierarchy(&data, meter::peak);
             assert!(extension.is_none() || info != pages, "one of the two");
         }
-        if extension.is_some_and(|e| e == "json") {
+        if is_ept(&path) {
+            continue;
+        }
+        if extension.is_none_or(|e| e == "vpc") {
+            vpc::parse(&data, meter::peak);
+        }
+        let of_s3 = extension.is_some_and(|e| e == "aws" || e == "json");
+        if extension.is_none() || of_s3 {
+            let file = s3::shared_file(&data, meter::peak);
+            let answer = s3::credentials(&data, meter::peak);
+            // Every seed of S3 is read but the answers that must be refused.
+            if of_s3 {
+                let name = path.file_name().expect("a name").to_string_lossy();
+                assert_eq!(file, name.ends_with(".aws"), "{name}");
+                let good = name.ends_with(".json") && !name.contains("refused");
+                assert_eq!(answer, good, "{name}");
+                seen_s3 += 1;
+            }
+        }
+        let of_crs = extension.is_some_and(|e| e == "wkt" || e == "keys");
+        if extension.is_none() || of_crs {
+            crs::read(&data, meter::peak);
+            seen_crs += usize::from(of_crs);
+        }
+        if of_s3 || of_crs || extension.is_some_and(|e| e == "vpc") {
             continue;
         }
         las::open(&data, meter::peak);
@@ -89,6 +122,8 @@ fn the_seeds_stay_within_the_budgets() {
         }
     }
     assert_eq!(seen, 8, "seeds of the LAZ reader");
+    assert_eq!(seen_s3, 10, "seeds of S3 access");
+    assert!(seen_crs >= 47, "{seen_crs} seeds of the CRS");
 }
 
 /// The most bytes held at once while `work` runs.
@@ -127,10 +162,9 @@ fn the_meter_counts_what_is_held_at_once() {
 #[should_panic(expected = "allocation out of proportion to the input: the work held")]
 fn work_beyond_its_budget_fails() {
     let _alone = alone();
-    let budget = Budget {
-        per_byte: 10,
-        fixed: 1000,
-    };
-    budget.run(meter::peak, "the work", 100, || vec![0u8; 1500]);
-    budget.run(meter::peak, "the work", 100, || vec![0u8; 10_000]);
+    let budget = Budget::new(10).and_first(20, 100);
+    let allowed = (64 << 10) + 10 * 1000 + 20 * 100;
+    assert_eq!(budget.bytes(1000), allowed);
+    budget.run(meter::peak, "the work", 1000, || vec![0u8; allowed - 8192]);
+    budget.run(meter::peak, "the work", 1000, || vec![0u8; allowed + 8192]);
 }
