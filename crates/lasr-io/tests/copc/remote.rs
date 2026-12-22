@@ -20,8 +20,19 @@ use super::{
 /// batch as a run does, or only those that touch, so that each request is a
 /// node or a run of them.
 struct Remote {
-    server: TestServer,
     sources: ByteSources,
+    /// Declared last, so dropped last.
+    server: TestServer,
+}
+
+/// The connections are closed before the server stops, whatever still holds
+/// the sources: on Windows a server cannot stop while a client keeps one open,
+/// and the scheduler's workers, which hold the client, end only some time
+/// after the scheduler is dropped.
+impl Drop for Remote {
+    fn drop(&mut self) {
+        self.sources.cancel();
+    }
 }
 
 impl Remote {
@@ -34,7 +45,7 @@ impl Remote {
             settings.scheduler.merge_gap = 0;
         }
         let sources = ByteSources::new(settings, Environment::default());
-        Self { server, sources }
+        Self { sources, server }
     }
 
     fn open(&self) -> CopcFile {
