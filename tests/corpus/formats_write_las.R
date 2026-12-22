@@ -4,17 +4,23 @@
 # Covers: every format read and written back (IO-22, IO-25, IO-26, DM-2 to
 # DM-4, VF-4 round trip)
 # Golden: yes
-# Deviations: V29: ReturnNumber and NumberOfReturns above 7 of the files of
-# formats 6 to 10 [las1.4_pdrf10.las#attribute:ReturnNumber,
-# las1.4_pdrf10.las#attribute:NumberOfReturns, las1.4_pdrf10.las#points,
+# Deviations: V29: ReturnNumber and NumberOfReturns above 7, and the counts of
+# points by return of the files of formats 6 to 10
+# [las1.4_pdrf10.las#attribute:ReturnNumber,
+# las1.4_pdrf10.las#attribute:NumberOfReturns,
+# las1.4_pdrf10.las#header:points_by_return, las1.4_pdrf10.las#points,
 # las1.4_pdrf6.las#attribute:ReturnNumber,
-# las1.4_pdrf6.las#attribute:NumberOfReturns, las1.4_pdrf6.las#points,
+# las1.4_pdrf6.las#attribute:NumberOfReturns,
+# las1.4_pdrf6.las#header:points_by_return, las1.4_pdrf6.las#points,
 # las1.4_pdrf7.las#attribute:ReturnNumber,
-# las1.4_pdrf7.las#attribute:NumberOfReturns, las1.4_pdrf7.las#points,
+# las1.4_pdrf7.las#attribute:NumberOfReturns,
+# las1.4_pdrf7.las#header:points_by_return, las1.4_pdrf7.las#points,
 # las1.4_pdrf8.las#attribute:ReturnNumber,
-# las1.4_pdrf8.las#attribute:NumberOfReturns, las1.4_pdrf8.las#points,
+# las1.4_pdrf8.las#attribute:NumberOfReturns,
+# las1.4_pdrf8.las#header:points_by_return, las1.4_pdrf8.las#points,
 # las1.4_pdrf9.las#attribute:ReturnNumber,
-# las1.4_pdrf9.las#attribute:NumberOfReturns, las1.4_pdrf9.las#points]; V15:
+# las1.4_pdrf9.las#attribute:NumberOfReturns,
+# las1.4_pdrf9.las#header:points_by_return, las1.4_pdrf9.las#points]; V15:
 # PointSourceID above 32767 [las1.0_pdrf0.las#attribute:PointSourceID,
 # las1.0_pdrf0.las#points, las1.0_pdrf1.las#attribute:PointSourceID,
 # las1.0_pdrf1.las#points, las1.1_pdrf0.las#attribute:PointSourceID,
@@ -65,7 +71,13 @@
 # las1.4_pdrf6.las#header:guid, las1.4_pdrf6.las#header:file_source_id,
 # las1.4_pdrf7.las#header:guid, las1.4_pdrf7.las#header:file_source_id,
 # las1.4_pdrf8.las#header:guid, las1.4_pdrf8.las#header:file_source_id,
-# las1.4_pdrf9.las#header:guid, las1.4_pdrf9.las#header:file_source_id]
+# las1.4_pdrf9.las#header:guid, las1.4_pdrf9.las#header:file_source_id]; V95:
+# bit 4 of the global encoding, which lasR leaves out of a file of formats 6
+# to 8 without a CRS [las1.4_pdrf6.las#header:global_encoding,
+# las1.4_pdrf7.las#header:global_encoding,
+# las1.4_pdrf8.las#header:global_encoding,
+# las1.4_pdrf9.las#header:global_encoding,
+# las1.4_pdrf10.las#header:global_encoding]
 pipeline <- reader() + write_las(out("*.las"))
 on <- fixture("synthetic", "formats",
   c(paste0("las1.0_pdrf", 0:1, ".las"), paste0("las1.1_pdrf", 0:1, ".las"),

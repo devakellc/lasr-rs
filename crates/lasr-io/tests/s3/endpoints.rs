@@ -166,20 +166,17 @@ fn the_metadata_probe_gives_up_within_a_second_and_a_half() {
     let roles = "/latest/meta-data/iam/security-credentials/";
     stalling.put(roles, "role");
     stalling.faults(roles, std::iter::repeat_n(Fault::Stall, 20));
-    // The second gave a token before it stalled: an error, as soon.
-    for (base, answered) in [(silent.url(""), false), (stalling.url(""), true)] {
+    // The second gives a token before it stalls. Both are errors, the first
+    // because a variable says that the service is there (D96).
+    for base in [silent.url(""), stalling.url("")] {
         let fastest = (0..20)
             .map(|_| {
                 let probe = chain(&[("AWS_EC2_METADATA_SERVICE_ENDPOINT", &base)]);
                 within(move || {
                     let start = Instant::now();
-                    let found = probe.credentials();
-                    let elapsed = start.elapsed();
-                    match found {
-                        Ok(found) => assert!(found.is_none() && !answered),
-                        Err(error) => assert!(error.is_transient() && answered, "{error}"),
-                    }
-                    elapsed
+                    let error = probe.credentials().unwrap_err();
+                    assert!(error.is_transient(), "{error}");
+                    start.elapsed()
                 })
             })
             .find(|elapsed| *elapsed < Duration::from_millis(1500));

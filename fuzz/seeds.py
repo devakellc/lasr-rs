@@ -70,7 +70,7 @@ does not find from those in a run of minutes, or at all.
   most.
 
   `s3_*.aws` are shared files of AWS, `s3_*.json` answers of a credential
-  endpoint (IO-19), with keys made for this. `s3_names_64k.aws` has long names
+  endpoint (IO-19), with keys made for this, `s3_*.xml` errors of S3 (IO-21). `s3_names_64k.aws` has long names
   of a section and of a setting with thousands of short settings under them:
   its cost is out of proportion if any of them takes a copy of the long name.
   `budget_*.aws` and `budget_*.json` cost the most for their size, as above.
@@ -624,6 +624,25 @@ def s3_seeds() -> dict:
         "s3_refused_line_end.json": ANSWER.replace(b"token==", b"to\\nken"),
         "s3_refused_failed.json": (b'{"Code" : "Failed", '
                                    b'"Message" : "\\u00e9"}'),
+        "s3_moved.xml": (
+            b'<?xml version="1.0" encoding="UTF-8"?>\n<Error>'
+            b"<Code>AuthorizationHeaderMalformed</Code><Message>The authorization"
+            b" header is malformed; the region 'us-east-1' is wrong; expecting"
+            b" 'eu-west-3'</Message><Region>eu-west-3</Region>"
+            b"<RequestId>MADEUP</RequestId><HostId>made/up=</HostId></Error>"),
+        "s3_range.xml": (
+            b"<Error><Code>InvalidRange</Code><Message>m</Message>"
+            b"<RangeRequested>bytes=100-</RangeRequested>"
+            b"<ActualObjectSize>100</ActualObjectSize></Error>"),
+        "s3_nested.xml": (
+            b'\xef\xbb\xbf<!-- c --><Error xmlns="x"><a><Code>ExpiredToken</Code>'
+            b"</a><b/><Code> SlowDown </Code></Error>"),
+        # A region that would lead to another host.
+        "s3_unknown_region.xml": (b"<Error><Code>Made</Code><Region>evil.example"
+                                  b"/x</Region></Error>"),
+        # What it says lies past what is read of it.
+        "s3_past_64k.xml": (b"<Error><Message>" + b"<a>m</a>" * (WINDOW // 8)
+                            + b"</Message><Code>SlowDown</Code></Error>"),
         # Objects of one member, one in the other.
         "budget_objects.json": (
             b'{"AccessKeyId":"A","SecretAccessKey":"S","x":['

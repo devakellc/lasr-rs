@@ -13,7 +13,9 @@
 use std::collections::BTreeSet;
 
 use lasr_io::s3::{CredentialChain, EndpointAnswer, S3Access};
+use lasr_io::{ByteSources, HttpSettings, Location};
 
+use super::test_server::{Fault, TestServer};
 use super::{Fakes, instance, json, ok, status};
 
 /// What a message must not hold, in any case: hosts are put in lower case.
@@ -264,4 +266,78 @@ fn no_message_shows_what_an_endpoint_sends() {
         }
     }
     assert!(errors > 500, "{errors}");
+}
+
+/// S3, and whatever answers in its place, sends back what it was sent: the
+/// session token in the canonical request of `SignatureDoesNotMatch`, the key
+/// in `InvalidAccessKeyId`. Nothing of it reaches the error of a read, nor
+/// the `Debug` of anything on the way, wherever it is put.
+#[test]
+fn no_message_shows_what_s3_sends_back() {
+    let server = TestServer::start();
+    let url = server.url("");
+    let env = [
+        ("AWS_ACCESS_KEY_ID", "QZXJID"),
+        ("AWS_SECRET_ACCESS_KEY", "QZXJSECRET"),
+        ("AWS_SESSION_TOKEN", "QZXJTOKEN"),
+        ("AWS_ENDPOINT_URL", url.as_str()),
+    ];
+    let mut settings = HttpSettings::default();
+    settings.scheduler.retries = 0;
+    let location = Location::parse("s3://bucket/key").unwrap();
+    let mut errors = 0;
+    for region in [None, Some(("AWS_REGION", "eu-west-1"))] {
+        let env: Vec<_> = env.iter().copied().chain(region).collect();
+        let sources = ByteSources::with_outside(settings.clone(), Fakes::new().outside(&env));
+        for shape in SHAPES {
+            let bodies = [
+                shape.to_string(),
+                format!("<Error><Code>{shape}</Code><Region>{shape}</Region></Error>"),
+                format!(
+                    "<Error><Code>AuthorizationHeaderMalformed</Code><Region>{shape}</Region></Error>"
+                ),
+                format!(
+                    "<Error><Code>SignatureDoesNotMatch</Code><Message>{shape}</Message>\
+                     <CanonicalRequest>{shape}</CanonicalRequest></Error>"
+                ),
+                format!(
+                    "<Error><Code>InvalidAccessKeyId</Code><AWSAccessKeyId>{shape}\
+                     </AWSAccessKeyId></Error>"
+                ),
+            ];
+            // A header holds no line end, and the server writes ASCII.
+            let header = shape.bytes().all(|b| (b' '..=b'~').contains(&b));
+            for (status, body) in [301, 400, 403, 404, 416, 500]
+                .into_iter()
+                .flat_map(|status| bodies.iter().map(move |body| (status, body)))
+            {
+                let headers: Vec<_> = ["x-amz-bucket-region", "Location", "x-amz-request-id"]
+                    .into_iter()
+                    .filter(|_| header)
+                    .map(|name| (name.to_string(), shape.to_string()))
+                    .collect();
+                let refuse = Fault::Refuse {
+                    status,
+                    headers,
+                    body: body.clone(),
+                };
+                // Twice, for the request that follows a region.
+                server.faults("/bucket/key", [refuse.clone(), refuse]);
+                let source = sources.open(&location).unwrap();
+                let error = loop {
+                    // What is left of the script, then the object, which is
+                    // not there.
+                    match source.read(0..1) {
+                        Err(error) => break error,
+                        Ok(_) => continue,
+                    }
+                };
+                let shown = format!("{error} {error:?} {source:?} {sources:?}");
+                assert!(!shown.to_lowercase().contains(SECRET), "{shown}");
+                assert!(!error.to_string().contains('\n'), "{shown}");
+                errors += 1;
+            }
+        }
+    }
+    assert_eq!(errors, 2 * 16 * 6 * 5);
 }

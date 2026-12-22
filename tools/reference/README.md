@@ -20,8 +20,10 @@ without any tool (spec VF-1, VF-2).
 | [inputs.py](inputs.py) | Records what PDAL reads from every LAS fixture, into `tests/golden/inputs` |
 | [lax_intervals.cpp](lax_intervals.cpp), [lax.py](lax.py) | Record the intervals of points LASlib selects with `.lax` files, and what lasR does with damaged ones, into `tests/golden/lax` |
 | [laz.py](laz.py) | Makes LAZ files with LAStools' `laszip` and PDAL from the synthetic LAS fixtures, and records what `laszip` decompresses from them and from every LAZ fixture, into `tests/golden/laz` |
+| [info.py](info.py) | Compares the golden files of `lasr info --json`, `tests/golden/info`, with `pdal info` |
 | [laz_items.cpp](laz_items.cpp) | Compresses a LAS file with LASzip's own encoder and given item versions, for `laz.py` |
 | [copc.py](copc.py) | Makes COPC files with PDAL, with lasR and by hand, damages one, and records what lasR and PDAL read from them under queries, into `tests/golden/copc` |
+| [written.py](written.py) | Records what lasR, PDAL and LAStools read from LAS and LAZ files that lasr-rs wrote, into `tests/golden/written` |
 | [versions.py](versions.py) | Records the versions of the tools when the image is built |
 
 The corpus is described in [tests/corpus/README.md](../../tests/corpus/README.md)
@@ -122,6 +124,10 @@ tools/reference/run.sh laz               # tests/golden/laz from laszip and PDAL
 tools/reference/run.sh laz --check       # fail if it would change
 tools/reference/run.sh copc              # tests/golden/copc from lasR and PDAL
 tools/reference/run.sh copc --check      # fail if it would change
+tools/reference/run.sh info              # compare lasr info with pdal info
+tools/reference/run.sh info --check      # the same, fail if its record changes
+tools/reference/run.sh written           # what other programs read of our files
+tools/reference/run.sh written --check   # fail if it would change
 tools/reference/run.sh fixtures          # tests/data/synthetic, PDAL, LAStools
 python3 tools/reference/check_keys.py --strict   # decision D8, no image
 tools/reference/run.sh shell             # a shell in the image
@@ -136,8 +142,9 @@ the calling user, with the repository read-only at `/work` except the
 directory the step writes (`tests/corpus` for `corpus`, `tests/corpus/cells`
 for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`,
 `tests/golden/inputs` for `inputs`, `tests/golden/lax` for `lax`,
-`tests/golden/laz` for `laz`, `tests/golden/copc` for `copc`, `tests/data`
-for `fixtures`),
+`tests/golden/laz` for `laz`, `tests/golden/copc` for `copc`,
+`tests/golden/info` for `info`, `tests/golden/written` for `written`,
+`tests/data` for `fixtures`),
 the data directory read-only at `/data` and the runs at `/runs`.
 
 To add a case: write `tests/corpus/<id>.R`, then run `corpus`, `run <id>`,
@@ -203,6 +210,31 @@ IO-36). lasR shuffles the points it writes from the entropy of the system, so
 its file is kept from one run to the next, unless `--remake` is given. A
 damaged file on which PDAL does not end is given 20 seconds. It needs no run
 of the corpus and takes half a minute.
+
+`info` changes no golden file of `lasr info --json`: `tests/golden/info` holds
+what lasr-rs prints, written by a test of `lasr-cli`. The step reads with `pdal
+info --metadata` every source those files list, and fails when the kind,
+version, point format, count, a scale, an offset, a record, an EPSG code or the
+name of the linear unit is another, or an edge of the bounds beyond the 10
+significant digits PDAL prints; the bounds are also compared to the bit with
+the header, and the index with the files beside, which the script reads itself.
+The script lists the two files whose CRS PDAL reads otherwise, and why. What
+rests on review alone: the factor of the unit, the text of the WKT, and the
+headers of the records of the user `copc`, which PDAL does not list. The files
+that PDAL refuses or reads otherwise are read from the copies of `inputs`. What
+a VPC declares is compared with the VPC. Without `--check` it records PDAL's
+values in `tests/golden/info/pdal.json`, for which it needs the data directory;
+`--check` leaves the files of `large/` out without it. It needs no run of the
+corpus and takes some seconds.
+
+`written` has lasR, PDAL, `laszip` and `lasinfo` read the files of
+`tests/golden/written`, which the writer of lasr-rs wrote (spec IO-31), and
+records what they find. It neither makes those files nor checks that the
+writer still makes them, since the image has no Rust: with `--check` it reads
+the committed files again, and the guard on the writer is the test
+`other_programs_read_what_the_writer_wrote` of `lasr-io`, which compares its
+bytes with theirs. `cargo test -p lasr-io --test las -- --ignored write_the_written_files`
+writes them again. It needs no run of the corpus and takes about 20 seconds.
 
 `fixtures` runs [generate.py](../fixtures/generate.py) of the synthetic
 fixtures with the PDAL and the LAStools of the image, which make the LAZ,

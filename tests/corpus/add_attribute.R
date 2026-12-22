@@ -10,6 +10,11 @@
 # of records and the offset to the point data [example_extrabytes.las#records,
 # example_extrabytes.las#header:global_encoding,
 # example_extrabytes.las#header:number_of_vlrs,
+# example_extrabytes.las#header:offset_to_point_data]; V93: the version, LAS
+# 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the
+# header size and the offset to the point data
+# [example_extrabytes.las#header:version,
+# example_extrabytes.las#header:header_size,
 # example_extrabytes.las#header:offset_to_point_data]
 pipeline <- reader() +
   add_extrabytes("int", "Height", "Height in cm", scale = 0.01, offset = 0) +
