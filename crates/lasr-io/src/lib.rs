@@ -12,10 +12,13 @@
 //! through (`HttpClient`, IO-7, IO-8, IO-15, IO-16 and the connections of
 //! IO-13); bytes in memory read as a source ([`MemorySource`]); and the LAS
 //! reader of section 5.4 ([`las`], IO-22 to IO-24), whose tolerances come
-//! back to the caller as [`Warning`]s.
+//! back to the caller as [`Warning`]s; and the catalog of the sources of a
+//! run ([`catalog`], IO-43 to IO-47), for local files, directories and
+//! virtual point clouds.
 
 #![forbid(unsafe_code)]
 
+pub mod catalog;
 mod env;
 mod error;
 #[cfg(feature = "remote")]
@@ -27,6 +30,7 @@ mod settings;
 mod source;
 mod warning;
 
+pub use catalog::{Catalog, CatalogSource, SourceKind, SpatialIndex};
 pub use env::Environment;
 pub use error::{Error, Failure};
 #[cfg(feature = "remote")]

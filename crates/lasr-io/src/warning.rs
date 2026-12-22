@@ -160,6 +160,51 @@ pub enum WarningKind {
         /// Their number.
         count: u64,
     },
+    /// A source of zero points, left out of the catalog (IO-44).
+    NoPoints,
+    /// A source that the catalog holds more than once: its points are read
+    /// as many times, as in lasR.
+    RepeatedSource,
+    /// Sources whose CRS is not that of the first source, which is used
+    /// (DM-39). The location of the warning is the first of them.
+    MixedCrs {
+        /// The first source.
+        first: Location,
+        /// The number of sources whose CRS differs.
+        count: u64,
+    },
+    /// The `proj:wkt2` of a feature of a VPC, which is used, does not
+    /// describe the CRS of its `proj:epsg`, or cannot be read (IO-46).
+    VpcCrsConflict {
+        /// The feature, counted from 1.
+        feature: u64,
+        /// Its `proj:epsg`.
+        code: u32,
+    },
+    /// A feature of a VPC gives its CRS only in a form that is not read: the
+    /// CRS is that of the file, once opened (IO-46).
+    VpcCrsNotRead {
+        /// The feature, counted from 1.
+        feature: u64,
+        /// The form, `proj:projjson` or `proj:code`.
+        form: &'static str,
+    },
+    /// The header of a file counts another number of points than the VPC
+    /// that lists it, whose count stands (IO-47).
+    VpcCountDiffers {
+        /// The count of the VPC.
+        declared: u64,
+        /// The count of the file.
+        held: u64,
+    },
+    /// The CRS of a file has another horizontal code than the one the VPC
+    /// that lists it declares, which stands (DM-35).
+    VpcCrsDiffers {
+        /// The code of the VPC.
+        declared: u32,
+        /// The code of the file.
+        held: u32,
+    },
 }
 
 impl WarningKind {
@@ -179,6 +224,13 @@ impl WarningKind {
             Self::ShortHeader { .. } => "ShortHeader",
             Self::RecordLengthShort { .. } => "RecordLengthShort",
             Self::Omitted { .. } => "Omitted",
+            Self::NoPoints => "NoPoints",
+            Self::RepeatedSource => "RepeatedSource",
+            Self::MixedCrs { .. } => "MixedCrs",
+            Self::VpcCrsConflict { .. } => "VpcCrsConflict",
+            Self::VpcCrsNotRead { .. } => "VpcCrsNotRead",
+            Self::VpcCountDiffers { .. } => "VpcCountDiffers",
+            Self::VpcCrsDiffers { .. } => "VpcCrsDiffers",
         }
     }
 }
@@ -339,6 +391,40 @@ impl fmt::Display for Warning {
             WarningKind::Omitted { kind, count } => {
                 write!(f, "{count} more warnings of the kind {kind} are not given")
             }
+            WarningKind::NoPoints => {
+                write!(
+                    f,
+                    "the source holds zero points and is left out of the catalog"
+                )
+            }
+            WarningKind::RepeatedSource => write!(
+                f,
+                "the source is given more than once; its points are read each time"
+            ),
+            WarningKind::MixedCrs { first, count } => write!(
+                f,
+                "the CRS is not that of the first source, {first}, which is used; {count} \
+                 sources differ from it"
+            ),
+            WarningKind::VpcCrsConflict { feature, code } => write!(
+                f,
+                "the proj:wkt2 of feature {feature} is not the CRS of its proj:epsg {code}, or \
+                 cannot be read; the proj:wkt2 is used"
+            ),
+            WarningKind::VpcCrsNotRead { feature, form } => write!(
+                f,
+                "feature {feature} gives its CRS as {form} alone, which is not read; the CRS of \
+                 the file is used"
+            ),
+            WarningKind::VpcCountDiffers { declared, held } => write!(
+                f,
+                "the virtual point cloud counts {declared} points, the header of the file {held}"
+            ),
+            WarningKind::VpcCrsDiffers { declared, held } => write!(
+                f,
+                "the virtual point cloud declares the CRS EPSG:{declared}, which is used, the \
+                 file EPSG:{held}"
+            ),
         }
     }
 }
