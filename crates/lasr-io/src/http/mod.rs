@@ -978,9 +978,9 @@ fn host_key(uri: &Uri) -> String {
 /// An answer to a range that gives no length contradicts the known one by
 /// fewer bytes than the range has inside the object: a 206 that ends early, or
 /// a 416 of S3 that does not say the size (IO-15). The answer to a whole read
-/// whose end only the end of the connection marks gives none either. When one is known, a longer body says that the object
-/// changed, and a shorter one that the connection ended early, which is
-/// transient (IO-9).
+/// whose end only the end of the connection marks gives none either: a body
+/// longer than the known length says that the object changed, and a shorter one
+/// that the connection ended early, which is transient (IO-9).
 pub(crate) fn learn(
     url: &Url,
     known: &OnceLock<u64>,

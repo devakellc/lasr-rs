@@ -904,31 +904,30 @@ of tiles, 487 of the 1,592 tiles having more than one request
   512 MiB by default; a request of point data that would pass it is not issued,
   the workers, which hold connections, never being blocked, except one at a time
   for a batch that holds nothing and has nothing in flight, so that no reader
-  waits for ever on the bytes of another; metadata is never held back, by the limit of
-  IO-11 either: with a hostile server up to about 2 GiB of it can arrive at the
-  same moment (D135). A request
-  reserves the length of its range, or that of a whole object once an answer
-  gave it, never more than is read of the object at most (IO-15), so that a
-  length a server claims falsely holds nothing back. A whole object of unknown
-  length, as every EPT tile is at first (IO-40), reserves twice the mean length
-  of the whole objects received from its host, which leaves small tiles read as
-  many at once as the limit allows, and nothing before the first was received;
-  what a request receives beyond its reservation counts as it arrives, so that
-  no other starts once bodies without end fill the setting. To reserve the
-  maximum from the start would let 8 tiles of 64 MiB in flight, whatever their
-  real size; to hold requests back before anything arrived would hide from the
-  rule of IO-6 that requests wait. Twice the mean uses about half of the
-  setting, so that fewer than 64 requests are in flight once the tiles of a host
-  average more than 4 MiB, with the defaults (measured in the review: 200 tiles
-  of 8 MiB in 4.4 s, where 2.8 s without it). The requests that started before
-  their bytes showed what they are can still pass the setting: at most by the
-  limit of IO-6 times the maximum of an object, 64 tiles of 64 MiB, or 4 GiB,
-  with the defaults, beside the bytes already held for readers. A hostile server
-  reaches that from the start, when it lets its bodies drip until the limit has
-  grown to its ceiling and then sends them without end (run in the review at
-  smaller settings: 283 MiB under 32). P2a-4 takes this into the budget (EN-22);
-  it also counts the bytes until they are decoded, and orders the requests by
-  chunk.
+  waits for ever on the bytes of another; metadata is never held back, by the
+  limit of IO-11 either: with a hostile server up to about 2 GiB of it can
+  arrive at the same moment (D135). A request reserves the length of its range,
+  or that of a whole object once an answer gave it, never more than is read of
+  the object at most (IO-15), so that a length a server claims falsely holds
+  nothing back. A whole object of unknown length, as every EPT tile is at first
+  (IO-40), reserves twice the mean length of the whole objects received from its
+  host, which leaves small tiles read as many at once as the limit allows, and
+  nothing before the first was received; what a request receives beyond its
+  reservation counts as it arrives, so that no other starts once bodies without
+  end fill the setting. To reserve the maximum from the start would let 8 tiles
+  of 64 MiB in flight, whatever their real size; to hold requests back before
+  anything arrived would hide from the rule of IO-6 that requests wait. Twice
+  the mean uses about half of the setting, so that fewer than 64 requests are in
+  flight once the tiles of a host average more than 4 MiB, with the defaults
+  (measured in the review: 200 tiles of 8 MiB in 4.4 s, where 2.8 s without it).
+  The requests that started before their bytes showed what they are can still
+  pass the setting: at most by the limit of IO-6 times the maximum of an object,
+  64 tiles of 64 MiB, or 4 GiB, with the defaults, beside the bytes already held
+  for readers. A hostile server reaches that from the start, when it lets its
+  bodies drip until the limit has grown to its ceiling and then sends them
+  without end (run in the review at smaller settings: 283 MiB under 32). P2a-4
+  takes this into the budget (EN-22); it also counts the bytes until they are
+  decoded, and orders the requests by chunk.
 - **IO-15.** Requests ask for no content encoding: they send
   `Accept-Encoding: identity`, and an answer with any value of any
   `Content-Encoding` header other than `identity`, or with a transfer coding
@@ -4064,10 +4063,10 @@ sends without end. The changes:
 - The owner chose the numbers (D109); V138 records that lasR has none.
 - The review (2026-12-22) measured what a maximum an object leaves open. IO-11
   gives what a whole read of metadata holds, which was 3 N at its peak, and a
-  copy kept for each maximum asked; it now moves the bytes it keeps. D135
-  bounds their sum, from P2a-4 on. IO-14 reserves for a whole object of unknown length
-  what the mean of those received suggests, and counts what arrives beyond it;
-  a length that a server claims beyond the maximum no longer holds other reads
+  copy kept for each maximum asked; it now moves the bytes it keeps. D135 bounds
+  their sum, from P2a-4 on. IO-14 reserves for a whole object of unknown length
+  what the mean of those received suggests, and counts what arrives beyond it; a
+  length that a server claims beyond the maximum no longer holds other reads
   back (measured in the review: 40 reads for 3.28 s where 0.30 s was due).
 - IO-15 also refuses chunks in an HTTP/1.0 answer, whose framing was taken for
   the object, and tells a cut body when the length of the object is known.

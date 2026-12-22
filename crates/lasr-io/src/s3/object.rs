@@ -122,9 +122,9 @@ impl S3Object {
         &self.url
     }
 
-    /// One attempt to read what is asked, a range or the whole object. `send` makes one
-    /// request with the client, keeping its refusals and following no
-    /// redirect.
+    /// One attempt to read what is asked, a range or the whole object. `send`
+    /// makes one request with the client, keeping its refusals and following
+    /// no redirect.
     pub(crate) fn attempt(
         &self,
         asked: &Asked,
