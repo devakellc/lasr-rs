@@ -7,8 +7,11 @@
 //! body, a connection dropped or reset, a truncated body, `Range` ignored, a
 //! redirect, an extra header, a connection closed after the answer, and a
 //! hold that answers a number of requests only once they have all arrived.
-//! It records every request with its headers and counts the connections it
-//! accepts, so that tests assert on requests and bytes, never on wall time.
+//! It can also limit its rate as a link would, the test granting the bytes
+//! that each body may send ([`TestServer::limit_rate`]). It records every
+//! request with its headers and counts the connections it accepts and the
+//! bytes of bodies it sends, so that tests assert on requests and bytes,
+//! never on wall time.
 //!
 //! It belongs to no crate. Test targets include this file with `#[path]`:
 //! the unit and integration tests of lasr-io now, those of lasr-engine and
@@ -25,7 +28,7 @@
 
 #![allow(dead_code)]
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -175,6 +178,7 @@ enum Mode {
 struct Shared {
     state: Mutex<State>,
     held: Condvar,
+    granted: Condvar,
     stopping: AtomicBool,
 }
 
@@ -195,6 +199,15 @@ struct State {
     /// releases so far.
     holding: HashMap<usize, usize>,
     releases: u64,
+    /// Whether bodies wait for grants ([`TestServer::limit_rate`]).
+    rate_limited: bool,
+    /// The connections whose body waits for a grant, in the order accepted,
+    /// with the bytes it has left to send.
+    unsent: BTreeMap<usize, u64>,
+    /// The bytes each of them may send now.
+    allowance: HashMap<usize, u64>,
+    /// Bytes of bodies sent, every answer together.
+    body_bytes: u64,
 }
 
 impl TestServer {
@@ -292,6 +305,49 @@ impl TestServer {
     pub fn connections(&self) -> usize {
         self.shared.lock().connections
     }
+
+    /// From now on, the body of each answer is sent only as
+    /// [`TestServer::grant`] allows, as on a link whose rate the test sets:
+    /// the headers go at once, then the body waits. Faults that write their
+    /// own body are not limited.
+    pub fn limit_rate(&self) {
+        self.shared.lock().rate_limited = true;
+    }
+
+    /// Lets each body that waits send up to `each` more bytes, and all of
+    /// them together at most `link`, shared equally in the order the
+    /// connections were accepted. Returns the bytes they will send: what is
+    /// granted beyond the end of a body is lost.
+    pub fn grant(&self, each: u64, link: Option<u64>) -> u64 {
+        let mut state = self.shared.lock();
+        let waiting: Vec<(usize, u64)> = state.unsent.iter().map(|(c, left)| (*c, *left)).collect();
+        let count = waiting.len() as u64;
+        let mut total = 0;
+        for (i, (connection, left)) in waiting.into_iter().enumerate() {
+            let share = match link {
+                Some(link) if count > 0 => {
+                    let extra = u64::from((i as u64) < link % count);
+                    each.min(link / count + extra)
+                }
+                _ => each,
+            };
+            state.allowance.insert(connection, share);
+            total += share.min(left);
+        }
+        drop(state);
+        self.shared.granted.notify_all();
+        total
+    }
+
+    /// The bodies that wait for a grant.
+    pub fn waiting(&self) -> usize {
+        self.shared.lock().unsent.len()
+    }
+
+    /// The bytes of bodies sent so far, every answer together.
+    pub fn body_bytes(&self) -> u64 {
+        self.shared.lock().body_bytes
+    }
 }
 
 impl Drop for TestServer {
@@ -310,6 +366,7 @@ impl Drop for TestServer {
             )
         };
         self.shared.held.notify_all();
+        self.shared.granted.notify_all();
         for socket in sockets.values().flatten() {
             let _ = socket.shutdown(Shutdown::Both);
         }
@@ -354,6 +411,53 @@ impl Shared {
         }
         file.push(relative);
         fs::read(file).ok().map(Arc::new)
+    }
+
+    /// Sends `body` as grants allow, then returns.
+    fn write_granted(&self, index: usize, stream: &mut impl Write, body: &[u8]) -> io::Result<()> {
+        self.lock().unsent.insert(index, body.len() as u64);
+        let mut sent = 0;
+        let written = loop {
+            if sent == body.len() {
+                break Ok(());
+            }
+            let allowed = {
+                let mut state = self.lock();
+                loop {
+                    if self.stopping() {
+                        break None;
+                    }
+                    if let Some(allowance) = state.allowance.remove(&index)
+                        && allowance > 0
+                    {
+                        break Some(allowance.min((body.len() - sent) as u64) as usize);
+                    }
+                    state = self
+                        .granted
+                        .wait(state)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+            };
+            let Some(allowed) = allowed else {
+                break Err(io::Error::from(io::ErrorKind::Interrupted));
+            };
+            if let Err(error) = stream
+                .write_all(&body[sent..sent + allowed])
+                .and_then(|()| stream.flush())
+            {
+                break Err(error);
+            }
+            sent += allowed;
+            let mut state = self.lock();
+            state.body_bytes += allowed as u64;
+            if let Some(left) = state.unsent.get_mut(&index) {
+                *left -= allowed as u64;
+            }
+        };
+        let mut state = self.lock();
+        state.unsent.remove(&index);
+        state.allowance.remove(&index);
+        written
     }
 
     /// Waits until `count` requests are held, then releases them all.
@@ -531,7 +635,7 @@ fn serve(
             return;
         }
         let keep_open = if method == "GET" {
-            answer(shared, &mut stream, wire, &path, &headers, fault)
+            answer(shared, index, &mut stream, wire, &path, &headers, fault)
         } else {
             write_head(&mut stream, 405, &[], Some(0)).is_ok()
         };
@@ -544,6 +648,7 @@ fn serve(
 /// Answers a GET. Returns whether the connection stays open.
 fn answer(
     shared: &Shared,
+    index: usize,
     stream: &mut (impl Read + Write),
     wire: &Mutex<Option<Duration>>,
     path: &str,
@@ -653,6 +758,16 @@ fn answer(
         return false;
     }
     let cut = |bytes: usize| &body[..bytes.min(body.len())];
+    // The bytes of the body that a write below sends, when it succeeds.
+    let body_sent = match &fault {
+        Some(Fault::StallBody(bytes) | Fault::Truncate(bytes)) => cut(*bytes).len(),
+        Some(Fault::Unframed(bytes) | Fault::Chunked(bytes)) => {
+            cut(bytes.unwrap_or(body.len())).len()
+        }
+        Some(Fault::Endless | Fault::ContentLength(_)) => 0,
+        _ => body.len(),
+    };
+    let rate_limited = shared.lock().rate_limited;
     let written = match &fault {
         Some(Fault::TrickleBody(every)) => write_trickle(stream, body, *every),
         Some(Fault::StallBody(bytes) | Fault::Truncate(bytes)) => stream.write_all(cut(*bytes)),
@@ -688,6 +803,8 @@ fn answer(
             }
             written
         }
+        // Counted as it goes.
+        _ if rate_limited => return shared.write_granted(index, stream, body).is_ok(),
         _ => stream.write_all(body),
     };
     let written = written.and_then(|()| stream.flush());
@@ -695,6 +812,7 @@ fn answer(
     if written.is_err() {
         return false;
     }
+    shared.lock().body_bytes += body_sent as u64;
     match fault {
         Some(Fault::StallBody(_)) => {
             read_until_closed(stream);

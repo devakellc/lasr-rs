@@ -6,19 +6,24 @@
 //! default (AR-4): without it the crate holds no native code, and opening a
 //! remote location is an error that says so.
 //!
-//! What is built so far is the ground of section 5.1 and of part of 5.2:
-//! locations ([`Location`], IO-2 to IO-4), byte sources ([`ByteSource`],
-//! IO-1, IO-5) and, with `remote`, the HTTP client that remote sources read
-//! through (`HttpClient`, IO-7, IO-8, IO-15, IO-16 and the connections of
-//! IO-13).
+//! What is built so far is sections 5.1 and 5.2 but the cache of read units
+//! and the read-ahead (IO-12, IO-14): locations ([`Location`], IO-2 to
+//! IO-4), byte sources ([`ByteSource`], IO-1, IO-5) and batches of reads
+//! ([`Batch`]), and, with `remote`, the I/O scheduler that every remote
+//! read of a run goes through (IO-6, IO-9 to IO-11, IO-13, IO-17), on the
+//! HTTP client (`HttpClient`, IO-7, IO-8, IO-15, IO-16).
 
 #![forbid(unsafe_code)]
 
+mod batch;
+mod counters;
 mod env;
 mod error;
 #[cfg(feature = "remote")]
 mod http;
 mod location;
+#[cfg(feature = "remote")]
+mod scheduler;
 mod settings;
 mod source;
 
@@ -26,6 +31,8 @@ mod source;
 // uses it comes with later work packages.
 use lasr_core as _;
 
+pub use batch::{Batch, BatchRead, ReadKind};
+pub use counters::{Counts, HostCounts, IoCounts};
 pub use env::Environment;
 pub use error::{Error, Failure};
 #[cfg(feature = "remote")]

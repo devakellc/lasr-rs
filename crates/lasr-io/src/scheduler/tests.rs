@@ -1,0 +1,623 @@
+//! Tests of the scheduler against the test server (VF-6), on a clock that
+//! only the test moves and with the jitter the test gives: the limit of IO-6
+//! under throttling and as the rate grows, at 1 and at the ceiling; the
+//! waits of IO-9; every kind of failure through the retries; the cache of
+//! metadata (IO-11); cancelling; and counters checked against what the
+//! server saw (IO-13). The server limits its rate as the test grants bytes,
+//! so that the bytes of each interval are those the test chose.
+//!
+//! The tests wait for states, never for time: a state not reached within a
+//! minute fails the test instead of hanging the suite.
+
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use super::clock::ManualClock;
+use super::*;
+use crate::batch::{Batch, BatchRead};
+use crate::env::Environment;
+use crate::http::test_server::{Fault, TestServer};
+use crate::settings::HttpSettings;
+
+const KIB: usize = 1 << 10;
+const SECOND: Duration = Duration::from_secs(1);
+
+/// `length` bytes, byte `i` being `(i * 7 + seed) % 251`.
+fn pattern(length: usize, seed: usize) -> Vec<u8> {
+    (0..length).map(|i| ((i * 7 + seed) % 251) as u8).collect()
+}
+
+/// Waits until `condition` holds; fails the test after a minute.
+fn wait_for(what: &str, condition: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !condition() {
+        assert!(
+            Instant::now() < deadline,
+            "{what} did not happen within a minute"
+        );
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// What `call` returns, run on a thread of its own; fails the test after a
+/// minute.
+fn background<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> mpsc::Receiver<T> {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = sender.send(call());
+    });
+    receiver
+}
+
+fn within<T>(receiver: &mpsc::Receiver<T>) -> T {
+    receiver
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the reads did not end within a minute")
+}
+
+/// A scheduler on a test clock, before a test server.
+struct Rig {
+    server: TestServer,
+    clock: Arc<ManualClock>,
+    scheduler: Arc<Scheduler>,
+    /// Requests seen by the server so far, and the sum of the times, since
+    /// the clock was made, at which they reached it.
+    arrivals: Mutex<(usize, Duration)>,
+}
+
+impl Rig {
+    fn new(settings: SchedulerSettings, jitter: Jitter) -> Self {
+        let http = HttpSettings {
+            scheduler: settings,
+            ..HttpSettings::default()
+        };
+        Self::with_http(&http, jitter)
+    }
+
+    fn with_http(http: &HttpSettings, jitter: Jitter) -> Self {
+        let server = TestServer::start();
+        let clock = ManualClock::new();
+        let client = Arc::new(HttpClient::new(http, &Environment::default()).unwrap());
+        let scheduler = Arc::new(Scheduler::with_parts(
+            client,
+            &http.scheduler,
+            Clock::Manual(Arc::clone(&clock)),
+            jitter,
+        ));
+        Self {
+            server,
+            clock,
+            scheduler,
+            arrivals: Mutex::new((0, Duration::ZERO)),
+        }
+    }
+
+    fn source(&self, path: &str) -> Arc<dyn ByteSource> {
+        let url = Url::parse(&self.server.url(path)).unwrap();
+        Arc::new(ScheduledObject::new(Arc::clone(&self.scheduler), url))
+    }
+
+    /// Objects of `size` bytes at `/o/0` to `/o/{count - 1}`, the bytes of
+    /// object `i` being `pattern(size, i)`.
+    fn objects(&self, count: usize, size: usize) -> Vec<String> {
+        let paths: Vec<String> = (0..count).map(|i| format!("/o/{i}")).collect();
+        for (i, path) in paths.iter().enumerate() {
+            self.server.put(path, pattern(size, i));
+        }
+        paths
+    }
+
+    /// Reads the whole of each path in one batch, on a thread of its own:
+    /// the results, in the order of the paths.
+    fn read_all(&self, paths: &[String]) -> mpsc::Receiver<Vec<Result<Vec<u8>, Error>>> {
+        let reads: Vec<BatchRead> = paths
+            .iter()
+            .map(|path| BatchRead::whole(self.source(path), ReadKind::Points))
+            .collect();
+        let batch = Batch::new(reads);
+        background(move || {
+            let mut reads: Vec<_> = batch.collect();
+            reads.sort_by_key(|(index, _)| *index);
+            reads.into_iter().map(|(_, read)| read).collect()
+        })
+    }
+
+    fn received(&self) -> u64 {
+        let total = self.scheduler.counts().total;
+        total.points.bytes + total.metadata.bytes
+    }
+
+    /// Waits until every request in flight waits at the server for a grant
+    /// and no request can start, then notes when the new requests arrived.
+    fn settle(&self) {
+        wait_for("a settled state", || {
+            self.server.waiting() == self.scheduler.in_flight() && self.scheduler.startable() == 0
+        });
+        let seen = self.server.seen().len();
+        let mut arrivals = self.arrivals.lock().unwrap();
+        let new = seen - arrivals.0;
+        arrivals.0 = seen;
+        arrivals.1 += self.clock.elapsed() * u32::try_from(new).unwrap();
+    }
+
+    /// Lets each body that waits send `each` more bytes, all of them at
+    /// most `link`, and waits until the scheduler has received them.
+    fn grant(&self, each: u64, link: Option<u64>) {
+        let before = self.server.body_bytes();
+        let granted = self.server.grant(each, link);
+        wait_for("the bytes granted to arrive", || {
+            self.server.body_bytes() == before + granted && self.received() == before + granted
+        });
+        self.settle();
+    }
+
+    fn advance(&self, by: Duration) {
+        self.clock.advance(by);
+        self.settle();
+    }
+
+    /// Lets every body send what it has left, a second at a time, until no
+    /// request is in flight or waits.
+    fn complete(&self) {
+        while self.scheduler.in_flight() + self.scheduler.waiting() > 0 {
+            self.grant(1 << 40, None);
+            self.advance(SECOND);
+        }
+    }
+
+    /// The sum of the times at which the requests reached the server.
+    fn arrival_times(&self) -> Duration {
+        self.arrivals.lock().unwrap().1
+    }
+
+    /// Follows `count` retries of a request that keeps failing at once: the
+    /// wait of each, checked to start nothing a nanosecond before its end.
+    fn follow_retries(&self, count: usize) -> Vec<Duration> {
+        let mut waits = Vec::new();
+        for _ in 0..count {
+            wait_for("a retry waiting", || {
+                self.scheduler.in_flight() == 0 && self.scheduler.deadlines().len() == 1
+            });
+            let deadline = self.scheduler.deadlines()[0];
+            let wait = deadline - self.clock.now();
+            let seen = self.server.seen().len();
+            self.clock.advance(wait - Duration::from_nanos(1));
+            assert_eq!(self.scheduler.deadlines(), [deadline]);
+            assert_eq!(self.server.seen().len(), seen);
+            self.clock.advance(Duration::from_nanos(1));
+            waits.push(wait);
+        }
+        waits
+    }
+}
+
+/// The limit grows by half at the end of each interval whose bytes grew by
+/// 10 % or more (IO-6): from 8, while each request may take 1,000 bytes a
+/// second, to 41, where a link of 28,000 bytes a second is full and the
+/// bytes stop growing; then, the link widened, to the ceiling of 64, where
+/// exactly 64 requests wait at the server. The read completes.
+#[test]
+fn the_limit_grows_by_half_while_the_rate_grows() {
+    let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
+    rig.server.limit_rate();
+    let size = 64 * KIB;
+    let paths = rig.objects(100, size);
+    let reads = rig.read_all(&paths);
+    rig.settle();
+    assert_eq!((rig.scheduler.limit(), rig.server.waiting()), (8, 8));
+    let mut limits = Vec::new();
+    for second in 0..9 {
+        let link = (second < 6).then_some(28_000);
+        rig.grant(1000, link);
+        rig.advance(SECOND);
+        limits.push(rig.scheduler.limit());
+        // The limit is what reaches the server, no more.
+        assert_eq!(rig.server.waiting(), rig.scheduler.limit());
+    }
+    // 8,000 grew over nothing, then 12,000, 18,000, 27,000; 28,000 is
+    // 3.7 % more, then 0 %; 41,000 is 46 % more, 62,000 51 %, 64,000 3 %.
+    assert_eq!(limits, [12, 18, 27, 41, 41, 41, 62, 64, 64]);
+    rig.complete();
+    let reads = within(&reads);
+    for (i, read) in reads.into_iter().enumerate() {
+        assert_eq!(read.unwrap(), pattern(size, i), "{i}");
+    }
+    let counts = rig.scheduler.counts().total;
+    assert_eq!(counts.points.requests, 100);
+    assert_eq!(counts.points.bytes, 100 * size as u64);
+    assert_eq!(counts.points.retries, 0);
+    assert_eq!(rig.server.seen().len(), 100);
+    assert_eq!(counts.connections, rig.server.connections() as u64);
+}
+
+/// A throttling answer halves the limit and holds it for 5 s (IO-6): at
+/// 2 s the limit grows to 18 and the answer 503 to one of the new requests
+/// halves it to 9; the bytes grow by 20 % each second, yet the ends at 3 to
+/// 6 s leave it at 9; the end at 7 s, 5 s after the halving, grows it to
+/// 14, and the end at 8 s to 21, when the retry starts before the requests
+/// that came after it. The read completes, and the counters are exact: the
+/// requests the server saw, one retry, one throttling answer, and the time
+/// waiting, which is when each request reached the server, the retry's wait
+/// counted from the failure.
+#[test]
+fn throttling_halves_the_limit_and_holds_it_for_five_seconds() {
+    let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
+    rig.server.limit_rate();
+    let size = 64 * KIB;
+    let paths = rig.objects(40, size);
+    rig.server.faults("/o/14", [Fault::Status(503)]);
+    let reads = rig.read_all(&paths);
+    rig.settle();
+    let mut limits = Vec::new();
+    let mut each = 1000.0_f64;
+    for second in 1..=8 {
+        rig.grant(each.round() as u64, None);
+        rig.advance(SECOND);
+        limits.push(rig.scheduler.limit());
+        if second == 2 {
+            // The retry waits 0.2 s × 2^0 × 1.0.
+            let at = rig.clock.now() + Duration::from_millis(200);
+            assert_eq!(rig.scheduler.deadlines(), [at]);
+        }
+        each *= 1.2;
+    }
+    assert_eq!(limits, [12, 9, 9, 9, 9, 9, 14, 21]);
+    let seen = rig.server.seen();
+    let mut last: Vec<_> = seen[seen.len() - 4..]
+        .iter()
+        .map(|seen| seen.path().to_string())
+        .collect();
+    last.sort();
+    assert_eq!(last, ["/o/14", "/o/18", "/o/19", "/o/20"]);
+    rig.complete();
+    for (i, read) in within(&reads).into_iter().enumerate() {
+        assert_eq!(read.unwrap(), pattern(size, i), "{i}");
+    }
+    let points = rig.scheduler.counts().total.points;
+    assert_eq!(points.requests, 41);
+    assert_eq!(rig.server.seen().len(), 41);
+    assert_eq!((points.retries, points.throttled), (1, 1));
+    assert_eq!(points.bytes, 40 * size as u64);
+    // The failed attempt took no time: it waited from 0 to 2 s, then from
+    // 2 s to its retry.
+    assert_eq!(points.waiting, rig.arrival_times() - 2 * SECOND);
+}
+
+/// At a limit of 1, one request is in flight; a throttling answer leaves
+/// the limit at 1 and holds it; it grows to 2 at the first end of an
+/// interval 5 s after.
+#[test]
+fn the_limit_at_one() {
+    let settings = SchedulerSettings {
+        initial_limit: 1,
+        ..SchedulerSettings::default()
+    };
+    let rig = Rig::new(settings, Jitter::fixed([1.0]));
+    rig.server.limit_rate();
+    let size = 64 * KIB;
+    let paths = rig.objects(5, size);
+    rig.server.faults("/o/0", [Fault::Status(503)]);
+    let reads = rig.read_all(&paths);
+    // /o/0 was throttled at 0 s and waits for its retry; /o/1 took its
+    // place.
+    rig.settle();
+    assert_eq!((rig.scheduler.limit(), rig.server.waiting()), (1, 1));
+    assert_eq!(rig.scheduler.deadlines().len(), 1);
+    rig.advance(Duration::from_millis(200));
+    assert!(rig.scheduler.deadlines().is_empty());
+    assert_eq!(rig.server.waiting(), 1);
+    rig.advance(Duration::from_millis(800));
+    let mut limits = Vec::new();
+    let mut each = 1000.0_f64;
+    for _ in 0..4 {
+        rig.grant(each.round() as u64, None);
+        rig.advance(SECOND);
+        limits.push((rig.scheduler.limit(), rig.server.waiting()));
+        each *= 1.2;
+    }
+    // Held at the ends of 2 to 4 s, grown at 5 s, 5 s after the halving; the
+    // retry of /o/0 is the second request in flight.
+    assert_eq!(limits, [(1, 1), (1, 1), (1, 1), (2, 2)]);
+    let seen = rig.server.seen();
+    assert_eq!(seen.last().unwrap().path(), "/o/0");
+    rig.complete();
+    for (i, read) in within(&reads).into_iter().enumerate() {
+        assert_eq!(read.unwrap(), pattern(size, i), "{i}");
+    }
+}
+
+/// Retry k waits 0.2 s × 2^k × u, u the jitter (IO-9): a request that
+/// succeeds on its sixth attempt after five waits, and one that fails after
+/// its sixth, whose error names the URL, the range, the attempts and the
+/// last cause.
+#[test]
+fn retries_wait_as_io9_says() {
+    let jitter = Jitter::fixed([0.5, 1.0, 1.5, 0.5, 1.0, 1.5, 0.5, 1.0, 1.5, 0.5]);
+    let rig = Rig::new(SchedulerSettings::default(), jitter);
+    rig.server.put("/a", pattern(100, 0));
+    rig.server.put("/b", pattern(100, 1));
+    rig.server.faults("/a", vec![Fault::Status(503); 5]);
+    rig.server.faults("/b", vec![Fault::Status(503); 6]);
+    let ms = Duration::from_millis;
+
+    let a = rig.source("/a");
+    let read = background(move || a.read(0..10));
+    let waits = rig.follow_retries(5);
+    assert_eq!(waits, [ms(100), ms(400), ms(1200), ms(800), ms(3200)]);
+    assert_eq!(within(&read).unwrap(), pattern(100, 0)[..10]);
+
+    let b = rig.source("/b");
+    let read = background(move || b.read(0..10));
+    let waits = rig.follow_retries(5);
+    assert_eq!(waits, [ms(300), ms(200), ms(800), ms(2400), ms(1600)]);
+    let error = within(&read).unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::Throttled));
+    let message = error.to_string();
+    assert!(message.contains(&rig.server.url("/b")), "{message}");
+    assert!(message.contains("bytes 0-9"), "{message}");
+    assert!(message.contains("503 Service Unavailable"), "{message}");
+    assert!(message.contains("(6 attempts)"), "{message}");
+
+    let points = rig.scheduler.counts().total.points;
+    assert_eq!(points.requests, 12);
+    assert_eq!(rig.server.seen().len(), 12);
+    assert_eq!((points.retries, points.throttled), (10, 11));
+    // Every wait was a back-off: 5.7 s for /a, 5.3 s for /b.
+    assert_eq!(points.waiting, ms(11_000));
+}
+
+/// Every transient failure is retried, and the read succeeds on its second
+/// attempt; throttling, timeouts and lost connections halve the limit, the
+/// other transient statuses do not. Every final failure ends the read at
+/// its first attempt. A host that refuses connections is retried five
+/// times, then the failure stands.
+#[test]
+fn every_kind_of_failure_through_the_retries() {
+    let http = HttpSettings {
+        read_timeout: Duration::from_millis(300),
+        scheduler: SchedulerSettings {
+            backoff: Duration::ZERO,
+            ..SchedulerSettings::default()
+        },
+        ..HttpSettings::default()
+    };
+    let transient = [
+        (Fault::Status(429), Failure::Throttled, 4),
+        (Fault::Status(503), Failure::Throttled, 4),
+        (Fault::Status(408), Failure::TransientStatus, 8),
+        (Fault::Status(500), Failure::TransientStatus, 8),
+        (Fault::Status(502), Failure::TransientStatus, 8),
+        (Fault::Status(504), Failure::TransientStatus, 8),
+        (Fault::Drop, Failure::ConnectionLost, 4),
+        (Fault::Reset, Failure::ConnectionLost, 4),
+        (Fault::Truncate(5), Failure::ConnectionLost, 4),
+        (Fault::Stall, Failure::Timeout, 4),
+    ];
+    for (fault, failure, limit) in transient {
+        let rig = Rig::with_http(&http, Jitter::fixed([1.0]));
+        rig.server.put("/x", pattern(100, 0));
+        rig.server.faults("/x", [fault.clone()]);
+        let read = rig.source("/x").read(0..10);
+        assert_eq!(read.unwrap(), pattern(100, 0)[..10], "{fault:?}");
+        let points = rig.scheduler.counts().total.points;
+        assert_eq!((points.requests, points.retries), (2, 1), "{fault:?}");
+        let throttled = u64::from(failure == Failure::Throttled);
+        assert_eq!(points.throttled, throttled, "{fault:?}");
+        assert_eq!(rig.scheduler.limit(), limit, "{fault:?}");
+        assert_eq!(rig.server.seen().len(), 2, "{fault:?}");
+    }
+    let finals = [
+        (Fault::Status(404), Failure::NotFound),
+        (Fault::Status(410), Failure::NotFound),
+        (Fault::Status(400), Failure::Final),
+        (Fault::Status(403), Failure::Final),
+        (Fault::Status(501), Failure::Final),
+        (Fault::IgnoreRange, Failure::Final),
+    ];
+    for (fault, failure) in finals {
+        let rig = Rig::with_http(&http, Jitter::fixed([1.0]));
+        rig.server.put("/x", pattern(100, 0));
+        rig.server.faults("/x", [fault.clone()]);
+        let error = rig.source("/x").read(0..10).unwrap_err();
+        assert_eq!(error.failure(), Some(failure), "{fault:?}");
+        assert!(error.to_string().contains("(1 attempt)"), "{error}");
+        let points = rig.scheduler.counts().total.points;
+        assert_eq!((points.requests, points.retries), (1, 0), "{fault:?}");
+        assert_eq!(rig.scheduler.limit(), 8, "{fault:?}");
+    }
+    let rig = Rig::with_http(&http, Jitter::fixed([1.0]));
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let url = Url::parse(&format!("http://127.0.0.1:{port}/x")).unwrap();
+    let refused = ScheduledObject::new(Arc::clone(&rig.scheduler), url);
+    let error = refused.read(0..10).unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::ConnectFailed), "{error}");
+    assert!(error.to_string().contains("(6 attempts)"), "{error}");
+    let counts = rig.scheduler.counts();
+    let host = format!("127.0.0.1:{port}");
+    let points = counts.hosts[&host].points;
+    assert_eq!((points.requests, points.retries), (6, 5));
+    assert_eq!(counts.hosts[&host].connections, 0);
+    assert_eq!(rig.scheduler.limit(), 8);
+}
+
+/// Metadata is kept for the run (IO-11): asked for again, whole or in part,
+/// it makes no request; point data is requested each time. Two reads of the
+/// same metadata at once make one request, the second waiting for the
+/// first's.
+#[test]
+fn metadata_is_cached_and_point_data_is_not() {
+    let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
+    let json = pattern(1000, 3);
+    rig.server.put("/ept.json", json.clone());
+    rig.server.put("/h.json", pattern(500, 4));
+    let ept = rig.source("/ept.json");
+    let hierarchy = rig.source("/h.json");
+    assert_eq!(ept.read_metadata(None).unwrap(), json);
+    assert_eq!(ept.read_metadata(None).unwrap(), json);
+    assert_eq!(ept.read_metadata(Some(10..20)).unwrap(), json[10..20]);
+    assert_eq!(rig.server.seen().len(), 1);
+    assert_eq!(
+        hierarchy.read_metadata(Some(100..300)).unwrap(),
+        pattern(500, 4)[100..300]
+    );
+    assert_eq!(
+        hierarchy.read_metadata(Some(150..160)).unwrap(),
+        pattern(500, 4)[150..160]
+    );
+    // Past the end, once the length is known: clamped, then found.
+    assert_eq!(hierarchy.read_metadata(Some(200..300)).unwrap().len(), 100);
+    assert_eq!(rig.server.seen().len(), 2);
+    // Not inside what was read: a request.
+    assert_eq!(
+        hierarchy.read_metadata(Some(0..10)).unwrap(),
+        pattern(500, 4)[..10]
+    );
+    assert_eq!(rig.server.seen().len(), 3);
+    // Point data is never kept.
+    assert_eq!(ept.read(0..100).unwrap(), json[..100]);
+    assert_eq!(ept.read(0..100).unwrap(), json[..100]);
+    assert_eq!(rig.server.seen().len(), 5);
+    let counts = rig.scheduler.counts().total;
+    assert_eq!((counts.metadata.requests, counts.points.requests), (3, 2));
+    assert_eq!(counts.metadata.bytes, 1000 + 200 + 10);
+    assert_eq!(counts.points.bytes, 200);
+
+    // Two reads at once: the second joins the request of the first, which
+    // waits at the server until both are in.
+    rig.server.limit_rate();
+    rig.server.put("/p.json", pattern(300, 5));
+    let first = rig.source("/p.json");
+    let second = rig.source("/p.json");
+    let one = background(move || first.read_metadata(None));
+    wait_for("the first request at the server", || {
+        rig.server.waiting() == 1
+    });
+    let two = background(move || second.read_metadata(None));
+    wait_for("the second read to wait", || {
+        rig.scheduler.metadata_waiting() == 2
+    });
+    rig.server.grant(1 << 20, None);
+    assert_eq!(within(&one).unwrap(), pattern(300, 5));
+    assert_eq!(within(&two).unwrap(), pattern(300, 5));
+    assert_eq!(rig.server.seen().len(), 6);
+}
+
+/// Cancelling stops everything (EN-43): the reads that wait, queued, in a
+/// back-off or in flight, end at once with an error that says the run was
+/// cancelled; the requests in flight, which timeouts of an hour would
+/// hold, end as the client shuts their connections; no request starts
+/// after, and a later read fails at once without one.
+#[test]
+fn cancelling_stops_waiting_and_in_flight_requests() {
+    let hour = Duration::from_secs(3600);
+    let http = HttpSettings {
+        read_timeout: hour,
+        headers_timeout: hour,
+        scheduler: SchedulerSettings {
+            initial_limit: 2,
+            backoff: hour,
+            ..SchedulerSettings::default()
+        },
+        ..HttpSettings::default()
+    };
+    let rig = Rig::with_http(&http, Jitter::fixed([1.0]));
+    let paths = rig.objects(6, 100);
+    // /o/0 fails and waits an hour for its retry; /o/1 and /o/2 stall; the
+    // others wait for a place.
+    rig.server.faults("/o/0", [Fault::Status(500)]);
+    rig.server.faults("/o/1", [Fault::Stall]);
+    rig.server.faults("/o/2", [Fault::Stall]);
+    let batch = rig.read_all(&paths);
+    wait_for("two requests stalled and a retry waiting", || {
+        rig.scheduler.in_flight() == 2
+            && rig.server.seen().len() == 3
+            && rig.scheduler.deadlines().len() == 1
+    });
+    let single = rig.source("/o/5");
+    let alone = background(move || single.read(0..10));
+    wait_for("the single read queued", || rig.scheduler.waiting() == 5);
+    rig.scheduler.cancel();
+    for (i, read) in within(&batch).into_iter().enumerate() {
+        let error = read.unwrap_err();
+        assert!(matches!(error, Error::Cancelled { .. }), "{i}: {error}");
+        assert!(
+            error.to_string().contains("the run was cancelled"),
+            "{error}"
+        );
+        assert!(error.to_string().contains(&format!("/o/{i}")), "{error}");
+    }
+    assert!(matches!(within(&alone), Err(Error::Cancelled { .. })));
+    wait_for("the requests in flight to end", || {
+        rig.scheduler.in_flight() == 0
+    });
+    let after = rig.source("/o/3");
+    assert!(matches!(after.read(0..10), Err(Error::Cancelled { .. })));
+    assert_eq!(rig.server.seen().len(), 3);
+}
+
+/// A batch that is dropped leaves its reads that have not started: they
+/// are never requested.
+#[test]
+fn a_dropped_batch_abandons_its_reads() {
+    let settings = SchedulerSettings {
+        initial_limit: 1,
+        ..SchedulerSettings::default()
+    };
+    let rig = Rig::new(settings, Jitter::fixed([1.0]));
+    rig.server.limit_rate();
+    let paths = rig.objects(10, 100);
+    let reads: Vec<BatchRead> = paths
+        .iter()
+        .map(|path| BatchRead::whole(rig.source(path), ReadKind::Points))
+        .collect();
+    let batch = Batch::new(reads);
+    rig.settle();
+    assert_eq!(rig.server.waiting(), 1);
+    drop(batch);
+    rig.grant(1 << 20, None);
+    wait_for("the queue to empty", || {
+        rig.scheduler.in_flight() == 0 && rig.scheduler.waiting() == 0
+    });
+    assert_eq!(rig.server.seen().len(), 1);
+}
+
+/// The ranges of a batch are merged (IO-10), and each read gets its own
+/// bytes back, in the order the requests complete.
+#[test]
+fn merged_requests_are_split_back() {
+    let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
+    let object = pattern(1 << 20, 9);
+    rig.server.put("/c.copc.laz", object.clone());
+    let source = rig.source("/c.copc.laz");
+    let ranges = [
+        5000..6000,
+        0..1000,
+        500..1500,
+        5000..6000,
+        900_000..1_100_000,
+    ];
+    let batch = Batch::new(
+        ranges
+            .iter()
+            .map(|range| BatchRead::range(Arc::clone(&source), range.clone(), ReadKind::Points)),
+    );
+    let mut reads: Vec<_> = batch.collect();
+    reads.sort_by_key(|(index, _)| *index);
+    for ((_, read), range) in reads.into_iter().zip(&ranges) {
+        let end = (range.end as usize).min(object.len());
+        assert_eq!(read.unwrap(), object[range.start as usize..end]);
+    }
+    let mut asked: Vec<_> = rig
+        .server
+        .seen()
+        .iter()
+        .filter_map(|seen| seen.header("range").map(str::to_string))
+        .collect();
+    asked.sort();
+    assert_eq!(asked, ["bytes=0-5999", "bytes=900000-1099999"]);
+}

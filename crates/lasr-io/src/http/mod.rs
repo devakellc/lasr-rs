@@ -62,7 +62,7 @@ use self::proxy::Proxies;
 
 #[cfg(test)]
 #[path = "../../tests/test_server/mod.rs"]
-mod test_server;
+pub(crate) mod test_server;
 
 /// The most redirects followed for one request. `ureq`'s default.
 const MAX_REDIRECTS: u32 = 10;

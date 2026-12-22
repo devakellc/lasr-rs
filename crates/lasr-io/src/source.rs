@@ -1,14 +1,18 @@
 //! Byte sources (IO-1): what every reader reads from, whether the bytes are
 //! in a local file or behind a URL. Local files are read with positional
-//! reads on the calling thread (IO-5).
+//! reads on the calling thread (IO-5); remote objects through the I/O
+//! scheduler of the run (section 5.2).
 
+use std::any::Any;
 use std::fmt;
 use std::fs::File;
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::counters::IoCounts;
 use crate::env::Environment;
 use crate::error::Error;
 use crate::location::Location;
@@ -22,7 +26,13 @@ use crate::settings::HttpSettings;
 /// that runs past the end gives the bytes up to the end, and one that starts
 /// at or after the end gives none. A reader that needs a number of bytes
 /// checks that it got them, and names what is missing in its own terms.
-pub trait ByteSource: Send + Sync + fmt::Debug {
+///
+/// [`ByteSource::read`] and [`ByteSource::read_all`] read point data;
+/// [`ByteSource::read_metadata`] reads metadata, which a remote object keeps
+/// for the run (IO-11) and IO-13 counts apart. Many reads at once go in a
+/// [`Batch`](crate::Batch). A read of a remote object may wait for the
+/// network: a thread of the computation pool never makes one (EN-19).
+pub trait ByteSource: Any + Send + Sync + fmt::Debug {
     /// Where the bytes come from, for messages.
     fn location(&self) -> &Location;
 
@@ -39,6 +49,18 @@ pub trait ByteSource: Send + Sync + fmt::Debug {
     /// The whole object, read in one request for a remote object, as an EPT
     /// tile or a JSON file is (IO-40).
     fn read_all(&self) -> Result<Vec<u8>, Error>;
+
+    /// Small metadata: `range`, or the whole object when `None`, as `read`
+    /// and `read_all` read them (IO-11). A remote object keeps what it read
+    /// this way for the run, so that asking again for the same bytes, or
+    /// for bytes inside them, makes no request. The default reads as
+    /// `read` and `read_all` do, which is right for local files.
+    fn read_metadata(&self, range: Option<Range<u64>>) -> Result<Vec<u8>, Error> {
+        match range {
+            Some(range) => self.read(range),
+            None => self.read_all(),
+        }
+    }
 }
 
 /// A local file, read with positional reads from the calling thread (IO-5):
@@ -150,9 +172,10 @@ impl fmt::Debug for LocalFile {
 }
 
 /// Opens locations as byte sources: local files directly, `http` and `https`
-/// URLs through one HTTP client shared by every source it opens. The client
-/// is made when the first remote location is opened, so that a run over
-/// local files never reads the certificate bundles of IO-16.
+/// URLs through one I/O scheduler, which sends every remote request of the
+/// sources it opens through one HTTP client (section 5.2). Both are made
+/// when the first remote location is opened, so that a run over local files
+/// never reads the certificate bundles of IO-16 nor starts a thread.
 ///
 /// Without the feature `remote`, a remote location is an error that says the
 /// build has no network access (AR-4). S3 locations are an error until
@@ -164,6 +187,9 @@ pub struct ByteSources {
     env: Environment,
     #[cfg(feature = "remote")]
     client: std::sync::Mutex<Option<Arc<crate::http::HttpClient>>>,
+    #[cfg(feature = "remote")]
+    scheduler: std::sync::Mutex<Option<Arc<crate::scheduler::Scheduler>>>,
+    cancelled: AtomicBool,
 }
 
 impl ByteSources {
@@ -179,16 +205,19 @@ impl ByteSources {
             env,
             #[cfg(feature = "remote")]
             client: std::sync::Mutex::new(None),
+            #[cfg(feature = "remote")]
+            scheduler: std::sync::Mutex::new(None),
+            cancelled: AtomicBool::new(false),
         }
     }
 
-    /// Opens a location.
+    /// Opens a location. Nothing is requested yet.
     pub fn open(&self, location: &Location) -> Result<Arc<dyn ByteSource>, Error> {
         match location {
             Location::Local(path) => Ok(Arc::new(LocalFile::open(path)?)),
             #[cfg(feature = "remote")]
-            Location::Http(url) => Ok(Arc::new(crate::http::HttpObject::new(
-                self.http_client()?,
+            Location::Http(url) => Ok(Arc::new(crate::scheduler::ScheduledObject::new(
+                self.scheduler()?,
                 url.clone(),
             ))),
             #[cfg(feature = "remote")]
@@ -217,6 +246,64 @@ impl ByteSources {
         let made = Arc::new(crate::http::HttpClient::new(&self.settings, &self.env)?);
         *client = Some(Arc::clone(&made));
         Ok(made)
+    }
+
+    /// The I/O scheduler of these sources, made on first use with the
+    /// client.
+    #[cfg(feature = "remote")]
+    fn scheduler(&self) -> Result<Arc<crate::scheduler::Scheduler>, Error> {
+        let mut scheduler = self
+            .scheduler
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(scheduler) = scheduler.as_ref() {
+            return Ok(Arc::clone(scheduler));
+        }
+        let made = Arc::new(crate::scheduler::Scheduler::new(
+            self.http_client()?,
+            &self.settings.scheduler,
+        ));
+        if self.cancelled.load(Ordering::SeqCst) {
+            made.cancel();
+        }
+        *scheduler = Some(Arc::clone(&made));
+        Ok(made)
+    }
+
+    /// Stops the remote I/O of the run, for good (EN-43, EN-45): no request
+    /// starts any more, every read that waits, in a batch or alone, ends at
+    /// once with [`Error::Cancelled`], and so does every later read of a
+    /// remote source. The requests in flight are interrupted: one that
+    /// waits on its connection, for bytes or to send them, a TLS handshake
+    /// or a proxy's tunnel included, ends at once; one that resolves a name
+    /// or opens a TCP connection ends within those timeouts (IO-8), and its
+    /// result is dropped. Local files are not concerned.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        #[cfg(feature = "remote")]
+        if let Some(scheduler) = self
+            .scheduler
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+        {
+            scheduler.cancel();
+        }
+    }
+
+    /// The I/O counters of the run so far (IO-13), empty until a remote
+    /// location is opened.
+    pub fn counts(&self) -> IoCounts {
+        #[cfg(feature = "remote")]
+        if let Some(scheduler) = self
+            .scheduler
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+        {
+            return scheduler.counts();
+        }
+        IoCounts::default()
     }
 }
 
