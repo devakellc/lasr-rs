@@ -3,7 +3,8 @@
 //! else, so that the same function runs on stable too: the tests of the
 //! crate whose parser it fuzzes include its module with `#[path]` and call
 //! it over a deterministic loop of mutations of the fixtures (for the LAS
-//! reader, `crates/lasr-io/tests/las/hostile.rs`; for S3 access,
+//! reader, `crates/lasr-io/tests/las/hostile.rs`; for the `.lax`
+//! index, `crates/lasr-io/tests/lax/hostile.rs`; for S3 access,
 //! `crates/lasr-io/tests/s3/hostile.rs`; for virtual point clouds,
 //! `crates/lasr-io/tests/catalog/hostile.rs`; for the CRS,
 //! `crates/lasr-core/tests/crs_hostile.rs`).
@@ -28,6 +29,7 @@ pub mod budget;
 pub mod copc;
 pub mod crs;
 pub mod las;
+pub mod lax;
 pub mod laz;
 pub mod meter;
 pub mod s3;

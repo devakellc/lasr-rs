@@ -152,6 +152,15 @@ pub enum WarningKind {
         /// The length the records are read at.
         used: u16,
     },
+    /// The `.lax` index beside the file is not used: it cannot be read, is
+    /// malformed or does not fit the file. Its points are found by decoding
+    /// it whole (IO-48, IO-49).
+    IndexNotUsed {
+        /// The index.
+        index: Location,
+        /// Why.
+        reason: String,
+    },
     /// The WKT that is the CRS of the source is longer than
     /// [`MAX_PARSED_WKT`](lasr_core::crs::MAX_PARSED_WKT): it is kept and
     /// passed on as text, and no code, kind or unit is read from it (D75).
@@ -328,6 +337,7 @@ impl WarningKind {
             Self::ExtraBytesScaling { .. } => "ExtraBytesScaling",
             Self::ShortHeader { .. } => "ShortHeader",
             Self::RecordLengthShort { .. } => "RecordLengthShort",
+            Self::IndexNotUsed { .. } => "IndexNotUsed",
             Self::WktNotParsed { .. } => "WktNotParsed",
             Self::S3SettingsPassedOver { .. } => "S3SettingsPassedOver",
             Self::LazSequential { .. } => "LazSequential",
@@ -554,6 +564,11 @@ impl fmt::Display for Warning {
                  {format}; the records are read at {used} bytes on the evidence of the size of \
                  the point data, the point count times {used}, which shorter records followed by \
                  stray bytes would have too"
+            ),
+            WarningKind::IndexNotUsed { index, reason } => write!(
+                f,
+                "the spatial index {index} is not used: {reason}; without it a query decodes the \
+                 whole file"
             ),
             WarningKind::WktNotParsed { feature, length } => {
                 match feature {

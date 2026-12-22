@@ -329,3 +329,44 @@ numbers; type 0, the deprecated arrays and the bytes no descriptor covers,
 which the specification carries as opaque bytes, are not attributes here.
 `manifest.json` lists the files and the PDAL version. The tier 1 test is
 `crates/lasr-io/tests/las/fixtures.rs`.
+
+## Intervals selected with `.lax` files
+
+`lax/` is not made from a corpus run either:
+[lax.py](../../tools/reference/lax.py) opens files in the reference image with
+the LASlib that lasR vendors, as lasR opens them, and records the intervals of
+point records that lasR takes from their index (`tools/reference/run.sh
+lax`). `golden.py` neither compares nor removes the directory.
+
+`lax/<name>.txt` holds, after two comments, a line
+`F <points> <xmin> <ymin> <xmax> <ymax>` with the point count and the box of
+the header, then 71 lines, one per region:
+
+- `lasr` or `edge`: a region grown by 1e-9 on each side, as lasR grows it
+  before it asks LASlib, or a rectangle whose edges are exactly on cell
+  lines, which lasR never asks for;
+- `R <xmin> <ymin> <xmax> <ymax>` or `C <x> <y> <radius>`;
+- `outside`, when the region does not meet the box of the header and lasR
+  reads nothing; else the number of points LASlib reads in the region (-1
+  where it was not counted, for the benchmark tiles), the number of
+  intervals, and the intervals as `<first>-<last>`, both ends included, in
+  LASlib's order.
+
+Numbers read back exactly. The regions are the box of the header, its 4 by 4
+parts, some with a buffer, the buffer strips that the tiles around would
+read, rectangles and circles of many sizes at places drawn from a fixed
+sequence, boxes on cell lines, and circles on the edges. The files
+are those of lasR's fixtures that have an index, `header_bounds_stale`, whose
+points lie partly outside the box of its header, and the four benchmark
+tiles. For the last five, `lax/<name>.lax` is the index, written by lasR's
+`write_lax` (352 KB in all); the others are in `tests/data/lasr`.
+
+`lax/defects.txt` says what lasR does with indexes that are damaged or are
+those of other files: a line `<index>: <outcome>` for a `summarise` of a
+rectangle of `Topography.las` that holds 1,522 points; and the intervals
+LASlib gives for four odd indexes of `Example.las`. It is kept for
+reference: the tests make the same indexes and name it.
+
+The tier 1 tests are in `crates/lasr-io/tests/lax`. The intervals of a region
+marked `lasr` must be LASlib's; those of a region marked `edge`, all of which
+have a width and a height, hold LASlib's and more (V85).

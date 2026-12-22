@@ -117,6 +117,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D52 | An endpoint named in the profile | It is read when no environment variable gives one: the `endpoint_url` for `s3` in the section that `services` names, then the profile's own `endpoint_url`, as the AWS command line does. A `services` section that is named and missing is an error, and the profile's `ignore_configured_endpoint_urls` is honoured, unless the variable `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS` is set and says otherwise, as for that command line. Any value of a variable that names an endpoint keeps the profile's out, `AWS_S3_ENDPOINT=s3.amazonaws.com` included. In one case lasr-rs differs from the command line on purpose: a variable that gives an endpoint is used even when the profile sets `ignore_configured_endpoint_urls`, since a variable is said for this run, and a run whose variables settle the region and the endpoint does not read the shared files. The owner was told that GDAL ignores the setting, which would send requests signed with the keys of another store to AWS itself (V83). Answers OQ-41 with option (b) | User, 2026-12-22 |
 | D53 | How a bucket is named at a custom endpoint | Each variable as its origin does: `AWS_S3_ENDPOINT` puts the bucket in the host name, as GDAL does, except for names with dots; `AWS_ENDPOINT_URL` and `AWS_ENDPOINT_URL_S3` put it in the path, as the AWS command line does (not every SDK: the default that the SDK for Go documents is the host name). `AWS_VIRTUAL_HOSTING` overrides both. An endpoint read from a profile (D52) is a setting of AWS and follows its variables: the path. Answers OQ-42 with option (a) | User, 2026-12-22 |
 | D54 | The shared files in a run whose requests are not signed | With `AWS_NO_SIGN_REQUEST` they are read all the same, for the region and the endpoint, so that an endpoint named in the profile (D52) is honoured for unsigned requests too. The owner was told the cost, that a damaged file stops even an unsigned run unless a region is set and endpoints are ignored or given (IO-19); that the AWS command line behaves the same way with `--no-sign-request` (the reviewer of P1-6 ran it); and the alternative, to pass over the files, so that unsigned requests always go to AWS, which can reach another owner's public bucket of the same name | User, 2026-12-22 |
+| D55 | A `.lax` index that is damaged or does not fit its file | Ignored, with a warning that names it and says why, and the file is decoded whole (IO-48). The owner was told what lasR does with one (V86): it fails the run, hangs on an index whose intervals run far past the end of the points (reproduced by the reviewer of P1-10), or silently returns too few points (0, or 741 of 1,522, with a mismatched or shifted index); and that with this rule the result is right and only time is lost. What an index means that the points show to be wrong during a read is still open (OQ-44). Answers OQ-43 with option (a) | User, 2026-12-22 |
 | D70 | Forms of the CRS in a VPC | `proj:wkt2`, else `proj:epsg`, as in lasR, else `proj:code` when its authority is EPSG; `proj:projjson` is not read, with a warning (IO-46). The owner was told that lasR reads the first two; that version 2 of the projection extension of STAC replaces `proj:epsg` by `proj:code`, which lasR does not read, so that the CRS would be empty until the file is opened; and that the author and the reviewer recommended this. Answers OQ-50 with option (b), but for the WKT that cannot be read beside a code, which was not asked | User, 2026-12-22 |
 | D71 | Bounds that are none | A source with points whose bounds are inside out or not finite, in the header of a file or in the `proj:bbox` of a VPC, stops the run with an error that names it, before any point is read (IO-44, V104). A feature that counts no point is not checked. The owner was told that lasR reads 0 points from such a file with a warning, or all of them with an area of 0, and leaves such a feature out silently (110 of 234 points). Answers OQ-51 with option (a) | User, 2026-12-22 |
 | D72 | A VPC feature that counts 0 points | Its file is opened when the catalog is built, and the feature is left out, with the warning of IO-44, only when the header counts 0 too. The owner was told that lasR keeps such a feature and reads the points its file has, that the count may be stale, and that PDAL writes an empty file with a box of zeros, which would stretch the catalog to the origin. Answers OQ-52 with option (c) | User, 2026-12-22 |
@@ -1659,6 +1660,45 @@ a neighbour, or the area of a query.
   index code vendored in lasR (`lasindex`, `lasquadtree`, `lasinterval`,
   Apache-2.0). A remote source is not probed for a `.lax` file unless a
   setting asks for it. Indexes embedded in a LAZ file are not used.
+  - The index is asked for a rectangle or a circle, its edge included, the
+    two kinds lasR asks for. The intervals it gives are those of the cells
+    the region touches, joined when at most 999 records lie between them, as
+    in LASlib. They hold every point of the region and others, which are
+    dropped by their position (DM-23).
+  - The cells on the outer edges of the tree hold the points beyond them,
+    those outside a stale header box, and are selected for a region there
+    (V28, V85).
+  - An index is used only when it is well formed and fits its file: it lists
+    no cell twice and none with a cell above it, its intervals hold every
+    record that the file counts and no other, its cells count each record
+    once, and its tree is a square that covers the box of the header, within
+    the rounding of its 32-bit edges. No edge is beyond half the largest
+    32-bit number, where the middle of a cell could be infinite. It is a
+    regular file, no longer than 64 bytes and 32 for each point, a cell and an
+    interval in the wider form. Any other index is not used, with a warning
+    that says why, and the file is read as one without index (IO-49) (D55,
+    V86).
+  - The first and the last record of each interval of a cell are points of
+    that cell. When records are read through an index, those among them that
+    do not lie in their cell, by more than one stored unit, make the read an
+    error that names the record: the index was made for the same number of
+    points in the same box but elsewhere or in another order (OQ-44).
+  - Damage inside the file can still go unseen and lose points: the format
+    has no checksum, and a cell whose number changed is not looked at by the
+    regions it no longer meets. Of the single bits of three indexes
+    (`Topography`, `Megaplot`, `MixedConifer`: 40,448, 4,928 and 9,152 bits),
+    112, 120 and 138, flipped, lose points without a word in at least one of
+    144 regions, a 12 by 12 grid of the box, 55, 102 and 90 of them in the
+    number of a cell; finer regions show more. A file that was cut is always
+    refused.
+  - The intervals of a LAZ file are read as any range of its records is: each
+    read decodes its chunks from their first point (IO-29), so that a chunk
+    is decoded again for each interval it holds. For the 71 regions of
+    `tests/golden/lax`, one after the other, the `bcts` tiles then decode 1.5
+    to 1.9 times the points that decoding each chunk once would, up to 2.7
+    times for one region; a file with many intervals a chunk costs more, and
+    one read as a sequential unit is decoded from its first point for every
+    interval. The second half of P1-10 groups the intervals by chunk.
 - **IO-49.** Otherwise the file is decoded and filtered by position. While
   doing so the reader records the bounding box of each LAZ chunk and keeps it
   for the run, so later reads of the same file decode only the chunks that
@@ -2549,10 +2589,11 @@ v0.23 did not change how lasR reads EPT tiles.
   `fuzz/` with the work package that adds it: the LAS reader has `las_open` and
   `las_read`, the LAZ reader `laz_read`, the COPC reader `copc_read`, the
   parser of virtual point clouds `vpc_parse`, S3 access `s3_shared_file` and
-  `s3_credentials`, and the WKT parser and the rule for GeoTIFF keys (DM-36)
-  `crs`. The nightly job runs them with libFuzzer; the body of a target is a
-  function that uses only the public interface of its crate and that the tests
-  of that crate also run on stable, over mutations of the fixtures.
+  `s3_credentials`, the WKT parser and the rule for GeoTIFF keys (DM-36) `crs`,
+  and the `.lax` index `lax`. The nightly job runs them with libFuzzer; the
+  body of a target is a function that uses only the public interface of its
+  crate and that the tests of that crate also run on stable, over mutations of
+  the fixtures.
   The targets check the memory of each call of the product (D45): the sum of
   the sizes of the blocks allocated by Rust code and not yet freed, at its
   highest during the call, less what it was when the call started, a block
@@ -2570,6 +2611,11 @@ v0.23 did not change how lasR reads EPT tiles.
   A call of the CRS module on a WKT alone may hold 4 `n`, and 68 more for
   each of the first 100,000 bytes; on GeoTIFF keys or codes, 4 `n`; each with
   the same 64 KiB.
+
+  A call on a `.lax` index (IO-48) may hold 64 KiB plus
+
+  - 20 `n` to parse it, check it against a file or print why it is refused;
+  - 16 `n` to give the records of a region.
 
   A call of the parser of virtual point clouds, which reads a whole file at
   once, may hold 64 KiB plus
@@ -2794,6 +2840,8 @@ v0.23 did not change how lasR reads EPT tiles.
 | V82 | GDAL takes roles and web identity tokens; 3.12.0 also takes single sign-on and `credential_process`, which 3.8.4 passes over; GDAL asks version 1 of the EC2 metadata service when version 2 does not answer, reads its own `CPL_AWS_*` options, and does not read `AWS_SHARED_CREDENTIALS_FILE`; 3.8.4 does not know the token of the container endpoint, so that EKS Pod Identity does not work with it | Roles and web identity are refused by name, a role also where GDAL would use the static keys of its profile; single sign-on and `credential_process` are refused without keys and passed over with a warning beside them (IO-20, D51, OQ-11); version 2 only; no `CPL_AWS_*` option is read; the token and `AWS_SHARED_CREDENTIALS_FILE` are | Out of scope for version 1; version 1 of the service has no protection against forged requests |
 | V83 | GDAL ignores `AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_S3`, `AWS_EC2_METADATA_DISABLED` and the endpoint of a profile, whose keys it then sends to AWS, and applies `AWS_HTTPS=NO` to S3 itself; `AWS_S3_ENDPOINT` takes a URL from 3.11 on, not in 3.8.4 | The variables and the endpoint of the profile (D52) are read, and a URL is taken; `AWS_HTTPS=NO` holds for `AWS_S3_ENDPOINT` alone, which includes `s3.amazonaws.com` given there (IO-19, IO-21) | The settings of the AWS tools; requests signed with the keys of another store do not go to AWS; a session token does not cross the network in the clear because a variable meant for another store is left |
 | V84 | GDAL takes any word other than `NO`, `FALSE`, `OFF` and `0` for yes, reads on when a shared file is damaged, goes on to the next source when a profile or a file that is named is missing or when a key stands alone, but for a secret alone in the environment, and with `AWS_VIRTUAL_HOSTING=TRUE` puts a bucket name with dots in the host | Errors that name the variable, the file or the profile (D50, IO-21); such a bucket is always in the path | No certificate of S3 matches a host name with the dots of a bucket |
+| V85 | The intervals LASlib takes from a `.lax` file can miss points of the region. A rectangle whose east or north edge is on a cell line leaves out the cells that begin there (lasR grows its regions by 1e-9 before it asks). Points outside the tree are put in its outermost cells, and a region beyond the tree, or a circle that reaches such a cell only beyond it, does not select them: points outside a stale header box, and, with a correct one, points at the edges when the cells are near or below the spacing of 32-bit numbers at the coordinates, so that the edges of the tree are rounded inwards (lasR's cells are 10 m or more; another writer's may not be). Intervals are ordered by the lower 32 bits of their first record, and one that then comes before its predecessor is dropped: of the records 100 to 200 and 4,294,967,301 to 4,294,967,310, only the latter are read. A cell without interval selects record 0. Each case was run in the reference image, those of the outermost cells by the reviewer of P1-10 (`tests/golden/lax/defects.txt` has the others) | A region holds its edge; an outermost cell extends beyond the tree; records are ordered by 64-bit numbers; a cell without interval selects nothing (IO-48). For the regions lasR asks for, the intervals are LASlib's: 793 regions of 13 files, the `bcts` and benchmark tiles among them (`crates/lasr-io/tests/lax`). Elsewhere they hold every record of LASlib's but in one case that lasR never asks for: for a box without width or height on a cell line LASlib gives the cell before the line, lasr-rs the one after it, which has the points on the line | An indexed read gives the points of the whole file filtered by position |
+| V86 | A `.lax` file that is damaged fails the run when the catalog is built ("(LASinterval): reading number of points in cell"). One whose intervals end well beyond the points hangs lasR, on LAS and LAZ, on one thread and on 8: it waits for the last record of an interval, which it never reaches (one record too many does not hang it). One of another file is used, and points are lost without a message: a rectangle of `Topography.las` that holds 1,522 points gives 0 with the index of `Megaplot.las`, 741 with a tree moved by 40 m, 1,519 when every other cell is missing. Of a cell and another above it that are both listed, one is read, the first or the second as they lie in the file. A cell listed twice is read once, with a warning; an interval format of version 2 is read as version 1 (`tests/golden/lax/defects.txt`). | None of these indexes is used: a warning says why, and the file is decoded whole. A read that shows a point outside the cell its index puts it in is an error (IO-48) | A wrong index that is noticed costs time, never points |
 | V100 | A feature of a VPC whose `pc:count` is 0 stays in the catalog: its box counts in the box of the catalog, and its points are read when the file has some (run in the reference image on `edges/tiles.vpc` with the count of one tile, then of both, set to 0: 234 points each time, as without the change) | Its file is opened when the catalog is built: left out with a warning when the header counts 0 too, else read with the count and the box of the header, with a warning (IO-44, D72) | An empty tile, whose box may be all zeros, does not stretch the catalog, and no point is lost to a stale count |
 | V101 | A VPC is refused when its `stac_version` is not `1.0.0`, when `pc:count` is absent or when `pc:count`, `proj:wkt2` or `proj:epsg` is `null` ("type must be number, but is null"); a `pc:count` of -1 is read as 2^64 - 1; the file of a feature is its first asset by name, an overview named `a_overview` before `data`, which it then opens (run in the reference image on variants of `edges/tiles.vpc`) | STAC 1.x is read, `null` is an absent value, a missing `pc:count` is read from the header of the file, a negative one is an error, and the asset is the one named `data` or with that role (IO-46, IO-47) | STAC writes `null` for a CRS without code, and names the data asset |
 | V102 | A `proj:wkt2` of whitespace is the CRS, without code, also beside a `proj:epsg`; without `proj:bbox` the CRS of a feature is that of its file, whatever the VPC declares; `proj:code` is not read; a `proj:epsg` that says otherwise than the WKT, a WKT that cannot be read, and a file whose CRS or count is not that of the VPC are passed over silently (run in the reference image) | A blank `proj:wkt2` gives way to the codes, `proj:code` among them; the CRS a VPC declares stands; warnings say when forms, or the VPC and the file, disagree (IO-46, IO-47, DM-35, D70) | A blank text declares nothing (D30); a source of a VPC has the CRS the VPC declares, and a wrong one is not silent |
@@ -2868,6 +2916,8 @@ they stay cheap:
 | OQ-40 | A profile that holds static keys and also `sso_*`, `credential_process`, `login_session` or `role_arn`. Tools that copy the temporary keys of a single sign-on into the credentials file, for programs that do not know it, make such profiles. IO-20 says that a profile with these settings fails; the AWS command line uses a role and single sign-on before the keys, and the keys of the credentials file before `login_session` and `credential_process`, but keys of the config file after `credential_process`; GDAL 3.8.4, the version lasR uses in the reference image, uses the keys in every case, `role_arn` included (the reviewer of P1-6 ran both against a local server); GDAL 3.12.0 uses the keys before a role, and single sign-on and `credential_process` before the keys; the AWS SDK for Go uses the keys before all but a role taken with `source_profile` (from their sources). Options: (a) refused, whatever keys it holds; (b) complete static keys are used when the profile has no `role_arn`, the other settings being refused only without keys; (c) keys first, always. Answered on 2026-12-22 (D51): (b) | Answered |
 | OQ-41 | An endpoint in the profile: `endpoint_url`, or a `services` section with an `endpoint_url` for `s3`, which AWS documents beside the variables and its command line reads. IO-21 does not name them, and GDAL ignores them. Ignored, the requests signed with the keys of another store would go to AWS. Options: (a) refused by name, with the variable to set instead; (b) read, after the variables, the entry for `s3` of the `services` section before the plain `endpoint_url`, with an error for a section that is named and missing, and the profile's own `ignore_configured_endpoint_urls`; (c) ignored, as GDAL. Answered on 2026-12-22 (D52): (b) | Answered |
 | OQ-42 | How a bucket is named at a custom endpoint. IO-21 said both that `AWS_VIRTUAL_HOSTING` defaults to true as in GDAL and that a custom endpoint uses path-style addressing. The AWS command line names it in the path; the default that the AWS SDK for Go documents is the host, as GDAL's. Options: (a) as built: `AWS_S3_ENDPOINT`, the variable of GDAL, follows GDAL, the bucket in the host unless `AWS_VIRTUAL_HOSTING` is false; the endpoints of AWS's variables name it in the path unless it is true; (b) every custom endpoint names it in the path unless `AWS_VIRTUAL_HOSTING` is true, which breaks no store but differs from GDAL's default; (c) every one in the host, as GDAL. Answered on 2026-12-22 (D53): (a) | Answered |
+| OQ-43 | A `.lax` file that cannot be used: damaged, cut short, or not fitting its file. lasR fails the run on a damaged one, hangs when its intervals pass the end of the points, and loses points silently when it is that of another file (V86). Options: (a) the index is not used, a warning names it and says why, and the file is decoded whole; (b) an error that names it, for every such index; (c) as lasR for a damaged one, an error, and (a) for one that does not fit. Recommendation: (a), as built: the index is only an accelerator, the result is right without it, and the user may not be able to write beside the data. Its cost is a run that is slower than the user expects, which the warning explains. Answered on 2026-12-22 (D55): (a) | Answered |
+| OQ-44 | An index found wrong while points are read. An index made before its file was sorted, or for another file of the same number of points in the same box, passes every check made when it is opened; the first and last records of its intervals, read with the points, then lie outside their cells (IO-48). lasR does not look and loses points. When one chunk finds the index wrong, the chunks already finished through it may have lost points too, and may have written results. What the check sees, for 400 circles of 2 to 20 m on `Topography`, `Megaplot` and `MixedConifer`, measured by the reviewer of P1-10: a file sorted by X or by Z, reversed or shifted, all 400; reversed in groups of 50, all but 2, which were right; 2 % of the records swapped, 85, 39 and 59 errors against 279, 318 and 312 silent losses; two records swapped, 2, 7 and 26 silent losses. Nor does it see most damage to the number of a cell: 55, 102 and 90 single bits of the indexes of these files lose points in at least one of 144 regions, a 12 by 12 grid of the box, and finer regions show more (IO-48). Options: (a) the planner drops the index with the warning of V86 and starts the chunk again on the whole file; (b) the run fails with an error that names the file, its index and the record, and says to delete the index or to write it again; (c) as (a), and the check is made on every record read, each looked up in the tree; (d) as (a), and the index is dropped for the whole run, every chunk already finished through it being read again. Of (c), on the damaged indexes that pass every check of IO-48, it would see 61 of 133, 211 of 472 and 231 of 621 silent reads, about half or less; on edited files it was not measured. Recommendation: (d) where the finished chunks can be read again before their results are out, and (b) elsewhere, streaming mode included; (a) alone leaves results that may have lost points. The reader as built returns an error and gives no point of the interval | P2a-3 |
 | OQ-50 | The CRS of a VPC, which may be written in four forms. lasR reads `proj:wkt2`, else `proj:epsg`, and takes a WKT it cannot read for the CRS although a code stands beside it. `proj:code` (`"EPSG:3005"`) is the form that version 2 of the projection extension puts in the place of `proj:epsg`, and `proj:projjson` the one that holds PROJ's JSON; lasR reads neither, and the CRS is then empty. Options: (a) as built in P1-9: `proj:wkt2` first, a warning when `proj:epsg` contradicts it or when it cannot be read; the other two are not read, a warning says so, and the CRS is that of the file once opened; (b) as (a), and `proj:code` is read as `proj:epsg` when its authority is EPSG; (c) as (b), and `proj:projjson` gives the EPSG code of its `id`, else a CRS that no form of `lasr-core` can hold yet; and for a WKT that cannot be read beside a code of the EPSG table: (d) the code is the CRS, with the warning. Recommendation: (b): the code is as sure as `proj:epsg`, while (c) needs a CRS form of its own and (d) replaces what was declared, against DM-35 Answered on 2026-12-22 (D70): (b), built. (d) was not put to the owner and stays open: as built the WKT stands, with a warning, as DM-35 has it for the records of a file; the author and the reviewer would keep that | When such a VPC is met |
 | OQ-51 | A source with points whose bounds, in the header of a file or in the `proj:bbox` of a VPC, are not finite or are inside out. lasR reads 0 points of such a file and warns, or all of them with an area of 0, and leaves such a feature out silently (V104). Options: (a) as built in P1-9: an error before any point is read; (b) as lasR; (c) the bounds are computed from the points when the catalog is built, with a warning, at the cost of reading the file once more. Recommendation: (a), and (c) if such files are met. Answered on 2026-12-22 (D71): (a) | Answered |
 | OQ-52 | A feature of a VPC whose `pc:count` is 0. IO-44 leaves a source of zero points out, "as in lasR", but lasR does so for files only (V100). A count of 0 in a VPC is a claim of its writer, which may be stale or stand for "unknown". Options: (a) as built in P1-9: left out with a warning; (b) as lasR: kept; (c) its file is opened when the catalog is built, as when `pc:count` is absent, and left out only when the header counts 0 too. Recommendation: (c): it costs one header for a rare case, and no point is lost to a wrong count Answered on 2026-12-22 (D72): (c) | Answered |
@@ -3428,6 +3478,16 @@ had fixed. The changes:
   known now counts. IO-13 says when a retry is counted; one never made no
   longer is.
 
+P1-5d looked for the cause of a test of the scheduler that hung under load,
+the test of a panic in an attempt (EN-43). It changes no requirement:
+
+- The test server of VF-6 counted a body as waiting for a grant for some time
+  after its last bytes had been sent, and a grant meant for the next body was
+  lost. The scheduler had reported the panic, given the place back and sent
+  the next request. The waiting time of IO-13, which another test once found
+  different from the times at which the requests arrived, was right; the
+  test's clock had moved before they had arrived.
+
 P1-2 part 2 added the LAS 1.5 files of LAStools, the LAZ files whose
 counts disagree and the fuzz targets of the LAS reader. The changes:
 
@@ -3650,6 +3710,57 @@ changes:
   one in the other, 5 bytes for such a node. A node has room for eleven
   members whatever it holds; a file of settings alone costs 31. The parsers
   exist in every build, so that the targets link no TLS stack.
+
+P1-10, first half, the reader of `.lax` files, compared the intervals it
+selects with those LASlib selects in the reference image, and lasR's own runs
+on 16 indexes that are damaged or do not fit their file. The changes:
+
+- IO-48 says for which regions an index is asked and what it gives, which
+  indexes are used, and what the records read must show. The two checks, of
+  the index against the header and of the ends of its intervals against the
+  points, are not in LASlib.
+- V85 lists the points LASlib's selection can miss, which lasr-rs finds; for
+  the regions lasR asks for the intervals are the same. V86 records what
+  lasR does with an index that is damaged or that of another file: a failure,
+  a hang, or points lost without a message.
+- The owner answered OQ-43 on 2026-12-22 (D55): an index that is damaged or
+  does not fit its file is ignored with a warning, as built. OQ-44 asks what
+  an index means that the points show to be wrong; until it is answered the
+  reader gives an error.
+- The independent review found no lost point with 515 indexes that LASlib
+  wrote for random files and some 24,700 regions, and ran the cases of V85
+  that had only been read. It flipped every bit of three indexes: 531, 238
+  and 198 flips passed the checks and lost points in silence in at least one
+  of 144 regions, a 12 by 12 grid of the box. IO-48 now
+  refuses a cell listed with one above it, which LASlib never writes, instead
+  of selecting both; 112, 120 and 138 are left on that grid, 284, 133 and 185
+  on one of 48 by 48. IO-48 also refuses a `.lax`
+  that is not a regular file, which hung the reader when it was a pipe, or
+  that is longer than an index can be, and says 999 records where it said
+  1,000. OQ-44 counts what the check of the points sees, and what to do with
+  the chunks finished before.
+- QR-8 gives the budgets of memory of the fuzz target `lax`. They come from
+  measuring every call on indexes of 8 to 256 KB with cells and intervals in
+  every number around the powers of two at which lists grow, in both forms:
+
+  | Call | Files made to cost the most | Allowed |
+  |---|---|---|
+  | Parsing and checking | 14.0: cells without interval, 12 bytes each | 20 |
+  | The records of a region | 12.0: one cell of many intervals, 8 bytes each | 16 |
+
+- The first hour of that target found one input, after 538,154 runs: a tree
+  with an edge at the largest 32-bit number, whose middles are infinite, so
+  that some cells were met by no region. No point can lie in such a cell. A
+  tree with an edge beyond half that number is now malformed (IO-48).
+- The second pass of the review planted two wrong choices of cells that the
+  target did not see. It now asks for a point in some of the cells, whose
+  boxes it computes from their numbers, and requires the intervals of that
+  cell and no other: it finds both in its first runs.
+- `main` now reads LAZ files, and so does a read through an index
+  (`LasFile::read_candidates`): IO-48 says what that costs until the
+  intervals are grouped by chunk.
+- The bounded read of LAZ files, whose intervals must be grouped by chunk,
+  comes with the second half.
 
 P1-7, the COPC reader, read files of PDAL, of lasR's writer and of this
 repository under rectangles, discs and depth limits, against what lasR and
