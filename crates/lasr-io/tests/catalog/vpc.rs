@@ -1173,8 +1173,8 @@ fn a_wkt_too_long_to_be_parsed_is_kept_and_told() {
         assert_eq!(crs.wkt(), Some(of(length).as_bytes()));
         assert_eq!(crs.info().code, code);
         assert_eq!(crs.info().kind.is_some(), code.is_some());
-        let kind = WarningKind::VpcWktNotParsed {
-            feature: 1,
+        let kind = WarningKind::WktNotParsed {
+            feature: Some(1),
             length: length as u64,
         };
         let expected = code.is_none().then_some(("a.vpc".to_owned(), kind));

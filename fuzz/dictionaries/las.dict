@@ -1,5 +1,5 @@
 # Tokens of LAS and LAZ headers and records for libFuzzer (-dict), used by the
-# targets las_open and las_read: signatures, versions, header sizes, record
+# targets las_open, las_read and crs: signatures, versions, header sizes, record
 # identifiers, GeoTIFF keys and the words of WKT (IO-22 to IO-24, DM-35,
 # DM-36). Integers are little-endian, as in the files.
 

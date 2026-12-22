@@ -106,15 +106,21 @@ pub(super) fn write(plan: &LasPlan, cloud: &PointCloud) -> Vec<u8> {
     out
 }
 
-/// A written file read again, without a warning but that of a GeoTIFF key
-/// record that counts more keys than it holds: it is copied as it is. Its
-/// counts by return are those of its points.
+/// A written file read again, without a warning but those of a GeoTIFF key
+/// record that counts more keys than it holds and of a WKT too long to be
+/// parsed, both written as they were. Its counts by return are those of its
+/// points.
 pub(super) fn reopen(data: Vec<u8>) -> LasFile {
     let file = open_bytes("out.las", data).unwrap_or_else(|e| panic!("{e}"));
     file.units().unwrap_or_else(|e| panic!("{e}"));
     file.extended_records().unwrap();
     let kinds: Vec<_> = file.warnings().into_iter().map(|w| w.kind).collect();
-    let copied = |k: &WarningKind| matches!(k, WarningKind::GeoKeysTruncated { .. });
+    let copied = |k: &WarningKind| {
+        matches!(
+            k,
+            WarningKind::GeoKeysTruncated { .. } | WarningKind::WktNotParsed { .. }
+        )
+    };
     assert!(kinds.iter().all(copied), "{kinds:?}");
 
     let mut by_return = [0u64; 16];
@@ -220,6 +226,8 @@ fn every_fixture_written_and_read_again() {
                 name.ends_with("wkt_and_geotiff.las") || name.ends_with("wkt_evlr_and_geotiff.las");
             let expected: &[WarningKind] = if both {
                 &[WarningKind::GeoKeysNotWritten]
+            } else if name.ends_with("wkt_evlr_long.las") {
+                &[WarningKind::LongWkt { length: 100_001 }]
             } else {
                 &[]
             };

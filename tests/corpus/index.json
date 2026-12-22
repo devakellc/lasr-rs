@@ -989,6 +989,54 @@
       ]
     },
     {
+      "id": "crs_wkt_evlr_long",
+      "file": "tests/corpus/crs_wkt_evlr_long.json",
+      "handwritten": false,
+      "description": "The synthetic file crs/wkt_evlr_long.las through summarise, write_las and rasterize: the CRS each one reports or writes.",
+      "covers": "a WKT one byte longer than GDAL reads (DM-35, DM-36, D75), written to LAS (IO-26) and to GeoTIFF (IO-56)",
+      "shows": "lasR keeps a WKT of 100,001 bytes without a code, epsg 0, and writes the first 34,466 bytes of it into an ordinary record (V53)",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V49"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "wkt_evlr_long.las#header:guid",
+            "wkt_evlr_long.las#header:file_source_id"
+          ]
+        },
+        {
+          "ids": [
+            "V53"
+          ],
+          "touches": "the record of 34,466 bytes that lasR writes, where lasr-rs writes the whole WKT into an extended record, which makes the file LAS 1.4, and with it the header size, the number of variable-length records and the offset to the point data",
+          "fields": [
+            "wkt_evlr_long.las#records",
+            "wkt_evlr_long.las#header:number_of_vlrs",
+            "wkt_evlr_long.las#header:version",
+            "wkt_evlr_long.las#header:header_size",
+            "wkt_evlr_long.las#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V15"
+          ],
+          "touches": "PointSourceID above 32767, which lasR clamps",
+          "fields": [
+            "wkt_evlr_long.las#attribute:PointSourceID",
+            "wkt_evlr_long.las#points"
+          ]
+        }
+      ]
+    },
+    {
       "id": "crs_wkt_vlr",
       "file": "tests/corpus/crs_wkt_vlr.json",
       "handwritten": false,
