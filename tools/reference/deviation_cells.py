@@ -55,6 +55,9 @@ CELL_LINES = [TESTDATA / "synthetic" / "edges" / "cell_lines.las"]
 SCALES = [TESTDATA / "synthetic" / "edges" / "scales" / n
           for n in ("coarse.las", "fine.las")]
 WINDOW = [TESTDATA / "synthetic" / "edges" / "window.las"]
+L_SHAPE, L_SHAPE_NEGATIVE = (
+    [TESTDATA / "synthetic" / "edges" / folder / f"{n}.las"
+     for n in ("se", "ne", "nw")] for folder in ("l_shape", "l_shape_negative"))
 MODE = ["V26"]
 MOMENT = ["V44"]
 CHUNKED = ["V1", "V8", "V21"]
@@ -106,6 +109,21 @@ CASES = {
         "window_whole.tif", WINDOW, {"z_mean": []}, ("window", 12.0)),
     "rasterize_window_chunks": (
         "window_chunks.tif", WINDOW, {"z_mean": ["V161"]}, ("window", 12.0)),
+    # Tiles around an empty corner, by file: only the cells that a chunk writes
+    # (DM-30), and the same in one chunk.
+    "rasterize_l_shape": (
+        "l_shape.tif", L_SHAPE, {"z_mean": ["V21"]}, ("files", 5.0)),
+    "rasterize_l_shape_window": (
+        "l_shape_window.tif", L_SHAPE, {"z_mean": ["V21", "V161"]}, ("files", 15.0)),
+    "rasterize_l_shape_window_whole": (
+        "l_shape_window_whole.tif", L_SHAPE, {"z_mean": []}, ("window", 15.0)),
+    "rasterize_l_shape_negative": (
+        "l_shape_negative.tif", L_SHAPE_NEGATIVE, {"z_mean": ["V8", "V21"]},
+        ("files", 5.0)),
+    "rasterize_l_shape_negative_window": (
+        "l_shape_negative_window.tif", L_SHAPE_NEGATIVE,
+        {"z_mean": ["V21", "V161"]},
+        ("files", 15.0)),
     # Circles: one that crosses the box of the file (V16 until lasR v0.23),
     # one whose disc holds that box.
     "rasterize_circle_edge": (
@@ -311,6 +329,25 @@ def expected_window(gt, shape, bands: list, pts: dict, window: float) -> list:
     return [compute(b, cell, sub, w * h).reshape(h, w) for b in bands]
 
 
+def written_by_files(gt, shape, boxes: list) -> np.ndarray:
+    """DM-30: the cells that by-file chunks write, those of the aligned box of
+    each file and those of its closed box (DM-29)."""
+    h, w = shape
+    x0, r, y1 = gt[0], gt[1], gt[3]
+    out = np.zeros(shape, bool)
+    for bx0, by0, bx1, by1 in boxes:
+        c0, c1 = golden_align(bx0, r), golden_align(bx1, r, upper=True)
+        r0, r1 = golden_align(by1, r, upper=True), golden_align(by0, r)
+        sides = [round((c0 - x0) / r), round((c1 - x0) / r) - 1,
+                 round((y1 - r0) / r), round((y1 - r1) / r) - 1]
+        cell = [int(snap(np.float64(q))) for q in (
+            (bx0 - x0) / r, (bx1 - x0) / r, (y1 - by1) / r, (y1 - by0) / r)]
+        west, north = min(sides[0], cell[0]), min(sides[2], cell[2])
+        east, south = max(sides[1], cell[1]), max(sides[3], cell[3])
+        out[max(north, 0):south + 1, max(west, 0):east + 1] = True
+    return out
+
+
 def golden_align(v: float, r: float, upper: bool = False) -> float:
     """DM-28: round((v - r/2) / r) * r, plus r for an upper edge."""
     q = (v - r / 2) / r
@@ -358,7 +395,13 @@ def case_cells(case_id: str, spec, runs: Path, scratch: Path) -> list:
         circle = rule if kind == "circle" else None
         if circle and holds_clipped_box(circle, catalog_box(inputs)):
             circle = None  # the clipped box, a rectangle: no mask (DM-19)
-        if kind == "window":
+        if kind == "files":
+            r = gt[1]
+            mine = (expected_window(gt, shape, list(bands), pts, rule[1])
+                    if rule[1] > r else expected_grid(gt, shape, list(bands), pts))
+            written = written_by_files(gt, shape, [catalog_box([p]) for p in inputs])
+            mine = [np.where(written, m, np.float32(-9999)) for m in mine]
+        elif kind == "window":
             mine = expected_window(gt, shape, list(bands), pts, rule[1])
         else:
             mine = expected_grid(gt, shape, list(bands), pts, circle)

@@ -2738,6 +2738,119 @@
       ]
     },
     {
+      "id": "rasterize_l_shape",
+      "file": "tests/corpus/rasterize_l_shape.json",
+      "handwritten": false,
+      "description": "rasterize z_mean at 5 m on three tiles around an empty corner, by file.",
+      "covers": "the cells a chunk writes (DM-29, DM-30), a point on the edge of the box of a file, on a cell line, beside no other file",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V21"
+          ],
+          "touches": "the point on the south edge of nw, whose cell no chunk writes",
+          "fields": [
+            "l_shape.tif#band:z_mean"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rasterize_l_shape_negative",
+      "file": "tests/corpus/rasterize_l_shape_negative.json",
+      "handwritten": false,
+      "description": "rasterize z_mean at 5 m on three tiles around an empty corner, by file at negative coordinates.",
+      "covers": "the cells a chunk writes (DM-29, DM-30), a point on the edge of the box of a file, on a cell line, beside no other file",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V8",
+            "V21"
+          ],
+          "touches": "the points on the east edge of nw, whose cells no chunk writes or a neighbour overwrites",
+          "fields": [
+            "l_shape_negative.tif#band:z_mean"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rasterize_l_shape_negative_window",
+      "file": "tests/corpus/rasterize_l_shape_negative_window.json",
+      "handwritten": false,
+      "description": "rasterize z_mean at 5 m with a window of 15 m on three tiles around an empty corner, by file at negative coordinates.",
+      "covers": "cells that only the window of a point reaches (FX-15, DM-30, OQ-95)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V21",
+            "V161"
+          ],
+          "touches": "cells on the edges of the boxes",
+          "fields": [
+            "l_shape_negative_window.tif#band:z_mean"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rasterize_l_shape_window",
+      "file": "tests/corpus/rasterize_l_shape_window.json",
+      "handwritten": false,
+      "description": "rasterize z_mean at 5 m with a window of 15 m on three tiles around an empty corner, by file.",
+      "covers": "cells that only the window of a point reaches (FX-15, DM-30, OQ-95)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V21",
+            "V161"
+          ],
+          "touches": "cells on the edges of the boxes",
+          "fields": [
+            "l_shape_window.tif#band:z_mean"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rasterize_l_shape_window_whole",
+      "file": "tests/corpus/rasterize_l_shape_window_whole.json",
+      "handwritten": false,
+      "description": "rasterize z_mean at 5 m with a window of 15 m on three tiles around an empty corner, in one chunk: the raster of rasterize_l_shape_window and the cells that only a window reaches.",
+      "covers": "window (FX-15), a raster in one chunk and in several (VF-4, OQ-95)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
       "id": "rasterize_metrics",
       "file": "tests/corpus/rasterize_metrics.json",
       "handwritten": false,
@@ -4284,6 +4397,38 @@
       "deviations": []
     },
     {
+      "id": "summarise_l_shape_chunks",
+      "file": "tests/corpus/summarise_l_shape_chunks.json",
+      "handwritten": false,
+      "description": "summarise on three tiles around an empty corner, cut into 20 m chunks.",
+      "covers": "by-grid chunks where a square meets no file (DM-18), points on the edges and on the corner that chunks share (DM-21)",
+      "shows": "202 points for 196: the four points on the edges between squares are counted by each square they touch, that on the corner by four (V1). The square of the empty corner makes a chunk, since a file touches its edge",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V1"
+          ],
+          "touches": "67, 67, 2 and 66 points for 64, 65, 1 and 66",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density",
+            "/0/summary/metrics/count"
+          ]
+        }
+      ]
+    },
+    {
       "id": "summarise_las15",
       "file": "tests/corpus/summarise_las15.json",
       "handwritten": false,
@@ -4465,7 +4610,7 @@
       "handwritten": false,
       "description": "summarise on two overlapping files of other scales, cut into 10 m chunks.",
       "covers": "by-grid ownership of points that the scale of a chunk rounds over an edge between chunks (DM-14, DM-21, D136)",
-      "shows": "54 points for 53: the chunk in the middle, which coarse.las gives steps of 0.25, counts two points of fine.las that the first chunk counts too, and a third point is counted by no chunk (V160)",
+      "shows": "57 points for 55: the chunk in the middle, which coarse.las gives steps of 0.25, counts two points of fine.las that the first chunk counts too, and a third point is counted by no chunk (V160); a point on the first edge is counted by both (V1)",
       "golden": true,
       "golden_stdout": false,
       "expect": {
@@ -4474,12 +4619,80 @@
       "deviations": [
         {
           "ids": [
+            "V1",
             "V160"
           ],
-          "touches": "two points counted twice and one never, in 13, 30 and 11 points for 13, 29 and 11",
+          "touches": "three points counted twice and one never, in 14, 31 and 12 points for 13, 30 and 12",
           "fields": [
             "/0/summary/npoints",
             "/0/summary/nsingle",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density",
+            "/0/summary/metrics/count"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "summarise_scales_y_chunks",
+      "file": "tests/corpus/summarise_scales_y_chunks.json",
+      "handwritten": false,
+      "description": "summarise on two overlapping files of other scales, cut into 10 m chunks along Y: summarise_scales_chunks turned.",
+      "covers": "by-grid ownership of points that the scale of a chunk rounds over an edge between chunks (DM-14, DM-21, D136)",
+      "shows": "57 points for 55, as in summarise_scales_chunks; the chunks go from north to south, and the point on the northern edge is counted by the northern chunk alone, which is not the one that owns it here",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V1",
+            "V160"
+          ],
+          "touches": "three points counted twice and one never, in 12, 31 and 14 points for 11, 30 and 14",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density",
+            "/0/summary/metrics/count"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "summarise_stale_bounds_chunks",
+      "file": "tests/corpus/summarise_stale_bounds_chunks.json",
+      "handwritten": false,
+      "description": "summarise on a file whose header box misses 36 of its 100 points, cut into 10 m chunks.",
+      "covers": "by-grid chunks and points beyond the declared box (DM-21, DM-23, DM-24)",
+      "shows": "64 points: the 36 outside the header box are dropped (V28)",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V28"
+          ],
+          "touches": "17, 17, 16 and 14 points for 33, 27, 21 and 19",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/nwithheld",
+            "/0/summary/nsynthetic",
             "/0/summary/npoints_per_return",
             "/0/summary/npoints_per_class",
             "/0/summary/z_histogram",

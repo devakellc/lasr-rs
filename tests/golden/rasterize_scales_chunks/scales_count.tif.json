@@ -9,10 +9,10 @@
       "name": "count",
       "data_type": "Float32",
       "nodata": -9999.0,
-      "valid_cells": 25,
+      "valid_cells": 27,
       "min": 1.0,
       "max": 4.0,
-      "sum": 54.0
+      "sum": 56.0
     }
   ],
   "origin": [

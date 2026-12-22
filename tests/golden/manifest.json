@@ -276,6 +276,30 @@
       "size": 4735,
       "sha256": "920b73fbc35ca7f8ed5c3f4771a2d1315d9d55a742743abe4db6782235ba0fc0"
     },
+    "@TESTDATA@/synthetic/edges/l_shape/ne.las": {
+      "size": 2047,
+      "sha256": "073cbf27010526c8636be868b5db12cfe78c94313fe58d958eeea3a764d003a2"
+    },
+    "@TESTDATA@/synthetic/edges/l_shape/nw.las": {
+      "size": 2103,
+      "sha256": "194da458d3f52cf79fe6c521b6a0958938340bad644387681188f0767f00aa7a"
+    },
+    "@TESTDATA@/synthetic/edges/l_shape/se.las": {
+      "size": 2019,
+      "sha256": "0498b65d77b209e87bac33ec9cfdc2d306c2e77181b057543c3d67ffaa8da033"
+    },
+    "@TESTDATA@/synthetic/edges/l_shape_negative/ne.las": {
+      "size": 2047,
+      "sha256": "b08dbf3d9a6cda26f0a142277b43e9b61296288e6036720b7842464bff27e91f"
+    },
+    "@TESTDATA@/synthetic/edges/l_shape_negative/nw.las": {
+      "size": 2103,
+      "sha256": "0ba1349ed3fd103af5f7d9eaef9645f72025f210e71eb455a2e96043b43b21e1"
+    },
+    "@TESTDATA@/synthetic/edges/l_shape_negative/se.las": {
+      "size": 2019,
+      "sha256": "e790a32eda658874c4320df029cdc9632f88b4f0ef8847c49431e6f6ecd158c1"
+    },
     "@TESTDATA@/synthetic/edges/negative.las": {
       "size": 4735,
       "sha256": "fa6fe4f504ec07c6c36eb7b735389ddc7930a184ca37dd52062be290bfb188b8"
@@ -284,9 +308,17 @@
       "size": 675,
       "sha256": "13a0e14b847d15ac7efa08de5d58f9471ad43945bf219b669d97215e5e44a452"
     },
+    "@TESTDATA@/synthetic/edges/scales/coarse_y.las": {
+      "size": 675,
+      "sha256": "8b20790176c215f5f0fd222ae107fc8ee979507a7e19fe11fd3bbfe92eb3c41e"
+    },
     "@TESTDATA@/synthetic/edges/scales/fine.las": {
-      "size": 1263,
-      "sha256": "de94d438a39992b4b7a2e0abd06b0e516425a02da7dd00723376ec7b40f735b2"
+      "size": 1319,
+      "sha256": "af94b262c85f9ded5a2a15dab9170443c4ecd578be25992ea7099dfa567e3dd8"
+    },
+    "@TESTDATA@/synthetic/edges/scales/fine_y.las": {
+      "size": 1319,
+      "sha256": "0f12b50b69b8f20ae573066cd906d01b54a6d562ec0f3643490af45353b011e0"
     },
     "@TESTDATA@/synthetic/edges/tiles.vpc": {
       "size": 1579,
@@ -15025,6 +15057,201 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "rasterize_l_shape": {
+      "description": "rasterize z_mean at 5 m on three tiles around an empty corner, by file.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V21"
+          ],
+          "touches": "the point on the south edge of nw, whose cell no chunk writes",
+          "fields": [
+            "l_shape.tif#band:z_mean"
+          ],
+          "cells": {
+            "l_shape.tif#band:z_mean": [
+              [
+                4,
+                0
+              ]
+            ]
+          }
+        }
+      ],
+      "files": [
+        "result.json",
+        "l_shape.tif.json",
+        "l_shape.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "rasterize_l_shape_negative": {
+      "description": "rasterize z_mean at 5 m on three tiles around an empty corner, by file at negative coordinates.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V8",
+            "V21"
+          ],
+          "touches": "the points on the east edge of nw, whose cells no chunk writes or a neighbour overwrites",
+          "fields": [
+            "l_shape_negative.tif#band:z_mean"
+          ],
+          "cells": {
+            "l_shape_negative.tif#band:z_mean": [
+              [
+                4,
+                4
+              ],
+              [
+                7,
+                4
+              ]
+            ]
+          }
+        }
+      ],
+      "files": [
+        "result.json",
+        "l_shape_negative.tif.json",
+        "l_shape_negative.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "rasterize_l_shape_negative_window": {
+      "description": "rasterize z_mean at 5 m with a window of 15 m on three tiles around an empty corner, by file at negative coordinates.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V21",
+            "V161"
+          ],
+          "touches": "cells on the edges of the boxes",
+          "fields": [
+            "l_shape_negative_window.tif#band:z_mean"
+          ],
+          "cells": {
+            "l_shape_negative_window.tif#band:z_mean": [
+              [
+                3,
+                0
+              ],
+              [
+                3,
+                1
+              ],
+              [
+                3,
+                2
+              ],
+              [
+                3,
+                3
+              ],
+              [
+                4,
+                4
+              ],
+              [
+                5,
+                4
+              ],
+              [
+                6,
+                4
+              ],
+              [
+                7,
+                4
+              ]
+            ]
+          }
+        }
+      ],
+      "files": [
+        "result.json",
+        "l_shape_negative_window.tif.json",
+        "l_shape_negative_window.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "rasterize_l_shape_window": {
+      "description": "rasterize z_mean at 5 m with a window of 15 m on three tiles around an empty corner, by file.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V21",
+            "V161"
+          ],
+          "touches": "cells on the edges of the boxes",
+          "fields": [
+            "l_shape_window.tif#band:z_mean"
+          ],
+          "cells": {
+            "l_shape_window.tif#band:z_mean": [
+              [
+                0,
+                4
+              ],
+              [
+                1,
+                4
+              ],
+              [
+                2,
+                4
+              ],
+              [
+                3,
+                4
+              ],
+              [
+                4,
+                0
+              ],
+              [
+                4,
+                1
+              ],
+              [
+                4,
+                2
+              ],
+              [
+                4,
+                3
+              ]
+            ]
+          }
+        }
+      ],
+      "files": [
+        "result.json",
+        "l_shape_window.tif.json",
+        "l_shape_window.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "rasterize_l_shape_window_whole": {
+      "description": "rasterize z_mean at 5 m with a window of 15 m on three tiles around an empty corner, in one chunk: the raster of rasterize_l_shape_window and the cells that only a window reaches.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "l_shape_window_whole.tif.json",
+        "l_shape_window_whole.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "rasterize_metrics": {
       "description": "rasterize at 5 m with metrics that do not stream, merged, on the bcts tiles.",
       "handwritten": false,
@@ -15321,7 +15548,7 @@
                 5
               ],
               [
-                1,
+                2,
                 5
               ],
               [
@@ -16799,6 +17026,34 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "summarise_l_shape_chunks": {
+      "description": "summarise on three tiles around an empty corner, cut into 20 m chunks.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V1"
+          ],
+          "touches": "67, 67, 2 and 66 points for 64, 65, 1 and 66",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density",
+            "/0/summary/metrics/count"
+          ]
+        }
+      ],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "summarise_las15": {
       "description": "summarise on the LAS 1.5 files that LAStools made from the synthetic dataset of format 6 (las15/pdrf6.las and las15/pdrf6.laz), each file processed alone.",
       "handwritten": false,
@@ -16980,12 +17235,72 @@
       "deviations": [
         {
           "ids": [
+            "V1",
             "V160"
           ],
-          "touches": "two points counted twice and one never, in 13, 30 and 11 points for 13, 29 and 11",
+          "touches": "three points counted twice and one never, in 14, 31 and 12 points for 13, 30 and 12",
           "fields": [
             "/0/summary/npoints",
             "/0/summary/nsingle",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density",
+            "/0/summary/metrics/count"
+          ]
+        }
+      ],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "summarise_scales_y_chunks": {
+      "description": "summarise on two overlapping files of other scales, cut into 10 m chunks along Y: summarise_scales_chunks turned.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V1",
+            "V160"
+          ],
+          "touches": "three points counted twice and one never, in 12, 31 and 14 points for 11, 30 and 14",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density",
+            "/0/summary/metrics/count"
+          ]
+        }
+      ],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "summarise_stale_bounds_chunks": {
+      "description": "summarise on a file whose header box misses 36 of its 100 points, cut into 10 m chunks.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V28"
+          ],
+          "touches": "17, 17, 16 and 14 points for 33, 27, 21 and 19",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/nwithheld",
+            "/0/summary/nsynthetic",
             "/0/summary/npoints_per_return",
             "/0/summary/npoints_per_class",
             "/0/summary/z_histogram",
