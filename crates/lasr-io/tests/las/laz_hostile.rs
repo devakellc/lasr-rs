@@ -66,13 +66,13 @@ const FILES: [&str; 9] = [
 
 /// Where the parts of a LAZ file are: the LASzip record's payload, the
 /// start of the point data, the chunk table.
-struct Parts {
-    record: std::ops::Range<usize>,
-    points: usize,
-    table: usize,
+pub(super) struct Parts {
+    pub(super) record: std::ops::Range<usize>,
+    pub(super) points: usize,
+    pub(super) table: usize,
 }
 
-fn parts(data: &[u8]) -> Parts {
+pub(super) fn parts(data: &[u8]) -> Parts {
     let header = usize::from(u16::from_le_bytes([data[94], data[95]]));
     let points = u32::from_le_bytes(data[96..100].try_into().unwrap()) as usize;
     let mut at = header;
@@ -131,7 +131,7 @@ fn truncated_at_every_offset() {
 
 /// The chunk table of a file, rewritten by laz's own writer from entries of
 /// points and bytes.
-fn with_table(data: &[u8], entries: &[(u64, u64)], variable: bool) -> Vec<u8> {
+pub(super) fn with_table(data: &[u8], entries: &[(u64, u64)], variable: bool) -> Vec<u8> {
     let p = parts(data);
     let mut table = laz::laszip::ChunkTable::default();
     for &(point_count, byte_count) in entries {

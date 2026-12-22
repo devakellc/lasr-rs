@@ -16,7 +16,9 @@
 //! - `laz_reads`: ranges, units in memory, threads, selections, files
 //!   without chunk table, counts, and coordinates read into a chunk's scale;
 //! - `laz_hostile`: LAZ files whose tables, records and chunks lie, in
-//!   bounded time.
+//!   bounded time;
+//! - `laz_limits`: the item versions, layers, counts and tables at the edge
+//!   of what the LAZ reader accepts, one test per rule.
 
 // Miri isolates the tests from the file system.
 #![cfg(not(miri))]
@@ -34,6 +36,7 @@ mod fixtures;
 mod hostile;
 mod laz;
 mod laz_hostile;
+mod laz_limits;
 mod laz_reads;
 mod partial;
 

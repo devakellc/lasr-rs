@@ -28,12 +28,12 @@ use super::partial::{Counting, same_points};
 use super::{open, open_bytes, read_all};
 
 /// A LAZ file that laszip or PDAL made, under `tests/golden/laz/made`.
-fn made_bytes(name: &str) -> Vec<u8> {
+pub(super) fn made_bytes(name: &str) -> Vec<u8> {
     let path = golden::path(&format!("tests/golden/laz/made/{name}"));
     std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-fn made(name: &str) -> LasFile {
+pub(super) fn made(name: &str) -> LasFile {
     open_bytes(name, made_bytes(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
@@ -203,7 +203,7 @@ fn many_threads_decode_chunks_of_one_file_at_once() {
 }
 
 /// Every name a selection can hold for a file: its attributes and flags.
-fn names(f: &LasFile) -> Vec<String> {
+pub(super) fn names(f: &LasFile) -> Vec<String> {
     f.schema()
         .attributes()
         .iter()
@@ -271,17 +271,17 @@ fn selected_decoding_equals_full_decoding_on_the_selected_attributes() {
 
 /// The offset of the chunk table, the 8 bytes at the start of the point
 /// data of a LAZ file.
-fn table_offset(data: &[u8]) -> usize {
+pub(super) fn table_offset(data: &[u8]) -> usize {
     let start = u32::from_le_bytes(data[96..100].try_into().unwrap()) as usize;
     i64::from_le_bytes(data[start..start + 8].try_into().unwrap()) as usize
 }
 
-fn set_table_offset(data: &mut [u8], offset: i64) {
+pub(super) fn set_table_offset(data: &mut [u8], offset: i64) {
     let start = u32::from_le_bytes(data[96..100].try_into().unwrap()) as usize;
     data[start..start + 8].copy_from_slice(&offset.to_le_bytes());
 }
 
-fn warnings(f: &LasFile) -> Vec<WarningKind> {
+pub(super) fn warnings(f: &LasFile) -> Vec<WarningKind> {
     f.warnings().into_iter().map(|w| w.kind).collect()
 }
 
@@ -425,7 +425,7 @@ fn a_file_compressed_without_chunks_reads_with_a_warning() {
     ));
 }
 
-fn set_counts(data: &mut [u8], legacy: u32, extended: Option<u64>) {
+pub(super) fn set_counts(data: &mut [u8], legacy: u32, extended: Option<u64>) {
     data[107..111].copy_from_slice(&legacy.to_le_bytes());
     if let Some(e) = extended {
         data[247..255].copy_from_slice(&e.to_le_bytes());
@@ -529,12 +529,18 @@ fn counts_against_the_chunks() {
         let e = set(121).units().unwrap_err().to_string();
         assert!(e.contains("hold at most 120"), "{e}");
         // The last chunk holds 10 points, not 11: a layered chunk says so,
-        // a point-wise one runs out of bytes.
+        // a point-wise one runs out of bytes, at its point 11.
         let f = set(101);
-        assert!(
-            f.read(0..101, &f.select(&Selection::all())).is_err(),
-            "{name}"
-        );
+        let e = f
+            .read(0..101, &f.select(&Selection::all()))
+            .unwrap_err()
+            .to_string();
+        let expected_error = if name.contains("pdrf8") {
+            "the chunk stores 10 points, and 11 are counted in it"
+        } else {
+            "cannot decode point 11 of the chunk"
+        };
+        assert!(e.contains(expected_error), "{name}: {e}");
         assert!(f.read(0..90, &f.select(&Selection::all())).is_ok());
     }
 }
