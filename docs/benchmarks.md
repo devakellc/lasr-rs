@@ -2079,30 +2079,72 @@ cargo test --manifest-path spikes/Cargo.toml --release
 ## P1-6: the read of a private bucket
 
 Read by hand, by the owner, with keys made for the test: the plan asks for one
-recorded read of a bucket of AWS that only signed requests can read. The
-nightly job `s3` reads another S3 server, a fork of MinIO, on each run; this
-read says that S3 itself accepts the signatures.
+recorded read of a bucket of AWS that only signed requests can read. The job
+`s3` of `nightly.yml` reads another S3 server, a fork of MinIO.
 
-In a terminal of your own, with a bucket that is not public and a file in it
-of some tens of MB, so that several requests are made at once:
+What to have:
+
+- a bucket that is not public, in another region than `us-east-1`: requests go
+  there first when no region is given, and a bucket that is there has no other
+  to report;
+- a file in it of some tens of MB, so that several requests are made at once,
+  and the same file on this machine;
+- a user of IAM whose policy allows `s3:GetObject` on that file and nothing
+  else, with an access key of its own (`AKIA...`), deleted afterwards.
+
+The commands run in a shell that has nothing of yours: no `AWS_*` variable, a
+session token or an endpoint among them, and an empty home, so that
+`~/.aws/config` gives no region and no endpoint either. The keys are typed into
+it, and are neither in a command nor in the history. In a terminal of your own,
+in the repository:
 
 ```sh
-export AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=...
-unset AWS_REGION AWS_DEFAULT_REGION   # the bucket then reports its own
-cargo run --release -p lasr-io --example read_source -- s3://bucket/key
-sha256sum the-local-file
+cargo build --release -p lasr-io --example read_source
+env -i HOME="$(mktemp -d)" PATH="$PATH" TERM="$TERM" bash --noprofile --norc
 ```
 
-It prints the location, the number of bytes, their SHA-256 and the counters,
-and no key. Leave the region out once and give it once (`AWS_REGION`); a key
-whose policy allows `s3:GetObject` on the one file is enough, and is deleted
-afterwards. The same command without the keys, with `AWS_NO_SIGN_REQUEST=YES`,
-must fail with "the request was not signed": the bucket is private.
+In the shell that this opens, with the names of the bucket and the file, and
+two regions, that of the bucket and any other:
 
-| | Region left out | Region given |
-|---|---|---|
-| Date and commit | not read yet | not read yet |
-| Region of the bucket | | |
-| Bytes, SHA-256 equal to the file's | | |
-| Requests, retries, connections | | |
-| Without a signature | | |
+```sh
+read -rp 'key ID: ' AWS_ACCESS_KEY_ID
+read -rsp 'secret key (not shown): ' AWS_SECRET_ACCESS_KEY; echo
+export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+file=s3://bucket/key
+its=eu-west-3 other=eu-central-1
+run=target/release/examples/read_source
+$run $file                             # 1: the region left out
+AWS_REGION=$its $run $file             # 2: the region of the bucket given
+AWS_REGION=$other $run $file           # 3: another region given
+unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+export AWS_EC2_METADATA_DISABLED=true  # on a machine of AWS, its role
+AWS_REGION=$its $run $file             # 4: no keys
+sha256sum the-local-file
+exit
+```
+
+Behind a proxy, `HTTPS_PROXY` is set in that shell too. The program prints the
+location, the number of bytes, their SHA-256, the region that the bucket
+reported and the counters, and no key. What to expect: 1 and 3 say
+`region    eu-west-3, reported by the bucket` and make one request more than 2,
+which says that none was reported; 3 also warns that the region given is not
+the bucket's; 4 fails with "the request was not signed".
+
+| | 1: left out | 2: the bucket's | 3: another |
+|---|---|---|---|
+| Date and commit | not read yet | not read yet | not read yet |
+| Region reported | | | |
+| Bytes, SHA-256 equal to the file's | | | |
+| Requests, retries, connections | | | |
+
+| | 4: no keys |
+|---|---|
+| The error | not read yet |
+
+What it proves: S3 itself accepts the signatures of whole reads by ranges,
+several at once, with the keys of a user; the bucket is private, since the same
+requests without a signature are refused; and the region that S3 reports is
+followed, from no region and from a wrong one, at S3's own hosts. What it does
+not: temporary credentials, whose session token is signed too (the job `s3`
+reads with one from the other server; no read from S3 itself has), credentials
+that expire during a run, and requester-pays buckets.

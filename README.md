@@ -30,7 +30,10 @@ cargo deny check               # needs cargo-deny 0.22
 ```
 
 Continuous integration runs these on Linux, macOS and Windows; see
-[.github/workflows/ci.yml](.github/workflows/ci.yml).
+[.github/workflows/ci.yml](.github/workflows/ci.yml). The long jobs (the
+corpus through lasR, reads from an S3 server, Miri, the fuzz targets) are in
+[.github/workflows/nightly.yml](.github/workflows/nightly.yml). It has no
+schedule yet: it runs when it is started by hand.
 
 ## Test data
 

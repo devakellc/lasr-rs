@@ -136,7 +136,10 @@ GitHub Actions on `devakellc/lasr-rs`.
   arm64 without the `remote` feature; `cargo deny`. The build for Linux
   arm64 with `remote`, whose TLS crypto provider is native code, is checked
   at each release (P2b-4, QR-9).
-- Nightly or on request: the interoperability job in its image; Miri on the
+- On request, by the workflow `nightly.yml`: it has no schedule yet, so that
+  nothing runs by itself whatever its name says, and where this plan or the
+  specification says that a job is nightly, it is one of this workflow. The
+  interoperability job in its image; the reads from an S3 server; Miri on the
   `cast` module of `lasr-core`; short runs of every fuzz target, with the
   nightly toolchain: each target of `fuzz/Cargo.toml` in a job of its own,
   for 300 s or as long as asked, on a pinned nightly and `cargo-fuzz`, the
