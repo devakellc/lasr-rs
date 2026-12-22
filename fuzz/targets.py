@@ -10,22 +10,30 @@ options, for the job `fuzz` of .github/workflows/nightly.yml (QR-8).
                                 (continuous integration, without Rust)
 
 A target is a line of the `bin` list of fuzz/Cargo.toml and a file
-fuzz_targets/<target>.rs whose documentation comment holds two lines:
+fuzz_targets/<target>.rs whose documentation comment holds two lines, the
+second only when it has a dictionary:
 
   //! seeds: <glob> [<glob> ...]   files of the repository, from its root
   //! dictionary: <path>           a libFuzzer dictionary, from fuzz/
 
 The seeds are the files the globs match that are at most MAX_LEN bytes, each
-copied under the SHA-1 of its bytes, as libFuzzer names the inputs it keeps;
-they are made from the fixtures each time, so that they follow them and
-nothing is committed twice. libFuzzer then gives no input more than MAX_LEN
-bytes (-max_len), treats an input that runs TIMEOUT seconds as a hang
-(-timeout), and a single allocation above MALLOC_LIMIT_MB as an allocation
-out of proportion to the input (-malloc_limit_mb).
+copied under the SHA-1 of its bytes, as libFuzzer names the inputs it keeps:
+the fixtures, and those of fuzz/seeds/ (seeds.py), which must all fit.
+
+libFuzzer gives no input more than MAX_LEN bytes (-max_len): four times the
+64 KiB that the reader of LAS files asks for at once, so that inputs reach
+what it does beyond them. In a run of minutes it makes few that are longer
+than the longest seed, so a size to be reached needs a seed of that size. It
+treats an input that runs TIMEOUT seconds as a hang (-timeout), and stops at a single allocation above MALLOC_LIMIT_MB
+(-malloc_limit_mb) or at more than RSS_LIMIT_MB of memory in use
+(-rss_limit_mb). These two are absolute, a thousand times the longest input
+and more: they keep the machine safe. What is out of proportion to an input
+is for the budgets of the bodies (src/budget.rs).
 """
 
 import hashlib
 import json
+import re
 import shutil
 import sys
 import tomllib
@@ -33,15 +41,28 @@ from pathlib import Path
 
 FUZZ = Path(__file__).resolve().parent
 ROOT = FUZZ.parent
-MAX_LEN = 64 << 10
+MADE = FUZZ / "seeds"
+MAX_LEN = 256 << 10
 TIMEOUT = 10
 MALLOC_LIMIT_MB = 256
 RSS_LIMIT_MB = 2048
+# An entry of a libFuzzer dictionary: printable text in quotes, where a
+# backslash starts one of three escapes, with a name before it or none.
+ENTRY = re.compile(r'(?:[^"#]+=\s*)?"(?:[ !#-\[\]-~]|\\[\\"]|\\x[0-9A-Fa-f]{2})+"')
 
 
 def targets() -> list:
+    """The names of the targets; each is the file of its name."""
     manifest = tomllib.loads((FUZZ / "Cargo.toml").read_text("utf-8"))
-    return [b["name"] for b in manifest.get("bin", [])]
+    names = []
+    for b in manifest.get("bin", []):
+        if b["path"] != f"fuzz_targets/{b['name']}.rs":
+            sys.exit(f"fuzz/Cargo.toml: the target {b['name']} has the path "
+                     f"{b['path']}, not fuzz_targets/{b['name']}.rs")
+        names.append(b["name"])
+    if not names:
+        sys.exit("fuzz/Cargo.toml: no target")
+    return names
 
 
 def header(target: str) -> dict:
@@ -49,25 +70,51 @@ def header(target: str) -> dict:
     source = FUZZ / "fuzz_targets" / f"{target}.rs"
     found = {}
     for line in source.read_text("utf-8").splitlines():
-        if not line.startswith("//!"):
+        line = line.strip()
+        if not re.match(r"//[/!]?\s*(seeds?|dictionary)\b", line, re.I):
             continue
-        key, _, value = line[3:].strip().partition(":")
-        if key in ("seeds", "dictionary") and value.strip():
-            found[key] = value.strip()
+        # A line that is nearly one of the two would be a target without its
+        # seeds or its dictionary, and nothing would say so.
+        m = re.fullmatch(r"//! (seeds|dictionary): (\S.*)", line)
+        if not m or m[1] in found:
+            sys.exit(f"{source}: not one '//! seeds: <glob> ...' or "
+                     f"'//! dictionary: <path>': {line}")
+        found[m[1]] = m[2]
     if "seeds" not in found:
         sys.exit(f"{source}: no line '//! seeds: <glob> ...'")
     return found
 
 
-def seeds(target: str) -> list:
-    """The seed files of a target, in order."""
-    found = []
+def seeds(target: str) -> tuple:
+    """The seed files of a target, in order, and those that are too long."""
+    found, long = [], []
     for pattern in header(target)["seeds"].split():
-        found += [p for p in sorted(ROOT.glob(pattern))
-                  if p.is_file() and p.stat().st_size <= MAX_LEN]
-    if not found:
-        sys.exit(f"{target}: its seeds match no file")
-    return found
+        files = [p for p in sorted(ROOT.glob(pattern)) if p.is_file()]
+        fit = [p for p in files if p.stat().st_size <= MAX_LEN]
+        if not fit:
+            sys.exit(f"{target}: no file of at most {MAX_LEN} bytes matches "
+                     f"its seeds {pattern}")
+        found += fit
+        long += [p for p in files if p not in fit]
+    for p in long:
+        if p.parent == MADE:
+            sys.exit(f"{target}: the seed {p} is longer than {MAX_LEN} bytes")
+    return found, long
+
+
+def dictionary(target: str) -> Path | None:
+    """The dictionary of a target, whose lines libFuzzer can read."""
+    named = header(target).get("dictionary")
+    if not named:
+        return None
+    path = FUZZ / named
+    if not path.is_file():
+        sys.exit(f"{target}: no dictionary {path}")
+    for n, line in enumerate(path.read_text("utf-8").splitlines(), 1):
+        line = line.strip()
+        if line and not line.startswith("#") and not ENTRY.fullmatch(line):
+            sys.exit(f"{path}:{n}: not an entry of a dictionary: {line}")
+    return path
 
 
 def options(target: str) -> list:
@@ -75,13 +122,18 @@ def options(target: str) -> list:
     found = [f"-max_len={MAX_LEN}", f"-timeout={TIMEOUT}",
              f"-malloc_limit_mb={MALLOC_LIMIT_MB}",
              f"-rss_limit_mb={RSS_LIMIT_MB}"]
-    dictionary = header(target).get("dictionary")
-    if dictionary:
-        path = FUZZ / dictionary
-        if not path.is_file():
-            sys.exit(f"{target}: no dictionary {path}")
-        found.append(f"-dict={path}")
-    return found
+    path = dictionary(target)
+    return found + ([f"-dict={path}"] if path else [])
+
+
+def summary(target: str) -> str:
+    """What a target runs from, on one line."""
+    files, long = seeds(target)
+    path = dictionary(target)
+    return (f"{target}: {len(files)} seeds, {len(long)} files left out as "
+            f"longer than {MAX_LEN} bytes"
+            + "".join(f" {p.relative_to(ROOT)}" for p in long)
+            + (f", {path.relative_to(ROOT)}" if path else ", no dictionary"))
 
 
 def prepare(target: str) -> list:
@@ -92,12 +144,10 @@ def prepare(target: str) -> list:
     if corpus.exists():
         shutil.rmtree(corpus)
     corpus.mkdir(parents=True)
-    files = seeds(target)
-    for path in files:
+    for path in seeds(target)[0]:
         data = path.read_bytes()
         (corpus / hashlib.sha1(data).hexdigest()).write_bytes(data)
-    print(f"{target}: {len(files)} seeds in {corpus.relative_to(ROOT)}",
-          file=sys.stderr)
+    print(summary(target), file=sys.stderr)
     return options(target)
 
 
@@ -109,8 +159,7 @@ def check() -> None:
         sys.exit(f"the targets of fuzz/Cargo.toml {sorted(listed)} are not "
                  f"the files of fuzz/fuzz_targets {files}")
     for target in listed:
-        extra = " ".join(options(target)[4:]) or "no dictionary"
-        print(f"{target}: {len(seeds(target))} seeds, {extra}")
+        print(summary(target))
 
 
 def main() -> int:

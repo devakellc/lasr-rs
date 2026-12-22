@@ -59,8 +59,10 @@ jobs:
     steps:
       - *checkout
       - run: python3 tools/fixtures/generate.py --check
-      # Every fuzz target is listed in fuzz/Cargo.toml, and its seeds and
-      # dictionary are there.
+      # The seeds of the fuzz targets that no fixture gives, remade; every
+      # target is listed in fuzz/Cargo.toml, and its seeds and dictionary are
+      # there.
+      - run: python3 fuzz/seeds.py --check
       - run: python3 fuzz/targets.py check
 
   test:
