@@ -15,7 +15,7 @@ use lasr_io::{Location, MAX_WARNINGS_PER_KIND};
 use serde_json::value::RawValue;
 
 use super::catalogue::{self, Unsupported};
-use super::error::shown;
+use super::error::{shown, shown_message};
 use super::{
     CatalogOptions, INDEPENDENT_FILES, Metrics, Operation, Options, Pipeline, PipelineError,
     PipelineWarning, Query, Stage, StageName, StopCondition,
@@ -235,7 +235,7 @@ fn locations(object: &mut Object<'_>) -> Result<Vec<Location>, String> {
     let mut refused = None;
     let files = object.list("files", TEXTS, |raw| {
         Location::parse(&text(raw)?)
-            .map_err(|error| refused = Some(format!("in `files`: {error}")))
+            .map_err(|error| refused = Some(shown_message(&format!("in `files`: {error}"))))
             .ok()
     });
     match refused {

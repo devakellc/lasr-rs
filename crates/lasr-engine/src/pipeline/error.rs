@@ -149,3 +149,24 @@ pub(super) fn shown(name: &str) -> String {
     }
     out
 }
+
+/// The message of an error about a location, which holds the location whole:
+/// its start and its end, where the reason is, when it is long, and escaped
+/// as [`shown`] escapes a name, but for the quotes.
+pub(super) fn shown_message(message: &str) -> String {
+    const START: usize = 160;
+    const END: usize = 160;
+    let count = message.chars().count();
+    let mut out = String::new();
+    for (at, c) in message.chars().enumerate() {
+        if count <= START + END || at < START || at >= count - END {
+            match c {
+                '\'' | '"' | '\\' => out.push(c),
+                c => out.extend(c.escape_debug()),
+            }
+        } else if at == START {
+            out.push_str("...");
+        }
+    }
+    out
+}

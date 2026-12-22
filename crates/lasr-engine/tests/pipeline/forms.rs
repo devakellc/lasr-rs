@@ -633,6 +633,16 @@ fn messages_quote_no_secret() {
     }
     assert!(refusal(&bad[0]).contains("in `files`: URLs of the scheme 'gs'"));
 
+    // A location is cut in its middle, so that the reason stays.
+    let long = format!("a\u{1b}\n{}://", "b".repeat(5000));
+    let message = refusal(&cataloged(&json!({"files": [long]}), json!({})));
+    assert!(
+        message.contains("'a\\u{1b}\\nbbb") && message.contains("bbb...bbb"),
+        "{message}"
+    );
+    assert!(message.ends_with("with nothing before it"), "{message}");
+    assert!(message.len() < 500, "{message}");
+
     let name = format!("\u{1b}[31m\u{202e}{}", "a".repeat(100));
     let message = refusal(&after_reader(json!({"algoname": name})));
     let expected = format!("\\u{{1b}}[31m\\u{{202e}}{}...", "a".repeat(34));
