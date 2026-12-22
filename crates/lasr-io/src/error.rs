@@ -116,6 +116,19 @@ pub enum Error {
         /// The number of point records of the file.
         count: u64,
     },
+    /// A point that does not lie where the spatial index of its file says:
+    /// the index was made for other points, and what it selects may miss
+    /// some (IO-48).
+    IndexMismatch {
+        /// The file, as its location prints it (IO-4).
+        location: String,
+        /// The record of the point, from 0.
+        record: u64,
+        /// Its X.
+        x: f64,
+        /// Its Y.
+        y: f64,
+    },
 }
 
 /// The kind of failure of a request, as the retries (IO-9) and the adaptive
@@ -274,6 +287,16 @@ impl fmt::Display for Error {
                 f,
                 "point records {}..{} asked of {location}, which holds {count}",
                 range.start, range.end
+            ),
+            Self::IndexMismatch {
+                location,
+                record,
+                x,
+                y,
+            } => write!(
+                f,
+                "the spatial index of {location} does not fit its points: record {record}, at \
+                 {x}, {y}, lies outside the cell the index puts it in"
             ),
         }
     }

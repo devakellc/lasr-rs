@@ -12,7 +12,7 @@
 //! through (`HttpClient`, IO-7, IO-8, IO-15, IO-16 and the connections of
 //! IO-13); bytes in memory read as a source ([`MemorySource`]); and the LAS
 //! reader of section 5.4 ([`las`], IO-22 to IO-24), whose tolerances come
-//! back to the caller as [`Warning`]s.
+//! back to the caller as [`Warning`]s, with the `.lax` index of IO-48.
 
 #![forbid(unsafe_code)]
 
