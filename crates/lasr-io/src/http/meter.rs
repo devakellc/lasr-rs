@@ -12,11 +12,20 @@
 //!   end of the headers, the bytes received in a window must reach the rate
 //!   times its length, or the call ends with a timeout;
 //! - what an answer may send beyond its body: the bytes received less those
-//!   of the body may not exceed a fixed allowance plus a quarter of the body,
-//!   or the call ends with a final error. An honest answer stays far below:
-//!   a TLS record adds 22 bytes to 16 KiB, a chunk a few bytes to its data,
-//!   and the reads ahead of the body, at most two buffers of 128 KiB, are
-//!   within the allowance.
+//!   of the body may not exceed an allowance, a setting of 1 MiB by default,
+//!   plus a quarter of the body, or the call ends with a final error. The
+//!   reads ahead of the body, at most two buffers of 128 KiB, are within the
+//!   allowance, and so is framing that costs a quarter of what it frames or
+//!   less: a TLS record of 16 KiB adds 22 bytes, a chunk of 1 KiB 7. Framing
+//!   that costs a share `s` above a quarter is refused once the body passes
+//!   1 MiB / (s - 0.25): chunks of fewer than about 24 bytes (8 MiB for
+//!   chunks of 16 bytes), TLS records of fewer than about 88 bytes (TLS 1.3)
+//!   or 116 bytes (TLS 1.2). Such answers are honest but rare; the allowance
+//!   is a setting for them.
+//!
+//! The bytes that arrive in the read from the socket that brought the end of
+//! the headers are not counted, since the meter starts with the body: up to
+//! one read, 128 KiB, which arrived before the body started.
 //!
 //! A call blocks the thread that makes it, the body included, so the meter of
 //! the call in flight is kept for its thread: [`Call`] installs it, and a

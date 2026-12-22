@@ -199,7 +199,7 @@ fn derived_locations_follow_rfc_3986_and_keep_the_query_string() {
         ("https://other/x.laz", http("https://other/x.laz")),
         ("//other/x.laz", http("https://other/x.laz")),
         ("/vsicurl/http://other/x.laz", http("http://other/x.laz")),
-        ("s3://b/k.laz", s3("b", "k.laz")),
+        ("s3://bkt/k.laz", s3("bkt", "k.laz")),
         ("", ept.clone()),
         ("#fragment", ept.clone()),
     ];
@@ -246,21 +246,21 @@ fn derived_locations_follow_rfc_3986_and_keep_the_query_string() {
         path(&["ept-hierarchy", "0-0-0-0.json"])
     );
 
-    let bucket = Location::parse("s3://b/a/ept.json").unwrap();
+    let bucket = Location::parse("s3://bkt/a/ept.json").unwrap();
     for (reference, expected) in [
-        ("ept-data/x.laz", s3("b", "a/ept-data/x.laz")),
-        ("./x.laz", s3("b", "a/x.laz")),
-        ("../x.laz", s3("b", "x.laz")),
-        ("/root/k.laz", s3("b", "root/k.laz")),
+        ("ept-data/x.laz", s3("bkt", "a/ept-data/x.laz")),
+        ("./x.laz", s3("bkt", "a/x.laz")),
+        ("../x.laz", s3("bkt", "x.laz")),
+        ("/root/k.laz", s3("bkt", "root/k.laz")),
     ] {
         assert_eq!(bucket.resolve(reference).unwrap(), expected, "{reference}");
     }
     assert_eq!(
-        Location::parse("s3://b/ept.json")
+        Location::parse("s3://bkt/ept.json")
             .unwrap()
             .resolve("ept-data/x.laz")
             .unwrap(),
-        s3("b", "ept-data/x.laz")
+        s3("bkt", "ept-data/x.laz")
     );
 }
 
@@ -382,4 +382,135 @@ fn text_around_a_url_makes_an_invalid_location() {
         Url::parse("ftp://h/x"),
         Err(Error::UnsupportedScheme { scheme }) if scheme == "ftp"
     ));
+}
+
+/// An S3 bucket follows S3's rules for names, which leave no room for user
+/// information, and an S3 location takes no query string or fragment: a
+/// signed URL is an `https` URL (IO-2, IO-4).
+#[test]
+fn s3_locations_name_a_bucket_and_take_no_query() {
+    for (text, bucket) in [
+        ("s3://abc/k", "abc"),
+        ("s3://my-bucket.2026/k", "my-bucket.2026"),
+        ("/vsis3/a1b/k", "a1b"),
+    ] {
+        assert_eq!(Location::parse(text).unwrap(), s3(bucket, "k"), "{text}");
+    }
+    let long = format!("s3://{}/k", "a".repeat(63));
+    assert!(Location::parse(&long).is_ok());
+    for text in [
+        "s3://ab/k",
+        &format!("s3://{}/k", "a".repeat(64)),
+        "s3://Bucket/k",
+        "s3://-bucket/k",
+        "s3://bucket-/k",
+        "s3://user:SECRET@bucket/k",
+        "s3://bu_cket/k",
+        "/vsis3/https:us er:SECRET@h.example:/ept.json",
+    ] {
+        let error = Location::parse(text).unwrap_err();
+        let message = error.to_string();
+        assert!(
+            message.contains("3 to 63 lower-case letters"),
+            "{text}: {message}"
+        );
+        assert!(!message.contains("SECRET"), "{message}");
+    }
+    for text in [
+        "s3://127.0.0.1/?X-Amz-Signature=SECRET",
+        "s3://bucket/key?X-Amz-Signature=SECRET",
+        "s3://bucket/key#SECRET",
+        "/vsis3/https:us er:SECRET@h.example:/ept.json?sig=SECRET",
+    ] {
+        let error = Location::parse(text).unwrap_err();
+        let message = error.to_string();
+        assert!(
+            message.contains("signed URL is an https URL"),
+            "{text}: {message}"
+        );
+        assert!(!message.contains("SECRET"), "{message}");
+    }
+    let base = Location::parse("s3://bucket/a/ept.json").unwrap();
+    assert!(base.resolve("x.laz?SECRET").is_err());
+}
+
+/// What a location prints, valid or not, never holds a secret: every
+/// combination of these parts is parsed, and neither its `Display` nor the
+/// message of its error holds `SECRET`, which the parts put only where it is
+/// user information, a query string or a fragment. A text without `://` may
+/// be a local path, and the key of an S3 location may hold `:` and `@`:
+/// both are printed as given.
+#[test]
+fn no_combination_prints_a_secret() {
+    let prefixes = [
+        "",
+        " ",
+        "\"",
+        "<",
+        "\u{feff}",
+        "/vsicurl/",
+        "/vsis3/",
+        "/vsizip/",
+    ];
+    let schemes = [
+        "https://", "http://", "HTTPS://", "s3://", "https:/", "https//", "https:", "gs://", "",
+    ];
+    let users = [
+        "",
+        "user:SECRET@",
+        "user:SE/CRET@",
+        "user:12/SECRET@",
+        "user:/SECRET@",
+        "user:12?SECRET@",
+        "user:12#SECRET@",
+        "us er:SECRET@",
+        "SECRET@",
+    ];
+    let hosts = [
+        "h.example",
+        "127.0.0.1",
+        "bucket",
+        "h.example:8080",
+        "",
+        "h.example:",
+    ];
+    let paths = ["", "/x.laz", "/a/ept.json", "/a@b", "/"];
+    let queries = [
+        "",
+        "?X-Amz-Signature=SECRET",
+        "?a=b@SECRET",
+        "#SECRET",
+        "?next=https://o/SECRET",
+        "?SECRET@h.example/x",
+    ];
+    let mut tried = 0;
+    for prefix in prefixes {
+        for scheme in schemes {
+            for user in users {
+                for host in hosts {
+                    for path in paths {
+                        for query in queries {
+                            let text = format!("{prefix}{scheme}{user}{host}{path}{query}");
+                            let shown = match Location::parse(&text) {
+                                // A local path is printed as given: a ? there
+                                // belongs to a file name.
+                                Ok(Location::Local(_)) => {
+                                    assert!(!text.contains("://"), "{text:?}");
+                                    String::new()
+                                }
+                                // A key is printed as given: S3 keys may
+                                // hold : and @. Its bucket may not.
+                                Ok(Location::S3 { bucket, .. }) => bucket,
+                                Ok(location) => format!("{location} {location:?}"),
+                                Err(error) => format!("{error} {error:?}"),
+                            };
+                            assert!(!shown.contains("SECRET"), "{text:?} printed {shown:?}");
+                            tried += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(tried, 8 * 9 * 9 * 6 * 5 * 6);
 }
