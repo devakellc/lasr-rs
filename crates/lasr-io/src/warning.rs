@@ -190,6 +190,29 @@ pub enum WarningKind {
         /// The scale and offset they are read into, the same way.
         to: [[u64; 2]; 3],
     },
+    /// A read unit that a hierarchy lists could not be read and was left out,
+    /// as the caller allowed (IO-17): its points are not in what was read.
+    UnitSkipped {
+        /// The points the hierarchy counts in it; `None` for a hierarchy
+        /// page, whose points are not known.
+        points: Option<u64>,
+        /// Why it could not be read.
+        reason: String,
+    },
+    /// A member of an `ept.json` has a value without meaning, and is not used
+    /// (IO-37).
+    EptFieldIgnored {
+        /// The member.
+        field: &'static str,
+    },
+    /// A tile does not hold the points that the hierarchy of its dataset
+    /// counts in it: those it holds are read (IO-40).
+    TileCountDiffers {
+        /// The count of the hierarchy.
+        listed: u64,
+        /// The points the tile holds.
+        held: u64,
+    },
     /// More warnings of one kind than [`MAX_WARNINGS_PER_KIND`] at once: how
     /// many more of that kind were not kept.
     Omitted {
@@ -220,6 +243,9 @@ impl WarningKind {
             Self::ChunksBeyondCount { .. } => "ChunksBeyondCount",
             Self::PointDataUncounted { .. } => "PointDataUncounted",
             Self::CoordinatesRounded { .. } => "CoordinatesRounded",
+            Self::UnitSkipped { .. } => "UnitSkipped",
+            Self::EptFieldIgnored { .. } => "EptFieldIgnored",
+            Self::TileCountDiffers { .. } => "TileCountDiffers",
             Self::Omitted { .. } => "Omitted",
         }
     }
@@ -407,6 +433,21 @@ impl fmt::Display for Warning {
                 }
                 write!(f, "; each is rounded to the nearest, halves away from zero")
             }
+            WarningKind::UnitSkipped { points, reason } => {
+                match points {
+                    Some(points) => write!(f, "this tile, of {points} points, is left out")?,
+                    None => write!(f, "this hierarchy page and all it lists are left out")?,
+                }
+                write!(f, ": {reason}")
+            }
+            WarningKind::EptFieldIgnored { field } => {
+                write!(f, "its member {field} has no meaning and is not used")
+            }
+            WarningKind::TileCountDiffers { listed, held } => write!(
+                f,
+                "the hierarchy counts {listed} points in this tile, which holds {held}; {held} \
+                 are read"
+            ),
             WarningKind::Omitted { kind, count } => {
                 write!(f, "{count} more warnings of the kind {kind} are not given")
             }

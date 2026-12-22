@@ -14,13 +14,15 @@
 //! through (IO-6, IO-9 to IO-11, IO-13, IO-17), on the HTTP client
 //! (`HttpClient`, IO-7, IO-8, IO-15, IO-16); and the LAS and LAZ reader of
 //! sections 5.4 and 5.5 ([`las`], IO-22 to IO-24, IO-28 to IO-30), whose
-//! tolerances come back to the caller as [`Warning`]s.
+//! tolerances come back to the caller as [`Warning`]s; and the reader of EPT
+//! datasets of section 5.7 ([`ept`], IO-37 to IO-42).
 
 #![forbid(unsafe_code)]
 
 mod batch;
 mod counters;
 mod env;
+pub mod ept;
 mod error;
 #[cfg(feature = "remote")]
 mod http;

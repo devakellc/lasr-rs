@@ -129,6 +129,22 @@ pub enum Error {
         /// The number of point records of the file.
         count: u64,
     },
+    /// An `ept.json` or a hierarchy file of an EPT dataset that cannot be
+    /// read (IO-37 to IO-39).
+    InvalidEpt {
+        /// The file, as its location prints it (IO-4).
+        location: String,
+        /// What is wrong.
+        reason: String,
+    },
+    /// An EPT dataset in a form that lasr-rs does not read (IO-37): tiles
+    /// that are not `laszip`, a hierarchy that is not `json`.
+    UnsupportedEpt {
+        /// The `ept.json`, as its location prints it (IO-4).
+        location: String,
+        /// What is not supported.
+        reason: String,
+    },
     /// A remote read that did not complete because the run was cancelled
     /// (EN-43, EN-45).
     Cancelled {
@@ -308,6 +324,9 @@ impl fmt::Display for Error {
                 "point records {}..{} asked of {location}, which holds {count}",
                 range.start, range.end
             ),
+            Self::InvalidEpt { location, reason } | Self::UnsupportedEpt { location, reason } => {
+                write!(f, "cannot read {location}: {reason}")
+            }
             Self::Cancelled { url, range } => write!(
                 f,
                 "the read of {} of {url} was stopped: the run was cancelled",

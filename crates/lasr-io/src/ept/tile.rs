@@ -1,0 +1,339 @@
+//! The tiles of an EPT dataset (IO-40): fetched whole, opened from memory,
+//! and read as LAZ files in the scales and offsets of the dataset.
+
+use std::fmt;
+use std::ops::Range;
+use std::sync::Arc;
+
+use lasr_core::cloud::PointCloud;
+use lasr_core::schema::Schema;
+
+use super::hierarchy::EptNode;
+use super::ledger::EptUnit;
+use super::reads::Reads;
+use super::{EptDataset, lock};
+use crate::batch::ReadKind;
+use crate::error::Error;
+use crate::las::{LasFile, Selected, Selection};
+use crate::memory::MemorySource;
+use crate::source::ByteSources;
+use crate::warning::{Warning, WarningKind};
+
+/// The tiles of some nodes, as they arrive: not in the order of the nodes
+/// when the dataset is remote. A tile that is left out (IO-17) is not given.
+///
+/// All the reads of a remote dataset start at once, so what this holds beside
+/// the tiles taken from it are those that arrived and wait, up to all of the
+/// nodes it was made for: the length of a tile is not known before its first
+/// read, so the bound of IO-14 on the bytes that wait does not hold for it. A
+/// caller bounds it by the nodes it asks for at once
+/// ([`EptDataset::estimated_bytes`]). Of a local dataset one tile is read
+/// each time one is asked for, and nothing waits.
+pub struct EptTiles<'d> {
+    dataset: &'d EptDataset,
+    /// The probe tile, if it is one of the nodes.
+    held: Option<EptNode>,
+    nodes: Vec<EptNode>,
+    reads: Reads<'d>,
+}
+
+impl<'d> EptTiles<'d> {
+    pub(super) fn new(
+        dataset: &'d EptDataset,
+        sources: &'d ByteSources,
+        nodes: &[EptNode],
+    ) -> Result<Self, Error> {
+        let probe = dataset.probe.node.key;
+        let held = nodes.iter().copied().find(|node| node.key == probe);
+        let nodes: Vec<EptNode> = {
+            let ledger = lock(&dataset.ledger);
+            nodes
+                .iter()
+                .copied()
+                .filter(|n| n.key != probe && !ledger.is_skipped(n.key, EptUnit::Tile))
+                .collect()
+        };
+        let policy = dataset.policy();
+        let locations = nodes
+            .iter()
+            .map(|node| policy.locate(EptUnit::Tile, node.key))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
+            dataset,
+            held,
+            nodes,
+            reads: Reads::new(sources, locations, ReadKind::Points)?,
+        })
+    }
+}
+
+impl<'d> Iterator for EptTiles<'d> {
+    /// A tile fetched, or the error of one that may not be left out.
+    type Item = Result<FetchedTile<'d>, Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some(node) = self.held.take() {
+            return Some(Ok(FetchedTile {
+                dataset: self.dataset,
+                node,
+                bytes: None,
+            }));
+        }
+        loop {
+            let (index, read) = self.reads.next()?;
+            let Some(&node) = self.nodes.get(index) else {
+                continue;
+            };
+            match read {
+                Ok(bytes) => {
+                    return Some(Ok(FetchedTile {
+                        dataset: self.dataset,
+                        node,
+                        bytes: Some(bytes),
+                    }));
+                }
+                Err(error) => {
+                    if let Err(error) = self.dataset.leave_out(node, error) {
+                        return Some(Err(error));
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl fmt::Debug for EptTiles<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EptTiles")
+            .field("dataset", &self.dataset.location)
+            .field("nodes", &self.nodes.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// The bytes of a tile, fetched and not looked at: what a coordinator thread
+/// hands to a thread that computes.
+pub struct FetchedTile<'d> {
+    dataset: &'d EptDataset,
+    node: EptNode,
+    /// `None` for the probe tile, which the dataset holds.
+    bytes: Option<Vec<u8>>,
+}
+
+impl<'d> FetchedTile<'d> {
+    /// The node of the tile.
+    pub fn node(&self) -> EptNode {
+        self.node
+    }
+
+    /// Opens the tile, its chunk table included; `None` when it cannot be
+    /// read and is left out (IO-17). What is tolerated in it joins the
+    /// warnings of the dataset.
+    ///
+    /// # Errors
+    ///
+    /// Unless it may be missing, a tile that is not a readable LAS or LAZ
+    /// file, or whose points do not have the attributes of the dataset.
+    pub fn open(self) -> Result<Option<EptTile<'d>>, Error> {
+        let Self {
+            dataset,
+            node,
+            bytes,
+        } = self;
+        let file = match bytes {
+            None => Arc::clone(&dataset.probe.file),
+            Some(bytes) => {
+                let size = bytes.len() as u64;
+                let location = dataset.policy().locate(EptUnit::Tile, node.key)?;
+                let opened =
+                    LasFile::open(Arc::new(MemorySource::new(location, bytes))).and_then(|file| {
+                        check_schema(&file, dataset.schema())?;
+                        // The chunk table is in memory: what is wrong with it
+                        // is known now, not after some of the points.
+                        file.units()?;
+                        Ok(file)
+                    });
+                match opened {
+                    Ok(file) => {
+                        lock(&dataset.ledger).measure(node.key.depth(), file.point_count(), size);
+                        Arc::new(file)
+                    }
+                    Err(error) => {
+                        dataset.leave_out(node, error)?;
+                        return Ok(None);
+                    }
+                }
+            }
+        };
+        if file.point_count() != node.points {
+            dataset.warn(Warning {
+                location: file.location().clone(),
+                kind: WarningKind::TileCountDiffers {
+                    listed: node.points,
+                    held: file.point_count(),
+                },
+            });
+        }
+        for warning in file.warnings() {
+            dataset.warn(warning);
+        }
+        Ok(Some(EptTile {
+            dataset,
+            node,
+            file,
+        }))
+    }
+}
+
+impl fmt::Debug for FetchedTile<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FetchedTile")
+            .field("node", &self.node)
+            .field("bytes", &self.bytes.as_ref().map(Vec::len))
+            .finish_non_exhaustive()
+    }
+}
+
+/// A tile, open in memory. It holds the bytes of the tile; a read holds the
+/// bytes of the LAZ chunks it decodes once more, and the points it was asked
+/// for, first as records, then as columns. A tile may hold hundreds of points
+/// a byte, so a caller that has a bound to keep reads it by ranges.
+pub struct EptTile<'d> {
+    dataset: &'d EptDataset,
+    node: EptNode,
+    file: Arc<LasFile>,
+}
+
+impl EptTile<'_> {
+    /// Its node.
+    pub fn node(&self) -> EptNode {
+        self.node
+    }
+
+    /// The tile as a file.
+    pub fn file(&self) -> &LasFile {
+        &self.file
+    }
+
+    /// The points it holds, as its own header counts them.
+    pub fn point_count(&self) -> u64 {
+        self.file.point_count()
+    }
+
+    /// Prepares a selection of attributes for this tile, its coordinates read
+    /// into the scales and offsets of the dataset (DM-14). A dataset gives one
+    /// warning for all the tiles whose coordinates are rounded.
+    pub fn select(&self, selection: &Selection) -> Selected {
+        let to = self.dataset.schema().coordinates();
+        let selected = self.file.select_scaled(selection, to);
+        if let Some(warning) = selected.warning() {
+            self.dataset.warn(warning.clone());
+        }
+        selected
+    }
+
+    /// The points of the records `range`, in file order. The error of a tile
+    /// that cannot be decoded is for [`leave_out`](Self::leave_out).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`LasFile::read`].
+    pub fn read(&self, range: Range<u64>, selected: &Selected) -> Result<PointCloud, Error> {
+        self.file.read(range, selected)
+    }
+
+    /// Every point of the tile, or `None` when it cannot be decoded and is
+    /// left out (IO-17).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`LasFile::read`], unless the tile may be missing; a
+    /// coordinate that does not fit the scale and offset of the dataset.
+    pub fn read_whole(&self, selection: &Selection) -> Result<Option<PointCloud>, Error> {
+        let selected = self.select(selection);
+        match self.read(0..self.point_count(), &selected) {
+            Ok(cloud) => Ok(Some(cloud)),
+            Err(error) => {
+                self.leave_out(error)?;
+                Ok(None)
+            }
+        }
+    }
+
+    /// Leaves the tile out because of `error` (IO-17): lists it, with a
+    /// warning. A caller that read some of its ranges drops their points,
+    /// since the whole tile is listed as missing.
+    ///
+    /// # Errors
+    ///
+    /// `error` itself when the tile may not be missing, or when the error is
+    /// not one of the tile.
+    pub fn leave_out(&self, error: Error) -> Result<(), Error> {
+        self.dataset.leave_out(self.node, error)
+    }
+}
+
+impl fmt::Debug for EptTile<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EptTile")
+            .field("node", &self.node)
+            .field("file", &self.file.location())
+            .finish_non_exhaustive()
+    }
+}
+
+impl EptDataset {
+    fn leave_out(&self, node: EptNode, error: Error) -> Result<(), Error> {
+        let unit = self
+            .policy()
+            .skip(EptUnit::Tile, node.key, Some(node.points), error)?;
+        lock(&self.ledger).skip(unit);
+        Ok(())
+    }
+
+    fn warn(&self, warning: Warning) {
+        lock(&self.ledger).warn(warning);
+    }
+}
+
+/// That the points of a tile have the attributes and flags of the dataset,
+/// in the same order, stored the same way. Scales and offsets of coordinates
+/// may differ, and so may descriptions, and the descriptors of opaque bytes,
+/// which hold the extremes of each file.
+fn check_schema(file: &LasFile, dataset: &Schema) -> Result<(), Error> {
+    let refuse = |what: String| {
+        Err(Error::UnsupportedLas {
+            location: file.location().to_string(),
+            reason: format!(
+                "its points do not have the attributes of the probe tile of its dataset: {what}"
+            ),
+        })
+    };
+    let tile = file.schema();
+    let (own, expected) = (tile.attributes(), dataset.attributes());
+    for (i, (a, b)) in own.iter().zip(expected).enumerate() {
+        let same = a.name() == b.name()
+            && a.storage() == b.storage()
+            && (i < 3 || a.scaling() == b.scaling());
+        if !same {
+            return refuse(format!(
+                "'{}' ({}) where that has '{}' ({})",
+                a.name(),
+                a.storage(),
+                b.name(),
+                b.storage()
+            ));
+        }
+    }
+    if own.len() != expected.len() {
+        return refuse(format!(
+            "{} attributes where that has {}",
+            own.len(),
+            expected.len()
+        ));
+    }
+    if !tile.flags().eq(dataset.flags()) {
+        return refuse("other flags".into());
+    }
+    Ok(())
+}

@@ -1,0 +1,461 @@
+//! EPT datasets (5.7, IO-37 to IO-42): an octree of LAZ tiles under a
+//! directory or a URL that holds an `ept.json`, read locally or over HTTP.
+//!
+//! [`EptDataset::open`] reads `ept.json` and the first hierarchy files, and
+//! opens one probe tile, whose header gives the schema, the scales and the
+//! offsets of the dataset (IO-38). [`EptDataset::nodes`] selects the nodes of
+//! a region, reading the hierarchy as far as the region reaches (IO-39);
+//! [`EptDataset::tiles`] fetches their tiles, each whole; and an [`EptTile`]
+//! reads its points as a LAZ file does, in the scales and offsets of the
+//! dataset (IO-40).
+//!
+//! The points of a tile are given whole: which of them belong to a chunk is
+//! for the engine to say, for every kind of source (DM-23, V2), and so is
+//! what becomes of those outside the declared bounds (DM-24).
+//!
+//! A page or a tile that cannot be read fails the call, or is left out,
+//! warned of and listed, as [`MissingUnits`] says (IO-17).
+//!
+//! [`EptDataset::nodes`] and [`EptDataset::tiles`] wait for the network when
+//! the dataset is remote: they are for a coordinator thread (EN-19). Opening
+//! and reading a tile that was fetched computes only.
+//!
+//! What a dataset holds: the pages read, 24 bytes a node; the bytes of the
+//! probe tile; the list of the units left out. What a read holds is said by
+//! [`EptTiles`] and [`EptTile`].
+//!
+//! What lasR does is read in `EPTio`
+//! (`src/LASRreaders/EPTio.cpp` at `c16f7aa9`).
+
+mod hierarchy;
+mod info;
+mod json;
+mod ledger;
+mod reads;
+mod tile;
+
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use lasr_core::cloud::Header;
+use lasr_core::crs::Crs;
+use lasr_core::grid::BoundingBox;
+use lasr_core::schema::Schema;
+
+pub use hierarchy::{EptHierarchy, EptKey, EptNode, EptQuery, EptWalk};
+pub use info::{EptFault, EptInfo};
+pub use ledger::{EptUnit, SkippedUnit};
+pub use tile::{EptTile, EptTiles, FetchedTile};
+
+use self::hierarchy::Step;
+use self::ledger::Ledger;
+use self::reads::Reads;
+use crate::batch::ReadKind;
+use crate::error::Error;
+use crate::las::LasFile;
+use crate::location::Location;
+use crate::memory::MemorySource;
+use crate::source::ByteSources;
+use crate::warning::{Warning, WarningKind};
+
+/// What becomes of a run when a unit that a hierarchy lists cannot be read:
+/// not fetched after the retries, not found, or not decoded (IO-17).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MissingUnits {
+    /// It fails, with the error of the unit.
+    #[default]
+    Fail,
+    /// The unit is left out, with a warning, and listed
+    /// ([`EptDataset::skipped`]): `--allow-missing`.
+    Skip,
+}
+
+/// An EPT dataset, opened.
+#[derive(Debug)]
+pub struct EptDataset {
+    location: Location,
+    info: EptInfo,
+    missing: MissingUnits,
+    hierarchy: Mutex<EptHierarchy>,
+    probe: Probe,
+    crs: Option<Crs>,
+    ledger: Mutex<Ledger>,
+}
+
+/// The probe tile, whose bytes stay in memory (IO-38).
+#[derive(Debug)]
+struct Probe {
+    node: EptNode,
+    file: Arc<LasFile>,
+    bytes: u64,
+}
+
+impl EptInfo {
+    /// Reads the `ept.json` at a location, and nothing else: a catalog asks
+    /// its [`point_count`](Self::point_count) before it opens the dataset,
+    /// which needs a tile with points.
+    ///
+    /// # Errors
+    ///
+    /// A file that cannot be read; those of [`parse`](Self::parse).
+    pub fn read(sources: &ByteSources, location: &Location) -> Result<Self, Error> {
+        let bytes = sources.open(location)?.read_metadata(None)?;
+        Self::parse(&bytes).map_err(|fault| {
+            let location = location.to_string();
+            match fault {
+                EptFault::Invalid(reason) => Error::InvalidEpt { location, reason },
+                EptFault::Unsupported(reason) => Error::UnsupportedEpt { location, reason },
+            }
+        })
+    }
+}
+
+impl EptDataset {
+    /// Opens the dataset of the `ept.json` at a location. The locations of
+    /// its files follow from that of `ept.json` and take its query string
+    /// (IO-3, IO-41).
+    ///
+    /// This reads `ept.json`, the root page and the probe tile: the tile of
+    /// the lowest key, by depth, then X, Y and Z, among those that hold
+    /// points and can be opened (D21). A tile that is not there or is no
+    /// readable file is passed over; whether it may be missing is asked when
+    /// it is read. A failure that may pass, such as a server that does not
+    /// answer after the retries, is an error whatever `missing` says: which
+    /// tile gives the schema and the scales must not depend on it.
+    ///
+    /// # Errors
+    ///
+    /// An `ept.json` that cannot be read or is refused ([`EptInfo::parse`]);
+    /// a root page that cannot be read, whatever `missing` says (IO-17);
+    /// another page that lies on the way to the probe tile, unless it may be
+    /// missing; no tile with points that can be opened.
+    pub fn open(
+        sources: &ByteSources,
+        location: &Location,
+        missing: MissingUnits,
+    ) -> Result<Self, Error> {
+        let info = EptInfo::read(sources, location)?;
+        let mut ledger = Ledger::default();
+        for &field in info.ignored() {
+            ledger.warn(Warning {
+                location: location.clone(),
+                kind: WarningKind::EptFieldIgnored { field },
+            });
+        }
+        let mut hierarchy = EptHierarchy::new(info.cube());
+        let policy = Policy { location, missing };
+        let probe = find_probe(sources, &policy, &mut hierarchy, &mut ledger)?;
+        ledger.measure(
+            probe.node.key.depth(),
+            probe.file.point_count(),
+            probe.bytes,
+        );
+        let crs = info.crs(probe.file.crs()?);
+        Ok(Self {
+            location: location.clone(),
+            info,
+            missing,
+            hierarchy: Mutex::new(hierarchy),
+            probe,
+            crs,
+            ledger: Mutex::new(ledger),
+        })
+    }
+
+    /// Where its `ept.json` is.
+    pub fn location(&self) -> &Location {
+        &self.location
+    }
+
+    /// What `ept.json` declares: the bounds and the point count of the
+    /// dataset (IO-42).
+    pub fn info(&self) -> &EptInfo {
+        &self.info
+    }
+
+    /// The schema of its points, with their scales and offsets: that of the
+    /// probe tile (IO-38).
+    pub fn schema(&self) -> &Schema {
+        self.probe.file.schema()
+    }
+
+    /// The probe tile: its node, and the file, whose point format and records
+    /// are those of the dataset (IO-38).
+    pub fn probe(&self) -> (EptNode, &LasFile) {
+        (self.probe.node, &self.probe.file)
+    }
+
+    /// Its CRS (DM-35): that of `ept.json`, or of the probe tile.
+    pub fn crs(&self) -> Option<&Crs> {
+        self.crs.as_ref()
+    }
+
+    /// The header fields a writer needs (DM-8), those of the probe tile,
+    /// without its GUID and file source ID: a file written from a dataset is
+    /// made of many files (D16).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`LasFile::cloud_header`].
+    pub fn cloud_header(&self) -> Result<Header, Error> {
+        let mut header = self.probe.file.cloud_header()?;
+        header.guid = Default::default();
+        header.file_source_id = 0;
+        Ok(header)
+    }
+
+    /// The nodes that a query selects, in the order of their keys, by depth,
+    /// then X, Y and Z (FX-16), each once. Reads the hierarchy files that the
+    /// query reaches and that were not read yet, those of one depth together.
+    ///
+    /// The region is grown by half a step of the scales before cubes are
+    /// tested against it: a writer that finds the node of a point before it
+    /// rounds the coordinates may leave it that far outside its cube.
+    ///
+    /// # Errors
+    ///
+    /// A page that cannot be read, unless it may be missing; a run that was
+    /// cancelled.
+    pub fn nodes(&self, sources: &ByteSources, query: &EptQuery) -> Result<Vec<EptNode>, Error> {
+        let query = EptQuery {
+            region: query.region.map(|region| self.grown(region)),
+            ..*query
+        };
+        let policy = self.policy();
+        let mut hierarchy = lock(&self.hierarchy);
+        let mut walk = hierarchy.walk(query);
+        loop {
+            let wanted = walk.wanted();
+            if wanted.is_empty() {
+                return Ok(walk.finish());
+            }
+            let locations = wanted
+                .iter()
+                .map(|&key| policy.locate(EptUnit::Page, key))
+                .collect::<Result<Vec<_>, _>>()?;
+            for (index, read) in Reads::new(sources, locations, ReadKind::Metadata)? {
+                let Some(&key) = wanted.get(index) else {
+                    continue;
+                };
+                let taken = read.and_then(|bytes| {
+                    walk.page(key, &bytes)
+                        .map_err(|reason| policy.invalid_page(key, reason))
+                });
+                if let Err(error) = taken {
+                    let skipped = policy.skip(EptUnit::Page, key, None, error)?;
+                    walk.leave_out(key);
+                    lock(&self.ledger).skip(skipped);
+                }
+            }
+        }
+    }
+
+    /// Fetches the tiles of nodes that [`nodes`](Self::nodes) gave, each
+    /// whole and in one request (IO-40), but for the probe tile, which is in
+    /// memory, and the tiles found missing before. The reads of a remote
+    /// dataset all start now.
+    ///
+    /// # Errors
+    ///
+    /// A location that cannot be read at all: a remote one in a build
+    /// without network access.
+    pub fn tiles<'d>(
+        &'d self,
+        sources: &'d ByteSources,
+        nodes: &[EptNode],
+    ) -> Result<EptTiles<'d>, Error> {
+        EptTiles::new(self, sources, nodes)
+    }
+
+    /// The bytes of the tile of a node, estimated from its points and the
+    /// bytes a point took in the tiles opened so far at its depth, or at the
+    /// nearest (IO-42).
+    pub fn estimated_bytes(&self, node: &EptNode) -> u64 {
+        // The probe tile was opened, and holds points.
+        lock(&self.ledger).estimate(node).unwrap_or(0)
+    }
+
+    /// What was tolerated so far: in `ept.json`, in the tiles opened, and
+    /// the units left out. At most
+    /// [`MAX_WARNINGS_PER_KIND`](crate::MAX_WARNINGS_PER_KIND) of a kind over
+    /// the whole dataset, then a count of the others of that kind.
+    pub fn warnings(&self) -> Vec<Warning> {
+        lock(&self.ledger).warnings(&self.location)
+    }
+
+    /// The units left out so far, every one, once, in the order of their keys
+    /// (IO-17).
+    pub fn skipped(&self) -> Vec<SkippedUnit> {
+        lock(&self.ledger).skipped()
+    }
+
+    fn policy(&self) -> Policy<'_> {
+        Policy {
+            location: &self.location,
+            missing: self.missing,
+        }
+    }
+
+    fn grown(&self, region: BoundingBox) -> BoundingBox {
+        let [x, y, _] = self
+            .schema()
+            .coordinates()
+            .map(|scaling| scaling.scale().abs() / 2.0);
+        BoundingBox::new(
+            region.xmin() - x,
+            region.ymin() - y,
+            region.xmax() + x,
+            region.ymax() + y,
+        )
+        .unwrap_or(region)
+    }
+}
+
+/// What becomes of the units of a dataset that cannot be read.
+struct Policy<'a> {
+    location: &'a Location,
+    missing: MissingUnits,
+}
+
+impl Policy<'_> {
+    /// Where a unit is (IO-41).
+    fn locate(&self, unit: EptUnit, key: EptKey) -> Result<Location, Error> {
+        self.location.resolve(&match unit {
+            EptUnit::Page => format!("ept-hierarchy/{key}.json"),
+            EptUnit::Tile => format!("ept-data/{key}.laz"),
+        })
+    }
+
+    fn invalid_page(&self, key: EptKey, reason: String) -> Error {
+        Error::InvalidEpt {
+            location: self
+                .locate(EptUnit::Page, key)
+                .unwrap_or_else(|_| self.location.clone())
+                .to_string(),
+            reason,
+        }
+    }
+
+    /// The unit to list, when it may be left out; else its error again. The
+    /// root page never may, nor may a unit whose error is not its own: the
+    /// run was cancelled, or a coordinate does not fit the scale it is read
+    /// into (DM-14).
+    fn skip(
+        &self,
+        unit: EptUnit,
+        key: EptKey,
+        points: Option<u64>,
+        error: Error,
+    ) -> Result<SkippedUnit, Error> {
+        let own = matches!(
+            error,
+            Error::File { .. }
+                | Error::Request { .. }
+                | Error::InvalidLas { .. }
+                | Error::UnsupportedLas { .. }
+                | Error::InvalidEpt { .. }
+        );
+        let root = unit == EptUnit::Page && key == EptKey::ROOT;
+        if self.missing == MissingUnits::Fail || root || !own {
+            return Err(error);
+        }
+        Ok(SkippedUnit {
+            location: self.locate(unit, key)?,
+            unit,
+            key,
+            points,
+            reason: error.to_string(),
+        })
+    }
+}
+
+/// Whether a unit that failed so would fail again: it is not there, or its
+/// bytes are not what they should be. Any other failure may pass.
+fn is_lasting(error: &Error) -> bool {
+    use std::io::ErrorKind;
+    match error {
+        Error::Request { failure, .. } => !failure.is_transient(),
+        Error::File { error, .. } => matches!(
+            error.kind(),
+            ErrorKind::NotFound | ErrorKind::PermissionDenied | ErrorKind::IsADirectory
+        ),
+        Error::InvalidLas { .. } | Error::UnsupportedLas { .. } | Error::InvalidEpt { .. } => true,
+        _ => false,
+    }
+}
+
+/// Finds the probe tile, as [`EptDataset::open`] says.
+fn find_probe(
+    sources: &ByteSources,
+    policy: &Policy<'_>,
+    hierarchy: &mut EptHierarchy,
+    ledger: &mut Ledger,
+) -> Result<Probe, Error> {
+    let mut search = hierarchy.search();
+    let (mut tried, mut last, mut first_failure) = (0u64, None, None);
+    while let Some(step) = search.step() {
+        match step {
+            Step::Page(key) => {
+                let read = sources
+                    .open(&policy.locate(EptUnit::Page, key)?)
+                    .and_then(|source| source.read_metadata(None))
+                    .and_then(|bytes| {
+                        search
+                            .page(key, &bytes)
+                            .map_err(|reason| policy.invalid_page(key, reason))
+                    });
+                if let Err(error) = read {
+                    if !is_lasting(&error) {
+                        return Err(error);
+                    }
+                    ledger.skip(policy.skip(EptUnit::Page, key, None, error)?);
+                    search.leave_out(key);
+                }
+            }
+            // Listed in two pages, and tried.
+            Step::Node(node) if last == Some(node.key) => {}
+            Step::Node(node) => {
+                (tried, last) = (tried + 1, Some(node.key));
+                let location = policy.locate(EptUnit::Tile, node.key)?;
+                let opened = sources
+                    .open(&location)
+                    .and_then(|source| source.read_all())
+                    .and_then(|bytes| {
+                        let size = bytes.len() as u64;
+                        let source = Arc::new(MemorySource::new(location, bytes));
+                        Ok((LasFile::open(source)?, size))
+                    });
+                match opened {
+                    Ok((file, bytes)) if file.point_count() > 0 => {
+                        return Ok(Probe {
+                            node,
+                            file: Arc::new(file),
+                            bytes,
+                        });
+                    }
+                    Ok(_) => {}
+                    Err(error) if is_lasting(&error) => {
+                        first_failure.get_or_insert(error);
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+    }
+    let why = match first_failure {
+        Some(error) => format!("; the first that could not be opened: {error}"),
+        None => String::new(),
+    };
+    Err(Error::InvalidEpt {
+        location: policy.location.to_string(),
+        reason: format!(
+            "none of the {tried} tiles that its hierarchy lists with points gives the schema of \
+             its points{why}"
+        ),
+    })
+}
+
+/// A lock whose holder panicked guards what it did: a page or a line of a
+/// list, whole or absent.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
