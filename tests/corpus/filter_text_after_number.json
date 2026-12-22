@@ -1,0 +1,79 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/synthetic/pdrf6/dataset.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "fbc68b46f2da"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "ea99beedd290"
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Z > 205 & Z < 210"
+      ],
+      "iwbin": 50.0,
+      "output": "",
+      "uid": "d5138b08cdb2",
+      "zwbin": 2.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Z > 205m"
+      ],
+      "iwbin": 50.0,
+      "output": "",
+      "uid": "01a10389291d",
+      "zwbin": 2.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Z < 210 < 215"
+      ],
+      "iwbin": 50.0,
+      "output": "",
+      "uid": "21a81342db9e",
+      "zwbin": 2.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Z > 205"
+      ],
+      "iwbin": 50.0,
+      "output": "",
+      "uid": "7ed6c1574efc",
+      "zwbin": 2.0
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

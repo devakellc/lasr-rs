@@ -175,6 +175,7 @@ dependencies = [
  "lasr-algo",
  "lasr-core",
  "lasr-io",
+ "serde_json",
 ]
 
 [[package]]

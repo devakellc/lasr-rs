@@ -1944,6 +1944,38 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "filter_operators_synthetic": {
+      "description": "One summarise per operator of the conditions on the synthetic format 6 dataset, which is in the repository: every operator at a value that points hold, swapped bounds, absolute values, aliases, a scaled attribute, a flag, an attribute that is not there, and values that are infinite.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "filter_text_after_number": {
+      "description": "Conditions with text after a number, on the synthetic format 6 dataset: two conditions joined by \"&\", a unit, a range written as in mathematics.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V151"
+          ],
+          "touches": "lasr-rs refuses the first three conditions, and gives the last",
+          "fields": [
+            "/0/summary",
+            "/1/summary",
+            "/2/summary"
+          ]
+        }
+      ],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "flag_drop_class": {
       "description": "The reader flag -drop_class 1 on Topography.las, then summarise.",
       "handwritten": false,
@@ -2024,6 +2056,35 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "flag_every_nth_after_class": {
+      "description": "-keep_class 2 then -keep_every_nth 5 on the synthetic format 6 dataset.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V153"
+          ],
+          "touches": "the points kept",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/nwithheld",
+            "/0/summary/nsynthetic",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density"
+          ]
+        }
+      ],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "flag_keep_class": {
       "description": "The reader flag -keep_class 2 on Topography.las, then summarise.",
       "handwritten": false,
@@ -2094,6 +2155,16 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "flag_keep_scan_angle_bound": {
+      "description": "-keep_scan_angle with an upper bound that five points of the synthetic format 6 dataset hold: 0.738 degree, 123 steps of 0.006 degree.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "flag_keep_single": {
       "description": "The reader flag -keep_single on Topography.las, then summarise.",
       "handwritten": false,
@@ -2106,6 +2177,16 @@
     },
     "flag_keep_z": {
       "description": "The reader flag -keep_z 800 810 on Topography.las, then summarise.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "flag_several": {
+      "description": "A reader with several LASlib flags in two filter strings around a condition, on the synthetic format 6 dataset.",
       "handwritten": false,
       "deviations": [],
       "files": [
@@ -16395,6 +16476,24 @@
         },
         {
           "ids": [
+            "V154"
+          ],
+          "touches": "the summary of t8_raw, 49 points in lasR, 50 by DM-3",
+          "fields": [
+            "/14/summary/npoints",
+            "/14/summary/nsingle",
+            "/14/summary/nwithheld",
+            "/14/summary/nsynthetic",
+            "/14/summary/npoints_per_return",
+            "/14/summary/npoints_per_class",
+            "/14/summary/z_histogram",
+            "/14/summary/i_histogram",
+            "/14/summary/density",
+            "/14/summary/pulse_density"
+          ]
+        },
+        {
+          "ids": [
             "V29"
           ],
           "touches": "the points of return numbers above 7, counted as 6 or 7 by lasR",
@@ -16629,10 +16728,74 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "summarise_metrics_name_tail": {
+      "description": "summarise with metrics whose name goes on after the number of the function.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V150"
+          ],
+          "touches": "lasr-rs refuses the first two names, and reads the third as the maximum of an attribute named z_p99",
+          "fields": [
+            "/0/summary/metrics"
+          ]
+        }
+      ],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "summarise_metrics_one_point": {
       "description": "summarise with metrics on three circles of the synthetic format 6 dataset: one that holds exactly one point, one inside the file that holds none, one that holds 124.",
       "handwritten": false,
       "deviations": [],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "summarise_metrics_synthetic": {
+      "description": "summarise with every metric function on three circles of the synthetic format 6 dataset, which is in the repository: on Z, on other attributes, with aliases and with an absolute value.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V26"
+          ],
+          "touches": "z_mode, i_mode and u_mode where values tie",
+          "fields": [
+            "/0/summary/metrics/z_mode",
+            "/0/summary/metrics/i_mode",
+            "/0/summary/metrics/u_mode"
+          ]
+        },
+        {
+          "ids": [
+            "V44"
+          ],
+          "touches": "z_skew, z_kurt and i_skew, which a test compares with the moments computed in 64 bits",
+          "fields": [
+            "/0/summary/metrics/z_skew",
+            "/0/summary/metrics/z_kurt",
+            "/0/summary/metrics/i_skew"
+          ]
+        },
+        {
+          "ids": [
+            "V15"
+          ],
+          "touches": "the last bits of the metrics of the scan angle, which lasR holds in 32 bits",
+          "fields": [
+            "/0/summary/metrics/a_mean",
+            "/0/summary/metrics/|a|_mean",
+            "/0/summary/metrics/|ScanAngle|_max"
+          ]
+        }
+      ],
       "files": [
         "result.json"
       ],
