@@ -102,6 +102,9 @@ jobs:
       # LAZ files made by laszip and PDAL, and what laszip decompresses from
       # every LAZ file of the tests (IO-28 to IO-30).
       - run: tools/reference/run.sh laz --check
+      # What LASlib selects with .lax files (IO-48), without the benchmark
+      # tiles, which this job does not fetch.
+      - run: tools/reference/run.sh lax --check
       # The tests that need lasR's large fixtures, fetched above, and not
       # those that need the network.
       - run: cargo test --workspace -- --ignored large_fixtures
@@ -257,9 +260,11 @@ jobs:
   #   most 256 KiB (512 for laz_read): one allocation above 256 MB
   #   (-malloc_limit_mb), or more than 2 GB of memory in use (-rss_limit_mb).
   # The input that caused it is kept as the artifact fuzz-<target>;
-  # fuzz/README.md says how to run it again. The inputs that a run found are
-  # kept as fuzz-corpus-<target>, whether it failed or not; the next run does
-  # not start from them.
+  # fuzz/README.md says how to run it again.
+  # Each run starts from the seeds and from what the last run on `main` found
+  # (fuzz/targets.py says which, OQ-55): a run that passes keeps its corpus,
+  # made smaller, as fuzz-corpus-<target>. One that fails keeps it whole under
+  # another name, fuzz-corpus-failed-<target>, from which no run starts.
   fuzz-targets:
     name: List the fuzz targets
     if: ${{ !inputs.s3_only }}
@@ -283,6 +288,11 @@ jobs:
     runs-on: ubuntu-latest
     # At most 6 hours: the run, and the builds of cargo-fuzz and the target.
     timeout-minutes: 360
+    # In place of the permissions of the workflow, not beside them. `actions`
+    # is for the artifacts of an earlier run, and reads only.
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -308,12 +318,25 @@ jobs:
         if: steps.cargo-fuzz.outputs.cache-hit != 'true'
         run: cargo +"$TOOLCHAIN" install cargo-fuzz --version "$CARGO_FUZZ_VERSION" --locked
       - run: cargo +"$TOOLCHAIN" fuzz build --debug-assertions "$TARGET"
-      - name: Run the target from its seeds
+      - name: Fetch what the last run on main found
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 fuzz/targets.py fetch "$TARGET"
+      - name: Run the target
         run: |
           options=$(python3 fuzz/targets.py prepare "$TARGET")
           # shellcheck disable=SC2086 # the options are split on purpose
           cargo +"$TOOLCHAIN" fuzz run --debug-assertions "$TARGET" -- \
             -max_total_time="$FUZZ_SECONDS" -print_final_stats=1 $options
+          echo "OPTIONS=$options" >> "$GITHUB_ENV"
+      # One input for each thing the corpus reaches, so that it does not grow
+      # from run to run. When it fails, cargo-fuzz leaves the corpus as it is.
+      - name: Make the corpus smaller
+        run: |
+          before=$(find "fuzz/corpus/$TARGET" -type f | wc -l)
+          # shellcheck disable=SC2086 # the options are split on purpose
+          cargo +"$TOOLCHAIN" fuzz cmin --debug-assertions "$TARGET" -- $OPTIONS
+          echo "$TARGET: $before inputs, $(find "fuzz/corpus/$TARGET" -type f | wc -l) kept"
       - name: Keep the input that failed
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -322,8 +345,15 @@ jobs:
           path: fuzz/artifacts/${{ matrix.target }}/
           if-no-files-found: ignore
           retention-days: 30
-      - name: Keep the corpus
-        if: always()
+      - name: Keep the corpus of a run that failed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-corpus-failed-${{ matrix.target }}
+          path: fuzz/corpus/${{ matrix.target }}/
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Keep the corpus for the next run
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-corpus-${{ matrix.target }}

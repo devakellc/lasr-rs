@@ -370,7 +370,8 @@ impl TestServer {
         total
     }
 
-    /// The bodies that wait for a grant.
+    /// The bodies that wait for a grant: not one whose last bytes were
+    /// granted and are on their way.
     pub fn waiting(&self) -> usize {
         self.shared.lock().unsent.len()
     }
@@ -555,6 +556,12 @@ impl Shared {
     }
 
     /// Sends `body` as grants allow, then returns.
+    ///
+    /// A body waits until its last bytes are granted, not until they are
+    /// written: a test that has them may at once wait for the next body and
+    /// grant it its bytes, before this thread runs again. Were this body
+    /// still among those that wait, it would be taken for the next one, and
+    /// the grant would go to it and be lost.
     fn write_granted(&self, index: usize, stream: &mut impl Write, body: &[u8]) -> io::Result<()> {
         self.lock().unsent.insert(index, body.len() as u64);
         let mut sent = 0;
@@ -571,7 +578,18 @@ impl Shared {
                     if let Some(allowance) = state.allowance.remove(&index)
                         && allowance > 0
                     {
-                        break Some(allowance.min((body.len() - sent) as u64) as usize);
+                        let left = (body.len() - sent) as u64;
+                        let allowed = allowance.min(left);
+                        // Counted before the write, and with the grant
+                        // taken: a client that has the bytes may grant more
+                        // at once, which counts what is left.
+                        state.body_bytes += allowed;
+                        if allowed == left {
+                            state.unsent.remove(&index);
+                        } else {
+                            state.unsent.insert(index, left - allowed);
+                        }
+                        break Some(allowed as usize);
                     }
                     state = self
                         .granted
@@ -582,15 +600,6 @@ impl Shared {
             let Some(allowed) = allowed else {
                 break Err(io::Error::from(io::ErrorKind::Interrupted));
             };
-            {
-                // Together and before the write: a client that has the bytes
-                // may grant more at once, which counts what is left.
-                let mut state = self.lock();
-                state.body_bytes += allowed as u64;
-                if let Some(left) = state.unsent.get_mut(&index) {
-                    *left -= allowed as u64;
-                }
-            }
             if let Err(error) = stream
                 .write_all(&body[sent..sent + allowed])
                 .and_then(|()| stream.flush())
@@ -599,6 +608,7 @@ impl Shared {
             }
             sent += allowed;
         };
+        // A body cut short, or an empty one.
         let mut state = self.lock();
         state.unsent.remove(&index);
         state.allowance.remove(&index);
@@ -1231,4 +1241,65 @@ fn tls_config(certificate: &[u8]) -> rustls::ServerConfig {
         .with_no_client_auth()
         .with_single_cert(certificates, key)
         .expect("the test server's identity")
+}
+
+/// The tests of the server itself. They run in each test target that
+/// includes this file.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The connection of a client that acts on the bytes it has before the
+    /// server's thread runs again: at each write, what waits then and what
+    /// a grant made then sends.
+    struct Prompt<'a> {
+        server: &'a TestServer,
+        seen: Vec<(usize, usize, u64)>,
+    }
+
+    impl Write for Prompt<'_> {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            let waiting = self.server.waiting();
+            let granted = self.server.grant(100, None);
+            self.seen.push((bytes.len(), waiting, granted));
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A client that has the last bytes of a body sees no body wait, and
+    /// grants nothing to the one it has: the next body on the connection
+    /// waits for a grant of its own. The body once waited until the
+    /// server's thread ran again, which made tests of the scheduler hang
+    /// under load, their grant for the next body lost.
+    #[test]
+    fn a_body_whose_last_bytes_are_granted_no_longer_waits() {
+        let server = TestServer::start();
+        let mut client = Prompt {
+            server: &server,
+            seen: Vec::new(),
+        };
+        let connection = 7;
+        thread::scope(|scope| {
+            let body = scope.spawn(|| {
+                let written = server
+                    .shared
+                    .write_granted(connection, &mut client, &[1; 150]);
+                (written, client.seen)
+            });
+            while server.waiting() == 0 && !body.is_finished() {
+                thread::yield_now();
+            }
+            // The rest is granted at the first write.
+            assert_eq!(server.grant(100, None), 100);
+            let (written, seen) = body.join().unwrap();
+            written.unwrap();
+            assert_eq!(seen, [(100, 1, 50), (50, 0, 0)]);
+        });
+        assert_eq!(server.body_bytes(), 150);
+        assert!(server.shared.lock().allowance.is_empty());
+    }
 }

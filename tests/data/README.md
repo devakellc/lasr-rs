@@ -11,7 +11,7 @@ with its own origin and license:
 | `tests/data/wkt/` | 38 WKT strings for CRS extraction (P1-1) | GDAL 3.8.4 of the reference image; lasR's fixtures and results; a USGS 3DEP tile | See [WKT strings](#wkt-strings) |
 | Data directory, not committed | lasR's larger fixtures and four benchmark tiles | lasR at `c16f7aa9` (`v0.23`); USGS 3D Elevation Program | GPL-3; public domain |
 
-Everything committed under `tests/data` takes about 1.2 MB.
+Everything committed under `tests/data` takes about 1.3 MB.
 
 ## Synthetic fixtures
 
@@ -36,7 +36,7 @@ made, and again at `v0.23`, which gave the same points, messages and errors.
 |---|---|---|
 | `formats/` | 25 | Every valid pair of LAS version and point format: 1.0 and 1.1 with formats 0 and 1, 1.2 with 0 to 3, 1.3 with 0 to 5, 1.4 with 0 to 10. 100 points, every field varied, the extremes included (IO-22, DM-2, DM-4) |
 | `defects/` | 12 | Header defects a tolerant reader must survive (IO-24), and stale header bounds (DM-24); two of them also as LAZ |
-| `crs/` | 10 | The same 50 points with each kind of CRS record (DM-35, DM-36) |
+| `crs/` | 17 | The same 50 points with each kind of CRS record (DM-35, DM-36), a WKT too long to be parsed among them (D75) |
 | `extrabytes/` | 1 | Extra-bytes descriptors of types 1 to 10 with and without scale and offset, type 0, a deprecated array type, trailing bytes (DM-3) |
 | `edges/` | 5 | Two tiles sharing an edge and their VPC, points on 1 m and 7 m cell lines, negative coordinates (DM-20, DM-21, DM-28, DM-29) |
 | `pdrf6/` | 16 | One format 6 dataset as LAS, LAZ, COPC and EPT with the same scale and offset (VF-4) |

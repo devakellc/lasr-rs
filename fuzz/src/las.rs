@@ -14,9 +14,9 @@
 //! a remote object served without it (IO-15), where the reader cannot check
 //! the point count against the file before the points are read.
 //!
-//! Each call of the reader, what it prints included, has a budget of memory in proportion to the input
-//! (`budget.rs`), which the meter that the caller gives counts. Without one,
-//! only the size of the columns read is checked.
+//! Each call of the reader, what it prints included, has a budget of memory
+//! in proportion to the input (`budget.rs`), which the meter that the caller
+//! gives counts. Without one, only the size of the columns read is checked.
 //!
 //! This file is the body of the targets `las_open` and `las_read` of the
 //! fuzz package, and it is compiled into the tests of `lasr-io` on stable as
@@ -30,9 +30,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use lasr_core::cloud::PointCloud;
+use lasr_core::crs::MAX_PARSED_WKT;
 use lasr_core::schema::AttributeId;
 use lasr_io::las::{LasFile, Selected, Selection};
-use lasr_io::{ByteSource, Error, Location, MemorySource};
+use lasr_io::{ByteSource, Error, Location, MemorySource, WarningKind};
 
 use super::budget::{Budget, Meter};
 
@@ -46,10 +47,7 @@ pub const NAME: &str = "fuzz-input.las";
 /// Of opening a file and of all that is read of it but its CRS and points.
 /// The most measured is 7.7: extra-bytes descriptors of one byte whose names
 /// and descriptions are not UTF-8.
-pub(super) const OPEN: Budget = Budget {
-    per_byte: 16,
-    fixed: 64 << 10,
-};
+pub(super) const OPEN: Budget = Budget::new(16);
 
 /// The budget of opening `data`. Opening a LAZ file whose two point counts
 /// disagree reads its chunk table and lists its units (IO-24): the models of
@@ -59,27 +57,23 @@ pub(super) const OPEN: Budget = Budget {
 pub(super) fn opening(data: &[u8]) -> Budget {
     // The byte of the point format, whose high bit marks compressed points.
     let compressed = data.get(104).is_some_and(|format| format & 0x80 != 0);
-    Budget {
-        fixed: if compressed { 128 << 10 } else { OPEN.fixed },
-        ..OPEN
+    if compressed {
+        OPEN.with_fixed(128 << 10)
+    } else {
+        OPEN
     }
 }
 
 /// Of reading points. The most is 8.5, as MAX_ZERO_ATTRIBUTES bounds it: a
 /// record of 20 bytes, read, gives 22 bytes of values and flags and 16
 /// attributes of 8 bytes that read as 0.
-const READ: Budget = Budget {
-    per_byte: 12,
-    fixed: 64 << 10,
-};
+const READ: Budget = Budget::new(12);
 
-/// Of the CRS. The most measured is 62: the tree of a WKT keeps 40 bytes for
-/// a child that takes 2 bytes of text, and three times that while the list
-/// of children grows: 60, and the text itself, copied.
-const CRS: Budget = Budget {
-    per_byte: 100,
-    fixed: 64 << 10,
-};
+/// Of the CRS. The records are copied, 5.3 times the input at most, for
+/// thousands of small ones. The WKT costs the most: up to 62 times its text,
+/// of which no more than MAX_PARSED_WKT bytes are parsed (D75; `crs.rs` says
+/// what takes them).
+const CRS: Budget = Budget::new(8).and_first(64, MAX_PARSED_WKT);
 
 /// Opens `data` as a LAS or LAZ file and walks everything a caller can
 /// reach: the header, the schema, the variable-length and extended records,
@@ -240,7 +234,10 @@ fn walk(file: &LasFile, size: usize, meter: Meter) {
             Err(e) => check_error(&e, size, meter),
         }
     }
-    match CRS.run(meter, "the CRS", size, || file.crs()) {
+    let crs = CRS.run(meter, "the CRS", size, || file.crs());
+    let unparsed = crs.as_ref().map(|c| c.as_ref()?.unparsed_wkt());
+    let unparsed = unparsed.unwrap_or_default();
+    match crs {
         Ok(Some(crs)) => OPEN.run(meter, "printing the CRS", size, || {
             let _ = write!(
                 Discard,
@@ -273,6 +270,12 @@ fn walk(file: &LasFile, size: usize, meter: Meter) {
             let _ = write!(Discard, "{} {warning:?}", warning.kind.name());
         }
     });
+    // The one of D75 stands for a CRS that was not parsed, and for no other.
+    let said = warnings.iter().find_map(|w| match w.kind {
+        WarningKind::WktNotParsed { length, .. } => Some(length),
+        _ => None,
+    });
+    assert_eq!(said, unparsed.map(|n| n as u64), "the warning of D75");
     let selected = select(file, None, size, meter);
     assert_eq!(
         selected.schema().attributes().len(),
