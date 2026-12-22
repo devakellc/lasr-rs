@@ -89,15 +89,56 @@ impl<'a> Json<'a> {
         serde_json::from_str(self.0).ok()
     }
 
-    /// The whole number from 0 the value is, also written `113.0` or `1e6`
-    /// up to 2^53, beyond which an `f64` no longer tells whole numbers apart.
+    /// The whole number from 0 to 2^64 − 1 the value is, however it is
+    /// written: `113`, `113.0` and `1.13e2` are one number. It is read from
+    /// the digits, since an `f64` rounds: a part that is not whole, however
+    /// small, is seen, and every number of the range is told from the next.
     pub(crate) fn whole(self) -> Option<u64> {
-        serde_json::from_str(self.0).ok().or_else(|| {
-            self.number()
-                .filter(|n| n.fract() == 0.0 && (0.0..=9_007_199_254_740_992.0).contains(n))
-                // Exact: a whole number that both types hold.
-                .map(|n| n as u64)
-        })
+        let (negative, text) = match self.0.strip_prefix('-') {
+            Some(text) => (true, text),
+            None => (false, self.0),
+        };
+        // A valid JSON value that starts with a digit is a number.
+        if !text.starts_with(|c: char| c.is_ascii_digit()) {
+            return None;
+        }
+        let (mantissa, exponent) = text.split_once(['e', 'E']).unwrap_or((text, "0"));
+        let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+        let digits = || whole.bytes().chain(fraction.bytes());
+        let zeros = digits().rev().take_while(|&d| d == b'0').count();
+        // Without the zeros at its end the number is `value` × 10^`power`.
+        let mut value = 0u64;
+        for digit in digits().take(whole.len() + fraction.len() - zeros) {
+            value = value
+                .checked_mul(10)?
+                .checked_add(u64::from(digit - b'0'))?;
+        }
+        if value == 0 {
+            return Some(0);
+        }
+        let (down, exponent) = match exponent.strip_prefix('-') {
+            Some(exponent) => (true, exponent),
+            None => (false, exponent.strip_prefix('+').unwrap_or(exponent)),
+        };
+        // Saturated, an exponent is beyond any number of digits.
+        let exponent = exponent.bytes().fold(0i64, |e, d| {
+            e.saturating_mul(10).saturating_add(i64::from(d - b'0'))
+        });
+        let power = i64::try_from(zeros)
+            .ok()?
+            .checked_sub(i64::try_from(fraction.len()).ok()?)?
+            .saturating_add(if down { -exponent } else { exponent });
+        let power = u32::try_from(power).ok()?;
+        let value = value.checked_mul(10u64.checked_pow(power)?)?;
+        (!negative).then_some(value)
+    }
+
+    /// Whether the value is the number −1, however it is written, and no
+    /// other, however near.
+    pub(crate) fn is_minus_one(self) -> bool {
+        self.0
+            .strip_prefix('-')
+            .is_some_and(|rest| Self(rest).whole() == Some(1))
     }
 }
 
@@ -212,13 +253,78 @@ mod tests {
             ("113.0", Some(113)),
             ("1e6", Some(1_000_000)),
             ("9007199254740992.0", Some(1 << 53)),
-            ("1e17", None),
+            ("9007199254740993.0", Some((1 << 53) + 1)),
+            ("1e17", Some(100_000_000_000_000_000)),
+            ("1E+17", Some(100_000_000_000_000_000)),
+            ("1.13e2", Some(113)),
+            ("11300e-2", Some(113)),
+            ("0.00113e0005", Some(113)),
+            ("18446744073709551615.0", Some(u64::MAX)),
+            ("1.8446744073709551615e19", Some(u64::MAX)),
+            ("184467440737095516150e-1", Some(u64::MAX)),
+            ("18446744073709551616.0", None),
+            ("1.8446744073709551616e19", None),
+            ("1e19", Some(10_000_000_000_000_000_000)),
+            ("1e20", None),
+            ("2e19", None),
             ("1.5", None),
+            ("1.5e0", None),
+            ("1e-1", None),
+            ("12345.0000000000000001", None),
+            ("0.0", Some(0)),
+            ("-0", Some(0)),
+            ("-0.0e5", Some(0)),
+            ("0e99999999999999999999", Some(0)),
+            ("1e99999999999999999999", None),
+            ("1e-99999999999999999999", None),
+            ("-1.0", None),
+            ("[1]", None),
+            ("null", None),
             ("-1", None),
             ("\"1\"", None),
             ("true", None),
         ] {
             assert_eq!(json(text).whole(), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn minus_one() {
+        for text in ["-1", "-1.0", "-1e0", "-10e-1", "-0.1e1"] {
+            assert!(json(text).is_minus_one(), "{text}");
+        }
+        for text in [
+            "1",
+            "0",
+            "-0",
+            "-2",
+            "-1.0000000000000000001",
+            "-0.9999999999999999999",
+            "\"-1\"",
+            "null",
+        ] {
+            assert!(!json(text).is_minus_one(), "{text}");
+        }
+    }
+
+    /// Numbers of a million digits, in the exponent or before it, are read
+    /// in one pass.
+    #[test]
+    fn long_whole_numbers() {
+        let (zeros, nines) = ("0".repeat(1_000_000), "9".repeat(1_000_000));
+        for (text, expected) in [
+            (format!("7e{nines}"), None),
+            (format!("7e-{nines}"), None),
+            (format!("0e{nines}"), Some(0)),
+            (format!("7e{zeros}2"), Some(700)),
+            (format!("7.{zeros}"), Some(7)),
+            (format!("7.{zeros}1"), None),
+            (format!("7{zeros}e-1000000"), Some(7)),
+            (format!("7{zeros}e-1000001"), None),
+            (format!("0.{zeros}7e1000001"), Some(7)),
+            (nines.clone(), None),
+        ] {
+            assert_eq!(json(&text).whole(), expected, "{}", &text[..9]);
         }
     }
 

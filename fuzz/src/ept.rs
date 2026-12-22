@@ -123,6 +123,7 @@ pub fn hierarchy(data: &[u8], meter: Meter) -> bool {
     };
     // The nodes of the pages taken, each with its largest count.
     let mut expected = BTreeMap::new();
+    let mut exact = true;
     for text in taken {
         let tree = tree(text).expect("the JSON of a page that was read");
         for (name, value) in tree.as_object().expect("the object of a page") {
@@ -134,6 +135,8 @@ pub fn hierarchy(data: &[u8], meter: Meter) -> bool {
             let count = value.as_f64().expect("a count");
             assert!(count >= 0.0 || count == -1.0, "the count {count}");
             if count > 0.0 {
+                // A count with a point or an exponent is rounded in the tree.
+                exact &= value.is_u64();
                 let count = value.as_u64().unwrap_or(count as u64);
                 let known = expected.entry((depth, x, y, z)).or_default();
                 *known = count.max(*known);
@@ -147,7 +150,11 @@ pub fn hierarchy(data: &[u8], meter: Meter) -> bool {
             ((node.key.depth(), x, y, z), node.points)
         })
         .collect();
-    assert_eq!(found, expected, "the nodes of the pages");
+    let near = |nodes: &BTreeMap<_, u64>| -> Vec<_> {
+        nodes.iter().map(|(&key, &n)| (key, n as f64)).collect()
+    };
+    assert_eq!(near(&found), near(&expected), "the nodes of the pages");
+    assert!(!exact || found == expected, "the counts of the pages");
 
     let sum = data.iter().fold(0u8, |sum, b| sum.wrapping_add(*b));
     let edge = f64::from(sum) * 4.0;

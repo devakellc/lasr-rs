@@ -356,6 +356,10 @@ What P1-3 leaves to the packages that build on it:
 
 What P1-8 leaves to the packages that build on it:
 
+- P1-9. The JSON view of the catalog and of the EPT reader is one module,
+  `src/json.rs`, which was `catalog/json.rs`; it holds the exact reading of
+  whole numbers of the catalog's branch (78acbff). The branch that merges second
+  drops its `catalog/json.rs`.
 - P1-9, second half. `EptInfo::read` reads `ept.json` alone, for its point
   count (IO-44: 0, or not given) before `EptDataset::open`, which needs a tile
   with points. The bounds, count, schema, CRS and kind of the source come from

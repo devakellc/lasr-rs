@@ -1476,11 +1476,12 @@ proxy; and URLs with their query string at the trace level of its logs
   are fetched concurrently. The cube of a node follows from `bounds` and its
   key. Every member of a page must have a meaning: a page that is not a JSON
   object, or in which a name is not a key `D-X-Y-Z` of the octree, in plain
-  digits and at most 31 deep, a value is neither a whole number from 0 nor −1,
-  or a key comes twice, cannot be read (IO-17, D91, V122, V123). So is a page
-  that lists a node which is neither its own nor below it in the octree: a query
-  that does not reach the page's node does not read the page, and would miss
-  that node without a word. The hierarchy of a local dataset is read and checked
+  digits and at most 31 deep, a value is neither a whole number from 0 nor −1
+  (read from its digits, so that a number near one is not taken for it), or a
+  key comes twice, cannot be read (IO-17, D91, V122, V123). So is a page that
+  lists a node which is neither its own nor below it in the octree: a query that
+  does not reach the page's node does not read the page, and would miss that
+  node without a word. The hierarchy of a local dataset is read and checked
   whole before the first query (D133). Of a remote one, such a page is found out
   only by a query that reads it: one that does not reach it gives the points it
   finds, and nothing tells of the page. Once every page is known, whatever the

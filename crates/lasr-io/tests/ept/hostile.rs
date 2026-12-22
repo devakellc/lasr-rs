@@ -172,6 +172,27 @@ fn cubes_are_closed_on_every_edge() {
     }
 }
 
+/// Counts are read from their digits: a number near a whole one, or near -1,
+/// is neither, and no count is rounded.
+#[test]
+fn counts_of_a_page_are_read_exactly() {
+    let given = |count: &str| {
+        let mut hierarchy = EptHierarchy::new([0.0, 0.0, 0.0, 8.0, 8.0, 8.0]);
+        let mut walk = hierarchy.walk(EptQuery::default());
+        walk.wanted();
+        let page = format!(r#"{{"0-0-0-0":1,"1-0-0-0":{count}}}"#);
+        walk.page(EptKey::ROOT, page.as_bytes())?;
+        let pages = walk.wanted().len();
+        Ok::<_, String>((pages, walk.finish().get(1).map(|node| node.points)))
+    };
+    assert_eq!(given("9007199254740993.0"), Ok((0, Some((1 << 53) + 1))));
+    assert_eq!(given("-1.0"), Ok((1, None)));
+    for near in ["-1.0000000000000000001", "706.0000000000000001", "-1e-400"] {
+        let reason = given(near).unwrap_err();
+        assert!(reason.contains("neither a whole number nor -1"), "{reason}");
+    }
+}
+
 /// What counts as left out by its cube: a node with points, or a page, no
 /// deeper than the limit, away from the region.
 #[test]

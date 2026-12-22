@@ -213,7 +213,7 @@ impl Page {
             }
             let listed = match value.whole() {
                 Some(points) => Listed::Points(points),
-                None if value.number() == Some(-1.0) => Listed::Page,
+                None if value.is_minus_one() => Listed::Page,
                 None => {
                     return Err(format!(
                         "the point count of node {node} is neither a whole number nor -1"

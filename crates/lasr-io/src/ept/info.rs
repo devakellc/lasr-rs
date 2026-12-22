@@ -361,4 +361,20 @@ mod tests {
         assert_eq!(with(r#""points":4,"points":5"#).point_count(), Some(5));
         assert_eq!(with(r#""points":1e3"#).point_count(), Some(1000));
     }
+
+    /// Whole numbers are read from their digits, not through an `f64`.
+    #[test]
+    fn counts_and_codes_are_read_exactly() {
+        let points = with(r#""points":9007199254740993.0"#).point_count();
+        assert_eq!(points, Some(9_007_199_254_740_993));
+        let near = with(r#""points":12345.0000000000000001"#);
+        assert_eq!(near.point_count(), None);
+        assert_eq!(near.ignored(), ["points"]);
+        let code = |code: &str| {
+            let srs = format!(r#""srs":{{"authority":"EPSG","horizontal":{code}}}"#);
+            with(&srs).crs(None).and_then(|c| c.info().horizontal)
+        };
+        assert_eq!(code("26917.0"), Some(26917));
+        assert_eq!(code("26917.0000000000000001"), None);
+    }
 }
