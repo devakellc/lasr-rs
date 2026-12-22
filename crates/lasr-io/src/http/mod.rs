@@ -4,8 +4,9 @@
 //! large as the ceiling of IO-6), IO-8 with D33 (timeouts, and the bounds of
 //! a body measured on the network, in `meter`), IO-15 (no content encoding,
 //! status codes
-//! inspected here, `Range` checked, the body bounded by what was asked,
-//! redirects followed for plain URLs, no limit on the size of an answer),
+//! inspected here, `Range` checked, the body bounded by what was asked, the
+//! range or the most bytes of a whole object, redirects followed for plain
+//! URLs),
 //! IO-16 (proxies and trusted roots, in submodules), the count of
 //! connections opened of IO-13, and the URLs of IO-1, IO-3 and IO-4.
 //!
@@ -52,6 +53,7 @@ use ureq::unversioned::transport::{
     ConnectProxyConnector, ConnectionDetails, Connector, NextTimeout, RustlsConnector, TcpConnector,
 };
 
+use crate::batch::Asked;
 use crate::env::Environment;
 use crate::error::{Error, Failure};
 use crate::location::{Location, Url};
@@ -99,11 +101,6 @@ pub(crate) struct RequestOptions {
     /// Headers to send, such as those of a signature, computed for each
     /// attempt. They are not sent again after a redirect.
     pub(crate) headers: Vec<(String, String)>,
-    /// The most bytes of an object asked for whole (EN-42): a longer one is a
-    /// final error, before its body when its `Content-Length` says so, else
-    /// once that many bytes and one more arrived. 0 unless a caller says
-    /// otherwise, so that none reads a whole object without a maximum.
-    pub(crate) max_whole: u64,
 }
 
 /// Shows the names of the headers alone: a signature and a session token are
@@ -115,7 +112,6 @@ impl fmt::Debug for RequestOptions {
             .field("follow_redirects", &self.follow_redirects)
             .field("use_proxy", &self.use_proxy)
             .field("headers", &names)
-            .field("max_whole", &self.max_whole)
             .finish()
     }
 }
@@ -126,7 +122,6 @@ impl Default for RequestOptions {
             follow_redirects: true,
             use_proxy: true,
             headers: Vec::new(),
-            max_whole: 0,
         }
     }
 }
@@ -225,7 +220,7 @@ impl HttpClient {
     /// in it: the whole object was then asked for. An answer encoded with a
     /// `Content-Encoding` other than `identity` is refused (IO-15).
     pub fn get(&self, url: &Url, range: Range<u64>) -> Result<Answer, Error> {
-        self.get_with(url, Some(range), &RequestOptions::default())
+        self.get_with(url, &Asked::Range(range), &RequestOptions::default())
     }
 
     /// Requests a whole object with GET, once, as [`get`](Self::get) requests
@@ -233,21 +228,17 @@ impl HttpClient {
     /// final error (EN-42): its body is not read when its `Content-Length`
     /// says so, and is left after `most` bytes and one more when it does not.
     pub fn get_whole(&self, url: &Url, most: u64) -> Result<Answer, Error> {
-        let options = RequestOptions {
-            max_whole: most,
-            ..RequestOptions::default()
-        };
-        self.get_with(url, None, &options)
+        self.get_with(url, &Asked::Whole { most }, &RequestOptions::default())
     }
 
     /// [`HttpClient::get`] with the deviations of `options`.
     pub(crate) fn get_with(
         &self,
         url: &Url,
-        range: Option<Range<u64>>,
+        asked: &Asked,
         options: &RequestOptions,
     ) -> Result<Answer, Error> {
-        self.get_observed(url, range, options, &())
+        self.get_observed(url, asked, options, &())
     }
 
     /// [`HttpClient::get_with`], telling `observer` of each request sent and
@@ -256,11 +247,11 @@ impl HttpClient {
     pub(crate) fn get_observed(
         &self,
         url: &Url,
-        range: Option<Range<u64>>,
+        asked: &Asked,
         options: &RequestOptions,
         observer: &dyn Observer,
     ) -> Result<Answer, Error> {
-        if let Some(range) = &range
+        if let Asked::Range(range) = asked
             && range.end <= range.start
         {
             return Ok(Answer {
@@ -270,7 +261,7 @@ impl HttpClient {
         }
         let fail = |failure, cause| Error::Request {
             url: Box::new(url.clone()),
-            range: range.clone(),
+            range: asked.range(),
             failure,
             cause,
         };
@@ -278,14 +269,7 @@ impl HttpClient {
         let mut headers = options.headers.as_slice();
         let mut hops = 0;
         loop {
-            let outcome = self.attempt(
-                &target,
-                range.as_ref(),
-                headers,
-                options.use_proxy,
-                options.max_whole,
-                observer,
-            );
+            let outcome = self.attempt(&target, asked, headers, options.use_proxy, observer);
             let after = |cause: String| match hops {
                 0 => cause,
                 _ => format!("{cause} (after a redirect to {target})"),
@@ -322,14 +306,13 @@ impl HttpClient {
     fn attempt(
         &self,
         url: &Url,
-        range: Option<&Range<u64>>,
+        asked: &Asked,
         headers: &[(String, String)],
         use_proxy: bool,
-        max_whole: u64,
         observer: &dyn Observer,
     ) -> Result<Outcome, (Failure, String)> {
         let mut request = self.agent.get(url.request_uri());
-        if let Some(range) = range {
+        if let Asked::Range(range) = asked {
             let value = format!("bytes={}-{}", range.start, range.end - 1);
             request = request.header(header::RANGE, value);
         }
@@ -354,6 +337,7 @@ impl HttpClient {
 
         call.body_starts();
         let status = response.status().as_u16();
+        let before_1_1 = response.version() < ureq::http::Version::HTTP_11;
         let head = Head::of(response.headers());
         let body = response.into_body();
         let limits = &self.limits;
@@ -370,6 +354,11 @@ impl HttpClient {
             )
         };
         let final_failure = |cause: &str| (Failure::Final, cause.to_string());
+        if head.chunked && before_1_1 {
+            // HTTP/1.0 has no chunks: `ureq` takes their framing for the body
+            // (RFC 9112, section 6.1: such an answer is faulty).
+            return Err(final_failure("an HTTP/1.0 answer sent in chunks"));
+        }
 
         if matches!(status, 200 | 206) {
             // The body is not read: its bytes are not those of the object.
@@ -388,8 +377,8 @@ impl HttpClient {
                 return Err((Failure::Final, cause));
             }
         }
-        match (status, range) {
-            (206, Some(range)) => {
+        match (status, asked) {
+            (206, Asked::Range(range)) => {
                 let content_range = head
                     .content_range
                     .as_deref()
@@ -408,7 +397,7 @@ impl HttpClient {
                         "the server answered another range than asked",
                     ));
                 }
-                let length = last - first + 1;
+                let length = (last - first).saturating_add(1);
                 if let Some(content_length) = head.content_length
                     && content_length != length
                 {
@@ -420,7 +409,7 @@ impl HttpClient {
                 }
                 // One byte more than the range shows a body longer than it,
                 // without reading the rest, which may never end.
-                let bytes = read(body, Some(length + 1), length)?;
+                let bytes = read(body, length.saturating_add(1), length)?;
                 let read = bytes.len() as u64;
                 if read > length {
                     let cause =
@@ -447,9 +436,9 @@ impl HttpClient {
                     length: total,
                 }))
             }
-            (200, Some(range)) => match head.content_length {
+            (200, Asked::Range(range)) => match head.content_length {
                 Some(length) if range.start == 0 && length <= range.end => {
-                    let bytes = read(body, Some(length + 1), length)?;
+                    let bytes = read(body, length.saturating_add(1), length)?;
                     Ok(Outcome::Answer(Answer {
                         length: Some(bytes.len() as u64),
                         bytes,
@@ -461,7 +450,7 @@ impl HttpClient {
                     "the server ignores Range: it answered 200 with the whole object",
                 )),
             },
-            (416, Some(range)) => {
+            (416, Asked::Range(range)) => {
                 drain(body);
                 match head.content_range.as_deref().and_then(ContentRange::parse) {
                     Some(ContentRange::Unsatisfied { total }) if range.start >= total => {
@@ -476,22 +465,26 @@ impl HttpClient {
                     )),
                 }
             }
-            (200, None) => {
+            (200, &Asked::Whole { most }) => {
                 let too_long = |length: String| {
-                    final_failure(&format!(
-                        "the object is {length} bytes long, more than the {max_whole} bytes that \
-                         are read of it at most"
-                    ))
+                    let cause = format!(
+                        "the object is {length} bytes long, more than the {most} bytes that are \
+                         read of it at most"
+                    );
+                    (Failure::TooLong, cause)
                 };
                 if let Some(length) = head.content_length
-                    && length > max_whole
+                    && length > most
                 {
                     // The body is not read, and the connection is closed.
                     return Err(too_long(length.to_string()));
                 }
-                let limit = max_whole.saturating_add(1);
-                let bytes = read(body, Some(limit), head.content_length.unwrap_or(0))?;
-                if bytes.len() as u64 > max_whole {
+                let bytes = read(
+                    body,
+                    most.saturating_add(1),
+                    head.content_length.unwrap_or(0),
+                )?;
+                if bytes.len() as u64 > most {
                     return Err(too_long(format!("at least {}", bytes.len())));
                 }
                 // Without Content-Length or chunks, the end of the body is the
@@ -500,7 +493,9 @@ impl HttpClient {
                 let length = head.framed.then_some(bytes.len() as u64);
                 Ok(Outcome::Answer(Answer { bytes, length }))
             }
-            (206, None) => Err(final_failure("a 206 answer to a request without Range")),
+            (206, Asked::Whole { .. }) => {
+                Err(final_failure("a 206 answer to a request without Range"))
+            }
             (301 | 302 | 303 | 307 | 308, _) => {
                 drain(body);
                 Ok(Outcome::Redirect(status, head.location))
@@ -578,6 +573,8 @@ struct Head {
     /// Whether `Content-Length` or chunks mark the end of the body, so that
     /// a connection that ends early is told from a body that is complete.
     framed: bool,
+    /// Whether the answer says that chunks frame the body.
+    chunked: bool,
 }
 
 impl Head {
@@ -608,6 +605,7 @@ impl Head {
             .and_then(|value| value.parse::<u64>().ok())
             .filter(|_| !chunked);
         Self {
+            chunked,
             framed: chunked || content_length.is_some(),
             content_length,
             content_range: value(header::CONTENT_RANGE).map(str::to_string),
@@ -880,6 +878,37 @@ fn host_key(uri: &Uri) -> String {
     format!("{host}:{port}")
 }
 
+/// Learns in `known` the length of the object at `url` that an answer to a
+/// read of `range`, or of the whole object, gives, or fails when it differs
+/// from the one learned before: the object changed while it was read (IO-1).
+/// The answer to a whole read whose end only the end of the connection marks
+/// gives no length; when one is known, its body must have it, since it may
+/// have been cut.
+pub(crate) fn learn(
+    url: &Url,
+    known: &OnceLock<u64>,
+    answer: &Answer,
+    range: Option<Range<u64>>,
+) -> Result<(), Error> {
+    let unmarked =
+        || (range.is_none() && known.get().is_some()).then_some(answer.bytes.len() as u64);
+    let Some(length) = answer.length.or_else(unmarked) else {
+        return Ok(());
+    };
+    let known = *known.get_or_init(|| length);
+    if known == length {
+        return Ok(());
+    }
+    Err(Error::Request {
+        url: Box::new(url.clone()),
+        range,
+        failure: Failure::Final,
+        cause: format!(
+            "the object changed while it was read: it was {known} bytes long and is now {length}"
+        ),
+    })
+}
+
 /// An `http` or `https` object, read through the HTTP client directly (IO-1):
 /// each read is one request of one attempt, made on the calling thread,
 /// without the limit of requests in flight, the retries, the cache of
@@ -909,22 +938,7 @@ impl HttpObject {
     /// Learns the length an answer gives, or fails when it differs from
     /// the one learned before.
     fn learn(&self, answer: &Answer, range: Option<Range<u64>>) -> Result<(), Error> {
-        let Some(length) = answer.length else {
-            return Ok(());
-        };
-        let known = *self.length.get_or_init(|| length);
-        if known == length {
-            return Ok(());
-        }
-        Err(Error::Request {
-            url: Box::new(self.url.clone()),
-            range,
-            failure: Failure::Final,
-            cause: format!(
-                "the object changed while it was read: it was {known} bytes long and is now \
-                 {length}"
-            ),
-        })
+        learn(&self.url, &self.length, answer, range)
     }
 }
 

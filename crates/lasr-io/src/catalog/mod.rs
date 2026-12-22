@@ -44,10 +44,10 @@ use crate::location::Location;
 use crate::source::{ByteSource, ByteSources, LocalFile};
 use crate::warning::{Gathered, Warning, WarningKind};
 
-/// The longest `.vpc` file that is read, in bytes: 1.5 million features like
-/// those of lasR's `bcts.vpc`, 2.8 KB each. The length of a local file is
-/// known, so this protects from a file that is no catalog, not from a server.
-const MAX_VPC: u64 = 4 << 30;
+/// The longest local `.vpc` file that is read, in bytes (D109): 750,000
+/// features like those of lasR's `bcts.vpc`, 2.8 KB each. That of a remote one
+/// is a setting, `HttpSettings::max_vpc_bytes`.
+const MAX_VPC: u64 = 2 << 30;
 
 /// The sources of a run, in catalog order (IO-43).
 #[derive(Debug)]

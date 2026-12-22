@@ -5,7 +5,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
 
-use lasr_io::{ByteSource, ByteSources, Environment, Error, HttpSettings, LocalFile, Location};
+use lasr_io::{
+    Batch, BatchRead, ByteSource, ByteSources, Environment, Error, HttpSettings, LocalFile,
+    Location, ReadKind,
+};
 
 /// The most bytes that these tests read of a whole object.
 const MOST: u64 = 64 << 20;
@@ -176,4 +179,23 @@ fn a_file_longer_than_the_most_is_refused() {
         }
     }
     assert_eq!(source.read(0..1000).unwrap(), bytes);
+    // In a batch, of either kind.
+    for kind in [ReadKind::Points, ReadKind::Metadata] {
+        let read = |most| {
+            let mut batch = Batch::new([BatchRead::whole(Arc::clone(&source), kind, most)]);
+            batch.next().unwrap().1
+        };
+        assert_eq!(read(1000).unwrap(), bytes);
+        let error = read(999).unwrap_err();
+        assert!(
+            error.is_too_long() && error.to_string().starts_with("cannot read "),
+            "{error}"
+        );
+        assert!(
+            error
+                .advising("raise it")
+                .to_string()
+                .ends_with("; raise it")
+        );
+    }
 }

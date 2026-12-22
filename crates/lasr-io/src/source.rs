@@ -128,7 +128,7 @@ pub(crate) fn check_length(path: &Path, length: u64, most: u64) -> Result<(), Er
     }
     Err(Error::File {
         path: path.to_path_buf(),
-        range: None,
+        range: Some(0..length),
         error: io::Error::new(
             io::ErrorKind::FileTooLarge,
             format!(
@@ -205,7 +205,6 @@ impl fmt::Debug for LocalFile {
 /// build has no network access (AR-4). S3 locations are an error until
 /// signed requests are built (P1-6).
 pub struct ByteSources {
-    #[cfg(feature = "remote")]
     settings: HttpSettings,
     #[cfg(feature = "remote")]
     env: Environment,
@@ -221,9 +220,8 @@ impl ByteSources {
     /// the proxies and trusted certificates that `env` gives (IO-16).
     pub fn new(settings: HttpSettings, env: Environment) -> Self {
         #[cfg(not(feature = "remote"))]
-        let _ = (settings, env);
+        let _ = env;
         Self {
-            #[cfg(feature = "remote")]
             settings,
             #[cfg(feature = "remote")]
             env,
@@ -233,6 +231,12 @@ impl ByteSources {
             scheduler: std::sync::Mutex::new(None),
             cancelled: AtomicBool::new(false),
         }
+    }
+
+    /// The settings these sources were made with: a reader takes from them
+    /// the most bytes of a file that it reads whole (IO-15).
+    pub fn settings(&self) -> &HttpSettings {
+        &self.settings
     }
 
     /// Opens a location. Nothing is requested yet. Each open makes a new

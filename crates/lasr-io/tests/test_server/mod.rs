@@ -52,6 +52,11 @@ const SERVER_KEY: &[u8] = include_bytes!("tls/server-key.pem");
 /// run of the tests, and answer. The system never gives this one.
 pub const CLOSED_PORT: u16 = 1;
 
+/// The bytes after which a body without end ends all the same: a client that
+/// has lost its bound then fails its test, and does not fill the memory of
+/// the machine.
+const NO_END: usize = 100 << 20;
+
 /// The longest request line or header line read.
 const MAX_LINE: usize = 16 << 10;
 
@@ -102,11 +107,13 @@ pub enum Fault {
     /// Frame the body with chunks instead of `Content-Length`; with a
     /// number, end the chunks properly after that many bytes of the body.
     Chunked(Option<usize>),
-    /// Frame the body with chunks and never end it: the body, then zeros,
-    /// until the client closes the connection.
+    /// Frame the body with chunks and go on after it with zeros until the
+    /// client closes the connection: without end for a client that bounds what
+    /// it reads, and up to 100 MiB for one that does not.
     Endless,
     /// Announce this `Content-Length` instead of the body's, and send that
-    /// many bytes: the body, cut or followed by zeros.
+    /// many bytes: the body, cut or followed by zeros, of which no more than
+    /// 100 MiB are sent.
     ContentLength(u64),
     /// Send neither `Content-Length` nor chunks, so that the body ends when
     /// the connection closes: after this many bytes, or the whole body.
@@ -968,15 +975,18 @@ fn answer(
         Some(Fault::Endless) => {
             let zeros = [0; 16 << 10];
             let mut written = write_chunk(stream, body);
-            while written.is_ok() {
+            for _ in 0..NO_END / zeros.len() {
+                if written.is_err() {
+                    break;
+                }
                 written = write_chunk(stream, &zeros);
             }
-            written
+            written.and_then(|()| stream.write_all(b"0\r\n\r\n"))
         }
         Some(Fault::ContentLength(announced)) => {
             let announced = usize::try_from(*announced).unwrap_or(usize::MAX);
             let mut written = stream.write_all(cut(announced));
-            let mut left = announced.saturating_sub(body.len());
+            let mut left = announced.saturating_sub(body.len()).min(NO_END);
             let zeros = [0; 16 << 10];
             while written.is_ok() && left > 0 {
                 let block = left.min(zeros.len());

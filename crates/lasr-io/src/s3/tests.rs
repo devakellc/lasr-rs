@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::sign::{EMPTY_PAYLOAD, Parts, sign};
 use super::*;
+use crate::batch::Asked;
 use crate::env::Environment;
 use crate::error::Error;
 use crate::http::test_server::{Fault as ServerFault, Seen, TestServer};
@@ -103,10 +104,10 @@ fn send(request: S3Request) -> Result<Vec<u8>, Error> {
     let options = RequestOptions {
         follow_redirects: false,
         headers: request.into_headers(),
-        max_whole: 1000,
         ..RequestOptions::default()
     };
-    Ok(client.get_with(&url, range, &options)?.bytes)
+    let asked = range.map_or(Asked::Whole { most: 1000 }, Asked::Range);
+    Ok(client.get_with(&url, &asked, &options)?.bytes)
 }
 
 #[test]

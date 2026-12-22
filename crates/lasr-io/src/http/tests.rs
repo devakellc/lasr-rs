@@ -9,6 +9,9 @@ use std::time::Duration;
 use super::test_server::{Fault, TestServer};
 use super::*;
 
+/// A whole object as these tests ask for one.
+const WHOLE: Asked = Asked::Whole { most: 1000 };
+
 fn client(env: &[(&str, &str)]) -> HttpClient {
     HttpClient::new(
         &HttpSettings::default(),
@@ -113,10 +116,9 @@ fn requests_without_proxy_never_reach_the_proxy() {
     assert_eq!(client.proxy_variable(&url), Some("ALL_PROXY"));
     let direct = RequestOptions {
         use_proxy: false,
-        max_whole: 1000,
         ..RequestOptions::default()
     };
-    let answer = client.get_with(&url, None, &direct).unwrap();
+    let answer = client.get_with(&url, &WHOLE, &direct).unwrap();
     assert_eq!(answer.bytes, b"{}");
     assert_eq!(proxy.connections(), 0);
     assert!(proxy.seen().is_empty());
@@ -141,7 +143,9 @@ fn signed_requests_do_not_follow_redirects() {
         headers: vec![("Authorization".into(), "AWS4-HMAC-SHA256 x".into())],
         ..RequestOptions::default()
     };
-    let error = client.get_with(&url, Some(0..1), &signed).unwrap_err();
+    let error = client
+        .get_with(&url, &Asked::Range(0..1), &signed)
+        .unwrap_err();
     assert_eq!(error.failure(), Some(Failure::Final));
     assert!(error.to_string().contains("redirected"), "{error}");
     let seen = server.seen();
@@ -159,10 +163,9 @@ fn extra_headers_are_not_sent_after_a_redirect() {
     let url = Url::parse(&server.url("/object")).unwrap();
     let options = RequestOptions {
         headers: vec![("X-Secret".into(), "1".into())],
-        max_whole: 1000,
         ..RequestOptions::default()
     };
-    client.get_with(&url, None, &options).unwrap();
+    client.get_with(&url, &WHOLE, &options).unwrap();
     let seen = server.seen();
     assert_eq!(seen.len(), 2);
     assert_eq!(seen[0].header("x-secret"), Some("1"));
@@ -251,11 +254,10 @@ fn the_observer_sees_each_request_and_each_byte() {
     let client = client(&[]);
     let url = Url::parse(&server.url("/object")).unwrap();
     let seen = Seen::default();
-    let whole = RequestOptions {
-        max_whole: 200_000,
-        ..RequestOptions::default()
-    };
-    let answer = client.get_observed(&url, None, &whole, &seen).unwrap();
+    let whole = Asked::Whole { most: 200_000 };
+    let answer = client
+        .get_observed(&url, &whole, &RequestOptions::default(), &seen)
+        .unwrap();
     assert_eq!(answer.bytes, bytes);
     assert_eq!(seen.sent.load(Ordering::SeqCst), 2);
     assert_eq!(seen.received.load(Ordering::SeqCst), 200_000);
@@ -269,7 +271,7 @@ fn the_observer_sees_each_request_and_each_byte() {
     let url = Url::parse(&server.url("/page")).unwrap();
     let seen = Seen::default();
     let error = client
-        .get_observed(&url, Some(0..1), &RequestOptions::default(), &seen)
+        .get_observed(&url, &Asked::Range(0..1), &RequestOptions::default(), &seen)
         .unwrap_err();
     assert_eq!(error.failure(), Some(Failure::Throttled));
     assert_eq!(seen.sent.load(Ordering::SeqCst), 1);
