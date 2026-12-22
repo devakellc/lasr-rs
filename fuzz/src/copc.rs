@@ -44,10 +44,7 @@ const DECODED: usize = 4;
 /// measured is 6.1 a byte, for nodes of one byte of points beside their
 /// entries of 32 (`fuzz/seeds/budget_copc_nodes.laz`), and 5.8 for pages of
 /// one entry; of files of less than 10,000 bytes, 7,056 bytes.
-const NODES: Budget = Budget {
-    per_byte: 10,
-    fixed: 16 << 10,
-};
+const NODES: Budget = Budget::new(10).with_fixed(16 << 10);
 
 /// Opens `data` as a COPC file, lists its nodes under queries, and decodes
 /// some. Returns whether it opened from the source whose length is known,

@@ -18,6 +18,14 @@ does not find from those in a run of minutes, or at all.
   without bytes, times points, as fit in it: without the limit
   las::MAX_ZERO_ATTRIBUTES its points take 34 bytes per byte of file.
 
+  The fourth, `long_wkt_64k.las`, holds in an extended record a WKT of
+  159,992 bytes, more than the 100,000 that are parsed (crs::MAX_PARSED_WKT,
+  D75), of nodes in nodes: parsed, it would take 54 times its length. The
+  seed `crs/long.wkt` is that text for the target `crs`, whose other seeds
+  here, `crs/*.keys`, are the key directories of the synthetic fixtures. The
+  fifth, `two_wkt_64k.las`, has a WKT in an ordinary record, which is the CRS,
+  and one that is too long in an extended record, which is not.
+
   `laz_*.laz` are for the target of the LAZ reader. Their chunks are zeros
   after the first point, which decode to the same point again and again,
   hundreds a byte: `laz_deep.laz` holds more points in a chunk than the body
@@ -51,10 +59,21 @@ does not find from those in a run of minutes, or at all.
   one entry each: what the reader keeps of a hierarchy is the largest beside
   them.
 
-Every file opens, and its points read, but for the two that are refused and
-the budgets of the COPC reader, whose hierarchies only are read. They
-are made from the headers and points of two synthetic fixtures, byte by byte,
-and the chunk tables with the arithmetic coder of LASzip (`Encoder`).
+  The `*.vpc` files are those of the target of virtual point clouds, and
+  every one is read: every form of what is read; many values that are not,
+  of which a tree takes 16 times the text and more; a WKT longer than those
+  that are parsed; and, not seeds, the WKT and the features that cost the
+  most.
+
+  `s3_*.aws` are shared files of AWS, `s3_*.json` answers of a credential
+  endpoint (IO-19), with keys made for this. `s3_names_64k.aws` has long names
+  of a section and of a setting with thousands of short settings under them:
+  its cost is out of proportion if any of them takes a copy of the long name.
+  `budget_*.aws` and `budget_*.json` cost the most for their size, as above.
+
+Every LAS and LAZ file opens, and its points read, but for the two that are
+refused and the budgets of the COPC reader, whose hierarchies only are read. They are made from the headers and points of two synthetic fixtures,
+byte by byte, and the chunk tables with the arithmetic coder of LASzip (`Encoder`).
 """
 
 import random
@@ -64,7 +83,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SEEDS = ROOT / "fuzz" / "seeds"
-FORMATS = ROOT / "tests" / "data" / "synthetic" / "formats"
+SYNTHETIC = ROOT / "tests" / "data" / "synthetic"
+FORMATS = SYNTHETIC / "formats"
 WINDOW = 64 << 10
 PROJECTION = b"LASF_Projection"
 SPEC = b"LASF_Spec"
@@ -109,6 +129,93 @@ def las(fixture: str, vlrs: list, points: int, extra: int = 0,
         struct.pack_into("<QIQ", out, 235, len(out) if evlrs else 0,
                          len(evlrs), points)
     return bytes(out + b"".join(evlrs))
+
+
+def values_wkt(count: int) -> bytes:
+    """A WKT node of `count` children of one digit, 2 bytes of text each."""
+    return b"A[" + b"1," * (count - 1) + b"1]"
+
+
+# 62 WKT nodes, each in the one before: 3 bytes of text each and a list of
+# four children.
+NESTED = b"A[" * 62 + b"1" + b"]" * 62
+
+
+def key_directories() -> dict:
+    """The GeoTIFF key directories of the CRS fixtures, by their names."""
+    found = {}
+    for path in sorted((SYNTHETIC / "crs").glob("*.las")):
+        data = path.read_bytes()
+        at = struct.unpack_from("<H", data, 94)[0]
+        for _ in range(struct.unpack_from("<I", data, 100)[0]):
+            record_id, length = struct.unpack_from("<HH", data, at + 18)
+            keys = data[at + 54:at + 54 + length]
+            if record_id == 34735 and keys not in found.values():
+                found[f"crs/{path.stem}.keys"] = keys
+            at += 54 + length
+    return found
+
+
+def feature(more: str, href: str = "a") -> str:
+    """The shortest feature of a virtual point cloud, with more properties."""
+    return ('{"type":"Feature","stac_version":"1.0","assets":{"":{"href":"'
+            + href + '"}},"properties":{"pc:count":1,"proj:bbox":[0,0,1,1]'
+            + more + "}}")
+
+
+def vpc(features: list) -> bytes:
+    return ('{"type":"FeatureCollection","features":[' + ",".join(features)
+            + "]}").encode()
+
+
+def clouds() -> dict:
+    """Virtual point clouds (IO-46)."""
+    wkt = WKT.decode().replace('"', '\\"')
+    forms = [
+        feature(',"proj:epsg":32617,"index:indexed":true,"proj:wkt2":"'
+                + wkt + '"', "https://h.example/a.copc.laz?sig=1"),
+        feature(',"proj:epsg":4326,"index:indexed":false,"datetime":null',
+                "../b/./a.laz"),
+        feature(',"proj:wkt2":"VERT_CS[\\"v\\"]","proj:epsg":4326', "s3://bkt/a"),
+        feature(',"proj:wkt2":"nonsense"'),
+        feature(',"proj:epsg":26917,"proj:code":"EPSG:3005"'),
+        feature(',"proj:code":"ESRI:102001"'),
+        # The last code that 32 bits hold, and the first that they do not.
+        feature(',"proj:code":"EPSG:4294967295"'),
+        feature(',"proj:code":"EPSG:4294967296"'),
+        feature(',"proj:code":"EPSG:3005","proj:wkt2":null,"proj:epsg":0'),
+        feature(',"proj:projjson":{"id":{"authority":"EPSG","code":3005}}'),
+        '{"type":"Feature","stac_version":"1.1.0-rc.1","assets":{"b":{"href":'
+        '"b","roles":["x","data"]},"a":{"href":"\\u0061","roles":["data"]}},'
+        '"properties":{"pc:count":1e3,"proj:bbox":[0,0,-1.5,1,1,2e0]}}',
+        '{"type":"Feature","stac_version":"1.0.0","assets":{"o":{"href":"o"},'
+        '"data":{"href":"d"}},"properties":{"pc:count":0,"proj:bbox":[1,0]}}',
+        # Assets of one name: the last counts, with or without the role.
+        '{"type":"Feature","stac_version":"1.0","assets":{"b":{"href":"x",'
+        '"roles":["data"]},"\\u0062":{"href":"y"},"c":{"href":"z","roles":'
+        '["data"]}},"properties":{"pc:count":1,"proj:code":"EPSG:26917+5703"}}',
+        '{"type":"Feature","stac_version":"1.0.0","assets":{"data":{"href":'
+        '"d"}},"properties":{"datetime":7}}',
+    ]
+    # On its own, as the review found that it made the parser and the target
+    # disagree.
+    same_name = ('{"type":"Feature","stac_version":"1.0","assets":{"b":{"href":'
+                 '"x","roles":["data"]},"b":{"href":"y"}},"properties":'
+                 '{"pc:count":1,"proj:bbox":[0,0,1,1]}}')
+    return {
+        "vpc_same_name.vpc": vpc([same_name]),
+        "vpc_forms.vpc": vpc(forms),
+        "vpc_values_64k.vpc": vpc([feature(',"x":[' + "0," * 40000 + "0]")]),
+        "vpc_wkt_200k.vpc": vpc(
+            [feature(',"proj:wkt2":"' + wkt.replace(
+                "UNIT[", "A[" + "1," * 100000 + "1],UNIT[", 1) + '"')]),
+        # Both just past a power of two, at which the lists grow.
+        "budget_features.vpc": vpc(
+            ['{"type":"Feature","stac_version":"1.0","assets":{"":{"href":"a"}},'
+             '"properties":{"proj:epsg":%d}}' % (i + 1) for i in range(513)]),
+        "budget_wkt.vpc": vpc(
+            [feature(',"proj:wkt2":"A[' + "1," * 16384 + '1]"')]),
+    }
 
 
 class Model:
@@ -361,7 +468,8 @@ def seeds() -> dict:
     opaque = [struct.pack("<2xBB32s124x32s", 0, 1,
                           b"%05d" % i + b"\xff" * 27, b"\xff" * 32)
               for i in range(376)]
-    return {
+    long = b"A[" + (NESTED + b",") * 851 + b"1]"
+    return clouds() | {
         # A WKT across the 64 KiB, then the descriptor of the extra bytes.
         "records_past_64k.las": las(
             las12, [vlr(b"fuzz", 1, bytes(65000)),
@@ -375,6 +483,20 @@ def seeds() -> dict:
              evlr(PROJECTION, 2112, WKT.ljust(600, b" ")),
              evlr(SPEC, 4, amplitude)]),
         "zero_columns_64k.las": las(las12, records, room // 20),
+        "long_wkt_64k.las": las(
+            las14, [], 10, 0, [evlr(PROJECTION, 2112, long)]),
+        "crs/long.wkt": long,
+        "two_wkt_64k.las": las(
+            las14, [vlr(PROJECTION, 2112, WKT)], 10, 0,
+            [evlr(PROJECTION, 2112, WKT.ljust(100001, b" "))]),
+        **key_directories(),
+        # The most for its size: children one more than a power of two, so
+        # that their list has just grown and its old block is still there.
+        "crs/budget_values.wkt": values_wkt(16385),
+        # The most of all that are parsed, in just under 100,000 bytes: the
+        # same for the root, whose first children are nodes in nodes.
+        "crs/budget_nodes.wkt":
+            b"A[" + (NESTED + b",") * 183 + b"1," * (32768 - 183) + b"1]",
         "budget_descriptors.las": las(las12, descriptors(opaque), 1,
                                       len(opaque)),
         # Points that cost the most under that limit: records of 20 bytes
@@ -382,23 +504,96 @@ def seeds() -> dict:
         "budget_points.las": las(
             las12, descriptors(unbacked[:16]),
             (WINDOW - 227 - 54 - 16 * 192) // 20),
-        # A child of a WKT node in 2 bytes, one more than a power of two.
         "budget_wkt.las": las(
-            las12, [vlr(PROJECTION, 2112, b"A[" + b"1," * 16384 + b"1]")], 1),
+            las12, [vlr(PROJECTION, 2112, values_wkt(16385))], 1),
         **laz_seeds(),
         **copc_seeds(),
+    }
+
+
+SHARED_FILE = b"""\
+# made for the fuzz targets
+[default]
+region = us-east-2
+aws_access_key_id = MADEUPID
+aws_secret_access_key = made/up+key=
+aws_session_token = made/up+token==
+
+[profile dev]
+sso_session = my-sso
+services = local
+s3 =
+    max_concurrent_requests=10
+    endpoint_url = http://localhost
+[sso-session my-sso]
+sso_region = us-east-1
+[services local]
+s3 =
+  endpoint_url = http://localhost:9000
+[profile "with space"]
+credential_process = /bin/x --option
+  continued
+"""
+
+ANSWER = (b'{"Code":"Success","LastUpdated":"2012-04-26T16:39:16Z",'
+          b'"Type":"AWS-HMAC","AccessKeyId":"MADEUPID",'
+          b'"SecretAccessKey":"made/up+key=","Token":"made/up+token==",'
+          b'"Expiration":"2017-05-17T15:09:54.5+02:00","Other":[1,{"a":null}]}')
+
+
+def fill(size: int, line) -> bytes:
+    """line(0), line(1)... as long as they fit in `size` bytes."""
+    out = bytearray()
+    for i in range(size):
+        more = line(i)
+        if len(out) + len(more) > size:
+            break
+        out += more
+    return bytes(out)
+
+
+def s3_seeds() -> dict:
+    long = b"a" * (WINDOW // 4)
+    setting = lambda i: b"%x=\n" % i
+    nested = lambda i: b" %x=\n" % i
+    deep = b'{"":' * 120 + b"0" + b"}" * 120 + b","
+    return {
+        "s3_shared_file.aws": SHARED_FILE,
+        "s3_windows.aws": b"\xef\xbb\xbf" + SHARED_FILE.replace(b"\n",
+                                                                b"\r\n"),
+        "s3_names_64k.aws": (b"[" + long + b"]\n" + fill(WINDOW // 4, setting)
+                             + b"z" + long + b"=\n"
+                             + fill(WINDOW // 4 - 8, nested)),
+        # A node of a map for each section, and one for its nested setting.
+        "budget_sections.aws": fill(WINDOW, lambda i: b"[%x]\na=\n b=\n" % i),
+        "s3_answer.json": ANSWER,
+        "s3_container.json": (b'{"AccessKeyId":"MADEUPID",'
+                              b'"SecretAccessKey":"key","Token":"token",'
+                              b'"Expiration":"2017-05-17T15:09:54Z"}'),
+        # A token that goes on with a line end, which no header may hold.
+        "s3_continued.aws": (b"[default]\naws_access_key_id = MADEUPID\n"
+                             b"aws_secret_access_key = key\n"
+                             b"aws_session_token = to\n  ken\n"),
+        "s3_refused_line_end.json": ANSWER.replace(b"token==", b"to\\nken"),
+        "s3_refused_failed.json": (b'{"Code" : "Failed", '
+                                   b'"Message" : "\\u00e9"}'),
+        # Objects of one member, one in the other.
+        "budget_objects.json": (
+            b'{"AccessKeyId":"A","SecretAccessKey":"S","x":['
+            + deep * ((WINDOW - 50) // len(deep)) + b"0]}"),
     }
 
 
 def main() -> int:
     if sys.argv[1:] not in ([], ["--check"]):
         sys.exit(__doc__)
-    made = seeds()
+    made = seeds() | s3_seeds()
     if not sys.argv[1:]:
-        SEEDS.mkdir(exist_ok=True)
+        (SEEDS / "crs").mkdir(parents=True, exist_ok=True)
         for name, data in made.items():
             (SEEDS / name).write_bytes(data)
-    there = {p.name: p.read_bytes() for p in SEEDS.glob("*")}
+    there = {p.relative_to(SEEDS).as_posix(): p.read_bytes()
+             for p in SEEDS.rglob("*") if p.is_file()}
     wrong = sorted(n for n in made.keys() | there.keys()
                    if made.get(n) != there.get(n))
     if wrong:

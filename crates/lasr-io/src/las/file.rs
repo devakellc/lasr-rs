@@ -11,7 +11,7 @@ use ::laz::DecompressionSelection;
 use lasr_core::attribute::Scaling;
 use lasr_core::cloud::{GpsTimeType, Header, PointCloud};
 use lasr_core::column::Column;
-use lasr_core::crs::{Crs, CrsSource};
+use lasr_core::crs::{Crs, CrsSource, MAX_PARSED_WKT, las_wkt};
 use lasr_core::flags::Flag;
 use lasr_core::record::Record;
 use lasr_core::schema::Schema;
@@ -296,7 +296,7 @@ impl LasFile {
         if whole && header.number_of_evlrs() > 0 {
             let memory = MemorySource::new(location.clone(), std::mem::take(&mut bytes));
             // A failure is reported when they are asked for.
-            if let Ok(listed) = list_extended(&memory, &header, &location) {
+            if let Ok(listed) = list_extended(&memory, &header, &vlrs, &location) {
                 let _ = extended.set(listed);
             }
         }
@@ -308,7 +308,7 @@ impl LasFile {
             && header.extra_bytes() > 0
             && header.number_of_evlrs() > 0;
         if from_extended && extended.get().is_none() {
-            let _ = extended.set(list_extended(source.as_ref(), &header, &location)?);
+            let _ = extended.set(list_extended(source.as_ref(), &header, &vlrs, &location)?);
         }
         if from_extended && let Some(e) = extended.get() {
             records.extend(descriptors(&e.records));
@@ -423,7 +423,12 @@ impl LasFile {
         if let Some(listed) = self.extended.get() {
             return Ok(listed);
         }
-        let listed = list_extended(self.source.as_ref(), &self.header, self.location())?;
+        let listed = list_extended(
+            self.source.as_ref(),
+            &self.header,
+            &self.vlrs,
+            self.location(),
+        )?;
         Ok(self.extended.get_or_init(|| listed))
     }
 
@@ -1080,10 +1085,12 @@ fn descriptors(records: &[Record]) -> Vec<&[u8]> {
 }
 
 /// Lists the extended records of a file, as [`LasFile::extended_records`]
-/// says.
+/// says. `vlrs` are its variable-length records, whose WKT comes before one of
+/// an extended record.
 fn list_extended(
     source: &dyn ByteSource,
     header: &LasHeader,
+    vlrs: &[Record],
     location: &Location,
 ) -> Result<Extended, Error> {
     let Some(fields) = header.las14().filter(|f| f.number_of_evlrs() > 0) else {
@@ -1106,6 +1113,15 @@ fn list_extended(
     let mut warnings = Collector::default();
     for w in records.iter().filter_map(geokeys_warning) {
         warnings.push(w);
+    }
+    // Only an extended record can hold a WKT too long to be parsed.
+    if let Some(wkt) = las_wkt(vlrs.iter().chain(&records))
+        && wkt.len() > MAX_PARSED_WKT
+    {
+        warnings.push(WarningKind::WktNotParsed {
+            feature: None,
+            length: wkt.len() as u64,
+        });
     }
     Ok(Extended {
         records,
