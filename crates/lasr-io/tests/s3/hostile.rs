@@ -177,11 +177,17 @@ fn the_seeds_of_the_fuzz_targets() {
     let mut read = 0;
     for entry in std::fs::read_dir(seeds).unwrap() {
         let path = entry.unwrap().path();
+        // The other seeds, and the directory of those of the CRS, are not
+        // read.
+        let extension = path.extension().and_then(|extension| extension.to_str());
+        if !matches!(extension, Some("aws" | "json")) {
+            continue;
+        }
         let data = std::fs::read(&path).unwrap();
-        match path.extension().and_then(|extension| extension.to_str()) {
-            Some("aws") => assert!(exercise_file(&data), "{}", path.display()),
-            Some("json") => drop(exercise_answer(&data)),
-            _ => continue,
+        if extension == Some("aws") {
+            assert!(exercise_file(&data), "{}", path.display());
+        } else {
+            exercise_answer(&data);
         }
         read += 1;
     }
