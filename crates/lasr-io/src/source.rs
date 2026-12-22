@@ -331,6 +331,10 @@ impl fmt::Debug for ByteSources {
         debug
             .field("settings", &self.settings)
             .field("env", &self.env);
+        #[cfg(feature = "remote")]
+        if let Ok(scheduler) = self.scheduler.try_lock() {
+            debug.field("scheduler", &*scheduler);
+        }
         debug.finish_non_exhaustive()
     }
 }

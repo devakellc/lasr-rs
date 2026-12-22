@@ -682,9 +682,24 @@ impl Drop for Scheduler {
 
 impl fmt::Debug for Scheduler {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Scheduler")
-            .field("settings", &self.shared.settings)
-            .finish_non_exhaustive()
+        let mut debug = f.debug_struct("Scheduler");
+        debug.field("settings", &self.shared.settings);
+        // Never waits for the lock: what prints it may hold it.
+        if let Ok(state) = self.shared.state.try_lock() {
+            debug
+                .field("limit", &state.core.limit())
+                .field("in_flight", &state.core.in_flight())
+                .field("waiting", &state.core.waiting())
+                .field("started_not_taken", &state.handoff.len())
+                .field("workers", &state.workers)
+                .field("idle_workers", &state.idle)
+                .field("held", &state.held)
+                .field("reserved", &state.reserved)
+                .field("cancelled", &state.cancelled);
+        } else {
+            debug.field("state", &"locked");
+        }
+        debug.finish_non_exhaustive()
     }
 }
 

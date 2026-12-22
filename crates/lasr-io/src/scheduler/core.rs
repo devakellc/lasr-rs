@@ -360,18 +360,15 @@ impl<J> Core<J> {
             .min(self.ready.len())
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn limit(&self) -> usize {
         self.limit.get()
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn in_flight(&self) -> usize {
         self.in_flight
     }
 
     /// Requests that wait: queued, or for a retry.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn waiting(&self) -> usize {
         self.ready.len() + self.backoff_queue.len()
     }

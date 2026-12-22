@@ -11,7 +11,8 @@
 //! that each body may send ([`TestServer::limit_rate`]). It records every
 //! request with its headers and counts the connections it accepts and the
 //! bytes of bodies it sends, so that tests assert on requests and bytes,
-//! never on wall time.
+//! never on wall time. For a test that hangs, [`TestServer::describe`] says
+//! what it did and when.
 //!
 //! It belongs to no crate. Test targets include this file with `#[path]`:
 //! the unit and integration tests of lasr-io now, those of lasr-engine and
@@ -158,6 +159,13 @@ impl Seen {
     }
 }
 
+/// Something the server did, for [`TestServer::describe`].
+struct Event {
+    at: Instant,
+    connection: usize,
+    what: String,
+}
+
 /// A test server, listening on 127.0.0.1 until dropped.
 pub struct TestServer {
     addr: SocketAddr,
@@ -210,6 +218,8 @@ struct State {
     /// Bytes of bodies sent, every answer together, counted before they
     /// are written.
     body_bytes: u64,
+    /// What happened on each connection, in order.
+    events: Vec<Event>,
 }
 
 impl TestServer {
@@ -352,6 +362,67 @@ impl TestServer {
     pub fn body_bytes(&self) -> u64 {
         self.shared.lock().body_bytes
     }
+
+    /// What the server knows, as text for the failure of a test that hangs:
+    /// its counts, each open connection with the last thing that happened on
+    /// it, the longest times in which nothing happened, and the last events.
+    /// The times are those of this call minus those of the events.
+    pub fn describe(&self) -> String {
+        let now = Instant::now();
+        let state = self.shared.lock();
+        let ago = |at: Instant| {
+            format!(
+                "{:.3} s ago",
+                now.saturating_duration_since(at).as_secs_f64()
+            )
+        };
+        let show = |event: &Event| {
+            format!(
+                "    {}: connection {}: {}\n",
+                ago(event.at),
+                event.connection,
+                event.what
+            )
+        };
+        let mut text = format!(
+            "the test server at {}: {} requests on {} connections, {} bytes of bodies; {} \
+             bodies wait for a grant, {} requests are held\n  open connections:\n",
+            self.addr,
+            state.seen.len(),
+            state.connections,
+            state.body_bytes,
+            state.unsent.len(),
+            state.holding.values().sum::<usize>(),
+        );
+        let mut open: Vec<usize> = state.sockets.keys().copied().collect();
+        open.sort_unstable();
+        for index in open {
+            if let Some(last) = state.events.iter().rev().find(|e| e.connection == index) {
+                text.push_str(&show(last));
+            }
+        }
+        let mut gaps: Vec<(Duration, &Event, &Event)> = state
+            .events
+            .windows(2)
+            .map(|pair| {
+                let gap = pair[1].at.saturating_duration_since(pair[0].at);
+                (gap, &pair[0], &pair[1])
+            })
+            .collect();
+        gaps.sort_by_key(|(gap, _, _)| std::cmp::Reverse(*gap));
+        text.push_str("  the longest times without an event:\n");
+        for (gap, before, after) in gaps.iter().take(12) {
+            text.push_str(&format!("   {:.3} s between\n", gap.as_secs_f64()));
+            text.push_str(&show(before));
+            text.push_str(&show(after));
+        }
+        text.push_str("  the last events:\n");
+        let skipped = state.events.len().saturating_sub(24);
+        for event in &state.events[skipped..] {
+            text.push_str(&show(event));
+        }
+        text
+    }
 }
 
 /// How long a stopping server waits for its connections to end before it
@@ -425,8 +496,25 @@ impl Shared {
         own.or_else(|| state.any_faults.pop_front())
     }
 
-    fn record(&self, seen: Seen) {
+    fn record(&self, seen: Seen, fault: Option<&Fault>) {
+        let what = match fault {
+            Some(fault) => format!("{} {}, to meet {fault:?}", seen.method, seen.target),
+            None => format!("{} {}", seen.method, seen.target),
+        };
+        self.event(seen.connection, what);
         self.lock().seen.push(seen);
+    }
+
+    fn event(&self, connection: usize, what: impl Into<String>) {
+        let what = what.into();
+        let mut state = self.lock();
+        // Under the lock, so that the events are in the order of their times.
+        let at = Instant::now();
+        state.events.push(Event {
+            at,
+            connection,
+            what,
+        });
     }
 
     fn object(&self, path: &str) -> Option<Arc<Vec<u8>>> {
@@ -527,6 +615,11 @@ fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>, mode: &Mode) {
         let mut state = shared.lock();
         let index = state.connections;
         state.connections += 1;
+        state.events.push(Event {
+            at: Instant::now(),
+            connection: index,
+            what: "accepted".to_string(),
+        });
         if let Ok(clone) = stream.try_clone() {
             state.sockets.insert(index, vec![clone]);
         }
@@ -579,6 +672,7 @@ struct Unregister<'a> {
 impl Drop for Unregister<'_> {
     fn drop(&mut self) {
         self.shared.lock().sockets.remove(&self.index);
+        self.shared.event(self.index, "closed");
     }
 }
 
@@ -644,12 +738,15 @@ fn serve(
         let path = target.split('?').next().unwrap_or_default().to_string();
         let fault = shared.next_fault(&path);
         if fault == Some(Fault::Reset) {
-            shared.record(Seen {
-                connection: index,
-                method,
-                target,
-                headers: Vec::new(),
-            });
+            shared.record(
+                Seen {
+                    connection: index,
+                    method,
+                    target,
+                    headers: Vec::new(),
+                },
+                fault.as_ref(),
+            );
             return;
         }
         let Some(headers) = read_headers(&mut stream) else {
@@ -657,12 +754,15 @@ fn serve(
         };
         let client_closes =
             header(&headers, "connection").is_some_and(|value| value.eq_ignore_ascii_case("close"));
-        shared.record(Seen {
-            connection: index,
-            method: method.clone(),
-            target: target.clone(),
-            headers: headers.clone(),
-        });
+        shared.record(
+            Seen {
+                connection: index,
+                method: method.clone(),
+                target: target.clone(),
+                headers: headers.clone(),
+            },
+            fault.as_ref(),
+        );
         if method == "CONNECT" && !https {
             drop(stream);
             tunnel(shared, index, raw, &target, fault);
@@ -674,8 +774,10 @@ fn serve(
             write_head(&mut stream, 405, &[], Some(0)).is_ok()
         };
         if !keep_open || client_closes {
+            shared.event(index, "over, to be closed by the server");
             return;
         }
+        shared.event(index, "answered");
     }
 }
 

@@ -81,11 +81,25 @@ fn host_key(server: &test_server::TestServer) -> String {
 /// fails the test instead of hanging the suite. Each bound tested ends a
 /// call far sooner.
 fn within<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> T {
+    within_or(call, String::new)
+}
+
+/// [`within`], whose failure also says what `describe` gives: where a call
+/// that involves many requests hangs.
+fn within_or<T: Send + 'static>(
+    call: impl FnOnce() -> T + Send + 'static,
+    describe: impl FnOnce() -> String,
+) -> T {
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
         let _ = sender.send(call());
     });
     receiver
         .recv_timeout(Duration::from_secs(60))
-        .expect("the call did not return within a minute, or it panicked")
+        .unwrap_or_else(|error| {
+            panic!(
+                "the call did not return within a minute, or it panicked ({error})\n{}",
+                describe()
+            )
+        })
 }

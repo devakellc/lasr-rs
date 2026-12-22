@@ -6,9 +6,9 @@
 //! the unit tests of the scheduler.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use lasr_io::{
     Batch, BatchRead, ByteSource, ByteSources, Environment, Error, Failure, HttpSettings, Location,
@@ -16,7 +16,7 @@ use lasr_io::{
 };
 
 use crate::test_server::{Fault, TestServer};
-use crate::{host_key, pattern, within};
+use crate::{host_key, pattern, within, within_or};
 
 /// Byte sources whose retries wait a millisecond or so.
 fn sources(settings: HttpSettings) -> Arc<ByteSources> {
@@ -131,19 +131,33 @@ fn many_callers_with_faults_end_with_exact_counters() {
         sum.bytes += one.bytes;
         outcomes.push((server.url(&path), kind, one.ok, one.attempts));
     }
+    // The reads that have not returned and since when, and the longest that
+    // have, for the failure of the watchdog.
+    let started = Instant::now();
+    let reading: Arc<Mutex<BTreeMap<String, Instant>>> = Arc::default();
+    let returned: Arc<Mutex<Vec<(Duration, String)>>> = Arc::default();
     let callers: Vec<_> = outcomes
         .chunks(8)
         .map(|reads| {
             let sources = Arc::clone(&sources);
             let reads = reads.to_vec();
+            let reading = Arc::clone(&reading);
+            let returned = Arc::clone(&returned);
             thread::spawn(move || {
                 for (url, kind, ok, attempts) in reads {
                     let source = open(&sources, &url);
+                    let since = Instant::now();
+                    reading.lock().unwrap().insert(url.clone(), since);
                     let read = if kind == 0 {
                         source.read(0..size)
                     } else {
                         source.read_metadata(Some(0..size))
                     };
+                    reading.lock().unwrap().remove(&url);
+                    returned
+                        .lock()
+                        .unwrap()
+                        .push((since.elapsed(), url.clone()));
                     match read {
                         Ok(bytes) => {
                             assert!(ok, "{url} succeeded");
@@ -163,11 +177,34 @@ fn many_callers_with_faults_end_with_exact_counters() {
             })
         })
         .collect();
-    within(move || {
-        for caller in callers {
-            caller.join().unwrap();
+    let describe = || {
+        let mut text = format!(
+            "after {:.3} s: {sources:?}\n{:#?}\nreads that have not returned:\n",
+            started.elapsed().as_secs_f64(),
+            sources.counts()
+        );
+        for (url, since) in reading.lock().unwrap().iter() {
+            text += &format!("  {url}, for {:.3} s\n", since.elapsed().as_secs_f64());
         }
-    });
+        let mut returned = returned.lock().unwrap().clone();
+        returned.sort_by_key(|(took, _)| std::cmp::Reverse(*took));
+        text += &format!("{} reads have returned; the longest:\n", returned.len());
+        for (took, url) in returned.iter().take(12) {
+            text += &format!("  {url}, {:.3} s\n", took.as_secs_f64());
+        }
+        for server in &servers {
+            text += &server.describe();
+        }
+        text
+    };
+    within_or(
+        move || {
+            for caller in callers {
+                caller.join().unwrap();
+            }
+        },
+        describe,
+    );
     let counts = sources.counts();
     for server in &servers {
         let host = &counts.hosts[&host_key(server)];
@@ -434,25 +471,18 @@ fn the_limit_grows_at_the_end_of_an_interval_without_another_event() {
         .collect();
     let batch = Batch::new(reads);
     let waiting = |count: usize| {
-        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while server.waiting() != count {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "{} waiting",
-                server.waiting()
-            );
+            assert!(Instant::now() < deadline, "{} waiting", server.waiting());
             thread::sleep(Duration::from_millis(1));
         }
     };
     waiting(8);
     server.grant(10, None);
-    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(60);
     // 12, or 18 if the bytes fell in two intervals that each grew.
     while server.waiting() < 12 {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the limit did not grow"
-        );
+        assert!(Instant::now() < deadline, "the limit did not grow");
         thread::sleep(Duration::from_millis(1));
     }
 
