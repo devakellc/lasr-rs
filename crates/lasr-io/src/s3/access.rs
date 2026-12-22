@@ -20,6 +20,11 @@ use crate::warning::Warning;
 pub(super) const GIVE_KEYS: &str = "give keys in AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and \
      AWS_SESSION_TOKEN, or set AWS_NO_SIGN_REQUEST=YES to read a public bucket";
 
+/// How shared files that cannot be used are left unread, for a run whose
+/// credentials do not come from them.
+const NOT_READ: &str = "a region in AWS_REGION and AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true leave \
+     the shared files unread";
+
 /// Why S3 access cannot be set up. The chain keeps it for the threads that
 /// ask after the one that met it.
 #[derive(Clone, Debug)]
@@ -53,6 +58,15 @@ impl Fault {
             reason: reason.into(),
             transient: false,
         }
+    }
+
+    /// The same fault, with more to its reason.
+    fn and(mut self, more: &str) -> Self {
+        if let Self::Setup { reason, .. } = &mut self {
+            reason.push_str("; ");
+            reason.push_str(more);
+        }
+        self
     }
 
     /// The failure of a credential endpoint.
@@ -199,7 +213,15 @@ impl S3Access {
         // are none: a profile that cannot be read is an error here too, since
         // the requests may be meant for another store.
         let profile = if region.is_none() || !settled {
-            Some(chain.profile()?)
+            Some(chain.profile().map_err(|fault| {
+                // Keys that need no profile: the way out is to say what else
+                // it is read for.
+                if chain.needs_no_profile() {
+                    fault.and(NOT_READ)
+                } else {
+                    fault
+                }
+            })?)
         } else {
             None
         };
@@ -287,7 +309,13 @@ impl S3Access {
             )
             .into());
         }
-        let region = self.region.as_ref().or(reported);
+        // `aws-global` settles the region against the profile, and is none:
+        // the one the bucket reports is used all the same.
+        let given = self.region.as_ref();
+        let region = given
+            .filter(|region| !region.is_global())
+            .or(reported)
+            .or(given);
         let target = self.endpoint.target(bucket, key, region)?;
         let range = range.filter(|range| range.end > range.start).cloned();
         let credentials = self.chain.credentials()?;

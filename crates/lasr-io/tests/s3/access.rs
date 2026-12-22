@@ -67,6 +67,12 @@ fn the_region_comes_from_the_environment_the_profile_or_the_bucket() {
         of(&[("AWS_REGION", "aws-global")], None),
         expect("bucket.s3.amazonaws.com", "us-east-1")
     );
+    // Which settles that the region is not known: the profile's is not used,
+    // the bucket's is.
+    assert_eq!(
+        of(&[("AWS_REGION", "aws-global"), DEFAULT], Some("us-west-2")),
+        expect("bucket.s3.us-west-2.amazonaws.com", "us-west-2")
+    );
     assert_eq!(
         of(&[("AWS_REGION", "cn-north-1")], None),
         expect("bucket.s3.cn-north-1.amazonaws.com.cn", "cn-north-1")
@@ -352,6 +358,95 @@ fn the_profile_may_name_an_endpoint() {
     }
 }
 
+/// Whatever a variable that names an endpoint holds, S3 itself included, the
+/// profile's does not count: the keys and the session token of the environment
+/// would go to another store. The second review of part 1 found that they did
+/// for `AWS_S3_ENDPOINT=s3.amazonaws.com`.
+#[test]
+fn a_variable_that_names_s3_itself_goes_before_the_profile() {
+    let fakes = Fakes::new();
+    let config = "/home/user/.aws/config";
+    let aws = "https://bucket.s3.eu-west-1.amazonaws.com/k";
+    let path = "https://s3.amazonaws.com/bucket/k";
+    for (variable, value, expected) in [
+        ("AWS_S3_ENDPOINT", "s3.amazonaws.com", aws),
+        ("AWS_S3_ENDPOINT", "S3.amazonaws.com/", aws),
+        ("AWS_S3_ENDPOINT", "https://s3.amazonaws.com", aws),
+        (
+            "AWS_S3_ENDPOINT",
+            "s3.eu-west-1.amazonaws.com",
+            "https://bucket.s3.eu-west-1.amazonaws.com/k",
+        ),
+        ("AWS_ENDPOINT_URL", "https://s3.amazonaws.com", path),
+        ("AWS_ENDPOINT_URL_S3", "https://s3.amazonaws.com/", path),
+    ] {
+        let region = ("AWS_REGION", "eu-west-1");
+        let env = [&KEYS[..], &[(variable, value), region]].concat();
+        // The second is damaged, and is not read (IO-19).
+        for text in [
+            "[default]\nendpoint_url = http://profile:9000\n",
+            "damaged\n",
+        ] {
+            fakes.file(config, text);
+            let access = S3Access::new(fakes.outside(&env)).unwrap();
+            let request = access.get("bucket", "k", None, None).unwrap();
+            assert_eq!(request.url().to_string(), expected, "{variable}={value}");
+        }
+        // The region of the profile is read without its endpoint.
+        fakes.file(
+            config,
+            "[default]\nendpoint_url = http://profile:9000\nregion = eu-west-1\n",
+        );
+        let env = [&KEYS[..], &[(variable, value)]].concat();
+        let access = S3Access::new(fakes.outside(&env)).unwrap();
+        let request = access.get("bucket", "k", None, None).unwrap();
+        assert_eq!(request.url().to_string(), expected, "{variable}={value}");
+    }
+}
+
+/// `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS`, whatever it says, goes before the
+/// setting of the profile, as for the AWS command line: `false` keeps the
+/// profile's endpoint, whose keys must not sign a request to AWS.
+#[test]
+fn the_variable_that_ignores_endpoints_goes_before_the_profile() {
+    let fakes = Fakes::new();
+    let of = |setting: &str, env: &[(&str, &str)]| {
+        let profile = format!(
+            "[default]\nendpoint_url = http://profile:9000\n{setting}\n\
+             aws_access_key_id = STORE\naws_secret_access_key = s\n"
+        );
+        fakes.file("/home/user/.aws/config", &profile);
+        let env = [&[("HOME", "/home/user")], env].concat();
+        let access = S3Access::new(fakes.outside(&env)).unwrap();
+        let request = access.get("bucket", "k", None, None).unwrap();
+        assert_eq!(request.credentials().unwrap().access_key_id(), "STORE");
+        request.url().to_string()
+    };
+    const IGNORE: &str = "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS";
+    let profile = "http://profile:9000/bucket/k";
+    let aws = "https://bucket.s3.amazonaws.com/k";
+    let ignores = "ignore_configured_endpoint_urls = true";
+    let reads = "ignore_configured_endpoint_urls = false";
+    for (setting, env, expected) in [
+        (ignores, vec![], aws),
+        (ignores, vec![(IGNORE, "")], aws),
+        (ignores, vec![(IGNORE, "false")], profile),
+        (ignores, vec![(IGNORE, "true")], aws),
+        (reads, vec![(IGNORE, "true")], aws),
+        (reads, vec![], profile),
+        ("", vec![(IGNORE, "false")], profile),
+        // A variable that gives an endpoint wins, whatever the profile says
+        // of its own (D52).
+        (
+            ignores,
+            vec![("AWS_ENDPOINT_URL", "http://variable")],
+            "http://variable/bucket/k",
+        ),
+    ] {
+        assert_eq!(of(setting, &env), expected, "{setting:?} {env:?}");
+    }
+}
+
 /// The profile may give the region and the endpoint that the environment does
 /// not, wherever the keys come from: one that cannot be read is an error
 /// until the variables of both hide it (IO-19).
@@ -388,7 +483,17 @@ fn keys_of_the_environment_alone_do_not_hide_the_shared_files() {
         for env in [&[][..], &[REGION], &[ENDPOINT], &[IGNORE]] {
             let message = open(env).unwrap_err().to_string();
             assert!(message.contains(named), "{env:?}: {message}");
+            // The way out, which the environments below take.
+            assert!(
+                message.contains("AWS_REGION and AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true"),
+                "{message}"
+            );
         }
+        // It is none for a run whose keys would come from the files.
+        let more: Vec<_> = more.into_iter().collect();
+        let env = [&[KEYS[2]][..], &more].concat();
+        let message = S3Access::new(fakes.outside(&env)).unwrap_err().to_string();
+        assert!(!message.contains("AWS_IGNORE"), "{message}");
         lock(&fakes.read).clear();
         for env in [[REGION, ENDPOINT], [REGION, IGNORE]] {
             let access = open(&env).unwrap();
@@ -482,7 +587,11 @@ fn unsigned_requests_go_to_the_endpoint_of_the_profile() {
     // A file that cannot be read may name one: an error until the variables
     // of the region and the endpoint hide it.
     fakes.file("/home/user/.aws/config", "not a config file");
-    assert!(open(&[unsigned]).is_err());
+    let message = open(&[unsigned]).unwrap_err().to_string();
+    assert!(
+        message.contains("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true"),
+        "{message}"
+    );
     let region = ("AWS_REGION", "eu-west-1");
     let ignore = ("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "true");
     assert!(open(&[unsigned, region, ignore]).is_ok());

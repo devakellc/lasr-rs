@@ -68,6 +68,17 @@ impl fmt::Debug for EndpointClient {
     }
 }
 
+/// A message without the host that was asked, which is part of what a variable
+/// holds: rustls names it, in quotes, when a certificate is not for it. The
+/// names that the certificate is for stay: the server shows them to everyone.
+fn without_host(cause: &str, host: &str) -> String {
+    let name = host.trim_start_matches('[').trim_end_matches(']');
+    cause.replace(
+        &format!("for name \"{name}\""),
+        "for the host of the endpoint",
+    )
+}
+
 fn agent(roots: Option<RootCerts>) -> Agent {
     let mut config = Config::builder()
         .proxy(None)
@@ -88,9 +99,7 @@ impl Endpoints for EndpointClient {
     fn send(&self, request: &EndpointRequest<'_>) -> Result<EndpointAnswer, EndpointFailure> {
         let failure = |(failure, cause): (Failure, String)| EndpointFailure {
             transient: failure.is_transient(),
-            // TLS names the host that a certificate is not for, which is part
-            // of what a variable holds.
-            cause: cause.replace(request.url.host(), "the host of the endpoint"),
+            cause: without_host(&cause, request.url.host()),
         };
         let agent = if request.url.is_https() {
             self.https()?
@@ -139,5 +148,34 @@ impl Endpoints for EndpointClient {
             });
         }
         Ok(EndpointAnswer { status, body })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_host;
+
+    #[test]
+    fn only_the_host_that_was_asked_is_left_out() {
+        let cause = |name: &str| {
+            format!(
+                "TLS: invalid peer certificate: certificate not valid for name \"{name}\"; \
+                 certificate is only valid for DnsName(\"other.example\")"
+            )
+        };
+        let expected = "TLS: invalid peer certificate: certificate not valid for the host of the \
+                        endpoint; certificate is only valid for DnsName(\"other.example\")";
+        for (host, name) in [
+            ("secret.example", "secret.example"),
+            // A name of a letter, found in every word.
+            ("e", "e"),
+            ("[::1]", "::1"),
+        ] {
+            assert_eq!(without_host(&cause(name), host), expected);
+        }
+        assert_eq!(
+            without_host("the connection was refused", "e"),
+            "the connection was refused"
+        );
     }
 }

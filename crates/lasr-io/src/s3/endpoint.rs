@@ -43,8 +43,9 @@ impl Region {
         &self.0
     }
 
-    /// `aws-global`, the name AWS gives to S3's endpoint without a region.
-    fn is_global(&self) -> bool {
+    /// `aws-global`, the name AWS gives to S3's endpoint without a region: it
+    /// says that the region of a bucket is not known.
+    pub(super) fn is_global(&self) -> bool {
         self.0 == "aws-global"
     }
 
@@ -112,7 +113,9 @@ impl Endpoint {
     /// `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS` is true, else `AWS_S3_ENDPOINT`
     /// with `AWS_HTTPS`; else S3 itself. Returned with it is whether that is
     /// settled: when it is not, no variable names an endpoint, and a profile
-    /// may.
+    /// may. A variable that names S3 itself settles it as any other value
+    /// does: the keys of the environment must not go to the store of a
+    /// profile then.
     ///
     /// `AWS_VIRTUAL_HOSTING` says how a bucket is named wherever requests
     /// go. Its default is that of where the endpoint comes from: true for
@@ -121,7 +124,7 @@ impl Endpoint {
     /// line does (D53).
     pub(super) fn of_environment(env: &Environment) -> Result<(Self, bool), Fault> {
         let hosting = hosting(env)?;
-        let ignored = switch(env, "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS")? == Some(true);
+        let ignored = switch(env, IGNORE)? == Some(true);
         if !ignored
             && let Some((variable, value)) =
                 env.first_set(&["AWS_ENDPOINT_URL_S3", "AWS_ENDPOINT_URL"])
@@ -141,12 +144,17 @@ impl Endpoint {
                 ),
                 None => (switch(env, "AWS_HTTPS")?.unwrap_or(true), value.trim()),
             };
-            // GDAL's default, given by hand: S3 itself.
-            if !(https && rest.trim_end_matches('/').eq_ignore_ascii_case(GLOBAL_HOST)) {
-                let endpoint = Self::custom(https, rest, hosting.unwrap_or(true))
-                    .map_err(|reason| Fault::setup(GDAL, reason))?;
-                return Ok((endpoint, true));
-            }
+            let virtual_hosting = hosting.unwrap_or(true);
+            // GDAL's default, given by hand: S3 itself, at the host of the
+            // region.
+            let endpoint = if https && rest.trim_end_matches('/').eq_ignore_ascii_case(GLOBAL_HOST)
+            {
+                Self::Aws { virtual_hosting }
+            } else {
+                Self::custom(https, rest, virtual_hosting)
+                    .map_err(|reason| Fault::setup(GDAL, reason))?
+            };
+            return Ok((endpoint, true));
         }
         let endpoint = Self::Aws {
             virtual_hosting: hosting.unwrap_or(true),
@@ -156,8 +164,8 @@ impl Endpoint {
 
     /// The endpoint that a profile gives, when no variable does: the
     /// `endpoint_url` for `s3` of its `services` section, else its own
-    /// `endpoint_url`, unless it sets `ignore_configured_endpoint_urls`
-    /// (D52). A `services` section that is named and missing is an error, as
+    /// `endpoint_url`, unless it sets `ignore_configured_endpoint_urls` and
+    /// the variable of that name does not say otherwise (D52). A `services` section that is named and missing is an error, as
     /// for the AWS command line.
     pub(super) fn of_profile(
         env: &Environment,
@@ -165,7 +173,11 @@ impl Endpoint {
         config: &Sections,
     ) -> Result<Option<Self>, Fault> {
         const SERVICES: &str = "services of the AWS profile";
-        if let Some(value) = profile.get("ignore_configured_endpoint_urls") {
+        // The variable, when it is set, goes before the profile, as for the
+        // AWS command line: with `false` the endpoint of the profile counts.
+        if switch(env, IGNORE)?.is_none()
+            && let Some(value) = profile.get("ignore_configured_endpoint_urls")
+        {
             let ignored = yes_or_no(value).ok_or_else(|| {
                 Fault::setup(
                     "ignore_configured_endpoint_urls of the AWS profile",
@@ -351,6 +363,7 @@ fn hosting(env: &Environment) -> Result<Option<bool>, Fault> {
     switch(env, "AWS_VIRTUAL_HOSTING")
 }
 
+const IGNORE: &str = "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS";
 const NOT_A_URL: &str = "it is not an http:// or https:// URL";
 const NOT_A_HOST: &str = "it is not a host with an optional port";
 

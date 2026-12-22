@@ -225,6 +225,13 @@ impl CredentialChain {
             .clone()
     }
 
+    /// Whether the credentials do not come from a profile, whatever it holds:
+    /// requests are not signed, or the environment has the keys.
+    pub(super) fn needs_no_profile(&self) -> bool {
+        let env = &self.outside.env;
+        matches!(unsigned(env), Ok(true)) || matches!(of_environment(env), Ok(Some(_)))
+    }
+
     /// What this thread does now. The state is free again when it returns: a
     /// thread that waited for `asking` with it would stop the one that asks.
     fn next_step(&self) -> Step {
@@ -710,7 +717,14 @@ fn of_profile(profile: &Profile) -> Result<Option<(Credentials, Option<Warning>)
     if settings.names().any(|name| name.starts_with("sso_")) {
         others.push("sso_*");
     }
-    for name in ["credential_process", "login_session"] {
+    // The last three belong to a role, and get nothing without one.
+    for name in [
+        "credential_process",
+        "login_session",
+        "web_identity_token_file",
+        "credential_source",
+        "source_profile",
+    ] {
         if settings.get(name).is_some() {
             others.push(name);
         }

@@ -2,6 +2,13 @@
 //! holds (IO-4): a secret put in the wrong place must not reach a log. Each
 //! place is given secrets of many shapes in turn, among setups that make the
 //! others look at it.
+//!
+//! The rule is that of messages, errors and warnings, and of the `Debug` of
+//! the chain and its credentials. The `Debug` of `S3Access` and `S3Request`
+//! shows a URL, as IO-4 lets any: the scheme, host, port and path of the
+//! endpoint, the bucket and the key, never user information or a query
+//! string, which an endpoint cannot have, nor the value of a header
+//! (`src/s3/tests.rs`).
 
 use std::collections::BTreeSet;
 
@@ -176,6 +183,9 @@ fn no_message_shows_what_a_shared_file_holds() {
         "sso_QZXJ",
         "credential_process",
         "login_session",
+        "web_identity_token_file",
+        "credential_source",
+        "source_profile",
         "QZXJ",
     ];
     let keys = "aws_access_key_id = A\naws_secret_access_key = s\n";

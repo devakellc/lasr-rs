@@ -226,6 +226,13 @@ fn setups_that_are_not_supported_are_named() {
             "login_session = arn:aws:iam::123456789012:user/x",
             "sets login_session",
         ),
+        // Settings of a role that is not named: they get nothing.
+        (
+            "web_identity_token_file = /x",
+            "sets web_identity_token_file",
+        ),
+        ("credential_source = Environment", "sets credential_source"),
+        ("source_profile = a", "sets source_profile"),
     ];
     for (settings, named) in cases {
         for keys_in in [None, Some(CREDENTIALS_FILE), Some(CONFIG_FILE)] {
@@ -260,6 +267,29 @@ fn setups_that_are_not_supported_are_named() {
     }
 }
 
+/// A role is refused in whichever file it is named, the keys being in the
+/// same one or in the other.
+#[test]
+fn a_role_is_refused_in_either_file() {
+    let role = "role_arn = arn:x\nsource_profile = a\n";
+    for role_in in [CREDENTIALS_FILE, CONFIG_FILE] {
+        for keys_in in [CREDENTIALS_FILE, CONFIG_FILE] {
+            let fakes = Fakes::new();
+            for file in [CREDENTIALS_FILE, CONFIG_FILE] {
+                let mut text = "[default]\n".to_string();
+                text.push_str(if file == role_in { role } else { "" });
+                text.push_str(if file == keys_in { FILE_KEYS } else { "" });
+                fakes.file(file, &text);
+            }
+            let message = error(&fakes.chain(&[HOME]));
+            assert!(
+                message.contains("sets role_arn"),
+                "{role_in} {keys_in}: {message}"
+            );
+        }
+    }
+}
+
 /// Complete keys are used beside a setup that version 1 does not support,
 /// and a warning says what was passed over (D51). The keys may be in either
 /// file, both in the same one.
@@ -269,6 +299,14 @@ fn complete_keys_are_used_beside_what_is_not_supported() {
         ("sso_session = QZXJ\nsso_role_name = x", &["sso_*"][..]),
         ("credential_process = /bin/QZXJ", &["credential_process"]),
         ("login_session = QZXJ", &["login_session"]),
+        (
+            "credential_source = QZXJ\nsource_profile = QZXJ\nweb_identity_token_file = QZXJ",
+            &[
+                "web_identity_token_file",
+                "credential_source",
+                "source_profile",
+            ],
+        ),
         (
             "login_session = QZXJ\nsso_QZXJ = x\ncredential_process = x",
             &["sso_*", "credential_process", "login_session"],
@@ -566,11 +604,13 @@ fn a_failed_probe_is_remembered_for_the_run() {
 /// when the service does not even give a token the next time.
 #[test]
 fn a_metadata_service_that_falters_is_an_error() {
-    let cases: [(Answer, &str, bool); 6] = [
+    let cases: [(Answer, &str, bool); 8] = [
         (|_| Err(refused()), "the connection was refused", true),
         (|_| status(500), "it answered 500", true),
         (|_| status(429), "it answered 429", true),
         (|_| status(401), "it answered 401", false),
+        (|_| status(403), "it answered 403", false),
+        (|_| status(410), "it answered 410", false),
         (|_| status(302), "it answered 302", false),
         (|_| ok("a role\n"), "the name of the role", false),
     ];

@@ -157,7 +157,9 @@ pub enum WarningKind {
     /// passed over (IO-20, D51). The location is the shared file that holds
     /// the keys, by its usual name, or by the variable that names it.
     S3SettingsPassedOver {
-        /// The settings: `sso_*`, `credential_process`, `login_session`.
+        /// The settings: `sso_*`, `credential_process`, `login_session`, and
+        /// those of a role that is not named, `web_identity_token_file`,
+        /// `credential_source` and `source_profile`.
         settings: Vec<&'static str>,
     },
     /// More warnings of one kind than [`MAX_WARNINGS_PER_KIND`] at once: how
