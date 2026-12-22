@@ -35,9 +35,10 @@
 //!   waiting for headers, or on bodies that end within it, say nothing about
 //!   the rate a long body gets (OQ-38).
 
+use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
-use super::limit::Rule;
+use super::limit::{Attempt, Rule};
 use crate::settings::SchedulerSettings;
 
 /// A limit that never moves.
@@ -368,8 +369,17 @@ pub(crate) struct Probe {
     state: ProbeState,
     once: bool,
     flowing: bool,
-    /// The start of the oldest body in flight.
-    oldest_body: Option<Instant>,
+    /// Whether an interval caps only when the bodies that flowed through it
+    /// received less than their share: candidate G.
+    starved: bool,
+    /// Whether a raise is judged only on an interval that requests started
+    /// after it had answered before.
+    patient: bool,
+    /// When the limit was last raised, and when a request started since then
+    /// was first answered.
+    raised: Option<Instant>,
+    answered: Option<Instant>,
+    bodies: Bodies,
 }
 
 #[derive(Debug)]
@@ -391,7 +401,11 @@ impl Probe {
             state: ProbeState::Steady { wait: 0 },
             once: false,
             flowing: false,
-            oldest_body: None,
+            starved: false,
+            patient: false,
+            raised: None,
+            answered: None,
+            bodies: Bodies::new(now),
         }
     }
 
@@ -411,14 +425,41 @@ impl Probe {
         }
     }
 
+    /// Candidate G, as its author, the second reviewer of P1-5 part 2, ran
+    /// it: with 5 % of tolerance on the share.
+    pub(crate) fn starved(settings: &SchedulerSettings, min_rate: u64, now: Instant) -> Self {
+        Self {
+            starved: true,
+            ..Self::once(settings, min_rate, now)
+        }
+    }
+
+    /// The same rule, judging a raise only once a request started after it
+    /// has answered, on an interval that starts after that.
+    pub(crate) fn patient(self) -> Self {
+        Self {
+            patient: true,
+            ..self
+        }
+    }
+
     fn end(&mut self, interval: &Ended) {
         let common = &mut self.common;
+        let through = self.bodies.close();
         if !interval.waited {
             // No baseline, nothing to grow for.
             return;
         }
         let start = interval.end.checked_sub(common.interval);
-        let cap = if self.flowing && self.oldest_body.is_none_or(|body| Some(body) > start) {
+        let uncapped = if self.starved {
+            !through.starved(common.min_rate * common.margin)
+        } else {
+            self.flowing && self.bodies.oldest.is_none_or(|body| Some(body) > start)
+        };
+        // A raise on trial that no request started after it can have shown
+        // in this interval is not judged by it.
+        let unseen = self.patient && self.answered.is_none_or(|at| Some(at) > start);
+        let cap = if uncapped {
             common.ceiling
         } else {
             common.cap(interval.bytes)
@@ -427,6 +468,9 @@ impl Probe {
             self.state = ProbeState::Steady { wait: 0 };
         } else {
             self.state = match self.state {
+                ProbeState::Probing { base, bytes } if unseen => {
+                    ProbeState::Probing { base, bytes }
+                }
                 ProbeState::Probing { base, bytes } if !common.rose(interval.bytes, bytes) => {
                     common.value = base;
                     ProbeState::Steady { wait: PROBE_PAUSE }
@@ -437,6 +481,8 @@ impl Probe {
                     let base = common.value;
                     common.value = common.grown(base).min(cap.max(base));
                     if common.value > base {
+                        self.raised = Some(interval.end);
+                        self.answered = None;
                         ProbeState::Probing {
                             base,
                             bytes: interval.bytes,
@@ -474,8 +520,16 @@ impl Rule for Probe {
         self.common.waited
     }
 
-    fn oldest_body(&mut self, start: Option<Instant>) {
-        self.oldest_body = start;
+    fn attempts(&mut self, now: Instant, attempts: &[Attempt], ended: &[Attempt]) {
+        self.bodies.show(now, attempts);
+        if self.answered.is_none() {
+            self.answered = attempts
+                .iter()
+                .chain(ended)
+                .filter(|attempt| Some(attempt.started) >= self.raised)
+                .filter_map(|attempt| attempt.body)
+                .min();
+        }
     }
 
     fn tick(&mut self, now: Instant) -> bool {
@@ -574,6 +628,377 @@ impl Rule for Grow {
             // Halved already in this interval: held again, not halved.
             self.common.halved = Some(now);
         } else {
+            self.common.halve(now);
+        }
+        self.common.value != before
+    }
+}
+
+/// The bodies in flight, and what each received since the last interval
+/// closed.
+#[derive(Debug)]
+struct Bodies {
+    now: Instant,
+    shown: Vec<Attempt>,
+    oldest: Option<Instant>,
+    /// When the last interval closed, and the bytes that each body in flight
+    /// then had received.
+    opened: Instant,
+    before: BTreeMap<u64, u64>,
+}
+
+/// The bodies that flowed through the whole of an interval.
+struct Through {
+    bodies: u64,
+    bytes: u64,
+    seconds: f64,
+}
+
+impl Through {
+    /// Whether they received less than `share` bytes per second each, on
+    /// average, with 5 % of tolerance.
+    fn starved(&self, share: u64) -> bool {
+        self.bodies > 0 && (self.bytes as f64) < 0.95 * (self.bodies * share) as f64 * self.seconds
+    }
+}
+
+impl Bodies {
+    fn new(now: Instant) -> Self {
+        Self {
+            now,
+            shown: Vec::new(),
+            oldest: None,
+            opened: now,
+            before: BTreeMap::new(),
+        }
+    }
+
+    fn show(&mut self, now: Instant, attempts: &[Attempt]) {
+        self.now = now;
+        self.shown = attempts.to_vec();
+        self.oldest = attempts.iter().filter_map(|attempt| attempt.body).min();
+    }
+
+    /// Closes the interval open now, as of the attempts last shown.
+    fn close(&mut self) -> Through {
+        let mut through = Through {
+            bodies: 0,
+            bytes: 0,
+            seconds: self
+                .now
+                .saturating_duration_since(self.opened)
+                .as_secs_f64(),
+        };
+        for attempt in &self.shown {
+            if attempt.body.is_some_and(|body| body <= self.opened)
+                && let Some(before) = self.before.get(&attempt.id)
+            {
+                through.bodies += 1;
+                through.bytes += attempt.bytes - before;
+            }
+        }
+        self.opened = self.now;
+        self.before = self
+            .shown
+            .iter()
+            .filter(|attempt| attempt.body.is_some())
+            .map(|attempt| (attempt.id, attempt.bytes))
+            .collect();
+        through
+    }
+}
+
+/// The rules without a probe: the bytes of an interval say nothing of a
+/// raise, and the limit grows by half at the end of every interval in which
+/// requests waited, unless one failed in the last 5 s; a failure halves it,
+/// once in an interval. They differ in what caps them.
+#[derive(Debug)]
+pub(crate) struct Unprobed {
+    common: Common,
+    cap: UnprobedCap,
+    bodies: Bodies,
+    /// What each body in flight had received, over the last seconds.
+    history: BTreeMap<u64, VecDeque<(Instant, u64)>>,
+    headers_timeout: Duration,
+    /// The time over which H measures the rate of a body.
+    rate_over: Duration,
+    /// Whether H raises the limit only on a proof.
+    proofs: bool,
+    /// When the limit was last raised, and whether, in the interval open
+    /// now, a request started since then ended with all its margin.
+    raised: Option<Instant>,
+    proven: bool,
+    /// Whether H remembers the limit at which failures came again, how long,
+    /// and that limit with the time until which it stays below.
+    remembers: bool,
+    memory: Duration,
+    below: Option<(Instant, usize)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UnprobedCap {
+    /// None: K.
+    None,
+    /// That of G: N.
+    Starved,
+    /// Each request counts for its margin: H.
+    Margin,
+}
+
+/// The share of twice the minimum rate that proves that a raise did no harm:
+/// a little more than what the limit is taken down for.
+const PROOF: f64 = 1.1;
+
+/// How long H first remembers a limit at which failures came again.
+const MEMORY: Duration = Duration::from_secs(60);
+
+impl Unprobed {
+    fn new(settings: &SchedulerSettings, min_rate: u64, now: Instant, cap: UnprobedCap) -> Self {
+        Self {
+            common: Common::new(settings, min_rate, now),
+            cap,
+            bodies: Bodies::new(now),
+            history: BTreeMap::new(),
+            headers_timeout: Duration::from_secs(30),
+            rate_over: Duration::from_secs(5),
+            proofs: true,
+            raised: None,
+            proven: false,
+            remembers: cap == UnprobedCap::Margin,
+            memory: MEMORY,
+            below: None,
+        }
+    }
+
+    /// K: starts at the ceiling, and no cap.
+    pub(crate) fn uncapped(settings: &SchedulerSettings, now: Instant) -> Self {
+        let mut rule = Self::new(settings, 0, now, UnprobedCap::None);
+        rule.common.value = rule.common.ceiling;
+        rule
+    }
+
+    /// N: the cap of G.
+    pub(crate) fn starved(settings: &SchedulerSettings, min_rate: u64, now: Instant) -> Self {
+        Self::new(settings, min_rate, now, UnprobedCap::Starved)
+    }
+
+    /// H: the sum of the margins.
+    pub(crate) fn margin(settings: &SchedulerSettings, min_rate: u64, now: Instant) -> Self {
+        Self::new(settings, min_rate, now, UnprobedCap::Margin)
+    }
+
+    /// H without one of its parts, to see what each is for: without the
+    /// proof before a raise (1), with a proof that does not look at how late
+    /// the headers came (2), with the rate of a body over the last interval
+    /// alone (3), without the memory of a limit that failed twice (4).
+    pub(crate) fn without(self, part: u8) -> Self {
+        let interval = self.common.interval;
+        match part {
+            1 => Self {
+                proofs: false,
+                ..self
+            },
+            2 => Self {
+                headers_timeout: Duration::MAX,
+                ..self
+            },
+            4 => Self {
+                remembers: false,
+                ..self
+            },
+            _ => Self {
+                rate_over: interval,
+                ..self
+            },
+        }
+    }
+
+    /// What a request counts for: the rate its body received over the last
+    /// seconds, as a share of twice the minimum rate, and the growth factor
+    /// at most, which it is too for a request that waits for its headers and
+    /// for a body younger than an interval.
+    fn margin_of(&self, attempt: &Attempt, now: Instant) -> f64 {
+        let most = f64::from(self.common.growth_percent) / 100.0;
+        let Some(body) = attempt.body else {
+            return most;
+        };
+        let (from, before) = self
+            .history
+            .get(&attempt.id)
+            .and_then(|samples| {
+                let old = samples
+                    .iter()
+                    .rev()
+                    .find(|(at, _)| now.saturating_duration_since(*at) >= self.rate_over);
+                old.copied()
+            })
+            .unwrap_or((body, 0));
+        let flowed = now.saturating_duration_since(from);
+        let share = (self.common.min_rate * self.common.margin) as f64;
+        if flowed < self.common.interval || share == 0.0 {
+            return most;
+        }
+        let rate = (attempt.bytes - before) as f64 / flowed.as_secs_f64();
+        (rate / share).min(most)
+    }
+
+    /// Whether a request, started since the last raise, proves that the
+    /// raise did no harm: its headers came within half their timeout, and
+    /// its body received a little more than its share.
+    fn proves(&self, attempt: &Attempt, now: Instant) -> bool {
+        Some(attempt.started) >= self.raised
+            && attempt
+                .body
+                .is_some_and(|body| body - attempt.started <= self.headers_timeout / 2)
+            && self.margin_of(attempt, now) >= PROOF
+    }
+
+    fn end(&mut self, interval: &Ended) {
+        let through = self.bodies.close();
+        if !interval.waited {
+            return;
+        }
+        let value = self.common.value;
+        let steady = interval.failed || self.common.held(interval.end);
+        let grown = if steady {
+            value
+        } else {
+            self.common.grown(value)
+        };
+        let grown = match self.below {
+            Some((until, limit)) if interval.end < until => grown.min(limit - 1).max(value),
+            _ => grown,
+        };
+        self.common.value = match self.cap {
+            UnprobedCap::None => grown,
+            UnprobedCap::Starved => {
+                if through.starved(self.common.min_rate * self.common.margin) {
+                    value.min(self.common.cap(interval.bytes))
+                } else {
+                    grown
+                }
+            }
+            UnprobedCap::Margin => {
+                let now = self.bodies.now;
+                let most = f64::from(self.common.growth_percent) / 100.0;
+                // Without a proof that the last raise did no harm, no
+                // request counts for more than itself.
+                let proven =
+                    !self.proofs
+                        || self.proven
+                        || self.bodies.shown.iter().any(|attempt| {
+                            self.measured(attempt, now) && self.proves(attempt, now)
+                        });
+                let most = if proven { most } else { 1.0 };
+                let sum: f64 = self
+                    .bodies
+                    .shown
+                    .iter()
+                    .map(|attempt| self.margin_of(attempt, now).min(most))
+                    .sum();
+                // Requests waited, so that the limit was full: those started
+                // and not yet shown have all their margin.
+                let unshown = value.saturating_sub(self.bodies.shown.len());
+                let sum = sum + unshown as f64 * most;
+                // The limit is taken down only when the sum is clearly below.
+                let fed = if sum >= 0.95 * value as f64 {
+                    (sum.ceil() as usize).max(value)
+                } else {
+                    sum as usize
+                };
+                fed.clamp(1, grown)
+            }
+        };
+        if self.common.value > value {
+            self.raised = Some(interval.end);
+        }
+        self.proven = false;
+    }
+
+    /// Whether the rate of a body can be told: it flowed for an interval.
+    fn measured(&self, attempt: &Attempt, now: Instant) -> bool {
+        attempt
+            .body
+            .is_some_and(|body| now.saturating_duration_since(body) >= self.common.interval)
+    }
+}
+
+impl Rule for Unprobed {
+    fn get(&self) -> usize {
+        self.common.value
+    }
+
+    fn next_end(&self) -> Option<Instant> {
+        (!self.common.interval.is_zero())
+            .then(|| self.common.start.checked_add(self.common.interval))
+            .flatten()
+    }
+
+    fn add(&mut self, bytes: u64) {
+        self.common.bytes = self.common.bytes.saturating_add(bytes);
+    }
+
+    fn waited(&mut self) {
+        self.common.waited = true;
+    }
+
+    fn has_waited(&self) -> bool {
+        self.common.waited
+    }
+
+    fn attempts(&mut self, now: Instant, attempts: &[Attempt], ended: &[Attempt]) {
+        self.bodies.show(now, attempts);
+        if self.cap != UnprobedCap::Margin {
+            return;
+        }
+        self.proven |= ended.iter().any(|attempt| self.proves(attempt, now));
+        self.history
+            .retain(|id, _| attempts.iter().any(|attempt| attempt.id == *id));
+        for attempt in attempts.iter().filter(|attempt| attempt.body.is_some()) {
+            let samples = self.history.entry(attempt.id).or_default();
+            if samples.back().is_none_or(|(at, _)| {
+                now.saturating_duration_since(*at) >= self.common.interval / 2
+            }) {
+                samples.push_back((now, attempt.bytes));
+                while samples.len() > 2
+                    && now.saturating_duration_since(samples[1].0) >= self.rate_over
+                {
+                    samples.pop_front();
+                }
+            }
+        }
+    }
+
+    fn tick(&mut self, now: Instant) -> bool {
+        let before = self.common.value;
+        for interval in self.common.ended(now) {
+            self.end(&interval);
+        }
+        self.common.value != before
+    }
+
+    fn halve(&mut self, now: Instant) -> bool {
+        let before = self.common.value;
+        self.tick(now);
+        if self.common.failed {
+            self.common.halved = Some(now);
+        } else {
+            // The limit was raised after a failure and failed again within
+            // the time: it stays below for that time.
+            if self.remembers
+                && before > 1
+                && self.raised > self.common.halved
+                && self
+                    .common
+                    .halved
+                    .is_some_and(|halved| now.saturating_duration_since(halved) < 2 * self.memory)
+            {
+                self.below = Some((now + self.memory, self.common.value.max(2)));
+                // Again after that time, it is remembered twice as long.
+                self.memory = (2 * self.memory).min(16 * MEMORY);
+            } else if self.raised > self.common.halved {
+                self.memory = MEMORY;
+            }
             self.common.halve(now);
         }
         self.common.value != before

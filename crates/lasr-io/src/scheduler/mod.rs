@@ -69,6 +69,8 @@
 #[cfg(test)]
 mod candidates;
 mod clock;
+#[cfg(test)]
+mod compare;
 mod core;
 mod limit;
 mod merge;
@@ -373,6 +375,28 @@ struct Shared {
     /// How often a worker was woken for something to do.
     #[cfg(test)]
     wakes: AtomicU64,
+    /// The attempts in flight, for the rules that the comparison of P1-5c
+    /// runs on this scheduler: kept only when it asks.
+    #[cfg(test)]
+    tracks: Mutex<Option<Tracks>>,
+}
+
+/// The attempts in flight, and those that ended since the rule was last
+/// shown any.
+#[cfg(test)]
+#[derive(Default)]
+struct Tracks {
+    in_flight: Vec<Arc<Track>>,
+    ended: Vec<Arc<Track>>,
+}
+
+/// An attempt in flight, as the comparison of P1-5c follows it.
+#[cfg(test)]
+struct Track {
+    id: u64,
+    started: Instant,
+    body: OnceLock<Instant>,
+    bytes: AtomicU64,
 }
 
 struct State {
@@ -474,6 +498,8 @@ impl Scheduler {
             looks: AtomicU64::new(0),
             #[cfg(test)]
             wakes: AtomicU64::new(0),
+            #[cfg(test)]
+            tracks: Mutex::new(None),
         });
         let listener: Weak<dyn Listener> = Arc::downgrade(&shared) as Weak<dyn Listener>;
         clock.listen(listener);
@@ -955,6 +981,44 @@ impl Shared {
     fn take_arrived(&self, state: &mut State) {
         let arrived = self.arrived.swap(0, Ordering::Relaxed);
         state.core.add_bytes(arrived);
+        #[cfg(test)]
+        self.show_attempts(state);
+    }
+
+    /// Shows the rule the attempts in flight, when they are followed.
+    #[cfg(test)]
+    fn show_attempts(&self, state: &mut State) {
+        let mut tracks = self.tracks.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(tracks) = tracks.as_mut() {
+            let shown = |tracks: &[Arc<Track>]| -> Vec<_> {
+                let shown = tracks.iter().map(|track| self::limit::Attempt {
+                    id: track.id,
+                    started: track.started,
+                    body: track.body.get().copied(),
+                    bytes: track.bytes.load(Ordering::Relaxed),
+                });
+                shown.collect()
+            };
+            let ended = shown(&std::mem::take(&mut tracks.ended));
+            let in_flight = shown(&tracks.in_flight);
+            state.core.attempts(self.clock.now(), &in_flight, &ended);
+        }
+    }
+
+    /// Follows the attempt that starts now, when attempts are followed.
+    #[cfg(test)]
+    fn track(&self) -> Option<Arc<Track>> {
+        static IDS: AtomicU64 = AtomicU64::new(0);
+        let mut tracks = self.tracks.lock().unwrap_or_else(PoisonError::into_inner);
+        let tracks = tracks.as_mut()?;
+        let track = Arc::new(Track {
+            id: IDS.fetch_add(1, Ordering::Relaxed),
+            started: self.clock.now(),
+            body: OnceLock::new(),
+            bytes: AtomicU64::new(0),
+        });
+        tracks.in_flight.push(Arc::clone(&track));
+        Some(track)
     }
 
     /// No worker could be started and none runs: the reads that wait fail.
@@ -1011,6 +1075,8 @@ impl Shared {
             host: job.host(),
             kind: job.kind(),
             received: &job.data.received,
+            #[cfg(test)]
+            track: self.track(),
         };
         let data = &job.data;
         // The client reads the body to its end inside this call, on this
@@ -1185,6 +1251,24 @@ struct Observing<'a> {
     host: &'a Arc<str>,
     kind: ReadKind,
     received: &'a AtomicU64,
+    #[cfg(test)]
+    track: Option<Arc<Track>>,
+}
+
+/// An attempt that ends is no longer followed.
+#[cfg(test)]
+impl Drop for Observing<'_> {
+    fn drop(&mut self) {
+        let mut tracks = self
+            .shared
+            .tracks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let (Some(tracks), Some(track)) = (tracks.as_mut(), &self.track) {
+            tracks.in_flight.retain(|other| other.id != track.id);
+            tracks.ended.push(Arc::clone(track));
+        }
+    }
 }
 
 impl Observer for Observing<'_> {
@@ -1195,6 +1279,17 @@ impl Observer for Observing<'_> {
     fn received(&self, bytes: u64) {
         self.received.fetch_add(bytes, Ordering::Relaxed);
         self.shared.arrived.fetch_add(bytes, Ordering::Relaxed);
+        #[cfg(test)]
+        if let Some(track) = &self.track {
+            track.bytes.fetch_add(bytes, Ordering::Relaxed);
+        }
+    }
+
+    #[cfg(test)]
+    fn answered(&self) {
+        if let Some(track) = &self.track {
+            let _ = track.body.set(self.shared.clock.now());
+        }
     }
 }
 

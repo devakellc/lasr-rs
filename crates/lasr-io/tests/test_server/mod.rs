@@ -221,11 +221,35 @@ struct State {
     unsent: BTreeMap<usize, u64>,
     /// The bytes each of them may send now.
     allowance: HashMap<usize, u64>,
+    /// How the server treats every GET ([`TestServer::shape`]).
+    shape: Shape,
+    /// When the next request may be served, one after the other.
+    next_slot: Option<Instant>,
+    /// The second counted now, by its start, and the GETs that came in it.
+    second: Option<(Instant, usize)>,
+    /// The GETs being answered.
+    answering: usize,
     /// Bytes of bodies sent, every answer together, counted before they
     /// are written.
     body_bytes: u64,
     /// What happened on each connection, in order.
     events: Vec<Event>,
+}
+
+/// How a server treats every GET, besides the faults of its script.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Shape {
+    /// How long the headers of each answer wait.
+    pub delay: Duration,
+    /// When not zero, the server answers one request after the other, in
+    /// the order they arrive, each taking this long before its delay.
+    pub each: Duration,
+    /// When given, a request that comes while this many are being answered
+    /// is answered 503 after its delay.
+    pub at_most: Option<usize>,
+    /// When given, a request beyond this many in one second is answered 503
+    /// after its delay.
+    pub per_second: Option<usize>,
 }
 
 impl TestServer {
@@ -312,6 +336,11 @@ impl TestServer {
     /// own path is spent.
     pub fn faults_any(&self, faults: impl IntoIterator<Item = Fault>) {
         self.shared.lock().any_faults.extend(faults);
+    }
+
+    /// From now on, treats every GET as `shape` says.
+    pub fn shape(&self, shape: Shape) {
+        self.shared.lock().shape = shape;
     }
 
     /// Every request received so far, in order of arrival.
@@ -521,6 +550,36 @@ impl Shared {
             connection,
             what,
         });
+    }
+
+    /// A GET arrived: waits as the shape of the server says. Returns whether
+    /// it is refused, too many being answered.
+    fn enter(&self) -> bool {
+        let (wait, refused) = {
+            let mut state = self.lock();
+            state.answering += 1;
+            let shape = state.shape;
+            let mut wait = shape.delay;
+            if !shape.each.is_zero() {
+                let now = Instant::now();
+                let slot = state.next_slot.map_or(now, |slot| slot.max(now));
+                state.next_slot = Some(slot + shape.each);
+                wait += slot + shape.each - now;
+            }
+            let now = Instant::now();
+            let second = match state.second {
+                Some((from, count)) if now - from < Duration::from_secs(1) => (from, count + 1),
+                _ => (now, 1),
+            };
+            state.second = Some(second);
+            let refused = shape.at_most.is_some_and(|most| state.answering > most)
+                || shape.per_second.is_some_and(|most| second.1 > most);
+            (wait, refused)
+        };
+        if !wait.is_zero() {
+            thread::sleep(wait);
+        }
+        refused
     }
 
     fn object(&self, path: &str) -> Option<Arc<Vec<u8>>> {
@@ -779,7 +838,15 @@ fn serve(
             return;
         }
         let keep_open = if method == "GET" {
-            answer(shared, index, &mut stream, wire, &path, &headers, fault)
+            let refused = shared.enter();
+            let fault = if refused {
+                Some(Fault::Status(503))
+            } else {
+                fault
+            };
+            let kept = answer(shared, index, &mut stream, wire, &path, &headers, fault);
+            shared.lock().answering -= 1;
+            kept
         } else {
             write_head(&mut stream, 405, &[], Some(0)).is_ok()
         };

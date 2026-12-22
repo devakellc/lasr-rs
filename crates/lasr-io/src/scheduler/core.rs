@@ -356,10 +356,16 @@ impl<J> Core<J> {
         }
     }
 
-    /// Tells the rule when the oldest body in flight started.
+    /// Shows the rule the attempts in flight at `now`, and those that ended
+    /// since it was last shown any, before it is ticked.
     #[cfg(test)]
-    pub(crate) fn oldest_body(&mut self, start: Option<Instant>) {
-        self.limit.oldest_body(start);
+    pub(crate) fn attempts(
+        &mut self,
+        now: Instant,
+        attempts: &[super::limit::Attempt],
+        ended: &[super::limit::Attempt],
+    ) {
+        self.limit.attempts(now, attempts, ended);
     }
 
     /// The ends of the waits of the retries, in order.

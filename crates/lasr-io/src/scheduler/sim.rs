@@ -219,8 +219,19 @@ fn simulate(
                 throttled,
             });
         }
-        let oldest = in_flight.iter().map(|attempt| attempt.body_from).min();
-        core.oldest_body(oldest.filter(|from| *from <= step).map(at));
+        // Of the rules compared here only F looks at them, and at the start
+        // of the bodies alone.
+        let bodies: Vec<_> = in_flight
+            .iter()
+            .filter(|attempt| attempt.body_from <= step)
+            .map(|attempt| super::limit::Attempt {
+                id: 0,
+                started: at(attempt.body_from),
+                body: Some(at(attempt.body_from)),
+                bytes: 0,
+            })
+            .collect();
+        core.attempts(now, &bodies, &[]);
         let then = at(step + 1);
         let flowing = in_flight
             .iter()

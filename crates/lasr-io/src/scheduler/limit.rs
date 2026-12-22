@@ -49,10 +49,24 @@ pub(crate) trait Rule: Send + std::fmt::Debug {
     /// A throttling answer, a timeout or a lost connection at `now`. Returns
     /// whether the limit changed.
     fn halve(&mut self, now: Instant) -> bool;
-    /// The start of the body that has flowed the longest of those in
-    /// flight, which candidate F alone looks at.
+    /// The attempts in flight at `now`, and those that ended since they were
+    /// last given, before each tick, which
+    /// candidates of the comparison of P1-5c look at (OQ-38) and the rule of
+    /// the product does not.
     #[cfg(test)]
-    fn oldest_body(&mut self, _: Option<Instant>) {}
+    fn attempts(&mut self, _now: Instant, _attempts: &[Attempt], _ended: &[Attempt]) {}
+}
+
+/// An attempt, as the comparison of P1-5c shows it to a rule.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Attempt {
+    pub(crate) id: u64,
+    pub(crate) started: Instant,
+    /// When the headers of its answer had arrived.
+    pub(crate) body: Option<Instant>,
+    /// The bytes of its body received so far.
+    pub(crate) bytes: u64,
 }
 
 /// The limit of requests in flight of IO-6 and what moves it.
