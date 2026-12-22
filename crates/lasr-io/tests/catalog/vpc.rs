@@ -71,7 +71,7 @@ fn the_edge_tiles_as_a_vpc_and_as_files() {
         (1e3, 2e3, 1.2e3, 2.1e3)
     );
     assert_eq!(golden[0]["summary"]["area"], 2e4);
-    assert_eq!(vpc.sources()[0].is_crs_known(), false);
+    assert!(!vpc.sources()[0].is_crs_known());
     assert_eq!(vpc.sources()[0].is_indexed(), None);
     // Filled, the VPC's bounds stand: the files declare others.
     vpc.fill_all(&sources()).unwrap();

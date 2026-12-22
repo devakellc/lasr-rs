@@ -8,7 +8,7 @@ use std::time::Instant;
 use lasr_io::catalog::vpc::{self, Vpc};
 use lasr_io::{Location, MAX_WARNINGS_PER_KIND, WarningKind};
 
-use super::{Scratch, build, fixture, refused};
+use super::{Scratch, build, fixture};
 
 /// Parses, and resolves what a catalog resolves: nothing of it panics, and
 /// what is kept is bounded by the text.
@@ -201,6 +201,7 @@ fn a_crs_in_every_feature() {
 #[cfg(unix)]
 #[test]
 fn devices_and_pipes_are_not_waited_for() {
+    use super::refused;
     let dir = Scratch::new();
     let text = collection(&feature("/dev/zero", "")).replace("\"pc:count\":1,", "");
     let message = refused(&[dir.write("a.vpc", text)]);
