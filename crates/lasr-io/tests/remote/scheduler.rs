@@ -448,10 +448,12 @@ fn local_files_count_nothing() {
 }
 
 /// On the system clock, the end of an interval is an event of its own: a
-/// limit that grows starts the requests that wait at once, with no other
-/// event (IO-6). Here the bytes of one grant grow the limit at the end of
-/// the interval of 100 ms that holds them, and more requests reach the
-/// server without anything else happening.
+/// limit that is raised starts the requests that wait at once, with no other
+/// event (IO-6). Here eight requests wait at a server that sends nothing, so
+/// that no request ends and no byte arrives; at the end of the interval of
+/// 100 ms the limit is raised on trial and four more reach the server. The
+/// raise brings nothing and is taken back, and no other request ever starts.
+/// Without a minimum rate, which would cap the limit at 1 here.
 #[test]
 fn the_limit_grows_at_the_end_of_an_interval_without_another_event() {
     let server = TestServer::start();
@@ -459,6 +461,7 @@ fn the_limit_grows_at_the_end_of_an_interval_without_another_event() {
     // Nothing else may happen: no read times out while the test waits.
     let mut settings = quick();
     settings.scheduler.interval = Duration::from_millis(100);
+    settings.min_body_rate = 0;
     settings.read_timeout = Duration::from_secs(3600);
     settings.headers_timeout = Duration::from_secs(3600);
     let sources = sources(settings);
@@ -470,21 +473,12 @@ fn the_limit_grows_at_the_end_of_an_interval_without_another_event() {
         })
         .collect();
     let batch = Batch::new(reads);
-    let waiting = |count: usize| {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while server.waiting() != count {
-            assert!(Instant::now() < deadline, "{} waiting", server.waiting());
-            thread::sleep(Duration::from_millis(1));
-        }
-    };
-    waiting(8);
-    server.grant(10, None);
     let deadline = Instant::now() + Duration::from_secs(60);
-    // 12, or 18 if the bytes fell in two intervals that each grew.
     while server.waiting() < 12 {
         assert!(Instant::now() < deadline, "the limit did not grow");
         thread::sleep(Duration::from_millis(1));
     }
+    assert_eq!(server.seen().len(), 12);
 
     // Let every body go, so that the batch ends.
     let reader = thread::spawn(move || batch.count());
