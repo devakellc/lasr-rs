@@ -16,8 +16,9 @@
 //!   CRS (DM-36) of the input.
 //!
 //! A case tagged V20 reads LAS 1.5 files, which lasR reads and the reader
-//! refuses with the message of IO-22. The cases of the LAZ files whose
-//! counts disagree wait for the LAZ reader of work package P1-3.
+//! refuses with the message of IO-22. The LAZ files whose counts disagree
+//! read the count that their chunk table allows (IO-24), which is lasR's for
+//! one of them and not for the other (V27).
 
 use lasr_core::attribute::canonical;
 use lasr_core::cloud::PointCloud;
@@ -246,7 +247,7 @@ fn compare_summary(case: &Case, inputs: &[Input], problems: &mut Vec<String>) {
 
 /// The canonical attributes of DM-2: what is not one of them in a schema
 /// read from a LAS file comes from its extra bytes.
-fn is_canonical(name: &str) -> bool {
+pub(super) fn is_canonical(name: &str) -> bool {
     use canonical::*;
     [X, Y, Z].contains(&name)
         || [
@@ -271,7 +272,7 @@ fn is_canonical(name: &str) -> bool {
 /// The extra bytes of each record, rebuilt from the columns of the
 /// extra-bytes attributes in schema order: typed values little-endian,
 /// opaque bytes as read.
-fn extra_bytes(cloud: &PointCloud) -> Vec<Vec<u8>> {
+pub(super) fn extra_bytes(cloud: &PointCloud) -> Vec<Vec<u8>> {
     let mut records = vec![Vec::new(); cloud.len()];
     for (i, attribute) in cloud.schema().attributes().iter().enumerate() {
         if is_canonical(attribute.name()) {
@@ -437,7 +438,6 @@ fn corpus_cases_at_the_level_of_the_reader() {
     let mut outputs = 0;
     let ids = cases();
     assert!(ids.len() >= 36, "{} cases", ids.len());
-    let mut waiting = Vec::new();
     for id in &ids {
         let case = manifest.case(id);
         let names = inputs(id);
@@ -453,11 +453,6 @@ fn corpus_cases_at_the_level_of_the_reader() {
                     problems.push(format!("{id}: {name}: {e}"));
                 }
             }
-            continue;
-        }
-        // The points of a LAZ file are read by work package P1-3.
-        if names.iter().any(|n| n.ends_with(".laz")) {
-            waiting.push(id.as_str());
             continue;
         }
         // The reader is compared where no stage filters the points.
@@ -498,11 +493,10 @@ fn corpus_cases_at_the_level_of_the_reader() {
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
     assert!(outputs >= 40, "{outputs} point clouds compared");
-    assert_eq!(
-        waiting,
-        [
-            "defect_counts_legacy_larger_laz",
-            "defect_counts_legacy_smaller_laz"
-        ]
-    );
+    for id in [
+        "defect_counts_legacy_larger_laz",
+        "defect_counts_legacy_smaller_laz",
+    ] {
+        assert!(ids.iter().any(|i| i == id), "{id}");
+    }
 }

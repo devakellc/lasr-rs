@@ -1,0 +1,250 @@
+{
+  "source": "synthetic/pdrf6/ept/ept-data/2-2-1-0.laz",
+  "size": 7974,
+  "sha256": "2723563243ffd0f0ec4688a0d0ed2d544a9d5817f0e606ec0aa483a189bafa22",
+  "header": {
+    "version": "1.4",
+    "file_source_id": 0,
+    "global_encoding": 17,
+    "guid": "7273616c722d00736669787475726573",
+    "system_identifier": "lasr-rs synthetic fixtures",
+    "generating_software": "lasr-rs tools/fixtures",
+    "creation_day": 345,
+    "creation_year": 2026,
+    "header_size": 375,
+    "offset_to_point_data": 1809,
+    "number_of_vlrs": 3,
+    "point_format_byte": 134,
+    "point_format": 6,
+    "compressed": true,
+    "point_record_length": 30,
+    "legacy_point_count": 0,
+    "legacy_points_by_return": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "scale": [
+      0.01,
+      0.01,
+      0.01
+    ],
+    "offset": [
+      500000.0,
+      4400000.0,
+      0.0
+    ],
+    "bounds": [
+      500032.01,
+      4400016.02,
+      200.81,
+      500047.99,
+      4400031.99,
+      201.61
+    ],
+    "start_of_waveform_data": 0,
+    "start_of_first_evlr": 0,
+    "number_of_evlrs": 0,
+    "point_count": 548,
+    "points_by_return": [
+      548,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "records": [
+    {
+      "kind": "vlr",
+      "user_id": "LASF_Projection",
+      "record_id": 2112,
+      "description": "OGC Transformation Record",
+      "length": 616,
+      "sha256": "e41b7a1b7554e8bbc1363946888333cc301b3f54eb174f1a4bcfb64f3c7aac68"
+    },
+    {
+      "kind": "vlr",
+      "user_id": "liblas",
+      "record_id": 2112,
+      "description": "OGR variant of OpenGIS WKT SRS",
+      "length": 616,
+      "sha256": "e41b7a1b7554e8bbc1363946888333cc301b3f54eb174f1a4bcfb64f3c7aac68"
+    },
+    {
+      "kind": "vlr",
+      "user_id": "laszip encoded",
+      "record_id": 22204,
+      "description": "http://laszip.org",
+      "length": 40,
+      "sha256": "2a8c238bb0a61a74ef58f6a3ced62219ac40d078b503e9cdf4908e764b7744f5"
+    }
+  ],
+  "points": {
+    "count": 548,
+    "extra_bytes_per_record": 0,
+    "bounds": [
+      500032.01,
+      4400016.02,
+      200.81,
+      500047.99,
+      4400031.99,
+      201.61
+    ],
+    "attributes": {
+      "Classification": {
+        "sum": 1096,
+        "min": 2,
+        "max": 2,
+        "sha256": "d5b218e321e2cedc8a562e3b9e9503f372bccbd98ce2f5e4951b16b1c4f6647d",
+        "sha256_sorted": "d5b218e321e2cedc8a562e3b9e9503f372bccbd98ce2f5e4951b16b1c4f6647d"
+      },
+      "EdgeOfFlightline": {
+        "sum": 13,
+        "min": 0,
+        "max": 1,
+        "sha256": "bc68457721869705f6e97644efdd9a75c557174224e0479d6e32a21c0e0070d8",
+        "sha256_sorted": "827371a6ab7f98e73d00881869105422ba1c2d1f9c1de5f3ad7ed50ca4a81dc7"
+      },
+      "Intensity": {
+        "sum": 301627,
+        "min": 200,
+        "max": 900,
+        "sha256": "037aafc6476ab6122540798949b086e49f35e48ee42a5a43264bc942a18360b9",
+        "sha256_sorted": "66393271329022b5bf589603639d83805eb74986266340268e1a03b2f7667f0c"
+      },
+      "Keypoint": {
+        "sum": 13,
+        "min": 0,
+        "max": 1,
+        "sha256": "591b959a711df39e9dcf1113d0b3331e0b27a834ee3f3538a832534d3e6566f4",
+        "sha256_sorted": "827371a6ab7f98e73d00881869105422ba1c2d1f9c1de5f3ad7ed50ca4a81dc7"
+      },
+      "NumberOfReturns": {
+        "sum": 548,
+        "min": 1,
+        "max": 1,
+        "sha256": "2ae6e9fd8024991e6dbaeadfdd191272170ea7950ca1dcf1cc8b6b42860f2986",
+        "sha256_sorted": "2ae6e9fd8024991e6dbaeadfdd191272170ea7950ca1dcf1cc8b6b42860f2986"
+      },
+      "Overlap": {
+        "sum": 55,
+        "min": 0,
+        "max": 1,
+        "sha256": "043f1e86b5934ba2063c8d2ac8e1e7cf49b483b581280037413dccae03984329",
+        "sha256_sorted": "f0dfce286ae5381016845ea8a3426481aaca933f14f0e7543d72c7e90555e1d4"
+      },
+      "PointSourceID": {
+        "sum": 3836,
+        "min": 7,
+        "max": 7,
+        "sha256": "b01cd3b8c4cf6ecabe7d1f8213af10d18a6efb7d166b1cae557a92672d4a341a",
+        "sha256_sorted": "b01cd3b8c4cf6ecabe7d1f8213af10d18a6efb7d166b1cae557a92672d4a341a"
+      },
+      "ReturnNumber": {
+        "sum": 548,
+        "min": 1,
+        "max": 1,
+        "sha256": "2ae6e9fd8024991e6dbaeadfdd191272170ea7950ca1dcf1cc8b6b42860f2986",
+        "sha256_sorted": "2ae6e9fd8024991e6dbaeadfdd191272170ea7950ca1dcf1cc8b6b42860f2986"
+      },
+      "ScanAngle": {
+        "sum": 27940,
+        "min": -2997,
+        "max": 2997,
+        "sha256": "1bd3c6cf03f4c09e30701533e7daf25b7fc8202c8dc31db461b2af117c669f5a",
+        "sha256_sorted": "243b90fc598fad94d386e9bd33fc096792ba8f1f03a80b6fc65f4b203608561e"
+      },
+      "ScanDirectionFlag": {
+        "sum": 243,
+        "min": 0,
+        "max": 1,
+        "sha256": "ffe08eca5f825722f57304701a399075ba25d96198197cbfba6bc1b371ad15b6",
+        "sha256_sorted": "6d81bafba37cc636a1bd27958e0436b2b7e03b882a2cd0d064fa4727006fd0a2"
+      },
+      "ScannerChannel": {
+        "sum": 291,
+        "min": 0,
+        "max": 1,
+        "sha256": "b58cb47cc06de2829b45c9bb470cde5a4a71a98c78a36ce64eafe52b85f820cf",
+        "sha256_sorted": "3d943c5e0d37d75df08b8422839584b7440b6aee3fbded498ad37d6693ac0fd6"
+      },
+      "Synthetic": {
+        "sum": 16,
+        "min": 0,
+        "max": 1,
+        "sha256": "c9da73e3f092857da792223a9abacff22e3bbaa50c4782679755968ded94a80f",
+        "sha256_sorted": "c1996e69bf71abe08a4dda4e0494542d1d8caa33496528a78cdeb9e5f890b9a7"
+      },
+      "UserData": {
+        "sum": 69149,
+        "min": 0,
+        "max": 255,
+        "sha256": "07ddb366d97c90f2eaddfe4e1aa5f9254b6d229e1c2ae39c4c5381c5f0b1008b",
+        "sha256_sorted": "6c6388ec52d98bdd253c4cef744963e1f246249d8f0da9b3be61d13b66e31d60"
+      },
+      "Withheld": {
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "sha256": "5913f2321b0b2f2caccd56941518a30f46d1063e534cc2788f0402ccb01ecffc",
+        "sha256_sorted": "5913f2321b0b2f2caccd56941518a30f46d1063e534cc2788f0402ccb01ecffc"
+      },
+      "X": {
+        "sum": 2206601,
+        "min": 3201,
+        "max": 4799,
+        "sha256": "17078b12cf498c19abecb1479e9eb6f1fb316244d9e6e85f9e2dbb8a76b5c2f3",
+        "sha256_sorted": "325d2410310c2714207d6bc5f88aa7f4ef5cf03e6c91c770a54104453dc8b6b8"
+      },
+      "Y": {
+        "sum": 1321814,
+        "min": 1602,
+        "max": 3199,
+        "sha256": "cc63c6c374505b31b0cf3fac97e72dcdc5f98414889995435dc636a3f5441a36",
+        "sha256_sorted": "b0fe3844d8f01121e4f972c9f20b1028cbef0c9afa83cd8f8cc1c776df1eb197"
+      },
+      "Z": {
+        "sum": 11026110,
+        "min": 20081,
+        "max": 20161,
+        "sha256": "cf664cc550751ce8cfa02aaf09f35782eff1aefb9062684cd6ed042b31e40e77",
+        "sha256_sorted": "0014d69bda3c26dca5c9164ae9a9ac311f8870693bb8659ab36782eb790e5268"
+      },
+      "gpstime": {
+        "sum": 164400000006.85495,
+        "min": 300000000.00041,
+        "max": 300000000.02329,
+        "sha256": "60d797cbaf4118e0ee5eca7b7de10f6380e4e37450fc508f2a8bf8359fea21b5",
+        "sha256_sorted": "60d797cbaf4118e0ee5eca7b7de10f6380e4e37450fc508f2a8bf8359fea21b5"
+      }
+    },
+    "records_sha256": "322e700681bfe0f31a8411087a5fb5bde4e72fd44d35ccbf1dbb9dafc094c170",
+    "records_sha256_sorted": "d672344bad0cb5b7c800dd6b427dc112fc43b71241b10b2c70ac9663bc7ce4af"
+  },
+  "laszip": {
+    "compressor": 3,
+    "coder": 0,
+    "chunk_size": 50000,
+    "items": [
+      [
+        10,
+        30,
+        3
+      ]
+    ],
+    "chunks": 1
+  }
+}

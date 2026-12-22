@@ -93,6 +93,14 @@ jobs:
       - run: tools/reference/run.sh grid --check
       # The LAS fixtures as PDAL reads them (IO-22 to IO-24, DM-2 to DM-4).
       - run: tools/reference/run.sh inputs --check
+      # LAZ files made by laszip and PDAL, and what laszip decompresses from
+      # every LAZ file of the tests (IO-28 to IO-30).
+      - run: tools/reference/run.sh laz --check
+      # The tests that need lasR's large fixtures, fetched above, and not
+      # those that need the network.
+      - run: cargo test --workspace -- --ignored large_fixtures
+        env:
+          LASR_RS_DATA: ${{ github.workspace }}/data
       - name: Keep the runs and the regenerated golden files
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -119,8 +127,8 @@ jobs:
   #   counted by the allocator of the fuzz package;
   # - an input that runs 10 s, and a leak;
   # - libFuzzer's absolute limits, whatever the size of the input, which is at
-  #   most 256 KiB: one allocation above 256 MB (-malloc_limit_mb), or more
-  #   than 2 GB of memory in use (-rss_limit_mb).
+  #   most 256 KiB (512 for laz_read): one allocation above 256 MB
+  #   (-malloc_limit_mb), or more than 2 GB of memory in use (-rss_limit_mb).
   # The input that caused it is kept as the artifact fuzz-<target>;
   # fuzz/README.md says how to run it again. The inputs that a run found are
   # kept as fuzz-corpus-<target>, whether it failed or not; the next run does

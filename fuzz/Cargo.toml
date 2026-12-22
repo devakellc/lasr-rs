@@ -11,6 +11,7 @@
 bin = [
     { name = "las_open", path = "fuzz_targets/las_open.rs", test = false, doc = false, bench = false },
     { name = "las_read", path = "fuzz_targets/las_read.rs", test = false, doc = false, bench = false },
+    { name = "laz_read", path = "fuzz_targets/laz_read.rs", test = false, doc = false, bench = false },
 ]
 
 [package]
@@ -38,3 +39,8 @@ lasr-io = { path = "../crates/lasr-io", default-features = false }
 
 [lints.rust]
 missing_docs = "warn"
+
+# As in the root Cargo.toml: unoptimised, laz decodes layered chunks some
+# hundred times slower, and the tests here decode every LAZ fixture.
+[profile.dev.package.laz]
+opt-level = 3

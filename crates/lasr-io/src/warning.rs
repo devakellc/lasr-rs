@@ -152,6 +152,44 @@ pub enum WarningKind {
         /// The length the records are read at.
         used: u16,
     },
+    /// A LAZ file whose points are read as one sequential unit, one chunk
+    /// after the other, as LASzip reads it: its chunk table cannot be used,
+    /// or it was compressed without chunks (IO-29).
+    LazSequential {
+        /// Why.
+        reason: String,
+    },
+    /// The chunks of a LAZ file hold more points than its header counts: the
+    /// count is used, as lasR and PDAL do (IO-24).
+    ChunksBeyondCount {
+        /// The count of the header.
+        count: u64,
+        /// The chunks the chunk table lists.
+        chunks: u64,
+        /// The points they hold at least: all but the last chunk of a file of
+        /// fixed-size chunks hold the chunk size, and the last at least one.
+        held: u64,
+    },
+    /// The header of a LAZ file counts no point, its chunk table cannot be
+    /// used or it has none, and its point data hold bytes enough for one:
+    /// what a compressor that was interrupted leaves. No point is read
+    /// (IO-24).
+    PointDataUncounted {
+        /// The bytes after the start of the chunks.
+        bytes: u64,
+        /// Why the chunks are not known.
+        reason: String,
+    },
+    /// The coordinates of a source are read into a scale and offset that
+    /// they do not fit exactly: each is rounded to the nearest stored
+    /// integer, halves away from zero (DM-14).
+    CoordinatesRounded {
+        /// The scale and offset of the source, per axis, as the bits of
+        /// `f64`s.
+        from: [[u64; 2]; 3],
+        /// The scale and offset they are read into, the same way.
+        to: [[u64; 2]; 3],
+    },
     /// More warnings of one kind than [`MAX_WARNINGS_PER_KIND`] at once: how
     /// many more of that kind were not kept.
     Omitted {
@@ -178,6 +216,10 @@ impl WarningKind {
             Self::ExtraBytesScaling { .. } => "ExtraBytesScaling",
             Self::ShortHeader { .. } => "ShortHeader",
             Self::RecordLengthShort { .. } => "RecordLengthShort",
+            Self::LazSequential { .. } => "LazSequential",
+            Self::ChunksBeyondCount { .. } => "ChunksBeyondCount",
+            Self::PointDataUncounted { .. } => "PointDataUncounted",
+            Self::CoordinatesRounded { .. } => "CoordinatesRounded",
             Self::Omitted { .. } => "Omitted",
         }
     }
@@ -336,6 +378,35 @@ impl fmt::Display for Warning {
                  the point data, the point count times {used}, which shorter records followed by \
                  stray bytes would have too"
             ),
+            WarningKind::LazSequential { reason } => write!(
+                f,
+                "{reason}; its points are read as one sequential unit, one chunk after the other"
+            ),
+            WarningKind::ChunksBeyondCount {
+                count,
+                chunks,
+                held,
+            } => write!(
+                f,
+                "the {chunks} chunks of its chunk table hold at least {held} points, more than \
+                 the {count} its header counts; {count} are read"
+            ),
+            WarningKind::PointDataUncounted { bytes, reason } => write!(
+                f,
+                "its header counts no point, and its point data hold {bytes} bytes; no point is \
+                 read ({reason})"
+            ),
+            WarningKind::CoordinatesRounded { from, to } => {
+                write!(f, "its coordinates are read into another scale and offset")?;
+                for (axis, (from, to)) in ["X", "Y", "Z"].iter().zip(from.iter().zip(to)) {
+                    let [fs, fo, ts, to] = [from[0], from[1], to[0], to[1]].map(f64::from_bits);
+                    write!(
+                        f,
+                        "; {axis} of scale {fs} and offset {fo} into {ts} and {to}"
+                    )?;
+                }
+                write!(f, "; each is rounded to the nearest, halves away from zero")
+            }
             WarningKind::Omitted { kind, count } => {
                 write!(f, "{count} more warnings of the kind {kind} are not given")
             }
