@@ -2150,18 +2150,18 @@ v0.23 did not change how lasR reads EPT tiles.
 - **QR-8.** Parsers of external data (LAS headers and records, chunk tables,
   LAX, COPC hierarchy, EPT JSON, VPC, TIFF, pipeline JSON, filter and metric
   strings) are fuzzed. A crash or a hang found by fuzzing is a bug of the
-  highest priority, and so is an allocation out of proportion to the input.
-  A parser gets its fuzz target in `fuzz/` with the work package that adds
-  it; the LAS reader has the first two. The nightly job runs them with
-  libFuzzer; the body of a target is a function that uses only the public
-  interface of its crate and that the tests of that crate also run on
-  stable, over mutations of the fixtures.
+  highest priority, and so is an allocation out of proportion to the input. A
+  parser gets its fuzz target in `fuzz/` with the work package that adds it;
+  the LAS reader has the first two, the LAZ reader the third. The nightly job
+  runs them with libFuzzer; the body of a target is a function that uses only
+  the public interface of its crate and that the tests of that crate also run
+  on stable, over mutations of the fixtures.
   The targets check the memory of each call of the product (D45): the sum of
   the sizes of the blocks allocated by Rust code and not yet freed, at its
   highest during the call, less what it was when the call started, a block
   that is resized counting twice while it is. The input itself, held before
-  the call, is not in it. For an input of `n` bytes a call of the LAS reader
-  may hold 64 KiB plus
+  the call, is not in it. For an input of `n` bytes a call of the LAS reader,
+  and one that opens a LAZ file, may hold 64 KiB plus
 
   - 16 `n` to open a file, list its extended records, give the header fields
     for a writer or the warnings, prepare a selection, or print any of these
@@ -2169,9 +2169,26 @@ v0.23 did not change how lasR reads EPT tiles.
   - 12 `n` to read points;
   - 100 `n` to read the CRS.
 
-  An input is at most 256 KiB long, four times what the reader asks for at
-  once. A target of another parser sets the bounds of its calls in the same
-  way, from the inputs that cost the most.
+  The input says little of what a LAZ file decodes to: a valid one holds hundreds
+  of points a byte (D43). A caller bounds what it asks for, by batches (EN-27),
+  and so does the target: at most 1,000 points a read, and 10 that start at
+  most 70,000 deep in their unit, past 65,536, the points that a block sized
+  from a count alone once held. What a read may hold is bounded by what it asks
+  for, by the input, and by the models of the decoder, which D48 caps. Listing
+  the units of a LAZ file may hold 128 KiB plus 16 `n`; reading or decoding `p`
+  points of a file of records of `r` bytes, `e` of them extra, 6 MiB plus
+
+  - 12 `n`, as for an uncompressed file;
+  - `p` × (2 `r` + 160): the records, and the columns made of them with the
+    attributes that read as 0 (D39);
+  - 2,600 for each of the first 4,096 extra bytes, four times that for
+    formats 6 to 10, once for each scanner channel.
+
+  An input is at most 256 KiB long, four times what the reader asks for at once,
+  and 512 KiB for the LAZ reader: a chunk table longer than the 64 KiB it asks
+  for at once belongs to a file of more than 400 KB. A target of another parser
+  sets the bounds of its calls in the same way, from the inputs that cost the
+  most.
 - **QR-9.** Supported platforms: Linux x86-64 and arm64, macOS arm64, Windows
   x86-64. Continuous integration builds and tests the first, third and fourth
   from phase 0, and checks that the second compiles without the `remote`
@@ -2954,3 +2971,18 @@ The second pass of that review (2026-12-22) and the owner's answers changed:
 - IO-29 refuses LAZ files whose points carry more than 4,096 extra bytes,
   which lasR reads, and gives what a decompressor holds, for each thread
   (D48, V77).
+
+The fuzz target of the LAZ reader (2026-12-22) changed:
+
+- QR-8 gives the bounds of memory of the LAZ reader. The most measured, on the
+  seeds, on the LAZ files of the tests and on the inputs that the first runs
+  kept: 7.0 `n` above the 64 KiB of the models of the chunk table to list the
+  units (8,193 chunks of one point, one more than a size at which the list
+  grows), against 16 allowed; 3.2 MB to read, less the records, their columns
+  and the models of extra bytes, for a chunk of format 10 that meets four
+  scanner channels, against 6 MiB, which leaves room for a block of 1 MiB of
+  records that are not kept and for a first step of 1 MiB for a layer whose
+  size lies; 2.4 KB for each extra byte and channel, against 2,600 bytes.
+- The target found that a LASzip record of 34 bytes that counts 65,535 items
+  made `laz` ask for 512 KB before it read one: the count is checked against
+  the length of the record first.
