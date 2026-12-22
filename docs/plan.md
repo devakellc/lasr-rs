@@ -212,7 +212,7 @@ counts that match lasR and PDAL. `lasr info` works.
 | P1-8 | EPT reader | IO-37 to IO-42 | `ept-test-multi` gives its 73,403 points: lasR's `summarise` counts 73,396, leaving the 7 points outside `boundsConforming` as buffer points, and its `write_las` writes 73,403 (V28, `summarise_ept`, `write_las_ept_whole`). On the synthetic EPT, depth 1 reads the nodes of pages reached through −1: 155 points, where lasR reads 102 (V33, `reader_ept_depth`). The conforming fixture equals its LAS twin and PDAL's count. Schema, point format, scale and offset come from the probe tile, chosen as IO-38 says (D21, V60); the CRS follows DM-35 (`srs.wkt` of the synthetic EPT). On a copy of the synthetic EPT (`tests/data/synthetic/pdrf6/ept`, whose root page points to `1-1-0-0` with −1), read locally and through the local test server: a missing tile and a missing page `1-1-0-0` fail the run, and with the option to allow missing units they are skipped and listed in the report, the tile with its point count and the page with its key and a null count; a missing root page fails the run, with the option or without it (IO-17). A query string on the `ept.json` URL reaches every request. Fuzz targets for `ept.json` and hierarchy files exist |
 | P1-9 | Catalog: files, directories, EPT, VPC reading, parallel headers, order, checks | IO-43 to IO-47, DM-39 | The `bcts` folder and `bcts.vpc` give the same bounds and counts, the same index flags where both sides have them (`bcts.vpc` has no `index:indexed`), and the same CRS codes: 3005 and the vertical 5713 (lasR reports EPSG 3005 alone for the files, V22, and the VPC's compound WKT with code 0: `summarise_bcts`, `summarise_bcts_vpc`, `summarise_bcts_directory`). Order follows IO-43. A file with zero points is left out with a warning. A thousand simulated remote files whose records fit in 64 KiB are catalogued with one request each, within the concurrency limit. A fuzz target for VPC exists. Delivered in two pull requests. The first half, sources of the local file system (`lasr_io::catalog`), meets: `bcts.vpc` against `summarise_bcts_vpc` (count, area of the boxes, WKT, codes 3005 and 5713), in a test that opens no tile; the `bcts` files, directory and VPC against each other and the golden files (bounds equal in X and Y, counts, index LAX once the VPC's files are opened, codes 3005 and 5713), in a test ignored by default that needs the data directory; the order of IO-43; mixed inputs, zero points, unreadable sources and one file reached twice (D70 to D73); the warnings of DM-39 and of a VPC that its files contradict; the VPC parser, a function of bytes, with its fuzz target `vpc_parse`, and tests on files cut at every byte, 60,000 mutations and texts made to cost memory. The second half meets the rest: headers read in parallel through the I/O scheduler, the thousand simulated remote files, remote inputs and EPT. The headers of remote files (IO-45) wait for P1-5c: many small reads are what the rule of the limit is slowest at (OQ-38) |
 | P1-10 | LAX reader | IO-48 | For the `bcts` and benchmark tiles the intervals selected for a set of boxes equal those LASlib selects, computed in the image; a bounded read decodes only those intervals. A fuzz target exists. Delivered in two halves. The first, the reader (`lasr_io::las::LaxIndex`), meets: for 793 regions of 13 files, the four `bcts` tiles and the four benchmark tiles among them, boxes, buffer strips and circles grown as lasR grows them, the intervals equal those LASlib selects, in its order (`tests/golden/lax`, a new step of the reference tooling, `run.sh lax`, in the nightly job without the benchmark tiles); lasR writes the indexes of the benchmark tiles in that step, and they are committed (352 KB), so that the comparison is a tier 1 test. The read of an uncompressed file through an index (`LasFile::lax_index`, `LaxIndex::candidates`, `LasFile::read_candidates`) reads the bytes of the selected records and no other, and gives the points of the whole file filtered by position, on 6,000 regions of 150 files made at random, on `Example.las`, on a file whose header box is stale and, in the data directory, on `Megaplot.las`, `MixedConifer.las` and `Topography.las`, with the counts LASlib gives. An index that is damaged or does not fit its file is not used, with a warning (D55, V86). Truncations at every offset, fields that lie and 20,000 mutations are tests, and one bounds the address space that an index makes its reader reserve. The fuzz target `lax` parses, checks and asks an index, with budgets of memory of its own (QR-8). A LAZ file reads through its index too, a chunk decoded again for each interval it holds. The second half groups the intervals by the units of P1-3 |
-| P1-11 | `lasr info`, `lasr version` and a reader-level benchmark harness | CL-3, CL-4, QR-1, QR-2 | `lasr info --json` gives the fields of CL-4 for every fixture; its golden files are this project's own, reviewed when committed, and their counts, bounds, scales and offsets agree with `pdal info` in the image. `lasr version` prints what CL-3 says. QR-1 and QR-2 are measured with the harness and recorded |
+| P1-11 | `lasr info`, `lasr version` and a reader-level benchmark harness | CL-3, CL-4, QR-1, QR-2 | `lasr info --json` gives the fields of CL-4 for every fixture; its golden files are this project's own, reviewed when committed, and their counts, bounds, scales and offsets agree with `pdal info` in the image. `lasr version` prints what CL-3 says. QR-1 and QR-2 are measured with the harness and recorded. Delivered in two pull requests. The first half (branch `p1-11a-info`) meets: `lasr version`, whose commit is that of the golden files (`version_names_the_program_and_the_reference`); `lasr info`, with and without `--json`, for LAS, LAZ and COPC files, directories and VPC files, with the exit statuses of CL-1 and the streams of CL-2 (D101, D102), each file opened once; a golden file for each of the 86 fixtures of `tests/data` that can be opened, for two directories, and for the nine sources of the data directory (`tests/golden/info`), and a test that names the seven that are refused, each with the reason and a part of its message, and fails on a file of `tests/data` that is in no list (`every_fixture_has_a_golden_file_or_a_reason`); `run.sh info`, in the nightly job, in which the kind, version, point format, count, bounds, scales, offsets, records, EPSG codes and unit name of the files of these golden files agree with `pdal info`, bounds to the 10 digits PDAL prints and to the bit with the header, read apart; the harness, `crates/lasr-io/examples/readers`, whose modes, threads, batches and checks a test runs on small fixtures (`tests/readers_harness.rs`), and `tools/bench/readers.sh`, which runs it beside lasR as P1-0 did, tried on small files only. A VPC whose hrefs are URLs is read already, each file with one request (`the_remote_files_of_a_vpc_are_read_once`). The second half meets the rest: EPT sources, remote inputs and headers read in parallel, the report on the readable sources beside those that cannot be read (D104), and the recorded figures of QR-1 and QR-2 |
 
 Open questions that block phase 1 packages:
 
@@ -299,6 +299,45 @@ What the first half of P1-9 leaves:
   `Catalog::warnings` only grows at its end; `Catalog::totals`, the counts of
   what it leaves out and the warning of DM-39, is asked for once, at the end.
   The planner answers OQ-53, which box stands.
+
+What the first half of P1-11 leaves:
+
+- Its second half. EPT sources: `SourceInfo::of` in
+  `crates/lasr-engine/src/info.rs` takes a `LasFile`, and `version` is absent
+  for EPT (CL-4); the two `ept.json` of `tests/data` are in the list `REFUSED`
+  of `crates/lasr-cli/tests/info.rs` and leave it with their golden files,
+  which `run.sh info` compares with lasR's counts for `ept-test-multi`, since
+  PDAL does not read it (2.3).
+- Its second half, remote sources. Everything `lasr info` prints comes from
+  `Catalog::build_with_records` and `Catalog::fill_all`, which open each file
+  once in `read_all`: a remote input is printed as soon as the catalog takes
+  it, and in parallel as soon as `read_all` reads so (IO-45). The files a VPC
+  names by URL go to the network today, one after the other, which the catalog
+  of P1-9 has done since its first half; refusing them in `lasr info` alone
+  would be code to take out again. `read_all` has a parameter, whether the
+  records are kept, that the branch of the second half of P1-9 must carry; an
+  EPT source gives the records of its probe tile.
+- Its second half, D104: one file that cannot be read must not hide the others
+  (CL-4 gives the form, the member `unreadable`). It needs from the catalog a
+  way to build that goes on past a source that cannot be read and gives each
+  with its error, in catalog order: `read_all` returning a result per location
+  in the place of the first error, `Builder` leaving those sources out, and the
+  same for a missing local file, which `check_distinct` refuses before any is
+  opened, and for `fill_all`. A run keeps `Catalog::build`, which stops at the
+  first. `read_all` is what the second half of P1-9 rewrites, so D104 comes
+  after it. The test `one_unreadable_file_hides_the_others_until_d104_is_built`
+  pins what is built today, and is changed with it. OQ-90, whether a file that
+  the command line names is treated so too, is to be answered before.
+- Its second half, the record of QR-1 and QR-2: the commands are in section
+  P1-11 of `docs/benchmarks.md`. The harness measures the size of a batch of
+  an uncompressed file too, for EN-40.
+- Every package that adds a file to `tests/data`: a source needs its golden
+  file of `lasr info` (`LASR_RS_BLESS=1 cargo test -p lasr-cli --test info`,
+  then `run.sh info`), another file its line in `NOT_SOURCES` of that test.
+- P2a-8. `lasr-cli` has its parser, its exit statuses and the escaping of what
+  it prints (`printable`); `run` and `plan` are refused there today. An
+  interrupt ends `lasr info` by the signal, which a shell shows as 130; the
+  handler of EN-45 comes with the `platform` module.
 
 What P1-3 leaves to the packages that build on it:
 
