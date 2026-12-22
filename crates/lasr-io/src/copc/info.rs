@@ -44,9 +44,9 @@ impl CopcInfo {
     ///
     /// # Errors
     ///
-    /// A COPC file of another point format than 6, 7 and 8 (IO-32), whose
-    /// info record is short, gives no cube, or gives a root page that is not
-    /// a whole number of entries.
+    /// A COPC file of another point format than 6, 7 and 8 (IO-32);
+    /// [`Error::CopcHierarchy`] for an info record that is short, gives no
+    /// cube, or gives a root page that is not a whole number of entries.
     pub fn of(file: &LasFile) -> Result<Option<Self>, Error> {
         if !is_copc(file) {
             return Ok(None);
@@ -68,9 +68,10 @@ impl CopcInfo {
             .unwrap_or_default();
         // The header, then the 54 bytes of the header of the record.
         let at = u64::from(HEADER) + 54;
-        let invalid = |offset: u64, reason: String| Error::InvalidLas {
+        // Of the hierarchy, whose cube and root page it gives (D84).
+        let invalid = |offset: u64, reason: String| Error::CopcHierarchy {
             location: file.location().to_string(),
-            offset: Some(offset),
+            offset,
             reason,
         };
         if payload.len() < SIZE {

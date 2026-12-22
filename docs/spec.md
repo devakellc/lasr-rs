@@ -1447,15 +1447,16 @@ proxy; and URLs with their query string at the trace level of its logs
   most 4,096 points per byte (D43); and the nodes count together as many points
   as the header. A node whose parent is not listed is read (V113). A chunk must
   hold the count of its node and end where the node ends (IO-29). A hierarchy
-  that fails a check is an error that names the byte, of a kind of its own, for
-  every query of the file (V115): the planner then reads a local file as the
-  LAZ file it is, every point tested, with a warning, and refuses a depth limit
-  on it, as lasR does; a remote file is an error that names the damage, so that
-  nobody downloads a whole file unasked (D84). A point decoded outside the cube
-  of its node, as taken above, shows that the hierarchy does not say where the
-  points are: it is an error of the same kind when the query left out nodes by
-  their cubes, since it may have missed points, and a warning when it left none
-  out, with a region or without (V116, D86).
+  that fails a check, or an info record that is short or gives no cube and no
+  page, is an error that names the byte, of a kind of its own, for every query
+  of the file (V115): the planner then reads a local file as the LAZ file it
+  is, every point tested, with a warning, and refuses a depth limit on it, as
+  lasR does; a remote file is an error that names the damage, so that nobody
+  downloads a whole file unasked (D84). A point decoded outside the cube of its
+  node, as taken above, shows that the hierarchy does not say where the points
+  are: it is an error of the same kind when the query left out nodes by their
+  cubes, since it may have missed points, and a warning when it left none out,
+  with a region or without (V116, D86).
 
   What these checks cannot see is a cube in the info record that is not the
   cube of the nodes. It makes a query miss the points of the nodes that it

@@ -454,9 +454,23 @@ fn the_info_record() {
     ] {
         let mut data = bytes(DATASET);
         data[at + 8 * field..at + 8 * field + 8].copy_from_slice(&value.to_le_bytes());
-        let e = open_bytes(data).unwrap_err().to_string();
-        assert!(e.contains(what), "{e}");
+        let e = open_bytes(data).unwrap_err();
+        // As a fault of the pages, which the planner tells by its kind (D84).
+        assert!(matches!(e, lasr_io::Error::CopcHierarchy { .. }), "{e:?}");
+        assert!(e.to_string().contains(what), "{e}");
     }
+    // Cut to 100 bytes, the rest of its place taken by the next record's.
+    let mut data = bytes(DATASET);
+    data[375 + 20..375 + 22].copy_from_slice(&100u16.to_le_bytes());
+    data.drain(at + 100..at + 160);
+    let start = u32::from_le_bytes(data[96..100].try_into().unwrap()) - 60;
+    data[96..100].copy_from_slice(&start.to_le_bytes());
+    let e = open_bytes(data).unwrap_err();
+    assert!(matches!(e, lasr_io::Error::CopcHierarchy { .. }), "{e:?}");
+    assert!(
+        e.to_string().contains("is 100 bytes long, less than 160"),
+        "{e}"
+    );
 }
 
 /// A file of no point, whose hierarchy is empty, and one that says so of a
