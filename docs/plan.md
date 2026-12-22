@@ -363,11 +363,10 @@ What P1-7 leaves to the packages that build on it:
   and the closed test of a node against a region serve EPT as well. An EPT
   node needs the slack of IO-34 for the same reasons, and the rule of DM-23:
   the scale of the chunk, not of the dataset, says how far a point can move.
-- P1-10. `copc::Region` has the shape of the region of the LAX reader, whose
-  test of a cell is half open: once both are merged, one type with both tests.
-  The intervals of a LAX index must be chosen by the rule of DM-23 too: its
-  cells are tested in the coordinates of the file, and the points are tested
-  after they are read into the scale of the chunk.
+- P1-10, second half. The intervals of a LAX index must be chosen by the rule
+  of DM-23 too: its cells are tested in the coordinates of the file, and the
+  points are tested after they are read into the scale of the chunk. COPC
+  queries take the `Region` of the LAX reader, with a closed test of its own.
 - P2a-3, whole files. The planner chooses files by their declared box, which
   the rule of DM-23 concerns as well: a point on the edge of the box can be
   rounded into a chunk that the box does not touch.

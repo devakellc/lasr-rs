@@ -22,9 +22,8 @@
 mod file;
 mod hierarchy;
 mod info;
-mod region;
 
+pub use crate::las::Region;
 pub use file::{CopcFile, MissingPage, Query};
 pub use hierarchy::{Node, VoxelKey};
 pub use info::{CopcInfo, is_copc};
-pub use region::Region;

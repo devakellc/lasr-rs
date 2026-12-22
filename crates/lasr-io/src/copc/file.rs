@@ -9,10 +9,9 @@ use lasr_core::cloud::PointCloud;
 
 use super::hierarchy::{Fault, Index, Limits, Node, Tree, VoxelKey};
 use super::info::{CopcInfo, beyond_cube};
-use super::region::Region;
 use crate::batch::{Batch, BatchRead, ReadKind};
 use crate::error::Error;
-use crate::las::{LasFile, Selected};
+use crate::las::{LasFile, Region, Selected};
 use crate::source::ByteSource;
 use crate::warning::{Warning, WarningKind};
 
@@ -221,7 +220,7 @@ impl CopcFile {
         let touched = |key: VoxelKey| {
             query
                 .region
-                .is_none_or(|region| region.touches(self.info.reach(key, slack)))
+                .is_none_or(|region| region.touches_closed(self.info.reach(key, slack)))
         };
         let above = |key: VoxelKey| query.depth.is_none_or(|limit| key.depth <= limit);
         let (found, left_out) = loaded.index.select(query.depth, &touched);
