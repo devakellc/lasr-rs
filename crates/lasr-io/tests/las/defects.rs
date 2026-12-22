@@ -466,20 +466,20 @@ fn extra_bytes_where_the_specification_is_silent() {
     // second carried unread with its descriptor.
     let data = with_extra_bytes(
         &[[
-            descriptor(3, 0, "a", 0.0, 0.0),
-            descriptor(3, 0, "a", 0.0, 0.0),
+            descriptor(3, 0, "v", 0.0, 0.0),
+            descriptor(3, 0, "v", 0.0, 0.0),
         ]
         .concat()],
         &|i| u16s(i as u16, 1000 + i as u16),
     );
     let f = open_bytes("duplicate.las", data).unwrap();
-    assert_eq!(column::<u16>(&f, "a")[..3], [0, 1, 2]);
+    assert_eq!(column::<u16>(&f, "v")[..3], [0, 1, 2]);
     let carried = read_all(&f);
     let AttributeId::Column(c) = carried.schema().find("extrabytes_2").unwrap() else {
         panic!("a column")
     };
     let attribute = &carried.schema().attributes()[c];
-    assert_eq!(attribute.descriptor().unwrap()[4], b'a');
+    assert_eq!(attribute.descriptor().unwrap()[4], b'v');
     assert_eq!(
         carried.columns()[c].as_bytes()[..4],
         [0xE8, 0x03, 0xE9, 0x03]
@@ -487,7 +487,7 @@ fn extra_bytes_where_the_specification_is_silent() {
     assert_eq!(
         f.warnings()[0].kind,
         WarningKind::ExtraBytesRenamed {
-            name: "a".into(),
+            name: "v".into(),
             carried_as: "extrabytes_2".into()
         }
     );
@@ -517,10 +517,10 @@ fn extra_bytes_where_the_specification_is_silent() {
         WarningKind::ExtraBytesScaling { .. }
     ));
     // Several extra-bytes records are read one after the other, as LASlib
-    // reads them (lasR: p and q).
+    // reads them (lasR: both).
     let data = with_extra_bytes(
         &[
-            descriptor(3, 0, "p", 0.0, 0.0),
+            descriptor(3, 0, "m", 0.0, 0.0),
             descriptor(3, 0, "q", 0.0, 0.0),
         ],
         &|i| u16s(i as u16, 500 + i as u16),
@@ -528,14 +528,14 @@ fn extra_bytes_where_the_specification_is_silent() {
     let f = open_bytes("two_records.las", data).unwrap();
     assert_eq!(column::<u16>(&f, "q")[..2], [500, 501]);
     // Each record is cut into its own descriptors: 8 stray bytes after the
-    // first do not shift the second (lasR: p and q).
-    let mut first = descriptor(3, 0, "p", 0.0, 0.0);
+    // first do not shift the second (lasR: both).
+    let mut first = descriptor(3, 0, "m", 0.0, 0.0);
     first.extend([0xEE; 8]);
     let data = with_extra_bytes(&[first, descriptor(3, 0, "q", 0.0, 0.0)], &|i| {
         u16s(i as u16, 500 + i as u16)
     });
     let f = open_bytes("stray.las", data).unwrap();
-    assert_eq!(column::<u16>(&f, "p")[..2], [0, 1]);
+    assert_eq!(column::<u16>(&f, "m")[..2], [0, 1]);
     assert_eq!(column::<u16>(&f, "q")[..2], [500, 501]);
     assert_eq!(
         f.warnings().into_iter().map(|w| w.kind).collect::<Vec<_>>(),
@@ -770,6 +770,58 @@ fn names_of_las_are_never_taken_by_extra_bytes() {
     schema.add_flag(lasr_core::flags::Flag::Overlap).unwrap();
 }
 
+/// D120: an extra-bytes attribute named as an alias of appendix A is read
+/// under a generated name, with its type, its scaling and its values, and the
+/// warning says where they went (lasR reads it under its own name, which its
+/// conditions and metrics give to the canonical attribute). Every alias, on
+/// a format that has its attribute and on one that lacks it.
+#[test]
+fn names_of_aliases_give_way_and_keep_their_values() {
+    let mut seen = 0;
+    for (canonical, aliases) in lasr_core::alias::ALIASES {
+        for &alias in aliases {
+            let descriptors = [
+                descriptor(3, 0, "first", 0.0, 0.0),
+                descriptor(4, 0x18, alias, 0.5, 100.0),
+            ];
+            let data = with_extra_bytes(&descriptors, &|i| {
+                let mut b = (i as u16).to_le_bytes().to_vec();
+                b.extend((-(i as i16)).to_le_bytes());
+                b
+            });
+            let f = open_bytes("alias.las", data).unwrap();
+            assert_eq!(f.schema().find(alias), None, "{alias}");
+            let cloud = read_all(&f);
+            let id = cloud.schema().find("extrabytes_2").unwrap();
+            let mut values = [0.0; 3];
+            cloud.read_f64(id, 0, &mut values).unwrap();
+            assert_eq!(values, [100.0, 99.5, 99.0], "{alias}");
+            let AttributeId::Column(c) = id else {
+                panic!("a column")
+            };
+            let attribute = &cloud.schema().attributes()[c];
+            assert_eq!(attribute.name_in_file(), alias);
+            assert_eq!(attribute.storage(), lasr_core::StorageType::I16);
+            let warnings = f.warnings();
+            assert_eq!(warnings.len(), 1, "{warnings:?}");
+            assert_eq!(
+                warnings[0].kind,
+                WarningKind::ExtraBytesAlias {
+                    name: alias.into(),
+                    carried_as: "extrabytes_2".into(),
+                    canonical,
+                }
+            );
+            let text = warnings[0].to_string();
+            assert!(text.contains(&format!("'{alias}'")), "{text}");
+            assert!(text.contains(&format!("'{canonical}'")), "{text}");
+            assert!(text.contains("'extrabytes_2'"), "{text}");
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 58);
+}
+
 /// D38: descriptors in both an ordinary and an extended record. The
 /// ordinary record's are read, and those of the extended record only when
 /// no ordinary record holds any; LASlib lets the extended record's replace
@@ -861,7 +913,7 @@ fn format6_with(
 #[test]
 fn an_ordinary_record_without_a_whole_descriptor_gives_way() {
     let pq = [
-        descriptor(3, 0, "p", 0.0, 0.0),
+        descriptor(3, 0, "m", 0.0, 0.0),
         descriptor(3, 0, "q", 0.0, 0.0),
     ]
     .concat();
@@ -885,7 +937,7 @@ fn an_ordinary_record_without_a_whole_descriptor_gives_way() {
     ] {
         let data = format6_with(&[ordinary], std::slice::from_ref(&pq), &values);
         let f = open_bytes(name, data).unwrap();
-        assert_eq!(column::<u16>(&f, "p")[..2], [100, 101], "{name}");
+        assert_eq!(column::<u16>(&f, "m")[..2], [100, 101], "{name}");
         assert_eq!(column::<u16>(&f, "q")[..2], [2000, 2001], "{name}");
         let kinds: Vec<WarningKind> = f.warnings().into_iter().map(|w| w.kind).collect();
         assert_eq!(kinds, warning.into_iter().collect::<Vec<_>>(), "{name}");
@@ -909,13 +961,13 @@ fn several_extended_records_are_read_one_after_the_other() {
     let data = format6_with(
         &[],
         &[
-            descriptor(3, 0, "p", 0.0, 0.0),
+            descriptor(3, 0, "m", 0.0, 0.0),
             descriptor(3, 0, "q", 0.0, 0.0),
         ],
         &values,
     );
     let f = open_bytes("two_extended.las", data).unwrap();
-    assert_eq!(column::<u16>(&f, "p")[..2], [100, 101]);
+    assert_eq!(column::<u16>(&f, "m")[..2], [100, 101]);
     assert_eq!(column::<u16>(&f, "q")[..2], [2000, 2001]);
 }
 

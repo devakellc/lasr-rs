@@ -122,6 +122,18 @@ pub enum WarningKind {
         /// The name it is carried under.
         carried_as: String,
     },
+    /// An extra-bytes attribute named as an alias of a canonical attribute
+    /// (appendix A of the specification), which conditions and metrics read
+    /// as that attribute: it is carried under another name, with its type and
+    /// its values (DM-3, D120).
+    ExtraBytesAlias {
+        /// The name of its descriptor.
+        name: String,
+        /// The name it is carried under.
+        carried_as: String,
+        /// The attribute that its name is an alias of.
+        canonical: &'static str,
+    },
     /// An extra-bytes descriptor of type 1 to 10 whose scale is 0 or not
     /// finite, or whose offset is not finite: its bytes are carried unread,
     /// with its descriptor (DM-3).
@@ -306,6 +318,7 @@ impl WarningKind {
             Self::RecordCut { .. } => "RecordCut",
             Self::ExtraBytesEmpty { .. } => "ExtraBytesEmpty",
             Self::ExtraBytesRenamed { .. } => "ExtraBytesRenamed",
+            Self::ExtraBytesAlias { .. } => "ExtraBytesAlias",
             Self::ExtraBytesScaling { .. } => "ExtraBytesScaling",
             Self::ShortHeader { .. } => "ShortHeader",
             Self::RecordLengthShort { .. } => "RecordLengthShort",
@@ -506,6 +519,15 @@ impl fmt::Display for Warning {
                 "the extra-bytes attribute '{name}' has the name of an attribute read before it \
                  or of an attribute of LAS, or none; its bytes are carried unread as \
                  '{carried_as}'"
+            ),
+            WarningKind::ExtraBytesAlias {
+                name,
+                carried_as,
+                canonical,
+            } => write!(
+                f,
+                "the extra-bytes attribute '{name}' has a name that conditions and metrics read \
+                 as '{canonical}'; it is carried as '{carried_as}', the name to use for it"
             ),
             WarningKind::ExtraBytesScaling {
                 name,

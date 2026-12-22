@@ -32,10 +32,18 @@
 //! warning (D34); the bytes that no descriptor covers are carried under such
 //! a name too. lasR adds such an attribute under its own name and then
 //! writes its values into the attribute read before it.
+//!
+//! An attribute named as an alias of a canonical attribute (appendix A, such
+//! as `z` or `intensity`) is carried under such a name as well, with a
+//! warning, but keeps its type and its values (D120): an alias then always
+//! means the canonical attribute, and conditions and metrics reach the values
+//! under the name given. It keeps its own name for a writer, as those carried
+//! as opaque bytes keep theirs in their descriptor.
 
 use std::collections::HashSet;
 use std::num::NonZeroU16;
 
+use lasr_core::alias::canonical_of_alias;
 use lasr_core::attribute::{
     Attribute, EXTRA_BYTES_DESCRIPTOR, Scaling, StorageType, extra_bytes_size,
 };
@@ -168,6 +176,9 @@ pub(crate) fn layout(
                 // that are not there are nothing to carry.
                 match typed.filter(|_| !is_taken(&name, &names)) {
                     Some(attribute) if zero.len() < MAX_ZERO_ATTRIBUTES => {
+                        let (attribute, name) = unaliased(attribute, name, warnings, &|| {
+                            fallback(at, &names, &is_taken)
+                        });
                         names.insert(name.clone());
                         zero.push(name);
                         out.push(ExtraAttribute {
@@ -187,6 +198,9 @@ pub(crate) fn layout(
             covered = described;
             let offset = start + at;
             if let Some(attribute) = typed.filter(|_| !is_taken(&name, &names)) {
+                let (attribute, name) = unaliased(attribute, name, warnings, &|| {
+                    fallback(at, &names, &is_taken)
+                });
                 out.push(ExtraAttribute {
                     decode: typed_decode(attribute.storage(), offset),
                     attribute,
@@ -194,7 +208,12 @@ pub(crate) fn layout(
                 names.insert(name);
                 continue;
             }
-            let carried = if is_taken(&name, &names) {
+            let carried = if let Some(canonical) = canonical_of_alias(&name) {
+                // Opaque bytes: their descriptor keeps the name.
+                let carried = fallback(at, &names, &is_taken);
+                warnings.push(aliased(name, &carried, canonical));
+                carried
+            } else if is_taken(&name, &names) {
                 let carried = fallback(at, &names, &is_taken);
                 warnings.push(WarningKind::ExtraBytesRenamed {
                     name,
@@ -230,6 +249,33 @@ pub(crate) fn layout(
         ));
     }
     out
+}
+
+/// A typed attribute and the name it is read under: its own, or `free()`,
+/// with a warning, when its own is an alias (D120). An alias is no reserved
+/// name and no attribute is ever read under one, so it is never taken: two
+/// attributes of one alias both keep their values.
+fn unaliased(
+    attribute: Attribute,
+    name: String,
+    warnings: &mut Collector,
+    free: &dyn Fn() -> String,
+) -> (Attribute, String) {
+    let Some(canonical) = canonical_of_alias(&name) else {
+        return (attribute, name);
+    };
+    let carried = free();
+    warnings.push(aliased(name, &carried, canonical));
+    (attribute.carried_as(carried.clone()), carried)
+}
+
+/// The warning of an attribute named as an alias of `canonical` (D120).
+fn aliased(name: String, carried_as: &str, canonical: &'static str) -> WarningKind {
+    WarningKind::ExtraBytesAlias {
+        name,
+        carried_as: carried_as.to_owned(),
+        canonical,
+    }
 }
 
 /// `extrabytes_<at>`, made unique with underscores.
@@ -333,7 +379,7 @@ mod tests {
 
     #[test]
     fn typed_opaque_and_trailing_bytes() {
-        let mut d = descriptor(3, 0x18, "a", 0.5, 10.0);
+        let mut d = descriptor(3, 0x18, "amp", 0.5, 10.0);
         d.extend(descriptor(0, 3, "raw", 0.0, 0.0));
         d.extend(descriptor(24, 0, "tri", 0.0, 0.0));
         // Bits 3 and 4 clear: the scale and offset fields are ignored.
@@ -345,7 +391,7 @@ mod tests {
         assert_eq!(
             names(&l),
             [
-                ("a", Decode::U16(20)),
+                ("amp", Decode::U16(20)),
                 ("raw", opaque(22, 3)),
                 ("tri", opaque(25, 6)),
                 ("f", Decode::F32(31)),
@@ -428,19 +474,19 @@ mod tests {
     /// of one do not shift those of the next (LASlib, IO-24).
     #[test]
     fn records_are_cut_one_by_one() {
-        let mut first = descriptor(3, 0, "a", 0.0, 0.0);
+        let mut first = descriptor(3, 0, "one", 0.0, 0.0);
         first.extend([0xEE; 8]);
-        let mut second = descriptor(3, 0, "b", 0.0, 0.0);
+        let mut second = descriptor(3, 0, "two", 0.0, 0.0);
         second.extend([0xEE; 3]);
-        let third = descriptor(3, 0, "c", 0.0, 0.0);
+        let third = descriptor(3, 0, "three", 0.0, 0.0);
         let mut warnings = Collector::default();
         let l = layout(&[&first, &second, &third], 20, 6, &|_| false, &mut warnings);
         assert_eq!(
             names(&l),
             [
-                ("a", Decode::U16(20)),
-                ("b", Decode::U16(22)),
-                ("c", Decode::U16(24))
+                ("one", Decode::U16(20)),
+                ("two", Decode::U16(22)),
+                ("three", Decode::U16(24))
             ]
         );
         // The warnings name each record by its index.
@@ -464,20 +510,20 @@ mod tests {
     /// as 0: every attribute listed as read as 0 is in the layout.
     #[test]
     fn unbacked_attributes_with_taken_names_are_dropped() {
-        let mut d = descriptor(3, 0, "a", 0.0, 0.0);
-        for name in ["a", "Intensity", "u", "u"] {
+        let mut d = descriptor(3, 0, "b", 0.0, 0.0);
+        for name in ["b", "Intensity", "v", "v"] {
             d.extend(descriptor(3, 0, name, 0.0, 0.0));
         }
         let mut warnings = Collector::default();
         let l = layout(&[&d], 20, 2, &|n| n == "Intensity", &mut warnings);
-        assert_eq!(names(&l), [("a", Decode::U16(20)), ("u", Decode::Zero)]);
+        assert_eq!(names(&l), [("b", Decode::U16(20)), ("v", Decode::Zero)]);
         assert_eq!(
             kinds(warnings),
             [WarningKind::ExtraBytesUnbacked {
                 described: 10,
                 held: 2,
-                zero: vec!["u".into()],
-                dropped: vec!["a".into(), "Intensity".into(), "u".into()],
+                zero: vec!["v".into()],
+                dropped: vec!["b".into(), "Intensity".into(), "v".into()],
                 dropped_count: 3,
             }]
         );
@@ -486,8 +532,8 @@ mod tests {
     #[test]
     fn names_taken_empty_or_without_scaling_are_carried_unread() {
         let mut d = descriptor(1, 0, "Intensity", 0.0, 0.0);
-        d.extend(descriptor(1, 0, "x", 0.0, 0.0));
-        d.extend(descriptor(1, 0, "x", 0.0, 0.0));
+        d.extend(descriptor(1, 0, "v", 0.0, 0.0));
+        d.extend(descriptor(1, 0, "v", 0.0, 0.0));
         d.extend(descriptor(1, 0, "", 0.0, 0.0));
         d.extend(descriptor(1, 0x08, "zero_scale", 0.0, 0.0));
         d.extend(descriptor(0, 0, "nothing", 0.0, 0.0));
@@ -498,7 +544,7 @@ mod tests {
             names(&l),
             [
                 ("extrabytes_0", opaque(20, 1)),
-                ("x", Decode::U8(21)),
+                ("v", Decode::U8(21)),
                 ("extrabytes_2", opaque(22, 1)),
                 ("extrabytes_3", opaque(23, 1)),
                 ("zero_scale", opaque(24, 1)),
@@ -512,7 +558,7 @@ mod tests {
             kinds(warnings),
             [
                 renamed("Intensity", "extrabytes_0"),
-                renamed("x", "extrabytes_2"),
+                renamed("v", "extrabytes_2"),
                 renamed("", "extrabytes_3"),
                 WarningKind::ExtraBytesScaling {
                     name: "zero_scale".into(),
@@ -534,6 +580,79 @@ mod tests {
             &mut warnings,
         );
         assert_eq!(l[0].attribute.name(), "extrabytes_0_");
+    }
+
+    /// D120: an attribute named as an alias keeps its type, its scaling and
+    /// its values under a generated name, and its own for a writer, wherever
+    /// it stands; so do two of one alias. Opaque bytes named so get such a
+    /// name too, so that no schema holds an alias.
+    #[test]
+    fn names_of_aliases_are_read_under_a_generated_name() {
+        let mut d = descriptor(5, 0x18, "z", 0.5, 10.0);
+        d.extend(descriptor(3, 0, "z", 0.0, 0.0));
+        d.extend(descriptor(0, 3, "intensity", 0.0, 0.0));
+        d.extend(descriptor(3, 0x08, "class", 0.0, 0.0)); // a scale of 0
+        d.extend(descriptor(1, 0, "extrabytes_12", 0.0, 0.0));
+        d.extend(descriptor(1, 0, "Red", 0.0, 0.0));
+        d.extend(descriptor(10, 0, "nir", 0.0, 0.0)); // 13 to 21 of 14
+        let mut warnings = Collector::default();
+        let l = layout(&[&d], 20, 14, &|_| false, &mut warnings);
+        let opaque = |offset, width| Decode::Opaque { offset, width };
+        assert_eq!(
+            names(&l),
+            [
+                ("extrabytes_0", Decode::U32(20)),
+                ("extrabytes_4", Decode::U16(24)),
+                ("extrabytes_6", opaque(26, 3)),
+                ("extrabytes_9", opaque(29, 2)),
+                ("extrabytes_12", Decode::U8(31)),
+                // Byte 12, whose name an attribute before it has.
+                ("extrabytes_12_", Decode::U8(32)),
+                ("extrabytes_13", Decode::Zero),
+                ("extrabytes_13_", opaque(33, 1)),
+            ]
+        );
+        let z = &l[0].attribute;
+        assert_eq!(z.storage(), StorageType::U32);
+        assert_eq!(z.scaling(), Scaling::new(0.5, 10.0).unwrap());
+        assert_eq!(z.name_in_file(), "z");
+        assert_eq!(l[5].attribute.name_in_file(), "Red");
+        assert_eq!(l[2].attribute.descriptor().unwrap()[..], d[384..576]);
+        assert_eq!(l[4].attribute.name_in_file(), "extrabytes_12");
+        assert!(
+            l.iter()
+                .all(|e| canonical_of_alias(e.attribute.name()).is_none())
+        );
+        let alias = |name: &str, carried: &str, canonical| WarningKind::ExtraBytesAlias {
+            name: name.into(),
+            carried_as: carried.into(),
+            canonical,
+        };
+        assert_eq!(
+            kinds(warnings),
+            [
+                alias("z", "extrabytes_0", "Z"),
+                alias("z", "extrabytes_4", "Z"),
+                alias("intensity", "extrabytes_6", "Intensity"),
+                WarningKind::ExtraBytesScaling {
+                    name: "class".into(),
+                    scale: 0f64.to_bits(),
+                    offset: 0f64.to_bits()
+                },
+                alias("class", "extrabytes_9", "Classification"),
+                WarningKind::ExtraBytesUnbacked {
+                    described: 21,
+                    held: 14,
+                    zero: vec!["extrabytes_13".into()],
+                    dropped: vec![],
+                    dropped_count: 0,
+                },
+                WarningKind::Omitted {
+                    kind: "ExtraBytesAlias",
+                    count: 2
+                },
+            ]
+        );
     }
 
     /// Many descriptors make a layout in time linear in their number, and

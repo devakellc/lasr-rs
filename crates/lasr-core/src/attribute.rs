@@ -159,6 +159,8 @@ pub struct Attribute {
     scaling: Scaling,
     description: Cow<'static, str>,
     descriptor: Option<Box<[u8; EXTRA_BYTES_DESCRIPTOR]>>,
+    /// The name in its file, when it is carried under another.
+    name_in_file: Option<Cow<'static, str>>,
 }
 
 /// The bytes of a LAS extra-bytes descriptor (record 4 of `LASF_Spec`).
@@ -195,6 +197,7 @@ impl Attribute {
             scaling,
             description: description.into(),
             descriptor: None,
+            name_in_file: None,
         }
     }
 
@@ -228,7 +231,21 @@ impl Attribute {
             scaling: Scaling::IDENTITY,
             description: description.into(),
             descriptor: descriptor.map(Box::new),
+            name_in_file: None,
         })
+    }
+
+    /// The attribute carried under another name, `name`: an extra-bytes
+    /// attribute named as an alias of a canonical attribute (DM-3, D120). It
+    /// keeps the name it has in its file, under which a writer writes it
+    /// back ([`name_in_file`](Self::name_in_file)).
+    pub fn carried_as(self, name: impl Into<Cow<'static, str>>) -> Self {
+        let own = self.name_in_file.unwrap_or(self.name);
+        Self {
+            name: name.into(),
+            name_in_file: Some(own),
+            ..self
+        }
     }
 
     /// A canonical attribute, with an offset of 0.
@@ -244,12 +261,21 @@ impl Attribute {
             scaling: Scaling { scale, offset: 0.0 },
             description: Cow::Borrowed(description),
             descriptor: None,
+            name_in_file: None,
         }
     }
 
     /// The name.
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// The name of the attribute in a file: its name, or the one it was read
+    /// under when it is [carried under another](Self::carried_as). An
+    /// attribute of opaque bytes with a descriptor is written with that
+    /// descriptor, which holds its name.
+    pub fn name_in_file(&self) -> &str {
+        self.name_in_file.as_ref().unwrap_or(&self.name)
     }
 
     /// The storage type.
@@ -507,6 +533,22 @@ mod tests {
             Attribute::extra_bytes("raw", four, Some(descriptor), ""),
             Err(Error::DescriptorWidth { width: 4, size: 3 })
         );
+    }
+
+    #[test]
+    fn an_attribute_carried_under_another_name_keeps_the_one_of_its_file() {
+        let scaling = Scaling::new(0.5, 1.0).unwrap();
+        let z = Attribute::new("z", StorageType::U16, scaling, "height");
+        assert_eq!((z.name(), z.name_in_file()), ("z", "z"));
+        let carried = z.clone().carried_as("extrabytes_4");
+        assert_eq!(carried.name(), "extrabytes_4");
+        assert_eq!(carried.name_in_file(), "z");
+        assert_eq!(carried.storage(), StorageType::U16);
+        assert_eq!(carried.scaling(), scaling);
+        assert_eq!(carried.description(), "height");
+        assert_ne!(carried, z);
+        // Twice: still the name of the file.
+        assert_eq!(carried.carried_as("other").name_in_file(), "z");
     }
 
     #[test]
