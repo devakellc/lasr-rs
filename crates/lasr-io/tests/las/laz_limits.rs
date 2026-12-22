@@ -3,6 +3,7 @@
 //!
 //! - the pairs of item type and version that are read are those a file of
 //!   LASzip's own encoder shows, and extra bytes of version 1 are refused;
+//! - the wave packets that the encoder of `laz` labels version 2;
 //! - the layers of what is not selected are not decoded;
 //! - a count above 4,096 points per compressed byte is refused;
 //! - the count that a layered chunk stores, against the chunk size and
@@ -44,17 +45,121 @@ fn u16_at(data: &[u8], at: usize) -> u16 {
     u16::from_le_bytes([data[at], data[at + 1]])
 }
 
+/// The files that the encoder of `laz` wrote, under `tests/data/laz-crate`,
+/// and the synthetic fixtures they were made from.
+const LAZ_CRATE: [(&str, &str); 2] = [
+    ("formats_las1.3_pdrf4.laz", "formats/las1.3_pdrf4.las"),
+    ("formats_las1.3_pdrf5.laz", "formats/las1.3_pdrf5.las"),
+];
+
+/// A LAS file without extended records, compressed by the encoder of `laz`
+/// with the items it gives a point format by default, as a program built on
+/// it does, in chunks of 30 points.
+fn compressed_by_laz(las: &[u8]) -> Vec<u8> {
+    let start = u32::from_le_bytes(las[96..100].try_into().unwrap()) as usize;
+    let format = las[104];
+    let base = [20u16, 28, 26, 34, 57, 63, 30, 36, 38, 59, 67][usize::from(format)];
+    let vlr = laz::LazVlrBuilder::default()
+        .with_point_format(format, u16_at(las, 105) - base)
+        .unwrap()
+        .with_fixed_chunk_size(30)
+        .build();
+    let mut record = Vec::new();
+    vlr.write_to(&mut record).unwrap();
+    let mut out = las[..start].to_vec();
+    out.extend([0, 0]);
+    out.extend(*b"laszip encoded\0\0");
+    out.extend(22204u16.to_le_bytes());
+    out.extend((record.len() as u16).to_le_bytes());
+    out.extend([0; 32]);
+    out.extend(&record);
+    let points = out.len();
+    out[96..100].copy_from_slice(&(points as u32).to_le_bytes());
+    let vlrs = u32::from_le_bytes(out[100..104].try_into().unwrap()) + 1;
+    out[100..104].copy_from_slice(&vlrs.to_le_bytes());
+    out[104] |= 0x80;
+    let mut cursor = std::io::Cursor::new(out);
+    cursor.set_position(points as u64);
+    let mut compressor = laz::LasZipCompressor::new(&mut cursor, vlr).unwrap();
+    compressor.compress_many(&las[start..]).unwrap();
+    compressor.done().unwrap();
+    drop(compressor);
+    cursor.into_inner()
+}
+
+/// A LAS file whose records carry `extra` more bytes, which no descriptor
+/// describes, each changing at its own rate.
+fn widened(las: &[u8], extra: u16) -> Vec<u8> {
+    let start = u32::from_le_bytes(las[96..100].try_into().unwrap()) as usize;
+    let length = u16_at(las, 105);
+    let mut out = las[..start].to_vec();
+    out[105..107].copy_from_slice(&(length + extra).to_le_bytes());
+    for (i, record) in las[start..].chunks_exact(usize::from(length)).enumerate() {
+        out.extend(record);
+        out.extend((0..usize::from(extra)).map(|k| (i * (k % 7) + k) as u8));
+    }
+    out
+}
+
+fn synthetic(name: &str) -> Vec<u8> {
+    super::bytes(&format!("synthetic/{name}"))
+}
+
+/// Writes the files of `tests/data/laz-crate` again, for a new version of
+/// `laz`: `cargo test -p lasr-io --test las -- --ignored write_the_files`.
+#[test]
+#[ignore = "writes tests/data/laz-crate"]
+fn write_the_files_of_the_laz_crate() {
+    for (name, source) in LAZ_CRATE {
+        let path = golden::path(&format!("tests/data/laz-crate/{name}"));
+        std::fs::write(path, compressed_by_laz(&synthetic(source))).unwrap();
+    }
+}
+
+/// D47, V76: the wave packets of formats 4 and 5 that the encoder of `laz`
+/// labels version 2 are read, and give the points of the uncompressed twin,
+/// with and without extra bytes. The files of `tests/data/laz-crate`, whose
+/// relabelled copies laszip decompresses to the same twins (`laz.py`), are
+/// what that encoder writes.
+#[test]
+fn wave_packets_that_the_laz_crate_labels_version_2_are_read() {
+    for (name, source) in LAZ_CRATE {
+        let las = synthetic(source);
+        let committed = super::bytes(&format!("laz-crate/{name}"));
+        assert!(
+            compressed_by_laz(&las) == committed,
+            "{name} is not what laz writes: see write_the_files_of_the_laz_crate"
+        );
+        for extra in [0, 5] {
+            let las = widened(&las, extra);
+            let data = compressed_by_laz(&las);
+            let record = parts(&data).record.start;
+            let wave = record + 34 + 6 * if source.contains("pdrf4") { 2 } else { 3 };
+            assert_eq!([u16_at(&data, wave), u16_at(&data, wave + 4)], [9, 2]);
+            let laz = open_bytes(name, data).unwrap();
+            let twin = open_bytes(source, las).unwrap();
+            assert_eq!(laz.schema(), twin.schema());
+            assert_eq!(read_all(&laz), read_all(&twin), "{name} {extra}");
+            assert!(laz.warnings().is_empty());
+        }
+    }
+}
+
 /// The pairs of item type and version that the reader accepts, found by
 /// changing the version in the LASzip record of files, are exactly those of
-/// the files that `laz` reads as laszip decompresses them, which LASzip's
-/// encoder or PDAL's wrote: a pair without a genuine file behind it may be
-/// decoded with the code of another version (`laz` 0.14.0 does so for BYTE 1
-/// and WAVEPACKET13 2).
+/// the files that the tests compare with what laszip decompresses, which
+/// the encoder of LASzip, of PDAL, or, for WAVEPACKET13 2, of `laz` wrote: a
+/// pair without a genuine file behind it may be decoded with the code of
+/// another version (`laz` 0.14.0 does so for BYTE 1).
 #[test]
 fn every_item_version_that_is_read_has_a_genuine_file() {
     let manifest = golden::json(&golden::path("tests/golden/laz/manifest.json"));
     let mut genuine = BTreeSet::new();
     let mut accepted = BTreeSet::new();
+    let mut files: Vec<(String, Vec<u8>)> = LAZ_CRATE
+        .iter()
+        .map(|(name, _)| (name.to_string(), super::bytes(&format!("laz-crate/{name}"))))
+        .collect();
     for file in manifest["files"].as_array().unwrap() {
         let file = file.as_str().unwrap();
         let Some(name) = file
@@ -63,16 +168,18 @@ fn every_item_version_that_is_read_has_a_genuine_file() {
         else {
             continue;
         };
-        let refused = name.starts_with("laszip-items-refused/");
-        if !name.contains('/') || !golden::path(&format!("tests/golden/laz/made/{name}")).exists() {
-            continue;
+        // The largest are not kept.
+        if golden::path(&format!("tests/golden/laz/made/{name}")).exists() {
+            files.push((name.to_owned(), made_bytes(name)));
         }
-        let data = made_bytes(name);
-        let record = parts(&data).record.start;
-        let items = usize::from(u16_at(&data, record + 32));
+    }
+    for (name, data) in &files {
+        let refused = name.starts_with("laszip-items-refused/");
+        let record = parts(data).record.start;
+        let items = usize::from(u16_at(data, record + 32));
         for i in 0..items {
             let at = record + 34 + 6 * i;
-            let (kind, version) = (u16_at(&data, at), u16_at(&data, at + 4));
+            let (kind, version) = (u16_at(data, at), u16_at(data, at + 4));
             if !refused {
                 genuine.insert((kind, version));
             }
@@ -106,6 +213,7 @@ fn every_item_version_that_is_read_has_a_genuine_file() {
             "RGB12 1",
             "RGB12 2",
             "WAVEPACKET13 1",
+            "WAVEPACKET13 2",
             "POINT14 3",
             "POINT14 4",
             "RGB14 3",

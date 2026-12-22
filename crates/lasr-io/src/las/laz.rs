@@ -154,23 +154,24 @@ fn expected_items(format: PointFormat, extra: u16) -> Vec<LazItemType> {
 /// LASzip (`LASreadPoint::setup` in `lasreadpoint.cpp`) and `laz` have the
 /// decoder of, each checked on a file that LASzip's own encoder wrote
 /// (`tests/golden/laz/made`, `laszip-items` for those laszip does not
-/// write). `laz` 0.14.0 takes two more, with the decoder of another version:
+/// write), and WAVEPACKET13 2, which is LASzip's version 1 under another
+/// label: the encoder of `laz` writes it so, and LASzip, which has no version
+/// 2 of it, refuses the file, as lasR does (D47, V76; checked on files of
+/// that encoder, `tests/data/laz-crate`).
 ///
-/// - BYTE 1, which it decodes as BYTE 2, another code (LASzip's version 1
-///   has an integer compressor of 8 bits where version 2 has a model of 256
-///   symbols): the values of every item are then wrong (D41, V74);
-/// - WAVEPACKET13 2, which it decodes as version 1. LASzip has no such
-///   version and refuses the file, as lasR does; the encoder of `laz` names
-///   its version 1 so.
+/// `laz` 0.14.0 also takes BYTE 1, which it decodes as BYTE 2, another code
+/// (LASzip's version 1 has an integer compressor of 8 bits where version 2
+/// has a model of 256 symbols): the values of every item are then wrong
+/// (D41, V74).
 ///
 /// LASzip takes a version 2 of the items of formats 6 to 10, of a prototype,
-/// which it decodes as version 3 and has no encoder for; `laz` does not.
+/// which it decodes as version 3 and has no encoder for; `laz` does not
+/// (D47, V75).
 fn is_decoded(item: &LazItem) -> bool {
     use LazItemType::*;
     match item.item_type() {
-        Point10 | GpsTime | RGB12 => matches!(item.version(), 1 | 2),
+        Point10 | GpsTime | RGB12 | WavePacket13 => matches!(item.version(), 1 | 2),
         Byte(_) => item.version() == 2,
-        WavePacket13 => item.version() == 1,
         Point14 | RGB14 | RGBNIR14 | WavePacket14 | Byte14(_) => matches!(item.version(), 3 | 4),
     }
 }
@@ -293,8 +294,8 @@ impl Laz {
         if !items.iter().all(is_decoded) {
             return Err(RecordFault::Unsupported(format!(
                 "its LASzip record lists the items {}: versions 1 and 2 of the items of point \
-                 formats 0 to 5 are read, only 1 of WAVEPACKET13 and only 2 of BYTE, and \
-                 versions 3 and 4 of those of formats 6 to 10",
+                 formats 0 to 5 are read, only 2 of BYTE, and versions 3 and 4 of those of \
+                 formats 6 to 10",
                 items_text(&items)
             )));
         }
@@ -946,12 +947,6 @@ mod tests {
             .build();
         let mut out = Vec::new();
         vlr.write_to(&mut out).unwrap();
-        // laz names its WAVEPACKET13 version 2; LASzip has only 1.
-        if matches!(format, 4 | 5) {
-            let at = 34 + 6 * if format == 4 { 2 } else { 3 };
-            assert_eq!(out[at..at + 6], [9, 0, 29, 0, 2, 0]);
-            out[at + 4] = 1;
-        }
         out
     }
 

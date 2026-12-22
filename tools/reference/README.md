@@ -163,7 +163,8 @@ own encoder, makes files of no point and of two chunks, compiles
 versions and the compressor that `laszip` does not write, and writes for each,
 and for every LAZ fixture of `tests/data` and the `bcts` tiles of the data
 directory, the summary `golden.py` writes of a point cloud: the points as
-`laszip` decompresses them (spec IO-28 to IO-30; the layout is in
+`laszip` decompresses them (spec IO-28 to IO-30; of a relabelled copy
+for `tests/data/laz-crate`, whose label laszip refuses; the layout is in
 [tests/golden/README.md](../../tests/golden/README.md)). It fails when
 `laszip` does not give back the records of a file it compressed. `laszip`
 exits with status 1 after a warning, which the step accepts when every line

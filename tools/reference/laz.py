@@ -55,6 +55,12 @@ chunk table counts), and says whether the records laszip decompresses are
 the records of the source byte for byte (`records_equal_source`); laszip's
 always are, and the step fails otherwise.
 
+tests/data/laz-crate holds files that the encoder of the Rust crate `laz`
+wrote from the synthetic fixtures (`<name>` as above), whose wave packets it
+labels version 2: the code of LASzip's version 1, which laszip refuses under
+that label (spec V76). laszip decompresses a copy with the label 1, and the
+step fails when it does not give back the records of the fixture.
+
 manifest.json lists the summaries and records the versions of laszip and
 PDAL.
 """
@@ -153,6 +159,20 @@ def laszip_facts(data: bytes) -> dict:
                 facts["chunks"] = struct.unpack_from("<I", data, table + 4)[0]
             return facts
     raise SystemExit("no LASzip record")
+
+
+def relabelled(path: Path, scratch: Path) -> Path:
+    """A copy of a LAZ file whose WAVEPACKET13 items of version 2, as the
+    crate `laz` labels them, are of version 1."""
+    data = bytearray(path.read_bytes())
+    record = data.index(b"laszip encoded") - 2 + 54
+    for i in range(struct.unpack_from("<H", data, record + 32)[0]):
+        at = record + 34 + 6 * i
+        if struct.unpack_from("<HHH", data, at) == (9, 29, 2):
+            struct.pack_into("<H", data, at + 4, 1)
+    out = scratch / f"relabelled_{path.name}"
+    out.write_bytes(data)
+    return out
 
 
 def summary(path: Path, scratch: Path) -> dict:
@@ -377,9 +397,18 @@ def fixtures(scratch: Path) -> list:
     entries = []
     for path in sorted(DATA.rglob("*.laz")):
         relative = path.relative_to(DATA).as_posix()
-        s = summary(path, scratch)
+        crate = path.parent.name == "laz-crate"
+        read = relabelled(path, scratch) if crate else path
+        s = summary(read, scratch)
         s["source"] = relative
         s["laszip"] = laszip_facts(path.read_bytes())
+        if crate:
+            twin = SYNTHETIC / (path.stem.replace("_", "/", 1) + ".las")
+            if records(decompressed(read, scratch)) != records(twin.read_bytes()):
+                raise SystemExit(f"{relative}: laszip does not give back the "
+                                 f"records of {twin.name}")
+            s["sha256"] = golden.sha256_bytes(path.read_bytes())
+            s["relabelled"] = "WAVEPACKET13 1 for 2"
         entries.append((f"data/{relative}", s, None))
     bcts = LARGE / "lasr" / "bcts"
     for path in sorted(bcts.glob("*.laz")) if bcts.is_dir() else []:
