@@ -8,7 +8,10 @@
 # bytes instead of 28, Amplitude kept (V43)
 # Deviations: V43: the descriptor of type 0 and its bytes, which lasR drops
 # and lasr-rs writes back [datatype0.las#header, datatype0.las#records,
-# datatype0.las#points, datatype0.las#extra_bytes]
+# datatype0.las#points, datatype0.las#extra_bytes]; V93: the version, LAS 1.2
+# in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the
+# header size and the offset to the point data [datatype0.las#header:version,
+# datatype0.las#header:header_size, datatype0.las#header:offset_to_point_data]
 pipeline <- reader() + write_las(out("datatype0.las"))
 on <- fixture("lasr", "extra_byte_datatype0.las")
 with <- list(ncores = sequential())

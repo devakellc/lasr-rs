@@ -7,6 +7,10 @@
 # encoding, the number of records and the offset to the point data
 # [example_types.las#records, example_types.las#header:global_encoding,
 # example_types.las#header:number_of_vlrs,
+# example_types.las#header:offset_to_point_data]; V93: the version, LAS 1.2 in
+# lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header
+# size and the offset to the point data [example_types.las#header:version,
+# example_types.las#header:header_size,
 # example_types.las#header:offset_to_point_data]
 types <- c("uchar", "char", "ushort", "short", "uint", "uint64", "int64",
            "double")

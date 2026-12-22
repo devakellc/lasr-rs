@@ -488,6 +488,17 @@
             "example_extrabytes.las#header:number_of_vlrs",
             "example_extrabytes.las#header:offset_to_point_data"
           ]
+        },
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "example_extrabytes.las#header:version",
+            "example_extrabytes.las#header:header_size",
+            "example_extrabytes.las#header:offset_to_point_data"
+          ]
         }
       ],
       "files": [
@@ -513,6 +524,17 @@
             "example_height.las#header:number_of_vlrs",
             "example_height.las#header:offset_to_point_data"
           ]
+        },
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "example_height.las#header:version",
+            "example_height.las#header:header_size",
+            "example_height.las#header:offset_to_point_data"
+          ]
         }
       ],
       "files": [
@@ -536,6 +558,17 @@
             "example_types.las#records",
             "example_types.las#header:global_encoding",
             "example_types.las#header:number_of_vlrs",
+            "example_types.las#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "example_types.las#header:version",
+            "example_types.las#header:header_size",
             "example_types.las#header:offset_to_point_data"
           ]
         }
@@ -1752,7 +1785,19 @@
     "defect_malformed_extrabytes": {
       "description": "summarise and write_las on lasR's malformed_extrabytes.las.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "malformed_copy.las#header:version",
+            "malformed_copy.las#header:header_size",
+            "malformed_copy.las#header:offset_to_point_data"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "malformed_copy.las.json",
@@ -1880,6 +1925,17 @@
             "datatype0.las#points",
             "datatype0.las#extra_bytes"
           ]
+        },
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "datatype0.las#header:version",
+            "datatype0.las#header:header_size",
+            "datatype0.las#header:offset_to_point_data"
+          ]
         }
       ],
       "files": [
@@ -1914,6 +1970,17 @@
             "deprecated.las#records",
             "deprecated.las#points",
             "deprecated.las#extra_bytes"
+          ]
+        },
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "deprecated.las#header:version",
+            "deprecated.las#header:header_size",
+            "deprecated.las#header:offset_to_point_data"
           ]
         }
       ],
@@ -16908,6 +16975,17 @@
       "description": "write_las of extra_byte.las: extra-bytes attributes are carried.",
       "handwritten": false,
       "deviations": [
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "extra_byte_copy.las#header:version",
+            "extra_byte_copy.las#header:header_size",
+            "extra_byte_copy.las#header:offset_to_point_data"
+          ]
+        },
         {
           "ids": [
             "V41"
