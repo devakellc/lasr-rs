@@ -2075,3 +2075,34 @@ The unit tests of the signer and of the hierarchy walk:
 ```sh
 cargo test --manifest-path spikes/Cargo.toml --release
 ```
+
+## P1-6: the read of a private bucket
+
+Read by hand, by the owner, with keys made for the test: the plan asks for one
+recorded read of a bucket of AWS that only signed requests can read. The
+nightly job `s3` reads another S3 server on each run; this read says that S3
+itself accepts the signatures.
+
+In a terminal of your own, with a bucket that is not public and a file in it
+of some tens of MB, so that several requests are made at once:
+
+```sh
+export AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=...
+unset AWS_REGION AWS_DEFAULT_REGION   # the bucket then reports its own
+cargo run --release -p lasr-io --example read_source -- s3://bucket/key
+sha256sum the-local-file
+```
+
+It prints the location, the number of bytes, their SHA-256 and the counters,
+and no key. Leave the region out once and give it once (`AWS_REGION`); a key
+whose policy allows `s3:GetObject` on the one file is enough, and is deleted
+afterwards. The same command without the keys, with `AWS_NO_SIGN_REQUEST=YES`,
+must fail with "the request was not signed": the bucket is private.
+
+| | Region left out | Region given |
+|---|---|---|
+| Date and commit | not read yet | not read yet |
+| Region of the bucket | | |
+| Bytes, SHA-256 equal to the file's | | |
+| Requests, retries, connections | | |
+| Without a signature | | |
