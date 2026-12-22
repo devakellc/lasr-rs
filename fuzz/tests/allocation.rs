@@ -126,7 +126,7 @@ fn the_seeds_stay_within_the_budgets() {
     assert_eq!(seen, 8, "seeds of the LAZ reader");
     assert_eq!(seen_s3, 10, "seeds of S3 access");
     assert!(seen_crs >= 47, "{seen_crs} seeds of the CRS");
-    assert_eq!(seen_text, 33, "seeds of filters and metrics");
+    assert_eq!(seen_text, 78, "seeds of filters and metrics");
 }
 
 /// The most bytes held at once while `work` runs.

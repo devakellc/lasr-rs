@@ -146,9 +146,9 @@ impl fmt::Display for Error {
                 attribute,
             } => write!(
                 f,
-                "the filter '{condition}' is not a condition: '{attribute}' is not the name of an \
-                 attribute; give several conditions as several filters, and write the operators \
-                 as ==, !=, >= and <="
+                "the filter '{condition}' is not a condition: an attribute there cannot hold <, \
+                 >, =, !, & or another operator, as '{attribute}' does; give several conditions \
+                 as several filters, and write the operators as ==, !=, >= and <="
             ),
             Self::ValueCount {
                 condition,

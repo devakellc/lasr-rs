@@ -20,3 +20,4 @@ t_x_mean
 z_p0
 z_p100
 z_above-1e-3
+|z|_min

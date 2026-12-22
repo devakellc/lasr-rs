@@ -54,7 +54,7 @@ use lasr_core::attribute::{
 };
 
 use super::format::Decode;
-use crate::warning::{AliasRenamed, Collector, WarningKind};
+use crate::warning::{AliasRenamed, Collector, MAX_LISTED_ALIASES, WarningKind};
 
 /// The bytes of one descriptor.
 pub(crate) const DESCRIPTOR_SIZE: usize = EXTRA_BYTES_DESCRIPTOR;
@@ -142,7 +142,7 @@ pub(crate) fn layout(
         .filter(|name| name.starts_with(GENERATED))
         .collect();
     let is_used = |name: &str, names: &HashSet<String>| own.contains(name) || is_taken(name, names);
-    let mut aliases: Vec<AliasRenamed> = Vec::new();
+    let mut aliases = Aliases::default();
     // The descriptors follow one another from the first extra byte:
     // `described` is the end of the bytes they describe, whether the records
     // hold them or not, and `covered` the end of those held whole.
@@ -229,6 +229,7 @@ pub(crate) fn layout(
                     name: name.clone(),
                     carried_as: carried_as.clone(),
                     canonical,
+                    opaque: true,
                 });
                 carried_as
             } else if is_taken(&name, &names) {
@@ -250,8 +251,11 @@ pub(crate) fn layout(
             }
         }
     }
-    if !aliases.is_empty() {
-        warnings.push(WarningKind::ExtraBytesAliases { renamed: aliases });
+    if aliases.count > 0 {
+        warnings.push(WarningKind::ExtraBytesAliases {
+            renamed: aliases.listed,
+            count: aliases.count,
+        });
     }
     if !zero.is_empty() || dropped_count > 0 {
         warnings.push(WarningKind::ExtraBytesUnbacked {
@@ -275,6 +279,22 @@ pub(crate) fn layout(
     out
 }
 
+/// The attributes named as aliases: the first ones, and the number of all.
+#[derive(Default)]
+struct Aliases {
+    listed: Vec<AliasRenamed>,
+    count: u64,
+}
+
+impl Aliases {
+    fn push(&mut self, renamed: AliasRenamed) {
+        self.count += 1;
+        if self.listed.len() < MAX_LISTED_ALIASES {
+            self.listed.push(renamed);
+        }
+    }
+}
+
 /// A typed attribute and the name it is read under: its own, or `free()`,
 /// noted in `aliases`, when its own is an alias (D120). An alias is no reserved
 /// name and no attribute is ever read under one, so it is never taken: two
@@ -282,7 +302,7 @@ pub(crate) fn layout(
 fn unaliased(
     attribute: Attribute,
     name: String,
-    aliases: &mut Vec<AliasRenamed>,
+    aliases: &mut Aliases,
     free: &dyn Fn() -> String,
 ) -> (Attribute, String) {
     let Some(canonical) = canonical_of_alias(&name) else {
@@ -293,6 +313,7 @@ fn unaliased(
         name,
         carried_as: carried_as.clone(),
         canonical,
+        opaque: false,
     });
     (attribute.carried_as(carried_as.clone()), carried_as)
 }
@@ -646,7 +667,8 @@ mod tests {
             l.iter()
                 .all(|e| canonical_of_alias(e.attribute.name()).is_none())
         );
-        let alias = |name: &str, carried: &str, canonical| AliasRenamed {
+        let alias = |name: &str, carried: &str, canonical, opaque| AliasRenamed {
+            opaque,
             name: name.into(),
             carried_as: carried.into(),
             canonical,
@@ -659,16 +681,16 @@ mod tests {
                     scale: 0f64.to_bits(),
                     offset: 0f64.to_bits()
                 },
-                // Every one, whatever their number.
                 WarningKind::ExtraBytesAliases {
                     renamed: vec![
-                        alias("z", "extrabytes_0", "Z"),
-                        alias("z", "extrabytes_4", "Z"),
-                        alias("intensity", "extrabytes_6", "Intensity"),
-                        alias("class", "extrabytes_9", "Classification"),
-                        alias("Red", "extrabytes_12_", "R"),
-                        alias("nir", "extrabytes_13", "NIR"),
-                    ]
+                        alias("z", "extrabytes_0", "Z", false),
+                        alias("z", "extrabytes_4", "Z", false),
+                        alias("intensity", "extrabytes_6", "Intensity", true),
+                        alias("class", "extrabytes_9", "Classification", true),
+                        alias("Red", "extrabytes_12_", "R", false),
+                        alias("nir", "extrabytes_13", "NIR", false),
+                    ],
+                    count: 6,
                 },
                 WarningKind::ExtraBytesUnbacked {
                     described: 21,
@@ -707,6 +729,32 @@ mod tests {
             assert_eq!(whole[0].attribute.name_in_file(), first);
             assert_eq!(kinds(warnings).len(), 1);
         }
+    }
+
+    /// The warning of aliases names the first and counts the others, and says
+    /// which have no value.
+    #[test]
+    fn the_warning_of_many_aliases_is_bounded() {
+        let mut d = descriptor(0, 1, "i", 0.0, 0.0);
+        for _ in 1..5_000 {
+            d.extend(descriptor(1, 0, "z", 0.0, 0.0));
+        }
+        let mut warnings = Collector::default();
+        let l = layout(&[&d], 20, 5_000, &|_| false, &mut warnings);
+        assert_eq!(l.len(), 5_000);
+        let warnings = warnings.finish(&crate::Location::Local("x".into()));
+        assert_eq!(warnings.len(), 1);
+        let text = warnings[0].to_string();
+        assert!(text.len() < 1_200, "{}", text.len());
+        assert!(
+            text.ends_with("'z' (read as 'Z') as 'extrabytes_15'; and 4984 more"),
+            "{text}"
+        );
+        assert_eq!(text.matches("without a value").count(), 1);
+        assert!(
+            text.contains("as 'extrabytes_0', opaque bytes without a value; 'z'"),
+            "{text}"
+        );
     }
 
     /// Names are compared exactly: these are none of lasR's.

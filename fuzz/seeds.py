@@ -597,32 +597,35 @@ def filter_seeds() -> dict:
         "Z %between% 1 4", "Z %between% 4 1", "Z %outside% 1 4",
         "|ScanAngle| < 6", "|a| %between% 3 12", "Withheld == 1",
         "t_x > 0", "t_x %in% -4.5 0.5 1.5", "foo < 1", "x > 500020",
-        "Z < Inf", "t_x != 0.5", "t_x %out% 0.5", "r %in% " + " ".join(map(str, range(12)))]
+        "Z < Inf", "t_x != 0.5", "t_x %out% 0.5",
+        "r %in% " + " ".join(map(str, range(12)))]
     flags = [
-        "-keep_first -keep_last -keep_single", "-keep_class 1 2 -drop_class 7",
-        "-keep_return 1 2 -drop_return 3", "-keep_z 0 4 -drop_z_below 1",
-        "-drop_z_above 3.5 -drop_withheld -drop_overlap",
-        "-keep_scan_angle -10 10", "-keep_intensity 100 60000",
-        "-keep_intensity_above 200", "-keep_point_source 0 1 2",
-        "-drop_point_source 3", "-drop_z_below -inf -drop_z_above .5e1",
-        "-keep_class 1 -keep_first -keep_class 1", "-keep_every_nth 2", "-depth 3", "head 5"]
+        "-keep_first", "-keep_last", "-keep_single", "-keep_class 1 2",
+        "-drop_class 7", "-keep_return 1 2", "-drop_return 3", "-keep_z 0 4",
+        "-drop_z_below 1", "-drop_z_above 3.5", "-drop_withheld",
+        "-drop_overlap", "-keep_scan_angle -1.5 0.03", "-keep_intensity 3 8",
+        # At a value that points hold, in the cloud of the body.
+        "-keep_intensity_above 5", "-keep_point_source 1 2",
+        "-keep_point_source 1 -keep_point_source 2", "-drop_point_source 3",
+        "-keep_class 1 -keep_class 2", "-drop_z_below -inf -drop_z_above .5e1",
+        "-keep_class 1 -keep_first -keep_class 1", "-keep_every_nth 2",
+        "-depth 3", "head 5"]
     metrics = ["max", "min", "p95", "above2.5", "mean", "z_median", "i_sd",
                "c_mode", "|a|_cv", "gps_time_min", "point_source_id_mode",
                "Z_sum", "r_count", "i_skew", "i_kurt", "t_x_p97.5", "foo_max",
-               "t_x_mode", "t_x_mean", "z_p0", "z_p100", "z_above-1e-3"]
+               "t_x_mode", "t_x_mean", "z_p0", "z_p100", "z_above-1e-3",
+               "|z|_min"]
     refused = [
         "Z > 5 & Z < 10", "Z %between% 1", "Z %in% 1  2", "Z = 5", "> 5",
         "Z > nan", "-keep_random_fraction 0.1", "-keep_class 40",
         "-keep_first 7", "-translate_z 5", "head 0", "head x > 5",
         "head 5\nhead 6", "-depth 1 -depth 2", "Z < 7 & Z >= -1",
-        "0 < Z <= 5", "Z => 5"]
+        "0 < Z <= 5", "Z => 5", "-5 < Z <= 10"]
     names = ["z_p99_junk", "z_above820_5", "z_p", "z_p101", "_max", "Z_MAX",
              "", "z_max "]
     made = {
-        "filter_conditions.txt": conditions,
-        "filter_flags.txt": flags,
-        "filter_both.txt": [conditions[0], flags[1], "", conditions[5],
-                            " " + flags[1], "head 3"],
+        "filter_both.txt": ["Z > -1.5", "-drop_class 7", "", "i != 3",
+                            " -keep_class 1 2 3 -keep_class 4 5", "head 3"],
         # A list searched for each point.
         "filter_list_64k.txt": ["Z %in% " + " ".join(
             str(i / 100) for i in range(11000))],
@@ -632,6 +635,11 @@ def filter_seeds() -> dict:
         "metric_names.txt": metrics,
         "budget_metric_attributes.txt": [name(i) + "_sd" for i in range(1025)],
     }
+    # One a seed: several hold together, and keep few points or none, whatever
+    # one of them does.
+    made |= {f"filter_condition_{i:02}.txt": [t]
+             for i, t in enumerate(conditions)}
+    made |= {f"filter_flag_{i:02}.txt": [t] for i, t in enumerate(flags)}
     made |= {f"filter_refused_{i:02}.txt": [t] for i, t in enumerate(refused)}
     made |= {f"metric_refused_{i:02}.txt": [t] for i, t in enumerate(names)}
     return {n: "\n".join(t).encode() for n, t in made.items()}

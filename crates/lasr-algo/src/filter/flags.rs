@@ -93,7 +93,7 @@ pub(crate) struct Flags {
 }
 
 /// A word that starts a flag; `-5`, `-.5`, `-5x` and `-inf` are arguments.
-fn is_flag(word: &str) -> bool {
+pub(crate) fn is_flag(word: &str) -> bool {
     let Some(rest) = word.strip_prefix('-') else {
         return false;
     };

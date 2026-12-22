@@ -181,7 +181,14 @@ fn seeds_cut_and_changed() {
             fuzz_filter::filter(data, unmetered);
             fuzz_filter::metrics(data, unmetered);
         };
-        both(&seed);
+        // Every seed but those named `refused` is taken by its target.
+        let name = path.file_name().expect("a name").to_string_lossy();
+        let is_taken = if name.contains("metric") {
+            fuzz_filter::metrics(&seed, unmetered)
+        } else {
+            fuzz_filter::filter(&seed, unmetered)
+        };
+        assert_eq!(is_taken, !name.contains("refused"), "{name}");
         if seed.is_empty() || seed.len() > 1_000 {
             continue;
         }
@@ -201,5 +208,5 @@ fn seeds_cut_and_changed() {
             both(&data);
         }
     }
-    assert_eq!(seen, 33);
+    assert_eq!(seen, 78);
 }

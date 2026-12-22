@@ -857,7 +857,9 @@ fn names_of_aliases_give_way_and_keep_their_values() {
                         name: alias.into(),
                         carried_as: "extrabytes_2".into(),
                         canonical,
+                        opaque: false,
                     }],
+                    count: 1,
                 }
             );
             let text = warnings[0].to_string();

@@ -125,11 +125,13 @@ pub enum WarningKind {
     /// Extra-bytes attributes named as aliases of canonical attributes
     /// (appendix A of the specification), which conditions and metrics read
     /// as those attributes: they are carried under other names, with their
-    /// types and their values (DM-3, D120). One warning says where all of them
-    /// went.
+    /// types and their values (DM-3, D120). One warning says where they went.
     ExtraBytesAliases {
-        /// Every one of them, in the order of the descriptors.
+        /// The first [`MAX_LISTED_ALIASES`] of them, in the order of the
+        /// descriptors.
         renamed: Vec<AliasRenamed>,
+        /// The number of all of them.
+        count: u64,
     },
     /// An extra-bytes descriptor of type 1 to 10 whose scale is 0 or not
     /// finite, or whose offset is not finite: its bytes are carried unread,
@@ -322,7 +324,12 @@ pub struct AliasRenamed {
     pub carried_as: String,
     /// The attribute that its name is an alias of.
     pub canonical: &'static str,
+    /// Whether it is carried as opaque bytes, which have no value.
+    pub opaque: bool,
 }
+
+/// The attributes that one [`WarningKind::ExtraBytesAliases`] names.
+pub const MAX_LISTED_ALIASES: usize = 16;
 
 impl WarningKind {
     /// The name of the kind, as its variant is named.
@@ -540,21 +547,26 @@ impl fmt::Display for Warning {
                  or of an attribute of LAS, or none; its bytes are carried unread as \
                  '{carried_as}'"
             ),
-            WarningKind::ExtraBytesAliases { renamed } => {
+            WarningKind::ExtraBytesAliases { renamed, count } => {
                 f.write_str(
                     "conditions and metrics give the names of these extra-bytes attributes to \
-                     attributes of LAS, so they are carried under others, the names to use for \
-                     them:",
+                     attributes of LAS, so they are carried under other names:",
                 )?;
                 for (i, r) in renamed.iter().enumerate() {
-                    let comma = if i == 0 { "" } else { "," };
+                    let comma = if i == 0 { "" } else { ";" };
                     write!(
                         f,
                         "{comma} '{}' (read as '{}') as '{}'",
                         r.name, r.canonical, r.carried_as
                     )?;
+                    if r.opaque {
+                        f.write_str(", opaque bytes without a value")?;
+                    }
                 }
-                Ok(())
+                match count.saturating_sub(renamed.len() as u64) {
+                    0 => Ok(()),
+                    more => write!(f, "; and {more} more"),
+                }
             }
             WarningKind::ExtraBytesScaling {
                 name,

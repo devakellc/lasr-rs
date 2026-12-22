@@ -25,7 +25,8 @@ use flags::Flags;
 enum Kind<'a> {
     /// No condition: lasR's builders write `""` for "no filter".
     Empty,
-    /// Flags: the text starts with `-` (FX-5).
+    /// Flags: the text starts with one (FX-5). One that starts with a
+    /// negative number, as `-5 < Z <= 10`, is a condition, and a wrong one.
     Flags(&'a str),
     /// `head` and what follows it (FX-16).
     Head(&'a str),
@@ -38,9 +39,10 @@ fn kind(text: &str) -> Kind<'_> {
         return Kind::Empty;
     }
     let trimmed = text.trim_ascii();
-    if trimmed.starts_with('-') {
+    let first = trimmed.split_ascii_whitespace().next();
+    if first.is_some_and(flags::is_flag) {
         Kind::Flags(trimmed)
-    } else if trimmed.split_ascii_whitespace().next() == Some("head") {
+    } else if first == Some("head") {
         Kind::Head(trimmed)
     } else {
         Kind::Condition(trimmed)
@@ -327,6 +329,21 @@ mod tests {
         for text in ["head 10", " head 5", "head x > 5", "head"] {
             let e = message(text);
             assert!(e.contains("is a filter of the reader"), "{e}");
+        }
+    }
+
+    /// D124: the advice of a wrong condition, not that of a flag.
+    #[test]
+    fn a_negative_number_starts_no_flag() {
+        for text in ["-5 < Z <= 10", "-.5<Z<10", "-inf < Z & Z < 3", "-5 < Z"] {
+            let stage = StageFilter::parse(&[text]).unwrap_err();
+            let reader = ReaderFilter::parse(&[text]).unwrap_err();
+            assert_eq!(stage, reader, "{text}");
+            let e = stage.to_string();
+            assert!(
+                e.contains("give several conditions as several filters"),
+                "{e}"
+            );
         }
     }
 

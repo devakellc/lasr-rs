@@ -557,8 +557,10 @@ it too (D120).
   of an alias are both kept (D34, D127): the first is matched with the first.
   It is empty for a descriptor without name, and the generated name itself for
   bytes that no descriptor covers, which are opaque and have no
-  `descriptor()`: these two are matched by their place, which the generated
-  name holds. `ReaderFilter::needs_record_numbers()` says that each batch must
+  `descriptor()`: these two are matched by their place, the number after
+  `extrabytes_` in the generated name. The numbers are compared, not the
+  names: a name ends in underscores in a file where another attribute has
+  it. `ReaderFilter::needs_record_numbers()` says that each batch must
   hold consecutive records, not points picked from them, and come with the
   number of its first, also in a partial read (IO-49 to IO-51), and
   `needs_reading_order()` that the units of a chunk go through `head n` in the
@@ -567,9 +569,10 @@ it too (D120).
   records and the number of the first, counted from 0: in the file for LAS and
   LAZ, in the unit for a COPC node or an EPT tile, each of which starts at 0
   again (D122), so that a unit of fewer than N points keeps none and the result
-  does not depend on the other units. lasR was not run on this: the reviewer
-  read its code, and its EPT reader reads no such flag. P2a-4 tests it on the
-  format 6 dataset as COPC and as EPT, whole and through a query.
+  does not depend on the other units. lasR counts along the stream of a COPC
+  file, 30 points for `-keep_every_nth 100` on `pdrf6/dataset.copc.laz` where
+  the nodes give 29, and ignores the flag on an EPT source. P2a-4 tests it on
+  the format 6 dataset as COPC and as EPT, whole and through a query.
   `ReaderFilter::start_head()` gives each chunk its count, and `Head::take` is
   called on its batches in the reading order of FX-16, on the points that also
   lie in the chunk or its buffer, by one thread at a time; `Head::is_done` says

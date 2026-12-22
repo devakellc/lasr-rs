@@ -255,13 +255,9 @@ fn kept_by(texts: &[&str], first: u64) -> [bool; POINTS] {
         let mut words = text.split_ascii_whitespace();
         match words.next() {
             None | Some("head") => {}
-            Some(word) if word.starts_with('-') => {
+            Some(word) if is_flag(word) => {
                 for word in text.split_ascii_whitespace() {
-                    let letters = word.trim_start_matches('-');
-                    let is_flag = letters != word
-                        && letters.starts_with(|c: char| c.is_ascii_alphabetic())
-                        && !["inf", "infinity"].contains(&&*letters.to_ascii_lowercase());
-                    if is_flag {
+                    if is_flag(word) {
                         flags.push((word, Vec::new()));
                     } else {
                         flags.last_mut().expect("a flag").1.push(word);
@@ -373,6 +369,14 @@ fn kept_by(texts: &[&str], first: u64) -> [bool; POINTS] {
     kept
 }
 
+/// Whether a word of a text that the product took is a flag, not a number.
+fn is_flag(word: &str) -> bool {
+    let letters = word.trim_start_matches('-');
+    letters != word
+        && letters.starts_with(|c: char| c.is_ascii_alphabetic())
+        && !["inf", "infinity"].contains(&&*letters.to_ascii_lowercase())
+}
+
 /// A number of an input that the product took.
 fn number(text: &str) -> f64 {
     text.parse()
@@ -434,6 +438,10 @@ pub fn metrics(data: &[u8], meter: Meter) -> bool {
         Ok(set) => set,
         Err(error) => {
             check(&error);
+            assert!(
+                !names.iter().all(|name| is_metric(name)),
+                "refused: {error}"
+            );
             return false;
         }
     };
@@ -464,6 +472,29 @@ pub fn metrics(data: &[u8], meter: Meter) -> bool {
     let empty = set.evaluate(cloud(), &nothing, &mut Sample::new());
     assert!(empty.iter().all(|v| v.is_none_or(|v| v == 0.0)));
     true
+}
+
+/// Whether a name is that of a metric beyond doubt: an attribute of letters
+/// and underscores, or none, and a function, whose number is of digits. The
+/// product must take it.
+fn is_metric(name: &str) -> bool {
+    let (attribute, function) = match name.rfind('_') {
+        Some(at) => (&name[..at], &name[at + 1..]),
+        None => ("Z", name),
+    };
+    let functions = [
+        "max", "min", "mean", "median", "sd", "cv", "sum", "count", "mode", "skew", "kurt",
+    ];
+    let is_number =
+        |text: &str| (1..5).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit());
+    let percent = function.strip_prefix('p').filter(|p| is_number(p));
+    attribute.starts_with(|c: char| c.is_ascii_alphabetic())
+        && attribute
+            .bytes()
+            .all(|b| b == b'_' || b.is_ascii_alphanumeric())
+        && (functions.contains(&function)
+            || function.strip_prefix("above").is_some_and(is_number)
+            || percent.is_some_and(|p| number(p) <= 100.0))
 }
 
 /// What a metric gives for some of the points, from its name.

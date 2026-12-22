@@ -1,6 +1,6 @@
-Z > 2.5
--keep_class 1 2 -drop_class 7
+Z > -1.5
+-drop_class 7
 
-i != 13
- -keep_class 1 2 -drop_class 7
+i != 3
+ -keep_class 1 2 3 -keep_class 4 5
 head 3
