@@ -285,14 +285,18 @@ fn counts_that_the_bytes_do_not_bear_out_are_refused() {
     assert_eq!(keys(&nodes)[..2], ["0-0-0-0", "1-0-0-1"]);
 }
 
+/// Makes the error of a read of a run that has ended.
+type Ended = fn(Box<Url>, Range<u64>) -> Error;
+
 /// A local source, slow enough that threads which ask at once wait for each
 /// other, that counts its reads of metadata and fails those that start at one
-/// byte, as a file does or as a run that is cancelled.
+/// byte, as a file does or as a run that has ended.
 #[derive(Debug)]
 struct Watched {
     memory: MemorySource,
     fails_at: Option<u64>,
-    cancelled: bool,
+    /// The error of a run that has ended, when the read fails with one.
+    ended: Option<Ended>,
     /// The length it says it has, when not its own.
     says: Option<u64>,
     reads: AtomicUsize,
@@ -315,13 +319,11 @@ impl ByteSource for Watched {
         self.reads.fetch_add(1, Ordering::SeqCst);
         std::thread::sleep(std::time::Duration::from_millis(20));
         let range = range.unwrap();
-        if self.fails_at == Some(range.start) && self.cancelled {
-            return Err(Error::Cancelled {
-                url: Box::new(Url::parse("https://h.example/made.copc.laz").unwrap()),
-                range: Some(range),
-            });
-        }
         if self.fails_at == Some(range.start) {
+            if let Some(ended) = self.ended {
+                let url = Url::parse("https://h.example/made.copc.laz").unwrap();
+                return Err(ended(Box::new(url), range));
+            }
             return Err(Error::File {
                 path: "made.copc.laz".into(),
                 range: Some(range),
@@ -332,11 +334,11 @@ impl ByteSource for Watched {
     }
 }
 
-fn watched(data: Vec<u8>, fails_at: Option<u64>, cancelled: bool) -> (Arc<Watched>, CopcFile) {
+fn watched(data: Vec<u8>, fails_at: Option<u64>, ended: Option<Ended>) -> (Arc<Watched>, CopcFile) {
     let source = Arc::new(Watched {
         memory: MemorySource::new(Location::Local("made.copc.laz".into()), data),
         fails_at,
-        cancelled,
+        ended,
         says: None,
         reads: AtomicUsize::new(0),
     });
@@ -347,7 +349,7 @@ fn watched(data: Vec<u8>, fails_at: Option<u64>, cancelled: bool) -> (Arc<Watche
 /// Threads that ask first at once read the five pages once between them.
 #[test]
 fn the_pages_are_read_by_one_thread() {
-    let (source, file) = watched(bytes(&made("pages")), None, false);
+    let (source, file) = watched(bytes(&made("pages")), None, None);
     let start = Barrier::new(4);
     std::thread::scope(|scope| {
         for _ in 0..4 {
@@ -381,7 +383,7 @@ fn a_missing_page_beside_the_region_is_left_out_as_nodes_are() {
     data[b..b + 16].copy_from_slice(&first);
     let other = entry(&data, [1, 1, 1, 0]);
     data[other..other + 16].fill(0);
-    let (_, file) = watched(data, Some(5806), false);
+    let (_, file) = watched(data, Some(5806), None);
     // Over the south-west, into the two quarters beside it, and short of the
     // middle, 400010 and 3000010.
     let query = Query {
@@ -406,14 +408,36 @@ fn a_missing_page_beside_the_region_is_left_out_as_nodes_are() {
     assert!(nodes.iter().all(|n| file.read(n, &selected).is_ok()));
 }
 
-/// A page that is not read because the run was cancelled is not a missing one:
-/// the query ends, and nothing is kept.
+/// A page that is not read because the run has ended, by a cancel or by a
+/// panic of the scheduler, is not a missing one (IO-17): the query ends with
+/// that error, and nothing is kept, so that a later one reads the page again.
 #[test]
-fn a_cancelled_run_has_no_missing_pages() {
-    let (_, file) = watched(bytes(&made("small")), Some(5806), true);
-    let e = file.list_but_missing(&Query::default()).unwrap_err();
-    assert!(matches!(e, Error::Cancelled { .. }), "{e}");
-    assert_eq!(file.missing().0.len(), 0);
+fn a_run_that_has_ended_has_no_missing_pages() {
+    let cancelled: Ended = |url, range| Error::Cancelled {
+        url,
+        range: Some(range),
+    };
+    let panicked: Ended = |url, range| Error::SchedulerPanicked {
+        url,
+        range: Some(range),
+        message: "a trap".into(),
+    };
+    for ended in [cancelled, panicked] {
+        let (source, file) = watched(bytes(&made("small")), Some(5806), Some(ended));
+        let url = Url::parse("https://h.example/made.copc.laz").unwrap();
+        let expected = ended(Box::new(url), 0..1);
+        let same = |e: &Error| std::mem::discriminant(e) == std::mem::discriminant(&expected);
+        // The root page and the one that fails, each time.
+        for reads in [2, 4] {
+            let e = file.list_but_missing(&Query::default()).unwrap_err();
+            assert!(same(&e), "{e}");
+            assert_eq!(file.missing().0.len(), 0);
+            assert_eq!(source.reads.load(Ordering::SeqCst), reads);
+        }
+        // Not the error of a file whose earlier queries went on without a page.
+        let e = file.list(&Query::default()).unwrap_err();
+        assert!(same(&e), "{e}");
+    }
 }
 
 /// A hierarchy of more bytes than are read, in a file that is as long as it
@@ -427,7 +451,7 @@ fn a_hierarchy_too_large_is_not_called_damaged() {
     let source = Arc::new(Watched {
         memory: MemorySource::new(Location::Local("made.copc.laz".into()), data),
         fails_at: None,
-        cancelled: false,
+        ended: None,
         says: Some(1 << 40),
         reads: AtomicUsize::new(0),
     });

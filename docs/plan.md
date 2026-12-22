@@ -511,7 +511,8 @@ What P1-5 part 2 leaves to the packages that build on it:
   `Error::Cancelled` and `Error::SchedulerPanicked`, which are of no unit, no
   chunk and no file and end the run (IO-17, EN-44, D130); else `lasr info`
   would list every file not yet read as unreadable. `read_tiles` in
-  `crates/lasr-io/tests/remote/scheduler.rs` shows it.
+  `crates/lasr-io/tests/remote/scheduler.rs` shows it, and the hierarchy pages
+  of a COPC file ask it (`CopcFile::nodes_but_missing`, P1-7).
 - When the system refuses a new thread while every worker is busy, nobody
   watches the clock until one of them ends its attempt: a retry or the end of
   an interval waits until then, as long as the shortest attempt lasts (from
