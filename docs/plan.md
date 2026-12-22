@@ -361,24 +361,6 @@ What P1-2 leaves to the packages that build on it:
   (`fuzz/src/budget.rs`) set from inputs made to cost the most, and its
   seeds reach past every size at which the parser changes its way of
   reading, with `MAX_LEN` of `fuzz/targets.py` well above it.
-- P1-3, LAZ. `LasFile::open` reads the header and the records of a LAZ file
-  and refuses its points; the count of IO-24 for a LAZ file calls
-  `PointCounts::resolve` with what the chunk table allows, where part 1 passes
-  a test that accepts nothing (the 64-bit count when the two disagree).
-  Decoded chunks are records of the point record length, which the unpacking
-  of part 1 turns into the columns of a selection prepared once
-  (`LasFile::select`, `las::unpack`, crate-private), one pass per column. A
-  LAZ file whose record length is shorter than its format needs is refused,
-  its compressed point data proving nothing (D36); whether its LASzip items
-  should decide is for P1-3. The two LAZ files whose counts disagree
-  (`defects/counts_legacy_*.laz`) read 100 points each with what their chunk
-  table allows, and their corpus cases, which `cases.rs` holds back
-  (`waiting`), are compared then. The fuzz target `las_read` accepts that a
-  LAZ file that opens does not read and has no LAZ seeds: with LAZ decoding
-  its body reads them and its seeds take them, and a target for chunk tables
-  is added. The budget of reading points, 12 bytes per byte of input, is that
-  of uncompressed records: LAZ points need one of their own, in proportion to
-  the points that the chunks read may hold.
 - P1-3, the fuzz job. Each run starts from the seeds again, and an hour did
   not exhaust `las_open`: its coverage was still growing, on the words of
   WKT. The package that adds the next target makes a run start from the
