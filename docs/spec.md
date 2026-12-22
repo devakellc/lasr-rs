@@ -123,6 +123,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D72 | A VPC feature that counts 0 points | Its file is opened when the catalog is built, and the feature is left out, with the warning of IO-44, only when the header counts 0 too. The owner was told that lasR keeps such a feature and reads the points its file has, that the count may be stale, and that PDAL writes an empty file with a box of zeros, which would stretch the catalog to the origin. Answers OQ-52 with option (c) | User, 2026-12-22 |
 | D73 | One file reached twice | The run is refused with an error that gives both names, whatever they are: a directory and a file in it, a relative and an absolute path, a link (IO-43, V106). The owner was told that lasR reads the file twice, every point counting double, and that two spellings of one file gave 452 points for a file of 113. The author recommended to read twice with a warning, the reviewer to refuse, since double points corrupt counts and densities and are hardly ever wanted | User, 2026-12-22 |
 | D75 | A WKT longer than GDAL reads | A WKT of more than 100,000 bytes is kept as text and not parsed, with a warning: the CRS has its text and no code, kind or unit, as one that cannot be parsed (DM-36), and a writer gets the text back (IO-26). The rule holds for every WKT that is read: a record of a LAS file, the `srs` of an EPT dataset, a VPC. A hostile WKT costs the parser about 62 times its text, and in an extended record it has no limit of length: 1 GB of WKT would ask for about 60 GB. The alternatives were to refuse the file and to leave it as it was. The owner first set 65,535 bytes, what an ordinary record can hold. The work then showed that GDAL, and so lasR, reads the codes of a WKT of up to 100,000 bytes and keeps a longer one as text; the owner took that limit the same day, so that the codes are those of lasR at every length. A hostile WKT then costs about 6 MB instead of 4, and no real WKT, which takes a few kilobytes, is known between the two sizes. Answers OQ-56 with option (b) | User, 2026-12-22 |
+| D130 | A panic in the I/O scheduler's own bookkeeping | It cancels the run, with the cause: every read that waits or comes later ends with an internal error that carries the panic's message, and nothing hangs (EN-43, 5.2). The owner was told that a request that panics is already handled; that if the bookkeeping itself panicked, the worker would die while still counted as idle, a read of metadata would hang for ever, and another read would be told wrongly that the run was cancelled; that no such panic is known today, but the rule for the limit of requests is about to be replaced (P1-5c) and that code runs there; and that the specification did not say what should happen. The other options were to catch the panic and go on with bookkeeping that may be half updated, and to leave it | User, 2026-12-22 |
 
 ## 2. Terms
 
@@ -959,7 +960,14 @@ IO-8, 20 s with the defaults, and its result is dropped. Local files are
 not concerned (IO-5). A panic in an attempt, a defect, ends that request
 with a final error that says so (EN-43): its place under the limit is
 given back, every read waiting for it gets the error, metadata included,
-and the scheduler goes on.
+and the scheduler goes on. A panic in the scheduler's own bookkeeping, which
+may leave it half updated, cancels the run instead (D130): requests in flight
+are ended as above, and every read that waits or comes later ends with a
+final error that says that the scheduler panicked and gives the panic's
+message, not that the run was cancelled. So it is on a thread of the
+scheduler and on that of a reader that hands reads over, takes their bytes or
+drops them, which then goes on. A run that was cancelled before stays
+cancelled, and says so.
 
 Phase 0 found that several defaults of `ureq` 3.6 work against the
 requirements of this section, and `docs/benchmarks.md` lists them with what
@@ -2037,7 +2045,8 @@ pub trait StreamingStage: Stage {
 - **EN-43.** The first error cancels the run: no new request is issued and
   running chunks stop at their next check. The error is reported once, with
   its context. A panic in a job is reported as an internal error with its
-  location.
+  location. One in the bookkeeping of the I/O scheduler cancels the run, and
+  its message is the error of every remote read not yet given (D130, 5.2).
 - **EN-44.** With the option to keep going, a chunk that fails is reported on
   standard error and recorded in the run report (EN-49), as an object with
   its `index`, `name` and `error`, in chunk order; the other chunks run, and
@@ -3392,9 +3401,19 @@ the test of a panic in an attempt (EN-43). It changes no requirement:
 - The test server of VF-6 counted a body as waiting for a grant for some time
   after its last bytes had been sent, and a grant meant for the next body was
   lost. The scheduler had reported the panic, given the place back and sent
-  the next request. The waiting time of IO-13, which another test once found
-  different from the times at which the requests arrived, was right; the
-  test's clock had moved before they had arrived.
+  the next request. Another test once found the waiting time of IO-13
+  different from the times at which the requests arrived. For the same reason
+  the test's clock can move before they have arrived, while the waiting time
+  is right: shown by forcing that order, not seen in the failure itself.
+
+P1-5f built what the owner decided on a weakness that P1-5d had found by
+making a rule of the limit panic (D130). The changes:
+
+- EN-43 and section 5.2 say what a panic in the scheduler's own bookkeeping
+  does. Before, the read of point data that met it was told that the run was
+  cancelled, one of metadata hung, with every later read of the same bytes,
+  although other workers lived, and the next read hung when no other worker
+  was idle; a later one could start a worker and be answered.
 
 P1-2 part 2 added the LAS 1.5 files of LAStools, the LAZ files whose
 counts disagree and the fuzz targets of the LAS reader. The changes:
