@@ -1,0 +1,164 @@
+//! Catalogs of thousands of remote files, against the local test server: the
+//! memory they take (EN-42, IO-45), and the time they take under the rule of
+//! the limit of requests in flight (IO-6, OQ-38), which is measured and not
+//! asserted.
+
+#![cfg(all(feature = "remote", not(miri)))]
+
+#[path = "test_server/mod.rs"]
+mod test_server;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use lasr_io::{ByteSources, Catalog, Environment, HttpSettings, Location};
+use test_server::{Fault, TestServer};
+
+/// A LAS 1.2 file of point format 0 with `points` points, made from a
+/// fixture: 227 bytes and 20 for each point.
+fn las(points: u32) -> Vec<u8> {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/data/synthetic/formats/las1.2_pdrf0.las"
+    );
+    let source = std::fs::read(path).unwrap();
+    let mut data = source[..247].to_vec();
+    assert_eq!(&data[94..104], &[227, 0, 227, 0, 0, 0, 0, 0, 0, 0]);
+    data[107..111].copy_from_slice(&points.to_le_bytes());
+    data.extend(source[227..247].repeat(points as usize - 1));
+    data
+}
+
+/// `n` files of one content: the query string makes each a file of its own.
+fn files(server: &TestServer, n: usize) -> Vec<Location> {
+    (0..n)
+        .map(|i| Location::parse(&server.url(&format!("/tile.las?{i}"))).unwrap())
+        .collect()
+}
+
+/// A figure of `/proc/self/status`, in bytes.
+#[cfg(target_os = "linux")]
+fn status(name: &str) -> usize {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let line = status.lines().find(|l| l.starts_with(name)).unwrap();
+    let kib = line.split_whitespace().nth(1).unwrap();
+    kib.parse::<usize>().unwrap() << 10
+}
+
+/// 4,000 files of which the first request brings 64 KiB each, 256 MiB: what
+/// is held is what is in flight, at most 64 of them, and what the catalog
+/// keeps of each. The only test of this process that runs by default, so
+/// that nothing else adds to it; the server is in it too.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_bytes_of_thousands_of_headers_are_not_held() {
+    let server = TestServer::start();
+    server.put("/tile.las", las(4_000));
+    let inputs = files(&server, 4_000);
+    let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+    std::fs::write("/proc/self/clear_refs", "5").unwrap();
+    let before = status("VmRSS:");
+    let catalog = Catalog::build(&inputs, &sources).unwrap();
+    let grown = status("VmHWM:").saturating_sub(before);
+    assert_eq!(catalog.sources().len(), 4_000);
+    let received = sources.counts().total.metadata.bytes;
+    assert_eq!(received, 4_000 * (64 << 10));
+    println!("{grown} more resident for {received} received");
+    assert!(grown < 80 << 20, "{grown}");
+}
+
+/// The case of remote headers for the rule of IO-6 (OQ-38, P1-5c): how long a
+/// catalog takes and how many requests are in flight, with the product's
+/// defaults and at a fixed limit of 64. Prints a table and asserts nothing
+/// about time. Minutes long:
+/// `cargo test --release -p lasr-io --test catalog_remote -- --ignored
+/// --nocapture headers_under_the_rule_of_the_limit`. `LASR_CASES` chooses
+/// cases by their numbers, `0,3`.
+#[test]
+#[ignore = "a measurement of many minutes, which asserts nothing about time"]
+fn headers_under_the_rule_of_the_limit() {
+    // Files, points of each, and the milliseconds to the headers of an answer.
+    let cases = [
+        (3_000, 1, 280),
+        (3_000, 100, 280),
+        (3_000, 4_000, 280),
+        (300, 1, 1_500),
+        (300, 4_000, 1_500),
+    ];
+    let chosen = std::env::var("LASR_CASES").ok();
+    println!(
+        "| Files | Bytes received of each | To headers | Limit | Time | In flight, mean | Limit at the end |"
+    );
+    println!("|---|---|---|---|---|---|---|");
+    for (number, (n, points, latency)) in cases.into_iter().enumerate() {
+        let number = number.to_string();
+        if chosen
+            .as_ref()
+            .is_some_and(|c| !c.split(',').any(|c| c == number))
+        {
+            continue;
+        }
+        for fixed in [true, false] {
+            let server = TestServer::start();
+            let data = las(points);
+            let each = data.len().min(64 << 10);
+            server.put("/tile.las", data);
+            let delay = Duration::from_millis(latency);
+            server.faults("/tile.las", vec![Fault::Delay(delay); n]);
+            let mut settings = HttpSettings::default();
+            if fixed {
+                settings.scheduler.initial_limit = settings.scheduler.ceiling;
+                settings.scheduler.interval = Duration::ZERO;
+            }
+            let sources = ByteSources::new(settings, Environment::default());
+            let inputs = files(&server, n);
+            let done = AtomicBool::new(false);
+            // The scheduler shows its state when it is printed.
+            let field = |text: &str, name: &str| -> Option<usize> {
+                let rest = text.split_once(&format!("{name}: "))?.1;
+                rest.split([',', ' ']).next()?.parse().ok()
+            };
+            let started = Instant::now();
+            let (took, samples) = thread::scope(|scope| {
+                let sampler = scope.spawn(|| {
+                    let mut samples = Vec::new();
+                    while !done.load(Ordering::Relaxed) {
+                        let text = format!("{sources:?}");
+                        let state = text.split_once("\"locked\"").is_none().then_some(());
+                        let sample = state.and_then(|()| {
+                            Some((field(&text, " limit")?, field(&text, "in_flight")?))
+                        });
+                        samples.extend(sample);
+                        thread::sleep(Duration::from_millis(20));
+                    }
+                    samples
+                });
+                let catalog = Catalog::build(&inputs, &sources).unwrap();
+                let took = started.elapsed();
+                done.store(true, Ordering::Relaxed);
+                assert_eq!(catalog.sources().len(), n);
+                (took, sampler.join().unwrap())
+            });
+            let counts = sources.counts().total;
+            assert_eq!(
+                (counts.metadata.requests, counts.points.requests),
+                (n as u64, 0)
+            );
+            let mean =
+                samples.iter().map(|s| s.1).sum::<usize>() as f64 / samples.len().max(1) as f64;
+            let rule = if fixed { "64, fixed" } else { "the rule" };
+            println!(
+                "| {n} | {each} | {latency} ms | {rule} | {:.1} s | {mean:.1} | {} |",
+                took.as_secs_f64(),
+                samples.last().map_or(0, |s| s.0),
+            );
+            // The limit second by second, where the rule moves it.
+            if !fixed {
+                let step = samples.len().div_ceil(40).max(1);
+                let shown: Vec<usize> = samples.iter().step_by(step).map(|s| s.0).collect();
+                println!("<!-- the limit over the run: {shown:?} -->");
+            }
+        }
+    }
+}

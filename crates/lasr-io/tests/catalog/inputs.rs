@@ -573,21 +573,48 @@ fn a_source_is_filled_only_by_its_own_file() {
     assert_eq!(w.schema().unwrap().as_ref(), west.schema());
 }
 
-/// Until the second half of P1-9.
+/// What is still refused: an `ept.json`, until the third part of P1-9, local
+/// or remote; an S3 location, by the byte sources and not by the catalog; and
+/// a remote directory, whatever the scheme.
 #[test]
-fn remote_inputs_and_ept_are_told_apart_and_refused() {
-    for text in [
-        "https://h.example/a.laz?sig=secret",
-        "https://h.example/ept/ept.json?sig=secret",
-        "https://h.example/a.vpc",
-        "s3://bucket/a.copc.laz",
-    ] {
+fn what_is_refused_is_named() {
+    let refused = |text: &str| {
         let error = Catalog::build(&[Location::parse(text).unwrap()], &sources()).unwrap_err();
-        assert!(matches!(error, Error::InputNotBuilt { .. }), "{error}");
         assert!(!error.to_string().contains("secret"), "{error}");
+        error
+    };
+    for text in [
+        "https://h.example/ept/ept.json?sig=secret",
+        "s3://bucket/ept/ept.json",
+    ] {
+        let error = refused(text);
+        assert!(matches!(error, Error::InputNotBuilt { .. }), "{error}");
     }
     let error = build(&[fixture("synthetic/pdrf6/ept/ept.json")]).unwrap_err();
     assert!(matches!(error, Error::InputNotBuilt { .. }), "{error}");
+    for text in ["s3://bucket/a.copc.laz", "s3://bucket/a.vpc"] {
+        let error = refused(text);
+        let named = match &error {
+            Error::S3NotBuilt { location } => location,
+            Error::NoNetwork { location } if !lasr_io::REMOTE => location,
+            _ => panic!("{error}"),
+        };
+        assert_eq!(named, text);
+    }
+    for text in [
+        "https://h.example/tiles/?sig=secret",
+        "https://h.example/tiles?f=secret.laz",
+        "https://h.example",
+        "s3://bucket/tiles/",
+    ] {
+        let error = refused(text);
+        assert!(matches!(error, Error::RemoteDirectory { .. }), "{error}");
+        assert!(error.to_string().contains("cannot be listed"), "{error}");
+    }
+    if !lasr_io::REMOTE {
+        let error = refused("https://h.example/a.laz");
+        assert!(matches!(error, Error::NoNetwork { .. }), "{error}");
+    }
     let page = Location::parse("https://h.example/index.html?f=a.laz").unwrap();
     let error = Catalog::build(&[page], &sources()).unwrap_err();
     assert!(matches!(error, Error::UnknownInput { .. }), "{error}");
