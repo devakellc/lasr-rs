@@ -102,6 +102,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D37 | LAS versions other than 1.0 to 1.5 | Refused, with a message that names the version, as LAS 1.5 is (IO-22). lasR warns and reads (V70). Answers OQ-35 with option (b) | User, 2026-12-22 |
 | D38 | Extra-bytes descriptors in an ordinary and an extended record | Those of the variable-length records; those of extended records only when no variable-length record holds a whole descriptor, so that a file whose descriptors are in variable-length records costs no request for its extended records when it is opened (DM-3, IO-33). LASlib lets those of an extended record replace the others, and lasR shows its attribute (V71) | User, 2026-12-22 |
 | D39 | Extra-bytes attributes that read as 0 | At most 16 typed attributes that the point records do not hold whole read as 0 (IO-24), so that the memory a read allocates stays bounded by what the file holds: 16 attributes of at most 8 bytes add at most 128 bytes a point. Without a limit, a file of 22 MB whose descriptors declared 13,640 such attributes made one read ask for 109 GB; the files of lasR issue 117 have one or two. Beyond 16 they are dropped, with one warning that names those read as 0 and counts those dropped. lasR has no such limit and keeps them all (V72) | User, 2026-12-22 |
+| D50 | S3 credentials that are set up and do not work | A source of IO-19 that is set up and cannot be used is an error that names it, not a step to the next source: requests would go out as another identity, or unsigned, and fail with a 403 that says nothing of the cause. The metadata service is the exception, since nothing sets it up, until it names a role | Proposed; the owner confirms with OQ-40 to OQ-42 |
 
 ## 2. Terms
 
@@ -622,7 +623,8 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   (everything up to its last `@`) or a query string (everything from its first
   `?` or `#`), and with its scheme only when that has the characters of one. No
   logger may enable the trace level of `ureq`, at which it prints the URLs it
-  requests with their query string.
+  requests with their query string, and every byte it sends and receives, the
+  signatures and the credentials of section 5.3 included.
 - **IO-5.** Local files are read with positional reads from the calling
   thread. They do not go through the I/O scheduler.
 
@@ -812,36 +814,77 @@ proxy; and URLs with their query string at the trace level of its logs
 ### 5.3 S3
 
 - **IO-18.** S3 requests are signed with Signature Version 4, implemented in
-  this project together with SHA-256 and HMAC.
+  this project together with SHA-256 and HMAC. The signature is in the
+  `Authorization` header and covers `Host`, `Range` and every `x-amz-*`
+  header; the hash of the payload is that of an empty one. The key of an
+  object is encoded once and its path is not normalised. A request is signed
+  for each attempt: a signature holds for 15 minutes.
 - **IO-19.** Credentials are looked up in this order:
   1. none, when `AWS_NO_SIGN_REQUEST` is `YES`;
   2. the environment: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
      `AWS_SESSION_TOKEN`;
   3. the shared credentials and config files, for the profile in
      `AWS_PROFILE`, else `AWS_DEFAULT_PROFILE`, else `default`: static keys
-     only;
+     only, both keys and the token from one file, the credentials file
+     first. The files are those of `AWS_SHARED_CREDENTIALS_FILE` and
+     `AWS_CONFIG_FILE`, else `.aws/credentials` and `.aws/config` in the home
+     directory;
   4. the container endpoint, `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` or
      `AWS_CONTAINER_CREDENTIALS_FULL_URI`, with the token of
-     `AWS_CONTAINER_AUTHORIZATION_TOKEN` or its `_FILE` form (ECS and EKS);
+     `AWS_CONTAINER_AUTHORIZATION_TOKEN` or its `_FILE` form (ECS and EKS).
+     As AWS documents, the relative URI goes before the full one and the
+     file before the token; the file is read again for each renewal. Over
+     plain HTTP, a full URI names this machine or an address of ECS or EKS.
+     An attempt has 2 s, and a transient failure is followed by two more
+     attempts at most;
   5. the EC2 instance metadata service, version 2, unless
-     `AWS_EC2_METADATA_DISABLED` is set. This probe has a 1 s timeout, one
-     attempt, no proxy, and its failure is remembered for the run.
+     `AWS_EC2_METADATA_DISABLED` is true. This probe has a 1 s timeout, its
+     requests together, one attempt, no proxy, and its failure is remembered
+     for the run. The service is at the address that
+     `AWS_EC2_METADATA_SERVICE_ENDPOINT` or
+     `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` gives.
 
-  Temporary credentials are refreshed before they expire. When nothing is
-  found, requests are sent unsigned.
+  When nothing is found, requests are sent unsigned. A source that is set up
+  and cannot be used is an error that names it, never a step to the next
+  source (D50): one key without the other, a profile that is named and does
+  not exist, a file that a variable names and is not there, a shared file
+  with a line that is not a comment, a section or a setting or that gives a
+  setting twice, a container endpoint that fails, an instance whose role is
+  named and gives no credentials. Only the variables of an earlier source
+  hide it.
+
+  Temporary credentials are renewed 5 minutes before they expire, by one
+  thread; until the last minute the others go on with those at hand. After a
+  failure the next attempt is made 30 s later, and the failure is an error
+  once the credentials have expired. What an endpoint sends is read up to
+  64 KiB, and a shared file up to 1 MiB; a file that is not a regular one,
+  which could make a read wait, is not read, but for the null device.
 - **IO-20.** A setup that version 1 does not support fails with a message
   that names it, instead of an unsigned request: a profile with `role_arn`,
-  `sso_*` or `credential_process`, or the variables `AWS_ROLE_ARN` and
-  `AWS_WEB_IDENTITY_TOKEN_FILE` (OQ-11).
+  `sso_*`, `credential_process` or `login_session`, even when it holds keys
+  too (OQ-40), or the variables `AWS_ROLE_ARN` and
+  `AWS_WEB_IDENTITY_TOKEN_FILE` (OQ-11). The latter are refused before the
+  shared files are read, where the AWS SDKs would use them; `AWS_ROLE_ARN`
+  alone, which does nothing for them, only when nothing else gives
+  credentials.
 - **IO-21.** The region is `AWS_REGION`, else `AWS_DEFAULT_REGION`, else the
   region of the profile, else the one the bucket reports
-  (`x-amz-bucket-region`). The endpoint is `AWS_ENDPOINT_URL_S3`, else
-  `AWS_ENDPOINT_URL`, else GDAL's `AWS_S3_ENDPOINT` (a host and port, with
-  `AWS_HTTPS` and `AWS_VIRTUAL_HOSTING`, which both default to true, as in
-  GDAL: "Defaults to `YES`" and "Defaults to `TRUE`", GDAL documentation,
-  virtual file systems, `/vsis3/`); a custom endpoint and a bucket name with
-  dots use path-style addressing. `AWS_REQUEST_PAYER=requester` adds the
-  requester-pays header.
+  (`x-amz-bucket-region`). Before it is known, and for a store that needs
+  none, requests are signed for `us-east-1`. The endpoint is
+  `AWS_ENDPOINT_URL_S3`, else `AWS_ENDPOINT_URL`, both ignored when
+  `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS` is true, else GDAL's
+  `AWS_S3_ENDPOINT` (a host and port, with `AWS_HTTPS` and
+  `AWS_VIRTUAL_HOSTING`, which both default to true, as in GDAL: "Defaults to
+  `YES`" and "Defaults to `TRUE`", GDAL documentation, virtual file systems,
+  `/vsis3/`; or a URL, whose scheme goes before `AWS_HTTPS`, as in GDAL
+  3.11). An endpoint in the profile is refused by name (OQ-41). A bucket is
+  named in the path at an endpoint of the two variables of AWS, unless
+  `AWS_VIRTUAL_HOSTING` is true, and in the name of the host elsewhere,
+  unless it is false (OQ-42); a bucket name with dots, and an endpoint that
+  is an IP address, always use the path. `AWS_REQUEST_PAYER=requester` adds
+  the requester-pays header. The variables that are yes or no take `YES`,
+  `TRUE`, `ON`, `1` and `NO`, `FALSE`, `OFF`, `0` in any case; anything else
+  is an error. A directory bucket (S3 Express One Zone) is refused by name.
 
 ### 5.4 LAS
 
@@ -2057,8 +2100,8 @@ v0.23 did not change how lasR reads EPT tiles.
 
 - **QR-8.** Parsers of external data (LAS headers and records, chunk tables,
   LAX, COPC hierarchy, EPT JSON, VPC, TIFF, pipeline JSON, filter and metric
-  strings) are fuzzed. A crash or a hang found by fuzzing is a bug of the
-  highest priority.
+  strings, the shared files and the credential JSON of AWS) are fuzzed. A crash
+  or a hang found by fuzzing is a bug of the highest priority.
 - **QR-9.** Supported platforms: Linux x86-64 and arm64, macOS arm64, Windows
   x86-64. Continuous integration builds and tests the first, third and fourth
   from phase 0, and checks that the second compiles without the `remote`
@@ -2080,7 +2123,7 @@ v0.23 did not change how lasR reads EPT tiles.
 |---|---|---|
 | `laz` | LAZ codec | `lasr-io` |
 | `rayon` | Thread pool | `lasr-algo`, `lasr-engine`, `lasr-io` |
-| `serde_json` | Pipelines, EPT, VPC, reports | `lasr-io`, `lasr-engine` |
+| `serde_json` | Pipelines, EPT, VPC, reports, the answers of the credential endpoints (IO-19) | `lasr-io`, `lasr-engine` |
 | `ureq` 3.6, pinned to that minor version (`~3.6`), with its `rustls` feature | HTTPS, feature `remote`. The crypto provider is the one that feature bundles. Pinned because IO-13 counts connections through its `unversioned` transport API, which its semver promise does not cover; moving to another minor version is a recorded decision | `lasr-io` |
 | `webpki-root-certs` | The public root certificates that IO-16 trusts, to which it adds those of `SSL_CERT_FILE` and `AWS_CA_BUNDLE` (D20); CDLA-Permissive-2.0 (D13); feature `remote` | `lasr-io` |
 | `crs-definitions`, pinned to `=0.6.0`, with its default features off and its feature `wkt` | The EPSG table of DM-40 (D19); CC0-1.0. The default feature `proj4` would add 0.88 MB to a binary for PROJ strings that nothing uses | `lasr-core` |
@@ -2230,6 +2273,11 @@ v0.23 did not change how lasR reads EPT tiles.
 | V70 | A version other than 1.0 to 1.5 is read with a warning ("unknown version 2.0 (allowed 1.0-1.5)"): a file marked 2.0 with a header of 227 bytes gives all its points; a file marked 1.6 is read as LAS 1.5, and a header of 375 bytes is then refused ("header_size should at least be 393") | Refused, with a message that names the version (IO-22, D37) | No such version of LAS exists, and LAS 1.5 is refused (D14) |
 | V71 | Extra-bytes descriptors in an extended record replace those of the variable-length records (`init_attributes` in `lasreader_las.cpp`, lines 1401 to 1404 at the reference): with a descriptor in each, lasR shows the attribute of the extended record (`defects.rs`, `ordinary_descriptors_come_before_extended_ones`); with two extended records of a descriptor each, `p` then `q`, and none in a variable-length record, lasR shows `q` alone, read from the bytes of `p` (`several_extended_records_are_read_one_after_the_other`) | Those of the variable-length records; those of the extended records, read one after the other as those of variable-length records are, only when no variable-length record holds a whole descriptor (DM-3, D38) | The extended records of a file are not listed when it is opened only to look for descriptors that the variable-length records already give |
 | V72 | Every typed extra-bytes attribute that the point records do not hold whole is kept in the schema and reads as 0 (`LASio.cpp`, `populate_header`, lasR issue 117): a file whose descriptors declare thousands of them gives a point thousands of attributes (read in lasR's code; the file of 13,640 is made in `crates/lasr-io/tests/las/hostile.rs`, `many_descriptors_the_records_do_not_hold`) | At most 16 read as 0, the others dropped with one warning that counts them (IO-24, D39) | What a read allocates stays bounded by what the file holds |
+| V80 | GDAL, through which lasR reads S3, takes `AWS_DEFAULT_REGION` before `AWS_REGION`, `AWS_DEFAULT_PROFILE` before `AWS_PROFILE`, and `AWS_CONTAINER_CREDENTIALS_FULL_URI` before the relative one (`port/cpl_aws.cpp` of GDAL 3.12.0, as for V81 to V84) | The other way round (IO-19, IO-21) | The order AWS documents, and that of its command line |
+| V81 | Without a region, GDAL signs for `us-east-1` at the endpoint of that region; refused, it goes on with the region or the endpoint that the error of S3 names, whether or not a region was set | The region that the bucket reports in `x-amz-bucket-region`, when none is set (IO-21) | One rule, from a header instead of the text of an error; what a region that was set and is wrong does is settled in part 2 of P1-6 |
+| V82 | GDAL takes roles, web identity tokens, single sign-on and `credential_process`, asks version 1 of the EC2 metadata service when version 2 does not answer, and reads its own `CPL_AWS_*` options | The former are refused by name (IO-20, OQ-11); version 2 only; no `CPL_AWS_*` option is read | Out of scope for version 1; version 1 of the service has no protection against forged requests |
+| V83 | GDAL ignores `AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_S3` and `AWS_EC2_METADATA_DISABLED`, and applies `AWS_HTTPS=NO` to S3 itself | They are read; S3 itself is always asked over HTTPS (IO-19, IO-21) | The variables of the AWS tools; a session token does not cross the network in the clear because a variable meant for another store is left |
+| V84 | GDAL takes any word other than `NO`, `FALSE`, `OFF` and `0` for yes, goes on to the next source when a shared file is damaged or a profile is missing, and with `AWS_VIRTUAL_HOSTING=TRUE` puts a bucket name with dots in the host | Errors that name the variable, the file or the profile (D50, IO-21); such a bucket is always in the path | No certificate of S3 matches a host name with the dots of a bucket |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -2285,6 +2333,9 @@ they stay cheap:
 | OQ-34 | A point record length shorter than the point format needs. LASlib warns ("point size 27 too small by 1 bytes for point type 1. assuming point_size of 28") and reads records of the size of the format: every point after the first is read from the wrong bytes, and a file of format 1 whose records are 20 bytes long fails after 71 of its 100 points ("end-of-file"), both run in the reference image. Options: (a) as lasR; (b) as built in P1-2: an error that names the length and the format. Recommendation: (b). Answered on 2026-12-22 (D36): neither: when the size of the point data is the count times the format's length, only the field is wrong (lasR then reads every point right) and the records are read at that length; otherwise an error. With V69 | Answered |
 | OQ-35 | LAS versions other than 1.0 to 1.5. LASlib warns ("unknown version 1.6 (allowed 1.0-1.5)") and reads: a file marked 1.6 as LAS 1.5, so that a header of 375 bytes is refused ("header_size should at least be 393") and one of 393 read; a file marked 2.0 with a header of 227 bytes as LAS 1.0 to 1.2, all its points read. Options: (a) as LASlib; (b) as built in P1-2: refused as LAS 1.5 is (IO-22), with a message that names the version, and so is a major version other than 1. Recommendation: (b): no such version exists, and D14 refuses 1.5. Answered on 2026-12-22 (D37): (b), with V70 | Answered |
 | OQ-36 | Extra-bytes attributes named as an alias of appendix A. D34 reserves the canonical names of DM-2, compared exactly, so an extra-bytes attribute may be named `z`, `intensity`, `class`, `Red`, `nir` or `x`, and is read under that name. lasR reads it too, but in conditions and metrics the alias wins: an extra byte `z` of 7 gives a `z_max` of 119.709, which is Z. Its `add_attribute` refuses such names as reserved words, and `flags` and `ScanAngleRank` break or hide in its callback (run in the reference image by the reviewer of P1-2). With DM-5, which accepts the aliases in conditions and metrics, such an attribute cannot be reached there; stage parameters, which take the exact name, reach it. Options: (a) reserve the aliases too, as D34 reserves the canonical names: the attribute is carried as opaque bytes under `extrabytes_<k>`, kept but unreadable; (b) as lasR: the attribute is read and reachable by its exact name in stage parameters only, an alias in a condition or a metric naming the canonical attribute, with one warning per run and attribute when a schema holds an attribute named as an alias; (c) as (a), but carried as a typed attribute under `extrabytes_<k>`, so that its values stay reachable under that name. Recommendation: (c): no alias becomes ambiguous, and the values stay readable; the warning of D34 says where they went | Phase 2a (P2a-2, which builds the aliases) |
+| OQ-40 | A profile that holds static keys and also `sso_*`, `credential_process`, `login_session` or `role_arn`. Tools that copy the temporary keys of a single sign-on into the credentials file, for programs that do not know it, make such profiles. IO-20 says that a profile with these settings fails; the AWS command line uses a role and single sign-on before the keys, and the keys of the credentials file before `login_session` and `credential_process`; the AWS SDK for Go uses the keys before all but a role taken with `source_profile`; GDAL uses the keys first (`credentials.py` of botocore, `resolve_credentials.go`, `cpl_aws.cpp`, read on 2026-12-22). Options: (a) as built: refused, whatever keys it holds; (b) complete static keys are used when the profile has no `role_arn`, the other settings being refused only without keys; (c) keys first, always. Recommendation: (b): it reads what lasR reads today, and the keys are of the user the profile names; with `role_arn`, the keys are those that take the role, another identity | P1-6, second half |
+| OQ-41 | An endpoint in the profile: `endpoint_url`, or a `services` section with an `endpoint_url` for `s3`, which AWS documents beside the variables. IO-21 does not name them, and GDAL ignores them. Ignored, the requests signed with the keys of another store would go to AWS. Options: (a) as built: refused by name, with the variable to set instead; (b) read, after the variables; (c) ignored, as GDAL. Recommendation: (b), a few lines, since the parser reads both already | P1-6, second half |
+| OQ-42 | How a bucket is named at a custom endpoint. IO-21 said both that `AWS_VIRTUAL_HOSTING` defaults to true as in GDAL and that a custom endpoint uses path-style addressing. Options: (a) as built: `AWS_S3_ENDPOINT`, the variable of GDAL, follows GDAL, the bucket in the host unless `AWS_VIRTUAL_HOSTING` is false; the endpoints of AWS's variables name it in the path unless it is true; (b) every custom endpoint names it in the path unless `AWS_VIRTUAL_HOSTING` is true, which breaks no store but differs from GDAL's default; (c) every one in the host, as GDAL. Recommendation: (a): a setup made for lasR keeps working, and one made for the AWS tools works with MinIO as it is | P1-6, second half |
 
 ## 15. References
 
@@ -2756,3 +2807,23 @@ against their golden files. The changes:
   V68 says what lasR does with a scale or offset that is not finite; OQ-36
   asks about extra-bytes attributes named as the aliases of appendix A.
   The owner kept D36 on 2026-12-22, knowing that the size is not a proof.
+
+P1-6 part 1, signing and the credential chain of S3, was built against the
+documentation of AWS, read on 2026-12-22, and the source of GDAL 3.12.0. The
+changes:
+
+- IO-18 says what a signature covers and how long it holds.
+- IO-19 says where the shared files are, which of two container variables
+  goes first, what bounds each source, when credentials are renewed, and that
+  a source that is set up and does not work is an error (D50).
+  `AWS_EC2_METADATA_DISABLED` turns the probe off when it is true, not
+  whenever it is set: AWS documents `false` as "Use IMDS to obtain
+  credentials".
+- IO-20 names `login_session`, the setting of `aws login`, and says where
+  each setup is refused; OQ-40 asks about a profile that holds keys too.
+- IO-21 contradicted itself on custom endpoints (OQ-42), and did not say
+  what an endpoint in the profile does (OQ-41), which region signs before the
+  bucket has reported its own, or which words are yes and no.
+- IO-4 says that the trace level of `ureq` shows signatures and credentials
+  too, QR-8 lists the parsers of S3, and QR-12 what `serde_json` reads for it.
+- V80 to V84 list where this differs from GDAL, through which lasR reads S3.
