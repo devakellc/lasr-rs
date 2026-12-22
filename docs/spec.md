@@ -1410,6 +1410,23 @@ proxy; and URLs with their query string at the trace level of its logs
   the payloads of those that hold a CRS or extra-bytes descriptors (DM-3);
   a writer reads the others (IO-23). When the first request brought the
   whole file, they are listed from it, with no request.
+
+  What a header says of lengths and counts is a claim, and so is the length
+  that a server gives to an object, or a sparse file to a hole. No read of
+  records asks for more than these limits, whatever they claim, for a local
+  file as for a remote one (EN-42; provisional, OQ-92):
+  - The header and the variable-length records: the first 16 MiB of the file.
+    Only what holds the records that the header counts is read, not what lies
+    between them and the points. Records that reach further are an error that
+    names the file, since the records of a LAZ file say how to read it.
+  - The payloads of the extended records read when they are listed: 16 MiB
+    together. One that would pass it is listed and left in the file, with a
+    warning, so that the points are not lost for it: without its WKT the file
+    has no CRS, not that of its keys, which may be another (DM-35); without
+    its descriptors the extra bytes are carried unread (DM-3).
+  - The extended records listed: 10,000; more are an error.
+  - The chunk table of a LAZ file: 10,000,000 chunks in 64 MiB; a longer one
+    cannot be used (IO-29).
 - **IO-34.** The read units are the octree nodes. A node is selected when its
   cube touches the region asked for (a closed test) and its depth is at most
   the depth limit. Each node is one LAZ chunk with its own point count,
@@ -2891,6 +2908,7 @@ they stay cheap:
 | OQ-72 | Whether the bytes of the headers of remote files are kept for the run. IO-11 keeps all metadata, without limit, so that a header read again costs no request; but the first request of a file brings 64 KiB, of which the header and its records take a few hundred bytes to a few kilobytes: 655 MB for a catalog of 10,000 files. Options: (a) as built in P1-9: the catalog lets them go once it has what it needs of a file, and the file costs one request more when its points are read; (b) as IO-11 says, kept: no request more, 64 KiB for each file until the end of the run, which the memory budget (EN-22) must know; (c) the parsed header, a few kilobytes, stays with the source of the catalog and is handed to the reader of its points, so that neither the bytes nor the request are needed: a change of `LasFile` for the engine to make. Recommendation: (a) now, and (c) with the planner (P2a-3, P2a-4), which owns what a run keeps. Answered on 2026-12-22 (D74): (a), then (c) | Answered |
 | OQ-73 | The base of the hrefs of a remote `.vpc` whose URL answers with a redirect. RFC 3986 (5.1.3) takes the URL that answered last; IO-41 takes "the location of the `.vpc` file", which is the one the user gave. They differ when a short or permanent URL leads to a storage URL. Options: (a) as built in P1-9: the location given: its host sees every request, may redirect each as it did the first, and its query string, a signature or a token, goes on to its files and to no other host; (b) the URL that answered last, as RFC 3986 and browsers do: right when only the `.vpc` is redirected and its files lie beside the target, but the query string of a presigned target signs one object and is wrong for its files. Recommendation: (a), which IO-41 states for `ept.json` too; one rule for both; and (b) is a wrong guess whenever the target is presigned. A VPC with full URLs works with either. Answered on 2026-12-22 (D105): (a) | Answered |
 | OQ-74 | An `s3://` href in a VPC written by someone else. It would be requested with the user's own credentials from a bucket that the writer of the VPC chose; the secret key is not sent, but the owner of the bucket could learn who asked. Options: (a) followed always; (b) followed only when the VPC is local or itself on S3; (c) followed only when an option asks for it. Answered on 2026-12-22 (D106): (b) | Answered |
+| OQ-92 | The most that is read of the records of a file. A header of a few hundred bytes can claim 4 GiB of variable-length records, an extended record of 2^64 bytes or 2^32 of them, and a chunk table 2^32 chunks in a few bytes; a server can claim any length for the object, and a sparse local file has one. The check against the length of the file then holds nothing: a review saw a header with a WKT of 2^40 bytes make the reader ask for them all, and stopped it at 1.5 GiB. A catalog reads up to 64 headers at once. Proposed and built, with what real files need and what each limit protects: (a) header and variable-length records, 16 MiB from the start of the file: a few kilobytes in real files, 256 records of the greatest length; an error beyond; at most 1 GiB for 64 headers; (b) payloads of a CRS and of extra-bytes descriptors in extended records, 16 MiB together: a WKT takes a few kilobytes and is not parsed beyond 100,000 bytes (D75), and descriptors for the 65,535 bytes a record can have take 12.6 MB; beyond, the record is left in the file with a warning, and the points are read; (c) extended records, 10,000: a handful in real files; an error beyond; protects from a list, and from requests, without end; (d) chunk table, 10,000,000 chunks: 500 billion points in chunks of 50,000; 160 MB decoded; beyond, the table is not used, which reads a file of fixed chunks from its start and refuses one of variable chunks. Lower limits, 1 MiB for (a) and (b), would do for every file known to this project, and cost 64 MiB for 64 headers; a file beyond them has not been seen, but neither has every file. The alternative of no limit for local files would leave sparse ones. Recommendation: as built; and 1 MiB for (b) if a catalog of hostile files matters more than an odd file. Built provisionally | Phase 1 |
 
 ## 15. References
 
@@ -3743,3 +3761,8 @@ The second part of work package P1-9 (2026-12-22) reads remote catalogs:
   a remote input that is no file by its path says how files are told.
 - `docs/benchmarks.md` has what a catalog of remote headers takes under the
   rule of IO-6, a case for the choice of P1-5c (OQ-38).
+
+The review of the maximum of whole objects found that ranges whose length a
+file gives were not bounded: IO-33 now limits what is read of records and of
+a chunk table, whatever a header or a server claims (OQ-92, provisional).
+The space between the last record and the points is no longer read.

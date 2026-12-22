@@ -59,6 +59,16 @@ const BLOCK: usize = 1 << 20;
 /// memory, which [`BLOCK`] and the range of a read do.
 const POINTS_PER_BYTE: u64 = 4096;
 
+/// The most chunks of a chunk table: 500 billion points in the chunks of
+/// 50,000 that LASzip makes. The table counts them and a few bytes can stand
+/// for any number of equal ones, which take 16 bytes each once decoded, while
+/// the bytes of the chunks, against which the count is checked, may be a claim
+/// of a server or a hole in a sparse file (OQ-92, provisional).
+const MAX_CHUNKS: u32 = 10_000_000;
+/// The most bytes of a chunk table: 6 for each of so many chunks (OQ-92,
+/// provisional).
+pub(crate) const MAX_TABLE_BYTES: u64 = 64 << 20;
+
 /// The most extra bytes a point of a LAZ file may carry, whether descriptors
 /// describe them or not: the size of its BYTE or BYTE14 item (D48). A
 /// decompressor of `laz` builds its models for each of them when it is made,
@@ -707,6 +717,11 @@ pub(crate) fn decode_table(
              {most} chunks of at least {min_bytes} bytes"
         )));
     }
+    if n > MAX_CHUNKS {
+        return Err(TableFault::Unusable(format!(
+            "it counts {n} chunks, more than the {MAX_CHUNKS} that are read"
+        )));
+    }
     if n == 0 {
         return Ok(Vec::new());
     }
@@ -971,6 +986,22 @@ mod tests {
         let mut out = Vec::new();
         vlr.write_to(&mut out).unwrap();
         out
+    }
+
+    /// The chunks that a table counts are read up to a limit, whatever the
+    /// bytes that they are said to have (OQ-92): a server may claim any.
+    #[test]
+    fn a_table_counts_so_many_chunks_and_no_more() {
+        let table = |n: u32| {
+            let mut bytes = vec![0; 4];
+            bytes.extend(n.to_le_bytes());
+            decode_table(&bytes, false, 1, 1 << 50)
+        };
+        assert_eq!(table(MAX_CHUNKS), Err(TableFault::Short));
+        let Err(TableFault::Unusable(reason)) = table(MAX_CHUNKS + 1) else {
+            panic!()
+        };
+        assert!(reason.contains("10000001 chunks, more than the 10000000"));
     }
 
     #[test]

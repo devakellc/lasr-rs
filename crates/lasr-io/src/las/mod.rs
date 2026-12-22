@@ -37,4 +37,5 @@ pub use format::PointFormat;
 pub use header::{Las14Fields, LasHeader, PointCounts, ResolvedCount};
 pub use lax::{Candidates, LaxFault, LaxIndex, THRESHOLD};
 pub use laz::Unit;
+pub use records::{MAX_EVLR_BYTES, MAX_EVLRS, MAX_VLR_BYTES};
 pub use region::Region;

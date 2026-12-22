@@ -10,6 +10,8 @@
 //! - `hostile`: truncations, extreme header fields and mutations, in bounded
 //!   time, the mutations through the bodies of the fuzz targets of the
 //!   reader (`fuzz/src/las.rs`, QR-8);
+//! - `record_limits`: the most that is read of the records, whatever a header
+//!   or a server claims;
 //! - `partial`: ranges of records, selections of attributes, threads, and
 //!   the requests a header costs;
 //! - `laz`: LAZ files against what LAStools and PDAL read from them, and
@@ -55,6 +57,8 @@ mod laz_hostile;
 mod laz_limits;
 mod laz_reads;
 mod partial;
+#[cfg(feature = "remote")]
+mod record_limits;
 
 use std::sync::Arc;
 

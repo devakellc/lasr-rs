@@ -11,7 +11,7 @@ use ::laz::DecompressionSelection;
 use lasr_core::attribute::Scaling;
 use lasr_core::cloud::{GpsTimeType, Header, PointCloud};
 use lasr_core::column::Column;
-use lasr_core::crs::{Crs, CrsSource, MAX_PARSED_WKT, las_wkt};
+use lasr_core::crs::{Crs, CrsSource, LASF_PROJECTION, MAX_PARSED_WKT, WKT_RECORD, las_wkt};
 use lasr_core::flags::Flag;
 use lasr_core::record::Record;
 use lasr_core::schema::Schema;
@@ -23,7 +23,10 @@ use super::header::{HeaderFault, LasHeader};
 use super::laz::{
     self, Chunking, LASZIP_RECORD, LASZIP_USER, Laz, RecordFault, Table, TableFault, Unit,
 };
-use super::records::{EXTRA_BYTES, LASF_SPEC, geokeys_warning, parse_vlrs, read_evlrs, read_exact};
+use super::records::{
+    EXTRA_BYTES, LASF_SPEC, MAX_VLR_BYTES, geokeys_warning, parse_vlrs, read_evlrs, read_exact,
+    vlrs_end,
+};
 use super::unpack;
 use crate::error::Error;
 use crate::location::Location;
@@ -247,13 +250,36 @@ impl LasFile {
                     ),
                 ));
             }
-            let rest = read_exact(
-                source.as_ref(),
-                bytes.len() as u64..points_at,
-                &invalid,
-                "the variable-length records",
-            )?;
-            bytes.extend(rest);
+            // The offset is a claim, up to 4 GiB: only what holds the
+            // records counted is read, if the first read did not bring it.
+            let end = |bytes: &[u8]| {
+                vlrs_end(
+                    bytes,
+                    header.header_size(),
+                    header.offset_to_point_data(),
+                    header.number_of_vlrs(),
+                )
+            };
+            if end(&bytes).is_none() {
+                let rest = read_exact(
+                    source.as_ref(),
+                    bytes.len() as u64..points_at.min(MAX_VLR_BYTES),
+                    &invalid,
+                    "the variable-length records",
+                )?;
+                bytes.extend(rest);
+                if end(&bytes).is_none() {
+                    return Err(invalid(
+                        Some(100),
+                        format!(
+                            "its {} variable-length records lie before the point data at \
+                             {points_at} and do not end in the first {MAX_VLR_BYTES} bytes, the \
+                             most that are read for them",
+                            header.number_of_vlrs()
+                        ),
+                    ));
+                }
+            }
         }
         let vlrs = parse_vlrs(
             &bytes,
@@ -426,7 +452,8 @@ impl LasFile {
     }
 
     /// The CRS of the file (DM-35): its first WKT record that holds
-    /// something, ordinary records before extended ones, else its GeoTIFF
+    /// something, ordinary records before extended ones, none when that is an
+    /// extended one too long to be read (OQ-92), else its GeoTIFF
     /// key records. The extended records are listed only when no ordinary
     /// record holds a WKT and the file has some.
     ///
@@ -442,8 +469,18 @@ impl LasFile {
         {
             return Ok(ordinary);
         }
+        let extended = self.extended_records()?;
+        // The first WKT is the CRS (DM-35): one too long to be read leaves
+        // the file without, and not with that of its keys, another perhaps.
+        let first = extended
+            .iter()
+            .filter(|r| r.is(LASF_PROJECTION, WKT_RECORD))
+            .find(|r| r.payload.bytes().is_none() || las_wkt(std::iter::once(*r)).is_some());
+        if first.is_some_and(|r| r.payload.bytes().is_none()) {
+            return Ok(None);
+        }
         let mut records = self.vlrs.clone();
-        records.extend_from_slice(self.extended_records()?);
+        records.extend_from_slice(extended);
         Ok(Crs::from_las_records(&records))
     }
 
@@ -963,6 +1000,12 @@ fn read_table(
                     entries,
                 }));
             }
+            Err(TableFault::Short) if window >= laz::MAX_TABLE_BYTES => {
+                return unusable(format!(
+                    "its chunk table, at {start}, is longer than the {window} bytes that are \
+                     read of one"
+                ));
+            }
             Err(TableFault::Short) if bytes.len() as u64 == window => {
                 window = window.saturating_mul(4);
             }
@@ -1097,13 +1140,14 @@ fn list_extended(
         offset,
         reason,
     };
+    let mut warnings = Collector::default();
     let records = read_evlrs(
         source,
         fields.start_of_first_evlr(),
         fields.number_of_evlrs(),
         &invalid,
+        &mut warnings,
     )?;
-    let mut warnings = Collector::default();
     for w in records.iter().filter_map(geokeys_warning) {
         warnings.push(w);
     }
