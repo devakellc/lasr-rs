@@ -1,6 +1,9 @@
 //! The schema of a point cloud: its attributes in order (4.1) and the LAS
 //! flags its source has.
 
+use std::collections::HashMap;
+use std::fmt;
+
 use crate::Error;
 use crate::attribute::{Attribute, Scaling, StorageType, canonical};
 use crate::flags::Flag;
@@ -20,11 +23,30 @@ pub enum AttributeId {
 /// The first three attributes are always `X`, `Y` and `Z`, stored as `i32`
 /// with the scale and offset of the coordinates of the chunk (DM-7, DM-13):
 /// the schema holds that scale and offset, and nothing else does. Names are
-/// unique among the attributes and the flags.
-#[derive(Clone, Debug, PartialEq)]
+/// unique among the attributes and the flags, and found in constant time, so
+/// that a schema of many attributes is made in time linear in their number.
+#[derive(Clone)]
 pub struct Schema {
     attributes: Vec<Attribute>,
     flags: u8,
+    /// The index of each attribute by its name.
+    index: HashMap<String, usize>,
+}
+
+/// Two schemas are equal when their attributes and flags are.
+impl PartialEq for Schema {
+    fn eq(&self, other: &Self) -> bool {
+        self.attributes == other.attributes && self.flags == other.flags
+    }
+}
+
+impl fmt::Debug for Schema {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Schema")
+            .field("attributes", &self.attributes)
+            .field("flags", &self.flags().collect::<Vec<_>>())
+            .finish()
+    }
 }
 
 impl Schema {
@@ -34,13 +56,20 @@ impl Schema {
         let coordinate = |name: &'static str, scaling, description: &'static str| {
             Attribute::new(name, StorageType::I32, scaling, description)
         };
+        let attributes = vec![
+            coordinate(canonical::X, x, "X coordinate"),
+            coordinate(canonical::Y, y, "Y coordinate"),
+            coordinate(canonical::Z, z, "Z coordinate"),
+        ];
+        let index = attributes
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (a.name().to_owned(), i))
+            .collect();
         Self {
-            attributes: vec![
-                coordinate(canonical::X, x, "X coordinate"),
-                coordinate(canonical::Y, y, "Y coordinate"),
-                coordinate(canonical::Z, z, "Z coordinate"),
-            ],
+            attributes,
             flags: 0,
+            index,
         }
     }
 
@@ -52,8 +81,10 @@ impl Schema {
                 name: attribute.name().to_owned(),
             });
         }
+        let i = self.attributes.len();
+        self.index.insert(attribute.name().to_owned(), i);
         self.attributes.push(attribute);
-        Ok(self.attributes.len() - 1)
+        Ok(i)
     }
 
     /// Adds a flag. Its name must not be that of an attribute or a flag of
@@ -86,7 +117,7 @@ impl Schema {
     /// Where the attribute of this exact name is. Aliases (DM-5) are the
     /// business of the engine.
     pub fn find(&self, name: &str) -> Option<AttributeId> {
-        if let Some(index) = self.attributes.iter().position(|a| a.name() == name) {
+        if let Some(&index) = self.index.get(name) {
             return Some(AttributeId::Column(index));
         }
         Flag::from_name(name)
@@ -150,6 +181,23 @@ mod tests {
         let overlap = Attribute::new("Overlap", StorageType::U8, Scaling::IDENTITY, "");
         assert_eq!(s.push(overlap), Ok(5));
         assert_eq!(s.add_flag(Flag::Overlap), Err(duplicate("Overlap")));
+    }
+
+    #[test]
+    fn many_attributes_are_found_by_name() {
+        let mut s = schema();
+        for i in 0..20_000 {
+            let a = Attribute::new(format!("a{i}"), StorageType::U8, Scaling::IDENTITY, "");
+            assert_eq!(s.push(a), Ok(3 + i));
+        }
+        assert_eq!(s.find("a19999"), Some(AttributeId::Column(20_002)));
+        assert_eq!(s.find("X"), Some(AttributeId::Column(0)));
+        let dup = Attribute::new("a7", StorageType::U8, Scaling::IDENTITY, "");
+        assert!(s.push(dup).is_err());
+        // Equality and Debug come from the attributes and flags alone.
+        assert_eq!(s.clone(), s);
+        assert_ne!(s, schema());
+        assert!(format!("{:?}", schema()).starts_with("Schema { attributes: ["));
     }
 
     #[test]
