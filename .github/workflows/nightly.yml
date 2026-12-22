@@ -64,15 +64,20 @@ jobs:
           path: reference-image.tar.zst
           key: reference-image-${{ hashFiles('tools/reference/Dockerfile', 'tools/reference/lasr_run.py', 'tools/reference/versions.py') }}
       - name: Load or build the reference image
+        id: load
         run: |
+          set -o pipefail
           if [ -f reference-image.tar.zst ]; then
             zstd -dc reference-image.tar.zst | docker load
           else
             JOBS=4 tools/reference/build.sh
             docker save lasr-rs-reference:c16f7aa9 | zstd -T0 -3 > reference-image.tar.zst
+            echo "built=true" >> "$GITHUB_OUTPUT"
           fi
+      # Said by the step above, not asked of the archive: `hashFiles` on it can
+      # take longer than the 120 seconds it is given, which fails the job.
       - name: Save the reference image
-        if: always() && steps.image.outputs.cache-hit != 'true' && hashFiles('reference-image.tar.zst') != ''
+        if: steps.load.outputs.built == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: reference-image.tar.zst
