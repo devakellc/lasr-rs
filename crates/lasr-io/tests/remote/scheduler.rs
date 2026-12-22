@@ -313,7 +313,8 @@ fn a_missing_unit_fails_or_is_skipped_as_asked() {
     type Tiles = (BTreeMap<usize, Vec<u8>>, BTreeMap<usize, Error>);
 
     /// Reads the tiles; skips those that cannot be read when allowed, else
-    /// cancels the run and fails with the first error.
+    /// cancels the run and fails with the first error. An error that ended
+    /// the run is of no tile, and is never skipped.
     fn read_tiles(
         sources: &ByteSources,
         server: &TestServer,
@@ -334,7 +335,7 @@ fn a_missing_unit_fails_or_is_skipped_as_asked() {
                 Ok(bytes) => {
                     read.insert(index, bytes);
                 }
-                Err(error) if allow_missing => {
+                Err(error) if allow_missing && !error.ended_run() => {
                     skipped.insert(index, error);
                 }
                 Err(error) => {
@@ -356,6 +357,12 @@ fn a_missing_unit_fails_or_is_skipped_as_asked() {
     assert!(skipped[&2].to_string().contains("(1 attempt)"));
     assert_eq!(skipped[&4].failure(), Some(Failure::Throttled));
     assert!(skipped[&4].to_string().contains("(6 attempts)"));
+
+    // A run that ended has no missing tile, also with the option.
+    let ended = sources(quick());
+    ended.cancel();
+    let error = read_tiles(&ended, &server, true).unwrap_err();
+    assert!(matches!(error, Error::Cancelled { .. }), "{error}");
 
     // Without the option, the first unit that cannot be read fails the run;
     // later reads fail as cancelled, without a request. (Requests of the

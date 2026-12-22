@@ -561,8 +561,11 @@ impl Shared {
     /// written: a test that has them may at once wait for the next body and
     /// grant it its bytes, before this thread runs again. Were this body
     /// still among those that wait, it would be taken for the next one, and
-    /// the grant would go to it and be lost.
+    /// the grant would go to it and be lost. An empty body never waits.
     fn write_granted(&self, index: usize, stream: &mut impl Write, body: &[u8]) -> io::Result<()> {
+        if body.is_empty() {
+            return Ok(());
+        }
         self.lock().unsent.insert(index, body.len() as u64);
         let mut sent = 0;
         let written = loop {
@@ -608,7 +611,7 @@ impl Shared {
             }
             sent += allowed;
         };
-        // A body cut short, or an empty one.
+        // A body cut short.
         let mut state = self.lock();
         state.unsent.remove(&index);
         state.allowance.remove(&index);
@@ -1301,5 +1304,22 @@ mod tests {
         });
         assert_eq!(server.body_bytes(), 150);
         assert!(server.shared.lock().allowance.is_empty());
+    }
+
+    /// An empty body does not wait, not even for a moment: a grant for the
+    /// next body that came then would go to it. Its connection has a grant
+    /// here that is not its own, which a body that waits takes or drops.
+    #[test]
+    fn an_empty_body_takes_no_grant() {
+        let server = TestServer::start();
+        let connection = 7;
+        server.shared.lock().allowance.insert(connection, 100);
+        let mut sent = Vec::new();
+        server
+            .shared
+            .write_granted(connection, &mut sent, &[])
+            .unwrap();
+        assert!(sent.is_empty());
+        assert_eq!(server.shared.lock().allowance.get(&connection), Some(&100));
     }
 }

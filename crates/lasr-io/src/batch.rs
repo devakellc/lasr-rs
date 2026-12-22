@@ -84,9 +84,11 @@ impl BatchRead {
 ///
 /// A read that fails does not stop the others: the error of each is its own
 /// (IO-17), and the caller decides whether it fails the run or is skipped.
-/// When the run is cancelled, every read not yet given comes back with
-/// [`Error::Cancelled`] at once. Dropping a batch abandons its remote reads
-/// that have not started.
+/// When the run is cancelled, every remote read not yet given comes back at
+/// once with [`Error::Cancelled`], or with [`Error::SchedulerPanicked`] when
+/// a panic cancelled it: [`Error::ended_run`] tells both from a unit that
+/// cannot be read, and neither is skipped. Dropping a batch abandons its
+/// remote reads that have not started.
 pub struct Batch {
     len: usize,
     left: usize,
