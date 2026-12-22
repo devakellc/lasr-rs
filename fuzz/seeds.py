@@ -20,7 +20,7 @@ does not find from those in a run of minutes, or at all.
 
   `budget_*.las` are not seeds: they cost the most memory for their size, of
   the files known, and the budgets of src/las.rs stand on them. The tests of
-  the fuzz package run them. They take 10 and 30 ms a run under libFuzzer,
+  the fuzz package run them. They take 10 to 30 ms a run under libFuzzer,
   against 1 ms for most seeds, and the inputs it makes of them would take
   most of its time.
 
@@ -111,6 +111,11 @@ def seeds() -> dict:
         "budget_descriptors.las": las(las12, descriptors(opaque), 1,
                                       len(opaque)),
         # A child of a WKT node in 2 bytes, one more than a power of two.
+        # Points that cost the most under that limit: records of 20 bytes
+        # with 16 attributes of 8 bytes that read as 0.
+        "budget_points.las": las(
+            las12, descriptors(unbacked[:16]),
+            (WINDOW - 227 - 54 - 16 * 192) // 20),
         "budget_wkt.las": las(
             las12, [vlr(PROJECTION, 2112, b"A[" + b"1," * 16384 + b"1]")], 1),
     }

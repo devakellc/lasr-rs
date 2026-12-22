@@ -40,7 +40,7 @@ fn files(dir: &str) -> Vec<PathBuf> {
 fn the_seeds_stay_within_the_budgets() {
     let _alone = alone();
     let made = files("fuzz/seeds");
-    assert!(made.len() >= 5, "{made:?}");
+    assert!(made.len() >= 6, "{made:?}");
     let fixtures = files("tests/data")
         .into_iter()
         .filter(|p| p.extension().is_some_and(|e| e == "las" || e == "laz"));

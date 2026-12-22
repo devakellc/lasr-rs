@@ -102,6 +102,8 @@ a default that a later step must confirm with evidence; the step is named.
 | D37 | LAS versions other than 1.0 to 1.5 | Refused, with a message that names the version, as LAS 1.5 is (IO-22). lasR warns and reads (V70). Answers OQ-35 with option (b) | User, 2026-12-22 |
 | D38 | Extra-bytes descriptors in an ordinary and an extended record | Those of the variable-length records; those of extended records only when no variable-length record holds a whole descriptor, so that a file whose descriptors are in variable-length records costs no request for its extended records when it is opened (DM-3, IO-33). LASlib lets those of an extended record replace the others, and lasR shows its attribute (V71) | User, 2026-12-22 |
 | D39 | Extra-bytes attributes that read as 0 | At most 16 typed attributes that the point records do not hold whole read as 0 (IO-24), so that the memory a read allocates stays bounded by what the file holds: 16 attributes of at most 8 bytes add at most 128 bytes a point. Without a limit, a file of 22 MB whose descriptors declared 13,640 such attributes made one read ask for 109 GB; the files of lasR issue 117 have one or two. Beyond 16 they are dropped, with one warning that names those read as 0 and counts those dropped. lasR has no such limit and keeps them all (V72) | User, 2026-12-22 |
+| D45 | Allocations out of proportion to the input | A finding of fuzzing of the highest priority, as a crash is, now that the fuzz targets check it: the bound is in QR-8. The review of the targets had shown that nothing did: without the limit of D39 they ran clean, since libFuzzer stopped only at a single allocation above 256 MB. The owner kept the sentence knowing that the reviewer measured at most 6 to 9 times the input over some 22,500 files, and that the number comes from the measurements of this work package (appendix C). A parser gets its fuzz target with the package that adds it | User, 2026-12-22 |
+| D46 | License of `libfuzzer-sys` | NCSA is allowed for this crate alone, by an exception in `deny.toml`, and not among the licenses allowed everywhere: a dependency of the product under NCSA is still refused (QR-14). The crate, which only the fuzz targets link, declares `(MIT OR Apache-2.0) AND NCSA`; the sources of libFuzzer it holds say `Apache-2.0 WITH LLVM-exception` | User, 2026-12-22 |
 
 ## 2. Terms
 
@@ -2059,10 +2061,26 @@ v0.23 did not change how lasR reads EPT tiles.
   LAX, COPC hierarchy, EPT JSON, VPC, TIFF, pipeline JSON, filter and metric
   strings) are fuzzed. A crash or a hang found by fuzzing is a bug of the
   highest priority, and so is an allocation out of proportion to the input.
-  Each parser has a fuzz target in `fuzz/`, run with libFuzzer by the
-  nightly job; the body of a target is a function that uses only the public
+  A parser gets its fuzz target in `fuzz/` with the work package that adds
+  it; the LAS reader has the first two. The nightly job runs them with
+  libFuzzer; the body of a target is a function that uses only the public
   interface of its crate and that the tests of that crate also run on
   stable, over mutations of the fixtures.
+  The targets check the memory of each call of the product (D45): the sum of
+  the sizes of the blocks allocated by Rust code and not yet freed, at its
+  highest during the call, less what it was when the call started, a block
+  that is resized counting twice while it is. The input itself, held before
+  the call, is not in it. For an input of `n` bytes a call of the LAS reader
+  may hold 64 KiB plus
+
+  - 16 `n` to open a file, list its extended records, give the header fields
+    for a writer or the warnings, or prepare a selection;
+  - 12 `n` to read points;
+  - 100 `n` to read the CRS.
+
+  An input is at most 256 KiB long, four times what the reader asks for at
+  once. A target of another parser sets the bounds of its calls in the same
+  way, from the inputs that cost the most.
 - **QR-9.** Supported platforms: Linux x86-64 and arm64, macOS arm64, Windows
   x86-64. Continuous integration builds and tests the first, third and fourth
   from phase 0, and checks that the second compiles without the `remote`
@@ -2765,7 +2783,28 @@ P1-2 part 2 added the LAS 1.5 files of LAStools, the LAZ files whose
 counts disagree and the fuzz targets of the LAS reader. The changes:
 
 - QR-8 says how fuzzing runs, and that an allocation out of proportion to
-  the input is a finding as a crash is.
+  the input is a finding as a crash is (D45), with the bound that the
+  targets check.
 - V20 names the case that shows lasR reading the LAS 1.5 files of LAStools
   (`summarise_las15`). D14 holds as written: the files have a header of
   393 bytes and the LAZ item `POINT14` of version 4, and PDAL reads them.
+- The review of part 2 found that the fuzz targets could not see a lost
+  limit on memory, nor anything beyond the first 64 KiB of a file. The
+  bounds of QR-8 come from measuring every call on the fixtures, on the
+  50,000 inputs that the reviewer's runs had kept and 36,000 that the runs of
+  this round kept, and on some 800 files made to cost the most, up to
+  256 KiB long. The most, in times the input, for files of 8 KB and more:
+
+  | Call | Files made to cost the most | Inputs of the reviewer's runs | Allowed |
+  |---|---|---|---|
+  | Opening and all but the next two | 7.7: 376 extra-bytes descriptors of one byte, whose names and descriptions are not UTF-8 | 4.1 | 16 |
+  | Reading points | 8.4: records of 20 bytes with the 16 attributes of D39; no uncompressed file passes 8.6 | 2.4 | 12 |
+  | The CRS | 62: a WKT of one-digit values, each 2 bytes of text and 48 in the tree of the parser, whose lists hold three times that while they grow | 2.0 | 100 |
+
+  The inputs of this round's runs, some of which start from the files made,
+  stay within those of the files made. A file of less than 4,000 bytes held
+  at most 15,176 bytes but for such a WKT (169,640), against the 64 KiB
+  allowed whatever the size. Without the limit of D39, a file of 64 KiB
+  (`fuzz/seeds/zero_columns_64k.las`) takes 35 times its size to read, and
+  fails.
+- D46 limits the license NCSA to `libfuzzer-sys` (`deny.toml`).

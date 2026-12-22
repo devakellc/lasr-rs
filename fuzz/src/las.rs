@@ -52,7 +52,7 @@ const OPEN: Budget = Budget {
 };
 
 /// Of reading points. The most is 8.5, as MAX_ZERO_ATTRIBUTES bounds it: a
-/// record of 20 bytes, read, gives 20 bytes of values and flags and 16
+/// record of 20 bytes, read, gives 22 bytes of values and flags and 16
 /// attributes of 8 bytes that read as 0.
 const READ: Budget = Budget {
     per_byte: 12,

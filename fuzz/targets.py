@@ -23,12 +23,14 @@ the fixtures, and those of fuzz/seeds/ (seeds.py), which must all fit.
 libFuzzer gives no input more than MAX_LEN bytes (-max_len): four times the
 64 KiB that the reader of LAS files asks for at once, so that inputs reach
 what it does beyond them. In a run of minutes it makes few that are longer
-than the longest seed, so a size to be reached needs a seed of that size. It
-treats an input that runs TIMEOUT seconds as a hang (-timeout), and stops at a single allocation above MALLOC_LIMIT_MB
-(-malloc_limit_mb) or at more than RSS_LIMIT_MB of memory in use
-(-rss_limit_mb). These two are absolute, a thousand times the longest input
-and more: they keep the machine safe. What is out of proportion to an input
-is for the budgets of the bodies (src/budget.rs).
+than the longest seed, so a size to be reached needs a seed of that size.
+
+It treats an input that runs TIMEOUT seconds as a hang (-timeout), and stops
+at a single allocation above MALLOC_LIMIT_MB (-malloc_limit_mb) or at more
+than RSS_LIMIT_MB of memory in use (-rss_limit_mb). These two are absolute, a
+thousand times the longest input and more: they keep the machine safe. What
+is out of proportion to an input is for the budgets of the bodies
+(src/budget.rs).
 """
 
 import hashlib
