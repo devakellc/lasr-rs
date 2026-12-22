@@ -153,7 +153,10 @@ pub struct SchedulerSettings {
     /// The bytes of point data received that the scheduler holds for
     /// readers that have not taken them from their batch, past which no
     /// request of point data starts (IO-14): requests in flight are not
-    /// stopped, and their known sizes count. Default 512 MiB, the limit of
+    /// stopped, and their known sizes count, those of ranges, and of whole
+    /// objects whose length an earlier answer gave. The first read of a
+    /// whole object, an EPT tile, counts only once it is received: such
+    /// reads can pass this by the bytes of the requests in flight. Default 512 MiB, the limit of
     /// IO-14. A batch that holds nothing and has nothing in flight may
     /// still start one request, so that no reader waits for ever; metadata
     /// is never held back. The cache of read units of P2a-4 counts bytes
@@ -187,5 +190,28 @@ impl SchedulerSettings {
     #[cfg_attr(not(feature = "remote"), allow(dead_code))]
     pub(crate) fn ceiling(&self) -> usize {
         self.ceiling.max(1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No body is cut without a minimum rate or without a window to measure
+    /// it over (D33), so nothing is to be capped for it (IO-6).
+    #[test]
+    fn without_a_rate_or_a_window_no_body_is_cut() {
+        let defaults = HttpSettings::default();
+        assert_eq!(defaults.cut_rate(), 1024);
+        let no_window = HttpSettings {
+            body_rate_window: Duration::ZERO,
+            ..defaults.clone()
+        };
+        assert_eq!(no_window.cut_rate(), 0);
+        let no_rate = HttpSettings {
+            min_body_rate: 0,
+            ..defaults
+        };
+        assert_eq!(no_rate.cut_rate(), 0);
     }
 }

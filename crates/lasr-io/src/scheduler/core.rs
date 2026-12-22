@@ -225,9 +225,12 @@ impl<J> Core<J> {
     }
 
     /// Gives back a job started whose attempt was never made: it is no
-    /// longer in flight, and is not counted again.
+    /// longer in flight, and a retry that was not made is not counted.
     pub(crate) fn release(&mut self, job: Job<J>) -> J {
         self.in_flight -= 1;
+        if job.attempts > 1 {
+            self.counts(&job.host, job.kind).retries -= 1;
+        }
         job.data
     }
 
@@ -656,6 +659,31 @@ mod tests {
         assert_eq!(first.unwrap().data, 1);
         let next = core.start(start, |_| Gate::Start);
         assert_eq!(next.unwrap().data, 0);
+    }
+
+    /// A retry started whose attempt was never made, the run being cancelled
+    /// before a thread took it, is not counted (IO-13); one made is.
+    #[test]
+    fn a_retry_never_made_is_not_counted() {
+        let start = Instant::now();
+        let mut core = Core::new(&SchedulerSettings::default(), 0, start);
+        core.submit(start, host(), ReadKind::Points, ());
+        let mut now = start;
+        for retries in [0, 1] {
+            let job = core.start(now, |_| Gate::Start).unwrap();
+            assert_eq!(core.hosts_at(now)[&host()].points.retries, retries);
+            let _ = core.finished(now, job, Err(Failure::TransientStatus), || 1.0);
+            now += Duration::from_secs(1);
+        }
+        let job = core.start(now, |_| Gate::Start).unwrap();
+        core.release(job);
+        assert_eq!(core.hosts_at(now)[&host()].points.retries, 1);
+        assert_eq!(core.in_flight(), 0);
+        // Nor is a first attempt taken for a retry.
+        core.submit(now, host(), ReadKind::Points, ());
+        let job = core.start(now, |_| Gate::Start).unwrap();
+        core.release(job);
+        assert_eq!(core.hosts_at(now)[&host()].points.retries, 1);
     }
 
     /// What makes the end of an interval matter (IO-6): a request that waits

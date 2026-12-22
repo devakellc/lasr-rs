@@ -936,6 +936,251 @@ fn the_watch_is_handed_over() {
     assert!(within(&stalled).iter().all(Result::is_err));
 }
 
+/// A worker that wakes and finds nothing to do wakes no other, not even the
+/// one that watches the clock, which takes the watch again itself: else two
+/// workers could wake each other until the time they watch for. Every idle
+/// worker is woken here for nothing, as a condition variable may; each looks
+/// once and sleeps again.
+#[test]
+fn a_worker_with_nothing_to_do_wakes_no_other() {
+    let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
+    let paths = rig.objects(5, 100);
+    rig.server.faults_any(vec![Fault::Hold(5); 5]);
+    assert!(within(&rig.read_all(&paths)).iter().all(Result::is_ok));
+    // A retry to watch for, at a time that does not come.
+    rig.server.faults("/o/0", [Fault::Status(500)]);
+    let read = rig.read_all(&paths[..1]);
+    let shared = &rig.scheduler.shared;
+    let watched = || {
+        let state = shared.lock();
+        state.watch.is_some() && state.idle == state.workers
+    };
+    wait_for("a worker that watches for the retry", || {
+        rig.scheduler.deadlines().len() == 1 && watched()
+    });
+    for _ in 0..20 {
+        let state = shared.lock();
+        let (idle, wakes) = (state.idle, shared.wakes.load(Ordering::Relaxed));
+        assert!(idle >= 5, "{idle}");
+        let looks = shared.looks.load(Ordering::Relaxed) + idle as u64;
+        shared.wake.notify_all();
+        drop(state);
+        wait_for("every worker to look", || {
+            shared.looks.load(Ordering::Relaxed) >= looks && watched()
+        });
+        let state = shared.lock();
+        assert_eq!(shared.wakes.load(Ordering::Relaxed), wakes);
+        drop(state);
+    }
+    rig.advance(SECOND);
+    assert!(within(&read).iter().all(Result::is_ok));
+}
+
+/// An event that leaves nothing to start but a time to wait for wakes a
+/// worker to watch for it, on the system's clock: a request that must wait
+/// for the only place, taken by one that stalls, starts at the end of the
+/// interval, which raises the limit. Once with no worker watching, once
+/// with one that watches for a retry an hour away.
+#[test]
+fn a_nearer_time_is_watched_for() {
+    for far in [false, true] {
+        let hour = Duration::from_secs(3600);
+        let http = HttpSettings {
+            read_timeout: hour,
+            headers_timeout: hour,
+            min_body_rate: 0,
+            scheduler: SchedulerSettings {
+                initial_limit: 3,
+                interval: Duration::from_millis(50),
+                hold_after_halving: Duration::ZERO,
+                retries: u32::from(far),
+                backoff: hour,
+                max_backoff: 2 * hour,
+                ..SchedulerSettings::default()
+            },
+            ..HttpSettings::default()
+        };
+        let rig = Rig::with_clock(&http, Jitter::fixed([1.0]), Clock::System);
+        let paths = rig.objects(3, 100);
+        // Three workers; then a throttling answer leaves a limit of 1, and
+        // a retry an hour away or a failure.
+        rig.server.faults_any(vec![Fault::Hold(3); 3]);
+        assert!(within(&rig.read_all(&paths)).iter().all(Result::is_ok));
+        rig.server.faults("/o/0", [Fault::Status(503)]);
+        let throttled = rig.read_all(&paths[..1]);
+        let asleep = |in_flight: usize| {
+            wait_for("the workers to have nothing else to do", || {
+                let state = rig.scheduler.shared.lock();
+                let due = state.core.next_wake();
+                state.core.in_flight() == in_flight
+                    && state.handoff.is_empty()
+                    && state.workers == state.idle + in_flight
+                    && state.watch == due
+                    && due.is_some_and(|due| due > Instant::now() + hour / 2) == far
+                    && due.is_some() == far
+            });
+        };
+        asleep(0);
+        assert_eq!(rig.scheduler.limit(), 1);
+        rig.server.faults("/o/1", [Fault::Stall]);
+        let stalled = rig.read_all(&paths[1..2]);
+        asleep(1);
+        rig.server.put("/waits", pattern(100, 1));
+        let waits = rig.read_all(&["/waits".to_string()]);
+        assert_eq!(within(&waits)[0].as_ref().unwrap(), &pattern(100, 1));
+        rig.scheduler.cancel();
+        for reads in [&stalled, &throttled] {
+            assert!(within(reads).iter().all(Result::is_err));
+        }
+    }
+}
+
+/// The workers end when the run is cancelled, and when the scheduler is
+/// dropped, those that sleep included.
+#[test]
+fn idle_workers_end_with_the_scheduler() {
+    for cancelled in [true, false] {
+        let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
+        let paths = rig.objects(5, 100);
+        rig.server.faults_any(vec![Fault::Hold(5); 5]);
+        assert!(within(&rig.read_all(&paths)).iter().all(Result::is_ok));
+        let shared = Arc::clone(&rig.scheduler.shared);
+        wait_for("idle workers", || {
+            let state = shared.lock();
+            state.workers >= 5 && state.idle == state.workers
+        });
+        // Asleep, so that only a wake ends them.
+        thread::sleep(Duration::from_millis(20));
+        let rig = if cancelled {
+            rig.scheduler.cancel();
+            Some(rig)
+        } else {
+            drop(rig);
+            None
+        };
+        wait_for("the workers to end", || shared.lock().workers == 0);
+        drop(rig);
+    }
+}
+
+/// The bytes that arrive for a batch dropped meanwhile are not held: nobody
+/// would ever take them, and the bound of IO-14 would stay reached.
+#[test]
+fn bytes_for_a_dropped_batch_are_not_held() {
+    let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
+    rig.server.limit_rate();
+    let paths = rig.objects(3, 1000);
+    let batch = Batch::new(
+        paths
+            .iter()
+            .map(|path| BatchRead::whole(rig.source(path), ReadKind::Points)),
+    );
+    rig.settle();
+    assert_eq!(rig.server.waiting(), 3);
+    drop(batch);
+    rig.grant(1 << 20, None);
+    wait_for("no request in flight", || rig.scheduler.in_flight() == 0);
+    assert_eq!(rig.received(), 3000);
+    assert_eq!(rig.scheduler.held(), 0);
+}
+
+/// When no thread can be started, the reads that wait fail with an error
+/// that says so. The system cannot be made to refuse a thread here: the
+/// test calls what follows such a refusal, with two reads queued.
+#[test]
+fn without_a_thread_the_reads_that_wait_fail() {
+    let settings = SchedulerSettings {
+        initial_limit: 1,
+        ..SchedulerSettings::default()
+    };
+    let rig = Rig::new(settings, Jitter::fixed([1.0]));
+    rig.server.limit_rate();
+    let paths = rig.objects(3, 100);
+    let first = rig.read_all(&paths[..1]);
+    rig.settle();
+    let queued = rig.read_all(&paths[1..]);
+    wait_for("two reads queued", || rig.scheduler.waiting() == 2);
+    let refusal = std::io::Error::other("no more threads");
+    let shared = &rig.scheduler.shared;
+    shared.no_worker(&mut shared.lock(), &refusal);
+    for read in within(&queued) {
+        let error = read.unwrap_err();
+        assert_eq!(error.failure(), Some(Failure::Final), "{error}");
+        let message = error.to_string();
+        assert!(
+            message.contains("no thread could be started for remote reads: no more threads"),
+            "{message}"
+        );
+    }
+    rig.server.grant(1 << 20, None);
+    assert!(within(&first).iter().all(Result::is_ok));
+}
+
+/// Metadata that could not be read is asked for again (IO-11). The bytes of
+/// the error page, read so that its connection is reused, are counted
+/// (IO-13).
+#[test]
+fn metadata_that_failed_is_asked_for_again() {
+    let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
+    rig.server.put("/ept.json", pattern(100, 0));
+    let page = Fault::TricklePage {
+        status: 404,
+        every: Duration::ZERO,
+    };
+    rig.server.faults("/ept.json", [page]);
+    let source = rig.source("/ept.json");
+    let read = {
+        let source = Arc::clone(&source);
+        background(move || source.read_metadata(None))
+    };
+    assert!(within(&read).unwrap_err().is_not_found());
+    assert_eq!(rig.scheduler.counts().total.metadata.bytes, 1000);
+    let read = background(move || source.read_metadata(None));
+    assert_eq!(within(&read).unwrap(), pattern(100, 0));
+    assert_eq!(rig.server.seen().len(), 2);
+}
+
+/// Whole objects under the bound of IO-14. Until an answer gives its length
+/// a whole object reserves nothing, so that the first reads of 12 tiles of
+/// 1 MiB all start under a bound of 2 MiB, up to the limit of requests in
+/// flight; read again, their lengths known, two start.
+#[test]
+fn whole_objects_reserve_their_length_once_known() {
+    let settings = SchedulerSettings {
+        initial_limit: 12,
+        max_held_bytes: 2 << 20,
+        ..SchedulerSettings::default()
+    };
+    let rig = Rig::new(settings, Jitter::fixed([1.0]));
+    rig.server.limit_rate();
+    let sources: Vec<_> = rig
+        .objects(12, 1 << 20)
+        .iter()
+        .map(|path| rig.source(path))
+        .collect();
+    let batch = || {
+        Batch::new(
+            sources
+                .iter()
+                .map(|source| BatchRead::whole(Arc::clone(source), ReadKind::Points)),
+        )
+    };
+    for (started, held) in [(12, 12 << 20), (2, 2 << 20)] {
+        let seen = rig.server.seen().len();
+        let batch = batch();
+        wait_for("the requests at the server", || {
+            rig.scheduler.in_flight() == started && rig.server.waiting() == started
+        });
+        rig.server.grant(1 << 30, None);
+        wait_for("no request in flight", || rig.scheduler.in_flight() == 0);
+        assert_eq!(rig.server.seen().len(), seen + started);
+        assert_eq!(rig.scheduler.held(), held);
+        assert_eq!(rig.scheduler.shared.lock().reserved, 0);
+        drop(batch);
+        wait_for("nothing waiting", || rig.scheduler.waiting() == 0);
+    }
+}
+
 /// The point data that readers have not taken is bounded (IO-14): with a
 /// limit of 4 MiB and reads of 1 MiB, four requests start, and one more each
 /// time the reader takes a result; dropping the batch releases what it held

@@ -215,6 +215,9 @@ struct Job {
     /// The batch whose point data it fetches; none for metadata, which is
     /// never held back.
     batch: Option<Arc<BatchState>>,
+    /// The bytes reserved for it while it is in flight (IO-14): its size as
+    /// it was known when it started.
+    reserved: u64,
 }
 
 impl Job {
@@ -226,12 +229,13 @@ impl Job {
         })
     }
 
-    /// The bytes it asks for, when its range says so: none known for a
-    /// whole object.
+    /// The bytes it asks for: those of its range, or the length of a whole
+    /// object once an answer gave it, 0 until then.
     fn size(&self) -> u64 {
-        self.range
-            .as_ref()
-            .map_or(0, |range| range.end - range.start)
+        match &self.range {
+            Some(range) => range.end - range.start,
+            None => self.object.length.get().copied().unwrap_or(0),
+        }
     }
 }
 
@@ -366,6 +370,9 @@ struct Shared {
     /// sleep while nothing happens.
     #[cfg(test)]
     looks: AtomicU64,
+    /// How often a worker was woken for something to do.
+    #[cfg(test)]
+    wakes: AtomicU64,
 }
 
 struct State {
@@ -465,6 +472,8 @@ impl Scheduler {
             panic_on: Mutex::new(None),
             #[cfg(test)]
             looks: AtomicU64::new(0),
+            #[cfg(test)]
+            wakes: AtomicU64::new(0),
         });
         let listener: Weak<dyn Listener> = Arc::downgrade(&shared) as Weak<dyn Listener>;
         clock.listen(listener);
@@ -751,6 +760,7 @@ impl Group {
                     parts: whole.into_iter().map(|(_, part)| part).collect(),
                     received: Arc::clone(received),
                     batch: batch.cloned(),
+                    reserved: 0,
                 },
             ));
         }
@@ -775,6 +785,7 @@ impl Group {
                     parts: parts.into_iter().map(|(_, part)| part).collect(),
                     received: Arc::clone(received),
                     batch: batch.cloned(),
+                    reserved: 0,
                 },
             ));
         }
@@ -793,10 +804,14 @@ impl State {
 
     /// A job starts: its batch has one more request in flight, and its
     /// known size is reserved.
-    fn started(&mut self, job: &Queued<Job>) {
+    fn started(&mut self, job: &mut Queued<Job>) {
+        let size = job.data.size();
         if let Some(batch) = &job.data.batch {
             batch.in_flight.fetch_add(1, Ordering::Relaxed);
-            self.reserved += job.data.size();
+            self.reserved = self.reserved.saturating_add(size);
+            // What is given back is what was taken, also when the attempt
+            // learns the length of the object.
+            job.data.reserved = size;
         }
     }
 
@@ -811,7 +826,7 @@ impl State {
     fn ended(&mut self, job: &Queued<Job>) {
         if let Some(batch) = &job.data.batch {
             batch.in_flight.fetch_sub(1, Ordering::Relaxed);
-            self.reserved = self.reserved.saturating_sub(job.data.size());
+            self.reserved = self.reserved.saturating_sub(job.data.reserved);
         }
     }
 }
@@ -860,14 +875,30 @@ impl Shared {
     /// workers: one per job, up to the ceiling, and one more that watches
     /// the clock when something is due later, also when every other makes a
     /// request.
+    ///
+    /// This is for the threads that wait for nothing here: it wakes as many
+    /// workers as were given something to do, the watch of the clock
+    /// included. A worker calls [`Shared::dispatch_own`].
     fn dispatch(&self, state: &mut State) {
+        self.dispatch_own(state);
+        if !state.cancelled && !state.closing && state.unwatched().is_some() {
+            self.wake_one();
+        }
+    }
+
+    /// [`Shared::dispatch`] for a worker that goes on to look for a job
+    /// itself: it wakes no other for the watch, which it takes before it
+    /// sleeps, or hands over when it takes a job. Were it to wake another,
+    /// two workers that both once watched for one time could give up each
+    /// other's watch and wake each other until that time.
+    fn dispatch_own(&self, state: &mut State) {
         if state.cancelled || state.closing {
             return;
         }
         self.take_arrived(state);
         let now = self.clock.now();
         let max_held = self.settings.max_held_bytes;
-        while let Some(job) = {
+        while let Some(mut job) = {
             let view = GateView {
                 held: state.held,
                 reserved: state.reserved,
@@ -875,7 +906,7 @@ impl Shared {
             };
             state.core.start(now, |job| view.gate(job))
         } {
-            state.started(&job);
+            state.started(&mut job);
             state.handoff.push_back(job);
         }
         // One worker per job handed out, and one more that waits for the
@@ -907,9 +938,16 @@ impl Shared {
         }
         // As many as have something to do: workers that woke each other for
         // nothing would keep the lock from those that end a request.
-        for _ in 0..state.handoff.len() + usize::from(state.unwatched().is_some()) {
-            self.wake.notify_one();
+        for _ in 0..state.handoff.len() {
+            self.wake_one();
         }
+    }
+
+    /// Wakes one worker that sleeps, if one does.
+    fn wake_one(&self) {
+        #[cfg(test)]
+        self.wakes.fetch_add(1, Ordering::Relaxed);
+        self.wake.notify_one();
     }
 
     /// Moves the bytes received since the last event into the interval of
@@ -1021,7 +1059,7 @@ impl Shared {
             }
             _ => {}
         }
-        self.dispatch(state);
+        self.dispatch_own(state);
     }
 
     /// Gives each read of `job` its bytes, cut from those of the answer.
@@ -1098,7 +1136,7 @@ fn work(shared: &Arc<Shared>) {
             state.idle -= 1;
             // This worker may have been the one that watches the clock.
             if state.unwatched().is_some() {
-                shared.wake.notify_one();
+                shared.wake_one();
             }
             drop(state);
             let result = shared.attempt_caught(&job);
@@ -1109,7 +1147,7 @@ fn work(shared: &Arc<Shared>) {
         }
         #[cfg(test)]
         shared.looks.fetch_add(1, Ordering::Relaxed);
-        shared.dispatch(&mut state);
+        shared.dispatch_own(&mut state);
         if !state.handoff.is_empty() {
             continue;
         }
