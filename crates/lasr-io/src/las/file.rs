@@ -694,6 +694,20 @@ impl LasFile {
                 let skip = usize::try_from(range.start - a.records.start)
                     .unwrap_or(usize::MAX)
                     .saturating_mul(laz.record_size());
+                let decoded = usize::try_from(range.end - a.records.start)
+                    .unwrap_or(usize::MAX)
+                    .saturating_mul(laz.record_size());
+                if records.len() != decoded {
+                    return Err(self.invalid(
+                        Some(a.bytes.start),
+                        format!(
+                            "the units of the records {}..{} decoded to {} bytes of records,                              not {decoded}",
+                            range.start,
+                            range.end,
+                            records.len()
+                        ),
+                    ));
+                }
                 Decoded {
                     records,
                     skip,
@@ -786,8 +800,16 @@ impl LasFile {
             skip,
             selected,
         } = decoded;
-        let bytes = records.get(skip..).unwrap_or_default();
         let len = usize::from(self.record_length);
+        let Some(bytes) = records.get(skip..).filter(|b| b.len() % len == 0) else {
+            return Err(self.invalid(
+                None,
+                format!(
+                    "{} bytes of records were decoded, which do not hold the records asked for",
+                    records.len()
+                ),
+            ));
+        };
         let n = bytes.len() / len;
         let all = self.schema.attributes();
         let mut columns: Vec<Column> = selected

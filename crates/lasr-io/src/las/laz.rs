@@ -410,7 +410,7 @@ impl Laz {
                     // A layered chunk skips the layers that are not
                     // selected, which may lie beyond the bytes.
                     if let Some(c) = consumed
-                        && at + c > bytes.len()
+                        && at.checked_add(c).is_none_or(|end| end > bytes.len())
                     {
                         return Err(Fault::at(
                             bytes.len(),
