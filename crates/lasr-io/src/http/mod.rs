@@ -57,6 +57,8 @@ use crate::location::{Location, Url};
 use crate::settings::HttpSettings;
 use crate::source::ByteSource;
 
+#[cfg(test)]
+pub(crate) use self::meter::RateGuard;
 use self::meter::{Call, Clock, Limits, MeteringConnector};
 use self::proxy::Proxies;
 

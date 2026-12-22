@@ -49,6 +49,8 @@ mod limit;
 mod merge;
 mod retry;
 #[cfg(test)]
+mod sim;
+#[cfg(test)]
 mod tests;
 
 use std::any::Any;
