@@ -123,6 +123,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D72 | A VPC feature that counts 0 points | Its file is opened when the catalog is built, and the feature is left out, with the warning of IO-44, only when the header counts 0 too. The owner was told that lasR keeps such a feature and reads the points its file has, that the count may be stale, and that PDAL writes an empty file with a box of zeros, which would stretch the catalog to the origin. Answers OQ-52 with option (c) | User, 2026-12-22 |
 | D73 | One file reached twice | The run is refused with an error that gives both names, whatever they are: a directory and a file in it, a relative and an absolute path, a link (IO-43, V106). The owner was told that lasR reads the file twice, every point counting double, and that two spellings of one file gave 452 points for a file of 113. The author recommended to read twice with a warning, the reviewer to refuse, since double points corrupt counts and densities and are hardly ever wanted | User, 2026-12-22 |
 | D75 | A WKT longer than GDAL reads | A WKT of more than 100,000 bytes is kept as text and not parsed, with a warning: the CRS has its text and no code, kind or unit, as one that cannot be parsed (DM-36), and a writer gets the text back (IO-26). The rule holds for every WKT that is read: a record of a LAS file, the `srs` of an EPT dataset, a VPC. A hostile WKT costs the parser about 62 times its text, and in an extended record it has no limit of length: 1 GB of WKT would ask for about 60 GB. The alternatives were to refuse the file and to leave it as it was. The owner first set 65,535 bytes, what an ordinary record can hold. The work then showed that GDAL, and so lasR, reads the codes of a WKT of up to 100,000 bytes and keeps a longer one as text; the owner took that limit the same day, so that the codes are those of lasR at every length. A hostile WKT then costs about 6 MB instead of 4, and no real WKT, which takes a few kilobytes, is known between the two sizes. Answers OQ-56 with option (b) | User, 2026-12-22 |
+| D109 | The longest file of each kind that is read whole | `ept.json` 16 MiB, where real ones hold 1 to 3 KB; a page of an EPT hierarchy 32 MiB, about 1.5 million tiles; an EPT tile 64 MiB, a setting, where the largest of 77 seen holds 0.4 MB; a remote `.vpc` 512 MiB, a setting, about 190,000 tiles like those of `bcts`; a local `.vpc` 2 GiB (IO-15, V138). The owner was told that lasR has no maximum; that a server that sends without end filled the memory of the machine in two reviews; that up to 64 tiles can arrive at once; that parsing a VPC of very small entries takes 4.7 times the size of the file in memory; that a file over the limit gives an error that names the limit; and that very large remote catalogs then need the setting raised. This is the set of the reviewer; the author's, 512 MiB for a tile, 128 MiB for a page, 1 GiB and 4 GiB for a remote and a local `.vpc`, was the other. Answers OQ-89 with an option of its own | User, 2026-12-22 |
 
 ## 2. Terms
 
@@ -807,7 +808,13 @@ of tiles, 487 of the 1,592 tiles having more than one request
   hierarchy files) is cached in memory for the run. A reader says which
   reads are metadata; what they read is kept, without limit, so that a
   read of bytes inside what was kept makes no request, and a read of the
-  same bytes as a request on its way waits for that request. Point data is
+  same bytes as a request on its way waits for that request; a read of a whole
+  object waits for one that takes as many bytes at most (IO-15), and has a
+  request of its own beside one that takes another number. A whole object is
+  kept once, and nothing beside it. A read of N bytes holds 2 N at its peak,
+  what is kept and the copy of the reader, one more for each other reader that
+  waits, and leaves N (measured: 128 and 64 MiB for 64). Nothing bounds the
+  sum, which is as many pages as a server lists (OQ-93). Point data is
   never kept but by the cache of read units (IO-12). The cache has no
   bound for EN-23 to reserve: P2a-4 accounts for it.
 - **IO-12.** A read unit that several chunks need is fetched once: its bytes
@@ -850,23 +857,32 @@ of tiles, 487 of the 1,592 tiles having more than one request
   `unversioned` transport API of `ureq`, which its semver promise does not
   cover; QR-12 therefore pins `ureq` to one minor version.
 - **IO-14.** The scheduler fetches the read units of the next chunks ahead of
-  time. The bytes waiting to be decoded are limited (default 512 MiB); when
-  the limit is reached no request is issued until decoding catches up. P1-5
-  builds the mechanism: the point data received that readers have not taken
-  from their batch counts, with the known sizes of the requests in flight,
-  against a setting of 512 MiB by default; a request of point data that would
-  pass it is not issued, the workers, which hold connections, never being
-  blocked, except one at a time for a batch that holds nothing and has nothing
-  in flight, so that no reader waits for ever on the bytes of another;
-  metadata is never held back. A known size is that of a range, or the length
-  of a whole object that an earlier answer gave. The first read of a whole
-  object, as every EPT tile is read (IO-40), counts only once it is received,
-  so such reads are not bounded by the setting: they can pass it by the bytes
-  of the requests in flight, at most the limit of IO-6 times the size of a
-  tile (measured: 64 MiB held under a bound of 2 MiB, for tiles of 1 MiB at a
-  limit of 64). P2a-4 closes this, with an estimate of the size of a tile, or
-  takes it into the budget (EN-22); it also counts the bytes until they are
-  decoded, and orders the requests by chunk.
+  time. The bytes waiting to be decoded are limited (default 512 MiB); when the
+  limit is reached no request is issued until decoding catches up. P1-5 builds
+  the mechanism: the point data received that readers have not taken from their
+  batch counts, with what the requests in flight reserve, against a setting of
+  512 MiB by default; a request of point data that would pass it is not issued,
+  the workers, which hold connections, never being blocked, except one at a time
+  for a batch that holds nothing and has nothing in flight, so that no reader
+  waits for ever on the bytes of another; metadata is never held back. A request
+  reserves the length of its range, or that of a whole object once an answer
+  gave it, never more than is read of the object at most (IO-15), so that a
+  length a server claims falsely holds nothing back. A whole object of unknown
+  length, as every EPT tile is at first (IO-40), reserves twice the mean length
+  of the whole objects received from its host, which leaves small tiles read as
+  many at once as the limit allows, and nothing before the first was received;
+  what a request receives beyond its reservation counts as it arrives, so that
+  no other starts once bodies without end fill the setting. To reserve the
+  maximum from the start would let 8 tiles of 64 MiB in flight, whatever their
+  real size; to hold requests back before anything arrived would hide from the
+  rule of IO-6 that requests wait. The requests that started before their bytes
+  showed what they are can still pass the setting: at most by the limit of IO-6
+  times the maximum of an object, 64 tiles of 64 MiB, or 4 GiB, with the
+  defaults, from a server that sends small tiles first and tiles without end
+  once the limit has grown to its ceiling; 8 tiles, or 512 MiB, from one that
+  does so from the start, when the limit is 8. P2a-4 takes this into the budget
+  (EN-22); it also counts the bytes until they are decoded, and orders the
+  requests by chunk.
 - **IO-15.** Requests ask for no content encoding: they send
   `Accept-Encoding: identity`, and an answer with any value of any
   `Content-Encoding` header other than `identity`, or with a transfer coding
@@ -918,11 +934,21 @@ of tiles, 487 of the 1,592 tiles having more than one request
   before it is read. The bytes read until then are counted (IO-13). Reads of
   one object that take different numbers are requests of their own (IO-10), and
   metadata that is kept is refused to a read that takes less than it holds
-  (IO-11). Each kind of file that is read whole has its number (OQ-89). Two are
-  built: 4 GiB for a local `.vpc` file, and for a `.lax` file, which is local,
-  what an index of as many points as its file holds can take, 32 bytes a point
-  and 64 (IO-48): a longer one is not used, with a warning. The HTTP client's
-  own default body limit, one number for every answer, does not apply.
+  (IO-11). Once the length of an object is known, a whole read whose end only
+  the end of the connection marks must give as many bytes, else the object
+  changed (IO-1): it may have been cut. An HTTP/1.0 answer in chunks, which that
+  version does not have, is a final error.
+
+  Each kind of file that is read whole has its number (D109): 16 MiB for an
+  `ept.json`; 32 MiB for a page of its hierarchy; 64 MiB for a tile, a setting
+  (`max_tile_bytes`); 512 MiB for a remote `.vpc` file, a setting
+  (`max_vpc_bytes`), and 2 GiB for a local one; and for a `.lax` file, which is
+  local, what an index of as many points as its file holds can take, 32 bytes a
+  point and 64 (IO-48): a longer one is not used, with a warning. The error
+  names the setting where there is one, and for a remote `.vpc` says that the
+  file can be downloaded. The certificate bundles of IO-16 are read up to
+  16 MiB. The HTTP client's own default body limit, one number for every
+  answer, does not apply.
 - **IO-16.** Proxies come from the environment: `HTTPS_PROXY` for `https`
   URLs, `HTTP_PROXY` for `http` URLs, and `ALL_PROXY` for both when the
   variable of the scheme is absent. Lower-case names (`https_proxy`,
@@ -2045,7 +2071,11 @@ pub trait StreamingStage: Stage {
 - **EN-42.** No input can make the process crash or hang. Malformed data is an
   error with context: stage, chunk, source, byte range. No allocation is
   sized from a field of an input without a bound derived from the size of
-  that input, and no input is read whole without a maximum (IO-15).
+  that input, and no object is read whole without a maximum
+  (IO-15). A range is as long as its reader asks for. One gap is left: the
+  length of the variable-length and extended records of a remote LAS file is
+  what the server says, and nothing bounds the ranges they are read with; the
+  second part of P1-9, which opens remote headers, closes it.
 - **EN-43.** The first error cancels the run: no new request is issued and
   running chunks stop at their next check. The error is reported once, with
   its context. A panic in a job is reported as an internal error with its
@@ -2778,7 +2808,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V106 | A file given twice is read twice, each of its points counted double (226 for a file of 113); under two spellings, `west.las` and `./west.las`, each chunk reads the other copy too: 452 points (run in the reference image) | The run is refused, with both names (IO-43, D73) | Double points corrupt counts and densities |
 | V107 | `write_vpc` writes `proj:bbox` with 3 decimals whatever the unit. For a copy of `Example.laz` in EPSG:4326 the box is the point (-83.132, 47.366), 41 m from the data, and lasR then reads 0 of its 30 points from that VPC, without a word (run in the reference image) | A warning gives the edge that is the farthest from the header's once the file is opened (IO-47); points outside the declared box are kept (DM-24) | A VPC that lasR wrote is read without losing points |
 | V110 | In a file whose GeoTIFF keys hold valid codes and whose WKT, in an extended record, is longer than 100,000 bytes, the codes are those of the keys: lasR takes the keys first (V66), `epsg` 26917 for keys of 26917 (seen in the reference image; no corpus case). Without keys such a WKT gives `epsg` 0, since GDAL refuses it (`OGRSpatialReference::importFromWkt`; the configuration option `OSR_IMPORT_FROM_WKT_LIMIT=NO` lifts the limit), and nothing is said (`crs_wkt_evlr_long`) | The WKT is the CRS also when it is too long to be parsed (DM-35, D32, D75): it hides the codes that the keys hold, `epsg` 0, with a warning that says that no code is read. Without keys, the codes and the text are those of lasR | The WKT record is the CRS that the file declares; that its codes are not read does not make the keys right |
-| V138 | A file that is read whole, a `.vpc`, an `ept.json`, a hierarchy page or a tile of an EPT dataset, is read whatever its length (read in lasR's code: `EPTio::read_file_contents` reads until the server ends) | Each kind of file has a most (IO-15, OQ-89) | EN-42: a server that sends without end fills the memory |
+| V138 | A file that is read whole, a `.vpc`, an `ept.json`, a hierarchy page or a tile of an EPT dataset, is read whatever its length (read in lasR's code: `EPTio::read_file_contents` reads until the server ends) | Each kind of file has a maximum (IO-15, D109) | EN-42: a server that sends without end fills the memory |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -2849,7 +2879,8 @@ they stay cheap:
 | OQ-55 | How a fuzz run starts from the inputs that the last run found. The nightly workflow runs only when started by hand. Its job uploads what it found as artifacts, about 5 to 7 MB a target, kept 30 days, but an artifact of another run can only be downloaded with the permission `actions: read`, and the workflow has `contents: read` alone. Options: (a) give the job `fuzz` that permission, to read and not to write, and let it download the corpus of the last run on `main` and make it smaller (`cargo fuzz cmin`): about a minute more per target and run, nothing between runs, and a run more than 30 days after the last one starts from the seeds; (b) a cache of GitHub: no permission, no cost, but it is dropped after 7 days without use, the default, so that a run started by hand would often find none; the settings of the repository can lengthen that, for a private one with a payment method or a paid plan up to 365 days, and it shares 10 GB with the other caches, which push it out when they are full; (c) that cache and a weekly schedule: about 7 minutes of runner time per target at 300 s, 21 a week for the three targets and more with each target added; (d) the smaller corpora committed to the repository by hand: no permission and no runner time, some megabytes that grow the repository each time. Answered on 2026-12-22: (a). The job `fuzz` alone has the permission, and a run that passes leaves its corpus, made smaller, for the next one; only a run of the nightly workflow on `main` is started from (`fuzz/targets.py`) | Answered |
 | OQ-56 | The length up to which a WKT is parsed. D75 first set 65,535 bytes, what an ordinary record holds, before it was known that lasR, through GDAL, reads up to 100,000 bytes and keeps a longer WKT without its codes, as D75 does. Options: (a) 65,535 bytes; (b) 100,000 bytes: the codes are those of lasR at every length, and a hostile WKT costs about 6 MB instead of 4. No real WKT is known to lie between the two. Answered on 2026-12-22 (D75): (b) | Answered |
 | OQ-65 | `AWS_EC2_METADATA_SERVICE_ENDPOINT` set, and nothing at that address gives a token. As built there is then no metadata service, as without the variable, and requests are not signed. Options: (a) as built: the variable only says where a service would be; the implementer of P1-6 recommends it; (b) an error under D50: somebody set the source up, so it must work; the reviewer recommends it, having run the AWS command line with the variable naming a local server that answers 404, then a port where nothing listens: it moves on, but ends with "Unable to locate credentials" and sends no request to S3. With (b), `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` alone would not count as setting the source up, and the error would name `AWS_NO_SIGN_REQUEST=YES` and `AWS_EC2_METADATA_DISABLED=true` as the ways out | P1-6, second half |
-| OQ-89 | The most bytes of each kind of file that is read whole (IO-15). Without one, an `ept.json` that a server sent without end took 1.5 GB in 0.4 s and went on, and a remote `.vpc` the same until the process was killed (run in two reviews). A read holds the file once, and up to twice its length while it arrives. Proposed: 16 MiB for `ept.json`: the ones seen hold 1 to 3 KB, and this leaves room for a schema of thousands of attributes and any WKT that is parsed (D75). 128 MiB for a hierarchy page: some 6 million nodes, where the largest page seen holds 488, enough for a writer that makes one page of a dataset of 3 · 10¹¹ points at 50,000 a node. 512 MiB for a tile, the default of IO-14 for all the tiles that wait together: the largest of 77 seen holds 0.4 MB. 1 GiB for a remote `.vpc`: a feature like those of lasR's `bcts.vpc` takes 2.8 KB, so 200,000 make a file of 567 MB, and 1 GiB holds 370,000; it takes up to 2 GiB while it arrives. A local `.vpc` file has 4 GiB, built: its length is known, and no server can make it grow. What a longer file means: an `ept.json` or a `.vpc` stops the run; a page or a tile is a unit that cannot be read (IO-17). What the user is told: the file, its length when it is known, and the most; for a `.vpc`, where real catalogs can come near the number, also to download the file, which is then read as a local one, or to raise the setting. Options: (a) these numbers, that of a remote `.vpc` being a setting (`HttpSettings`) and the others fixed, since a file so much longer than any seen is damaged or hostile; (b) every number a setting; (c) one number for all, a setting. Recommendation: (a) | The EPT reader (P1-8) and the remote catalog (P1-9) |
+| OQ-89 | The most bytes of each kind of file that is read whole (IO-15). Without one, an `ept.json` that a server sent without end took 1.5 GB in 0.4 s and went on, and a remote `.vpc` the same until the process was killed (run in two reviews). Proposed: 16 MiB for `ept.json`: the ones seen hold 1 to 3 KB, and this leaves room for a schema of thousands of attributes and any WKT that is parsed (D75). 128 MiB for a hierarchy page: some 6 million nodes, where the largest page seen holds 488, enough for a writer that makes one page of a dataset of 3 · 10¹¹ points at 50,000 a node. 512 MiB for a tile: the largest of 77 seen holds 0.4 MB. 1 GiB for a remote `.vpc`: a feature like those of lasR's `bcts.vpc` takes 2.8 KB, so 200,000 make a file of 567 MB, and 1 GiB holds 370,000. A local `.vpc` file has 4 GiB, built: its length is known, and no server can make it grow. What a longer file means: an `ept.json` or a `.vpc` stops the run; a page or a tile is a unit that cannot be read (IO-17). What the user is told: the file, its length when it is known, and the most; for a `.vpc`, where real catalogs can come near the number, also to download the file, which is then read as a local one, or to raise the setting. Options: (a) these numbers, that of a remote `.vpc` being a setting (`HttpSettings`) and the others fixed, since a file so much longer than any seen is damaged or hostile; (b) every number a setting; (c) one number for all, a setting. Recommendation: (a) The review proposed less, for what it measured: up to 64 objects arrive at once, so the maximum of a tile counts 64 times (IO-14), that of a page as often as a server lists one (OQ-93), and parsing a `.vpc` of the smallest features takes 4.7 times its length. Answered on 2026-12-22 (D109): the numbers of the review | Answered |
+| OQ-93 | A bound of the metadata kept for the run (IO-11). It is kept without limit, and what is kept is what servers list and callers open: the pages of an EPT or a COPC hierarchy, as many as the hierarchy names, of 32 MiB each at most (D109; measured in the review: 32 pages of 16 MiB leave 546 MiB), and the first 64 KiB of each remote file of a catalog, 625 MiB for 10,000 files. The 280 pages of the dataset of the remote benchmark hold 1.2 MB. Options: (a) at most 256 MiB, a setting, as for the read units of IO-12: beyond it, what was used longest ago is dropped, and fetched again if it is asked for again, so that no run fails and a run of many files costs requests; a page that a reader has parsed is not asked for again; (b) the same number, beyond which a run fails; (c) no bound, the memory being accounted for by P2a-4. Recommendation: (a) | P2a-4, or the first large remote catalog (P1-9) |
 
 ## 15. References
 
@@ -3691,10 +3722,20 @@ sends without end. The changes:
 - IO-15 said that answers of any size are accepted. It says now that whoever
   reads a whole object says the most bytes that it takes, and what becomes of
   a longer one; EN-42 names the rule.
-- A read cannot leave the number out: it is an argument of every function that
-  reads a whole object, and the HTTP client takes no byte of one for which no
-  number is given.
-- Two files are read whole so far, both local: a `.vpc`, of at most 4 GiB, and
-  a `.lax`, whose maximum IO-48 had already, and which passes it on.
-- OQ-89 asks the owner for the numbers of the files of an EPT dataset and of a
-  remote `.vpc`; V138 records that lasR has none.
+- A read cannot leave the number out: what is asked of an object is a range or
+  the whole object with its maximum, one type (`Asked`) from the reader to the
+  HTTP client, so that the compiler finds a read without one.
+- Two kinds of file of a run are read whole so far, both local: a `.vpc`, and a
+  `.lax`, whose maximum IO-48 had already, and which passes it on. The
+  certificate bundles, read when the first remote location is opened, have one
+  too.
+- The owner chose the numbers (D109); V138 records that lasR has none.
+- The review (2026-12-22) measured what a maximum an object leaves open. IO-11
+  gives what a whole read of metadata holds, which was 3 N at its peak, and a
+  copy kept for each maximum asked; it now moves the bytes it keeps. OQ-93 asks
+  for a bound of their sum. IO-14 reserves for a whole object of unknown length
+  what the mean of those received suggests, and counts what arrives beyond it;
+  a length that a server claims beyond the maximum no longer holds other reads
+  back (measured in the review: 40 reads for 3.28 s where 0.30 s was due).
+- IO-15 also refuses chunks in an HTTP/1.0 answer, whose framing was taken for
+  the object, and a cut body when the length of the object is known.
