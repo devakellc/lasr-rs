@@ -103,6 +103,7 @@ fn send(request: S3Request) -> Result<Vec<u8>, Error> {
     let options = RequestOptions {
         follow_redirects: false,
         headers: request.into_headers(),
+        max_whole: 1000,
         ..RequestOptions::default()
     };
     Ok(client.get_with(&url, range, &options)?.bytes)

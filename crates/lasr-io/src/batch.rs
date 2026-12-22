@@ -43,6 +43,8 @@ pub struct BatchRead {
     /// clamps them, or `None` for the whole object, read in one request as
     /// [`ByteSource::read_all`] reads it.
     pub range: Option<Range<u64>>,
+    /// The most bytes that the whole object may have; of no use for a range.
+    pub most: u64,
     /// Metadata or point data.
     pub kind: ReadKind,
 }
@@ -53,15 +55,18 @@ impl BatchRead {
         Self {
             source,
             range: Some(range),
+            most: 0,
             kind,
         }
     }
 
-    /// A read of the whole of `source`, as an EPT tile is read (IO-40).
-    pub fn whole(source: Arc<dyn ByteSource>, kind: ReadKind) -> Self {
+    /// A read of the whole of `source`, of at most `most` bytes, as an EPT
+    /// tile is read (IO-40).
+    pub fn whole(source: Arc<dyn ByteSource>, kind: ReadKind, most: u64) -> Self {
         Self {
             source,
             range: None,
+            most,
             kind,
         }
     }
@@ -69,9 +74,10 @@ impl BatchRead {
     /// Reads it now, on this thread.
     fn read_now(&self) -> Result<Vec<u8>, Error> {
         match (self.kind, &self.range) {
-            (ReadKind::Metadata, range) => self.source.read_metadata(range.clone()),
+            (ReadKind::Metadata, Some(range)) => self.source.read_metadata(range.clone()),
+            (ReadKind::Metadata, None) => self.source.read_all_metadata(self.most),
             (ReadKind::Points, Some(range)) => self.source.read(range.clone()),
-            (ReadKind::Points, None) => self.source.read_all(),
+            (ReadKind::Points, None) => self.source.read_all(self.most),
         }
     }
 }
@@ -108,7 +114,7 @@ impl Batch {
             len += 1;
             #[cfg(feature = "remote")]
             if let Some(object) = crate::scheduler::scheduled(&read.source) {
-                remote.push((index, object, read.range, read.kind));
+                remote.push((index, object, read.range, read.kind, read.most));
                 continue;
             }
             local.push_back((index, read));
@@ -196,7 +202,7 @@ mod tests {
         let file: Arc<dyn ByteSource> = Arc::new(LocalFile::open(&path).unwrap());
         let batch = Batch::new([
             BatchRead::range(Arc::clone(&file), 10..20, ReadKind::Points),
-            BatchRead::whole(Arc::clone(&file), ReadKind::Metadata),
+            BatchRead::whole(Arc::clone(&file), ReadKind::Metadata, 100),
             BatchRead::range(Arc::clone(&file), 90..200, ReadKind::Metadata),
         ]);
         assert_eq!((batch.len(), batch.remaining()), (3, 3));

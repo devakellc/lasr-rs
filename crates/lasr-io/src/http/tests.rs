@@ -113,6 +113,7 @@ fn requests_without_proxy_never_reach_the_proxy() {
     assert_eq!(client.proxy_variable(&url), Some("ALL_PROXY"));
     let direct = RequestOptions {
         use_proxy: false,
+        max_whole: 1000,
         ..RequestOptions::default()
     };
     let answer = client.get_with(&url, None, &direct).unwrap();
@@ -121,7 +122,7 @@ fn requests_without_proxy_never_reach_the_proxy() {
     assert!(proxy.seen().is_empty());
     assert_eq!(server.seen().len(), 1);
     // The same request with the proxy goes through it.
-    client.get(&url, None).unwrap();
+    client.get_whole(&url, 1000).unwrap();
     assert_eq!(proxy.seen().len(), 1);
     assert_eq!(proxy.seen()[0].method, "CONNECT");
 }
@@ -158,6 +159,7 @@ fn extra_headers_are_not_sent_after_a_redirect() {
     let url = Url::parse(&server.url("/object")).unwrap();
     let options = RequestOptions {
         headers: vec![("X-Secret".into(), "1".into())],
+        max_whole: 1000,
         ..RequestOptions::default()
     };
     client.get_with(&url, None, &options).unwrap();
@@ -249,9 +251,11 @@ fn the_observer_sees_each_request_and_each_byte() {
     let client = client(&[]);
     let url = Url::parse(&server.url("/object")).unwrap();
     let seen = Seen::default();
-    let answer = client
-        .get_observed(&url, None, &RequestOptions::default(), &seen)
-        .unwrap();
+    let whole = RequestOptions {
+        max_whole: 200_000,
+        ..RequestOptions::default()
+    };
+    let answer = client.get_observed(&url, None, &whole, &seen).unwrap();
     assert_eq!(answer.bytes, bytes);
     assert_eq!(seen.sent.load(Ordering::SeqCst), 2);
     assert_eq!(seen.received.load(Ordering::SeqCst), 200_000);
@@ -292,7 +296,7 @@ fn shutdown_interrupts_a_request_in_flight() {
         let client = Arc::clone(&client);
         let url = url.clone();
         thread::spawn(move || {
-            let _ = sender.send(client.get(&url, Some(0..10)));
+            let _ = sender.send(client.get(&url, 0..10));
         });
     }
     // The request reached the server, which holds it.
@@ -309,6 +313,6 @@ fn shutdown_interrupts_a_request_in_flight() {
         "{error}"
     );
     let before = server.seen().len();
-    assert!(client.get(&url, Some(0..10)).is_err());
+    assert!(client.get(&url, 0..10).is_err());
     assert_eq!(server.seen().len(), before);
 }
