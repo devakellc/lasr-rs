@@ -183,14 +183,16 @@ mod tests {
         assert_eq!(s.add_flag(Flag::Overlap), Err(duplicate("Overlap")));
     }
 
-    #[test]
-    fn many_attributes_are_found_by_name() {
+    /// A schema of `n` attributes more than X, Y and Z, each found by its
+    /// name through the index.
+    fn attributes_found_by_name(n: usize) {
         let mut s = schema();
-        for i in 0..20_000 {
+        for i in 0..n {
             let a = Attribute::new(format!("a{i}"), StorageType::U8, Scaling::IDENTITY, "");
             assert_eq!(s.push(a), Ok(3 + i));
         }
-        assert_eq!(s.find("a19999"), Some(AttributeId::Column(20_002)));
+        let last = format!("a{}", n - 1);
+        assert_eq!(s.find(&last), Some(AttributeId::Column(n + 2)));
         assert_eq!(s.find("X"), Some(AttributeId::Column(0)));
         let dup = Attribute::new("a7", StorageType::U8, Scaling::IDENTITY, "");
         assert!(s.push(dup).is_err());
@@ -198,6 +200,17 @@ mod tests {
         assert_eq!(s.clone(), s);
         assert_ne!(s, schema());
         assert!(format!("{:?}", schema()).starts_with("Schema { attributes: ["));
+    }
+
+    #[test]
+    fn attributes_are_found_by_name() {
+        attributes_found_by_name(40);
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "slow under Miri")]
+    fn many_attributes_are_found_by_name() {
+        attributes_found_by_name(20_000);
     }
 
     #[test]
