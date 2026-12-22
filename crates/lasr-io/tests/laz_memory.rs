@@ -20,28 +20,37 @@ fn peak() -> u64 {
     kib >> 10
 }
 
-/// A LAZ file of format 0 with `extra` extra bytes per record, whose header
-/// counts `count` points in chunks of `chunk`, and whose compressed points
-/// are `points`: one chunk with its chunk table, or no table.
-fn file(extra: u16, chunk: u32, count: u32, points: &[u8], table: bool) -> LasFile {
-    let source = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/data/synthetic/formats/las1.2_pdrf0.las"
+/// A LAZ file of point format 0 or 6 with `extra` extra bytes per record,
+/// whose header counts `count` points in chunks of `chunk`, and whose
+/// compressed points are `points`: one chunk with its chunk table, or no
+/// table.
+fn file(format: u8, extra: u16, chunk: u32, count: u32, points: &[u8], table: bool) -> LasFile {
+    let (source, header, size) = match format {
+        0 => ("las1.2_pdrf0.las", 227, 20),
+        _ => ("las1.4_pdrf6.las", 375, 30),
+    };
+    let source = format!(
+        "{}/../../tests/data/synthetic/formats/{source}",
+        env!("CARGO_MANIFEST_DIR")
     );
-    let mut data = std::fs::read(source).unwrap()[..227].to_vec();
+    let mut data = std::fs::read(source).unwrap()[..header].to_vec();
     let vlr = laz::LazVlrBuilder::default()
-        .with_point_format(0, extra)
+        .with_point_format(format, extra)
         .unwrap()
         .with_fixed_chunk_size(chunk)
         .build();
     let mut record = Vec::new();
     vlr.write_to(&mut record).unwrap();
-    let start = 227 + 54 + record.len();
+    let start = header + 54 + record.len();
     data[96..100].copy_from_slice(&(start as u32).to_le_bytes());
     data[100..104].copy_from_slice(&1u32.to_le_bytes());
     data[104] |= 0x80;
-    data[105..107].copy_from_slice(&(20 + extra).to_le_bytes());
-    data[107..111].copy_from_slice(&count.to_le_bytes());
+    data[105..107].copy_from_slice(&(size + extra).to_le_bytes());
+    if format == 0 {
+        data[107..111].copy_from_slice(&count.to_le_bytes());
+    } else {
+        data[247..255].copy_from_slice(&u64::from(count).to_le_bytes());
+    }
     data.extend([0, 0]);
     data.extend(*b"laszip encoded\0\0");
     data.extend(22204u16.to_le_bytes());
@@ -73,7 +82,7 @@ fn a_read_holds_what_it_asks_for_not_what_the_header_claims() {
     let zeros = vec![0u8; 256 << 10];
     let count = 10_000_000u32;
     for (chunk, table) in [(count, true), (50_000, false)] {
-        let f = file(0, chunk, count, &zeros, table);
+        let f = file(0, 0, chunk, count, &zeros, table);
         let all = f.select(&Selection::all());
         let before = peak();
         let n = u64::from(count);
@@ -83,15 +92,30 @@ fn a_read_holds_what_it_asks_for_not_what_the_header_claims() {
         assert_eq!(f.units().unwrap().unwrap()[0].is_sequential(), !table);
         assert!(grown < 40, "{grown} MiB, table {table}");
     }
-    // 65,536 points counted of records of 60,020 bytes, 3.9 GB, in 66 KB
-    // that hold a few: the records grow as they are decoded. The models of
-    // the decoder take 2.4 KB for each extra byte, 141 MB.
-    let mut points = vec![0u8; 60_020];
+    // The most extra bytes that are read, 4,096 (D48): the models of the
+    // decoder take 2.4 KB for each, 10 MB. 65,536 points counted of records
+    // of 4,116 bytes, 257 MiB, in 10 KB that hold a few: the records grow as
+    // they are decoded.
+    let mut points = vec![0u8; 4116];
     points.extend((0..6000u32).map(|i| (i * 7919 % 251) as u8));
-    let f = file(60_000, 65_536, 65_536, &points, true);
+    let f = file(0, 4096, 65_536, 65_536, &points, true);
     let all = f.select(&Selection::all());
     let before = peak();
     assert!(f.read(0..65_536, &all).is_err());
     let grown = peak() - before;
-    assert!(grown < 400, "{grown} MiB");
+    assert!(grown < 60, "{grown} MiB");
+    // As many points of format 6 in one layered chunk that does hold them,
+    // identical: its first point, its count, the sizes of its 9 layers and
+    // of one for each extra byte, and the first layer alone. The last 10.
+    let mut points = vec![0u8; 4126];
+    points.extend(65_536u32.to_le_bytes());
+    points.extend(4096u32.to_le_bytes());
+    points.resize(points.len() + 4 * (8 + 4096) + 4096, 0);
+    let f = file(6, 4096, 65_536, 65_536, &points, true);
+    let all = f.select(&Selection::all());
+    let before = peak();
+    let cloud = f.read(65_526..65_536, &all).unwrap();
+    let grown = peak() - before;
+    assert_eq!(cloud.x(), [0; 10]);
+    assert!(grown < 60, "{grown} MiB");
 }

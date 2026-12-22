@@ -3,7 +3,8 @@
 //!
 //! - the pairs of item type and version that are read are those a file of
 //!   LASzip's own encoder shows, and extra bytes of version 1 are refused;
-//! - the wave packets that the encoder of `laz` labels version 2;
+//! - the wave packets that the encoder of `laz` labels version 2, and at most
+//!   4,096 extra bytes a point;
 //! - the layers of what is not selected are not decoded;
 //! - a count above 4,096 points per compressed byte is refused;
 //! - the count that a layered chunk stores, against the chunk size and
@@ -142,6 +143,31 @@ fn wave_packets_that_the_laz_crate_labels_version_2_are_read() {
             assert_eq!(read_all(&laz), read_all(&twin), "{name} {extra}");
             assert!(laz.warnings().is_empty());
         }
+    }
+}
+
+/// D48, V77: the points of a LAZ file carry at most 4,096 extra bytes,
+/// described or not; one more is refused when the file is opened. An
+/// uncompressed file has no such limit.
+#[test]
+fn more_than_4096_extra_bytes_of_a_laz_file_are_refused() {
+    for source in ["formats/las1.2_pdrf1.las", "formats/las1.4_pdrf6.las"] {
+        let las = synthetic(source);
+        let most = widened(&las, 4096);
+        let laz = open_bytes(source, compressed_by_laz(&most)).unwrap();
+        assert_eq!(
+            read_all(&laz),
+            read_all(&open_bytes(source, most).unwrap()),
+            "{source}"
+        );
+        let more = widened(&las, 4097);
+        match open_bytes(source, compressed_by_laz(&more)).unwrap_err() {
+            e @ Error::UnsupportedLas { .. } => {
+                assert!(e.to_string().contains("carry 4097 extra bytes"), "{e}")
+            }
+            e => panic!("{e}"),
+        }
+        assert_eq!(read_all(&open_bytes(source, more).unwrap()).len(), 100);
     }
 }
 

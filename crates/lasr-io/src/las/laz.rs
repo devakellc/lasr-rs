@@ -59,6 +59,14 @@ const BLOCK: usize = 1 << 20;
 /// memory, which [`BLOCK`] and the range of a read do.
 const POINTS_PER_BYTE: u64 = 4096;
 
+/// The most extra bytes a point of a LAZ file may carry, whether descriptors
+/// describe them or not: the size of its BYTE or BYTE14 item (D48). A
+/// decompressor of `laz` builds its models for each of them when it is made,
+/// selected or not: about 2.4 KB an extra byte, four times that for a
+/// layered chunk that meets four scanner channels, for every chunk that a
+/// thread decodes. LASzip reads any number (V77).
+const MAX_EXTRA_BYTES: u16 = 4096;
+
 /// How the points of a LAZ file are cut into chunks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Chunking {
@@ -277,6 +285,12 @@ impl Laz {
                 items_text(&items),
                 format.id(),
                 wanted.join(", ")
+            )));
+        }
+        if extra > MAX_EXTRA_BYTES {
+            return Err(RecordFault::Unsupported(format!(
+                "its points carry {extra} extra bytes each, and at most {MAX_EXTRA_BYTES} are \
+                 read from compressed points, whose decoder needs memory for each of them"
             )));
         }
         if items
