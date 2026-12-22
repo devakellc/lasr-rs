@@ -7,7 +7,8 @@
 //! they fit in the first 64 KiB; LAZ (P1-3), COPC (P1-7), EPT tiles (P1-8)
 //! and the catalog (P1-9) read their headers through it. The points of an
 //! uncompressed file are read by ranges of records into the columns of the
-//! attributes asked for ([`LasFile::read`]).
+//! attributes of a selection prepared once ([`LasFile::select`],
+//! [`LasFile::read`]).
 //!
 //! The behaviour of the reader where a file is defective follows LASlib and
 //! lasR, whose sources each module names; the differences are proposals of
@@ -20,6 +21,7 @@ mod header;
 mod records;
 mod unpack;
 
-pub use file::{HEADER_READ, LasFile, Selection};
+pub use extra_bytes::MAX_ZERO_ATTRIBUTES;
+pub use file::{HEADER_READ, LasFile, Selected, Selection};
 pub use format::PointFormat;
 pub use header::{Las14Fields, LasHeader, PointCounts, ResolvedCount};

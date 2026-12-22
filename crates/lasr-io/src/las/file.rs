@@ -2,10 +2,10 @@
 //! schema of its points and their count (IO-22 to IO-24), and the points of
 //! an uncompressed file read by ranges of records into columns.
 
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
-use lasr_core::attribute::Scaling;
 use lasr_core::cloud::{GpsTimeType, Header, PointCloud};
 use lasr_core::column::Column;
 use lasr_core::crs::{Crs, CrsSource};
@@ -14,27 +14,27 @@ use lasr_core::record::Record;
 use lasr_core::schema::Schema;
 
 use super::extra_bytes;
-use super::format::{Decode, canonical_fields};
+use super::format::{Decode, RESERVED_NAMES, canonical_fields};
 use super::header::{HeaderFault, LasHeader};
-use super::records::{
-    self, EXTRA_BYTES, LASF_SPEC, geokeys_warning, parse_vlrs, read_evlrs, read_exact,
-};
+use super::records::{EXTRA_BYTES, LASF_SPEC, geokeys_warning, parse_vlrs, read_evlrs, read_exact};
 use super::unpack;
 use crate::error::Error;
 use crate::location::Location;
+use crate::memory::MemorySource;
 use crate::source::ByteSource;
-use crate::warning::{Warning, WarningKind};
+use crate::warning::{Collector, Warning, WarningKind};
 
 /// The bytes read when a file is opened (IO-33): its header and its
 /// variable-length records cost one request when they fit in them.
 pub const HEADER_READ: u64 = 64 << 10;
 
-/// The attributes to decode when points are read. `X`, `Y` and `Z` are
-/// always decoded (DM-7); a flag selects the flags column, holding the flags
-/// selected. A name that the file does not have selects nothing: what the
-/// engine does about it is its own business (DM-6).
+/// The attributes to decode when points are read, by their exact names
+/// (DM-5). `X`, `Y` and `Z` are always decoded (DM-7); a flag selects the
+/// flags column, holding the flags selected. A name that the file does not
+/// have selects nothing: what the engine does about it is its own business
+/// (DM-6).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Selection(Option<Vec<String>>);
+pub struct Selection(Option<HashSet<String>>);
 
 impl Selection {
     /// Every attribute of the file.
@@ -42,7 +42,7 @@ impl Selection {
         Self(None)
     }
 
-    /// The attributes of these names, exact (DM-5), with `X`, `Y` and `Z`.
+    /// The attributes of these names, with `X`, `Y` and `Z`.
     pub fn of<I, S>(names: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -55,8 +55,30 @@ impl Selection {
     pub fn contains(&self, name: &str) -> bool {
         match &self.0 {
             None => true,
-            Some(names) => names.iter().any(|n| n == name),
+            Some(names) => names.contains(name),
         }
+    }
+}
+
+/// A selection prepared for one file by [`LasFile::select`]: the schema of
+/// the points it reads, made once, and where their values are. Reading with
+/// it costs no more work on names.
+#[derive(Clone, Debug)]
+pub struct Selected {
+    /// The schema of the file it was prepared for, to tell that file.
+    file: Arc<Schema>,
+    schema: Schema,
+    /// The indexes of its attributes in the schema of the file.
+    indexes: Vec<usize>,
+    /// The bits of the flags it holds.
+    mask: u8,
+}
+
+impl Selected {
+    /// The schema of the points it reads: `X`, `Y` and `Z`, the selected
+    /// attributes of the file in its order, and the selected flags.
+    pub fn schema(&self) -> &Schema {
+        &self.schema
     }
 }
 
@@ -75,23 +97,27 @@ struct Extended {
 /// does only when no ordinary record holds a WKT (DM-35, IO-33).
 ///
 /// The points of an uncompressed file are read by ranges of records
-/// ([`read`](Self::read)), each into columns of the attributes asked for:
-/// any number of threads read ranges of one file at once. Those of a LAZ
-/// file are refused until LAZ decoding is built (work package P1-3), which
-/// reads this same header and these records.
+/// ([`read`](Self::read)), each into columns of the attributes of a
+/// selection prepared once ([`select`](Self::select)): any number of
+/// threads read ranges of one file at once. Those of a LAZ file are refused
+/// until LAZ decoding is built (work package P1-3), which reads this same
+/// header and these records.
 ///
 /// What the reader tolerated (IO-24) is in [`warnings`](Self::warnings),
 /// collected when the file is opened and when its extended records are
-/// listed; nothing is printed.
+/// listed, at most [`MAX_WARNINGS`](crate::warning::MAX_WARNINGS) each time;
+/// nothing is printed.
 #[derive(Debug)]
 pub struct LasFile {
     source: Arc<dyn ByteSource>,
     header: LasHeader,
     vlrs: Vec<Record>,
-    schema: Schema,
+    schema: Arc<Schema>,
     /// Where the values of each attribute of the schema are in a record,
     /// at the index of the attribute.
     decodes: Vec<Decode>,
+    /// The length of a record as the points are read.
+    record_length: u16,
     point_count: u64,
     warnings: Vec<Warning>,
     extended: OnceLock<Extended>,
@@ -101,16 +127,19 @@ impl LasFile {
     /// Opens a file: reads its header and variable-length records, in one
     /// request when they fit in the first [`HEADER_READ`] bytes and in one
     /// more otherwise, makes the schema of its points (DM-2 to DM-4) and
-    /// chooses their count (IO-24). The extended records are read now only
-    /// when they hold the extra-bytes descriptors of the points, which no
-    /// variable-length record holds.
+    /// chooses their count and the length of their records (IO-24). The
+    /// extended records are listed now only when they hold the extra-bytes
+    /// descriptors of the points, which no variable-length record holds, or
+    /// when that first read brought the whole file.
     ///
     /// # Errors
     ///
     /// A file that is not LAS, that is LAS 1.5 or another version than 1.0
-    /// to 1.4 (IO-22), whose header contradicts itself or the file, whose
-    /// header counts more point records than the file holds, or whose last
-    /// record is cut (IO-24); and the errors of the source.
+    /// to 1.4 (IO-22, D37), whose header contradicts itself or the file,
+    /// whose header counts more point records than the file holds, whose
+    /// last record is cut, or whose record length is shorter than its point
+    /// format needs and its point data do not show records of the format's
+    /// length (IO-24, D36); and the errors of the source.
     pub fn open(source: Arc<dyn ByteSource>) -> Result<Self, Error> {
         let location = source.location().clone();
         let invalid = |offset: Option<u64>, reason: String| Error::InvalidLas {
@@ -129,15 +158,15 @@ impl LasFile {
                     reason,
                 },
             })?;
-        let mut kinds = Vec::new();
+        let mut warnings = Collector::default();
         if short_header {
-            kinds.push(WarningKind::ShortHeader {
-                size: header.header_size,
+            warnings.push(WarningKind::ShortHeader {
+                size: header.header_size(),
             });
         }
         // The variable-length records end where the points start, which
         // `parse` checked against the length of the file.
-        let points_at = u64::from(header.offset_to_point_data);
+        let points_at = u64::from(header.offset_to_point_data());
         if (bytes.len() as u64) < points_at {
             if (bytes.len() as u64) < HEADER_READ {
                 return Err(invalid(
@@ -158,56 +187,54 @@ impl LasFile {
         }
         let vlrs = parse_vlrs(
             &bytes,
-            header.header_size,
-            header.offset_to_point_data,
-            header.number_of_vlrs,
-            &mut kinds,
+            header.header_size(),
+            header.offset_to_point_data(),
+            header.number_of_vlrs(),
+            &mut warnings,
         );
-        kinds.extend(vlrs.iter().filter_map(geokeys_warning));
+        for w in vlrs.iter().filter_map(geokeys_warning) {
+            warnings.push(w);
+        }
         let length = source.length();
 
-        // The extra-bytes descriptors: those of the variable-length records,
-        // one record after the other as LASlib reads them, else those of
-        // the extended records, read now for them.
+        // The extended records: listed from the bytes already read when the
+        // first read brought the whole file (no request), else now only for
+        // the extra-bytes descriptors that no variable-length record holds.
         let extended = OnceLock::new();
-        let mut descriptors: Vec<u8> = vlrs
-            .iter()
-            .filter(|r| r.is(LASF_SPEC, EXTRA_BYTES))
-            .filter_map(|r| r.payload.bytes())
-            .flatten()
-            .copied()
-            .collect();
-        let has_descriptor_vlr = vlrs.iter().any(|r| r.is(LASF_SPEC, EXTRA_BYTES));
-        if !has_descriptor_vlr && header.extra_bytes() > 0 && header.number_of_evlrs() > 0 {
-            let listed = list_extended(source.as_ref(), &header, &location)?;
-            descriptors = listed
-                .records
-                .iter()
-                .filter(|r| r.is(LASF_SPEC, EXTRA_BYTES))
-                .filter_map(|r| r.payload.bytes())
-                .flatten()
-                .copied()
-                .collect();
-            let _ = extended.set(listed);
+        let whole = length.is_some_and(|l| l <= bytes.len() as u64);
+        if whole && header.number_of_evlrs() > 0 {
+            let memory = MemorySource::new(location.clone(), std::mem::take(&mut bytes));
+            // A failure is reported when they are asked for.
+            if let Ok(listed) = list_extended(&memory, &header, &location) {
+                let _ = extended.set(listed);
+            }
         }
-        let (schema, decodes) = layout(&header, &descriptors, &mut kinds);
+        let ordinary: Vec<&[u8]> = descriptors(&vlrs);
+        let from_extended =
+            ordinary.is_empty() && header.extra_bytes() > 0 && header.number_of_evlrs() > 0;
+        if from_extended && extended.get().is_none() {
+            let _ = extended.set(list_extended(source.as_ref(), &header, &location)?);
+        }
+        let records = if from_extended {
+            extended
+                .get()
+                .map(|e| descriptors(&e.records))
+                .unwrap_or_default()
+        } else {
+            ordinary
+        };
+        let (schema, decodes) = layout(&header, &records, &mut warnings);
 
-        let point_count = point_count(&header, length, &invalid, &mut kinds)?;
-        let warnings = kinds
-            .into_iter()
-            .map(|kind| Warning {
-                location: location.clone(),
-                kind,
-            })
-            .collect();
+        let (point_count, record_length) = points(&header, length, &invalid, &mut warnings)?;
         Ok(Self {
             source,
             header,
             vlrs,
-            schema,
+            schema: Arc::new(schema),
             decodes,
+            record_length,
             point_count,
-            warnings,
+            warnings: warnings.finish(&location),
             extended,
         })
     }
@@ -240,6 +267,13 @@ impl LasFile {
         self.point_count
     }
 
+    /// The length of a point record as the points are read: the header's,
+    /// or the length the point format needs when the header gives less and
+    /// the point data show records of that length (IO-24, D36).
+    pub fn record_length(&self) -> u16 {
+        self.record_length
+    }
+
     /// Whether the points are compressed (LAZ).
     pub fn is_compressed(&self) -> bool {
         self.header.is_compressed()
@@ -255,7 +289,8 @@ impl LasFile {
     /// descriptors, and where the others are ([`Payload::Unread`]), which a
     /// writer reads from [`source`](Self::source) (IO-23). The first call
     /// costs one request for the headers that lie within 64 KiB of each
-    /// other, and one per payload read that lies beyond them.
+    /// other, and one per payload read that lies beyond them; none when the
+    /// file was read whole when it was opened.
     ///
     /// # Errors
     ///
@@ -309,15 +344,15 @@ impl LasFile {
         let mut records = self.vlrs.clone();
         records.extend_from_slice(self.extended_records()?);
         Ok(Header {
-            gps_time_type: if self.header.global_encoding & 1 != 0 {
+            gps_time_type: if self.header.global_encoding() & 1 != 0 {
                 GpsTimeType::AdjustedStandard
             } else {
                 GpsTimeType::Week
             },
-            creation_day: self.header.creation_day,
-            creation_year: self.header.creation_year,
-            guid: self.header.guid,
-            file_source_id: self.header.file_source_id,
+            creation_day: self.header.creation_day(),
+            creation_year: self.header.creation_year(),
+            guid: self.header.guid(),
+            file_source_id: self.header.file_source_id(),
             records: records.into(),
         })
     }
@@ -332,16 +367,11 @@ impl LasFile {
         warnings
     }
 
-    /// The schema of the points that `selection` reads: `X`, `Y` and `Z`,
-    /// the selected attributes of [`schema`](Self::schema) in its order, and
-    /// the selected flags.
-    pub fn selected_schema(&self, selection: &Selection) -> Schema {
-        self.select(selection).0
-    }
-
-    /// The schema of a selection, the indexes of its attributes in the
-    /// schema of the file, and the mask of its flags.
-    fn select(&self, selection: &Selection) -> (Schema, Vec<usize>, u8) {
+    /// Prepares a selection for this file: the schema of the points it
+    /// reads, `X`, `Y` and `Z`, the selected attributes of
+    /// [`schema`](Self::schema) in its order, and the selected flags. Linear
+    /// in the number of attributes; done once for any number of reads.
+    pub fn select(&self, selection: &Selection) -> Selected {
         let all = self.schema.attributes();
         let [x, y, z] = self.schema.coordinates();
         let mut schema = Schema::new(x, y, z);
@@ -360,22 +390,27 @@ impl LasFile {
                 mask |= flag.mask();
             }
         }
-        (schema, indexes, mask)
+        Selected {
+            file: Arc::clone(&self.schema),
+            schema,
+            indexes,
+            mask,
+        }
     }
 
     /// The points of the records `range` (from 0, at most
-    /// [`point_count`](Self::point_count)), with the attributes of
-    /// `selection`, in file order: one read of the source, then one pass
-    /// per column (DM-11). The cloud has no CRS and default header fields;
-    /// [`crs`](Self::crs) and [`cloud_header`](Self::cloud_header) give
-    /// them.
+    /// [`point_count`](Self::point_count)), with the attributes `selected`
+    /// prepared for this file, in file order: one read of the source, then
+    /// one pass per column (DM-11). The cloud has no CRS and default header
+    /// fields; [`crs`](Self::crs) and [`cloud_header`](Self::cloud_header)
+    /// give them.
     ///
     /// # Errors
     ///
-    /// A range beyond the records; a compressed file, until LAZ decoding is
-    /// built; bytes that the file no longer holds; the errors of the
-    /// source.
-    pub fn read(&self, range: Range<u64>, selection: &Selection) -> Result<PointCloud, Error> {
+    /// A range beyond the records; a selection prepared for another file; a
+    /// compressed file, until LAZ decoding is built; bytes that the file no
+    /// longer holds; the errors of the source.
+    pub fn read(&self, range: Range<u64>, selected: &Selected) -> Result<PointCloud, Error> {
         let location = self.location();
         if range.start > range.end || range.end > self.point_count {
             return Err(Error::PointRange {
@@ -383,6 +418,17 @@ impl LasFile {
                 range,
                 count: self.point_count,
             });
+        }
+        let invalid = |offset: Option<u64>, reason: String| Error::InvalidLas {
+            location: location.to_string(),
+            offset,
+            reason,
+        };
+        if !Arc::ptr_eq(&selected.file, &self.schema) {
+            return Err(invalid(
+                None,
+                "the selection was prepared for another file".into(),
+            ));
         }
         if self.is_compressed() {
             return Err(Error::UnsupportedLas {
@@ -392,16 +438,11 @@ impl LasFile {
                     .into(),
             });
         }
-        let invalid = |offset: Option<u64>, reason: String| Error::InvalidLas {
-            location: location.to_string(),
-            offset,
-            reason,
-        };
-        let len = u64::from(self.header.point_record_length);
+        let len = usize::from(self.record_length);
         let at = |record: u64| {
             record
-                .checked_mul(len)
-                .and_then(|b| b.checked_add(u64::from(self.header.offset_to_point_data)))
+                .checked_mul(len as u64)
+                .and_then(|b| b.checked_add(u64::from(self.header.offset_to_point_data())))
                 .ok_or_else(|| {
                     invalid(
                         None,
@@ -419,38 +460,42 @@ impl LasFile {
                 "the point records",
             )?
         };
-        let (schema, indexes, mask) = self.select(selection);
-        let n = bytes.len() / usize::from(self.header.point_record_length);
+        let n = bytes.len() / len;
         let all = self.schema.attributes();
-        let columns: Vec<Column> = indexes
+        let columns: Vec<Column> = selected
+            .indexes
             .iter()
             .map(|&i| {
                 let storage = all[i].storage();
-                unpack::column(
-                    &bytes,
-                    usize::from(self.header.point_record_length),
-                    self.decodes[i],
-                    || Column::zeros(storage, n),
-                )
+                unpack::column(&bytes, len, self.decodes[i], || Column::zeros(storage, n))
             })
             .collect();
-        let flags = if mask == 0 {
+        let flags = if selected.mask == 0 {
             vec![0; n]
         } else {
             unpack::flags(
                 &bytes,
-                usize::from(self.header.point_record_length),
-                self.header.point_format.read_as().is_extended(),
-                mask,
+                len,
+                self.header.point_format().read_as().is_extended(),
+                selected.mask,
             )
         };
-        PointCloud::from_columns(schema, columns, flags).map_err(|e| {
+        PointCloud::from_columns(selected.schema.clone(), columns, flags).map_err(|e| {
             invalid(
                 None,
                 format!("the columns of the points do not match their schema: {e}"),
             )
         })
     }
+}
+
+/// The payloads of the extra-bytes records among `records`, in their order.
+fn descriptors(records: &[Record]) -> Vec<&[u8]> {
+    records
+        .iter()
+        .filter(|r| r.is(LASF_SPEC, EXTRA_BYTES))
+        .filter_map(|r| r.payload.bytes())
+        .collect()
 }
 
 /// Lists the extended records of a file, as [`LasFile::extended_records`]
@@ -460,7 +505,7 @@ fn list_extended(
     header: &LasHeader,
     location: &Location,
 ) -> Result<Extended, Error> {
-    let Some(fields) = header.las14.as_ref().filter(|f| f.number_of_evlrs > 0) else {
+    let Some(fields) = header.las14().filter(|f| f.number_of_evlrs() > 0) else {
         return Ok(Extended {
             records: Vec::new(),
             warnings: Vec::new(),
@@ -471,58 +516,52 @@ fn list_extended(
         offset,
         reason,
     };
-    let length = source.length().unwrap_or(u64::MAX);
     let records = read_evlrs(
         source,
-        fields.start_of_first_evlr,
-        fields.number_of_evlrs,
-        length,
+        fields.start_of_first_evlr(),
+        fields.number_of_evlrs(),
         &invalid,
     )?;
-    let warnings = records
-        .iter()
-        .filter_map(records::geokeys_warning)
-        .map(|kind| Warning {
-            location: location.clone(),
-            kind,
-        })
-        .collect();
-    Ok(Extended { records, warnings })
+    let mut warnings = Collector::default();
+    for w in records.iter().filter_map(geokeys_warning) {
+        warnings.push(w);
+    }
+    Ok(Extended {
+        records,
+        warnings: warnings.finish(location),
+    })
 }
 
 /// The schema of the points of a file and where each attribute is in a
-/// record.
+/// record, from the payloads of its extra-bytes records.
 fn layout(
     header: &LasHeader,
-    descriptors: &[u8],
-    warnings: &mut Vec<WarningKind>,
+    descriptors: &[&[u8]],
+    warnings: &mut Collector,
 ) -> (Schema, Vec<Decode>) {
-    let [x, y, z]: [Scaling; 3] = header.scaling;
+    let [x, y, z] = header.scaling();
     let mut schema = Schema::new(x, y, z);
     let mut decodes = vec![Decode::I32(0), Decode::I32(4), Decode::I32(8)];
-    for (attribute, decode) in canonical_fields(header.point_format) {
+    for (attribute, decode) in canonical_fields(header.point_format()) {
         // The canonical names are distinct.
         let _ = schema.push(attribute);
         decodes.push(decode);
     }
-    let extended = header.point_format.read_as().is_extended();
+    let extended = header.point_format().read_as().is_extended();
     for flag in Flag::ALL {
         if flag != Flag::Overlap || extended {
             let _ = schema.add_flag(flag);
         }
     }
-    let start = header.point_format.size();
+    let start = header.point_format().size();
     let held = header.extra_bytes();
-    let extra = {
-        let schema = &schema;
-        extra_bytes::layout(
-            descriptors,
-            usize::from(start),
-            usize::from(held),
-            &|name| schema.find(name).is_some(),
-            warnings,
-        )
-    };
+    let extra = extra_bytes::layout(
+        descriptors,
+        usize::from(start),
+        usize::from(held),
+        &|name| RESERVED_NAMES.contains(&name),
+        warnings,
+    );
     for e in extra {
         // `layout` gives names that the schema does not hold.
         if schema.push(e.attribute).is_ok() {
@@ -532,43 +571,44 @@ fn layout(
     (schema, decodes)
 }
 
-/// The number of point records (IO-24): the count of the header chosen by
+/// The number of point records and the length they are read at (IO-24):
+/// the count of the header chosen by
 /// [`PointCounts::resolve`](super::PointCounts::resolve) with the records
-/// the file holds, which must hold them all.
-fn point_count(
+/// the file holds, which must hold them all; the length of the header, or
+/// that of the point format when the header gives less and the size of the
+/// point data is the count times that length (D36).
+///
+/// The point data are the bytes from the offset to the point data to what
+/// follows them: the extended records, or the waveform data, when the
+/// header places them after the point data and within the file; else the
+/// end of the file.
+fn points(
     header: &LasHeader,
     length: Option<u64>,
     invalid: &dyn Fn(Option<u64>, String) -> Error,
-    warnings: &mut Vec<WarningKind>,
-) -> Result<u64, Error> {
+    warnings: &mut Collector,
+) -> Result<(u64, u16), Error> {
     let counts = header.point_counts();
-    let start = u64::from(header.offset_to_point_data);
-    let len = u64::from(header.point_record_length);
-    // The records between the point data and what follows them: the
-    // extended records, or the waveform data, when the header places them
-    // after the point data and within the file; else the end of the file.
-    let held = length.map(|length| {
+    let start = u64::from(header.offset_to_point_data());
+    let format = header.point_format();
+    let end = length.map(|length| {
         let mut end = length;
-        if let Some(f) = &header.las14
-            && f.number_of_evlrs > 0
-            && (start..=end).contains(&f.start_of_first_evlr)
+        if let Some(f) = header.las14()
+            && f.number_of_evlrs() > 0
+            && (start..=end).contains(&f.start_of_first_evlr())
         {
-            end = f.start_of_first_evlr;
+            end = f.start_of_first_evlr();
         }
-        if header.global_encoding & 0b10 != 0
-            && let Some(w) = header.start_of_waveform_data
+        if header.global_encoding() & 0b10 != 0
+            && let Some(w) = header.start_of_waveform_data()
             && w > start
             && w <= end
         {
             end = w;
         }
-        (end - start) / len
+        end
     });
-    if header.is_compressed() {
-        // What the chunk table allows decides for a LAZ file; work package
-        // P1-3 reads it. Until then the 64-bit count is used when the two
-        // counts disagree.
-        let resolved = counts.resolve(|_| false);
+    let disagree = |resolved: super::ResolvedCount, warnings: &mut Collector| {
         if resolved.disagreed {
             warnings.push(WarningKind::PointCountsDisagree {
                 legacy: counts.legacy,
@@ -576,31 +616,77 @@ fn point_count(
                 used: resolved.count,
             });
         }
-        return Ok(resolved.count);
+    };
+    let short = header.point_record_length() < format.size();
+    if header.is_compressed() {
+        if short {
+            return Err(invalid(
+                Some(105),
+                format!(
+                    "the point record length is {}, less than the {} bytes of point format {}",
+                    header.point_record_length(),
+                    format.size(),
+                    format.id()
+                ),
+            ));
+        }
+        // What the chunk table allows decides for a LAZ file; work package
+        // P1-3 reads it. Until then the 64-bit count is used when the two
+        // counts disagree.
+        let resolved = counts.resolve(|_| false);
+        disagree(resolved, warnings);
+        return Ok((resolved.count, header.point_record_length()));
     }
-    let resolved = counts.resolve(|c| held == Some(c));
-    if resolved.disagreed {
-        warnings.push(WarningKind::PointCountsDisagree {
-            legacy: counts.legacy,
-            extended: counts.extended.unwrap_or_default(),
-            used: resolved.count,
+    let len = if short {
+        // Only the size of the point data can show that the records have
+        // the length of the format: exactly the count times that length.
+        let size = u64::from(format.size());
+        let data = end.map(|end| end - start);
+        let resolved = counts.resolve(|c| data.is_some() && c.checked_mul(size) == data);
+        if data.is_none() || resolved.count.checked_mul(size) != data {
+            let held = match data {
+                Some(data) => format!("the point data hold {data} bytes"),
+                None => "the length of the file is not known".into(),
+            };
+            return Err(invalid(
+                Some(105),
+                format!(
+                    "the point record length is {}, less than the {size} bytes of point format \
+                     {}, and {held}, not the {} records of the header times {size}",
+                    header.point_record_length(),
+                    format.id(),
+                    resolved.count
+                ),
+            ));
+        }
+        warnings.push(WarningKind::RecordLengthShort {
+            length: header.point_record_length(),
+            format: format.id(),
+            used: format.size(),
         });
-    }
+        format.size()
+    } else {
+        header.point_record_length()
+    };
+    let size = u64::from(len);
+    let held = end.map(|end| (end - start) / size);
+    let resolved = counts.resolve(|c| held == Some(c));
+    disagree(resolved, warnings);
     let count = resolved.count;
     if let Some(length) = length {
         // Every record counted must lie in the file.
-        let complete = (length - start) / len;
+        let complete = (length - start) / size;
         if count > complete {
-            let partial = (length - start) % len;
+            let partial = (length - start) % size;
             let what = if count == complete + 1 && partial > 0 {
                 format!(
-                    "the last point record is cut: the header counts {count} records of {len} \
+                    "the last point record is cut: the header counts {count} records of {size} \
                      bytes from byte {start}, the file holds {complete} and {partial} bytes of \
                      the next"
                 )
             } else {
                 format!(
-                    "the header counts {count} point records of {len} bytes from byte {start}, \
+                    "the header counts {count} point records of {size} bytes from byte {start}, \
                      the file holds {complete}"
                 )
             };
@@ -612,5 +698,5 @@ fn point_count(
     {
         warnings.push(WarningKind::MoreRecordsThanCounted { count, held });
     }
-    Ok(count)
+    Ok((count, len))
 }

@@ -61,6 +61,7 @@ fn any_range_gives_the_points_of_the_whole_file() {
     for file in FILES {
         let f = open(file);
         let whole = read_all(&f);
+        let all = f.select(&Selection::all());
         let n = f.point_count() as usize;
         let mut ranges = vec![0..0, 0..1, n - 1..n, 0..n, n / 3..2 * n / 3];
         let step = (n / 37).max(1);
@@ -71,7 +72,7 @@ fn any_range_gives_the_points_of_the_whole_file() {
         }
         for range in ranges {
             let r = range.start as u64..range.end as u64;
-            let part = f.read(r, &Selection::all()).unwrap();
+            let part = f.read(r, &all).unwrap();
             assert_eq!(part.schema(), whole.schema());
             same_points(&part, &whole, range);
         }
@@ -79,10 +80,7 @@ fn any_range_gives_the_points_of_the_whole_file() {
         // file.
         let batches: Vec<PointCloud> = (0..n)
             .step_by(1000)
-            .map(|s| {
-                f.read(s as u64..(s + 1000).min(n) as u64, &Selection::all())
-                    .unwrap()
-            })
+            .map(|s| f.read(s as u64..(s + 1000).min(n) as u64, &all).unwrap())
             .collect();
         assert_eq!(batches.iter().map(PointCloud::len).sum::<usize>(), n);
     }
@@ -109,8 +107,9 @@ fn a_selection_gives_the_values_of_the_full_read() {
         selections.push(vec!["NoSuchAttribute".into(), "intensity".into()]);
         for names in selections {
             let selection = Selection::of(names.iter().cloned());
-            let part = f.read(0..n as u64, &selection).unwrap();
-            assert_eq!(part.schema(), &f.selected_schema(&selection));
+            let selected = f.select(&selection);
+            let part = f.read(0..n as u64, &selected).unwrap();
+            assert_eq!(part.schema(), selected.schema());
             // X, Y and Z always; nothing that was not asked for.
             let got: Vec<&str> = part
                 .schema()
@@ -152,7 +151,7 @@ fn many_threads_read_ranges_of_one_file_at_once() {
                     } else {
                         Selection::of(["gpstime", "Classification", "Overlap"])
                     };
-                    let part = f.read(start..end, &selection).unwrap();
+                    let part = f.read(start..end, &f.select(&selection)).unwrap();
                     same_points(&part, &whole, start as usize..end as usize);
                 }
             })
@@ -220,21 +219,48 @@ fn a_header_and_records_within_64_kib_cost_one_read() {
         assert!(f.crs().unwrap().is_some() || file.contains("extra"));
         assert_eq!(source.reads(), 1, "{file}");
         // A range of points is one read.
-        f.read(10..20, &Selection::all()).unwrap();
+        f.read(10..20, &f.select(&Selection::all())).unwrap();
         assert_eq!(source.reads(), 2, "{file}");
     }
-    // A WKT in an extended record: listing them is one read more, once.
+    // A WKT in an extended record of a file that the first read brought
+    // whole: listing them costs no read.
     let file = "synthetic/crs/wkt_evlr_and_geotiff.las";
     let source = Counting::new(file, bytes(file));
     let f = LasFile::open(source.clone()).unwrap();
-    assert_eq!(source.reads(), 1);
     assert_eq!(f.crs().unwrap().unwrap().info().code, Some(26917));
-    assert_eq!(source.reads(), 2);
     let extended = f.extended_records().unwrap();
     assert_eq!(extended.len(), 1);
     assert!(extended[0].payload.bytes().is_some());
-    f.crs().unwrap();
+    assert_eq!(source.reads(), 1);
+    // Beyond the first 64 KiB: one read more, once.
+    let source = Counting::new("big_evlr.las", big_evlr_file());
+    let f = LasFile::open(source.clone()).unwrap();
+    assert_eq!(f.point_count(), 2_500);
+    assert_eq!(source.reads(), 1);
+    assert_eq!(f.crs().unwrap().unwrap().info().code, Some(26917));
     assert_eq!(source.reads(), 2);
+    f.crs().unwrap();
+    f.extended_records().unwrap();
+    assert_eq!(source.reads(), 2);
+}
+
+/// `crs/wkt_evlr.las` with its 50 points written 50 times, so that its
+/// extended record, a WKT of 26917, lies beyond the first 64 KiB.
+fn big_evlr_file() -> Vec<u8> {
+    let data = bytes("synthetic/crs/wkt_evlr.las");
+    let at = u32::from_le_bytes(data[96..100].try_into().unwrap()) as usize;
+    let start = u64::from_le_bytes(data[235..243].try_into().unwrap()) as usize;
+    let mut out = data[..at].to_vec();
+    for _ in 0..50 {
+        out.extend(&data[at..start]);
+    }
+    let evlr_at = out.len() as u64;
+    out.extend(&data[start..]);
+    out[107..111].copy_from_slice(&2_500u32.to_le_bytes());
+    out[235..243].copy_from_slice(&evlr_at.to_le_bytes());
+    out[247..255].copy_from_slice(&2_500u64.to_le_bytes());
+    assert!(evlr_at > HEADER_READ);
+    out
 }
 
 /// Records that run beyond the first 64 KiB: one read more, for all of them.
@@ -312,15 +338,19 @@ fn a_remote_header_is_one_request() {
     let server = TestServer::start();
     server.serve_dir(golden::path("tests/data"));
     let sources = ByteSources::new(HttpSettings::default(), Environment::default());
-    for (file, code, requests) in [
-        ("synthetic/crs/wkt_vlr.las", 26917, 1),
-        ("synthetic/crs/geotiff_projected.las", 26917, 1),
-        ("synthetic/crs/wkt_evlr.las", 26917, 2),
+    server.put("/big_evlr.las", big_evlr_file());
+    // A WKT in an extended record costs one request more when it lies
+    // beyond the first 64 KiB, none when the first brought the whole file.
+    for (file, points, code, requests) in [
+        ("synthetic/crs/wkt_vlr.las", 50, 26917, 1),
+        ("synthetic/crs/geotiff_projected.las", 50, 26917, 1),
+        ("synthetic/crs/wkt_evlr.las", 50, 26917, 1),
+        ("big_evlr.las", 2_500, 26917, 2),
     ] {
         let before = server.seen().len();
         let location = Location::parse(&server.url(&format!("/{file}?token=abc"))).unwrap();
         let f = LasFile::open(sources.open(&location).unwrap()).unwrap();
-        assert_eq!(f.point_count(), 50);
+        assert_eq!(f.point_count(), points);
         assert_eq!(f.crs().unwrap().unwrap().info().code, Some(code));
         let seen = server.seen();
         assert_eq!(seen.len() - before, requests, "{file}");
@@ -336,8 +366,12 @@ fn a_remote_header_is_one_request() {
                 .iter()
                 .all(|s| s.target.ends_with("?token=abc"))
         );
-        let cloud = f.read(0..50, &Selection::all()).unwrap();
-        assert_eq!(cloud, read_all(&super::open(file)));
+        // The first 50 points of the large file are those of `wkt_evlr.las`.
+        let cloud = f.read(0..50, &f.select(&Selection::all())).unwrap();
+        let reference = file
+            .strip_prefix("big_")
+            .map_or(file, |_| "synthetic/crs/wkt_evlr.las");
+        assert_eq!(cloud, read_all(&super::open(reference)));
     }
 }
 
@@ -383,4 +417,46 @@ fn extended_records_beyond_one_window() {
     ));
     assert_eq!(records[1].payload.len(), 70_000);
     assert_eq!(read_all(&f).len(), 50);
+}
+
+/// A source whose length is not known, as a remote object served without
+/// one (IO-15): extended records within 64 KiB of the end of the file are
+/// listed from a short window, at open for extra-bytes descriptors and
+/// later for a WKT.
+#[test]
+fn extended_records_of_a_source_without_length() {
+    use super::open_unsized;
+    let f = open_unsized("wkt_evlr.las", bytes("synthetic/crs/wkt_evlr.las")).unwrap();
+    assert_eq!(f.crs().unwrap().unwrap().info().code, Some(26917));
+    assert_eq!(read_all(&f).len(), 50);
+    let f = open_unsized("big_evlr.las", big_evlr_file()).unwrap();
+    assert_eq!(f.crs().unwrap().unwrap().info().code, Some(26917));
+    // Descriptors in an extended record, read at open.
+    let src = bytes("synthetic/formats/las1.4_pdrf6.las");
+    let at = u32::from_le_bytes(src[96..100].try_into().unwrap()) as usize;
+    let mut data = src[..at].to_vec();
+    data[105..107].copy_from_slice(&32u16.to_le_bytes());
+    for i in 0..100 {
+        data.extend(&src[at + 30 * i..at + 30 * (i + 1)]);
+        data.extend((7000 + i as u16).to_le_bytes());
+    }
+    let start = data.len() as u64;
+    data.extend(0u16.to_le_bytes());
+    data.extend(b"LASF_Spec\0\0\0\0\0\0\0");
+    data.extend(4u16.to_le_bytes());
+    data.extend(192u64.to_le_bytes());
+    data.extend([0u8; 32]);
+    let mut d = [0u8; 192];
+    d[2] = 3;
+    d[4..11].copy_from_slice(b"in_evlr");
+    data.extend(d);
+    data[235..243].copy_from_slice(&start.to_le_bytes());
+    data[243..247].copy_from_slice(&1u32.to_le_bytes());
+    let f = open_unsized("eb_evlr.las", data.clone()).unwrap();
+    assert!(f.schema().find("in_evlr").is_some());
+    // A count of extended records the file does not hold is still an
+    // error when they are listed.
+    data[243..247].copy_from_slice(&2u32.to_le_bytes());
+    let e = open_unsized("eb_evlr.las", data).unwrap_err().to_string();
+    assert!(e.contains("record 1 would start at byte"), "{e}");
 }

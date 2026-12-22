@@ -6,10 +6,11 @@
 //! `LASreaderLAS::open` and `LASheader::check` (`lasreader_las.cpp` and
 //! `lasdefinitions.hpp` of the LASlib vendored in lasR at `c16f7aa9`,
 //! LGPL-2.1), with these differences, which the specification lists as
-//! proposals: a version other than 1.0 to 1.4 is refused (LASlib warns and
-//! reads LAS 1.5 and later); a scale of 0 or that is not finite, an offset
-//! that is not finite, and a record length shorter than the point format
-//! needs are refused (LASlib warns and reads).
+//! deviations: a version other than 1.0 to 1.4 is refused (D37; LASlib warns
+//! and reads LAS 1.5 and later, V70); a scale of 0 or that is not finite and
+//! an offset that is not finite are refused (D35; LASlib warns and reads,
+//! V68). A record length shorter than the point format needs is decided by
+//! the reader, which knows the size of the point data (D36).
 
 use lasr_core::attribute::Scaling;
 
@@ -22,72 +23,63 @@ pub(crate) const HEADER_SIZE_13: u16 = 235;
 /// The bytes of the header of LAS 1.4.
 pub(crate) const HEADER_SIZE_14: u16 = 375;
 
-/// The fields of LAS 1.4 that earlier versions lack.
-#[derive(Clone, Debug, PartialEq)]
+/// The fields of LAS 1.4 that earlier versions lack, as the file holds them.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Las14Fields {
+    start_of_first_evlr: u64,
+    number_of_evlrs: u32,
+    point_count: u64,
+    points_by_return: [u64; 15],
+}
+
+impl Las14Fields {
     /// The offset of the first extended record.
-    pub start_of_first_evlr: u64,
+    pub fn start_of_first_evlr(&self) -> u64 {
+        self.start_of_first_evlr
+    }
+
     /// The number of extended records.
-    pub number_of_evlrs: u32,
+    pub fn number_of_evlrs(&self) -> u32 {
+        self.number_of_evlrs
+    }
+
     /// The 64-bit number of point records.
-    pub point_count: u64,
+    pub fn point_count(&self) -> u64 {
+        self.point_count
+    }
+
     /// The 64-bit number of points by return, returns 1 to 15.
-    pub points_by_return: [u64; 15],
+    pub fn points_by_return(&self) -> [u64; 15] {
+        self.points_by_return
+    }
 }
 
 /// The public header block of a LAS or LAZ file, every field as the file
-/// holds it, the scales and offsets checked (DM-13).
+/// holds it, the scales and offsets checked (DM-13). It is made only by
+/// reading a file, and its fields are read-only.
 #[derive(Clone, Debug, PartialEq)]
-#[non_exhaustive]
 pub struct LasHeader {
-    /// The file source ID (bytes 4 and 5; reserved in LAS 1.0).
-    pub file_source_id: u16,
-    /// The global encoding (bytes 6 and 7; reserved before LAS 1.2): bit 0
-    /// is the GPS time type, bit 4 says that the CRS is a WKT.
-    pub global_encoding: u16,
-    /// The project identifier (GUID), the 16 bytes of the file.
-    pub guid: [u8; 16],
-    /// The major version, 1.
-    pub version_major: u8,
-    /// The minor version, 0 to 4.
-    pub version_minor: u8,
-    /// The system identifier, NUL-padded.
-    pub system_identifier: [u8; 32],
-    /// The generating software, NUL-padded.
-    pub generating_software: [u8; 32],
-    /// The day of the year of the creation date.
-    pub creation_day: u16,
-    /// The year of the creation date.
-    pub creation_year: u16,
-    /// The size of the header, at least that of its version; the bytes
-    /// beyond the standard fields are not read.
-    pub header_size: u16,
-    /// The offset of the first point record.
-    pub offset_to_point_data: u32,
-    /// The number of variable-length records the header counts.
-    pub number_of_vlrs: u32,
-    /// The point format byte as the file holds it: bit 7 or bit 6 set marks
-    /// a compressed file (LAZ).
-    pub point_format_byte: u8,
-    /// The point format, the byte without its two high bits.
-    pub point_format: PointFormat,
-    /// The bytes of a point record, at least [`PointFormat::size`]; the
-    /// bytes beyond the standard fields are extra bytes.
-    pub point_record_length: u16,
-    /// The legacy, 32-bit number of point records.
-    pub legacy_point_count: u32,
-    /// The legacy number of points by return, returns 1 to 5.
-    pub legacy_points_by_return: [u32; 5],
-    /// The scales and offsets of X, Y and Z.
-    pub scaling: [Scaling; 3],
-    /// The declared bounds, `[xmin, ymin, zmin, xmax, ymax, zmax]`, as the
-    /// header holds them: points may lie outside (V28).
-    pub bounds: [f64; 6],
-    /// The offset of the waveform data packet record, LAS 1.3 and 1.4 with
-    /// a header of at least 235 bytes.
-    pub start_of_waveform_data: Option<u64>,
-    /// The fields of LAS 1.4.
-    pub las14: Option<Las14Fields>,
+    file_source_id: u16,
+    global_encoding: u16,
+    guid: [u8; 16],
+    version_major: u8,
+    version_minor: u8,
+    system_identifier: [u8; 32],
+    generating_software: [u8; 32],
+    creation_day: u16,
+    creation_year: u16,
+    header_size: u16,
+    offset_to_point_data: u32,
+    number_of_vlrs: u32,
+    point_format_byte: u8,
+    point_format: PointFormat,
+    point_record_length: u16,
+    legacy_point_count: u32,
+    legacy_points_by_return: [u32; 5],
+    scaling: [Scaling; 3],
+    bounds: [f64; 6],
+    start_of_waveform_data: Option<u64>,
+    las14: Option<Las14Fields>,
 }
 
 /// Why a header cannot be read: what is wrong, and at which byte.
@@ -239,16 +231,6 @@ impl LasHeader {
             )));
         };
         let point_record_length = b.u16(105);
-        if point_record_length < point_format.size() {
-            return Err(invalid(
-                105,
-                format!(
-                    "the point record length is {point_record_length}, less than the {} bytes \
-                     of point format {id}",
-                    point_format.size()
-                ),
-            ));
-        }
         let mut scaling = [Scaling::IDENTITY; 3];
         for (axis, s) in scaling.iter_mut().enumerate() {
             let (scale, offset) = (b.f64(131 + 8 * axis), b.f64(155 + 8 * axis));
@@ -314,6 +296,113 @@ impl LasHeader {
         })
     }
 
+    /// The file source ID (bytes 4 and 5; reserved in LAS 1.0).
+    pub fn file_source_id(&self) -> u16 {
+        self.file_source_id
+    }
+
+    /// The global encoding (bytes 6 and 7; reserved before LAS 1.2): bit 0
+    /// is the GPS time type, bit 4 says that the CRS is a WKT.
+    pub fn global_encoding(&self) -> u16 {
+        self.global_encoding
+    }
+
+    /// The project identifier (GUID), the 16 bytes of the file.
+    pub fn guid(&self) -> [u8; 16] {
+        self.guid
+    }
+
+    /// The version, major and minor: 1 and 0 to 4.
+    pub fn version(&self) -> (u8, u8) {
+        (self.version_major, self.version_minor)
+    }
+
+    /// The system identifier, NUL-padded.
+    pub fn system_identifier(&self) -> &[u8; 32] {
+        &self.system_identifier
+    }
+
+    /// The generating software, NUL-padded.
+    pub fn generating_software(&self) -> &[u8; 32] {
+        &self.generating_software
+    }
+
+    /// The day of the year of the creation date.
+    pub fn creation_day(&self) -> u16 {
+        self.creation_day
+    }
+
+    /// The year of the creation date.
+    pub fn creation_year(&self) -> u16 {
+        self.creation_year
+    }
+
+    /// The size of the header, at least that of its version; the bytes
+    /// beyond the standard fields are not read.
+    pub fn header_size(&self) -> u16 {
+        self.header_size
+    }
+
+    /// The offset of the first point record.
+    pub fn offset_to_point_data(&self) -> u32 {
+        self.offset_to_point_data
+    }
+
+    /// The number of variable-length records the header counts.
+    pub fn number_of_vlrs(&self) -> u32 {
+        self.number_of_vlrs
+    }
+
+    /// The point format byte as the file holds it: bit 7 or bit 6 set marks
+    /// a compressed file (LAZ).
+    pub fn point_format_byte(&self) -> u8 {
+        self.point_format_byte
+    }
+
+    /// The point format, the byte without its two high bits.
+    pub fn point_format(&self) -> PointFormat {
+        self.point_format
+    }
+
+    /// The point record length the header gives. It may be shorter than the
+    /// point format needs, when the file holds records of the format's
+    /// length ([`LasFile::record_length`](super::LasFile::record_length)).
+    pub fn point_record_length(&self) -> u16 {
+        self.point_record_length
+    }
+
+    /// The legacy, 32-bit number of point records.
+    pub fn legacy_point_count(&self) -> u32 {
+        self.legacy_point_count
+    }
+
+    /// The legacy number of points by return, returns 1 to 5.
+    pub fn legacy_points_by_return(&self) -> [u32; 5] {
+        self.legacy_points_by_return
+    }
+
+    /// The scales and offsets of X, Y and Z.
+    pub fn scaling(&self) -> [Scaling; 3] {
+        self.scaling
+    }
+
+    /// The declared bounds, `[xmin, ymin, zmin, xmax, ymax, zmax]`, as the
+    /// header holds them: points may lie outside (V28).
+    pub fn bounds(&self) -> [f64; 6] {
+        self.bounds
+    }
+
+    /// The offset of the waveform data packet record, LAS 1.3 and 1.4 with
+    /// a header of at least 235 bytes.
+    pub fn start_of_waveform_data(&self) -> Option<u64> {
+        self.start_of_waveform_data
+    }
+
+    /// The fields of LAS 1.4.
+    pub fn las14(&self) -> Option<&Las14Fields> {
+        self.las14.as_ref()
+    }
+
     /// Whether bit 7 or bit 6 of the point format byte is set, which marks
     /// a compressed file (LAZ) as LASlib and PDAL read it.
     pub fn is_compressed(&self) -> bool {
@@ -321,9 +410,11 @@ impl LasHeader {
     }
 
     /// The extra bytes of each point record: the bytes after the standard
-    /// fields of the point format.
+    /// fields of the point format, none when the header's record length is
+    /// shorter than they are.
     pub fn extra_bytes(&self) -> u16 {
-        self.point_record_length - self.point_format.size()
+        self.point_record_length
+            .saturating_sub(self.point_format.size())
     }
 
     /// The point counts of the header, for the rule of IO-24.

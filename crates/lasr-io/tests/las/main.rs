@@ -60,8 +60,34 @@ fn open_bytes(name: &str, bytes: Vec<u8>) -> Result<LasFile, Error> {
     LasFile::open(source)
 }
 
+/// A source whose length is not known: a remote object served without a
+/// length (IO-15), over bytes in memory.
+#[derive(Debug)]
+struct Unsized(MemorySource);
+
+impl ByteSource for Unsized {
+    fn location(&self) -> &Location {
+        self.0.location()
+    }
+    fn length(&self) -> Option<u64> {
+        None
+    }
+    fn read(&self, range: std::ops::Range<u64>) -> Result<Vec<u8>, Error> {
+        self.0.read(range)
+    }
+    fn read_all(&self) -> Result<Vec<u8>, Error> {
+        self.0.read_all()
+    }
+}
+
+/// A file made of `bytes`, opened from a source whose length is not known.
+fn open_unsized(name: &str, bytes: Vec<u8>) -> Result<LasFile, Error> {
+    let memory = MemorySource::new(Location::Local(std::path::PathBuf::from(name)), bytes);
+    LasFile::open(Arc::new(Unsized(memory)))
+}
+
 /// Every point of a file, every attribute.
 fn read_all(file: &LasFile) -> PointCloud {
-    file.read(0..file.point_count(), &Selection::all())
+    file.read(0..file.point_count(), &file.select(&Selection::all()))
         .unwrap_or_else(|e| panic!("{e}"))
 }

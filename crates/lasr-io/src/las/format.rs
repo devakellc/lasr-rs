@@ -70,6 +70,34 @@ impl PointFormat {
     }
 }
 
+/// The names of the canonical attributes and flags of DM-2, which an
+/// extra-bytes attribute never takes, whether the point format of its file
+/// has them or not (D34).
+pub(crate) const RESERVED_NAMES: [&str; 22] = [
+    "X",
+    "Y",
+    "Z",
+    "Intensity",
+    "ReturnNumber",
+    "NumberOfReturns",
+    "Classification",
+    "UserData",
+    "ScanAngle",
+    "PointSourceID",
+    "gpstime",
+    "ScannerChannel",
+    "R",
+    "G",
+    "B",
+    "NIR",
+    "Synthetic",
+    "Keypoint",
+    "Withheld",
+    "Overlap",
+    "ScanDirectionFlag",
+    "EdgeOfFlightline",
+];
+
 /// How the values of one column are taken from a record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Decode {
@@ -213,6 +241,20 @@ pub(crate) fn canonical_fields(format: PointFormat) -> Vec<(Attribute, Decode)> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reserved_names_are_those_of_dm2() {
+        let mut names: Vec<String> = canonical_fields(PointFormat::new(10).unwrap())
+            .iter()
+            .map(|(a, _)| a.name().to_owned())
+            .chain(["X", "Y", "Z"].map(String::from))
+            .chain(lasr_core::flags::Flag::ALL.map(|f| f.name().to_owned()))
+            .collect();
+        names.sort();
+        let mut reserved = RESERVED_NAMES.map(String::from).to_vec();
+        reserved.sort();
+        assert_eq!(names, reserved);
+    }
 
     #[test]
     fn sizes_and_contents_of_the_eleven_formats() {

@@ -292,7 +292,7 @@ fn compare_output(case: &Case, file: &str, input: &Input, problems: &mut Vec<Str
     // the writer's tests compare (P1-4); its header and records are still
     // the reader's.
     let converted = summary["header"]["point_format"].as_u64()
-        != Some(u64::from(input.file.header().point_format.read_as().id()));
+        != Some(u64::from(input.file.header().point_format().read_as().id()));
     if !case.skips_points(file) && !converted {
         if points["count"].as_u64() != Some(cloud.len() as u64) {
             problems.push(format!("{} {} points", what("count"), cloud.len()));
@@ -351,25 +351,25 @@ fn compare_output(case: &Case, file: &str, input: &Input, problems: &mut Vec<Str
     };
     check(
         "scale",
-        h.scaling.map(|s| s.scale()).iter().copied().collect(),
+        h.scaling().map(|s| s.scale()).iter().copied().collect(),
     );
     check(
         "offset",
-        h.scaling.map(|s| s.offset()).iter().copied().collect(),
+        h.scaling().map(|s| s.offset()).iter().copied().collect(),
     );
-    check("creation_day", h.creation_day.into());
-    check("creation_year", h.creation_year.into());
-    check("file_source_id", h.file_source_id.into());
-    check("guid", golden::sha256::hex(&h.guid).into());
+    check("creation_day", h.creation_day().into());
+    check("creation_year", h.creation_year().into());
+    check("file_source_id", h.file_source_id().into());
+    check("guid", golden::sha256::hex(&h.guid()).into());
     if !converted {
-        check("point_format", h.point_format.read_as().id().into());
+        check("point_format", h.point_format().read_as().id().into());
     }
     if let Some(bounds) = golden::bounds(cloud) {
         check("bounds", bounds.iter().copied().collect());
     }
     if !case.skips_header(file, "global_encoding") {
         let gps = header["global_encoding"].as_u64().unwrap() & 1;
-        if gps != u64::from(h.global_encoding & 1) {
+        if gps != u64::from(h.global_encoding() & 1) {
             problems.push(format!("{} GPS time type", what("global_encoding")));
         }
     }

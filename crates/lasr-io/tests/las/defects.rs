@@ -7,7 +7,7 @@ use lasr_core::schema::AttributeId;
 use lasr_io::las::LasFile;
 use lasr_io::{Error, WarningKind};
 
-use super::{bytes, open, open_bytes, read_all, try_open};
+use super::{bytes, open, open_bytes, open_unsized, read_all, try_open};
 
 /// The warnings of a file, which all name it.
 fn warnings(file: &LasFile, name: &str) -> Vec<WarningKind> {
@@ -67,7 +67,9 @@ fn tolerated_defects_read_with_a_warning() {
         [WarningKind::ExtraBytesUnbacked {
             described: 6,
             held: 2,
-            attributes: vec!["unbacked".into()]
+            zero: vec!["unbacked".into()],
+            dropped: vec![],
+            dropped_count: 0
         }]
     );
     let cloud = read_all(&f);
@@ -78,7 +80,10 @@ fn tolerated_defects_read_with_a_warning() {
     let f = open("synthetic/defects/extrabytes_bad_record_length.las");
     assert_eq!(
         warnings(&f, "extrabytes_bad_record_length.las"),
-        [WarningKind::ExtraBytesLength { length: 200 }]
+        [WarningKind::ExtraBytesLength {
+            record: 0,
+            length: 200
+        }]
     );
     assert!(f.schema().find("backed").is_some());
     let f = open("synthetic/defects/vlr_count_too_large.las");
@@ -108,7 +113,9 @@ fn tolerated_defects_read_with_a_warning() {
         [WarningKind::ExtraBytesUnbacked {
             described: 2,
             held: 0,
-            attributes: vec!["TestEB".into()]
+            zero: vec!["TestEB".into()],
+            dropped: vec![],
+            dropped_count: 0
         }]
     );
     let cloud = read_all(&f);
@@ -127,7 +134,7 @@ fn points_outside_the_header_box_are_kept() {
     let cloud = read_all(&f);
     assert_eq!(cloud.len(), 100);
     let [x, y, _] = cloud.schema().coordinates();
-    let b = f.header().bounds;
+    let b = f.header().bounds();
     let outside = cloud
         .x()
         .iter()
@@ -227,11 +234,6 @@ fn other_forms_are_refused_with_what_was_expected() {
         "point format 11 is not supported (lasr-rs reads formats 0 to 10)",
     );
     refuse(
-        "short_record.las",
-        &|b| b[105..107].copy_from_slice(&33u16.to_le_bytes()),
-        "at byte 105, the point record length is 33, less than the 34 bytes of point format 3",
-    );
-    refuse(
         "scale0.las",
         &|b| b[139..147].copy_from_slice(&0f64.to_le_bytes()),
         "at byte 139, the Y scale is 0 and the Y offset 3000010: a scale must be finite and not 0",
@@ -271,7 +273,7 @@ fn the_points_of_a_laz_file_are_refused_until_p1_3() {
         assert!(f.is_compressed());
         assert!(f.point_count() > 0);
         let e = f
-            .read(0..1, &lasr_io::las::Selection::all())
+            .read(0..1, &f.select(&lasr_io::las::Selection::all()))
             .unwrap_err()
             .to_string();
         assert!(
@@ -319,7 +321,7 @@ fn messages_name_a_url_without_its_query_string() {
 #[test]
 fn ranges_beyond_the_records_are_errors() {
     let f = open("synthetic/formats/las1.2_pdrf0.las");
-    let all = lasr_io::las::Selection::all();
+    let all = f.select(&lasr_io::las::Selection::all());
     for range in [0..101, 100..101, 101..101] {
         let e = f.read(range.clone(), &all).unwrap_err();
         assert!(matches!(e, Error::PointRange { count: 100, .. }), "{e:?}");
@@ -449,6 +451,23 @@ fn extra_bytes_where_the_specification_is_silent() {
     );
     let f = open_bytes("two_records.las", data).unwrap();
     assert_eq!(column::<u16>(&f, "q")[..2], [500, 501]);
+    // Each record is cut into its own descriptors: 8 stray bytes after the
+    // first do not shift the second (lasR: p and q).
+    let mut first = descriptor(3, 0, "p", 0.0, 0.0);
+    first.extend([0xEE; 8]);
+    let data = with_extra_bytes(&[first, descriptor(3, 0, "q", 0.0, 0.0)], &|i| {
+        u16s(i as u16, 500 + i as u16)
+    });
+    let f = open_bytes("stray.las", data).unwrap();
+    assert_eq!(column::<u16>(&f, "p")[..2], [0, 1]);
+    assert_eq!(column::<u16>(&f, "q")[..2], [500, 501]);
+    assert_eq!(
+        f.warnings().into_iter().map(|w| w.kind).collect::<Vec<_>>(),
+        [WarningKind::ExtraBytesLength {
+            record: 0,
+            length: 200
+        }]
+    );
     // A reserved type above 30 has LASzip's size, 4 bytes for 31, so that
     // the next attribute is where lasR reads it; a type 0 of 0 bytes
     // describes nothing (lasR: 'after' read in both).
@@ -523,4 +542,171 @@ fn headers_where_the_specification_is_silent() {
         e.contains("the header counts 5 extended records; record 1"),
         "{e}"
     );
+}
+
+/// D36: a record length shorter than the point format needs. When the size
+/// of the point data is the count times the format's length, only the field
+/// is wrong: the records are read at that length, with a warning, and give
+/// the points of the file. Otherwise an error, never misaligned values.
+#[test]
+fn a_short_record_length_is_read_when_the_size_proves_it() {
+    let with_length = |file: &str, length: u16| {
+        let mut b = bytes(file);
+        b[105..107].copy_from_slice(&length.to_le_bytes());
+        b
+    };
+    // Only the field is wrong: format 3, records of 34 bytes, field 33.
+    let f = open_bytes(
+        "field.las",
+        with_length("synthetic/formats/las1.2_pdrf3.las", 33),
+    )
+    .unwrap();
+    assert_eq!(f.record_length(), 34);
+    assert_eq!(f.header().point_record_length(), 33);
+    assert_eq!(
+        f.warnings()[0].kind,
+        WarningKind::RecordLengthShort {
+            length: 33,
+            format: 3,
+            used: 34
+        }
+    );
+    assert_eq!(
+        read_all(&f),
+        read_all(&open("synthetic/formats/las1.2_pdrf3.las"))
+    );
+    // The point data end where the extended records start (LAS 1.4).
+    let f = open_bytes("evlr.las", with_length("synthetic/crs/wkt_evlr.las", 20)).unwrap();
+    assert_eq!(f.record_length(), 28);
+    assert_eq!(read_all(&f).len(), 50);
+    // Records really of 27 bytes, and of 20: an error that names the
+    // length, the format and what the point data hold.
+    let src = bytes("synthetic/formats/las1.2_pdrf1.las");
+    for length in [27u16, 20] {
+        let mut b = src[..227].to_vec();
+        b[105..107].copy_from_slice(&length.to_le_bytes());
+        for i in 0..100 {
+            b.extend(&src[227 + 28 * i..227 + 28 * i + usize::from(length)]);
+        }
+        let e = open_bytes("short.las", b).unwrap_err().to_string();
+        let held = 100 * u32::from(length);
+        assert!(
+            e.contains(&format!(
+                "at byte 105, the point record length is {length}, less than the 28 bytes of \
+                 point format 1, and the point data hold {held} bytes, not the 100 records of \
+                 the header times 28"
+            )),
+            "{e}"
+        );
+    }
+    // Bytes after the points: the size does not prove it.
+    let mut b = with_length("synthetic/formats/las1.2_pdrf3.las", 33);
+    b.extend([0u8; 5]);
+    let e = open_bytes("trailing.las", b).unwrap_err().to_string();
+    assert!(e.contains("the point data hold 3405 bytes"), "{e}");
+    // The length of the file not known: nothing proves it.
+    let e = open_unsized(
+        "unsized.las",
+        with_length("synthetic/formats/las1.2_pdrf3.las", 33),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(e.contains("the length of the file is not known"), "{e}");
+    // A LAZ file: its point data are compressed and prove nothing (P1-3).
+    let e = open_bytes("short.laz", with_length("synthetic/pdrf6/dataset.laz", 29))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains("the point record length is 29, less than the 30 bytes"),
+        "{e}"
+    );
+}
+
+/// D34: an extra-bytes attribute named as any canonical attribute or flag
+/// of DM-2, whether the point format has it or not, is carried as opaque
+/// bytes with its descriptor (lasR shows some, hides others, and loses
+/// every point to one named X).
+#[test]
+fn names_of_las_are_never_taken_by_extra_bytes() {
+    let format1 = open("synthetic/formats/las1.2_pdrf1.las");
+    for (name, format_has_it) in [
+        ("gpstime", true),
+        ("X", true),
+        ("Withheld", true),
+        ("Overlap", false),
+        ("ScannerChannel", false),
+        ("NIR", false),
+        ("R", false),
+    ] {
+        let data = with_extra_bytes(&[descriptor(1, 0, name, 0.0, 0.0)], &|_| vec![9]);
+        let f = open_bytes("reserved.las", data).unwrap();
+        // Format 1 has gpstime, X and Withheld, which keep what DM-2 says;
+        // it lacks the others, which no attribute takes.
+        assert_eq!(f.schema().find(name).is_some(), format_has_it, "{name}");
+        if let Some(AttributeId::Column(i)) = f.schema().find(name) {
+            let AttributeId::Column(j) = format1.schema().find(name).unwrap() else {
+                panic!("{name}")
+            };
+            assert_eq!(f.schema().attributes()[i], format1.schema().attributes()[j]);
+        }
+        let cloud = read_all(&f);
+        let AttributeId::Column(c) = cloud.schema().find("extrabytes_0").unwrap() else {
+            panic!("{name}")
+        };
+        assert_eq!(cloud.columns()[c].as_bytes(), [9u8; 100], "{name}");
+        assert_eq!(
+            f.warnings()[0].kind,
+            WarningKind::ExtraBytesRenamed {
+                name: name.into(),
+                carried_as: "extrabytes_0".into()
+            }
+        );
+    }
+    // Overlap stays a flag that format 1 lacks, and could be added.
+    let data = with_extra_bytes(&[descriptor(1, 0, "Overlap", 0.0, 0.0)], &|_| vec![9]);
+    let f = open_bytes("overlap.las", data).unwrap();
+    assert!(f.schema().find("Overlap").is_none());
+    let mut schema = f.schema().clone();
+    schema.add_flag(lasr_core::flags::Flag::Overlap).unwrap();
+}
+
+/// D38: descriptors in both an ordinary and an extended record. The
+/// ordinary record's are read, and those of the extended record only when
+/// no ordinary record holds any; LASlib lets the extended record's replace
+/// them, and lasR shows its attribute (V71).
+#[test]
+fn ordinary_descriptors_come_before_extended_ones() {
+    let src = bytes("synthetic/formats/las1.4_pdrf6.las");
+    let at = u32::from_le_bytes(src[96..100].try_into().unwrap()) as usize;
+    // An extra-bytes record of 'ordinary' before the points.
+    let mut data = src[..at].to_vec();
+    data.extend(0u16.to_le_bytes());
+    data.extend(b"LASF_Spec\0\0\0\0\0\0\0");
+    data.extend(4u16.to_le_bytes());
+    data.extend(192u16.to_le_bytes());
+    data.extend([0u8; 32]);
+    data.extend(descriptor(3, 0, "ordinary", 0.0, 0.0));
+    let new_at = data.len() as u32;
+    data[96..100].copy_from_slice(&new_at.to_le_bytes());
+    let vlrs = u32::from_le_bytes(data[100..104].try_into().unwrap());
+    data[100..104].copy_from_slice(&(vlrs + 1).to_le_bytes());
+    data[105..107].copy_from_slice(&32u16.to_le_bytes());
+    for i in 0..100 {
+        data.extend(&src[at + 30 * i..at + 30 * (i + 1)]);
+        data.extend((7000 + i as u16).to_le_bytes());
+    }
+    // And one of 'extended' after them.
+    let start = data.len() as u64;
+    data.extend(0u16.to_le_bytes());
+    data.extend(b"LASF_Spec\0\0\0\0\0\0\0");
+    data.extend(4u16.to_le_bytes());
+    data.extend(192u64.to_le_bytes());
+    data.extend([0u8; 32]);
+    data.extend(descriptor(4, 0, "extended", 0.0, 0.0));
+    data[235..243].copy_from_slice(&start.to_le_bytes());
+    data[243..247].copy_from_slice(&1u32.to_le_bytes());
+    let f = open_bytes("both.las", data).unwrap();
+    assert_eq!(column::<u16>(&f, "ordinary")[..2], [7000, 7001]);
+    assert!(f.schema().find("extended").is_none());
+    assert!(f.warnings().is_empty());
 }

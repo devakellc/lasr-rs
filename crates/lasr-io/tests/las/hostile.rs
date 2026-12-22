@@ -21,12 +21,12 @@ fn exercise(name: &str, data: Vec<u8>) -> Result<(), Error> {
     let _ = file.cloud_header();
     let _ = file.warnings();
     let n = file.point_count();
-    if let Ok(cloud) = file.read(0..n, &Selection::all()) {
+    if let Ok(cloud) = file.read(0..n, &file.select(&Selection::all())) {
         assert_eq!(cloud.len() as u64, n);
     }
     let _ = file.read(
         n / 2..n,
-        &Selection::of(["Intensity", "Withheld", "gpstime"]),
+        &file.select(&Selection::of(["Intensity", "Withheld", "gpstime"])),
     );
     Ok(())
 }
@@ -246,7 +246,10 @@ fn lengths_offsets_and_counts_that_lie() {
         assert!(message.contains(expected), "{name}: {message}");
         assert!(f.extended_records().is_err());
         // The points do not depend on them.
-        assert_eq!(f.read(0..50, &Selection::all()).unwrap().len(), 50);
+        assert_eq!(
+            f.read(0..50, &f.select(&Selection::all())).unwrap().len(),
+            50
+        );
     }
     // An offset to the point data inside the header, or beyond the file.
     let mut d = las12.clone();
@@ -295,4 +298,108 @@ fn deterministic_mutations() {
     }
     // Most mutations leave a readable file; some do not.
     assert!(opened > total / 4 && opened < total, "{opened} of {total}");
+}
+
+/// Descriptors that the records do not hold, in their thousands: what a
+/// read allocates stays bounded by what the file holds (at most
+/// `MAX_ZERO_ATTRIBUTES` attributes read as 0), opening and reading are
+/// linear in the number of descriptors, and the warnings are bounded.
+#[test]
+fn many_descriptors_the_records_do_not_hold() {
+    use lasr_io::las::MAX_ZERO_ATTRIBUTES;
+    // LAS 1.2, format 0, no extra byte; 40 records of 341 descriptors of
+    // f64, all unbacked, and 1,000 points.
+    let src = bytes("synthetic/formats/las1.2_pdrf0.las");
+    let mut data = src[..227].to_vec();
+    let mut n = 0;
+    for r in 0..40 {
+        let mut payload = Vec::new();
+        for i in 0..341 {
+            let mut d = [0u8; 192];
+            d[2] = 10;
+            let name = format!("r{r}d{i}");
+            d[4..4 + name.len()].copy_from_slice(name.as_bytes());
+            payload.extend(d);
+        }
+        data.extend(0u16.to_le_bytes());
+        data.extend(b"LASF_Spec\0\0\0\0\0\0\0");
+        data.extend(4u16.to_le_bytes());
+        data.extend((payload.len() as u16).to_le_bytes());
+        data.extend([0u8; 32]);
+        data.extend(payload);
+        n += 1;
+    }
+    let at = data.len() as u32;
+    data[96..100].copy_from_slice(&at.to_le_bytes());
+    data[100..104].copy_from_slice(&(n as u32).to_le_bytes());
+    data[107..111].copy_from_slice(&1_000u32.to_le_bytes());
+    for i in 0..1_000 {
+        let p = 227 + 20 * (i % 100);
+        data.extend(&src[p..p + 20]);
+    }
+    let f = open_bytes("unbacked.las", data).unwrap();
+    let canonical = 10;
+    assert_eq!(
+        f.schema().attributes().len(),
+        canonical + MAX_ZERO_ATTRIBUTES
+    );
+    let warnings = f.warnings();
+    let [w] = &warnings[..] else {
+        panic!("{warnings:?}")
+    };
+    let WarningKind::ExtraBytesUnbacked {
+        zero,
+        dropped,
+        dropped_count,
+        ..
+    } = &w.kind
+    else {
+        panic!("{w:?}")
+    };
+    assert_eq!(zero.len(), MAX_ZERO_ATTRIBUTES);
+    assert_eq!(dropped.len(), 8);
+    assert_eq!(*dropped_count, 40 * 341 - MAX_ZERO_ATTRIBUTES as u64);
+    let cloud = f.read(0..1_000, &f.select(&Selection::all())).unwrap();
+    assert_eq!(cloud.columns().len(), canonical + MAX_ZERO_ATTRIBUTES);
+    // Descriptors that are held, one byte each, in the tens of thousands:
+    // one column each, and the warnings of their taken names bounded.
+    let mut data = src[..227].to_vec();
+    let mut payload = Vec::new();
+    for _ in 0..30_000 {
+        let mut d = [0u8; 192];
+        d[2] = 1;
+        d[4..8].copy_from_slice(b"same");
+        payload.extend(d);
+    }
+    for chunk in payload.chunks(65_472) {
+        data.extend(0u16.to_le_bytes());
+        data.extend(b"LASF_Spec\0\0\0\0\0\0\0");
+        data.extend(4u16.to_le_bytes());
+        data.extend((chunk.len() as u16).to_le_bytes());
+        data.extend([0u8; 32]);
+        data.extend(chunk);
+    }
+    let records = payload.len().div_ceil(65_472) as u32;
+    let at = data.len() as u32;
+    data[96..100].copy_from_slice(&at.to_le_bytes());
+    data[100..104].copy_from_slice(&records.to_le_bytes());
+    data[105..107].copy_from_slice(&(20u16 + 30_000).to_le_bytes());
+    data[107..111].copy_from_slice(&10u32.to_le_bytes());
+    for i in 0..10 {
+        data.extend(&src[227 + 20 * i..227 + 20 * (i + 1)]);
+        data.extend(vec![i as u8; 30_000]);
+    }
+    let f = open_bytes("held.las", data).unwrap();
+    assert_eq!(f.schema().attributes().len(), canonical + 30_000);
+    let warnings = f.warnings();
+    assert_eq!(warnings.len(), lasr_io::MAX_WARNINGS);
+    assert!(matches!(
+        warnings.last().unwrap().kind,
+        WarningKind::Omitted { count: 29_968 }
+    ));
+    let selected = f.select(&Selection::all());
+    for _ in 0..3 {
+        let cloud = f.read(0..10, &selected).unwrap();
+        assert_eq!(cloud.columns().len(), canonical + 30_000);
+    }
 }

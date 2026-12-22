@@ -7,41 +7,53 @@
 //! Descriptors of type 0 and 11 and above, and the bytes that no descriptor
 //! covers, become attributes of opaque bytes: carried, never interpreted,
 //! and written back with their descriptors (D26). The size of a descriptor
-//! is LASzip's (`LASattribute::get_size` in `lasattributer.hpp` of the
-//! LASzip vendored in lasR at `c16f7aa9`, Apache-2.0): the `options` byte for
-//! type 0; for the others the size of the element type `(t − 1) mod 10`
-//! times `(t − 1) / 10 + 1` elements, which gives the deprecated arrays of
-//! types 11 to 30 their 2 or 3 elements and the reserved types above 30
-//! LASzip's reading of them.
+//! is LASzip's ([`extra_bytes_size`]).
 //!
-//! As in lasR (`LASio.cpp`, `populate_header`, lasR issue 117; GPL-3), a
-//! typed attribute that the records do not hold whole is kept and reads as
-//! 0, with a warning; as in LASlib, several extra-bytes records are read one
-//! after the other, and the bytes of a record after its last whole
-//! descriptor are ignored, here with a warning (IO-24).
+//! Each extra-bytes record is cut into its own whole descriptors, and the
+//! records are read one after the other, as LASlib reads them
+//! (`lasreader_las.cpp` of the LASlib vendored in lasR at `c16f7aa9`,
+//! LGPL-2.1); the bytes of a record after its last whole descriptor are
+//! ignored, with a warning (IO-24). As in lasR (`LASio.cpp`,
+//! `populate_header`, lasR issue 117; GPL-3), a typed attribute that the
+//! records do not hold whole is kept and reads as 0, with a warning; here at
+//! most [`MAX_ZERO_ATTRIBUTES`] of them, so that the memory a read allocates
+//! stays bounded by what the file holds, the others dropped and counted.
 //!
 //! A descriptor of type 1 to 10 whose scale is 0 or not finite, or whose
 //! offset is not finite, makes no usable value: it is carried as opaque
-//! bytes with its descriptor, with a warning. lasR applies them, and a scale
-//! of 0 reads every value as the offset.
+//! bytes with its descriptor, with a warning (D35). lasR applies them, and a
+//! scale of 0 reads every value as the offset.
 //!
-//! Names are unique in a schema. A descriptor whose name an attribute read
-//! before it already has (a canonical attribute, a flag of the format, an
-//! earlier descriptor), or that has no name, is carried as opaque bytes with
-//! its descriptor under the name `extrabytes_<offset>`, its offset among the
-//! extra bytes, with a warning; the bytes that no descriptor covers are
-//! carried under such a name too. lasR adds such an attribute under its own
-//! name and then writes its values into the attribute read before it.
+//! Names are unique in a schema. The first descriptor of a name is read; a
+//! descriptor whose name an earlier one has, that has the name of a canonical
+//! attribute or a flag of DM-2 whether the point format has it or not, or
+//! that has no name, is carried as opaque bytes with its descriptor under the
+//! name `extrabytes_<offset>`, its offset among the extra bytes, with a
+//! warning (D34); the bytes that no descriptor covers are carried under such
+//! a name too. lasR adds such an attribute under its own name and then
+//! writes its values into the attribute read before it.
 
+use std::collections::HashSet;
 use std::num::NonZeroU16;
 
-use lasr_core::attribute::{Attribute, Scaling, StorageType};
+use lasr_core::attribute::{
+    Attribute, EXTRA_BYTES_DESCRIPTOR, Scaling, StorageType, extra_bytes_size,
+};
 
 use super::format::Decode;
-use crate::warning::WarningKind;
+use crate::warning::{Collector, WarningKind};
 
 /// The bytes of one descriptor.
-pub(crate) const DESCRIPTOR_SIZE: usize = 192;
+pub(crate) const DESCRIPTOR_SIZE: usize = EXTRA_BYTES_DESCRIPTOR;
+
+/// The most extra-bytes attributes that read as 0 for want of bytes in the
+/// records (IO-24, lasR issue 117): beyond, they are dropped. A limit for the
+/// owner to confirm: 16 attributes of at most 8 bytes add at most 128 bytes
+/// per point to a read, whatever the descriptors say.
+pub const MAX_ZERO_ATTRIBUTES: usize = 16;
+
+/// The names of dropped attributes a warning lists.
+const LISTED: usize = 8;
 
 /// An extra-bytes attribute and where its values are.
 #[derive(Clone, Debug, PartialEq)]
@@ -50,16 +62,6 @@ pub(crate) struct ExtraAttribute {
     pub(crate) attribute: Attribute,
     /// Where its values are in a record.
     pub(crate) decode: Decode,
-}
-
-/// The size in bytes of a descriptor of `data_type` with these `options`.
-fn descriptor_size(data_type: u8, options: u8) -> usize {
-    if data_type == 0 {
-        return usize::from(options);
-    }
-    const SIZES: [usize; 10] = [1, 1, 2, 2, 4, 4, 8, 8, 4, 8];
-    let t = usize::from(data_type) - 1;
-    SIZES[t % 10] * (t / 10 + 1)
 }
 
 /// The storage of a typed descriptor, types 1 to 10.
@@ -101,104 +103,125 @@ pub(crate) fn text(bytes: &[u8]) -> String {
 }
 
 /// The extra-bytes attributes of records whose extra bytes start at byte
-/// `start` of a record and are `held` bytes long, from `descriptors`, the
-/// payloads of the extra-bytes records one after the other. `taken` says
-/// whether a name is that of an attribute or a flag read before them.
+/// `start` of a record and are `held` bytes long, from `records`, the
+/// payloads of the extra-bytes records in the order they are read, each cut
+/// into its own whole descriptors. `taken` says whether a name is that of an
+/// attribute or a flag read before them, or reserved. Linear in the number of
+/// descriptors.
 pub(crate) fn layout(
-    descriptors: &[u8],
+    records: &[&[u8]],
     start: usize,
     held: usize,
     taken: &dyn Fn(&str) -> bool,
-    warnings: &mut Vec<WarningKind>,
+    warnings: &mut Collector,
 ) -> Vec<ExtraAttribute> {
-    if !descriptors.len().is_multiple_of(DESCRIPTOR_SIZE) {
-        warnings.push(WarningKind::ExtraBytesLength {
-            length: descriptors.len() as u64,
-        });
-    }
     let mut out: Vec<ExtraAttribute> = Vec::new();
-    let mut names: Vec<String> = Vec::new();
-    let is_taken = |name: &str, names: &[String]| {
-        name.is_empty() || taken(name) || names.iter().any(|n| n == name)
+    let mut names: HashSet<String> = HashSet::new();
+    let is_taken = |name: &str, names: &HashSet<String>| {
+        name.is_empty() || taken(name) || names.contains(name)
     };
     // The descriptors follow one another from the first extra byte:
     // `described` is the end of the bytes they describe, whether the records
     // hold them or not, and `covered` the end of those held whole.
     let mut described = 0usize;
     let mut covered = 0usize;
-    let mut unbacked = Vec::new();
-    for d in descriptors.as_chunks::<DESCRIPTOR_SIZE>().0 {
-        let (data_type, options) = (d[2], d[3]);
-        let name = text(&d[4..36]);
-        let size = descriptor_size(data_type, options);
-        let at = described;
-        described += size;
-        if size == 0 {
-            warnings.push(WarningKind::ExtraBytesEmpty { name });
-            continue;
+    let mut zero = Vec::new();
+    let mut dropped = Vec::new();
+    let mut dropped_count = 0u64;
+    for (index, record) in records.iter().enumerate() {
+        if !record.len().is_multiple_of(DESCRIPTOR_SIZE) {
+            warnings.push(WarningKind::ExtraBytesLength {
+                record: u32::try_from(index).unwrap_or(u32::MAX),
+                length: record.len() as u64,
+            });
         }
-        let typed = if (1..=10).contains(&data_type) {
-            match typed_attribute(d, data_type, options, &name) {
-                Ok(attribute) => Some(attribute),
-                Err((scale, offset)) => {
-                    warnings.push(WarningKind::ExtraBytesScaling {
-                        name: name.clone(),
-                        scale: scale.to_bits(),
-                        offset: offset.to_bits(),
-                    });
-                    None
-                }
-            }
-        } else {
-            None
-        };
-        if described > held {
-            // lasR keeps a typed attribute that the records do not hold
-            // whole, which reads as 0; opaque bytes that are not there are
-            // nothing to carry.
-            if let Some(attribute) = typed.filter(|_| !is_taken(&name, &names)) {
-                names.push(name.clone());
-                out.push(ExtraAttribute {
-                    attribute,
-                    decode: Decode::Zero,
+        for d in record.as_chunks::<DESCRIPTOR_SIZE>().0 {
+            let (data_type, options) = (d[2], d[3]);
+            let size = extra_bytes_size(d);
+            let at = described;
+            described += size;
+            if size == 0 {
+                warnings.push(WarningKind::ExtraBytesEmpty {
+                    name: text(&d[4..36]),
                 });
+                continue;
             }
-            unbacked.push(name);
-            continue;
+            let name = text(&d[4..36]);
+            let typed = if (1..=10).contains(&data_type) {
+                match typed_attribute(d, data_type, options, &name) {
+                    Ok(attribute) => Some(attribute),
+                    Err((scale, offset)) => {
+                        warnings.push(WarningKind::ExtraBytesScaling {
+                            name: name.clone(),
+                            scale: scale.to_bits(),
+                            offset: offset.to_bits(),
+                        });
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+            if described > held {
+                // lasR keeps a typed attribute that the records do not hold
+                // whole, which reads as 0; here at most a few. Opaque bytes
+                // that are not there are nothing to carry.
+                match typed.filter(|_| !is_taken(&name, &names)) {
+                    Some(attribute) if zero.len() < MAX_ZERO_ATTRIBUTES => {
+                        names.insert(name.clone());
+                        zero.push(name);
+                        out.push(ExtraAttribute {
+                            attribute,
+                            decode: Decode::Zero,
+                        });
+                    }
+                    _ => {
+                        if dropped.len() < LISTED {
+                            dropped.push(name);
+                        }
+                        dropped_count += 1;
+                    }
+                }
+                continue;
+            }
+            covered = described;
+            let offset = start + at;
+            if let Some(attribute) = typed.filter(|_| !is_taken(&name, &names)) {
+                out.push(ExtraAttribute {
+                    decode: typed_decode(attribute.storage(), offset),
+                    attribute,
+                });
+                names.insert(name);
+                continue;
+            }
+            let carried = if is_taken(&name, &names) {
+                let carried = fallback(at, &names, &is_taken);
+                warnings.push(WarningKind::ExtraBytesRenamed {
+                    name,
+                    carried_as: carried.clone(),
+                });
+                carried
+            } else {
+                name
+            };
+            if let Some(e) = opaque(&carried, offset, size, Some(d), text(&d[160..192])) {
+                names.insert(carried);
+                out.push(e);
+            }
         }
-        covered = described;
-        let offset = start + at;
-        if let Some(attribute) = typed.filter(|_| !is_taken(&name, &names)) {
-            out.push(ExtraAttribute {
-                decode: typed_decode(attribute.storage(), offset),
-                attribute,
-            });
-            names.push(name);
-            continue;
-        }
-        let carried = if is_taken(&name, &names) {
-            let carried = fallback(at, &names, &is_taken);
-            warnings.push(WarningKind::ExtraBytesRenamed {
-                name: name.clone(),
-                carried_as: carried.clone(),
-            });
-            carried
-        } else {
-            name
-        };
-        out.push(opaque(&carried, offset, size, Some(d), text(&d[160..192])));
-        names.push(carried);
     }
-    if !unbacked.is_empty() {
+    if !zero.is_empty() || dropped_count > 0 {
         warnings.push(WarningKind::ExtraBytesUnbacked {
             described: described as u64,
             held: held as u64,
-            attributes: unbacked,
+            zero,
+            dropped,
+            dropped_count,
         });
     }
     if covered < held {
         let name = fallback(covered, &names, &is_taken);
-        out.push(opaque(
+        out.extend(opaque(
             &name,
             start + covered,
             held - covered,
@@ -210,7 +233,11 @@ pub(crate) fn layout(
 }
 
 /// `extrabytes_<at>`, made unique with underscores.
-fn fallback(at: usize, names: &[String], is_taken: &dyn Fn(&str, &[String]) -> bool) -> String {
+fn fallback(
+    at: usize,
+    names: &HashSet<String>,
+    is_taken: &dyn Fn(&str, &HashSet<String>) -> bool,
+) -> String {
     let mut name = format!("extrabytes_{at}");
     while is_taken(&name, names) {
         name.push('_');
@@ -251,24 +278,24 @@ fn typed_attribute(
     ))
 }
 
+/// An attribute of `width` opaque bytes at `offset`, with its descriptor.
+/// `None` only for a width of 0 or of 2^16 and more, which a record of at
+/// most 65,535 bytes cannot hold, or one that its descriptor contradicts,
+/// which the callers' sizes exclude.
 fn opaque(
     name: &str,
     offset: usize,
     width: usize,
-    descriptor: Option<&[u8]>,
+    descriptor: Option<&[u8; DESCRIPTOR_SIZE]>,
     description: String,
-) -> ExtraAttribute {
-    // At most the extra bytes of a record, less than 2^16, and not 0.
-    let w = NonZeroU16::new(width as u16).unwrap_or(NonZeroU16::MIN);
-    let descriptor = descriptor.map(|d| {
-        let mut out = [0; DESCRIPTOR_SIZE];
-        out.copy_from_slice(d);
-        out
-    });
-    ExtraAttribute {
-        attribute: Attribute::extra_bytes(name.to_owned(), w, descriptor, description),
+) -> Option<ExtraAttribute> {
+    let w = NonZeroU16::new(u16::try_from(width).ok()?)?;
+    let attribute =
+        Attribute::extra_bytes(name.to_owned(), w, descriptor.copied(), description).ok()?;
+    Some(ExtraAttribute {
+        attribute,
         decode: Decode::Opaque { offset, width },
-    }
+    })
 }
 
 #[cfg(test)]
@@ -295,19 +322,13 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn sizes_of_descriptors() {
-        assert_eq!(descriptor_size(0, 7), 7);
-        assert_eq!(descriptor_size(0, 0), 0);
-        let sizes: Vec<usize> = (1..=10).map(|t| descriptor_size(t, 0)).collect();
-        assert_eq!(sizes, [1, 1, 2, 2, 4, 4, 8, 8, 4, 8]);
-        // Deprecated arrays: 2 elements for 11 to 20, 3 for 21 to 30.
-        assert_eq!(descriptor_size(13, 0), 4);
-        assert_eq!(descriptor_size(24, 0), 6);
-        assert_eq!(descriptor_size(30, 0), 24);
-        // Reserved types, as LASzip computes them.
-        assert_eq!(descriptor_size(31, 0), 4);
-        assert_eq!(descriptor_size(255, 0), 104);
+    fn kinds(warnings: Collector) -> Vec<WarningKind> {
+        let location = crate::Location::Local("x".into());
+        warnings
+            .finish(&location)
+            .into_iter()
+            .map(|w| w.kind)
+            .collect()
     }
 
     #[test]
@@ -317,35 +338,18 @@ mod tests {
         d.extend(descriptor(24, 0, "tri", 0.0, 0.0));
         // Bits 3 and 4 clear: the scale and offset fields are ignored.
         d.extend(descriptor(9, 0, "f", 7.0, 7.0));
-        let mut warnings = Vec::new();
-        let l = layout(&d, 20, 2 + 3 + 6 + 4 + 5, &|_| false, &mut warnings);
-        assert!(warnings.is_empty(), "{warnings:?}");
+        let mut warnings = Collector::default();
+        let l = layout(&[&d], 20, 2 + 3 + 6 + 4 + 5, &|_| false, &mut warnings);
+        assert!(kinds(warnings).is_empty());
+        let opaque = |offset, width| Decode::Opaque { offset, width };
         assert_eq!(
             names(&l),
             [
                 ("a", Decode::U16(20)),
-                (
-                    "raw",
-                    Decode::Opaque {
-                        offset: 22,
-                        width: 3
-                    }
-                ),
-                (
-                    "tri",
-                    Decode::Opaque {
-                        offset: 25,
-                        width: 6
-                    }
-                ),
+                ("raw", opaque(22, 3)),
+                ("tri", opaque(25, 6)),
                 ("f", Decode::F32(31)),
-                (
-                    "extrabytes_15",
-                    Decode::Opaque {
-                        offset: 35,
-                        width: 5
-                    }
-                ),
+                ("extrabytes_15", opaque(35, 5)),
             ]
         );
         let a = &l[0].attribute;
@@ -358,14 +362,14 @@ mod tests {
     }
 
     #[test]
-    fn unbacked_attributes_read_as_zero() {
+    fn unbacked_attributes_read_as_zero_or_are_dropped() {
         let mut d = descriptor(3, 0, "backed", 0.0, 0.0);
         d.extend(descriptor(6, 0, "unbacked", 0.0, 0.0));
         d.extend(descriptor(0, 2, "raw", 0.0, 0.0));
-        let mut warnings = Vec::new();
-        let l = layout(&d, 28, 4, &|_| false, &mut warnings);
+        let mut warnings = Collector::default();
+        let l = layout(&[&d], 28, 4, &|_| false, &mut warnings);
         // 'unbacked' needs bytes 2 to 6 of 4: 0; the two bytes it would have
-        // covered are carried.
+        // covered are carried; 'raw', opaque, is dropped.
         assert_eq!(
             names(&l),
             [
@@ -381,11 +385,60 @@ mod tests {
             ]
         );
         assert_eq!(
-            warnings,
+            kinds(warnings),
             [WarningKind::ExtraBytesUnbacked {
                 described: 8,
                 held: 4,
-                attributes: vec!["unbacked".into(), "raw".into()],
+                zero: vec!["unbacked".into()],
+                dropped: vec!["raw".into()],
+                dropped_count: 1,
+            }]
+        );
+    }
+
+    /// At most `MAX_ZERO_ATTRIBUTES` read as 0; the others are counted.
+    #[test]
+    fn attributes_read_as_zero_are_limited() {
+        let mut d = Vec::new();
+        for i in 0..1_000 {
+            d.extend(descriptor(10, 0, &format!("v{i}"), 0.0, 0.0));
+        }
+        let mut warnings = Collector::default();
+        let l = layout(&[&d], 20, 0, &|_| false, &mut warnings);
+        assert_eq!(l.len(), MAX_ZERO_ATTRIBUTES);
+        assert!(l.iter().all(|e| e.decode == Decode::Zero));
+        let kinds = kinds(warnings);
+        let [
+            WarningKind::ExtraBytesUnbacked {
+                zero,
+                dropped,
+                dropped_count,
+                ..
+            },
+        ] = &kinds[..]
+        else {
+            panic!("{kinds:?}")
+        };
+        assert_eq!(zero.len(), MAX_ZERO_ATTRIBUTES);
+        assert_eq!(dropped.len(), LISTED);
+        assert_eq!(*dropped_count, 1_000 - MAX_ZERO_ATTRIBUTES as u64);
+    }
+
+    /// Each record is cut into its own descriptors: stray bytes at the end
+    /// of one do not shift those of the next (LASlib, IO-24).
+    #[test]
+    fn records_are_cut_one_by_one() {
+        let mut first = descriptor(3, 0, "a", 0.0, 0.0);
+        first.extend([0xEE; 8]);
+        let second = descriptor(3, 0, "b", 0.0, 0.0);
+        let mut warnings = Collector::default();
+        let l = layout(&[&first, &second], 20, 4, &|_| false, &mut warnings);
+        assert_eq!(names(&l), [("a", Decode::U16(20)), ("b", Decode::U16(22))]);
+        assert_eq!(
+            kinds(warnings),
+            [WarningKind::ExtraBytesLength {
+                record: 0,
+                length: 200
             }]
         );
     }
@@ -398,9 +451,8 @@ mod tests {
         d.extend(descriptor(1, 0, "", 0.0, 0.0));
         d.extend(descriptor(1, 0x08, "zero_scale", 0.0, 0.0));
         d.extend(descriptor(0, 0, "nothing", 0.0, 0.0));
-        d.extend([1, 2, 3]);
-        let mut warnings = Vec::new();
-        let l = layout(&d, 20, 5, &|n| n == "Intensity", &mut warnings);
+        let mut warnings = Collector::default();
+        let l = layout(&[&d], 20, 5, &|n| n == "Intensity", &mut warnings);
         let opaque = |offset, width| Decode::Opaque { offset, width };
         assert_eq!(
             names(&l),
@@ -417,11 +469,8 @@ mod tests {
             carried_as: carried.into(),
         };
         assert_eq!(
-            warnings,
+            kinds(warnings),
             [
-                WarningKind::ExtraBytesLength {
-                    length: 6 * 192 + 3
-                },
                 renamed("Intensity", "extrabytes_0"),
                 renamed("x", "extrabytes_2"),
                 renamed("", "extrabytes_3"),
@@ -436,13 +485,36 @@ mod tests {
             ]
         );
         // A fallback name that is taken grows.
+        let mut warnings = Collector::default();
         let l = layout(
-            &descriptor(1, 0, "", 0.0, 0.0),
+            &[&descriptor(1, 0, "", 0.0, 0.0)],
             20,
             1,
             &|n| n == "extrabytes_0",
             &mut warnings,
         );
         assert_eq!(l[0].attribute.name(), "extrabytes_0_");
+    }
+
+    /// Many descriptors make a layout in time linear in their number, and
+    /// at most `MAX_WARNINGS` warnings.
+    #[test]
+    fn many_descriptors() {
+        let mut d = Vec::new();
+        for _ in 0..30_000 {
+            d.extend(descriptor(1, 0, "same", 0.0, 0.0));
+        }
+        let mut warnings = Collector::default();
+        let l = layout(&[&d], 20, 30_000, &|_| false, &mut warnings);
+        assert_eq!(l.len(), 30_000);
+        assert_eq!(l[0].attribute.name(), "same");
+        let kinds = kinds(warnings);
+        assert_eq!(kinds.len(), crate::warning::MAX_WARNINGS);
+        assert_eq!(
+            kinds.last(),
+            Some(&WarningKind::Omitted {
+                count: 30_000 - crate::warning::MAX_WARNINGS as u64
+            })
+        );
     }
 }

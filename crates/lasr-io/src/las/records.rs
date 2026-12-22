@@ -10,7 +10,9 @@
 //! payload of an EVLR is read only when it holds a CRS (DM-35) or extra-bytes
 //! descriptors; the others stay in the file ([`Payload::Unread`]) until a
 //! writer needs them. A count of EVLRs or a payload that runs past the end
-//! of the file is an error, as in LASlib.
+//! of the file is an error, as in LASlib. EVLRs are read from a source whose
+//! length is not known as well: only the header of each record, and the
+//! payloads read, must be in the file.
 
 use std::ops::Range;
 
@@ -20,7 +22,7 @@ use lasr_core::record::{Payload, Record};
 use super::header::Le;
 use crate::error::Error;
 use crate::source::ByteSource;
-use crate::warning::WarningKind;
+use crate::warning::{Collector, WarningKind};
 
 /// The bytes of the header of a VLR.
 pub(crate) const VLR_HEADER: usize = 54;
@@ -48,7 +50,7 @@ pub(crate) fn parse_vlrs(
     header_size: u16,
     offset_to_point_data: u32,
     declared: u32,
-    warnings: &mut Vec<WarningKind>,
+    warnings: &mut Collector,
 ) -> Vec<Record> {
     let end = offset_to_point_data as usize;
     let mut at = usize::from(header_size);
@@ -107,54 +109,65 @@ pub(crate) fn geokeys_warning(record: &Record) -> Option<WarningKind> {
     })
 }
 
-/// Reads the `count` extended records that start at `start`, in a file of
-/// `length` bytes: their headers, and the payloads that
-/// [`read_eagerly`] names.
+/// Reads the `count` extended records that start at `start`: their headers,
+/// and the payloads that [`read_eagerly`] names. The length of the file is
+/// the source's when it is known; else a record is found when its header is
+/// there. Headers are read 64 KiB at a time, and a window may be short at
+/// the end of the file.
 pub(crate) fn read_evlrs(
     source: &dyn ByteSource,
     start: u64,
     count: u32,
-    length: u64,
     invalid: &dyn Fn(Option<u64>, String) -> Error,
 ) -> Result<Vec<Record>, Error> {
     let mut window: (u64, Vec<u8>) = (0, Vec::new());
+    let ends = |window: &(u64, Vec<u8>)| window.0 + window.1.len() as u64;
     let mut records = Vec::new();
     let mut at = start;
     for index in 0..count {
+        let beyond = |length: u64| {
+            invalid(
+                Some(at),
+                format!(
+                    "the header counts {count} extended records; record {index} would start at \
+                     byte {at}, and the file ends at {length}"
+                ),
+            )
+        };
         let header_end = at
             .checked_add(EVLR_HEADER)
-            .filter(|&end| end <= length)
-            .ok_or_else(|| {
-                invalid(
-                    Some(at),
-                    format!(
-                        "the header counts {count} extended records; record {index} would start \
-                         at byte {at}, and the file ends at {length}"
-                    ),
-                )
-            })?;
-        if !(window.0 <= at && header_end <= window.0 + window.1.len() as u64) {
-            let end = at.saturating_add(EVLR_WINDOW).min(length);
-            window = (
-                at,
-                read_exact(source, at..end, invalid, "an extended record")?,
-            );
+            .ok_or_else(|| beyond(u64::MAX))?;
+        if let Some(length) = source.length()
+            && header_end > length
+        {
+            return Err(beyond(length));
+        }
+        if !(window.0 <= at && header_end <= ends(&window)) {
+            window = (at, source.read(at..at.saturating_add(EVLR_WINDOW))?);
+            if (window.1.len() as u64) < EVLR_HEADER {
+                return Err(beyond(at + window.1.len() as u64));
+            }
         }
         // Within the window, whose length fits in usize.
         let b = Le(&window.1[(at - window.0) as usize..]);
         let payload_length = b.u64(20);
+        let past = |length: u64| {
+            invalid(
+                Some(at + 20),
+                format!(
+                    "extended record {index} holds {payload_length} bytes, which run past the \
+                     end of the file at {length}"
+                ),
+            )
+        };
         let payload_end = header_end
             .checked_add(payload_length)
-            .filter(|&end| end <= length)
-            .ok_or_else(|| {
-                invalid(
-                    Some(at + 20),
-                    format!(
-                        "extended record {index} holds {payload_length} bytes, which run past \
-                         the end of the file at {length}"
-                    ),
-                )
-            })?;
+            .ok_or_else(|| past(u64::MAX))?;
+        if let Some(length) = source.length()
+            && payload_end > length
+        {
+            return Err(past(length));
+        }
         let user_id: [u8; 16] = b.array(2);
         let record_id = b.u16(18);
         let mut record = Record {
@@ -169,7 +182,7 @@ pub(crate) fn read_evlrs(
             },
         };
         if read_eagerly(record.user(), record_id) {
-            let bytes = if payload_end <= window.0 + window.1.len() as u64 {
+            let bytes = if payload_end <= ends(&window) {
                 let from = (header_end - window.0) as usize;
                 window.1[from..from + payload_length as usize].to_vec()
             } else {
@@ -233,29 +246,36 @@ mod tests {
         bytes.extend(vlr("a", 1, &[1, 2, 3]));
         bytes.extend(vlr("b", 2, &[4; 10]));
         let end = bytes.len() as u32;
-        let mut warnings = Vec::new();
+        let kinds = |w: Collector| -> Vec<WarningKind> {
+            w.finish(&crate::Location::Local("x".into()))
+                .into_iter()
+                .map(|w| w.kind)
+                .collect()
+        };
+        let mut warnings = Collector::default();
         let records = parse_vlrs(&bytes, 10, end, 2, &mut warnings);
         assert_eq!(records.len(), 2);
         assert_eq!(records[0].payload.bytes(), Some(&[1u8, 2, 3][..]));
         assert!(records[1].is("b", 2));
         assert_eq!(records[1].description(), [b'd'; 32]);
-        assert!(warnings.is_empty());
+        assert!(kinds(warnings).is_empty());
         // Counted 5, 2 present.
+        let mut warnings = Collector::default();
         let records = parse_vlrs(&bytes, 10, end, 5, &mut warnings);
         assert_eq!(records.len(), 2);
         assert_eq!(
-            warnings,
+            kinds(warnings),
             [WarningKind::MissingRecords {
                 declared: 5,
                 present: 2
             }]
         );
         // The second runs 4 bytes past the point data: cut.
-        warnings.clear();
+        let mut warnings = Collector::default();
         let records = parse_vlrs(&bytes, 10, end - 4, 2, &mut warnings);
         assert_eq!(records[1].payload.bytes(), Some(&[4u8; 6][..]));
         assert_eq!(
-            warnings,
+            kinds(warnings),
             [WarningKind::RecordCut {
                 index: 1,
                 length: 10,

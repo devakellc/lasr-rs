@@ -78,7 +78,7 @@ fn every_fixture_gives_what_pdal_reads() {
         if bounds != numbers(&reference["bounds"]) {
             problems.push(format!("{source}: bounds {bounds:?}"));
         }
-        let legacy = !las.header().point_format.read_as().is_extended();
+        let legacy = !las.header().point_format().read_as().is_extended();
         let expected = reference["attributes"].as_object().unwrap();
         for (name, summary) in expected {
             let kind = summary["kind"].as_str().unwrap();
@@ -165,15 +165,15 @@ fn counts_and_bounds_of_the_manifest() {
             }
         }
         assert_eq!(
-            las.header().scaling.map(|s| s.scale()).to_vec(),
+            las.header().scaling().map(|s| s.scale()).to_vec(),
             numbers(&facts["scale"])
         );
         assert_eq!(
-            las.header().scaling.map(|s| s.offset()).to_vec(),
+            las.header().scaling().map(|s| s.offset()).to_vec(),
             numbers(&facts["offset"])
         );
         assert_eq!(
-            las.header().point_format.id(),
+            las.header().point_format().id(),
             facts["point_format"].as_u64().unwrap() as u8
         );
         checked += 1;
@@ -208,7 +208,7 @@ fn lasr_issue_320_amplitude_and_opaque_bytes() {
         assert_eq!(descriptor[2], data_type);
         // The bytes of every record after its 20 bytes of format 0.
         let data = bytes(file);
-        let start = las.header().offset_to_point_data as usize;
+        let start = las.header().offset_to_point_data() as usize;
         let expected: Vec<u8> = (0..10)
             .flat_map(|i| data[start + 28 * i + 20..start + 28 * i + 24].to_vec())
             .collect();
@@ -225,8 +225,8 @@ fn opaque_extra_bytes_are_the_bytes_of_the_records() {
     let las = open(file);
     let cloud = read_all(&las);
     let data = bytes(file);
-    let start = las.header().offset_to_point_data as usize;
-    let len = usize::from(las.header().point_record_length);
+    let start = las.header().offset_to_point_data() as usize;
+    let len = usize::from(las.header().point_record_length());
     assert_eq!(len, 30 + 106);
     // Offsets among the extra bytes: 20 typed descriptors of 1 to 8 bytes
     // (twice 1+1+2+2+4+4+8+8+4+8 = 84), two i16 (4), one i32 (4), 3 bytes
@@ -282,4 +282,123 @@ fn opaque_extra_bytes_are_the_bytes_of_the_records() {
             .collect();
         assert_eq!(&values[..3], &expected[..], "{name}");
     }
+}
+
+/// The fields of the header of every fixture as PDAL reports them (`pdal
+/// info --metadata`, in `tests/golden/inputs`): what CL-4 and IO-47 report
+/// and a writer writes back (DM-8, D16).
+#[test]
+fn header_fields_are_those_pdal_reports() {
+    use lasr_core::cloud::GpsTimeType;
+    let manifest = golden::json(&golden::path("tests/golden/inputs/manifest.json"));
+    let close = |a: f64, b: f64| (a - b).abs() <= 1e-13 * a.abs().max(1.0);
+    let text = |field: &[u8; 32]| {
+        let end = field.iter().position(|&b| b == 0).unwrap_or(32);
+        String::from_utf8_lossy(&field[..end]).into_owned()
+    };
+    let mut checked = 0;
+    for file in manifest["files"].as_array().unwrap() {
+        let reference = golden::json(&golden::path(&format!(
+            "tests/golden/inputs/{}",
+            file.as_str().unwrap()
+        )));
+        let Some(expected) = reference["header"].as_object() else {
+            continue;
+        };
+        let source = reference["source"].as_str().unwrap();
+        let las = open(source);
+        let h = las.header();
+        // PDAL prints the 16 bytes in file order, grouped 4, 2, 2, 2 and 6.
+        let guid: String = h
+            .guid()
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                let dash = if [4, 6, 8, 10].contains(&i) { "-" } else { "" };
+                format!("{dash}{b:02X}")
+            })
+            .collect();
+        let (major, minor) = h.version();
+        let integer = |key: &str| expected[key].as_u64().unwrap();
+        let fields: Vec<(&str, bool)> = vec![
+            (
+                "file_source_id",
+                integer("file_source_id") == u64::from(h.file_source_id()),
+            ),
+            ("guid", expected["guid"] == guid.as_str()),
+            (
+                "version",
+                expected["version"] == format!("{major}.{minor}").as_str(),
+            ),
+            (
+                "point_record_length",
+                integer("point_record_length") == u64::from(h.point_record_length()),
+            ),
+            (
+                "header_size",
+                integer("header_size") == u64::from(h.header_size()),
+            ),
+            (
+                "offset_to_point_data",
+                integer("offset_to_point_data") == u64::from(h.offset_to_point_data()),
+            ),
+            (
+                "creation_day",
+                integer("creation_day") == u64::from(h.creation_day()),
+            ),
+            (
+                "creation_year",
+                integer("creation_year") == u64::from(h.creation_year()),
+            ),
+            (
+                "system_identifier",
+                expected["system_identifier"] == text(h.system_identifier()).as_str(),
+            ),
+            (
+                "generating_software",
+                expected["generating_software"] == text(h.generating_software()).as_str(),
+            ),
+            (
+                "scale",
+                numbers(&expected["scale"])
+                    .iter()
+                    .zip(h.scaling())
+                    .all(|(&a, s)| close(a, s.scale())),
+            ),
+            (
+                "offset",
+                numbers(&expected["offset"])
+                    .iter()
+                    .zip(h.scaling())
+                    .all(|(&a, s)| close(a, s.offset())),
+            ),
+            (
+                "bounds",
+                numbers(&expected["bounds"])
+                    .iter()
+                    .zip(h.bounds())
+                    .all(|(&a, b)| close(a, b)),
+            ),
+        ];
+        for (field, same) in fields {
+            assert!(same, "{source}: {field} {:?}", expected.get(field));
+        }
+        if let Some(format) = expected.get("point_format") {
+            assert_eq!(
+                format.as_u64(),
+                Some(u64::from(h.point_format().id())),
+                "{source}"
+            );
+        }
+        // PDAL gives no global encoding for LAS 1.0 and 1.1.
+        if let Some(encoding) = expected.get("global_encoding") {
+            let encoding = encoding.as_u64().unwrap();
+            assert_eq!(encoding, u64::from(h.global_encoding()), "{source}");
+            let gps = las.cloud_header().unwrap().gps_time_type;
+            let adjusted = encoding & 1 == 1;
+            assert_eq!(gps == GpsTimeType::AdjustedStandard, adjusted, "{source}");
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 61);
 }

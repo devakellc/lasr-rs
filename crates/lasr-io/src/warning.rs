@@ -5,7 +5,10 @@
 //! "produces a warning that names the file") and gives them with the opened
 //! source, once, however many batches are then read from it. A warning
 //! names its source and compares equal to the same warning of the same
-//! source, so that the engine can report each once per run.
+//! source, so that the engine can report each once per run. A source gives
+//! at most [`MAX_WARNINGS`] warnings each time it is read from, the last of
+//! which says how many more there were ([`WarningKind::Omitted`]): a file
+//! cannot make its reader keep an unbounded list.
 
 use std::fmt;
 
@@ -44,24 +47,31 @@ pub enum WarningKind {
         /// The complete records the file holds.
         held: u64,
     },
-    /// The extra-bytes record is not a whole number of 192-byte
-    /// descriptors: the bytes after the last whole one are ignored, as
-    /// LASlib ignores them (IO-24).
+    /// An extra-bytes record is not a whole number of 192-byte descriptors:
+    /// the bytes after its last whole one are ignored, as LASlib ignores
+    /// them (IO-24).
     ExtraBytesLength {
-        /// The length of the record, or of all of them when the file holds
-        /// several.
+        /// The record, counted from 0 among the extra-bytes records.
+        record: u32,
+        /// Its length.
         length: u64,
     },
     /// The extra-bytes descriptors describe bytes that the point records do
-    /// not have (lasR issue 117, IO-24): each attribute they do not hold
-    /// whole reads as 0, as in lasR.
+    /// not have (lasR issue 117, IO-24). A typed attribute that the records
+    /// do not hold whole reads as 0, as in lasR, up to
+    /// [`MAX_ZERO_ATTRIBUTES`](crate::las::MAX_ZERO_ATTRIBUTES) of them; the
+    /// others, opaque bytes or beyond that number, are dropped.
     ExtraBytesUnbacked {
         /// The bytes the descriptors describe.
         described: u64,
         /// The extra bytes each point record has.
         held: u64,
         /// The attributes that read as 0.
-        attributes: Vec<String>,
+        zero: Vec<String>,
+        /// The first attributes dropped, at most 8.
+        dropped: Vec<String>,
+        /// The number of attributes dropped.
+        dropped_count: u64,
     },
     /// The header counts more variable-length records than fit before the
     /// point data: the records present are read, as LASlib reads them
@@ -97,8 +107,10 @@ pub enum WarningKind {
         name: String,
     },
     /// An extra-bytes attribute whose name an attribute read before it
-    /// already has, or that has no name: its bytes are carried unread under
-    /// another name, with its descriptor (DM-3).
+    /// already has, that has the name of a canonical attribute or a flag of
+    /// DM-2, whether the point format has it or not, or that has no name: its
+    /// bytes are carried unread under another name, with its descriptor
+    /// (DM-3, D34).
     ExtraBytesRenamed {
         /// The name of its descriptor.
         name: String,
@@ -116,12 +128,68 @@ pub enum WarningKind {
         /// The offset it gives, as the bits of an `f64`.
         offset: u64,
     },
-    /// A LAS 1.3 or 1.4 header whose size is below the 235 bytes of LAS 1.3:
-    /// it has no start of waveform data, as LASlib reads it.
+    /// A LAS 1.3 header whose size is below its 235 bytes: it has no start
+    /// of waveform data, as LASlib reads it.
     ShortHeader {
         /// The header size the file gives.
         size: u16,
     },
+    /// The header gives a point record length shorter than the point format
+    /// needs, and the size of the point data shows that the records have the
+    /// length of the format: they are read at that length (IO-24, D36).
+    RecordLengthShort {
+        /// The length the header gives.
+        length: u16,
+        /// The point format.
+        format: u8,
+        /// The length the records are read at.
+        used: u16,
+    },
+    /// More warnings than [`MAX_WARNINGS`] at once: how many more were not
+    /// kept.
+    Omitted {
+        /// Their number.
+        count: u64,
+    },
+}
+
+/// The most warnings a source gives each time it is read from: when it is
+/// opened, and when its extended records are listed.
+pub const MAX_WARNINGS: usize = 32;
+
+/// Collects the warnings of one reading of a source, keeping at most
+/// [`MAX_WARNINGS`] of them and counting the others.
+#[derive(Debug, Default)]
+pub(crate) struct Collector {
+    kinds: Vec<WarningKind>,
+    omitted: u64,
+}
+
+impl Collector {
+    /// Keeps a warning, or counts it beyond the limit.
+    pub(crate) fn push(&mut self, kind: WarningKind) {
+        if self.kinds.len() < MAX_WARNINGS - 1 {
+            self.kinds.push(kind);
+        } else {
+            self.omitted += 1;
+        }
+    }
+
+    /// The warnings of `location`: those kept, then one that counts those
+    /// that were not, if any.
+    pub(crate) fn finish(self, location: &Location) -> Vec<Warning> {
+        let omitted = (self.omitted > 0).then_some(WarningKind::Omitted {
+            count: self.omitted,
+        });
+        self.kinds
+            .into_iter()
+            .chain(omitted)
+            .map(|kind| Warning {
+                location: location.clone(),
+                kind,
+            })
+            .collect()
+    }
 }
 
 impl fmt::Display for Warning {
@@ -141,22 +209,35 @@ impl fmt::Display for Warning {
                 f,
                 "the file holds {held} point records, its header counts {count}; {count} are read"
             ),
-            WarningKind::ExtraBytesLength { length } => write!(
+            WarningKind::ExtraBytesLength { record, length } => write!(
                 f,
-                "the extra-bytes record is {length} bytes long, not a whole number of \
-                 descriptors of 192 bytes; the {} bytes after the last whole one are ignored",
+                "extra-bytes record {record} is {length} bytes long, not a whole number of \
+                 descriptors of 192 bytes; the {} bytes after its last whole one are ignored",
                 length % 192
             ),
             WarningKind::ExtraBytesUnbacked {
                 described,
                 held,
-                attributes,
-            } => write!(
-                f,
-                "malformed extra bytes: the descriptors describe {described} bytes, each point \
-                 record holds {held}; {} read as 0",
-                attributes.join(", ")
-            ),
+                zero,
+                dropped,
+                dropped_count,
+            } => {
+                write!(
+                    f,
+                    "malformed extra bytes: the descriptors describe {described} bytes, each \
+                     point record holds {held}"
+                )?;
+                if !zero.is_empty() {
+                    write!(f, "; {} read as 0", zero.join(", "))?;
+                }
+                if *dropped_count > 0 {
+                    write!(f, "; {dropped_count} dropped: {}", dropped.join(", "))?;
+                    if *dropped_count > dropped.len() as u64 {
+                        write!(f, "...")?;
+                    }
+                }
+                Ok(())
+            }
             WarningKind::MissingRecords { declared, present } => write!(
                 f,
                 "the header counts {declared} variable-length records, {present} fit before the \
@@ -182,8 +263,9 @@ impl fmt::Display for Warning {
             ),
             WarningKind::ExtraBytesRenamed { name, carried_as } => write!(
                 f,
-                "the extra-bytes attribute '{name}' has the name of an attribute read before it, \
-                 or none; its bytes are carried unread as '{carried_as}'"
+                "the extra-bytes attribute '{name}' has the name of an attribute read before it \
+                 or of an attribute of LAS, or none; its bytes are carried unread as \
+                 '{carried_as}'"
             ),
             WarningKind::ExtraBytesScaling {
                 name,
@@ -201,6 +283,16 @@ impl fmt::Display for Warning {
                 "the header is {size} bytes long, less than the 235 bytes of LAS 1.3; it is read \
                  without a start of waveform data"
             ),
+            WarningKind::RecordLengthShort {
+                length,
+                format,
+                used,
+            } => write!(
+                f,
+                "the point record length is {length}, less than the {used} bytes of point format \
+                 {format}, and the point data holds records of {used} bytes; they are read so"
+            ),
+            WarningKind::Omitted { count } => write!(f, "{count} more warnings are not given"),
         }
     }
 }
