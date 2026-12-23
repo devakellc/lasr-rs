@@ -2,7 +2,7 @@
 //! and the EC2 metadata service.
 //!
 //! It is apart from [`HttpClient`](super::HttpClient), whose requests are
-//! those of objects: ranged GETs without limit on their size, through the
+//! those of objects: GETs of ranges and of whole objects, through the
 //! proxies of IO-16, bounded by timeouts that restart with each byte and by
 //! a minimum rate. A credential endpoint is asked for a few hundred bytes,
 //! by GET or PUT, never through a proxy, and the whole request, from the

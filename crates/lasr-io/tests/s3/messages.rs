@@ -16,7 +16,7 @@ use lasr_io::s3::{CredentialChain, EndpointAnswer, S3Access};
 use lasr_io::{ByteSources, HttpSettings, Location};
 
 use super::test_server::{Fault, TestServer};
-use super::{Fakes, instance, json, ok, status};
+use super::{Fakes, WHOLE, instance, json, ok, status};
 
 /// What a message must not hold, in any case: hosts are put in lower case.
 const SECRET: &str = "qzxj";
@@ -100,7 +100,7 @@ fn check(fakes: &std::sync::Arc<Fakes>, env: &[(&str, &str)]) -> usize {
         Err(error) => errors.push(error),
         Ok(access) => {
             shown.push(format!("{:?}", access.chain()));
-            errors.extend(access.get("bucket", "key", None, None).err());
+            errors.extend(access.get("bucket", "key", &WHOLE, None).err());
             let warnings = access.warnings();
             shown.extend(warnings.iter().map(|w| format!("{w} {w:?}")));
         }

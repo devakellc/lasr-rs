@@ -4,6 +4,7 @@
 //! credential chain, the merging of ranges, the retries and the counters.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -14,7 +15,7 @@ use lasr_io::{
 };
 
 use super::test_server::{Fault, Seen, TestServer};
-use super::{Fakes, json, lock, ok, refused, status};
+use super::{Fakes, MOST, json, lock, ok, refused, status};
 
 pub(super) const KEYS: [(&str, &str); 2] =
     [("AWS_ACCESS_KEY_ID", "ENV"), ("AWS_SECRET_ACCESS_KEY", "s")];
@@ -74,9 +75,9 @@ fn an_object_of_s3_is_a_byte_source() {
         assert_eq!(source.length(), Some(1000));
         assert_eq!(source.read(900..5000).unwrap(), &data[900..]);
         assert!(source.read(1000..2000).unwrap().is_empty());
-        assert_eq!(source.read_all().unwrap(), data);
+        assert_eq!(source.read_all(MOST).unwrap(), data);
         for _ in 0..3 {
-            assert_eq!(source.read_metadata(Some(0..50)).unwrap(), &data[..50]);
+            assert_eq!(source.read_metadata(0..50).unwrap(), &data[..50]);
         }
     }
     let seen = server.seen();
@@ -111,7 +112,7 @@ fn what_s3_needs_is_looked_up_once_for_a_run() {
             let sources = Arc::clone(&sources);
             thread::spawn(move || {
                 let source = open(&sources, &format!("s3://bucket/{i}"));
-                source.read_all().unwrap()
+                source.read_all(MOST).unwrap()
             })
         })
         .collect();
@@ -154,7 +155,10 @@ fn each_attempt_is_signed_when_it_is_made() {
     let mut settings = HttpSettings::default();
     settings.scheduler.backoff = Duration::from_millis(1);
     let sources = ByteSources::with_outside(settings, outside);
-    assert_eq!(open(&sources, "s3://bucket/key").read_all().unwrap(), b"x");
+    assert_eq!(
+        open(&sources, "s3://bucket/key").read_all(MOST).unwrap(),
+        b"x"
+    );
     let seen = server.seen();
     assert_eq!(seen.len(), 4);
     let dates: Vec<_> = seen
@@ -242,7 +246,7 @@ fn an_endpoint_whose_credentials_are_refused_is_asked_every_30_s() {
             "/bucket/key",
             std::iter::repeat_n(code(400, "ExpiredToken"), requests),
         );
-        let error = source.read_all().unwrap_err().to_string();
+        let error = source.read_all(MOST).unwrap_err().to_string();
         assert!(error.contains("(ExpiredToken)"), "{error}");
         assert_eq!(server.seen().len() - before, requests);
     };
@@ -257,7 +261,7 @@ fn an_endpoint_whose_credentials_are_refused_is_asked_every_30_s() {
     }
     assert_eq!(fakes.asked().len(), 2);
     // S3 takes them after a while: they work without a request for others.
-    assert_eq!(source.read_all().unwrap(), b"x");
+    assert_eq!(source.read_all(MOST).unwrap(), b"x");
     assert_eq!(fakes.asked().len(), 2);
     // After 30 s the next read asks before it sends anything.
     fakes.at(30);
@@ -266,7 +270,7 @@ fn an_endpoint_whose_credentials_are_refused_is_asked_every_30_s() {
     assert_eq!(fakes.asked().len(), 3);
     fakes.answer(|_| ok(json("NEW", None)));
     fakes.at(60);
-    assert_eq!(source.read_all().unwrap(), b"x");
+    assert_eq!(source.read_all(MOST).unwrap(), b"x");
     assert_eq!(fakes.asked().len(), 4);
     assert_eq!(signed_by(server.seen().last().unwrap()), Some("NEW"));
     // An endpoint that fails when it is asked for others: its failure, once.
@@ -275,7 +279,7 @@ fn an_endpoint_whose_credentials_are_refused_is_asked_every_30_s() {
     let sent = server.seen().len();
     fakes.at(90);
     for _ in 0..10 {
-        let error = source.read_all().unwrap_err().to_string();
+        let error = source.read_all(MOST).unwrap_err().to_string();
         assert!(error.contains("it answered 403"), "{error}");
     }
     assert_eq!((fakes.asked().len(), server.seen().len()), (5, sent + 1));
@@ -296,9 +300,12 @@ fn a_bucket_that_refuses_the_credentials_stops_no_other() {
     );
     for at in 0..10 {
         fakes.at(at);
-        let error = open(&sources, "s3://bad/key").read_all().unwrap_err();
+        let error = open(&sources, "s3://bad/key").read_all(MOST).unwrap_err();
         assert!(error.to_string().contains("(InvalidToken)"), "{error}");
-        assert_eq!(open(&sources, "s3://good/key").read_all().unwrap(), b"x");
+        assert_eq!(
+            open(&sources, "s3://good/key").read_all(MOST).unwrap(),
+            b"x"
+        );
     }
     assert_eq!(fakes.asked().len(), 2);
 }
@@ -319,7 +326,7 @@ fn a_reported_region_that_is_no_name_of_one_is_not_given() {
     );
     let sources = sources(&Fakes::new(), &server, &KEYS);
     let source = open(&sources, "s3://bucket/key");
-    assert_eq!(source.read_all().unwrap(), b"x");
+    assert_eq!(source.read_all(MOST).unwrap(), b"x");
     let authorization = server.seen()[1]
         .header("authorization")
         .unwrap()
@@ -345,7 +352,9 @@ fn the_body_of_a_refusal_is_read_to_a_limit() {
         }],
     );
     let sources = sources(&Fakes::new(), &server, &KEYS);
-    let error = open(&sources, "s3://bucket/key").read_all().unwrap_err();
+    let error = open(&sources, "s3://bucket/key")
+        .read_all(MOST)
+        .unwrap_err();
     assert_eq!(error.failure(), Some(Failure::Final));
     assert_eq!(sources.counts().total.points.bytes, 64 << 10);
 }
@@ -359,7 +368,10 @@ fn requests_go_through_the_proxy() {
     let proxy_url = proxy.url("");
     let read = |env: &[(&str, &str)]| {
         let sources = sources(&Fakes::new(), &server, &[&KEYS[..], env].concat());
-        assert_eq!(open(&sources, "s3://bucket/key").read_all().unwrap(), b"x");
+        assert_eq!(
+            open(&sources, "s3://bucket/key").read_all(MOST).unwrap(),
+            b"x"
+        );
         proxy.connections()
     };
     let variable = ("HTTP_PROXY", proxy_url.as_str());
@@ -385,8 +397,14 @@ fn the_region_of_a_bucket_is_learned_once() {
     };
     server.faults("/bucket/a", [redirect]);
     let sources = sources(&Fakes::new(), &server, &KEYS);
-    assert_eq!(open(&sources, "s3://bucket/a").read_all().unwrap(), b"a");
-    assert_eq!(open(&sources, "s3://bucket/b").read_all().unwrap(), b"b");
+    assert_eq!(
+        open(&sources, "s3://bucket/a").read_all(MOST).unwrap(),
+        b"a"
+    );
+    assert_eq!(
+        open(&sources, "s3://bucket/b").read_all(MOST).unwrap(),
+        b"b"
+    );
     let seen = server.seen();
     let paths: Vec<_> = seen.iter().map(Seen::path).collect();
     // Location is not followed.
@@ -420,7 +438,7 @@ fn credentials_that_expire_in_flight_are_renewed_once() {
     let sources = sources(&fakes, &server, &[CONTAINER]);
     server.put("/bucket/first", b"x".to_vec());
     assert_eq!(
-        open(&sources, "s3://bucket/first").read_all().unwrap(),
+        open(&sources, "s3://bucket/first").read_all(MOST).unwrap(),
         b"x"
     );
     fakes.answer(|_| ok(json("NEW", None)));
@@ -437,6 +455,7 @@ fn credentials_that_expire_in_flight_are_renewed_once() {
         BatchRead::whole(
             open(&sources, &format!("s3://bucket/{i}")),
             ReadKind::Points,
+            MOST,
         )
     });
     let batch = Batch::new(reads.collect::<Vec<_>>());
@@ -469,7 +488,7 @@ fn a_credential_endpoint_that_fails_ends_the_reads() {
             )
         })
         .collect();
-    reads.push(BatchRead::whole(source, ReadKind::Metadata));
+    reads.push(BatchRead::whole(source, ReadKind::Metadata, MOST));
     for (_, read) in Batch::new(reads) {
         let error = read.unwrap_err();
         assert!(matches!(error, Error::S3Setup { .. }), "{error:?}");
@@ -489,7 +508,10 @@ fn a_credential_endpoint_that_fails_ends_the_reads() {
     server.put("/bucket/key", b"x".to_vec());
     fakes.answer(|_| ok(json("ID", None)));
     fakes.at(30);
-    assert_eq!(open(&sources, "s3://bucket/key").read_all().unwrap(), b"x");
+    assert_eq!(
+        open(&sources, "s3://bucket/key").read_all(MOST).unwrap(),
+        b"x"
+    );
 }
 
 /// What cannot be set up is an error when the location is opened, and a
@@ -507,12 +529,16 @@ fn a_setup_that_cannot_be_used_is_an_error() {
     // Another location is opened all the same.
     server.put("/plain", b"x".to_vec());
     assert_eq!(
-        open(&broken, &server.url("/plain")).read_all().unwrap(),
+        open(&broken, &server.url("/plain")).read_all(MOST).unwrap(),
         b"x"
     );
     let role = ("AWS_WEB_IDENTITY_TOKEN_FILE", "/x");
     let unsupported = sources(&fakes, &server, &[role]);
-    let error = unsupported.open(&location).unwrap().read_all().unwrap_err();
+    let error = unsupported
+        .open(&location)
+        .unwrap()
+        .read_all(MOST)
+        .unwrap_err();
     assert!(matches!(error, Error::S3Unsupported { .. }), "{error:?}");
     assert_eq!(server.seen().len(), 1);
 }
@@ -532,7 +558,7 @@ fn failures_of_s3_keep_their_kinds() {
     ] {
         let before = server.seen().len();
         server.faults("/bucket/key", std::iter::repeat_n(fault, requests));
-        let error = open(&signed, "s3://bucket/key").read_all().unwrap_err();
+        let error = open(&signed, "s3://bucket/key").read_all(MOST).unwrap_err();
         assert_eq!(error.failure(), Some(failure), "{error}");
         assert_eq!(error.is_not_found(), failure == Failure::NotFound);
         assert_eq!(server.seen().len() - before, requests, "{error}");
@@ -557,11 +583,66 @@ fn cancelling_does_not_wait_for_credentials() {
     });
     let sources = sources(&fakes, &server, &[CONTAINER]);
     let source = open(&sources, "s3://bucket/key");
-    let read = thread::spawn(move || source.read_all());
+    let read = thread::spawn(move || source.read_all(MOST));
     wait_reached.recv_timeout(Duration::from_secs(60)).unwrap();
     sources.cancel();
     let error = read.join().unwrap().unwrap_err();
     assert!(matches!(error, Error::Cancelled { .. }), "{error:?}");
     drop(release);
     assert!(server.seen().is_empty());
+}
+
+/// An object of S3 read whole is of as many bytes as its reader takes at most,
+/// and not of one more, whatever the attempt: after a retry, and signed again
+/// for the region that the bucket reports or with renewed credentials.
+#[test]
+fn a_whole_object_has_a_maximum_on_every_attempt() {
+    let moved = || Fault::Refuse {
+        status: 301,
+        headers: vec![("x-amz-bucket-region".into(), "eu-west-3".into())],
+        body: "<Error><Code>PermanentRedirect</Code></Error>".into(),
+    };
+    let expired = || code(400, "ExpiredToken");
+    for first in [
+        vec![],
+        vec![Fault::Status(503)],
+        vec![moved()],
+        vec![expired()],
+        vec![moved(), expired()],
+    ] {
+        for kind in [ReadKind::Points, ReadKind::Metadata] {
+            for framing in [Fault::Pass, Fault::Chunked(None)] {
+                for (most, fits) in [(1000, true), (999, false)] {
+                    let server = TestServer::start();
+                    server.put("/bucket/key", pattern(1000));
+                    // At another store, a region is followed when none is set.
+                    // The endpoint gives other keys each time it is asked.
+                    let (fakes, asked) = (Fakes::new(), AtomicUsize::new(0));
+                    fakes.answer(move |_| {
+                        let n = asked.fetch_add(1, Ordering::SeqCst);
+                        ok(json(&format!("KEY{n}"), None))
+                    });
+                    let sources = sources(&fakes, &server, &[CONTAINER]);
+                    let faults = first.iter().cloned().chain([framing.clone()]);
+                    server.faults("/bucket/key", faults);
+                    let source = open(&sources, "s3://bucket/key");
+                    let read = match kind {
+                        ReadKind::Points => source.read_all(most),
+                        ReadKind::Metadata => source.read_all_metadata(most),
+                    };
+                    assert_eq!(server.seen().len(), first.len() + 1, "asked for again");
+                    let renewals = first.iter().filter(|f| **f == expired()).count();
+                    let last = server.seen().pop().unwrap();
+                    assert_eq!(signed_by(&last), Some(&*format!("KEY{renewals}")));
+                    match read {
+                        Ok(bytes) => assert!(fits && bytes == pattern(1000)),
+                        Err(error) => {
+                            assert!(!fits && error.is_too_long(), "{error}");
+                            assert!(error.to_string().contains("999 bytes"), "{error}");
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

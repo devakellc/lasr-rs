@@ -2,7 +2,6 @@
 //! cannot be set up.
 
 use std::fmt;
-use std::ops::Range;
 use std::sync::Arc;
 
 use super::chain::CredentialChain;
@@ -12,6 +11,7 @@ use super::outside::{Clock, EndpointFailure, Outside};
 use super::region::Region;
 use super::sign::{EMPTY_PAYLOAD, Parts, sign};
 use super::time;
+use crate::batch::Asked;
 use crate::env::Environment;
 use crate::error::Error;
 use crate::location::{Location, Url, is_bucket};
@@ -152,7 +152,7 @@ impl fmt::Debug for Clocked {
 /// signature holds for this URL and range, and for 15 minutes.
 pub struct S3Request {
     url: Url,
-    range: Option<Range<u64>>,
+    asked: Asked,
     headers: Vec<(String, String)>,
     credentials: Option<Arc<Credentials>>,
     region: String,
@@ -164,10 +164,11 @@ impl S3Request {
         &self.url
     }
 
-    /// The range that was signed, the one to ask the client for: another
-    /// would have a signature that does not hold. `None` is the whole object.
-    pub fn range(&self) -> Option<Range<u64>> {
-        self.range.clone()
+    /// What was signed, and is to be asked of the client: another range
+    /// would have a signature that does not hold. A signature says nothing of
+    /// the most bytes of a whole object, which the client holds to.
+    pub fn asked(&self) -> &Asked {
+        &self.asked
     }
 
     /// The credentials that signed it, `None` for a request that is not
@@ -202,7 +203,7 @@ impl fmt::Debug for S3Request {
         let names: Vec<&str> = self.headers.iter().map(|(name, _)| name.as_str()).collect();
         f.debug_struct("S3Request")
             .field("url", &self.url)
-            .field("range", &self.range)
+            .field("asked", &self.asked)
             .field("headers", &names)
             .finish()
     }
@@ -340,23 +341,24 @@ impl S3Access {
         Ok((region, self.endpoint.target(bucket, key, region)?))
     }
 
-    /// The request for `range` of an object, or for the whole of it, signed
+    /// The request for a range of an object, or for the whole of it, signed
     /// for now with the credentials of now; not signed when there are none.
     /// `reported` is the region the bucket reported: at S3 itself it goes
     /// before the one that is given (D98), at another store it is used when
     /// none is. With neither, the request goes to the endpoint of S3 without
-    /// region, whose answer reports it. An empty range counts as none.
+    /// region, whose answer reports it. An empty range is signed as
+    /// none, and the client requests nothing for it.
     ///
     /// It may ask a credential endpoint, for a bounded time.
     pub fn get(
         &self,
         bucket: &str,
         key: &str,
-        range: Option<&Range<u64>>,
+        asked: &Asked,
         reported: Option<&Region>,
     ) -> Result<S3Request, Error> {
         let (region, target) = self.target(bucket, key, reported)?;
-        let range = range.filter(|range| range.end > range.start).cloned();
+        let range = asked.range().filter(|range| range.end > range.start);
         let credentials = self.chain.credentials()?;
         let mut headers = Vec::new();
         if self.requester_pays {
@@ -392,7 +394,7 @@ impl S3Access {
         }
         Ok(S3Request {
             url: target.url,
-            range,
+            asked: asked.clone(),
             credentials,
             region: Region::to_sign(region).to_string(),
             headers: headers

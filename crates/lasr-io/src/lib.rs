@@ -41,7 +41,7 @@ mod settings;
 mod source;
 mod warning;
 
-pub use batch::{Batch, BatchRead, ReadKind};
+pub use batch::{Asked, Batch, BatchRead, ReadKind};
 pub use catalog::{Catalog, CatalogSource, RecordHeader, SourceKind, SpatialIndex};
 pub use counters::{Counts, HostCounts, IoCounts};
 pub use env::Environment;

@@ -196,9 +196,9 @@ impl ByteSource for Counting {
         self.ranges.lock().unwrap().push(range.clone());
         self.inner.read(range)
     }
-    fn read_all(&self) -> Result<Vec<u8>, Error> {
+    fn read_all(&self, most: u64) -> Result<Vec<u8>, Error> {
         self.reads.fetch_add(1, Ordering::SeqCst);
-        self.inner.read_all()
+        self.inner.read_all(most)
     }
 }
 

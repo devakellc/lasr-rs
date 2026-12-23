@@ -614,3 +614,17 @@ fn the_encoding_of_gps_times() {
     vpc.fill_all(&sources()).unwrap();
     assert_eq!(vpc.sources()[0].gps_encoding(), Some(AdjustedStandard));
 }
+
+/// A `.vpc` file longer than any that is read is refused by its length,
+/// before it is read. (The file is sparse, which Windows does not make.)
+#[cfg(unix)]
+#[test]
+fn a_vpc_longer_than_any_is_refused() {
+    let dir = Scratch::new();
+    let path = dir.write("long.vpc", "{}");
+    let file = std::fs::File::options().write(true).open(&path).unwrap();
+    file.set_len((2 << 30) + 1).unwrap();
+    let text = refused(&[path]);
+    assert!(text.contains("long.vpc"), "{text}");
+    assert!(text.contains("more than the 2147483648 bytes"), "{text}");
+}

@@ -45,6 +45,11 @@ use crate::location::Location;
 use crate::source::{ByteSource, ByteSources, LocalFile};
 use crate::warning::{Gathered, Warning, WarningKind};
 
+/// The longest local `.vpc` file that is read, in bytes (D109): 750,000
+/// features like those of lasR's `bcts.vpc`, 2.8 KB each. That of a remote one
+/// is a setting, `HttpSettings::max_vpc_bytes`.
+const MAX_VPC: u64 = 2 << 30;
+
 /// The sources of a run, in catalog order (IO-43).
 #[derive(Debug)]
 pub struct Catalog {
@@ -235,7 +240,7 @@ impl Catalog {
 
     /// The catalog of a `.vpc` file (IO-46).
     fn from_vpc(path: &Path, sources: &ByteSources, records: bool) -> Result<Self, Error> {
-        let bytes = LocalFile::open(path)?.read_all()?;
+        let bytes = LocalFile::open(path)?.read_all(MAX_VPC)?;
         let base = Location::Local(path.to_path_buf());
         let invalid = |fault: vpc::VpcFault| Error::InvalidVpc {
             location: base.to_string(),
