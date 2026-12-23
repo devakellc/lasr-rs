@@ -663,9 +663,9 @@ What P1-8 leaves to the packages that build on it:
   for several chunks, if `nodes` was asked for each of them. `Error::EptPlaces`
   comes from `nodes` as from a read, and says that chunks done before may be
   short too: it ends the run (D132). `Error::EptTooLarge` (IO-39) comes from
-  `nodes` too, for a remote dataset maybe in the middle of a run: it fails the
-  chunk, is no missing unit, and what was read before is whole. Ownership, DM-23
-  and DM-24 are not applied here.
+  `nodes` too, for a remote dataset maybe in the middle of a run: it is no
+  missing unit, every later `nodes` gives it, and it ends the run (D159).
+  Ownership, DM-23 and DM-24 are not applied here.
 - P2a-4. `EptDataset::tiles` hands every read it is asked for to the
   scheduler. What arrives and is not taken stays within the bound of IO-14, and
   passes it by the tiles in flight, whose length is not known (reviewed: 1,000
@@ -738,8 +738,9 @@ What P1-5 part 2 leaves to the packages that build on it:
 - P1-7, P1-8 and P2a-4, the engine's `--keep-going` (P2a-5), and the second
   half of P1-11. A reader that skips units that cannot be read and an engine
   that goes on after a failed chunk first ask `Error::concerns_run`: true for
-  a run that has ended, for S3 access that does not work (IO-17, EN-44, D145)
-  and for `Error::EptPlaces` (D132). `read_tiles` in
+  a run that has ended, for S3 access that does not work (IO-17, EN-44, D145),
+  for `Error::EptPlaces` (D132) and for `Error::EptTooLarge` (D159).
+  `read_tiles` in
   `crates/lasr-io/tests/remote/scheduler.rs` shows it, and the hierarchy pages
   of a COPC file ask it (`CopcFile::nodes_but_missing`, P1-7).
   - P1-8: `Policy::skip` and `find_probe` in `crates/lasr-io/src/ept/mod.rs`

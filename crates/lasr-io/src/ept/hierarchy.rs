@@ -320,6 +320,10 @@ pub struct EptHierarchy {
     /// tests change.
     pub(super) listed: usize,
     pub(super) most: usize,
+    /// Why the hierarchy is refused, once a page passed the maximum: for good,
+    /// so that what is answered later does not depend on which pages were read
+    /// before that one.
+    too_large: Option<String>,
     /// Whether every page listed is known, read or left out.
     whole: bool,
     /// The number of pages known when that was last asked.
@@ -338,9 +342,15 @@ impl EptHierarchy {
             gone: HashSet::new(),
             listed: 0,
             most: MAX_NODES,
+            too_large: None,
             whole: false,
             looked: 0,
         }
+    }
+
+    /// The fault of a hierarchy that was found to be too large (D159).
+    pub(super) fn refused(&self) -> Option<PageFault> {
+        self.too_large.clone().map(PageFault::TooLarge)
     }
 
     /// The number of pages read, those left out included.
@@ -400,9 +410,16 @@ impl EptHierarchy {
         walk
     }
 
-    /// Reads and keeps the page of `key`.
+    /// Reads and keeps the page of `key`, unless the hierarchy is refused.
     fn insert(&mut self, key: EptKey, bytes: &[u8]) -> Result<(), PageFault> {
-        let page = Page::parse(key, bytes, self.listed, self.most)?;
+        if let Some(fault) = self.refused() {
+            return Err(fault);
+        }
+        let page = Page::parse(key, bytes, self.listed, self.most).inspect_err(|fault| {
+            if let PageFault::TooLarge(reason) = fault {
+                self.too_large = Some(reason.clone());
+            }
+        })?;
         self.listed += page.0.len();
         self.pages.insert(key, page);
         Ok(())
@@ -450,7 +467,8 @@ impl EptWalk<'_> {
     ///
     /// # Errors
     ///
-    /// Why the bytes are no page, or one too many. Nothing of it is taken then.
+    /// Why the bytes are no page, or one too many. Nothing of it is taken then,
+    /// and after one too many no other page is, in this walk or a later one.
     pub fn page(&mut self, key: EptKey, bytes: &[u8]) -> Result<(), PageFault> {
         self.hierarchy.insert(key, bytes)?;
         self.visit(key);
@@ -619,7 +637,7 @@ mod tests {
     /// passes the maximum is refused before anything of it is kept.
     #[test]
     fn the_nodes_of_all_pages_have_a_maximum() {
-        for (most, taken) in [(6, 3), (5, 2), (3, 1), (2, 0)] {
+        for (most, taken) in [(7, 3), (5, 2), (3, 1), (2, 0)] {
             let mut hierarchy = EptHierarchy::new([0.0, 0.0, 0.0, 8.0, 8.0, 8.0]);
             assert_eq!(hierarchy.most, 8_388_608);
             hierarchy.most = most;
@@ -643,6 +661,16 @@ mod tests {
             }
             assert_eq!(found, taken, "{most}");
             assert_eq!(hierarchy.pages(), taken);
+            // Refused for good: a page that would fit is not taken either.
+            let mut walk = hierarchy.walk(EptQuery::default());
+            let small = walk.page(EptKey::new(1, 1, 1, 1).unwrap(), br#"{"1-1-1-1":4}"#);
+            match small {
+                Ok(()) => assert_eq!(taken, 3),
+                Err(fault) => {
+                    assert!(matches!(fault, PageFault::TooLarge(_)), "{fault:?}");
+                    assert!(taken < 3);
+                }
+            }
         }
     }
 

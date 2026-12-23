@@ -196,6 +196,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D149 | A failure of the network during a run with `--allow-missing` | A failure of the network or an overloaded server that lasts after all retries (IO-9) ends the run with its cause, for every remote source: "missing" is only data that is absent or that may not be read (IO-17). The owner was told that such a piece was listed as missing and the run went on without it, although the data probably exists, so that results could lack it; and that a run over one bad server now stops. The other option was to keep listing it. Built in P1-6d. Answers OQ-103 with option (b) | User, 2026-12-23 |
 | D150 | `lasr info` over several sources when S3 refuses one of them | The others are reported and the refused one is named, with the exit status of D104, as for a file that cannot be read. The owner was told that the alternative is to stop at the first error of access. Built with the second half of P1-11. Answers OQ-104 with option (a) | User, 2026-12-23 |
 | D157 | How many pages the search for the probe tile of an EPT dataset reads | Give up early: opening fails with a clear error once 1,000 pages were read, or 16 pages had to be left out, before a tile was found (IO-38). The owner was told that a normal dataset has a usable tile on the first page, and that without a limit a broken or hostile remote dataset could keep the opening busy for about 5 days (calculated at 50 ms a request, not run). The other options were no limit but that of D147, and to read the pages of one depth together. Answers OQ-110 with option (b) | User, 2026-12-23 |
+| D159 | An EPT hierarchy found to be too large in the middle of a run | The run ends, also with `--keep-going`: the dataset is refused for good, and `Error::concerns_run` is true for that error (IO-39, EN-44). The owner was told that such a dataset cannot be read completely whatever happens next, and that otherwise the parts finished before stay in the output, how many of them can differ from run to run. The other option was to fail that part alone. Answers OQ-111 with option (a) | User, 2026-12-23 |
 
 ## 2. Terms
 
@@ -2087,7 +2088,11 @@ proxy; and URLs with their query string at the trace level of its logs
   together, those without points and those that lead to a page included, as a
   COPC file may have (D87, D147). The page that passes it is refused before it
   is kept, and with it the dataset, by an error that says that it is too large
-  and may be sound; it is no missing unit, whatever is allowed. A page that
+  and may be sound; it is no missing unit, whatever is allowed, and ends the run
+  (EN-44, D159). From then on every query of the dataset gives that error, on
+  every thread, also one that needs only pages read before. One query at a time
+  reads the hierarchy, so that none answers while another finds it too large;
+  the nodes given by queries that ended before can still be read. A page that
   cannot be read does not count, in whatever order the pages arrive. At that
   size a local hierarchy took 5.4 s and 1.3 GB at the peak, of which 0.3 GB stay
   (one run, release build), and one read over HTTP from the same machine 7.4 s
@@ -2945,8 +2950,12 @@ pub trait StreamingStage: Stage {
   cancel or by a panic of the scheduler (IO-17, D130), is not that of a
   chunk: the run stops with it, as EN-43 says, since every later remote read
   would fail with it too. The same holds for an error of the access of the run
-  (IO-17, D145), and for that of an EPT dataset whose tiles do not hold the
-  points of their nodes (IO-40, D132), since chunks done before may be short.
+  (IO-17, D145), for that of an EPT dataset whose tiles do not hold the points
+  of their nodes (IO-40, D132), since chunks done before may be short, and for
+  that of an EPT dataset whose hierarchy is too large (IO-39, D159), which
+  cannot be read whole whatever comes next. A COPC file that is too large (D87)
+  is an error of that file: its hierarchy is read whole before any of its
+  points, so that no chunk was made from it, and each query finds the same.
   `Error::concerns_run` is true for all of them.
 - **EN-45.** An interrupt signal cancels the run the same way as an error.
 - **EN-46.** When a chunk has no point left after a stage, the remaining
@@ -3999,6 +4008,7 @@ they stay cheap:
 | OQ-103 | What a failure that lasts after all retries (a timeout, a lost connection, 503) means with `--allow-missing`. IO-17 lists the unit as missing; D145 says that missing is only what is absent or refused. Options: (a) the unit is missing, as built; (b) the run ends with the cause. Answered on 2026-12-23 (D149): (b) | Answered |
 | OQ-104 | `lasr info` over several sources when S3 refuses the credentials or the bucket of one. Options: (a) the others are reported and that one is named, as D104 says of an unreadable file; (b) it stops, as a run does (D145). Answered on 2026-12-23 (D150): (a) | Answered |
 | OQ-110 | How many pages the search for the probe tile of an EPT dataset may read. It ends after 16 tiles that do not serve (D108), and pages do not count (IO-38). They are read one after the other, so that a remote hierarchy whose pages lead to other pages and to no tile makes opening the dataset take as many requests in a row, up to the 8,388,608 nodes of D147; with `--allow-missing` pages that are not there do so too, about 5 days at 50 ms a request (computed, not run). No real dataset like this is known: the tile of the root or one of its children is nearly always there. Options: (a) as built: no limit but that of D147, and an interrupt ends it; (b) opening fails, with the first cause, once 16 pages had to be left out, or 1,000 were read, before a tile served; (c) the pages of one depth are read together, as a query reads them: faster, still without a limit, and with requests that the search may not need. Recommendation: (b): a dataset in this state is not one to go on with. Answered on 2026-12-23 (D157): (b) | Answered |
+| OQ-111 | What a hierarchy of an EPT dataset that is found to be too large (D147) means for the run. Of a remote dataset the pages are read as the chunks need them, so that it can be found after some chunks were made. Options: (a) the run ends, also with `--keep-going`; (b) the chunk fails, and with `--keep-going` the others run. Answered on 2026-12-23 (D159): (a) | Answered |
 
 ## 15. References
 
@@ -5273,6 +5283,10 @@ P1-8b (2026-12-23) built D147 and D145 for EPT:
 - The search for the probe tile could read pages without a limit but that of
   D147. OQ-110 asked, and the owner answered with 1,000 pages read and 16 left
   out (D157): IO-38 and IO-44.
+- The review found that a dataset refused as too large still answered the
+  queries that needed only pages read before, so that what a run gave depended
+  on the order of its queries. The refusal now holds for the dataset, and ends
+  the run (D159): IO-39 and EN-44.
 
 The critique of an outside reviewer of draft 5 (2026-12-22) found that a
 merged file could hold GPS times of two encodings under one bit. The changes

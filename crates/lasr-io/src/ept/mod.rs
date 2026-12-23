@@ -167,7 +167,11 @@ impl EptDataset {
     /// a root page that cannot be read, whatever `missing` says (IO-17);
     /// another page that lies on the way to the probe tile, unless it may be
     /// missing; no tile with points that can be opened, or none before the
-    /// search met one of its limits.
+    /// search met one of its limits, of tiles or of pages
+    /// ([`Error::InvalidEpt`], D108, D157); [`Error::EptTooLarge`] when the
+    /// pages on the way list more than [`MAX_NODES`] nodes (D147); and any error
+    /// of the run ([`Error::concerns_run`]): it was cancelled, or S3 refuses its
+    /// credentials (D145). None of them is a missing unit.
     pub fn open(
         sources: &ByteSources,
         location: &Location,
@@ -267,11 +271,19 @@ impl EptDataset {
     ///
     /// # Errors
     ///
-    /// A page that cannot be read, unless it may be missing; a run that was
-    /// cancelled; [`Error::EptPlaces`] when the query leaves out nodes by their
-    /// cubes and a tile read before holds points outside its own (D132), which
-    /// [`EptTile::read`] says too when the tile is read later. Of a remote dataset, a page that the query does not reach is
-    /// not read, and what is wrong with it not known.
+    /// A page that cannot be read, unless it may be missing. Errors of the run
+    /// ([`Error::concerns_run`]), whatever may be missing:
+    ///
+    /// - the run was cancelled, or S3 refuses its credentials (D145);
+    /// - [`Error::EptTooLarge`] when the pages list more than [`MAX_NODES`]
+    ///   nodes. Every later call gives it too, whatever its query: one call at
+    ///   a time reads the hierarchy, and no other answers meanwhile (D159);
+    /// - [`Error::EptPlaces`] when the query leaves out nodes by their cubes and
+    ///   a tile read before holds points outside its own (D132), which
+    ///   [`EptTile::read`] says too when the tile is read later.
+    ///
+    /// Of a remote dataset, a page that the query does not reach is not read,
+    /// and what is wrong with it not known.
     pub fn nodes(&self, sources: &ByteSources, query: &EptQuery) -> Result<Vec<EptNode>, Error> {
         self.nodes_scaled(sources, query, self.schema().coordinates())
     }
@@ -294,7 +306,12 @@ impl EptDataset {
         coordinates: [Scaling; 3],
     ) -> Result<Vec<EptNode>, Error> {
         let slack = self.slack(self.schema().coordinates(), coordinates);
+        // Held to the end: another query waits, and is refused if this one
+        // finds the hierarchy too large.
         let mut hierarchy = lock(&self.hierarchy);
+        if let Some(fault) = hierarchy.refused() {
+            return Err(self.policy().page_fault(EptKey::ROOT, fault));
+        }
         self.count(&mut hierarchy);
         if !self.location.is_remote() && !hierarchy.is_whole() {
             let mut all = hierarchy.walk(EptQuery::default());
@@ -666,8 +683,8 @@ mod tests {
         let error = policy.skip(EptUnit::Page, key, None, error).unwrap_err();
         assert!(matches!(error, Error::EptTooLarge { .. }), "{error}");
         assert!(error.to_string().contains("d/ept.json"), "{error}");
-        // Nor is it of the run: chunks done before are whole.
-        assert!(!error.concerns_run());
+        // It ends the run (D159).
+        assert!(error.concerns_run() && !error.ended_run());
         let error = policy.page_fault(key, PageFault::Invalid("bad".to_owned()));
         assert!(is_lasting(&error));
         policy.skip(EptUnit::Page, key, None, error).unwrap();
@@ -724,11 +741,14 @@ mod tests {
     /// The maximum of the hierarchy (D147) over HTTP, with a maximum near what
     /// the synthetic dataset has: a hierarchy of 8,388,609 nodes is 130 MB of
     /// text or so. A query that reads the page that passes it fails, whatever
-    /// may be missing, each time and with nothing listed; one that does not
-    /// reach that page is answered. So with the search for the probe tile.
+    /// may be missing, with nothing listed; from then on every query does, also
+    /// one that reaches known pages alone and was answered before (D159). So
+    /// with the search for the probe tile.
     #[cfg(feature = "remote")]
     #[test]
     fn a_remote_hierarchy_that_is_too_large_is_refused() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
         use lasr_core::grid::BoundingBox;
 
         use crate::http::test_server::TestServer;
@@ -763,14 +783,45 @@ mod tests {
                 depth: None,
             };
             lock(&ept.hierarchy).most = all - 1;
-            for _ in 0..2 {
-                let error = ept.nodes(&sources, &everything).unwrap_err();
+            assert!(!ept.nodes(&sources, &west).unwrap().is_empty());
+            for query in [&everything, &west, &everything, &west] {
+                let error = ept.nodes(&sources, query).unwrap_err();
                 is_too_large(error, all, all - 1);
                 assert!(ept.skipped().is_empty() && ept.warnings().is_empty());
-                assert!(!ept.nodes(&sources, &west).unwrap().is_empty());
             }
             let asked = server.seen().iter().filter(|s| s.path() == PAGE).count();
             assert_eq!(asked, 1 + usize::from(missing == MissingUnits::Skip));
+            // Found by the first query: the west is not answered either.
+            let ept = open();
+            lock(&ept.hierarchy).most = all - 1;
+            is_too_large(ept.nodes(&sources, &everything).unwrap_err(), all, all - 1);
+            is_too_large(ept.nodes(&sources, &west).unwrap_err(), all, all - 1);
+            // From several threads: once one was refused, no call that starts
+            // later is answered.
+            let ept = open();
+            lock(&ept.hierarchy).most = all - 1;
+            let refused = AtomicBool::new(false);
+            std::thread::scope(|scope| {
+                for thread in 0..4 {
+                    let (ept, sources, refused) = (&ept, &sources, &refused);
+                    let west = &west;
+                    scope.spawn(move || {
+                        for turn in 0..50 {
+                            let whole = (thread + turn) % 4 == 3;
+                            let query = if whole { &everything } else { west };
+                            let before = refused.load(Ordering::SeqCst);
+                            match ept.nodes(sources, query) {
+                                Ok(_) => assert!(!before && !whole),
+                                Err(error) => {
+                                    is_too_large(error, all, all - 1);
+                                    refused.store(true, Ordering::SeqCst);
+                                }
+                            }
+                        }
+                    });
+                }
+            });
+            assert!(refused.into_inner());
             let ept = open();
             lock(&ept.hierarchy).most = all;
             assert_eq!(ept.nodes(&sources, &everything).unwrap().len(), 10);
