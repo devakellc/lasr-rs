@@ -281,12 +281,6 @@ pub enum Error {
         /// The error of the file.
         error: Box<Error>,
     },
-    /// An input that the catalog does not take yet: an `ept.json`, which
-    /// comes with the third part of work package P1-9.
-    InputNotBuilt {
-        /// The input, as its location prints it (IO-4).
-        location: String,
-    },
     /// A `.vpc` file that cannot be read (IO-46).
     InvalidVpc {
         /// The file, as its location prints it (IO-4).
@@ -634,15 +628,10 @@ impl fmt::Display for Error {
                 "cannot read {location}: an input is a .las, .laz or .vpc file, a directory or \
                  an ept.json"
             ),
-            Self::InputNotBuilt { location } => write!(
-                f,
-                "cannot read {location}: EPT datasets are not built yet in this version of \
-                 lasr-rs"
-            ),
             Self::UnknownRemoteInput { location } => write!(
                 f,
-                "cannot read {location}: its path does not end in .las, .laz or .vpc, by which a \
-                 remote file is told, whatever its query string; if it is a directory, it cannot \
+                "cannot read {location}: its path does not end in .las, .laz, .vpc or /ept.json, by \
+                 which a remote input is told, whatever its query string; if it is a directory, it cannot \
                  be listed: give its files, or a .vpc file that lists them"
             ),
             Self::RedirectedVpc { vpc, error } => write!(

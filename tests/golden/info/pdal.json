@@ -1118,6 +1118,56 @@
     ]
    }
   ],
+  "lasr/ept-test-multi/ept.json.json": [
+   {
+    "source": "lasr/ept-test-multi/ept.json",
+    "kind": "ept",
+    "point_format": 7,
+    "point_count": 73403,
+    "bounds": [
+     273357.1447,
+     5274357.144,
+     788.99325,
+     273642.8565,
+     5274642.848,
+     829.75825
+    ],
+    "scale": [
+     0.01,
+     0.01,
+     0.01
+    ],
+    "offset": [
+     0,
+     0,
+     0
+    ],
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC Transformation Record",
+      641
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      641
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "http://laszip.org",
+      46
+     ]
+    ],
+    "index": "ept",
+    "crs": {
+     "horizontal_epsg": 2949
+    }
+   }
+  ],
   "lasr/example.copc.laz.json": [
    {
     "source": "lasr/example.copc.laz",
@@ -5190,6 +5240,56 @@
       40
      ]
     ]
+   }
+  ],
+  "synthetic/pdrf6/ept/ept.json.json": [
+   {
+    "source": "synthetic/pdrf6/ept/ept.json",
+    "kind": "ept",
+    "point_format": 6,
+    "point_count": 3002,
+    "bounds": [
+     500016.0,
+     4400000.02,
+     200.0,
+     500047.99,
+     4400031.99,
+     219.28
+    ],
+    "scale": [
+     0.01,
+     0.01,
+     0.01
+    ],
+    "offset": [
+     500000,
+     4400000,
+     0
+    ],
+    "records": [
+     [
+      "LASF_Projection",
+      2112,
+      "OGC Transformation Record",
+      616
+     ],
+     [
+      "liblas",
+      2112,
+      "OGR variant of OpenGIS WKT SRS",
+      616
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "http://laszip.org",
+      40
+     ]
+    ],
+    "index": "ept",
+    "crs": {
+     "horizontal_epsg": 26917
+    }
    }
   ]
  }

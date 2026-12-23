@@ -1908,8 +1908,10 @@ proxy; and URLs with their query string at the trace level of its logs
   `.vpc` file. Mixing these kinds is an error, as in lasR. Catalog order is
   the order given; the files of a directory are taken in byte order of their
   names (lasR takes the order of the operating system, V19); a VPC keeps the
-  order of its features. What an input is follows from the extension of its
-  name, in any case (V103); a `.lax` file is passed over, as in lasR, and any
+  order of its features. An `ept.json` in a directory is passed over, as in
+  lasR; when the directory holds no other input, the error names it and says
+  that it is to be given itself. What an input is follows from the extension of
+  its name, in any case (V103); a `.lax` file is passed over, as in lasR, and any
   other file is an error. Any of them may be remote (V108), but what a remote
   directory holds cannot be listed. A remote file is told by the end of its
   path as it is written, whatever its query string and nothing decoded, and
@@ -1934,7 +1936,11 @@ proxy; and URLs with their query string at the trace level of its logs
   finite or have a minimum above their maximum (D71, V104). The file system
   is asked whether the local files of a VPC are there and are regular files
   when the catalog is built (V105); one that is there and cannot be read is
-  found when it is opened (IO-47), and so is a remote one.
+  found when it is opened (IO-47), and so is a remote one. An EPT dataset
+  is empty when every page of its hierarchy was read, none lists a point, and
+  `points` is 0 or absent; when `points` says otherwise it is an error. A
+  `points` of 0 beside tiles with points is passed over with a warning, and the
+  count is not known (OQ-99).
 - **IO-45.** The headers of remote sources are read in parallel through the
   I/O scheduler, with the requests of IO-33, counted as metadata (IO-13):
   - Up to as many threads as the ceiling of IO-6 take the files in catalog
@@ -1972,6 +1978,11 @@ proxy; and URLs with their query string at the trace level of its logs
     0 (D72). A file without a CRS, an index or vertical bounds in the VPC costs
     nothing when the catalog is built: DM-39 compares the CRS that are known.
     The others cost their one when they are filled (IO-47).
+  - An EPT dataset costs three requests when its first tile serves:
+    `ept.json`, the root page and that tile; and one more for each page and
+    each tile tried before the tile that serves, 16 tiles at most (IO-38). They
+    are made one after the other. What they brought is not asked for again:
+    the run reads the dataset that the catalog opened.
 - **IO-46.** A `.vpc` file (virtual point cloud, a STAC item collection) is
   read as a catalog without opening the files it lists. It supplies bounds,
   point count, CRS and whether the file is indexed. STAC versions 1.x are
@@ -2004,8 +2015,8 @@ proxy; and URLs with their query string at the trace level of its logs
     HTTPS, redirected or not, before any file is asked for (D106): it would
     be requested with the credentials of the user. An `https` URL of S3
     needs no such rule, since it is requested without any.
-  - An `ept.json`, an `href` longer than 8,192 bytes and one that holds a
-    control character, those of the direction of text included, are refused.
+  - An `ept.json` (OQ-101), an `href` longer than 8,192 bytes and one that holds
+    a control character, those of the direction of text included, are refused.
   - The bounds are `proj:bbox`, of 4 or 6 numbers, checked as IO-44 says; the
     `bbox` of the feature, in WGS 84, is not used. The box of a feature that
     counts 0 points is not looked at.
@@ -2054,6 +2065,13 @@ proxy; and URLs with their query string at the trace level of its logs
     `write_vpc` drops for a file of GeoTIFF keys. A vertical part without a
     code contradicts nothing: PDAL writes an "unknown" one for a file that has
     none.
+
+  Everything is known of an EPT dataset when the catalog is built: the bounds
+  and the count of IO-42, the CRS of DM-35, and the point format, scale, offset,
+  schema and records of its probe tile (IO-38). A count that `ept.json` does not
+  give is not known (D95), nor is then that of the catalog. The catalog keeps
+  the dataset open, its probe tile in memory, and gives its warnings among its
+  own, also those that come as its tiles are read.
 
   A `.lax` file counts as an index when it is a regular file that starts as
   one does. A catalog gives at most 4 warnings of a kind over all its sources,
@@ -2987,7 +3005,8 @@ Options common to `run` and `plan`:
   - `sources`: one object per source, in catalog order, with `location`
     (without its query string, IO-4); `kind` (`las`, `laz`, `copc` or
     `ept`); `version` (`"1.4"`; absent for EPT); `point_format`;
-    `point_count`; `bounds` (`[xmin, ymin, zmin, xmax, ymax, zmax]`, as
+    `point_count` (null for an EPT dataset that does not give it, D95);
+    `bounds` (`[xmin, ymin, zmin, xmax, ymax, zmax]`, as
     declared); `scale` and `offset` (three numbers each); `crs`, with
     `wkt` (empty when none is known), `horizontal_epsg` and `vertical_epsg`
     (DM-36, DM-40; null when absent) and `linear_unit` (the name, as the
@@ -2996,9 +3015,9 @@ Options common to `run` and `plan`:
     `index` (`none`, `lax`, `copc` or `ept`); and `records`, one object per
     variable-length or extended record with its `user_id`, `record_id`,
     `description` and `length` (for EPT, those of the probe tile, IO-38);
-  - `catalog`: `sources`, the number of sources; `point_count`, their sum;
-    `bounds`, the union of their bounds; and `crs`, the CRS that DM-39
-    selects, in the form above.
+  - `catalog`: `sources`, the number of sources; `point_count`, their sum
+    (null when one is); `bounds`, the union of their bounds; and `crs`, the
+    CRS that DM-39 selects, in the form above.
 
   Every file is opened once, so that what is told of a source is told of one
   file, though another may take its place meanwhile.
@@ -3536,6 +3555,8 @@ they stay cheap:
 | OQ-90 | `lasr info a.las b.las mistyped.las`: a file given one by one that is missing or cannot be read. D104 was decided for a file of a directory or of a VPC. Options: (a) the same for a file that the command line names: the others are printed, this one is listed as unreadable, exit status 1; a long list of files made by a shell (`tiles/*.las`) then behaves as the directory does, and a mistyped name among several no longer stops the command; (b) it ends the command with nothing printed, as built: a mistake in the command line is seen at once, but `tiles/*.las` with one damaged file hides all the others. The implementer proposed (a), and the reviewer would choose it | P1-11, second half, when D104 is built |
 | OQ-92 | The most that is read of the records of a file. A header of a few hundred bytes can claim 4 GiB of variable-length records, an extended record of 2^64 bytes or 2^32 of them, and a chunk table 2^32 chunks in a few bytes; a server can claim any length for the object, and a sparse local file has one. The check against the length of the file then holds nothing: a review saw a header with a WKT of 2^40 bytes make the reader ask for them all, and stopped it at 1.5 GiB. A catalog reads up to 64 headers at once. Options, each with what real files need and what the limit protects: (a) header and variable-length records: 16 MiB from the start of the file, as first built, or 4 MiB: a few kilobytes in real files; 4 MiB hold 64 records of the greatest length, or 21,800 descriptors; an error beyond; (b) payloads of a CRS and of extra-bytes descriptors in extended records: 16 MiB together, or 1 MiB: a WKT takes a few kilobytes and is not parsed beyond 100,000 bytes (D75), and 1 MiB holds 5,461 descriptors, where one for each of the 65,535 bytes a record can have takes 12.6 MB; beyond, the record is left in the file with a warning, and the points are read; (c) extended records: 10,000 and an error beyond, or 1,000 and a warning: a handful in real files; protects from a list, and from requests, without end; (d) chunk table, 10,000,000 chunks: 500 billion points in chunks of 50,000; 160 MB decoded, which the catalog does not keep (IO-33); beyond, the table is not used, which reads a file of fixed chunks from its start and refuses one of variable chunks. The first proposal was wrong on its cost: bytes exist up to three times while a header is read, so that a hostile header of 16 MiB held 50 MB, one with an extended payload of 16 MiB too 100 MB, and 64 of them 6.4 GB, not 1 GiB; and the windows of 10,000 records far apart, 657 MB, and the entries of a table of 3.3 KB, 269 MB, were not counted at all. With the lower numbers, and what is kept of metadata moved and not copied (IO-11), a hostile header holds at most 11 MB, and 64 read at once were measured at 306 MB, 700 MB if all were at their greatest together. The alternative of no limit for local files would leave sparse ones. Recommendation: the lower numbers, 4 MiB, 1 MiB, 1,000 and 10,000,000. Answered on 2026-12-22 (D134): the lower numbers for (a) to (c); (d), not asked, stays as built | Answered |
 | OQ-93 | A bound of the metadata kept for the run (IO-11). It is kept without limit, and what is kept is what servers list and callers open: the pages of an EPT or a COPC hierarchy, as many as the hierarchy names, of 32 MiB each at most (D109; measured in the review: 32 pages of 16 MiB leave 546 MiB), and the first 64 KiB of each remote file of a catalog, 625 MiB for 10,000 files. Metadata on its way is not bounded either, since IO-14 never holds it back: as much as the limit of IO-6 times the maximum of the files asked for (measured in the review: 64 objects without end, of 16 MiB at most, held 1,050 MiB with `max_held_bytes` at 32 MiB). The options below bound what is kept, not what arrives. The 280 pages of the dataset of the remote benchmark hold 1.2 MB. Options: (a) at most 256 MiB, a setting, as for the read units of IO-12: beyond it, what was used longest ago is dropped, and fetched again if it is asked for again, so that no run fails and a run of many files costs requests; a page that a reader has parsed is not asked for again; (b) the same number, beyond which a run fails; (c) no bound, the memory being accounted for by P2a-4. Recommendation: (a) Answered on 2026-12-22 (D135): (a), with two refinements of the reviewer: a reader gives its raw bytes back once it has parsed them, and an object of more than a quarter of the limit is not kept | Answered |
+| OQ-99 | An `ept.json` whose `points` is 0 while its hierarchy lists tiles with points. IO-44 leaves a source of zero points out; for a VPC the owner chose to open the file before believing a count of 0 (D72). lasR does not read `points` at all, and reads such a dataset. Options: (a) as built in P1-9: the dataset is opened, `points` is passed over with a warning, and the count is not known (D95); a dataset is left out only when its whole hierarchy lists no point and `ept.json` counts none; (b) left out with a warning on the word of `ept.json`, which costs one request in place of three and may lose every point. Recommendation: (a), the rule of D72 | Open |
+| OQ-101 | An `ept.json` listed by a VPC. IO-46 refuses it. lasR takes it for a LAS file and fails when it reads the first chunk, or at the start without `proj:bbox`; PDAL 2.9 reads it, through `readers.stac` (all 3,002 points of the synthetic dataset; both run in the reference image). Options: (a) refused, as built: a run reads one EPT source, given alone (IO-37), as in lasR; (b) accepted when it is the only feature; (c) accepted among files, which would make a run read several datasets, each opened when the catalog is built, in the scale of the first source. No VPC that lists one was found. Recommendation: (a) for version 1 | Open |
 
 ## 15. References
 
@@ -4777,3 +4798,15 @@ took in S3, the maximum of a whole object, COPC and `lasr info`:
   location of IO-2 and not a URL: a name that holds `#` or `?` is refused.
 - IO-45: a cancel or a panic of the scheduler while headers are read ends the
   catalog with that error (`Error::ended_run`).
+
+The third part of P1-9 (2026-12-23) makes an EPT dataset the source of a run:
+
+- IO-43 says what an `ept.json` in a directory or beside other inputs is, each
+  run through lasR; IO-44 which dataset is empty (OQ-99); IO-45 what opening
+  one costs; IO-47 what the catalog keeps of it.
+- lasR and PDAL were run on a VPC that lists an `ept.json` (OQ-101): it stays
+  refused.
+- `lasr info` prints datasets (CL-4): a count that `ept.json` does not give is
+  `null`.
+- IO-37: a WKT in `ept.json` that is too long to be parsed is now told, as D75
+  says for every WKT.

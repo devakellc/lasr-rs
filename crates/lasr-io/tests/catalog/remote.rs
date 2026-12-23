@@ -140,7 +140,7 @@ fn headers_are_read_in_parallel() {
 /// Everything a catalog says, as text.
 fn everything(catalog: &Catalog) -> String {
     format!(
-        "{:#?}\n{:?}\n{}\n{:#?}",
+        "{:#?}\n{:?}\n{:?}\n{:#?}",
         catalog.sources(),
         catalog.bounds(),
         catalog.point_count(),
@@ -489,7 +489,7 @@ fn what_a_vpc_costs_in_requests() {
     let path = dir.write("a.vpc", collection(&features));
     let sources = sources(64);
     let catalog = Catalog::build(&[Location::Local(path)], &sources).unwrap();
-    assert_eq!(catalog.point_count(), 50 * n);
+    assert_eq!(catalog.point_count(), Some(50 * n));
     assert_eq!(requests(&sources), (0, 0));
     assert_eq!(sources.counts().total.connections, 0);
 }
@@ -697,7 +697,7 @@ fn an_s3_location_in_a_vpc_read_over_http_is_refused() {
 }
 
 /// Sources whose S3 endpoint is `server`, with keys in the environment.
-fn s3_sources(server: &TestServer) -> ByteSources {
+pub(super) fn s3_sources(server: &TestServer) -> ByteSources {
     let endpoint = server.url("");
     let env = Environment::from_pairs([
         ("AWS_ACCESS_KEY_ID", "ID"),
@@ -710,7 +710,7 @@ fn s3_sources(server: &TestServer) -> ByteSources {
 
 /// What was asked of `server` after its first `before` requests, sorted, and
 /// whether each request was signed.
-fn asked(server: &TestServer, before: usize) -> Vec<(String, bool)> {
+pub(super) fn asked(server: &TestServer, before: usize) -> Vec<(String, bool)> {
     let seen = server.seen();
     let signed =
         |s: &super::test_server::Seen| (s.path().into(), s.header("authorization").is_some());

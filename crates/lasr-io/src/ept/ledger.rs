@@ -73,12 +73,16 @@ impl Ledger {
         *self.outside.entry(key).or_default() |= misplaced;
     }
 
-    /// The warnings kept, in the order they came, then for each kind that
-    /// came more often how many more did, then those that count the tiles
-    /// with points outside their cubes, of the dataset at `location`.
-    pub(super) fn warnings(&self, location: &Location) -> Vec<Warning> {
-        let kept = self.warnings.kept().iter().cloned();
-        let mut warnings: Vec<_> = kept.chain(self.warnings.omitted()).collect();
+    /// The warnings kept, in the order they came.
+    pub(super) fn kept(&self) -> &[Warning] {
+        self.warnings.kept()
+    }
+
+    /// For each kind that came more often than it is kept how many more did,
+    /// then those that count the tiles with points outside their cubes, of
+    /// the dataset at `location`.
+    pub(super) fn totals(&self, location: &Location) -> Vec<Warning> {
+        let mut warnings: Vec<_> = self.warnings.omitted().collect();
         let misplaced = self.outside.values().filter(|&&m| m).count() as u64;
         let rounded = self.outside.len() as u64 - misplaced;
         for (tiles, kind) in [
@@ -192,9 +196,11 @@ mod tests {
                 });
             }
         }
+        let totals = ledger.totals(&Location::Local("ept.json".into()));
         let names: Vec<_> = ledger
-            .warnings(&Location::Local("ept.json".into()))
+            .kept()
             .iter()
+            .chain(&totals)
             .map(|w| w.kind.name())
             .collect();
         let differs = "TileCountDiffers";
@@ -210,11 +216,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            ledger
-                .warnings(&Location::Local("ept.json".into()))
-                .last()
-                .unwrap()
-                .kind,
+            totals.last().unwrap().kind,
             WarningKind::OmittedInCatalog {
                 kind: differs,
                 count: 6

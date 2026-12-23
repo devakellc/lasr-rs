@@ -30,16 +30,6 @@ const REFUSED: &[(&str, &str, &str)] = &[
         "bcts_1.laz",
     ),
     (
-        "lasr/ept-test-multi/ept.json",
-        "EPT sources come with the second half of P1-11",
-        "ept.json",
-    ),
-    (
-        "synthetic/pdrf6/ept/ept.json",
-        "EPT sources come with the second half of P1-11",
-        "ept.json",
-    ),
-    (
         "synthetic/defects/count_larger_than_file.las",
         "a header that counts more points than the file holds is an error (IO-24)",
         "the header counts 150 point records",
@@ -182,7 +172,10 @@ fn every_fixture_has_a_golden_file_or_a_reason() {
         {
             continue;
         }
-        if [".las", ".laz", ".vpc"].iter().any(|e| file.ends_with(e)) {
+        if [".las", ".laz", ".vpc", "/ept.json"]
+            .iter()
+            .any(|e| file.ends_with(e))
+        {
             sources.push(file.as_str());
         } else {
             faults.push(format!(
@@ -892,4 +885,29 @@ fn the_remote_files_of_a_vpc_are_read_once() {
         let made = std::mem::take(&mut *requests.lock().unwrap());
         assert_eq!(made, ["GET /a.las?sig=secret HTTP/1.1"], "{vpc}");
     }
+}
+
+/// The count of an EPT dataset that `ept.json` does not give is `null`, and in
+/// the text not known; a dataset has no version (CL-4).
+#[test]
+fn a_dataset_that_does_not_count_its_points_has_no_count() {
+    let scratch = Scratch::new();
+    let from = repository().join("tests/data/synthetic/pdrf6/ept");
+    for name in ["ept-hierarchy/0-0-0-0.json", "ept-data/0-0-0-0.laz"] {
+        let to = scratch.0.join(name);
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::copy(from.join(name), to).unwrap();
+    }
+    let info = fs::read_to_string(from.join("ept.json")).unwrap();
+    let without = info.replace("\"points\": 3002,", "");
+    assert_ne!(info, without);
+    fs::write(scratch.0.join("ept.json"), without).unwrap();
+    let json = lasr(&scratch.0, &["info", "--json", "ept.json"]);
+    let json = String::from_utf8(json.stdout).unwrap();
+    assert_eq!(json.matches("\"point_count\": null").count(), 2, "{json}");
+    assert!(!json.contains("\"version\""), "{json}");
+    let text = lasr(&scratch.0, &["info", "ept.json"]);
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert_eq!(text.matches("  points       not known\n").count(), 2);
+    assert!(!text.contains("version"), "{text}");
 }

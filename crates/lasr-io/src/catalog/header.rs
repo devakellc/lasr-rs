@@ -21,6 +21,7 @@ use lasr_core::grid::BoundingBox;
 use lasr_core::schema::Schema;
 
 use crate::copc::is_copc;
+use crate::ept::EptDataset;
 use crate::error::Error;
 use crate::las::{LasFile, PointFormat};
 use crate::location::Location;
@@ -37,6 +38,8 @@ pub enum SourceKind {
     Laz,
     /// A COPC file (IO-32).
     Copc,
+    /// An EPT dataset (IO-37).
+    Ept,
 }
 
 /// The spatial index of a source (IO-47).
@@ -49,6 +52,8 @@ pub enum SpatialIndex {
     Lax,
     /// The octree of a COPC file.
     Copc,
+    /// The octree of an EPT dataset.
+    Ept,
 }
 
 impl SourceKind {
@@ -58,6 +63,7 @@ impl SourceKind {
             Self::Las => "las",
             Self::Laz => "laz",
             Self::Copc => "copc",
+            Self::Ept => "ept",
         }
     }
 }
@@ -69,6 +75,7 @@ impl SpatialIndex {
             Self::None => "none",
             Self::Lax => "lax",
             Self::Copc => "copc",
+            Self::Ept => "ept",
         }
     }
 }
@@ -93,12 +100,14 @@ pub struct RecordHeader {
 #[derive(Clone, Debug)]
 pub struct SourceHeader {
     pub(super) kind: SourceKind,
-    pub(super) version: (u8, u8),
+    /// `None` for an EPT dataset.
+    pub(super) version: Option<(u8, u8)>,
     pub(super) point_format: PointFormat,
     /// Its records, when the catalog was asked for them.
     pub(super) records: Option<Vec<RecordHeader>>,
     pub(super) bounds: [f64; 6],
-    pub(super) point_count: u64,
+    /// `None` for an EPT dataset that does not say (D95).
+    pub(super) point_count: Option<u64>,
     pub(super) schema: Arc<Schema>,
     pub(super) crs: Option<Arc<Crs>>,
     pub(super) index: SpatialIndex,
@@ -111,21 +120,7 @@ impl SourceHeader {
     /// `records` are asked for, and a local file is looked at for its `.lax`.
     pub(super) fn of(file: &LasFile, records: bool) -> Result<Self, Error> {
         let crs = file.crs()?.map(Arc::new);
-        let records = if records {
-            let extended = file.extended_records()?;
-            let all = file.records().iter().chain(extended);
-            Some(
-                all.map(|r| RecordHeader {
-                    user_id: r.user().to_vec(),
-                    record_id: r.record_id,
-                    description: r.description().to_vec(),
-                    length: r.payload.len(),
-                })
-                .collect(),
-            )
-        } else {
-            None
-        };
+        let records = records.then(|| headers_of(file)).transpose()?;
         let kind = if is_copc(file) {
             SourceKind::Copc
         } else if file.is_compressed() {
@@ -140,16 +135,37 @@ impl SourceHeader {
         };
         Ok(Self {
             kind,
-            version: file.header().version(),
+            version: Some(file.header().version()),
             point_format: file.header().point_format(),
             records,
             bounds: file.header().bounds(),
-            point_count: file.point_count(),
+            point_count: Some(file.point_count()),
             schema: Arc::new(file.schema().clone()),
             crs,
             index,
             // After the CRS and the records, which list the extended ones.
             warnings: file.warnings(),
+        })
+    }
+
+    /// What the catalog keeps of an EPT dataset (IO-38, IO-42): the bounds and
+    /// the point count of its `ept.json`, a count of 0 being none, since a
+    /// tile with points was opened (OQ-99); the point format, the schema and
+    /// the `records` of its probe tile. Its warnings stay with the dataset,
+    /// which gives them.
+    pub(super) fn of_ept(dataset: &EptDataset, records: bool) -> Result<Self, Error> {
+        let (_, probe) = dataset.probe();
+        Ok(Self {
+            kind: SourceKind::Ept,
+            version: None,
+            point_format: probe.header().point_format(),
+            records: records.then(|| headers_of(probe)).transpose()?,
+            bounds: dataset.info().bounds(),
+            point_count: dataset.info().point_count().filter(|&n| n > 0),
+            schema: Arc::new(dataset.schema().clone()),
+            crs: dataset.crs().cloned().map(Arc::new),
+            index: SpatialIndex::Ept,
+            warnings: Vec::new(),
         })
     }
 
@@ -167,6 +183,20 @@ impl SourceHeader {
             reason: format!("its header declares an {e}"),
         })
     }
+}
+
+/// The headers of the records of a file, the extended ones last.
+fn headers_of(file: &LasFile) -> Result<Vec<RecordHeader>, Error> {
+    let extended = file.extended_records()?;
+    let all = file.records().iter().chain(extended);
+    Ok(all
+        .map(|r| RecordHeader {
+            user_id: r.user().to_vec(),
+            record_id: r.record_id,
+            description: r.description().to_vec(),
+            length: r.payload.len(),
+        })
+        .collect())
 }
 
 /// The headers of files, in the order of their locations, with the headers of

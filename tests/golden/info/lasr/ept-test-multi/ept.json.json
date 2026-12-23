@@ -1,0 +1,79 @@
+{
+  "catalog": {
+    "bounds": [
+      273357.1447,
+      5274357.144,
+      788.99325,
+      273642.8565,
+      5274642.848,
+      829.75825
+    ],
+    "crs": {
+      "horizontal_epsg": 2949,
+      "linear_unit": {
+        "factor": 1.0,
+        "name": "metre"
+      },
+      "vertical_epsg": null,
+      "wkt": "PROJCS[\"NAD83(CSRS) / MTM zone 7\",GEOGCS[\"NAD83(CSRS)\",DATUM[\"NAD83_Canadian_Spatial_Reference_System\",SPHEROID[\"GRS 1980\",6378137,298.257222101,AUTHORITY[\"EPSG\",\"7019\"]],TOWGS84[0,0,0,0,0,0,0],AUTHORITY[\"EPSG\",\"6140\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4617\"]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"latitude_of_origin\",0],PARAMETER[\"central_meridian\",-70.5],PARAMETER[\"scale_factor\",0.9999],PARAMETER[\"false_easting\",304800],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"E(X)\",EAST],AXIS[\"N(Y)\",NORTH],AUTHORITY[\"EPSG\",\"2949\"]]"
+    },
+    "point_count": 73403,
+    "sources": 1
+  },
+  "sources": [
+    {
+      "bounds": [
+        273357.1447,
+        5274357.144,
+        788.99325,
+        273642.8565,
+        5274642.848,
+        829.75825
+      ],
+      "crs": {
+        "horizontal_epsg": 2949,
+        "linear_unit": {
+          "factor": 1.0,
+          "name": "metre"
+        },
+        "vertical_epsg": null,
+        "wkt": "PROJCS[\"NAD83(CSRS) / MTM zone 7\",GEOGCS[\"NAD83(CSRS)\",DATUM[\"NAD83_Canadian_Spatial_Reference_System\",SPHEROID[\"GRS 1980\",6378137,298.257222101,AUTHORITY[\"EPSG\",\"7019\"]],TOWGS84[0,0,0,0,0,0,0],AUTHORITY[\"EPSG\",\"6140\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4617\"]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"latitude_of_origin\",0],PARAMETER[\"central_meridian\",-70.5],PARAMETER[\"scale_factor\",0.9999],PARAMETER[\"false_easting\",304800],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"E(X)\",EAST],AXIS[\"N(Y)\",NORTH],AUTHORITY[\"EPSG\",\"2949\"]]"
+      },
+      "index": "ept",
+      "kind": "ept",
+      "location": "lasr/ept-test-multi/ept.json",
+      "offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "point_count": 73403,
+      "point_format": 7,
+      "records": [
+        {
+          "description": "OGC Transformation Record",
+          "length": 641,
+          "record_id": 2112,
+          "user_id": "LASF_Projection"
+        },
+        {
+          "description": "OGR variant of OpenGIS WKT SRS",
+          "length": 641,
+          "record_id": 2112,
+          "user_id": "liblas"
+        },
+        {
+          "description": "http://laszip.org",
+          "length": 46,
+          "record_id": 22204,
+          "user_id": "laszip encoded"
+        }
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ]
+    }
+  ]
+}
