@@ -23,11 +23,11 @@
 //! What a dataset holds: the pages read, 32 bytes a node, and for a remote
 //! dataset their text too, which the I/O scheduler keeps for the run (IO-11),
 //! some 20 bytes a node, both when the pages hold many nodes: a remote page of
-//! one node takes some 800 bytes and its URL (IO-39); the bytes of the probe tile; the list of the units
-//! left out, bounded, and the key of each. While the hierarchy is read and listed, up to four times that:
-//! 122 MB at the peak for a local dataset of 1,049,089 nodes, of which 32 MB
-//! stay. What a read holds is
-//! said by [`EptTiles`] and [`EptTile`]. A file of a dataset longer than
+//! one node takes some 800 bytes, and more with a long query string (IO-39);
+//! the bytes of the probe tile; the list of the units left out, bounded, and
+//! the key of each. While the hierarchy is read and listed, up to four times
+//! that: 122 MB at the peak for a local dataset of 1,049,089 nodes, of which
+//! 32 MB stay. What a read holds is said by [`EptTiles`] and [`EptTile`]. A file of a dataset longer than
 //! [`MAX_INFO`], [`MAX_PAGE`] or, for a tile, the setting
 //! [`HttpSettings::max_tile_bytes`](crate::HttpSettings) is not read, local or
 //! remote (D109).

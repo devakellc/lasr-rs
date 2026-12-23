@@ -2971,13 +2971,13 @@ pub trait StreamingStage: Stage {
   (IO-17, D145), for that of an EPT dataset whose tiles do not hold the points
   of their nodes (IO-40, D132), since chunks done before may be short, and for
   that of an EPT dataset whose hierarchy is too large (IO-39, D159), which
-  cannot be read whole whatever comes next. A COPC file that is too large (D87)
-  is an error of that file: its hierarchy is read whole before any of its
-  points, so that no chunk was made from it, and each query finds the same. A
-  point of a COPC file outside the cube of its node, when a query left nodes out
-  (IO-34), ends the run as that of an EPT dataset does (D161); until P1-7d is
-  built, `Error::concerns_run` is false for it.
-  `Error::concerns_run` is true for all of them.
+  cannot be read whole whatever comes next. `Error::concerns_run` is true for
+  all of them. A COPC file that is too large (D87) is an error of that file: its
+  hierarchy is read whole before any of its points, so that no chunk was made
+  from it, and each query finds the same. A point of a COPC file outside the
+  cube of its node, when a query left nodes out (IO-34), ends the run as that of
+  an EPT dataset does (D161); until P1-7d is built, `Error::concerns_run` is
+  false for it.
 - **EN-45.** An interrupt signal cancels the run the same way as an error.
 - **EN-46.** When a chunk has no point left after a stage, the remaining
   stages are skipped for that chunk, as in lasR; `summarise` with metrics
