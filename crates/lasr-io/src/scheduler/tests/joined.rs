@@ -97,9 +97,10 @@ fn catalog(sources: &ByteSources, location: &Location) -> String {
 }
 
 /// Files, whole and cut short, that a catalog reads while their first bytes
-/// are on their way for a source that goes meanwhile, or when they are kept: it says
-/// the same as of a file that nobody asked for before (IO-44). The file that
-/// is longer than what is asked for first can be served from what is kept.
+/// are on their way for a source that goes meanwhile, or when they are kept:
+/// it says the same as of a file that nobody asked for before (IO-44). The
+/// file that is longer than what is asked for first can be served from what is
+/// kept.
 #[test]
 fn a_catalog_says_the_same_of_a_file_whose_header_it_joined() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/");

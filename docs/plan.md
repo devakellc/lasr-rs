@@ -847,10 +847,12 @@ What P1-5 part 2 leaves to the packages that build on it:
   simulation, and is not built.
 - P2b-4, on the same hosts: how long requests of metadata that nobody waits for
   any more stay in flight, and whether a read waits for their places (D169). A
-  server that never answers holds one for 30 to 80 s with the defaults. If real
+  server that never answers holds one for 30 to 80 s with the defaults. How many
+  places they hold belongs to that look: each reader that comes and goes while a
+  server is silent leaves one more, up to the whole limit (IO-11). If real
   servers show that this matters, the owner is asked again, with option (c) of
-  OQ-120: such a request is closed when it has not ended after some seconds,
-  for which the client needs a way to end one request.
+  OQ-120: such a request is closed when it has not ended after some seconds, for
+  which the client needs a way to end one request.
 - P2b-4 too: one limit serves every host. A host at 16 KiB/s with 20 tiles
   beside a fast one with 2,000 had 15 bodies cut, with every rule tried, and
   no read failed (simulated). Whether that asks for a limit per host is for

@@ -704,6 +704,8 @@ fn forget_pages(
     if !policy.location.is_remote() || matches!(error, Error::EptTooLarge { .. }) {
         return Ok(());
     }
+    // Before what is kept is forgotten: a page that arrived in between would
+    // be kept after all. No test holds this order.
     drop(reads);
     for &key in wanted {
         let page = policy.locate(EptUnit::Page, key)?;

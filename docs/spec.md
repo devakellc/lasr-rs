@@ -1159,11 +1159,14 @@ of tiles, 487 of the 1,592 tiles having more than one request
   something that the server sent before it was well again. What comes to the old
   request goes to nobody: it takes the place of nothing kept, and teaches no
   source a length. The price is one more request where a reader comes back
-  before the old one has ended, and a place under the limit for each of the two
-  until then. A request that has a reader left is joined as any other. No reader
-  gets an error because others went. Dropping is no failure, and the limit does not follow from it (IO-6).
-  Point data whose batch was dropped is not sent either: its requests are
-  dropped as their turn comes.
+  before the old one has ended, and a place under the limit for each such
+  request until it ends, at most the whole limit: readers that come and go while
+  a server is silent leave one each, and once these fill the limit, a read of
+  anything else waits until one of them ends or its time runs out. A request
+  that has a reader left is joined as any other. No reader gets an error because
+  others went. Dropping is no failure, and the limit does not follow from it
+  (IO-6). Point data whose batch was dropped is not sent either: its requests
+  are dropped as their turn comes.
 
   Point data is never kept but by the cache of read units (IO-12).
 - **IO-12.** A read unit that several chunks need is fetched once: its bytes
