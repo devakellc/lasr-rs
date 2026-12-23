@@ -86,7 +86,9 @@ impl LocalFile {
     ///
     /// A file that cannot be opened, and what is no regular file, which is
     /// asked before it is opened: opening a named pipe would wait for ever, and
-    /// a socket gives an error that does not say what it is.
+    /// a socket gives an error that does not say what it is. A path that is
+    /// made a named pipe between that check and the opening still waits for
+    /// ever.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
         let path = path.as_ref().to_path_buf();
         let error = |error| Error::File {
@@ -194,7 +196,7 @@ impl ByteSource for LocalFile {
                 io::ErrorKind::UnexpectedEof,
                 format!(
                     "the file changed while it was read: it was {} bytes long and now ends at \
-                     byte {}",
+                     or before byte {}",
                     self.length,
                     start + filled as u64
                 ),

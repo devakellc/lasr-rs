@@ -157,6 +157,25 @@ fn a_file_that_may_not_be_opened_does_not_end_the_run() {
     }
 }
 
+/// A loop of symbolic links does not say whether the data is there: it is of the
+/// run (IO-17, D162), and a link to nothing is an absent file.
+#[cfg(unix)]
+#[test]
+fn a_loop_of_symbolic_links_ends_the_run() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("lasr-io-links");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, to, of_the_run) in [
+        ("loop.las", "loop.las", true),
+        ("gone.las", "no.las", false),
+    ] {
+        std::os::unix::fs::symlink(to, dir.join(name)).unwrap();
+        let error = LocalFile::open(dir.join(name)).unwrap_err();
+        assert_eq!(error.concerns_run(), of_the_run, "{error}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A file that is cut while it is read gives an error of the run and no short
 /// bytes: it is there, and is not the file that was opened (IO-1, D162).
 #[test]
@@ -166,17 +185,18 @@ fn a_file_that_shrinks_ends_the_run() {
     let writer = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
     writer.set_len(400).unwrap();
     assert_eq!(file.read(100..400).unwrap(), &bytes[100..400]);
-    for read in [
-        file.read(300..500),
-        file.read(600..700),
-        file.read_all(MOST),
+    // Where the read stopped is the end only when it began before it.
+    for (read, end) in [
+        (file.read(300..500), 400),
+        (file.read(600..700), 600),
+        (file.read_all(MOST), 400),
     ] {
         let error = read.unwrap_err();
         assert!(error.concerns_run(), "{error}");
-        assert!(
-            error.to_string().contains("changed while it was read"),
-            "{error}"
-        );
+        let text = error.to_string();
+        assert!(text.contains("changed while it was read"), "{text}");
+        let place = format!("now ends at or before byte {end}");
+        assert!(text.contains(&place), "{text}");
     }
     assert!(file.read(1000..1100).unwrap().is_empty());
 }

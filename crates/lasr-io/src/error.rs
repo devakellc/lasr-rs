@@ -937,6 +937,9 @@ mod tests {
         assert_eq!(both(|| K::StaleNetworkFileHandle.into()), of_the_run);
         assert_eq!(both(|| K::UnexpectedEof.into()), of_the_run);
         assert_eq!(both(|| K::ResourceBusy.into()), of_the_run);
+        assert_eq!(both(|| K::NotConnected.into()), of_the_run);
+        assert_eq!(both(|| K::HostUnreachable.into()), of_the_run);
+        assert_eq!(both(|| K::NetworkDown.into()), of_the_run);
         assert_eq!(both(|| K::Interrupted.into()), of_the_run);
         assert_eq!(both(|| K::Other.into()), of_the_run);
         assert_eq!(both(|| io::Error::other("x")), of_the_run);
