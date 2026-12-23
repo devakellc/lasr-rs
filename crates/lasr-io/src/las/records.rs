@@ -13,6 +13,12 @@
 //! of the file is an error, as in LASlib. EVLRs are read from a source whose
 //! length is not known as well: only the header of each record, and the
 //! payloads read, must be in the file.
+//!
+//! What a header says of lengths and counts is a claim, and so is the length
+//! that a server gives to an object: no read of records asks for more than
+//! [`MAX_VLR_BYTES`] or [`MAX_EVLR_BYTES`], nor lists more than
+//! [`MAX_EVLRS`], whatever they claim (EN-42, D134). A local file has the
+//! same limits, since a sparse one claims as cheaply.
 
 use std::ops::Range;
 
@@ -37,14 +43,49 @@ pub(crate) const EXTRA_BYTES: u16 = 4;
 /// are listed: the headers that lie in that window cost one request.
 const EVLR_WINDOW: u64 = 64 << 10;
 
+/// The most bytes from the start of a file that are read for its header and
+/// its variable-length records: 64 records of the greatest length (D134).
+pub const MAX_VLR_BYTES: u64 = 4 << 20;
+/// The most bytes of extended records that are read when they are listed, all
+/// those of a CRS or of extra-bytes descriptors together: ten times the
+/// longest WKT that is parsed, or 5,461 descriptors (D134).
+pub const MAX_EVLR_BYTES: u64 = 1 << 20;
+/// The most extended records that are listed, and so the most windows of
+/// 64 KiB that are read for their headers when they lie far apart, one held
+/// at a time (D134).
+pub const MAX_EVLRS: u32 = 1_000;
+
 /// Whether the payload of an extended record is read when it is listed:
 /// the records of a CRS and the extra-bytes descriptors.
 fn read_eagerly(user: &[u8], record_id: u16) -> bool {
     user == LASF_PROJECTION.as_bytes() || (user == LASF_SPEC.as_bytes() && record_id == EXTRA_BYTES)
 }
 
+/// Where the VLRs that the header declares end, or as many as fit before
+/// `offset_to_point_data`, as [`parse_vlrs`] reads them; `None` when `bytes`,
+/// the first bytes of the file, do not reach that far. What lies between them
+/// and the points is not needed.
+pub(crate) fn vlrs_end(
+    bytes: &[u8],
+    header_size: u16,
+    offset_to_point_data: u32,
+    declared: u32,
+) -> Option<usize> {
+    let end = offset_to_point_data as usize;
+    let mut at = usize::from(header_size);
+    for _ in 0..declared {
+        if end - at < VLR_HEADER {
+            break;
+        }
+        let head = bytes.get(at..at + VLR_HEADER)?;
+        at = end.min(at + VLR_HEADER + usize::from(Le(head).u16(20)));
+    }
+    (at <= bytes.len()).then_some(at)
+}
+
 /// Reads the VLRs that `bytes`, the first bytes of the file, hold from
-/// `header_size` to `offset_to_point_data`, which `bytes` must reach.
+/// `header_size` to `offset_to_point_data`, which `bytes` must reach, or
+/// where [`vlrs_end`] says.
 pub(crate) fn parse_vlrs(
     bytes: &[u8],
     header_size: u16,
@@ -113,18 +154,29 @@ pub(crate) fn geokeys_warning(record: &Record) -> Option<WarningKind> {
 /// and the payloads that [`read_eagerly`] names. The length of the file is
 /// the source's when it is known; else a record is found when its header is
 /// there. Headers are read 64 KiB at a time, and a window may be short at
-/// the end of the file.
+/// the end of the file. A payload that would take those read beyond
+/// [`MAX_EVLR_BYTES`] is left in the file, with a warning: a file whose points
+/// are good is not lost for it, nor for more records than [`MAX_EVLRS`]: those
+/// beyond are not looked at, with a warning.
 pub(crate) fn read_evlrs(
     source: &dyn ByteSource,
     start: u64,
     count: u32,
     invalid: &dyn Fn(Option<u64>, String) -> Error,
+    warnings: &mut Collector,
 ) -> Result<Vec<Record>, Error> {
+    let mut left = MAX_EVLR_BYTES;
     let mut window: (u64, Vec<u8>) = (0, Vec::new());
     let ends = |window: &(u64, Vec<u8>)| window.0 + window.1.len() as u64;
     let mut records = Vec::new();
     let mut at = start;
-    for index in 0..count {
+    if count > MAX_EVLRS {
+        warnings.push(WarningKind::RecordsNotListed {
+            declared: count,
+            listed: MAX_EVLRS,
+        });
+    }
+    for index in 0..count.min(MAX_EVLRS) {
         let beyond = |length: u64| {
             invalid(
                 Some(at),
@@ -181,7 +233,14 @@ pub(crate) fn read_evlrs(
                 length: payload_length,
             },
         };
-        if read_eagerly(record.user(), record_id) {
+        let wanted = read_eagerly(record.user(), record_id);
+        if wanted && payload_length > left {
+            warnings.push(WarningKind::RecordNotRead {
+                index,
+                length: payload_length,
+            });
+        } else if wanted {
+            left -= payload_length;
             let bytes = if payload_end <= ends(&window) {
                 let from = (header_end - window.0) as usize;
                 window.1[from..from + payload_length as usize].to_vec()

@@ -131,6 +131,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D71 | Bounds that are none | A source with points whose bounds are inside out or not finite, in the header of a file or in the `proj:bbox` of a VPC, stops the run with an error that names it, before any point is read (IO-44, V104). A feature that counts no point is not checked. The owner was told that lasR reads 0 points from such a file with a warning, or all of them with an area of 0, and leaves such a feature out silently (110 of 234 points). Answers OQ-51 with option (a) | User, 2026-12-22 |
 | D72 | A VPC feature that counts 0 points | Its file is opened when the catalog is built, and the feature is left out, with the warning of IO-44, only when the header counts 0 too. The owner was told that lasR keeps such a feature and reads the points its file has, that the count may be stale, and that PDAL writes an empty file with a box of zeros, which would stretch the catalog to the origin. Answers OQ-52 with option (c) | User, 2026-12-22 |
 | D73 | One file reached twice | The run is refused with an error that gives both names, whatever they are: a directory and a file in it, a relative and an absolute path, a link (IO-43, V106). The owner was told that lasR reads the file twice, every point counting double, and that two spellings of one file gave 452 points for a file of 113. The author recommended to read twice with a warning, the reviewer to refuse, since double points corrupt counts and densities and are hardly ever wanted | User, 2026-12-22 |
+| D74 | Bytes of remote headers | Dropped once the catalog has what it needs of a file, at one more request when the points of the file are read (IO-11); in phase 2a the planner hands the parsed header to the reader of the points, which removes that request. The owner was told that, kept for the run, the first 64 KiB of 10,000 remote files would hold 655 MB, and that 30,000 files that sent 1.97 GB grew the process by about 194 MB as built. Answers OQ-72 with options (a), then (c) | User, 2026-12-22 |
 | D75 | A WKT longer than GDAL reads | A WKT of more than 100,000 bytes is kept as text and not parsed, with a warning: the CRS has its text and no code, kind or unit, as one that cannot be parsed (DM-36), and a writer gets the text back (IO-26). The rule holds for every WKT that is read: a record of a LAS file, the `srs` of an EPT dataset, a VPC. A hostile WKT costs the parser about 62 times its text, and in an extended record it has no limit of length: 1 GB of WKT would ask for about 60 GB. The alternatives were to refuse the file and to leave it as it was. The owner first set 65,535 bytes, what an ordinary record can hold. The work then showed that GDAL, and so lasR, reads the codes of a WKT of up to 100,000 bytes and keeps a longer one as text; the owner took that limit the same day, so that the codes are those of lasR at every length. A hostile WKT then costs about 6 MB instead of 4, and no real WKT, which takes a few kilobytes, is known between the two sizes. Answers OQ-56 with option (b) | User, 2026-12-22 |
 | D83 | How much of a COPC hierarchy is checked | Every page, always, as lasR: the first read of a file loads and checks the whole hierarchy, once, kept for the run (IO-33, IO-34, EN-14). The owner was told that lasr-rs as first built read only the pages a query needs and could not see a node that the hierarchy leaves out: a rectangle that holds 332 points returned 282 with no error and no warning, and 148 of 149 such defects went unseen; that lasR returns all 332, because it reads the whole hierarchy, compares its total with the header's count, and reads the file whole on a mismatch; that this takes microseconds to half a second for a local file (1 million nodes) and, for a remote file, the whole hierarchy once a run at 32 bytes a node, about 1.6 MB for 50,000 nodes and 160 MB for 5 million, also for a small query; and that a limit can be added later if remote files with millions of nodes come up. The other options were every page for local files only, and only the pages a query needs. Answers OQ-60 | User, 2026-12-22 |
 | D84 | A damaged COPC hierarchy | On a local file a warning, and the file is read as plain LAZ, as lasR does; on a remote file an error that names the damage, so that nobody downloads a whole file unasked. Built with the planner (P2a-3); the reader reports the damage as an error of its own kind (IO-34, V115). The owner was told that lasR warns, drops the hierarchy and reads the file whole, which gives the right points, and that a bad LAX index is ignored with a warning. Answers OQ-59 with option (c) | User, 2026-12-22 |
@@ -151,6 +152,9 @@ a default that a later step must confirm with evidence; the step is named.
 | D102 | Stream of the text of `lasr info` and `lasr version` | Standard output, so that `lasr info x \| less` works; the first sentence of CL-2, by which only JSON went there, is reworded. Answers OQ-70 with option (a) | User, 2026-12-22 |
 | D103 | A file whose header counts extended records that it does not hold | An error of `lasr info`, exit status 1, with nothing printed of the file. The owner was told of the alternative, to print what could be listed with a warning, from which a script could not tell that the list is short. Answers OQ-71 with option (a) | User, 2026-12-22 |
 | D104 | One file of several that `lasr info` cannot read | The readable sources are printed, every unreadable one is named on standard error, and the exit status is 1; with `--json` the object also lists what could not be read, so that a script that ignores the status still sees it (CL-4). The owner was told that a run fails on the first bad file, as `info` did when built, that one bad file then hides the report on thousands of good ones, and that this needs the catalog to go on past a failure: it is built in the second half of P1-11 | User, 2026-12-22 |
+| D105 | Base of the hrefs of a redirected VPC | The URL the user gave, not the one that answered (IO-41), so that a signed or mirrored address never becomes the base of other files; when a file of a redirected VPC is not found, the error says that the VPC was redirected. The owner was told that a host that redirects every request works, that one that redirects the VPC alone to a mirror fails with a clear error, and that by the rule of the web the mirror would be asked with a signature made for the VPC alone, or with none. Answers OQ-73 with option (a) | User, 2026-12-22 |
+| D106 | S3 locations in a VPC | An `s3://` href is followed only when the VPC is a file of this machine or was itself read from S3; in one read over HTTP or HTTPS it is refused, with a message that says to download the VPC first (IO-46). The owner was told that such a file would be requested with the user's own credentials from a bucket chosen by whoever wrote the VPC, and that the secret key is never sent but the owner of the bucket could learn which access key and account asked. The other options were to follow it always, or only when an option asks for it. Answers OQ-74 | User, 2026-12-22 |
+| D107 | Names in a VPC read over HTTP | An `href` is an address in which the characters that no address can hold, and `#`, are encoded (IO-46). The owner was told that `%20` still means a space and `?` starts a query string, so that signed addresses of tiles work, and that a name that holds `?`, or something like `%20` literally, is misread and normally ends as not found. The review confirmed that lasR writes names as they are and reads its own VPC back, and that PDAL 2.9, given `tile#1.las`, asked for `/tile` and returned the 50 points of that other file; PDAL's `wrench` was read and not run. The other options were to encode everything, and to take the address exactly as written. Answers OQ-54 for a VPC read over HTTP with option (c) | User, 2026-12-22 |
 | D108 | Limit of the search for the probe tile | It stops after 16 tiles in a row that cannot be read, and opening the dataset fails with their cause (IO-38, V139). The owner was told that with 3,000 tiles and none readable opening sent 3,002 requests before its error, which on a large dataset behind an expired signature could take hours; that a dataset with a few missing tiles still opens; that lasR tries every tile; and that the number 16 was the coordinator's proposal, the reviewer having asked for some limit. The other options were to end the search at once on 401 or 403, which fails on buckets that answer 403 for a missing object, and no limit | User, 2026-12-22 |
 | D109 | The longest file of each kind that is read whole | `ept.json` 16 MiB, where real ones hold 1 to 3 KB; a page of an EPT hierarchy 32 MiB, about 1.5 million tiles; an EPT tile 64 MiB, a setting, where the largest of 77 seen holds 0.4 MB; a remote `.vpc` 512 MiB, a setting, about 190,000 tiles like those of `bcts`; a local `.vpc` 2 GiB (IO-15, V138). The owner was told that lasR has no maximum; that a server that sends without end filled the memory of the machine in two reviews; that up to 64 tiles can arrive at once; that parsing a VPC of very small entries takes 4.7 times the size of the file in memory; that a file over the limit gives an error that names the limit; and that very large remote catalogs then need the setting raised. This is the set of the reviewer; the author's, 512 MiB for a tile, 128 MiB for a page, 1 GiB and 4 GiB for a remote and a local `.vpc`, was the other. Answers OQ-89 with an option of its own | User, 2026-12-22 |
 | D110 | Start of phase 2a | Work packages P2a-1 (the pipeline model and its JSON) and P2a-2 (conditions, reader flags and metrics) start before phase 1 has exited, because they need nothing that phase 1 still has open; the rest of phase 2a waits for the exit of phase 1 (plan, section 6). The lasR pin stays at `v0.23`, `c16f7aa9`: checked for this phase start, upstream has three commits past it, `8a9e03a3`, `c2440bfa` ("Fix #381") and `8ae28eb2`, which touch only `src/LASRstages/callback.cpp`, `callback.h` and tests, the stage of R and Python code that lasr-rs does not have | User, 2026-12-22 |
@@ -172,6 +176,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D131 | The margin around the cubes of EPT nodes | A full step (IO-40), which amends D92: half a step of the scale of the dataset for the rounding of its writer, and half a step of the scale the points are read into for that of the reader. The owner was told that without the second half up to 284 of 3,000 test queries lost points in silence when a dataset is read into the scale of another source; that in its own scale it matters only when the offsets of the tiles do not fit together, which was not seen in a real dataset; and that the cost is higher than said for D92, 0.7 to 8.7 % more tiles for queries built to hit the edges of tiles, and about 0.03 % for ordinary ones | User, 2026-12-22 |
 | D132 | Points of an EPT tile outside its cube | The rule of D86: a query of a region that left nodes out is an error, a read that left nothing out gives a warning (IO-40). The owner was told that with two tiles swapped, or wrong bounds, a query of a region misses points in silence (0 of 10 found in the tests of the review), as in lasR and PDAL; that the check costs no request and almost no time; and that it sees only the tiles that were read | User, 2026-12-22 |
 | D133 | How much of an EPT hierarchy is checked | All of it when the dataset is local, before the first query; of a remote one the pages that a query needs, its total being compared when all were read anyway (IO-39). The owner was told that comparing the total with the count of `ept.json` shows a tile that the hierarchy leaves out, but only once every page was read; that each page of a remote dataset is a request, 282 (1.2 MB) for a dataset of 2 billion points where a small query needs 9; that one unreadable page would then fail a query elsewhere; that lasR and PDAL never notice; and that a small query of a remote dataset can still miss such a tile in silence | User, 2026-12-22 |
+| D134 | Limits on the records of a file | The header with its variable-length records, the first 4 MiB of the file, beyond which the file is refused; the CRS and extra-bytes descriptors in extended records, 1 MiB together, beyond which they are skipped with a warning and the points are still read; at most 1,000 extended records, the rest not listed, with a warning (IO-33). The owner was told that a hostile file or server can use the sizes a header announces to fill memory, that up to 64 headers are read at once, that the reviewer measured about three times these sizes in memory for each file, and that 64 hostile headers should stay near 1 GB with these numbers and take about 6 GB with the wider ones first built, 16 MiB, 16 MiB and 10,000. Measured since, as built: 11 MB for one hostile header and 306 MB for 64 read at once, 700 MB if all 64 were at their greatest at the same moment. Answers OQ-92; its limit of a chunk table, 10,000,000 chunks, was not put to the owner and stands as built | User, 2026-12-22 |
 | D135 | The metadata kept for a run | At most 256 MiB, a setting (IO-11). Beyond it what was used longest ago is dropped, and fetched again if it is needed, so that a run never fails for it; a reader gives its raw bytes back once it has parsed them, as the catalog does (`forget_metadata`); an object of more than a quarter of the limit is used and not kept. Built with P2a-4, which owns what a run keeps in memory. The owner was told that nothing limits it today, that a server with many large index pages could fill the memory, and that the limit covers only what is kept: bytes arriving at the same moment can still reach about 2 GiB with a hostile server. The other options were no limit for now, and an error when the limit is passed. Answers OQ-93 with option (a) and two refinements of the reviewer | User, 2026-12-22 |
 | D137 | GPS times of two encodings in one written file | A file that keeps `gpstime` holds times of one encoding, GPS week time or adjusted standard GPS time: when its sources have both, it is refused before a point is read, with an error that names two of the files, one of each (IO-27). The critique of an outside reviewer had shown the mix. The owner was told that LAS files store GPS time as seconds within a week or as seconds since a fixed date, marked by one bit for the whole file; that lasR writes the mix without a word (V97), so that this is stricter; that the way out is one output file per source, or removing the GPS time attribute first; and that a folder with a single odd tile cannot be merged until the user decides what to do with it. The other options were a warning with the file written as in lasR, and a warning with the GPS time dropped | User, 2026-12-22 |
 | D139 | Sources whose GPS times are all 0 | They count as their header says, so that such a file beside sources of the other encoding is refused as any other is (D137, IO-27). The owner was told that many files have a field for the time that holds only zeros, that such a file is refused beside tiles of the other kind because only reading all its points would show it, and that the user removes the attribute or writes one file per source. The other options were to refuse only when a real time turns up, possibly after hours, and to read those files once in advance. Answers OQ-96 with option (a) | User, 2026-12-23 |
@@ -902,20 +907,21 @@ of tiles, 487 of the 1,592 tiles having more than one request
   the answer, up to the end of the object. The gap and the size are
   settings.
 - **IO-11.** Small metadata (headers, COPC hierarchy pages, `ept.json`, EPT
-  hierarchy files) is cached in memory for the run. A reader says which
-  reads are metadata; what they read is kept, so that a
-  read of bytes inside what was kept makes no request, and a read of the
-  same bytes as a request on its way waits for that request; a read of a whole
-  object waits for one that takes as many bytes at most (IO-15), and has a
-  request of its own beside one that takes another number. A whole object is
-  kept once, and nothing beside it. A read of N bytes holds 2 N at its peak,
-  what is kept and the copy of the reader, one more for each other reader that
-  waits, and leaves N (measured: 128 and 64 MiB for 64). What is kept is at
-  most 256 MiB, a setting (D135): beyond it, what was used longest ago is
-  dropped, and fetched again if it is asked for again, so that no run fails for
-  it. An object of more than a quarter of the limit is used and not kept. A
-  reader gives its raw bytes back once it has parsed them, and asks for nothing
-  twice that it gave back. P2a-4 builds this and counts it in what EN-23
+  hierarchy files) is cached in memory for the run. A reader says which reads
+  are metadata; what they read is kept, so that a read of bytes inside what was
+  kept makes no request, and a read of the same bytes as a request on its way
+  waits for that request; a read of a whole object waits for one that takes as
+  many bytes at most (IO-15), and has a request of its own beside one that
+  takes another number. A whole object is kept once, and nothing beside it. A
+  read of N bytes holds 2 N at its peak, what is kept and the copy of the
+  reader, one more for each other reader that waits, and leaves N (measured:
+  128 and 64 MiB for 64). What is kept is at most 256 MiB, a setting (D135):
+  beyond it, what was used longest ago is dropped, and fetched again if it is
+  asked for again, so that no run fails for it. An object of more than a
+  quarter of the limit is used and not kept. A reader gives its raw bytes back
+  once it has parsed them, and asks for nothing twice that it gave back: the
+  catalog does already, read by read, since the first 64 KiB of 10,000 files
+  would hold 655 MB (D74). P2a-4 builds the rest and counts it in what EN-23
   reserves; until then what is kept has no limit, and is as many pages as a
   server lists. The limit is one of what is kept, not of what arrives (IO-14).
   Point data is never kept but by the cache of read units (IO-12).
@@ -1663,22 +1669,59 @@ proxy; and URLs with their query string at the trace level of its logs
   LAZ file like any other: it reads whole, and has no nodes and no depths
   (V117).
 - **IO-33.** Opening a remote LAS, LAZ or COPC file reads its first 64 KiB (a
-  setting). One more request is allowed when the header says the records extend
-  further. Extended records, the LAZ chunk table and COPC hierarchy pages are
-  fetched when a read needs them, never when the catalog is built, unless the
-  WKT record may be an extended record: the file has extended records and no
-  variable-length record holds a WKT that gives the CRS (DM-35), so that only
-  the extended records can say. They are also listed when the file is opened
-  when the extra-bytes descriptors can come only from an extended record: the
-  records have extra bytes, no variable-length record holds a whole descriptor,
-  and the file has extended records (DM-3, D38). Listing them reads their
-  headers, with one request for those that lie within 64 KiB of each other, a
-  window short at the end of the file being enough when the length of the
-  object is not known, and the payloads of those that hold a CRS or extra-bytes
-  descriptors (DM-3); a writer reads the others (IO-23). When the first request
-  brought the whole file, they are listed from it, with no request. The first
-  read of a COPC file loads its whole hierarchy, whatever it asks for, and once
-  in a run (IO-34, D83).
+  setting). One more request is allowed when the header says the records
+  extend further. Extended records, the LAZ chunk table and COPC hierarchy
+  pages are fetched when a read needs them, never when the catalog is built,
+  unless the WKT record may be an extended record: the file has extended
+  records and no variable-length record holds a WKT that gives the CRS
+  (DM-35), so that only the extended records can say. They are also listed
+  when the file is opened when the extra-bytes descriptors can come only
+  from an extended record: the records have extra bytes, no
+  variable-length record holds a whole descriptor, and the file has extended
+  records (DM-3, D38). Listing them reads their headers, with one request
+  for those that lie within 64 KiB of each other, a window short at the end
+  of the file being enough when the length of the object is not known, and
+  the payloads of those that hold a CRS or extra-bytes descriptors (DM-3);
+  a writer reads the others (IO-23). When the first request brought the
+  whole file, they are listed from it, with no request. The first read of
+  a COPC file loads its whole hierarchy, whatever it asks for, and once in a
+  run (IO-34, D83).
+
+  What a header says of lengths and counts is a claim, and so is the length
+  that a server gives to an object, or a sparse file to a hole. No read of
+  records asks for more than these limits, whatever they claim, for a local
+  file as for a remote one (EN-42, D134):
+  - The header and the variable-length records: the first 4 MiB of the file.
+    Only what holds the records that the header counts is read, not what lies
+    between them and the points. Records that reach further are an error that
+    names the file, since the records of a LAZ file say how to read it.
+  - The payloads of the extended records read when they are listed: 1 MiB
+    together. One that would pass it is listed and left in the file, with a
+    warning, so that the points are not lost for it: without its WKT the file
+    has no CRS, not that of its keys, which may be another (DM-35); without
+    its descriptors the extra bytes are carried unread (DM-3).
+  - The extended records listed: the first 1,000. More give a warning that
+    says how many the header counts, and what the others hold, a CRS or
+    descriptors perhaps, is not known; the CRS is then that of the GeoTIFF
+    keys, if the file has them. The count is looked at before the first is
+    read. Records that lie more than 64 KiB apart cost a request each, so
+    that listing them asks for at most 1,000 windows of 64 KiB, held one at a
+    time.
+  - The chunk table of a LAZ file: 10,000,000 chunks in 64 MiB; a longer one
+    cannot be used (IO-29). This limit is as built, not one of D134. Its
+    entries take 16 bytes each, 160 MB at the limit, and 269 MB while the units
+    are listed for a read of the points. A table that is read only to choose
+    between two point counts (IO-24) is counted, its entries kept up to 65,536
+    chunks; one of more than 1 MiB is not read further for that, and the 64-bit
+    count is used.
+
+  The bytes of the records exist about twice while a header is read. Measured
+  on made-up objects, as the most that was allocated: 9 MB for one header with
+  4 MiB of variable-length records, 11 MB when they are 77,000 empty ones or
+  with 1 MiB of an extended WKT, 2 MB for 10,000,000 equal chunks and 1 MB for
+  1,000 extended records of 1 MiB each; and 306 MB for 64 headers of the worst
+  kind read at once, 700 MB if all 64 reached their greatest at the same
+  moment.
 - **IO-34.** The read units are the octree nodes. A node is selected when its
   cube touches the region asked for (a closed test) and its depth is at most
   the depth limit. Each node is one LAZ chunk with its own point count, decoded
@@ -1889,14 +1932,16 @@ proxy; and URLs with their query string at the trace level of its logs
   a `/vsi…/` location is itself. Any other reference is resolved against the
   base as RFC 3986 section 5.2 resolves it, dot segments removed: from the
   root of the host, of the bucket or of the file system when it starts with
-  `/` (for a local path, any absolute path is itself), else from the
+  `/` (for a local path, any absolute path is itself), so that the hrefs of a
+  remote `.vpc` never name a file of the machine, else from the
   directory of the base. In a local path a `..` is kept and left to the file
   system, as lasR leaves it: the parent of a directory reached through a link
   is that of its target. A directory on the way that does not exist makes the
   file one that does not exist, where lasR drops `nosuch/..` and reads it. A
   URL keeps the query string of its base when the
   reference, being neither a full URL nor `//host`, brings none (IO-3); a
-  reference with a query string replaces it, never added to it. Names are
+  reference with a query string replaces it, never added to it. The location
+  is the one given, also when a redirect answered it (D105). Names are
   derived from the path, without the query string.
 - **IO-42.** The declared bounds of the source are `boundsConforming` when
   present, else `bounds`; its point count is `points`, not known when
@@ -1918,7 +1963,12 @@ proxy; and URLs with their query string at the trace level of its logs
   names (lasR takes the order of the operating system, V19); a VPC keeps the
   order of its features. What an input is follows from the extension of its
   name, in any case (V103); a `.lax` file is passed over, as in lasR, and any
-  other file is an error. The kinds are checked before any header is read.
+  other file is an error. Any of them may be remote (V108), but what a remote
+  directory holds cannot be listed. A remote file is told by the end of its
+  path as it is written, whatever its query string and nothing decoded, and
+  any other remote input is an error that says so, that a directory cannot be
+  listed, and asks for its files or a `.vpc`. The
+  kinds are checked before any header is read.
   One file reached twice, whatever its names, is an error that gives both
   (D73; lasR reads it twice or more, V106), also before any header is read. A
   local file is what the file system says is one: the same device and file
@@ -1938,28 +1988,77 @@ proxy; and URLs with their query string at the trace level of its logs
   is asked whether the local files of a VPC are there and are regular files
   when the catalog is built (V105); one that is there and cannot be read is
   found when it is opened (IO-47), and so is a remote one.
-- **IO-45.** Headers of the sources are read in parallel through the I/O
-  scheduler, with the requests of IO-33.
+- **IO-45.** The headers of remote sources are read in parallel through the
+  I/O scheduler, with the requests of IO-33, counted as metadata (IO-13):
+  - Up to as many threads as the ceiling of IO-6 take the files in catalog
+    order, each opening one after the other, so that a file that needs a
+    second request keeps no other waiting, and the scheduler alone decides how
+    many requests are in flight. They wait for the network and are not threads
+    of the computation pool (EN-19). Local headers are read on the calling
+    thread, unless there are remote ones beside them.
+  - The catalog, its warnings and the error it stops with do not depend on the
+    number of threads nor on the order of the answers. The error is that of
+    the first file at fault in catalog order, given as soon as every file
+    before it was read, since one of them could fail too: no file after it is
+    started once it is known, and none is waited for. Reads of later files on
+    their way end by themselves, within the bounds of IO-8 and IO-9, or at
+    once when the run is cancelled, as its first error does (EN-43); what
+    they bring is dropped. Cancelling the run ends the reading at once, and so
+    does a panic of the scheduler: the error is then that of the run (EN-43,
+    D130), not one of a file that cannot be read.
+    Until the scheduler can drop them, the reads that nobody waits for any
+    more keep their places when the run goes on after the error, the queued
+    ones too: of 200 files of which all but the first stalled, with timeouts
+    of 2 s, the error came after 0.1 s and the next file read through the same
+    sources after 115 s, 242 s with one retry.
+  - What is held is the bytes of the headers being read, at most the ceiling
+    of them, and what the catalog keeps of each (IO-47): 25 MB more resident
+    for 4,000 files that sent 262 MB.
+  - A LAS, LAZ or COPC file whose records lie in the first 64 KiB costs one
+    request, whatever its size, and a `.lax` file beside it none, since it is
+    not looked for (IO-48). It costs a second one when the variable-length
+    records reach further; when only an extended record beyond the first
+    64 KiB can hold the WKT or the extra-bytes descriptors; and when the two
+    point counts of a LAZ file disagree, for its chunk table (IO-24). A remote
+    `.vpc` costs one, read whole, and one for each file it says too little of
+    to be planned: without `proj:bbox`, without `pc:count`, or with a count of
+    0 (D72). A file without a CRS, an index or vertical bounds in the VPC costs
+    nothing when the catalog is built: DM-39 compares the CRS that are known.
+    The others cost their one when they are filled (IO-47).
 - **IO-46.** A `.vpc` file (virtual point cloud, a STAC item collection) is
   read as a catalog without opening the files it lists. It supplies bounds,
   point count, CRS and whether the file is indexed. STAC versions 1.x are
   accepted and a malformed `datetime` is ignored. Version 1.0.0 and 2.0.0 of
   the pointcloud extension are both read: lasR's `write_vpc` declares the
   second since v0.23 (lasR issue 336). `pc:count` is read as an unsigned
-  64-bit number, as lasR reads it since v0.23 (a 32-bit integer before); a
-  whole number written as `113.0` is read too, a negative or a fractional one
-  is an error.
+  64-bit number, as lasR reads it since v0.23 (a 32-bit integer before). It is
+  read from its digits, exactly: a whole number up to 2^64 − 1 is the same
+  number written as `113`, `113.0` or `1.13e2`, and a negative one, one beyond
+  that range or one with a fraction, however small, is an error.
   - A property that is absent or `null` is not supplied; one that is there
     with a value of another type is an error, which gives the number of the
     feature and quotes nothing of the file, whose hrefs may be signed (IO-4).
   - Of members of one name in a JSON object the last counts, as in lasR.
   - The file is the `href` of the asset named `data`, else of the first asset
-    by name whose roles hold `data`, else of the only asset (V101), resolved
-    as IO-41 says. It is a location of IO-2 or a path, not a URI: `%20` is
-    three characters of a name, and a `file://` URL is refused as IO-2
-    refuses it (OQ-54). An `ept.json`, an `href` longer than 8,192 bytes and
-    one that holds a control character, those of the direction of text
-    included, are refused.
+    by name whose roles hold `data`, else of the only asset (V101), resolved as
+    IO-41 says. Beside a VPC on this machine or on S3 it is a location of IO-2
+    or a path, not a URI: `%20` is three characters of a name, and a `file://`
+    URL is refused as IO-2 refuses it. Beside a VPC read over HTTP, and in a
+    full `http` or `https` URL anywhere, it is a URL into which writers put
+    names as they are, lasR's `write_vpc` and PDAL's `wrench` among them: a
+    space, a character beyond ASCII, one that no path of a URL holds, brackets
+    among them, a `%` that starts no code and a `#` are percent-encoded, so
+    that `tile#1.las` asks for the file of that name and not for `tile`, and in
+    a relative one an `@` too;
+    `%20` is a space, and a `?` starts a query string (D107). In a full URL
+    only what follows the host is a name: user information is sent as it is
+    written, and an IPv6 address keeps its brackets.
+  - An S3 location, in any spelling, is refused in a VPC read over HTTP or
+    HTTPS, redirected or not, before any file is asked for (D106): it would
+    be requested with the credentials of the user. An `https` URL of S3
+    needs no such rule, since it is requested without any.
+  - An `ept.json`, an `href` longer than 8,192 bytes and one that holds a
+    control character, those of the direction of text included, are refused.
   - The bounds are `proj:bbox`, of 4 or 6 numbers, checked as IO-44 says; the
     `bbox` of the feature, in WGS 84, is not used. The box of a feature that
     counts 0 points is not looked at.
@@ -3466,6 +3565,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V105 | A file of a VPC that does not exist is left out without a word when a neighbour covers its box (116 of 234 points, exit status 0), and so is one whose `href` is a `file://` URL or is percent-encoded; with other boxes the run fails when the chunk is reached (run in the reference image) | An error that names it when the catalog is built (IO-44) | No tile is lost silently, nor found missing hours into a run |
 | V106 | A file given twice is read twice, each of its points counted double (226 for a file of 113); under two spellings, `west.las` and `./west.las`, each chunk reads the other copy too: 452 points (run in the reference image) | The run is refused, with both names (IO-43, D73) | Double points corrupt counts and densities |
 | V107 | `write_vpc` writes `proj:bbox` with 3 decimals whatever the unit. For a copy of `Example.laz` in EPSG:4326 the box is the point (-83.132, 47.366), 41 m from the data, and lasR then reads 0 of its 30 points from that VPC, without a word (run in the reference image) | A warning gives the edge that is the farthest from the header's once the file is opened (IO-47); points outside the declared box are kept (DM-24) | A VPC that lasR wrote is read without losing points |
+| V108 | A remote `.vpc` is refused, "Unknown file type" (run in the reference image), as is a remote directory | A remote `.vpc` is read, its hrefs resolved against its location (IO-41, IO-43); a remote directory is refused with a message that says it cannot be listed | A VPC beside its tiles is how a remote collection of files is described |
 | V110 | In a file whose GeoTIFF keys hold valid codes and whose WKT, in an extended record, is longer than 100,000 bytes, the codes are those of the keys: lasR takes the keys first (V66), `epsg` 26917 for keys of 26917 (seen in the reference image; no corpus case). Without keys such a WKT gives `epsg` 0, since GDAL refuses it (`OGRSpatialReference::importFromWkt`; the configuration option `OSR_IMPORT_FROM_WKT_LIMIT=NO` lifts the limit), and nothing is said (`crs_wkt_evlr_long`) | The WKT is the CRS also when it is too long to be parsed (DM-35, D32, D75): it hides the codes that the keys hold, `epsg` 0, with a warning that says that no code is read. Without keys, the codes and the text are those of lasR | The WKT record is the CRS that the file declares; that its codes are not read does not make the keys right |
 | V113 | A COPC node whose parent has no entry in the hierarchy is left out without a word, of the whole file too: LASlib goes down from the root node (`COPCindex::query_intervals` in `lascopc.cpp`). Without the entry of an empty node, a file of 100 points gives 93; PDAL 2.9 gives 93 too (`tests/golden/copc/damaged/parent-left-out.json`) | Every node listed is read (IO-34; `damaged.rs`, `nodes_whose_parent_is_not_listed_are_read`) | No silent holes |
 | V114 | A COPC query leaves out points that rounding to the scale of the file carried over the edge of the cube of their node: LASlib tests the bare cube against the region, grown by 2e-8. Of a file that PDAL wrote with a scale of 0.25 from coordinates of 0.01, lasR and PDAL 2.9 read 371 of the 439 points of a rectangle (`tests/golden/copc/coarse.json`). Points beyond the root cube, in the nearest node, are left out in the same way by both (`clamped.json`) | The cube is taken one stored step larger, and without end at the sides of the root cube (IO-34, D85) | No silent holes |
@@ -3570,7 +3670,7 @@ they stay cheap:
 | OQ-51 | A source with points whose bounds, in the header of a file or in the `proj:bbox` of a VPC, are not finite or are inside out. lasR reads 0 points of such a file and warns, or all of them with an area of 0, and leaves such a feature out silently (V104). Options: (a) as built in P1-9: an error before any point is read; (b) as lasR; (c) the bounds are computed from the points when the catalog is built, with a warning, at the cost of reading the file once more. Recommendation: (a), and (c) if such files are met. Answered on 2026-12-22 (D71): (a) | Answered |
 | OQ-52 | A feature of a VPC whose `pc:count` is 0. IO-44 leaves a source of zero points out, "as in lasR", but lasR does so for files only (V100). A count of 0 in a VPC is a claim of its writer, which may be stale or stand for "unknown". Options: (a) as built in P1-9: left out with a warning; (b) as lasR: kept; (c) its file is opened when the catalog is built, as when `pc:count` is absent, and left out only when the header counts 0 too. Recommendation: (c): it costs one header for a rare case, and no point is lost to a wrong count Answered on 2026-12-22 (D72): (c) | Answered |
 | OQ-53 | The box of a source whose VPC declares another than the header of its file, known once the file is opened (IO-47). The box decides the chunks, the box of the catalog, the area, which sources a query or a buffer reads. lasR uses the VPC's and never compares (V107). Options: (a) as built in P1-9: the VPC's stands, with a warning; (b) the header's replaces it, with the warning: the chunks of a run then depend on whether the files were opened before planning, unless the planner always opens them, which a VPC is there to avoid; (c) the VPC's stands for a run whose chunks are planned, and the planner opens the files first when the CRS declared is geographic, where the rounding of lasR's writer matters, and uses the header's. Recommendation: (a), and (c) if VPC files in degrees are met: chunks are planned from the declared box, and DM-24 keeps the points outside it | Phase 2a (P2a-3, which makes the chunks) |
-| OQ-54 | The `href` of a VPC as a URI. STAC says that an `href` is a URI, so that a space is `%20` and an absolute path may be a `file://` URL; lasR writes and reads plain paths, and leaves out silently the tile of either URI form (V105). Options: (a) as built in P1-9: plain paths and the locations of IO-2; a percent-encoded name is a file that is not found, and a `file://` URL is refused, both errors that name it; (b) a local `href` that is not found as written is looked for again with its percent-encoding decoded, and `file://` followed by an absolute path is that path. Recommendation: (a) until such a VPC is met: nothing is lost silently, and (b) makes two names for one file | When such a VPC is met |
+| OQ-54 | The `href` of a VPC as a URI. STAC says that an `href` is a URI, so that a space is `%20` and an absolute path may be a `file://` URL; lasR writes and reads plain paths, and leaves out silently the tile of either URI form (V105). Options: (a) as built in P1-9: plain paths and the locations of IO-2; a percent-encoded name is a file that is not found, and a `file://` URL is refused, both errors that name it; (b) a local `href` that is not found as written is looked for again with its percent-encoding decoded, and `file://` followed by an absolute path is that path. Recommendation: (a) until such a VPC is met: nothing is lost silently. Beside a VPC read over HTTP an `href` must become a URL, and the question is another: whether it is a name or a URL reference. lasR and PDAL's `wrench` write names as they are (`FileCollection.cpp`; `vpc.cpp` of `wrench`, read on 2026-12-22, which also joins them to the URL of the VPC as they are, so that `tile#1.las` asks for `tile`); STAC services write URLs. Options: (c) as built: a URL reference, in which what no URL can hold and `#`, a fragment meaning nothing for a point file, are encoded; only a name that holds `?`, or `%` followed by two hexadecimal digits, is read as something else than itself, and gives a file not found; (d) a name, everything encoded: a relative `href` with a query string of its own, as a signed one, no longer works; (e) a URL reference as it stands: `#` cuts the name, and another file can be read for the one listed. Recommendation: (c). Answered for a VPC read over HTTP on 2026-12-22 (D107): (c). Open for one on disk; built provisionally: (a) | Phase 2a |
 | OQ-55 | How a fuzz run starts from the inputs that the last run found. The nightly workflow runs only when started by hand. Its job uploads what it found as artifacts, about 5 to 7 MB a target, kept 30 days, but an artifact of another run can only be downloaded with the permission `actions: read`, and the workflow has `contents: read` alone. Options: (a) give the job `fuzz` that permission, to read and not to write, and let it download the corpus of the last run on `main` and make it smaller (`cargo fuzz cmin`): about a minute more per target and run, nothing between runs, and a run more than 30 days after the last one starts from the seeds; (b) a cache of GitHub: no permission, no cost, but it is dropped after 7 days without use, the default, so that a run started by hand would often find none; the settings of the repository can lengthen that, for a private one with a payment method or a paid plan up to 365 days, and it shares 10 GB with the other caches, which push it out when they are full; (c) that cache and a weekly schedule: about 7 minutes of runner time per target at 300 s, 21 a week for the three targets and more with each target added; (d) the smaller corpora committed to the repository by hand: no permission and no runner time, some megabytes that grow the repository each time. Answered on 2026-12-22: (a). The job `fuzz` alone has the permission, and a run that passes leaves its corpus, made smaller, for the next one; only a run of the nightly workflow on `main` is started from (`fuzz/targets.py`) | Answered |
 | OQ-56 | The length up to which a WKT is parsed. D75 first set 65,535 bytes, what an ordinary record holds, before it was known that lasR, through GDAL, reads up to 100,000 bytes and keeps a longer WKT without its codes, as D75 does. Options: (a) 65,535 bytes; (b) 100,000 bytes: the codes are those of lasR at every length, and a hostile WKT costs about 6 MB instead of 4. No real WKT is known to lie between the two. Answered on 2026-12-22 (D75): (b) | Answered |
 | OQ-59 | A COPC file whose hierarchy is damaged. (a) An error that names the byte, as built. (b) As lasR (V115), and as decided for a damaged LAX index: a warning, and the file is read as a LAZ file through its chunk table, every point tested; only a depth limit is an error. The answer is then right, and a remote query costs the whole file. (c) As (b) for local files, an error for remote ones. A fault found only when a node is decoded (V116) comes too late for (b) unless the chunk is read again. Recommendation: (c). Answered on 2026-12-22 (D84): (c) | Answered |
@@ -3584,6 +3684,9 @@ they stay cheap:
 | OQ-69 | The exit status of `lasr info` when a source cannot be read. CL-1 gives 2 to an invalid command line and to "every refusal at plan time (EN-10)", which for `lasr run` includes everything found while the catalog is built, a missing or damaged file among them; `lasr info` builds a catalog and has no plan. Options: (a) as built in P1-11: 2 when the words of the command line are refused before any source is looked at (an unknown command or option, no source, a location that cannot be parsed), 1 when a source is missing, damaged or of an unknown kind, or the inputs make no catalog; a script can tell its own mistake from a bad file, but the same missing file gives 1 from `info` and 2 from `run`; (b) the letter of CL-1 for both: 2 for all of these, and 1 only when the result cannot be written; the two commands agree, and 2 says little. The implementer and the reviewer of P1-11 recommended (a). Answered by the owner on 2026-12-22: (a), as D101 | Answered |
 | OQ-70 | The stream of the text of `lasr info` and of `lasr version`. CL-2 says that nothing but the result JSON goes to standard output; CL-4 names standard output for `--json` only, and CL-3 says "prints". Options: (a) as built in P1-11: what a command is asked for goes to standard output, whatever its form, so that `lasr info tiles \| less` and `lasr version > file` work as they do for other programs; warnings and errors go to standard error; (b) the letter of CL-2: the text goes to standard error, and only JSON is ever on standard output, which protects a script that forgot `--json` from parsing text, and gives it nothing. CL-2 was written for `lasr run`, whose `info` stages print to standard error (V23) in both options. The implementer and the reviewer of P1-11 recommended (a). Answered by the owner on 2026-12-22: (a), as D102 | Answered |
 | OQ-71 | `lasr info` on a file whose extended records cannot be listed: the header counts records that the file does not hold. A run reads its points when an ordinary record gives the CRS; otherwise building the catalog lists the extended records too (IO-33), and a run fails as `info` does. CL-4 prints the records. Options: (a) as built in P1-11: an error that names the file, exit status 1, and nothing is printed, as for any source that cannot be read (IO-44); the person who runs `info` to learn what is wrong gets the message and not the header; (b) the source is printed with the records that could be listed, with a warning; a script that reads the JSON cannot tell that the list is short unless a member says so. The implementer and the reviewer of P1-11 recommended (a), since a list that is silently short is worse than none. Answered by the owner on 2026-12-22: (a), as D103 | Answered |
+| OQ-72 | Whether the bytes of the headers of remote files are kept for the run. IO-11 keeps all metadata, without limit, so that a header read again costs no request; but the first request of a file brings 64 KiB, of which the header and its records take a few hundred bytes to a few kilobytes: 655 MB for a catalog of 10,000 files. Options: (a) as built in P1-9: the catalog lets them go once it has what it needs of a file, and the file costs one request more when its points are read; (b) as IO-11 says, kept: no request more, 64 KiB for each file until the end of the run, which the memory budget (EN-22) must know; (c) the parsed header, a few kilobytes, stays with the source of the catalog and is handed to the reader of its points, so that neither the bytes nor the request are needed: a change of `LasFile` for the engine to make. Recommendation: (a) now, and (c) with the planner (P2a-3, P2a-4), which owns what a run keeps. Answered on 2026-12-22 (D74): (a), then (c) | Answered |
+| OQ-73 | The base of the hrefs of a remote `.vpc` whose URL answers with a redirect. RFC 3986 (5.1.3) takes the URL that answered last; IO-41 takes "the location of the `.vpc` file", which is the one the user gave. They differ when a short or permanent URL leads to a storage URL. Options: (a) as built in P1-9: the location given: its host sees every request, may redirect each as it did the first, and its query string, a signature or a token, goes on to its files and to no other host; (b) the URL that answered last, as RFC 3986 and browsers do: right when only the `.vpc` is redirected and its files lie beside the target, but the query string of a presigned target signs one object and is wrong for its files. Recommendation: (a), which IO-41 states for `ept.json` too; one rule for both; and (b) is a wrong guess whenever the target is presigned. A VPC with full URLs works with either. Answered on 2026-12-22 (D105): (a) | Answered |
+| OQ-74 | An `s3://` href in a VPC written by someone else. It would be requested with the user's own credentials from a bucket that the writer of the VPC chose; the secret key is not sent, but the owner of the bucket could learn who asked. Options: (a) followed always; (b) followed only when the VPC is local or itself on S3; (c) followed only when an option asks for it. Answered on 2026-12-22 (D106): (b) | Answered |
 | OQ-75 | Values and forms of a pipeline that lasR passes over, changes or uses although they mean nothing. **What a builder of lasR writes**, with what lasR then does (V143): `ncores` 0, which is every thread available, with the results of any other number; an `ncores` under 0, which fails ("libgomp: Out of memory") when threads are started with it, and otherwise runs (`concurrent-points` with `summarise` alone, `sequential`, the second number of `nested`); `add_extrabytes` with a `scale` of 0, an attribute that reads 0 or `null` whatever is set, or with an empty name; `stop_if_outside` with a box inside out, which stops nearly every chunk; `write_las("")`, a file named `.txt`; a `buffer` under 0, which loses points when the pipeline streams; bins of width 0 or less; a `default_value` beyond 32 bits, infinity; a radius of 0 or less and a rectangle inside out, 0 points. A `res` of 0 or less and an empty `method` fail in lasR too. Options: (a) as built: `ncores` 0 is read as lasR reads it, the others are errors that name the stage and the key; (b) all are errors; (c) all as lasR. Recommendation: (a): 0 threads has a use and gives right results; each of the others loses points or writes what nobody asked for, without a word. **What only a document written by hand holds** (V140): text after it, fractions, numbers beyond their type and booleans for integers, entries of `filter` that are no string, an unknown `strategy` or `data_type`, a `chunk` under 0, `keep_attributes` with `names`, several of `name`, `names` and `keep`, a negative `epsg` beside a WKT. Options: (a) as built, an error for each; (b) as lasR; (c) lasR's reading with a warning. Recommendation: (a): the document says something else than lasR does, and the correction is a word. Answered on 2026-12-22 (D116): (a) for both kinds | Answered |
 | OQ-76 | A reader whose lists of queries are empty, which `reader_circles` writes when a selection of plots comes out empty. lasR then reads the whole catalog (V141). Options: (a) as built in P2a-1: an error, with one for lists of different lengths, a radius that is not above 0 and a rectangle that is inside out; (b) as lasR, the whole catalog, with a warning; (c) no chunk at all, and an empty result, with a warning. Recommendation: (a): the pipeline asked for queries, (b) can process and write terabytes by mistake, and (c) looks like a success; a program that expects empty selections can test for them. Answered on 2026-12-22 (D113): (a) for lists that are empty or differ in length; the radius and the rectangle are asked in OQ-75 | Answered |
 | OQ-77 | `set_crs` that gives neither a code nor a WKT (`epsg` 0, a negative code, an empty `wkt`). lasR removes the CRS (V142); DM-37 does not say. Options: (a) as built in P2a-1: an error; (b) as lasR: the outputs have no CRS, with a warning; (c) an error, and a form that says it on purpose, if somebody needs to remove a wrong CRS. Recommendation: (a), and (c) when asked: setting the right CRS is what `set_crs` is for. Answered on 2026-12-22 (D114): (a) | Answered |
@@ -3600,6 +3703,7 @@ they stay cheap:
 | OQ-88 | Bit 3 of the global encoding, "the return numbers were made synthetically", of a source is not kept: `Header` (DM-8) holds the GPS time type alone. Run in the reference image on a copy of `version_1.4.las` with the bit set: lasR drops it too, `las2las` and `laszip` keep it, and PDAL keeps it with `forward=all` and drops it by default; `lasinfo` and PDAL show it without a word. Options: (a) as built and as lasR: 0. (b) Keep it for a file whose points all come from one source, as D16 keeps its GUID, in a version of 1.2 or more, 0 otherwise; `Header` gets a field. (c) Set it when any source has it. Recommendation: (b): the source said it of its points, and they are the same. Answered on 2026-12-22 (D68): (b), with V96 | Answered |
 | OQ-89 | The most bytes of each kind of file that is read whole (IO-15). Without one, an `ept.json` that a server sent without end took 1.5 GB in 0.4 s and went on, and a remote `.vpc` the same until the process was killed (run in two reviews). Proposed: 16 MiB for `ept.json`: the ones seen hold 1 to 3 KB, and this leaves room for a schema of thousands of attributes and any WKT that is parsed (D75). 128 MiB for a hierarchy page: some 6 million nodes, where the largest page seen holds 488, enough for a writer that makes one page of a dataset of 3 · 10¹¹ points at 50,000 a node. 512 MiB for a tile: the largest of 77 seen holds 0.4 MB. 1 GiB for a remote `.vpc`: a feature like those of lasR's `bcts.vpc` takes 2.8 KB, so 200,000 make a file of 567 MB, and 1 GiB holds 370,000. A local `.vpc` file has 4 GiB, built: its length is known, and no server can make it grow. What a longer file means: an `ept.json` or a `.vpc` stops the run; a page or a tile is a unit that cannot be read (IO-17). What the user is told: the file, its length when it is known, and the most; for a `.vpc`, where real catalogs can come near the number, also to download the file, which is then read as a local one, or to raise the setting. Options: (a) these numbers, that of a remote `.vpc` being a setting (`HttpSettings`) and the others fixed, since a file so much longer than any seen is damaged or hostile; (b) every number a setting; (c) one number for all, a setting. Recommendation: (a) The review proposed less, for what it measured: up to 64 objects arrive at once, so the maximum of a tile counts 64 times (IO-14), that of a page as often as a server lists one (OQ-93), and parsing a `.vpc` of the smallest features takes 4.7 times its length. Answered on 2026-12-22 (D109): the numbers of the review | Answered |
 | OQ-90 | `lasr info a.las b.las mistyped.las`: a file given one by one that is missing or cannot be read. D104 was decided for a file of a directory or of a VPC. Options: (a) the same for a file that the command line names: the others are printed, this one is listed as unreadable, exit status 1; a long list of files made by a shell (`tiles/*.las`) then behaves as the directory does, and a mistyped name among several no longer stops the command; (b) it ends the command with nothing printed, as built: a mistake in the command line is seen at once, but `tiles/*.las` with one damaged file hides all the others. The implementer proposed (a), and the reviewer would choose it | P1-11, second half, when D104 is built |
+| OQ-92 | The most that is read of the records of a file. A header of a few hundred bytes can claim 4 GiB of variable-length records, an extended record of 2^64 bytes or 2^32 of them, and a chunk table 2^32 chunks in a few bytes; a server can claim any length for the object, and a sparse local file has one. The check against the length of the file then holds nothing: a review saw a header with a WKT of 2^40 bytes make the reader ask for them all, and stopped it at 1.5 GiB. A catalog reads up to 64 headers at once. Options, each with what real files need and what the limit protects: (a) header and variable-length records: 16 MiB from the start of the file, as first built, or 4 MiB: a few kilobytes in real files; 4 MiB hold 64 records of the greatest length, or 21,800 descriptors; an error beyond; (b) payloads of a CRS and of extra-bytes descriptors in extended records: 16 MiB together, or 1 MiB: a WKT takes a few kilobytes and is not parsed beyond 100,000 bytes (D75), and 1 MiB holds 5,461 descriptors, where one for each of the 65,535 bytes a record can have takes 12.6 MB; beyond, the record is left in the file with a warning, and the points are read; (c) extended records: 10,000 and an error beyond, or 1,000 and a warning: a handful in real files; protects from a list, and from requests, without end; (d) chunk table, 10,000,000 chunks: 500 billion points in chunks of 50,000; 160 MB decoded, which the catalog does not keep (IO-33); beyond, the table is not used, which reads a file of fixed chunks from its start and refuses one of variable chunks. The first proposal was wrong on its cost: bytes exist up to three times while a header is read, so that a hostile header of 16 MiB held 50 MB, one with an extended payload of 16 MiB too 100 MB, and 64 of them 6.4 GB, not 1 GiB; and the windows of 10,000 records far apart, 657 MB, and the entries of a table of 3.3 KB, 269 MB, were not counted at all. With the lower numbers, and what is kept of metadata moved and not copied (IO-11), a hostile header holds at most 11 MB, and 64 read at once were measured at 306 MB, 700 MB if all were at their greatest together. The alternative of no limit for local files would leave sparse ones. Recommendation: the lower numbers, 4 MiB, 1 MiB, 1,000 and 10,000,000. Answered on 2026-12-22 (D134): the lower numbers for (a) to (c); (d), not asked, stays as built | Answered |
 | OQ-93 | A bound of the metadata kept for the run (IO-11). It is kept without limit, and what is kept is what servers list and callers open: the pages of an EPT or a COPC hierarchy, as many as the hierarchy names, of 32 MiB each at most (D109; measured in the review: 32 pages of 16 MiB leave 546 MiB), and the first 64 KiB of each remote file of a catalog, 625 MiB for 10,000 files. Metadata on its way is not bounded either, since IO-14 never holds it back: as much as the limit of IO-6 times the maximum of the files asked for (measured in the review: 64 objects without end, of 16 MiB at most, held 1,050 MiB with `max_held_bytes` at 32 MiB). The options below bound what is kept, not what arrives. The 280 pages of the dataset of the remote benchmark hold 1.2 MB. Options: (a) at most 256 MiB, a setting, as for the read units of IO-12: beyond it, what was used longest ago is dropped, and fetched again if it is asked for again, so that no run fails and a run of many files costs requests; a page that a reader has parsed is not asked for again; (b) the same number, beyond which a run fails; (c) no bound, the memory being accounted for by P2a-4. Recommendation: (a) Answered on 2026-12-22 (D135): (a), with two refinements of the reviewer: a reader gives its raw bytes back once it has parsed them, and an object of more than a quarter of the limit is not kept | Answered |
 | OQ-96 | A source whose GPS times are all 0, beside sources of the other encoding (D137). Many files of point format 1 hold no time but 0. (a) It counts, as its header says: nothing but reading all its points shows that they are 0, the refusal has to come before that, and 0 is a time in both encodings (midnight of a Sunday; 14 September 2011). The user removes `gpstime` or writes one file per source. (b) A file is refused only when a chunk with a time other than 0 is met, late, after hours of work. (c) The catalog reads such sources first. P1-4b built (a) and recommends it . Answered on 2026-12-23 (D139): (a) | Answered |
 | OQ-97 | A source whose header gives the wrong encoding: bit 0 unset over adjusted times, which `lasinfo` warns of. This is common: `pdal translate` of a file of adjusted times writes the bit 0 by default and leaves the times as they are, and keeps the bit only with `global_encoding=1` or `forward=all` (run in the reference image on `gps/adjusted.las`), so that tiles that went through PDAL often have the wrong bit. Merged with a source whose header is right, D137 refuses a file whose times would all be adjusted. (a) The header decides, as built: the times are known only once they are read, and week times cannot be told from adjusted ones when they are small. The error says how many sources have each and that a header may be wrong; `las2las -set_global_encoding_gps_bit 1` corrects one. (b) Besides, an option of `write_las` that says which encoding the times have. (c) A warning in place of the refusal. The author and the reviewer recommend (a) now and (b) in P2a-7 . Answered on 2026-12-23 (D140): (a) now, with (b) in P2a-7 | Answered |
@@ -4886,3 +4990,49 @@ not write were run in the reference image. The changes:
   metrics, which counts the escapes, and EN-8 gives the limit of a message.
   The longest of a test that puts long texts in the place of every key and
   text is 347 characters.
+
+The second part of work package P1-9 (2026-12-22) reads remote catalogs:
+
+- IO-45 says how the headers of remote files are read in parallel, why the
+  catalog and its error do not depend on the order of the answers, what is
+  held, and what each kind of file and of VPC costs in requests, each a test
+  against the counters of IO-13 and what the test server saw.
+- IO-43 takes remote files and remote VPC files (V108) and refuses a remote
+  directory. S3 locations go the same way, to the byte sources, which refuse
+  them until P1-6. An `ept.json` waits for the third part.
+- IO-11 lets the catalog drop what it read of a header (D74), IO-41 keeps the
+  URL given as the base of a redirected VPC (D105), and IO-46 refuses `s3://`
+  in a VPC read over HTTP (D106): the owner answered OQ-72 to OQ-74.
+- The review of it: a known error no longer waits for files after it, where a
+  stalled one held it for up to 3 minutes; the names in a remote VPC are
+  encoded, where `tile#1.las` asked for another file (D107); the message for
+  a remote input that is no file by its path says how files are told.
+- `docs/benchmarks.md` has what a catalog of remote headers takes under the
+  rule of IO-6, a case for the choice of P1-5c (OQ-38).
+
+The review of the maximum of whole objects found that ranges whose length a
+file gives were not bounded: IO-33 now limits what is read of records and of
+a chunk table, whatever a header or a server claims (OQ-92).
+The space between the last record and the points is no longer read.
+
+The second pass of that review measured what the limits left out. The windows
+around the headers of extended records were all kept until a file was read,
+and a chunk table of 3.3 KB was decoded into 269 MB to choose between two point
+counts: the first are now dropped as they are passed, the second is counted.
+IO-33 has lower limits and what a header holds, more extended records than the
+limit are a warning, and IO-45 says what reads nobody waits for cost until the
+scheduler drops them. IO-46 no longer encodes what stands before the path of a
+full URL, where a password with a `%` was changed, and encodes brackets. The
+owner answered OQ-54 for remote VPC files (D107) and OQ-92 (D134).
+
+A critique by an outside reviewer found that a count written with a point or an
+exponent was read through an `f64`: IO-46 now reads its digits. Then the branch
+took in S3, the maximum of a whole object, COPC and `lasr info`:
+
+- A remote `.vpc` has the maximum of IO-15 (D109), whose error names the
+  setting and says that the file can be downloaded.
+- S3 files and VPC files are read as other remote ones, and an `s3://` name is
+  followed in a VPC of this machine or one read from S3 (D106). There it is a
+  location of IO-2 and not a URL: a name that holds `#` or `?` is refused.
+- IO-45: a cancel or a panic of the scheduler while headers are read ends the
+  catalog with that error (`Error::ended_run`).
