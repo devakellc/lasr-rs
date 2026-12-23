@@ -108,26 +108,26 @@ fn a_missing_page_fails_or_is_listed_without_count() {
 }
 
 /// More pages that are not there than are named, and than are asked for at
-/// once (4,096): each is left out, and the list says how many there are.
+/// once (4,096, and a local hierarchy is walked twice): each is left out, and the list says how many there are.
 #[test]
 fn more_missing_pages_than_are_named_are_counted() {
     let copy = Copy::new("many-pages", SYNTHETIC);
     let mut page = r#"{"0-0-0-0":31"#.to_owned();
-    for x in 0..5000 {
-        page += &format!(r#","13-{x}-0-0":-1"#);
+    for x in 0..9000 {
+        page += &format!(r#","14-{x}-0-0":-1"#);
     }
     // The last of them is there.
-    page += r#","13-5000-0-0":-1}"#;
+    page += r#","14-9000-0-0":-1}"#;
     copy.page("0-0-0-0", &page);
-    copy.page("13-5000-0-0", r#"{"13-5000-0-0":7}"#);
+    copy.page("14-9000-0-0", r#"{"14-9000-0-0":7}"#);
     let ept = EptDataset::open(&sources(), &copy.location(), MissingUnits::Skip).unwrap();
     for _ in 0..2 {
         let nodes = ept.nodes(&sources(), &EptQuery::default()).unwrap();
-        assert_eq!(super::keys(&nodes), ["0-0-0-0", "13-5000-0-0"]);
+        assert_eq!(super::keys(&nodes), ["0-0-0-0", "14-9000-0-0"]);
         let skipped = ept.skipped();
-        assert_eq!((skipped.count(), skipped.other_pages), (5000, 4000));
+        assert_eq!((skipped.count(), skipped.other_pages), (9000, 8000));
         assert_eq!(skipped.named.len(), 1000);
-        assert_eq!(skipped.named[999].key, key("13-999-0-0"));
+        assert_eq!(skipped.named[999].key, key("14-999-0-0"));
     }
 }
 
