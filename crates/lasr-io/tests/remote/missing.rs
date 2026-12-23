@@ -62,6 +62,15 @@ fn fail_after_the_root_page(server: &TestServer, fault: &Fault, attempts: usize)
     server.faults(PATH, faults);
 }
 
+/// A 416 that gives the file this length.
+fn unsatisfied(length: u64) -> Fault {
+    Fault::Refuse {
+        status: 416,
+        headers: vec![("Content-Range".into(), format!("bytes */{length}"))],
+        body: String::new(),
+    }
+}
+
 /// A failure that says nothing of the pages ends the query with its cause, and
 /// the same file is read whole once the server answers again.
 #[test]
@@ -104,8 +113,35 @@ fn what_leaves_open_whether_a_page_is_there_ends_the_run() {
         (Fault::Status(405), Failure::Final, 1, long),
         (Fault::Status(407), Failure::Final, 1, long),
         (Fault::Status(501), Failure::Final, 1, long),
-        // A redirect that leads nowhere: it has no `Location`.
+        // A redirect that leads nowhere: it has no `Location`, one that is no
+        // URL, or one that cannot be requested.
         (Fault::Status(302), Failure::Final, 1, long),
+        (
+            Fault::Redirect(302, "ftp://host/f".into()),
+            Failure::Final,
+            1,
+            long,
+        ),
+        (
+            Fault::Redirect(302, "http://[host/f".into()),
+            Failure::Final,
+            1,
+            long,
+        ),
+        // An answer that is not HTTP, and one whose headers have no end.
+        (Fault::Raw("hello\r\n\r\n".into()), Failure::Final, 1, long),
+        (
+            Fault::Header("X-Long".into(), "a".repeat(80_000)),
+            Failure::Final,
+            1,
+            long,
+        ),
+        // The range is within the length that the first answer gave: either
+        // the file is shorter now, or the server is wrong and the page is
+        // there.
+        (Fault::Status(416), Failure::Final, 1, long),
+        (unsatisfied(99_999_999), Failure::Final, 1, long),
+        (unsatisfied(100), Failure::Final, 1, long),
     ] {
         let (server, file) = serve(timeout);
         fail_after_the_root_page(&server, &fault, attempts);
@@ -151,7 +187,6 @@ fn a_page_that_is_absent_or_refused_is_missing() {
         (404, Failure::NotFound),
         (410, Failure::NotFound),
         (403, Failure::Refused),
-        (416, Failure::Refused),
     ] {
         let (server, file) = serve(Duration::from_secs(30));
         fail_after_the_root_page(&server, &Fault::Status(status), 1);
@@ -199,16 +234,31 @@ fn a_signed_link_that_expires_ends_the_run() {
         fail_after_the_root_page(&server, &Fault::Status(status), 1);
         ended_by_the_link(&file, status);
     }
-    for status in [404, 410, 416] {
+    for status in [404, 410] {
         let (server, file) = signed();
         fail_after_the_root_page(&server, &Fault::Status(status), 1);
         assert_eq!(query(&file).unwrap(), (NODES_OF_THE_ROOT_PAGE, 2));
+        for page in file.missing().0 {
+            let said = page.error.to_string();
+            assert!(!said.contains("expired"), "{said}");
+        }
     }
-    // Without a query string 400 and 401 say nothing of a signature.
-    let (server, file) = serve(long);
-    fail_after_the_root_page(&server, &Fault::Status(401), 1);
-    let error = query(&file).unwrap_err().to_string();
-    assert!(!error.contains("expired"), "{error}");
+    // Nor is a signature spoken of for another status, or for a link without
+    // a query string.
+    for (query_string, status) in [
+        (SIGNED, 405),
+        (SIGNED, 407),
+        (SIGNED, 416),
+        (SIGNED, 501),
+        ("", 400),
+        ("", 401),
+    ] {
+        let (server, file) = serve_as(query_string, long, Environment::default());
+        fail_after_the_root_page(&server, &Fault::Status(status), 1);
+        let error = query(&file).unwrap_err();
+        assert!(error.concerns_run(), "{error}");
+        assert!(!error.to_string().contains("expired"), "{error}");
+    }
 }
 
 /// A redirect on the way does not hide the signature, whether it is in the

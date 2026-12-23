@@ -1734,3 +1734,19 @@ fn metadata_counts_for_no_tile() {
         .unwrap();
     assert_eq!(objects, 2);
 }
+
+/// An error of an attempt that is of no known kind says nothing of the
+/// object, though the same error may be of one source elsewhere (IO-17). No
+/// attempt gives one: it is made here by hand.
+#[test]
+fn an_error_of_no_known_kind_is_of_the_run() {
+    let other = Error::InvalidLas {
+        location: "f".into(),
+        offset: None,
+        reason: "no".into(),
+    };
+    assert!(!other.concerns_run());
+    let (failure, cause) = failure_and_cause(other);
+    assert_eq!(failure, Failure::Final);
+    assert!(cause.contains("no"), "{cause}");
+}

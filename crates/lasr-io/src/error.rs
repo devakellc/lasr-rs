@@ -323,7 +323,8 @@ pub enum Error {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Failure {
-    /// A throttling answer, 429 or 503.
+    /// A throttling answer, 429 or 503, but for a 503 with one of the two codes
+    /// of S3 that are a [`TransientStatus`](Self::TransientStatus).
     Throttled,
     /// A timeout of IO-8: name resolution, connection, an idle read or
     /// write, headers that did not arrive in time, or an answer whose bytes
@@ -337,13 +338,15 @@ pub enum Failure {
     /// proxy could not open the tunnel (500, 502, 503 or 504) or closed the
     /// connection without answering.
     ConnectFailed,
-    /// Another transient status: 408, 500, 502 or 504.
+    /// Another transient status: 408, 500, 502 or 504, and any with which S3
+    /// gives the code `RequestTimeout` or `OperationAborted`.
     TransientStatus,
     /// The object does not exist: 404 or 410 (IO-17).
     NotFound,
-    /// The object is not given to whoever asks, or not these bytes of it: 403
-    /// for a link without a query string (D154), 416, and what S3 says of an object that is archived or whose name cannot
-    /// be one (IO-17). S3 answers 403 for a key that is not there, too.
+    /// The object is not given to whoever asks: 403 for a link without a query
+    /// string (D154), and what S3 says of an object that is archived or whose
+    /// name cannot be one (IO-17). S3 answers 403 for a key that is not there,
+    /// too.
     Refused,
     /// The object is longer than the most bytes that its reader takes of a
     /// whole object (IO-15).
@@ -353,7 +356,8 @@ pub enum Failure {
     /// how requests are made ([`Error::concerns_run`], IO-17).
     Access,
     /// Any other failure: another status, 400 and 401 among them, 403 for a
-    /// link with a query string (D154), a TLS or certificate error, a proxy
+    /// link with a query string (D154), 416 for a range that is not shown to
+    /// be past the end of the object, a TLS or certificate error, a proxy
     /// that refuses the tunnel (4xx), an answer that breaks HTTP or
     /// the rules of IO-15, among them one that sends too much beyond its
     /// body, an object whose length changed while it was read, a panic in the
@@ -363,7 +367,8 @@ pub enum Failure {
 
 impl Failure {
     /// Whether IO-9 retries a request that failed this way: connection
-    /// errors, timeouts, and the statuses 408, 429, 500, 502, 503 and 504.
+    /// errors, timeouts, the statuses 408, 429, 500, 502, 503 and 504, and the
+    /// codes `RequestTimeout` and `OperationAborted` of S3 with any status.
     pub fn is_transient(self) -> bool {
         matches!(
             self,

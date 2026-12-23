@@ -21,7 +21,8 @@ pub(super) enum About {
     /// may be read.
     Object,
     /// The server at that moment: it is overloaded or in trouble, or the object
-    /// is being changed. The object may be there (D149).
+    /// is being changed, or was, so that a range is no longer within it
+    /// (`InvalidRange`). The object may be there (D149).
     Server,
     /// The access of the run: its credentials, their account, its clock, the
     /// bucket or how requests are made. Another object of the bucket is
@@ -50,7 +51,7 @@ pub(super) const CODES: [(&str, About); 35] = [
     ("InvalidBucketName", About::Access),
     ("InvalidObjectState", About::Object),
     ("InvalidPayer", About::Access),
-    ("InvalidRange", About::Object),
+    ("InvalidRange", About::Server),
     ("InvalidRequest", About::Access),
     ("InvalidSecurity", About::Access),
     ("InvalidToken", About::Access),

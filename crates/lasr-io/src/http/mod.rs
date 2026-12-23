@@ -580,9 +580,12 @@ impl HttpClient {
                     _ if options.keep_refusals => refuse(body),
                     _ => {
                         drain(body);
+                        // Of the run (D149): a range that starts within the
+                        // length known is there, or the object changed, and
+                        // without a length nothing tells which.
                         let cause = "the server answered 416 to a range that it does not show \
                                      to be past the end of the object";
-                        Err((Failure::Refused, cause.to_string()))
+                        Err((Failure::Final, cause.to_string()))
                     }
                 }
             }
@@ -799,7 +802,7 @@ fn status_failure(status: u16) -> Failure {
         429 | 503 => Failure::Throttled,
         408 | 500 | 502 | 504 => Failure::TransientStatus,
         404 | 410 => Failure::NotFound,
-        403 | 416 => Failure::Refused,
+        403 => Failure::Refused,
         _ => Failure::Final,
     }
 }

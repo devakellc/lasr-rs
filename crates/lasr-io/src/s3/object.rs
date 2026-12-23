@@ -328,6 +328,8 @@ impl S3Object {
                 // the run are not taken. A 403 with a body gives a reason
                 // that is not known, which may be the credentials.
                 let failure = match (said.about(), refused.failure()) {
+                    // The end of the object was looked for above.
+                    (None, failure) if refused.status == 416 => failure,
                     (Some(About::Access), _) | (None, Failure::Final) => Failure::Access,
                     (None, Failure::Refused) if refused.status == 403 && !empty => Failure::Access,
                     // The status and the code disagree: it is asked again, as
@@ -862,7 +864,6 @@ mod tests {
         let of_the_object = [
             "AccessDenied",
             "InvalidObjectState",
-            "InvalidRange",
             "InvalidURI",
             "KeyTooLongError",
             "NoSuchKey",
@@ -870,6 +871,7 @@ mod tests {
         ];
         let of_the_server = [
             "InternalError",
+            "InvalidRange",
             "OperationAborted",
             "RequestTimeout",
             "ServiceUnavailable",
@@ -966,7 +968,7 @@ mod tests {
             (408, Failure::TransientStatus, Failure::TransientStatus),
             (409, Failure::Access, Failure::Access),
             (410, Failure::NotFound, Failure::NotFound),
-            (416, Failure::Refused, Failure::Refused),
+            (416, Failure::Final, Failure::Final),
             (429, Failure::Throttled, Failure::Throttled),
             (500, Failure::TransientStatus, Failure::TransientStatus),
             (501, Failure::Access, Failure::Access),
@@ -1046,6 +1048,11 @@ mod tests {
             (0..5, 0, true),
         ] {
             let read = object.attempt(&Asked::Range(range), |_| Ok(refuse(416, None, &body(size))));
+            // Within the size, the range is there: the error is of the run.
+            if let Err(error) = &read {
+                assert_eq!(error.failure(), Some(Failure::Final), "{error}");
+                assert!(error.concerns_run(), "{error}");
+            }
             assert_eq!(
                 read.ok().map(|a| (a.bytes, a.length)),
                 expected.then(|| (Vec::new(), Some(size)))
@@ -1062,7 +1069,7 @@ mod tests {
         let read = read.unwrap();
         assert!(read.bytes.is_empty() && read.length.is_none());
         let read = object.attempt(&Asked::Range(5..9), |_| Ok(refuse(416, None, "")));
-        assert_eq!(read.unwrap_err().failure(), Some(Failure::Refused));
+        assert_eq!(read.unwrap_err().failure(), Some(Failure::Final));
     }
 
     /// What `Debug` gives of a refusal, whose body may hold a session token.

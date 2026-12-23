@@ -144,6 +144,45 @@ fn a_server_in_trouble_leaves_no_page_out() {
     }
 }
 
+/// A 416 to a range within the length that is known contradicts it, whatever it
+/// says of the size: the file changed or the server is wrong, and the pages may
+/// be there (IO-1, IO-17).
+#[test]
+fn a_range_refused_within_the_file_leaves_no_page_out() {
+    let sized = |size: u64| {
+        format!(
+            "<Error><Code>InvalidRange</Code><ActualObjectSize>{size}</ActualObjectSize></Error>"
+        )
+    };
+    let answer = |header: Option<&str>, body: String| Fault::Refuse {
+        status: 416,
+        headers: header
+            .map(|value| ("Content-Range".to_string(), value.to_string()))
+            .into_iter()
+            .collect(),
+        body,
+    };
+    for fault in [
+        Fault::Status(416),
+        answer(Some("bytes */99999999"), String::new()),
+        answer(Some("bytes */100"), String::new()),
+        code(416, "InvalidRange"),
+        answer(None, sized(99_999_999)),
+        answer(None, sized(100)),
+        code(416, "QZXJ"),
+        code(400, "InvalidRange"),
+    ] {
+        let server = serve();
+        let file = open(&sources(&Fakes::new(), &server, &KEYS));
+        refuse_after_the_root_page(&server, &fault, 1);
+        let error = query(&file).unwrap_err();
+        assert_eq!(error.failure(), Some(Failure::Final), "{fault:?}: {error}");
+        assert!(error.concerns_run(), "{error}");
+        assert_eq!(file.missing().0.len(), 0);
+        assert_eq!(query(&file).unwrap(), (NODES, 0), "after {error}");
+    }
+}
+
 /// A refusal whose body is lost on the way says nothing yet: it is asked for
 /// again, and nothing is missing. What the second answer says then holds, also
 /// that the credentials have expired, which are renewed.
