@@ -2875,20 +2875,20 @@ all take 29 minutes with rule E.
 What a catalog that fails leaves behind in a run that goes on (IO-45), before
 and after the scheduler dropped metadata that nobody waits for (P1-5g, IO-11).
 Measured on 2026-12-23 against the local test server over HTTP, on a machine of
-36 processors shared with other jobs, with the defaults but for the timeouts
-and retries named; debug build, three runs of each. The first of 200 files is no
-LAS file. After the error one more file is read through the same sources; the
-requests are counted until none comes for 8 s, without that of the last file.
-"Before" is commit dceb067.
+36 processors shared with other jobs, with the defaults but for the timeouts and
+retries named; debug build, three runs of each before and six after. The first
+of 200 files is no LAS file. After the error one more file is read through the
+same sources; the requests are counted until none comes for 8 s, without that of
+the last file. "Before" is commit dceb067.
 
 | The other 199 files | Requests after the error, before | After | The next file, before | After |
 |---|---|---|---|---|
-| answer after 0.1 s | 51 to 62 | 1 to 7 | 0.42 to 0.73 s | 0.10 s |
-| answer after 1.5 s | 8 to 63 | 0 to 4 | 0.99 to 5.00 s | 0.92 to 0.99 s |
-| 503, five retries | 367 to 378 | 0 | 0.01 to 0.04 s | 0.00 s |
-| never answer, timeouts of 2 s, no retry | 56 to 61 | 0 to 3 | 103 s | 0.02 to 0.97 s |
-| never answer, timeouts of 2 s, one retry | 118 (one run) | 1 to 3 | 230 s (one run) | 0.93 to 2.05 s |
-| never answer, timeouts of 2 s, five retries | not run | 0 to 1 | not run | 0.90 to 1.00 s |
+| answer after 0.1 s | 51 to 62 | 0 to 7 | 0.42 to 0.73 s | 0.09 to 0.10 s |
+| answer after 1.5 s | 8 to 63 | 0 to 6 | 0.99 to 5.00 s | 0.92 to 1.00 s |
+| 503, five retries | 367 to 378 | 0 to 4 | 0.01 to 0.04 s | 0.00 to 0.01 s |
+| never answer, timeouts of 2 s, no retry | 56 to 61 | 0 to 6 | 103 s | 0.02 to 1.00 s |
+| never answer, timeouts of 2 s, one retry | 118 (one run) | 0 to 4 | 230 s (one run) | 0.93 to 2.05 s |
+| never answer, timeouts of 2 s, five retries | not run | 0 to 5 | not run | 0.90 to 1.00 s |
 
 - The requests that still come are those that take the places which others leave
   between the answer that is at fault and the moment its reader has seen it: as
@@ -2900,6 +2900,6 @@ requests are counted until none comes for 8 s, without that of the last file.
   default timeouts, which the owner accepted (D169).
 
 ```sh
-cargo test --release -p lasr-io --test catalog_remote -- --ignored \
+cargo test -p lasr-io --test catalog_remote -- --ignored \
     --nocapture what_follows_an_error
 ```
