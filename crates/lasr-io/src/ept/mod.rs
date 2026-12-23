@@ -14,7 +14,9 @@
 //! what becomes of those outside the declared bounds (DM-24).
 //!
 //! A page or a tile that cannot be read fails the call, or is left out,
-//! warned of and listed, as [`MissingUnits`] says (IO-17).
+//! warned of and listed, as [`MissingUnits`] says (IO-17). What a server sends
+//! in place of one, such as a sign-in page, ends the run
+//! ([`Error::NotAnEptFile`]).
 //!
 //! [`EptDataset::nodes`] and [`EptDataset::tiles`] wait for the network when
 //! the dataset is remote: they are for a coordinator thread (EN-19). Opening
@@ -36,6 +38,7 @@
 //! What lasR does is read in `EPTio`
 //! (`src/LASRreaders/EPTio.cpp` at `c16f7aa9`).
 
+mod answer;
 mod hierarchy;
 mod info;
 mod ledger;
@@ -94,7 +97,8 @@ pub const MAX_PROBE_PAGES_LEFT_OUT: u32 = 16;
 
 /// What becomes of a run when a unit that a hierarchy lists is missing: it is
 /// not there, may not be read, or is damaged (IO-17). Any other error ends the
-/// run in both cases ([`Error::concerns_run`]).
+/// run in both cases ([`Error::concerns_run`]), and so does an answer of a
+/// server that does not even begin as the unit does (D163, D165).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MissingUnits {
     /// It fails, with the error of the unit.
@@ -160,7 +164,9 @@ impl EptDataset {
     /// once it read [`MAX_PROBE_PAGES`], or left out
     /// [`MAX_PROBE_PAGES_LEFT_OUT`]. A failure that may pass, such as a server
     /// that does not answer after the retries, is an error whatever `missing`
-    /// says: which tile gives the schema and the scales must not depend on it.
+    /// says, and so is an answer that is no tile or page at all
+    /// ([`Error::NotAnEptFile`]): which tile gives the schema and the scales
+    /// must not depend on it.
     ///
     /// # Errors
     ///
@@ -172,8 +178,8 @@ impl EptDataset {
     /// ([`Error::InvalidEpt`], D108, D157); [`Error::EptTooLarge`] when the
     /// pages on the way list more than [`MAX_NODES`] nodes (D147); and any error
     /// of the run ([`Error::concerns_run`]): it was cancelled, or the error
-    /// leaves open whether the data is there (IO-17, D145, D149, D162). None of
-    /// them is a missing unit.
+    /// leaves open whether the data is there (IO-17, D145, D149, D162, D163,
+    /// D165). None of them is a missing unit.
     pub fn open(
         sources: &ByteSources,
         location: &Location,
@@ -329,7 +335,8 @@ impl EptDataset {
     ///
     /// - the run was cancelled, or the error leaves open whether the data is
     ///   there, such as that of a server that still fails after the retries
-    ///   (IO-17, D145, D149, D162);
+    ///   (IO-17, D145, D149, D162), or that of an answer that is no page at all
+    ///   ([`Error::NotAnEptFile`], D165);
     /// - [`Error::EptTooLarge`] when the pages list more than [`MAX_NODES`]
     ///   nodes. Every later call gives it too, whatever its query: one call at
     ///   a time reads the hierarchy, and no other answers meanwhile (D159);
@@ -409,10 +416,12 @@ impl EptDataset {
                     let Some(&key) = wanted.get(index) else {
                         continue;
                     };
-                    let taken = read.and_then(|bytes| {
-                        walk.page(key, &bytes)
-                            .map_err(|fault| policy.page_fault(key, fault))
-                    });
+                    let taken = read
+                        .and_then(|bytes| policy.received(sources, EptUnit::Page, key, bytes))
+                        .and_then(|bytes| {
+                            walk.page(key, &bytes)
+                                .map_err(|fault| policy.page_fault(key, fault))
+                        });
                     if let Err(error) = taken {
                         let skipped = policy.skip(EptUnit::Page, key, None, error)?;
                         walk.leave_out(key);
@@ -544,6 +553,33 @@ impl Policy<'_> {
         })
     }
 
+    /// The bytes read for a unit, when they may be looked at as the unit: what
+    /// a server sent must begin as one, else it is an answer to something else,
+    /// which says nothing of the unit and ends the run (D163, D165). It is not
+    /// kept, so that the page is asked for again when it is read again. A file
+    /// of this machine is what it holds: whatever is wrong with it, it is a
+    /// damaged unit.
+    fn received(
+        &self,
+        sources: &ByteSources,
+        unit: EptUnit,
+        key: EptKey,
+        bytes: Vec<u8>,
+    ) -> Result<Vec<u8>, Error> {
+        if !self.location.is_remote() {
+            return Ok(bytes);
+        }
+        let Some(reason) = answer::foreign(unit, &bytes) else {
+            return Ok(bytes);
+        };
+        let location = self.locate(unit, key)?;
+        sources.forget_metadata(&sources.open(&location)?);
+        Err(Error::NotAnEptFile {
+            location: location.to_string(),
+            reason,
+        })
+    }
+
     fn page_fault(&self, key: EptKey, fault: PageFault) -> Error {
         let reason = match fault {
             PageFault::Invalid(reason) => reason,
@@ -603,8 +639,8 @@ fn advise(error: Error) -> Error {
 
 /// Whether a unit that failed so would fail again: it is not there, may not be
 /// read, or its bytes are not what they should be. Any other failure may pass,
-/// or is of the run (IO-17, D145, D149, D162), which another unit would meet
-/// too.
+/// or is of the run (IO-17, D145, D149, D162, D163, D165), which another unit
+/// would meet too.
 fn is_lasting(error: &Error) -> bool {
     let of_a_unit = matches!(
         error,
@@ -648,6 +684,7 @@ fn find_probe(
                 let read = sources
                     .open(&policy.locate(EptUnit::Page, key)?)
                     .and_then(|source| source.read_all_metadata(MAX_PAGE))
+                    .and_then(|bytes| policy.received(sources, EptUnit::Page, key, bytes))
                     .and_then(|bytes| {
                         search
                             .page(key, &bytes)
@@ -672,6 +709,7 @@ fn find_probe(
                     .open(&location)
                     .and_then(|source| source.read_all(sources.settings().max_tile_bytes))
                     .map_err(advise)
+                    .and_then(|bytes| policy.received(sources, EptUnit::Tile, node.key, bytes))
                     .and_then(|bytes| {
                         let size = bytes.len() as u64;
                         let source = Arc::new(MemorySource::new(location.clone(), bytes));

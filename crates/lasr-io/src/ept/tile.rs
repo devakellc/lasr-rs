@@ -38,6 +38,7 @@ pub struct EptTiles<'d> {
     /// The probe tile, if it is one of the nodes.
     held: Option<EptNode>,
     nodes: Vec<EptNode>,
+    sources: &'d ByteSources,
     reads: Reads<'d>,
 }
 
@@ -66,6 +67,7 @@ impl<'d> EptTiles<'d> {
             dataset,
             held,
             nodes,
+            sources,
             reads: Reads::new(
                 sources,
                 locations,
@@ -77,7 +79,9 @@ impl<'d> EptTiles<'d> {
 }
 
 impl<'d> Iterator for EptTiles<'d> {
-    /// A tile fetched, or the error of one that may not be left out.
+    /// A tile fetched, or the error of one that may not be left out. What a
+    /// server sent for it begins as a LAS file does, else it is an error of the
+    /// run ([`Error::NotAnEptFile`], D163).
     type Item = Result<FetchedTile<'d>, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -96,6 +100,11 @@ impl<'d> Iterator for EptTiles<'d> {
             let Some(&node) = self.nodes.get(index) else {
                 continue;
             };
+            // Of a tile left out before, too: such an answer is of the run, as
+            // the failure of a request is.
+            let policy = self.dataset.policy();
+            let read = read
+                .and_then(|bytes| policy.received(self.sources, EptUnit::Tile, node.key, bytes));
             match read {
                 Ok(_) if left_out(node.key) => {}
                 Ok(bytes) => {
@@ -124,7 +133,7 @@ impl fmt::Debug for EptTiles<'_> {
     }
 }
 
-/// The bytes of a tile, fetched and not looked at: what a coordinator thread
+/// The bytes of a tile, fetched and not looked at but for the first four: what a coordinator thread
 /// hands to a thread that computes.
 pub struct FetchedTile<'d> {
     dataset: &'d EptDataset,

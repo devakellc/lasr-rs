@@ -201,7 +201,9 @@ fn more_missing_tiles_than_are_named_are_counted() {
 
 /// Not decoded is missing too: a tile cut, a tile that is no LAZ file, one
 /// whose points are damaged and whose header opens, a page that is no JSON
-/// or says what has no meaning.
+/// or says what has no meaning. In a local dataset that is whatever does not
+/// begin as its unit does, too: no server sent something else in its place
+/// (D163, D165).
 #[test]
 fn units_that_cannot_be_decoded_are_missing_too() {
     let copy = Copy::new("tile-bytes", SYNTHETIC);
@@ -230,6 +232,7 @@ fn units_that_cannot_be_decoded_are_missing_too() {
     let copy = Copy::new("page-bytes", SYNTHETIC);
     for made in [
         "",
+        "<html>not here</html>",
         r#"{"1-1-0-0":53,"#,
         "[1,2]",
         r#"{"1-1-0-0":-1}"#,
@@ -522,6 +525,56 @@ fn the_search_for_the_probe_tile_has_the_bounds_of_a_read() {
     page.set_len(lasr_io::ept::MAX_PAGE + 1).unwrap();
     let error = open();
     assert!(error.is_too_long(), "{error}");
+}
+
+/// D162: a page or a tile that is not there, is a directory or may not be opened
+/// is of the unit: it is left out, or its error is one of a unit; as the first
+/// tile that the search for the probe tile tries, it is passed over.
+#[test]
+fn a_unit_that_is_no_file_or_may_not_be_opened_is_missing() {
+    const PROBE: &str = "ept-data/0-0-0-0.laz";
+    for spoil in [
+        |copy: &Copy, name: &str| copy.remove(name),
+        |copy: &Copy, name: &str| {
+            copy.remove(name);
+            std::fs::create_dir(copy.path().join(name)).unwrap();
+        },
+        #[cfg(unix)]
+        |copy: &Copy, name: &str| {
+            use std::os::unix::fs::PermissionsExt;
+            let path = copy.path().join(name);
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+            // Whoever may read everything, such as root, opens it.
+            if std::fs::File::open(&path).is_ok() {
+                copy.remove(name);
+            }
+        },
+    ] {
+        for (name, without) in [
+            (PAGE, &BELOW[..]),
+            (TILE, &["2-1-0-0"]),
+            (PROBE, &["0-0-0-0"]),
+        ] {
+            let copy = Copy::new("no-file", SYNTHETIC);
+            spoil(&copy, name);
+            for missing in [MissingUnits::Fail, MissingUnits::Skip] {
+                let ept = EptDataset::open(&sources(), &copy.location(), missing).unwrap();
+                let probe = if name == PROBE { "1-0-0-0" } else { "0-0-0-0" };
+                assert_eq!(ept.probe().0.key(), key(probe));
+                match read(&ept, &sources(), &EptQuery::default()) {
+                    Ok(clouds) => {
+                        assert_eq!(missing, MissingUnits::Skip, "{name}");
+                        assert_eq!(rows(clouds.iter().map(|(_, c)| c)), others(without));
+                        assert_eq!(ept.skipped().count(), 1, "{name}");
+                    }
+                    Err(error) => {
+                        assert_eq!(missing, MissingUnits::Fail, "{error}");
+                        assert!(!error.concerns_run(), "{error}");
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Every unit left out is listed, up to 1,000 of a kind; the warnings are

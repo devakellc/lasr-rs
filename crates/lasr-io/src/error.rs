@@ -209,6 +209,17 @@ pub enum Error {
         /// Its size, and what is read at most.
         reason: String,
     },
+    /// What a server sent, with success, in place of a tile or of a hierarchy
+    /// page of an EPT dataset, and that does not even begin as one: a sign-in
+    /// page once a session has expired, for one, or nothing at all. It leaves
+    /// open whether the data is there, so that no unit is left out for it and
+    /// the run ends (IO-17, D163, D165). A file of this machine never gives it.
+    NotAnEptFile {
+        /// The tile or the page, as its location prints it (IO-4).
+        location: String,
+        /// What came, without any of it, and what that may mean.
+        reason: String,
+    },
     /// An EPT dataset in a form that lasr-rs does not read (IO-37): tiles
     /// that are not `laszip`, a hierarchy that is not `json`.
     UnsupportedEpt {
@@ -528,7 +539,9 @@ impl Error {
     /// that the object is absent, may not be read or is longer than its reader
     /// takes: a timeout, a lost connection, an overloaded server, all after the
     /// retries, TLS, an answer that breaks HTTP, S3 refusing the credentials
-    /// (D145, D149). A local file is judged as an object is (D162): one that is
+    /// (D145, D149). So is a success that brings no tile or no hierarchy page of
+    /// an EPT dataset, but something else
+    /// ([`NotAnEptFile`](Self::NotAnEptFile), D163, D165). A local file is judged as an object is (D162): one that is
     /// not there, may not be opened, is no regular file or is too long is of
     /// what was read, and every other error, such as no descriptor left or a
     /// disk that fails, of the run. So are a panic of a reader of headers, a
@@ -552,7 +565,8 @@ impl Error {
             | Self::Bundle { .. }
             | Self::Proxy { .. }
             | Self::EptPlaces { .. }
-            | Self::EptTooLarge { .. } => true,
+            | Self::EptTooLarge { .. }
+            | Self::NotAnEptFile { .. } => true,
             Self::Request { failure, .. } => !failure.is_of_the_object(),
             Self::RedirectedVpc { error, .. } => error.concerns_run(),
             Self::File { range, error, .. } => !is_of_the_file(error, range.is_none()),
@@ -734,6 +748,7 @@ impl fmt::Display for Error {
             Self::InvalidEpt { location, reason }
             | Self::EptPlaces { location, reason }
             | Self::EptTooLarge { location, reason }
+            | Self::NotAnEptFile { location, reason }
             | Self::UnsupportedEpt { location, reason } => {
                 write!(f, "cannot read {location}: {reason}")
             }
@@ -1049,6 +1064,10 @@ mod tests {
                 reason: text(),
             },
             Error::EptTooLarge {
+                location: text(),
+                reason: text(),
+            },
+            Error::NotAnEptFile {
                 location: text(),
                 reason: text(),
             },

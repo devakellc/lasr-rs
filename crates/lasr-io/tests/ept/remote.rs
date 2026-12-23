@@ -398,7 +398,7 @@ fn west() -> EptQuery {
 fn nothing_printed_shows_the_query_string() {
     let copy = Copy::new("http-secret", SYNTHETIC);
     copy.remove("ept-data/2-1-0-0.laz");
-    copy.write("ept-data/2-1-1-0.laz", "no tile");
+    copy.write("ept-data/2-1-1-0.laz", "LASF and no more");
     copy.page("1-1-0-0", "{");
     let server = serve(&copy);
     let location = signed(&server);

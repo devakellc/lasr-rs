@@ -581,6 +581,7 @@ fn the_error_of_a_header_says_whether_it_is_of_the_run() {
     server.put("/partial.vpc", listed(json!({"pc:count": null})));
     let at = |path: &str, query: &str| Location::parse(&(server.url(path) + query)).unwrap();
     let signed = "?X-Amz-Expires=60&X-Amz-Signature=QZXJ";
+    const SIGN_IN: &str = "<html>sign in</html>";
     for (fault, attempts, query, run) in [
         (Fault::Status(404), 1, "", false),
         (Fault::Status(403), 1, "", false),
@@ -591,6 +592,15 @@ fn the_error_of_a_header_says_whether_it_is_of_the_run() {
         (Fault::Status(503), 6, "", true),
         (Fault::Status(500), 6, "", true),
         (Fault::Drop, 6, "", true),
+        // A sign-in page with status 200, shorter than the range asked for: it
+        // is taken for the file, which is then no LAS file. The catalog stops
+        // at it as at any other error.
+        (
+            Fault::RefuseCut(200, SIGN_IN.into(), SIGN_IN.len()),
+            1,
+            signed,
+            false,
+        ),
         (Fault::IgnoreRange, 1, "", true),
     ] {
         let told = |error: Error, redirected: bool| {
