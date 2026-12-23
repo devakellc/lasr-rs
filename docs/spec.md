@@ -161,6 +161,8 @@ a default that a later step must confirm with evidence; the step is named.
 | D140 | Sources whose header gives the wrong GPS time encoding | The header decides, and `write_las` gets an option, built in P2a-7, that states which encoding the times are of, for users who know that their headers are wrong (IO-27). The owner was told that `pdal translate` marks files as week time by default although the times are the other kind, that the error says how many files are of each kind, and that LAStools can correct a header. The other options were no option, and a warning in place of the refusal. Answers OQ-97 with options (a) and (b) | User, 2026-12-23 |
 | D141 | Written attributes that PDAL takes for its own | When a file is written with an extra-bytes attribute that PDAL takes for one of its own dimensions, such as `z` or `class`, one warning per run names the attribute and says that PDAL will show its values as heights or classes (IO-23). The attribute keeps its name (D120, D127). The owner was told that lasR and lasr-rs read such files rightly, that the source has the same problem, and that the summary of `pdal info` still shows the right range. The other options were to say nothing, and to write the attribute under another name. Built with the stage `write_las` in P2a-7 | User, 2026-12-23 |
 | D145 | S3 access that stops working during a run with `--allow-missing` | The run ends with the cause, for every remote format: "missing" covers only data that is really absent or refused (IO-17, IO-20). The owner was told that, as built, a part of the index of a COPC file that could not be read because temporary credentials had expired and could not be renewed would be listed as missing, and the run would go on without it. The other option was to list those parts as missing, with the cause. Follows D50 | User, 2026-12-23 |
+| D149 | A failure of the network during a run with `--allow-missing` | A failure of the network or an overloaded server that lasts after all retries (IO-9) ends the run with its cause, for every remote source: "missing" is only data that is absent or that may not be read (IO-17). The owner was told that such a piece was listed as missing and the run went on without it, although the data probably exists, so that results could lack it; and that a run over one bad server now stops. The other option was to keep listing it. Built in P1-6d. Answers OQ-103 with option (b) | User, 2026-12-23 |
+| D150 | `lasr info` over several sources when S3 refuses one of them | The others are reported and the refused one is named, with the exit status of D104, as for a file that cannot be read. The owner was told that the alternative is to stop at the first error of access. Built with the second half of P1-11. Answers OQ-104 with option (a) | User, 2026-12-23 |
 
 ## 2. Terms
 
@@ -1116,9 +1118,20 @@ of tiles, 487 of the 1,592 tiles having more than one request
   Those of the region end the run only when IO-21 finds no region to follow,
   and those of expired credentials when IO-19 finds no others. Without a code,
   or with one that is not in the table (an answer without a body, a proxy,
-  another store), the status decides: 403, 404, 410, 416, and after the retries
-  408, 429, 500, 502, 503 and 504, are of the object; any other, 400 and 401
-  among them, ends the run.
+  another store), the status and the body decide:
+
+  | Answer without a known code | About |
+  | --- | --- |
+  | 403 without a body | The object: a missing unit |
+  | 403 with a body: another store gives a reason that lasr-rs does not know, such as `SecurityTokenExpired`, which may be the credentials | The access: the run ends |
+  | 404, 410, 416; after the retries 408, 429, 500, 502, 503, 504 | The object: a missing unit |
+  | Any other status, 400 and 401 among them | The access: the run ends |
+
+  The message shows a code that is not in the table when it has the form of
+  one, letters and dots, 64 at most, and is no piece of what signed the
+  request; else it says that the reason is not known. A body that is lost on
+  the way says nothing: the request failed as with any lost body, and is
+  retried (IO-9).
 
 When a run is cancelled (EN-43, EN-45), no request starts or is retried any
 more, every read that waits for the scheduler ends at once with an error
@@ -3390,6 +3403,8 @@ they stay cheap:
 | OQ-93 | A bound of the metadata kept for the run (IO-11). It is kept without limit, and what is kept is what servers list and callers open: the pages of an EPT or a COPC hierarchy, as many as the hierarchy names, of 32 MiB each at most (D109; measured in the review: 32 pages of 16 MiB leave 546 MiB), and the first 64 KiB of each remote file of a catalog, 625 MiB for 10,000 files. Metadata on its way is not bounded either, since IO-14 never holds it back: as much as the limit of IO-6 times the maximum of the files asked for (measured in the review: 64 objects without end, of 16 MiB at most, held 1,050 MiB with `max_held_bytes` at 32 MiB). The options below bound what is kept, not what arrives. The 280 pages of the dataset of the remote benchmark hold 1.2 MB. Options: (a) at most 256 MiB, a setting, as for the read units of IO-12: beyond it, what was used longest ago is dropped, and fetched again if it is asked for again, so that no run fails and a run of many files costs requests; a page that a reader has parsed is not asked for again; (b) the same number, beyond which a run fails; (c) no bound, the memory being accounted for by P2a-4. Recommendation: (a) Answered on 2026-12-22 (D135): (a), with two refinements of the reviewer: a reader gives its raw bytes back once it has parsed them, and an object of more than a quarter of the limit is not kept | Answered |
 | OQ-96 | A source whose GPS times are all 0, beside sources of the other encoding (D137). Many files of point format 1 hold no time but 0. (a) It counts, as its header says: nothing but reading all its points shows that they are 0, the refusal has to come before that, and 0 is a time in both encodings (midnight of a Sunday; 14 September 2011). The user removes `gpstime` or writes one file per source. (b) A file is refused only when a chunk with a time other than 0 is met, late, after hours of work. (c) The catalog reads such sources first. P1-4b built (a) and recommends it . Answered on 2026-12-23 (D139): (a) | Answered |
 | OQ-97 | A source whose header gives the wrong encoding: bit 0 unset over adjusted times, which `lasinfo` warns of. This is common: `pdal translate` of a file of adjusted times writes the bit 0 by default and leaves the times as they are, and keeps the bit only with `global_encoding=1` or `forward=all` (run in the reference image on `gps/adjusted.las`), so that tiles that went through PDAL often have the wrong bit. Merged with a source whose header is right, D137 refuses a file whose times would all be adjusted. (a) The header decides, as built: the times are known only once they are read, and week times cannot be told from adjusted ones when they are small. The error says how many sources have each and that a header may be wrong; `las2las -set_global_encoding_gps_bit 1` corrects one. (b) Besides, an option of `write_las` that says which encoding the times have. (c) A warning in place of the refusal. The author and the reviewer recommend (a) now and (b) in P2a-7 . Answered on 2026-12-23 (D140): (a) now, with (b) in P2a-7 | Answered |
+| OQ-103 | What a failure that lasts after all retries (a timeout, a lost connection, 503) means with `--allow-missing`. IO-17 lists the unit as missing; D145 says that missing is only what is absent or refused. Options: (a) the unit is missing, as built; (b) the run ends with the cause. Answered on 2026-12-23 (D149): (b) | Answered |
+| OQ-104 | `lasr info` over several sources when S3 refuses the credentials or the bucket of one. Options: (a) the others are reported and that one is named, as D104 says of an unreadable file; (b) it stops, as a run does (D145). Answered on 2026-12-23 (D150): (a) | Answered |
 
 ## 15. References
 
@@ -3982,6 +3997,13 @@ worked again. The changes:
   which loses no data in silence.
 - The messages of a refusal say where the credentials come from: the
   environment, which of the shared files, or which endpoint.
+- The review found two ways left to take a refusal of the credentials for a
+  missing unit. A refusal whose body was cut was judged by its status, so that
+  `InvalidAccessKeyId` left out pages and `ExpiredToken` asked for no new
+  credentials: a lost body is now a failure that is retried. And a 403 with a
+  code of another store was a missing unit: it ends the run.
+- The owner answered both questions of the package: OQ-103 (D149) and OQ-104
+  (D150).
 
 P1-2 part 2 added the LAS 1.5 files of LAStools, the LAZ files whose
 counts disagree and the fuzz targets of the LAS reader. The changes:
