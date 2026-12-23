@@ -135,6 +135,7 @@ impl Refusal {
     /// for what says that it is not there, that the range is not, or that the
     /// server is in trouble; any other status says that the requests of the
     /// run are not taken.
+    #[cfg(feature = "remote")]
     pub(super) fn about(&self, status: u16) -> About {
         let known = CODES.iter().find(|(code, _)| self.code == Some(*code));
         match (known, status) {

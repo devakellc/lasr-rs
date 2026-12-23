@@ -232,7 +232,7 @@ fn a_real_store_is_read() {
                 ),
                 none,
             ),
-            "the credentials have expired or were withdrawn",
+            "(from the environment) have expired or were withdrawn",
         ),
         (
             "a wrong secret",
