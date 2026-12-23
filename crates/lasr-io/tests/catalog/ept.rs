@@ -339,7 +339,8 @@ fn the_catalog_tells_what_is_wrong_with_the_probe_tile() {
         let points = u32::from_le_bytes(bytes[96..100].try_into().unwrap()) as usize;
         bytes[points..points + 8].copy_from_slice(&(points as u64).to_le_bytes());
     };
-    let cases: [(&str, &dyn Fn(&mut Vec<u8>)); 3] = [
+    type Damage<'a> = &'a dyn Fn(&mut Vec<u8>);
+    let cases: [(&str, Damage<'_>); 3] = [
         ("MissingRecords", &records),
         ("GeoKeysTruncated", &extended),
         ("LazSequential", &table),
