@@ -18,6 +18,8 @@ use std::mem::{Discriminant, discriminant};
 
 use std::fmt;
 
+use lasr_core::crs::{CrsInfo, CrsKind};
+
 use crate::location::Location;
 
 /// Something a reader tolerated in a source, and the source.
@@ -96,6 +98,15 @@ pub enum WarningKind {
         declared: u16,
         /// The number of keys it holds.
         held: u16,
+    },
+    /// A file whose CRS is that of its GeoTIFF keys holds several key
+    /// directories that say different things: the first is the CRS, as in PDAL,
+    /// where lasR takes the last (DM-35, D155).
+    GeoKeysDiffer {
+        /// What the first gives, in a few words.
+        used: String,
+        /// What the first after it that says something else gives.
+        other: String,
     },
     /// A variable-length record runs past the start of the point data: its
     /// payload is cut there, as LASlib cuts it.
@@ -494,6 +505,7 @@ impl WarningKind {
             Self::ExtraBytesUnbacked { .. } => "ExtraBytesUnbacked",
             Self::MissingRecords { .. } => "MissingRecords",
             Self::GeoKeysTruncated { .. } => "GeoKeysTruncated",
+            Self::GeoKeysDiffer { .. } => "GeoKeysDiffer",
             Self::RecordCut { .. } => "RecordCut",
             Self::ExtraBytesEmpty { .. } => "ExtraBytesEmpty",
             Self::ExtraBytesRenamed { .. } => "ExtraBytesRenamed",
@@ -644,6 +656,30 @@ impl Gathered {
     }
 }
 
+/// A CRS in a few words, for a message: `EPSG:26917 with the vertical
+/// EPSG:5703`, `a geographic CRS without code`.
+pub(crate) fn describe(info: &CrsInfo) -> String {
+    let kind = match info.horizontal_kind {
+        Some(CrsKind::Projected) => "a projected CRS",
+        Some(CrsKind::Geographic) => "a geographic CRS",
+        Some(CrsKind::Geocentric) => "a geocentric CRS",
+        _ => "a CRS",
+    };
+    let horizontal = match (info.horizontal, &info.linear_unit) {
+        (Some(code), _) => format!("EPSG:{code}"),
+        // The factor and not the name, which is the file's to choose.
+        (None, Some(unit)) => format!("{kind} without code, in units of {} m", unit.factor),
+        (None, None) => format!("{kind} without code"),
+    };
+    match (info.vertical, info.kind) {
+        (Some(code), _) => format!("{horizontal} with the vertical EPSG:{code}"),
+        (None, Some(CrsKind::Compound)) => {
+            format!("{horizontal} with a vertical part without code")
+        }
+        _ => horizontal,
+    }
+}
+
 impl fmt::Display for Warning {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}: ", self.location)?;
@@ -700,6 +736,18 @@ impl fmt::Display for Warning {
                 "the GeoTIFF key directory counts {declared} keys and holds {held}; the {held} \
                  are read"
             ),
+            WarningKind::GeoKeysDiffer { used, other } => {
+                write!(
+                    f,
+                    "the file holds several GeoTIFF key directories that disagree: the first is \
+                     used, {used}; a later one gives "
+                )?;
+                if used == other {
+                    write!(f, "the same with other keys or values")
+                } else {
+                    write!(f, "{other}")
+                }
+            }
             WarningKind::RecordCut {
                 index,
                 length,

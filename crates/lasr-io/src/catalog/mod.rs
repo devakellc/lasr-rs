@@ -48,7 +48,7 @@ use crate::error::{Error, guarded};
 use crate::las::{LasFile, PointFormat};
 use crate::location::Location;
 use crate::source::{ByteSources, was_redirected};
-use crate::warning::{Gathered, Warning, WarningKind};
+use crate::warning::{Gathered, Warning, WarningKind, describe};
 
 /// The longest local `.vpc` file that is read, in bytes (D109): 750,000
 /// features like those of lasR's `bcts.vpc`, 2.8 KB each. That of a remote one
@@ -885,30 +885,6 @@ fn contradict(a: &CrsInfo, b: &CrsInfo) -> bool {
             && (other.vertical.is_some() || other.kind != Some(CrsKind::Compound))
     };
     horizontal || against(a, b) || against(b, a)
-}
-
-/// A CRS in a few words, for a message: `EPSG:26917 with the vertical
-/// EPSG:5703`, `a geographic CRS without code`.
-fn describe(info: &CrsInfo) -> String {
-    let kind = match info.horizontal_kind {
-        Some(CrsKind::Projected) => "a projected CRS",
-        Some(CrsKind::Geographic) => "a geographic CRS",
-        Some(CrsKind::Geocentric) => "a geocentric CRS",
-        _ => "a CRS",
-    };
-    let horizontal = match (info.horizontal, &info.linear_unit) {
-        (Some(code), _) => format!("EPSG:{code}"),
-        // The factor and not the name, which is the file's to choose.
-        (None, Some(unit)) => format!("{kind} without code, in units of {} m", unit.factor),
-        (None, None) => format!("{kind} without code"),
-    };
-    match (info.vertical, info.kind) {
-        (Some(code), _) => format!("{horizontal} with the vertical EPSG:{code}"),
-        (None, Some(CrsKind::Compound)) => {
-            format!("{horizontal} with a vertical part without code")
-        }
-        _ => horizontal,
-    }
 }
 
 /// Whether two sources have the same CRS (DM-39). lasR compares the code and

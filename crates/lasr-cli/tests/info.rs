@@ -937,3 +937,31 @@ fn the_warnings_of_the_probe_tile_are_told() {
         assert!(error.contains(told), "{source}: {error}");
     }
 }
+
+/// Of several GeoTIFF key directories `lasr info` gives the CRS of the first,
+/// and says that a later one disagrees (D155).
+#[test]
+fn key_directories_that_disagree_are_told() {
+    let dir = Scratch::new();
+    let words = [1u16, 1, 0, 1, 3072, 0, 1, 32617];
+    dir.changed("synthetic/crs/geotiff_projected.las", "a.las", |bytes| {
+        let points = u32::from_le_bytes(bytes[96..100].try_into().unwrap());
+        let count = u32::from_le_bytes(bytes[100..104].try_into().unwrap());
+        let mut record = b"\0\0LASF_Projection\0".to_vec();
+        record.extend(34735u16.to_le_bytes());
+        record.extend(16u16.to_le_bytes());
+        record.extend([0; 32]);
+        record.extend(words.iter().flat_map(|w| w.to_le_bytes()));
+        bytes[96..100].copy_from_slice(&(points + record.len() as u32).to_le_bytes());
+        bytes[100..104].copy_from_slice(&(count + 1).to_le_bytes());
+        bytes.splice(points as usize..points as usize, record);
+    });
+    let output = lasr(&dir.0, &["info", "a.las"]);
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("  epsg         26917\n"), "{text}");
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "warning: a.las: the file holds several GeoTIFF key directories that disagree: the first \
+         is used, EPSG:26917; a later one gives EPSG:32617\n"
+    );
+}

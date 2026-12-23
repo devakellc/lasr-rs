@@ -32,7 +32,7 @@ use crate::error::Error;
 use crate::location::Location;
 use crate::memory::MemorySource;
 use crate::source::ByteSource;
-use crate::warning::{Collector, Warning, WarningKind};
+use crate::warning::{Collector, Warning, WarningKind, describe};
 
 /// The bytes read when a file is opened (IO-33): its header and its
 /// variable-length records cost one request when they fit in them.
@@ -314,6 +314,13 @@ impl LasFile {
         for w in vlrs.iter().filter_map(geokeys_warning) {
             warnings.push(w);
         }
+        // With extended records, one of which may hold a WKT: once they are
+        // listed.
+        if header.number_of_evlrs() == 0
+            && let Some(w) = geokeys_differ(vlrs.iter())
+        {
+            warnings.push(w);
+        }
         let length = source.length();
         // The LASzip record of a LAZ file, unless its record length is too
         // short for its point format, which `points` refuses (D36).
@@ -491,7 +498,8 @@ impl LasFile {
     /// The CRS of the file (DM-35): its first WKT record that holds
     /// something, ordinary records before extended ones, none when that is an
     /// extended one too long to be read (D134), else its GeoTIFF
-    /// key records. The extended records are listed only when no ordinary
+    /// key records, the first of each kind, with a warning when a later key
+    /// directory disagrees (D155). The extended records are listed only when no ordinary
     /// record holds a WKT and the file has some.
     ///
     /// # Errors
@@ -1261,6 +1269,9 @@ fn list_extended(
     for w in records.iter().filter_map(geokeys_warning) {
         warnings.push(w);
     }
+    if let Some(w) = geokeys_differ(vlrs.iter().chain(&records)) {
+        warnings.push(w);
+    }
     // Only an extended record can hold a WKT too long to be parsed.
     if let Some(wkt) = las_wkt(vlrs.iter().chain(&records))
         && wkt.len() > MAX_PARSED_WKT
@@ -1274,6 +1285,17 @@ fn list_extended(
         records,
         warnings: warnings.finish(location),
     })
+}
+
+/// The warning of GeoTIFF key directories that disagree (D155), unless the CRS
+/// is that of a WKT record, or would be if it had been read (D134).
+fn geokeys_differ<'a>(records: impl Iterator<Item = &'a Record> + Clone) -> Option<WarningKind> {
+    let unread = |r: &Record| r.is(LASF_PROJECTION, WKT_RECORD) && r.payload.bytes().is_none();
+    if las_wkt(records.clone()).is_some() || records.clone().any(unread) {
+        return None;
+    }
+    let [used, other] = Crs::geokeys_disagreement(records)?.map(|info| describe(&info));
+    Some(WarningKind::GeoKeysDiffer { used, other })
 }
 
 /// The schema of the points of a file and where each attribute is in a

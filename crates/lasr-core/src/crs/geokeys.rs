@@ -1,7 +1,9 @@
 //! The GeoTIFF key directory of a LAS file (record 34735 of
 //! `LASF_Projection`), read for the codes of DM-36.
 
+use super::{GEO_ASCII_PARAMS, GEO_DOUBLE_PARAMS, GEOKEY_DIRECTORY, LASF_PROJECTION};
 use crate::Error;
+use crate::record::Record;
 
 /// `GTModelTypeGeoKey`: 1 projected, 2 geographic, 3 geocentric.
 pub const MODEL_TYPE: u16 = 1024;
@@ -99,9 +101,126 @@ impl GeoKeyDirectory {
     }
 }
 
+/// The first key directory of `records` and the first after it that says
+/// something else, when there is one, as
+/// [`Crs::geokeys_disagreement`](super::Crs::geokeys_disagreement) tells them
+/// apart. Two directories are held at a time, whatever their number.
+pub(super) fn disagreement<'a>(
+    records: impl Iterator<Item = &'a Record> + Clone,
+) -> Option<[GeoKeyDirectory; 2]> {
+    let of = |id: u16| {
+        records
+            .clone()
+            .filter(move |r| r.is(LASF_PROJECTION, id))
+            .map(|r| r.payload.bytes())
+    };
+    // Values that do not overlap take no more to compare than the records
+    // hold; a file made so that they do is not worth the time.
+    let held = |id: u16| of(id).flatten().map(|b| b.len() as u64).sum::<u64>();
+    let mut left = 4 * (held(GEO_DOUBLE_PARAMS) + held(GEO_ASCII_PARAMS));
+    let (mut doubles, mut ascii) = (of(GEO_DOUBLE_PARAMS), of(GEO_ASCII_PARAMS));
+    // The parameters of a directory have its number among their kind, or are
+    // the last of their kind when there are fewer.
+    let (mut its_doubles, mut its_ascii) = (Some(&[][..]), Some(&[][..]));
+    let mut definitions = of(GEOKEY_DIRECTORY).map(|directory| {
+        its_doubles = doubles.next().unwrap_or(its_doubles);
+        its_ascii = ascii.next().unwrap_or(its_ascii);
+        directory.map(|bytes| Definition::new(bytes, its_doubles, its_ascii))
+    });
+    // A first directory that was not read is not known to differ.
+    let first = definitions.next()??;
+    let other = definitions
+        .flatten()
+        // One without a key says nothing.
+        .find(|d| !d.directory.keys.is_empty() && !first.says_the_same(d, &mut left))?;
+    Some([first.directory, other.directory])
+}
+
+/// A key directory with the parameters that it refers to, `None` when they
+/// were not read.
+struct Definition<'a> {
+    /// Its keys, by their numbers, each once: its first entry, the one that is
+    /// read. None when it cannot be parsed.
+    directory: GeoKeyDirectory,
+    doubles: Option<&'a [u8]>,
+    ascii: Option<&'a [u8]>,
+}
+
+impl<'a> Definition<'a> {
+    fn new(directory: &[u8], doubles: Option<&'a [u8]>, ascii: Option<&'a [u8]>) -> Self {
+        let mut directory = GeoKeyDirectory::parse(directory).unwrap_or(GeoKeyDirectory {
+            declared: 0,
+            keys: Vec::new(),
+        });
+        directory.keys.sort_by_key(|k| k.id);
+        directory.keys.dedup_by_key(|k| k.id);
+        Self {
+            directory,
+            doubles,
+            ascii,
+        }
+    }
+
+    /// Whether the keys are the same and have the same values, `left` being
+    /// the bytes of parameters that may still be compared: beyond them the
+    /// answer is no.
+    fn says_the_same(&self, other: &Self, left: &mut u64) -> bool {
+        let (a, b) = (&self.directory.keys, &other.directory.keys);
+        a.len() == b.len()
+            && a.iter().zip(b).all(|(a, b)| {
+                if a.id != b.id || a.location != b.location {
+                    return false;
+                }
+                match a.location {
+                    0 => a.value == b.value,
+                    GEO_DOUBLE_PARAMS => same(
+                        self.doubles.map(|d| values(d, a, 8)),
+                        other.doubles.map(|d| values(d, b, 8)),
+                        left,
+                    ),
+                    GEO_ASCII_PARAMS => same(
+                        self.ascii.map(|t| values(t, a, 1)),
+                        other.ascii.map(|t| values(t, b, 1)),
+                        left,
+                    ),
+                    // In a record that LAS does not define: what it holds is
+                    // not looked at.
+                    _ => a == b,
+                }
+            })
+    }
+}
+
+/// The values of a key among parameters of `size` bytes each, those that are
+/// there.
+fn values<'a>(parameters: &'a [u8], key: &GeoKey, size: usize) -> &'a [u8] {
+    let at = |index: usize| (index * size).min(parameters.len());
+    let start = usize::from(key.value);
+    &parameters[at(start)..at(start + usize::from(key.count))]
+}
+
+/// Whether two values are the same, or one was not read, so that nobody knows.
+fn same(a: Option<&[u8]>, b: Option<&[u8]>, left: &mut u64) -> bool {
+    let (Some(a), Some(b)) = (a, b) else {
+        return true;
+    };
+    if std::ptr::eq(a, b) {
+        return true;
+    }
+    if a.len() != b.len() {
+        return false;
+    }
+    match left.checked_sub(a.len() as u64) {
+        Some(rest) => *left = rest,
+        None => return false,
+    }
+    a == b
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::record::Payload;
 
     fn payload(declared: u16, keys: &[[u16; 4]]) -> Vec<u8> {
         let mut words = vec![1, 1, 0, declared];
@@ -174,5 +293,122 @@ mod tests {
             assert!(GeoKeyDirectory::parse(&vec![0; len]).is_err());
         }
         assert_eq!(GeoKeyDirectory::parse(&payload(0, &[])).unwrap().keys(), []);
+    }
+
+    /// The records of a definition: a directory of these entries, then the
+    /// doubles and the text when there are some.
+    fn records(keys: &[[u16; 4]], doubles: &[f64], ascii: &str) -> Vec<Record> {
+        let record = |id, payload| Record::new(LASF_PROJECTION, id, false, payload);
+        let mut records = vec![record(GEOKEY_DIRECTORY, payload(keys.len() as u16, keys))];
+        if !doubles.is_empty() {
+            let bytes = doubles.iter().flat_map(|d| d.to_le_bytes()).collect();
+            records.push(record(GEO_DOUBLE_PARAMS, bytes));
+        }
+        if !ascii.is_empty() {
+            records.push(record(GEO_ASCII_PARAMS, ascii.into()));
+        }
+        records
+    }
+
+    fn differ(parts: &[&[Record]]) -> Option<[Option<u32>; 2]> {
+        let records = parts.concat();
+        disagreement(records.iter()).map(|found| found.map(|d| d.code(PROJECTED_CS_TYPE)))
+    }
+
+    #[test]
+    fn directories_disagree_by_what_they_say() {
+        let code = |code| records(&[[MODEL_TYPE, 0, 1, 1], [3072, 0, 1, code]], &[], "");
+        let (a, b) = (code(26917), code(32617));
+        assert_eq!(differ(&[]), None);
+        assert_eq!(differ(&[&a]), None);
+        assert_eq!(differ(&[&a, &a, &a]), None);
+        assert_eq!(differ(&[&a, &a, &b]), Some([Some(26917), Some(32617)]));
+        assert_eq!(differ(&[&b, &a]), Some([Some(32617), Some(26917)]));
+        // The order of the keys, an entry repeated later and the revision say
+        // nothing; a key more does.
+        let twice = [[3072, 0, 1, 26917], [MODEL_TYPE, 0, 1, 1], [3072, 0, 1, 9]];
+        let mut other = records(&twice, &[], "");
+        if let Payload::Bytes(bytes) = &mut other[0].payload {
+            bytes[4] = 1;
+        }
+        assert_eq!(differ(&[&a, &other]), None);
+        let more = [
+            [MODEL_TYPE, 0, 1, 1],
+            [3072, 0, 1, 26917],
+            [VERTICAL_CS_TYPE, 0, 1, 5703],
+        ];
+        let more = records(&more, &[], "");
+        assert!(differ(&[&a, &more]).is_some() && differ(&[&more, &a]).is_some());
+        // Without a key a later one says nothing, and the first says less than
+        // a later one that has some.
+        let short = [Record::new(
+            LASF_PROJECTION,
+            GEOKEY_DIRECTORY,
+            false,
+            vec![1],
+        )];
+        for none in [&records(&[], &[], "")[..], &short] {
+            assert_eq!(differ(&[&a, none]), None);
+            assert_eq!(differ(&[none, &a]), Some([None, Some(26917)]));
+            assert_eq!(differ(&[none, none]), None);
+        }
+    }
+
+    #[test]
+    fn directories_disagree_by_the_parameters_they_refer_to() {
+        let keys = |at: u16, text: u16| {
+            [
+                [1026, GEO_ASCII_PARAMS, 2, text],
+                [3080, GEO_DOUBLE_PARAMS, 1, at],
+            ]
+        };
+        let a = records(&keys(0, 0), &[-81.0], "ab");
+        assert_eq!(differ(&[&a, &a]), None);
+        // The same values at another place.
+        assert_eq!(
+            differ(&[&a, &records(&keys(1, 1), &[0.0, -81.0], "xab")]),
+            None
+        );
+        assert!(differ(&[&a, &records(&keys(0, 0), &[-75.0], "ab")]).is_some());
+        assert!(differ(&[&a, &records(&keys(0, 0), &[-81.0], "ac")]).is_some());
+        // Values that are not there, and a location that is no record.
+        assert!(differ(&[&a, &records(&keys(1, 0), &[-81.0], "ab")]).is_some());
+        let far = records(&keys(u16::MAX, u16::MAX), &[], "");
+        assert_eq!(differ(&[&far, &far]), None);
+        let odd = |value| records(&[[1026, 7, 1, value]], &[], "");
+        assert_eq!(differ(&[&odd(1), &odd(1)]), None);
+        assert!(differ(&[&odd(1), &odd(2)]).is_some());
+        // A directory without parameters of its own refers to the last ones,
+        // and the order of the kinds does not matter.
+        assert_eq!(differ(&[&a, &a[..1]]), None);
+        let c = records(&keys(0, 0), &[-75.0], "ab");
+        let kinds = [&a[1..], &c[1..], &a[..1], &c[..1]];
+        assert!(differ(&kinds).is_some());
+        assert_eq!(differ(&[&a[1..], &a[1..], &a[..1], &a[..1]]), None);
+        // What was not read is not known to differ.
+        for at in 0..3 {
+            let mut unread = c.clone();
+            unread[at].payload = Payload::Unread {
+                offset: 0,
+                length: 8,
+            };
+            let differs = differ(&[&a, &unread]).is_some();
+            assert_eq!(differs, at == 2, "the doubles differ, {at} is not read");
+            assert_eq!(differ(&[&unread, &c]), None);
+        }
+    }
+
+    /// Values that overlap could take 8,190 times 64 KiB to compare for each
+    /// directory: such a file is given up, and told as one that disagrees.
+    #[test]
+    fn values_that_overlap_are_not_compared_for_ever() {
+        let keys: Vec<_> = (0..8_190)
+            .map(|id| [id, GEO_ASCII_PARAMS, u16::MAX, 0])
+            .collect();
+        let a = records(&keys, &[], &"a".repeat(65_535));
+        assert!(differ(&[&a, &a]).is_some());
+        assert_eq!(differ(&[&a, &a[..1]]), None);
+        let one = records(&keys[..1], &[], &"a".repeat(65_535));
+        assert_eq!(differ(&[&one; 40].map(|r| &r[..])), None);
     }
 }

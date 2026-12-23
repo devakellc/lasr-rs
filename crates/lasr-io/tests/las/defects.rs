@@ -1063,3 +1063,135 @@ fn every_kind_of_warning_is_given() {
         count: 39 - MAX_WARNINGS_PER_KIND as u64
     }));
 }
+
+/// The header of a record that holds `payload`, and the payload.
+fn record(id: u16, payload: &[u8], extended: bool) -> Vec<u8> {
+    let mut out = vec![0; 2];
+    out.extend(b"LASF_Projection\0");
+    out.extend(id.to_le_bytes());
+    if extended {
+        out.extend((payload.len() as u64).to_le_bytes());
+    } else {
+        out.extend((payload.len() as u16).to_le_bytes());
+    }
+    out.extend([0; 32]);
+    out.extend(payload);
+    out
+}
+
+/// The payload of a key directory whose key 3072 holds `code`.
+fn directory(code: u16) -> Vec<u8> {
+    let words = [1u16, 1, 0, 2, 1024, 0, 1, 1, 3072, 0, 1, code];
+    words.iter().flat_map(|w| w.to_le_bytes()).collect()
+}
+
+/// A LAS 1.4 file with more records: variable-length ones after its own, and
+/// one extended record at the end, with `gap` bytes before the points.
+fn with_records(
+    relative: &str,
+    ordinary: &[Vec<u8>],
+    extended: Option<&[u8]>,
+    gap: usize,
+) -> Vec<u8> {
+    let mut data = bytes(relative);
+    let word = |data: &[u8], at: usize| u32::from_le_bytes(data[at..at + 4].try_into().unwrap());
+    let (points, count) = (word(&data, 96) as usize, word(&data, 100));
+    let mut more = ordinary.concat();
+    more.resize(more.len() + gap, 0);
+    let evlrs = u64::from_le_bytes(data[235..243].try_into().unwrap());
+    data[96..100].copy_from_slice(&((points + more.len()) as u32).to_le_bytes());
+    data[100..104].copy_from_slice(&(count + ordinary.len() as u32).to_le_bytes());
+    if evlrs > 0 {
+        data[235..243].copy_from_slice(&(evlrs + more.len() as u64).to_le_bytes());
+    }
+    data.splice(points..points, more);
+    if let Some(extended) = extended {
+        assert_eq!(evlrs, 0);
+        let end = data.len() as u64;
+        data[235..243].copy_from_slice(&end.to_le_bytes());
+        data[243..247].copy_from_slice(&1u32.to_le_bytes());
+        data.extend(extended);
+    }
+    data
+}
+
+/// Several GeoTIFF key directories (DM-35, D155): the first is the CRS, with
+/// one warning when a later one says something else, wherever it is.
+#[test]
+fn key_directories_that_disagree_are_a_warning() {
+    let keys = |code| record(34735, &directory(code), false);
+    let differ = |used: &str, other: &str| WarningKind::GeoKeysDiffer {
+        used: used.into(),
+        other: other.into(),
+    };
+    let none = "synthetic/crs/none.las";
+    let check = |data: Vec<u8>, expected_code: Option<u32>, expected: &[WarningKind]| {
+        let file = open_bytes("a.las", data).unwrap();
+        // Asking twice does not warn twice.
+        assert_eq!((code(&file), code(&file)), (expected_code, expected_code));
+        assert_eq!(warnings(&file, "a.las"), expected);
+    };
+    for (first, second) in [(26917, 32617), (32617, 26917)] {
+        let [used, other] = [first, second].map(|code| format!("EPSG:{code}"));
+        let warned = [differ(&used, &other)];
+        let own = keys(first);
+        let first = Some(u32::from(first));
+        let twice = [own.clone(), keys(second)];
+        check(with_records(none, &twice, None, 0), first, &warned);
+        // In an extended record, which the first read of the file brings, or
+        // does not.
+        let extended = record(34735, &directory(second), true);
+        for gap in [0, 70 << 10] {
+            let one = std::slice::from_ref(&own);
+            check(
+                with_records(none, one, Some(&extended), gap),
+                first,
+                &warned,
+            );
+        }
+        // Thousands: one warning, of the first that differs.
+        let mut many = vec![own; 2_000];
+        many.extend(vec![keys(second); 2_000]);
+        many.extend(vec![keys(4269); 2_000]);
+        check(with_records(none, &many, None, 0), first, &warned);
+    }
+    // The same twice, and keys that are not the CRS, a WKT being there.
+    let same = [keys(26917), keys(26917)];
+    check(with_records(none, &same, None, 0), Some(26917), &[]);
+    let others = [keys(4269), keys(32618)];
+    for wkt in ["wkt_vlr", "wkt_evlr"] {
+        let file = with_records(&format!("synthetic/crs/{wkt}.las"), &others, None, 0);
+        check(file, Some(26917), &[]);
+    }
+    // Nor when that WKT is too long to be read, and the file has no CRS.
+    let long = record(2112, &vec![b'A'; (1 << 20) + 1], true);
+    let not_read = WarningKind::RecordNotRead {
+        index: 0,
+        length: (1 << 20) + 1,
+    };
+    check(
+        with_records(none, &others, Some(&long), 0),
+        None,
+        &[not_read],
+    );
+    // The code is the same, and the vertical part is not, or a text alone.
+    let own = "synthetic/crs/geotiff_projected.las";
+    let vertical = [1u16, 1, 0, 2, 3072, 0, 1, 26917, 4096, 0, 1, 5703];
+    let vertical: Vec<u8> = vertical.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let vertical = record(34735, &vertical, false);
+    let expected = differ("EPSG:26917", "EPSG:26917 with the vertical EPSG:5703");
+    check(
+        with_records(own, &[vertical], None, 0),
+        Some(26917),
+        &[expected],
+    );
+    let file = with_records(own, &[keys(26917)], None, 0);
+    let expected = differ("EPSG:26917", "EPSG:26917");
+    let shown = open_bytes("a.las", file.clone()).unwrap().warnings()[0].to_string();
+    assert_eq!(
+        shown,
+        "a.las: the file holds several GeoTIFF key directories that disagree: the first is used, \
+         EPSG:26917; a later one gives the same with other keys or values"
+    );
+    check(file, Some(26917), &[expected]);
+}

@@ -259,7 +259,9 @@ impl Crs {
     ///   first NUL, taken up to that NUL as lasR takes it (`strnlen` in
     ///   `LASio.cpp`), and kept even when it cannot be parsed;
     /// - else the GeoTIFF key records, when there is a key directory, the
-    ///   first of each kind: a file that repeats them has one CRS;
+    ///   first of each kind: a file that repeats them has one CRS (D155),
+    ///   and [`geokeys_disagreement`](Self::geokeys_disagreement) says whether
+    ///   the others are of another;
     /// - else none.
     ///
     /// A WKT record empty before its first NUL thus gives way to the next
@@ -297,6 +299,30 @@ impl Crs {
         keys.iter()
             .any(|r| r.record_id == GEOKEY_DIRECTORY)
             .then(|| Self::from_geokeys(keys))
+    }
+
+    /// What the first GeoTIFF key directory of a LAS file gives, whose keys
+    /// are its CRS when no WKT record is, and what the first directory after
+    /// it gives that says something else; `None` when there is none (D155).
+    /// Who reads the records of a source warns of it.
+    ///
+    /// Two directories say the same when they have the same keys with the same
+    /// values, those in the double and ASCII parameters included, wherever
+    /// they stand in them; of a key that a directory repeats the first entry
+    /// counts, and its revision does not. The parameters of the second
+    /// directory are the second record of their kind, and so on, or the last
+    /// when there are fewer. A later directory without a key, or that cannot
+    /// be read, says nothing. What was left in the source is not known to
+    /// differ.
+    ///
+    /// The records are gone through several times and not copied.
+    pub fn geokeys_disagreement<'a, R>(records: R) -> Option<[CrsInfo; 2]>
+    where
+        R: IntoIterator<Item = &'a Record>,
+        R::IntoIter: Clone,
+    {
+        let found = geokeys::disagreement(records.into_iter())?;
+        Some(found.map(|directory| geokeys_info(&directory)))
     }
 
     /// The CRS of an EPT source (DM-35), as in lasR: `srs.wkt` when not
