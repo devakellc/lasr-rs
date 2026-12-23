@@ -1,78 +1,91 @@
-//! The limit of requests in flight (IO-6, D40), as a state that is given the
-//! time of each event and never reads a clock.
+//! The limit of requests in flight (IO-6, D80, D81), as a state that is
+//! given the time of each event and never reads a clock.
 //!
-//! The rule looks at intervals that follow each other from the start of the
-//! run, and at two things in each: the bytes received, and whether requests
-//! waited for a place under the limit. At the end of an interval in which
-//! requests waited, and of no other:
+//! The rule looks at the attempts themselves, not at the bytes of all: how
+//! long each waited for its headers, and what each body receives. The
+//! measure is a **share**, the rate that each request is to keep: the
+//! minimum rate of D33, under which a body is cut, times a margin. The limit
+//! moves at the end of an interval in which requests waited for a place, and
+//! of no other:
 //!
-//! - the limit is **capped** at the rate of the interval over twice the
-//!   minimum rate of D33, so that each request keeps twice that rate on
-//!   average and none is cut for the number of the others;
-//! - unless a failure halved the limit in the interval or less than the hold
-//!   before its end, the limit is **probed**: raised by half, the raise kept
-//!   and the next one made at once when the bytes of the next interval in
-//!   which requests waited rose by the threshold over those of the interval
-//!   before the raise; else the limit steps back, and the next probe waits
-//!   for five such intervals.
+//! - it is **raised** by half on a proof that the last raise did no harm: a
+//!   request started since then was answered in full, or its body has flowed
+//!   for an interval; its headers came within half their timeout; and its
+//!   body received a little more than its share ([`PROOF`]). Not while many
+//!   requests fail, nor while a quarter of those the limit allows are bodies
+//!   under their share, nor less than the hold after failures halved it;
+//! - it is **taken down** to the sum of what the requests in flight receive,
+//!   in shares, when that is clearly less than the limit: the link is then
+//!   too slow for so many;
+//! - a raise after which many requests fail, though not so many that the
+//!   limit is halved, is **taken back**, and the limit held.
 //!
-//! A throttling answer, a timeout or a lost connection halves the limit, at
-//! most once in an interval, and holds it.
+//! Failures **halve** it, at most once in an interval, when they are many
+//! among the requests that ended lately: one refusal among hundreds of
+//! answers says nothing of the server (D80).
 //!
 //! An interval is closed by the first event at or after its end: an event
 //! carries its own time, the limit is consulted only at events, and the
 //! scheduler wakes at the end of each interval in which requests waited.
 
+use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
-use crate::settings::SchedulerSettings;
+use crate::error::Failure;
+use crate::settings::HttpSettings;
 
 /// A rule that sets the limit of requests in flight: the one of IO-6
-/// ([`Limit`]) in the product, others in the tests that compare them (D40).
-/// It is given the time of each event and never reads a clock.
+/// ([`Limit`]) in the product, others in the tests that compare them. It is
+/// given the time of each event and never reads a clock. A panic in one
+/// cancels the run, and its message reaches the user (D130): it holds no URL.
 pub(crate) trait Rule: Send + std::fmt::Debug {
     /// The number of requests that may be in flight.
     fn get(&self) -> usize;
     /// When the interval open now ends; `None` when the limit never moves at
     /// the end of an interval.
     fn next_end(&self) -> Option<Instant>;
-    /// `bytes` received in the interval open now.
-    fn add(&mut self, bytes: u64);
     /// Requests waited for a place under the limit in the interval open
     /// now.
     fn waited(&mut self);
     /// Whether they did: what makes the end of the interval matter.
     fn has_waited(&self) -> bool;
+    /// The attempts in flight at `now`, in the order they started: told
+    /// before each call of `tick` and of `ended`.
+    fn show(&mut self, now: Instant, in_flight: &[Attempt]);
     /// Closes the intervals that ended by `now`. Returns whether the limit
     /// changed.
     fn tick(&mut self, now: Instant) -> bool;
-    /// A throttling answer, a timeout or a lost connection at `now`. Returns
-    /// whether the limit changed.
-    fn halve(&mut self, now: Instant) -> bool;
-    /// The attempts in flight at `now`, and those that ended since they were
-    /// last given, before each tick, which
-    /// candidates of the comparison of P1-5c look at (OQ-38) and the rule of
-    /// the product does not.
-    #[cfg(test)]
-    fn attempts(&mut self, _now: Instant, _attempts: &[Attempt], _ended: &[Attempt]) {}
+    /// An attempt ended at `now`, after the intervals that ended by then
+    /// were closed: with its bytes, or with a failure.
+    fn ended(&mut self, now: Instant, attempt: &Attempt, failure: Option<Failure>);
 }
 
-/// An attempt, as the comparison of P1-5c shows it to a rule.
-#[cfg(test)]
+/// An attempt in flight, as a rule sees it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Attempt {
+    /// Later attempts have higher numbers.
     pub(crate) id: u64,
     pub(crate) started: Instant,
     /// When the headers of the answer that gives the object had arrived: not
     /// those of a redirect on the way, nor of an error page.
     pub(crate) body: Option<Instant>,
-    /// The bytes of its body received so far.
+    /// The bytes of the object received so far.
     pub(crate) bytes: u64,
-    /// Whether it ended with the bytes asked for.
-    pub(crate) ok: bool,
-    /// The failure it ended with, when it is one that is retried.
-    pub(crate) failed: Option<crate::error::Failure>,
 }
+
+/// What the body of a request must receive, in shares, to prove that a raise
+/// did no harm: a little more than what keeps the limit where it is.
+const PROOF: f64 = 1.1;
+
+/// What less than this part of a share, or of the limit, is clearly less.
+const CLEARLY: f64 = 0.95;
+
+/// Over which time the rate of a body is measured, once it has flowed for
+/// that long.
+const RATE_OVER: Duration = Duration::from_secs(5);
+
+/// Among the requests that ended in how many intervals failures are counted.
+const FAILURES_OVER: u32 = 3;
 
 /// The limit of requests in flight of IO-6 and what moves it.
 #[derive(Debug)]
@@ -80,126 +93,190 @@ pub(crate) struct Limit {
     value: usize,
     ceiling: usize,
     interval: Duration,
-    threshold_percent: u32,
     growth_percent: u32,
-    pause: u32,
+    failure_percent: u32,
     hold: Duration,
-    /// The bytes that each request of the limit must bring in an interval,
-    /// those of the minimum rate times the margin; 0 without a cap.
-    share: u128,
-    /// The start of the interval open now, and what happened in it: the
-    /// bytes received, whether requests waited for a place, and whether a
-    /// failure halved the limit.
+    /// The bytes per second of a share; 0 when no body is cut, and none is
+    /// then too slow.
+    share: f64,
+    /// Half the timeout of the headers.
+    prompt: Duration,
+    /// The attempts in flight, as last shown, and when.
+    now: Instant,
+    in_flight: Vec<Attempt>,
+    /// What the body of each had received at some times of the last seconds,
+    /// the oldest first.
+    samples: BTreeMap<u64, VecDeque<(Instant, u64)>>,
+    /// The start of the interval open now, and what happened in it: whether
+    /// requests waited for a place, whether failures halved the limit, how
+    /// many requests ended and how many of them failed, and whether one that
+    /// ended is a proof.
     start: Instant,
-    bytes: u64,
     waited: bool,
-    failed: bool,
-    /// When the last failure that halves the limit came.
+    halved: bool,
+    ended: u64,
+    failed: u64,
+    proven: bool,
+    /// The requests that ended lately, and whether each failed; how many did.
+    recent: VecDeque<(Instant, bool)>,
+    recent_failed: u64,
+    /// From when the limit is held.
     held_from: Option<Instant>,
-    probe: Probe,
-}
-
-/// Where the limit is in its search for more.
-#[derive(Clone, Copy, Debug)]
-enum Probe {
-    /// Not raised on trial: the next probe comes after `pause` more
-    /// intervals in which requests waited.
-    Steady { pause: u32 },
-    /// Raised from `base`, after an interval that brought `bytes`.
-    Raised { base: usize, bytes: u64 },
-}
-
-impl Probe {
-    /// The next interval in which requests wait may raise the limit.
-    const READY: Self = Self::Steady { pause: 0 };
+    /// When the limit was last raised, and from what, until that raise is
+    /// taken back.
+    raised: Option<Instant>,
+    raised_from: Option<usize>,
 }
 
 impl Limit {
     /// The limit at the start of a run, `now`, whose first interval starts.
-    /// `min_rate` is the rate under which a body is cut (D33), in bytes per
-    /// second, 0 when none is.
-    pub(crate) fn new(settings: &SchedulerSettings, min_rate: u64, now: Instant) -> Self {
+    pub(crate) fn new(http: &HttpSettings, now: Instant) -> Self {
+        let settings = &http.scheduler;
         let ceiling = settings.ceiling();
-        let share = u128::from(min_rate) * u128::from(settings.rate_margin_percent);
-        // 2^64 × 2^32 × 2^94 does not fit: a share that large caps at 1.
-        let share = share.saturating_mul(settings.interval.as_nanos()) / 100_000_000_000;
         Self {
             value: settings.initial_limit.clamp(1, ceiling),
             ceiling,
             interval: settings.interval,
-            threshold_percent: settings.growth_threshold_percent,
-            growth_percent: settings.growth_percent,
-            pause: settings.probe_pause,
+            growth_percent: settings.growth_percent.max(100),
+            failure_percent: settings.failure_percent,
             hold: settings.hold_after_halving,
-            share,
+            share: http.cut_rate() as f64 * f64::from(settings.rate_margin_percent) / 100.0,
+            prompt: http.headers_timeout / 2,
+            now,
+            in_flight: Vec::new(),
+            samples: BTreeMap::new(),
             start: now,
-            bytes: 0,
             waited: false,
-            failed: false,
+            halved: false,
+            ended: 0,
+            failed: 0,
+            proven: false,
+            recent: VecDeque::new(),
+            recent_failed: 0,
             held_from: None,
-            probe: Probe::READY,
+            raised: None,
+            raised_from: None,
         }
     }
 
     /// The end, at `end`, of an interval in which requests waited.
     fn close(&mut self, end: Instant) {
-        let cap = self.cap();
-        let held = self
-            .held_from
-            .is_some_and(|from| end.saturating_duration_since(from) < self.hold);
-        self.probe = if self.failed || held {
-            Probe::READY
+        let before = self.value;
+        let held = self.halved
+            || self
+                .held_from
+                .is_some_and(|from| end.saturating_duration_since(from) < self.hold);
+        let failing = self.many(self.failed, self.ended);
+        let proven = !failing && self.is_proven() && !self.is_starved();
+        let most = if proven { self.most() } else { 1.0 };
+        // Requests waited, so the limit was full: those that ended since then
+        // leave places that count in full.
+        let free = before.saturating_sub(self.in_flight.len());
+        let received = self.in_flight.iter().map(|a| self.shares(a).min(most));
+        let sum = received.sum::<f64>() + free as f64 * most;
+        let fed = if sum >= CLEARLY * before as f64 {
+            (sum.ceil() as usize).max(before)
         } else {
-            match self.probe {
-                Probe::Raised { base, bytes } if !self.rose(bytes) => {
-                    self.value = base;
-                    Probe::Steady { pause: self.pause }
-                }
-                Probe::Steady { pause } if pause > 0 => Probe::Steady { pause: pause - 1 },
-                // Not on trial, or the raise paid: raise it, or once more.
-                _ => {
-                    let base = self.value;
-                    self.value = self.grown().min(cap).max(base);
-                    if self.value > base {
-                        Probe::Raised {
-                            base,
-                            bytes: self.bytes,
-                        }
-                    } else {
-                        Probe::READY
-                    }
-                }
-            }
+            sum as usize
         };
-        self.value = self.value.min(cap);
+        // Without a proof too the sum may be higher than the limit: more
+        // bodies than it allows are in flight after it fell.
+        let highest = if proven && !held {
+            self.grown()
+        } else {
+            before
+        };
+        self.value = fed.clamp(1, highest);
+        if self.value > before {
+            self.raised = Some(end);
+            self.raised_from = Some(before);
+        } else if failing
+            && !held
+            && let Some(from) = self.raised_from.take()
+        {
+            self.value = self.value.min(from);
+            self.held_from = Some(end);
+        }
     }
 
-    /// The highest limit under which each request has its share of the bytes
-    /// of the interval open now, 1 at least.
-    fn cap(&self) -> usize {
-        u128::from(self.bytes)
-            .checked_div(self.share)
-            .map_or(self.ceiling, |cap| {
-                usize::try_from(cap)
-                    .unwrap_or(usize::MAX)
-                    .clamp(1, self.ceiling)
-            })
+    /// What a request in flight receives, in shares, [`Limit::most`] at most:
+    /// the rate of its body over the last seconds. One that waits for its
+    /// headers or whose body is younger than an interval counts in full.
+    fn shares(&self, attempt: &Attempt) -> f64 {
+        let Some(body) = attempt.body.filter(|_| self.share > 0.0) else {
+            return self.most();
+        };
+        let old = self.samples.get(&attempt.id).and_then(|samples| {
+            let old = |at: &Instant| self.now.saturating_duration_since(*at) >= RATE_OVER;
+            samples.iter().rev().find(|(at, _)| old(at)).copied()
+        });
+        let (from, before) = old.unwrap_or((body, 0));
+        let flowed = self.now.saturating_duration_since(from);
+        if flowed < self.interval {
+            return self.most();
+        }
+        let rate = attempt.bytes.saturating_sub(before) as f64 / flowed.as_secs_f64();
+        (rate / self.share).min(self.most())
     }
 
-    /// Whether the bytes of the interval open now rose by the threshold or
-    /// more over `before`.
-    fn rose(&self, before: u64) -> bool {
-        let threshold = 100 + u128::from(self.threshold_percent);
-        self.bytes > 0 && u128::from(self.bytes) * 100 >= u128::from(before) * threshold
+    /// The most that a request counts for: the factor of a raise.
+    fn most(&self) -> f64 {
+        f64::from(self.growth_percent) / 100.0
     }
 
-    /// The limit grown: its growth percentage of itself, rounded up, at most
+    /// Whether the rate of a body can be told: it flowed for an interval.
+    fn is_measured(&self, attempt: &Attempt) -> bool {
+        attempt
+            .body
+            .is_some_and(|body| self.now.saturating_duration_since(body) >= self.interval)
+    }
+
+    /// Whether an attempt shows that the last raise did no harm.
+    fn proves(&self, attempt: &Attempt) -> bool {
+        Some(attempt.started) >= self.raised
+            && attempt
+                .body
+                .is_some_and(|body| body.saturating_duration_since(attempt.started) <= self.prompt)
+            && self.shares(attempt) >= PROOF.min(self.most())
+    }
+
+    fn is_proven(&self) -> bool {
+        let mut in_flight = self.in_flight.iter();
+        self.proven || in_flight.any(|a| self.is_measured(a) && self.proves(a))
+    }
+
+    /// Whether a quarter of the requests that the limit allows are bodies
+    /// that receive clearly less than their share.
+    fn is_starved(&self) -> bool {
+        let in_flight = self.in_flight.iter();
+        let starved = in_flight.filter(|a| self.is_measured(a) && self.shares(a) < CLEARLY);
+        4 * starved.count() >= self.value
+    }
+
+    /// Whether so many of the requests that ended failed that it is not
+    /// chance.
+    fn many(&self, failed: u64, ended: u64) -> bool {
+        u128::from(failed) * 100 > u128::from(self.failure_percent) * u128::from(ended)
+    }
+
+    /// The limit raised: its growth percentage of itself, rounded up, at most
     /// the ceiling.
     fn grown(&self) -> usize {
         let grown = (self.value as u128 * u128::from(self.growth_percent)).div_ceil(100);
         usize::try_from(grown)
             .unwrap_or(usize::MAX)
             .clamp(self.value, self.ceiling)
+    }
+
+    /// Forgets the requests that ended before the last intervals.
+    fn forget(&mut self, now: Instant) {
+        let over = self.interval.saturating_mul(FAILURES_OVER);
+        while let Some((at, failed)) = self.recent.front()
+            && now.saturating_duration_since(*at) > over
+        {
+            self.recent_failed -= u64::from(*failed);
+            self.recent.pop_front();
+        }
     }
 }
 
@@ -215,16 +292,33 @@ impl Rule for Limit {
         self.start.checked_add(self.interval)
     }
 
-    fn add(&mut self, bytes: u64) {
-        self.bytes = self.bytes.saturating_add(bytes);
-    }
-
     fn waited(&mut self) {
         self.waited = true;
     }
 
     fn has_waited(&self) -> bool {
         self.waited
+    }
+
+    fn show(&mut self, now: Instant, in_flight: &[Attempt]) {
+        self.now = now;
+        self.in_flight.clear();
+        self.in_flight.extend_from_slice(in_flight);
+        self.samples
+            .retain(|id, _| in_flight.binary_search_by_key(id, |a| a.id).is_ok());
+        for attempt in in_flight.iter().filter(|a| a.body.is_some()) {
+            let samples = self.samples.entry(attempt.id).or_default();
+            let age = |at: Instant| now.saturating_duration_since(at);
+            if samples
+                .back()
+                .is_none_or(|(at, _)| age(*at) >= self.interval / 2)
+            {
+                samples.push_back((now, attempt.bytes));
+                while samples.len() > 2 && age(samples[1].0) >= RATE_OVER {
+                    samples.pop_front();
+                }
+            }
+        }
     }
 
     fn tick(&mut self, now: Instant) -> bool {
@@ -235,9 +329,11 @@ impl Rule for Limit {
         if self.waited {
             self.close(end);
         }
-        self.bytes = 0;
         self.waited = false;
-        self.failed = false;
+        self.halved = false;
+        self.ended = 0;
+        self.failed = 0;
+        self.proven = false;
         // Nothing is known of the intervals from here to the one open at
         // `now`: they saw no event, so no request waited in them as far as
         // the rule can say, and they change nothing.
@@ -249,26 +345,33 @@ impl Rule for Limit {
         self.value != before
     }
 
-    /// Halves the limit, to no less than 1, unless a failure did in the
-    /// interval open now: the answers of requests sent together tell one
-    /// state of the server. Each failure holds the limit from its own time.
-    /// Without intervals each failure halves it.
-    fn halve(&mut self, now: Instant) -> bool {
-        let before = self.value;
-        self.tick(now);
-        if !self.failed {
-            self.value = (self.value / 2).max(1);
+    /// A failure that comes with many halves the limit, to no less than 1,
+    /// unless one did in the interval open now: the answers of requests sent
+    /// together tell one state of the server. Each holds the limit from its
+    /// own time. Without intervals each failure halves it, but for those
+    /// among many answers of the same instant.
+    fn ended(&mut self, now: Instant, attempt: &Attempt, failure: Option<Failure>) {
+        let failed = failure.is_some_and(Failure::is_transient);
+        self.ended += 1;
+        self.failed += u64::from(failed);
+        self.proven |= failure.is_none() && self.proves(attempt);
+        self.recent.push_back((now, failed));
+        self.recent_failed += u64::from(failed);
+        self.forget(now);
+        if failed && self.many(self.recent_failed, self.recent.len() as u64) {
+            if !self.halved {
+                self.value = (self.value / 2).max(1);
+            }
+            self.halved = !self.interval.is_zero();
+            self.held_from = Some(now);
         }
-        self.failed = !self.interval.is_zero();
-        self.held_from = Some(now);
-        self.probe = Probe::READY;
-        self.value != before
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::SchedulerSettings;
 
     const KIB: u64 = 1 << 10;
 
@@ -276,8 +379,12 @@ mod tests {
         start + Duration::from_millis(millis)
     }
 
-    fn limit(start: Instant) -> Limit {
-        Limit::new(&SchedulerSettings::default(), 1024, start)
+    fn with(scheduler: SchedulerSettings, start: Instant) -> Limit {
+        let http = HttpSettings {
+            scheduler,
+            ..HttpSettings::default()
+        };
+        Limit::new(&http, start)
     }
 
     /// A limit that starts at `initial`.
@@ -286,139 +393,296 @@ mod tests {
             initial_limit: initial,
             ..SchedulerSettings::default()
         };
-        Limit::new(&settings, 1024, start)
+        with(settings, start)
     }
 
-    /// Runs intervals from the one that starts `from` seconds after `start`:
-    /// in each, requests wait and `per_interval[i]` KiB arrive; the limit
-    /// after each has closed.
-    fn run(limit: &mut Limit, start: Instant, from: u64, per_interval: &[u64]) -> Vec<usize> {
-        let mut seen = Vec::new();
-        for (i, kib) in per_interval.iter().enumerate() {
-            let second = from + i as u64;
-            limit.tick(at(start, second * 1000));
-            limit.waited();
-            limit.add(kib * KIB);
-            limit.tick(at(start, second * 1000 + 1000));
-            seen.push(limit.get());
+    /// An attempt with this number that started at `started`, whose headers
+    /// came at `body`, in milliseconds.
+    fn attempt(start: Instant, id: u64, started: u64, body: Option<u64>, bytes: u64) -> Attempt {
+        Attempt {
+            id,
+            started: at(start, started),
+            body: body.map(|body| at(start, body)),
+            bytes,
         }
-        seen
     }
 
-    /// The numbers of IO-6, and the share of a request: twice 1 KiB/s.
+    /// The limit after the interval that ends at `end`, in milliseconds, in
+    /// which requests waited, these being in flight.
+    fn close(limit: &mut Limit, start: Instant, end: u64, in_flight: &[Attempt]) -> usize {
+        limit.waited();
+        limit.show(at(start, end), in_flight);
+        limit.tick(at(start, end));
+        limit.get()
+    }
+
+    /// An interval that ends at `end`, in which a request started at its
+    /// start was answered in full: a proof.
+    fn answered(limit: &mut Limit, start: Instant, end: u64) -> usize {
+        let now = at(start, end - 100);
+        let small = attempt(start, end, end - 1000, Some(end - 500), 375);
+        limit.show(now, &[small]);
+        limit.tick(now);
+        limit.ended(now, &small, None);
+        close(limit, start, end, &[])
+    }
+
+    /// `count` requests that ended at `millis` with `failure`.
+    fn end(limit: &mut Limit, start: Instant, millis: u64, count: usize, failure: Option<Failure>) {
+        let now = at(start, millis);
+        for _ in 0..count {
+            // Without headers, so that none is a proof.
+            let ended = attempt(start, millis, millis, None, 0);
+            limit.show(now, &[ended]);
+            limit.tick(now);
+            limit.ended(now, &ended, failure);
+        }
+    }
+
+    /// The numbers of IO-6: a share of 2 KiB/s, and headers within 15 s.
     #[test]
     fn the_defaults_are_those_of_io6() {
-        let limit = limit(Instant::now());
+        let limit = limit_from(8, Instant::now());
         assert_eq!((limit.get(), limit.ceiling), (8, 64));
         assert_eq!(limit.interval, Duration::from_secs(1));
-        assert_eq!((limit.threshold_percent, limit.growth_percent), (10, 150));
-        assert_eq!(limit.pause, 5);
+        assert_eq!((limit.growth_percent, limit.failure_percent), (150, 5));
         assert_eq!(limit.hold, Duration::from_secs(5));
-        assert_eq!(limit.share, 2048);
+        assert_eq!(limit.prompt, Duration::from_secs(15));
+        assert!((limit.share - 2048.0).abs() < 1e-9);
     }
 
-    /// While each raise pays, the next one follows at once: `ceil(1.5 ×
-    /// limit)` at each end, up to the ceiling, where nothing is tried.
+    /// While each raise is proven harmless, the next one follows at once:
+    /// `ceil(1.5 x limit)` at each end, up to the ceiling. How much arrives
+    /// does not matter: 375 bytes for each request are enough.
     #[test]
-    fn the_limit_grows_by_half_while_raises_pay() {
+    fn the_limit_grows_by_half_on_each_proof() {
         let start = Instant::now();
-        let bytes = [1000, 1500, 2250, 3380, 5070, 7610, 9000, 9000];
-        assert_eq!(
-            run(&mut limit(start), start, 0, &bytes),
-            [12, 18, 27, 41, 62, 64, 64, 64]
-        );
-        // From 1: 2, 3, 5, 8.
-        assert_eq!(
-            run(
-                &mut limit_from(1, start),
-                start,
-                0,
-                &[1000, 2000, 4000, 8000]
-            ),
-            [2, 3, 5, 8]
-        );
+        let mut limit = limit_from(8, start);
+        let seen: Vec<_> = (1..=8)
+            .map(|second| answered(&mut limit, start, second * 1000))
+            .collect();
+        assert_eq!(seen, [12, 18, 27, 41, 62, 64, 64, 64]);
+        let mut limit = limit_from(1, start);
+        let seen: Vec<_> = (1..=4)
+            .map(|second| answered(&mut limit, start, second * 1000))
+            .collect();
+        assert_eq!(seen, [2, 3, 5, 8]);
     }
 
-    /// A raise is kept when the bytes rose by 10 % or more: 1100 after 1000
-    /// keeps it, 1099 does not; the limit then steps back and pauses for
-    /// five intervals before the next raise, which is measured against the
-    /// interval before it, not against the first.
+    /// An interval in which no request waited changes nothing, whatever ended
+    /// in it: a proof in it does not count later either.
     #[test]
-    fn a_raise_that_brings_nothing_is_taken_back() {
+    fn an_interval_without_demand_changes_nothing() {
         let start = Instant::now();
-        assert_eq!(run(&mut limit(start), start, 0, &[1000, 1100]), [12, 18]);
-        let mut limit = limit(start);
-        let bytes = [1000, 1099, 5000, 5000, 5000, 5000, 5000, 2000, 2200, 2200];
-        assert_eq!(
-            run(&mut limit, start, 0, &bytes),
-            [12, 8, 8, 8, 8, 8, 8, 12, 18, 12]
-        );
-    }
-
-    /// An interval in which no request waited changes nothing and is no
-    /// baseline, whatever it received: not for growth, not for the cap, not
-    /// for the pause, and a raise on trial stays on trial.
-    #[test]
-    fn an_interval_without_demand_says_nothing() {
-        let start = Instant::now();
-        let mut limit = limit(start);
-        for second in 0..4 {
-            limit.tick(at(start, second * 1000));
-            limit.add(second * 5000 * KIB);
-        }
-        limit.tick(at(start, 4000));
+        let mut limit = limit_from(8, start);
+        let small = attempt(start, 1, 0, Some(300), 375);
+        limit.show(at(start, 400), &[small]);
+        limit.ended(at(start, 400), &small, None);
+        // Ten hours later, all places being taken by requests that wait for
+        // their headers.
+        limit.show(at(start, 36_000_000), &[]);
+        limit.tick(at(start, 36_000_000));
         assert_eq!(limit.get(), 8);
-        // Raised to 12 on 1000 KiB, then idle for ten hours, a few bytes now
-        // and then: the raise is judged by the next interval with demand.
-        assert_eq!(run(&mut limit, start, 4, &[1000]), [12]);
-        for hour in 1..=10 {
-            limit.tick(at(start, hour * 3_600_000));
-            limit.add(1);
-        }
-        assert_eq!(limit.get(), 12);
-        assert_eq!(run(&mut limit, start, 36_001, &[1000]), [8]);
-        // The pause of five counts intervals with demand only.
-        assert_eq!(run(&mut limit, start, 40_000, &[1000; 3]), [8, 8, 8]);
-        assert_eq!(
-            run(&mut limit, start, 50_000, &[1000; 3]),
-            [8, 8, 12],
-            "the sixth interval with demand raises again"
-        );
+        let waiting: Vec<_> = (2..10)
+            .map(|id| attempt(start, id, 36_000_000, None, 0))
+            .collect();
+        assert_eq!(close(&mut limit, start, 36_001_000, &waiting), 8);
     }
 
-    /// The cap: the KiB of an interval over 2, so that each request keeps
-    /// 2 KiB/s. It lowers the limit at once, also in a pause and in a hold,
-    /// bounds a raise, and is 1 at least.
+    /// Nothing is raised without a proof: not while every request waits for
+    /// its headers, nor for one that started before the last raise.
     #[test]
-    fn the_cap_keeps_twice_the_minimum_rate() {
+    fn a_raise_waits_for_a_request_started_after_the_last() {
         let start = Instant::now();
-        // 20 KiB: 10 requests; a raise from 8 stops there.
-        let mut slow = limit(start);
-        assert_eq!(run(&mut slow, start, 0, &[20]), [10]);
-        // 15 KiB caps at 7; then steady at 7, no raise to try.
-        assert_eq!(run(&mut slow, start, 1, &[15, 15, 15]), [7, 7, 7]);
-        // One byte short of a share does not count.
-        let mut short = limit(start);
-        short.waited();
-        short.add(14 * KIB - 1);
-        short.tick(at(start, 1000));
-        assert_eq!(short.get(), 6);
-        // Nothing received: 1.
-        assert_eq!(run(&mut limit(start), start, 0, &[0]), [1]);
-        // From the ceiling, while held.
-        let mut held = limit_from(64, start);
-        held.halve(start);
-        assert_eq!(held.get(), 32);
-        assert_eq!(run(&mut held, start, 0, &[40]), [20]);
-        // Without a minimum rate, or without a margin, there is no cap.
-        let mut free = Limit::new(&SchedulerSettings::default(), 0, start);
-        assert_eq!(run(&mut free, start, 0, &[0]), [12]);
+        let mut limit = limit_from(8, start);
+        assert_eq!(answered(&mut limit, start, 1000), 12);
+        let old = attempt(start, 1, 900, Some(1200), 375);
+        limit.show(at(start, 1500), &[old]);
+        limit.ended(at(start, 1500), &old, None);
+        assert_eq!(close(&mut limit, start, 2000, &[]), 12);
+        // Exactly at the raise counts as after it.
+        let new = attempt(start, 2, 1000, Some(2200), 375);
+        limit.show(at(start, 2500), &[new]);
+        limit.ended(at(start, 2500), &new, None);
+        assert_eq!(close(&mut limit, start, 3000, &[]), 18);
+    }
+
+    /// More requests than the limit are in flight after it fell: that they
+    /// receive their shares raises nothing, only a proof does.
+    #[test]
+    fn what_is_in_flight_above_the_limit_raises_nothing() {
+        let start = Instant::now();
+        let mut limit = limit_from(16, start);
+        assert_eq!(answered(&mut limit, start, 1000), 24);
+        end(&mut limit, start, 1500, 1, Some(Failure::Throttled));
+        assert_eq!(limit.get(), 12);
+        let old: Vec<_> = (0..16)
+            .map(|id| attempt(start, id, 0, Some(0), 1 << 20))
+            .collect();
+        assert_eq!(close(&mut limit, start, 9000, &old), 12);
+        let mut new = old.clone();
+        new.push(attempt(start, 16, 1000, Some(1100), 1 << 20));
+        assert_eq!(close(&mut limit, start, 10_000, &new), 18);
+    }
+
+    /// What a proof is: a request that ended with its bytes, or whose body has
+    /// flowed for an interval; its headers within 15 s; 1.1 shares or more. An
+    /// error page is none, nor a missing object.
+    #[test]
+    fn what_proves_a_raise_harmless() {
+        let start = Instant::now();
+        let ends = |headers: u64, bytes: u64, failure: Option<Failure>| {
+            let mut limit = limit_from(8, start);
+            let took = headers + 1000;
+            let ended = attempt(start, 1, 0, Some(headers), bytes);
+            limit.show(at(start, took), &[ended]);
+            limit.tick(at(start, took));
+            limit.ended(at(start, took), &ended, failure);
+            close(&mut limit, start, took.next_multiple_of(1000) + 1000, &[])
+        };
+        // 1.1 shares are 2252.8 bytes a second.
+        assert_eq!(ends(300, 2253, None), 12);
+        assert_eq!(ends(300, 2252, None), 8);
+        assert_eq!(ends(15_000, 9000, None), 12);
+        assert_eq!(ends(15_001, 9000, None), 8);
+        assert_eq!(ends(300, 9000, Some(Failure::NotFound)), 8);
+        // In flight: no proof before its body has flowed for an interval.
+        for (body, bytes, limit) in [(0, 2253, 12), (0, 2252, 8), (1, 9000, 8)] {
+            let flowing = attempt(start, 1, 0, Some(body), bytes);
+            let seen = close(&mut limit_from(8, start), start, 1000, &[flowing]);
+            assert_eq!(seen, limit, "{body} {bytes}");
+        }
+        assert_eq!(end_without_headers(start), 8);
+    }
+
+    /// A request that ended with its bytes and no headers of an object, as a
+    /// range past the end that a 416 answers.
+    fn end_without_headers(start: Instant) -> usize {
+        let mut limit = limit_from(8, start);
+        end(&mut limit, start, 500, 1, None);
+        close(&mut limit, start, 1000, &[])
+    }
+
+    /// The limit falls to the sum of what the bodies receive in shares, when
+    /// that is less than 95 % of it: 8 bodies of 0.6 shares are 4 requests of
+    /// one share and more, 0.96 shares leave it. A body counts 1.5 shares at
+    /// most, and only with a proof; one that waits for its headers counts in
+    /// full. It is 1 at least, and falls also in a hold.
+    #[test]
+    fn the_limit_falls_to_what_the_link_feeds() {
+        let start = Instant::now();
+        let fed = |shares: &[f64], headers: usize| {
+            let mut limit = limit_from(8, start);
+            let mut in_flight: Vec<_> = shares
+                .iter()
+                .enumerate()
+                .map(|(id, share)| attempt(start, id as u64, 0, Some(0), (share * 2048.0) as u64))
+                .collect();
+            for id in 0..headers {
+                in_flight.push(attempt(start, 100 + id as u64, 0, None, 0));
+            }
+            close(&mut limit, start, 1000, &in_flight)
+        };
+        assert_eq!(fed(&[0.6; 8], 0), 4);
+        assert_eq!(fed(&[0.96; 8], 0), 8);
+        // A raise is to the sum too: 8 x 1.2, rounded up.
+        assert_eq!(fed(&[1.2; 8], 0), 10);
+        assert_eq!(fed(&[0.0; 8], 0), 1);
+        // 4 of no share and 4 in full.
+        assert_eq!(fed(&[0.0; 4], 4), 4);
+        // A quarter of the limit starved: no proof, and what flows well counts
+        // once, 6 + 2 x 0.5.
+        assert_eq!(fed(&[3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 0.5, 0.5], 0), 7);
+        // Fewer than a quarter: 7 x 1.5 + 0.5, and it is raised to 11.
+        assert_eq!(fed(&[3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 0.5], 0), 11);
+        // In a hold.
+        let mut held = limit_from(16, start);
+        end(&mut held, start, 500, 1, Some(Failure::Throttled));
+        assert_eq!(held.get(), 8);
+        let slow: Vec<_> = (0..8)
+            .map(|id| attempt(start, id, 0, Some(0), 1024))
+            .collect();
+        assert_eq!(close(&mut held, start, 1000, &slow), 4);
+    }
+
+    /// The rate of a body is that of its last 5 s, not of its whole time: one
+    /// that received much and then nothing counts for nothing 5 s later, and
+    /// a gap of a second takes nothing down.
+    #[test]
+    fn a_rate_is_that_of_the_last_five_seconds() {
+        let start = Instant::now();
+        let mut limit = limit_from(4, start);
+        let mut seen = Vec::new();
+        for second in 1..=12 {
+            // 100 KiB in the first second, then nothing. A share for 5 s is
+            // 10 KiB.
+            let bodies: Vec<_> = (0..4)
+                .map(|id| attempt(start, id, 0, Some(0), 100 * KIB))
+                .collect();
+            // Between two ends too, as other events come.
+            limit.show(at(start, second * 1000 - 500), &bodies);
+            seen.push(close(&mut limit, start, second * 1000, &bodies));
+        }
+        // Raised once. From 5.5 s on the sample of 0.5 s is 5 s old, and
+        // nothing came since then: only the two free places count, then none.
+        assert_eq!(seen, [6, 6, 6, 6, 6, 2, 1, 1, 1, 1, 1, 1]);
+    }
+
+    /// Without a minimum rate or a margin no body is too slow, and none falls
+    /// short of a proof.
+    #[test]
+    fn without_a_share_no_body_is_too_slow() {
+        let start = Instant::now();
+        let slow: Vec<_> = (0..8).map(|id| attempt(start, id, 0, Some(0), 1)).collect();
+        let no_rate = HttpSettings {
+            min_body_rate: 0,
+            ..HttpSettings::default()
+        };
+        let mut limit = Limit::new(&no_rate, start);
+        assert_eq!(close(&mut limit, start, 1000, &slow), 12);
         let no_margin = SchedulerSettings {
             rate_margin_percent: 0,
             ..SchedulerSettings::default()
         };
-        let mut free = Limit::new(&no_margin, 1024, start);
-        assert_eq!(run(&mut free, start, 0, &[0]), [12]);
+        assert_eq!(close(&mut with(no_margin, start), start, 1000, &slow), 12);
+    }
+
+    /// One failure in twenty passes, more halve the limit (D80), whatever
+    /// kind of failure that is retried they are. What ended more than three
+    /// seconds before does not count, and a missing object is an answer.
+    #[test]
+    fn many_failures_halve_the_limit() {
+        let start = Instant::now();
+        for (answers, failures, expected) in
+            [(0, 1, 4), (18, 1, 4), (19, 1, 8), (95, 5, 8), (95, 6, 4)]
+        {
+            for failure in [
+                Failure::Throttled,
+                Failure::Timeout,
+                Failure::ConnectionLost,
+                Failure::ConnectFailed,
+                Failure::TransientStatus,
+            ] {
+                let mut limit = limit_from(8, start);
+                end(&mut limit, start, 100, answers, None);
+                end(&mut limit, start, 200, failures, Some(failure));
+                assert_eq!(limit.get(), expected, "{failures} {answers} {failure:?}");
+            }
+        }
+        for (millis, expected) in [(3100, 8), (3101, 4)] {
+            let mut limit = limit_from(8, start);
+            end(&mut limit, start, 100, 19, Some(Failure::NotFound));
+            end(&mut limit, start, millis, 1, Some(Failure::Throttled));
+            assert_eq!(limit.get(), expected, "{millis}");
+        }
+        let every = SchedulerSettings {
+            failure_percent: 0,
+            ..SchedulerSettings::default()
+        };
+        let mut limit = with(every, start);
+        end(&mut limit, start, 100, 1000, None);
+        end(&mut limit, start, 100, 1, Some(Failure::Throttled));
+        assert_eq!(limit.get(), 4);
     }
 
     /// The failures of one interval halve the limit once, whatever their
@@ -428,110 +692,146 @@ mod tests {
         let start = Instant::now();
         let mut limit = limit_from(64, start);
         for millis in [0, 1, 500, 999] {
-            limit.halve(at(start, millis));
+            end(&mut limit, start, millis, 1, Some(Failure::Throttled));
             assert_eq!(limit.get(), 32);
         }
         let mut seen = Vec::new();
         for second in 1..=6 {
-            limit.halve(at(start, second * 1000));
-            limit.halve(at(start, second * 1000));
+            end(&mut limit, start, second * 1000, 2, Some(Failure::Timeout));
             seen.push(limit.get());
         }
         assert_eq!(seen, [16, 8, 4, 2, 1, 1]);
     }
 
-    /// The limit is not raised at an end less than 5 s after the last
-    /// failure, whether it halved the limit or came after one that did; it
-    /// is at the first end 5 s or more after it, exactly 5 s included. A
-    /// raise on trial when the failure comes is forgotten.
+    /// The limit is not raised at an end less than 5 s after the last failure
+    /// that came with many, whether it halved the limit or came after one
+    /// that did; it is at the first end 5 s or more after it, exactly 5 s
+    /// included. A failure that passes holds nothing.
     #[test]
-    fn a_failure_holds_the_limit_for_five_seconds() {
+    fn many_failures_hold_the_limit_for_five_seconds() {
         let start = Instant::now();
-        let mut limit = limit(start);
-        assert_eq!(run(&mut limit, start, 0, &[1000]), [12]);
-        limit.halve(at(start, 1100));
-        limit.halve(at(start, 1500));
-        assert_eq!(limit.get(), 6);
-        // The ends at 2 to 6 s are held until 6.5 s, whatever the bytes.
-        assert_eq!(
-            run(&mut limit, start, 1, &[1000, 2000, 4000, 8000, 9000, 9000]),
-            [6, 6, 6, 6, 6, 9]
-        );
-        let mut exact = limit_from(8, start);
-        exact.halve(at(start, 1000));
-        assert_eq!(
-            run(&mut exact, start, 1, &[1000, 1000, 1000, 1000, 1000]),
-            [4, 4, 4, 4, 6]
-        );
+        let mut limit = limit_from(16, start);
+        end(&mut limit, start, 100, 1, Some(Failure::Throttled));
+        end(&mut limit, start, 500, 1, Some(Failure::Throttled));
+        let seen: Vec<_> = (1..=7)
+            .map(|second| answered(&mut limit, start, second * 1000))
+            .collect();
+        assert_eq!(seen, [8, 8, 8, 8, 8, 12, 18]);
+        let mut exact = limit_from(16, start);
+        end(&mut exact, start, 1000, 1, Some(Failure::Throttled));
+        let seen: Vec<_> = (2..=6)
+            .map(|second| answered(&mut exact, start, second * 1000))
+            .collect();
+        assert_eq!(seen, [8, 8, 8, 8, 12]);
+        let mut passes = limit_from(8, start);
+        end(&mut passes, start, 100, 40, None);
+        end(&mut passes, start, 100, 1, Some(Failure::Throttled));
+        assert_eq!(answered(&mut passes, start, 1000), 12);
     }
 
-    /// Also when no request waits in the interval of the failure and nothing
-    /// holds the limit after it: the limit does not go back to what it was
-    /// before the raise, above the halved one.
+    /// Failures that are many in their interval and not in the last three
+    /// halve nothing, but they are no proof, and a raise before them is taken
+    /// back, once, and the limit held.
     #[test]
-    fn a_failure_forgets_the_raise_on_trial() {
-        let settings = SchedulerSettings {
-            hold_after_halving: Duration::ZERO,
-            ..SchedulerSettings::default()
-        };
+    fn a_raise_after_which_requests_fail_is_taken_back() {
         let start = Instant::now();
-        let mut limit = Limit::new(&settings, 1024, start);
-        assert_eq!(run(&mut limit, start, 0, &[1000]), [12]);
-        limit.halve(at(start, 1500));
-        assert_eq!(limit.get(), 6);
-        assert_eq!(run(&mut limit, start, 2, &[500]), [9]);
+        let mut limit = limit_from(8, start);
+        end(&mut limit, start, 100, 200, None);
+        assert_eq!(answered(&mut limit, start, 1000), 12);
+        // 2 of 22 in this interval, 2 of 223 in three.
+        end(&mut limit, start, 1100, 20, None);
+        end(&mut limit, start, 1100, 2, Some(Failure::TransientStatus));
+        assert_eq!(limit.get(), 12);
+        assert_eq!(answered(&mut limit, start, 2000), 8);
+        let seen: Vec<_> = (3..=7)
+            .map(|second| answered(&mut limit, start, second * 1000))
+            .collect();
+        assert_eq!(seen, [8, 8, 8, 8, 12]);
+        // Once: with no raise since then, failures hold nothing again.
+        let mut again = limit_from(8, start);
+        end(&mut again, start, 100, 500, None);
+        answered(&mut again, start, 1000);
+        for closed in [2000, 8000] {
+            end(&mut again, start, closed - 900, 200, None);
+            end(
+                &mut again,
+                start,
+                closed - 900,
+                20,
+                Some(Failure::TransientStatus),
+            );
+            assert_eq!(close(&mut again, start, closed, &[]), 8);
+            assert_eq!(again.held_from, Some(at(start, 2000)));
+            end(&mut again, start, 6500, 500, None);
+        }
+        // Nothing was raised: nothing is taken back.
+        let mut limit = limit_from(8, start);
+        end(&mut limit, start, 100, 200, None);
+        end(&mut limit, start, 1100, 2, Some(Failure::TransientStatus));
+        assert_eq!(answered(&mut limit, start, 2000), 8);
+        assert_eq!(limit.held_from, None);
     }
 
-    /// The settings move the rule: another start, ceiling, interval,
-    /// threshold, factor, pause, margin and hold.
+    /// The settings move the rule: another start, ceiling, interval, factor,
+    /// margin, share of failures and hold.
     #[test]
     fn every_number_is_a_setting() {
         let settings = SchedulerSettings {
             initial_limit: 2,
             ceiling: 5,
             interval: Duration::from_millis(250),
-            growth_threshold_percent: 50,
             growth_percent: 200,
-            probe_pause: 1,
             rate_margin_percent: 400,
+            failure_percent: 50,
             hold_after_halving: Duration::from_millis(500),
             ..SchedulerSettings::default()
         };
         let start = Instant::now();
-        let mut limit = Limit::new(&settings, 1000, start);
-        assert_eq!(limit.share, 1000);
-        let mut quarter = 0;
-        let mut next = |limit: &mut Limit, bytes: u64| {
-            limit.tick(at(start, quarter * 250));
-            limit.waited();
-            limit.add(bytes);
-            quarter += 1;
-            limit.tick(at(start, quarter * 250));
-            limit.get()
-        };
-        assert_eq!(next(&mut limit, 10_000), 4);
-        // 14,999 is less than 50 % more: back to 2, one interval of pause.
-        assert_eq!(next(&mut limit, 14_999), 2);
-        assert_eq!(next(&mut limit, 10_000), 2);
-        assert_eq!(next(&mut limit, 10_000), 4);
-        // Twice 4 is 8, the ceiling is 5.
-        assert_eq!(next(&mut limit, 15_000), 5);
-        // A share is 1,000 bytes: 3,500 caps at 3.
-        assert_eq!(next(&mut limit, 3_500), 3);
-        // Halved at 1.5 s, held to 2 s: the ends at 1.75 s and, not less
-        // than 0.5 s after it, at 2 s.
-        limit.halve(at(start, 1500));
-        assert_eq!(limit.get(), 1);
-        assert_eq!(next(&mut limit, 10_000), 1);
-        assert_eq!(next(&mut limit, 10_000), 2);
-        // A start above the ceiling is the ceiling; zero is one.
+        let mut limit = with(settings, start);
+        assert!((limit.share - 4096.0).abs() < 1e-9);
+        // 1024 bytes in 0.25 s are a share: 1.1 prove, 1.05 do not.
+        let bodies = |bytes| [0, 1].map(|id| attempt(start, id, 0, Some(0), bytes));
+        let mut other = limit_from(2, start);
+        assert_eq!(close(&mut limit, start, 250, &bodies(1127)), 3);
+        assert_eq!(close(&mut other, start, 250, &bodies(1127)), 2);
+        assert_eq!(close(&mut limit, start, 500, &bodies(2200)), 3);
+        // Twice 3 is 6, the ceiling is 5.
+        let new: Vec<_> = (2..5).map(|id| attempt(start, id, 500, None, 0)).collect();
+        limit.show(at(start, 600), &new);
+        let small = attempt(start, 2, 500, Some(600), 375);
+        limit.ended(at(start, 700), &small, None);
+        assert_eq!(close(&mut limit, start, 750, &[]), 5);
+        // One of two that ended is half of them, two of three are more.
+        end(&mut limit, start, 1600, 1, None);
+        end(&mut limit, start, 1600, 1, Some(Failure::Throttled));
+        assert_eq!(limit.get(), 5);
+        end(&mut limit, start, 1600, 1, Some(Failure::Throttled));
+        assert_eq!(limit.get(), 2);
+        // Held to 2.1 s.
+        let seen: Vec<_> = [2000, 2250]
+            .map(|end| {
+                let small = attempt(start, end, end - 240, Some(end - 100), 375);
+                limit.show(at(start, end - 50), &[small]);
+                limit.tick(at(start, end - 50));
+                limit.ended(at(start, end - 50), &small, None);
+                close(&mut limit, start, end, &[])
+            })
+            .to_vec();
+        assert_eq!(seen, [2, 4]);
+        // A start above the ceiling is the ceiling; zero is one; a factor
+        // under 100 never raises, nor takes anything down.
         assert_eq!(limit_from(100, start).get(), 64);
         let zero = SchedulerSettings {
             initial_limit: 0,
             ceiling: 0,
             ..SchedulerSettings::default()
         };
-        assert_eq!(Limit::new(&zero, 1024, start).get(), 1);
+        assert_eq!(with(zero, start).get(), 1);
+        let shrinking = SchedulerSettings {
+            growth_percent: 50,
+            ..SchedulerSettings::default()
+        };
+        assert_eq!(answered(&mut with(shrinking, start), start, 1000), 8);
     }
 
     /// Without intervals the limit never grows, no end is waited for, and
@@ -543,14 +843,10 @@ mod tests {
             ..SchedulerSettings::default()
         };
         let start = Instant::now();
-        let mut limit = Limit::new(&settings, 1024, start);
+        let mut limit = with(settings, start);
         assert_eq!(limit.next_end(), None);
-        limit.waited();
-        limit.add(1 << 30);
-        assert!(!limit.tick(at(start, 10_000)));
-        assert_eq!(limit.get(), 8);
-        limit.halve(at(start, 10_000));
-        limit.halve(at(start, 10_000));
+        assert_eq!(answered(&mut limit, start, 10_000), 8);
+        end(&mut limit, start, 20_000, 2, Some(Failure::Throttled));
         assert_eq!(limit.get(), 2);
     }
 
@@ -560,20 +856,36 @@ mod tests {
         let settings = SchedulerSettings {
             initial_limit: usize::MAX,
             ceiling: usize::MAX,
-            interval: Duration::from_secs(1 << 40),
-            growth_threshold_percent: u32::MAX,
+            interval: Duration::MAX,
             growth_percent: u32::MAX,
             rate_margin_percent: u32::MAX,
+            failure_percent: u32::MAX,
             hold_after_halving: Duration::MAX,
             ..SchedulerSettings::default()
         };
         let start = Instant::now();
-        let mut limit = Limit::new(&settings, u64::MAX, start);
-        limit.waited();
-        limit.add(u64::MAX);
-        limit.add(u64::MAX);
-        limit.halve(start);
-        limit.tick(start + Duration::from_secs(1 << 41));
-        assert_eq!(limit.get(), 1);
+        let http = HttpSettings {
+            min_body_rate: u64::MAX,
+            headers_timeout: Duration::MAX,
+            scheduler: settings.clone(),
+            ..HttpSettings::default()
+        };
+        assert_eq!(
+            answered(&mut Limit::new(&http, start), start, 1000),
+            usize::MAX
+        );
+        let http = HttpSettings {
+            scheduler: SchedulerSettings {
+                interval: Duration::from_secs(1),
+                ..settings
+            },
+            ..http
+        };
+        let mut limit = Limit::new(&http, start);
+        let body = attempt(start, 0, 0, Some(0), u64::MAX);
+        end(&mut limit, start, 10, 3, Some(Failure::Throttled));
+        // Free places count for the factor, and nothing is higher than
+        // the limit was.
+        assert_eq!(close(&mut limit, start, 1000, &[body]), usize::MAX);
     }
 }

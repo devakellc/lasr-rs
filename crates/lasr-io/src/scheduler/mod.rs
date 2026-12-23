@@ -50,14 +50,14 @@
 //! nothing to do wakes no other. The caller of a batch waits on a channel
 //! for its results.
 //!
-//! The rate of IO-6 is measured on the bytes of bodies as each read of a
-//! body returns, which the client tells as the call runs ([`Observer`]).
-//! They are counted without the lock of the state, on atomic counters, and
-//! moved into the interval open now at each event; the end of an interval
-//! is an event of its own, at which a worker wakes when requests waited in
-//! it for a place under the limit. Bytes that arrive after the
-//! end of an interval and before that worker takes them count in the
-//! interval that ends: the latency of a wake-up.
+//! What IO-6 looks at is each attempt in flight: when it started, when the
+//! headers of its object came, and the bytes of the body so far, which the
+//! client tells as the call runs ([`Observer`]). They are kept without the
+//! lock of the state, on atomics ([`core::Flight`]), and read at each
+//! event; the end of an interval is an event of its own, at which a worker
+//! wakes when requests waited in it for a place under the limit. Bytes that
+//! arrive after the end of an interval and before that worker reads them
+//! count in the interval that ends: the latency of a wake-up.
 //!
 //! Cancelling (EN-43, EN-45). No job starts or is retried any more; every
 //! batch that waits is told at once, and gives [`Error::Cancelled`] for each
@@ -85,8 +85,6 @@ mod limit;
 mod merge;
 mod retry;
 #[cfg(test)]
-mod sim;
-#[cfg(test)]
 mod tests;
 
 use std::any::Any;
@@ -104,7 +102,7 @@ use std::thread;
 use std::time::Instant;
 
 use self::clock::{Clock, Listener};
-use self::core::{Core, Gate, Job as Queued, Outcome};
+use self::core::{Core, Flight, Gate, Job as Queued, Outcome};
 use self::guard::{Guarded, Held};
 use self::merge::merge;
 use self::retry::Jitter;
@@ -474,9 +472,6 @@ struct Shared {
     settings: SchedulerSettings,
     state: Guarded<State>,
     wake: Condvar,
-    /// Bytes of bodies received since the last event, for the rate of IO-6;
-    /// counted without the lock of the state.
-    arrived: AtomicU64,
     /// The bytes that requests of point data in flight have received beyond
     /// what they reserved (IO-14).
     beyond: Arc<AtomicU64>,
@@ -484,6 +479,10 @@ struct Shared {
     /// the tests of what a panic does (EN-43).
     #[cfg(test)]
     panic_on: Mutex<Option<String>>,
+    /// Makes an attempt panic once as many bytes of a body arrived; 0 for
+    /// never: the same, in the middle of a body.
+    #[cfg(test)]
+    panic_at: AtomicU64,
     /// How often an idle worker looked at the state, for the test that they
     /// sleep while nothing happens.
     #[cfg(test)]
@@ -491,34 +490,10 @@ struct Shared {
     /// How often a worker was woken for something to do.
     #[cfg(test)]
     wakes: AtomicU64,
-    /// The attempts in flight, for the rules that the comparison of P1-5c
-    /// runs on this scheduler: kept only when it asks.
-    #[cfg(test)]
-    tracks: Mutex<Option<Tracks>>,
     /// Makes shutting the client down panic: a fault for the tests of what a
     /// panic does (EN-43).
     #[cfg(test)]
     shutdown_panics: AtomicBool,
-}
-
-/// The attempts in flight, and those that ended since the rule was last
-/// shown any.
-#[cfg(test)]
-#[derive(Default)]
-struct Tracks {
-    in_flight: Vec<Arc<Track>>,
-    ended: Vec<Arc<Track>>,
-}
-
-/// An attempt in flight, as the comparison of P1-5c follows it.
-#[cfg(test)]
-struct Track {
-    id: u64,
-    started: Instant,
-    body: OnceLock<Instant>,
-    bytes: AtomicU64,
-    ok: AtomicBool,
-    failed: OnceLock<Failure>,
 }
 
 struct State {
@@ -565,12 +540,12 @@ impl Scheduler {
         clock: Clock,
         jitter: Jitter,
     ) -> Self {
-        let core = Core::new(&settings.scheduler, settings.cut_rate(), clock.now());
+        let core = Core::new(settings, clock.now());
         Self::with_core(client, &settings.scheduler, clock, jitter, core)
     }
 
     /// A scheduler whose limit `rule` sets, for the tests that compare
-    /// rules (OQ-37).
+    /// rules (P1-5c).
     #[cfg(test)]
     fn with_rule(
         client: Arc<HttpClient>,
@@ -618,16 +593,15 @@ impl Scheduler {
                 closing: false,
             }),
             wake: Condvar::new(),
-            arrived: AtomicU64::new(0),
             beyond: Arc::default(),
             #[cfg(test)]
             panic_on: Mutex::new(None),
             #[cfg(test)]
+            panic_at: AtomicU64::new(0),
+            #[cfg(test)]
             looks: AtomicU64::new(0),
             #[cfg(test)]
             wakes: AtomicU64::new(0),
-            #[cfg(test)]
-            tracks: Mutex::new(None),
             #[cfg(test)]
             shutdown_panics: AtomicBool::new(false),
         });
@@ -1146,7 +1120,6 @@ impl Shared {
         if state.cancelled || state.closing {
             return;
         }
-        self.take_arrived(state);
         let now = self.clock.now();
         let max_held = self.settings.max_held_bytes;
         while let Some(mut job) = {
@@ -1243,55 +1216,6 @@ impl Shared {
         state.handoff.pop_front()
     }
 
-    /// Moves the bytes received since the last event into the interval of
-    /// IO-6 open now.
-    fn take_arrived(&self, state: &mut State) {
-        let arrived = self.arrived.swap(0, Ordering::Relaxed);
-        state.core.add_bytes(arrived);
-        #[cfg(test)]
-        self.show_attempts(state);
-    }
-
-    /// Shows the rule the attempts in flight, when they are followed.
-    #[cfg(test)]
-    fn show_attempts(&self, state: &mut State) {
-        let mut tracks = self.tracks.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(tracks) = tracks.as_mut() {
-            let shown = |tracks: &[Arc<Track>]| -> Vec<_> {
-                let shown = tracks.iter().map(|track| self::limit::Attempt {
-                    id: track.id,
-                    started: track.started,
-                    body: track.body.get().copied(),
-                    bytes: track.bytes.load(Ordering::Relaxed),
-                    ok: track.ok.load(Ordering::Relaxed),
-                    failed: track.failed.get().copied(),
-                });
-                shown.collect()
-            };
-            let ended = shown(&std::mem::take(&mut tracks.ended));
-            let in_flight = shown(&tracks.in_flight);
-            state.core.attempts(self.clock.now(), &in_flight, &ended);
-        }
-    }
-
-    /// Follows the attempt that starts now, when attempts are followed.
-    #[cfg(test)]
-    fn track(&self) -> Option<Arc<Track>> {
-        static IDS: AtomicU64 = AtomicU64::new(0);
-        let mut tracks = self.tracks.lock().unwrap_or_else(PoisonError::into_inner);
-        let tracks = tracks.as_mut()?;
-        let track = Arc::new(Track {
-            id: IDS.fetch_add(1, Ordering::Relaxed),
-            started: self.clock.now(),
-            body: OnceLock::new(),
-            bytes: AtomicU64::new(0),
-            ok: AtomicBool::new(false),
-            failed: OnceLock::new(),
-        });
-        tracks.in_flight.push(Arc::clone(&track));
-        Some(track)
-    }
-
     /// No worker could be started and none runs: the reads that wait fail.
     fn no_worker(&self, state: &mut State, error: &std::io::Error) {
         let cause = format!("no thread could be started for remote reads: {error}");
@@ -1344,8 +1268,7 @@ impl Shared {
             received: &job.data.received,
             progress: (job.data.batch.as_ref())
                 .map(|_| Progress::new(job.data.reserved, &self.beyond)),
-            #[cfg(test)]
-            track: self.track(),
+            flight: job.flight(),
         };
         let data = &job.data;
         // The client reads the body to its end inside this call, on this
@@ -1358,7 +1281,7 @@ impl Shared {
                 &data.asked,
                 &RequestOptions::default(),
                 &observer,
-            ),
+            )?,
             // Signed here, for each attempt and what the request asks for, a
             // range merged or not. It may wait for a credential endpoint,
             // some seconds at most (IO-19).
@@ -1372,27 +1295,15 @@ impl Shared {
                     ..RequestOptions::default()
                 };
                 self.client.request(&url, &asked, &options, &observer)
-            }),
+            })?,
         };
-        #[cfg(test)]
-        if let (Err(error), Some(track)) = (&answer, &observer.track)
-            && let Some(failure) = error.failure().filter(|failure| failure.is_transient())
-        {
-            let _ = track.failed.set(failure);
-        }
-        let answer = answer?;
         data.object.learn(&answer, &data.asked.range())?;
-        #[cfg(test)]
-        if let Some(track) = &observer.track {
-            track.ok.store(true, Ordering::Relaxed);
-        }
         Ok(answer)
     }
 
     /// The attempt of `job` ended: `core` decides what follows, and the
     /// reads get their bytes or their error when the request is over.
     fn finish(&self, state: &mut State, job: Queued<Job>, result: Result<Answer, Error>) {
-        self.take_arrived(state);
         state.ended(&job);
         let now = self.clock.now();
         let failure = result
@@ -1570,8 +1481,8 @@ fn work(shared: &Arc<Shared>) {
 }
 
 /// What the client tells of a call: counted for the host and kind of its
-/// job, and the bytes added to the rate of IO-6 as they arrive, without the
-/// lock of the state: a body is read some 64 times a MiB over TLS.
+/// job, and for its attempt, at which IO-6 looks, without the lock of the
+/// state: a body is read some 64 times a MiB over TLS.
 struct Observing<'a> {
     shared: &'a Shared,
     host: &'a Arc<str>,
@@ -1579,24 +1490,8 @@ struct Observing<'a> {
     received: &'a AtomicU64,
     /// For point data, which is held back (IO-14).
     progress: Option<Progress>,
-    #[cfg(test)]
-    track: Option<Arc<Track>>,
-}
-
-/// An attempt that ends is no longer followed.
-#[cfg(test)]
-impl Drop for Observing<'_> {
-    fn drop(&mut self) {
-        let mut tracks = self
-            .shared
-            .tracks
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if let (Some(tracks), Some(track)) = (tracks.as_mut(), &self.track) {
-            tracks.in_flight.retain(|other| other.id != track.id);
-            tracks.ended.push(Arc::clone(track));
-        }
-    }
+    /// The attempt, for the limit of IO-6.
+    flight: Option<&'a Arc<Flight>>,
 }
 
 impl Observer for Observing<'_> {
@@ -1607,20 +1502,23 @@ impl Observer for Observing<'_> {
 
     fn received(&self, bytes: u64) {
         self.received.fetch_add(bytes, Ordering::Relaxed);
-        self.shared.arrived.fetch_add(bytes, Ordering::Relaxed);
-        #[cfg(test)]
-        if let Some(track) = &self.track {
-            track.bytes.fetch_add(bytes, Ordering::Relaxed);
+        if let Some(flight) = self.flight {
+            flight.received(bytes);
         }
         if let Some(progress) = &self.progress {
             progress.add(bytes);
+            #[cfg(test)]
+            {
+                let at = self.shared.panic_at.load(Ordering::Relaxed);
+                let received = progress.received.load(Ordering::Relaxed);
+                assert!(at == 0 || received < at, "a panic injected in a body");
+            }
         }
     }
 
-    #[cfg(test)]
     fn answered(&self) {
-        if let Some(track) = &self.track {
-            let _ = track.body.set(self.shared.clock.now());
+        if let Some(flight) = self.flight {
+            flight.answered(self.shared.clock.now());
         }
     }
 }

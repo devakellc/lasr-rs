@@ -11,15 +11,16 @@
 //! queues again, before the requests that came after it.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use super::limit::{Limit, Rule};
+use super::limit::{Attempt, Limit, Rule};
 use super::retry::backoff;
 use crate::batch::ReadKind;
 use crate::counters::Counts;
 use crate::error::Failure;
-use crate::settings::SchedulerSettings;
+use crate::settings::{HttpSettings, SchedulerSettings};
 
 /// A job of the queue, or in flight.
 #[derive(Debug)]
@@ -33,6 +34,41 @@ pub(crate) struct Job<J> {
     attempts: u32,
     /// Since when it waits, when it does.
     since: Instant,
+    /// Its attempt in flight.
+    flight: Option<Arc<Flight>>,
+}
+
+/// An attempt in flight: what the rule of the limit looks at (IO-6). The
+/// thread that makes it tells how it goes without the lock of the state.
+#[derive(Debug)]
+pub(crate) struct Flight {
+    id: u64,
+    started: Instant,
+    body: OnceLock<Instant>,
+    bytes: AtomicU64,
+}
+
+impl Flight {
+    /// The headers of the answer that gives the object arrived at `now`.
+    pub(crate) fn answered(&self, now: Instant) {
+        let _ = self.body.set(now);
+    }
+
+    /// `bytes` of a body arrived: they count when it is that of the object.
+    pub(crate) fn received(&self, bytes: u64) {
+        if self.body.get().is_some() {
+            self.bytes.fetch_add(bytes, Ordering::Relaxed);
+        }
+    }
+
+    fn shown(&self) -> Attempt {
+        Attempt {
+            id: self.id,
+            started: self.started,
+            body: self.body.get().copied(),
+            bytes: self.bytes.load(Ordering::Relaxed),
+        }
+    }
 }
 
 impl<J> Job<J> {
@@ -48,6 +84,11 @@ impl<J> Job<J> {
 
     pub(crate) fn kind(&self) -> ReadKind {
         self.kind
+    }
+
+    /// Its attempt, while it is in flight.
+    pub(crate) fn flight(&self) -> Option<&Arc<Flight>> {
+        self.flight.as_ref()
     }
 }
 
@@ -107,17 +148,20 @@ pub(crate) struct Core<J> {
     ready: BTreeMap<u64, Job<J>>,
     /// Jobs that wait out a back-off, by the end of their wait.
     backoff_queue: BTreeMap<(Instant, u64), Job<J>>,
-    in_flight: usize,
+    /// The attempts in flight, in the order they started.
+    in_flight: Vec<Arc<Flight>>,
+    /// The same as the rule is shown them; kept for its room.
+    shown: Vec<Attempt>,
+    next_flight: u64,
     next_seq: u64,
     hosts: BTreeMap<Arc<str>, Kinds>,
     cancelled: bool,
 }
 
 impl<J> Core<J> {
-    /// A scheduler whose run starts at `now`, with the limit of IO-6 for
-    /// bodies that are cut under `min_rate` bytes per second (D33).
-    pub(crate) fn new(settings: &SchedulerSettings, min_rate: u64, now: Instant) -> Self {
-        Self::with_rule(settings, Box::new(Limit::new(settings, min_rate, now)))
+    /// A scheduler whose run starts at `now`, with the limit of IO-6.
+    pub(crate) fn new(http: &HttpSettings, now: Instant) -> Self {
+        Self::with_rule(&http.scheduler, Box::new(Limit::new(http, now)))
     }
 
     /// A scheduler whose limit `rule` sets.
@@ -129,7 +173,9 @@ impl<J> Core<J> {
             max_backoff: settings.max_backoff,
             ready: BTreeMap::new(),
             backoff_queue: BTreeMap::new(),
-            in_flight: 0,
+            in_flight: Vec::new(),
+            shown: Vec::new(),
+            next_flight: 0,
             next_seq: 0,
             hosts: BTreeMap::new(),
             cancelled: false,
@@ -149,6 +195,7 @@ impl<J> Core<J> {
                 seq,
                 attempts: 0,
                 since: now,
+                flight: None,
             },
         );
     }
@@ -157,7 +204,7 @@ impl<J> Core<J> {
     /// retries whose wait is over. Returns whether a request may now start
     /// that could not before, or the limit changed.
     pub(crate) fn tick(&mut self, now: Instant) -> bool {
-        let mut changed = self.limit.tick(now);
+        let mut changed = self.tick_limit(now);
         while let Some(entry) = self.backoff_queue.first_entry() {
             if entry.key().0 > now {
                 break;
@@ -167,6 +214,23 @@ impl<J> Core<J> {
             changed = true;
         }
         changed
+    }
+
+    /// Shows the rule the attempts in flight at `now` and closes the
+    /// intervals that ended by then. Returns whether the limit changed.
+    fn tick_limit(&mut self, now: Instant) -> bool {
+        self.shown.clear();
+        let shown = self.in_flight.iter().map(|flight| flight.shown());
+        self.shown.extend(shown);
+        self.limit.show(now, &self.shown);
+        self.limit.tick(now)
+    }
+
+    /// The attempt of `job` is no longer in flight.
+    fn land<T>(&mut self, job: &mut Job<T>) -> Option<Arc<Flight>> {
+        let flight = job.flight.take()?;
+        self.in_flight.retain(|other| other.id != flight.id);
+        Some(flight)
     }
 
     /// The next request to start at `now`, when the limit allows one more in
@@ -182,7 +246,7 @@ impl<J> Core<J> {
         if self.cancelled {
             return None;
         }
-        if self.in_flight >= self.limit.get() {
+        if self.in_flight.len() >= self.limit.get() {
             // A request held back by the bytes readers have not taken
             // (IO-14), or dropped, does not wait for a place.
             if !self.limit.has_waited()
@@ -220,14 +284,22 @@ impl<J> Core<J> {
             counts.retries += 1;
         }
         job.attempts += 1;
-        self.in_flight += 1;
+        let flight = Arc::new(Flight {
+            id: self.next_flight,
+            started: now,
+            body: OnceLock::new(),
+            bytes: AtomicU64::new(0),
+        });
+        self.next_flight += 1;
+        self.in_flight.push(Arc::clone(&flight));
+        job.flight = Some(flight);
         Some(job)
     }
 
     /// Gives back a job started whose attempt was never made: it is no
     /// longer in flight, and a retry that was not made is not counted.
-    pub(crate) fn release(&mut self, job: Job<J>) -> J {
-        self.in_flight -= 1;
+    pub(crate) fn release(&mut self, mut job: Job<J>) -> J {
+        self.land(&mut job);
         if job.attempts > 1 {
             self.counts(&job.host, job.kind).retries -= 1;
         }
@@ -239,40 +311,15 @@ impl<J> Core<J> {
         self.counts(host, kind).requests += 1;
     }
 
-    /// `bytes` of bodies arrived since the last event: they count in the
-    /// rate of IO-6, in the interval open now. The shell counts them by
-    /// host apart, without the lock of its state.
-    pub(crate) fn add_bytes(&mut self, bytes: u64) {
-        self.limit.add(bytes);
-    }
-
-    /// `bytes` of a body of `host` arrived at `now`, counted for the host
-    /// and in the rate. Returns whether the limit changed.
-    #[cfg(test)]
-    pub(crate) fn received(
-        &mut self,
-        now: Instant,
-        host: &Arc<str>,
-        kind: ReadKind,
-        bytes: u64,
-    ) -> bool {
-        self.counts(host, kind).bytes += bytes;
-        let changed = self.limit.tick(now);
-        self.limit.add(bytes);
-        changed
-    }
-
     /// A read unit of `host` fetched again, as the reader that dropped it
     /// says (IO-12, IO-13).
     pub(crate) fn refetched(&mut self, host: &Arc<str>, kind: ReadKind) {
         self.counts(host, kind).refetched += 1;
     }
 
-    /// The attempt of `job` ended at `now`. A throttling answer, a timeout
-    /// or a lost connection halves the limit, once in an interval (IO-6); a
-    /// transient failure is
-    /// retried while retries are left (IO-9), after a wait whose jitter
-    /// `jitter` draws, and only then.
+    /// The attempt of `job` ended at `now`, which the rule of the limit is
+    /// told (IO-6). A transient failure is retried while retries are left
+    /// (IO-9), after a wait whose jitter `jitter` draws, and only then.
     pub(crate) fn finished(
         &mut self,
         now: Instant,
@@ -280,19 +327,16 @@ impl<J> Core<J> {
         result: Result<(), Failure>,
         jitter: impl FnOnce() -> f64,
     ) -> Outcome<J> {
-        self.in_flight -= 1;
+        self.tick_limit(now);
+        if let Some(flight) = self.land(&mut job) {
+            self.limit.ended(now, &flight.shown(), result.err());
+        }
         let failure = match result {
             Ok(()) => return Outcome::Done(job.data),
             Err(failure) => failure,
         };
         if failure == Failure::Throttled {
             self.counts(&job.host, job.kind).throttled += 1;
-        }
-        if matches!(
-            failure,
-            Failure::Throttled | Failure::Timeout | Failure::ConnectionLost
-        ) {
-            self.limit.halve(now);
         }
         let retried = job.attempts - 1;
         if self.cancelled || !failure.is_transient() || retried >= self.retries {
@@ -338,8 +382,8 @@ impl<J> Core<J> {
 
     /// When something must happen without an event to start it: the end of
     /// the first back-off, or the end of the interval of IO-6 open now when
-    /// requests waited in it for a place, also at the ceiling, which a slow
-    /// link lowers.
+    /// requests waited in it for a place, also at the ceiling, from
+    /// which a slow link takes the limit down.
     pub(crate) fn next_wake(&self) -> Option<Instant> {
         if self.cancelled {
             return None;
@@ -356,16 +400,10 @@ impl<J> Core<J> {
         }
     }
 
-    /// Shows the rule the attempts in flight at `now`, and those that ended
-    /// since it was last shown any, before it is ticked.
+    /// The attempts in flight as the rule would be shown them now.
     #[cfg(test)]
-    pub(crate) fn attempts(
-        &mut self,
-        now: Instant,
-        attempts: &[super::limit::Attempt],
-        ended: &[super::limit::Attempt],
-    ) {
-        self.limit.attempts(now, attempts, ended);
+    pub(crate) fn shown_now(&self) -> Vec<Attempt> {
+        self.in_flight.iter().map(|flight| flight.shown()).collect()
     }
 
     /// The ends of the waits of the retries, in order.
@@ -383,7 +421,7 @@ impl<J> Core<J> {
         }
         self.limit
             .get()
-            .saturating_sub(self.in_flight)
+            .saturating_sub(self.in_flight.len())
             .min(self.ready.len())
     }
 
@@ -392,7 +430,7 @@ impl<J> Core<J> {
     }
 
     pub(crate) fn in_flight(&self) -> usize {
-        self.in_flight
+        self.in_flight.len()
     }
 
     /// Requests that wait: queued, or for a retry.
@@ -431,11 +469,19 @@ mod tests {
         start + Duration::from_millis(millis)
     }
 
+    fn core_with<J>(scheduler: SchedulerSettings, start: Instant) -> Core<J> {
+        let http = HttpSettings {
+            scheduler,
+            ..HttpSettings::default()
+        };
+        Core::new(&http, start)
+    }
+
     /// No more requests start than the limit, in the order they came.
     #[test]
     fn the_limit_bounds_the_requests_in_flight() {
         let start = Instant::now();
-        let mut core = Core::new(&SchedulerSettings::default(), 0, start);
+        let mut core = core_with(SchedulerSettings::default(), start);
         for i in 0..20 {
             core.submit(start, host(), ReadKind::Points, i);
         }
@@ -456,7 +502,7 @@ mod tests {
             initial_limit: 1,
             ..SchedulerSettings::default()
         };
-        let mut core = Core::new(&settings, 0, start);
+        let mut core = core_with(settings, start);
         core.submit(start, host(), ReadKind::Points, "a");
         core.submit(start, host(), ReadKind::Points, "b");
         let a = core.start(start, |_| Gate::Start).unwrap();
@@ -483,7 +529,7 @@ mod tests {
     #[test]
     fn the_last_retry() {
         let start = Instant::now();
-        let mut core = Core::new(&SchedulerSettings::default(), 0, start);
+        let mut core = core_with(SchedulerSettings::default(), start);
         core.submit(start, host(), ReadKind::Points, ());
         let mut now = start;
         let mut waits = Vec::new();
@@ -513,23 +559,22 @@ mod tests {
         assert_eq!(counts.waiting, Duration::from_millis(9300));
     }
 
-    /// Which failures halve the limit: throttling, timeouts and lost
-    /// connections; not a failed connection, another transient status, a
-    /// missing object or a final failure.
+    /// Which failures halve the limit (D80), here one alone: all that are
+    /// retried; not a missing object or a final failure.
     #[test]
     fn which_failures_halve_the_limit() {
         let cases = [
             (Failure::Throttled, 4),
             (Failure::Timeout, 4),
             (Failure::ConnectionLost, 4),
-            (Failure::ConnectFailed, 8),
-            (Failure::TransientStatus, 8),
+            (Failure::ConnectFailed, 4),
+            (Failure::TransientStatus, 4),
             (Failure::NotFound, 8),
             (Failure::Final, 8),
         ];
         for (failure, limit) in cases {
             let start = Instant::now();
-            let mut core = Core::new(&SchedulerSettings::default(), 0, start);
+            let mut core = core_with(SchedulerSettings::default(), start);
             core.submit(start, host(), ReadKind::Points, ());
             let job = core.start(start, |_| Gate::Start).unwrap();
             let _ = core.finished(start, job, Err(failure), || 1.0);
@@ -546,13 +591,12 @@ mod tests {
             initial_limit: 1,
             ..SchedulerSettings::default()
         };
-        let mut core = Core::new(&settings, 0, start);
+        let mut core = core_with(settings, start);
         let other: Arc<str> = Arc::from("other.example:80");
         core.submit(start, host(), ReadKind::Metadata, 0);
         core.submit(start, Arc::clone(&other), ReadKind::Points, 1);
         let first = core.start(start, |_| Gate::Start).unwrap();
         core.sent(first.host(), first.kind());
-        core.received(at(start, 100), first.host(), first.kind(), 50);
         assert!(matches!(
             core.finished(at(start, 300), first, Ok(()), || 1.0),
             Outcome::Done(0)
@@ -565,7 +609,7 @@ mod tests {
         let _ = core.finished(at(start, 600), retry, Ok(()), || 1.0);
         let hosts = core.hosts_at(at(start, 600));
         let metadata = hosts[&host()].metadata;
-        assert_eq!((metadata.requests, metadata.bytes), (1, 50));
+        assert_eq!(metadata.requests, 1);
         assert_eq!(metadata.waiting, Duration::ZERO);
         let points = hosts[&other].points;
         assert_eq!((points.requests, points.retries), (2, 1));
@@ -578,7 +622,7 @@ mod tests {
     #[test]
     fn unwanted_requests_are_dropped() {
         let start = Instant::now();
-        let mut core = Core::new(&SchedulerSettings::default(), 0, start);
+        let mut core = core_with(SchedulerSettings::default(), start);
         for i in 0..4 {
             core.submit(start, host(), ReadKind::Points, i);
         }
@@ -597,7 +641,7 @@ mod tests {
     #[test]
     fn cancelling_stops_everything() {
         let start = Instant::now();
-        let mut core = Core::new(&SchedulerSettings::default(), 0, start);
+        let mut core = core_with(SchedulerSettings::default(), start);
         for i in 0..10 {
             core.submit(start, host(), ReadKind::Points, i);
         }
@@ -625,7 +669,7 @@ mod tests {
             initial_limit: 1,
             ..SchedulerSettings::default()
         };
-        let mut core = Core::new(&settings, 0, start);
+        let mut core = core_with(settings, start);
         for name in ["a", "b", "c", "d"] {
             core.submit(start, host(), ReadKind::Points, name);
         }
@@ -657,7 +701,7 @@ mod tests {
     #[test]
     fn a_held_job_keeps_its_place() {
         let start = Instant::now();
-        let mut core = Core::new(&SchedulerSettings::default(), 0, start);
+        let mut core = core_with(SchedulerSettings::default(), start);
         for i in 0..3 {
             core.submit(start, host(), ReadKind::Points, i);
         }
@@ -672,7 +716,7 @@ mod tests {
     #[test]
     fn a_retry_never_made_is_not_counted() {
         let start = Instant::now();
-        let mut core = Core::new(&SchedulerSettings::default(), 0, start);
+        let mut core = core_with(SchedulerSettings::default(), start);
         core.submit(start, host(), ReadKind::Points, ());
         let mut now = start;
         for retries in [0, 1] {
@@ -696,8 +740,7 @@ mod tests {
     /// for a place, also at the ceiling, where a slow link must still lower
     /// the limit; not one held back by the bytes readers have not taken
     /// (IO-14), nor one to drop, which no place would help. The scheduler
-    /// wakes at the end of such an interval, and the bytes of the others are
-    /// no measure.
+    /// wakes at the end of such an interval, and the others change nothing.
     #[test]
     fn only_requests_that_wait_for_a_place_make_an_interval_count() {
         let start = Instant::now();
@@ -711,19 +754,64 @@ mod tests {
             (Gate::Hold, None, 4),
             (Gate::Drop, None, 4),
         ] {
-            let mut core = Core::new(&settings, 1024, start);
+            let mut core = core_with(settings.clone(), start);
             for i in 0..5 {
                 core.submit(start, host(), ReadKind::Points, i);
             }
-            while core
-                .start(start, |i| if *i < 4 { Gate::Start } else { gate })
-                .is_some()
-            {}
+            // Their headers come at once, and then nothing.
+            while let Some(job) = core.start(start, |i| if *i < 4 { Gate::Start } else { gate }) {
+                job.flight().unwrap().answered(start);
+            }
             assert_eq!((core.in_flight(), core.limit()), (4, 4));
             assert_eq!(core.next_wake(), wake, "{gate:?}");
-            // Nothing arrived in it: a cap of 1, if it counts.
             core.tick(at(start, 1000));
             assert_eq!(core.limit(), limit, "{gate:?}");
         }
+    }
+
+    /// What the rule is shown of an attempt: when it started, the headers of
+    /// the object alone, and the bytes after them, not those of a redirect's
+    /// page before; one that ended or was never made is not shown.
+    #[test]
+    fn what_the_rule_sees_of_an_attempt() {
+        let start = Instant::now();
+        let mut core = core_with(SchedulerSettings::default(), start);
+        for i in 0..3 {
+            core.submit(start, host(), ReadKind::Points, i);
+        }
+        let first = core.start(start, |_| Gate::Start).unwrap();
+        let second = core.start(at(start, 10), |_| Gate::Start).unwrap();
+        let third = core.start(at(start, 10), |_| Gate::Start).unwrap();
+        let flight = first.flight().unwrap();
+        flight.received(500);
+        flight.answered(at(start, 20));
+        flight.answered(at(start, 30));
+        flight.received(7);
+        core.tick(at(start, 40));
+        let expected = Attempt {
+            id: 0,
+            started: start,
+            body: Some(at(start, 20)),
+            bytes: 7,
+        };
+        assert_eq!(core.shown[0], expected);
+        assert_eq!(
+            (core.shown[1].id, core.shown[1].started),
+            (1, at(start, 10))
+        );
+        assert_eq!(core.shown.len(), 3);
+        core.release(third);
+        let _ = core.finished(at(start, 50), first, Ok(()), || 1.0);
+        core.tick(at(start, 60));
+        assert_eq!(core.shown.len(), 1);
+        // A retry is another attempt.
+        let failed = core.finished(at(start, 60), second, Err(Failure::Timeout), || 1.0);
+        assert!(matches!(failed, Outcome::Retry(_)));
+        let again = core.start(at(start, 1000), |_| Gate::Start).unwrap();
+        let shown = again.flight().unwrap().shown();
+        assert_eq!(
+            (shown.id, shown.started, shown.bytes),
+            (3, at(start, 1000), 0)
+        );
     }
 }

@@ -1,13 +1,14 @@
-//! The comparison of rules for the limit of requests in flight of P1-5c
-//! (OQ-38, D49): the same workloads run in a simulation of the scheduler's
+//! The comparison of rules for the limit of requests in flight of P1-5c, on
+//! which the owner chose that of the product (OQ-38, D80, D81), kept to be
+//! run again in phase 2b: the same workloads run in a simulation of the scheduler's
 //! rules (`simulate`) and on the real scheduler, its client and its threads
 //! against the test server (`measure`), with the defaults of the product.
 //!
-//! Both print one line per run. They are ignored tests, for the table on
-//! which the owner decides:
+//! Both print one line per run. They are ignored tests, whose lines
+//! `tools/limit/tables.py` makes tables of:
 //!
 //! ```text
-//! CASES='600 tiles;bursts' RULES='E;F' cargo test --release -p lasr-io --lib \
+//! CASES='600 tiles;bursts' RULES='H-4w*;E' cargo test --release -p lasr-io --lib \
 //!     scheduler::compare::simulated -- --ignored --nocapture
 //! ```
 //!
@@ -24,17 +25,17 @@
 //! no round trips, no window that opens slowly, no loss, no other traffic.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::candidates::{Fixed, Grown, Probe, Tolerant, Unprobed};
+use super::candidates::{Fixed, Probe, Tolerant};
 use super::clock::Clock;
 use super::core::{Core, Gate, Job, Outcome};
 use super::limit::{Attempt, Limit, Rule};
 use super::retry::Jitter;
-use super::{ScheduledObject, Scheduler, Tracks};
+use super::{ScheduledObject, Scheduler};
 use crate::batch::{Batch, BatchRead, ReadKind};
 use crate::env::Environment;
 use crate::error::Failure;
@@ -216,46 +217,25 @@ struct Outturn {
     given_up: bool,
 }
 
-/// The rules of the table for the owner, by name. The others of `rule` run
-/// when `RULES` names them.
-const RULES: [&str; 11] = [
-    "A", "H", "H-4", "H-4w", "H-4w+", "H-4w*", "G'", "G'w", "G'w+", "G'w*", "64",
-];
+/// The rules by name: that of the product, `H-4w*`, first. `*` is the halving
+/// of D80 around another rule.
+const RULES: [&str; 5] = ["H-4w*", "E", "G'w", "G'w*", "64"];
 
 fn rule(name: &str, http: &HttpSettings, now: Instant) -> Box<dyn Rule> {
-    let settings = &http.scheduler;
-    let min = http.cut_rate();
-    // The variants that let a failure among many answers pass, `*` counting
-    // those that do not halve the limit too.
-    if let Some(name) = name.strip_suffix('*') {
-        return Box::new(Tolerant::new(rule(name, http, now), settings).of_all());
-    }
-    if let Some(name) = name.strip_suffix('+') {
-        return Box::new(Tolerant::new(rule(name, http, now), settings));
-    }
     match name {
-        "A" => Box::new(Grown::new(settings, now)),
-        "E" => Box::new(Limit::new(settings, min, now)),
-        "F" => Box::new(Probe::flowing(settings, min, now)),
-        "F'" => Box::new(Probe::flowing(settings, min, now).patient()),
-        "G" => Box::new(Probe::starved(settings, min, now)),
-        "G'" => Box::new(Probe::starved(settings, min, now).patient()),
-        "G'w" => Box::new(Probe::starved(settings, min, now).patient().windowed()),
-        "H-4w" => Box::new(Unprobed::margin(settings, min, now).wary()),
-        "N" => Box::new(Unprobed::starved(settings, min, now)),
-        "H" => Box::new(Unprobed::margin(settings, min, now)),
-        "H-1" => Box::new(Unprobed::margin(settings, min, now).without(1)),
-        "H-2" => Box::new(Unprobed::margin(settings, min, now).without(2)),
-        "H-3" => Box::new(Unprobed::margin(settings, min, now).without(3)),
-        "H-4" => Box::new(Unprobed::margin(settings, min, now).without(4)),
-        "K" => Box::new(Unprobed::uncapped(settings, now)),
+        "H-4w*" => Box::new(Limit::new(http, now)),
+        "E" => Box::new(Probe::new(http, now)),
+        "G'w" => Box::new(Probe::windowed(http, now)),
+        "G'w*" => {
+            let rule = rule("G'w", http, now);
+            Box::new(Tolerant::new(rule, &http.scheduler))
+        }
         fixed => Box::new(Fixed(fixed.parse().expect("a rule or a fixed limit"))),
     }
 }
 
 /// An attempt in flight in the simulation.
-struct Flight {
-    id: u64,
+struct Sent {
     job: Job<usize>,
     started: u64,
     /// The step at which its headers arrive.
@@ -291,8 +271,7 @@ fn simulate(work: &Workload, name: &str, horizon: f64) -> Outturn {
     queue.sort_unstable();
     queue.reverse();
     let first = queue.last().map_or(0, |(when, _)| *when);
-    let mut flights: Vec<Flight> = Vec::new();
-    let mut gone: Vec<Attempt> = Vec::new();
+    let mut flights: Vec<Sent> = Vec::new();
     let mut waves: Vec<usize> = work.hosts.iter().map(|host| host.wave).collect();
     let mut slots = vec![0.0f64; work.hosts.len()];
     let mut taken = vec![(0u64, 0usize); work.hosts.len()];
@@ -312,19 +291,14 @@ fn simulate(work: &Workload, name: &str, horizon: f64) -> Outturn {
                 core.submit(now, host, ReadKind::Points, read);
             }
         }
-        let shown: Vec<Attempt> = flights
-            .iter()
-            .map(|flight| Attempt {
-                id: flight.id,
-                started: at(flight.started),
-                body: (flight.body_from <= step && flight.ill.is_none())
-                    .then(|| at(flight.body_from)),
-                bytes: flight.received as u64,
-                ok: false,
-                failed: None,
-            })
-            .collect();
-        core.attempts(now, &shown, &std::mem::take(&mut gone));
+        for flight in &flights {
+            if flight.body_from <= step
+                && flight.ill.is_none()
+                && let Some(told) = flight.job.flight()
+            {
+                told.answered(at(flight.body_from));
+            }
+        }
         while let Some(job) = core.start(now, |_| Gate::Start) {
             let read = work.reads[job.data];
             let host = &work.hosts[read.host];
@@ -362,8 +336,7 @@ fn simulate(work: &Workload, name: &str, horizon: f64) -> Outturn {
                 step + steps(wait)
             };
             ids += 1;
-            flights.push(Flight {
-                id: ids,
+            flights.push(Sent {
                 job,
                 started: step,
                 body_from,
@@ -417,7 +390,9 @@ fn simulate(work: &Workload, name: &str, horizon: f64) -> Outturn {
             let before = flight.received as u64;
             flight.received = (flight.received + rate * STEP).min(read.size as f64);
             let bytes = flight.received as u64 - before;
-            core.add_bytes(bytes);
+            if let Some(told) = flight.job.flight() {
+                told.received(bytes);
+            }
             if bytes > 0 {
                 flight.last = step;
             }
@@ -430,15 +405,6 @@ fn simulate(work: &Workload, name: &str, horizon: f64) -> Outturn {
         }
         for (i, result) in ended.into_iter().rev() {
             let flight = flights.swap_remove(i);
-            gone.push(Attempt {
-                id: flight.id,
-                started: at(flight.started),
-                body: (flight.body_from <= step && flight.ill.is_none())
-                    .then(|| at(flight.body_from)),
-                bytes: flight.received as u64,
-                ok: result.is_ok(),
-                failed: result.err(),
-            });
             match result {
                 Err(Failure::Throttled) => out.throttled += 1,
                 Err(_) => out.cut += 1,
@@ -519,11 +485,6 @@ fn measure(work: &Workload, name: &str, give_up: f64) -> Outturn {
         Jitter::random(),
         rule(name, &http, start),
     ));
-    *scheduler
-        .shared
-        .tracks
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner) = Some(Tracks::default());
     let links: Vec<_> = work
         .hosts
         .iter()
@@ -1368,59 +1329,99 @@ fn named(name: &str) -> Workload {
     work.unwrap_or_else(|| panic!("no workload {name}"))
 }
 
-/// The simulation of this module and that of `sim`, on which rule E was
-/// chosen, agree: the second case that OQ-38 gave of the rule built took
-/// 691 s there.
+/// What the product's rule was chosen for (D81), in the simulation: requests
+/// too small or too late for the bytes of an interval to say anything, which
+/// took E down to one request at a time; the headers of a remote catalog; and
+/// a link with gaps, after which G'w comes back slowly.
 #[test]
-fn the_flaw_of_rule_e_shows_here_too() {
-    let out = simulate(&named("[2] 2000 of 375 B, headers 0.28 s"), "E", 1000.0);
-    assert_eq!((out.done, out.failed, out.cut), (2000, 0, 0));
-    assert!((680.0..700.0).contains(&out.seconds), "{}", out.seconds);
-    assert_eq!(out.limits.last(), Some(&1));
+fn what_the_rule_was_chosen_for() {
+    let seconds = |name: &str, rule: &str| {
+        let work = named(name);
+        let out = simulate(&work, rule, 3000.0);
+        assert_eq!(
+            (out.done, out.failed),
+            (work.reads.len(), 0),
+            "{rule} {name}"
+        );
+        assert_eq!(out.cut, 0, "{rule} {name}");
+        (out.seconds, out.limits)
+    };
+    let small = "[2] 2000 of 375 B, headers 0.28 s";
+    let (took, limits) = seconds(small, "E");
+    assert!((540.0..700.0).contains(&took), "{took}");
+    assert_eq!(limits.last(), Some(&1));
+    // The case, the seconds it may take, and those at a limit of 64.
+    for (name, most, fixed) in [
+        (small, 15.0, 12.0),
+        ("[2] 2000 of 375 B, headers 1.5 s", 58.0, 51.0),
+        (
+            "[2] 3000 headers of files, 64 KiB, headers 0.28 s",
+            23.0,
+            20.0,
+        ),
+        (
+            "[2] 3000 headers of files, 64 KiB, headers 1.5 s",
+            84.0,
+            77.0,
+        ),
+        ("[2] 300 headers of files, 64 KiB, headers 1.5 s", 16.0, 9.0),
+        (
+            "[7] 10 MB/s, nothing for 1.5 s of every 10, 1500 tiles",
+            55.0,
+            54.0,
+        ),
+    ] {
+        let (took, _) = seconds(name, "H-4w*");
+        assert!(took <= most, "{name}: {took}");
+        let (took, _) = seconds(name, "64");
+        assert!(took <= fixed, "{name} at 64: {took}");
+    }
 }
 
-/// What the comparison rests on, in brief, in the simulation: one workload
-/// against each candidate, and H on all of them.
+/// What the rule holds back for, in the simulation: a server that takes one
+/// request at a time and slow links lose no read, where a limit of 64 does.
 #[test]
-fn what_embarrasses_each_candidate() {
-    let run = |name: &str, rule: &str| simulate(&named(name), rule, 3000.0);
-    // Headers later than an interval: F and G take back raises that no
-    // request could have answered yet.
-    let late = "[2] 2000 of 375 B, headers 1.5 s";
-    // A link that stops for 1.5 s now and then: they come down to 1, and
-    // patient ones climb back slowest.
-    let gaps = "[7] 10 MB/s, nothing for 1.5 s of every 10, 1500 tiles";
-    for (rule, name, least) in [
-        ("F", late, 230.0),
-        ("G", late, 230.0),
-        ("F'", late, 220.0),
-        ("F'", gaps, 580.0),
-        ("G'", gaps, 580.0),
-    ] {
-        let out = run(name, rule);
-        assert_eq!(out.failed, 0, "{rule} {name}");
-        assert!(out.seconds > least, "{rule} {name}: {}", out.seconds);
-    }
-    assert!(run(late, "H").seconds < 60.0);
-    assert!(run(gaps, "H").seconds < 50.0);
-    // Growth that waits for no answer overruns a server that takes one
-    // request at a time, and a slow link whose headers come late.
+fn the_rule_overruns_no_slow_server() {
     for name in [
         "[6] one request at a time, 1 s each, 200 of 375 B",
         "[5] 32 KiB/s, headers 1.5 s, 100 tiles",
+        "[1] 16 KiB/s steady, 40 tiles",
+        "[9] 16 KiB/s, 40 tiles among 400 of 375 B",
     ] {
-        assert!(run(name, "N").failed > 50, "{name}");
-        let out = run(name, "H");
-        assert_eq!((out.failed, out.cut), (0, 0), "{name}");
+        let work = named(name);
+        let out = simulate(&work, "H-4w*", 3000.0);
+        assert_eq!((out.done, out.cut), (work.reads.len(), 0), "{name}");
+        assert!(simulate(&work, "64", 3000.0).failed > 0, "{name}");
     }
-    let queue = "[6] one request at a time, 1 s each, 200 of 375 B";
-    assert!(run(queue, "H-1").failed > 0);
-    // Without any cap most reads of a slow link fail.
-    assert!(run("[1] 16 KiB/s steady, 40 tiles", "K").failed > 30);
-    // And H: a server that gives each request 1.5 KiB/s, however many there
-    // are, is taken for a link that is full.
-    let out = run("[8] 1.5 KiB/s for each request, 200 tiles", "H");
-    assert!(out.given_up);
+}
+
+/// Where the rule is weak, as the owner was told (D81): a server that gives
+/// each request 1.5 KiB/s, however many there are, is taken for a link that
+/// is full, and one that takes 20 s to answer never proves a raise harmless.
+#[test]
+fn where_the_rule_is_weak() {
+    let little = named("[8] 1.5 KiB/s for each request, 200 tiles");
+    assert!(simulate(&little, "H-4w*", 3000.0).given_up);
+    assert!(!simulate(&little, "64", 3000.0).given_up);
+    let late = simulate(&named("[8] headers 20 s, 600 of 375 B"), "H-4w*", 3000.0);
+    assert_eq!((late.done, late.peak), (600, 8));
+}
+
+/// Failures by chance hardly slow the rule (D80): 3 refusals in 1000. A
+/// server that answers 500 above 4 or 20 requests at once loses no read,
+/// where a rule that halves only on refusals, timeouts and lost connections
+/// stays where most requests fail.
+#[test]
+fn which_failures_the_rule_answers() {
+    let chance = named("[9] 3 in 1000 answered 503, 8000 of 375 B");
+    let out = simulate(&chance, "H-4w*", 3000.0);
+    assert_eq!((out.done, out.failed), (8000, 0));
+    assert!(out.seconds < 60.0, "{}", out.seconds);
+    let mut broken = named("[9] 500 above 20, 1500 tiles");
+    assert_eq!(simulate(&broken, "H-4w*", 3000.0).failed, 0);
+    broken.hosts[0].at_most = 4;
+    assert_eq!(simulate(&broken, "H-4w*", 3000.0).failed, 0);
+    assert!(simulate(&broken, "G'w", 3000.0).failed > 500);
 }
 
 /// The measured half works: a small workload on the real scheduler, with a
@@ -1446,7 +1447,7 @@ fn a_small_workload_on_the_real_scheduler() {
             many(30, 20_000, 0.0),
         ),
     };
-    for rule in ["E", "F'", "G", "H"] {
+    for rule in ["H-4w*", "E", "G'w*"] {
         let out = measure(&work, rule, 60.0);
         assert_eq!((out.done, out.failed), (40, 0), "{rule}");
         assert_eq!((out.throttled, out.cut), (3, 0), "{rule}");
@@ -1454,133 +1455,30 @@ fn a_small_workload_on_the_real_scheduler() {
     }
 }
 
-/// Refusals by chance, 3 in 1000: H, which takes the limit of each for one
-/// of the server's, sticks low; without its memory it does not; and a rule
-/// that lets a failure among many answers pass is hardly slowed.
+/// The halving of D80 around another rule: a failure is passed on when it is
+/// more than one in twenty of what ended in the last three intervals.
 #[test]
-fn refusals_by_chance() {
-    let work = named("[9] 3 in 1000 answered 503, 8000 of 375 B");
-    let seconds = |rule: &str| {
-        let out = simulate(&work, rule, 3000.0);
-        assert_eq!((out.done, out.failed), (8000, 0), "{rule}");
-        out.seconds
-    };
-    let (h, without, tolerant) = (seconds("H"), seconds("H-4"), seconds("H-4w+"));
-    assert!(h > 900.0, "{h}");
-    assert!((150.0..250.0).contains(&without), "{without}");
-    assert!(tolerant < 60.0, "{tolerant}");
-    assert!(seconds("G'w+") < 60.0);
-}
-
-/// Small reads among tiles on a slow link, and a server that answers 500
-/// above 20 requests: what H was tuned on. The first is mended here only: on
-/// the real scheduler the tuned rule still had 16 bodies cut.
-#[test]
-fn what_the_tuned_h_mends() {
-    let mixed = named("[9] 16 KiB/s, 40 tiles among 400 of 375 B");
-    assert!(simulate(&mixed, "H-4", 3000.0).cut > 10);
-    assert_eq!(simulate(&mixed, "H-4w", 3000.0).cut, 0);
-    let broken = named("[9] 500 above 20, 1500 tiles");
-    assert!(simulate(&broken, "H-4", 3000.0).failed > 1000);
-    assert_eq!(simulate(&broken, "H-4w", 3000.0).failed, 0);
-}
-
-/// When most requests are answered 500, every rule that halves only on 503,
-/// timeouts and lost connections stays where they fail; one that halves on
-/// any failure that is not one among many does not.
-#[test]
-fn a_server_that_breaks_under_few_requests() {
-    let mut work = named("[9] 500 above 20, 1500 tiles");
-    work.hosts[0].at_most = 4;
-    for rule in ["A", "H-4w+", "G'w+"] {
-        assert!(simulate(&work, rule, 3000.0).failed > 500, "{rule}");
-    }
-    for rule in ["H-4w*", "G'w*"] {
-        assert_eq!(simulate(&work, rule, 3000.0).failed, 0, "{rule}");
-    }
-}
-
-/// Only an answer in full proves that a raise did no harm: an error page
-/// does not, whatever its status.
-#[test]
-fn an_error_proves_nothing() {
+fn a_failure_among_many_answers_is_not_passed_on() {
     let http = HttpSettings::default();
     let start = Instant::now();
     let at = |millis| start + Duration::from_millis(millis);
-    for (ok, limit) in [(true, 12), (false, 8)] {
-        let mut rule = rule("H-4", &http, start);
-        let ended = Attempt {
-            id: 1,
-            started: at(0),
-            body: ok.then(|| at(300)),
-            bytes: 100,
-            ok,
-            failed: (!ok).then_some(Failure::TransientStatus),
-        };
-        rule.waited();
-        rule.attempts(at(400), &[], &[ended]);
-        rule.tick(at(1000));
-        assert_eq!(rule.get(), limit, "{ok}");
-    }
-}
-
-/// The body that a rule is shown starts with the headers of the object: not
-/// with those of a redirect on the way to it, after which the request waits
-/// for another server.
-#[test]
-fn a_redirect_is_no_answer() {
-    let http = HttpSettings::default();
-    let server = TestServer::start();
-    server.faults("/x", [Fault::Redirect(302, "/moved".into())]);
-    server.faults("/moved", [Fault::Stall]);
-    let client = Arc::new(HttpClient::new(&http, &Environment::default()).unwrap());
-    let scheduler = Arc::new(Scheduler::new(client, &http));
-    *scheduler.shared.tracks.lock().unwrap() = Some(Tracks::default());
-    let url = Url::parse(&server.url("/x")).unwrap();
-    let source = ScheduledObject::new(Arc::clone(&scheduler), url);
-    let reader = thread::spawn(move || source.read(0..100));
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while server.seen().len() < 2 {
-        assert!(Instant::now() < deadline, "the redirect was not followed");
-        thread::sleep(Duration::from_millis(1));
-    }
-    {
-        let tracks = scheduler.shared.tracks.lock().unwrap();
-        let in_flight = &tracks.as_ref().unwrap().in_flight;
-        assert_eq!(in_flight.len(), 1);
-        assert_eq!(in_flight[0].body.get(), None);
-    }
-    scheduler.cancel();
-    assert!(reader.join().unwrap().is_err());
-}
-
-/// The tolerant variant passes a failure on when it is more than one in
-/// twenty of what ended in the last three intervals.
-#[test]
-fn a_failure_among_many_answers_passes() {
-    let http = HttpSettings::default();
-    let start = Instant::now();
-    let at = |millis| start + Duration::from_millis(millis);
-    let answers = |count: u64| -> Vec<Attempt> {
-        let answer = |id| Attempt {
-            id,
-            started: at(0),
-            body: Some(at(100)),
-            bytes: 100,
-            ok: true,
-            failed: None,
-        };
-        (0..count).map(answer).collect()
+    let attempt = Attempt {
+        id: 0,
+        started: start,
+        body: Some(at(100)),
+        bytes: 100,
     };
-    for (count, failures, limit) in [(18, 1, 4), (19, 1, 8), (100, 5, 8), (100, 6, 4)] {
-        let mut rule = rule("H-4+", &http, start);
-        rule.attempts(at(200), &[], &answers(count));
+    for (count, failures, limit) in [(18, 1, 4), (19, 1, 8), (95, 5, 8), (95, 6, 4)] {
+        let mut rule = rule("G'w*", &http, start);
+        for _ in 0..count {
+            rule.ended(at(200), &attempt, None);
+        }
         for _ in 0..failures {
-            rule.halve(at(300));
+            rule.ended(at(300), &attempt, Some(Failure::TransientStatus));
         }
         assert_eq!(rule.get(), limit, "{failures} among {count}");
         // The answers are forgotten after three seconds.
-        rule.halve(at(3300));
+        rule.ended(at(3300), &attempt, Some(Failure::Throttled));
         assert!(rule.get() < 8);
     }
 }
