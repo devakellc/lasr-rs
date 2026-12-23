@@ -277,6 +277,58 @@ What P1-4 leaves to the packages that build on it:
   the time of every point, without a condition, no time of a source is left:
   no source is named to the plan, the clouds and its header say that there
   are none, and sources of both encodings are not refused.
+- P2a-7, the option of D140. Proposed: the key `gps_time_type` of `write_las`,
+  with the values `"week"` and `"adjusted"`, absent by default; any other value
+  is an error at plan time. lasR has no such key. It states the encoding of the
+  times of every source of the stage, whatever their headers say, and of the
+  file: nothing is refused for two encodings, bit 0 of the written header is
+  the one stated, and no time is converted. It holds for one file per source
+  too, where it corrects the bit. The engine passes every timed source to the
+  plan with that encoding and gives the clouds a header with it, so that the
+  writer needs no change; sources without GPS times stay without. A pipeline
+  that states it for a file without `gpstime` gets a warning that it has no
+  effect. The error of D137 then names the option beside the other ways out.
+  Tests: both orders of `gps/week.las` and `gps/adjusted.las` with each value,
+  the bit and the unchanged times.
+- P2a-7, the warning of D141. PDAL 2.9 was run in the reference image on LAS
+  1.4 files of formats 3, 6, 7 and 8, each with one extra-bytes attribute, a
+  double or an unsigned byte, named as each alias of appendix A, each
+  canonical name and some others. It compares names without regard to case
+  with those of its own dimensions, and the values of the attribute replace
+  the dimension's:
+
+  | Dimension of PDAL | Names in appendix A that it takes |
+  |---|---|
+  | `X`, `Y`, `Z` | `X`, `x`, `Y`, `y`, `Z`, `z` |
+  | `Intensity` | `Intensity`, `intensity` |
+  | `ReturnNumber` | `ReturnNumber` |
+  | `NumberOfReturns` | `NumberOfReturns`, `numberofreturns` |
+  | `Classification` | `Classification`, `classification`, `class` |
+  | `GpsTime` | `gpstime`, `GPStime` |
+  | `Synthetic`, `KeyPoint`, `Withheld`, `Overlap` | `Synthetic`, `synthetic`, `Keypoint`, `keypoint`, `Withheld`, `Overlap`, `overlap` |
+  | `UserData` | `UserData`, `userdata`, `user_data` |
+  | `PointSourceId` | `PointSourceID`, `pointsourceid` |
+  | `EdgeOfFlightLine`, `ScanDirectionFlag` | `EdgeOfFlightline`, `edgeofflightline`, `ScanDirectionFlag`, `scandirectionflag` |
+  | `ScanAngleRank` | `ScanAngle`, `ScanAngleRank`, `scananglerank` |
+  | `Red`, `Green`, `Blue` | `Red`, `red`, `Green`, `green`, `Blue`, `blue` |
+
+  It takes none of the others: all aliases of one letter but `x`, `y` and `z`,
+  `R`, `G`, `B`, `NIR`, `nir`, `return`, `return_number`, `NumberReturns`,
+  `gps_time`, `gps`, the names in `_flag`, `point_source`, `point_source_id`,
+  `psid`, `ud`, `angle` and `scan_angle`. `time` becomes its `OffsetTime`,
+  which no LAS file has, so nothing is replaced; nor is it by `red`, `green`
+  and `blue` in a format without colours. Names that are no alias are taken
+  too: `withheld`, `CLASS`, `INTENSITY`, `GPSTIME`, `PointSourceId` and other
+  cases of the names above, `ScanChannel` in formats 6 to 8 and `Infrared` in
+  format 8 (both in any case, of which `infrared` was run). `add_attribute`
+  refuses the aliases only, so a stage can make such a name.
+  The proposed rule: warn when the name written, in lower case, is that of a
+  dimension that the format of the file has, `class`, `user_data` and
+  `scanangle` included. A descriptor of type 0 (opaque bytes) is not taken, and
+  in a LAS 1.2 file PDAL reads no attribute at all (V93), so neither warns; a
+  LAZ file is as a LAS file. The name to look at is the one written
+  (`Attribute::name_in_file()`), the names of D34, whose descriptors are
+  copied, included.
 - P2a-3, GPS times (D137). A chunk by grid or by query, or one with a buffer,
   can hold points of sources of both encodings in one cloud, whose header is
   that of one source (DM-9), so that the check of the writer does not see it.
