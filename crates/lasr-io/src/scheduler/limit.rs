@@ -81,7 +81,7 @@ const PROOF: f64 = 1.1;
 const CLEARLY: f64 = 0.95;
 
 /// Over which time the rate of a body is measured, once it has flowed for
-/// that long.
+/// that long; over an interval, when that is longer.
 const RATE_OVER: Duration = Duration::from_secs(5);
 
 /// Among the requests that ended in how many intervals failures are counted.
@@ -93,6 +93,9 @@ pub(crate) struct Limit {
     value: usize,
     ceiling: usize,
     interval: Duration,
+    /// [`RATE_OVER`], or the interval when it is longer: a body measured for
+    /// less than an interval counts in full.
+    rate_over: Duration,
     growth_percent: u32,
     failure_percent: u32,
     hold: Duration,
@@ -137,6 +140,7 @@ impl Limit {
             value: settings.initial_limit.clamp(1, ceiling),
             ceiling,
             interval: settings.interval,
+            rate_over: settings.interval.max(RATE_OVER),
             growth_percent: settings.growth_percent.max(100),
             failure_percent: settings.failure_percent,
             hold: settings.hold_after_halving,
@@ -207,7 +211,7 @@ impl Limit {
             return self.most();
         };
         let old = self.samples.get(&attempt.id).and_then(|samples| {
-            let old = |at: &Instant| self.now.saturating_duration_since(*at) >= RATE_OVER;
+            let old = |at: &Instant| self.now.saturating_duration_since(*at) >= self.rate_over;
             samples.iter().rev().find(|(at, _)| old(at)).copied()
         });
         let (from, before) = old.unwrap_or((body, 0));
@@ -314,7 +318,7 @@ impl Rule for Limit {
                 .is_none_or(|(at, _)| age(*at) >= self.interval / 2)
             {
                 samples.push_back((now, attempt.bytes));
-                while samples.len() > 2 && age(samples[1].0) >= RATE_OVER {
+                while samples.len() > 2 && age(samples[1].0) >= self.rate_over {
                     samples.pop_front();
                 }
             }
@@ -585,6 +589,12 @@ mod tests {
         };
         assert_eq!(fed(&[0.6; 8], 0), 4);
         assert_eq!(fed(&[0.96; 8], 0), 8);
+        // 64 x 0.97 is 62.1: fed enough, and the limit does not drift down.
+        let mut full = limit_from(64, start);
+        let bodies: Vec<_> = (0..64)
+            .map(|id| attempt(start, id, 0, Some(0), 1987))
+            .collect();
+        assert_eq!(close(&mut full, start, 1000, &bodies), 64);
         // A raise is to the sum too: 8 x 1.2, rounded up.
         assert_eq!(fed(&[1.2; 8], 0), 10);
         assert_eq!(fed(&[0.0; 8], 0), 1);
@@ -626,6 +636,53 @@ mod tests {
         // Raised once. From 5.5 s on the sample of 0.5 s is 5 s old, and
         // nothing came since then: only the two free places count, then none.
         assert_eq!(seen, [6, 6, 6, 6, 6, 2, 1, 1, 1, 1, 1, 1]);
+    }
+
+    /// What a body received is noted twice in an interval, so that its rate
+    /// is that of the last 5 to 5.5 s: 8 bodies that received much until 3 s
+    /// and nothing since then count for nothing at 8 s, and not before.
+    #[test]
+    fn what_a_body_received_is_noted_twice_in_an_interval() {
+        let start = Instant::now();
+        let mut limit = limit_from(8, start);
+        let mut seen = Vec::new();
+        for half in 1..=16 {
+            let bytes = 100 * KIB * half.min(6);
+            let bodies: Vec<_> = (0..8)
+                .map(|id| attempt(start, id, 0, Some(0), bytes))
+                .collect();
+            if half % 2 == 1 {
+                limit.show(at(start, half * 500), &bodies);
+            } else {
+                seen.push(close(&mut limit, start, half * 500, &bodies));
+            }
+        }
+        // One raise, and the four places it left free at 8 s.
+        assert_eq!(seen, [12, 12, 12, 12, 12, 12, 12, 4]);
+    }
+
+    /// An interval longer than 5 s: the rate is that of the interval, so that
+    /// bodies which receive nothing take the limit down and never raise it.
+    #[test]
+    fn a_rate_is_measured_over_a_long_interval() {
+        let start = Instant::now();
+        for seconds in [5, 6, 8, 10, 60] {
+            let settings = SchedulerSettings {
+                interval: Duration::from_secs(seconds),
+                ..SchedulerSettings::default()
+            };
+            let mut limit = with(settings, start);
+            let stalled: Vec<_> = (0..8).map(|id| attempt(start, id, 0, Some(0), 0)).collect();
+            let mut seen = Vec::new();
+            for second in 1..=4 * seconds {
+                if second % seconds == 0 {
+                    seen.push(close(&mut limit, start, second * 1000, &stalled));
+                } else {
+                    limit.show(at(start, second * 1000), &stalled);
+                }
+            }
+            assert_eq!(seen, [1; 4], "{seconds}");
+        }
     }
 
     /// Without a minimum rate or a margin no body is too slow, and none falls
@@ -717,6 +774,24 @@ mod tests {
             .map(|second| answered(&mut limit, start, second * 1000))
             .collect();
         assert_eq!(seen, [8, 8, 8, 8, 8, 12, 18]);
+        // The later failure of one interval holds from its own time: 5 s after
+        // the first would be the end at 5 s. So does one of a later interval.
+        for (failures, expected) in [
+            ([0, 900], [8, 8, 8, 8, 8, 12, 18]),
+            ([100, 1500], [8, 4, 4, 4, 4, 4, 6]),
+        ] {
+            let mut later = limit_from(16, start);
+            let mut seen = Vec::new();
+            for second in 1..=7 {
+                for millis in failures {
+                    if millis / 1000 + 1 == second {
+                        end(&mut later, start, millis, 1, Some(Failure::Throttled));
+                    }
+                }
+                seen.push(answered(&mut later, start, second * 1000));
+            }
+            assert_eq!(seen, expected);
+        }
         let mut exact = limit_from(16, start);
         end(&mut exact, start, 1000, 1, Some(Failure::Throttled));
         let seen: Vec<_> = (2..=6)

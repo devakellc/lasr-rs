@@ -55,9 +55,11 @@ impl Flight {
     }
 
     /// `bytes` of a body arrived: they count when it is that of the object.
+    /// Called before the bytes are counted anywhere else, so that whoever saw
+    /// them there finds them here.
     pub(crate) fn received(&self, bytes: u64) {
         if self.body.get().is_some() {
-            self.bytes.fetch_add(bytes, Ordering::Relaxed);
+            self.bytes.fetch_add(bytes, Ordering::Release);
         }
     }
 
@@ -66,7 +68,7 @@ impl Flight {
             id: self.id,
             started: self.started,
             body: self.body.get().copied(),
-            bytes: self.bytes.load(Ordering::Relaxed),
+            bytes: self.bytes.load(Ordering::Acquire),
         }
     }
 }

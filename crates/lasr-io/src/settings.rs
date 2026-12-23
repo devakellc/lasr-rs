@@ -124,7 +124,8 @@ pub struct SchedulerSettings {
     pub ceiling: usize,
     /// How often the limit may move, and in which time it is halved at most
     /// once (IO-6). Default 1 s. With zero nothing is measured: the limit is
-    /// never raised, and only failures lower it, each by half.
+    /// never raised, and only failures lower it, each by half. The rate of a
+    /// body is that of its last 5 s, or of an interval when that is longer.
     pub interval: Duration,
     /// What the limit becomes when it is raised, in percent of itself,
     /// rounded up (IO-6). Default 150: `ceil(1.5 × limit)`. A value of 100 or

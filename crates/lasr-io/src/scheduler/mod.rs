@@ -1501,10 +1501,12 @@ impl Observer for Observing<'_> {
     }
 
     fn received(&self, bytes: u64) {
-        self.received.fetch_add(bytes, Ordering::Relaxed);
+        // The attempt first: who sees the bytes in the counter, a test that
+        // waits for them, finds that the rule of the limit sees them too.
         if let Some(flight) = self.flight {
             flight.received(bytes);
         }
+        self.received.fetch_add(bytes, Ordering::Release);
         if let Some(progress) = &self.progress {
             progress.add(bytes);
             #[cfg(test)]

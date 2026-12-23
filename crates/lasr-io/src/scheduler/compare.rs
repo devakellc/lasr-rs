@@ -66,11 +66,12 @@ enum Vary {
 /// How a request fails that a server does not answer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Ill {
-    /// 503, which halves the limit.
+    /// 503.
     Refused,
-    /// 500, which does not.
+    /// 500: E and G'w do not halve the limit for it; the product's rule and
+    /// the variant `*` do.
     Broken,
-    /// The connection is closed without an answer, which halves it.
+    /// The connection is closed without an answer.
     Lost,
 }
 
@@ -991,6 +992,14 @@ fn workloads() -> Vec<Workload> {
         vec![Host::link(0.28, 10e6, Vary::Blips(10.0, 1.5))],
         many(100, 8 << 20, 0.0),
     );
+    // Bodies long enough that all in flight are there when it flows again.
+    for headers in [0.28, 1.5] {
+        add(
+            format!("[7] 10 MB/s, nothing for 6 s of every 20, headers {headers} s, 400 of 2 MB"),
+            vec![Host::link(headers, 10e6, Vary::Blips(20.0, 6.0))],
+            many(400, 2_000_000, 0.0),
+        );
+    }
     add(
         "[7] 10 MB/s, nothing for 3 s of every 6, 1500 tiles".into(),
         vec![Host::link(0.28, 10e6, Vary::Blips(6.0, 3.0))],
