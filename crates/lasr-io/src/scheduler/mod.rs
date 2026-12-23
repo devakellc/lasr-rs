@@ -1448,6 +1448,8 @@ impl Shared {
 
     /// One attempt of `job`, on this thread.
     fn attempt(&self, job: &Queued<Job>) -> Result<Answer, Error> {
+        let data = &job.data;
+        data.object.asked();
         #[cfg(test)]
         if let Some(path) = self
             .panic_on
@@ -1468,8 +1470,6 @@ impl Shared {
                 .map(|_| Progress::new(job.data.reserved, &self.beyond)),
             flight: job.flight(),
         };
-        let data = &job.data;
-        data.object.asked();
         // The client reads the body to its end inside this call, on this
         // thread, and the meter that bounds the call in time (D33) is kept
         // for the thread: a body handed to another thread before it is

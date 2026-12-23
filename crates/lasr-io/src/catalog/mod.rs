@@ -476,7 +476,6 @@ impl Catalog {
             records: self.records,
             stops: |_| true,
             gives_up: false,
-            read_before: None,
         };
         let headers = header::read_all(sources, &locations, reading, &|_, _| Ok(()))
             .and_then(|headers| headers.into_iter().collect::<Result<Vec<_>, _>>())
@@ -856,8 +855,6 @@ struct Files<'a> {
     /// Whether a file that cannot be read keeps its error in its place, and
     /// a server that does not answer is given up.
     goes_on: bool,
-    /// The VPC that lists them, which was read.
-    vpc: Option<&'a Location>,
 }
 
 impl Files<'_> {
@@ -889,7 +886,6 @@ impl Files<'_> {
                 |_: &Error| true
             },
             gives_up: self.goes_on,
-            read_before: self.vpc,
         };
         let headers = header::read_all(sources, &locations, reading, &|at, header| {
             accept(opened[at], header)
@@ -1020,7 +1016,6 @@ impl Builder {
             locations: &locations,
             records: options.records,
             goes_on,
-            vpc: None,
         };
         // Bounds that are none are the fault of a file, told in its turn.
         let accept = |index: usize, header: &SourceHeader| match header.point_count {
@@ -1186,10 +1181,12 @@ impl Builder {
             locations: &locations,
             records,
             goes_on,
-            vpc: Some(base),
         };
         let accept = |index: usize, header: &SourceHeader| match items[index].1.bounds {
-            None if header.point_count > Some(0) => header.horizontal(locations[index]).map(drop),
+            // An empty file is not looked at, unless the VPC counts points in it.
+            None if header.point_count > Some(0) || items[index].1.point_count > Some(0) => {
+                header.horizontal(locations[index]).map(drop)
+            }
             _ => Ok(()),
         };
         let wanted = |index: usize| goes_on || incomplete(&items[index].1);

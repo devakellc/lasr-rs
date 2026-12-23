@@ -1,5 +1,6 @@
 //! Catalogs that go on past the sources that cannot be read, for `lasr info`
-//! (D104, D150, D164, D167, D168, D170): what is left out and with which error, in catalog
+//! (D104, D150, D164, D167, D168, D170, D180,
+//! D181): what is left out and with which error, in catalog
 //! order, what the others add up to, and what still ends the catalog. The
 //! same inputs end [`Catalog::build`] with the first error.
 
@@ -141,6 +142,33 @@ fn bounds_that_are_none_after_a_missing_file() {
         let error = found.unreadable[1].error.to_string();
         assert!(error.contains("invalid bounding box"), "{error}");
     }
+}
+
+/// A VPC that counts points in a file without any, and gives no box, takes the
+/// one of its header: when that is none, the file is named (D104).
+#[test]
+fn a_vpc_that_counts_points_in_an_empty_file() {
+    let dir = Scratch::new();
+    let mut none = empty();
+    none[179..187].copy_from_slice(&(-1e9f64).to_le_bytes());
+    dir.write("empty0.las", &none);
+    dir.write("empty0b.las", none);
+    dir.write("empty1.las", empty());
+    dir.copy(KEYS, "a.las");
+    let boxless = json!({"proj:bbox": null});
+    let features = [
+        feature("empty0.las", boxless.clone()),
+        feature("empty0b.las", json!({"proj:bbox": null, "pc:count": 0})),
+        feature("empty1.las", json!({"proj:bbox": null, "pc:count": 0})),
+        feature("a.las", boxless),
+    ];
+    let vpc = [Location::Local(dir.write("a.vpc", collection(&features)))];
+    let found = readable(&vpc, &sources()).unwrap();
+    assert_eq!(read(&found), ["a.las"]);
+    assert_unreadable(&found, &[("empty0.las", "invalid bounding box")]);
+    let empty = kinds(&found.warnings());
+    let names: Vec<&str> = empty.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["empty0b.las", "empty1.las"]);
 }
 
 /// A LAZ file whose header counts more points than any file holds is opened,
@@ -451,6 +479,7 @@ fn what_is_no_regular_file_is_not_opened() {
 #[cfg(feature = "remote")]
 mod remote {
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::thread;
     use std::time::Duration;
 
@@ -461,11 +490,27 @@ mod remote {
     use super::*;
 
     fn quick(ceiling: usize) -> ByteSources {
+        quick_with(ceiling, Environment::default())
+    }
+
+    /// [`quick`], for S3 at this server.
+    fn quick_s3(server: &TestServer, ceiling: usize) -> ByteSources {
+        let endpoint = server.url("");
+        let env = Environment::from_pairs([
+            ("AWS_ACCESS_KEY_ID", "ID"),
+            ("AWS_SECRET_ACCESS_KEY", "s"),
+            ("AWS_REGION", "us-east-1"),
+            ("AWS_ENDPOINT_URL", &endpoint),
+        ]);
+        quick_with(ceiling, env)
+    }
+
+    fn quick_with(ceiling: usize, env: Environment) -> ByteSources {
         let mut settings = HttpSettings::default();
         settings.scheduler.backoff = Duration::from_millis(1);
         settings.scheduler.ceiling = ceiling;
         settings.scheduler.initial_limit = settings.scheduler.initial_limit.min(ceiling);
-        ByteSources::new(settings, Environment::default())
+        ByteSources::new(settings, env)
     }
 
     /// Remote files at fault, each in its own way, among good ones and a local
@@ -877,8 +922,12 @@ mod remote {
         use std::io::{Read as _, Write as _};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        let server = thread::spawn(move || {
-            for stream in listener.incoming().take(5) {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&asked);
+        // It ends with the process, however many files are asked for.
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                count.fetch_add(1, Ordering::Relaxed);
                 let mut stream = stream.unwrap();
                 let mut request = [0; 4096];
                 let _ = stream.read(&mut request).unwrap();
@@ -889,15 +938,16 @@ mod remote {
             .map(|i| Location::parse(&format!("http://127.0.0.1:{port}/{i}.las")).unwrap())
             .collect();
         let found = readable(&inputs, &quick(1)).unwrap();
-        server.join().unwrap();
+        assert_eq!(asked.load(Ordering::Relaxed), 5);
         let error = "is not valid HTTP";
         let expected = ["0.las", "1.las", "2.las", "3.las", "4.las"].map(|name| (name, error));
         assert_unreadable(&found, &expected);
         assert!(found.unreadable.iter().all(|u| u.error.concerns_run()));
     }
 
-    /// One file read, among the first three or the VPC that lists them all,
-    /// and every other is asked for.
+    /// One file read, among the first three, and every other is asked for. The
+    /// VPC that lists them is no such file, though the same server gave it
+    /// (D180).
     #[test]
     fn a_server_that_gave_a_file_is_not_given_up() {
         for ceiling in [1, 64] {
@@ -920,8 +970,8 @@ mod remote {
             let before = server.seen().len();
             let vpc = [Location::parse(&server.url("/a.vpc")).unwrap()];
             let found = readable(&vpc, &quick(ceiling)).unwrap();
-            assert_given_up(&found, []);
-            assert_eq!(server.seen().len() - before, 1 + 6 * ATTEMPTS);
+            assert_given_up(&found, 6..9);
+            assert_eq!(server.seen().len() - before, 1 + 3 * ATTEMPTS);
         }
     }
 
@@ -939,7 +989,119 @@ mod remote {
         assert_eq!(server.seen().len(), 1 + 3 * ATTEMPTS);
     }
 
-    /// The S3 endpoint is one server, whatever the buckets. A refusal that makes
+    /// A server that answers once and then no more is given up after three more
+    /// files, and which files are asked for does not depend on how many are at
+    /// once: a good one behind them is not.
+    #[test]
+    fn a_server_that_answers_once_is_given_up_as_soon() {
+        for ceiling in [1, 2, 64] {
+            let server = TestServer::start();
+            for i in 1..40 {
+                server.faults(&format!("/{i}.las"), vec![Fault::Drop; 100]);
+            }
+            server.put("/9.las", bytes(KEYS));
+            server.faults("/9.las", [Fault::Pass]);
+            let found = readable(&numbered(&server, 40), &quick(ceiling)).unwrap();
+            assert_given_up(&found, 4..40);
+            assert_eq!(server.seen().len(), 1 + 3 * ATTEMPTS, "{ceiling}");
+        }
+    }
+
+    /// The buckets of an S3 endpoint are counted apart (D181): one that gets no
+    /// answer keeps no file of another from being read.
+    #[test]
+    fn a_silent_bucket_hides_no_other() {
+        for ceiling in [1, 64] {
+            let server = TestServer::start();
+            let mut inputs = Vec::new();
+            for (bucket, i) in ["silent", "sound", "dead"]
+                .into_iter()
+                .flat_map(|bucket| (0..5).map(move |i| (bucket, i)))
+            {
+                let path = format!("/{bucket}/{i}.las");
+                if bucket == "sound" {
+                    server.put(&path, bytes(KEYS));
+                } else {
+                    server.faults(&path, vec![Fault::Drop; 10]);
+                }
+                inputs.push(Location::parse(&format!("s3:/{path}")).unwrap());
+            }
+            let found = readable(&inputs, &quick_s3(&server, ceiling)).unwrap();
+            assert_eq!(read(&found).len(), 5);
+            assert_given_up(&found, [3, 4, 3, 4]);
+            // Each bucket costs its own three files.
+            assert_eq!(server.seen().len(), 2 * 3 * ATTEMPTS + 5);
+        }
+    }
+
+    /// A server that gives a VPC and none of the files it lists is given up
+    /// (D180): over HTTP, by a redirect to one that does not answer, and on S3.
+    #[test]
+    fn a_vpc_is_no_file_of_its_server() {
+        for (on_s3, redirects) in [(false, false), (false, true), (true, false)] {
+            let (server, store) = (TestServer::start(), TestServer::start());
+            store.faults_any(vec![Fault::Drop; 200]);
+            let features: Vec<Value> = (0..12)
+                .map(|i| feature(&format!("{i}.las"), json!({})))
+                .collect();
+            server.put("/bucket/a.vpc", collection(&features));
+            for i in 0..12 {
+                let fault = if redirects {
+                    Fault::Redirect(302, store.url(&format!("/{i}.las")))
+                } else {
+                    Fault::Drop
+                };
+                server.faults(&format!("/bucket/{i}.las"), vec![fault; 10]);
+            }
+            let (vpc, sources) = if on_s3 {
+                ("s3://bucket/a.vpc".to_owned(), quick_s3(&server, 64))
+            } else {
+                (server.url("/bucket/a.vpc"), quick(64))
+            };
+            let found = readable(&[Location::parse(&vpc).unwrap()], &sources).unwrap();
+            assert_given_up(&found, 3..12);
+            assert_eq!(server.seen().len(), 1 + 3 * ATTEMPTS);
+        }
+    }
+
+    /// Files that are refused before anything is asked for, as those of a
+    /// directory bucket of S3 are, are each named with the refusal, however
+    /// many there are, whether the headers are read one after the other or at
+    /// once.
+    #[test]
+    fn files_refused_without_a_request_are_not_counted() {
+        for ceiling in [1, 64] {
+            let refusing = TestServer::start();
+            refusing.faults_any(vec![Fault::Status(403); 200]);
+            // The hosts of AWS, through a proxy that opens no tunnel.
+            let proxy = refusing.url("");
+            let env = Environment::from_pairs([
+                ("AWS_ACCESS_KEY_ID", "ID"),
+                ("AWS_SECRET_ACCESS_KEY", "s"),
+                ("AWS_REGION", "us-east-1"),
+                ("https_proxy", &proxy),
+            ]);
+            let mut settings = HttpSettings::default();
+            settings.scheduler.retries = 0;
+            settings.scheduler.ceiling = ceiling;
+            settings.scheduler.initial_limit = settings.scheduler.initial_limit.min(ceiling);
+            let inputs: Vec<Location> = (0..10)
+                .map(|i| match i % 2 {
+                    0 => format!("s3://b--use1-az4--x-s3/{i}.las"),
+                    _ => format!("s3://bucket/{i}.las"),
+                })
+                .map(|text| Location::parse(&text).unwrap())
+                .collect();
+            let found = readable(&inputs, &ByteSources::new(settings, env)).unwrap();
+            assert_eq!(found.unreadable.len(), 10);
+            for (_, error) in unreadable(&found).iter().step_by(2) {
+                assert!(error.contains("directory bucket"), "{error}");
+            }
+            assert_given_up(&found, [7, 9]);
+        }
+    }
+
+    /// The bucket of an S3 location is its server. A refusal that makes
     /// lasr-rs ask again, for the region that it names, is no answer when the
     /// request after it gets none, as a redirect is not.
     #[test]
@@ -958,7 +1120,7 @@ mod remote {
                     headers: vec![("x-amz-bucket-region".into(), "eu-west-3".into())],
                     body: String::new(),
                 };
-                server.faults(&format!("/bucket{i}/{i}.las"), [other, Fault::Drop]);
+                server.faults(&format!("/bucket/{i}.las"), [other, Fault::Drop]);
             }
         }
         server.faults_any(vec![Fault::Drop; 100]);
@@ -976,15 +1138,15 @@ mod remote {
             ("AWS_REGION", if refuses { "" } else { "us-east-1" }),
         ]);
         let inputs: Vec<Location> = (0..6)
-            .map(|i| Location::parse(&format!("s3://bucket{i}/{i}.las")).unwrap())
+            .map(|i| Location::parse(&format!("s3://bucket/{i}.las")).unwrap())
             .collect();
         let found = readable(&inputs, &ByteSources::new(settings, env)).unwrap();
         assert_given_up(&found, 3..6);
         let requests = if refuses { 2 } else { ATTEMPTS };
         assert_eq!(server.seen().len(), 3 * requests);
         let (_, error) = &unreadable(&found)[5];
-        let expected = "s3://bucket5/5.las was not asked for: the S3 endpoint did not answer for \
-                        3 other files in a row";
+        let expected = "s3://bucket/5.las was not asked for: s3://bucket did not answer for 3 \
+                        other files in a row";
         assert_eq!(error, expected);
     }
 

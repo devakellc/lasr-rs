@@ -510,6 +510,23 @@ fn of_a_reader_of_headers() {
     assert!(matches!(error, Error::HeaderPanicked { .. }), "{error}");
 }
 
+/// A request that panics says nothing of its server, however many do: none is
+/// given up for it (D168), and each file is named with the panic.
+#[test]
+fn of_the_requests_for_headers() {
+    let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
+    *rig.scheduler.shared.panic_on.lock().unwrap() = Some(".las".into());
+    let sources = ByteSources::with_scheduler(Arc::clone(&rig.scheduler));
+    let location = |i| Location::parse(&rig.server.url(&format!("/{i}.las"))).unwrap();
+    let inputs: Vec<Location> = (0..8).map(location).collect();
+    let found = build_readable(&inputs, &sources).unwrap();
+    assert_eq!(found.unreadable.len(), 8);
+    for source in found.unreadable {
+        let error = source.error.to_string();
+        assert!(error.contains("the request panicked"), "{error}");
+    }
+}
+
 /// The end of the message of a reader that panicked.
 const READER: &str = "was not read: internal error, a defect of lasr-rs to be reported: its reader \
                       panicked: a panic of the header reader";

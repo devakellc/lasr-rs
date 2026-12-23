@@ -352,13 +352,14 @@ fn reads_given_up_before_they_are_queued_are_not() {
     assert_eq!((rig.scheduler.in_flight(), cached(&rig)), (0, (0, 0)));
 }
 
+const LAS: &[u8] = include_bytes!("../../../../../tests/data/synthetic/formats/las1.2_pdrf0.las");
+
 /// The locations of `count` files, `/0.las` and so on, that are LAS files but
 /// for the one at `fault`.
 fn files(rig: &Rig, count: usize, fault: usize) -> Vec<Location> {
-    let las = include_bytes!("../../../../../tests/data/synthetic/formats/las1.2_pdrf0.las");
     let put = |i| {
         let path = format!("/{i}.las");
-        let bytes = if i == fault { b"no LAS file" } else { &las[..] };
+        let bytes = if i == fault { b"no LAS file" } else { LAS };
         rig.server.put(&path, bytes);
         Location::parse(&rig.server.url(&path)).unwrap()
     };
@@ -408,11 +409,23 @@ fn a_catalog_that_fails_leaves_no_reads() {
 }
 
 /// The file at fault waits for one before it (IO-45): the read of that one
-/// goes on, those after the fault are given up meanwhile.
+/// goes on, those after the fault are given up meanwhile, also when the fault is
+/// one that only the calling thread finds, bounds that are none.
 #[test]
 fn files_before_the_one_at_fault_are_still_read() {
+    for bounds in [false, true] {
+        a_file_before_the_one_at_fault_is_still_read(bounds);
+    }
+}
+
+fn a_file_before_the_one_at_fault_is_still_read(bounds: bool) {
     let rig = rig(20);
     let inputs = files(&rig, 20, 1);
+    if bounds {
+        let mut las = LAS.to_vec();
+        las[179..187].copy_from_slice(&(-1e9f64).to_le_bytes());
+        rig.server.put("/1.las", las);
+    }
     rig.server.put("/0.las", "no LAS file either");
     rig.server.faults("/0.las", [Fault::Hold(2)]);
     for i in 2..20 {
@@ -438,6 +451,28 @@ fn files_before_the_one_at_fault_are_still_read() {
     send(&rig);
     let error = within(&catalog).unwrap_err().to_string();
     assert!(error.contains("/0.las"), "{error}");
+}
+
+/// The first file is a local one that is no LAS file: the reads of the remote
+/// ones after it are given up, though the server never answers them, and their
+/// threads end.
+#[test]
+fn a_local_file_at_fault_ends_the_reads_after_it() {
+    let rig = rig(8);
+    let mut inputs = files(&rig, 40, usize::MAX);
+    rig.server.faults_any(vec![Fault::Stall; 40]);
+    let local = std::env::temp_dir().join(format!("lasr-unwanted-{}.las", std::process::id()));
+    std::fs::write(&local, "no LAS file").unwrap();
+    inputs.insert(0, Location::Local(local.clone()));
+    let sources = ByteSources::with_scheduler(Arc::clone(&rig.scheduler));
+    let error = Catalog::build(&inputs, &sources).unwrap_err();
+    std::fs::remove_file(&local).unwrap();
+    assert!(matches!(error, Error::InvalidLas { .. }), "{error}");
+    drop(sources);
+    wait_for("the threads to end", || {
+        Arc::strong_count(&rig.scheduler) == 1
+    });
+    assert_eq!(rig.scheduler.metadata_waiting(), 0);
 }
 
 /// A cancel (EN-43) after reads were given up: the others end with it, and
@@ -509,9 +544,12 @@ fn a_panic_while_reads_are_withdrawn() {
 /// headers after it are given up as after any error, and the catalog ends with
 /// the panic, not as a run that was cancelled, once the file before it was
 /// read. After the error of a file before it, that one is given, and the panic
-/// changes nothing. Both times the threads end and the run goes on.
+/// changes nothing. Both times the threads end and the run goes on. Then the
+/// calling thread is held in a local file, while a remote one fails: the reads
+/// after that one are given up all the same.
 #[test]
 fn a_reader_of_headers_that_panics_beside_reads_given_up() {
+    held_in_a_local_file();
     for before in [true, false] {
         let rig = rig(20);
         let mut inputs = files(&rig, 20, if before { usize::MAX } else { 0 });
@@ -554,6 +592,36 @@ fn a_reader_of_headers_that_panics_beside_reads_given_up() {
         let read = served(&rig, &background(move || next.map(|(_, read)| read).next()));
         assert_eq!(read.unwrap().unwrap(), pattern(10, 0));
     }
+}
+
+/// Of the test above, which has the one panic that waits to be told.
+fn held_in_a_local_file() {
+    let rig = rig(20);
+    let mut inputs = files(&rig, 20, 1);
+    let dir = std::env::temp_dir().join(format!("lasr-held-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let local = dir.join("panics-told.las");
+    std::fs::write(&local, LAS).unwrap();
+    inputs[0] = Location::Local(local);
+    for i in 2..20 {
+        rig.server.faults(&format!("/{i}.las"), [Fault::Stall]);
+    }
+    let (tell, told) = mpsc::channel();
+    *TOLD.lock().unwrap() = Some(told);
+    let sources = ByteSources::with_scheduler(Arc::clone(&rig.scheduler));
+    let catalog = background(move || Catalog::build(&inputs, &sources));
+    wait_for("the headers asked for", || {
+        rig.server.seen().len() == 19 && rig.server.waiting() == 1
+    });
+    send(&rig);
+    wait_for("the reads after it to be given up", || {
+        rig.scheduler.metadata_waiting() == 0
+    });
+    assert!(catalog.try_recv().is_err());
+    tell.send(()).unwrap();
+    let error = within(&catalog).unwrap_err();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(matches!(error, Error::HeaderPanicked { .. }), "{error}");
 }
 
 /// The pages of an EPT dataset that a query asks for together (IO-37): once

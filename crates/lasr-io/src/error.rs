@@ -18,7 +18,6 @@ use crate::location::{Location, Url, redact};
 
 /// An error of lasr-io. Each message names the location, the byte range and
 /// the cause, never a query string or a credential (IO-4).
-#[derive(Debug)]
 #[non_exhaustive]
 pub enum Error {
     /// A location that cannot be parsed (IO-2): an empty string, a URL
@@ -865,6 +864,14 @@ impl fmt::Display for Error {
     }
 }
 
+/// The message, so that no form of an error shows what the message hides: a path
+/// may be a URL that lost its scheme, with its password (IO-4).
+impl fmt::Debug for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Error({self})")
+    }
+}
+
 impl std::error::Error for Error {}
 
 /// The most characters of a panic's message that an error repeats: each read
@@ -945,6 +952,46 @@ mod tests {
         }
         if text.ends_with("panics-with-its-name.las") {
             panic!("a panic at {location:?}?sig=SECRET");
+        }
+    }
+
+    /// Neither form of an error shows what a path that may be a URL without its
+    /// scheme holds before its `@` or after its `?` (IO-4), alone or in another
+    /// error; the others that hold a path say in both forms the same.
+    #[test]
+    fn no_form_shows_what_a_path_may_hide() {
+        let gone = || io::Error::from(io::ErrorKind::NotFound);
+        let file = |path: &str, range| Error::File {
+            path: path.into(),
+            range,
+            error: gone(),
+        };
+        let secret = "user:SECRET@h.example/a.las?sig=SECRET";
+        let listed = Error::RedirectedVpc {
+            vpc: "http://h.example/a.vpc".into(),
+            error: Box::new(file(secret, None)),
+        };
+        for error in [file(secret, None), listed] {
+            for text in [
+                error.to_string(),
+                format!("{error:?}"),
+                format!("{error:#?}"),
+            ] {
+                assert!(text.contains("h.example/a.las"), "{text}");
+                assert!(!text.contains("SECRET"), "{text}");
+            }
+        }
+        let bundle = Error::Bundle {
+            variable: "CURL_CA_BUNDLE",
+            path: "ca.pem".into(),
+            reason: "it is empty".into(),
+        };
+        let listed = Error::Listed {
+            path: "a.las".into(),
+            error: gone(),
+        };
+        for error in [bundle, listed, file("a.las", Some(0..9))] {
+            assert_eq!(format!("{error:?}"), format!("Error({error})"));
         }
     }
 

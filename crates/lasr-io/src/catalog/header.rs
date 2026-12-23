@@ -221,7 +221,7 @@ pub(super) type Read = Result<SourceHeader, Error>;
 
 /// How the headers of many files are read.
 #[derive(Clone, Copy)]
-pub(super) struct Reading<'a> {
+pub(super) struct Reading {
     /// Whether the headers of their records are read too.
     pub(super) records: bool,
     /// Whether an error ends the reading. Any other takes the place of the
@@ -230,9 +230,6 @@ pub(super) struct Reading<'a> {
     /// Whether a server that does not answer is given up (D168), which a
     /// reading that ends with the first error has no use for.
     pub(super) gives_up: bool,
-    /// A file that was read already, the VPC that lists these: its server is
-    /// one that gives files.
-    pub(super) read_before: Option<&'a Location>,
 }
 
 /// The headers of files, in the order of their locations. `accept` is asked
@@ -267,70 +264,35 @@ pub(super) struct Reading<'a> {
 pub(super) fn read_all(
     sources: &ByteSources,
     locations: &[&Location],
-    reading: Reading<'_>,
+    reading: Reading,
     accept: &dyn Fn(usize, &SourceHeader) -> Result<(), Error>,
 ) -> Result<Vec<Read>, Error> {
     let Reading {
         records,
         stops,
         gives_up,
-        read_before,
     } = reading;
     let accepted = |index: usize, header: Read| -> Read {
         let header = header?;
         accept(index, &header)?;
         Ok(header)
     };
-    let read_before = read_before.and_then(Server::of);
-    let turns_of = |files: &mut dyn Iterator<Item = usize>| {
-        let files: Vec<(usize, Server)> = files
-            .filter_map(|index| Some((index, Server::of(locations[index])?)))
-            .collect();
-        Turns::new(&files, read_before.as_ref(), gives_up)
-    };
-    let one_by_one = || {
-        let turns = turns_of(&mut (0..locations.len()));
-        let one = |index: usize| {
-            let location = locations[index];
-            if !location.is_remote() {
-                return open(sources, location).and_then(|source| read(&source, records));
-            }
-            // Every file before it was settled, and with them what is given up.
-            if !turns.take_in_order(index) {
-                return Err(not_asked(location, &turns, index));
-            }
-            let source = match open(sources, location) {
-                Ok(source) => source,
-                Err(error) => {
-                    turns.settle(index, Told::Answered);
-                    return Err(error);
-                }
-            };
-            let header = read(&source, records);
-            turns.settle(index, told(&source, &header));
-            header
-        };
-        (0..locations.len())
-            .map(|index| or_stop(accepted(index, one(index)), stops))
-            .collect()
-    };
-    let remote = locations.iter().filter(|l| l.is_remote()).count();
-    let threads = remote.min(sources.requests_at_once());
-    if threads <= 1 {
-        return one_by_one();
-    }
-
     // Opening a remote file asks for nothing yet; local ones are opened in
     // their turn, or thousands would be open at once.
     let mut results: Vec<Option<Read>> = Vec::new();
     results.resize_with(locations.len(), || None);
-    let mut jobs = HashMap::with_capacity(remote);
+    let mut jobs = HashMap::new();
+    // Without those that are refused here, which say nothing of their server.
+    let mut files = Vec::new();
     for (index, location) in locations.iter().enumerate() {
-        if !location.is_remote() {
+        let Some(server) = Server::of(location) else {
             continue;
-        }
+        };
         match open(sources, location) {
-            Ok(source) => drop(jobs.insert(index, source)),
+            Ok(source) => {
+                jobs.insert(index, source);
+                files.push((index, server));
+            }
             Err(error) => {
                 let stop = stops(&error);
                 results[index] = Some(Err(error));
@@ -340,10 +302,31 @@ pub(super) fn read_all(
             }
         }
     }
-    let mut opened: Vec<usize> = jobs.keys().copied().collect();
-    opened.sort_unstable();
-    let turns = Arc::new(turns_of(&mut opened.into_iter()));
+    let turns = Arc::new(Turns::new(&files, gives_up));
     let jobs = Arc::new(jobs);
+    let one_by_one = |results: Vec<Option<Read>>| {
+        let one = |(index, known): (usize, Option<Read>)| {
+            let location = locations[index];
+            let header = if let Some(known) = known {
+                known
+            } else if !location.is_remote() {
+                open(sources, location).and_then(|source| read(&source, records))
+            } else if turns.take_in_order(index) {
+                let header = read(&jobs[&index], records);
+                turns.settle(index, told(&jobs[&index], &header));
+                header
+            } else {
+                // Every file before it was settled, and it was not freed.
+                Err(not_asked(location, &turns, index))
+            };
+            or_stop(accepted(index, header), stops)
+        };
+        results.into_iter().enumerate().map(one).collect()
+    };
+    let threads = jobs.len().min(sources.requests_at_once());
+    if threads <= 1 {
+        return one_by_one(results);
+    }
     let (sender, receiver) = mpsc::channel();
     let mut readers = 0;
     // The threads are not joined: what they borrow would keep this from
@@ -354,6 +337,7 @@ pub(super) fn read_all(
             while let Some(index) = turns.take() {
                 let source = &jobs[&index];
                 let header = read_in_turn(source, records, (&turns, index));
+                // Said here: the calling thread may be reading a local file.
                 if header.as_ref().is_err_and(stops) {
                     turns.fail(index);
                 }
@@ -380,7 +364,7 @@ pub(super) fn read_all(
     drop(sender);
     if readers == 0 {
         // The system refuses threads: one after the other.
-        return one_by_one();
+        return one_by_one(results);
     }
     let mut headers = Vec::with_capacity(locations.len());
     for index in 0..locations.len() {
@@ -396,6 +380,7 @@ pub(super) fn read_all(
             // given up by one, which says so.
             let (read, header) = receiver.recv().expect("each file is answered");
             let header = accepted(read, header);
+            // One that is not accepted, which its thread does not know.
             if header.as_ref().is_err_and(stops) {
                 turns.fail(read);
             }
@@ -404,7 +389,7 @@ pub(super) fn read_all(
         if let Some(header) = results[index].take() {
             let header = or_stop(header, stops);
             if header.is_err() {
-                // Also for the threads that wait for a server: they end.
+                // A local file, or one that could not be opened.
                 turns.fail(index);
             }
             headers.push(header?);
@@ -451,11 +436,7 @@ fn open(sources: &ByteSources, location: &Location) -> Result<Arc<dyn ByteSource
 /// Reads the header of a file, keeps what the catalog needs, and lets go of
 /// the rest. A panic is an error that names the file ([`guarded`]).
 fn read(source: &Arc<dyn ByteSource>, records: bool) -> Result<SourceHeader, Error> {
-    read_in_turn(
-        source,
-        records,
-        (&Arc::new(Turns::new(&[], None, false)), 0),
-    )
+    read_in_turn(source, records, (&Arc::new(Turns::new(&[], false)), 0))
 }
 
 /// [`read`], for the file at this index of `turns`: given up, with

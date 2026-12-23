@@ -215,6 +215,8 @@ a default that a later step must confirm with evidence; the step is named.
 | D169 | A request of metadata in flight that nobody waits for any more | It ends by itself, as built (IO-11): healthy servers keep their connections. Whether its connection should be closed after some seconds is looked at again if real servers show that the wait matters. The owner was told that a server which never answers can hold a connection slot for 30 to 80 s. Answers OQ-120 with option (a) | User, 2026-12-23 |
 | D170 | `lasr info` over many files that a server redirects to one that does not answer | Such a file counts among the 3 in a row of D168, for the server that is named: "Yes, count them. After 3 files in a row whose redirect leads to a silent server, the archive's other files are named as unreadable without being tried, even if some might have been redirected elsewhere." (IO-45). Answers OQ-129 with option (b) | User, 2026-12-23 |
 | D173 | A header that makes a reader of lasr-rs panic, in `lasr info` | "Name it, print the rest. The file is listed as unreadable with 'internal error', the others are printed, and the exit status is 1." (EN-43, CL-4). A run ends with it as before (D149), and a panic of the scheduler ends the command (D130) | User, 2026-12-23 |
+| D180 | A virtual point cloud on a server that `lasr info` may give up | It is no file that its server gave (D168): only the files that it lists are, so that an archive that gives the VPC and then no file is given up after 3 in a row, also when it redirects them to a server that does not answer (D170, IO-45). The owner was told and may change it. The review had 400 files of such a VPC all asked for | Author, 2026-12-23 |
+| D181 | What a server is on S3, for D168 | Each bucket counts apart, not the endpoint for all of them (IO-45): a bucket that does not answer keeps no file of another from being read. When the endpoint is down, each bucket costs 3 files with their retries. The owner was told and may change it. The review had 5 files of a sound bucket left unasked after 5 of a silent one | Author, 2026-12-23 |
 
 ## 2. Terms
 
@@ -2441,23 +2443,36 @@ proxy; and URLs with their query string at the trace level of its logs
     apart, from their own answers alone. An answer that ends a run, such as a
     403 for a signed link or a 416 within the file (IO-17), is one all the
     same. That no file descriptor is left for a connection says nothing of the
-    server. A server is the scheme, the host and the port of the URL; for S3 it
-    is the endpoint, one for a run, whatever the buckets. The message of a file
-    that was not asked for names its server, and says when some of the silence
-    was that of a server it redirects to.
+    server. A server is the scheme, the host and the port of the URL, and on S3
+    the bucket (D181): each bucket of an endpoint that is down costs its own 3
+    files. A file that is refused before anything is asked for, such as one of
+    a directory bucket of S3, is not counted at all. The message of a file that
+    was not asked for names its server, and says when some of the silence was
+    that of a server it redirects to.
   - Files in a row are files of one server in catalog order, whatever stands
-    between them. After 3 that failed this way the others of the server are
-    not asked for, unless one of its files was read, or the VPC that lists them:
-    then it is never given up. So that this does not depend on which answer comes
-    first, only the first 3 files of a server are asked for, at once, until the
-    server answers for one of them; the files of other servers are read
-    meanwhile. For a server that never answers, the files that are not asked for
-    are thus always the same. One that answered without giving a file, with a
-    404 for example, is asked for the others at once; when 3 in a row then get
-    no answer, those that were asked for keep what becomes of them and are waited
-    for, their queued requests too, since one that is read still shows that the
-    server gives files. How many
-    these are, and only this, depends on the order of the answers.
+    between them. After 3 that failed this way the others of the server are not
+    asked for, unless one of its files was read: then it is never given up. The
+    VPC that lists them is no such file, though the server gave it (D180). As
+    long as a server has given no file, one of its files is asked for only when
+    it would be if they were read one after the other: the first 3 at once, and
+    each later one as soon as one of the 3 before it is known to have been
+    answered. So which files are asked for, and all that is printed, does not
+    depend on the order of the answers, nor on how many requests are in flight.
+    The files of other servers are read meanwhile, and once one file was read,
+    all the others of its server are asked for at once.
+  - A server that answers for every file and gives none is thus asked for about
+    3 files at a time. Measured on 2026-12-23 for 1,000 files, against answers
+    after 50 ms: 17 s when each is a 404 or no LAS file, where 64 at a time
+    took 4 to 6 s; the good files of a server take no longer than before. One
+    that answers 503 to every file, each with its retries, took 71 s with the
+    waits divided by 30, so about 35 minutes (calculated), where 64 at a time
+    took 2 (OQ-130). A server that answers for one file and then no more, of
+    200, took 13.5 s with the times divided by 30, about 7 minutes, where
+    asking for all at once took 394 s, about 3.3 hours. One that answers for a
+    file now and then, never missing 3 in a row, is not given up, whatever the
+    time.
+  - The question of D180 does not arise for an `ept.json`: it is the only
+    input, and a VPC does not list one (D152).
   - Measured on 2026-12-23 against a server that takes connections and never
     answers: 399 s, 6.7 minutes, for 1,000 files, with the default settings. With
     the times of IO-8 and IO-9 divided by 30, 16 files and 1,000 took the same
@@ -4348,6 +4363,7 @@ they stay cheap:
 | OQ-127 | `lasr info a.las tilse/`: an input that is not there and whose name does not say that it is one file or one dataset, a mistyped directory for example, or a directory that cannot be listed. D164 speaks of a file. Options: (a) it ends the command with nothing printed, as built: it stands for an unknown number of files, and `unreadable` lists sources; (b) it is named in `unreadable` too and the others are printed, with the exit status 1, so that no typing mistake stops the command. Recommendation: (b) Answered on 2026-12-23 (D167): (b) | Answered |
 | OQ-128 | `lasr info` over many files of a host that does not answer. Each file is asked for with the timeouts and the retries of IO-8 and IO-9 and named, as D104 says, and nothing is printed before the last one. Measured on 2026-12-23 against a server that takes connections and never answers, with the times divided by 300: 3.2 minutes for 1 file and 28 for 16, since the limit of IO-6 falls to one request at a time, so that a thousand files would take about two days (calculated); on a host that refuses connections 200 files took 24 s. Options: (a) as built: every file has its chance, and the user interrupts; (b) once a few files of a host in a row failed after all their retries because it could not be reached or did not answer, and none of its files was read, its other files are not asked for and are named with a message that says so; (c) the command stops at the first such failure, as a run does (D149), and the others are not printed. Recommendation: (b), after 3 files Answered on 2026-12-23 (D168): (b) | Answered |
 | OQ-129 | `lasr info` over many files whose server redirects each request to another server that does not answer, as archives do that sign links to their storage. D168 speaks of a server that does not answer, and one that redirects does: each file is asked for with all its retries, so that a thousand could take about two days, as before D168 (calculated, from 28 minutes for 16 files). Options: (a) as built: a redirect is an answer, and the server is never given up for it; (b) a file whose redirect leads to a server that does not answer counts among the 3 in a row of the server that is named, so that the others are not asked for, though they might be redirected elsewhere. Recommendation: (b) Answered on 2026-12-23 (D170): (b) | Answered |
+| OQ-130 | `lasr info` over many files of a server that answers each request with a status that is tried again, such as 503. Such a server answers, so it is not given up (D168), and as it gives no file its files are asked for about 3 at a time (IO-45), each with its 5 retries: about 35 minutes for 1,000 files (calculated from 71 s with the waits divided by 30), where 64 at a time took about 2. Options: (a) as built: every file has its chance, and the user interrupts; (b) a file that ends this way counts among the 3 in a row, so that the server is given up after about 7 s and its other files are named without being asked for. Recommendation: (b) | Open |
 
 ## 15. References
 
@@ -5363,6 +5379,10 @@ D164:
   command whole. D170, the answer to OQ-129, counts a redirect to a server that
   does not answer, and D173 names a source whose header makes a reader panic.
   EN-43 says what is told of a panic: its text could show what IO-4 hides.
+- The second look at it found that one answer released all files of a server
+  that then went silent: IO-45 asks for about 3 at a time until one was read,
+  which leaves nothing to the order of the answers. D180 and D181 say that a
+  VPC is no file that its server gave, and that S3 buckets count apart.
 - `lasr info` opens the files of a VPC in one pass (IO-45), so that its warnings
   come in catalog order. It tells what S3 access passed over (D51, D98), which
   it did not.

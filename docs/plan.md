@@ -485,7 +485,8 @@ What P1-11 leaves:
   `literal_message` (`crates/lasr-io/src/error.rs`) for the text of its errors.
 - A server that does not answer is given up by `lasr info` alone (D168):
   `Turns` (`crates/lasr-io/src/catalog/turns.rs`) says which file is read next,
-  for a run too, where no file is held back. The `Cutoff` that it holds ends at
+  for a run too, where no file is held back. OQ-130 asks whether a server that
+  answers 503 for every file is given up too. The `Cutoff` that it holds ends at
   the first file whose error ends the reading (`Turns::fail`, P1-5g).
 - The record of QR-1 and QR-2, the rest of the package: the commands are in
   section P1-11 of `docs/benchmarks.md`. The harness measures the size of a
