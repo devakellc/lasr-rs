@@ -189,11 +189,16 @@ fn a_point_two_steps_from_its_node_is_seen() {
             "{what}: {:?}",
             file.warnings()
         );
+        // Known now, and refused when it is asked.
+        let refused = |e: &Error| matches!(e, Error::CopcHierarchy { .. });
+        let known = file.nodes(&east, &selected);
+        assert_eq!(known.is_err_and(|e| refused(&e)), seen, "{what}");
+        // Asked first, and found by the nodes of the query.
+        let file = moved(steps);
+        let selected = into(&file, scale, 0.0);
         let nodes = file.nodes(&east, &selected).unwrap();
-        let refused = nodes
-            .iter()
-            .any(|n| matches!(file.read(n, &selected), Err(Error::CopcHierarchy { .. })));
-        assert_eq!(refused, seen, "{what}");
+        let mut errors = nodes.iter().filter_map(|n| file.read(n, &selected).err());
+        assert_eq!(errors.any(|e| refused(&e)), seen, "{what}");
     }
     // Within a step, no query loses a point.
     let file = moved(0.9);
@@ -209,15 +214,12 @@ fn a_point_two_steps_from_its_node_is_seen() {
     }
 }
 
-/// Steps equal and offsets a whole number of them apart: the shift moves
-/// nothing, but the two offsets round one coordinate differently. A point at
-/// 99.99999999999977 in the file, west of the plane at 100, is at 100 once
-/// read, in a region that starts there. (Found in the review of the LAX
-/// reader, where the point was lost.)
-#[test]
-fn a_shift_that_rounds_over_a_plane_loses_no_point() {
-    // The header of `small`, whose records end at 683, and two nodes of one
-    // point each: the point raw, the count, and layers of nothing.
+/// A file whose cube has its middle at X 100, with two nodes of one point
+/// each, 1-0-1-1 in the west and 1-1-1-1 in the east, and none in the south:
+/// `stored` are the X of the points, in steps of 0.01 from 1244.1.
+pub(super) fn two_nodes(stored: [i32; 2]) -> Vec<u8> {
+    // The header of `small`, whose records end at 683, and the nodes: the
+    // point raw, the count, and layers of nothing.
     let mut data = bytes(&made("small"))[..691].to_vec();
     let mut put = |at: usize, value: f64| data[at..at + 8].copy_from_slice(&value.to_le_bytes());
     put(131, 0.01);
@@ -228,7 +230,7 @@ fn a_shift_that_rounds_over_a_plane_loses_no_point() {
     put(375 + 54, 100.0);
     put(375 + 54 + 24, 50.0);
     let mut entries = Vec::new();
-    for (place, stored) in [(0, -114_410i32), (1, -113_410)] {
+    for (place, stored) in [0i32, 1].into_iter().zip(stored) {
         let start = data.len() as u64;
         let mut point = [0u8; 30];
         point[..4].copy_from_slice(&stored.to_le_bytes());
@@ -249,8 +251,17 @@ fn a_shift_that_rounds_over_a_plane_loses_no_point() {
     data[375 + 54 + 40..][..8].copy_from_slice(&root.to_le_bytes());
     data[375 + 54 + 48..][..8].copy_from_slice(&64u64.to_le_bytes());
     data[247..255].copy_from_slice(&2u64.to_le_bytes());
+    data
+}
 
-    let file = open_bytes(data).unwrap();
+/// Steps equal and offsets a whole number of them apart: the shift moves
+/// nothing, but the two offsets round one coordinate differently. A point at
+/// 99.99999999999977 in the file, west of the plane at 100, is at 100 once
+/// read, in a region that starts there. (Found in the review of the LAX
+/// reader, where the point was lost.)
+#[test]
+fn a_shift_that_rounds_over_a_plane_loses_no_point() {
+    let file = open_bytes(two_nodes([-114_410, -113_410])).unwrap();
     let own = file.las().schema().coordinates();
     let to = [Scaling::new(0.01, 15844.41).unwrap(), own[1], own[2]];
     assert_eq!(own[0].coordinate(-114_410), 99.99999999999977);

@@ -1893,7 +1893,12 @@ proxy; and URLs with their query string at the trace level of its logs
   cube of its node, as taken above, shows that the hierarchy does not say where
   the points are: it is an error of the same kind when the query left out nodes
   by their cubes, since it may have missed points, and a warning when it left
-  none out, with a region or without (V116, D86).
+  none out, with a region or without (V116, D86). This is asked of all the
+  queries of a file in a run, in whatever order they and the reads come: once a
+  node is known to hold such a point, a query that leaves nodes out is that
+  error, though it reads other nodes or none; and once a query left nodes out,
+  a node found so is one, whichever query it is read for, since the answer
+  given before may be short.
 
   What these checks cannot see is a cube in the info record that is not the
   cube of the nodes. It makes a query miss the points of the nodes that it
@@ -1909,7 +1914,9 @@ proxy; and URLs with their query string at the trace level of its logs
   them too. A warning tells of the first (10 nodes of 149 lie beside the box)
   and the last (82), and none of a move by 1 m, for which 50 rectangles were
   short. Nor can points two steps and more outside their node be seen by a
-  query that does not decode it.
+  query that does not decode it: a region asked before any node has shown the
+  fault is answered short in silence when its own nodes are sound, and only a
+  node decoded later, if one is, makes it an error.
 - **IO-35.** The depth limit comes from the reader option `-depth N` (lasR).
   With no limit all depths are read. The nodes at the limit are read, those of
   hierarchy pages reached through −1 included, COPC's and EPT's (lasR skips
@@ -4925,6 +4932,13 @@ The second review of P1-7 changed:
 - IO-34 warns of nodes that lie beside the box of the header, which shows
   wrong cubes that the box alone does not; says what a hierarchy of 256 MiB
   costs; and tells one that is too large from one that is damaged (D87).
+
+P1-7c (2026-12-23) closed a gap in D86 that the author of the EPT reader found:
+
+- IO-34 asks for points outside their nodes over all the queries of a file. A
+  read of the whole file warned of them, and a region asked of the same file
+  next could be short in silence, since only the nodes that a query decoded
+  were looked at. It also says what stays: a region asked first can be short.
 
 P1-10, second half, reads LAZ files through an index with each chunk decoded
 once. The changes:
