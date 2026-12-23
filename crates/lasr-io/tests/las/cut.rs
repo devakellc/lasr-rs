@@ -245,7 +245,8 @@ fn a_file_whose_table_is_read_at_once_is_told_once() {
 }
 
 /// A COPC file that is cut is told as any LAZ file is, wherever it is cut: its
-/// hierarchy lies at its end. The error of its reader comes as before.
+/// hierarchy lies at its end. The error of its reader comes as before, but when
+/// only the offset of the chunk table is wrong, which that reader does not need.
 #[test]
 fn a_copc_file_that_is_cut_is_told_and_refused_by_its_reader() {
     for name in [
@@ -276,6 +277,20 @@ fn a_copc_file_that_is_cut_is_told_and_refused_by_its_reader() {
             });
             assert!(read.is_err(), "{what}: {read:?}");
         }
+        let mut wrong = data.clone();
+        set_table_offset(&mut wrong, 1 << 40);
+        let seen = Some((points as u64, Some(1 << 40), data.len() as u64));
+        let f = open_bytes("a.copc.laz", wrong).unwrap();
+        assert_eq!(cut(&warnings(&f)), seen);
+        let count = f.point_count();
+        let file = CopcFile::new(f).unwrap();
+        let selected = file.las().select(&Selection::all());
+        let nodes = file.nodes(&Query::default(), &selected).unwrap();
+        let mut points = 0;
+        for node in &nodes {
+            points += file.read(node, &selected).unwrap().len() as u64;
+        }
+        assert_eq!(points, count);
         let f = open_bytes("a.copc.laz", data).unwrap();
         assert_eq!(warnings(&f), []);
     }
