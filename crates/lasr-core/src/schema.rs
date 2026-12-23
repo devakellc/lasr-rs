@@ -114,8 +114,9 @@ impl Schema {
         Flag::ALL.into_iter().filter(|&flag| self.has_flag(flag))
     }
 
-    /// Where the attribute of this exact name is. Aliases (DM-5) are the
-    /// business of the engine.
+    /// Where the attribute of this exact name is. Conditions and metrics,
+    /// which accept aliases (DM-5), resolve them first
+    /// ([`crate::alias`]).
     pub fn find(&self, name: &str) -> Option<AttributeId> {
         if let Some(&index) = self.index.get(name) {
             return Some(AttributeId::Column(index));

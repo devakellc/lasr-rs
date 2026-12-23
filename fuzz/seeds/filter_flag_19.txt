@@ -1,0 +1,1 @@
+-drop_z_below -inf -drop_z_above .5e1

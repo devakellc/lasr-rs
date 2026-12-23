@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 
+use lasr_core::alias::canonical_of_alias;
 use lasr_core::attribute::{Attribute, EXTRA_BYTES_DESCRIPTOR, StorageType};
 use lasr_core::crs::{
     Crs, CrsInfo, CrsKind, CrsSource, GEO_ASCII_PARAMS, GEO_DOUBLE_PARAMS, GEOGRAPHIC_TYPE,
@@ -267,16 +268,16 @@ fn keys(
     )])
 }
 
-/// The name and the description a source gave a typed attribute, as its
-/// bytes: they are not always UTF-8.
-type SourceText<'a> = HashMap<String, (&'a [u8], &'a [u8])>;
+/// The names and the descriptions a source gave the attributes of one name,
+/// in its order, as their bytes: they are not always UTF-8.
+type SourceText<'a> = HashMap<String, Vec<(&'a [u8], &'a [u8])>>;
 
 fn until_nul(bytes: &[u8]) -> &[u8] {
     &bytes[..bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len())]
 }
 
 fn source_text(source: &[Record]) -> SourceText<'_> {
-    let mut out = HashMap::new();
+    let mut out = SourceText::new();
     for payload in source
         .iter()
         .filter(|r| r.is(LASF_SPEC, EXTRA_BYTES))
@@ -284,7 +285,8 @@ fn source_text(source: &[Record]) -> SourceText<'_> {
     {
         for d in payload.as_chunks::<EXTRA_BYTES_DESCRIPTOR>().0 {
             out.entry(text(&d[4..36]))
-                .or_insert((until_nul(&d[4..36]), until_nul(&d[160..192])));
+                .or_default()
+                .push((until_nul(&d[4..36]), until_nul(&d[160..192])));
         }
     }
     out
@@ -304,9 +306,18 @@ fn cut(text: &str) -> &[u8] {
     &text.as_bytes()[..end]
 }
 
+/// Whether an attribute has the name of an alias in its file, for which a
+/// reader gave it another (D120).
+fn is_aliased(attribute: &Attribute) -> bool {
+    let own = attribute.name_in_file();
+    own != attribute.name() && canonical_of_alias(own).is_some()
+}
+
 /// The extra-bytes records of the attributes `described`, in their order, as
-/// many records as their descriptors need, none for no attribute. A name
-/// longer than its field is cut, with a warning (D60).
+/// many records as their descriptors need, none for no attribute. Each is
+/// written under the name it has in its file, which is not always its name in
+/// the schema (D120). A name longer than its field is cut, with a warning
+/// (D60).
 ///
 /// A typed attribute must be the first descriptor of its name: a reader
 /// gives the name to the first (D34), and lasR shows the values of the last
@@ -314,6 +325,11 @@ fn cut(text: &str) -> &[u8] {
 /// alike by both. What would make two is refused, but for a source that held
 /// them so and whose typed attribute is the first still: it is copied as it
 /// was.
+///
+/// Those that a reader found under one alias are all written under it: it
+/// gives each a name of its own again, in whatever order they stand, and no
+/// value goes to another (D127). One that has the name of the alias in the
+/// schema is none of them, and is refused beside them.
 pub(super) fn descriptors(
     described: &[&Attribute],
     source: &[Record],
@@ -322,11 +338,13 @@ pub(super) fn descriptors(
     let source = source_text(source);
     // The names as they are read back, whose they are, and whether they were
     // cut.
-    let mut names: HashMap<String, (&str, bool)> = HashMap::new();
-    let same = |a: &str, b: &str, written: &str| {
+    let mut names: HashMap<String, (&Attribute, bool)> = HashMap::new();
+    let same = |a: &Attribute, b: &Attribute, written: &str| {
         format!(
-            "the attributes '{a}' and '{b}' would both be written under the name '{written}', and \
-             the values of one be read for the other: give one another name"
+            "the attributes '{}' and '{}' would both be written under the name '{written}', and \
+             the values of one be read for the other: give one another name",
+            a.name(),
+            b.name()
         )
     };
     let mut out = Vec::new();
@@ -337,41 +355,50 @@ pub(super) fn descriptors(
                 payload.extend_from_slice(d);
                 let written = text(&d[4..36]);
                 match names.get(&written) {
-                    Some((other, true)) => return Err(same(other, attribute.name(), &written)),
+                    Some((other, true)) => return Err(same(other, attribute, &written)),
                     Some(_) => {}
                     None => {
-                        names.insert(written, (attribute.name(), false));
+                        names.insert(written, (attribute, false));
                     }
                 }
                 continue;
             }
+            let own = attribute.name_in_file();
             // Only a stage gives such a name: a reader never does.
-            if attribute.name().is_empty() || attribute.name().contains('\0') {
+            if own.is_empty() || own.contains('\0') {
                 return Err(format!(
-                    "the name {:?} of an attribute is empty or holds a NUL, which ends a name in \
-                     a LAS file: give it another",
-                    attribute.name()
+                    "the name {own:?} of an attribute is empty or holds a NUL, which ends a name \
+                     in a LAS file: give it another"
                 ));
             }
-            let (name, description) = match source.get(attribute.name()) {
-                Some(&(name, description)) if text(description) == attribute.description() => {
-                    (name, description)
-                }
-                Some(&(name, _)) => (name, cut(attribute.description())),
-                None => (cut(attribute.name()), cut(attribute.description())),
+            // The typed attribute of a name is the first of the source, but
+            // of an alias each is one: the description tells which.
+            let held = source.get(own).map(Vec::as_slice).unwrap_or_default();
+            let known = if is_aliased(attribute) {
+                held
+            } else {
+                &held[..held.len().min(1)]
+            };
+            let is_own = |(_, d): &&(&[u8], &[u8])| text(d) == attribute.description();
+            let (name, description) = match (known.iter().find(is_own), known.first()) {
+                (Some(&found), _) => found,
+                (None, Some(&(name, _))) => (name, cut(attribute.description())),
+                (None, None) => (cut(own), cut(attribute.description())),
             };
             let written = text(name);
-            let is_cut = written != attribute.name();
-            if let Some((other, _)) = names.get(&written) {
-                return Err(same(other, attribute.name(), &written));
+            let is_cut = written != own;
+            if let Some((other, _)) = names.get(&written)
+                && !(is_aliased(attribute) && is_aliased(other))
+            {
+                return Err(same(other, attribute, &written));
             }
             if is_cut {
                 warnings.push(WarningKind::AttributeNameCut {
-                    name: attribute.name().to_owned(),
+                    name: own.to_owned(),
                     written: written.clone(),
                 });
             }
-            names.insert(written, (attribute.name(), is_cut));
+            names.entry(written).or_insert((attribute, is_cut));
             payload.extend_from_slice(&typed(attribute, name, description));
         }
         out.push(made(LASF_SPEC, EXTRA_BYTES, false, "Extra Bytes", payload));

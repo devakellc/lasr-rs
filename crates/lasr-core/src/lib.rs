@@ -5,6 +5,7 @@
 //! | Module | Content |
 //! |---|---|
 //! | [`attribute`] | Storage types (DM-1), the value of a stored number (DM-13), the canonical attributes (DM-2) |
+//! | [`alias`] | The aliases of lasR for the canonical attributes (DM-5, appendix A) |
 //! | [`flags`] | The flags column: the six LAS flags and the engine's marks, one byte per point |
 //! | [`schema`] | The ordered attributes of a point cloud |
 //! | [`column`](mod@column) | Columns as contiguous typed arrays (DM-11, BN-2) |
@@ -18,6 +19,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod alias;
 pub mod attribute;
 // The only module of this crate allowed to contain `unsafe` code (QR-15).
 #[allow(unsafe_code)]
@@ -32,6 +34,7 @@ pub mod raster;
 pub mod record;
 pub mod schema;
 
+pub use alias::canonical_of_alias;
 pub use attribute::{Attribute, EXTRA_BYTES_DESCRIPTOR, Scaling, StorageType, extra_bytes_size};
 pub use cloud::{GpsTimeType, Header, PointCloud};
 pub use column::{Column, Element, Values, ValuesMut};

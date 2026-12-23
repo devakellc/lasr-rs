@@ -1,0 +1,105 @@
+[
+  {
+    "summary": {
+      "area": 1022.7203000211532,
+      "crs": {
+        "epsg": 26917,
+        "wkt": "PROJCS[\"NAD83 / UTM zone 17N\",GEOGCS[\"NAD83\",DATUM[\"North_American_Datum_1983\",SPHEROID[\"GRS 1980\",6378137,298.257222101,AUTHORITY[\"EPSG\",\"7019\"]],AUTHORITY[\"EPSG\",\"6269\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4269\"]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"latitude_of_origin\",0],PARAMETER[\"central_meridian\",-81],PARAMETER[\"scale_factor\",0.9996],PARAMETER[\"false_easting\",500000],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"EPSG\",\"26917\"]]"
+      },
+      "density": 0.4566253353828421,
+      "i_histogram": [
+        {
+          "bin": 4,
+          "count": 40
+        },
+        {
+          "bin": 5,
+          "count": 45
+        },
+        {
+          "bin": 6,
+          "count": 35
+        },
+        {
+          "bin": 7,
+          "count": 36
+        },
+        {
+          "bin": 8,
+          "count": 26
+        },
+        {
+          "bin": 9,
+          "count": 34
+        },
+        {
+          "bin": 10,
+          "count": 33
+        },
+        {
+          "bin": 11,
+          "count": 38
+        },
+        {
+          "bin": 12,
+          "count": 36
+        },
+        {
+          "bin": 13,
+          "count": 32
+        },
+        {
+          "bin": 14,
+          "count": 25
+        },
+        {
+          "bin": 15,
+          "count": 31
+        },
+        {
+          "bin": 16,
+          "count": 28
+        },
+        {
+          "bin": 17,
+          "count": 28
+        }
+      ],
+      "npoints": 467,
+      "npoints_per_class": [
+        [
+          2,
+          467
+        ]
+      ],
+      "npoints_per_return": [
+        [
+          1,
+          404
+        ],
+        [
+          2,
+          22
+        ],
+        [
+          3,
+          24
+        ],
+        [
+          4,
+          17
+        ]
+      ],
+      "nsingle": 404,
+      "nsynthetic": 16,
+      "nwithheld": 0,
+      "pulse_density": 0.3950249154061418,
+      "z_histogram": [
+        {
+          "bin": 100,
+          "count": 467
+        }
+      ]
+    }
+  }
+]
