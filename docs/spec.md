@@ -195,6 +195,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D148 | When a raise of the limit of requests in flight asks for a new proof | Each raise needs a proof, as D81 says; a raise that lets no request start, because as many are in flight as the new limit after a fall, asks for no new one, so that the limit may rise step by step while requests under way are finishing (IO-6). The rule as first built asked for a new proof after each raise, which no request in flight could give. What the choice rests on, as the owner was told: after a stop of some seconds the rule as built is slow to speed up, 303 s against 125 s with the change for 400 pieces of 2 MB from a slow server that is silent for 6 s in every 20 s; one simulated case with short stops is slower with it, 217 s against 165 s; in 5,000 simulated workloads it lost no more reads than the version as built; the third option, to raise without a proof as the rule as compared did, lost reads in 5 against 2. Answers OQ-100, on the reviewer's recommendation | User, 2026-12-23 |
 | D149 | A failure of the network during a run with `--allow-missing` | A failure of the network or an overloaded server that lasts after all retries (IO-9) ends the run with its cause, for every remote source: "missing" is only data that is absent or that may not be read (IO-17). The owner was told that such a piece was listed as missing and the run went on without it, although the data probably exists, so that results could lack it; and that a run over one bad server now stops. The other option was to keep listing it. Built in P1-6d. Answers OQ-103 with option (b) | User, 2026-12-23 |
 | D150 | `lasr info` over several sources when S3 refuses one of them | The others are reported and the refused one is named, with the exit status of D104, as for a file that cannot be read. The owner was told that the alternative is to stop at the first error of access. Built with the second half of P1-11. Answers OQ-104 with option (a) | User, 2026-12-23 |
+| D154 | A signed HTTPS link whose signature expires during a run | The run ends, also with `--allow-missing`: on 400 and 401 always, on 403 only when the URL has a query string, where the signature is (IO-17). A 403 for a link without one still leaves the unit out. The owner was told that until then all three left pages and tiles missing, so that large parts of the data could be left out when a link expires, and that signed links often last about an hour. Follows D145 and D149. Answers OQ-105 | User, 2026-12-23 |
 
 ## 2. Terms
 
@@ -950,16 +951,17 @@ of tiles, 487 of the 1,592 tiles having more than one request
     interval failed, though they did not halve the limit and it is not held, the
     last raise is undone, once, and the limit is held for 5 s.
   - **Halved.** A failure that IO-9 retries, whatever its kind (429, 503, 408,
-    500, 502 and 504, a timeout, a lost connection, one that cannot be opened),
-    makes the limit `max(1, floor(limit / 2))` when more than 1 in 20 of the
-    requests that ended in the last three intervals failed so; at most once in
-    an interval, since the answers of requests sent together tell one state of
-    the server. Each such failure, also one that comes after the halving of its
-    interval, holds the limit: no raise for 5 s from then. A failure among many
-    answers in those three intervals halves and holds nothing by itself, but it
-    counts in its own interval, where it can stand against a raise or take the
-    last one back. With fewer than 20 answers in the three intervals a single
-    failure halves the limit. A missing object is an answer.
+    500, 502 and 504, the codes of S3 that IO-9 names, a timeout, a lost
+    connection, one that cannot be opened), makes the limit
+    `max(1, floor(limit / 2))` when more than 1 in 20 of the requests that ended
+    in the last three intervals failed so; at most once in an interval, since
+    the answers of requests sent together tell one state of the server. Each
+    such failure, also one that comes after the halving of its interval, holds
+    the limit: no raise for 5 s from then. A failure among many answers in those
+    three intervals halves and holds nothing by itself, but it counts in its own
+    interval, where it can stand against a raise or take the last one back. With
+    fewer than 20 answers in the three intervals a single failure halves the
+    limit. A missing object is an answer.
 
   An interval in which no request waited changes nothing: idle time and a
   demand smaller than the limit say nothing about the link. Bursts of reads
@@ -1029,24 +1031,26 @@ of tiles, 487 of the 1,592 tiles having more than one request
   and each retry (IO-9) as much as the attempt.
 - **IO-9.** A failed request is retried up to 5 times with exponential back-off
   and jitter when the failure is transient: connection errors, timeouts, HTTP
-  408, 429, 500, 502, 503, 504. Retry k, counted from 0, waits `0.2 s × 2^k ×
-  u`, with `u` drawn uniformly in [0.5, 1.5], and at most 20 s. Other failures
-  are final. The transient connection errors are: a name that does not resolve,
-  a connection refused or a host that cannot be reached, a connection reset or
-  ended before the answer was complete, and a proxy that closes the connection
-  without answering or answers 500, 502, 503 or 504 to `CONNECT`. Final
-  failures include TLS and certificate errors, a proxy's 4xx to `CONNECT` (407
-  asking for credentials), an answer that breaks IO-15 and an object whose
-  length changed (IO-1). The final error names the URL (IO-4), the byte range
-  asked of the server, the attempts made and the last cause. A request that
-  waits out its back-off holds no place under the limit of IO-6; once its wait
-  is over it goes before the requests queued after it. A credential endpoint
-  that fails (IO-19) is not retried here: it had attempts of its own, and its
-  error is kept for 30 s, longer than the five waits together, so that a retry
-  would meet it again. Each read that needs the credentials ends with that
-  error, and no request is sent. The retry count, the first wait and the
-  longest are settings; with the defaults no wait passes 4.8 s (retry 4, `u` =
-  1.5), and the bound of 20 s concerns other settings.
+  408, 429, 500, 502, 503, 504, and from S3 the codes `RequestTimeout`, which
+  comes with 400, and `OperationAborted`, which comes with 409, whatever their
+  status. Retry k, counted from 0, waits `0.2 s × 2^k × u`, with `u` drawn
+  uniformly in [0.5, 1.5], and at most 20 s. Other failures are final. The
+  transient connection errors are: a name that does not resolve, a connection
+  refused or a host that cannot be reached, a connection reset or ended before
+  the answer was complete, and a proxy that closes the connection without
+  answering or answers 500, 502, 503 or 504 to `CONNECT`. Final failures include
+  TLS and certificate errors, a proxy's 4xx to `CONNECT` (407 asking for
+  credentials), an answer that breaks IO-15 and an object whose length changed
+  (IO-1). The final error names the URL (IO-4), the byte range asked of the
+  server, the attempts made and the last cause. A request that waits out its
+  back-off holds no place under the limit of IO-6; once its wait is over it goes
+  before the requests queued after it. A credential endpoint that fails (IO-19)
+  is not retried here: it had attempts of its own, and its error is kept for 30
+  s, longer than the five waits together, so that a retry would meet it again.
+  Each read that needs the credentials ends with that error, and no request is
+  sent. The retry count, the first wait and the longest are settings; with the
+  defaults no wait passes 4.8 s (retry 4, `u` = 1.5), and the bound of 20 s
+  concerns other settings.
 - **IO-10.** Ranges of the same object are merged into one request when the
   gap between them is at most 64 KiB and the merged request is at most 8 MiB.
   The ranges a reader hands over at once are taken in the order of their
@@ -1192,6 +1196,7 @@ of tiles, 487 of the 1,592 tiles having more than one request
   When S3 refuses a request, up to 64 KiB of the body are read, chunked as S3
   sends it, to learn why: the code, the region of the bucket, the size of the
   object. A message names the code when it is one of a list that lasr-rs knows,
+  or has the form of a code and is no piece of what signed the request (IO-17),
   and nothing else of the body, in which S3 may send back the session token. A
   416 of S3 says that the range starts at or after the end by its code
   `InvalidRange`, without `Content-Range`: it gives no bytes, and the length
@@ -1261,14 +1266,15 @@ of tiles, 487 of the 1,592 tiles having more than one request
   Missing is only data that is absent or that may not be read, or that is there
   and damaged. An error that leaves open whether the data is there ends the run
   with its cause, with `--allow-missing` as without, for every remote source:
-  the result would otherwise lack data that exists (D145, D149).
+  the result would otherwise lack data that exists (D145, D149, D154).
   `Error::concerns_run` says it for every error, and each reader that skips
   units asks it; so does the engine with `--keep-going` (EN-44).
 
   | What the read met | It ends |
   | --- | --- |
   | 404 or 410 | the unit |
-  | 403: a server says that the unit may not be read, and S3 says it too of a missing key when the caller may not list the bucket | the unit |
+  | 403 for a URL without a query string: a server says that the unit may not be read, and S3 says it too of a missing key when the caller may not list the bucket | the unit |
+  | 403 for a URL with a query string, the link given or one that a redirect led to (OQ-115): its signature may have expired (D154) | the run |
   | 416 to a range that the hierarchy names, when the server does not show that it is past the end (IO-15) | the unit |
   | An object longer than its reader takes (IO-15, D109) | the unit |
   | A tile, page or node that arrives and is damaged or cut in the store itself: it does not decode, or holds other points than its hierarchy counts | the unit; what a damaged COPC hierarchy means is D84 |
@@ -1278,7 +1284,7 @@ of tiles, 487 of the 1,592 tiles having more than one request
   | A body that is cut or does not match its length, an answer that breaks HTTP or IO-15, a server that ignores `Range` | the run |
   | An object whose length changed while it was read (IO-1) | the run |
   | 401: the credentials that the server asks for are not there or are wrong, which is of every request | the run |
-  | 400 and any other status, a redirect that leads nowhere | the run |
+  | 400, which some servers answer to a signature that has expired (D154), and any other status, a redirect that leads nowhere | the run |
   | S3 access that is set up and does not work, or that version 1 does not support (IO-19, IO-20) | the run |
   | A cancel, or a panic of the scheduler or of a request (D130) | the run |
 
@@ -1290,7 +1296,7 @@ of tiles, 487 of the 1,592 tiles having more than one request
   | About | Codes | It ends |
   | --- | --- | --- |
   | The object | `AccessDenied`, `InvalidObjectState` (archived), `InvalidRange`, `InvalidURI`, `KeyTooLongError`, `NoSuchKey`, `NoSuchVersion` | the unit |
-  | The server at that moment | after the retries of IO-9 `InternalError`, `RequestTimeout`, `ServiceUnavailable`, `SlowDown`; and `OperationAborted` | the run |
+  | The server at that moment | `InternalError`, `OperationAborted`, `RequestTimeout`, `ServiceUnavailable`, `SlowDown`, after the retries of IO-9 | the run |
   | The credentials | `ExpiredToken`, `InvalidAccessKeyId`, `InvalidSecurity`, `InvalidToken`, `InvalidTokenId`, `MissingSecurityHeader`, `SignatureDoesNotMatch`, `TokenRefreshRequired` | the run |
   | Their account | `AccountProblem`, `AllAccessDisabled`, `InvalidPayer`, `NotSignedUp`, `UserSuspended` | the run |
   | The clock | `RequestTimeTooSkewed` | the run |
@@ -1312,7 +1318,11 @@ of tiles, 487 of the 1,592 tiles having more than one request
   one, letters and dots, 64 at most, and is no piece of what signed the
   request; else it says that the reason is not known. A body that is lost on
   the way says nothing: the request failed as with any lost body, and is
-  retried (IO-9).
+  retried (IO-9). A code of the object that comes with a status which IO-9
+  retries is retried like it, and then ends the run: the answer contradicts
+  itself, and the object may be there. An error for a URL with a query string
+  says for 400, 401 and 403 that its signature may have expired, and shows
+  nothing of it (IO-4).
 
   The scheduler gives each read of a batch its own bytes or its own error,
   after the retries, and goes on with the others; the reader decides, and
@@ -2005,17 +2015,17 @@ proxy; and URLs with their query string at the trace level of its logs
 
   With `--allow-missing` a page other than the root page that cannot be read is
   a missing unit of IO-17, and the nodes below its node are left out. When the
-  error is of the run and not of the page (D145), the query fails with it and
-  nothing of the hierarchy is kept, so that no later query is answered without
-  the pages. What is missing is settled when the hierarchy is loaded, for the
-  whole run: each page is asked for once, with its retries, and one that could
-  be read later stays missing, so that every chunk is answered from the same
-  nodes. A query that allows no missing page is then an error on that file.
-  Pages that one request was to bring are missing together. Every check of
-  IO-34 is made but the last: the points cannot be added up to those of the
-  header, so that a node which a page that was read leaves out cannot be told
-  from those of the missing pages. The report gives the pages with their keys,
-  and the number of points of the header that no page read lists, which is
+  error is of the run and not of the page (IO-17, D145, D149), the query fails
+  with it and nothing of the hierarchy is kept, so that no later query is
+  answered without the pages. What is missing is settled when the hierarchy is
+  loaded, for the whole run: each page is asked for once, with its retries, and
+  one that could be read later stays missing, so that every chunk is answered
+  from the same nodes. A query that allows no missing page is then an error on
+  that file. Pages that one request was to bring are missing together. Every
+  check of IO-34 is made but the last: the points cannot be added up to those of
+  the header, so that a node which a page that was read leaves out cannot be
+  told from those of the missing pages. The report gives the pages with their
+  keys, and the number of points of the header that no page read lists, which is
   theirs together. A node that cannot be fetched, or whose bytes do not decode
   to the points it counts, is a missing unit too, reported with its key and
   count. A fault of the hierarchy, a point outside its node among them, is not:
@@ -3982,6 +3992,8 @@ they stay cheap:
 | OQ-100 | A raise of the limit of IO-6 without a proof. D81 says that the limit is raised when a request started since the last raise has shown that it did no harm. The rule as compared in P1-5c did more, which nobody had noticed: after a fall more requests are in flight than the limit allows, and when they are fed their sum was higher than the limit and raised it without any proof. (a) Only a proof raises the limit, and each raise asks for a new one: as first built. It is slow after a link stopped for some seconds. The limit then falls to 1 or 2 with up to 64 bodies in flight; when they flow again it rises one step, all of them started before that raise, so that none is a proof, and nothing new starts until nearly all have ended. (b) As compared: the limit may also rise without a proof, to the number of requests in flight that are fed, up to half more. (c) Only a proof raises the limit, as D81 says, but a raise that lets no request start, because as many are in flight, asks for no new proof: nothing started that could give one. **Measured** by the reviewer, once each, 10 MB/s with nothing for 6 s of every 20 s, 400 bodies of 2 MB: 151.8 s with (a) and 111.9 s with (c) with headers at 0.28 s, 302.5 s and 124.9 s with headers at 1.5 s. **Simulated**, 5,000 drawn workloads: lost more reads than another of the three (a) 3, (b) 5, (c) 2; over twice the time of the best (a) 13, (b) 4, (c) 3; not ended in the time given (a) 34, (b) 31, (c) 33. Against (c): stops of 1.5 s in every 10 s, headers at 1.5 s, tiles of 250 KB, take 217 s against 165 s (simulated); and after a server refused requests, once the 5 s are over, one proof started before the refusals takes the limit back up to the number still in flight, one step in each interval, before any request sent since then has shown that the server serves again; no request starts by those steps, and the first that lets one start asks for a new proof afterwards. A second difference between the rule as compared and as built is kept in all three: the first carried proofs and counts of failures over from intervals in which no request waited, the second forgets them, as IO-6 says; that changed 189 of the 5,000 workloads, 3 slower by more than 1.25 times and 3 faster, and lost no read. Recommendation: (c), which keeps to D81 and cures what (a) costs. Answered on 2026-12-23 (D148): (c). Found after the answer: with a server that answers 503 above 8 requests at once, 60 objects of 8 MiB take 110 s with (c) and 89.5 s with (a), and draw 15 refusals against 10, measured | Answered |
 | OQ-103 | What a failure that lasts after all retries (a timeout, a lost connection, 503) means with `--allow-missing`. IO-17 lists the unit as missing; D145 says that missing is only what is absent or refused. Options: (a) the unit is missing, as built; (b) the run ends with the cause. Answered on 2026-12-23 (D149): (b) | Answered |
 | OQ-104 | `lasr info` over several sources when S3 refuses the credentials or the bucket of one. Options: (a) the others are reported and that one is named, as D104 says of an unreadable file; (b) it stops, as a run does (D145). Answered on 2026-12-23 (D150): (a) | Answered |
+| OQ-105 | What the end of the signature of a plain HTTPS link (`https://…?X-Amz-Expires=…`) during a run means with `--allow-missing`. The server then refuses each page and tile that is left, which IO-17 took for units that may not be read. Options: (a) they are missing, as built; (b) the run ends with the cause, as for S3 credentials that expire (D145). Since a 403 is also what a server says of one object that may not be read, (b) needs a sign of a signature: the query string. Answered on 2026-12-23 (D154): (b), on 400 and 401 always and on 403 only with a query string | Answered |
+| OQ-115 | A 403 after a redirect, for a link of which only one end has a query string (D154). Many archives answer a plain link with a redirect to a signed one, made anew for each request, whose signature hardly expires during a run: a 403 there is more likely of the object. The other way round, a signed link may lead to a URL without a query string. D154 speaks of "the URL". Options: (a) a query string in the link given or in any URL that a redirect led to ends the run, as built: nothing is left out in silence, but with `--allow-missing` a run stops at a unit of such an archive that may not be read; (b) only that of the link given counts; (c) only that of the URL that answered counts. Recommendation: (a) | When a user of such an archive needs `--allow-missing` |
 
 ## 15. References
 
@@ -4558,9 +4570,9 @@ making a rule of the limit panic (D130). The changes:
   option passes over one that ended the run, a cancel included. This follows
   from D130, by which the run is cancelled.
 
-P1-6d built what the owner decided on failures of the network with
-`--allow-missing` (D149). Until then a unit that could not be fetched after the
-retries was missing, whatever the reason. The changes:
+P1-6d built what the owner decided on failures of the network and on signed
+links with `--allow-missing` (D149, D154). Until then a unit that could not be
+fetched after the retries was missing, whatever the reason. The changes:
 
 - IO-17 has one table of what ends the unit and what ends the run, for plain
   HTTP, S3 and local files; the codes of S3 follow it, those of a server in
@@ -4569,6 +4581,14 @@ retries was missing, whatever the reason. The changes:
   every kind of failure is wholly of the object or wholly of the run.
 - 401 ends the run, by the reason of D145: the server asks for credentials that
   are missing or wrong, which concerns every request.
+- A link whose signature expires ends the run (D154, OQ-105): a 403 is of the
+  run when the URL has a query string, that of a redirect included (OQ-115).
+- `OperationAborted` of S3 is retried, as AWS asks. IO-6 and IO-9 name the two
+  codes of S3 that are retried with a status that is not.
+- The remote catalog needed no change: it stops at the first header that it
+  cannot read, with the error of that file, and keeps nothing of it. A test
+  shows on which side each failure falls there, also beside a VPC that was
+  redirected, which is said of a file that is not there alone.
 - A LAX file is only looked for beside a local file (IO-48), so no index is
   ignored for a failure of the network, and D55 stands as it is.
 
