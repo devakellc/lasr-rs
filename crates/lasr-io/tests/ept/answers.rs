@@ -394,6 +394,8 @@ fn a_damaged_unit_is_left_out() {
                 r#"{"error":"session expired""#,
                 r#"{"error":"session expired","1-1-0-0":53}"#,
                 r#"{"99-0-0-0":7}"#,
+                // A template begins so, and is no JSON.
+                "{{ login }}",
                 "\u{feff} \r\n{\"1-1-0-0\":-1}",
                 r#"{"1-1-0-0":53,"2-2-0-0":-2}"#,
             ]
@@ -522,8 +524,46 @@ fn a_root_page_that_is_none_ends_the_run() {
     }
 }
 
+/// Pages of one depth are asked for together. When something else comes for
+/// all of them, the query ends with the error of one, and none of the others is
+/// kept: once the server is well, the next query reads them all.
+#[test]
+fn nothing_is_kept_of_pages_asked_for_together() {
+    let name = |x: usize| format!("/ept-hierarchy/3-{x}-0-0.json");
+    for (sent, words) in [
+        (SIGN_IN, "HTML or XML"),
+        ("", "nothing, 0 bytes"),
+        (r#"{"error":"S3CR3T"}"#, "names none"),
+    ] {
+        for missing in BOTH {
+            let server = Unit::Page.serve();
+            let sources = sources();
+            let listed: String = (0..8).map(|x| format!(r#","3-{x}-0-0":-1"#)).collect();
+            server.put(
+                "/ept-hierarchy/0-0-0-0.json",
+                format!(r#"{{"0-0-0-0":31{listed}}}"#),
+            );
+            (0..8).for_each(|x| server.put(&name(x), sent));
+            let ept = EptDataset::open(&sources, &link(&server, SIGNED), missing).unwrap();
+            for _ in 0..2 {
+                let error = ept.nodes(&sources, &EptQuery::default()).unwrap_err();
+                assert!(matches!(error, Error::NotTheFile { .. }), "{error:?}");
+                assert!(error.to_string().contains(words), "{error}");
+                is_clean(&error);
+            }
+            for x in 0..8 {
+                server.put(&name(x), format!(r#"{{"3-{x}-0-0":7}}"#));
+            }
+            let nodes = ept.nodes(&sources, &EptQuery::default()).unwrap();
+            assert_eq!(nodes.len(), 9);
+            assert!(ept.skipped().is_empty());
+        }
+    }
+}
+
 /// An `ept.json` that is none is never left out either: the dataset is not
-/// opened. The error is one of the dataset, whatever came.
+/// opened. The error is one of the dataset, whatever came, and says what did
+/// when that is no JSON object at all; it is not kept.
 #[test]
 fn an_ept_json_that_is_none_opens_nothing() {
     for text in [SIGN_IN, "", "[]", "{", r#"{"error":"session expired"}"#] {
@@ -540,7 +580,13 @@ fn an_ept_json_that_is_none_opens_nothing() {
                 "{error:?}"
             );
             assert!(error.to_string().contains("/ept.json"), "{error}");
+            let told = error.to_string().contains("what came is no ept.json");
+            assert_eq!(told, !text.starts_with('{'), "{error}");
+            assert!(!error.concerns_run(), "{error}");
             is_clean(&error);
+            if told {
+                EptDataset::open(&sources, &link(&server, SIGNED), missing).unwrap();
+            }
         }
     }
 }

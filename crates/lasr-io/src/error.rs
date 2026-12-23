@@ -536,25 +536,26 @@ impl Error {
 
     /// Whether the error is of the run and not of what was read: the data may
     /// be there, and a run that left it out would lack it without need. The
-    /// run has ended ([`ended_run`](Self::ended_run)); the network or S3 cannot
-    /// be used as the run is set up; or a request failed for any reason but
-    /// that the object is absent, may not be read or is longer than its reader
-    /// takes: a timeout, a lost connection, an overloaded server, all after the
-    /// retries, TLS, an answer that breaks HTTP, S3 refusing the credentials
-    /// (D145, D149). So is a success that brings something else than the LAS or
-    /// LAZ file, the tile or the hierarchy page asked for
-    /// ([`NotTheFile`](Self::NotTheFile), D163, D165, D171, D172). A local file
-    /// is judged as an object is (D162): one that is not there, may not be
-    /// opened, is no regular file or is too long is of what was read, whatever
-    /// it holds too, and every other error, such as no descriptor left or a disk
-    /// that fails, of the run. So are a panic of a reader of headers, a
-    /// defect of lasr-rs ([`HeaderPanicked`](Self::HeaderPanicked)), and an
-    /// error that says that answers given before may be short
-    /// ([`EptPlaces`](Self::EptPlaces), D132), or that a dataset cannot be read
-    /// whole, whatever comes next ([`EptTooLarge`](Self::EptTooLarge), D159). A
-    /// reader that skips units that cannot be read (IO-17), and an engine that
-    /// keeps going after a failed chunk (EN-44), ask this first and stop with
-    /// the error, whatever a run allows.
+    /// run has ended ([`ended_run`](Self::ended_run)); the network or S3
+    /// cannot be used as the run is set up; or a request failed for any reason
+    /// but that the object is absent, may not be read or is longer than its
+    /// reader takes: a timeout, a lost connection, an overloaded server, all
+    /// after the retries, TLS, an answer that breaks HTTP, S3 refusing the
+    /// credentials (D145, D149). So is a success that brings something else
+    /// than the LAS or LAZ file, the tile or the hierarchy page asked for
+    /// ([`NotTheFile`](Self::NotTheFile), D163, D165, D171, D172). A local
+    /// file is judged as an object is (D162): one that is not there, may not
+    /// be opened, is no regular file or is too long is of what was read,
+    /// whatever it holds too, and every other error, such as no descriptor
+    /// left or a disk that fails, of the run. So are a panic of a reader of
+    /// headers, a defect of lasr-rs
+    /// ([`HeaderPanicked`](Self::HeaderPanicked)), and an error that says that
+    /// answers given before may be short ([`EptPlaces`](Self::EptPlaces),
+    /// D132), or that a dataset cannot be read whole, whatever comes next
+    /// ([`EptTooLarge`](Self::EptTooLarge), D159). A reader that skips units
+    /// that cannot be read (IO-17), and an engine that keeps going after a
+    /// failed chunk (EN-44), ask this first and stop with the error, whatever
+    /// a run allows.
     ///
     /// Every kind of error is named here, so that a new one is decided.
     pub fn concerns_run(&self) -> bool {

@@ -582,6 +582,12 @@ fn the_error_of_a_header_says_whether_it_is_of_the_run() {
     let at = |path: &str, query: &str| Location::parse(&(server.url(path) + query)).unwrap();
     let signed = "?X-Amz-Expires=60&X-Amz-Signature=QZXJ";
     const SIGN_IN: &str = "<html>sign in</html>";
+    let long = SIGN_IN.repeat(70_000 / SIGN_IN.len());
+    let chunked = Fault::Refuse {
+        status: 200,
+        headers: Vec::new(),
+        body: SIGN_IN.into(),
+    };
     let whole = |text: &str| Fault::RefuseCut(200, text.into(), text.len());
     for (fault, attempts, query, run) in [
         (Fault::Status(404), 1, "", false),
@@ -599,6 +605,21 @@ fn the_error_of_a_header_says_whether_it_is_of_the_run() {
         (whole(SIGN_IN), 1, signed, true),
         (whole(""), 1, "", true),
         (whole("LASF, and no more"), 1, signed, false),
+        // In any other framing it is no answer to a range, and the run ends
+        // too: in chunks, without a length, and longer than what was asked for.
+        (chunked, 1, signed, true),
+        (
+            Fault::RefuseCut(200, long.clone(), long.len()),
+            1,
+            signed,
+            true,
+        ),
+        (
+            Fault::Raw(format!("HTTP/1.1 200 OK\r\n\r\n{SIGN_IN}")),
+            1,
+            signed,
+            true,
+        ),
         (Fault::IgnoreRange, 1, "", true),
     ] {
         let told = |error: Error, redirected: bool| {

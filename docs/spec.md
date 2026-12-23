@@ -1350,9 +1350,9 @@ of tiles, 487 of the 1,592 tiles having more than one request
   tile, white space alone, an array, a string or a number for a page, data
   compressed with gzip, which is not read. An empty body may also be a file
   whose upload was broken off; the run then stops at it, with its cause, since
-  a gateway in trouble sends the same. What begins as it should and is wrong
-  further on is damaged and is the unit's, but for a page that names no node
-  (D171).
+  a gateway in trouble sends the same (OQ-137 asks whether it is retried
+  first). What begins as it should and is wrong further on is damaged and is
+  the unit's, but for a page that names no node (D171).
 
   That is asked only of a page that cannot be read, so that no page of a sound
   dataset is refused by it. It must be whole, valid JSON to its end, and an
@@ -1363,7 +1363,8 @@ of tiles, 487 of the 1,592 tiles having more than one request
   either. In place of the root page `{}` is the page of a dataset without
   points (IO-44), and stays one; any other page lists its own node in every
   sound dataset (IO-39), and there `{}` ends the run. A message in JSON that is
-  cut is a damaged page.
+  cut is a damaged page, and so is a template such as `{{ login }}`, which
+  begins with `{` and is no JSON.
 
   The rules of the answer come first (IO-15): a body in an encoding that was
   not asked for or cut short is a failure of the request, and one longer than
@@ -1372,12 +1373,18 @@ of tiles, 487 of the 1,592 tiles having more than one request
   of HTML, say, its length and what that may mean, and shows nothing of it,
   neither names nor values: so for an error of S3 in XML sent with 200, whose
   code is not read. The answer is not kept, so that a page is asked for again
-  when it is read again. It ends the search for the probe tile too, and the
-  read of a tile that was read well before, or that was asked for before
-  another reader left it out. The root page is never left out, so that there
-  only the kind of the error changes. What stands in place of an `ept.json` or
-  of a `.vpc` file keeps the source or the catalog from being opened, as before
-  (IO-37, IO-46).
+  when it is read again, and nor are the other pages of its depth that were
+  asked for with it: the query waits for those on their way before it ends,
+  since the same may come for them. After any other error, of a server that
+  does not answer, say, it does not wait, and lets go of those that arrived by
+  then; one that arrives later is kept until P1-5g is merged, which keeps
+  nothing that nobody waits for. Such an answer ends the search for the probe
+  tile too, and the read of a tile that was read well before, or that was asked
+  for before another reader left it out. The root page is never left out, so
+  that there only the kind of the error changes. What stands in place of an
+  `ept.json` or of a `.vpc` file keeps the source or the catalog from being
+  opened, as before (IO-37, IO-46); for an `ept.json` that does not begin as a
+  JSON object the message says the same of what came.
 
   A local file is what it holds: a tile or page of a local dataset that is
   none, an empty one too, is damaged and is the unit's, and a local file that
@@ -1391,9 +1398,12 @@ of tiles, 487 of the 1,592 tiles having more than one request
   the others once the second half of P1-11 builds D104: `Error::ended_run`,
   which it asks, is false. The error matters with `--keep-going`, for a file
   that is opened after the catalog was built, as one that a VPC describes
-  (EN-44). The later reads of a file, the pages and nodes of a COPC file among
-  them, are ranges of it: a sign-in page with 200 is no answer to a range
-  (IO-15), and ends the run.
+  (EN-44). A sign-in page is taken for the file, and judged so, when its
+  `Content-Length` shows that it is no longer than the first 64 KiB that are
+  asked for; in chunks, without a length or longer it is the answer of a server
+  that ignores `Range` (IO-15), which ends the run too. The later reads of a
+  file, the pages and nodes of a COPC file among them, are ranges of it: a
+  sign-in page with 200 is no answer to a range (IO-15), and ends the run.
 
   A refusal of S3 is told by its code first. The codes are those of its API
   reference ("Error") that a GET of an object can meet, `UserSuspended`, which
@@ -4241,7 +4251,8 @@ they stay cheap:
 | OQ-117 | A remote tile that arrives whole and is no LAS or LAZ file at all, such as a sign-in page sent with 200 once a session has expired, with `--allow-missing`. IO-17 takes it for a damaged tile. Options: (a) the tile is missing, as built; (b) the run ends, and only a tile that begins as LAS and is damaged is left out. Answered on 2026-12-23 (D163): (b) | Answered |
 | OQ-118 | A remote EPT hierarchy page that is no JSON at all, with `--allow-missing`: the sign-in page of OQ-117 may come in place of a page as well as of a tile, and the page then leaves out every node below it. D163 speaks of tiles. Options: (a) the page is missing, as built (IO-39, D91); (b) the run ends when the page does not begin as a JSON object, and only one that does and makes no sense is left out. Answered on 2026-12-23 (D165): (b) | Answered |
 | OQ-135 | A message in JSON sent with 200 in place of a remote EPT hierarchy page, such as `{"error": "session expired"}`, with `--allow-missing`. D165 ends the run for an answer that does not start like an index page, and this one does: it begins with `{`. Options: (a) the page is left out as damaged, with a warning, and every node below it, as first built; (b) the run also ends when the answer is a whole JSON object that has members and none of them is named like a node (`D-X-Y-Z`): no writer makes such a page, damaged or not, while one that is cut, or has one bad entry among good ones, is still left out. Answered on 2026-12-23 (D171): (b) | Answered |
-| OQ-136 | A sign-in page sent with 200 in place of a whole remote LAS or LAZ file, with `--keep-going`, when the file is opened after the catalog was built, as one that a VPC describes. Nothing is left out in silence: the error names the file, its chunk is recorded as failed and the exit status is 1 (EN-44). But the run goes on, and each later chunk may fail so, while a 401 at the same place ends it (D149). Options: (a) the chunk fails, as first built: `Error::concerns_run` is false for a file that is no LAS file; (b) the run ends when a remote file does not begin with `LASF`, by the rule of D163. Answered on 2026-12-23 (D172): (b) | Answered |
+| OQ-136 | A sign-in page sent with 200 in place of a whole remote LAS or LAZ file, with `--keep-going`, when the file is opened after the catalog was built, as one that a VPC describes. One in chunks, without a length or longer than the first 64 KiB asked for is a server that ignores `Range` and ends the run (IO-15); a short one with a `Content-Length` was an error of that file. Nothing is left out in silence: the error names the file, its chunk is recorded as failed and the exit status is 1 (EN-44). But the run goes on, and each later chunk may fail so, while a 401 at the same place ends it (D149). Options: (a) the chunk fails, as first built: `Error::concerns_run` is false for a file that is no LAS file; (b) the run ends when a remote file does not begin with `LASF`, by the rule of D163. Answered on 2026-12-23 (D172): (b) | Answered |
+| OQ-137 | An empty answer with status 200 to a read of a whole tile or hierarchy page of an EPT dataset, or of the start of a remote LAS file. It ends the run (D163, D165, D172) at once, and a gateway in trouble may send one where another sends 503. Options: (a) as built: one glitch of a gateway stops a long run, with its cause named; (b) it is retried as IO-9 retries a 503, and ends the run when it lasts, at the cost of a few requests for a file that really is empty. Recommendation: (b) | Open |
 
 ## 15. References
 

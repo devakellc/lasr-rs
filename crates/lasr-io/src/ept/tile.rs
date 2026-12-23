@@ -133,8 +133,8 @@ impl fmt::Debug for EptTiles<'_> {
     }
 }
 
-/// The bytes of a tile, fetched and not looked at but for the first four: what a coordinator thread
-/// hands to a thread that computes.
+/// The bytes of a tile, fetched and not looked at but for the first four: what
+/// a coordinator thread hands to a thread that computes.
 pub struct FetchedTile<'d> {
     dataset: &'d EptDataset,
     node: EptNode,

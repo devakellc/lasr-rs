@@ -784,6 +784,12 @@ What P1-5 part 2 leaves to the packages that build on it:
       run; one name like that of a node makes it a damaged page.
     - D172: the page of HTML and nothing, sent for a LAS and for a COPC file,
       end the run; the same bytes in a local file do not.
+    - Pages of one depth for which something else came leave nothing in the
+      cache: `forget_pages` in `crates/lasr-io/src/ept/mod.rs` waits for the rest
+      of the batch. Once P1-5g is merged, by which a request that nobody waits
+      for keeps nothing (IO-11), it need not wait: to drop the batch and forget
+      the pages is enough, and holds after every other error too, after which
+      a page that arrives later is still kept until then.
 - When the system refuses a new thread while every worker is busy, nobody
   watches the clock until one of them ends its attempt: a retry or the end of
   an interval waits until then, as long as the shortest attempt lasts (from

@@ -1,8 +1,8 @@
 //! What a server sends in place of the file asked for (IO-17, D163, D165, D171,
-//! D172): a sign-in page with status 200 once a session has expired, an error
-//! in XML or JSON, or nothing at all from a gateway in trouble. Such an answer
-//! says nothing of the file, which may well be there; one that begins as the
-//! file does and is damaged says that the file is.
+//! D172): a sign-in page with status 200 once a session has expired, an error in
+//! XML or JSON, or nothing at all from a gateway in trouble. Such an answer says
+//! nothing of the file, which may well be there; one that begins as the file
+//! does and is damaged says that the file is.
 
 use crate::json::Json;
 
@@ -13,6 +13,8 @@ pub(crate) enum Asked {
     Las,
     /// A page of an EPT hierarchy.
     EptPage,
+    /// The `ept.json` of a dataset.
+    EptInfo,
 }
 
 /// What such an answer most often is.
@@ -25,9 +27,10 @@ const MESSAGE: &str = "it may be a sign-in page, which some servers send so once
 /// that of the whole answer, when it is known. The text shows none of the
 /// bytes: who sends them is not known, nor what they hold (IO-4).
 ///
-/// A LAS file begins with `LASF`, all four bytes of it. A page begins with the
-/// `{` of a JSON object, after a byte-order mark and white space that its
-/// parser passes over too ([`Json::parse`]): any other JSON is no page.
+/// A LAS file begins with `LASF`, all four bytes of it. A page and an
+/// `ept.json` begin with the `{` of a JSON object, after a byte-order mark and
+/// white space that their parser passes over too ([`Json::parse`]): any other
+/// JSON is neither.
 pub(crate) fn foreign(asked: Asked, bytes: &[u8], length: Option<u64>) -> Option<String> {
     let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
     let blank = |b: &u8| matches!(b, b' ' | b'\t' | b'\r' | b'\n');
@@ -40,6 +43,10 @@ pub(crate) fn foreign(asked: Asked, bytes: &[u8], length: Option<u64>) -> Option
         Asked::EptPage => (
             first == Some(&b'{'),
             "no page of an EPT hierarchy, which is a JSON object and begins with \"{\"",
+        ),
+        Asked::EptInfo => (
+            first == Some(&b'{'),
+            "no ept.json, which is a JSON object and begins with \"{\"",
         ),
     };
     if begins {
@@ -147,6 +154,7 @@ mod tests {
             let begins = |asked| foreign(asked, bytes, Some(bytes.len() as u64)).is_none();
             assert_eq!(begins(Asked::Las), tile, "{bytes:?}");
             assert_eq!(begins(Asked::EptPage), page, "{bytes:?}");
+            assert_eq!(begins(Asked::EptInfo), page, "{bytes:?}");
         }
     }
 
@@ -187,6 +195,7 @@ mod tests {
             for (asked, what) in [
                 (Asked::Las, "no LAS or LAZ file"),
                 (Asked::EptPage, "no page of an EPT hierarchy"),
+                (Asked::EptInfo, "no ept.json"),
             ] {
                 let text = foreign(asked, bytes, Some(bytes.len() as u64)).unwrap();
                 for part in [what, words[0], words[1]] {
@@ -238,6 +247,7 @@ mod tests {
             r#"{"error":"session expired""#,
             r#"{"error":"session expired"}{}"#,
             r#"{"error":}"#,
+            "{{ login }}",
             // No object, of which `foreign` judges.
             "[]",
             "",

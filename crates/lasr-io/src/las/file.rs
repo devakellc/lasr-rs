@@ -227,15 +227,15 @@ impl LasFile {
     /// # Errors
     ///
     /// What a server sent for a remote file and does not begin as a LAS file
-    /// ([`Error::NotTheFile`], D172); a local file that is not LAS; one that is LAS 1.5 or another version than 1.0
-    /// to 1.4 (IO-22, D37), whose header contradicts itself or the file,
-    /// whose header counts more point records than the file holds, whose
-    /// last record is cut, or whose record length is shorter than its point
-    /// format needs while the size of its point data is not the count times
-    /// the format's length, or that is compressed (IO-24, D36); a LAZ file
-    /// without LASzip record, or whose LASzip record does not match its
-    /// point format and record length or names what `laz` does not decode;
-    /// and the errors of the source.
+    /// ([`Error::NotTheFile`], D172); a local file that is not LAS; one that
+    /// is LAS 1.5 or another version than 1.0 to 1.4 (IO-22, D37), whose
+    /// header contradicts itself or the file, whose header counts more point
+    /// records than the file holds, whose last record is cut, or whose record
+    /// length is shorter than its point format needs while the size of its
+    /// point data is not the count times the format's length, or that is
+    /// compressed (IO-24, D36); a LAZ file without LASzip record, or whose
+    /// LASzip record does not match its point format and record length or
+    /// names what `laz` does not decode; and the errors of the source.
     pub fn open(source: Arc<dyn ByteSource>) -> Result<Self, Error> {
         let location = source.location().clone();
         let invalid = |offset: Option<u64>, reason: String| Error::InvalidLas {

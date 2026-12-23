@@ -136,7 +136,17 @@ impl EptInfo {
     ///
     /// A file that cannot be read; those of [`parse`](Self::parse).
     pub fn read(sources: &ByteSources, location: &Location) -> Result<Self, Error> {
-        let bytes = sources.open(location)?.read_all_metadata(MAX_INFO)?;
+        let source = sources.open(location)?;
+        let bytes = source.read_all_metadata(MAX_INFO)?;
+        if location.is_remote()
+            && let Some(reason) = answer::foreign(Asked::EptInfo, &bytes, Some(bytes.len() as u64))
+        {
+            sources.forget_metadata(&source);
+            return Err(Error::InvalidEpt {
+                location: location.to_string(),
+                reason,
+            });
+        }
         Self::parse(&bytes).map_err(|fault| {
             let location = location.to_string();
             match fault {
@@ -179,7 +189,7 @@ impl EptDataset {
     /// pages on the way list more than [`MAX_NODES`] nodes (D147); and any error
     /// of the run ([`Error::concerns_run`]): it was cancelled, or the error
     /// leaves open whether the data is there (IO-17, D145, D149, D162, D163,
-    /// D165). None of them is a missing unit.
+    /// D165, D171). None of them is a missing unit.
     pub fn open(
         sources: &ByteSources,
         location: &Location,
@@ -412,7 +422,8 @@ impl EptDataset {
                     .iter()
                     .map(|&key| policy.locate(EptUnit::Page, key))
                     .collect::<Result<Vec<_>, _>>()?;
-                for (index, read) in Reads::new(sources, locations, ReadKind::Metadata, MAX_PAGE)? {
+                let mut reads = Reads::new(sources, locations, ReadKind::Metadata, MAX_PAGE)?;
+                while let Some((index, read)) = reads.next() {
                     let Some(&key) = wanted.get(index) else {
                         continue;
                     };
@@ -422,10 +433,18 @@ impl EptDataset {
                             walk.page(key, &bytes)
                                 .map_err(|fault| policy.refused_page(sources, key, &bytes, fault))
                         });
-                    if let Err(error) = taken {
-                        let skipped = policy.skip(EptUnit::Page, key, None, error)?;
-                        walk.leave_out(key);
-                        lock(&self.ledger).skip(skipped);
+                    let Err(error) = taken else {
+                        continue;
+                    };
+                    match policy.skip(EptUnit::Page, key, None, error) {
+                        Ok(skipped) => {
+                            walk.leave_out(key);
+                            lock(&self.ledger).skip(skipped);
+                        }
+                        Err(error) => {
+                            forget_pages(sources, &policy, wanted, reads, &error)?;
+                            return Err(error);
+                        }
                     }
                 }
             }
@@ -556,7 +575,8 @@ impl Policy<'_> {
     /// The bytes read for a unit, when they may be looked at as the unit: what
     /// a server sent must begin as one, else it is an answer to something else,
     /// which says nothing of the unit and ends the run (D163, D165). It is not
-    /// kept, so that the page is asked for again when it is read again. A file
+    /// kept, so that the page is asked for again when it is read again; of the
+    /// pages asked for with it [`forget_pages`] takes care. A file
     /// of this machine is what it holds: whatever is wrong with it, it is a
     /// damaged unit.
     fn received(
@@ -665,6 +685,36 @@ impl Policy<'_> {
             reason: error.to_string(),
         })
     }
+}
+
+/// Lets go of the pages `wanted` that were asked for together, when `error` of
+/// one ends the query: a server that sent something else for one may have sent
+/// it for the others, and what the I/O scheduler keeps would be given to a
+/// later query as if it came then. Those still on their way are waited for
+/// when `error` is such an answer, or they would be kept once they arrive. After
+/// any other error, such as that of a server that does not answer, they are
+/// not: they could take as long as all their retries.
+fn forget_pages(
+    sources: &ByteSources,
+    policy: &Policy<'_>,
+    wanted: &[EptKey],
+    reads: Reads<'_>,
+    error: &Error,
+) -> Result<(), Error> {
+    // Of a hierarchy that is too large no page is read again (D159).
+    if !policy.location.is_remote() || matches!(error, Error::EptTooLarge { .. }) {
+        return Ok(());
+    }
+    if matches!(error, Error::NotTheFile { .. }) {
+        reads.for_each(drop);
+    } else {
+        drop(reads);
+    }
+    for &key in wanted {
+        let page = policy.locate(EptUnit::Page, key)?;
+        sources.forget_metadata(&sources.open(&page)?);
+    }
+    Ok(())
 }
 
 /// Names the setting to raise in the error of a tile that is too long.
