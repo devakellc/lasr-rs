@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
+use lasr_io::las::LasFile;
 use lasr_io::s3::Outside;
 use lasr_io::{
     Batch, BatchRead, ByteSource, ByteSources, Error, Failure, HttpSettings, Location, ReadKind,
@@ -690,5 +691,31 @@ fn a_whole_object_has_a_maximum_on_every_attempt() {
                 }
             }
         }
+    }
+}
+
+/// A LAZ file whose two point counts disagree has its chunk table read when it
+/// is opened (IO-24). When S3 refuses that read, for the run or for the object,
+/// the file does not open, rather than open with no list of its chunks.
+#[test]
+fn a_refused_chunk_table_ends_the_opening() {
+    let from = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/data/synthetic/defects/counts_legacy_smaller.laz"
+    );
+    for (refusal, run) in [
+        (code(400, "ExpiredToken"), true),
+        (code(403, "AccessDenied"), false),
+    ] {
+        let server = TestServer::start();
+        server.put("/bucket/a.laz", std::fs::read(from).unwrap());
+        let sources = sources(&Fakes::new(), &server, &KEYS);
+        // The first request brings the header, the second the table.
+        server.faults("/bucket/a.laz", [Fault::Pass, refusal]);
+        let error = LasFile::open(open(&sources, "s3://bucket/a.laz")).unwrap_err();
+        assert_eq!(error.concerns_run(), run, "{error}");
+        assert_eq!(server.seen().len(), 2);
+        let file = LasFile::open(open(&sources, "s3://bucket/a.laz")).unwrap();
+        assert_eq!(file.units().unwrap().unwrap().len(), 10);
     }
 }
