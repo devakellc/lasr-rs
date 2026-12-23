@@ -1017,8 +1017,9 @@ series; `p04-rates` of such a log has lasR rows only.
 **Not measured yet.** The harness was tried on this section's machine, which
 other work kept busy for most of the time: on a small file, and for one round of
 the tile at 1 and 4 threads, to see that every part works. No figure of those
-trials is a result, and none is given. The measurement of record is made with the commands
-below on the quiet machine, and its tables go under Results.
+trials is a result, and none is given but where it explains the method. The
+measurement of record is made with the commands below on the quiet machine, and
+its tables go under Results.
 
 P0-7 and P1-0 measured the decoder: `laz` driven by a program of phase 0 that
 unpacks into columns of its own. This section measures `lasr_io::las`, the
@@ -1052,32 +1053,49 @@ the sets of P0-4, which was checked on a copy of what its system said.
 | 18, a thread for each core | 0-17 | 18 | 7 threads there |
 | 36, a thread for each logical CPU | 0-35 | 18 | 14 threads there |
 
-lasR runs as many threads as it is asked for, up to the CPUs it may use. Here
-each number of threads has as many CPUs, so that every column compares equals;
-on the i9-14900K 16 threads had 14, and lasR ran 14. At 36 lasR's main thread,
-which stores what its workers decode, has no CPU of its own.
+**N threads are not the same for both.** The readers run N threads on N CPUs.
+lasR above one thread starts N workers that decode (`LAZblocks.cpp`), up to the
+number of CPUs it may use, and its main thread stores the points beside them:
+N + 1 threads on the N CPUs, at every number of threads above one. In the trial
+at 4 threads the main thread used 2.58 s of CPU in a load of 8.05 s and waited
+1.54 s for one. This is how P0-4 and P1-0 measured the baselines, and "the same
+threads" of QR-1, but it is to the advantage of lasr-rs: a user who does not pin
+lasR to N CPUs gets a faster lasR than these columns show. A row of table `qr1`
+says by how much: at 4, 8 and 16 threads each round runs lasR's `read` once more
+with its N workers on N + 1 CPUs, each on a core of its own. At 18 no core is
+left for that, and at 36 no CPU.
+
+**1, 4, 8 and 16 threads decide QR-1 and QR-2** (D182), the numbers of the
+baselines; 18 and 36 are reported and not judged, as is lasR on N + 1 CPUs. On
+the i9-14900K 16 threads had 14 CPUs, and lasR ran 14 workers; here every number
+of threads has as many CPUs.
 
 **What a virtual machine adds.** The hypervisor may run something else on a
 CPU: the system counts that as steal time. All 18 cores of the processor's
 socket are in this machine, so that no neighbour should share its cores; what
 the host and the other socket do cannot be seen from within, and a change of
 frequency only by its reading. The log therefore has a line `WATCH` for each
-series and each paired round:
+series and, in the paired rounds, for each process, so that what disturbed one
+side alone is not spread over the round:
 
 - `steal_pct`: the steal time of the CPU used that lost most, in per cent;
 - `foreign_cpus`: how many CPUs of the whole machine were busy with what the
   script did not start: the busy time of all, less the CPU time of its own
-  processes and containers;
+  processes and containers. Those two are counted in different ways, so that it
+  is a little off, and can fall below 0;
 - `mhz`: the frequency of the CPUs used, read each second: median, lowest,
   highest. It is given and not judged.
 
-**Rounds that do not count.** `readers.py` leaves out of the ratios a round
-with more than 0.5 % of steal, or with more than 0.25 CPUs busy with others and
-0.01 more for each thread, whatever its ratio; for QR-2, whose rounds share one
-process, the whole series. It gives how many rounds count, and no verdict when
-fewer than five of the seven do: that number of threads is then measured again.
-The limits were set before the measurement. A burst shorter than a round is
-averaged over it, and can pass; the range of the rounds shows it.
+**Rounds that do not count.** `readers.py` leaves a round out of a ratio,
+whatever the ratio is, when one of the two processes compared had more than
+0.5 % of steal, or more than 0.25 CPUs busy with others and 0.01 more for each
+thread, or as much below 0, which says that the count is wrong, or when its line
+`WATCH` is missing. For QR-2, whose rounds share one process, that leaves out
+the whole series. It gives how many rounds count, and no verdict when fewer than
+five of the seven do: that number of threads is then measured again. The limits
+were set before the measurement. A burst shorter than a process, which takes
+from some seconds to a minute, is averaged over it, and can pass; the range of
+the rounds shows it.
 
 ### lasR and its container
 
@@ -1140,7 +1158,11 @@ of the reference, the file that LAStools' `las2las` decompressed, whose records
 the harness takes apart itself, not with the reader it measures. Of a stream
 that is timed only the count is checked; after the last round each stream runs
 once more, untimed, and is summed. A reader that reads nothing is stopped by
-these checks at the start of the script.
+these checks at the start of the script. lasR's points are checked once in the
+run, untimed (`spikes/lasr/check.R`): the script stops when `summarise()` or a
+`callback()` gives another number of points than the reference holds, and the
+log has the points of each class and the sums of the coordinates, to be compared
+with those of P0-4 (see Correctness there).
 
 `tools/bench/readers.sh` measures, with the CPU sets above, the untimed run and
 the seven rounds of P0-7, and lasR through the program of P0-4
@@ -1149,7 +1171,8 @@ the seven rounds of P0-7, and lasR through the program of P0-4
 - QR-1 from paired rounds, a process of the readers and one of lasR one after
   the other, at 1, 4, 8, 16, 18 and 36 threads; P1-0 paired one thread only. The
   target is held against `load`, which reads the file as lasR does; the
-  baselines of QR-1 are of the load from memory, whose ratio stands beside;
+  baselines of QR-1 are of the load from memory, whose ratio stands beside, and
+  so does that beside lasR with a CPU more than it has workers;
 - QR-2 from the rounds of the series, as P0-7 took it, for `load` and, beside,
   from memory as its baselines. It holds for point formats 6 and above, stored
   in layers: a chunk of formats 0 to 5 is decoded whole, and a trial on a file
@@ -1173,51 +1196,86 @@ sg docker -c 'docker ps'     # no container
 top -b -n 2 -d 5 | tail -n +8 | grep -A 12 '%CPU'  # nothing above a few %
 vmstat 5 4                   # from the second line: "id" 99 or 100, "st" 0
 cat /proc/loadavg            # the first figure falls below 0.5
-df -h /dev/shm; free -g      # 2 GB free in the first, 10 GB in the second
+df -h /dev/shm               # 2 GB or more under "Avail"
+free -g                      # 10 or more under "available"
 ```
 
 ### Commands
 
-In the repository, on a commit without changes. The tile of P0-4 goes to a
-memory file system, where it takes 1.6 GB with the reference written beside it.
-The release build comes first, so that the machine cools down from it:
+In the repository, on a commit without changes, all in one shell. The tile of
+P0-4 goes to a memory file system, where it takes 1.6 GB with the reference
+written beside it:
 
 ```sh
 . ~/.cargo/env
 export LASR_RS_DATA=/home/ubuntu/lasr-rs/data
 export LASR_IMAGE=lasr-rs-reference:c16f7aa9
 cargo build --release -p lasr-io --example readers
-mkdir -p /dev/shm/lasr-rs-bench
-F=/dev/shm/lasr-rs-bench/input.laz
-LOG=/dev/shm/lasr-rs-bench/p1-11-readers.log
+D=/dev/shm/lasr-rs-bench
+F=$D/input.laz
+mkdir -p $D
 cp $LASR_RS_DATA/benchmark/USGS_LPC_CA_NorthCoastRanges_B23_502378.laz $F
-sg docker -c "nohup tools/bench/readers.sh $F /opt/lasr/rlib /usr/local/bin 7 \
-    > $LOG 2>&1" &
 ```
 
-It takes about 95 minutes, reckoned from the trial, 49 of them at one thread and
-15 at 4: keep the machine free for two hours. `== done` ends the log. Then the
-tables, and the log into the repository:
+**1. One round at 18 and 36 threads**, about 4 minutes. The accounting of
+`foreign_cpus` was tried at up to 4 threads only, and this shows whether it
+holds where the script itself keeps every CPU busy:
 
 ```sh
-python3 tools/bench/readers.py $LOG
-mkdir -p tools/bench/results && cp $LOG tools/bench/results/
-rm -r /dev/shm/lasr-rs-bench
+PARTS="setup selftest paired" THREADS="18 36" sg docker -c \
+    "tools/bench/readers.sh $F /opt/lasr/rlib /usr/local/bin 1 \
+    > $D/first.log 2>&1"
+tail -n 1 $D/first.log
+python3 tools/bench/readers.py $D/first.log quiet
 ```
 
-Look at the table `quiet` first. Where too few rounds count, the same command
-with `PARTS="setup selftest series paired" THREADS="16"` before
-`tools/bench/readers.sh`, and another log, measures that number of threads
-again, and both logs are committed.
+The last line must be `== done`, and the table must have no process disturbed:
+`foreign_cpus` between -0.43 and 0.43 at 18 threads and between -0.61 and 0.61
+at 36, on a machine that was seen to be quiet. When it is outside, the run of
+record does not start: either something is still running, or the count is wrong
+at many threads and its limits are to be looked at first. The ratios of this
+round are not looked at.
+
+**2. The run of record**, about 100 minutes, reckoned from the trial, 49 of them at
+one thread and 16 at 4: keep the machine free for two hours.
+
+```sh
+sg docker -c "nohup tools/bench/readers.sh $F /opt/lasr/rlib /usr/local/bin 7 \
+    > $D/p1-11-readers.log 2>&1" &
+```
+
+`== done` ends the log. Then the tables, `quiet` first:
+
+```sh
+python3 tools/bench/readers.py $D/p1-11-readers.log quiet
+python3 tools/bench/readers.py $D/p1-11-readers.log
+```
+
+**3. Only where too few rounds count**, that number of threads again, 16 in
+this example, with a log of its own. The variables stand before `sg`:
+
+```sh
+PARTS="setup selftest checks series paired" THREADS="16" sg docker -c \
+    "nohup tools/bench/readers.sh $F /opt/lasr/rlib /usr/local/bin 7 \
+    > $D/p1-11-readers-16.log 2>&1" &
+```
+
+**4. At the very end**, when no number of threads is left to measure again, all
+the logs of 2 and 3 go into the repository, and the files away:
+
+```sh
+mkdir -p tools/bench/results && cp $D/p1-11-readers*.log tools/bench/results/
+rm -r $D
+```
+
+The logs are written outside the repository, so that they do not count as a
+change in what they say of the tree. `PARTS=decoder`, while the reference is
+still in place, pairs the readers with the decoder of phase 0, which tells what
+the reader costs above it.
 
 With lasR and LAStools built on the machine, as on that of phase 0,
 `LASR_IMAGE` is left out and the two directories are those of P1-0:
 `$REF/rlib-c16f7aa9` and `$REF/src/LAStools-c46290e/bin64`.
-
-The log is written outside the repository, so that it does not count as a
-change in what the log says of the tree. `PARTS=decoder`, after a run that left
-the reference in place, pairs the readers with the decoder of phase 0, which
-tells what the reader costs above it.
 
 ### Results
 

@@ -58,8 +58,10 @@ are not used.
 
 ### 1.3 Decisions taken
 
-"User" marks a decision the project owner made on 2026-12-11. "Proposed" marks
-a default that a later step must confirm with evidence; the step is named.
+"User" marks a decision the project owner made on 2026-12-11. "Main session, on
+the owner's delegation" marks one that the owner left to the session that
+coordinates the work. "Proposed" marks a default that a later step must confirm
+with evidence; the step is named.
 
 | ID | Topic | Choice | Source |
 |---|---|---|---|
@@ -210,6 +212,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D163 | A remote tile that is no LAS or LAZ file at all | The run ends, also with `--allow-missing`: such a tile is, for example, a sign-in page that a server sends with 200 once a session has expired. A tile that begins as LAS (`LASF`) and is damaged is still left out (IO-17). The owner was told that until then it counts as damaged and is left out. To be built in P1-8c. Answers OQ-117 | User, 2026-12-23 |
 | D165 | A remote EPT hierarchy page that is no index page at all | The run ends, also with `--allow-missing`, by the same rule as for tiles (D163): an answer that does not even start like an index page (JSON) ends the run, and a damaged index page is still left out (IO-17, IO-39). The owner was told that a sign-in page may come in place of an index page too, and that every tile listed below that page was then left out. To be built in P1-8c. Answers OQ-118 with option (b) | User, 2026-12-23 |
 | D169 | A request of metadata in flight that nobody waits for any more | It ends by itself, as built (IO-11): healthy servers keep their connections. Whether its connection should be closed after some seconds is looked at again if real servers show that the wait matters. The owner was told that a server which never answers can hold a connection slot for 30 to 80 s. Answers OQ-120 with option (a) | User, 2026-12-23 |
+| D182 | The numbers of threads that decide QR-1 and QR-2 on a machine with more than 16 logical CPUs | 1, 4, 8 and 16, those of the baselines. Others, such as one for each core and one for each logical CPU (18 and 36 on the machine of P1-11), are measured and reported beside them and not judged, and so is lasR with one CPU more than it has workers. `tools/bench/readers.py` gives its verdict so | Main session, on the owner's delegation, 2026-12-23 |
 
 ## 2. Terms
 
@@ -3681,8 +3684,8 @@ were reviewed and kept: none of those that phase 0 measured (QR-1, QR-2,
 QR-4, QR-5) is out of reach; QR-3, QR-6 and QR-7 were not measured, and
 QR-1 still holds for the decoder at v0.23. Those that the decoder alone meets
 with a margin must still hold for the whole engine. All comparisons are with
-lasR on the same machine, same data, same threads. The data are pinned in
-the plan.
+lasR on the same machine, same data, same threads. QR-1 and QR-2 are decided at
+1, 4, 8 and 16 threads (D182). The data are pinned in the plan.
 
 Phase 0 measured lasR at `d106d8a4`, the reference of phase 0. lasR v0.23
 changed its read loops: the progress is updated, and an interrupt checked,

@@ -492,8 +492,9 @@ What the first half of P1-11 leaves:
   for which `Error::ended_run` is true stops it (P1-5f, below).
 - Its second half, the record of QR-1 and QR-2: the commands are in section
   P1-11 of `docs/benchmarks.md`, for the virtual machine of 2026-12-23, with
-  lasR in the reference image; they need that machine to themselves. The
-  harness measures the size of a batch of an uncompressed file too, for EN-40.
+  lasR in the reference image; they need that machine to themselves. 1, 4, 8 and
+  16 threads decide (D182). The harness measures the size of a batch of an
+  uncompressed file too, for EN-40.
 - Every package that adds a file to `tests/data`: a source needs its golden
   file of `lasr info` (`LASR_RS_BLESS=1 cargo test -p lasr-cli --test info`,
   then `run.sh info`), another file its line in `NOT_SOURCES` of that test.
