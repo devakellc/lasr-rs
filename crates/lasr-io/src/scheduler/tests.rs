@@ -13,7 +13,9 @@
 //! counts.
 
 mod empty;
+mod joined;
 mod panics;
+mod unwanted;
 
 use std::sync::mpsc;
 use std::thread;
@@ -44,16 +46,12 @@ fn pattern(length: usize, seed: usize) -> Vec<u8> {
 #[test]
 fn a_range_over_the_end_is_as_long_as_the_object() {
     let object = Object::new(Url::parse("http://host/key").unwrap());
-    let learn = |length, bytes: usize, range| {
-        let bytes = vec![0; bytes];
-        object.learn(
-            &Answer {
-                bytes,
-                length,
-                redirected: false,
-            },
-            &Some(range),
-        )
+    let learn = |length, given: u64, range| {
+        let told = Told {
+            length,
+            redirected: false,
+        };
+        object.learn(told, given, Some(range))
     };
     assert!(learn(None, 0, 900..1500).is_ok(), "no length is known");
     assert!(learn(Some(1000), 10, 0..10).is_ok());
@@ -1685,8 +1683,13 @@ fn nothing_is_kept_beside_a_whole_object() {
         let key = CacheKey {
             name: name.clone(),
             asked,
+            known: None,
         };
-        cache.resolve(key, bytes);
+        let told = Told {
+            length: Some(100),
+            redirected: false,
+        };
+        cache.resolve(key, bytes, told);
         let kept = &cache.ready[&name];
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].bytes.capacity(), kept[0].bytes.len());

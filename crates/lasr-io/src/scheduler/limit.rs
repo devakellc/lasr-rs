@@ -557,6 +557,25 @@ mod tests {
         assert_eq!(close(&mut limit, start, 15_000, &new), 27);
     }
 
+    /// Exactly as many in flight as the new limit let none start either: the
+    /// raise to 12 with 12 in flight asks for no new proof, and that to 18,
+    /// which lets six start, does.
+    #[test]
+    fn a_raise_to_what_is_in_flight_asks_for_no_new_proof() {
+        let start = Instant::now();
+        let mut limit = limit_from(12, start);
+        let mut seen = Vec::new();
+        for second in 1..=13 {
+            // Nothing arrives for 6 s, then a MiB a second.
+            let bytes = (second.max(6) - 6) << 20;
+            let bodies: Vec<_> = (0..12)
+                .map(|id| attempt(start, id, 0, Some(0), bytes))
+                .collect();
+            seen.push(close(&mut limit, start, second * 1000, &bodies));
+        }
+        assert_eq!(seen, [1, 1, 1, 1, 1, 1, 2, 3, 5, 8, 12, 18, 18]);
+    }
+
     /// What a proof is: a request that ended with its bytes, or whose body has
     /// flowed for an interval; its headers within 15 s; 1.1 shares or more. An
     /// error page is none, nor a missing object.

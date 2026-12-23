@@ -830,6 +830,36 @@ pub(super) fn asked(server: &TestServer, before: usize) -> Vec<(String, bool)> {
     asked
 }
 
+/// A LAS file on S3 or behind a URL that was cut short, whose first bytes the
+/// run has kept for another reader (IO-11): the catalog refuses it as it does
+/// one that it asks for itself, without another request.
+#[test]
+fn a_file_cut_short_is_refused_when_its_header_is_kept() {
+    let server = TestServer::start();
+    let dataset = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/data/synthetic/pdrf6/dataset.las"
+    );
+    let bytes = std::fs::read(dataset).unwrap();
+    server.put("/bucket/cut.las", bytes[..bytes.len() - 1000].to_vec());
+    for (location, signed) in [
+        ("s3://bucket/cut.las".to_string(), true),
+        (server.url("/bucket/cut.las"), false),
+    ] {
+        let input = [Location::parse(&location).unwrap()];
+        let alone = Catalog::build(&input, &s3_sources(&server)).unwrap_err();
+        let before = server.seen().len();
+        let sources = s3_sources(&server);
+        let other = sources.open(&input[0]).unwrap();
+        other.read_metadata(0..64 << 10).unwrap();
+        let kept = Catalog::build(&input, &sources).unwrap_err();
+        assert!(kept.to_string().contains("the file holds"), "{kept}");
+        assert_eq!(kept.to_string(), alone.to_string());
+        let expected = [("/bucket/cut.las".to_string(), signed)];
+        assert_eq!(asked(&server, before), expected);
+    }
+}
+
 /// Names with a `#` or a `?` of objects of S3 in a VPC (D153), relative and
 /// full: the first is part of the key, the second is refused, and what follows
 /// it, a signature perhaps, is not shown.
