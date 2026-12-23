@@ -63,6 +63,7 @@ mod writer;
 mod writer_files;
 mod writer_random;
 mod writer_rules;
+mod writer_sources;
 
 use std::sync::Arc;
 
