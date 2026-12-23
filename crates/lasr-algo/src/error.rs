@@ -123,7 +123,7 @@ pub fn acts(c: char) -> bool {
         )
 }
 
-/// `text` for a message: at most [`QUOTED`] characters, those of the escapes
+/// `text` for a message: at most 60 characters, those of the escapes
 /// of the characters that act on a terminal included, and `…` when it is cut.
 /// Every message on a pipeline shows its names so.
 pub fn quote(text: &str) -> String {
