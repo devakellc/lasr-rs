@@ -1097,15 +1097,14 @@ thread, or as much below 0, which says that the count is wrong, or when its line
 `WATCH` is missing. At one thread it does so too when a run waited for its CPU
 for more than 0.5 % of its wall time and 0.01 s, the step in which CPU time is
 given. `WATCH` can miss that, since it covers the untimed parts of a process as
-well: undisturbed, wall and CPU time are
-equal, and in the trial they differed by 0.04 % at most while nothing else
-ran. Table `quiet` gives the highest ratio of the two; of a series, that of
-the medians. For QR-2, whose rounds share one process, all this leaves out the
-whole series. The table gives how many rounds count, and no verdict when fewer
-than five of the seven do: that number of threads is then measured again. The
-limits were set before the measurement. A burst shorter than a process, which
-takes from some seconds to a minute, is averaged over it, and can pass; the
-range of the rounds shows it.
+well: undisturbed, wall and CPU time are equal, and in the trial they differed
+by 0.04 % at most while nothing else ran. Table `quiet` gives the highest ratio
+of the two; of a series, that of the medians. For QR-2, whose rounds share one
+process, all this leaves out the whole series. The table gives how many rounds
+count, and no verdict when fewer than five of the seven do: that number of
+threads is then measured again. The limits were set before the measurement. A
+burst shorter than a process, which takes from some seconds to a minute, is
+averaged over it, and can pass; the range of the rounds shows it.
 
 ### lasR and its container
 
@@ -1310,9 +1309,9 @@ most lost 0.18 % to the hypervisor, others kept between -0.03 and 0.06 CPUs busy
 and at one thread the wall time of a round was at most 0.08 % above its CPU time.
 So every round counts, 7 of 7 and 5 of 5, and nothing was measured again. The
 CPUs were read at 3.0 to 3.6 GHz, at 3.4 for the most part. The lowest reading of
-lasR's CPU at one thread is 1.2 GHz, once in its series and once in round 2, whose
-times are the medians of the seven rounds: it did not touch the result. A CPU
-that is idle is read at its nominal 3.0 GHz. That is why many processes of the readers
+lasR's CPU at one thread is 1.2 GHz, in its series and in round 2, whose times
+are the medians of the seven rounds: it did not touch the result. A CPU that is
+idle is read at its nominal 3.0 GHz. That is why many processes of the readers
 have a median of 3.0 in the log at 8 threads and more: one thread reads the
 reference there first, untimed.
 
@@ -1423,10 +1422,11 @@ attribute, and 1 to 2 % longer with four columns. The two are not quite alike:
 the reader makes columns for each batch and starts its threads for each run (What
 is timed). Dividing one table by the other, which no round paired, the decoder of
 phase 0 would be 1.37, 1.39, 1.53 and 1.91 times as fast as lasR here. At 1 to 8
-threads a little more than half of what the lead lost is then the reader's. The
-rest is of what else differs between the two measurements, the machine above all,
-and also the C library of the readers, the container of lasR, and baselines above
-one thread that no round paired. At 16 threads the i9-14900K had 14 CPUs on 7
+threads about half of what the lead lost is then the reader's. The rest is of
+what else differs between the two measurements, the machine above all, and also
+the C library of the readers, the container of lasR, and baselines above one
+thread that no round paired and that are known to 3 %, so that the half is no
+sharp figure. At 16 threads the i9-14900K had 14 CPUs on 7
 cores.
 
 **Uncompressed, small batches are faster** (table `batches`), in million points
