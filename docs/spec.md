@@ -1110,17 +1110,25 @@ of tiles, 487 of the 1,592 tiles having more than one request
   another number. An object of S3 and the same object given as a URL are two:
   the first is asked with signed requests, the second without, and neither is
   given what the other received. A whole object is kept once, and nothing beside
-  it. A read of N bytes holds 2 N at its peak, what is kept and the copy of the
-  reader, one more for each other reader that waits, and leaves N (measured: 128
-  and 64 MiB for 64). What is kept is at most 256 MiB, a setting (D135): beyond
-  it, what was used longest ago is dropped, and fetched again if it is asked for
-  again, so that no run fails for it. An object of more than a quarter of the
-  limit is used and not kept. A reader gives its raw bytes back once it has
-  parsed them, and asks for nothing twice that it gave back: the catalog does
-  already, read by read, since the first 64 KiB of 10,000 files would hold 655
-  MB (D74). P2a-4 builds the rest and counts it in what EN-23 reserves; until
-  then what is kept has no limit, and is as many pages as a server lists. The
-  limit is one of what is kept, not of what arrives (IO-14).
+  it, unless its answer did not say its length: then it serves no range. A read
+  of N bytes holds 2 N at its peak, what is kept and the copy of the reader, one
+  more for each other reader that waits, and leaves N (measured: 128 and 64 MiB
+  for 64). What is kept is at most 256 MiB, a setting (D135): beyond it, what
+  was used longest ago is dropped, and fetched again if it is asked for again,
+  so that no run fails for it. An object of more than a quarter of the limit is
+  used and not kept. A reader gives its raw bytes back once it has parsed them,
+  and asks for nothing twice that it gave back: the catalog does already, read
+  by read, since the first 64 KiB of 10,000 files would hold 655 MB (D74). P2a-4
+  builds the rest and counts it in what EN-23 reserves; until then what is kept
+  has no limit, and is as many pages as a server lists. The limit is one of what
+  is kept, not of what arrives (IO-14).
+
+  A source that joins the request of another, or is served from what is kept,
+  learns what the answer said of the object, as from an answer of its own: the
+  length, against which a file is checked (IO-1), and whether it was redirected.
+  A source that knows the length does not join the request of one that does not,
+  or that knows another; and what is kept of an object of another length does
+  not serve it, but is replaced by what its own request brings.
 
   Metadata that nobody waits for any more is not fetched. A reader goes when it
   drops its batch, and when another thread gives its read up, as the catalog
@@ -5769,3 +5777,11 @@ P1-5g lets the scheduler drop metadata that nobody waits for (2026-12-23):
   `docs/benchmarks.md` has the requests and the time that this saves.
 - From the review of the rule of the limit: IO-6 names D148 and the case in
   which it costs time.
+
+P1-5h: what a source learns without a request of its own (2026-12-23):
+
+- IO-11 says that a source which joins a request, or is served from what is
+  kept, learns the length of the object. It did not, so that a catalog took a
+  LAS file that was cut short for a whole one when another reader had asked for
+  its header, or a catalog that failed had left it in flight. The rule was not
+  written.

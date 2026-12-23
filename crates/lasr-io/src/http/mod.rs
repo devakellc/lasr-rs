@@ -1023,8 +1023,9 @@ fn host_key(uri: &Uri) -> String {
     format!("{host}:{port}")
 }
 
-/// Learns in `known` the length of the object at `url` that an answer to a
-/// read of `range`, or of the whole object, gives, or fails when it differs
+/// Learns in `known` the length of the object at `url` that an answer of
+/// `given` bytes to a read of `range`, or of the whole object, gives, or fails
+/// when it differs
 /// from the one learned before: the object changed while it was read (IO-1).
 /// An answer to a range that gives no length contradicts the known one by
 /// fewer bytes than the range has inside the object: a 206 that ends early, or
@@ -1035,17 +1036,17 @@ fn host_key(uri: &Uri) -> String {
 pub(crate) fn learn(
     url: &Url,
     known: &OnceLock<u64>,
-    answer: &Answer,
+    length: Option<u64>,
+    given: u64,
     range: Option<Range<u64>>,
 ) -> Result<(), Error> {
-    let given = answer.bytes.len() as u64;
     let changed = |cause: String| Error::Request {
         url: Box::new(url.clone()),
         range: range.clone(),
         failure: Failure::Final,
         cause: format!("the object changed while it was read: {cause}"),
     };
-    if let Some(length) = answer.length {
+    if let Some(length) = length {
         let known = *known.get_or_init(|| length);
         if known != length {
             let cause = format!("it was {known} bytes long and is now {length}");
@@ -1114,7 +1115,8 @@ impl HttpObject {
     /// Learns the length an answer gives, or fails when it differs from
     /// the one learned before.
     fn learn(&self, answer: &Answer, range: Option<Range<u64>>) -> Result<(), Error> {
-        learn(&self.url, &self.length, answer, range)
+        let given = answer.bytes.len() as u64;
+        learn(&self.url, &self.length, answer.length, given, range)
     }
 }
 

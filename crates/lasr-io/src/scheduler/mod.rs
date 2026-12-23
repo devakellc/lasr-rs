@@ -166,13 +166,17 @@ impl Object {
         object
     }
 
-    /// Learns the length an answer gives, or fails when the answer contradicts
-    /// the one learned before ([`learn`], IO-1).
-    fn learn(&self, answer: &Answer, range: &Option<Range<u64>>) -> Result<(), Error> {
-        if answer.redirected {
+    /// Learns what an answer says of the object, which gave `given` bytes of
+    /// `range` or of the whole, or fails when the answer contradicts the length
+    /// learned before ([`learn`], IO-1). An answer to another source of the
+    /// same object, whose request this one joined or whose bytes were kept, is
+    /// learned from as its own (IO-11).
+    fn learn(&self, told: Told, given: u64, range: Option<Range<u64>>) -> Result<(), Error> {
+        learn(&self.url, &self.length, told.length, given, range)?;
+        if told.redirected {
             self.redirected.store(true, Ordering::Relaxed);
         }
-        learn(&self.url, &self.length, answer, range.clone())
+        Ok(())
     }
 
     /// What is asked of it, a range clamped to the length, when that is known:
@@ -201,6 +205,22 @@ impl Object {
                 ),
             }),
             _ => Ok(bytes),
+        }
+    }
+}
+
+/// What an answer says of its object beside the bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Told {
+    length: Option<u64>,
+    redirected: bool,
+}
+
+impl Told {
+    fn by(answer: &Answer) -> Self {
+        Self {
+            length: answer.length,
+            redirected: answer.redirected,
         }
     }
 }
@@ -405,11 +425,22 @@ struct CacheName {
 
 /// What metadata is asked for by, while it is on its way. A read of a whole
 /// object that takes more bytes than another does not wait for the request of
-/// that one, which may be refused what this one takes.
+/// that one, which may be refused what this one takes. Nor does a read of a
+/// source that knows the length of its object wait for one of a source that
+/// does not, or that knows another: an answer that is right for one may tell
+/// the other that the object changed (IO-1).
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct CacheKey {
     name: CacheName,
     asked: Asked,
+    known: Option<u64>,
+}
+
+/// A read that waits for metadata, and the object of its source, which learns
+/// what the answer says.
+struct Waiter {
+    delivery: Delivery,
+    object: Arc<Object>,
 }
 
 /// Metadata received, kept for the run (IO-11).
@@ -418,18 +449,20 @@ struct Cached {
     start: u64,
     whole: bool,
     bytes: Vec<u8>,
+    /// What its answer said of the object.
+    told: Told,
 }
 
 impl Cached {
     /// Whether it holds every byte asked for: a whole object holds those of
-    /// any range, also of one past its end, which has none.
+    /// any range, also of one past its end, which has none. One whose answer
+    /// did not give its length does not: the answer to the range would.
     fn holds(&self, asked: &Asked) -> bool {
         match asked {
             Asked::Whole { .. } => self.whole,
+            Asked::Range(_) if self.whole => self.told.length.is_some(),
             Asked::Range(range) => {
-                self.whole
-                    || self.start <= range.start
-                        && range.end <= self.start + self.bytes.len() as u64
+                self.start <= range.start && range.end <= self.start + self.bytes.len() as u64
             }
         }
     }
@@ -444,27 +477,39 @@ struct Cache {
     /// its request to the end of that, with the reads that wait for it. The
     /// reads may all have gone while the request is in flight, or serves
     /// another range too: a read that comes then joins it like any other.
-    pending: HashMap<CacheKey, Vec<Delivery>>,
+    pending: HashMap<CacheKey, Vec<Waiter>>,
 }
 
 impl Cache {
-    /// The bytes asked for of `name`, when metadata received holds them all.
-    fn get(&self, name: &CacheName, asked: &Asked) -> Option<Vec<u8>> {
-        let entries = self.ready.get(name)?;
-        let cached = entries.iter().find(|cached| cached.holds(asked))?;
-        Some(slice(&cached.bytes, cached.start, asked))
+    /// The bytes asked for of `object`, which learns what their answer said,
+    /// when metadata received holds them all; or the error of a whole object
+    /// longer than the read takes. What contradicts the length that `object`
+    /// knows is passed over: its own request tells whether the object changed.
+    fn get(&self, object: &Object, asked: &Asked) -> Option<Result<Vec<u8>, Error>> {
+        let entries = self.ready.get(&object.name)?;
+        let mut holding = entries.iter().filter(|cached| cached.holds(asked));
+        holding.find_map(|cached| {
+            let bytes = slice(&cached.bytes, cached.start, asked);
+            let given = bytes.len() as u64;
+            let bytes = match object.check_whole(bytes, asked) {
+                Ok(bytes) => bytes,
+                Err(error) => return Some(Err(error)),
+            };
+            let learned = object.learn(cached.told, given, asked.range());
+            learned.is_ok().then_some(Ok(bytes))
+        })
     }
 
-    /// Makes `delivery` wait for the metadata of `key`. Returns whether a
+    /// Makes `waiter` wait for the metadata of `key`. Returns whether a
     /// request for it is already on its way; if not, the caller makes one.
-    fn wait(&mut self, key: CacheKey, delivery: Delivery) -> bool {
+    fn wait(&mut self, key: CacheKey, waiter: Waiter) -> bool {
         match self.pending.entry(key) {
             Entry::Occupied(mut waiting) => {
-                waiting.get_mut().push(delivery);
+                waiting.get_mut().push(waiter);
                 true
             }
             Entry::Vacant(entry) => {
-                entry.insert(vec![delivery]);
+                entry.insert(vec![waiter]);
                 false
             }
         }
@@ -480,7 +525,7 @@ impl Cache {
     fn leave(&mut self) -> bool {
         let mut lost = false;
         for reads in self.pending.values_mut().filter(|reads| !reads.is_empty()) {
-            reads.retain(Delivery::wanted);
+            reads.retain(|read| read.delivery.wanted());
             lost |= reads.is_empty();
         }
         lost
@@ -488,26 +533,32 @@ impl Cache {
 
     /// The metadata of `key` arrived. When no read waits for it any more, it
     /// is not kept: no reader is left to give it back (D74).
-    fn arrived(&mut self, key: CacheKey, bytes: Vec<u8>) {
+    fn arrived(&mut self, key: CacheKey, bytes: Vec<u8>, told: Told) {
         if self.is_awaited(&key) {
-            self.resolve(key, bytes);
+            self.resolve(key, bytes, told);
         } else {
             self.pending.remove(&key);
         }
     }
 
     /// The metadata of `key` is given to the reads that wait for it, a
-    /// copy each, and kept, not copied again. A whole object takes the place
-    /// of what was kept of it, and nothing is kept beside one.
-    fn resolve(&mut self, key: CacheKey, mut bytes: Vec<u8>) {
-        for delivery in self.pending.remove(&key).unwrap_or_default() {
-            delivery.send(Ok(bytes.clone()));
+    /// copy each, whose objects learn what the answer said, and kept, not
+    /// copied again. A whole object takes the place of what was kept of it, and
+    /// nothing is kept beside one that serves its ranges, nor beside bytes that
+    /// say another length.
+    fn resolve(&mut self, key: CacheKey, mut bytes: Vec<u8>, told: Told) {
+        let range = key.asked.range();
+        for Waiter { delivery, object } in self.pending.remove(&key).unwrap_or_default() {
+            let learned = object.learn(told, bytes.len() as u64, range.clone());
+            delivery.send(learned.map(|()| bytes.clone()));
         }
         let entries = self.ready.entry(key.name).or_default();
-        if entries.iter().any(|cached| cached.whole) {
+        if told.length.is_some() {
+            entries.retain(|c| c.told.length.is_none_or(|l| Some(l) == told.length));
+        }
+        if entries.iter().any(|cached| cached.holds(&key.asked)) {
             return;
         }
-        let range = key.asked.range();
         if range.is_none() {
             entries.clear();
         }
@@ -517,14 +568,15 @@ impl Cache {
             start: range.as_ref().map_or(0, |range| range.start),
             whole: range.is_none(),
             bytes,
+            told,
         });
     }
 
     /// The metadata of `key` could not be read: each read that waits gets
     /// the error, and nothing is kept, so that it is asked for again.
     fn fail(&mut self, key: &CacheKey, error: &dyn Fn() -> Error) {
-        for delivery in self.pending.remove(key).unwrap_or_default() {
-            delivery.send(Err(error()));
+        for waiter in self.pending.remove(key).unwrap_or_default() {
+            waiter.delivery.send(Err(error()));
         }
     }
 }
@@ -714,15 +766,20 @@ impl Scheduler {
             let to = match kind {
                 ReadKind::Points => To::Read(delivery),
                 ReadKind::Metadata => {
-                    if let Some(bytes) = state.cache.get(&object.name, &asked) {
-                        delivery.send(object.check_whole(bytes, &asked));
+                    if let Some(read) = state.cache.get(&object, &asked) {
+                        delivery.send(read);
                         continue;
                     }
                     let key = CacheKey {
                         name: object.name.clone(),
                         asked: asked.clone(),
+                        known: object.length.get().copied(),
                     };
-                    if state.cache.wait(key.clone(), delivery) {
+                    let waiter = Waiter {
+                        delivery,
+                        object: Arc::clone(&object),
+                    };
+                    if state.cache.wait(key.clone(), waiter) {
                         continue;
                     }
                     To::Cache(key)
@@ -1411,7 +1468,9 @@ impl Shared {
                 self.client.request(&url, &asked, &options, &observer)
             })?,
         };
-        data.object.learn(&answer, &data.asked.range())?;
+        let given = answer.bytes.len() as u64;
+        data.object
+            .learn(Told::by(&answer), given, data.asked.range())?;
         Ok(answer)
     }
 
@@ -1465,6 +1524,7 @@ impl Shared {
             state.sizes.learn(&job.object.host, length);
         }
         let alone = job.parts.len() == 1;
+        let told = Told::by(&answer);
         let mut bytes = Some(answer.bytes);
         for part in job.parts {
             let read = match bytes.take() {
@@ -1486,7 +1546,7 @@ impl Shared {
                     delivery.link.batch.held.fetch_add(size, Ordering::Relaxed);
                     delivery.send_held(Ok(read), size);
                 }
-                To::Cache(key) => state.cache.arrived(key, read),
+                To::Cache(key) => state.cache.arrived(key, read, told),
             }
         }
     }
