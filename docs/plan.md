@@ -642,6 +642,31 @@ What P1-5 part 2 leaves to the packages that build on it:
     `Error::ended_run`, since a wrong bucket is of one source of several. It is
     true for `Error::Cancelled` and `Error::SchedulerPanicked` (IO-17, D130);
     else every file not yet read would be listed as unreadable.
+- P1-6d, on the branch `p1-6d-only-absent-is-missing` (draft pull request 38,
+  on top of `p1-6c-s3-ends-the-run`), stopped on 2026-12-23 before it was
+  reviewed. Built and tested: what IO-17 says of plain HTTP and S3 (D149), by
+  `Failure::is_of_the_object`. What is left:
+  - Take in `p1-6c-s3-ends-the-run`, whose review changed the same places:
+    `http/mod.rs` (a refusal whose body is lost is asked for again),
+    `s3/refusal.rs` and `s3/object.rs` (a 403 with an unknown code ends the
+    run, and the kinds of the codes are written out in the test, where those of
+    a server in trouble are of the object and here end the run), the tests of
+    both, and the tables of IO-17. The records D149, D150, OQ-103 and OQ-104
+    are on that branch.
+  - Signed links (`https://...?X-Amz-Expires=...`) that expire during a run.
+    400 and 401 end the run here, with a test for a URL without a query string.
+    A 403 leaves the unit out; whether it ends the run when the URL has a query
+    string was put to the owner and is not answered.
+  - `OperationAborted` ends the run after one attempt, although AWS says to try
+    again: retry it as IO-9 retries a 503.
+  - TLS ends the run, with a test. A proxy that refuses the tunnel, a thread
+    that cannot be started and a panic in a request end it too, since their
+    kind is `Failure::Final`, but no test of a reader that skips units shows it.
+  - LAX and the catalog, from reading the code only: a `.lax` file is looked
+    for beside local files alone (IO-48), so no network failure is taken for a
+    bad index, and D55 needs no change. The catalog stops at the first header
+    that it cannot read. The remote headers of P1-9 and the EPT reader (P1-8)
+    are not looked at here.
 - When the system refuses a new thread while every worker is busy, nobody
   watches the clock until one of them ends its attempt: a retry or the end of
   an interval waits until then, as long as the shortest attempt lasts (from
