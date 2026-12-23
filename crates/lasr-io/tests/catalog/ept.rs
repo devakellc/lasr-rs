@@ -17,6 +17,8 @@ use super::{Scratch, build, fixture, golden, kinds, refused, sources, told};
 const SYNTHETIC: &str = "synthetic/pdrf6/ept";
 const MULTI: &str = "lasr/ept-test-multi";
 const TWIN: &str = "synthetic/pdrf6/dataset.las";
+/// The points of `0-0-0-0.laz`, the probe tile of the synthetic dataset.
+const ROOT_POINTS: u64 = 31;
 
 /// Copies a directory.
 fn copy_all(from: &Path, to: &Path) {
@@ -238,15 +240,21 @@ fn the_catalog_gives_the_warnings_of_its_dataset() {
     let catalog = Catalog::build(&[Location::Local(path)], &sources).unwrap();
     let before = catalog.warnings();
     let length = long.len() as u64;
+    let unparsed = WarningKind::WktNotParsed {
+        feature: None,
+        length,
+    };
+    // The probe tile, the root, was opened: what is wrong with it is known.
+    let root = WarningKind::TileCountDiffers {
+        listed: ROOT_POINTS + 1,
+        held: ROOT_POINTS,
+    };
     assert_eq!(
         kinds(&before),
-        [(
-            "ept.json".to_owned(),
-            WarningKind::WktNotParsed {
-                feature: None,
-                length
-            }
-        )]
+        [
+            ("ept.json".to_owned(), unparsed),
+            ("0-0-0-0.laz".to_owned(), root),
+        ]
     );
     assert_eq!(catalog.crs().unwrap().wkt(), Some(long.as_bytes()));
     let dataset = only(&catalog).ept().unwrap();
@@ -256,8 +264,8 @@ fn the_catalog_gives_the_warnings_of_its_dataset() {
         tile.read_whole(&Selection::all()).unwrap();
     }
     let after = catalog.warnings();
-    assert_eq!(after[..1], before);
-    let mut names: Vec<_> = after[1..].iter().map(|w| w.kind.name()).collect();
+    assert_eq!(after[..2], before);
+    let mut names: Vec<_> = after[2..].iter().map(|w| w.kind.name()).collect();
     names.sort_unstable();
     names.dedup();
     assert_eq!(names, ["EptCountDiffers", "TileCountDiffers"]);
@@ -267,6 +275,67 @@ fn the_catalog_gives_the_warnings_of_its_dataset() {
     };
     let totals: Vec<_> = catalog.totals().into_iter().map(|w| w.kind).collect();
     assert_eq!(totals, [omitted]);
+}
+
+/// What is wrong with the probe tile is told when the catalog is built, as it
+/// is of a file (IO-47), and once: in its header, in its extended records,
+/// which a CRS in an ordinary one leaves unread, and in its chunk table.
+#[test]
+fn the_catalog_tells_what_is_wrong_with_the_probe_tile() {
+    let records = |bytes: &mut Vec<u8>| {
+        let present = u32::from_le_bytes(bytes[100..104].try_into().unwrap());
+        assert_eq!(present, 3);
+        bytes[100..104].copy_from_slice(&6u32.to_le_bytes());
+    };
+    // A key directory that counts 3 keys and holds none, after the 64 KiB
+    // with which a file is opened.
+    let extended = |bytes: &mut Vec<u8>| {
+        bytes.resize(70 << 10, 0);
+        bytes[235..243].copy_from_slice(&(70u64 << 10).to_le_bytes());
+        bytes[243..247].copy_from_slice(&1u32.to_le_bytes());
+        bytes.extend(b"\0\0LASF_Projection\0");
+        bytes.extend(34735u16.to_le_bytes());
+        bytes.extend(8u64.to_le_bytes());
+        bytes.extend([0; 32]);
+        bytes.extend([1u16, 1, 0, 3].iter().flat_map(|w| w.to_le_bytes()));
+    };
+    let table = |bytes: &mut Vec<u8>| {
+        let points = u32::from_le_bytes(bytes[96..100].try_into().unwrap()) as usize;
+        bytes[points..points + 8].copy_from_slice(&(points as u64).to_le_bytes());
+    };
+    let cases: [(&str, &dyn Fn(&mut Vec<u8>)); 3] = [
+        ("MissingRecords", &records),
+        ("GeoKeysTruncated", &extended),
+        ("LazSequential", &table),
+    ];
+    for (name, damage) in cases {
+        let (dir, path) = dataset(json!({}));
+        let tile = dir.0.join("ept-data/0-0-0-0.laz");
+        let mut bytes = std::fs::read(&tile).unwrap();
+        damage(&mut bytes);
+        std::fs::write(&tile, bytes).unwrap();
+        let sources = sources();
+        let input = [Location::Local(path)];
+        let catalog = Catalog::build_with_records(&input, &sources).unwrap();
+        let before = kinds(&told(&catalog));
+        let [(file, kind)] = &before[..] else {
+            panic!("{name}: {before:?}");
+        };
+        assert_eq!((file.as_str(), kind.name()), ("0-0-0-0.laz", name));
+        if name != "LazSequential" {
+            // Its table is read with its points.
+            let alone = Catalog::build_with_records(&[Location::Local(tile)], &sources).unwrap();
+            assert_eq!(kinds(&told(&alone)), before);
+        }
+        let dataset = only(&catalog).ept().unwrap();
+        let nodes = dataset.nodes(&sources, &EptQuery::default()).unwrap();
+        for tile in dataset.tiles(&sources, &nodes[..1]).unwrap() {
+            let tile = tile.unwrap().open().unwrap().unwrap();
+            let cloud = tile.read_whole(&Selection::all()).unwrap().unwrap();
+            assert_eq!(cloud.len() as u64, ROOT_POINTS);
+        }
+        assert_eq!(kinds(&told(&catalog)), before);
+    }
 }
 
 /// What may be missing of the dataset is said when the catalog is built, and

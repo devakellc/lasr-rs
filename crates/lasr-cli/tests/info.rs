@@ -911,3 +911,29 @@ fn a_dataset_that_does_not_count_its_points_has_no_count() {
     assert_eq!(text.matches("  points       not known\n").count(), 2);
     assert!(!text.contains("version"), "{text}");
 }
+
+/// What is wrong with the probe tile of a dataset is told, as it is of a file
+/// (IO-47).
+#[test]
+fn the_warnings_of_the_probe_tile_are_told() {
+    let dir = Scratch::new();
+    let ept = "synthetic/pdrf6/ept";
+    for part in ["ept-hierarchy", "ept-data"] {
+        fs::create_dir(dir.0.join(part)).unwrap();
+    }
+    for name in ["ept.json", "ept-hierarchy/0-0-0-0.json"] {
+        dir.changed(&format!("{ept}/{name}"), name, |_| {});
+    }
+    let tile = "ept-data/0-0-0-0.laz";
+    dir.changed(&format!("{ept}/{tile}"), tile, |bytes| {
+        bytes[100..104].copy_from_slice(&6u32.to_le_bytes());
+    });
+    for source in ["ept.json", tile] {
+        let output = lasr(&dir.0, &["info", source]);
+        assert_eq!(output.status.code(), Some(0));
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(error.lines().count(), 1, "{source}: {error}");
+        let told = "0-0-0-0.laz: the header counts 6 variable-length records, 3 fit";
+        assert!(error.contains(told), "{source}: {error}");
+    }
+}

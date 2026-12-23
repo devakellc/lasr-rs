@@ -217,7 +217,7 @@ impl EptDataset {
                 },
             });
         }
-        Ok(Some(Self {
+        let dataset = Self {
             location: location.clone(),
             info,
             missing,
@@ -225,7 +225,14 @@ impl EptDataset {
             probe,
             crs,
             ledger: Mutex::new(ledger),
-        }))
+        };
+        // The catalog gives what is wrong with the probe tile (IO-47), which is
+        // whole in memory: its extended records and its chunk table too. When
+        // they cannot be read, who reads them gets the error.
+        let Probe { node, file, .. } = &dataset.probe;
+        let _ = (file.extended_records(), file.units());
+        dataset.examine(*node, file);
+        Ok(Some(dataset))
     }
 
     /// Where its `ept.json` is.

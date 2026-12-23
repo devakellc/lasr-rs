@@ -390,8 +390,9 @@ impl EptDataset {
     }
 
     /// Warns of what is odd in a tile, the first time it is opened: a tile
-    /// that several chunks need is opened for each.
-    fn examine(&self, node: EptNode, file: &LasFile) {
+    /// that several chunks need is opened for each. The probe tile is opened
+    /// with the dataset.
+    pub(super) fn examine(&self, node: EptNode, file: &LasFile) {
         let mut ledger = lock(&self.ledger);
         if !ledger.examine(node.key) {
             return;
