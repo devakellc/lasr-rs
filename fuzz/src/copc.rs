@@ -11,7 +11,7 @@
 //! a node that the region selects, unless it lies outside the cube of its
 //! node, which the reader says then and only then, by the arithmetic of this
 //! body; once it has said so, a region that leaves nodes out is refused, and
-//! no other; a hierarchy that is refused is refused whatever is asked first; every
+//! every query after it, and none before; a hierarchy that is refused is refused whatever is asked first; every
 //! message names the file.
 //!
 //! What a chunk of LAZ decodes to is for the target `laz_read` (`laz.rs`),
@@ -260,7 +260,8 @@ fn walk(
     }
 
     // A file of which nothing is known gives the nodes of every region; one
-    // known to hold points outside their nodes refuses what leaves some out.
+    // known to hold points outside their nodes refuses what leaves some out,
+    // and every query from then on (D161).
     let fresh = if said {
         open(data, source, meter)
     } else {
@@ -270,6 +271,7 @@ fn walk(
     let file = fresh.as_ref().unwrap_or(file);
     let own = &select(file.las(), None, size, meter);
     let mut tried_last = None;
+    let mut refused = false;
     let coarse = coarser(file).map(|to| file.las().select_scaled(&Selection::all(), to));
     let asked = regions(file).into_iter().chain(east_of_the_plane(file));
     for (i, region) in asked.enumerate() {
@@ -280,9 +282,10 @@ fn walk(
         let some = nodes(file, query, own, size, meter).expect("a hierarchy that was read");
         if let Some((file, own)) = known_to_be_wrong {
             let answer = nodes(file, query, own, size, meter);
+            refused |= some.len() != all.len();
             assert_eq!(
-                answer.is_ok(),
-                some.len() == all.len(),
+                answer.is_err(),
+                refused,
                 "a region of a file with points outside their nodes: {answer:?}"
             );
         }

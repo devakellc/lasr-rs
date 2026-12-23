@@ -133,18 +133,30 @@ pub enum Error {
         /// What is not supported.
         reason: String,
     },
-    /// A COPC file whose hierarchy contradicts itself, the file or the points
-    /// it leads to (IO-34): it does not say where the points are, so that how
-    /// many a query would miss, and which, cannot be told. It concerns the
-    /// file and not one node: it is never a missing unit, whatever a run
-    /// allows (IO-17). A local file is read as the LAZ file it is instead, with
-    /// a warning, a remote one refused (D84): the planner tells by this kind.
+    /// A COPC file whose hierarchy contradicts itself or the file (IO-34): how
+    /// many points a query would miss, and which, cannot be told. It is found
+    /// before any point is read. It concerns the file and not one node: it is
+    /// never a missing unit, whatever a run allows (IO-17). A local file is read
+    /// as the LAZ file it is instead, with a warning, a remote one refused
+    /// (D84): the planner tells by this kind.
     CopcHierarchy {
         /// The file, as its location prints it (IO-4).
         location: String,
         /// The byte of the file where the fault was found.
         offset: u64,
         /// What was found and what was expected.
+        reason: String,
+    },
+    /// A COPC file of which a node holds points that do not lie where the
+    /// hierarchy says, once a query left out other nodes on its word: points of
+    /// its region may be missing (IO-34, D86). What was read before may be short
+    /// too, so that the run ends ([`concerns_run`](Self::concerns_run), D161),
+    /// for a local file as for a remote one, and no node is left out for it
+    /// (IO-17).
+    CopcPlaces {
+        /// The file, as its location prints it (IO-4).
+        location: String,
+        /// The node, and what was found.
         reason: String,
     },
     /// A COPC file whose hierarchy takes more bytes than are read (IO-34, D87).
@@ -534,7 +546,8 @@ impl Error {
     /// disk that fails, of the run. So are a panic of a reader of headers, a
     /// defect of lasr-rs ([`HeaderPanicked`](Self::HeaderPanicked)), and an
     /// error that says that answers given before may be short
-    /// ([`EptPlaces`](Self::EptPlaces), D132), or that a dataset cannot be read
+    /// ([`EptPlaces`](Self::EptPlaces), D132, and
+    /// [`CopcPlaces`](Self::CopcPlaces), D161), or that a dataset cannot be read
     /// whole, whatever comes next ([`EptTooLarge`](Self::EptTooLarge), D159). A
     /// reader that skips units that cannot be read (IO-17), and an engine that
     /// keeps going after a failed chunk (EN-44), ask this first and stop with
@@ -551,6 +564,7 @@ impl Error {
             | Self::NoNetwork { .. }
             | Self::Bundle { .. }
             | Self::Proxy { .. }
+            | Self::CopcPlaces { .. }
             | Self::EptPlaces { .. }
             | Self::EptTooLarge { .. } => true,
             Self::Request { failure, .. } => !failure.is_of_the_object(),
@@ -707,7 +721,9 @@ impl fmt::Display for Error {
                 offset,
                 reason,
             } => write!(f, "cannot read {location}: at byte {offset}, {reason}"),
-            Self::UnsupportedLas { location, reason } | Self::CopcTooLarge { location, reason } => {
+            Self::UnsupportedLas { location, reason }
+            | Self::CopcPlaces { location, reason }
+            | Self::CopcTooLarge { location, reason } => {
                 write!(f, "cannot read {location}: {reason}")
             }
             Self::Coordinate {
@@ -1048,6 +1064,10 @@ mod tests {
                 location: text(),
                 reason: text(),
             },
+            Error::CopcPlaces {
+                location: text(),
+                reason: text(),
+            },
             Error::EptTooLarge {
                 location: text(),
                 reason: text(),
@@ -1070,12 +1090,20 @@ mod tests {
         };
         assert!(!missing.concerns_run());
         // The hierarchy of a COPC file is read whole before any of its points:
-        // no chunk was made of it when this is found (D87).
-        let copc = Error::CopcTooLarge {
-            location: text(),
-            reason: text(),
-        };
-        assert!(!copc.concerns_run());
+        // no chunk was made of it when one of these is found (D84, D87).
+        for copc in [
+            Error::CopcTooLarge {
+                location: text(),
+                reason: text(),
+            },
+            Error::CopcHierarchy {
+                location: text(),
+                offset: 0,
+                reason: text(),
+            },
+        ] {
+            assert!(!copc.concerns_run(), "{copc:?}");
+        }
         let redirected = Error::RedirectedVpc {
             vpc: text(),
             error: Box::new(missing),
