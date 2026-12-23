@@ -355,7 +355,7 @@ fn the_body_of_a_refusal_is_read_to_a_limit() {
     let error = open(&sources, "s3://bucket/key")
         .read_all(MOST)
         .unwrap_err();
-    assert_eq!(error.failure(), Some(Failure::Final));
+    assert_eq!(error.failure(), Some(Failure::Refused));
     assert_eq!(sources.counts().total.points.bytes, 64 << 10);
 }
 
@@ -551,7 +551,7 @@ fn failures_of_s3_keep_their_kinds() {
     let signed = sources(&Fakes::new(), &server, &KEYS);
     for (fault, failure, requests) in [
         (code(404, "NoSuchKey"), Failure::NotFound, 1),
-        (code(403, "AccessDenied"), Failure::Final, 1),
+        (code(403, "AccessDenied"), Failure::Refused, 1),
         (code(404, "NoSuchBucket"), Failure::Access, 1),
         (code(503, "SlowDown"), Failure::Throttled, 6),
         (code(400, "RequestTimeout"), Failure::TransientStatus, 6),

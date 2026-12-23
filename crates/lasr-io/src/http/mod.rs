@@ -543,10 +543,9 @@ impl HttpClient {
                     _ if options.keep_refusals => refuse(body),
                     _ => {
                         drain(body);
-                        Err(final_failure(
-                            "the server answered 416 to a range that it does not show to be \
-                             past the end of the object",
-                        ))
+                        let cause = "the server answered 416 to a range that it does not show \
+                                     to be past the end of the object";
+                        Err((Failure::Refused, cause.to_string()))
                     }
                 }
             }
@@ -752,6 +751,7 @@ fn status_failure(status: u16) -> Failure {
         429 | 503 => Failure::Throttled,
         408 | 500 | 502 | 504 => Failure::TransientStatus,
         404 | 410 => Failure::NotFound,
+        403 | 416 => Failure::Refused,
         _ => Failure::Final,
     }
 }

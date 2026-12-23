@@ -299,6 +299,10 @@ pub enum Failure {
     TransientStatus,
     /// The object does not exist: 404 or 410 (IO-17).
     NotFound,
+    /// The object is not given to whoever asks, or not these bytes of it: 403,
+    /// 416, and what S3 says of an object that is archived or whose name cannot
+    /// be one (IO-17). S3 answers 403 for a key that is not there, too.
+    Refused,
     /// The object is longer than the most bytes that its reader takes of a
     /// whole object (IO-15).
     TooLong,
@@ -306,7 +310,7 @@ pub enum Failure {
     /// credentials, their account, the clock of this machine, the bucket or
     /// how requests are made ([`Error::concerns_run`], IO-17).
     Access,
-    /// Any other failure: another status, a TLS or certificate error, a
+    /// Any other failure: another status, 401 among them, a TLS or certificate error, a
     /// proxy that refuses the tunnel (4xx), an answer that breaks HTTP or
     /// the rules of IO-15, among them one that sends too much beyond its
     /// body, an object whose length changed while it was read, a panic in the
@@ -326,6 +330,22 @@ impl Failure {
                 | Self::ConnectFailed
                 | Self::TransientStatus
         )
+    }
+
+    /// Whether the failure says something of the object: that it is absent,
+    /// may not be read or is too long. Any other leaves open whether it is
+    /// there ([`Error::concerns_run`], IO-17, D149).
+    fn is_of_the_object(self) -> bool {
+        match self {
+            Self::NotFound | Self::Refused | Self::TooLong => true,
+            Self::Throttled
+            | Self::Timeout
+            | Self::ConnectionLost
+            | Self::ConnectFailed
+            | Self::TransientStatus
+            | Self::Access
+            | Self::Final => false,
+        }
     }
 }
 
@@ -399,14 +419,16 @@ impl Error {
         )
     }
 
-    /// Whether the error is of the run and not of what was read, so that
-    /// another tile, page or node would fail with it too, or be left out
-    /// without anybody knowing whether it is there: the run has ended
-    /// ([`ended_run`](Self::ended_run)); the network or S3 cannot be used as
-    /// the run is set up; S3 refuses its credentials, its clock or its bucket
-    /// ([`Failure::Access`]). A reader that skips units that cannot be read
-    /// (IO-17), and an engine that keeps going after a failed chunk (EN-44),
-    /// ask this first and stop with the error, whatever a run allows (D145).
+    /// Whether the error is of the run and not of what was read: the data may
+    /// be there, and a run that left it out would lack it without need. The
+    /// run has ended ([`ended_run`](Self::ended_run)); the network or S3 cannot
+    /// be used as the run is set up; or a request failed for any reason but
+    /// that the object is absent, may not be read or is longer than its reader
+    /// takes: a timeout, a lost connection, an overloaded server, all after the
+    /// retries, TLS, an answer that breaks HTTP, S3 refusing the credentials
+    /// (D145, D149). A reader that skips units that cannot be read (IO-17), and
+    /// an engine that keeps going after a failed chunk (EN-44), ask this first
+    /// and stop with the error, whatever a run allows.
     ///
     /// Every kind of error is named here, so that a new one is decided.
     pub fn concerns_run(&self) -> bool {
@@ -418,7 +440,7 @@ impl Error {
             | Self::NoNetwork { .. }
             | Self::Bundle { .. }
             | Self::Proxy { .. } => true,
-            Self::Request { failure, .. } => *failure == Failure::Access,
+            Self::Request { failure, .. } => !failure.is_of_the_object(),
             Self::InvalidLocation { .. }
             | Self::UnsupportedPrefix { .. }
             | Self::UnsupportedScheme { .. }
@@ -686,6 +708,7 @@ mod tests {
         }
         for failure in [
             Failure::NotFound,
+            Failure::Refused,
             Failure::TooLong,
             Failure::Access,
             Failure::Final,

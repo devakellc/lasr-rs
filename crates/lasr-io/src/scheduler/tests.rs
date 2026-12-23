@@ -603,7 +603,7 @@ fn every_kind_of_failure_through_the_retries() {
         (Fault::Status(404), Failure::NotFound),
         (Fault::Status(410), Failure::NotFound),
         (Fault::Status(400), Failure::Final),
-        (Fault::Status(403), Failure::Final),
+        (Fault::Status(403), Failure::Refused),
         (Fault::Status(501), Failure::Final),
         (Fault::IgnoreRange, Failure::Final),
     ];

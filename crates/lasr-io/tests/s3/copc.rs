@@ -96,24 +96,42 @@ fn a_refusal_of_the_run_leaves_no_page_out() {
     }
 }
 
-/// What is of the object, or passes and did not in time, is a missing page:
-/// 403 is what S3 says of a missing key when the caller may not list.
+/// What is of the object is a missing page: 403 is what S3 says of a missing key when the caller may not list.
 #[test]
 fn a_refusal_of_the_object_leaves_its_pages_out() {
+    for fault in [
+        code(403, "AccessDenied"),
+        code(403, "QZXJ"),
+        code(403, "InvalidObjectState"),
+        code(404, "NoSuchKey"),
+        code(404, "QZXJ"),
+    ] {
+        let server = serve();
+        let file = open(&sources(&Fakes::new(), &server, &KEYS));
+        refuse_after_the_root_page(&server, &fault, 1);
+        assert_eq!(query(&file).unwrap(), (NODES_OF_THE_ROOT_PAGE, 2));
+        let (missing, _) = file.missing();
+        assert!(missing.iter().all(|page| !page.error.concerns_run()));
+    }
+}
+
+/// Trouble of the server that lasts after the retries says nothing of the
+/// pages, and ends the query too (D149).
+#[test]
+fn a_server_in_trouble_leaves_no_page_out() {
     for (fault, attempts) in [
-        (code(403, "AccessDenied"), 1),
-        (code(403, "QZXJ"), 1),
-        (code(403, "InvalidObjectState"), 1),
-        (code(404, "NoSuchKey"), 1),
-        (code(404, "QZXJ"), 1),
         (code(503, "SlowDown"), 6),
+        (code(500, "InternalError"), 6),
+        (code(400, "RequestTimeout"), 6),
+        (code(409, "OperationAborted"), 1),
     ] {
         let server = serve();
         let file = open(&sources(&Fakes::new(), &server, &KEYS));
         refuse_after_the_root_page(&server, &fault, attempts);
-        assert_eq!(query(&file).unwrap(), (NODES_OF_THE_ROOT_PAGE, 2));
-        let (missing, _) = file.missing();
-        assert!(missing.iter().all(|page| !page.error.concerns_run()));
+        let error = query(&file).unwrap_err();
+        assert!(error.concerns_run(), "{error}");
+        assert_ne!(error.failure(), Some(Failure::Access), "{error}");
+        assert_eq!(query(&file).unwrap(), (NODES, 0), "after {error}");
     }
 }
 

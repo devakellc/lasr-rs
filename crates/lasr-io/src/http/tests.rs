@@ -66,7 +66,9 @@ fn statuses_are_classified_as_io9_and_io17_need() {
         (404, Failure::NotFound),
         (410, Failure::NotFound),
         (400, Failure::Final),
-        (403, Failure::Final),
+        (401, Failure::Final),
+        (403, Failure::Refused),
+        (416, Failure::Refused),
         (501, Failure::Final),
     ] {
         assert_eq!(status_failure(status), failure, "{status}");

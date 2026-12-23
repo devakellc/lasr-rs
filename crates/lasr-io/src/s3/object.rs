@@ -313,9 +313,15 @@ impl S3Object {
                 ": a redirect, which names no region and is not followed",
             ),
             _ => {
-                let failure = match said.about(refused.status) {
-                    About::Object => refused.failure(),
-                    About::Access => Failure::Access,
+                // Without a code the status says it: absent, refused, trouble
+                // that passed too late, or else that the requests of the run
+                // are not taken.
+                let failure = match (said.about(), refused.failure()) {
+                    (Some(About::Access), _) | (None, Failure::Final) => Failure::Access,
+                    (Some(About::Object), Failure::NotFound) => Failure::NotFound,
+                    (Some(About::Object), _) => Failure::Refused,
+                    (Some(About::Server), failure) if !failure.is_transient() => Failure::Final,
+                    (Some(About::Server) | None, failure) => failure,
                 };
                 let unsigned = signed_by.is_none() && matches!(refused.status, 401 | 403);
                 fail(
@@ -779,7 +785,7 @@ mod tests {
         for (reply, failure, words) in [
             (
                 code(403, "AccessDenied"),
-                "Final",
+                "Refused",
                 "403 Forbidden (AccessDenied)",
             ),
             (
@@ -832,43 +838,51 @@ mod tests {
 
     /// Whether a refusal is of the run is what the table of codes says, also
     /// for the codes that have words of their own; without a known code the
-    /// status says it (IO-17, D145).
+    /// status says it (IO-17, D145, D149).
     #[test]
     fn what_a_refusal_is_about_is_marked() {
-        let kind = |env: &[(&str, &str)], reply| {
-            let (_, read) = attempt(&store(env, &Arc::default()), vec![reply]);
-            read.unwrap_err().starts_with("Some(Access)")
+        let ends = |env: &[(&str, &str)], reply| {
+            let store = store(env, &Arc::default());
+            let object = store.object("bucket", "key").unwrap();
+            let mut replies = vec![reply];
+            let read = object.attempt(&Asked::Range(0..1), |_| Ok(replies.pop().unwrap()));
+            let error = read.unwrap_err();
+            (error.concerns_run(), error.failure().unwrap())
         };
         let unsigned = [("AWS_NO_SIGN_REQUEST", "YES")];
         for (name, about) in CODES {
             for status in [400, 403, 404, 500] {
-                let run = about == About::Access;
-                assert_eq!(kind(&KEYS, code(status, name)), run, "{status} {name}");
-                assert_eq!(kind(&unsigned, code(status, name)), run, "{status} {name}");
+                for env in [&KEYS[..], &unsigned] {
+                    let (run, failure) = ends(env, code(status, name));
+                    assert_eq!(run, about != About::Object, "{status} {name}");
+                    let access = failure == Failure::Access;
+                    assert_eq!(access, about == About::Access, "{status} {name}");
+                }
             }
         }
-        for (status, run) in [
-            (301, true),
-            (400, true),
-            (401, true),
-            (403, false),
-            (404, false),
-            (405, true),
-            (407, true),
-            (408, false),
-            (409, true),
-            (410, false),
-            (416, false),
-            (429, false),
-            (500, false),
-            (501, true),
-            (502, false),
-            (503, false),
-            (504, false),
-            (505, true),
+        for (status, failure) in [
+            (301, Failure::Access),
+            (400, Failure::Access),
+            (401, Failure::Access),
+            (403, Failure::Refused),
+            (404, Failure::NotFound),
+            (405, Failure::Access),
+            (407, Failure::Access),
+            (408, Failure::TransientStatus),
+            (409, Failure::Access),
+            (410, Failure::NotFound),
+            (416, Failure::Refused),
+            (429, Failure::Throttled),
+            (500, Failure::TransientStatus),
+            (501, Failure::Access),
+            (502, Failure::TransientStatus),
+            (503, Failure::Throttled),
+            (504, Failure::TransientStatus),
+            (505, Failure::Access),
         ] {
+            let run = !matches!(failure, Failure::NotFound | Failure::Refused);
             for reply in [refuse(status, None, ""), code(status, "Unknown")] {
-                assert_eq!(kind(&KEYS, reply), run, "{status}");
+                assert_eq!(ends(&KEYS, reply), (run, failure), "{status}");
             }
         }
     }
@@ -906,7 +920,7 @@ mod tests {
         let read = read.unwrap();
         assert!(read.bytes.is_empty() && read.length.is_none());
         let read = object.attempt(&Asked::Range(5..9), |_| Ok(refuse(416, None, "")));
-        assert_eq!(read.unwrap_err().failure(), Some(Failure::Final));
+        assert_eq!(read.unwrap_err().failure(), Some(Failure::Refused));
     }
 
     /// What `Debug` gives of a refusal, whose body may hold a session token.
