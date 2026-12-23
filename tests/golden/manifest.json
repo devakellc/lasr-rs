@@ -2917,6 +2917,16 @@
       ],
       "other_outputs": []
     },
+    "processing_ncores_zero": {
+      "description": "ncores = 0, which OpenMP, and so lasR, takes for every thread there is.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "processing_nested": {
       "description": "rasterize one file per chunk on the bcts tiles with the nested strategy.",
       "handwritten": false,
@@ -17041,6 +17051,16 @@
           ]
         }
       ],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "summarise_twice": {
+      "description": "One summarise() object used twice, before and after delete_points: lasR writes both stages with one uid, and runs both.",
+      "handwritten": false,
+      "deviations": [],
       "files": [
         "result.json"
       ],

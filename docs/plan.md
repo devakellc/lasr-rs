@@ -771,11 +771,17 @@ What P1-2 leaves to the packages that build on it:
 `summarise` and `write_las`, on tiles, COPC and EPT, local or remote. Results
 do not depend on the thread count and memory stays within the budget.
 
-**Entry.** Phase 1 exit.
+**Entry.** Phase 1 exit, but for P2a-1 and P2a-2: the owner decided on
+2026-12-22 that these two start before it, because they need nothing that
+phase 1 still has open (D110). The rest of phase 2a waits for the exit of
+phase 1. The lasR pin was checked for this phase start (2.2): upstream has
+three commits past `v0.23` (`8a9e03a3`, `c2440bfa` "Fix #381" and
+`8ae28eb2`), which touch only `src/LASRstages/callback.cpp`, `callback.h` and
+tests, so the pin stays at `c16f7aa9`.
 
 | ID | Work | Covers | Done when |
 |---|---|---|---|
-| P2a-1 | Pipeline model, JSON reader, result JSON, typed constructors | EN-1 to EN-9 | The corpus parses. Each unsupported stage gives its message. The result JSON equals the driver's for `summarise` and writers. A fuzz target for pipeline JSON exists |
+| P2a-1 | Pipeline model, JSON reader, result JSON, typed constructors | EN-1 to EN-9, EN-50 | The corpus parses. Each unsupported stage gives its message. The result JSON equals the driver's for `summarise` and writers. A fuzz target for pipeline JSON exists. Built on the branch `p2a-1-pipeline-model`, in `lasr_engine::pipeline` and `lasr_engine::result`: the pipelines of the corpus are read without a warning, but `processing_independent_files_query`, refused as by lasR, and four whose filters or metrics are refused (V9, V61, V150, V151), and each stage that lasR wrote is what the constructor of its name makes of the same arguments; every row of section 8 of the specification has its outcome, and every key of appendix B is read in its shape, in tests that read the tables of the specification; the text written from the values of the golden results is that of the golden files byte for byte; the fuzz target is `pipeline_read`, with a budget of memory for each call (QR-8), and its body runs on stable over 40,000 mutations and texts made to cost |
 | P2a-2 | Conditions, reader flags, `head n`, metrics | FX-1 to FX-12, FX-16, DM-5, DM-6 | Table tests cover every operator, alias, absolute value, swapped bounds, and every flag of FX-7 to FX-9 with its outcome. Metrics match the reference. Fuzz targets for filter and metric strings exist. Corpus cases, at the level of points: the fixture's points are read with the readers that exist and the condition, flag or metric is applied to them: `filter_operators`, the `flag_*` cases, `reader_flag_on_stage` (an error here, V9), `reader_keep_every_nth_query` (V42), `summarise_all_metrics` (V26, V44), `summarise_extrabytes_conditions` (V46), `summarise_extrabytes_metrics`, `summarise_metrics_one_point` (FX-12), the `reader_head*` cases (FX-16, D24; `reader_head_ept` and `reader_head_on_stage` with V61). OQ-36, extra-bytes attributes named as an alias, is answered before the aliases are built. Done 2026-12-22: the cases above and seven new ones, which put every operator, function and several flags on fixtures of the repository, give lasR's counts, histograms and metrics exactly, but for the fields that V15, V26, V29, V42, V44, V46, V153 and V154 name, which are checked against the specification; the cases of V9 and V61 and those of V150 and V151 are refused with a message that names the text. `reader_head_ept` is met on the tiles read as LAZ files in key order, 100 points; P2a-6 runs it on the EPT source. The review and the owner's answers (D121 to D127) are built, but for what D122 and D125 leave to P2a-4 and P2a-3 |
 | P2a-3 | Planner: chunks and their order, names and ownership; buffers; read plans; the automatic split; estimates; attribute pruning; partial reads of plain files | EN-10 to EN-16, DM-9, DM-12, DM-17 to DM-25, IO-49 to IO-51 | The limit of DM-12 is checked where a cloud is assembled: `PointCloud::new` and `PointCloud::from_columns` of P1-1 do not check it. The partition invariant holds for every mode and source kind, including tiles that share an edge and points outside declared bounds. Chunk order and names equal lasR's on the corpus. The split follows EN-12, including the cases where it is skipped. Decoded estimates are exact for octree sources; kept estimates are within 10 % for chunks above one million points. A hundred queries on one plain tile decode it once Corpus cases: `summarise_grid_chunks`, `summarise_copc_chunks`, `summarise_ept_chunks`, `summarise_edges_tiles`, `summarise_edges_vpc`, `summarise_overlapping_files`, `reader_circles` and `reader_circles_covering` (DM-19, D23), `query_circle_two_tiles`, `query_rectangle_two_tiles`, `hw_reader_circles_and_rectangles` (V45), `processing_noprocess`, `summarise_ept_buffer`, `summarise_copc_buffer` |
 | P2a-4 | Scheduler and memory: the pool, coordinators, admission, loaded and streaming modes, read-ahead, the shared cache of read units, the `platform` module. Tested with a test stage and a test sink | EN-18 to EN-28, IO-12, IO-14, AR-5, DM-10, QR-4 | Before its tests, the package records the replay of the remote benchmark query of 2.3 (`ept.json`, the 9 hierarchy files and the tile bodies of the query, about 391 MB, in `LASR_RS_DATA` with checksums in `tools/data/manifest.json`). Served by the local test server, the query split into 4, 16 and 64 chunks fetches every tile once at the default limit of IO-12 and meets QR-4; with a small limit (16 MiB) tiles are dropped and fetched again, and the counter of IO-13 equals the number of fetches beyond the first. A run with remote reads and an ordered output completes on a pool of one thread. A LAZ file without a usable chunk table is streamed through a sequential cursor (D44): in batches, it gives the points of the file with its table, in one pass, its bytes fetched once and the memory of one batch, asserted on the requests and the peak. A panic in a job is reported as an error. Float reductions are equal with 1 and 8 threads. On the benchmark tiles with a budget of 4 GiB the peak meets QR-7. The limit of a control group is honoured on Linux |
@@ -783,6 +789,47 @@ do not depend on the thread count and memory stays within the budget.
 | P2a-6 | Point stages: reader variants, `info`, `summarise`, `filter`, `edit_attribute`, attribute add and remove, RGB add and remove, `set_crs`, `stop_if`, `nothing` | ST-1 to ST-7, DM-37, VF-3 | Each passes conformance on the corpus; every case that touches a deviation names it. `set_crs` refuses a code outside the EPSG table at plan time (V58), and warns when the root of its WKT carries another code than the one given with it (DM-37) Corpus cases: every case of the corpus whose stages are all point stages, with `summarise_example_las`, `summarise_bcts`, `summarise_copc` and `summarise_ept` first |
 | P2a-7 | `write_las` for LAS and LAZ, merged and per chunk | IO-52, IO-53, ST-9, DM-38 | Conformance on the corpus, the cases of P1-4 run as pipelines included, with the refusals of DM-38 before reading and the merged files of IO-27. A bounded query on COPC and on EPT with buffer 0 writes only the points inside the query (V2). Tiles that share an edge are written without duplicates (V13). A merged LAZ is the same bytes with 1, 2 and 8 threads Corpus cases: the `write_las_*` cases; `write_las_merged_laz`, `write_las_merged_buffer` and `write_las_merged_chunks` check the order of the records by their digest in file order |
 | P2a-8 | `lasr run` and `lasr plan` | CL-1, CL-2, EN-17 | Exit statuses, the options of section 9 and the split of standard output and standard error are tested; the output of `lasr plan` equals golden files |
+
+What P2a-1 leaves to the packages that build on it:
+
+- Filters and metrics. `crates/lasr-engine/src/pipeline/texts.rs` is the one
+  place where a pipeline meets the parsers of P2a-2: every filter and every
+  list of metrics, read from JSON or given to a constructor, is parsed there,
+  and an error of the parser is the error of the stage, with its key, before
+  anything is read. `Stage::filter()` gives the texts as written,
+  `attributes()`, and what was parsed: `of_reader()` a `ReaderFilter`, with
+  `depth()`, `head()`, `needs_record_numbers()` and `needs_reading_order()`,
+  `of_stage()` a `StageFilter`. `Metrics` gives the names as written and the
+  `MetricSet`, in one order, a metric given twice being there twice (D115).
+  Four cases of the corpus are refused by it: `reader_flag_on_stage` (V9),
+  `reader_head_on_stage` (V61), `filter_text_after_number` (V151) and
+  `summarise_metrics_name_tail` (V150). `summarise_extrabytes_metrics`, whose
+  attributes have underscores in their names, is read (D123), where lasR
+  refuses it.
+- P2a-3. `Pipeline` has passed the checks that need no file. Left to the
+  planner: `chunk` with queries (DM-19), the length of `noprocess` against
+  the sources of the catalog, the files of a directory included (EN-7),
+  output names (EN-34, EN-35), a code that the EPSG table lacks (DM-37), the
+  refusals of the writers (IO-25, DM-38) and of GeoTIFF and VRT names.
+  `Options::ncores` is the number of threads asked for, `None` for every
+  thread available (an `ncores` of 0), and `Options::threads` gives that of
+  the run. `Pipeline::stage_name` gives the place of a stage in messages, as
+  EN-8 counts it. An empty `noprocess` is there, and of the wrong length.
+- P2a-5 and P2a-6. A stage returns a `StageResult`, and `result::to_json`
+  writes them. `Summary` holds what is counted and computes the densities;
+  its metrics are one array for each name (V145, D115), which must be there
+  also when no chunk counts (V148).
+- P2a-6 and P2a-7. lasR writes an output `a.copc.las` as `a.las`
+  (`LASRlaswriter::clean_copc_ext`), and leaves the format to LASlib, which
+  goes by the extension and writes text to `a.txt`; no requirement says what
+  lasr-rs does with a name that is neither `.las` nor `.laz`.
+- P2a-8. `pipeline::read` gives the warnings of EN-8 beside the pipeline: the
+  command prints them. Every `PipelineError` is an exit status of 2 (CL-1).
+- Phase 3a. No stage of phase 2 connects to another, so the half of EN-1 on
+  connections, an earlier stage whose product has the kind expected, is
+  built with the first stage that has one, in `Pipeline::numbered`. Several
+  stages may have one `uid` (EN-2): a connection to such a `uid` is an error
+  (D111).
 
 **Exit.** The partition and determinism invariants of VF-4 pass. `summarise`
 and `write_las` pass conformance from every source kind.
@@ -1013,7 +1060,7 @@ exits.
 | IO-57 | P2b-1 |
 | IO-59 | Phase 3a |
 | IO-61, IO-62 | Phase 4 |
-| EN-1 to EN-9 | P2a-1 |
+| EN-1 to EN-9, EN-50 | P2a-1; the connections of EN-1 with the first stage that has one, Phase 3a |
 | EN-10 to EN-16 | P2a-3 |
 | EN-17 | P2a-8 |
 | EN-18 to EN-28 | P2a-4 |
