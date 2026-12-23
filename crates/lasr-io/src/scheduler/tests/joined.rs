@@ -103,7 +103,7 @@ fn catalog(sources: &ByteSources, location: &Location) -> String {
 #[test]
 fn a_catalog_says_the_same_of_a_file_whose_header_it_joined() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/");
-    let mut refused = Vec::new();
+    let (mut refused, mut told) = (Vec::new(), Vec::new());
     for (name, cut) in [
         ("data/synthetic/formats/las1.2_pdrf0.las", 100),
         ("data/synthetic/pdrf6/dataset.las", 1000),
@@ -127,6 +127,9 @@ fn a_catalog_says_the_same_of_a_file_whose_header_it_joined() {
             let requests = rig.server.seen().len();
             if alone.starts_with("cannot read") {
                 refused.push(name);
+            }
+            if alone.contains("LazCutShort") {
+                told.push((name, bytes.len()));
             }
 
             rig.server.faults(&path, [Fault::Hold(2)]);
@@ -153,9 +156,11 @@ fn a_catalog_says_the_same_of_a_file_whose_header_it_joined() {
             assert_eq!(rig.server.seen().len(), before + requests - saved);
         }
     }
-    // All but the LAZ file, of which a catalog does not see that points are
-    // missing.
+    // All but the LAZ file, which gets a warning (D178).
     assert_eq!(refused.len(), 4, "{refused:?}");
+    let laz = "data/synthetic/pdrf6/dataset.laz";
+    let cut = std::fs::metadata(format!("{root}{laz}")).unwrap().len() as usize - 1000;
+    assert_eq!(told, [(laz, cut)]);
 }
 
 /// A source that knows the length of its object asks for itself: it does not

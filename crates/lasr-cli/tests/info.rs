@@ -139,6 +139,11 @@ fn compare(data: &Path, golden: &Path, sources: &[&str]) -> Vec<String> {
             faults.push(format!("{source}: {error}"));
             continue;
         }
+        // No fixture is cut short (D178).
+        let error = String::from_utf8_lossy(&output.stderr);
+        if error.contains("cut short") {
+            faults.push(format!("{source}: {error}"));
+        }
         // Windows joins the files of a directory and of a VPC with `\`.
         let printed = if cfg!(windows) {
             printed.replace("\\\\", "/")
@@ -1006,4 +1011,50 @@ fn key_directories_that_disagree_are_told() {
         "warning: a.las: the file holds several GeoTIFF key directories that disagree: the first \
          is the CRS of the file, EPSG:26917; a later one gives EPSG:32617\n"
     );
+}
+
+/// A LAZ file that is cut short is told on standard error, once, with and
+/// without `--json`, and is printed as before (D178).
+#[test]
+fn a_laz_file_that_is_cut_short_is_told() {
+    let dir = Scratch::new();
+    let laz = "synthetic/pdrf6/dataset.laz";
+    dir.changed(laz, "sound.laz", |_| {});
+    let mut told = String::new();
+    dir.changed(laz, "a.laz", |bytes| {
+        let points = u32::from_le_bytes(bytes[96..100].try_into().unwrap()) as usize;
+        let table = i64::from_le_bytes(bytes[points..points + 8].try_into().unwrap()) as usize;
+        bytes.truncate(table - 100);
+        told = format!(
+            "warning: a.laz: it seems to be cut short, as by a broken download, or the offset of \
+             its chunk table is damaged: the table should be at byte {table}, and the file has {} \
+             bytes; reading its points may fail\n",
+            table - 100
+        );
+    });
+    for form in [&["info"][..], &["info", "--json"]] {
+        let of = |file: &str| lasr(&dir.0, &[form, &[file]].concat());
+        let (cut, sound) = (of("a.laz"), of("sound.laz"));
+        assert_eq!(cut.status.code(), Some(0));
+        assert_eq!(String::from_utf8(cut.stderr).unwrap(), told);
+        assert!(sound.stderr.is_empty());
+        let printed = String::from_utf8(cut.stdout).unwrap();
+        let expected = String::from_utf8(sound.stdout).unwrap();
+        assert_eq!(printed, expected.replace("sound.laz", "a.laz"));
+    }
+}
+
+/// Of a COPC file that is cut, and so refused, the error is all that is told.
+#[test]
+fn a_copc_file_that_is_cut_short_is_told_once() {
+    let dir = Scratch::new();
+    dir.changed("synthetic/pdrf6/dataset.copc.laz", "a.copc.laz", |bytes| {
+        bytes.truncate(20_000);
+    });
+    let output = lasr(&dir.0, &["info", "a.copc.laz"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let told = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(told.lines().count(), 1, "{told}");
+    assert!(told.contains("the file ends at 20000"), "{told}");
 }

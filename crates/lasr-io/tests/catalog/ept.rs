@@ -381,11 +381,17 @@ fn the_catalog_tells_what_is_wrong_with_the_probe_tile() {
         let points = u32::from_le_bytes(bytes[96..100].try_into().unwrap()) as usize;
         bytes[points..points + 8].copy_from_slice(&(points as u64).to_le_bytes());
     };
+    let cut = |bytes: &mut Vec<u8>| {
+        let points = u32::from_le_bytes(bytes[96..100].try_into().unwrap()) as usize;
+        let table = i64::from_le_bytes(bytes[points..points + 8].try_into().unwrap());
+        bytes.truncate(table as usize);
+    };
     type Damage<'a> = &'a dyn Fn(&mut Vec<u8>);
-    let cases: [(&str, Damage<'_>); 3] = [
+    let cases: [(&str, Damage<'_>); 4] = [
         ("MissingRecords", &records),
         ("GeoKeysTruncated", &extended),
         ("LazSequential", &table),
+        ("LazCutShort", &cut),
     ];
     for (name, damage) in cases {
         let (dir, path) = dataset(json!({}));
@@ -397,14 +403,18 @@ fn the_catalog_tells_what_is_wrong_with_the_probe_tile() {
         let input = [Location::Local(path)];
         let catalog = Catalog::build_with_records(&input, &sources).unwrap();
         let before = kinds(&told(&catalog));
-        let [(file, kind)] = &before[..] else {
-            panic!("{name}: {before:?}");
-        };
-        assert_eq!((file.as_str(), kind.name()), ("0-0-0-0.laz", name));
+        // The units of a tile are listed with it: a table that is not there
+        // is told with what it means for them (IO-29).
+        let names: Vec<_> = before.iter().map(|(f, k)| (f.as_str(), k.name())).collect();
+        let mut expected = vec![("0-0-0-0.laz", name)];
+        if name == "LazCutShort" {
+            expected.push(("0-0-0-0.laz", "LazSequential"));
+        }
+        assert_eq!(names, expected);
         if name != "LazSequential" {
             // Its table is read with its points.
             let alone = Catalog::build_with_records(&[Location::Local(tile)], &sources).unwrap();
-            assert_eq!(kinds(&told(&alone)), before);
+            assert_eq!(kinds(&told(&alone)), before[..1]);
         }
         let dataset = only(&catalog).ept().unwrap();
         let nodes = dataset.nodes(&sources, &EptQuery::default()).unwrap();
