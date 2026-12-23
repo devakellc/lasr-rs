@@ -1007,6 +1007,28 @@ mod remote {
         }
     }
 
+    /// A sign-in page in place of a file is an answer of the server, though it
+    /// ends a run (D172): the files are asked for one and all, once each, until
+    /// three in a row get no answer.
+    #[test]
+    fn a_sign_in_page_is_an_answer() {
+        for ceiling in [1, 64] {
+            let server = TestServer::start();
+            for i in 0..12 {
+                let path = format!("/{i}.las");
+                if i % 3 == 0 && i < 7 {
+                    server.put(&path, "<html>Sign in</html>");
+                } else {
+                    server.faults(&path, vec![Fault::Drop; 10]);
+                }
+            }
+            let found = readable(&numbered(&server, 12), &quick(ceiling)).unwrap();
+            assert!(unreadable(&found)[6].1.contains("sign-in page"));
+            assert_given_up(&found, 10..12);
+            assert_eq!(server.seen().len(), 3 + 7 * ATTEMPTS);
+        }
+    }
+
     /// The buckets of an S3 endpoint are counted apart (D181): one that gets no
     /// answer keeps no file of another from being read.
     #[test]
@@ -1114,20 +1136,22 @@ mod remote {
     fn silent_s3_endpoint(refuses: bool) {
         let server = TestServer::start();
         if refuses {
-            for i in 0..6 {
-                let other = Fault::Refuse {
-                    status: 400,
-                    headers: vec![("x-amz-bucket-region".into(), "eu-west-3".into())],
-                    body: String::new(),
-                };
-                server.faults(&format!("/bucket/{i}.las"), [other, Fault::Drop]);
-            }
+            let other = Fault::Refuse {
+                status: 400,
+                headers: vec![("x-amz-bucket-region".into(), "eu-west-3".into())],
+                body: String::new(),
+            };
+            server.faults("/bucket/0.las", [other, Fault::Drop]);
         }
         server.faults_any(vec![Fault::Drop; 100]);
         let mut settings = HttpSettings::default();
         settings.scheduler.backoff = Duration::from_millis(1);
         if refuses {
             settings.scheduler.retries = 0;
+            // One after the other: only the first is refused, before the
+            // region of the bucket is known.
+            settings.scheduler.ceiling = 1;
+            settings.scheduler.initial_limit = 1;
         }
         let endpoint = server.url("");
         let env = Environment::from_pairs([
@@ -1142,8 +1166,8 @@ mod remote {
             .collect();
         let found = readable(&inputs, &ByteSources::new(settings, env)).unwrap();
         assert_given_up(&found, 3..6);
-        let requests = if refuses { 2 } else { ATTEMPTS };
-        assert_eq!(server.seen().len(), 3 * requests);
+        let requests = if refuses { 2 + 1 + 1 } else { 3 * ATTEMPTS };
+        assert_eq!(server.seen().len(), requests);
         let (_, error) = &unreadable(&found)[5];
         let expected = "s3://bucket/5.las was not asked for: s3://bucket did not answer for 3 \
                         other files in a row";

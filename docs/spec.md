@@ -2545,9 +2545,10 @@ proxy; and URLs with their query string at the trace level of its logs
     ended or the connection was lost before the headers of an answer were
     complete. Any status is an answer, also one that stays after the retries,
     and so are an answer whose body is cut or comes too slowly, one that is no
-    HTTP, and a redirect that cannot be followed. One that is followed is not:
-    what counts is the answer of the server it leads to, for the server that
-    the location names (D170). So a redirect alone frees none of the files that
+    LAS or LAZ file, a sign-in page for example (D172), one that is no HTTP,
+    and a redirect that cannot be followed. One that is followed is not: what
+    counts is the answer of the server it leads to, for the server that the
+    location names (D170). So a redirect alone frees none of the files that
     wait, and silent files count together, redirected or not. When the server
     that a redirect leads to is named by other sources too, those are counted
     apart, from their own answers alone. An answer that ends a run, such as a
@@ -3856,7 +3857,8 @@ Options common to `run` and `plan`:
 
   No other failure that ends a run ends the command, for what it leaves open is
   whether one source can be read, and that source is named: an answer that tells
-  nothing of the file, such as a 403 for a signed link (D149, D154, D158); a
+  nothing of the file, such as a 403 for a signed link (D149, D154, D158); one
+  that is no LAS or LAZ file at all, such as a sign-in page (D172); a
   dataset whose hierarchy is too large or in which no tile is found in time
   (D157, D159); and a local error that may pass (D162), no file descriptor left,
   a disk that fails, a file that changed while it was read. The next source is

@@ -419,8 +419,8 @@ impl Catalog {
     /// named (D130). No other error is one, though a run may end with it
     /// ([`Error::concerns_run`]): S3 access that is refused or not set up, a
     /// network that does not work, no file descriptor left, a dataset that is
-    /// too large, a reader that panicked (D173). Another source may be read all
-    /// the same (D150, CL-4).
+    /// too large, an answer that is no LAS file at all (D172), a reader that
+    /// panicked (D173). Another source may be read all the same (D150, CL-4).
     pub fn build_readable(
         inputs: &[Location],
         sources: &ByteSources,
