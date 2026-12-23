@@ -381,11 +381,17 @@ fn the_catalog_tells_what_is_wrong_with_the_probe_tile() {
         let points = u32::from_le_bytes(bytes[96..100].try_into().unwrap()) as usize;
         bytes[points..points + 8].copy_from_slice(&(points as u64).to_le_bytes());
     };
+    let cut = |bytes: &mut Vec<u8>| {
+        let points = u32::from_le_bytes(bytes[96..100].try_into().unwrap()) as usize;
+        let table = i64::from_le_bytes(bytes[points..points + 8].try_into().unwrap());
+        bytes.truncate(table as usize);
+    };
     type Damage<'a> = &'a dyn Fn(&mut Vec<u8>);
-    let cases: [(&str, Damage<'_>); 3] = [
+    let cases: [(&str, Damage<'_>); 4] = [
         ("MissingRecords", &records),
         ("GeoKeysTruncated", &extended),
         ("LazSequential", &table),
+        ("LazCutShort", &cut),
     ];
     for (name, damage) in cases {
         let (dir, path) = dataset(json!({}));

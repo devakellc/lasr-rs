@@ -210,6 +210,8 @@ a default that a later step must confirm with evidence; the step is named.
 | D163 | A remote tile that is no LAS or LAZ file at all | The run ends, also with `--allow-missing`: such a tile is, for example, a sign-in page that a server sends with 200 once a session has expired. A tile that begins as LAS (`LASF`) and is damaged is still left out (IO-17). The owner was told that until then it counts as damaged and is left out. To be built in P1-8c. Answers OQ-117 | User, 2026-12-23 |
 | D165 | A remote EPT hierarchy page that is no index page at all | The run ends, also with `--allow-missing`, by the same rule as for tiles (D163): an answer that does not even start like an index page (JSON) ends the run, and a damaged index page is still left out (IO-17, IO-39). The owner was told that a sign-in page may come in place of an index page too, and that every tile listed below that page was then left out. To be built in P1-8c. Answers OQ-118 with option (b) | User, 2026-12-23 |
 | D169 | A request of metadata in flight that nobody waits for any more | It ends by itself, as built (IO-11): healthy servers keep their connections. Whether its connection should be closed after some seconds is looked at again if real servers show that the wait matters. The owner was told that a server which never answers can hold a connection slot for 30 to 80 s. Answers OQ-120 with option (a) | User, 2026-12-23 |
+| D177 | A cancel on Windows while a server hangs (OQ-121) | "Leave it for now." It stays as built and described in 5.2, and is looked at again before a program embeds lasr-rs on Windows. The owner was told that each request to a server that hangs can keep a thread and a connection for up to 30 s, for at most 64 requests, that reads have their error at once and that lasr-rs exits without waiting. Answers OQ-121 with option (a) | User, 2026-12-23 |
+| D178 | A LAZ file that is cut short, for example by a broken download | "Warn." `lasr info` and the start of a run warn that the file seems to be cut short, where what opening it brought shows it, without another request (IO-24). The owner was told that until then `lasr info` says nothing of it, that the error comes only when its points are read, so that nothing is lost silently, and that in most cases the damage can be noticed right away | User, 2026-12-23 |
 
 ## 2. Terms
 
@@ -1444,10 +1446,12 @@ that says the run was cancelled, and the HTTP client closes every
 connection it holds: a request blocked on its connection, for bytes or to
 send them, in a TLS handshake or a proxy's tunnel, ends at once; one that
 resolves a name or opens a TCP connection ends within those timeouts of
-IO-8, 20 s with the defaults, and its result is dropped. On Windows, closing
-a connection does not wake a thread that waits for bytes on it: such a request
+IO-8, 20 s with the defaults, and its result is dropped. On Windows, shutting
+a socket down does not wake a thread that waits for bytes on it: such a request
 ends when the server closes its side, as one does that reads the connection,
-and at the latest at the idle timeout of IO-8, 30 s with the default (OQ-121).
+and at the latest at the idle timeout of IO-8, 30 s with the default (D177).
+Until then each such request, at most as many as the ceiling of IO-6 lets be in
+flight, 64, keeps its thread, its connection and what it received of its body.
 The reads that wait for it have their error at once all the same, and the
 program does not wait for the thread when it ends. Local files are not
 concerned (IO-5). A panic in an attempt, a defect, ends that request
@@ -1707,7 +1711,25 @@ proxy; and URLs with their query string at the trace level of its logs
     reads them;
   - the WKT that is the CRS of the file is longer than 100,000 bytes: it is
     kept as text and not parsed (D75). The warning comes when the extended
-    records are listed, since no other record can hold such a WKT.
+    records are listed, since no other record can hold such a WKT;
+  - a LAZ file with points seems to be cut short (D178): the offset of its
+    chunk table, in the first 8 bytes of the point data, leaves less than the
+    first 8 bytes of the table before the end of the file, or the file ends
+    within those of the offset. The warning says where the table should be and
+    how long the file is, and that reading the points may fail; the file is
+    read as without it. It is given when the file is opened, by a run and by
+    `lasr info`, from what that brought: nothing is read for it. So nothing is
+    said when the length of the file is not known, when the records put the
+    offset beyond the first 64 KiB (IO-33) and the file does not end before it,
+    or when the cut leaves the first 8 bytes of the table: then the warning of
+    IO-29, or the error of the read, comes with the points. No cut makes an
+    offset that is the start of the point data (IO-29), −1, or another before
+    the first chunk, and a file compressed without chunks has no table: they get
+    no such warning. Nor does a COPC file: one that is cut is refused by its
+    reader, and by `lasr info` when the cut takes an extended record. A file
+    that ends before its point data is an error, as below. For a tile of an EPT
+    dataset the warning comes when the tile is opened, among those of the
+    dataset; what a tile that cannot be read does is not changed (D15, D163).
 
   The point data are the bytes from the offset to the point data to the
   extended records or the waveform data, when the header places these
@@ -1915,8 +1937,9 @@ proxy; and URLs with their query string at the trace level of its logs
   compressor, or that lies outside the file; another version; a table that lies
   or that the file cuts), or compressed without chunks, is read as one
   sequential unit, one chunk after the other, with a warning, as LASzip reads
-  it; a file of chunks of variable size without a usable table is an error, as
-  in LASzip, since only the table gives their counts. The LASzip record must
+  it: that of IO-24 alone when the file was found to be cut short; a file of
+  chunks of variable size without a usable table is an error, as in LASzip,
+  since only the table gives their counts. The LASzip record must
   list the items LASzip writes for the point format and the record length
   (`LASzip::setup` and `LASzip::check`), with the arithmetic coder, a
   compressor that fits them, and item versions that both LASzip and `laz`
@@ -2406,7 +2429,7 @@ proxy; and URLs with their query string at the trace level of its logs
     started once it is known, and none is waited for. The reads of later files
     are given up at that moment, also while a file before is still read:
     requests that are queued are never sent, and those in flight end by
-    themselves without a retry, or at once when the run is cancelled, as its
+    themselves without a retry, or as 5.2 says when the run is cancelled, as its
     first error does (EN-43); what they bring is dropped (IO-11). Cancelling the
     run ends the reading at once, and so does a panic of the scheduler: the
     error is then that of the run (EN-43, D130), not one of a file that cannot
@@ -3664,7 +3687,9 @@ Options common to `run` and `plan`:
   does not name the file: a script that needs it reads the names itself. The
   `length` of a record that is cut at the point data (IO-24) is what is read of
   it, not what its header gives. The chunk table of a LAZ file is not read, but
-  when its counts disagree (IO-24), so what is wrong in it is not told.
+  when its counts disagree (IO-24), so what is wrong in it is not told. That a
+  LAZ file seems to be cut short is, on standard error as every warning, with
+  and without `--json`, where opening the file shows it (IO-24, D178).
 
   Without `--json` the same is printed as text, whose layout is not
   specified.
@@ -4230,7 +4255,7 @@ they stay cheap:
 | OQ-117 | A remote tile that arrives whole and is no LAS or LAZ file at all, such as a sign-in page sent with 200 once a session has expired, with `--allow-missing`. IO-17 takes it for a damaged tile. Options: (a) the tile is missing, as built; (b) the run ends, and only a tile that begins as LAS and is damaged is left out. Answered on 2026-12-23 (D163): (b) | Answered |
 | OQ-118 | A remote EPT hierarchy page that is no JSON at all, with `--allow-missing`: the sign-in page of OQ-117 may come in place of a page as well as of a tile, and the page then leaves out every node below it. D163 speaks of tiles. Options: (a) the page is missing, as built (IO-39, D91); (b) the run ends when the page does not begin as a JSON object, and only one that does and makes no sense is left out. Answered on 2026-12-23 (D165): (b) | Answered |
 | OQ-120 | A request of metadata in flight that nobody waits for any more (IO-11), such as the headers of later files after the error of a catalog (IO-45), when the run goes on. Options: (a) it ends by itself, as built: it is not retried, but it holds its place under the limit until its answer is complete or its timeouts end it, 30 s with a server that never answers and 80 s at most before the body with the defaults; a read that comes meanwhile can wait as long when every place is taken, unless the limit rises; (b) its connection is closed: the place is free at once, but the next request opens a new connection, TCP and TLS, also where the answer was about to arrive, the server sees as many aborted requests as were in flight, and the client needs a way to end one request, where today it can only end all (EN-43); (c) its connection is closed when it has not ended after some seconds: that frees the places which a server that hangs holds and costs a healthy one nothing, with one more number to choose. Recommendation: (a), until `lasr info` or P2b-4 shows on a real host that the wait matters, and then (c). Answered on 2026-12-23 (D169): (a); P2b-4 looks at it again on real hosts | Answered |
-| OQ-121 | A cancel on Windows (5.2, EN-43): the shutdown of a socket wakes a thread blocked in a read on it on Linux and macOS, not on Windows, where the read ends when the server closes its side or at the idle timeout (IO-8). A server that hangs or went away therefore keeps a thread and a connection for up to 30 s after a run was cancelled; no reader waits for it, and the end of the program ends it. It matters to a program that goes on after a run, as one that embeds lasr-rs. Found by a test on Windows in the pull request of P1-5g, which held a body; the client has behaved so since P1-5. Options: (a) leave it, bounded by the idle timeout, as built and written in 5.2; (b) wait for bytes a second at a time and look between two waits whether the run was cancelled: no `unsafe`, but Microsoft's documentation calls the state of a socket indeterminate after a receive that timed out, so bytes could be lost; (c) cancel the read with `CancelIoEx`: right and at once, but it needs `unsafe` in `lasr-io`, which QR-15 forbids, and a transport of its own under `ureq`. Recommendation: (a), until something embeds lasr-rs on Windows, and then (c) | Before a program embeds lasr-rs on Windows |
+| OQ-121 | A cancel on Windows (5.2, EN-43): the shutdown of a socket wakes a thread blocked in a read on it on Linux and macOS, not on Windows, where the read ends when the server closes its side or at the idle timeout (IO-8). A server that hangs or went away therefore keeps a thread and a connection for each request in flight, up to 64, with the part of each body received so far, for up to 30 s after a run was cancelled; no reader waits for them, and the end of the program ends them. It matters to a program that goes on after a run, as one that embeds lasr-rs. Found by a test on Windows in the pull request of P1-5g, which held a body; the client has behaved so since P1-5. Options: (a) leave it, bounded by the idle timeout, as built and written in 5.2; (b) wait for bytes a second at a time and look between two waits whether the run was cancelled: no `unsafe`, but Microsoft's documentation calls the state of a socket indeterminate after a receive that timed out, so bytes could be lost; (c) cancel the read with `CancelIoEx`: right and at once, but it needs `unsafe` in `lasr-io`, which QR-15 forbids, and a transport of its own under `ureq`. Recommendation: (a), until something embeds lasr-rs on Windows, and then (c). Answered on 2026-12-23 (D177): (a); looked at again before a program embeds lasr-rs on Windows | Answered |
 
 ## 15. References
 
@@ -5787,7 +5812,7 @@ P1-5g lets the scheduler drop metadata that nobody waits for (2026-12-23):
 - 5.2 says when a cancel ends a request on Windows, where a blocked read is not
   woken by the shutdown of its socket: the text promised "at once" everywhere,
   and the tests did not show it, since their server closes when the client
-  does. OQ-121 asks whether to change it.
+  does. It stays so (D177, the answer of the owner to OQ-121).
 
 P1-5h: what a source learns without a request of its own (2026-12-23):
 
@@ -5800,3 +5825,11 @@ P1-5h: what a source learns without a request of its own (2026-12-23):
   one that says it: cut short, it was given to every later source. What is kept
   of an object of another length is passed over also when it is longer than the
   read takes, where the read failed.
+
+P1-9e: a LAZ file that is cut short (2026-12-23):
+
+- IO-24 has a warning for it (D178), where the reader said nothing before its
+  points were read, and says what does not show a cut. IO-29 does not repeat it,
+  and CL-4 says that `lasr info` tells it.
+- 5.2, IO-45 and OQ-121 say what a cancelled run keeps on Windows, for each
+  request in flight (D177).

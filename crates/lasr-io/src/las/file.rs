@@ -143,6 +143,18 @@ struct Listed {
     warnings: Vec<Warning>,
 }
 
+impl Listed {
+    /// Of a file that was found to be cut short when it was opened, that it is
+    /// read without its chunk table is the same fact, which `told` holds.
+    fn tell_once(&mut self, told: &[Warning]) {
+        let cut = |w: &Warning| matches!(w.kind, WarningKind::LazCutShort { .. });
+        if told.iter().any(cut) {
+            self.warnings
+                .retain(|w| !matches!(w.kind, WarningKind::LazSequential { .. }));
+        }
+    }
+}
+
 /// What the chunk table of a LAZ file gives.
 #[derive(Debug)]
 enum TableState {
@@ -391,13 +403,22 @@ impl LasFile {
         };
         let (point_count, record_length) =
             points(&header, length, &invalid, &mut warnings, &allows)?;
+        if point_count > 0
+            && let Some(laz) = &laz
+            && !crate::copc::has_info(&header, &vlrs)
+            && let Some(cut) = cut_short(points_at, laz, table_offset, length)
+        {
+            warnings.push(cut);
+        }
+        let warnings = warnings.finish(&location);
         let units = OnceLock::new();
         if let (Some(laz), Some(state)) = (&laz, &table)
             && !matches!(state, TableState::Counted(_))
         {
             // It makes no request, so that an error is not the end of a run. A
             // failure is reported when they are asked for.
-            if let Ok(listed) = list(state, laz, &header, point_count, source.as_ref()) {
+            if let Ok(mut listed) = list(state, laz, &header, point_count, source.as_ref()) {
+                listed.tell_once(&warnings);
                 let _ = units.set(listed);
             }
         }
@@ -409,7 +430,7 @@ impl LasFile {
             decodes,
             record_length,
             point_count,
-            warnings: warnings.finish(&location),
+            warnings,
             extended,
             laz,
             table_offset,
@@ -676,13 +697,14 @@ impl LasFile {
             self.table_offset,
             false,
         )?;
-        let listed = list(
+        let mut listed = list(
             &state,
             laz,
             &self.header,
             self.point_count,
             self.source.as_ref(),
         )?;
+        listed.tell_once(&self.warnings);
         Ok(self.units.get_or_init(|| listed))
     }
 
@@ -1021,6 +1043,40 @@ fn laz_record(header: &LasHeader, vlrs: &[Record], location: &Location) -> Resul
             },
         },
     )
+}
+
+/// Whether a LAZ file with points seems to be cut short, from what opening it
+/// brought: the length of the file, and the offset of the chunk table when the
+/// first read held it (IO-24, D178). The table starts with 8 bytes, its version
+/// and the number of its chunks; an offset for which they lie in the file says
+/// nothing, nor does one before the first chunk, which no cut makes: the start
+/// of the point data is that of a compressor that was interrupted, and −1 sends
+/// the reader to the end of the file.
+fn cut_short(
+    points: u64,
+    laz: &Laz,
+    offset: Option<i64>,
+    length: Option<u64>,
+) -> Option<WarningKind> {
+    let length = length?;
+    if laz.chunking() == Chunking::None {
+        return None;
+    }
+    let chunks = points + 8;
+    let table = if length < chunks {
+        None
+    } else {
+        let table = u64::try_from(offset?).ok().filter(|&t| t >= chunks)?;
+        if table.saturating_add(8) <= length {
+            return None;
+        }
+        Some(table)
+    };
+    Some(WarningKind::LazCutShort {
+        points,
+        table,
+        length,
+    })
 }
 
 /// The bytes of the chunk table of a LAZ file read at once, multiplied by 4

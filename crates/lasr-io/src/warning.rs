@@ -225,6 +225,20 @@ pub enum WarningKind {
         /// `credential_source` and `source_profile`.
         settings: Vec<&'static str>,
     },
+    /// A LAZ file that seems to be cut short, as by a download that was broken
+    /// off: its chunk table, or the offset of it, lies at the end of the file or
+    /// beyond. It is seen when the file is opened, and stands for
+    /// [`LazSequential`](Self::LazSequential) once its units are listed (IO-24,
+    /// D178).
+    LazCutShort {
+        /// Where the point data start.
+        points: u64,
+        /// Where the chunk table should start; `None` when the file ends
+        /// before the 8 bytes that say so.
+        table: Option<u64>,
+        /// The length of the file.
+        length: u64,
+    },
     /// A LAZ file whose points are read as one sequential unit, one chunk
     /// after the other, as LASzip reads it: its chunk table cannot be used,
     /// or it was compressed without chunks (IO-29).
@@ -518,6 +532,7 @@ impl WarningKind {
             Self::IndexNotUsed { .. } => "IndexNotUsed",
             Self::WktNotParsed { .. } => "WktNotParsed",
             Self::S3SettingsPassedOver { .. } => "S3SettingsPassedOver",
+            Self::LazCutShort { .. } => "LazCutShort",
             Self::LazSequential { .. } => "LazSequential",
             Self::ChunksBeyondCount { .. } => "ChunksBeyondCount",
             Self::PointDataUncounted { .. } => "PointDataUncounted",
@@ -851,6 +866,25 @@ impl fmt::Display for Warning {
                  settings {}, which are passed over",
                 settings.join(", ")
             ),
+            WarningKind::LazCutShort {
+                points,
+                table,
+                length,
+            } => {
+                write!(f, "it seems to be cut short, as by a broken download: ")?;
+                match table {
+                    Some(table) => write!(f, "its chunk table should be at byte {table}")?,
+                    None => write!(
+                        f,
+                        "its point data start at byte {points} with the 8 bytes that say where \
+                         its chunk table is"
+                    )?,
+                }
+                write!(
+                    f,
+                    ", and the file has {length} bytes; reading its points may fail"
+                )
+            }
             WarningKind::LazSequential { reason } => write!(
                 f,
                 "{reason}; its points are read as one sequential unit, one chunk after the other"

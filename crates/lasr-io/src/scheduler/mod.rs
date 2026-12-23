@@ -72,9 +72,10 @@
 //! Cancelling (EN-43, EN-45). No job starts or is retried any more; every
 //! batch that waits is told at once, and gives [`Error::Cancelled`] for each
 //! read it has not given; the client is shut down, which ends at once every
-//! request blocked on its connection and leaves those that resolve a name
-//! or open a TCP connection to their timeouts (IO-8), their results
-//! dropped.
+//! request blocked on its connection, but on Windows one that waits for bytes
+//! ends when the server closes or at its read timeout (D177), and leaves those
+//! that resolve a name or open a TCP connection to their timeouts (IO-8),
+//! their results dropped.
 //!
 //! Panics (EN-43, D130). One in an attempt ends its request
 //! ([`Shared::attempt_caught`]). One in what the scheduler does with its
