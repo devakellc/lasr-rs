@@ -61,6 +61,7 @@ L_SHAPE, L_SHAPE_NEGATIVE = (
 MODE = ["V26"]
 MOMENT = ["V44"]
 CHUNKED = ["V1", "V8", "V21"]
+WINDOWS = ["V21", "V161", "V162"]
 
 # case: (output file, inputs, {band: identifiers, [] when no cell may differ},
 # rule). Bands are those of the file, in order.
@@ -109,21 +110,29 @@ CASES = {
         "window_whole.tif", WINDOW, {"z_mean": []}, ("window", 12.0)),
     "rasterize_window_chunks": (
         "window_chunks.tif", WINDOW, {"z_mean": ["V161"]}, ("window", 12.0)),
-    # Tiles around an empty corner, by file: only the cells that a chunk writes
-    # (DM-30), and the same in one chunk.
+    # Tiles around an empty corner, by file, by grid and in one chunk: the same
+    # raster, whatever the chunks (DM-32, D142).
     "rasterize_l_shape": (
-        "l_shape.tif", L_SHAPE, {"z_mean": ["V21"]}, ("files", 5.0)),
+        "l_shape.tif", L_SHAPE, {"z_mean": ["V21"]}, "grid"),
+    "rasterize_l_shape_negative": (
+        "l_shape_negative.tif", L_SHAPE_NEGATIVE, {"z_mean": ["V8", "V21"]}, "grid"),
     "rasterize_l_shape_window": (
-        "l_shape_window.tif", L_SHAPE, {"z_mean": ["V21", "V161"]}, ("files", 15.0)),
+        "l_shape_window.tif", L_SHAPE, {"z_mean": WINDOWS}, ("window", 15.0)),
+    "rasterize_l_shape_window_chunks": (
+        "l_shape_window_chunks.tif", L_SHAPE, {"z_mean": WINDOWS}, ("window", 15.0)),
     "rasterize_l_shape_window_whole": (
         "l_shape_window_whole.tif", L_SHAPE, {"z_mean": []}, ("window", 15.0)),
-    "rasterize_l_shape_negative": (
-        "l_shape_negative.tif", L_SHAPE_NEGATIVE, {"z_mean": ["V8", "V21"]},
-        ("files", 5.0)),
     "rasterize_l_shape_negative_window": (
-        "l_shape_negative_window.tif", L_SHAPE_NEGATIVE,
-        {"z_mean": ["V21", "V161"]},
-        ("files", 15.0)),
+        "l_shape_negative_window.tif", L_SHAPE_NEGATIVE, {"z_mean": WINDOWS},
+        ("window", 15.0)),
+    "rasterize_l_shape_negative_window_whole": (
+        "l_shape_negative_window_whole.tif", L_SHAPE_NEGATIVE, {"z_mean": []},
+        ("window", 15.0)),
+    # Rectangles, each writing the cells of its own region (DM-30).
+    "rasterize_l_shape_window_queries": (
+        "l_shape_window_queries.tif", L_SHAPE, {"z_mean": []},
+        ("rectangles", 15.0, [(1011.0, 2023.0, 1014.0, 2031.0),
+                              (1026.0, 2004.0, 1034.0, 2012.0)])),
     # Circles: one that crosses the box of the file (V16 until lasR v0.23),
     # one whose disc holds that box.
     "rasterize_circle_edge": (
@@ -308,16 +317,16 @@ def expected_grid(gt, shape, bands: list, pts: dict, circle=None) -> list:
 
 
 def expected_window(gt, shape, bands: list, pts: dict, window: float) -> list:
-    """FX-15: each point in every cell that the square around it meets,
-    truncated towards zero as lasR does, clipped to the grid."""
+    """FX-15: each point in every cell that the square around it meets, clipped
+    to the grid."""
     h, w = shape
     x0, r, y1 = gt[0], gt[1], gt[3]
     half = (window - r) / 2
     x, y = pts["x"], pts["y"]
-    c0 = np.maximum(np.trunc((x - half - x0) / r).astype(np.int64), 0)
-    c1 = np.minimum(np.trunc((x + half - x0) / r).astype(np.int64), w - 1)
-    r0 = np.maximum(np.trunc((y1 - y - half) / r).astype(np.int64), 0)
-    r1 = np.minimum(np.trunc((y1 - y + half) / r).astype(np.int64), h - 1)
+    c0 = np.maximum(np.floor((x - half - x0) / r).astype(np.int64), 0)
+    c1 = np.minimum(np.floor((x + half - x0) / r).astype(np.int64), w - 1)
+    r0 = np.maximum(np.floor((y1 - y - half) / r).astype(np.int64), 0)
+    r1 = np.minimum(np.floor((y1 - y + half) / r).astype(np.int64), h - 1)
     cells, index = [], []
     for dc in range(int((c1 - c0).max()) + 1):
         for dr in range(int((r1 - r0).max()) + 1):
@@ -329,9 +338,9 @@ def expected_window(gt, shape, bands: list, pts: dict, window: float) -> list:
     return [compute(b, cell, sub, w * h).reshape(h, w) for b in bands]
 
 
-def written_by_files(gt, shape, boxes: list) -> np.ndarray:
-    """DM-30: the cells that by-file chunks write, those of the aligned box of
-    each file and those of its closed box (DM-29)."""
+def written_by_boxes(gt, shape, boxes: list) -> np.ndarray:
+    """DM-30: the cells that the chunks of rectangles write, those of the
+    aligned box of each and those of its closed box (DM-29)."""
     h, w = shape
     x0, r, y1 = gt[0], gt[1], gt[3]
     out = np.zeros(shape, bool)
@@ -395,12 +404,14 @@ def case_cells(case_id: str, spec, runs: Path, scratch: Path) -> list:
         circle = rule if kind == "circle" else None
         if circle and holds_clipped_box(circle, catalog_box(inputs)):
             circle = None  # the clipped box, a rectangle: no mask (DM-19)
-        if kind == "files":
-            r = gt[1]
-            mine = (expected_window(gt, shape, list(bands), pts, rule[1])
-                    if rule[1] > r else expected_grid(gt, shape, list(bands), pts))
-            written = written_by_files(gt, shape, [catalog_box([p]) for p in inputs])
-            mine = [np.where(written, m, np.float32(-9999)) for m in mine]
+        if kind == "rectangles":
+            # The buffer that holds every point of the cells written is read.
+            box = catalog_box(inputs)
+            rects = [(max(q[0], box[0]), max(q[1], box[1]),
+                      min(q[2], box[2]), min(q[3], box[3])) for q in rule[2]]
+            written = written_by_boxes(gt, shape, rects)
+            mine = [np.where(written, m, np.float32(-9999)) for m in
+                    expected_window(gt, shape, list(bands), pts, rule[1])]
         elif kind == "window":
             mine = expected_window(gt, shape, list(bands), pts, rule[1])
         else:

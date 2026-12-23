@@ -2895,7 +2895,7 @@
       "file": "tests/corpus/rasterize_l_shape_negative_window.json",
       "handwritten": false,
       "description": "rasterize z_mean at 5 m with a window of 15 m on three tiles around an empty corner, by file at negative coordinates.",
-      "covers": "cells that only the window of a point reaches (FX-15, DM-30, OQ-95)",
+      "covers": "cells that only the window of a point reaches (FX-15, DM-30, D142)",
       "shows": "",
       "golden": true,
       "golden_stdout": false,
@@ -2906,9 +2906,10 @@
         {
           "ids": [
             "V21",
-            "V161"
+            "V161",
+            "V162"
           ],
-          "touches": "cells on the edges of the boxes",
+          "touches": "cells on the edges of the boxes, and those that only a window reaches, which lasR leaves empty",
           "fields": [
             "l_shape_negative_window.tif#band:z_mean"
           ]
@@ -2916,11 +2917,25 @@
       ]
     },
     {
+      "id": "rasterize_l_shape_negative_window_whole",
+      "file": "tests/corpus/rasterize_l_shape_negative_window_whole.json",
+      "handwritten": false,
+      "description": "rasterize z_mean at 5 m with a window of 15 m on three tiles around an empty corner at negative coordinates, in one chunk: the raster that rasterize_l_shape_negative_window makes by file in lasr-rs (D142).",
+      "covers": "window (FX-15), a raster in one chunk and in several (VF-4, D142)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
       "id": "rasterize_l_shape_window",
       "file": "tests/corpus/rasterize_l_shape_window.json",
       "handwritten": false,
       "description": "rasterize z_mean at 5 m with a window of 15 m on three tiles around an empty corner, by file.",
-      "covers": "cells that only the window of a point reaches (FX-15, DM-30, OQ-95)",
+      "covers": "cells that only the window of a point reaches (FX-15, DM-30, D142)",
       "shows": "",
       "golden": true,
       "golden_stdout": false,
@@ -2931,9 +2946,10 @@
         {
           "ids": [
             "V21",
-            "V161"
+            "V161",
+            "V162"
           ],
-          "touches": "cells on the edges of the boxes",
+          "touches": "cells on the edges of the boxes, and those that only a window reaches, which lasR leaves empty",
           "fields": [
             "l_shape_window.tif#band:z_mean"
           ]
@@ -2941,11 +2957,51 @@
       ]
     },
     {
+      "id": "rasterize_l_shape_window_chunks",
+      "file": "tests/corpus/rasterize_l_shape_window_chunks.json",
+      "handwritten": false,
+      "description": "rasterize z_mean at 5 m with a window of 15 m on three tiles around an empty corner, cut into 10 m chunks, two squares of which meet no file.",
+      "covers": "cells that only the window of a point reaches, by grid (FX-15, DM-30, D142)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V21",
+            "V161",
+            "V162"
+          ],
+          "touches": "cells near the edges between chunks, and two that only a window reaches, which lasR leaves empty",
+          "fields": [
+            "l_shape_window_chunks.tif#band:z_mean"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rasterize_l_shape_window_queries",
+      "file": "tests/corpus/rasterize_l_shape_window_queries.json",
+      "handwritten": false,
+      "description": "rasterize z_mean at 5 m with a window of 15 m on two rectangles inside two of the three tiles around an empty corner, with a buffer that holds the window.",
+      "covers": "queries write the cells of their own region only (DM-30, D142), points of the buffer beyond the grid of the raster (FX-15)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
       "id": "rasterize_l_shape_window_whole",
       "file": "tests/corpus/rasterize_l_shape_window_whole.json",
       "handwritten": false,
-      "description": "rasterize z_mean at 5 m with a window of 15 m on three tiles around an empty corner, in one chunk: the raster of rasterize_l_shape_window and the cells that only a window reaches.",
-      "covers": "window (FX-15), a raster in one chunk and in several (VF-4, OQ-95)",
+      "description": "rasterize z_mean at 5 m with a window of 15 m on three tiles around an empty corner, in one chunk: in lasr-rs, the raster that rasterize_l_shape_window makes by file and rasterize_l_shape_window_chunks by grid (D142).",
+      "covers": "window (FX-15), a raster in one chunk and in several (VF-4, D142)",
       "shows": "",
       "golden": true,
       "golden_stdout": false,
@@ -4897,6 +4953,38 @@
             "/0/summary/nsingle",
             "/0/summary/nwithheld",
             "/0/summary/nsynthetic",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density",
+            "/0/summary/metrics/count"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "summarise_strays_chunks",
+      "file": "tests/corpus/summarise_strays_chunks.json",
+      "handwritten": false,
+      "description": "summarise on two files far apart, one with points outside its header box, cut into 10 m chunks.",
+      "covers": "points outside the box of their file, by grid, with and without an owner (DM-18, DM-21, DM-24)",
+      "shows": "32 points in chunks of 16 and 16: the four outside the header box are dropped (V28)",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V28"
+          ],
+          "touches": "16 and 16 points for 18 and 16, the two beyond the outer edges being owned",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
             "/0/summary/npoints_per_return",
             "/0/summary/npoints_per_class",
             "/0/summary/z_histogram",

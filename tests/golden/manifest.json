@@ -320,6 +320,14 @@
       "size": 1319,
       "sha256": "0f12b50b69b8f20ae573066cd906d01b54a6d562ec0f3643490af45353b011e0"
     },
+    "@TESTDATA@/synthetic/edges/strays/far.las": {
+      "size": 675,
+      "sha256": "64d5ff18db7015038964717cd709e49ec781e373e32b68d7f98415f4d6602983"
+    },
+    "@TESTDATA@/synthetic/edges/strays/near.las": {
+      "size": 787,
+      "sha256": "e76ef25b5969266c449bd054f9ed10019ad930a20983a52470089fd37b9551f6"
+    },
     "@TESTDATA@/synthetic/edges/tiles.vpc": {
       "size": 1579,
       "sha256": "1843da3ba63a235e4ec7d54efc90d61af626fc1641f11b06f75e494a6b020fa6"
@@ -15213,9 +15221,10 @@
         {
           "ids": [
             "V21",
-            "V161"
+            "V161",
+            "V162"
           ],
-          "touches": "cells on the edges of the boxes",
+          "touches": "cells on the edges of the boxes, and those that only a window reaches, which lasR leaves empty",
           "fields": [
             "l_shape_negative_window.tif#band:z_mean"
           ],
@@ -15242,16 +15251,40 @@
                 4
               ],
               [
+                4,
+                5
+              ],
+              [
+                4,
+                6
+              ],
+              [
+                4,
+                7
+              ],
+              [
                 5,
                 4
+              ],
+              [
+                5,
+                5
               ],
               [
                 6,
                 4
               ],
               [
+                6,
+                5
+              ],
+              [
                 7,
                 4
+              ],
+              [
+                7,
+                5
               ]
             ]
           }
@@ -15265,6 +15298,18 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "rasterize_l_shape_negative_window_whole": {
+      "description": "rasterize z_mean at 5 m with a window of 15 m on three tiles around an empty corner at negative coordinates, in one chunk: the raster that rasterize_l_shape_negative_window makes by file in lasr-rs (D142).",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "l_shape_negative_window_whole.tif.json",
+        "l_shape_negative_window_whole.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "rasterize_l_shape_window": {
       "description": "rasterize z_mean at 5 m with a window of 15 m on three tiles around an empty corner, by file.",
       "handwritten": false,
@@ -15272,9 +15317,10 @@
         {
           "ids": [
             "V21",
-            "V161"
+            "V161",
+            "V162"
           ],
-          "touches": "cells on the edges of the boxes",
+          "touches": "cells on the edges of the boxes, and those that only a window reaches, which lasR leaves empty",
           "fields": [
             "l_shape_window.tif#band:z_mean"
           ],
@@ -15311,6 +15357,26 @@
               [
                 4,
                 3
+              ],
+              [
+                5,
+                0
+              ],
+              [
+                5,
+                1
+              ],
+              [
+                5,
+                3
+              ],
+              [
+                6,
+                3
+              ],
+              [
+                7,
+                3
               ]
             ]
           }
@@ -15324,8 +15390,136 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "rasterize_l_shape_window_chunks": {
+      "description": "rasterize z_mean at 5 m with a window of 15 m on three tiles around an empty corner, cut into 10 m chunks, two squares of which meet no file.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V21",
+            "V161",
+            "V162"
+          ],
+          "touches": "cells near the edges between chunks, and two that only a window reaches, which lasR leaves empty",
+          "fields": [
+            "l_shape_window_chunks.tif#band:z_mean"
+          ],
+          "cells": {
+            "l_shape_window_chunks.tif#band:z_mean": [
+              [
+                1,
+                0
+              ],
+              [
+                1,
+                1
+              ],
+              [
+                1,
+                2
+              ],
+              [
+                1,
+                3
+              ],
+              [
+                1,
+                4
+              ],
+              [
+                1,
+                5
+              ],
+              [
+                1,
+                6
+              ],
+              [
+                1,
+                7
+              ],
+              [
+                3,
+                0
+              ],
+              [
+                3,
+                1
+              ],
+              [
+                3,
+                2
+              ],
+              [
+                3,
+                3
+              ],
+              [
+                3,
+                4
+              ],
+              [
+                3,
+                5
+              ],
+              [
+                3,
+                6
+              ],
+              [
+                3,
+                7
+              ],
+              [
+                5,
+                4
+              ],
+              [
+                5,
+                5
+              ],
+              [
+                5,
+                6
+              ],
+              [
+                5,
+                7
+              ],
+              [
+                6,
+                3
+              ],
+              [
+                7,
+                3
+              ]
+            ]
+          }
+        }
+      ],
+      "files": [
+        "result.json",
+        "l_shape_window_chunks.tif.json",
+        "l_shape_window_chunks.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "rasterize_l_shape_window_queries": {
+      "description": "rasterize z_mean at 5 m with a window of 15 m on two rectangles inside two of the three tiles around an empty corner, with a buffer that holds the window.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "l_shape_window_queries.tif.json",
+        "l_shape_window_queries.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "rasterize_l_shape_window_whole": {
-      "description": "rasterize z_mean at 5 m with a window of 15 m on three tiles around an empty corner, in one chunk: the raster of rasterize_l_shape_window and the cells that only a window reaches.",
+      "description": "rasterize z_mean at 5 m with a window of 15 m on three tiles around an empty corner, in one chunk: in lasr-rs, the raster that rasterize_l_shape_window makes by file and rasterize_l_shape_window_chunks by grid (D142).",
       "handwritten": false,
       "deviations": [],
       "files": [
@@ -17467,6 +17661,34 @@
             "/0/summary/nsingle",
             "/0/summary/nwithheld",
             "/0/summary/nsynthetic",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density",
+            "/0/summary/metrics/count"
+          ]
+        }
+      ],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "summarise_strays_chunks": {
+      "description": "summarise on two files far apart, one with points outside its header box, cut into 10 m chunks.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V28"
+          ],
+          "touches": "16 and 16 points for 18 and 16, the two beyond the outer edges being owned",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
             "/0/summary/npoints_per_return",
             "/0/summary/npoints_per_class",
             "/0/summary/z_histogram",
