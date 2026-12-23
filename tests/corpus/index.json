@@ -2458,6 +2458,20 @@
       "deviations": []
     },
     {
+      "id": "processing_ncores_zero",
+      "file": "tests/corpus/processing_ncores_zero.json",
+      "handwritten": false,
+      "description": "ncores = 0, which OpenMP, and so lasR, takes for every thread there is.",
+      "covers": "ncores of 0 (EN-6)",
+      "shows": "the result of any other number of threads",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
       "id": "processing_nested",
       "file": "tests/corpus/processing_nested.json",
       "handwritten": false,
@@ -4601,6 +4615,20 @@
       ]
     },
     {
+      "id": "summarise_twice",
+      "file": "tests/corpus/summarise_twice.json",
+      "handwritten": false,
+      "description": "One summarise() object used twice, before and after delete_points: lasR writes both stages with one uid, and runs both.",
+      "covers": "two stages with one uid (EN-2, D111), one element per stage (EN-9)",
+      "shows": "30 points, then the 12 left",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
       "id": "write_las_buffer_only_chunk",
       "file": "tests/corpus/write_las_buffer_only_chunk.json",
       "handwritten": false,
@@ -4863,6 +4891,56 @@
             "example_first.laz#header:global_encoding",
             "example_first.laz#header:number_of_vlrs",
             "example_first.laz#header:offset_to_point_data"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "write_las_gps_adjusted_first",
+      "file": "tests/corpus/write_las_gps_adjusted_first.json",
+      "handwritten": false,
+      "description": "write_las of gps/adjusted.las and gps/week.las to one file: the GPS times of the one are of the week, those of the other adjusted standard GPS time.",
+      "covers": "a merged file of sources whose GPS times are of two encodings (IO-27, D137)",
+      "shows": "lasR writes the 16 points without a word, with bit 0 of the global encoding set, as the first file has it, over the same 16 times (V97)",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V97"
+          ],
+          "touches": "lasR writes the file, lasr-rs refuses it before reading, since it keeps gpstime",
+          "fields": [
+            "result.json",
+            "write_las_gps_adjusted_first.las"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "write_las_gps_week_first",
+      "file": "tests/corpus/write_las_gps_week_first.json",
+      "handwritten": false,
+      "description": "write_las of gps/week.las and gps/adjusted.las to one file: the GPS times of the one are of the week, those of the other adjusted standard GPS time.",
+      "covers": "a merged file of sources whose GPS times are of two encodings (IO-27, D137)",
+      "shows": "lasR writes the 16 points without a word, with bit 0 of the global encoding unset, as the first file has it, over the 8 week times and the 8 adjusted times of 3.0e8 and more; lasinfo then warns that the range violates GPS week time (V97)",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V97"
+          ],
+          "touches": "lasR writes the file, lasr-rs refuses it before reading, since it keeps gpstime",
+          "fields": [
+            "result.json",
+            "write_las_gps_week_first.las"
           ]
         }
       ]

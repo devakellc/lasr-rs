@@ -120,7 +120,7 @@ fn a_region_loses_no_point() {
             let read = read(&ept, &sources, &query).unwrap();
             fewer += usize::from(read.len() < whole.len().max(4));
             for (node, _) in &read {
-                let c = node.key.cube(cube);
+                let c = node.key().cube(cube);
                 assert!(c[0] <= region.xmax() + 0.0101 && c[3] >= region.xmin() - 0.0101);
                 assert!(c[1] <= region.ymax() + 0.0101 && c[4] >= region.ymin() - 0.0101);
             }
@@ -273,11 +273,11 @@ fn a_region_loses_no_point_in_other_scales() {
                         for (node, x) in &whole {
                             let held = x.iter().filter(|&&x| x >= xmin && x <= xmax).count();
                             assert!(
-                                held == 0 || nodes.iter().any(|n| n.key == node.key),
+                                held == 0 || nodes.iter().any(|n| n.key() == node.key()),
                                 "{relative} into {to:?}: {held} points of {} in {xmin}..{xmax}",
-                                node.key
+                                node.key()
                             );
-                            let cube = node.key.cube(ept.info().cube());
+                            let cube = node.key().cube(ept.info().cube());
                             let away = cube[0] > xmax || cube[3] < xmin;
                             on_the_wrong_side += usize::from(away) * held;
                         }
@@ -334,7 +334,7 @@ fn nodes_come_in_the_order_of_their_keys() {
             "2-2-0-1", "2-2-1-0"
         ]
     );
-    let counts: Vec<u64> = nodes.iter().map(|n| n.points).collect();
+    let counts: Vec<u64> = nodes.iter().map(|n| n.points()).collect();
     assert_eq!(counts, [31, 71, 53, 639, 7, 847, 53, 706, 47, 548]);
     assert!(key("2-0-0-0") < key("10-0-0-0"));
 }
@@ -398,7 +398,7 @@ fn tiles_of_other_scales_keep_their_coordinates() {
         for (node, cloud) in &read {
             assert_eq!(cloud.schema(), ept.schema());
             let own = whole(&file(
-                copy.path().join(format!("ept-data/{}.laz", node.key)),
+                copy.path().join(format!("ept-data/{}.laz", node.key())),
             ));
             let (own_places, found) = (
                 places(std::slice::from_ref(&own)),
@@ -409,7 +409,7 @@ fn tiles_of_other_scales_keep_their_coordinates() {
                 assert_eq!(a[1], b[1]);
             }
             assert_eq!(own_places.len(), found.len());
-            seen += usize::from(tiles.contains(&node.key.to_string().as_str()));
+            seen += usize::from(tiles.contains(&node.key().to_string().as_str()));
         }
         assert_eq!(seen, tiles.len());
         // The stored integers mean other places now, away from the cubes.
@@ -670,7 +670,7 @@ fn the_probe_tile_is_the_lowest_that_can_be_opened() {
         let copy = Copy::made("probe", pages, tiles);
         let ept = open(&copy.location());
         let (node, file) = ept.probe();
-        assert_eq!(node.key, key(expected));
+        assert_eq!(node.key(), key(expected));
         let (_, bytes) = tiles.iter().find(|(k, _)| k == expected).unwrap();
         let scale = f64::from_le_bytes(bytes[131..139].try_into().unwrap());
         assert_eq!(ept.schema().coordinates()[0].scale(), scale);
@@ -748,13 +748,13 @@ fn bytes_are_estimated_from_the_tiles_opened() {
     };
     // Only the root tile was opened.
     let (root, deep) = (nodes[0], nodes[3]);
-    assert_eq!(ept.estimated_bytes(&root), size(root.key));
-    let by_root = (size(root.key) * deep.points).div_ceil(root.points);
+    assert_eq!(ept.estimated_bytes(&root), size(root.key()));
+    let by_root = (size(root.key()) * deep.points()).div_ceil(root.points());
     assert_eq!(ept.estimated_bytes(&deep), by_root);
     for tile in ept.tiles(&sources, &nodes[3..4]).unwrap() {
         tile.unwrap().open().unwrap().unwrap();
     }
-    assert_eq!(ept.estimated_bytes(&deep), size(deep.key));
+    assert_eq!(ept.estimated_bytes(&deep), size(deep.key()));
 }
 
 /// One coordinator, and threads that open and read what it fetched (EN-19).
@@ -810,7 +810,7 @@ fn an_empty_tile_is_no_probe_tile() {
         &[("0-0-0-0", bytes(empty)), ("1-0-0-0", bytes(full))],
     );
     let ept = open(&copy.location());
-    assert_eq!(ept.probe().0.key, key("1-0-0-0"));
+    assert_eq!(ept.probe().0.key(), key("1-0-0-0"));
     let expected = whole(&file(golden::path(full)));
     assert_eq!(rows(&read_all(&ept)), rows([&expected]));
 }

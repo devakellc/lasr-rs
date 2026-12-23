@@ -1,0 +1,380 @@
+//! The body of the fuzz target of pipeline JSON (QR-8, EN-4 to EN-8, EN-50):
+//! a document read from arbitrary bytes, and what a caller does with it.
+//!
+//! The property is that nothing panics, hangs or allocates out of
+//! proportion to the input, and that what the reader gives holds together: a
+//! pipeline has one reader, before the stages that need points, and every
+//! stage an identifier; a refusal and a warning are one short line;
+//! and what is read of a stage is what `serde_json` reads there with a tree
+//! of the whole text, which the reader does without: every value of the
+//! options, the catalog and the stages, but for the queries of a reader
+//! beyond the eighth. What a refusal or a warning is about is not checked.
+//!
+//! Each call has a budget of memory in proportion to the input
+//! (`budget.rs`), which the meter that the caller gives counts.
+//!
+//! This file is the body of the target `pipeline_read` of the fuzz package,
+//! and it is compiled into the tests of `lasr-engine` on stable as well
+//! (`crates/lasr-engine/tests/pipeline/hostile.rs`). It uses nothing but the
+//! public interface of `lasr-engine`, `budget.rs`, and `serde_json`.
+
+use std::collections::HashSet;
+use std::fmt::{Display, Write as _};
+
+use lasr_engine::pipeline::{self, Document, Operation, Options, Query, Stage, StopCondition};
+use lasr_io::Location;
+use serde_json::Value;
+
+use super::budget::{Budget, Meter};
+
+/// Of reading a document. `fuzz/seeds.py` keeps the inputs that cost the most
+/// (docs/spec.md, appendix C).
+const READ: Budget = Budget::new(32);
+
+/// Of printing what was read, an error or the warnings, which are bounded.
+const PRINT: Budget = Budget::new(4).with_fixed(16 << 10);
+
+/// The documents of the corpus that are refused (`tests/corpus`), for the
+/// tests that go through it.
+pub const REFUSED: &[&str] = &[
+    "filter_text_after_number",
+    "processing_independent_files_query",
+    "reader_flag_on_stage",
+    "reader_head_on_stage",
+    "summarise_metrics_name_tail",
+];
+
+/// The most warnings a document gives, whatever it holds.
+const WARNINGS: usize = 5;
+
+/// The most characters of a message, those of its escapes included (EN-8).
+pub const MESSAGE: usize = 400;
+
+/// Reads `data` as the document of a pipeline, and does what a caller does
+/// with it. Returns whether it was read.
+pub fn read(data: &[u8], meter: Meter) -> bool {
+    let read = READ.run(meter, "reading a pipeline", data.len(), || {
+        pipeline::read(data)
+    });
+    match read {
+        Ok(document) => {
+            walk(&document, data.len(), meter);
+            compare(&document, data);
+            true
+        }
+        Err(error) => {
+            PRINT.run(meter, "printing the error", 0, || check_message(&error));
+            false
+        }
+    }
+}
+
+/// Whether a character acts on a terminal: it ends a line, or changes the
+/// direction of the text.
+fn acts(c: char) -> bool {
+    let bidi =
+        matches!(c, '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    bidi || c.is_control() || c == '\u{61c}'
+}
+
+/// A message is one line of [`MESSAGE`] characters at most, whatever the input.
+fn check_message(message: &dyn Display) {
+    let text = message.to_string();
+    assert!(
+        !text.is_empty() && text.chars().count() <= MESSAGE && !text.contains(acts),
+        "a message that quotes the input: {text:?}"
+    );
+}
+
+/// Takes what is printed and keeps nothing.
+struct Discard;
+
+impl std::fmt::Write for Discard {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        std::hint::black_box(s);
+        Ok(())
+    }
+}
+
+/// What holds of every pipeline.
+fn walk(document: &Document, size: usize, meter: Meter) {
+    PRINT.run(meter, "printing", size, || {
+        let _ = write!(Discard, "{document:?}");
+    });
+    let warnings = &document.warnings;
+    assert!(warnings.len() <= WARNINGS, "{} warnings", warnings.len());
+    warnings.iter().for_each(|w| check_message(w));
+
+    let pipeline = &document.pipeline;
+    let mut has_reader = false;
+    for stage in pipeline.stages() {
+        let is_reader = matches!(stage.operation(), Operation::Reader(_));
+        assert!(!(is_reader && has_reader), "two readers");
+        has_reader |= is_reader;
+        assert!(has_reader || !stage.operation().needs_points());
+        assert!(stage.uid().is_some(), "no uid");
+        assert!(stage.filter().texts().iter().all(|text| !text.is_empty()));
+    }
+    assert!(has_reader, "no reader");
+    let catalog = pipeline.catalog();
+    assert!(!catalog.files.is_empty());
+    assert!(catalog.buffer >= 0.0 && catalog.chunk >= 0.0);
+    assert!(!catalog.independent_files || (catalog.buffer == 0.0 && catalog.chunk == 0.0));
+}
+
+/// What was read, against the tree that `serde_json` makes. It reads less than
+/// the reader accepts: values nested deeper than 128, and texts whose values
+/// that are not asked for are out of range.
+fn compare(document: &Document, data: &[u8]) {
+    let text = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data);
+    let Ok(tree) = serde_json::from_slice::<Value>(text) else {
+        return;
+    };
+    let elements = tree["pipeline"].as_array().expect("an array of stages");
+    let processing = &tree["processing"];
+    let has_catalog = elements[0]["algoname"] == "build_catalog";
+    let (declared, stages) = elements.split_at(usize::from(has_catalog));
+    let declared = declared.first().unwrap_or(processing);
+
+    let pipeline = &document.pipeline;
+    let catalog = pipeline.catalog();
+    let files = list(&declared["files"]).into_iter();
+    let files = files.map(|f| Location::parse(f.as_str().expect("a file")).expect("a location"));
+    assert!(catalog.files.iter().cloned().eq(files), "the files");
+    let noprocess = declared["noprocess"].as_array().filter(|_| has_catalog);
+    let noprocess = noprocess.map(|n| n.iter().map(|b| b.as_bool().expect("a boolean")).collect());
+    assert_eq!(catalog.noprocess, noprocess);
+    check_options(pipeline.options(), processing);
+    assert_eq!(catalog.buffer, declared["buffer"].as_f64().unwrap_or(0.0));
+    let chunk = declared["chunk"].as_f64().filter(|_| has_catalog);
+    assert_eq!(catalog.chunk, chunk.unwrap_or(0.0));
+    let independent = processing["independent_files"]
+        .as_bool()
+        .or(declared["independent_files"].as_bool());
+    assert_eq!(catalog.independent_files, independent.unwrap_or(false));
+
+    assert_eq!(
+        pipeline.stages().len(),
+        stages.len(),
+        "the number of stages"
+    );
+    let given: HashSet<&str> = stages.iter().filter_map(|s| s["uid"].as_str()).collect();
+    let first = elements.len() - stages.len() + 1;
+    for (i, (stage, element)) in pipeline.stages().iter().zip(stages).enumerate() {
+        check(stage, element);
+        if element["uid"].is_null() {
+            let uid = stage.uid().expect("a uid");
+            let place = uid.trim_end_matches('_').strip_prefix("stage-");
+            assert_eq!(place, Some((first + i).to_string().as_str()), "{uid}");
+            assert!(!given.contains(uid), "{uid} was given to a stage");
+        }
+    }
+}
+
+/// The options, against the `processing` they were read from.
+fn check_options(options: &Options, processing: &Value) {
+    let ncores = list(&processing["ncores"]);
+    let core = |at: usize| {
+        ncores
+            .get(at)
+            .map_or(1.0, |n| n.as_f64().expect("a number"))
+    };
+    let expected = match processing["strategy"].as_str() {
+        Some("sequential") => 1.0,
+        Some("nested") => core(0) * core(1).max(1.0),
+        _ => core(0),
+    };
+    let found = options.ncores.map_or(0, |n| n.get());
+    // The product of two large numbers is cut.
+    assert_eq!(found as f64, expected.min(usize::MAX as f64), "ncores");
+    let boolean = |key: &str, default| processing[key].as_bool().unwrap_or(default);
+    assert_eq!(options.progress, boolean("progress", true));
+    assert_eq!(options.verbose, boolean("verbose", false));
+    for (key, found) in [
+        ("progress_file", &options.progress_file),
+        ("log_file", &options.log_file),
+        ("profile_file", &options.profile_file),
+    ] {
+        let expected = processing[key].as_str().filter(|name| !name.is_empty());
+        let found = found.as_ref().map(|f| f.to_str().expect("UTF-8"));
+        assert_eq!(found, expected, "{key}");
+    }
+}
+
+/// The elements of a list, or the value alone (EN-50).
+fn list(value: &Value) -> Vec<&Value> {
+    match value {
+        Value::Null => Vec::new(),
+        Value::Array(elements) => elements.iter().collect(),
+        one => vec![one],
+    }
+}
+
+fn check(stage: &Stage, element: &Value) {
+    let text = |key: &str| element[key].as_str().unwrap_or_default();
+    let number = |key: &str, default: f64| element[key].as_f64().unwrap_or(default);
+    let boolean = |key: &str| element[key].as_bool().unwrap_or(false);
+    let texts = |key: &str| -> Vec<&str> {
+        let texts = list(&element[key]).into_iter();
+        texts.map(|t| t.as_str().expect("a string")).collect()
+    };
+    if let Some(uid) = element["uid"].as_str() {
+        assert_eq!(stage.uid(), Some(uid));
+    }
+    assert_eq!(stage.output().unwrap_or_default(), text("output"));
+    let mut filter = texts("filter");
+    filter.retain(|text| !text.is_empty());
+    assert_eq!(stage.filter().texts(), filter);
+
+    let name = text("algoname");
+    let expected = match name {
+        "reader_las" => "reader",
+        "remove_attribute" | "keep_attributes" => "remove_attributes",
+        other => other,
+    };
+    assert_eq!(stage.operation().algoname(), expected);
+    let takes_none = matches!(
+        stage.operation(),
+        Operation::Info
+            | Operation::AddAttribute(_)
+            | Operation::RemoveAttributes(_)
+            | Operation::KeepAttributes(_)
+            | Operation::AddRgb
+            | Operation::RemoveRgb
+            | Operation::SetCrs { .. }
+            | Operation::StopIf(_)
+            | Operation::Nothing { .. }
+    );
+    assert!(filter.is_empty() || !takes_none, "a filter without effect");
+    // The parsers have targets of their own: here, that each got its texts.
+    let parsed = stage.filter();
+    assert_eq!(parsed.of_reader().is_some(), name.starts_with("reader"));
+    let conditions = match (parsed.of_reader(), parsed.of_stage()) {
+        (Some(reader), None) => reader.texts().len(),
+        (None, Some(stage)) => stage.conditions().len(),
+        _ => panic!("a filter of two kinds"),
+    };
+    let joined = parsed.of_reader().is_some();
+    // Flags of one text are several, and `-keep_class 1` twice is one.
+    assert!(joined || conditions == filter.len(), "a condition lost");
+    let metrics = match stage.operation() {
+        Operation::Summarise { metrics, .. } => Some(metrics),
+        Operation::Rasterize { method, .. } => Some(method),
+        _ => None,
+    };
+    if let Some(metrics) = metrics {
+        assert_eq!(metrics.set().metrics().len(), metrics.names().len());
+    }
+    match stage.operation() {
+        Operation::Reader(queries) => {
+            let circles = list(&element["xcenter"]).len();
+            let rectangles = list(&element["xmin"]).len();
+            assert_eq!(queries.len(), circles + rectangles, "queries");
+            for (i, query) in queries.iter().enumerate() {
+                let at = |key: &str, i: usize| list(&element[key])[i].as_f64();
+                // A pass over the list each time: the first ones will do.
+                if i >= 8 {
+                    break;
+                }
+                let (found, expected) = match query {
+                    Query::Circle { x, y, radius } => (
+                        [*x, *y, *radius, 0.0],
+                        ["xcenter", "ycenter", "radius"].map(|k| at(k, i)),
+                    ),
+                    Query::Rectangle(b) => {
+                        assert!(i >= circles, "circles come first");
+                        assert_eq!(Some(b.ymax()), at("ymax", i - circles));
+                        (
+                            [b.xmin(), b.ymin(), b.xmax(), 0.0],
+                            ["xmin", "ymin", "xmax"].map(|k| at(k, i - circles)),
+                        )
+                    }
+                };
+                assert_eq!(found[..3], expected.map(|v| v.expect("a number")));
+            }
+        }
+        Operation::Summarise {
+            zwbin,
+            iwbin,
+            metrics,
+        } => {
+            assert_eq!(*zwbin, number("zwbin", 2.0));
+            assert_eq!(*iwbin, number("iwbin", 50.0));
+            assert_eq!(metrics.names(), texts("metrics"));
+        }
+        Operation::EditAttribute { attribute, value } => {
+            assert_eq!(attribute, text("attribute"));
+            assert_eq!(*value, number("value", 0.0));
+        }
+        Operation::AddAttribute(attribute) => {
+            assert_eq!(attribute.name(), text("name"));
+            assert_eq!(attribute.description(), text("description"));
+            let storage = match text("data_type") {
+                "uchar" => "u8",
+                "char" => "i8",
+                "ushort" => "u16",
+                "short" => "i16",
+                "uint" => "u32",
+                "int" => "i32",
+                "uint64" => "u64",
+                "int64" => "i64",
+                "float" => "f32",
+                "double" => "f64",
+                other => panic!("a type {other:?}"),
+            };
+            assert_eq!(attribute.storage().to_string(), storage);
+            assert_eq!(attribute.scaling().scale(), number("scale", 1.0));
+            assert_eq!(attribute.scaling().offset(), number("offset", 0.0));
+        }
+        Operation::RemoveAttributes(names) => {
+            let one = texts("name");
+            assert_eq!(*names, if one.is_empty() { texts("names") } else { one });
+        }
+        Operation::KeepAttributes(names) => assert_eq!(*names, texts("keep")),
+        Operation::SetCrs { epsg, wkt } => {
+            assert_eq!(f64::from(epsg.unwrap_or(0)), number("epsg", 0.0));
+            assert_eq!(wkt.as_deref().unwrap_or_default(), text("wkt"));
+        }
+        Operation::StopIf(StopCondition::OutsideBox(b)) => {
+            assert_eq!(text("condition"), "outside_bbox");
+            let expected = ["xmin", "ymin", "xmax", "ymax"].map(|k| element[k].as_f64());
+            assert_eq!([b.xmin(), b.ymin(), b.xmax(), b.ymax()].map(Some), expected);
+        }
+        Operation::StopIf(StopCondition::ChunkIdBelow(index)) => {
+            assert_eq!(text("condition"), "chunk_id_below");
+            assert_eq!(Some(f64::from(*index)), element["index"].as_f64());
+        }
+        Operation::Nothing {
+            read,
+            stream,
+            r#loop,
+        } => {
+            let expected = ["read", "stream", "loop"].map(boolean);
+            assert_eq!([*read, *stream, *r#loop], expected);
+        }
+        Operation::Rasterize {
+            res,
+            window,
+            method,
+            default_value,
+        } => {
+            assert_eq!(*res, number("res", 0.0));
+            assert_eq!(*window, number("window", *res));
+            assert_eq!(method.names(), texts("method"));
+            let expected = element["default_value"].as_f64().map(|v| v as f32);
+            assert_eq!(*default_value, expected);
+        }
+        Operation::WriteLas {
+            keep_buffer,
+            version,
+            pdrf,
+        } => {
+            assert_eq!(*keep_buffer, boolean("keep_buffer"));
+            for (key, found) in [("version", version), ("pdrf", pdrf)] {
+                assert_eq!(found.map(f64::from), element[key].as_f64(), "{key}");
+            }
+        }
+        Operation::Info | Operation::DeletePoints | Operation::AddRgb | Operation::RemoveRgb => {}
+        other => panic!("an operation that is not compared: {other:?}"),
+    }
+}

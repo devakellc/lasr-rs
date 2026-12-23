@@ -5,6 +5,7 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::fmt;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use lasr_core::grid::BoundingBox;
 
@@ -128,24 +129,42 @@ impl fmt::Display for EptKey {
     }
 }
 
-/// A node that holds points: its key and the count that the hierarchy gives,
-/// which its tile may contradict.
+/// A node that holds points, as a query of a dataset gave it.
+///
+/// The nodes of a region are asked for with that region, each time
+/// ([`EptDataset::nodes`](super::EptDataset::nodes)), and no others are chosen
+/// from them: only the dataset knows how far outside its cube a node may hold
+/// points, and that nodes were left out, by which it checks the tiles. A
+/// caller that lists every node once and picks those whose cubes touch a
+/// region loses points at its edge without a word. Nodes serve the dataset
+/// that gave them, and no other.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EptNode {
-    /// Its key.
-    pub key: EptKey,
-    /// The points the hierarchy counts in it, at least 1.
-    pub points: u64,
+    pub(super) key: EptKey,
+    pub(super) points: u64,
+    /// The hierarchy it was selected from ([`EptHierarchy::id`]).
+    pub(super) of: u32,
     /// When the query that gave it left out nodes by their cubes: how far
     /// outside the cubes, along X and Y, it looked for points.
     pub(super) slack: Option<[f32; 2]>,
 }
 
 impl EptNode {
+    /// Its key.
+    pub fn key(&self) -> EptKey {
+        self.key
+    }
+
+    /// The points the hierarchy counts in it, at least 1, which its tile may
+    /// contradict.
+    pub fn points(&self) -> u64 {
+        self.points
+    }
+
     /// Whether the query that gave this node left out others because the
-    /// hierarchy places them away from its region. A point of this node that
-    /// lies outside its cube is then an error: others may have been missed
-    /// (IO-40, D132).
+    /// hierarchy places them away from its region. A point that lies outside
+    /// the cube of its node is then an error, in this tile and in any other of
+    /// the dataset: some of the region may have been missed (IO-40, D132).
     pub fn others_left_out(&self) -> bool {
         self.slack.is_some()
     }
@@ -248,6 +267,8 @@ impl Page {
 /// rounds, one for each depth from 0 to [`EptKey::MAX_DEPTH`].
 #[derive(Debug)]
 pub struct EptHierarchy {
+    /// Tells its nodes from those of another.
+    id: u32,
     cube: [f64; 6],
     /// `None` for a page that could not be read and is left out.
     pages: HashMap<EptKey, Option<Page>>,
@@ -261,7 +282,9 @@ impl EptHierarchy {
     /// The hierarchy of a dataset whose root node is `cube`
     /// ([`EptInfo::cube`](super::EptInfo::cube)), with no page read yet.
     pub fn new(cube: [f64; 6]) -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
         Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
             cube,
             pages: HashMap::new(),
             whole: false,
@@ -383,14 +406,25 @@ impl EptWalk<'_> {
         self.hierarchy.pages.insert(key, None);
     }
 
+    /// Whether the query left out nodes, or pages, by their cubes so far.
+    pub(super) fn others_left_out(&self) -> bool {
+        self.left_out
+    }
+
     /// The nodes selected in the pages given, in the order of their keys,
     /// each once.
     pub fn finish(self) -> Vec<EptNode> {
+        let of = self.hierarchy.id;
         let slack = self.left_out.then(|| self.slack.map(|s| s as f32));
         let mut nodes: Vec<EptNode> = self
             .nodes
             .into_iter()
-            .map(|(key, points)| EptNode { key, points, slack })
+            .map(|(key, points)| EptNode {
+                key,
+                points,
+                of,
+                slack,
+            })
             .collect();
         nodes.sort_unstable_by_key(|node| node.key);
         nodes
@@ -478,6 +512,7 @@ impl Search<'_> {
                 return Some(Step::Node(EptNode {
                     key,
                     points,
+                    of: self.hierarchy.id,
                     slack: None,
                 }));
             }

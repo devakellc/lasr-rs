@@ -61,7 +61,9 @@ fn part(cloud: &PointCloud, range: Range<usize>) -> PointCloud {
     });
     let columns = columns.collect();
     let flags = cloud.flags()[range.clone()].to_vec();
-    PointCloud::from_columns(cloud.schema().clone(), columns, flags).unwrap()
+    let mut part = PointCloud::from_columns(cloud.schema().clone(), columns, flags).unwrap();
+    *part.header_mut() = cloud.header().clone();
+    part
 }
 
 /// A cloud written in pieces of these numbers of points, each compressed on
@@ -159,6 +161,7 @@ impl Made {
             crs: None,
             header: Header {
                 gps_time_type: GpsTimeType::AdjustedStandard,
+                has_gps_times: false,
                 synthetic_returns: false,
                 creation_day: 345,
                 creation_year: 2026,
@@ -178,6 +181,7 @@ impl Made {
             source: None,
             extended_source: false,
             single_source: true,
+            timed_sources: &[],
         };
         LasPlan::new(options, &content).unwrap_or_else(|e| panic!("{e}"))
     }

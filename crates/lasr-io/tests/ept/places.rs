@@ -57,7 +57,8 @@ fn tiles_in_the_place_of_others_are_seen() {
         // A region that touches every cube leaves nothing out.
         let all = near([-10.0, -10.0, 100.0, 100.0]);
         assert_eq!(read(&ept, &sources(), &all).unwrap().len(), 10);
-        // The place of 2-1-0-0.
+        // The place of 2-1-0-0, asked of a dataset of which nothing is known.
+        let ept = EptDataset::open(&sources(), &copy.location(), missing).unwrap();
         let query = near([20.0, 4.0, 21.0, 5.0]);
         let nodes = ept.nodes(&sources(), &query).unwrap();
         assert!(keys(&nodes).contains(&"2-1-0-0".to_owned()));
@@ -115,7 +116,7 @@ fn points_beyond_the_edge_of_the_dataset_are_found() {
                 (_, false) => b[3] = -20.0,
             }
             let read = read(&ept, &sources(), &near(b)).unwrap();
-            let node = read.iter().find(|(node, _)| node.key == key(tile));
+            let node = read.iter().find(|(node, _)| node.key() == key(tile));
             assert_eq!(node.unwrap().1.len(), points);
             assert!(node.unwrap().0.others_left_out());
             assert!(ept.warnings().is_empty(), "{:?}", ept.warnings());
@@ -215,6 +216,171 @@ fn the_scale_of_a_tile_says_how_far_out_its_points_may_lie() {
     }
 }
 
+/// A copy of the synthetic dataset whose tile 2-2-1-0, 32 to 48 along X and 16
+/// to 32 along Y, inside on all sides, is moved by `by`.
+fn moved(name: &str, by: [f64; 2]) -> Copy {
+    let copy = Copy::new(name, SYNTHETIC);
+    let tile = "ept-data/2-2-1-0.laz";
+    let mut bytes = copy.bytes(tile);
+    for (axis, by) in by.into_iter().enumerate() {
+        let at = 155 + 8 * axis;
+        let offset = f64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+        bytes[at..at + 8].copy_from_slice(&(offset + by).to_le_bytes());
+    }
+    copy.write(tile, bytes);
+    copy
+}
+
+/// Some points of a tile, the lowest or the highest, beyond one side of its
+/// cube, along X or Y: each side is looked at.
+#[test]
+fn every_side_of_a_cube_is_checked() {
+    for (by, place) in [
+        ([-2.0, 0.0], "at X 50003"),
+        ([2.0, 0.0], "at X 50004"),
+        ([0.0, -2.0], "at Y 440001"),
+        ([0.0, 2.0], "at Y 440003"),
+    ] {
+        let copy = moved("sides", by);
+        let ept = open(&copy.location());
+        let error = read(&ept, &sources(), &near([39.0, 23.0, 40.0, 24.0])).unwrap_err();
+        assert!(matches!(error, Error::EptPlaces { .. }), "{error}");
+        let text = error.to_string();
+        assert!(text.contains("2-2-1-0.laz"), "{text}");
+        assert!(text.contains(place), "{by:?}: {text}");
+    }
+}
+
+/// The lowest point of a tile lies as far out as its coarse scale explains,
+/// the highest farther: the second is not passed over for the first.
+#[test]
+fn a_point_that_is_explained_hides_no_other() {
+    for axis in 0..2 {
+        // Two records, 5,000,002 apart along the axis tested: more than the
+        // 5e6 of the cube.
+        let mut two = las_with("amplitude", 3, 2, 0.5);
+        let record = two[473..].to_vec();
+        two.extend(&record);
+        two[107..111].copy_from_slice(&2u32.to_le_bytes());
+        let second = 473 + record.len() + 4 * axis;
+        two[second..second + 4].copy_from_slice(&5_000_002i32.to_le_bytes());
+        for at in [0, 1] {
+            two[131 + 8 * at..139 + 8 * at].copy_from_slice(&1.0f64.to_le_bytes());
+            // Inside 2-1-1-1, from -5e6 to 0, but for the axis tested.
+            let offset: f64 = if at == axis { -5_000_000.4 } else { -100.0 };
+            two[155 + 8 * at..163 + 8 * at].copy_from_slice(&offset.to_le_bytes());
+        }
+        let copy = Copy::made(
+            "hides",
+            &[("0-0-0-0", r#"{"0-0-0-0":1,"2-1-1-1":2,"2-3-3-1":1}"#)],
+            &[
+                ("0-0-0-0", las_with("amplitude", 3, 2, 0.5)),
+                ("2-1-1-1", two),
+            ],
+        );
+        let ept = open(&copy.location());
+        let query = region([-200.0, -200.0, -50.0, -50.0]);
+        let error = read(&ept, &sources(), &query).unwrap_err();
+        assert!(error.to_string().contains(" 1.6"), "{error}");
+    }
+}
+
+/// A tile that is known to be misplaced, from a read of everything: a query of
+/// a region that leaves nodes out is refused, though it would read other
+/// tiles, or none, and find nothing wrong with them.
+#[test]
+fn a_dataset_known_to_be_misplaced_answers_no_region() {
+    // The points of 2-2-1-0, all of them in the place of 2-3-1-0.
+    let copy = moved("known", [16.0, 0.0]);
+    let there = near([50.0, 18.0, 62.0, 30.0]);
+    let ept = open(&copy.location());
+    assert_eq!(read_all(&ept).len(), 10);
+    for _ in 0..2 {
+        let error = ept.nodes(&sources(), &there).unwrap_err();
+        assert!(matches!(error, Error::EptPlaces { .. }), "{error}");
+        assert!(error.to_string().contains("2-2-1-0.laz"), "{error}");
+    }
+    // What leaves nothing out is still answered, with the warning.
+    let ept = open(&copy.location());
+    for _ in 0..2 {
+        assert_eq!(read_all(&ept).len(), 10);
+    }
+    assert_eq!(
+        kinds(ept.warnings()),
+        [WarningKind::PointsOutsideTiles { tiles: 1 }]
+    );
+
+    // The region first: nothing can be known then, and the tile that shows
+    // it is the error, by whatever query it is read.
+    let ept = open(&copy.location());
+    read(&ept, &sources(), &there).unwrap();
+    let error = read(&ept, &sources(), &EptQuery::default()).unwrap_err();
+    assert!(matches!(error, Error::EptPlaces { .. }), "{error}");
+}
+
+/// A tile opened for a query that left nothing out, and kept for a chunk that
+/// did, before or after it is first read.
+#[test]
+fn a_tile_kept_for_another_query_is_checked_for_it() {
+    let copy = moved("kept", [16.0, 0.0]);
+    let there = near([50.0, 18.0, 62.0, 30.0]);
+    for read_first in [false, true] {
+        let ept = open(&copy.location());
+        let sources = sources();
+        let nodes = ept.nodes(&sources, &EptQuery::default()).unwrap();
+        let tiles: Vec<_> = ept
+            .tiles(&sources, &nodes)
+            .unwrap()
+            .map(|tile| tile.unwrap().open().unwrap().unwrap())
+            .collect();
+        let tile = tiles.iter().find(|t| t.node().key() == key("2-2-1-0"));
+        let tile = tile.unwrap();
+        if read_first {
+            tile.read_whole(&Selection::all()).unwrap();
+            ept.nodes(&sources, &there).unwrap_err();
+        } else {
+            ept.nodes(&sources, &there).unwrap();
+        }
+        let error = tile.read_whole(&Selection::all()).unwrap_err();
+        assert!(matches!(error, Error::EptPlaces { .. }), "{error}");
+        // The other tiles are where they should be.
+        for tile in tiles.iter().filter(|t| t.node().key() != key("2-2-1-0")) {
+            tile.read_whole(&Selection::all()).unwrap();
+        }
+    }
+}
+
+/// A region away from every node with points gives none, and is refused too
+/// once a tile is known to be misplaced.
+#[test]
+fn a_region_without_nodes_is_refused_too() {
+    let mut tile = las_with("amplitude", 3, 2, 0.5);
+    rescale(&mut tile, 0.01, 5.0);
+    let copy = Copy::made(
+        "empty",
+        &[("0-0-0-0", r#"{"2-1-1-1":1}"#)],
+        &[("2-1-1-1", tile)],
+    );
+    let ept = open(&copy.location());
+    let query = region([1.0, -9.0, 9.0, -1.0]);
+    assert!(ept.nodes(&sources(), &query).unwrap().is_empty());
+    let ept = open(&copy.location());
+    read_all(&ept);
+    ept.nodes(&sources(), &query).unwrap_err();
+}
+
+/// Nodes serve the dataset that gave them, as it was opened.
+#[test]
+fn nodes_of_another_dataset_are_refused() {
+    let [a, b] = [0, 1].map(|_| open(&dataset(SYNTHETIC)));
+    let sources = sources();
+    let nodes = a.nodes(&sources, &EptQuery::default()).unwrap();
+    assert_eq!(a.tiles(&sources, &nodes).unwrap().count(), 10);
+    a.tiles(&sources, &[a.probe().0]).unwrap();
+    let error = b.tiles(&sources, &nodes).unwrap_err();
+    assert!(error.to_string().contains("another dataset"), "{error}");
+}
+
 /// Nodes selected for the scale of the dataset are not read into a coarser
 /// one, which moves points farther than they were selected for.
 #[test]
@@ -230,8 +396,15 @@ fn nodes_are_read_into_the_scale_they_were_selected_for() {
         tile.whole(&tile.select_scaled(&Selection::all(), to))
     };
     let some = near([20.0, 4.0, 21.0, 5.0]);
-    let error = into(&some, own, coarse).unwrap_err();
-    assert!(matches!(error, Error::EptPlaces { .. }), "{error}");
+    // Along one axis is enough.
+    for to in [
+        coarse,
+        [coarse[0], own[1], own[2]],
+        [own[0], coarse[1], own[2]],
+    ] {
+        let error = into(&some, own, to).unwrap_err();
+        assert!(matches!(error, Error::EptPlaces { .. }), "{error}");
+    }
     for (query, chosen, to) in [
         (some, coarse, coarse),
         (some, coarse, own),
