@@ -754,7 +754,7 @@ impl fmt::Display for Warning {
                 f,
                 "the header counts {declared} extended records, of which the first {listed} are \
                  read; what the others hold, a CRS or extra-bytes descriptors perhaps, is not \
-                 known"
+                 known, and a file written from this one lacks them"
             ),
             WarningKind::RecordNotRead { index, length } => write!(
                 f,

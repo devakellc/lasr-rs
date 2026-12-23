@@ -286,6 +286,8 @@ impl LasFile {
                     &invalid,
                     "the variable-length records",
                 )?;
+                // To the byte: grown by `Vec` it takes twice its length.
+                bytes.reserve_exact(rest.len());
                 bytes.extend(rest);
                 if end(&bytes).is_none() {
                     return Err(invalid(
@@ -338,6 +340,8 @@ impl LasFile {
                 let _ = extended.set(listed);
             }
         }
+        // Everything of the first bytes was taken.
+        drop(bytes);
         // Those of an extended record only when no variable-length record
         // holds a whole descriptor (D38); the variable-length records that
         // hold none are still read first, for their warnings.
@@ -382,13 +386,10 @@ impl LasFile {
         if let (Some(laz), Some(state)) = (&laz, &table)
             && !matches!(state, TableState::Counted(_))
         {
-            match list(state, laz, &header, point_count, source.as_ref()) {
-                Ok(listed) => {
-                    let _ = units.set(listed);
-                }
-                Err(error) if error.ended_run() => return Err(error),
-                // A failure is reported when they are asked for.
-                Err(_) => {}
+            // It makes no request, so that an error is not the end of a run. A
+            // failure is reported when they are asked for.
+            if let Ok(listed) = list(state, laz, &header, point_count, source.as_ref()) {
+                let _ = units.set(listed);
             }
         }
         Ok(Self {
@@ -513,22 +514,23 @@ impl LasFile {
         if first.is_some_and(|r| r.payload.bytes().is_none()) {
             return Ok(None);
         }
-        let mut records = self.vlrs.clone();
-        records.extend_from_slice(extended);
-        Ok(Crs::from_las_records(&records))
+        // Without a copy of the records, of which there can be 77,000.
+        Ok(Crs::from_las_records(self.vlrs.iter().chain(extended)))
     }
 
     /// The header fields a writer needs to write the points back (DM-8):
     /// the GPS time type, whether the return numbers are synthetic, the
     /// creation date, the GUID, the file source ID,
-    /// and every record in file order, the extended ones listed.
+    /// and every record in file order, of the extended ones those listed:
+    /// at most [`MAX_EVLRS`](super::MAX_EVLRS), beyond which a file written
+    /// with them lacks the others, as a warning says (D134).
     ///
     /// # Errors
     ///
     /// Those of [`extended_records`](Self::extended_records).
     pub fn cloud_header(&self) -> Result<Header, Error> {
-        let mut records = self.vlrs.clone();
-        records.extend_from_slice(self.extended_records()?);
+        let extended = self.extended_records()?;
+        let records: Vec<Record> = self.vlrs.iter().chain(extended).cloned().collect();
         Ok(Header {
             gps_time_type: self.header.gps_time_type(),
             has_gps_times: self.header.point_format().has_gps_time(),

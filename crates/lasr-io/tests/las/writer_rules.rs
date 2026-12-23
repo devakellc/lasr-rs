@@ -1014,6 +1014,15 @@ fn a_crs_known_by_keys_or_codes() {
         assert_eq!(file.crs().unwrap().unwrap().info().code, Some(2949));
         assert_eq!(kinds, []);
     }
+    // Repeated ones, of which the CRS keeps the first, are copied too (IO-23).
+    let mut twice = key_records(&[(1024, 1), (3072, 26917)]);
+    twice.extend(key_records(&[(1024, 1), (3072, 32617)]));
+    let content = Content::new(schema([], &[]))
+        .records(twice.clone())
+        .crs(Crs::from_las_records(&twice).unwrap());
+    let (file, kinds) = content.write(&LAS);
+    assert_eq!((file.records(), kinds), (&twice[..], vec![]));
+    assert_eq!(file.crs().unwrap().unwrap().info().code, Some(26917));
     let codes = |h, v| Content::new(schema([], &[])).crs(Crs::from_codes(h, v));
     // A compound code of the table: the codes of its parts.
     let (file, _) = codes(Some(5498), None).write(&LAS);

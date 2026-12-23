@@ -134,8 +134,9 @@ pub(super) fn projection(
                 })
         }
         CrsSource::GeoKeys(records) if !extended => {
-            let same = records.iter().eq(source.iter().filter(|r| is_keys(r)));
-            if same && records.iter().all(|r| !r.extended) {
+            // Its keys too when it repeats some, which the CRS does not.
+            let same = Crs::from_las_records(source).as_ref() == Some(crs);
+            if same && source.iter().all(|r| !(is_keys(r) && r.extended)) {
                 return Ok(Projection::Source);
             }
             // Rebuilt as ordinary records when they fit, as a WKT is.
