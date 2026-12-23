@@ -12,7 +12,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::batch::Asked;
+#[cfg(feature = "remote")]
+use crate::batch::ReadKind;
 use crate::counters::IoCounts;
+use crate::cutoff::Cutoff;
 use crate::env::Environment;
 use crate::error::Error;
 use crate::location::Location;
@@ -301,23 +305,44 @@ impl ByteSources {
     /// never merges with each other and whose lengths are learned apart
     /// (IO-1, IO-10); the metadata they read is kept once, by URL (IO-11).
     pub fn open(&self, location: &Location) -> Result<Arc<dyn ByteSource>, Error> {
-        match location {
-            Location::Local(path) => Ok(Arc::new(LocalFile::open(path)?)),
-            #[cfg(feature = "remote")]
-            Location::Http(url) => Ok(Arc::new(crate::scheduler::ScheduledObject::new(
-                self.scheduler()?,
-                url.clone(),
-            ))),
-            #[cfg(feature = "remote")]
+        self.open_as(location, false)
+    }
+
+    /// [`ByteSources::open`], for a tile or a hierarchy page of an EPT
+    /// dataset, which is never empty: a server that answers a read of the whole
+    /// with success and no byte is asked again, as after a 503, and the read
+    /// fails when the answer stays empty (IO-9, D176). A local file is read as
+    /// it is.
+    pub(crate) fn open_unit(&self, location: &Location) -> Result<Arc<dyn ByteSource>, Error> {
+        self.open_as(location, true)
+    }
+
+    #[cfg_attr(not(feature = "remote"), allow(unused_variables))]
+    fn open_as(
+        &self,
+        location: &Location,
+        never_empty: bool,
+    ) -> Result<Arc<dyn ByteSource>, Error> {
+        #[cfg(feature = "remote")]
+        use crate::scheduler::ScheduledObject;
+        #[cfg(feature = "remote")]
+        let object = match location {
+            Location::Local(path) => return Ok(Arc::new(LocalFile::open(path)?)),
+            Location::Http(url) => ScheduledObject::new(self.scheduler()?, url.clone()),
             Location::S3 { bucket, key } => {
                 let object = self.s3()?.object(bucket, key)?;
-                Ok(Arc::new(crate::scheduler::ScheduledObject::of_s3(
-                    self.scheduler()?,
-                    location.clone(),
-                    object,
-                )))
+                ScheduledObject::of_s3(self.scheduler()?, location.clone(), object)
             }
-            #[cfg(not(feature = "remote"))]
+        };
+        #[cfg(feature = "remote")]
+        return Ok(Arc::new(if never_empty {
+            object.never_empty()
+        } else {
+            object
+        }));
+        #[cfg(not(feature = "remote"))]
+        match location {
+            Location::Local(path) => Ok(Arc::new(LocalFile::open(path)?)),
             Location::Http(_) | Location::S3 { .. } => Err(Error::NoNetwork {
                 location: location.to_string(),
             }),
@@ -493,6 +518,29 @@ pub(crate) fn forget_metadata(source: &Arc<dyn ByteSource>) {
     }
     #[cfg(not(feature = "remote"))]
     let _ = source;
+}
+
+/// Reads metadata of `source` for the reader at `place` of `cutoff`, which
+/// gives the read up when it is no longer needed: it then ends with
+/// [`Error::Cancelled`]. Only a scheduler gives up a read: any other source
+/// reads to its end.
+pub(crate) fn read_metadata_until(
+    source: &Arc<dyn ByteSource>,
+    asked: Asked,
+    cutoff: &Cutoff,
+    place: usize,
+) -> Result<Vec<u8>, Error> {
+    #[cfg(feature = "remote")]
+    if let Some(target) = crate::scheduler::scheduled(source) {
+        let turn = Some((cutoff, place));
+        return crate::scheduler::read_one(target, asked, ReadKind::Metadata, turn);
+    }
+    #[cfg(not(feature = "remote"))]
+    let _ = (cutoff, place);
+    match asked {
+        Asked::Range(range) => source.read_metadata(range),
+        Asked::Whole { most } => source.read_all_metadata(most),
+    }
 }
 
 /// Whether an answer to `source` came after a redirect.

@@ -222,9 +222,9 @@ fn the_error_is_that_of_the_first_file_at_fault() {
     type Faulty<'a> = &'a [(usize, &'a str)];
     let cases: [(Faulty, &str); 5] = [
         (&[(5, "missing"), (9, "not LAS")], "404"),
-        (&[(5, "not LAS"), (9, "missing")], "not a LAS file"),
+        (&[(5, "not LAS"), (9, "missing")], "no LAS or LAZ file"),
         (&[(4, "bounds"), (6, "missing")], "invalid bounding box"),
-        (&[(0, "not LAS"), (1, "bounds")], "not a LAS file"),
+        (&[(0, "not LAS"), (1, "bounds")], "no LAS or LAZ file"),
         (&[(199, "missing")], "404"),
     ];
     for ceiling in [1, 4, 64] {
@@ -581,6 +581,14 @@ fn the_error_of_a_header_says_whether_it_is_of_the_run() {
     server.put("/partial.vpc", listed(json!({"pc:count": null})));
     let at = |path: &str, query: &str| Location::parse(&(server.url(path) + query)).unwrap();
     let signed = "?X-Amz-Expires=60&X-Amz-Signature=QZXJ";
+    const SIGN_IN: &str = "<html>sign in</html>";
+    let long = SIGN_IN.repeat(70_000 / SIGN_IN.len());
+    let chunked = Fault::Refuse {
+        status: 200,
+        headers: Vec::new(),
+        body: SIGN_IN.into(),
+    };
+    let whole = |text: &str| Fault::RefuseCut(200, text.into(), text.len());
     for (fault, attempts, query, run) in [
         (Fault::Status(404), 1, "", false),
         (Fault::Status(403), 1, "", false),
@@ -591,6 +599,27 @@ fn the_error_of_a_header_says_whether_it_is_of_the_run() {
         (Fault::Status(503), 6, "", true),
         (Fault::Status(500), 6, "", true),
         (Fault::Drop, 6, "", true),
+        // A sign-in page with status 200, shorter than the range asked for, so
+        // that it is taken for the whole file, and nothing at all: no LAS
+        // file (D172). One that begins as a LAS file is damaged.
+        (whole(SIGN_IN), 1, signed, true),
+        (whole(""), 1, "", true),
+        (whole("LASF, and no more"), 1, signed, false),
+        // In any other framing it is no answer to a range, and the run ends
+        // too: in chunks, without a length, and longer than what was asked for.
+        (chunked, 1, signed, true),
+        (
+            Fault::RefuseCut(200, long.clone(), long.len()),
+            1,
+            signed,
+            true,
+        ),
+        (
+            Fault::Raw(format!("HTTP/1.1 200 OK\r\n\r\n{SIGN_IN}")),
+            1,
+            signed,
+            true,
+        ),
         (Fault::IgnoreRange, 1, "", true),
     ] {
         let told = |error: Error, redirected: bool| {
@@ -820,6 +849,36 @@ pub(super) fn asked(server: &TestServer, before: usize) -> Vec<(String, bool)> {
     let mut asked: Vec<(String, bool)> = seen[before..].iter().map(signed).collect();
     asked.sort();
     asked
+}
+
+/// A LAS file on S3 or behind a URL that was cut short, whose first bytes the
+/// run has kept for another reader (IO-11): the catalog refuses it as it does
+/// one that it asks for itself, without another request.
+#[test]
+fn a_file_cut_short_is_refused_when_its_header_is_kept() {
+    let server = TestServer::start();
+    let dataset = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/data/synthetic/pdrf6/dataset.las"
+    );
+    let bytes = std::fs::read(dataset).unwrap();
+    server.put("/bucket/cut.las", bytes[..bytes.len() - 1000].to_vec());
+    for (location, signed) in [
+        ("s3://bucket/cut.las".to_string(), true),
+        (server.url("/bucket/cut.las"), false),
+    ] {
+        let input = [Location::parse(&location).unwrap()];
+        let alone = Catalog::build(&input, &s3_sources(&server)).unwrap_err();
+        let before = server.seen().len();
+        let sources = s3_sources(&server);
+        let other = sources.open(&input[0]).unwrap();
+        other.read_metadata(0..64 << 10).unwrap();
+        let kept = Catalog::build(&input, &sources).unwrap_err();
+        assert!(kept.to_string().contains("the file holds"), "{kept}");
+        assert_eq!(kept.to_string(), alone.to_string());
+        let expected = [("/bucket/cut.las".to_string(), signed)];
+        assert_eq!(asked(&server, before), expected);
+    }
 }
 
 /// Names with a `#` or a `?` of objects of S3 in a VPC (D153), relative and

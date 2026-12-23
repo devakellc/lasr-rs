@@ -238,10 +238,10 @@ struct State {
     sockets: HashMap<usize, Vec<TcpStream>>,
     /// The thread of each connection, by its index.
     handlers: Vec<(usize, JoinHandle<()>)>,
-    /// Requests held by [`Fault::Hold`], per count, and the number of
-    /// releases so far.
+    /// Requests held by [`Fault::Hold`], and the number of releases so far,
+    /// both per count.
     holding: HashMap<usize, usize>,
-    releases: u64,
+    releases: HashMap<usize, u64>,
     /// Whether bodies wait for grants ([`TestServer::limit_rate`]).
     rate_limited: bool,
     /// The connections whose body waits for a grant, in the order accepted,
@@ -392,6 +392,11 @@ impl TestServer {
     /// [`TestServer::grant`] allows, as on a link whose rate the test sets:
     /// the headers go at once, then the body waits. Faults that write their
     /// own body are not limited.
+    ///
+    /// A body that waits does not look at its connection, so the server does
+    /// not close it when the client does. On Windows a client that is shut
+    /// down stays blocked on such a body until its read timeout: a test that
+    /// waits for the client's threads to end takes [`Fault::Stall`].
     pub fn limit_rate(&self) {
         self.shared.lock().rate_limited = true;
     }
@@ -726,12 +731,12 @@ impl Shared {
         *held += 1;
         if *held >= count {
             *held = 0;
-            state.releases += 1;
+            *state.releases.entry(count).or_default() += 1;
             self.held.notify_all();
             return true;
         }
-        let release = state.releases;
-        while state.releases == release && !self.stopping() {
+        let release = state.releases.get(&count).copied();
+        while state.releases.get(&count).copied() == release && !self.stopping() {
             state = self
                 .held
                 .wait(state)

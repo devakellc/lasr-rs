@@ -24,10 +24,12 @@
 
 #![forbid(unsafe_code)]
 
+mod answer;
 mod batch;
 pub mod catalog;
 pub mod copc;
 mod counters;
+mod cutoff;
 mod env;
 pub mod ept;
 mod error;
