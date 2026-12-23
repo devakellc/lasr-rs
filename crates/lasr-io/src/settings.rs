@@ -100,17 +100,17 @@ impl HttpSettings {
 /// defaults (OQ-6): the adaptive limit of requests in flight (IO-6), the
 /// retries (IO-9) and the merging of ranges (IO-10).
 ///
-/// The limit of IO-6 (D40) starts at `initial_limit`. It moves at the end of
-/// every `interval` in which requests waited for a place under it. It is
-/// capped so that each request keeps `rate_margin_percent` of
-/// [`HttpSettings::min_body_rate`], at the rate at which the interval
-/// received bytes. And it is raised on trial to `growth_percent` of itself,
-/// rounded up, at most `ceiling`: the raise is kept, and the next one made at
-/// once, when the bytes of the next such interval rose by
-/// `growth_threshold_percent` or more; else the limit steps back and waits
-/// for `probe_pause` such intervals. A throttling answer, a timeout or a lost
-/// connection halves it, at most once in an interval and to no less than 1,
-/// and it is not raised for `hold_after_halving`.
+/// The limit of IO-6 (D80, D81) starts at `initial_limit` and is `ceiling` at
+/// most. It moves at the end of every `interval` in which requests waited for
+/// a place under it, and looks at the attempts in flight. The measure is a
+/// share, `rate_margin_percent` of [`HttpSettings::min_body_rate`]. The limit
+/// is raised to `growth_percent` of itself, rounded up, when a request started
+/// since the last raise that let requests start was answered within half of
+/// [`HttpSettings::headers_timeout`] and received more than its share; it is
+/// taken down to what the requests in flight receive in shares, when that is
+/// less. Failures that are more than `failure_percent` of the requests that
+/// ended in the last three intervals halve it, at most once in an interval and
+/// to no less than 1, and it is not raised for `hold_after_halving`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SchedulerSettings {
@@ -122,29 +122,28 @@ pub struct SchedulerSettings {
     /// for reuse, per host and in all (IO-7): no more connections than that
     /// are ever busy at once, so none is closed that could be used again.
     pub ceiling: usize,
-    /// The interval over which the bytes received are measured, and in which
-    /// the limit is halved at most once (IO-6). Default 1 s. With zero
-    /// nothing is measured: the limit is never raised or capped, and each
-    /// throttling answer, timeout or lost connection halves it.
+    /// How often the limit may move, and in which time it is halved at most
+    /// once (IO-6). Default 1 s. With zero nothing is measured: the limit is
+    /// never raised, and only failures lower it, each by half. The rate of a
+    /// body is that of its last 5 s, or of an interval when that is longer.
     pub interval: Duration,
-    /// How much the bytes of an interval must rise over those of the
-    /// interval before a raise for the raise to be kept, in percent (IO-6).
-    /// Default 10.
-    pub growth_threshold_percent: u32,
     /// What the limit becomes when it is raised, in percent of itself,
     /// rounded up (IO-6). Default 150: `ceil(1.5 × limit)`. A value of 100 or
     /// less never raises the limit.
     pub growth_percent: u32,
-    /// How many intervals in which requests wait pass, after a raise that
-    /// brought nothing, before the next one (IO-6). Default 5.
-    pub probe_pause: u32,
-    /// The rate that the cap of the limit leaves each request on average, in
-    /// percent of [`HttpSettings::min_body_rate`], the rate under which a
-    /// body is cut (IO-6, D33). Default 200: twice that rate. Zero, or no
-    /// minimum rate, sets no cap.
+    /// The rate that each request is to keep, its share, in percent of
+    /// [`HttpSettings::min_body_rate`], the rate under which a body is cut
+    /// (IO-6, D33). Default 200: twice that rate. With zero, or without a
+    /// minimum rate, no body is too slow, and the limit falls by failures
+    /// alone.
     pub rate_margin_percent: u32,
-    /// How long after a throttling answer, a timeout or a lost connection
-    /// the limit is not raised (IO-6). Default 5 s.
+    /// How many of the requests that ended in the last three intervals may
+    /// fail, in percent, before a failure halves the limit (IO-6, D80).
+    /// Default 5: one in twenty. Every failure that is retried counts. With
+    /// zero every failure halves the limit.
+    pub failure_percent: u32,
+    /// How long after failures halved the limit, or took a raise back, it is
+    /// not raised (IO-6). Default 5 s.
     pub hold_after_halving: Duration,
     /// The most retries of a request whose failure is transient (IO-9).
     /// Default 5: six attempts in all.
@@ -181,10 +180,9 @@ impl Default for SchedulerSettings {
             initial_limit: 8,
             ceiling: 64,
             interval: Duration::from_secs(1),
-            growth_threshold_percent: 10,
             growth_percent: 150,
-            probe_pause: 5,
             rate_margin_percent: 200,
+            failure_percent: 5,
             hold_after_halving: Duration::from_secs(5),
             retries: 5,
             backoff: Duration::from_millis(200),
@@ -209,7 +207,7 @@ mod tests {
     use super::*;
 
     /// No body is cut without a minimum rate or without a window to measure
-    /// it over (D33), so nothing is to be capped for it (IO-6).
+    /// it over (D33), so none is too slow for the limit (IO-6).
     #[test]
     fn without_a_rate_or_a_window_no_body_is_cut() {
         let defaults = HttpSettings::default();

@@ -335,7 +335,7 @@ fn a_missing_unit_fails_or_is_skipped_as_asked() {
                 Ok(bytes) => {
                     read.insert(index, bytes);
                 }
-                Err(error) if allow_missing && !error.ended_run() => {
+                Err(error) if allow_missing && !error.concerns_run() => {
                     skipped.insert(index, error);
                 }
                 Err(error) => {
