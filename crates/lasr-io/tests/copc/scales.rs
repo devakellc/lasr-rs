@@ -125,6 +125,8 @@ fn nodes_are_read_into_the_scale_they_were_chosen_for() {
     let query = within(rectangle([500_016.0, 4_400_000.0, 500_020.0, 4_400_004.0]));
     let nodes = file.nodes(&query, &own).unwrap();
     let e = file.read(&nodes[0], &coarse).unwrap_err();
+    // Of the run: the node is no missing unit, and the region would lack points.
+    assert!(matches!(e, Error::CopcPlaces { .. }), "{e:?}");
     assert!(
         e.to_string()
             .contains("selected for points read into another scale"),
@@ -190,7 +192,7 @@ fn a_point_two_steps_from_its_node_is_seen() {
             file.warnings()
         );
         // Known now, and refused when it is asked.
-        let refused = |e: &Error| matches!(e, Error::CopcHierarchy { .. });
+        let refused = |e: &Error| matches!(e, Error::CopcPlaces { .. });
         let known = file.nodes(&east, &selected);
         assert_eq!(known.is_err_and(|e| refused(&e)), seen, "{what}");
         // Asked first, and found by the nodes of the query.

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 
 use lasr_core::attribute::Scaling;
-use lasr_io::copc::{CopcFile, Query, Region, is_copc};
+use lasr_io::copc::{CopcFile, Node, Query, Region, is_copc};
 use lasr_io::las::{LasFile, Selection};
 use lasr_io::{ByteSource, Error, Failure, Location, MemorySource, Url, WarningKind};
 use serde_json::Value;
@@ -146,21 +146,43 @@ fn a_page_that_lists_a_foreign_node_is_refused() {
     assert_eq!(answers("foreign-node", "pdal")[0], Ok(99));
 }
 
-/// The errors of a file whose `misplaced` nodes are read for a query that
-/// leaves nodes out, each naming the cube.
-fn outside(file: &CopcFile, query: &Query) -> Vec<String> {
+/// That an error is the one of a node that holds points outside its cube: it
+/// ends the run, and says why what was read before may be short (D161).
+pub(super) fn ends_the_run(e: &Error) -> String {
+    assert!(matches!(e, Error::CopcPlaces { .. }), "{e:?}");
+    assert!(e.concerns_run() && !e.ended_run(), "{e:?}");
+    let text = e.to_string();
+    for part in [
+        ".copc.laz",
+        "the node 1-",
+        "outside the cube of the node",
+        "before or now, may lack points",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    text
+}
+
+/// The nodes that a query gives, by their keys, each with its error if it has
+/// one when all are read in turn.
+fn read_in_turn(file: &CopcFile, query: &Query) -> Vec<(String, Option<Error>)> {
     let selected = file.las().select(&Selection::all());
-    file.list(query)
-        .unwrap()
-        .iter()
-        .filter_map(|n| file.read(n, &selected).err())
-        .map(|e| {
-            assert!(matches!(e, Error::CopcHierarchy { .. }), "{e:?}");
-            let text = e.to_string();
-            assert!(text.contains("lies outside the cube of the node"), "{text}");
-            text
-        })
-        .collect()
+    let nodes = file.list(query).unwrap();
+    let read = |n: &Node| (n.key().to_string(), file.read(n, &selected).err());
+    nodes.iter().map(read).collect()
+}
+
+/// That the nodes a region needs are read up to a misplaced one, and that one
+/// and all after it end the run.
+fn stops_at_a_node(file: &CopcFile, query: &Query, misplaced: &[&str]) {
+    let read = read_in_turn(file, query);
+    let at = read.iter().position(|(_, e)| e.is_some()).unwrap();
+    assert!(misplaced.contains(&&*read[at].0), "{read:?}");
+    let first = ends_the_run(read[at].1.as_ref().unwrap());
+    assert!(first.contains(&format!("the node {} of", read[at].0)));
+    for (_, e) in &read[at..] {
+        ends_the_run(e.as_ref().unwrap());
+    }
 }
 
 /// Two nodes with each other's bytes: a query of a region is refused when it
@@ -171,8 +193,7 @@ fn outside(file: &CopcFile, query: &Query) -> Vec<String> {
 #[test]
 fn nodes_with_the_points_of_others_are_seen() {
     let file = open(&made("damaged/nodes-swapped"));
-    let errors = outside(&file, &west());
-    assert_eq!(errors.len(), 1, "{errors:?}");
+    stops_at_a_node(&file, &west(), &SWAPPED);
     assert_eq!(sound(west()).len(), 47);
     assert_eq!(answers("nodes-swapped", "lasr")[2], Ok(40));
     assert_eq!(answers("nodes-swapped", "pdal")[1], Ok(40));
@@ -201,6 +222,137 @@ fn nodes_with_the_points_of_others_are_seen() {
             assert!(text.contains("2 nodes of its COPC hierarchy"), "{text}");
         }
     }
+}
+
+/// The two nodes of `nodes-swapped` that have each other's bytes.
+const SWAPPED: [&str; 2] = ["1-0-0-1", "1-1-0-0"];
+
+/// The north of the file, whose nodes are sound and leave out those two.
+fn north() -> Query {
+    within(rectangle([400_000.0, 3_000_011.0, 400_020.0, 3_000_020.0]))
+}
+
+/// What a run with `--allow-missing` does with the nodes of a query: it leaves
+/// out one that cannot be read, unless the error is of the run (IO-17). Gives
+/// the points and how many nodes were left out.
+fn read_allowing_missing(file: &CopcFile, query: &Query) -> Result<(usize, usize), Error> {
+    let selected = file.las().select(&Selection::all());
+    let (nodes, pages) = file.list_but_missing(query)?;
+    assert_eq!(pages.count(), 0);
+    let (mut points, mut left_out) = (0, 0);
+    for (i, bytes) in file.batch(&nodes) {
+        match bytes.and_then(|bytes| file.decode(&nodes[i], &bytes, &selected)) {
+            Ok(cloud) => points += cloud.len(),
+            Err(e) if !e.concerns_run() => left_out += 1,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok((points, left_out))
+}
+
+/// That everything asked of a file from now on ends the run: every query, also
+/// one that leaves nothing out, and every node, also a sound one and one whose
+/// bytes are damaged, which would else be a missing unit.
+fn is_refused_for_good(file: &CopcFile, given_before: &[Node]) {
+    let selected = file.las().select(&Selection::all());
+    for query in [Query::default(), down_to(0), north(), west()] {
+        ends_the_run(&file.list(&query).unwrap_err());
+        ends_the_run(&file.list_but_missing(&query).unwrap_err());
+    }
+    assert!(given_before.len() > 4);
+    for node in given_before {
+        ends_the_run(&file.read(node, &selected).unwrap_err());
+        ends_the_run(&file.decode(node, &[0; 8], &selected).unwrap_err());
+    }
+}
+
+/// Two nodes with each other's bytes, in every order of the region that leaves
+/// them out and the read that finds them (D161). `open` opens the file anew.
+pub(super) fn swapped_nodes_end_the_run(open: impl Fn() -> CopcFile) {
+    // Only read whole, the file is complete: a warning, however often.
+    let file = open();
+    for _ in 0..2 {
+        let read = read_allowing_missing(&file, &Query::default()).unwrap();
+        assert_eq!(read, (100, 0));
+        let kinds: Vec<_> = file.warnings().iter().map(|w| w.kind.name()).collect();
+        assert_eq!(kinds, ["PointsOutsideNodes"]);
+    }
+    // The read first: the region is refused, though its nodes are sound, and
+    // the file from then on.
+    let all = file.list(&Query::default()).unwrap();
+    let e = ends_the_run(&file.list(&north()).unwrap_err());
+    assert!(e.contains("the node 1-0-0-1 of"), "{e}");
+    is_refused_for_good(&file, &all);
+
+    // The region first, which is answered. The nodes of the whole file are
+    // given before it, after it, or as leave to miss units reads them.
+    for (before, after) in [(true, false), (false, true), (false, false)] {
+        let file = open();
+        let mut given = before.then(|| file.list(&Query::default()).unwrap());
+        let (points, left_out) = read_allowing_missing(&file, &north()).unwrap();
+        assert!(points > 0 && left_out == 0);
+        if after {
+            given = Some(file.list(&Query::default()).unwrap());
+        }
+        if let Some(nodes) = &given {
+            let selected = file.las().select(&Selection::all());
+            let errors: Vec<_> = (nodes.iter())
+                .map(|n| file.read(n, &selected).err())
+                .collect();
+            let at = errors.iter().position(Option::is_some).unwrap();
+            assert!(SWAPPED.contains(&&*nodes[at].key().to_string()));
+            assert!(errors[at..].iter().all(Option::is_some));
+        } else {
+            ends_the_run(&read_allowing_missing(&file, &Query::default()).unwrap_err());
+        }
+        is_refused_for_good(&file, &all);
+    }
+}
+
+#[test]
+fn swapped_nodes_end_the_run_of_a_local_file() {
+    swapped_nodes_end_the_run(|| open(&made("damaged/nodes-swapped")));
+}
+
+/// One thread asks for a region while another reads the node that shows the
+/// fault, and a third a sound one: one of the first two at least is told, and
+/// everything that comes after both.
+#[test]
+fn of_two_threads_one_is_told_of_a_misplaced_node() {
+    let mut told = [0, 0];
+    for _ in 0..200 {
+        let file = open(&made("damaged/nodes-swapped"));
+        let selected = file.las().select(&Selection::all());
+        let all = file.list(&Query::default()).unwrap();
+        let of = |key: &str| all.iter().find(|n| n.key().to_string() == key).unwrap();
+        let bytes = |node: &Node| file.las().source().read(node.bytes()).unwrap();
+        let (wrong, right) = (of(SWAPPED[0]), of("1-0-1-1"));
+        let (of_wrong, of_right) = (bytes(wrong), bytes(right));
+        let start = Barrier::new(3);
+        let [asked, read] = std::thread::scope(|scope| {
+            let asked = scope.spawn(|| {
+                start.wait();
+                file.nodes(&north(), &selected).err()
+            });
+            let read = scope.spawn(|| {
+                start.wait();
+                file.decode(wrong, &of_wrong, &selected).err()
+            });
+            scope.spawn(|| {
+                start.wait();
+                if let Err(e) = file.decode(right, &of_right, &selected) {
+                    ends_the_run(&e);
+                }
+            });
+            [asked.join().unwrap(), read.join().unwrap()]
+        });
+        assert!(asked.is_some() || read.is_some(), "neither is told");
+        for (told, e) in told.iter_mut().zip([&asked, &read]) {
+            *told += u32::from(e.as_ref().map(ends_the_run).is_some());
+        }
+        is_refused_for_good(&file, &all);
+    }
+    println!("told: the region {}, the read {}", told[0], told[1]);
 }
 
 /// The file of five depths with the cube of its info record moved east by so
@@ -234,24 +386,31 @@ fn count(file: &CopcFile, query: &Query) -> Result<usize, Error> {
 
 /// A file kept open for the chunks of a run, whose cube is wrong: once a read
 /// of everything found points outside their nodes, no region is answered
-/// short, though its own nodes may be sound. What leaves nothing out is still
-/// answered.
+/// short, though its own nodes may be sound. What leaves nothing out is
+/// answered until a region was refused.
 #[test]
 fn a_file_known_to_be_misplaced_answers_no_region() {
     let sound = open(&made("pages"));
     for by in [0.3, 1.0, 2.0] {
-        let file = cube_moved(by);
-        let all = count(&file, &Query::default()).unwrap();
-        assert_eq!(all as u64, file.las().point_count());
+        let read = || {
+            let file = cube_moved(by);
+            let all = count(&file, &Query::default()).unwrap();
+            assert_eq!(all as u64, file.las().point_count());
+            file
+        };
         let (mut refused, mut short) = (0, 0);
-        for query in small_regions() {
-            match count(&file, &query) {
-                Ok(found) => assert_eq!(found, count(&sound, &query).unwrap(), "{by}: {query:?}"),
-                Err(e) => {
-                    assert!(matches!(e, Error::CopcHierarchy { .. }), "{e:?}");
-                    let text = e.to_string();
-                    assert!(text.contains("was read before"), "{text}");
-                    refused += 1;
+        for (i, query) in small_regions().enumerate() {
+            // A refusal is for good, so that each region needs a file of its
+            // own, read whole, which takes most of the time of this test.
+            if i % 16 == 0 {
+                match count(&read(), &query) {
+                    Ok(found) => {
+                        assert_eq!(found, count(&sound, &query).unwrap(), "{by}: {query:?}");
+                    }
+                    Err(e) => {
+                        ends_the_run(&e);
+                        refused += 1;
+                    }
                 }
             }
             // The same region asked of a file of which nothing is known: what
@@ -260,12 +419,14 @@ fn a_file_known_to_be_misplaced_answers_no_region() {
             let expected = count(&sound, &query).unwrap();
             short += u32::from(fresh.is_ok_and(|found| found < expected));
         }
-        assert!(refused > 300 && short > 0, "{by}: {refused} {short}");
+        assert!(refused > 18 && short > 0, "{by}: {refused} {short}");
         // Whether missing pages are allowed changes nothing.
-        let e = file.list_but_missing(&small_regions().next().unwrap());
-        assert!(matches!(e, Err(Error::CopcHierarchy { .. })));
+        let file = read();
         // Nodes left out by the depth limit alone are not missed.
         assert!(file.list(&down_to(1)).is_ok());
+        let e = file.list_but_missing(&small_regions().next().unwrap());
+        ends_the_run(&e.unwrap_err());
+        ends_the_run(&file.list(&down_to(1)).unwrap_err());
     }
 }
 
@@ -275,9 +436,7 @@ fn a_file_known_to_be_misplaced_answers_no_region() {
 #[test]
 fn a_node_found_misplaced_after_a_region_is_an_error() {
     let whole = |file: &CopcFile| {
-        let e = count(file, &Query::default()).unwrap_err();
-        assert!(matches!(e, Error::CopcHierarchy { .. }), "{e:?}");
-        e.to_string()
+        ends_the_run(&count(file, &Query::default()).unwrap_err());
     };
     let (sound, file) = (open(&made("pages")), cube_moved(2.0));
     let short = small_regions()
@@ -293,11 +452,10 @@ fn a_node_found_misplaced_after_a_region_is_an_error() {
             assert!(nodes.iter().any(|n| file.read(n, &selected).is_err()));
         }
         for _ in 0..2 {
-            assert!(whole(&file).contains("lies outside the cube of the node"));
+            whole(&file);
         }
         // Found by an error, it is known as well.
-        let e = file.list(&short).unwrap_err().to_string();
-        assert!(e.contains("was read before"), "{e}");
+        ends_the_run(&file.list(&short).unwrap_err());
     }
     // A node keeps what it was selected for, if it is read through the same
     // file opened once more.
@@ -305,6 +463,21 @@ fn a_node_found_misplaced_after_a_region_is_an_error() {
     let nodes = first.list(&west()).unwrap();
     let selected = second.las().select(&Selection::all());
     assert!(nodes.iter().any(|n| second.read(n, &selected).is_err()));
+    ends_the_run(&second.list(&Query::default()).unwrap_err());
+    // Known there from a read of everything, a sound node of a region is
+    // refused too: others were left out for it.
+    let third = open(&made("damaged/nodes-swapped"));
+    assert_eq!(count(&third, &Query::default()).unwrap(), 100);
+    let nodes = open(&made("damaged/nodes-swapped")).list(&north()).unwrap();
+    let selected = third.las().select(&Selection::all());
+    ends_the_run(&third.read(&nodes[0], &selected).unwrap_err());
+    // As a run reads it, from a batch.
+    let fourth = open(&made("damaged/nodes-swapped"));
+    assert_eq!(count(&fourth, &Query::default()).unwrap(), 100);
+    let selected = fourth.las().select(&Selection::all());
+    let (_, bytes) = fourth.batch(&nodes[..1]).next().unwrap();
+    let e = fourth.decode(&nodes[0], &bytes.unwrap(), &selected);
+    ends_the_run(&e.unwrap_err());
 }
 
 /// A region where no node is: none to decode, and refused all the same once a
@@ -319,8 +492,7 @@ fn a_region_without_nodes_is_refused_too() {
     count(&file, &Query::default()).unwrap_err();
     let file = open_bytes(data).unwrap();
     assert_eq!(count(&file, &Query::default()).unwrap(), 2);
-    let e = file.list(&south).unwrap_err();
-    assert!(matches!(e, Error::CopcHierarchy { .. }), "{e:?}");
+    ends_the_run(&file.list(&south).unwrap_err());
     // With each point in its node, nothing is refused.
     let data = super::scales::two_nodes([-114_410, -113_410]);
     let file = open_bytes(data).unwrap();
@@ -394,7 +566,7 @@ fn points_outside_along_y_are_seen() {
     data[b + 16..b + 32].copy_from_slice(&first);
     let file = open_bytes(data).unwrap();
     let south = within(rectangle([400_000.0, 3_000_000.0, 400_020.0, 3_000_009.0]));
-    assert_eq!(outside(&file, &south).len(), 1);
+    stops_at_a_node(&file, &south, &["1-0-1-1", "1-0-0-1"]);
 }
 
 /// A page that is the page pointing to it, on which PDAL does not end, and a
@@ -571,9 +743,11 @@ fn a_missing_page_beside_the_region_is_left_out_as_nodes_are() {
     assert!(missing.count() == 0, "the query needs no missing page");
     assert_eq!(file.missing().0.count(), 1);
     let selected = file.las().select(&Selection::all());
-    let refused = |e: &Error| matches!(e, Error::CopcHierarchy { .. });
     let errors = nodes.iter().filter_map(|n| file.read(n, &selected).err());
-    assert_eq!(errors.filter(refused).count(), 2);
+    let errors: Vec<_> = errors.map(|e| ends_the_run(&e)).collect();
+    assert!(errors.len() >= 2, "{errors:?}");
+    // Before the error of the missing page, which is of the file alone.
+    ends_the_run(&file.list(&query).unwrap_err());
     // With the page's place in the region, nothing is left out: a warning, of
     // a file of which no more was asked.
     let (_, file) = watched(data, Some(5806), None);

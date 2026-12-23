@@ -747,6 +747,27 @@ fn names_in_a_remote_vpc_are_those_of_its_files() {
     assert_eq!(v6, "http://[::1]:9/a%20b%5B1%5D.las");
 }
 
+/// Spaces around a URL in a VPC read over HTTP are no part of a name (IO-2):
+/// they are not encoded, before a full URL or after it.
+#[test]
+fn spaces_around_a_url_in_a_remote_vpc_are_ignored() {
+    let server = TestServer::start();
+    server.put("/w/a.las", bytes(KEYS));
+    let url = server.url("/w/a.las");
+    for href in [
+        format!(" {url}"),
+        format!("{url} "),
+        format!("  {url}\u{a0}"),
+    ] {
+        let listed = collection(&[feature(&href, json!({"pc:count": null}))]);
+        server.put("/v/a.vpc", listed);
+        let vpc = Location::parse(&server.url("/v/a.vpc")).unwrap();
+        let catalog = Catalog::build(&[vpc], &sources(1)).unwrap();
+        assert_eq!(catalog.sources()[0].location().to_string(), url);
+        assert_eq!(server.seen().last().unwrap().target, "/w/a.las");
+    }
+}
+
 /// The location of a file with this href in a VPC on disk, not opened.
 fn listed_without_opening(href: &str) -> String {
     let dir = Scratch::new();
@@ -917,6 +938,7 @@ fn a_hash_in_a_name_on_s3_and_a_question_mark() {
         ("u:SECRET?SECRET@other/b.las", "'s3://bucket/...'"),
         ("s3://u:SECRET?SECRET@other/b.las", "'s3://...'"),
         ("u:SECRET%40other/b.las?x", "'s3://bucket/...'"),
+        ("/vsis3/abc/SECRET%40other/b.las?x", "'/vsis3/...'"),
     ] {
         let error = build(&[name]).unwrap_err().to_string();
         assert!(error.contains(shown), "{name}: {error}");
@@ -964,6 +986,15 @@ fn no_message_shows_the_password_of_an_href() {
         "\"https://AKIA:abc/SECRET@other/b.las",
         "ftp://AKIA:abc/SECRET@other/b.las",
         "/vsigs/AKIA:abc/SECRET@other/b.las",
+        // With something before it, or without a scheme.
+        "\"https://SECRET%40other/b.las",
+        "\u{feff}https://SECRET%40other/b.las",
+        "\u{feff}/vsicurl/https://SECRET%40other/b.las",
+        "/vsicurl/SECRET%40other/b.las",
+        "https://SECRET%40other/b.las",
+        "\"https://AKIA:SECRET/b.las",
+        "https://jane@SECRET%40other/b.las",
+        "x: https://AKIA:SECRET/b.las",
     ];
     for base in ["local", "s3", "http"] {
         for href in hrefs {
@@ -984,7 +1015,9 @@ fn no_message_shows_the_password_of_an_href() {
                 shown.contains("href cannot be used"),
                 "{base}: {href}: {shown}"
             );
-            assert!(!shown.contains("SECRET"), "{base}: {href}: {shown}");
+            // A host is printed in lower case.
+            let hidden = !shown.to_uppercase().contains("SECRET");
+            assert!(hidden, "{base}: {href}: {shown}");
             let asked = server.seen().len() - before;
             assert_eq!(asked, usize::from(base != "local"), "{base}: {href}");
         }
