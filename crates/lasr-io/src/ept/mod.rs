@@ -23,7 +23,7 @@
 //! What a dataset holds: the pages read, 32 bytes a node, and for a remote
 //! dataset their text too, which the I/O scheduler keeps for the run (IO-11),
 //! some 20 bytes a node; the bytes of the probe tile; the list of the units
-//! left out. While the hierarchy is read and listed, up to four times that:
+//! left out, bounded, and the key of each. While the hierarchy is read and listed, up to four times that:
 //! 122 MB at the peak for a local dataset of 1,049,089 nodes, of which 32 MB
 //! stay. What a read holds is
 //! said by [`EptTiles`] and [`EptTile`]. A file of a dataset longer than
@@ -49,7 +49,7 @@ use lasr_core::schema::Schema;
 
 pub use hierarchy::{EptHierarchy, EptKey, EptNode, EptQuery, EptWalk, MAX_NODES, PageFault};
 pub use info::{EptFault, EptInfo};
-pub use ledger::{EptUnit, MAX_PAGES_NAMED, SkippedUnit, SkippedUnits};
+pub use ledger::{EptUnit, MAX_UNITS_NAMED, SkippedUnit, SkippedUnits};
 pub use tile::{EptTile, EptTiles, FetchedTile};
 
 use self::hierarchy::Step;
@@ -408,10 +408,18 @@ impl EptDataset {
         lock(&self.ledger).warnings(&self.location)
     }
 
-    /// The units left out so far (IO-17): every tile, and of the pages the
-    /// first [`MAX_PAGES_NAMED`], with the number of the others.
+    /// The units left out so far (IO-17): of the pages and of the tiles the
+    /// first [`MAX_UNITS_NAMED`], with the number of the others.
     pub fn skipped(&self) -> SkippedUnits {
         lock(&self.ledger).skipped()
+    }
+
+    /// Whether the tile of a node was left out, named in
+    /// [`skipped`](Self::skipped) or only counted there: what was read for the
+    /// node's query then lacks its points. [`tiles`](Self::tiles) gives no such
+    /// tile.
+    pub fn is_left_out(&self, node: &EptNode) -> bool {
+        lock(&self.ledger).is_skipped(node.key)
     }
 
     fn policy(&self) -> Policy<'_> {

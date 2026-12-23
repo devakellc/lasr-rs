@@ -197,6 +197,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D150 | `lasr info` over several sources when S3 refuses one of them | The others are reported and the refused one is named, with the exit status of D104, as for a file that cannot be read. The owner was told that the alternative is to stop at the first error of access. Built with the second half of P1-11. Answers OQ-104 with option (a) | User, 2026-12-23 |
 | D157 | How many pages the search for the probe tile of an EPT dataset reads | Give up early: opening fails with a clear error once 1,000 pages were read, or 16 pages had to be left out, before a tile was found (IO-38). The owner was told that a normal dataset has a usable tile on the first page, and that without a limit a broken or hostile remote dataset could keep the opening busy for about 5 days (calculated at 50 ms a request, not run). The other options were no limit but that of D147, and to read the pages of one depth together. Answers OQ-110 with option (b) | User, 2026-12-23 |
 | D159 | An EPT hierarchy found to be too large in the middle of a run | The run ends, also with `--keep-going`: the dataset is refused for good, and `Error::concerns_run` is true for that error (IO-39, EN-44). The owner was told that such a dataset cannot be read completely whatever happens next, and that otherwise the parts finished before stay in the output, how many of them can differ from run to run. The other option was to fail that part alone. Answers OQ-111 with option (a) | User, 2026-12-23 |
+| D160 | The list of the missing tiles of an EPT dataset | As that of its pages (D147): the first 1,000 by key are named, and the others counted, with the sum of the points that the hierarchy gives for them (IO-17). The owner was told that a hostile file that names 1 million absent tiles used about 1.2 GB of memory. The other option was to name every tile. Answers OQ-112 with option (a) | User, 2026-12-23 |
 
 ## 2. Terms
 
@@ -1262,9 +1263,14 @@ of tiles, 487 of the 1,592 tiles having more than one request
   always an error. lasR always warns and continues (section 12, V14; D15).
   Of the pages of one dataset or file the first 1,000 by key are named, and the
   number of the others is given beside them (D147): a hierarchy can name
-  millions that are not there. The list and the count come together
-  (`SkippedUnits`, `MissingPages`), so that no report takes the one for the
-  whole. A tile or a node is always named.
+  millions that are not there. So with the tiles of an EPT dataset, for whose
+  others the sum of their points is given too (D160). The list and the counts
+  come together (`SkippedUnits`, `MissingPages`), so that no report takes the
+  one for the whole. A tile counts once, however many chunks need it, and is
+  asked for no more once it was left out: for that the key of each is kept, and
+  whoever reads its node can ask whether it was left out, named or not
+  (`EptDataset::is_left_out`). A million absent tiles took 57 MB so, where the
+  whole list took 618 MB (one run each, release build).
   S3 answers 403 for a missing key when the caller may not list the bucket:
   the unit cannot be read, whichever it is, and the same rule holds.
   Only an error of the unit makes it missing. One of the access of the run ends
@@ -4009,6 +4015,7 @@ they stay cheap:
 | OQ-104 | `lasr info` over several sources when S3 refuses the credentials or the bucket of one. Options: (a) the others are reported and that one is named, as D104 says of an unreadable file; (b) it stops, as a run does (D145). Answered on 2026-12-23 (D150): (a) | Answered |
 | OQ-110 | How many pages the search for the probe tile of an EPT dataset may read. It ends after 16 tiles that do not serve (D108), and pages do not count (IO-38). They are read one after the other, so that a remote hierarchy whose pages lead to other pages and to no tile makes opening the dataset take as many requests in a row, up to the 8,388,608 nodes of D147; with `--allow-missing` pages that are not there do so too, about 5 days at 50 ms a request (computed, not run). No real dataset like this is known: the tile of the root or one of its children is nearly always there. Options: (a) as built: no limit but that of D147, and an interrupt ends it; (b) opening fails, with the first cause, once 16 pages had to be left out, or 1,000 were read, before a tile served; (c) the pages of one depth are read together, as a query reads them: faster, still without a limit, and with requests that the search may not need. Recommendation: (b): a dataset in this state is not one to go on with. Answered on 2026-12-23 (D157): (b) | Answered |
 | OQ-111 | What a hierarchy of an EPT dataset that is found to be too large (D147) means for the run. Of a remote dataset the pages are read as the chunks need them, so that it can be found after some chunks were made. Options: (a) the run ends, also with `--keep-going`; (b) the chunk fails, and with `--keep-going` the others run. Answered on 2026-12-23 (D159): (a) | Answered |
+| OQ-112 | Whether the list of missing tiles of an EPT dataset has a bound as that of its pages has (D147). A page of 32 MiB can name a million tiles that are not there, and the list with their locations and reasons took some 0.6 GB, 1.1 GB at the peak. Options: (a) the first 1,000 named, the others counted with their points; (b) every tile named. Answered on 2026-12-23 (D160): (a) | Answered |
 
 ## 15. References
 
@@ -5287,6 +5294,8 @@ P1-8b (2026-12-23) built D147 and D145 for EPT:
   queries that needed only pages read before, so that what a run gave depended
   on the order of its queries. The refusal now holds for the dataset, and ends
   the run (D159): IO-39 and EN-44.
+- The missing tiles are named up to 1,000 and counted, as the pages are (D160):
+  IO-17.
 
 The critique of an outside reviewer of draft 5 (2026-12-22) found that a
 merged file could hold GPS times of two encodings under one bit. The changes

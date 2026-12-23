@@ -675,7 +675,11 @@ What P1-8 leaves to the packages that build on it:
   thread that computes. A tile read by ranges can fail after some of them: the
   caller then drops their points and calls `EptTile::leave_out`, which lists the
   whole tile.
-- P2a-5. `EptDataset::skipped` and `warnings` go to the run report.
+- P2a-5. `EptDataset::skipped` and `warnings` go to the run report. It names
+  1,000 pages and 1,000 tiles at most and counts the others, the tiles with
+  their points (D147, D160): the report gives the counts too. The reader of COPC
+  lists pages alone; whoever leaves out a node of a COPC file (IO-36) lists it,
+  and bounds that list in the same way.
 
 What P1-5 part 2 leaves to the packages that build on it:
 

@@ -2,7 +2,8 @@
 //! dataset.
 
 use lasr_core::cloud::PointCloud;
-use lasr_io::ept::{EptDataset, EptQuery, EptUnit, MissingUnits, SkippedUnit};
+use lasr_core::grid::BoundingBox;
+use lasr_io::ept::{EptDataset, EptNode, EptQuery, EptUnit, MissingUnits, SkippedUnit};
 use lasr_io::{Error, Location, Warning, WarningKind};
 
 use super::{Copy, SYNTHETIC, dataset, key, open, read, read_all, rows, sources};
@@ -137,6 +138,64 @@ fn more_missing_pages_than_are_named_are_counted() {
                 count: 8996
             }
         );
+    }
+}
+
+/// More tiles that are not there than are named: each is asked for and counted
+/// once, however many chunks and repeated queries need it, the others with
+/// their points; and a region whose only tile beside the root's is one of the
+/// others is told that it lacks it.
+#[test]
+fn more_missing_tiles_than_are_named_are_counted() {
+    let copy = Copy::new("many-tiles", SYNTHETIC);
+    let mut page = r#"{"0-0-0-0":31"#.to_owned();
+    for x in 0..1200 {
+        page += &format!(r#","14-{x}-0-0":{x}"#);
+    }
+    copy.page("0-0-0-0", &(page + "}"));
+    let ept = EptDataset::open(&sources(), &copy.location(), MissingUnits::Skip).unwrap();
+    let cube = ept.info().cube();
+    let side = (cube[3] - cube[0]) / 16384.0;
+    let at = |x: f64| EptQuery {
+        region: Some(
+            BoundingBox::new(
+                cube[0] + side * (x + 0.4),
+                cube[1] + side * 0.4,
+                cube[0] + side * (x + 0.6),
+                cube[1] + side * 0.6,
+            )
+            .unwrap(),
+        ),
+        depth: None,
+    };
+    let sources = sources();
+    // The last cube: its tile and three that its slack touches. They come
+    // first and are named, until 1,000 of lower keys are.
+    let last = ept.nodes(&sources, &at(1199.0)).unwrap();
+    let left_out = |nodes: &[EptNode]| -> Vec<_> {
+        let out = nodes.iter().filter(|node| ept.is_left_out(node));
+        out.map(|node| node.key().to_string()).collect()
+    };
+    assert!(left_out(&last).is_empty());
+    assert_eq!(ept.tiles(&sources, &last).unwrap().count(), 1);
+    let beside = ["14-1196-0-0", "14-1197-0-0", "14-1198-0-0", "14-1199-0-0"];
+    let named = ept.skipped().named;
+    assert_eq!(
+        named.iter().map(|u| u.key.to_string()).collect::<Vec<_>>(),
+        beside
+    );
+    for _ in 0..2 {
+        let nodes = ept.nodes(&sources, &EptQuery::default()).unwrap();
+        // Two chunks that ask before either is given anything.
+        let both = [0, 1].map(|_| ept.tiles(&sources, &nodes).unwrap());
+        assert_eq!(both.into_iter().flatten().count(), 2);
+        let skipped = ept.skipped();
+        // The tile of no point is not asked for.
+        assert_eq!((skipped.count(), skipped.other_tiles), (1199, 199));
+        assert_eq!(skipped.other_tile_points, (1001..1200).sum::<u64>());
+        assert_eq!(skipped.named.len(), 1000);
+        assert_eq!(skipped.named[999].key, key("14-1000-0-0"));
+        assert_eq!(left_out(&ept.nodes(&sources, &at(1199.0)).unwrap()), beside);
     }
 }
 
@@ -455,7 +514,8 @@ fn the_search_for_the_probe_tile_has_the_bounds_of_a_read() {
     assert!(error.is_too_long(), "{error}");
 }
 
-/// Every unit left out is listed, however many; the warnings are bounded.
+/// Every unit left out is listed, up to 1,000 of a kind; the warnings are
+/// bounded sooner.
 #[test]
 fn every_unit_left_out_is_listed() {
     let copy = Copy::new("many", SYNTHETIC);
