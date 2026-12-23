@@ -12,7 +12,7 @@ use lasr_core::schema::Schema;
 use super::hierarchy::EptNode;
 use super::ledger::EptUnit;
 use super::reads::Reads;
-use super::{EptDataset, MAX_TILE, lock};
+use super::{EptDataset, advise, lock};
 use crate::batch::ReadKind;
 use crate::error::Error;
 use crate::las::{LasFile, Selected, Selection};
@@ -64,7 +64,12 @@ impl<'d> EptTiles<'d> {
             dataset,
             held,
             nodes,
-            reads: Reads::new(sources, locations, ReadKind::Points, MAX_TILE)?,
+            reads: Reads::new(
+                sources,
+                locations,
+                ReadKind::Points,
+                sources.settings().max_tile_bytes,
+            )?,
         })
     }
 }
@@ -95,7 +100,7 @@ impl<'d> Iterator for EptTiles<'d> {
                     }));
                 }
                 Err(error) => {
-                    if let Err(error) = self.dataset.leave_out(node, error) {
+                    if let Err(error) = self.dataset.leave_out(node, advise(error)) {
                         return Some(Err(error));
                     }
                 }

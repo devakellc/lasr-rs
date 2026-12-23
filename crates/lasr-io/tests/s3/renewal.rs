@@ -6,6 +6,7 @@ use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
+use lasr_io::Asked;
 use lasr_io::s3::{
     CredentialChain, LAST_MINUTE, Method, RENEW_BEFORE, RETRY_AFTER, S3Access, S3Request,
 };
@@ -167,6 +168,39 @@ fn threads_that_waited_share_a_failure() {
     assert_eq!(fakes.asked().len(), 1);
 }
 
+/// Credentials that S3 refused are not used again, though they have not
+/// expired: when their endpoint fails, its failure is the error, and when it
+/// gives others, those are used.
+#[test]
+fn refused_credentials_are_not_used_again() {
+    let fakes = Fakes::new();
+    fakes.answer(|_| ok(json("OLD", Some(3000))));
+    let chain = fakes.chain(&CONTAINER);
+    let old = chain.credentials().unwrap().unwrap();
+    fakes.at(60);
+    assert!(chain.refused(&old));
+    fakes.answer(|_| status(403));
+    let message = error(&chain);
+    assert!(message.contains("it answered 403"), "{message}");
+    // Refused once more by a request that was on its way: nobody asks again
+    // before 30 s have passed.
+    assert!(!chain.refused(&old));
+    assert_eq!(error(&chain), message);
+    assert_eq!(fakes.asked().len(), 2);
+    fakes.answer(|_| ok(json("NEW", Some(3000))));
+    fakes.at(90);
+    let new = chain.credentials().unwrap().unwrap();
+    assert_eq!(new.access_key_id(), "NEW");
+    // The old ones again: the newer stay.
+    assert!(chain.refused(&old));
+    assert!(Arc::ptr_eq(&chain.credentials().unwrap().unwrap(), &new));
+    // Those of the environment have no others.
+    let fixed = fakes.chain(&[("AWS_ACCESS_KEY_ID", "A"), ("AWS_SECRET_ACCESS_KEY", "s")]);
+    let keys = fixed.credentials().unwrap().unwrap();
+    assert!(!fixed.refused(&keys));
+    assert_eq!(id(&fixed).as_deref(), Some("A"));
+}
+
 /// What a request was signed with tells the credentials that S3 refused from
 /// those that another thread has brought since.
 #[test]
@@ -174,7 +208,11 @@ fn a_request_says_which_credentials_signed_it() {
     let fakes = Fakes::new();
     numbered(&fakes, 3600);
     let access = S3Access::new(fakes.outside(&CONTAINER)).unwrap();
-    let get = || access.get("bucket", "key", Some(&(0..1)), None).unwrap();
+    let get = || {
+        access
+            .get("bucket", "key", &Asked::Range(0..1), None)
+            .unwrap()
+    };
     let (old, same) = (get(), get());
     fakes.at(3300);
     let new = get();
@@ -183,7 +221,7 @@ fn a_request_says_which_credentials_signed_it() {
     assert!(!Arc::ptr_eq(&signed(&old), &signed(&new)));
     let current = access.chain().credentials().unwrap().unwrap();
     assert!(Arc::ptr_eq(&signed(&new), &current));
-    assert_eq!(new.range(), Some(0..1));
+    assert_eq!(new.asked(), &Asked::Range(0..1));
 }
 
 /// The first look-up fails: it is made again after 30 s, so that a service

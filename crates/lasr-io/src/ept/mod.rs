@@ -25,7 +25,9 @@
 //! some 20 bytes a node; the bytes of the probe tile; the list of the units
 //! left out. While pages are read, up to twice that. What a read holds is
 //! said by [`EptTiles`] and [`EptTile`]. A file of a dataset longer than
-//! [`MAX_INFO`], [`MAX_PAGE`] or [`MAX_TILE`] is not read.
+//! [`MAX_INFO`], [`MAX_PAGE`] or, for a tile, the setting
+//! [`HttpSettings::max_tile_bytes`](crate::HttpSettings) is not read, local or
+//! remote (D109).
 //!
 //! What lasR does is read in `EPTio`
 //! (`src/LASRreaders/EPTio.cpp` at `c16f7aa9`).
@@ -66,10 +68,6 @@ pub const MAX_INFO: u64 = 16 << 20;
 /// The longest hierarchy file that is read, in bytes: some 1.5 million nodes
 /// (D109).
 pub const MAX_PAGE: u64 = 32 << 20;
-
-/// The longest tile that is read, in bytes (D109). A tile is held whole while
-/// it is read.
-pub const MAX_TILE: u64 = 64 << 20;
 
 /// The most tiles that the search for the probe tile tries: when so many in a
 /// row, in the order of their keys, do not serve, the dataset is not opened
@@ -451,6 +449,11 @@ impl Policy<'_> {
     }
 }
 
+/// Names the setting to raise in the error of a tile that is too long.
+fn advise(error: Error) -> Error {
+    error.advising("the setting max_tile_bytes allows longer tiles")
+}
+
 /// Whether a unit that failed so would fail again: it is not there, or its
 /// bytes are not what they should be. Any other failure may pass.
 fn is_lasting(error: &Error) -> bool {
@@ -504,7 +507,8 @@ fn find_probe(
                 let location = policy.locate(EptUnit::Tile, node.key)?;
                 let opened = sources
                     .open(&location)
-                    .and_then(|source| source.read_all(MAX_TILE))
+                    .and_then(|source| source.read_all(sources.settings().max_tile_bytes))
+                    .map_err(advise)
                     .and_then(|bytes| {
                         let size = bytes.len() as u64;
                         let source = Arc::new(MemorySource::new(location, bytes));
@@ -551,4 +555,50 @@ fn find_probe(
 /// list, whole or absent.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::Failure;
+    use crate::location::Url;
+
+    /// The end of the run, by a cancel or by a panic of the scheduler, is no
+    /// fault of a unit: it is not left out, nor passed over in the search for
+    /// the probe tile.
+    #[test]
+    fn a_run_that_ended_leaves_no_unit_out() {
+        let location = Location::Local("d/ept.json".into());
+        let policy = Policy {
+            location: &location,
+            missing: MissingUnits::Skip,
+        };
+        let url = || Box::new(Url::parse("https://h.example/ept.json").unwrap());
+        let key = EptKey::new(1, 0, 0, 0).unwrap();
+        for unit in [EptUnit::Page, EptUnit::Tile] {
+            for ended in [
+                Error::Cancelled {
+                    url: url(),
+                    range: None,
+                },
+                Error::SchedulerPanicked {
+                    url: url(),
+                    range: None,
+                    message: "a panic".to_owned(),
+                },
+            ] {
+                assert!(!is_lasting(&ended));
+                let error = policy.skip(unit, key, None, ended).unwrap_err();
+                assert!(error.ended_run(), "{error}");
+            }
+            let refused = Error::Request {
+                url: url(),
+                range: None,
+                failure: Failure::Final,
+                cause: "refused".to_owned(),
+            };
+            assert!(is_lasting(&refused));
+            assert_eq!(policy.skip(unit, key, None, refused).unwrap().key, key);
+        }
+    }
 }

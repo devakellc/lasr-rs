@@ -52,6 +52,11 @@ const SERVER_KEY: &[u8] = include_bytes!("tls/server-key.pem");
 /// run of the tests, and answer. The system never gives this one.
 pub const CLOSED_PORT: u16 = 1;
 
+/// The bytes after which a body without end ends all the same: a client that
+/// has lost its bound then fails its test, and does not fill the memory of
+/// the machine.
+const NO_END: usize = 100 << 20;
+
 /// The longest request line or header line read.
 const MAX_LINE: usize = 16 << 10;
 
@@ -63,12 +68,25 @@ pub enum Fault {
     /// Answer with this status and an empty body: 429 or 503 to throttle,
     /// 500 for a transient failure, 404 for a missing object.
     Status(u16),
+    /// Answer with this status, these headers and this body, framed with
+    /// chunks as S3 frames its errors.
+    Refuse {
+        /// The status.
+        status: u16,
+        /// Headers besides those of the framing.
+        headers: Vec<(String, String)>,
+        /// The body.
+        body: String,
+    },
     /// Wait this long, then answer plainly.
     Delay(Duration),
     /// Wait until this many requests with a `Hold` of the same count wait,
     /// then answer them all plainly. With `n` requests held, `n` connections
     /// are open at once, whatever the speed of the threads.
     Hold(usize),
+    /// [`Fault::Hold`], then answer as this one says, one of those that
+    /// answer at once.
+    HoldThen(usize, Box<Fault>),
     /// Never answer, and keep the connection open until the client closes it.
     Stall,
     /// Send the headers and this many bytes of the body, then stall.
@@ -102,11 +120,13 @@ pub enum Fault {
     /// Frame the body with chunks instead of `Content-Length`; with a
     /// number, end the chunks properly after that many bytes of the body.
     Chunked(Option<usize>),
-    /// Frame the body with chunks and never end it: the body, then zeros,
-    /// until the client closes the connection.
+    /// Frame the body with chunks and go on after it with zeros until the
+    /// client closes the connection: without end for a client that bounds what
+    /// it reads, and up to 100 MiB for one that does not.
     Endless,
     /// Announce this `Content-Length` instead of the body's, and send that
-    /// many bytes: the body, cut or followed by zeros.
+    /// many bytes: the body, cut or followed by zeros, of which no more than
+    /// 100 MiB are sent.
     ContentLength(u64),
     /// Send neither `Content-Length` nor chunks, so that the body ends when
     /// the connection closes: after this many bytes, or the whole body.
@@ -357,7 +377,8 @@ impl TestServer {
         total
     }
 
-    /// The bodies that wait for a grant.
+    /// The bodies that wait for a grant: not one whose last bytes were
+    /// granted and are on their way.
     pub fn waiting(&self) -> usize {
         self.shared.lock().unsent.len()
     }
@@ -542,7 +563,16 @@ impl Shared {
     }
 
     /// Sends `body` as grants allow, then returns.
+    ///
+    /// A body waits until its last bytes are granted, not until they are
+    /// written: a test that has them may at once wait for the next body and
+    /// grant it its bytes, before this thread runs again. Were this body
+    /// still among those that wait, it would be taken for the next one, and
+    /// the grant would go to it and be lost. An empty body never waits.
     fn write_granted(&self, index: usize, stream: &mut impl Write, body: &[u8]) -> io::Result<()> {
+        if body.is_empty() {
+            return Ok(());
+        }
         self.lock().unsent.insert(index, body.len() as u64);
         let mut sent = 0;
         let written = loop {
@@ -558,7 +588,18 @@ impl Shared {
                     if let Some(allowance) = state.allowance.remove(&index)
                         && allowance > 0
                     {
-                        break Some(allowance.min((body.len() - sent) as u64) as usize);
+                        let left = (body.len() - sent) as u64;
+                        let allowed = allowance.min(left);
+                        // Counted before the write, and with the grant
+                        // taken: a client that has the bytes may grant more
+                        // at once, which counts what is left.
+                        state.body_bytes += allowed;
+                        if allowed == left {
+                            state.unsent.remove(&index);
+                        } else {
+                            state.unsent.insert(index, left - allowed);
+                        }
+                        break Some(allowed as usize);
                     }
                     state = self
                         .granted
@@ -569,15 +610,6 @@ impl Shared {
             let Some(allowed) = allowed else {
                 break Err(io::Error::from(io::ErrorKind::Interrupted));
             };
-            {
-                // Together and before the write: a client that has the bytes
-                // may grant more at once, which counts what is left.
-                let mut state = self.lock();
-                state.body_bytes += allowed as u64;
-                if let Some(left) = state.unsent.get_mut(&index) {
-                    *left -= allowed as u64;
-                }
-            }
             if let Err(error) = stream
                 .write_all(&body[sent..sent + allowed])
                 .and_then(|()| stream.flush())
@@ -586,6 +618,7 @@ impl Shared {
             }
             sent += allowed;
         };
+        // A body cut short.
         let mut state = self.lock();
         state.unsent.remove(&index);
         state.allowance.remove(&index);
@@ -802,6 +835,15 @@ fn answer(
     request: &[(String, String)],
     fault: Option<Fault>,
 ) -> bool {
+    let fault = match fault {
+        Some(Fault::HoldThen(count, then)) => {
+            if !shared.hold(count) {
+                return false;
+            }
+            Some(*then)
+        }
+        other => other,
+    };
     let mut extra = Vec::new();
     let mut ignore_range = false;
     match &fault {
@@ -834,6 +876,19 @@ fn answer(
             *wire.lock().unwrap_or_else(PoisonError::into_inner) = Some(*every);
         }
         Some(Fault::Status(status)) => return write_head(stream, *status, &[], Some(0)).is_ok(),
+        Some(Fault::Refuse {
+            status,
+            headers,
+            body,
+        }) => {
+            let mut headers = headers.clone();
+            headers.push(("Transfer-Encoding".to_string(), "chunked".to_string()));
+            return write_head(stream, *status, &headers, None)
+                .and_then(|()| write_chunk(stream, body.as_bytes()))
+                .and_then(|()| stream.write_all(b"0\r\n\r\n"))
+                .and_then(|()| stream.flush())
+                .is_ok();
+        }
         Some(Fault::Delay(delay)) => thread::sleep(*delay),
         Some(Fault::Hold(count)) => {
             if !shared.hold(*count) {
@@ -871,7 +926,9 @@ fn answer(
     let range = header(request, "range").and_then(parse_range);
     let (status, body) = match range {
         Some((first, last)) if !ignore_range => {
-            let last = last.map_or(length.saturating_sub(1), |last| last.min(length - 1));
+            let last = last.map_or(length.saturating_sub(1), |last| {
+                last.min(length.saturating_sub(1))
+            });
             if first >= length || last < first {
                 extra.push(("Content-Range".to_string(), format!("bytes */{length}")));
                 return write_head(stream, 416, &extra, Some(0)).is_ok();
@@ -958,15 +1015,18 @@ fn answer(
         Some(Fault::Endless) => {
             let zeros = [0; 16 << 10];
             let mut written = write_chunk(stream, body);
-            while written.is_ok() {
+            for _ in 0..NO_END / zeros.len() {
+                if written.is_err() {
+                    break;
+                }
                 written = write_chunk(stream, &zeros);
             }
-            written
+            written.and_then(|()| stream.write_all(b"0\r\n\r\n"))
         }
         Some(Fault::ContentLength(announced)) => {
             let announced = usize::try_from(*announced).unwrap_or(usize::MAX);
             let mut written = stream.write_all(cut(announced));
-            let mut left = announced.saturating_sub(body.len());
+            let mut left = announced.saturating_sub(body.len()).min(NO_END);
             let zeros = [0; 16 << 10];
             while written.is_ok() && left > 0 {
                 let block = left.min(zeros.len());
@@ -1194,4 +1254,82 @@ fn tls_config(certificate: &[u8]) -> rustls::ServerConfig {
         .with_no_client_auth()
         .with_single_cert(certificates, key)
         .expect("the test server's identity")
+}
+
+/// The tests of the server itself. They run in each test target that
+/// includes this file.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The connection of a client that acts on the bytes it has before the
+    /// server's thread runs again: at each write, what waits then and what
+    /// a grant made then sends.
+    struct Prompt<'a> {
+        server: &'a TestServer,
+        seen: Vec<(usize, usize, u64)>,
+    }
+
+    impl Write for Prompt<'_> {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            let waiting = self.server.waiting();
+            let granted = self.server.grant(100, None);
+            self.seen.push((bytes.len(), waiting, granted));
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A client that has the last bytes of a body sees no body wait, and
+    /// grants nothing to the one it has: the next body on the connection
+    /// waits for a grant of its own. The body once waited until the
+    /// server's thread ran again, which made tests of the scheduler hang
+    /// under load, their grant for the next body lost.
+    #[test]
+    fn a_body_whose_last_bytes_are_granted_no_longer_waits() {
+        let server = TestServer::start();
+        let mut client = Prompt {
+            server: &server,
+            seen: Vec::new(),
+        };
+        let connection = 7;
+        thread::scope(|scope| {
+            let body = scope.spawn(|| {
+                let written = server
+                    .shared
+                    .write_granted(connection, &mut client, &[1; 150]);
+                (written, client.seen)
+            });
+            while server.waiting() == 0 && !body.is_finished() {
+                thread::yield_now();
+            }
+            // The rest is granted at the first write.
+            assert_eq!(server.grant(100, None), 100);
+            let (written, seen) = body.join().unwrap();
+            written.unwrap();
+            assert_eq!(seen, [(100, 1, 50), (50, 0, 0)]);
+        });
+        assert_eq!(server.body_bytes(), 150);
+        assert!(server.shared.lock().allowance.is_empty());
+    }
+
+    /// An empty body does not wait, not even for a moment: a grant for the
+    /// next body that came then would go to it. Its connection has a grant
+    /// here that is not its own, which a body that waits takes or drops.
+    #[test]
+    fn an_empty_body_takes_no_grant() {
+        let server = TestServer::start();
+        let connection = 7;
+        server.shared.lock().allowance.insert(connection, 100);
+        let mut sent = Vec::new();
+        server
+            .shared
+            .write_granted(connection, &mut sent, &[])
+            .unwrap();
+        assert!(sent.is_empty());
+        assert_eq!(server.shared.lock().allowance.get(&connection), Some(&100));
+    }
 }

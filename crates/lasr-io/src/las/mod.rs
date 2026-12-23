@@ -12,23 +12,34 @@
 //! attributes of a selection prepared once ([`LasFile::select`],
 //! [`LasFile::select_scaled`]), whatever the compression: the records a LAZ
 //! chunk decodes to go through the same unpacking as those of an
-//! uncompressed file.
+//! uncompressed file. The `.lax` index beside a file says which of its
+//! records hold the points of a region ([`LasFile::lax_index`],
+//! [`LaxIndex`], IO-48).
+//!
+//! [`LasPlan`] and [`LasWriter`] write point clouds to LAS and LAZ files
+//! (IO-23, IO-25 to IO-27, IO-31, DM-15).
 //!
 //! The behaviour of the reader where a file is defective follows LASlib,
 //! LASzip and lasR, whose sources each module names; the differences are
 //! proposals of section 12 of the specification.
 
-mod coordinates;
+pub(crate) mod coordinates;
 mod extra_bytes;
 mod file;
 mod format;
 mod header;
+mod lax;
 mod laz;
 mod records;
+mod region;
 mod unpack;
+mod writer;
 
 pub use extra_bytes::MAX_ZERO_ATTRIBUTES;
 pub use file::{HEADER_READ, LasFile, Selected, Selection};
 pub use format::PointFormat;
 pub use header::{Las14Fields, LasHeader, PointCounts, ResolvedCount};
+pub use lax::{CandidateRead, Candidates, LaxFault, LaxIndex, MAX_READ, THRESHOLD};
 pub use laz::Unit;
+pub use region::Region;
+pub use writer::{LasContent, LasOptions, LasPlan, LasWriter, Piece, RUN_POINTS, Run, Written};

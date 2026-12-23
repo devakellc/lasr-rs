@@ -8,8 +8,9 @@ run of the corpus in the reference image; see
 They are a faithful record of lasR, never adjusted to the specification. Do
 not edit them by hand.
 
-They take about 4.3 MB: 181 cases, of which 1.8 MB of raster cells, most of
-it the 1 m raster of the `bcts` tiles; `inputs/` takes 0.3 MB more.
+They take about 4.7 MB: 192 cases, of which 1.8 MB of raster cells, most of
+it the 1 m raster of the `bcts` tiles; `inputs/` takes 0.3 MB more and
+`written/` 1.5 MB.
 
 ## Layout
 
@@ -26,11 +27,26 @@ tests/golden/
   <case>/<name>.txt        a small text output (log, progress, profile)
   grid/cells.txt           grid alignment and cells of points, from lasR's Grid
   inputs/<path>.json       what PDAL reads from the LAS fixture tests/data/<path>
+  info/<path>.json         what lasr info --json prints for tests/data/<path>
+  info/large/<path>.json   the same for a source of the data directory
+  info/pdal.json           what pdal info gives for the sources of info/
   laz/made/<writer>/<name>.laz       a LAZ file laszip or PDAL made (laz.py)
   laz/made/<writer>/<name>.laz.json  its summary, as for <case>/<name>.laz.json
   laz/data/<path>.json     the summary of the LAZ fixture tests/data/<path>
   laz/large/<path>.json    that of a LAZ file of the data directory (bcts)
+  copc/made/<name>.copc.laz          a COPC file of PDAL, lasR or copc.py
+  copc/made/damaged/<what>.copc.laz  one with one thing wrong
+  copc/<name>.json         what lasR and PDAL read from it under queries
+  written/<name>.las, .laz a file that the writer of lasr-rs wrote
+  written/<name>.json      what lasR, PDAL and LAStools read from it (written.py)
 ```
+
+The files of `info/` are not lasR's: they record what lasr-rs prints (CL-4),
+run in `tests/data`, or in the data directory for `large/`, with `/` between
+the parts of a path. They were reviewed when they were committed, and
+`run.sh info` compares them with PDAL. The head of
+[info.rs](../../crates/lasr-cli/tests/info.rs) says how they are written
+again.
 
 The summaries of `laz/` are those of the point clouds of a case: the points
 are what LAStools' `laszip` decompresses from the file. Those of `made/`
@@ -44,6 +60,22 @@ say whether `laszip` gives back the records of the source byte for byte
 order than the order of its chunks in the file, which PDAL's `readers.las`
 and lasr-rs follow: a test compares the points of a COPC file as a
 multiset.
+
+Those of `copc/` give the hierarchy of a file and, for each query, the count
+and the sums and sorted digests of some attributes of the points that lasR
+and PDAL read, or their error (`tools/reference/copc.py`). lasR holds the
+point source as `i16` and clamps it (V15), and both lose points of
+`coarse.copc.laz` (V114).
+
+The files of `written/` are not lasR's: a test of `lasr-io`
+(`writer_files.rs`) writes them, and checks that the writer still writes the
+same bytes and that what the programs read is what it was given. Their JSON
+holds `laszip` (header, records and points, as in a summary), `lasinfo` (its
+warnings), `pdal` (as in `inputs/`, with the codes of the CRS and
+`extra_dimensions`, the extra bytes PDAL shows by itself) and `lasr` (the
+points of a file lasR wrote from it, and the `epsg` of `summarise`).
+`alias.las` has an extra-bytes attribute named `z`, which PDAL takes for its
+dimension Z: its `pdal` holds the values of that attribute there.
 
 In every file the output directory of the run is written `@OUT@`, the
 placeholder of the corpus.
@@ -320,3 +352,45 @@ numbers; type 0, the deprecated arrays and the bytes no descriptor covers,
 which the specification carries as opaque bytes, are not attributes here.
 `manifest.json` lists the files and the PDAL version. The tier 1 test is
 `crates/lasr-io/tests/las/fixtures.rs`.
+
+## Intervals selected with `.lax` files
+
+`lax/` is not made from a corpus run either:
+[lax.py](../../tools/reference/lax.py) opens files in the reference image with
+the LASlib that lasR vendors, as lasR opens them, and records the intervals of
+point records that lasR takes from their index (`tools/reference/run.sh
+lax`). `golden.py` neither compares nor removes the directory.
+
+`lax/<name>.txt` holds, after two comments, a line
+`F <points> <xmin> <ymin> <xmax> <ymax>` with the point count and the box of
+the header, then 71 lines, one per region:
+
+- `lasr` or `edge`: a region grown by 1e-9 on each side, as lasR grows it
+  before it asks LASlib, or a rectangle whose edges are exactly on cell
+  lines, which lasR never asks for;
+- `R <xmin> <ymin> <xmax> <ymax>` or `C <x> <y> <radius>`;
+- `outside`, when the region does not meet the box of the header and lasR
+  reads nothing; else the number of points LASlib reads in the region (-1
+  where it was not counted, for the benchmark tiles), the number of
+  intervals, and the intervals as `<first>-<last>`, both ends included, in
+  LASlib's order.
+
+Numbers read back exactly. The regions are the box of the header, its 4 by 4
+parts, some with a buffer, the buffer strips that the tiles around would
+read, rectangles and circles of many sizes at places drawn from a fixed
+sequence, boxes on cell lines, and circles on the edges. The files
+are those of lasR's fixtures that have an index, `header_bounds_stale`, whose
+points lie partly outside the box of its header, and the four benchmark
+tiles. For the last five, `lax/<name>.lax` is the index, written by lasR's
+`write_lax` (352 KB in all); the others are in `tests/data/lasr`.
+
+`lax/defects.txt` says what lasR does with indexes that are damaged or are
+those of other files: a line `<index>: <outcome>` for a `summarise` of a
+rectangle of `Topography.las` that holds 1,522 points; what lasR reads of two
+files of different scales, with and without an index (V87); and the intervals
+LASlib gives for four odd indexes of `Example.las`. It is kept for
+reference: the tests make the same indexes and name it.
+
+The tier 1 tests are in `crates/lasr-io/tests/lax`. The intervals of a region
+marked `lasr` must be LASlib's; those of a region marked `edge`, all of which
+have a width and a height, hold LASlib's and more (V85).

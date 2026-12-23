@@ -35,6 +35,12 @@ ureq = { version = "~3.6", default-features = false, features = ["rustls"], opti
 # SSL_CERT_FILE and AWS_CA_BUNDLE are added (D20).
 webpki-root-certs = { version = "1.0.12", optional = true }
 
+# Reads a location with the credentials of its environment, for the read of a
+# private bucket by hand (plan, P1-6).
+[[example]]
+name = "read_source"
+required-features = ["remote"]
+
 [dev-dependencies]
 # The JSON of the golden files and of the manifests of the fixtures, read by
 # the conformance tests (tests/golden).

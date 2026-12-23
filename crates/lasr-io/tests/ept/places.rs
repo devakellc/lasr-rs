@@ -123,6 +123,34 @@ fn points_beyond_the_edge_of_the_dataset_are_found() {
     }
 }
 
+/// A chunk on the outer edge of a run has a region without end on that side
+/// (DM-23), given by the largest numbers: every point is found.
+#[test]
+fn a_region_may_have_no_end() {
+    let ept = open(&dataset(SYNTHETIC));
+    let far = f64::MAX;
+    let (x, y) = (500_032.0, 4_400_032.0);
+    assert_eq!(
+        read(&ept, &sources(), &region([-far, -far, far, far]))
+            .unwrap()
+            .len(),
+        10
+    );
+    let mut found = std::collections::BTreeSet::new();
+    for quarter in [
+        [-far, -far, x, y],
+        [x, -far, far, y],
+        [-far, y, x, far],
+        [x, y, far, far],
+    ] {
+        let nodes = ept.nodes(&sources(), &region(quarter)).unwrap();
+        assert!(!nodes.is_empty());
+        found.extend(keys(&nodes));
+        read(&ept, &sources(), &region(quarter)).unwrap();
+    }
+    assert_eq!(found.len(), 10);
+}
+
 /// How far out a point may lie follows the scale of its tile: what a coarser
 /// one than the probe tile's explains is a warning, since nodes are chosen for
 /// the probe tile's; what it does not is an error.

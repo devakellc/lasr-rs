@@ -12,6 +12,8 @@
 //! at the server for the test turn them off, so that only the test's clock
 //! counts.
 
+mod panics;
+
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -33,7 +35,27 @@ fn pattern(length: usize, seed: usize) -> Vec<u8> {
     (0..length).map(|i| ((i * 7 + seed) % 251) as u8).collect()
 }
 
+/// What an answer without a length may bring once the length is known, for a
+/// range that was asked for before it was: as many bytes as the range has in
+/// the object, and not as many as it has (IO-1).
+#[test]
+fn a_range_over_the_end_is_as_long_as_the_object() {
+    let object = Object::new(Url::parse("http://host/key").unwrap());
+    let learn = |length, bytes: usize, range| {
+        let bytes = vec![0; bytes];
+        object.learn(&Answer { bytes, length }, &Some(range))
+    };
+    assert!(learn(None, 0, 900..1500).is_ok(), "no length is known");
+    assert!(learn(Some(1000), 10, 0..10).is_ok());
+    assert!(learn(None, 100, 900..1500).is_ok());
+    assert!(learn(None, 0, 1000..1500).is_ok());
+    assert!(learn(None, 0, 1200..1500).is_ok());
+    let error = learn(None, 99, 900..1500).unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::Final));
+}
+
 /// Waits until `condition` holds; fails the test after a minute.
+#[track_caller]
 fn wait_for(what: &str, condition: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(60);
     while !condition() {
@@ -55,6 +77,9 @@ fn background<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> m
     receiver
 }
 
+/// What `receiver` gives; fails the test after a minute, at the caller's
+/// line, which says which of its reads did not end.
+#[track_caller]
 fn within<T>(receiver: &mpsc::Receiver<T>) -> T {
     receiver
         .recv_timeout(Duration::from_secs(60))
@@ -1055,6 +1080,29 @@ fn a_nearer_time_is_watched_for() {
     }
 }
 
+/// One read alone, on the system's clock: its only worker watches for the
+/// time of each retry, starts the retry itself and must take it, since no
+/// other worker is there to be woken for it.
+#[test]
+fn a_retry_with_one_worker() {
+    let http = HttpSettings {
+        scheduler: SchedulerSettings {
+            backoff: Duration::from_millis(20),
+            ..SchedulerSettings::default()
+        },
+        ..HttpSettings::default()
+    };
+    let rig = Rig::with_clock(&http, Jitter::fixed([1.0]), Clock::System);
+    rig.server.put("/r", pattern(100, 0));
+    rig.server
+        .faults("/r", [Fault::Status(500), Fault::Status(503)]);
+    let source = rig.source("/r");
+    let read = background(move || source.read_all(MOST));
+    assert_eq!(within(&read).unwrap(), pattern(100, 0));
+    assert_eq!(rig.scheduler.counts().total.points.retries, 2);
+    assert_eq!(rig.scheduler.shared.lock().workers, 1);
+}
+
 /// The workers end when the run is cancelled, and when the scheduler is
 /// dropped, those that sleep included.
 #[test]
@@ -1122,7 +1170,7 @@ fn without_a_thread_the_reads_that_wait_fail() {
     wait_for("two reads queued", || rig.scheduler.waiting() == 2);
     let refusal = std::io::Error::other("no more threads");
     let shared = &rig.scheduler.shared;
-    shared.no_worker(&mut shared.lock(), &refusal);
+    shared.locked(|state| shared.no_worker(state, &refusal));
     for read in within(&queued) {
         let error = read.unwrap_err();
         assert_eq!(error.failure(), Some(Failure::Final), "{error}");
@@ -1415,4 +1463,235 @@ fn the_probes_of_the_review_on_the_real_scheduler() {
         scheduler.shared.client.shutdown();
         drop(server);
     }
+}
+
+/// A request of point data, as the gate sees it, and what it reserves.
+fn reserved(sizes: &Sizes, rig: &Rig, length: Option<u64>, asked: Asked) -> u64 {
+    let url = Url::parse(&rig.server.url("/a")).unwrap();
+    let object = Object::new(url);
+    if let Some(length) = length {
+        object.length.set(length).unwrap();
+    }
+    sizes.of(&Job {
+        object: Arc::new(object),
+        asked,
+        parts: Vec::new(),
+        received: Arc::default(),
+        batch: Some(Arc::default()),
+        reserved: 0,
+    })
+}
+
+/// What a request reserves (IO-14): the bytes of its range; the length of a
+/// whole object, when an answer gave it, but no more than is read of it,
+/// whatever a server claims; else twice the mean of those received from its
+/// host, and nothing before the first.
+#[test]
+fn what_a_request_reserves() {
+    let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
+    let mut sizes = Sizes::default();
+    let whole = |most| Asked::Whole { most };
+    let of = |sizes: &Sizes, length, asked| reserved(sizes, &rig, length, asked);
+    assert_eq!(of(&sizes, None, Asked::Range(100..350)), 250);
+    assert_eq!(of(&sizes, Some(700), whole(1000)), 700);
+    assert_eq!(of(&sizes, Some(1 << 60), whole(1000)), 1000);
+    assert_eq!(of(&sizes, None, whole(1000)), 0);
+    let host = Object::new(Url::parse(&rig.server.url("/")).unwrap()).host;
+    sizes.learn(&"other:80".into(), 1 << 40);
+    sizes.learn(&host, 100);
+    sizes.learn(&host, 300);
+    assert_eq!(of(&sizes, None, whole(1000)), 400);
+    assert_eq!(of(&sizes, None, whole(350)), 350);
+    assert_eq!(of(&sizes, Some(700), whole(1000)), 700);
+}
+
+/// A length that a server claims beyond the most that is read of an object
+/// holds no other read back.
+#[test]
+fn a_false_length_holds_no_other_read_back() {
+    let settings = SchedulerSettings {
+        initial_limit: 12,
+        max_held_bytes: 8 << 20,
+        ..SchedulerSettings::default()
+    };
+    let rig = Rig::new(settings, Jitter::fixed([1.0]));
+    rig.server.put("/false", pattern(100, 0));
+    let bad = rig.source("/false");
+    // As an earlier answer to a range of it claimed.
+    let (_, target) = scheduled(&bad).unwrap();
+    let _ = target.length.set(1 << 60);
+    rig.server.limit_rate();
+    let mut reads = vec![BatchRead::whole(bad, ReadKind::Points, 1 << 20)];
+    for path in rig.objects(7, 1000) {
+        reads.push(BatchRead::range(
+            rig.source(&path),
+            0..1000,
+            ReadKind::Points,
+        ));
+    }
+    let batch = Batch::new(reads);
+    // All of them are in flight at once.
+    wait_for("the requests at the server", || rig.server.waiting() == 8);
+    rig.server.grant(1 << 30, None);
+    let read = batch.map(|(index, read)| (index, read.is_ok()));
+    let failed: Vec<_> = read.filter(|(_, ok)| !ok).collect();
+    assert_eq!(failed, [(0, false)]);
+}
+
+/// What requests in flight receive beyond what they reserved is held as it
+/// arrives: a whole object whose length nobody knew, of which 3 MiB arrived
+/// under a bound of 2 MiB, holds the reads of another batch back but for the
+/// one it may always have. When it ends, nothing of it stays counted.
+#[test]
+fn bytes_that_arrive_beyond_the_reservation_are_held() {
+    let settings = SchedulerSettings {
+        initial_limit: 12,
+        max_held_bytes: 2 << 20,
+        ..SchedulerSettings::default()
+    };
+    let rig = Rig::new(settings, Jitter::fixed([1.0]));
+    rig.server.limit_rate();
+    let paths = rig.objects(4, 4 << 20);
+    let whole = |path: &String| BatchRead::whole(rig.source(path), ReadKind::Points, MOST);
+    let first = Batch::new([whole(&paths[0])]);
+    wait_for("the first request", || rig.server.waiting() == 1);
+    rig.server.grant(3 << 20, None);
+    let beyond = || rig.scheduler.shared.beyond.load(Ordering::Relaxed);
+    wait_for("3 MiB to arrive", || beyond() == 3 << 20);
+    let others = Batch::new(paths[1..].iter().map(whole));
+    assert_eq!((rig.scheduler.in_flight(), rig.scheduler.waiting()), (2, 2));
+    rig.server.grant(1 << 30, None);
+    for (_, read) in first {
+        assert_eq!(read.unwrap().len(), 4 << 20);
+    }
+    let mut others = others;
+    for _ in 0..3 {
+        wait_for("a body to wait or to be read", || {
+            rig.server.waiting() > 0 || rig.scheduler.held() > 0
+        });
+        rig.server.grant(1 << 30, None);
+        others.next().unwrap().1.unwrap();
+    }
+    assert_eq!(beyond(), 0);
+}
+
+/// Metadata is kept once an object: whole reads that take different numbers
+/// of bytes, and ranges read before, leave the whole object alone.
+#[test]
+fn metadata_is_kept_once() {
+    let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
+    rig.server.put("/ept.json", pattern(1000, 0));
+    let source = rig.source("/ept.json");
+    source.read_metadata(0..100).unwrap();
+    source.read_metadata(500..600).unwrap();
+    let mosts = [1000, 2000, 3000, 4000];
+    let batch = Batch::new(
+        mosts.map(|most| BatchRead::whole(Arc::clone(&source), ReadKind::Metadata, most)),
+    );
+    assert_eq!(batch.filter(|(_, read)| read.is_ok()).count(), 4);
+    let state = rig.scheduler.shared.lock();
+    let kept: Vec<_> = state.cache.ready.values().flatten().collect();
+    assert_eq!(kept.len(), 1);
+    assert!(kept[0].whole && kept[0].bytes.len() == 1000);
+    assert_eq!(kept[0].bytes.capacity(), 1000);
+}
+
+/// Once an object of 1 MiB came from a host, others of it reserve 2 MiB each:
+/// of 12 tiles never read, two start under a bound of 4 MiB.
+#[test]
+fn objects_received_say_what_the_next_reserve() {
+    let settings = SchedulerSettings {
+        initial_limit: 12,
+        max_held_bytes: 4 << 20,
+        ..SchedulerSettings::default()
+    };
+    let rig = Rig::new(settings, Jitter::fixed([1.0]));
+    let paths = rig.objects(13, 1 << 20);
+    rig.source(&paths[0]).read_all(MOST).unwrap();
+    rig.server.limit_rate();
+    let batch = Batch::new(
+        paths[1..]
+            .iter()
+            .map(|path| BatchRead::whole(rig.source(path), ReadKind::Points, MOST)),
+    );
+    assert_eq!(
+        (rig.scheduler.in_flight(), rig.scheduler.waiting()),
+        (2, 10)
+    );
+    drop(batch);
+    rig.server.grant(1 << 30, None);
+}
+
+/// Beside a whole object nothing is kept, whichever arrives last, and what is
+/// kept takes no more room than its bytes.
+#[test]
+fn nothing_is_kept_beside_a_whole_object() {
+    let mut cache = Cache::default();
+    let url = Url::parse("http://host/a").unwrap();
+    for asked in [
+        Asked::Range(0..10),
+        Asked::Whole { most: 1000 },
+        Asked::Range(20..30),
+        Asked::Whole { most: 2000 },
+    ] {
+        let mut bytes = Vec::with_capacity(5000);
+        bytes.extend(match &asked {
+            Asked::Range(range) => vec![1; (range.end - range.start) as usize],
+            Asked::Whole { .. } => vec![2; 100],
+        });
+        let key = CacheKey {
+            url: url.clone(),
+            asked,
+        };
+        cache.resolve(key, bytes);
+        let kept = &cache.ready[&url];
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].bytes.capacity(), kept[0].bytes.len());
+    }
+    assert!(cache.ready[&url][0].whole);
+}
+
+/// Metadata is never held back, and holds no point data back (IO-14): what
+/// arrives of it does not count, and its length says nothing of tiles.
+#[test]
+fn metadata_counts_for_no_tile() {
+    let settings = SchedulerSettings {
+        initial_limit: 12,
+        max_held_bytes: 2 << 20,
+        ..SchedulerSettings::default()
+    };
+    let rig = Rig::new(settings, Jitter::fixed([1.0]));
+    rig.server.limit_rate();
+    let paths = rig.objects(5, 4 << 20);
+    let source = rig.source(&paths[0]);
+    let metadata = background(move || source.read_all_metadata(MOST));
+    wait_for("the request", || rig.server.waiting() == 1);
+    rig.server.grant(3 << 20, None);
+    wait_for("3 MiB to arrive", || {
+        rig.scheduler.counts().total.metadata.bytes == 3 << 20
+    });
+    let beyond = || rig.scheduler.shared.beyond.load(Ordering::Relaxed);
+    assert_eq!(beyond(), 0);
+    let tiles = |paths: &[String]| {
+        let whole = |path: &String| BatchRead::whole(rig.source(path), ReadKind::Points, MOST);
+        Batch::new(paths.iter().map(whole).collect::<Vec<_>>())
+    };
+    let first = tiles(&paths[1..3]);
+    assert_eq!((rig.scheduler.in_flight(), rig.scheduler.waiting()), (3, 0));
+    wait_for("their bodies", || rig.server.waiting() == 3);
+    drop(first);
+    rig.server.grant(1 << 30, None);
+    assert_eq!(within(&metadata).unwrap().len(), 4 << 20);
+    wait_for("no request in flight", || rig.scheduler.in_flight() == 0);
+    // The two tiles, and not the metadata.
+    let (_, objects) = *rig
+        .scheduler
+        .shared
+        .lock()
+        .sizes
+        .received
+        .values()
+        .next()
+        .unwrap();
+    assert_eq!(objects, 2);
 }

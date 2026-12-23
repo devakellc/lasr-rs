@@ -5,7 +5,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
 
-use lasr_io::{ByteSource, ByteSources, Environment, Error, HttpSettings, LocalFile, Location};
+use lasr_io::{
+    Batch, BatchRead, ByteSource, ByteSources, Environment, Error, HttpSettings, LocalFile,
+    Location, ReadKind,
+};
 
 /// The most bytes that these tests read of a whole object.
 const MOST: u64 = 64 << 20;
@@ -131,24 +134,6 @@ fn remote_locations_need_the_feature_remote() {
     }
 }
 
-/// S3 locations are parsed, and opening one is an error until signed
-/// requests are built (P1-6).
-#[cfg(feature = "remote")]
-#[test]
-fn s3_locations_are_not_built_yet() {
-    for text in ["s3://bucket/a/x.laz", "/vsis3/bucket/a/x.laz"] {
-        let location = Location::parse(text).unwrap();
-        let error = sources().open(&location).unwrap_err();
-        assert!(
-            matches!(error, Error::S3NotBuilt { .. }),
-            "{text}: {error:?}"
-        );
-        let message = error.to_string();
-        assert!(message.contains("s3://bucket/a/x.laz"), "{message}");
-        assert!(message.contains("S3 access is not built yet"), "{message}");
-    }
-}
-
 /// A run over local files never makes the HTTP client, so a certificate
 /// bundle that cannot be read does not stop it (IO-16 reads bundles for
 /// remote access only).
@@ -176,4 +161,23 @@ fn a_file_longer_than_the_most_is_refused() {
         }
     }
     assert_eq!(source.read(0..1000).unwrap(), bytes);
+    // In a batch, of either kind.
+    for kind in [ReadKind::Points, ReadKind::Metadata] {
+        let read = |most| {
+            let mut batch = Batch::new([BatchRead::whole(Arc::clone(&source), kind, most)]);
+            batch.next().unwrap().1
+        };
+        assert_eq!(read(1000).unwrap(), bytes);
+        let error = read(999).unwrap_err();
+        assert!(
+            error.is_too_long() && error.to_string().starts_with("cannot read "),
+            "{error}"
+        );
+        assert!(
+            error
+                .advising("raise it")
+                .to_string()
+                .ends_with("; raise it")
+        );
+    }
 }

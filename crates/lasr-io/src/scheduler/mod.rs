@@ -26,14 +26,14 @@
 //!
 //! Bytes held for readers (IO-14). The point data received that a reader
 //! has not taken from its batch is held by the scheduler. While what is
-//! held, with the known sizes of the requests in flight, would pass
-//! `max_held_bytes`, no request of point data starts: the workers, which
-//! hold connections, are never blocked, and a reader that takes its results
-//! lets requests start again. A batch that holds nothing and has nothing in
-//! flight may still start one request, so that a reader that waits on one
-//! batch while another holds the bytes always goes on. Metadata is never
-//! held back. P2a-4 extends what is held to the bytes taken and not yet
-//! decoded.
+//! held, with what the requests in flight reserve ([`Sizes`]) and receive
+//! beyond it ([`Progress`]), would pass `max_held_bytes`, no request of
+//! point data starts: the workers, which hold connections, are never
+//! blocked, and a reader that takes its results lets requests start
+//! again. A batch that holds nothing and has nothing in flight may still
+//! start one request, so that a reader that waits on one batch while
+//! another holds the bytes always goes on. Metadata is never held back.
+//! P2a-4 extends what is held to the bytes taken and not yet decoded.
 //!
 //! Threads. Whenever something changes (a submission, the end of an
 //! attempt, the end of an interval, the end of a back-off), every job that
@@ -65,11 +65,20 @@
 //! request blocked on its connection and leaves those that resolve a name
 //! or open a TCP connection to their timeouts (IO-8), their results
 //! dropped.
+//!
+//! Panics (EN-43, D130). One in an attempt ends its request
+//! ([`Shared::attempt_caught`]). One in what the scheduler does with its
+//! state, a defect that leaves the state unfit to go on with, cancels the
+//! run with the panic as its cause, on whatever thread it happens: a worker,
+//! a reader that submits, takes or drops reads, or the caller that cancels.
+//! All of them change the state through [`Shared::guarded`]: the lock lets
+//! the state be changed in no other way (`guard`).
 
 #[cfg(test)]
 mod candidates;
 mod clock;
 mod core;
+mod guard;
 mod limit;
 mod merge;
 mod retry;
@@ -86,19 +95,23 @@ use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, Condvar, OnceLock, Weak};
+#[cfg(test)]
+use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::Instant;
 
 use self::clock::{Clock, Listener};
 use self::core::{Core, Gate, Job as Queued, Outcome};
+use self::guard::{Guarded, Held};
 use self::merge::merge;
 use self::retry::Jitter;
-use crate::batch::ReadKind;
+use crate::batch::{Asked, ReadKind};
 use crate::counters::{HostCounts, IoCounts};
 use crate::error::{Error, Failure};
-use crate::http::{Answer, HttpClient, Observer, RequestOptions};
+use crate::http::{Answer, HttpClient, Observer, RequestOptions, learn};
 use crate::location::{Location, Url};
+use crate::s3::S3Object;
 use crate::settings::{HttpSettings, SchedulerSettings};
 use crate::source::ByteSource;
 
@@ -106,6 +119,8 @@ use crate::source::ByteSource;
 /// length once an answer gave it (IO-1). Shared by the reads of a source.
 pub(crate) struct Object {
     url: Url,
+    /// What signs its requests, for an object of S3.
+    s3: Option<S3Object>,
     /// `host:port`, as the counters name hosts.
     host: Arc<str>,
     length: OnceLock<u64>,
@@ -116,61 +131,52 @@ impl Object {
         Self {
             host: Arc::from(format!("{}:{}", url.host(), url.port())),
             url,
+            s3: None,
             length: OnceLock::new(),
         }
     }
 
-    /// `range` clamped to the length, when it is known: nothing past the
-    /// end is asked for.
-    fn clamp(&self, range: Option<Range<u64>>) -> Option<Range<u64>> {
-        match (range, self.length.get()) {
-            (Some(range), Some(&length)) => Some(range.start.min(length)..range.end.min(length)),
-            (range, _) => range,
+    fn of_s3(s3: S3Object) -> Self {
+        let url = s3.url().clone();
+        Self {
+            s3: Some(s3),
+            ..Self::new(url)
+        }
+    }
+
+    /// Learns the length an answer gives, or fails when the answer contradicts
+    /// the one learned before ([`learn`], IO-1).
+    fn learn(&self, answer: &Answer, range: &Option<Range<u64>>) -> Result<(), Error> {
+        learn(&self.url, &self.length, answer, range.clone())
+    }
+
+    /// What is asked of it, a range clamped to the length, when that is known:
+    /// nothing past the end is asked for.
+    fn clamp(&self, asked: Asked) -> Asked {
+        match (asked, self.length.get()) {
+            (Asked::Range(range), Some(&length)) => {
+                Asked::Range(range.start.min(length)..range.end.min(length))
+            }
+            (asked, _) => asked,
         }
     }
 
     /// The bytes of a read that the metadata kept holds, unless they are a
-    /// whole object longer than the `most` that this read takes.
-    fn check_whole(
-        &self,
-        bytes: Vec<u8>,
-        range: &Option<Range<u64>>,
-        most: u64,
-    ) -> Result<Vec<u8>, Error> {
-        if range.is_some() || bytes.len() as u64 <= most {
-            return Ok(bytes);
+    /// whole object longer than this read takes.
+    fn check_whole(&self, bytes: Vec<u8>, asked: &Asked) -> Result<Vec<u8>, Error> {
+        match asked {
+            Asked::Whole { most } if bytes.len() as u64 > *most => Err(Error::Request {
+                url: Box::new(self.url.clone()),
+                range: None,
+                failure: Failure::TooLong,
+                cause: format!(
+                    "the object is {} bytes long, more than the {most} bytes that are read of \
+                     it at most",
+                    bytes.len()
+                ),
+            }),
+            _ => Ok(bytes),
         }
-        Err(Error::Request {
-            url: Box::new(self.url.clone()),
-            range: None,
-            failure: Failure::Final,
-            cause: format!(
-                "the object is {} bytes long, more than the {most} bytes that are read of it at \
-                 most",
-                bytes.len()
-            ),
-        })
-    }
-
-    /// Learns the length an answer gives, or fails when it differs from the
-    /// one learned before: the object changed while it was read (IO-1).
-    fn learn(&self, answer: &Answer, range: &Option<Range<u64>>) -> Result<(), Error> {
-        let Some(length) = answer.length else {
-            return Ok(());
-        };
-        let known = *self.length.get_or_init(|| length);
-        if known == length {
-            return Ok(());
-        }
-        Err(Error::Request {
-            url: Box::new(self.url.clone()),
-            range: range.clone(),
-            failure: Failure::Final,
-            cause: format!(
-                "the object changed while it was read: it was {known} bytes long and is now \
-                 {length}"
-            ),
-        })
     }
 }
 
@@ -227,21 +233,18 @@ impl Delivery {
     }
 }
 
-/// A request: the range asked of an object, or the whole object, and the
-/// reads it serves.
+/// A request: what is asked of an object, and the reads it serves.
 struct Job {
     object: Arc<Object>,
-    range: Option<Range<u64>>,
+    asked: Asked,
     parts: Vec<Part>,
     /// The bytes of bodies received for its host and kind (IO-13).
     received: Arc<AtomicU64>,
     /// The batch whose point data it fetches; none for metadata, which is
     /// never held back.
     batch: Option<Arc<BatchState>>,
-    /// The most bytes of the object when it is asked for whole; else 0.
-    most: u64,
-    /// The bytes reserved for it while it is in flight (IO-14): its size as
-    /// it was known when it started.
+    /// The bytes reserved for it while it is in flight (IO-14): its size, as
+    /// far as it was known when it started ([`Sizes`]).
     reserved: u64,
 }
 
@@ -253,24 +256,91 @@ impl Job {
             To::Cache(_) => true,
         })
     }
+}
 
-    /// The bytes it asks for: those of its range, or the length of a whole
-    /// object once an answer gave it, 0 until then.
-    fn size(&self) -> u64 {
-        match &self.range {
-            Some(range) => range.end - range.start,
-            None => self.object.length.get().copied().unwrap_or(0),
+/// What a request of point data reserves of the bytes that may be held
+/// (IO-14): the bytes of a range, or the length of a whole object once an
+/// answer gave it. Until then a whole object reserves twice the mean length of
+/// those received from its host, near what arrives, so that many small
+/// objects are still read at once; and nothing before any was received. Never
+/// more than the most it may have. What a request receives beyond its
+/// reservation counts as it arrives ([`Progress`]).
+///
+/// Before the first object arrives nothing better is known. To reserve a share
+/// of what may be held would hold requests back on a slow link, where the
+/// limit of requests in flight (IO-6) then sees no demand and does not grow.
+#[derive(Default)]
+struct Sizes {
+    /// Per host, the bytes and the number of the whole objects received.
+    received: HashMap<Arc<str>, (u64, u64)>,
+}
+
+impl Sizes {
+    fn of(&self, job: &Job) -> u64 {
+        let most = match &job.asked {
+            Asked::Range(range) => return range.end - range.start,
+            Asked::Whole { most } => *most,
+        };
+        let mean = || match self.received.get(&job.object.host) {
+            Some((bytes, objects)) => (bytes / objects).saturating_mul(2),
+            None => 0,
+        };
+        job.object
+            .length
+            .get()
+            .copied()
+            .unwrap_or_else(mean)
+            .min(most)
+    }
+
+    /// A whole object of this length was received from a host.
+    fn learn(&mut self, host: &Arc<str>, length: u64) {
+        let (bytes, objects) = self.received.entry(Arc::clone(host)).or_default();
+        *bytes = bytes.saturating_add(length);
+        *objects += 1;
+    }
+}
+
+/// The bytes that a request of point data in flight has received beyond what
+/// it reserved, counted as they arrive in those of all requests.
+struct Progress {
+    received: AtomicU64,
+    reserved: u64,
+    beyond: Arc<AtomicU64>,
+}
+
+impl Progress {
+    fn new(reserved: u64, beyond: &Arc<AtomicU64>) -> Self {
+        Self {
+            received: AtomicU64::new(0),
+            reserved,
+            beyond: Arc::clone(beyond),
         }
+    }
+
+    fn add(&self, bytes: u64) {
+        let before = self.received.fetch_add(bytes, Ordering::Relaxed);
+        let beyond = |received: u64| received.saturating_sub(self.reserved);
+        let more = beyond(before.saturating_add(bytes)) - beyond(before);
+        self.beyond.fetch_add(more, Ordering::Relaxed);
+    }
+}
+
+/// The attempt ended: what it received is held for its readers from now on,
+/// or dropped.
+impl Drop for Progress {
+    fn drop(&mut self) {
+        let received = *self.received.get_mut();
+        let beyond = received.saturating_sub(self.reserved);
+        self.beyond.fetch_sub(beyond, Ordering::Relaxed);
     }
 }
 
 /// One read that a request serves.
 struct Part {
-    /// The bytes of the read, inside those of the request; `None` for a
-    /// whole object.
-    range: Option<Range<u64>>,
-    /// The most bytes that a whole object may have.
-    most: u64,
+    /// What the read asks for: a range inside that of the request, or the
+    /// whole object as the request does.
+    asked: Asked,
     to: To,
 }
 
@@ -281,10 +351,10 @@ enum To {
     Cache(CacheKey),
 }
 
-/// The bytes of `range` in those of an answer that start at `start`, as far
+/// The bytes asked for in those of an answer that start at `start`, as far
 /// as the answer goes.
-fn slice(bytes: &[u8], start: u64, range: &Option<Range<u64>>) -> Vec<u8> {
-    let Some(range) = range else {
+fn slice(bytes: &[u8], start: u64, asked: &Asked) -> Vec<u8> {
+    let Asked::Range(range) = asked else {
         return bytes.to_vec();
     };
     let len = bytes.len() as u64;
@@ -293,14 +363,13 @@ fn slice(bytes: &[u8], start: u64, range: &Option<Range<u64>>) -> Vec<u8> {
     bytes.get(from..to).map(<[u8]>::to_vec).unwrap_or_default()
 }
 
-/// What metadata is cached by: the object and the bytes asked for, or the
-/// most of a whole object: a read that takes more does not wait for a request
-/// that takes less.
+/// What metadata is asked for by, while it is on its way. A read of a whole
+/// object that takes more bytes than another does not wait for the request of
+/// that one, which may be refused what this one takes.
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct CacheKey {
     url: Url,
-    range: Option<Range<u64>>,
-    most: u64,
+    asked: Asked,
 }
 
 /// Metadata received, kept for the run (IO-11).
@@ -308,7 +377,22 @@ struct Cached {
     /// Where its bytes start in the object: 0 for a whole object.
     start: u64,
     whole: bool,
-    bytes: Arc<[u8]>,
+    bytes: Vec<u8>,
+}
+
+impl Cached {
+    /// Whether it holds every byte asked for: a whole object holds those of
+    /// any range, also of one past its end, which has none.
+    fn holds(&self, asked: &Asked) -> bool {
+        match asked {
+            Asked::Whole { .. } => self.whole,
+            Asked::Range(range) => {
+                self.whole
+                    || self.start <= range.start
+                        && range.end <= self.start + self.bytes.len() as u64
+            }
+        }
+    }
 }
 
 /// The metadata of the run: what was received, and what is on its way with
@@ -320,23 +404,11 @@ struct Cache {
 }
 
 impl Cache {
-    /// The bytes of `range` of `url`, or of the whole object, when metadata
-    /// received holds them all.
-    fn get(&self, url: &Url, range: &Option<Range<u64>>) -> Option<Vec<u8>> {
+    /// The bytes asked for of `url`, when metadata received holds them all.
+    fn get(&self, url: &Url, asked: &Asked) -> Option<Vec<u8>> {
         let entries = self.ready.get(url)?;
-        match range {
-            None => entries
-                .iter()
-                .find(|cached| cached.whole)
-                .map(|cached| cached.bytes.to_vec()),
-            Some(range) => entries
-                .iter()
-                .find(|cached| {
-                    cached.start <= range.start
-                        && range.end <= cached.start + cached.bytes.len() as u64
-                })
-                .map(|cached| slice(&cached.bytes, cached.start, &Some(range.clone()))),
-        }
+        let cached = entries.iter().find(|cached| cached.holds(asked))?;
+        Some(slice(&cached.bytes, cached.start, asked))
     }
 
     /// Makes `delivery` wait for the metadata of `key`. Returns whether a
@@ -354,16 +426,27 @@ impl Cache {
         }
     }
 
-    /// The metadata of `key` arrived: kept, and given to the reads that
-    /// wait for it.
-    fn resolve(&mut self, key: CacheKey, bytes: Vec<u8>) {
+    /// The metadata of `key` arrived: given to the reads that wait for it, a
+    /// copy each, and kept, not copied again. A whole object takes the place
+    /// of what was kept of it, and nothing is kept beside one.
+    fn resolve(&mut self, key: CacheKey, mut bytes: Vec<u8>) {
         for delivery in self.pending.remove(&key).unwrap_or_default() {
             delivery.send(Ok(bytes.clone()));
         }
-        self.ready.entry(key.url).or_default().push(Cached {
-            start: key.range.as_ref().map_or(0, |range| range.start),
-            whole: key.range.is_none(),
-            bytes: Arc::from(bytes),
+        let entries = self.ready.entry(key.url).or_default();
+        if entries.iter().any(|cached| cached.whole) {
+            return;
+        }
+        let range = key.asked.range();
+        if range.is_none() {
+            entries.clear();
+        }
+        // A body of unknown length leaves room behind it.
+        bytes.shrink_to_fit();
+        entries.push(Cached {
+            start: range.as_ref().map_or(0, |range| range.start),
+            whole: range.is_none(),
+            bytes,
         });
     }
 
@@ -387,11 +470,14 @@ struct Shared {
     client: Arc<HttpClient>,
     clock: Clock,
     settings: SchedulerSettings,
-    state: Mutex<State>,
+    state: Guarded<State>,
     wake: Condvar,
     /// Bytes of bodies received since the last event, for the rate of IO-6;
     /// counted without the lock of the state.
     arrived: AtomicU64,
+    /// The bytes that requests of point data in flight have received beyond
+    /// what they reserved (IO-14).
+    beyond: Arc<AtomicU64>,
     /// Makes the attempts of a URL whose path ends so panic: a fault for
     /// the tests of what a panic does (EN-43).
     #[cfg(test)]
@@ -403,6 +489,10 @@ struct Shared {
     /// How often a worker was woken for something to do.
     #[cfg(test)]
     wakes: AtomicU64,
+    /// Makes shutting the client down panic: a fault for the tests of what a
+    /// panic does (EN-43).
+    #[cfg(test)]
+    shutdown_panics: AtomicBool,
 }
 
 struct State {
@@ -419,13 +509,16 @@ struct State {
     /// The bytes of bodies received, per host and kind (IO-13), counted by
     /// the observers of the calls without the lock of the state.
     received: HashMap<(Arc<str>, ReadKind), Arc<AtomicU64>>,
-    /// Point data received that readers have not taken, and the known sizes
-    /// of the requests of point data in flight (IO-14).
+    /// Point data received that readers have not taken, and what the requests
+    /// of point data in flight reserve (IO-14).
     held: u64,
     reserved: u64,
+    sizes: Sizes,
     /// The batches that may wait, told when the run is cancelled.
     links: Vec<Weak<Link>>,
     cancelled: bool,
+    /// The panic that cancelled the run, when one did (D130).
+    panicked: Option<String>,
     /// The scheduler was dropped: workers stop.
     closing: bool,
 }
@@ -481,7 +574,7 @@ impl Scheduler {
             client,
             clock: clock.clone(),
             settings: settings.clone(),
-            state: Mutex::new(State {
+            state: Guarded::new(State {
                 core,
                 handoff: VecDeque::new(),
                 jitter,
@@ -492,18 +585,23 @@ impl Scheduler {
                 received: HashMap::new(),
                 held: 0,
                 reserved: 0,
+                sizes: Sizes::default(),
                 links: Vec::new(),
                 cancelled: false,
+                panicked: None,
                 closing: false,
             }),
             wake: Condvar::new(),
             arrived: AtomicU64::new(0),
+            beyond: Arc::default(),
             #[cfg(test)]
             panic_on: Mutex::new(None),
             #[cfg(test)]
             looks: AtomicU64::new(0),
             #[cfg(test)]
             wakes: AtomicU64::new(0),
+            #[cfg(test)]
+            shutdown_panics: AtomicBool::new(false),
         });
         let listener: Weak<dyn Listener> = Arc::downgrade(&shared) as Weak<dyn Listener>;
         clock.listen(listener);
@@ -512,8 +610,12 @@ impl Scheduler {
 
     /// Queues `reads`, whose results go to `link`.
     fn submit(&self, reads: Vec<Read>, link: &Arc<Link>) {
+        self.shared.locked(|state| self.queue(state, reads, link));
+    }
+
+    /// [`Scheduler::submit`], on the state.
+    fn queue(&self, state: &mut State, reads: Vec<Read>, link: &Arc<Link>) {
         let shared = &self.shared;
-        let mut state = shared.lock();
         state.links.retain(|link| link.strong_count() > 0);
         state.links.push(Arc::downgrade(link));
         if state.cancelled {
@@ -523,27 +625,26 @@ impl Scheduler {
         // The parts of each object and kind, in the order given.
         let mut groups: Vec<Group> = Vec::new();
         let mut group_of: HashMap<(*const Object, ReadKind), usize> = HashMap::new();
-        for (index, object, range, kind, most) in reads {
+        for (index, object, asked, kind) in reads {
             let delivery = Delivery {
                 index,
                 link: Arc::clone(link),
             };
-            let range = object.clamp(range);
-            if range.as_ref().is_some_and(|range| range.end <= range.start) {
+            let asked = object.clamp(asked);
+            if matches!(&asked, Asked::Range(range) if range.end <= range.start) {
                 delivery.send(Ok(Vec::new()));
                 continue;
             }
             let to = match kind {
                 ReadKind::Points => To::Read(delivery),
                 ReadKind::Metadata => {
-                    if let Some(bytes) = state.cache.get(&object.url, &range) {
-                        delivery.send(object.check_whole(bytes, &range, most));
+                    if let Some(bytes) = state.cache.get(&object.url, &asked) {
+                        delivery.send(object.check_whole(bytes, &asked));
                         continue;
                     }
                     let key = CacheKey {
                         url: object.url.clone(),
-                        range: range.clone(),
-                        most,
+                        asked: asked.clone(),
                     };
                     if state.cache.wait(key.clone(), delivery) {
                         continue;
@@ -561,7 +662,7 @@ impl Scheduler {
                     });
                     groups.len() - 1
                 });
-            groups[group].parts.push((index, Part { range, most, to }));
+            groups[group].parts.push((index, Part { asked, to }));
         }
         let mut jobs: Vec<(usize, ReadKind, Job)> = Vec::new();
         for group in groups {
@@ -581,28 +682,14 @@ impl Scheduler {
             let host = Arc::clone(&job.object.host);
             state.core.submit(now, host, kind, job);
         }
-        shared.dispatch(&mut state);
+        shared.dispatch(state);
     }
 
     /// Stops the remote I/O of the run, for good (EN-43, EN-45).
     pub(crate) fn cancel(&self) {
-        let links = {
-            let mut state = self.shared.lock();
-            if state.cancelled {
-                return;
-            }
-            state.cancelled = true;
-            let now = self.shared.clock.now();
-            drop(state.core.cancel(now));
-            state.release_handoff();
-            state.cache.pending.clear();
-            std::mem::take(&mut state.links)
-        };
-        for link in links.iter().filter_map(Weak::upgrade) {
-            let _ = link.sender.send(Message::Cancelled);
+        if self.shared.locked(|state| self.shared.stop(state, None)) == Some(true) {
+            self.shared.halt();
         }
-        self.shared.client.shutdown();
-        self.shared.wake.notify_all();
     }
 
     /// The counters of IO-13, with the connections the client opened.
@@ -651,28 +738,33 @@ impl Scheduler {
     /// read units, which alone knows that it dropped one, says so.
     pub(crate) fn refetched(&self, object: &Object) {
         self.shared
-            .lock()
-            .core
-            .refetched(&object.host, ReadKind::Points);
+            .locked(|state| state.core.refetched(&object.host, ReadKind::Points));
     }
 
     /// A reader took `bytes` of point data of `batch`: they are no longer
     /// held, and requests held back may start.
     fn release(&self, batch: &BatchState, bytes: u64) {
-        let mut state = self.shared.lock();
-        state.held = state.held.saturating_sub(bytes);
-        batch.held.fetch_sub(bytes, Ordering::Relaxed);
-        self.shared.dispatch(&mut state);
+        self.shared.locked(|state| {
+            state.held = state.held.saturating_sub(bytes);
+            batch.held.fetch_sub(bytes, Ordering::Relaxed);
+            self.shared.dispatch(state);
+        });
     }
 
     /// A batch was dropped: what it held is released, and its reads that
     /// have not started are dropped as their turn comes.
     fn abandon(&self, batch: &BatchState) {
-        let mut state = self.shared.lock();
-        batch.abandoned.store(true, Ordering::Relaxed);
-        let held = batch.held.swap(0, Ordering::Relaxed);
-        state.held = state.held.saturating_sub(held);
-        self.shared.dispatch(&mut state);
+        self.shared.locked(|state| {
+            batch.abandoned.store(true, Ordering::Relaxed);
+            let held = batch.held.swap(0, Ordering::Relaxed);
+            state.held = state.held.saturating_sub(held);
+            self.shared.dispatch(state);
+        });
+    }
+
+    /// The panic that cancelled the run, when one did (D130).
+    fn panicked(&self) -> Option<String> {
+        self.shared.lock().panicked.clone()
     }
 }
 
@@ -690,10 +782,12 @@ impl Scheduler {
     /// Requests started that no worker has taken, or that could start now,
     /// the clock as it is.
     fn startable(&self) -> usize {
-        let mut state = self.shared.lock();
         let now = self.shared.clock.now();
-        state.core.tick(now);
-        state.handoff.len() + state.core.startable()
+        let startable = self.shared.locked(|state| {
+            state.core.tick(now);
+            state.handoff.len() + state.core.startable()
+        });
+        startable.expect("the scheduler panicked")
     }
 
     /// Requests that wait: queued, or for a retry.
@@ -725,13 +819,13 @@ impl Scheduler {
 
 impl Drop for Scheduler {
     fn drop(&mut self) {
-        let mut state = self.shared.lock();
-        state.closing = true;
-        let now = self.shared.clock.now();
-        drop(state.core.cancel(now));
-        state.release_handoff();
-        state.cache = Cache::default();
-        drop(state);
+        self.shared.locked(|state| {
+            state.closing = true;
+            state.cache = Cache::default();
+            let now = self.shared.clock.now();
+            drop(state.core.cancel(now));
+            state.release_handoff();
+        });
         self.shared.wake.notify_all();
     }
 }
@@ -740,8 +834,9 @@ impl fmt::Debug for Scheduler {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut debug = f.debug_struct("Scheduler");
         debug.field("settings", &self.shared.settings);
-        // Never waits for the lock: what prints it may hold it.
-        if let Ok(state) = self.shared.state.try_lock() {
+        // Never waits for the lock: what prints it may hold it. A lock
+        // that a panic poisoned is free.
+        if let Some(state) = self.shared.state.try_lock() {
             debug
                 .field("limit", &state.core.limit())
                 .field("in_flight", &state.core.in_flight())
@@ -751,7 +846,8 @@ impl fmt::Debug for Scheduler {
                 .field("idle_workers", &state.idle)
                 .field("held", &state.held)
                 .field("reserved", &state.reserved)
-                .field("cancelled", &state.cancelled);
+                .field("cancelled", &state.cancelled)
+                .field("panicked", &state.panicked);
         } else {
             debug.field("state", &"locked");
         }
@@ -776,16 +872,21 @@ impl Group {
         received: &Arc<AtomicU64>,
         batch: Option<&Arc<BatchState>>,
     ) -> Vec<(usize, ReadKind, Job)> {
-        let (whole, ranged): (Vec<_>, Vec<_>) = self
-            .parts
-            .into_iter()
-            .partition(|(_, part)| part.range.is_none());
-        let mut jobs = Vec::new();
-        // One request for the reads that take as many bytes at most.
+        // One request for the reads of the whole object that take as many
+        // bytes at most.
         let mut wholes: BTreeMap<u64, Vec<(usize, Part)>> = BTreeMap::new();
-        for (index, part) in whole {
-            wholes.entry(part.most).or_default().push((index, part));
+        let mut ranged = Vec::new();
+        let mut ranges = Vec::new();
+        for (index, part) in self.parts {
+            match &part.asked {
+                Asked::Whole { most } => wholes.entry(*most).or_default().push((index, part)),
+                Asked::Range(range) => {
+                    ranges.push(range.clone());
+                    ranged.push((index, part));
+                }
+            }
         }
+        let mut jobs = Vec::new();
         for (most, whole) in wholes {
             let first = whole.iter().map(|(index, _)| *index).min().unwrap_or(0);
             jobs.push((
@@ -793,19 +894,14 @@ impl Group {
                 self.kind,
                 Job {
                     object: Arc::clone(&self.object),
-                    range: None,
+                    asked: Asked::Whole { most },
                     parts: whole.into_iter().map(|(_, part)| part).collect(),
                     received: Arc::clone(received),
                     batch: batch.cloned(),
-                    most,
                     reserved: 0,
                 },
             ));
         }
-        let ranges: Vec<Range<u64>> = ranged
-            .iter()
-            .filter_map(|(_, part)| part.range.clone())
-            .collect();
         let mut ranged: Vec<Option<(usize, Part)>> = ranged.into_iter().map(Some).collect();
         for merged in merge(&ranges, settings.merge_gap, settings.merge_max) {
             let parts: Vec<(usize, Part)> = merged
@@ -819,11 +915,10 @@ impl Group {
                 self.kind,
                 Job {
                     object: Arc::clone(&self.object),
-                    range: Some(merged.range),
+                    asked: Asked::Range(merged.range),
                     parts: parts.into_iter().map(|(_, part)| part).collect(),
                     received: Arc::clone(received),
                     batch: batch.cloned(),
-                    most: 0,
                     reserved: 0,
                 },
             ));
@@ -841,10 +936,10 @@ impl State {
         }
     }
 
-    /// A job starts: its batch has one more request in flight, and its
-    /// known size is reserved.
+    /// A job starts: its batch has one more request in flight, and its size
+    /// is reserved, as far as it is known.
     fn started(&mut self, job: &mut Queued<Job>) {
-        let size = job.data.size();
+        let size = self.sizes.of(&job.data);
         if let Some(batch) = &job.data.batch {
             batch.in_flight.fetch_add(1, Ordering::Relaxed);
             self.reserved = self.reserved.saturating_add(size);
@@ -870,17 +965,36 @@ impl State {
     }
 }
 
+/// The most characters of a panic's message that an error repeats: each read
+/// that waits gets a copy.
+const MAX_PANIC_MESSAGE: usize = 300;
+
+/// The message of a panic, from its payload, cut at [`MAX_PANIC_MESSAGE`].
+fn panic_message(payload: &(dyn Any + Send)) -> String {
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("no message");
+    match message.char_indices().nth(MAX_PANIC_MESSAGE) {
+        Some((end, _)) => format!("{}…", &message[..end]),
+        None => message.to_string(),
+    }
+}
+
 /// What decides whether a job may start once the limit leaves room for it:
-/// the bytes held for readers and reserved by requests in flight (IO-14).
-struct GateView {
+/// the bytes held for readers, with those that requests in flight received
+/// beyond what they reserved, and the bytes reserved (IO-14).
+struct GateView<'a> {
+    sizes: &'a Sizes,
     held: u64,
     reserved: u64,
     max_held: u64,
 }
 
-impl GateView {
+impl GateView<'_> {
     /// Drop a job nobody waits for; start one of metadata; start one of
-    /// point data when its known size fits under `max_held` with what is
+    /// point data when what it reserves fits under `max_held` with what is
     /// held and reserved, or when its batch holds nothing and has nothing
     /// in flight; else hold it.
     fn gate(&self, job: &Job) -> Gate {
@@ -893,7 +1007,7 @@ impl GateView {
         let fits = self
             .held
             .saturating_add(self.reserved)
-            .saturating_add(job.size())
+            .saturating_add(self.sizes.of(job))
             <= self.max_held;
         let idle =
             batch.held.load(Ordering::Relaxed) == 0 && batch.in_flight.load(Ordering::Relaxed) == 0;
@@ -906,8 +1020,78 @@ impl GateView {
 }
 
 impl Shared {
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    /// The lock of the state, to read it; [`Shared::guarded`] changes it.
+    fn lock(&self) -> Held<'_, State> {
+        self.state.lock()
+    }
+
+    /// Runs `change` on the state, whose lock the caller holds. A panic in
+    /// it, a defect of lasr-rs, may leave the state half changed: it cancels
+    /// the run and becomes the error of every read that waits or comes later
+    /// (D130). It goes no further, so that the lock is not poisoned, a worker
+    /// ends as after any cancel, and a reader that drops its reads while it
+    /// unwinds does not abort the process. Returns the lock, which a panic
+    /// makes it let go for a moment, and what `change` returned, `None` after
+    /// a panic.
+    fn guarded<'a, T>(
+        &'a self,
+        mut state: Held<'a, State>,
+        change: impl FnOnce(&mut State) -> T,
+    ) -> (Held<'a, State>, Option<T>) {
+        match state.change(change) {
+            Ok(value) => (state, Some(value)),
+            Err(payload) => {
+                let message = panic_message(payload.as_ref());
+                // What waits is told first; a second panic, in the state left
+                // half changed, only costs counts.
+                let _ = state.change(|state| self.stop(state, Some(message)));
+                drop(state);
+                self.halt();
+                (self.lock(), None)
+            }
+        }
+    }
+
+    /// [`Shared::guarded`] for a thread that does not hold the lock.
+    fn locked<T>(&self, change: impl FnOnce(&mut State) -> T) -> Option<T> {
+        self.guarded(self.lock(), change).1
+    }
+
+    /// Cancels the run, `panicked` being the panic that made it, if one did:
+    /// every batch that waits is told, and nothing starts any more. The
+    /// caller then calls [`Shared::halt`], without the lock. Returns whether
+    /// the run was not cancelled before.
+    fn stop(&self, state: &mut State, panicked: Option<String>) -> bool {
+        if state.cancelled {
+            return false;
+        }
+        state.cancelled = true;
+        state.panicked = panicked;
+        state.cache.pending.clear();
+        for link in std::mem::take(&mut state.links) {
+            if let Some(link) = link.upgrade() {
+                let _ = link.sender.send(Message::Cancelled);
+            }
+        }
+        let now = self.clock.now();
+        drop(state.core.cancel(now));
+        state.release_handoff();
+        true
+    }
+
+    /// Ends the workers and the requests in flight of a run cancelled. The
+    /// workers that sleep are woken first, and a panic of the client goes no
+    /// further: a reader may be here that unwinds.
+    fn halt(&self) {
+        self.wake.notify_all();
+        let _ = panic::catch_unwind(AssertUnwindSafe(|| {
+            #[cfg(test)]
+            assert!(
+                !self.shutdown_panics.load(Ordering::Relaxed),
+                "a panic of the client"
+            );
+            self.client.shutdown();
+        }));
     }
 
     /// Starts every job that the limit lets start now and hands them to the
@@ -938,12 +1122,20 @@ impl Shared {
         let now = self.clock.now();
         let max_held = self.settings.max_held_bytes;
         while let Some(mut job) = {
+            let State {
+                core,
+                sizes,
+                held,
+                reserved,
+                ..
+            } = &mut *state;
             let view = GateView {
-                held: state.held,
-                reserved: state.reserved,
+                sizes,
+                held: held.saturating_add(self.beyond.load(Ordering::Relaxed)),
+                reserved: *reserved,
                 max_held,
             };
-            state.core.start(now, |job| view.gate(job))
+            core.start(now, |job| view.gate(job))
         } {
             state.started(&mut job);
             state.handoff.push_back(job);
@@ -989,6 +1181,40 @@ impl Shared {
         self.wake.notify_one();
     }
 
+    /// What a worker does next: a job, handed out before or by its own look
+    /// at the clock, or to wait, until the next event of `core` when no
+    /// other worker watches for it.
+    fn next(&self, state: &mut State) -> Next {
+        if let Some(job) = self.take(state) {
+            return Next::Attempt(job);
+        }
+        #[cfg(test)]
+        self.looks.fetch_add(1, Ordering::Relaxed);
+        self.dispatch_own(state);
+        if let Some(job) = self.take(state) {
+            return Next::Attempt(job);
+        }
+        let watched = state.unwatched();
+        if watched.is_some() {
+            state.watch = watched;
+        }
+        Next::Wait(watched)
+    }
+
+    /// A worker takes a job handed out, if there is one. The job leaves the
+    /// queue last, so that a panic does not lose it.
+    fn take(&self, state: &mut State) -> Option<Queued<Job>> {
+        if state.handoff.is_empty() {
+            return None;
+        }
+        // This worker may have been the one that watches the clock.
+        if state.unwatched().is_some() {
+            self.wake_one();
+        }
+        state.idle -= 1;
+        state.handoff.pop_front()
+    }
+
     /// Moves the bytes received since the last event into the interval of
     /// IO-6 open now.
     fn take_arrived(&self, state: &mut State) {
@@ -1019,14 +1245,10 @@ impl Shared {
     /// message, as the panic hook prints it.
     fn attempt_caught(&self, job: &Queued<Job>) -> Result<Answer, Error> {
         panic::catch_unwind(AssertUnwindSafe(|| self.attempt(job))).unwrap_or_else(|payload| {
-            let message = payload
-                .downcast_ref::<&str>()
-                .map(|text| (*text).to_string())
-                .or_else(|| payload.downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "no message".to_string());
+            let message = panic_message(payload.as_ref());
             Err(Error::Request {
                 url: Box::new(job.data.object.url.clone()),
-                range: job.data.range.clone(),
+                range: job.data.asked.range(),
                 failure: Failure::Final,
                 cause: format!("internal error: the request panicked: {message}"),
             })
@@ -1050,23 +1272,37 @@ impl Shared {
             host: job.host(),
             kind: job.kind(),
             received: &job.data.received,
+            progress: (job.data.batch.as_ref())
+                .map(|_| Progress::new(job.data.reserved, &self.beyond)),
         };
         let data = &job.data;
         // The client reads the body to its end inside this call, on this
         // thread, and the meter that bounds the call in time (D33) is kept
         // for the thread: a body handed to another thread before it is
-        // complete would no longer be bounded. P1-6 computes the headers of
-        // a signed request here, for each attempt.
-        let answer = self.client.get_observed(
-            &data.object.url,
-            data.range.clone(),
-            &RequestOptions {
-                max_whole: data.most,
-                ..RequestOptions::default()
-            },
-            &observer,
-        )?;
-        data.object.learn(&answer, &data.range)?;
+        // complete would no longer be bounded.
+        let answer = match &data.object.s3 {
+            None => self.client.get_observed(
+                &data.object.url,
+                &data.asked,
+                &RequestOptions::default(),
+                &observer,
+            )?,
+            // Signed here, for each attempt and what the request asks for, a
+            // range merged or not. It may wait for a credential endpoint,
+            // some seconds at most (IO-19).
+            Some(s3) => s3.attempt(&data.asked, |request| {
+                let url = request.url().clone();
+                let asked = request.asked().clone();
+                let options = RequestOptions {
+                    follow_redirects: false,
+                    keep_refusals: true,
+                    headers: request.into_headers(),
+                    ..RequestOptions::default()
+                };
+                self.client.request(&url, &asked, &options, &observer)
+            })?,
+        };
+        data.object.learn(&answer, &data.asked.range())?;
         Ok(answer)
     }
 
@@ -1088,6 +1324,13 @@ impl Shared {
         }
         match (outcome, result) {
             (Outcome::Done(job), Ok(answer)) => self.deliver(state, job, answer),
+            // What S3 access is set up with is wrong, or a credential endpoint
+            // failed, which had its own attempts (IO-19): the error is that of
+            // the run, not of the request, and each read gets it as it is.
+            (
+                Outcome::Failed { data, .. },
+                Err(error @ (Error::S3Setup { .. } | Error::S3Unsupported { .. })),
+            ) => self.fail_with(state, &data, &|| s3_error(&error)),
             (Outcome::Failed { data, attempts }, Err(error)) => {
                 let (failure, cause) = match error {
                     Error::Request { failure, cause, .. } => (failure, cause),
@@ -1108,14 +1351,18 @@ impl Shared {
     /// The point data given to a batch is held until its reader takes it
     /// (IO-14); that of a batch dropped is not given.
     fn deliver(&self, state: &mut State, job: Job, answer: Answer) {
-        let start = job.range.as_ref().map_or(0, |range| range.start);
+        let start = job.asked.range().map_or(0, |range| range.start);
+        if job.batch.is_some() && job.asked.range().is_none() {
+            let length = answer.bytes.len() as u64;
+            state.sizes.learn(&job.object.host, length);
+        }
         let alone = job.parts.len() == 1;
         let mut bytes = Some(answer.bytes);
         for part in job.parts {
             let read = match bytes.take() {
-                Some(all) if alone && part.range == job.range => all,
+                Some(all) if alone && part.asked == job.asked => all,
                 Some(all) => {
-                    let read = slice(&all, start, &part.range);
+                    let read = slice(&all, start, &part.asked);
                     bytes = Some(all);
                     read
                 }
@@ -1142,16 +1389,46 @@ impl Shared {
     fn fail(&self, state: &mut State, job: Job, failure: Failure, cause: &str) {
         let error = || Error::Request {
             url: Box::new(job.object.url.clone()),
-            range: job.range.clone(),
+            range: job.asked.range(),
             failure,
             cause: cause.to_string(),
         };
+        self.fail_with(state, &job, &error);
+    }
+
+    /// Gives each read of `job` an error that `error` makes.
+    fn fail_with(&self, state: &mut State, job: &Job, error: &dyn Fn() -> Error) {
         for part in &job.parts {
             match &part.to {
                 To::Read(delivery) => delivery.send(Err(error())),
-                To::Cache(key) => state.cache.fail(key, &error),
+                To::Cache(key) => state.cache.fail(key, error),
             }
         }
+    }
+}
+
+/// The same error once more, for each read that a request serves: errors of
+/// S3 access hold text alone.
+fn s3_error(error: &Error) -> Error {
+    match error {
+        Error::S3Setup {
+            place,
+            reason,
+            transient,
+        } => Error::S3Setup {
+            place: place.clone(),
+            reason: reason.clone(),
+            transient: *transient,
+        },
+        Error::S3Unsupported { setup, instead } => Error::S3Unsupported {
+            setup: setup.clone(),
+            instead,
+        },
+        other => Error::S3Setup {
+            place: "S3".to_string(),
+            reason: other.to_string(),
+            transient: false,
+        },
     }
 }
 
@@ -1159,64 +1436,54 @@ impl Listener for Shared {
     /// The test clock moved: the intervals that ended are closed and the
     /// retries that are due are queued, and what may start starts.
     fn tick(&self) {
-        let mut state = self.lock();
-        self.dispatch(&mut state);
+        self.locked(|state| self.dispatch(state));
     }
+}
+
+/// What a worker does next.
+enum Next {
+    /// Make an attempt of this job.
+    Attempt(Queued<Job>),
+    /// Wait to be woken, until this time when it watches the clock.
+    Wait(Option<Instant>),
 }
 
 /// The loop of a worker thread: take a job handed out, make one attempt,
 /// hand over its outcome; else look at the clock for retries that are due,
-/// and wait, until the next event of `core` when no other worker watches for
-/// it.
+/// and wait. After a panic the run is cancelled, which ends the loop.
 fn work(shared: &Arc<Shared>) {
     let mut state = shared.lock();
-    loop {
-        if state.cancelled || state.closing {
-            break;
-        }
-        if let Some(job) = state.handoff.pop_front() {
-            state.idle -= 1;
-            // This worker may have been the one that watches the clock.
-            if state.unwatched().is_some() {
-                shared.wake_one();
+    while !state.cancelled && !state.closing {
+        let next;
+        (state, next) = shared.guarded(state, |state| shared.next(state));
+        match next {
+            None => {}
+            Some(Next::Attempt(job)) => {
+                drop(state);
+                let result = shared.attempt_caught(&job);
+                (state, _) = shared.guarded(shared.lock(), |state| {
+                    state.idle += 1;
+                    shared.finish(state, job, result);
+                });
             }
-            drop(state);
-            let result = shared.attempt_caught(&job);
-            state = shared.lock();
-            state.idle += 1;
-            shared.finish(&mut state, job, result);
-            continue;
-        }
-        #[cfg(test)]
-        shared.looks.fetch_add(1, Ordering::Relaxed);
-        shared.dispatch_own(&mut state);
-        if !state.handoff.is_empty() {
-            continue;
-        }
-        let watched = state.unwatched();
-        if watched.is_some() {
-            state.watch = watched;
-        }
-        state = match shared.clock.timeout(watched) {
-            Some(timeout) => {
-                shared
-                    .wake
-                    .wait_timeout(state, timeout)
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .0
+            Some(Next::Wait(watched)) => {
+                state = state.wait(&shared.wake, shared.clock.timeout(watched));
+                if watched.is_some() {
+                    (state, _) = shared.guarded(state, |state| {
+                        // Unless another worker has taken the watch for an
+                        // earlier time.
+                        if state.watch == watched {
+                            state.watch = None;
+                        }
+                    });
+                }
             }
-            None => shared
-                .wake
-                .wait(state)
-                .unwrap_or_else(PoisonError::into_inner),
-        };
-        // Unless another worker has taken the watch for an earlier time.
-        if watched.is_some() && state.watch == watched {
-            state.watch = None;
         }
     }
-    state.workers -= 1;
-    state.idle -= 1;
+    let _ = shared.guarded(state, |state| {
+        state.workers -= 1;
+        state.idle -= 1;
+    });
 }
 
 /// What the client tells of a call: counted for the host and kind of its
@@ -1227,16 +1494,22 @@ struct Observing<'a> {
     host: &'a Arc<str>,
     kind: ReadKind,
     received: &'a AtomicU64,
+    /// For point data, which is held back (IO-14).
+    progress: Option<Progress>,
 }
 
 impl Observer for Observing<'_> {
     fn sent(&self) {
-        self.shared.lock().core.sent(self.host, self.kind);
+        self.shared
+            .locked(|state| state.core.sent(self.host, self.kind));
     }
 
     fn received(&self, bytes: u64) {
         self.received.fetch_add(bytes, Ordering::Relaxed);
         self.shared.arrived.fetch_add(bytes, Ordering::Relaxed);
+        if let Some(progress) = &self.progress {
+            progress.add(bytes);
+        }
     }
 }
 
@@ -1259,11 +1532,21 @@ impl ScheduledObject {
         }
     }
 
-    /// One read, waited for: a range, or the whole object of at most `most`
-    /// bytes.
-    fn one(&self, range: Option<Range<u64>>, kind: ReadKind, most: u64) -> Result<Vec<u8>, Error> {
+    /// An object of S3 at `location`, read through `scheduler` by signed
+    /// requests. Nothing is requested yet.
+    pub(crate) fn of_s3(scheduler: Arc<Scheduler>, location: Location, s3: S3Object) -> Self {
+        Self {
+            scheduler,
+            location,
+            object: Arc::new(Object::of_s3(s3)),
+        }
+    }
+
+    /// One read, waited for.
+    fn one(&self, asked: Asked, kind: ReadKind) -> Result<Vec<u8>, Error> {
+        let range = asked.range();
         let target = (Arc::clone(&self.scheduler), Arc::clone(&self.object));
-        let mut pending = Pending::start(vec![(0, target, range.clone(), kind, most)]);
+        let mut pending = Pending::start(vec![(0, target, asked, kind)]);
         match pending.next() {
             Some((_, result)) => result,
             None => Err(Error::Cancelled {
@@ -1284,19 +1567,19 @@ impl ByteSource for ScheduledObject {
     }
 
     fn read(&self, range: Range<u64>) -> Result<Vec<u8>, Error> {
-        self.one(Some(range), ReadKind::Points, 0)
+        self.one(Asked::Range(range), ReadKind::Points)
     }
 
     fn read_all(&self, most: u64) -> Result<Vec<u8>, Error> {
-        self.one(None, ReadKind::Points, most)
+        self.one(Asked::Whole { most }, ReadKind::Points)
     }
 
     fn read_metadata(&self, range: Range<u64>) -> Result<Vec<u8>, Error> {
-        self.one(Some(range), ReadKind::Metadata, 0)
+        self.one(Asked::Range(range), ReadKind::Metadata)
     }
 
     fn read_all_metadata(&self, most: u64) -> Result<Vec<u8>, Error> {
-        self.one(None, ReadKind::Metadata, most)
+        self.one(Asked::Whole { most }, ReadKind::Metadata)
     }
 }
 
@@ -1310,9 +1593,8 @@ impl fmt::Debug for ScheduledObject {
 }
 
 /// A read handed to a scheduler: its index in its batch, its object or its
-/// [`Target`], its range or `None` for the whole object, its kind, and the most bytes that
-/// the whole object may have.
-pub(crate) type Handed<T> = (usize, T, Option<Range<u64>>, ReadKind, u64);
+/// [`Target`], what it asks for, and its kind.
+pub(crate) type Handed<T> = (usize, T, Asked, ReadKind);
 
 type Read = Handed<Arc<Object>>;
 
@@ -1344,7 +1626,7 @@ impl Pending {
         let mut waiting = BTreeMap::new();
         let mut groups: Vec<(Arc<Scheduler>, Arc<BatchState>)> = Vec::new();
         let mut reads_of: Vec<Vec<Read>> = Vec::new();
-        for (index, (scheduler, object), range, kind, most) in reads {
+        for (index, (scheduler, object), asked, kind) in reads {
             let group = match groups.iter().position(|(s, _)| Arc::ptr_eq(s, &scheduler)) {
                 Some(group) => group,
                 None => {
@@ -1353,8 +1635,8 @@ impl Pending {
                     groups.len() - 1
                 }
             };
-            waiting.insert(index, (object.url.clone(), range.clone(), group));
-            reads_of[group].push((index, object, range, kind, most));
+            waiting.insert(index, (object.url.clone(), asked.range(), group));
+            reads_of[group].push((index, object, asked, kind));
         }
         for ((scheduler, batch), reads) in groups.iter().zip(reads_of) {
             let link = Arc::new(Link {
@@ -1434,15 +1716,21 @@ impl Pending {
         }
     }
 
+    /// A read not given of a run cancelled: its error says so, or gives the
+    /// panic of the scheduler that cancelled the run (D130).
     fn cancelled_read(&mut self) -> Option<(usize, Result<Vec<u8>, Error>)> {
         let (index, (url, range, _)) = self.waiting.pop_first()?;
-        Some((
-            index,
-            Err(Error::Cancelled {
-                url: Box::new(url),
+        let url = Box::new(url);
+        let panicked = self.groups.iter().find_map(|(s, _)| s.panicked());
+        let error = match panicked {
+            Some(message) => Error::SchedulerPanicked {
+                url,
                 range,
-            }),
-        ))
+                message,
+            },
+            None => Error::Cancelled { url, range },
+        };
+        Some((index, Err(error)))
     }
 }
 

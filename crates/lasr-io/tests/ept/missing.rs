@@ -251,6 +251,35 @@ fn the_search_for_the_probe_tile_ends_after_16_tiles() {
     }
 }
 
+/// The longest tile that is read is a setting, for a local dataset too, the
+/// probe tile included.
+#[test]
+fn the_longest_tile_is_a_setting() {
+    let copy = Copy::new("setting", SYNTHETIC);
+    let size = |tile: &str| copy.bytes(&format!("ept-data/{tile}.laz")).len() as u64;
+    let longest = |max_tile_bytes| {
+        let mut settings = lasr_io::HttpSettings::default();
+        settings.max_tile_bytes = max_tile_bytes;
+        lasr_io::ByteSources::new(settings, lasr_io::Environment::default())
+    };
+    let (probe, tile) = (size("0-0-0-0"), size("2-1-1-0"));
+    assert!(probe < tile);
+    // 2-1-1-0 is the longest of all.
+    let sources = longest(tile);
+    let ept = EptDataset::open(&sources, &copy.location(), MissingUnits::Fail).unwrap();
+    read(&ept, &sources, &EptQuery::default()).unwrap();
+    let sources = longest(tile - 1);
+    let ept = EptDataset::open(&sources, &copy.location(), MissingUnits::Fail).unwrap();
+    let error = read(&ept, &sources, &EptQuery::default()).unwrap_err();
+    assert!(error.is_too_long(), "{error}");
+    let text = error.to_string();
+    assert!(text.contains("2-1-1-0.laz"), "{text}");
+    assert!(text.contains("max_tile_bytes"), "{text}");
+    let sources = longest(10);
+    let error = EptDataset::open(&sources, &copy.location(), MissingUnits::Skip).unwrap_err();
+    assert!(error.to_string().contains("max_tile_bytes"), "{error}");
+}
+
 /// Every unit left out is listed, however many; the warnings are bounded.
 #[test]
 fn every_unit_left_out_is_listed() {

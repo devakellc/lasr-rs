@@ -601,8 +601,8 @@ fn a_vpc_longer_than_any_is_refused() {
     let dir = Scratch::new();
     let path = dir.write("long.vpc", "{}");
     let file = std::fs::File::options().write(true).open(&path).unwrap();
-    file.set_len((4 << 30) + 1).unwrap();
+    file.set_len((2 << 30) + 1).unwrap();
     let text = refused(&[path]);
     assert!(text.contains("long.vpc"), "{text}");
-    assert!(text.contains("more than the 4294967296 bytes"), "{text}");
+    assert!(text.contains("more than the 2147483648 bytes"), "{text}");
 }

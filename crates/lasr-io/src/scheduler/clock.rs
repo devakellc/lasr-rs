@@ -4,6 +4,8 @@
 
 use std::sync::Weak;
 #[cfg(test)]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(test)]
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -68,6 +70,9 @@ impl Clock {
 pub(crate) struct ManualClock {
     start: Instant,
     offset: Mutex<Duration>,
+    /// The next look at the clock panics: a fault for the tests of what a
+    /// panic does (EN-43).
+    pub(crate) panics: AtomicBool,
     listeners: Mutex<Vec<Weak<dyn Listener>>>,
 }
 
@@ -77,11 +82,15 @@ impl ManualClock {
         Arc::new(Self {
             start: Instant::now(),
             offset: Mutex::new(Duration::ZERO),
+            panics: AtomicBool::new(false),
             listeners: Mutex::new(Vec::new()),
         })
     }
 
     pub(crate) fn now(&self) -> Instant {
+        if self.panics.swap(false, Ordering::Relaxed) {
+            panic!("a panic of the clock");
+        }
         self.start + *self.offset.lock().unwrap_or_else(PoisonError::into_inner)
     }
 

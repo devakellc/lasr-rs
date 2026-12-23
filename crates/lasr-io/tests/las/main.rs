@@ -55,6 +55,10 @@ mod laz_hostile;
 mod laz_limits;
 mod laz_reads;
 mod partial;
+mod writer;
+mod writer_files;
+mod writer_random;
+mod writer_rules;
 
 use std::sync::Arc;
 

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use lasr_io::ept::{EptDataset, EptQuery, EptUnit, MAX_INFO, MAX_PAGE, MAX_TILE, MissingUnits};
+use lasr_io::ept::{EptDataset, EptQuery, EptUnit, MAX_INFO, MAX_PAGE, MissingUnits};
 use lasr_io::{ByteSources, Environment, Error, HttpSettings, Location};
 
 use super::missing::{BELOW, one_unit_missing, others};
@@ -237,7 +237,7 @@ fn files_without_end_are_refused() {
     );
     server.faults(
         "/ept-data/2-1-1-0.laz",
-        [Fault::ContentLength(MAX_TILE + 1)],
+        [Fault::ContentLength((64 << 20) + 1)],
     );
     let clouds = read(&ept, &sources, &EptQuery::default()).unwrap();
     let mut without = vec!["2-1-1-0"];
@@ -253,6 +253,12 @@ fn files_without_end_are_refused() {
         skipped[1].reason.contains("67108865 bytes long"),
         "{skipped:?}"
     );
+    // A tile has a setting, which its error names; a page has none.
+    let named: Vec<_> = skipped
+        .iter()
+        .map(|unit| unit.reason.contains("max_tile_bytes"))
+        .collect();
+    assert_eq!(named, [false, true], "{skipped:?}");
     let paths = requests(&server);
     assert_eq!(paths["/ept-hierarchy/1-1-0-0.json"], 1);
     assert_eq!(paths["/ept-data/2-1-1-0.laz"], 1);

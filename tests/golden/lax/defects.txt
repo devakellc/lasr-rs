@@ -1,0 +1,24 @@
+# What lasR does with .lax files that are damaged or do not fit their file.
+# Written by tools/reference/lax.py, which describes them. Do not edit.
+no index: 1522 points
+its own index: 1522 points
+an empty file: Execution failed: In the parser while reading the file collection: (LASindex): reading signature
+cut within the quadtree: Execution failed: In the parser while reading the file collection: (LASquadtree): reading max_x
+cut within the intervals: Execution failed: In the parser while reading the file collection: (LASinterval): reading number of points in cell
+another signature: Execution failed: In the parser while reading the file collection: (LASindex): wrong signature XXXX instead of 'LASX'
+16 levels: Execution failed: In the parser while reading the file collection: (LASquadtree): levels 16 out of range (max 15)
+2^32 - 1 cells: Execution failed: In the parser while reading the file collection: (LASinterval): reading cell index
+a cell beyond the tree: Execution failed: In the parser while reading the file collection: (LASquadtree): cell index 1365 out of range (max 1364)
+a cell listed twice: 1522 points
+version 2 of the intervals: 1522 points
+the index of Megaplot.las: 0 points
+no cell: 0 points
+every other cell left out: 1519 points
+a tree 40 m to the south-west: 741 points
+intervals past the end of the points: hangs (stopped after 10 s)
+a point that rounding to the scale of another file carries into the rectangle, without index: 4 points
+a point that rounding to the scale of another file carries into the rectangle, with one: 3 points
+records beyond 2^32 (cells 3: 100-200, 4: 4294967301-4294967310): -1 1 4294967301-4294967310
+a cell without interval (cell 4): -1 1 0-0
+a cell above another (cells 0: 0-9, 4: 5000-5009): -1 1 0-9
+a cell above another (cells 4: 5000-5009, 0: 0-9): -1 1 5000-5009
