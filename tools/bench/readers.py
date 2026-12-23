@@ -8,7 +8,8 @@ Tables, all by default:
 - qr1: per number of threads, how many times faster than lasR's
   `nothing(read = TRUE)` the readers load the file, by paired rounds, with the
   target of QR-1, at least 1; the same from memory, as the baselines of QR-1
-  were measured; and beside lasR's `nothing(stream = TRUE)`;
+  were measured; beside lasR's `nothing(stream = TRUE)`; and beside lasR with
+  one CPU more than it has workers, which is not judged;
 - qr2: how many times faster than every attribute the readers load X, Y, Z
   and the classification, by the rounds of the series, whose untimed runs leave
   both the same memory, as in P0-7, with the target of QR-2, at least 1.5, and
@@ -17,17 +18,19 @@ Tables, all by default:
 - rates: million points per second of every series, median (best);
 - decoder: the readers against the decoder of phase 0, when the log has them;
 - batches: rates of an uncompressed file by size of batch;
-- quiet: what the machine did beside each series and each set of rounds, from
-  the lines WATCH of the log.
+- quiet: what the machine did beside the readers and beside lasR, in each
+  series and each set of rounds, from the lines WATCH of the log.
 
 A ratio is the median of those of the rounds, then the lowest and highest.
 
-A round of QR-1 or of the decoder, and a series of QR-2, that was disturbed
-does not count (`disturbed`): the tables give the rounds that count and those
+A round of QR-1 or of the decoder does not count when one of the two processes
+compared was disturbed (`disturbed`) or has no line WATCH where others have
+one, nor does a series of QR-2: the tables give the rounds that count and those
 there were, and no verdict on a target when fewer than LEAST of them count.
+Only the numbers of threads of JUDGED get a verdict.
 The rates and the batches are of whole series, and name those that were
 disturbed with a star. With --all-rounds everything counts, for a trial, and no
-target is judged. A log without lines WATCH has no round to leave out.
+target is judged. A log without any line WATCH has no round to leave out.
 """
 
 import re
@@ -45,14 +48,17 @@ STEAL = 0.5
 FOREIGN = 0.25
 FOREIGN_PER_THREAD = 0.01
 LEAST = 5
+# The numbers of threads that decide QR-1 and QR-2 (D182).
+JUDGED = (1, 4, 8, 16)
 
 FIELD = re.compile(r"(\w+)=(\[[^\]]*\]|\S+)")
 
 
 def results(log: str) -> list:
-    """The RESULT lines: their name, round (None in a series), section and
-    fields."""
-    found = []
+    """The RESULT lines: their name, round (None in a series), section, fields,
+    and the fields of the line WATCH after them, None when there is none before
+    the next section or round."""
+    found, unwatched = [], []
     section = ""
     points = point_format = 0
     for line in log.splitlines():
@@ -61,45 +67,38 @@ def results(log: str) -> list:
             points, point_format = int(facts["points"]), int(facts["format"])
         if line.startswith("== "):
             section = line[3:].split(" threads=")[0]
+            unwatched = []
+        if line.startswith("WATCH "):
+            fields = dict(FIELD.findall(line))
+            for r in unwatched:
+                r["watch"] = fields
+            unwatched = []
         m = re.match(r"(?:ROUND (\d+) )?RESULT (\S+) (.*)", line)
         if m:
             fields = dict(FIELD.findall(m[3]))
             found.append({"round": m[1] and int(m[1]), "name": m[2], "section": section,
                           "threads": int(fields["threads"]), "fields": fields,
-                          "points": points, "format": point_format})
+                          "points": points, "format": point_format, "watch": None})
+            unwatched = [r for r in unwatched if r["round"] == found[-1]["round"]] + [found[-1]]
     return found
 
 
-def watched(log: str) -> dict:
-    """The WATCH lines: fields by section, number of threads and round (None for
-    a series)."""
-    found = {}
-    section, threads = "", 0
-    for line in log.splitlines():
-        m = re.match(r"== (.*) threads=(\d+) ", line)
-        if m:
-            section, threads = m[1], int(m[2])
-        if line.startswith("WATCH "):
-            fields = dict(FIELD.findall(line))
-            n = fields.get("round")
-            found[section, threads, n and int(n)] = fields
-    return found
-
-
-def disturbed(fields: dict, threads: int) -> bool:
-    return (float(fields["steal_pct"]) > STEAL
-            or float(fields["foreign_cpus"]) > FOREIGN + FOREIGN_PER_THREAD * threads)
+def disturbed(fields, threads: int) -> bool:
+    """Whether a line WATCH says so, or is missing (None). The CPUs busy with
+    others cannot be fewer than none: far below, the count is wrong."""
+    return (fields is None or float(fields["steal_pct"]) > STEAL
+            or abs(float(fields["foreign_cpus"])) > FOREIGN + FOREIGN_PER_THREAD * threads)
 
 
 class Rounds:
-    """Which rounds count."""
+    """Which results count: every one with `every`, or in a log without WATCH."""
 
-    def __init__(self, watch: dict, every: bool):
-        self.watch, self.every = watch, every
+    def __init__(self, found: list, every: bool):
+        self.every = every
+        self.all = every or not any(r["watch"] for r in found)
 
-    def count(self, section: str, threads: int, n=None) -> bool:
-        fields = self.watch.get((section, threads, n))
-        return self.every or fields is None or not disturbed(fields, threads)
+    def count(self, *results) -> bool:
+        return self.all or not any(disturbed(r["watch"], r["threads"]) for r in results)
 
 
 def table(title: str, head: list, rows: list) -> None:
@@ -113,21 +112,24 @@ def table(title: str, head: list, rows: list) -> None:
     print()
 
 
-def paired(found: list, rounds: Rounds, slow: str, fast: str, section: str) -> dict:
+def paired(found: list, rounds: Rounds, slow: str, fast: str, section: str,
+           optional: bool = False) -> dict:
     """Per number of threads, the ratios time of `slow` / time of `fast` of the
-    rounds of a section that have both, None for a round that does not count."""
-    times, counts = {}, {}
+    rounds of a section that have both, None for a round that does not count.
+    `optional`: some numbers of threads have no `slow`."""
+    times = {}
     for r in found:
         if r["round"] is not None and r["section"].startswith(section):
-            times[r["threads"], r["round"], r["name"]] = float(r["fields"]["median_s"])
-            counts[r["threads"], r["round"]] = rounds.count(r["section"], r["threads"], r["round"])
+            times[r["threads"], r["round"], r["name"]] = r
     ratios = {}
-    for (threads, n, name), seconds in sorted(times.items()):
-        if name == slow and (threads, n, fast) in times:
+    for (threads, n, name), one in sorted(times.items(), key=lambda item: item[0]):
+        other = times.get((threads, n, fast))
+        if name == slow and other:
             ratios.setdefault(threads, []).append(
-                seconds / times[threads, n, fast] if counts[threads, n] else None)
+                float(one["fields"]["median_s"]) / float(other["fields"]["median_s"])
+                if rounds.count(one, other) else None)
     # Every number of threads that was measured has every round.
-    measured = {t for t, _, _ in times}
+    measured = {t for t, _, name in times if not optional or name == slow}
     expected = max((n for _, n, _ in times), default=0)
     for threads in sorted(measured):
         if len(ratios.get(threads, [])) != expected:
@@ -142,7 +144,7 @@ def ratio_rows(label: str, ratios: dict, target, every: bool) -> list:
         values = [v for v in measured if v is not None]
         if target is None:
             met = ""
-        elif every:
+        elif every or threads not in JUDGED:
             met = "not judged"
         elif len(values) < LEAST:
             met = "too few rounds"
@@ -164,19 +166,25 @@ def qr1(found: list, rounds: Rounds) -> None:
                        paired(found, rounds, "lasr-read", "readers-memory-all", "paired rounds"), None, rounds.every)
     rows += ratio_rows("stream / lasR `nothing(stream = TRUE)`",
                        paired(found, rounds, "lasr-stream", "readers-stream-all", "paired rounds"), None, rounds.every)
+    rows += ratio_rows("load / lasR `nothing(read = TRUE)` with a CPU more than workers",
+                       paired(found, rounds, "lasr-spare-read", "readers-load-all",
+                              "paired rounds", optional=True), None, rounds.every)
     table("QR-1, speed of the readers over that of lasR (target 1)", RATIO, rows)
 
 
 def qr2(found: list, rounds: Rounds) -> None:
-    runs = {(r["name"], r["threads"]): [float(s) for s in r["fields"]["runs"][1:-1].split()]
+    runs = {(r["name"], r["threads"]): (r, [float(s) for s in r["fields"]["runs"][1:-1].split()])
             for r in found if r["section"].startswith("series")}
     layered = all(r["format"] >= 6 for r in found if r["section"].startswith("series"))
     rows = []
     for mode, label, target in (("load", "load", 1.5 if layered else None),
                                 ("memory", "load from memory, as the baseline", None)):
-        ratios = {threads: [a / b if rounds.count("series, readers", threads) else None for a, b in zip(seconds, runs[f"readers-{mode}-zc", threads])]
-                  for (name, threads), seconds in sorted(runs.items())
-                  if name == f"readers-{mode}-all"}
+        ratios = {}
+        for threads in sorted(t for name, t in runs if name == f"readers-{mode}-all"):
+            whole, slow = runs[f"readers-{mode}-all", threads]
+            pruned, fast = runs[f"readers-{mode}-zc", threads]
+            ratios[threads] = [a / b if rounds.count(whole, pruned) else None
+                               for a, b in zip(slow, fast)]
         rows += ratio_rows(f"{label}: X, Y, Z and classification / all", ratios, target, rounds.every)
     if rows and not layered:
         print("The file has a point format below 6, whose points are decoded whole: "
@@ -193,7 +201,7 @@ def rate(result: dict, time: str) -> str:
 
 
 def star(result: dict, rounds: Rounds) -> str:
-    return "" if rounds.count(result["section"], result["threads"]) else " *"
+    return "" if rounds.count(result) else " *"
 
 
 def rates(found: list, rounds: Rounds) -> None:
@@ -227,22 +235,39 @@ def batches(found: list, rounds: Rounds) -> None:
 
 
 def quiet(found: list, rounds: Rounds) -> None:
-    groups = {}
-    for (section, threads, _), fields in rounds.watch.items():
-        groups.setdefault((section, threads), []).append(fields)
+    if not any(r["watch"] for r in found):
+        return
+    # Each line WATCH once, by what it was of: the readers or lasR.
+    groups, seen, missing = {}, set(), {}
+    for r in found:
+        key = r["section"].split(",")[0] + ", " + r["name"].split("-")[0], r["threads"]
+        lines = groups.setdefault(key, [])
+        if r["watch"] is None:
+            missing[key] = missing.get(key, 0) + 1
+        elif id(r["watch"]) not in seen:
+            seen.add(id(r["watch"]))
+            lines.append(r["watch"])
     rows = []
     for (section, threads), lines in groups.items():
+        without = missing.get((section, threads), 0)
+        if not lines and not without:
+            continue  # covered by the line of the other side
+        if not lines:
+            rows.append([section, str(threads), "-", "-", "-", "-", f"no WATCH: {without} results"])
+            continue
+        foreign = [float(f["foreign_cpus"]) for f in lines]
         # The lowest and highest frequency over all, the median of the medians.
         mhz = [[float(v) for v in f["mhz"][1:-1].split()] for f in lines if f["mhz"] != "-"]
         rows.append([
             section, str(threads), f"{sum(float(f['seconds']) for f in lines):.0f}",
             f"{max(float(f['steal_pct']) for f in lines):.2f}",
-            f"{max(float(f['foreign_cpus']) for f in lines):.2f}",
+            f"{min(foreign):.2f} to {max(foreign):.2f}",
             f"{median(m[0] for m in mhz):.0f} ({min(m[1] for m in mhz):.0f} to "
             f"{max(m[2] for m in mhz):.0f})" if mhz else "-",
-            f"{sum(disturbed(f, threads) for f in lines)} of {len(lines)}"])
+            f"{sum(disturbed(f, threads) for f in lines)} of {len(lines)}"
+            + (f", no WATCH: {without} results" if without else "")])
     table(f"What else the machine did (disturbed: steal above {STEAL} %, or others above "
-          f"{FOREIGN} CPUs and {FOREIGN_PER_THREAD} for each thread)",
+          f"{FOREIGN} CPUs and {FOREIGN_PER_THREAD} for each thread, or as far below 0)",
           ["Section", "Threads", "Seconds", "Steal, % of the worst CPU", "CPUs busy with others",
            "MHz", "Disturbed"], rows)
 
@@ -264,7 +289,7 @@ def main() -> int:
         print("the log is cut: the script did not reach its end", file=sys.stderr)
         return 1
     found = results(log)
-    rounds = Rounds(watched(log), every)
+    rounds = Rounds(found, every)
     if every:
         print("Every round counts, disturbed or not: the figures of a trial, not a result.\n")
     for name in arguments[1:] or TABLES:
