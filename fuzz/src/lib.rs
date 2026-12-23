@@ -29,6 +29,7 @@
 pub mod budget;
 pub mod copc;
 pub mod crs;
+pub mod ept;
 pub mod filter;
 pub mod las;
 pub mod lax;

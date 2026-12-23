@@ -138,6 +138,12 @@ a default that a later step must confirm with evidence; the step is named.
 | D85 | The cubes of COPC nodes when nodes are chosen | Each is widened by one coordinate step of the file (IO-34, V114). The owner was told that PDAL assigns a point to its node before it rounds the coordinates; that without the step lasR and PDAL both return 371 of 439 points in one rectangle of a file that PDAL wrote; and that in 9,000 test queries the widening caused no harm. That the step into which the points are read counts as well (DM-23) corrects a defect | User, 2026-12-22 |
 | D86 | Points of a COPC node outside its cube | A query of a region that left nodes out is an error, since it may have missed points; a read of the whole file, or a query that left nothing out, gives a warning (IO-34, V116). The owner was told that on a file with two nodes swapped lasR and PDAL return 40 of 47 points in silence, and that a read of the whole file loses nothing | User, 2026-12-22 |
 | D87 | The largest COPC hierarchy that is read | 256 MiB of pages, without a setting for now (IO-34). The owner was told that this is 8.4 million nodes, roughly 84 billion points; that at that size the first query takes about 8 s and about 1.2 GB of memory, where a million nodes take half a second; and that a larger file gets an error that says it is too large, a local one then being read whole as plain LAZ and a remote one refused, as for a damaged hierarchy (D84). The other options were 64 MiB, and 256 MiB with a setting | User, 2026-12-22 |
+| D90 | Tiles of other attributes | A tile of an EPT dataset whose attributes differ from the probe tile's is refused, as a unit that cannot be read (IO-40, V125). The owner was told that lasR fills what is missing with 0. Answers OQ-62 with option (a) | User, 2026-12-22 |
+| D91 | Hierarchy pages with an entry that makes no sense | The page cannot be read: the run fails, or skips it with a warning under `--allow-missing` (IO-39, V123). This covers a count below −1, a key given twice, an entry that does not lie below the page's own node, and a page that leaves out its own node, the root page excepted. The owner was told that lasR and PDAL pass over such entries in silence and lose points, 1,648 of 3,002 in one case. Answers OQ-63 with option (a) | User, 2026-12-22 |
+| D92 | Half a step around a region | A region is grown by half a step of the scale before the tiles of an EPT dataset are chosen (IO-40; D131 makes it a full step). The owner was told that without it 34 to 156 of 3,000 test queries lost points on data whose writer rounds after choosing the tile, and that it costs 0.2 to 3 % more tiles. Answers OQ-64 with option (a) | User, 2026-12-22 |
+| D93 | A server failure while the probe tile is looked for | One that persists after the retries is an error, also with `--allow-missing` (IO-38), so that the schema and the scales never depend on the state of the server. The owner was told that lasR tries the next tile | User, 2026-12-22 |
+| D94 | Bounds of an EPT dataset that are not a cube | The dataset is refused (IO-37, V126). The owner was told that lasR and PDAL read it whole but lose points in region queries, PDAL giving 6 of 435 | User, 2026-12-22 |
+| D95 | An `ept.json` without `points` | Accepted, with the count not known (IO-42), as lasR and PDAL do | User, 2026-12-22 |
 | D96 | A metadata service that a variable names | When `AWS_EC2_METADATA_SERVICE_ENDPOINT` is set and nothing there gives a token, the source is set up and does not work (D50): an error, which names the two ways out, `AWS_NO_SIGN_REQUEST=YES` for public buckets and `AWS_EC2_METADATA_DISABLED=true`. `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE`, which only chooses IPv4 or IPv6, does not set the source up. The owner was told that the AWS command line, run by the reviewer of P1-6 with the variable naming a server that answers 404 and then a port where nothing listens, sends no request to S3 and ends with "Unable to locate credentials", and the view of the implementer, that the variable only says where a service would be. Answers OQ-65 with option (b) | User, 2026-12-22 |
 | D97 | The S3 server of the interoperability job | Silo (`pgsty/silo`), the maintained fork of MinIO, pinned by digest in one variable of the job. The plan named MinIO, whose repository is archived and whose image is gone from Docker Hub (both checked on 2026-12-22). The owner was told that none of the candidates had been run, and chose among the fork, the frozen `bitnamilegacy/minio`, `versity/versitygw`, and the fork and the gateway both; RustFS (young) and MinIO built from its archived source in every run (slow) were named as not offered. Answers OQ-66 with option (a) | User, 2026-12-22 |
 | D98 | A region that is set and is not the bucket's | The region that the bucket reports wins, for that bucket, with one warning that names both, at AWS S3 itself only and never at a custom endpoint, where the region that is set holds and a refusal for it is an error. The owner was told that S3 refuses such a request and reports the bucket's region, and that GDAL, and so lasR, follows the report and reads the bucket. Answers OQ-67 with option (b) | User, 2026-12-22 |
@@ -149,6 +155,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D105 | Base of the hrefs of a redirected VPC | The URL the user gave, not the one that answered (IO-41), so that a signed or mirrored address never becomes the base of other files; when a file of a redirected VPC is not found, the error says that the VPC was redirected. The owner was told that a host that redirects every request works, that one that redirects the VPC alone to a mirror fails with a clear error, and that by the rule of the web the mirror would be asked with a signature made for the VPC alone, or with none. Answers OQ-73 with option (a) | User, 2026-12-22 |
 | D106 | S3 locations in a VPC | An `s3://` href is followed only when the VPC is a file of this machine or was itself read from S3; in one read over HTTP or HTTPS it is refused, with a message that says to download the VPC first (IO-46). The owner was told that such a file would be requested with the user's own credentials from a bucket chosen by whoever wrote the VPC, and that the secret key is never sent but the owner of the bucket could learn which access key and account asked. The other options were to follow it always, or only when an option asks for it. Answers OQ-74 | User, 2026-12-22 |
 | D107 | Names in a VPC read over HTTP | An `href` is an address in which the characters that no address can hold, and `#`, are encoded (IO-46). The owner was told that `%20` still means a space and `?` starts a query string, so that signed addresses of tiles work, and that a name that holds `?`, or something like `%20` literally, is misread and normally ends as not found. The review confirmed that lasR writes names as they are and reads its own VPC back, and that PDAL 2.9, given `tile#1.las`, asked for `/tile` and returned the 50 points of that other file; PDAL's `wrench` was read and not run. The other options were to encode everything, and to take the address exactly as written. Answers OQ-54 for a VPC read over HTTP with option (c) | User, 2026-12-22 |
+| D108 | Limit of the search for the probe tile | It stops after 16 tiles in a row that cannot be read, and opening the dataset fails with their cause (IO-38, V139). The owner was told that with 3,000 tiles and none readable opening sent 3,002 requests before its error, which on a large dataset behind an expired signature could take hours; that a dataset with a few missing tiles still opens; that lasR tries every tile; and that the number 16 was the coordinator's proposal, the reviewer having asked for some limit. The other options were to end the search at once on 401 or 403, which fails on buckets that answer 403 for a missing object, and no limit | User, 2026-12-22 |
 | D109 | The longest file of each kind that is read whole | `ept.json` 16 MiB, where real ones hold 1 to 3 KB; a page of an EPT hierarchy 32 MiB, about 1.5 million tiles; an EPT tile 64 MiB, a setting, where the largest of 77 seen holds 0.4 MB; a remote `.vpc` 512 MiB, a setting, about 190,000 tiles like those of `bcts`; a local `.vpc` 2 GiB (IO-15, V138). The owner was told that lasR has no maximum; that a server that sends without end filled the memory of the machine in two reviews; that up to 64 tiles can arrive at once; that parsing a VPC of very small entries takes 4.7 times the size of the file in memory; that a file over the limit gives an error that names the limit; and that very large remote catalogs then need the setting raised. This is the set of the reviewer; the author's, 512 MiB for a tile, 128 MiB for a page, 1 GiB and 4 GiB for a remote and a local `.vpc`, was the other. Answers OQ-89 with an option of its own | User, 2026-12-22 |
 | D120 | Extra-bytes attributes named as an alias | An extra-bytes attribute named as an alias of appendix A (`z`, `intensity`, `class`) keeps its type and its values and is carried under the generated name `extrabytes_<k>`, with a warning that says where it went, so that no alias is ambiguous and the values can be used in conditions and metrics under that name (DM-3). The owner was told that in lasR the alias always means the built-in attribute: an extra byte `z` of 7 gives a `z_max` of 119.709, which is Z's (V155). Two consequences that follow from D34 and DM-3 are built with it: a written file calls the attribute by its own name, as D34 writes the attributes it carries with their descriptors; and an attribute of opaque bytes named as an alias takes such a name too. Answers OQ-36 with option (c) | User, 2026-12-22 |
 | D121 | Values that are not numbers in conditions | No comparison is true for a value that is not a number, so `Height > 2` drops a point without a height. This holds for every operator of FX-1, `!=`, `%in%`, `%out%`, `%between%` and `%outside%` included. The owner was told that lasR keeps such points, that the author and the independent reviewer both recommended this, and that the results then differ from lasR's for such data, as a deviation says (V158). Answers OQ-81 | User, 2026-12-22 |
@@ -159,6 +166,9 @@ a default that a later step must confirm with evidence; the step is named.
 | D126 | The bounds of `-keep_scan_angle` | Compared as lasR does, in 32 bits, which can miss points exactly on a bound (FX-7, `flag_keep_scan_angle_bound`). Answers OQ-84 with option (a) | User, 2026-12-22 |
 | D127 | Two extra-bytes attributes of one alias | Both keep their values under generated names, where D34 makes the second of a name opaque: two named `z`, or two named as aliases of one built-in attribute, such as `i` and `intensity` (DM-3). The example put to the owner was "such as `z` and `Z`", which was wrong: `Z` is a canonical name, and stays under D34. Goes beyond D120 | User, 2026-12-22 |
 | D130 | A panic in the I/O scheduler's own bookkeeping | It cancels the run, with the cause: every read that waits or comes later ends with an internal error that carries the panic's message, and nothing hangs (EN-43, 5.2). The owner was told that a request that panics is already handled; that if the bookkeeping itself panicked, the worker would die while still counted as idle, a read of metadata would hang for ever, and another read would be told wrongly that the run was cancelled; that no such panic is known today, but the rule for the limit of requests is about to be replaced (P1-5c) and that code runs there; and that the specification did not say what should happen. The other options were to catch the panic and go on with bookkeeping that may be half updated, and to leave it | User, 2026-12-22 |
+| D131 | The margin around the cubes of EPT nodes | A full step (IO-40), which amends D92: half a step of the scale of the dataset for the rounding of its writer, and half a step of the scale the points are read into for that of the reader. The owner was told that without the second half up to 284 of 3,000 test queries lost points in silence when a dataset is read into the scale of another source; that in its own scale it matters only when the offsets of the tiles do not fit together, which was not seen in a real dataset; and that the cost is higher than said for D92, 0.7 to 8.7 % more tiles for queries built to hit the edges of tiles, and about 0.03 % for ordinary ones | User, 2026-12-22 |
+| D132 | Points of an EPT tile outside its cube | The rule of D86: a query of a region that left nodes out is an error, a read that left nothing out gives a warning (IO-40). The owner was told that with two tiles swapped, or wrong bounds, a query of a region misses points in silence (0 of 10 found in the tests of the review), as in lasR and PDAL; that the check costs no request and almost no time; and that it sees only the tiles that were read | User, 2026-12-22 |
+| D133 | How much of an EPT hierarchy is checked | All of it when the dataset is local, before the first query; of a remote one the pages that a query needs, its total being compared when all were read anyway (IO-39). The owner was told that comparing the total with the count of `ept.json` shows a tile that the hierarchy leaves out, but only once every page was read; that each page of a remote dataset is a request, 282 (1.2 MB) for a dataset of 2 billion points where a small query needs 9; that one unreadable page would then fail a query elsewhere; that lasR and PDAL never notice; and that a small query of a remote dataset can still miss such a tile in silence | User, 2026-12-22 |
 | D134 | Limits on the records of a file | The header with its variable-length records, the first 4 MiB of the file, beyond which the file is refused; the CRS and extra-bytes descriptors in extended records, 1 MiB together, beyond which they are skipped with a warning and the points are still read; at most 1,000 extended records, the rest not listed, with a warning (IO-33). The owner was told that a hostile file or server can use the sizes a header announces to fill memory, that up to 64 headers are read at once, that the reviewer measured about three times these sizes in memory for each file, and that 64 hostile headers should stay near 1 GB with these numbers and take about 6 GB with the wider ones first built, 16 MiB, 16 MiB and 10,000. Measured since, as built: 11 MB for one hostile header and 306 MB for 64 read at once, 700 MB if all 64 were at their greatest at the same moment. Answers OQ-92; its limit of a chunk table, 10,000,000 chunks, was not put to the owner and stands as built | User, 2026-12-22 |
 | D135 | The metadata kept for a run | At most 256 MiB, a setting (IO-11). Beyond it what was used longest ago is dropped, and fetched again if it is needed, so that a run never fails for it; a reader gives its raw bytes back once it has parsed them, as the catalog does (`forget_metadata`); an object of more than a quarter of the limit is used and not kept. Built with P2a-4, which owns what a run keeps in memory. The owner was told that nothing limits it today, that a server with many large index pages could fill the memory, and that the limit covers only what is kept: bytes arriving at the same moment can still reach about 2 GiB with a hostile server. The other options were no limit for now, and an error when the limit is passed. Answers OQ-93 with option (a) and two refinements of the reviewer | User, 2026-12-22 |
 
@@ -1766,25 +1776,102 @@ proxy; and URLs with their query string at the trace level of its logs
 - **IO-37.** An EPT source is the URL or path of an `ept.json` file. A run
   reads one EPT source, as in lasR. Version 1 reads datasets whose `dataType`
   is `laszip` and whose `hierarchyType` is `json`; other values are refused
-  with a clear message.
+  with a clear message (V120). A `hierarchyType` that is absent is taken for
+  `json`: a page that is not JSON is refused when it is read. The `bounds` must
+  be a cube, to a millionth of the side, or the dataset is refused (D94, V126):
+  the cubes of the nodes follow from them. A member that is used but not needed
+  (`boundsConforming`, `points`, those of `srs`) and whose value has no meaning
+  is passed over with a warning: `boundsConforming` wholly outside `bounds`,
+  for one, and a code of `srs` whose authority is not EPSG, or not given, when
+  there is no WKT (D27). Of members of one name the last counts, as in
+  lasR. No message quotes the file but for a short plain value.
 - **IO-38.** The schema, the point format, the scale and offset of an EPT
   source, and the records passed through to its outputs (IO-23), are taken
   from the header of one probe tile, read when the catalog is built; the CRS
   follows DM-35. The probe tile is the tile with the lowest key, ordered by
   depth then x, y, z, among those that hold points and can be opened
-  (D21). The tile's bytes stay cached (IO-12). The `schema` of `ept.json` is
+  (D21). A tile that is not there or is no readable file is passed over; a
+  failure that may pass (IO-9, once the retries are spent) is an error, with or
+  without `--allow-missing`, so that the probe tile, and with it the scale and
+  the schema of the outputs, does not depend on how a server fared (D93). The
+  search stops after 16 tiles in a row that do not serve, and opening the
+  dataset fails with the cause of the first (D108, V139): since the first tile
+  that serves ends the search, these are the first 16 tiles in the order above
+  that the hierarchy counts points in. A tile that opens and holds no point is
+  one of them; a tile listed in two pages is one; pages do not count, whether
+  they are read or left out. A page of a
+  lower key than the first tile is read on the way, and is a unit as any other
+  (IO-17). The tile's bytes stay cached (IO-12). The `schema` of `ept.json` is
   not used: its names vary between datasets and it omits the LAS flags,
   which is why lasR does the same. lasR probes the first tile with points in
   the key order of the hierarchy pages, breadth first (V60).
-- **IO-39.** Every key of a loaded hierarchy file is a node. The reader does
-  not assume that the parent of a node, or the root tile, exists. A count of 0
-  is skipped. A count of −1 points to another hierarchy file, loaded only when
-  a query reaches it; the files of one depth are fetched concurrently. The
-  cube of a node follows from `bounds` and its key.
+- **IO-39.** Every key of a loaded hierarchy file is a node. The reader does not
+  assume that the parent of a node, or the root tile, exists. A count of 0 is
+  skipped. A count of −1 points to another hierarchy file, loaded only when a
+  query reaches it, or the whole hierarchy is checked; the files of one depth
+  are fetched concurrently. The cube of a node follows from `bounds` and its
+  key. Every member of a page must have a meaning: a page that is not a JSON
+  object, or in which a name is not a key `D-X-Y-Z` of the octree, in plain
+  digits and at most 31 deep, a value is neither a whole number from 0 nor −1
+  (read from its digits, so that a number near one is not taken for it), or a
+  key comes twice, cannot be read (IO-17, D91, V122, V123). So is a page that
+  lists a node which is neither its own nor below it in the octree: a query that
+  does not reach the page's node does not read the page, and would miss that
+  node without a word. The hierarchy of a local dataset is read and checked
+  whole before the first query (D133). Of a remote one, such a page is found out
+  only by a query that reads it: one that does not reach it gives the points it
+  finds, and nothing tells of the page. Once every page is known, whatever the
+  queries that read them, and none was left out, the points of the nodes are
+  counted against `points` of `ept.json`: a difference is a warning and no
+  error, since that count can be out of date. And so is a page other than the
+  root that does not count the points of its own node, being silent about it or
+  saying −1, since the page that leads to it left the count to it; the root page
+  need not list the root. Pages thus lead to deeper nodes only, and a query
+  takes at most 32 rounds of requests for them. Each page is read once, whatever
+  points to it; and a node listed in several pages is one node, with the largest
+  of its counts (V121).
 - **IO-40.** The read units are the tiles `ept-data/D-X-Y-Z.laz`. A tile is a
   complete LAZ file, fetched whole in one request. Its header gives its own
-  scale and offset; points are converted to those of the chunk (DM-14). Nodes
-  are selected with the closed test of IO-34.
+  scale and offset; points are converted to those of the chunk (DM-14; lasR does
+  not, V124). The nodes selected for a region must include every node that holds
+  a point which lies in the region once converted: the region is tested on the
+  points as they are read (DM-23), and rounding may have moved a point out of
+  the cube of its node. So nodes are selected with the closed test of IO-34, the
+  cubes grown by half a step of the scale of the dataset, since a writer that
+  finds the node of a point before it rounds the coordinates may leave the point
+  that far outside its cube (D92), and by half a step of the scale the points
+  are read into, that of the dataset or of the chunk (DM-14): the caller says
+  which when it selects the nodes (D131). The cubes are without end on the sides
+  of the root cube, beyond which a point is in the nearest node. The rule has
+  two exceptions. Where a tile has a coarser scale than the probe tile and its
+  writer rounds so, a point at the edge of a region can still be missed, since
+  the scale of a tile is not known before it is read. And a tile that does not
+  hold the points of its node is not seen by a query that leaves it out. What
+  can be seen is looked for in every tile that is read (D132): a point farther
+  outside its cube than half a step of the scale of its own tile and half a step
+  of the scale it is read into, or than nodes are chosen for, is an error when
+  the query left out nodes by their cubes, with or without `--allow-missing`,
+  since points of its region may be missing, and a warning when it left none
+  out. Between what nodes are chosen for and what the coarser scale of its tile
+  explains, it is a warning. Nodes selected for one scale are not read into one
+  that moves the points farther. A tile whose points do not have the attributes
+  of the probe tile, by name, order, storage and, but for the coordinates,
+  scale, is refused as a unit that cannot be read (D90, V125). A tile gives the
+  points it holds; a warning says when the hierarchy counts others, and one when
+  its GPS times are of the other type than the probe tile's, which are read as
+  they are. The reader holds, for each tile a caller works on, its bytes, those
+  of the chunks being decoded once more, and the points asked for. The tiles of
+  a remote dataset that are asked for together are all handed to the scheduler;
+  those that arrived and were not taken wait within the bound of IO-14, which
+  the first reads of whole objects can pass by the requests in flight: at most
+  512 MiB and the limit of IO-6 times the size of a tile, with the defaults. The
+  hierarchy takes 32 bytes a node, and for a remote dataset its text too, which
+  IO-11 keeps, some 20 bytes a node; up to twice that while a page is read. So
+  that a server that sends without end does not fill the memory (EN-42), a file
+  longer than 16 MiB for an `ept.json`, 32 MiB for a page or 64 MiB for a tile
+  is not read, whatever its answer announces (IO-15, V138, D109); that of a tile
+  is a setting (`max_tile_bytes`), for local datasets too, which the error
+  names.
 - **IO-41.** The locations of hierarchy files and tiles are derived from the
   location of `ept.json`, and those of the files of a virtual point cloud
   from the location of the `.vpc` file and its hrefs (IO-46), by one rule
@@ -1804,7 +1891,8 @@ proxy; and URLs with their query string at the trace level of its logs
   is the one given, also when a redirect answered it (D105). Names are
   derived from the path, without the query string.
 - **IO-42.** The declared bounds of the source are `boundsConforming` when
-  present, else `bounds`; its point count is `points`. The hierarchy gives
+  present, else `bounds`; its point count is `points`, not known when
+  `ept.json` does not say (D95). The hierarchy gives
   point counts but no byte sizes; bytes are estimated from the points and the
   bytes per point of the tiles decoded so far at the same octree depth, or at
   the nearest depth decoded, the shallower of two that are equally near. On
@@ -3108,6 +3196,12 @@ v0.23 did not change how lasR reads EPT tiles.
   16 KiB whatever the input. Reading why S3 refuses a request may hold 1 KiB,
   whatever the input: only the name of a region is kept.
 
+  Reading an `ept.json` of `n` bytes, or printing it, may hold 16 KiB plus
+  4 `n`, and making its CRS 64 KiB plus 100 `n`; taking a hierarchy page of
+  `n` bytes, with what the walk keeps of it, 4 KiB plus 8 `n`; listing the
+  nodes, 16 KiB plus 4 `n`. A tree of the values of the JSON is a finding, of
+  either file.
+
   Parsing the texts of a filter or the names of metrics may hold 16 KiB plus
   64 `n`, and so may evaluating what was parsed on the 130 points of the
   target.
@@ -3323,7 +3417,16 @@ v0.23 did not change how lasR reads EPT tiles.
 | V115 | A COPC hierarchy whose counts do not add up to the header's, or with a page out of the record that holds it, is dropped with a warning: the file is read as an ordinary LAZ file, its queries by testing every point, and a depth limit is an error ("queries with a depth limit are restrited to COPC files"; `tests/golden/copc/damaged/node-left-out.json`). A rectangle that needs only the page which lacks a node of 2 points gives its 15 points; PDAL 2.9, which adds nothing up, gives 14 (`node-left-out-of-a-page.json`) | A local file is read the same way, with a warning, once the planner is built (P2a-3); a remote file is an error that names the damage (IO-34, D84). The reader gives that error for both | Nobody downloads a whole remote file unasked |
 | V116 | A COPC node that holds the points of another place is not seen: with the places of two nodes exchanged, a rectangle gives 40 of 47 points without a word, in PDAL 2.9 too (`tests/golden/copc/damaged/nodes-swapped.json`) | An error when a node holds a point outside its cube and the query left out others, a warning when it left none out (IO-34, D86; `damaged.rs`, `nodes_with_the_points_of_others_are_seen`) | No silent holes; what is not decoded cannot be checked |
 | V117 | A LAZ file whose COPC info record is not its first variable-length record is read by its hierarchy, depth limits included (`tests/golden/copc/damaged/info-second.json`): without a word when the LASzip record alone is before it, which LASlib takes out of its list first, and with a warning ("COPC VLR info should be the first vlr") when another is, such as a WKT (both run in the reference image). PDAL 2.9 refuses the file | A LAZ file like any other (IO-32) | The COPC specification places the record; every point is read, and a depth limit is refused as on any LAZ file |
+| V120 | The `hierarchyType` of an `ept.json` is not looked at, by lasR or PDAL: a dataset that says `gzip` is read when its pages are JSON. A `null` `srs`, or codes written as numbers, stop lasR; PDAL reads both | A `hierarchyType` other than `json` is refused (IO-37); a `null` `srs` is none, and a code may be a number | The form a dataset declares is the one it is read in; no more is refused than needs be |
+| V121 | A node listed in two hierarchy pages is read twice: 3,708 points for the 3,002 of the synthetic dataset with `2-2-0-0` in both its pages (run in the reference image). PDAL reads 3,002 | Read once (IO-39) | No point counts twice |
+| V122 | A page that gives −1 for its own node crashes lasR (segmentation fault), and PDAL had not ended after 60 s (run in the reference image) | The page cannot be read (IO-39): an error, or left out with `--allow-missing` unless it is the root | EN-42 |
+| V123 | What a hierarchy page says without meaning is passed over in silence: with a count of −2 for `2-1-1-0`, 2,155 points of 3,002; of a key given twice the last count holds, and a last count of 0 loses the node (2,454). PDAL refuses a count of −2 ("Invalid point count for key") and crashed on the key given twice. A page that lists a node not below its own, or leaves its own out, is taken as it is: 801 of the 1,648 points of a box, and 1,648 of 3,002 points (PDAL too), without a word. A page that is not JSON, or a tile that is cut, stops the run, where one that is missing gives a warning (run in the reference image) | The page cannot be read (IO-39), and not decoded is missing as not found is (IO-17) | No silent holes |
+| V124 | The points of an EPT tile whose scale or offset are not the probe tile's keep their stored integers and are read with the probe tile's: Z up to 2,119.3 for 219.28 with one tile at a scale of 0.001 for 0.01 (run in the reference image) | Converted (DM-14, IO-40) | Right coordinates |
+| V125 | An EPT tile of another point format than the probe tile's is read, and the attributes it lacks are 0 without a word: a probe tile of format 7 gives `R`, `G` and `B` of 0 to the 2,971 points of the others, of format 6 (run in the reference image) | The tile is refused, as a unit that cannot be read (IO-40, D90) | EPT gives a dataset one schema |
+| V126 | An `ept.json` whose `bounds` are not a cube is read. Whole, lasR and PDAL give every point; a region goes by what each takes for the cubes, lasR the X side for all three, PDAL each side for itself, and PDAL gave 303 of the 417 points of one box and 6 of the 435 of another (run in the reference image) | Refused (IO-37, D94) | No silent holes |
+| V127 | A tile that holds the points of another node, or that the hierarchy does not list, is not noticed, by lasR or PDAL: with two tiles exchanged a query of a region gave 0 of 10 points without a word (run in the review of P1-8) | An error when the query left out nodes, a warning when it left none out; and a warning when a hierarchy that was read whole counts other points than `ept.json` (IO-39, IO-40, D132, D133) | No silent holes; what is not read cannot be checked |
 | V138 | A file that is read whole, a `.vpc`, an `ept.json`, a hierarchy page or a tile of an EPT dataset, is read whatever its length (read in lasR's code: `EPTio::read_file_contents` reads until the server ends) | Each kind of file has a maximum (IO-15, D109) | EN-42: a server that sends without end fills the memory |
+| V139 | The search for the probe tile tries every tile that the hierarchy lists, whatever the failures (`EPTio::find_probe_tile`) | Stops after 16 tiles in a row (IO-38, D108) | 3,000 tiles that a server refuses took 3,002 requests, one after another; behind a signature that expired, a large dataset takes hours to fail |
 | V150 | A metric name is split at its first underscore, so that no attribute or alias whose name holds one can be used (`gps_time_min` and `summarise_extrabytes_metrics`: "Invalid metric name"), and the text after the number of a function is ignored: `z_p99_junk` is `z_p99`, `z_above205_5` is `z_above205`, `z_p99_max` is `z_p99` (`summarise_metrics_name_tail`) | Split at the last underscore; text after the number is an error; `z_p99_max` is the maximum of an attribute `z_p99` (FX-10, D123). Refused too: `_max` and `_count`, metrics of no attribute, which lasR reads as 0 and as the number of points; `z_aboveinf`, `z_above0x5` and `z_p 50` | Every attribute can be used, and no part of a name is ignored |
 | V151 | The text after a number is ignored in conditions and flags: `Z > 205 & Z < 210` and `Z > 205m` keep the points of `Z > 205`, `Z < 210 < 215` those of `Z < 210` (`filter_text_after_number`), and `-keep_class 2.7` those of class 2. The text before the operator is an attribute that is not there, 0 everywhere, whatever it holds, `<`, `>`, `=`, `!`, `&` or an operator in `%` included: `Z < 210 & Z >= -5` and `205 < Z <= 210` keep every point, `Z => 205` none. A condition without attribute reads 0, `nan` is a value (`Z < nan` keeps every point) and hexadecimal numbers are read. An argument that a flag does not take is ignored (`-keep_first 7`), and of two `head n` the last holds (all run in the reference image) | Errors that name the text (FX-1, FX-5, FX-16, D124). An extra-bytes attribute whose name holds one of these characters cannot be used in a condition | A condition that is dropped without a word gives wrong results |
 | V152 | Above 2^24 points `aboveNN` counts in an `f32` that stops at 16,777,216, and the rank of `pNN` and `median` is computed in an `f32` that no longer holds every whole number, so that it is off by one value or more: past the last one, where lasR reads beyond its array, or short of it, where `p100` is not the maximum (by its formula for 2^24 + 1 values). For a tile of 45,243,335 points, `z_above-1000` is 0.3708 and `z_p100` is 0, with a `z_max` of 1806.35 (run in the reference image) | Every point is counted; the rank is computed in 64 bits above 2^24 values, and as lasR's below; `p0` and `p100` are the least and the greatest value (FX-11) | The results are correct, and no memory is read out of bounds |
@@ -3408,6 +3511,9 @@ they stay cheap:
 | OQ-56 | The length up to which a WKT is parsed. D75 first set 65,535 bytes, what an ordinary record holds, before it was known that lasR, through GDAL, reads up to 100,000 bytes and keeps a longer WKT without its codes, as D75 does. Options: (a) 65,535 bytes; (b) 100,000 bytes: the codes are those of lasR at every length, and a hostile WKT costs about 6 MB instead of 4. No real WKT is known to lie between the two. Answered on 2026-12-22 (D75): (b) | Answered |
 | OQ-59 | A COPC file whose hierarchy is damaged. (a) An error that names the byte, as built. (b) As lasR (V115), and as decided for a damaged LAX index: a warning, and the file is read as a LAZ file through its chunk table, every point tested; only a depth limit is an error. The answer is then right, and a remote query costs the whole file. (c) As (b) for local files, an error for remote ones. A fault found only when a node is decoded (V116) comes too late for (b) unless the chunk is read again. Recommendation: (c). Answered on 2026-12-22 (D84): (c) | Answered |
 | OQ-60 | How much of a COPC hierarchy a query checks. That a node is missing from a page shows only when every page is loaded and the counts are added up (IO-34). As first built, a query loaded the pages it needed, and its answer was then short without a word, though the page that lacks the node was loaded and the points lie in its region: with each of the 149 nodes of the file of five depths left out in turn, 148 queries of the box of its points were short; lasR gives them all, PDAL does not. (a) As first built, as EN-14 and IO-33 asked. (b) Every page for local files, before the first query is answered, and the pages needed for remote ones. (c) Every page always, as lasR, for remote files too: 32 bytes a node and a request for each depth of pages at least, 32 MB for a million nodes. Listing the 149 nodes of a local file took 43 microseconds, and a million half a second (one run in the review). Recommendation: (b), which closes the gap where it costs nothing to speak of. Answered on 2026-12-22 (D83): (c) | Answered |
+| OQ-62 | A tile of an EPT dataset whose points do not have the attributes of the probe tile (IO-40, V125). EPT forbids it. Options: (a) refuse the tile, as built; (b) convert it as DM-9 converts another source of a chunk, attributes it lacks reading as 0, with one warning per attribute and run, once P2a-3 builds that conversion. Recommendation: (a) Answered on 2026-12-22 (D90): (a), built | Answered |
+| OQ-63 | A hierarchy page of which a member has no meaning, or that gives a key twice (IO-39, V123). Options: (a) the whole page cannot be read: an error, or left out and listed with `--allow-missing`, as built; (b) pass over the member with a warning, as lasR does without one. Recommendation: (a): a member passed over is a hole of unknown size Answered on 2026-12-22 (D91): (a), built, for a page that lists a node not below its own or leaves its own out too | Answered |
+| OQ-64 | The half step of the scale by which a region is grown before the cubes of EPT nodes are tested (IO-40). No dataset at hand has a point outside its cube: neither fixture, nor 77 tiles of `AZ_BrawleyRillito_TL_2018` (1,357,952 points); it follows from how a writer may round, and costs a tile now and then. Options: (a) keep it, as built; (b) the closed test alone, as lasR. Recommendation: (a) Answered on 2026-12-22 (D92): (a), built | Answered |
 | OQ-65 | `AWS_EC2_METADATA_SERVICE_ENDPOINT` set, and nothing at that address gives a token. As built in part 1 of P1-6 there was then no metadata service, as without the variable, and requests are not signed. Options: (a) the same: the variable only says where a service would be; the implementer of P1-6 recommends it; (b) an error under D50: somebody set the source up, so it must work; the reviewer recommends it, having run the AWS command line with the variable naming a local server that answers 404, then a port where nothing listens: it moves on, but ends with "Unable to locate credentials" and sends no request to S3. With (b), `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE` alone would not count as setting the source up, and the error would name `AWS_NO_SIGN_REQUEST=YES` and `AWS_EC2_METADATA_DISABLED=true` as the ways out. Answered on 2026-12-22 (D96): (b) | Answered |
 | OQ-66 | The S3 server of the interoperability job. The plan names MinIO, which publishes no image any more: its repository is archived since 2026, its community edition is source only since October 2025, and `minio/minio` is gone from Docker Hub and refused by Quay (looked up on 2026-12-22). Options: (a) `pgsty/silo`, a maintained fork of MinIO (AGPL-3.0, release of 2026-12-15), pinned by digest; (b) `bitnamilegacy/minio`, the MinIO of phase 0, frozen since 2025-08-19; (c) `versity/versitygw`, an S3 gateway over a directory (Apache-2.0, release of 2026-12-07); (d) `rustfs/rustfs` (Apache-2.0, release of 2026-12-18); (e) MinIO built from its archived source in each run. `adobe/s3mock` is out: it does not check signatures of presigned URLs and has no host-style addresses. Answered on 2026-12-22 (D97): (a) | Answered |
 | OQ-67 | A region that is given and is not the bucket's. IO-21 gives the order in which a region is chosen and does not say what follows when S3 refuses the request for it, as for somebody with `AWS_DEFAULT_REGION` set who reads a bucket elsewhere. Options: (a) an error that names the region of the bucket; (b) at S3 itself, never at a custom endpoint, the region that the bucket reports is used for it, with one warning, as GDAL, and so lasR, follows S3's answer (V81). Answered on 2026-12-22 (D98): (b) | Answered |
@@ -4578,6 +4684,53 @@ sends without end. The changes:
 - The second look at P1-5e corrected the worst case in IO-14, which a server
   can reach from the start, and measured what the reservation costs large
   tiles.
+
+P1-8, the EPT reader, was compared with lasR and PDAL in the reference image
+on the fixtures and on some 25 copies of the synthetic dataset with one thing
+changed, and with PDAL on 77 tiles of a public dataset written by Entwine
+(point format 1 with an extra byte, 1,357,952 points: counts, extremes and
+means of every attribute). The changes:
+
+- IO-37 says what `ept.json` must hold, and what becomes of a member without
+  meaning. IO-38 says which failures the search for the probe tile passes
+  over. IO-39 says when a page cannot be read, and that pages and nodes are
+  taken once. IO-40 grows the region by half a step, refuses tiles of other
+  attributes, and says what the reader holds. IO-42 allows for a dataset that
+  does not give its point count.
+- V120 to V125 record what lasR does in these cases; OQ-62 to OQ-64 asked the
+  owner to confirm three of the choices.
+- QR-8 gives the bounds of memory of the two fuzz targets. The most measured:
+  1.5 `n` for an `ept.json` whose WKT is all escapes, 61 `n` for the CRS of a
+  WKT of one-digit values, 7.4 `n` for a page of 7,169 nodes, one more than a
+  size at which the set of nodes grows, and 2 `n` to list them.
+
+The review of P1-8 (2026-12-22) and the owner's answers changed:
+
+- IO-39: a page that lists a node not below its own, or that does not count its
+  own, cannot be read (D91). As first built, a region or a depth missed the
+  points of the first kind of page without a word, as lasR does, and gave
+  every point when the dataset was read whole.
+- IO-38: the search for the probe tile stops after 16 tiles (D108, V139).
+- IO-40 said that tiles wait in memory without a bound: the bound of IO-14
+  holds for them, but for those in flight. It says what a remote hierarchy
+  holds, and the longest file of each kind that is read (IO-15, V138, OQ-89).
+- IO-40 selects the nodes for the scale that the points are read into, and
+  grows a region by half a step of it beside the half step of D92. With the
+  half step alone, a point that its writer and then the reader rounded was
+  lost, and so were points read into the scale of another source. On the
+  review's queries, most of which lie on the edges of cubes, both take 0.4 to
+  4.5 % more tiles than the closed test.
+- IO-37 passes over bounds outside the cube and codes of another authority
+  with a warning, where they were taken or dropped without one. V126 records
+  the refusal of bounds that are not a cube.
+- D90 to D95 are the owner's answers on the choices of the first round.
+- D131 to D133 are its answers on the second pass: the margin is a full step;
+  IO-40 looks for points outside the cubes in every tile read, whose tolerance
+  is that of the scale of the tile, a dataset with coarser tiles being refused
+  otherwise; and IO-39 reads the hierarchy of a local dataset whole and compares
+  its total. The cubes are open on the sides of the root cube, as those of COPC.
+- QR-8: a page may hold 8 `n` where it had 16 `n`, under which a tree of its
+  values passed; the sets of a walk no longer grow a step at a time.
 
 The second part of work package P1-9 (2026-12-22) reads remote catalogs:
 

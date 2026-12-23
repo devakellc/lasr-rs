@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lasr_fuzz::budget::{Budget, Meter};
-use lasr_fuzz::{copc, crs, filter, las, lax, laz, meter, s3, vpc};
+use lasr_fuzz::{copc, crs, ept, filter, las, lax, laz, meter, s3, vpc};
 
 /// The meter counts what every thread allocates: one test at a time.
 fn alone() -> MutexGuard<'static, ()> {
@@ -38,11 +38,19 @@ fn files(dir: &str) -> Vec<PathBuf> {
     found
 }
 
+/// Whether a file is an `ept.json` or a hierarchy file, or a seed of theirs.
+fn is_ept(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "json")
+        && path
+            .components()
+            .any(|c| c.as_os_str() == "ept" || c.as_os_str() == "ept-test-multi")
+}
+
 #[test]
 fn the_seeds_stay_within_the_budgets() {
     let _alone = alone();
     let made = files("fuzz/seeds");
-    assert!(made.len() >= 54, "{made:?}");
+    assert!(made.len() >= 62, "{made:?}");
     let (mut points, mut indexes) = (0, 0);
     let (mut seen, mut seen_copc, mut seen_s3) = (0, 0, 0);
     let (mut seen_crs, mut seen_text) = (0, 0);
@@ -66,6 +74,14 @@ fn the_seeds_stay_within_the_budgets() {
         // Shown when a body fails.
         println!("{}", path.display());
         let data = std::fs::read(&path).expect("a seed");
+        if any || is_ept(&path) {
+            let info = ept::info(&data, meter::peak);
+            let pages = ept::hierarchy(&data, meter::peak);
+            assert!(any || info != pages, "one of the two");
+        }
+        if is_ept(&path) {
+            continue;
+        }
         if any || has(&["vpc"]) {
             vpc::parse(&data, meter::peak);
         }

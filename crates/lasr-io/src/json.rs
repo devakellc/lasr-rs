@@ -11,13 +11,13 @@ use serde_json::value::RawValue;
 /// One JSON value of a text that serde_json found valid, without the
 /// whitespace around it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct Json<'a>(&'a str);
+pub(crate) struct Json<'a>(&'a str);
 
 impl<'a> Json<'a> {
     /// Checks a text and gives its value. A byte-order mark is passed over,
     /// as lasR's JSON parser passes over it. The error says where the text is
     /// wrong and quotes none of it (IO-4).
-    pub(super) fn parse(bytes: &'a [u8]) -> Result<Self, String> {
+    pub(crate) fn parse(bytes: &'a [u8]) -> Result<Self, String> {
         let text = std::str::from_utf8(bytes)
             .map_err(|e| format!("it is not UTF-8 text at byte {}", e.valid_up_to()))?;
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -26,13 +26,18 @@ impl<'a> Json<'a> {
             .map_err(|e| format!("it is not JSON: {e}"))
     }
 
+    /// The text of the value, as the file writes it.
+    pub(crate) fn raw(self) -> &'a str {
+        self.0
+    }
+
     /// Whether the value is `null`.
     fn is_null(self) -> bool {
         self.0 == "null"
     }
 
     /// The elements of an array; `None` when the value is not one.
-    pub(super) fn elements(self) -> Option<impl Iterator<Item = Json<'a>>> {
+    pub(crate) fn elements(self) -> Option<impl Iterator<Item = Json<'a>>> {
         let mut rest = self.0.strip_prefix('[')?;
         Some(std::iter::from_fn(move || next_value(&mut rest)))
     }
@@ -40,7 +45,7 @@ impl<'a> Json<'a> {
     /// The values of the members of an object that have these names, `None`
     /// for one that is absent or `null`. Of members of one name the last
     /// counts, as in lasR's parser. `None` when the value is not an object.
-    pub(super) fn members<const N: usize>(self, names: [&str; N]) -> Option<[Option<Self>; N]> {
+    pub(crate) fn members<const N: usize>(self, names: [&str; N]) -> Option<[Option<Self>; N]> {
         let mut found = [None; N];
         for (key, value) in self.all_members()? {
             for (name, slot) in names.iter().zip(&mut found) {
@@ -53,7 +58,7 @@ impl<'a> Json<'a> {
     }
 
     /// Every member of an object, its name as a JSON string.
-    pub(super) fn all_members(self) -> Option<impl Iterator<Item = (Json<'a>, Json<'a>)>> {
+    pub(crate) fn all_members(self) -> Option<impl Iterator<Item = (Json<'a>, Json<'a>)>> {
         let mut rest = self.0.strip_prefix('{')?;
         Some(std::iter::from_fn(move || {
             Some((next_value(&mut rest)?, next_value(&mut rest)?))
@@ -61,7 +66,7 @@ impl<'a> Json<'a> {
     }
 
     /// Whether the value is this string.
-    pub(super) fn is_text(self, text: &str) -> bool {
+    pub(crate) fn is_text(self, text: &str) -> bool {
         match self.0.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
             Some(raw) if !raw.contains('\\') => raw == text,
             Some(_) => self.text().is_some_and(|t| t == text),
@@ -70,17 +75,17 @@ impl<'a> Json<'a> {
     }
 
     /// The string the value is; `None` when it is not one.
-    pub(super) fn text(self) -> Option<String> {
+    pub(crate) fn text(self) -> Option<String> {
         serde_json::from_str(self.0).ok()
     }
 
     /// The boolean the value is.
-    pub(super) fn boolean(self) -> Option<bool> {
+    pub(crate) fn boolean(self) -> Option<bool> {
         serde_json::from_str(self.0).ok()
     }
 
     /// The number the value is, when an `f64` holds it.
-    pub(super) fn number(self) -> Option<f64> {
+    pub(crate) fn number(self) -> Option<f64> {
         serde_json::from_str(self.0).ok()
     }
 
@@ -88,7 +93,7 @@ impl<'a> Json<'a> {
     /// written: `113`, `113.0` and `1.13e2` are one number. It is read from
     /// the digits, since an `f64` rounds: a part that is not whole, however
     /// small, is seen, and every number of the range is told from the next.
-    pub(super) fn whole(self) -> Option<u64> {
+    pub(crate) fn whole(self) -> Option<u64> {
         let (negative, text) = match self.0.strip_prefix('-') {
             Some(text) => (true, text),
             None => (false, self.0),
@@ -126,6 +131,14 @@ impl<'a> Json<'a> {
         let power = u32::try_from(power).ok()?;
         let value = value.checked_mul(10u64.checked_pow(power)?)?;
         (!negative).then_some(value)
+    }
+
+    /// Whether the value is the number −1, however it is written, and no
+    /// other, however near.
+    pub(crate) fn is_minus_one(self) -> bool {
+        self.0
+            .strip_prefix('-')
+            .is_some_and(|rest| Self(rest).whole() == Some(1))
     }
 }
 
@@ -272,6 +285,25 @@ mod tests {
             ("true", None),
         ] {
             assert_eq!(json(text).whole(), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn minus_one() {
+        for text in ["-1", "-1.0", "-1e0", "-10e-1", "-0.1e1"] {
+            assert!(json(text).is_minus_one(), "{text}");
+        }
+        for text in [
+            "1",
+            "0",
+            "-0",
+            "-2",
+            "-1.0000000000000000001",
+            "-0.9999999999999999999",
+            "\"-1\"",
+            "null",
+        ] {
+            assert!(!json(text).is_minus_one(), "{text}");
         }
     }
 

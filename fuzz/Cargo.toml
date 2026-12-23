@@ -16,6 +16,8 @@ bin = [
     { name = "copc_read", path = "fuzz_targets/copc_read.rs", test = false, doc = false, bench = false },
     { name = "lax", path = "fuzz_targets/lax.rs", test = false, doc = false, bench = false },
     { name = "laz_read", path = "fuzz_targets/laz_read.rs", test = false, doc = false, bench = false },
+    { name = "ept_info", path = "fuzz_targets/ept_info.rs", test = false, doc = false, bench = false },
+    { name = "ept_hierarchy", path = "fuzz_targets/ept_hierarchy.rs", test = false, doc = false, bench = false },
     { name = "metric_parse", path = "fuzz_targets/metric_parse.rs", test = false, doc = false, bench = false },
     { name = "s3_credentials", path = "fuzz_targets/s3_credentials.rs", test = false, doc = false, bench = false },
     { name = "s3_refusal", path = "fuzz_targets/s3_refusal.rs", test = false, doc = false, bench = false },
@@ -46,8 +48,8 @@ lasr-algo = { path = "../crates/lasr-algo" }
 # Without `remote`: the targets read bytes in memory, and the native code of
 # the TLS stack would only slow the instrumented build.
 lasr-io = { path = "../crates/lasr-io", default-features = false }
-# What the VPC parser reads is compared with a tree of the same JSON, which
-# the parser does not make (src/vpc.rs); lasr-io has the same crate.
+# What the VPC and EPT parsers read is compared with a tree of the same JSON,
+# which they do not make (src/vpc.rs, src/ept.rs); lasr-io has the same crate.
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 
 [lints.rust]
