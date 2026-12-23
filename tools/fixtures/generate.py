@@ -225,7 +225,8 @@ def bounds_of(points, scale, offset):
 
 
 def build_las(version, fmt, points, scale, offset, *, vlrs=(), evlrs=(),
-              file_source_id=0, wkt_bit=False, extra_size=0, defects=None):
+              file_source_id=0, wkt_bit=False, extra_size=0, week_time=False,
+              defects=None):
     """Build a LAS file. Returns (bytes, facts).
 
     `vlrs` and `evlrs` are payload tuples (user_id, record_id, payload,
@@ -265,8 +266,9 @@ def build_las(version, fmt, points, scale, offset, *, vlrs=(), evlrs=(),
     # GPS time, bit 4 (LAS 1.4) means the CRS is WKT, which formats 6 to 10
     # require. Bits 1 and 2 (waveform data internal or external) stay unset:
     # these files carry wave packet fields but no waveform data.
+    # `week_time` leaves bit 0 unset: GPS week time.
     global_encoding = 0
-    if minor >= 2:
+    if minor >= 2 and not week_time:
         global_encoding |= 1
     if minor >= 4 and (wkt_bit or fmt >= 6):
         global_encoding |= 16
@@ -1386,6 +1388,28 @@ def make_edges(fx):
            crs=None, intensity_legend=mask_legend, **facts)
 
 
+def make_gps(fx):
+    """Two tiles side by side whose GPS times are in the two encodings."""
+    offset = (1000.0, 2000.0, 0.0)
+    for name, week, x0, first in (("week", True, 0, 345600.25),
+                                  ("adjusted", False, 1000, 3.0e8 + 0.25)):
+        pts = [point(x=x0 + 100 * i, y=100 * i, z=1000 + i, intensity=i,
+                     return_number=1, number_of_returns=1, classification=2,
+                     gps_time=first + i) for i in range(8)]
+        data, facts = build_las((1, 2), 1, pts, EDGE_SCALE, offset,
+                                week_time=week)
+        says = ("GPS week time, bit 0 of the global encoding unset: seconds "
+                "of a week" if week else
+                "adjusted standard GPS time, bit 0 of the global encoding "
+                "set: seconds since 1980 less 10^9")
+        fx.add(f"gps/{name}.las", data,
+               purpose=f"8 points whose GPS times are {says}. With the other "
+                       "file of the directory, whose points lie beside these, "
+                       "two sources that one file cannot hold with their "
+                       "times (V97)",
+               requirements=["IO-27", "DM-8", "VF-7"], crs=None, **facts)
+
+
 # The point format 6 dataset and its EPT octree.
 P6_SCALE = (0.01, 0.01, 0.01)
 P6_OFFSET = (500000.0, 4400000.0, 0.0)
@@ -1650,6 +1674,7 @@ def build_all():
     make_crs(fx)
     make_extrabytes(fx)
     make_edges(fx)
+    make_gps(fx)
     make_pdrf6(fx)
     make_las15(fx)
     # Self-check: what the generator wrote reads back as it says.
