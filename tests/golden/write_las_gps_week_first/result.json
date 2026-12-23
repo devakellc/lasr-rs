@@ -1,0 +1,7 @@
+[
+  {
+    "write_las": [
+      "@OUT@/write_las_gps_week_first.las"
+    ]
+  }
+]

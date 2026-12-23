@@ -21,12 +21,24 @@ pub enum GpsTimeType {
     AdjustedStandard,
 }
 
+impl std::fmt::Display for GpsTimeType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Week => "GPS week time",
+            Self::AdjustedStandard => "adjusted standard GPS time",
+        })
+    }
+}
+
 /// The header fields of the source that a writer needs to write the points
 /// back (DM-8): they are written as read when the plan says so (D16, IO-23).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Header {
-    /// The GPS time type.
+    /// The GPS time type, as bit 0 of the global encoding gives it.
     pub gps_time_type: GpsTimeType,
+    /// Whether the point format of the source has GPS times. When it has
+    /// none, the type says nothing of its points, whose times read as 0.
+    pub has_gps_times: bool,
     /// Whether the return numbers were made synthetically: bit 3 of the
     /// global encoding, which a file of the points of this source alone
     /// keeps (D68).
@@ -46,6 +58,15 @@ pub struct Header {
     /// record of the source it replaces (IO-23), so it must know where those
     /// were. The [`Crs`] keeps its own copy of the records it was read from.
     pub records: Arc<[Record]>,
+}
+
+impl Header {
+    /// The encoding of the GPS times of the source, none when its points have
+    /// no time. Times of two encodings are not comparable, and a file holds
+    /// those of one (IO-27, D137).
+    pub fn gps_encoding(&self) -> Option<GpsTimeType> {
+        self.has_gps_times.then_some(self.gps_time_type)
+    }
 }
 
 /// The points of one chunk, as one column per attribute (4.2).
