@@ -197,7 +197,9 @@ a default that a later step must confirm with evidence; the step is named.
 | D150 | `lasr info` over several sources when S3 refuses one of them | The others are reported and the refused one is named, with the exit status of D104, as for a file that cannot be read. The owner was told that the alternative is to stop at the first error of access. Built with the second half of P1-11. Answers OQ-104 with option (a) | User, 2026-12-23 |
 | D151 | An `ept.json` that counts 0 points while its tiles hold some | It is opened, with a warning, and its count is not known (IO-44). Answers OQ-99 with option (a) | User, 2026-12-23 |
 | D152 | An `ept.json` listed by a VPC | Refused in version 1 (IO-46). The owner was told that lasR fails on it too and that PDAL reads it. Answers OQ-101 with option (a) | User, 2026-12-23 |
-| D153 | `#` and `?` in the names of a VPC on S3 | A `#` is part of the name; a `?` is refused with a message that names the character, because it may be a pasted signature, of which nothing is shown (IO-46). Answers OQ-102 with option (b), for relative names. Built for full `s3://` and `/vsis3/` locations in any VPC by the same reading: a VPC lists names of objects, whatever their form | User, 2026-12-23; full locations: implementer |
+| D153 | `#` and `?` in the names of a VPC on S3 | A `#` is part of the name; a `?` is refused with a message that names the character, because it may be a pasted signature, of which nothing is shown (IO-46). Answers OQ-102 with option (b), for relative names. The same rule holds for full `s3://` and `/vsis3/` locations in any VPC, which the owner confirmed: a VPC lists names of objects, whatever their form | User, 2026-12-23 |
+| D155 | Several GeoTIFF key directories in one file | The first is the CRS, as PDAL reads it, and a warning says when a later one says something else (DM-35, IO-24). The owner was told that lasR takes the last and warns (V165), and that lasr-rs took the first without a word, so that it could report another CRS than lasR and not say so. Answers OQ-106 with option (a) | User, 2026-12-23 |
+| D156 | A `#` in an S3 location typed as an input | Refused, as before (IO-2): it may start a fragment pasted by mistake. The owner was told that a name which `lasr info` prints for a file of a VPC, such as `s3://bucket/a#1.las`, can then not be typed back as an input | User, 2026-12-23 |
 
 ## 2. Terms
 
@@ -724,13 +726,23 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   one, then to the key records (D30; lasR takes it for the CRS, which then
   has neither code nor WKT, V64), and a WKT in an extended record comes
   before the key records (D32; lasR reads it only when the keys and the
-  WKT of an ordinary record give no valid CRS, V66). The CRS of an EPT source
-  is, as in lasR: `srs.wkt`; else the code of `srs`, when the EPSG table gives
-  it a WKT (DM-40; lasR has GDAL make one); else the CRS of the probe tile
-  (IO-38); else the codes of `srs`. A missing or empty `srs` is accepted. V32
-  records that lasR's order was once a deviation. Whatever was read is kept
-  unchanged. A source of a VPC has the CRS the VPC declares (IO-46), as in lasR
-  (`summarise_bcts_vpc`).
+  WKT of an ordinary record give no valid CRS, V66). When a file holds several
+  key directories (record 34735), the first is read, as in PDAL, in the order of
+  the WKT records, with the first record of doubles (34736) and the first of
+  text (34737); lasR reads the last (D155, V165). When these keys are the CRS of
+  the file, a warning says when a later directory disagrees (IO-24): when
+  it does not have the same keys with the same values. A value in the doubles or
+  in the text is what stands there, wherever that is, a citation included; the
+  second directory goes with the second record of doubles and of text, and so
+  on, or with the last when there are fewer. The order of the keys, the revision
+  and an entry that repeats a key say nothing, nor does a later directory
+  without a key or that cannot be read; what was left in the file (IO-33) is not
+  known to disagree. The CRS of an EPT source is, as in lasR: `srs.wkt`; else
+  the code of `srs`, when the EPSG table gives it a WKT (DM-40; lasR has GDAL
+  make one); else the CRS of the probe tile (IO-38); else the codes of `srs`. A
+  missing or empty `srs` is accepted. V32 records that lasR's order was once a
+  deviation. Whatever was read is kept unchanged. A source of a VPC has the CRS
+  the VPC declares (IO-46), as in lasR (`summarise_bcts_vpc`).
 - **DM-36.** The CRS module extracts, without a CRS database:
   - from a WKT string, WKT 1 or WKT 2: the EPSG code of the root object when
     it carries one; the kind of the root object: projected, geographic,
@@ -875,7 +887,8 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   digit, which leaves no room for user information. An S3 location that a user
   gives takes no query string and no fragment: a `?` or a `#` makes it invalid,
   its message redacted and saying that a signed URL is an `https` URL, so that a
-  key that holds `?` or `#` cannot be named. In a VPC a `#` can (D153, IO-46).
+  key that holds `?` or `#` cannot be named (D156). In a VPC a `#` can (D153,
+  IO-46), so that a name printed for a file of a VPC may not be one to type.
 - **IO-3.** The query string of a URL is sent with every request for that URL
   and for the URLs derived from it (IO-41), which is how signed URLs work.
 - **IO-4.** Query strings and credentials MUST NOT appear in errors, logs,
@@ -1556,6 +1569,11 @@ proxy; and URLs with their query string at the trace level of its logs
     all, V72);
   - the header counts more variable length records than are present, or a
     GeoTIFF key directory counts more keys than it holds;
+  - the file holds several GeoTIFF key directories, its CRS is that of the
+    first, and a later one disagrees (DM-35, D155): one warning for a file,
+    which gives the CRS used and that of the first directory that differs. It
+    comes when the extended records are listed, if there are any, since one of
+    them may hold a WKT;
   - as LASlib tolerates them: a variable-length record whose payload runs
     past the start of the point data, cut there; a header of LAS 1.3
     shorter than 235 bytes, read without a start of waveform data;
@@ -1922,6 +1940,10 @@ proxy; and URLs with their query string at the trace level of its logs
   records, as `lasr info` asks for, takes 13 MB for one such header and 720 MB
   for 64, 810 MB at the same moment, and keeps 5.4 MB of each file. The CRS of
   a file keeps the first of each kind of GeoTIFF key record, 200 kB at most.
+  The key directories after the first are compared with it one at a time and not
+  kept (DM-35), which left these figures as they were; the bytes of parameters
+  compared are at most 4 times those the file holds, and a file made to need
+  more is told as one whose directories disagree.
 - **IO-34.** The read units are the octree nodes. A node is selected when its
   cube touches the region asked for (a closed test) and its depth is at most
   the depth limit. Each node is one LAZ chunk with its own point count, decoded
@@ -2044,15 +2066,16 @@ proxy; and URLs with their query string at the trace level of its logs
   without `--allow-missing`, so that the probe tile, and with it the scale and
   the schema of the outputs, does not depend on how a server fared (D93). The
   search stops after 16 tiles in a row that do not serve, and opening the
-  dataset fails with the cause of the first (D108, V139): since the first tile
-  that serves ends the search, these are the first 16 tiles in the order above
-  that the hierarchy counts points in. A tile that opens and holds no point is
-  one of them; a tile listed in two pages is one; pages do not count, whether
-  they are read or left out. A page of a
-  lower key than the first tile is read on the way, and is a unit as any other
-  (IO-17). The tile's bytes stay cached (IO-12). The `schema` of `ept.json` is
-  not used: its names vary between datasets and it omits the LAS flags,
-  which is why lasR does the same. lasR probes the first tile with points in
+  dataset fails with the cause of the first (D108, V139). When no tile serves
+  and pages were left out, the error says how many, and why the first was. Since
+  the first tile that serves ends the search, these are the first 16 tiles in
+  the order above that the hierarchy counts points in. A tile that opens and
+  holds no point is one of them; a tile listed in two pages is one; pages do not
+  count, whether they are read or left out. A page of a lower key than the first
+  tile is read on the way, and is a unit as any other (IO-17). The tile's bytes
+  stay cached (IO-12). The `schema` of `ept.json` is not used: its names vary
+  between datasets and it omits the LAS flags, which is why lasR does the same.
+  lasR probes the first tile with points in
   the key order of the hierarchy pages, breadth first (V60).
 - **IO-39.** Every key of a loaded hierarchy file is a node. The reader does not
   assume that the parent of a node, or the root tile, exists. A count of 0 is
@@ -2268,13 +2291,15 @@ proxy; and URLs with their query string at the trace level of its logs
     or a full S3 location, a `#` is part of the key, and a `?` is an error: it
     may start a signature pasted by mistake, so that the message names the `?`,
     shows nothing of what follows it, and says to list a signed URL as an
-    `https` URL or to rename the object (D153). Beside a VPC read over HTTP, and
-    in a full `http` or `https` URL anywhere, it is a URL into which writers put
-    names as they are, lasR's `write_vpc` and PDAL's `wrench` among them: a
-    space, a character beyond ASCII, one that no path of a URL holds, brackets
-    among them, a `%` that starts no code and a `#` are percent-encoded, so that
-    `tile#1.las` asks for the file of that name and not for `tile`, and in a
-    relative one an `@` too; `%20` is a space, and a `?` starts a query string
+    `https` URL or to rename the object (D153). Of a name that holds an `@` too
+    it shows nothing but the bucket: a user name and a password may stand before
+    it (IO-4). Beside a VPC read over HTTP, and in a full `http` or `https` URL
+    anywhere, it is a URL into which writers put names as they are, lasR's
+    `write_vpc` and PDAL's `wrench` among them: a space, a character beyond
+    ASCII, one that no path of a URL holds, brackets among them, a `%` that
+    starts no code and a `#` are percent-encoded, so that `tile#1.las` asks for
+    the file of that name and not for `tile`, and in a relative one an `@` too;
+    `%20` is a space, and a `?` starts a query string
     (D107). In a full URL only what follows the host is a name: user information
     is sent as it is written, and an IPv6 address keeps its brackets.
   - An S3 location, in any spelling, is refused in a VPC read over HTTP or
@@ -2337,7 +2362,9 @@ proxy; and URLs with their query string at the trace level of its logs
   schema and records of its probe tile (IO-38). A count that `ept.json` does not
   give is not known (D95), nor is then that of the catalog. The catalog keeps
   the dataset open, its probe tile in memory, and gives its warnings among its
-  own, also those that come as its tiles are read.
+  own: those of `ept.json`, of the pages read and of the probe tile, its
+  extended records and chunk table included, once the catalog is built, and
+  those of the other tiles as they are read.
 
   A `.lax` file counts as an index when it is a regular file that starts as
   one does. A catalog gives at most 4 warnings of a kind over all its sources,
@@ -2934,10 +2961,12 @@ pub trait StreamingStage: Stage {
 - **EN-43.** The first error cancels the run: no new request is issued and
   running chunks stop at their next check. The error is reported once, with its
   context. A panic in a job is reported as an internal error with its location;
-  one of a thread that reads the header of a file for the catalog names the
-  file, and ends the reading as an error of that file does. One in the
-  bookkeeping of the I/O scheduler cancels the run, and its message is the error
-  of every remote read not yet given (D130, 5.2).
+  one of a thread that reads headers for the catalog, or that opens an EPT
+  dataset, names the file that was read: the `ept.json`, or the tile when it
+  came while a probe tile was opened. The catalog ends with it, and it is not
+  taken for an error of that file, for which something could be left out
+  (EN-44). One in the bookkeeping of the I/O scheduler cancels the run, and its
+  message is the error of every remote read not yet given (D130, 5.2).
 - **EN-44.** With the option to keep going, a chunk that fails is reported on
   standard error and recorded in the run report (EN-49), as an object with
   its `index`, `name` and `error`, in chunk order; the other chunks run, and
@@ -2951,7 +2980,9 @@ pub trait StreamingStage: Stage {
   cancel or by a panic of the scheduler (IO-17, D130), is not that of a
   chunk: the run stops with it, as EN-43 says, since every later remote read
   would fail with it too. The same holds for an error of the access of the run
-  (IO-17, D145), and `Error::concerns_run` is true for both.
+  (IO-17, D145), and for a panic while a header is read (EN-43), a defect of
+  lasr-rs that says nothing of the file: `Error::concerns_run` is true for all
+  three.
 - **EN-45.** An interrupt signal cancels the run the same way as an error.
 - **EN-46.** When a chunk has no point left after a stage, the remaining
   stages are skipped for that chunk, as in lasR; `summarise` with metrics
@@ -3890,6 +3921,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V160 | The coordinates of the first file of a chunk's list give the scale of the chunk, and the others are rounded into it before the test of the chunk's box; so a point near an edge between chunks can be in two or in none. Of the 39 points of `edges/scales/fine.las` read with `coarse.las` in chunks of 10 m, two are counted twice and one never, beside one on the edge that is counted twice for V1 (`summarise_scales_chunks`, and `summarise_scales_y_chunks` along Y); in a raster the point can also change cell (`rasterize_scales_chunks`) | The owner and the cell are decided on the coordinates of the source (DM-23, DM-29, D136) | Each point is processed once |
 | V161 | The buffer of a raster with a window is the larger of the cell and half of what the window exceeds it by, counted from the box of the chunk; the cells that a chunk writes reach beyond that box and miss points (`rasterize_window_chunks`: 118.5 where one chunk gives 102.17, in the two cells of one column) | The sum of the two, and `h` more for the cells of V162 (FX-15, D138, D142) | A chunk has all points of the cells it writes |
 | V162 | With a window larger than the cell, the cells that hold no point of any file's box and that only a window reaches, around the files and between them, are empty in a run cut into chunks and filled in a run in one: 435 of 52,112 cells on the `bcts` tiles by file at 2 m with a window of 6 m (computed); `rasterize_l_shape_window` and `rasterize_l_shape_window_chunks` against `rasterize_l_shape_window_whole` | A chunk writes them too (DM-30, D142) | The raster does not depend on how the run is cut |
+| V165 | Of several GeoTIFF key directories in one file the last is the CRS, with the warning "variable length records contain more than one GeoKeyDirectoryTag", whether they agree or not. A file with directories for EPSG:26917 and EPSG:32617 has the code 32617, and one with the two in the other order 26917; PDAL gives the first of each (both run in the reference image) | The first, with a warning when a later one disagrees (DM-35, D155) | As PDAL reads it, and the CRS does not change without a word |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -4006,6 +4038,7 @@ they stay cheap:
 | OQ-102 | A relative name with `#` or `?` in a VPC read from S3. An S3 location takes neither (IO-2), so that such a name was refused, though S3 allows both in a key. Options: (a) refused, as first built: no file with such a name can be listed; (b) `#` is part of the key, which S3 has no other use for, and `?` is refused with a message that names the character and a way out, since it may start a signature that would be printed as part of a name; (c) both are part of the key: a signature pasted by mistake is asked for as a name and shown in messages. The reviewer of P1-9 recommended (b). Answered on 2026-12-23 (D153): (b) | Answered |
 | OQ-103 | What a failure that lasts after all retries (a timeout, a lost connection, 503) means with `--allow-missing`. IO-17 lists the unit as missing; D145 says that missing is only what is absent or refused. Options: (a) the unit is missing, as built; (b) the run ends with the cause. Answered on 2026-12-23 (D149): (b) | Answered |
 | OQ-104 | `lasr info` over several sources when S3 refuses the credentials or the bucket of one. Options: (a) the others are reported and that one is named, as D104 says of an unreadable file; (b) it stops, as a run does (D145). Answered on 2026-12-23 (D150): (a) | Answered |
+| OQ-106 | Several GeoTIFF key directories in one LAS file that disagree. lasR takes the last and warns, PDAL takes the first (V165), and lasr-rs took the first without a word. Options: (a) the first, as PDAL, with a warning when the definitions disagree, recorded as a difference from lasR; (b) the last, as lasR; (c) such a file is refused. Recommendation: (a). Answered on 2026-12-23 (D155): (a) | Answered |
 
 ## 15. References
 
@@ -5395,6 +5428,16 @@ The third part of P1-9 (2026-12-23) makes an EPT dataset the source of a run:
   the warning now say. The files of a remote VPC share its query string.
 - The owner answered OQ-99, OQ-101 and OQ-102 (D151 to D153): a `#` in the
   name of an object of S3 in a VPC is part of the name.
+- The review of it: the warnings of the probe tile came only once its points
+  were read, and now with the catalog (IO-47); a panic while a dataset is opened
+  names the `ept.json` or the tile (EN-43), and nothing is left out for a panic
+  of a reader (EN-44); the error of a dataset without a probe tile says which
+  pages were left out (IO-38); and a refused name on S3 with an `@` is not shown
+  (IO-46).
+- The owner answered OQ-106 (D155): of several GeoTIFF key directories the first
+  stays the CRS, and a later one that disagrees is a warning (DM-35, IO-24,
+  V165). D153 holds for full S3 locations, and one that is typed takes no `#`
+  (D156, IO-2).
 
 An outside critique of draft 5 (2026-12-22), which the owner asked to have
 checked and applied, changed before any of it was built (D136, D138):

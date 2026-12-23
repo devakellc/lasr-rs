@@ -720,10 +720,10 @@ What P1-5 part 2 leaves to the packages that build on it:
 - P1-7, P1-8 and P2a-4, the engine's `--keep-going` (P2a-5), and the second
   half of P1-11. A reader that skips units that cannot be read and an engine
   that goes on after a failed chunk first ask `Error::concerns_run`: true for
-  a run that has ended and for S3 access that does not work (IO-17, EN-44,
-  D145). `read_tiles` in `crates/lasr-io/tests/remote/scheduler.rs` shows it,
-  and the hierarchy pages of a COPC file ask it
-  (`CopcFile::nodes_but_missing`, P1-7).
+  a run that has ended, for S3 access that does not work and for a panic while
+  a header is read (IO-17, EN-43, EN-44, D145). `read_tiles` in
+  `crates/lasr-io/tests/remote/scheduler.rs` shows it, and the hierarchy pages
+  of a COPC file ask it (`CopcFile::nodes_but_missing`, P1-7).
   - P1-8: two places in `crates/lasr-io/src/ept/mod.rs`, as of 2026-12-23 on
     its branch. `Policy::skip` skips every `Error::Request`; it has to return
     the error when `concerns_run` is true, for a page and for a tile, and
