@@ -10,7 +10,6 @@
 use std::fs::Metadata;
 use std::io;
 use std::ops::Range;
-use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -24,7 +23,7 @@ use lasr_core::schema::Schema;
 
 use crate::copc::is_copc;
 use crate::ept::EptDataset;
-use crate::error::{Error, panic_message};
+use crate::error::{Error, guarded};
 use crate::las::{LasFile, PointFormat};
 use crate::location::Location;
 use crate::source::{ByteSource, ByteSources, LocalFile, forget_metadata};
@@ -371,22 +370,11 @@ fn open(sources: &ByteSources, location: &Location) -> Result<Arc<dyn ByteSource
 }
 
 /// Reads the header of a file, keeps what the catalog needs, and lets go of
-/// the rest. A panic, a defect of lasr-rs, is an error as that of any file:
-/// it ends the reading of the others, and its caller goes on (EN-43).
+/// the rest. A panic is an error as that of any file ([`guarded`]).
 fn read(source: &Arc<dyn ByteSource>, records: bool) -> Result<SourceHeader, Error> {
-    let read = || {
-        #[cfg(test)]
-        if source.location().to_string().ends_with("panics.las") {
-            panic!("a panic of the header reader");
-        }
+    guarded(source.location(), || {
         let file = LasFile::open(Arc::new(AsMetadata(Arc::clone(source))))?;
         SourceHeader::of(&file, records)
-    };
-    panic::catch_unwind(AssertUnwindSafe(read)).unwrap_or_else(|payload| {
-        Err(Error::HeaderPanicked {
-            location: Box::new(source.location().clone()),
-            message: panic_message(payload.as_ref()),
-        })
     })
 }
 

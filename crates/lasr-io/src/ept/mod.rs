@@ -56,7 +56,7 @@ use self::hierarchy::Step;
 use self::ledger::Ledger;
 use self::reads::Reads;
 use crate::batch::ReadKind;
-use crate::error::Error;
+use crate::error::{Error, guarded};
 use crate::las::LasFile;
 use crate::location::Location;
 use crate::memory::MemorySource;
@@ -597,8 +597,8 @@ fn find_probe(
                     .map_err(advise)
                     .and_then(|bytes| {
                         let size = bytes.len() as u64;
-                        let source = Arc::new(MemorySource::new(location, bytes));
-                        Ok((LasFile::open(source)?, size))
+                        let source = Arc::new(MemorySource::new(location.clone(), bytes));
+                        Ok((guarded(&location, || LasFile::open(source))?, size))
                     });
                 match opened {
                     Ok((file, bytes)) if file.point_count() > 0 => {

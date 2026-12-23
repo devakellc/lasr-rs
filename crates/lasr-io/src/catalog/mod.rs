@@ -44,7 +44,7 @@ use lasr_core::schema::Schema;
 pub use header::{RecordHeader, SourceHeader, SourceKind, SpatialIndex};
 
 use crate::ept::{EptDataset, MissingUnits};
-use crate::error::Error;
+use crate::error::{Error, guarded};
 use crate::las::{LasFile, PointFormat};
 use crate::location::Location;
 use crate::source::{ByteSources, was_redirected};
@@ -380,17 +380,23 @@ impl Catalog {
 
     /// The catalog of an EPT dataset (IO-37): one source, with everything
     /// known. Its bounds are those of IO-42, which hold no more than numbers
-    /// in order once `ept.json` was read.
+    /// in order once `ept.json` was read. A panic is an error that names the
+    /// tile or the `ept.json` (EN-43).
     fn from_ept(
         location: &Location,
         sources: &ByteSources,
         options: CatalogOptions,
     ) -> Result<Self, Error> {
         let mut builder = Builder::default();
-        match EptDataset::open_unless_empty(sources, location, options.missing)? {
+        let opened = guarded(location, || {
+            let dataset = EptDataset::open_unless_empty(sources, location, options.missing)?;
+            dataset
+                .map(|dataset| Ok((SourceHeader::of_ept(&dataset, options.records)?, dataset)))
+                .transpose()
+        })?;
+        match opened {
             None => builder.leave_out(location.clone()),
-            Some(dataset) => {
-                let header = SourceHeader::of_ept(&dataset, options.records)?;
+            Some((header, dataset)) => {
                 builder.push(location.clone(), header.point_count, |location| {
                     Ok(CatalogSource {
                         bounds: header.horizontal(&location)?,

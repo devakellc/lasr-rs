@@ -11,6 +11,7 @@ use std::any::Any;
 use std::fmt;
 use std::io;
 use std::ops::Range;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 
 use crate::location::{Location, Url, redact};
@@ -725,8 +726,7 @@ impl fmt::Display for Error {
             ),
             Self::HeaderPanicked { location, message } => write!(
                 f,
-                "the header of {location} was not read: internal error: its reader panicked: \
-                 {message}"
+                "{location} was not read: internal error: its reader panicked: {message}"
             ),
             Self::Cancelled { url, range } => write!(
                 f,
@@ -756,9 +756,44 @@ pub(crate) fn panic_message(payload: &(dyn Any + Send)) -> String {
     }
 }
 
+/// Reads the header of a file for a catalog, the `ept.json` of a dataset and
+/// its probe tile among them. A panic, a defect of lasr-rs, is an error of the
+/// file at `location`: it ends the reading of the others, and its caller goes
+/// on (EN-43).
+pub(crate) fn guarded<T>(
+    location: &Location,
+    read: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    let read = || {
+        #[cfg(test)]
+        tests::trap(location);
+        read()
+    };
+    panic::catch_unwind(AssertUnwindSafe(read)).unwrap_or_else(|payload| {
+        Err(Error::HeaderPanicked {
+            location: Box::new(location.clone()),
+            message: panic_message(payload.as_ref()),
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Panics for the files of the tests of [`guarded`]: `panics.las`, the
+    /// tiles below a directory `panics-tile` and the `ept.json` in a directory
+    /// `panics-json`.
+    pub(super) fn trap(location: &Location) {
+        let text = location.to_string();
+        let within = |directory: &str, end: &str| text.contains(directory) && text.ends_with(end);
+        if text.ends_with("panics.las")
+            || within("panics-tile", ".laz")
+            || within("panics-json", "ept.json")
+        {
+            panic!("a panic of the header reader");
+        }
+    }
 
     #[test]
     fn transient_failures_are_those_of_io9() {
