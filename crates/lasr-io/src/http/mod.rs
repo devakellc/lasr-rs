@@ -186,12 +186,16 @@ pub(crate) trait Observer {
     /// `bytes` of a body were read: the object's, or an error page's or a
     /// redirect's read so that its connection is reused.
     fn received(&self, bytes: u64);
+    /// The headers of the answer that gives the object have arrived, after
+    /// any redirect: its body follows. An error page is no such answer.
+    fn answered(&self);
 }
 
 /// Observes nothing.
 impl Observer for () {
     fn sent(&self) {}
     fn received(&self, _: u64) {}
+    fn answered(&self) {}
 }
 
 /// An HTTP client shared by every remote source of a run, and by any number
@@ -474,6 +478,7 @@ impl HttpClient {
                 );
                 return Err((Failure::Final, cause));
             }
+            observer.answered();
         }
         match (status, asked) {
             (206, Asked::Range(range)) => {

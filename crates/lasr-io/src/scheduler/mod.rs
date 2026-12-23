@@ -50,14 +50,14 @@
 //! nothing to do wakes no other. The caller of a batch waits on a channel
 //! for its results.
 //!
-//! The rate of IO-6 is measured on the bytes of bodies as each read of a
-//! body returns, which the client tells as the call runs ([`Observer`]).
-//! They are counted without the lock of the state, on atomic counters, and
-//! moved into the interval open now at each event; the end of an interval
-//! is an event of its own, at which a worker wakes when requests waited in
-//! it for a place under the limit. Bytes that arrive after the
-//! end of an interval and before that worker takes them count in the
-//! interval that ends: the latency of a wake-up.
+//! What IO-6 looks at is each attempt in flight: when it started, when the
+//! headers of its object came, and the bytes of the body so far, which the
+//! client tells as the call runs ([`Observer`]). They are kept without the
+//! lock of the state, on atomics ([`core::Flight`]), and read at each
+//! event; the end of an interval is an event of its own, at which a worker
+//! wakes when requests waited in it for a place under the limit. Bytes that
+//! arrive after the end of an interval and before that worker reads them
+//! count in the interval that ends: the latency of a wake-up.
 //!
 //! Cancelling (EN-43, EN-45). No job starts or is retried any more; every
 //! batch that waits is told at once, and gives [`Error::Cancelled`] for each
@@ -77,13 +77,13 @@
 #[cfg(test)]
 mod candidates;
 mod clock;
+#[cfg(test)]
+mod compare;
 mod core;
 mod guard;
 mod limit;
 mod merge;
 mod retry;
-#[cfg(test)]
-mod sim;
 #[cfg(test)]
 mod tests;
 
@@ -102,7 +102,7 @@ use std::thread;
 use std::time::Instant;
 
 use self::clock::{Clock, Listener};
-use self::core::{Core, Gate, Job as Queued, Outcome};
+use self::core::{Core, Flight, Gate, Job as Queued, Outcome};
 use self::guard::{Guarded, Held};
 use self::merge::merge;
 use self::retry::Jitter;
@@ -482,9 +482,6 @@ struct Shared {
     settings: SchedulerSettings,
     state: Guarded<State>,
     wake: Condvar,
-    /// Bytes of bodies received since the last event, for the rate of IO-6;
-    /// counted without the lock of the state.
-    arrived: AtomicU64,
     /// The bytes that requests of point data in flight have received beyond
     /// what they reserved (IO-14).
     beyond: Arc<AtomicU64>,
@@ -492,6 +489,10 @@ struct Shared {
     /// the tests of what a panic does (EN-43).
     #[cfg(test)]
     panic_on: Mutex<Option<String>>,
+    /// Makes an attempt panic once as many bytes of a body arrived; 0 for
+    /// never: the same, in the middle of a body.
+    #[cfg(test)]
+    panic_at: AtomicU64,
     /// How often an idle worker looked at the state, for the test that they
     /// sleep while nothing happens.
     #[cfg(test)]
@@ -549,12 +550,12 @@ impl Scheduler {
         clock: Clock,
         jitter: Jitter,
     ) -> Self {
-        let core = Core::new(&settings.scheduler, settings.cut_rate(), clock.now());
+        let core = Core::new(settings, clock.now());
         Self::with_core(client, &settings.scheduler, clock, jitter, core)
     }
 
     /// A scheduler whose limit `rule` sets, for the tests that compare
-    /// rules (OQ-37).
+    /// rules (P1-5c).
     #[cfg(test)]
     fn with_rule(
         client: Arc<HttpClient>,
@@ -602,10 +603,11 @@ impl Scheduler {
                 closing: false,
             }),
             wake: Condvar::new(),
-            arrived: AtomicU64::new(0),
             beyond: Arc::default(),
             #[cfg(test)]
             panic_on: Mutex::new(None),
+            #[cfg(test)]
+            panic_at: AtomicU64::new(0),
             #[cfg(test)]
             looks: AtomicU64::new(0),
             #[cfg(test)]
@@ -1135,7 +1137,6 @@ impl Shared {
         if state.cancelled || state.closing {
             return;
         }
-        self.take_arrived(state);
         let now = self.clock.now();
         let max_held = self.settings.max_held_bytes;
         while let Some(mut job) = {
@@ -1232,13 +1233,6 @@ impl Shared {
         state.handoff.pop_front()
     }
 
-    /// Moves the bytes received since the last event into the interval of
-    /// IO-6 open now.
-    fn take_arrived(&self, state: &mut State) {
-        let arrived = self.arrived.swap(0, Ordering::Relaxed);
-        state.core.add_bytes(arrived);
-    }
-
     /// No worker could be started and none runs: the reads that wait fail.
     fn no_worker(&self, state: &mut State, error: &std::io::Error) {
         let cause = format!("no thread could be started for remote reads: {error}");
@@ -1291,6 +1285,7 @@ impl Shared {
             received: &job.data.received,
             progress: (job.data.batch.as_ref())
                 .map(|_| Progress::new(job.data.reserved, &self.beyond)),
+            flight: job.flight(),
         };
         let data = &job.data;
         // The client reads the body to its end inside this call, on this
@@ -1326,7 +1321,6 @@ impl Shared {
     /// The attempt of `job` ended: `core` decides what follows, and the
     /// reads get their bytes or their error when the request is over.
     fn finish(&self, state: &mut State, job: Queued<Job>, result: Result<Answer, Error>) {
-        self.take_arrived(state);
         state.ended(&job);
         let now = self.clock.now();
         let failure = result
@@ -1504,8 +1498,8 @@ fn work(shared: &Arc<Shared>) {
 }
 
 /// What the client tells of a call: counted for the host and kind of its
-/// job, and the bytes added to the rate of IO-6 as they arrive, without the
-/// lock of the state: a body is read some 64 times a MiB over TLS.
+/// job, and for its attempt, at which IO-6 looks, without the lock of the
+/// state: a body is read some 64 times a MiB over TLS.
 struct Observing<'a> {
     shared: &'a Shared,
     host: &'a Arc<str>,
@@ -1513,6 +1507,8 @@ struct Observing<'a> {
     received: &'a AtomicU64,
     /// For point data, which is held back (IO-14).
     progress: Option<Progress>,
+    /// The attempt, for the limit of IO-6.
+    flight: Option<&'a Arc<Flight>>,
 }
 
 impl Observer for Observing<'_> {
@@ -1522,10 +1518,26 @@ impl Observer for Observing<'_> {
     }
 
     fn received(&self, bytes: u64) {
-        self.received.fetch_add(bytes, Ordering::Relaxed);
-        self.shared.arrived.fetch_add(bytes, Ordering::Relaxed);
+        // The attempt first: who sees the bytes in the counter, a test that
+        // waits for them, finds that the rule of the limit sees them too.
+        if let Some(flight) = self.flight {
+            flight.received(bytes);
+        }
+        self.received.fetch_add(bytes, Ordering::Release);
         if let Some(progress) = &self.progress {
             progress.add(bytes);
+            #[cfg(test)]
+            {
+                let at = self.shared.panic_at.load(Ordering::Relaxed);
+                let received = progress.received.load(Ordering::Relaxed);
+                assert!(at == 0 || received < at, "a panic injected in a body");
+            }
+        }
+    }
+
+    fn answered(&self) {
+        if let Some(flight) = self.flight {
+            flight.answered(self.shared.clock.now());
         }
     }
 }
