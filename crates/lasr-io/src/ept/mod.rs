@@ -679,8 +679,8 @@ mod tests {
     }
 
     /// The maximum of the hierarchy (D147) over HTTP, with a maximum near what
-    /// the synthetic dataset has: a hierarchy of 8,388,609 nodes is 160 MB of
-    /// text at least. A query that reads the page that passes it fails, whatever
+    /// the synthetic dataset has: a hierarchy of 8,388,609 nodes is 130 MB of
+    /// text or so. A query that reads the page that passes it fails, whatever
     /// may be missing, each time and with nothing listed; one that does not
     /// reach that page is answered. So with the search for the probe tile.
     #[cfg(feature = "remote")]
