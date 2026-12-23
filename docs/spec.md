@@ -2099,11 +2099,19 @@ proxy; and URLs with their query string at the trace level of its logs
   every thread, also one that needs only pages read before. One query at a time
   reads the hierarchy, so that none answers while another finds it too large;
   the nodes given by queries that ended before can still be read. A page that
-  cannot be read does not count, in whatever order the pages arrive. At that
-  size a local hierarchy took 5.4 s and 1.3 GB at the peak, of which 0.3 GB stay
-  (one run, release build), and one read over HTTP from the same machine 7.4 s
-  and 1.3 GB, of which 0.4 GB stay with its text (one run, another machine).
-  Pages are asked for 4,096 at a time.
+  cannot be read does not count, in whatever order the pages arrive. What a
+  hierarchy takes depends on the size of its pages. In nine pages, eight of them
+  of a million nodes each, one of that size took 5.4 s and 1.3 GB at the peak
+  when local, of which 0.3 GB stay, and read over HTTP from the same machine
+  7.4 s and 1.3 GB, of which 0.4 GB stay with its text. In pages of one node
+  each, which count twice, 4.2 million fill it: the hierarchy alone then took
+  1.2 GB at the peak, of which 0.7 GB stay. Over HTTP a million such pages took
+  1.0 GB, of which 0.8 GB stay, and with 1,000 characters in the query string of
+  the location 2.0 GB, of which 1.8 GB stay: most of it is what the scheduler
+  keeps for each page by its URL (IO-11), which D135 will bound at 256 MiB
+  (P2a-4). All these were measured (release builds, one or two runs each). The
+  maximum in such pages was not read over HTTP: in proportion it is some 4 GB,
+  and 8 GB with the long query string. Pages are asked for 4,096 at a time.
 - **IO-40.** The read units are the tiles `ept-data/D-X-Y-Z.laz`. A tile is a
   complete LAZ file, fetched whole in one request. Its header gives its own
   scale and offset; points are converted to those of the dataset when the two
@@ -2153,7 +2161,8 @@ proxy; and URLs with their query string at the trace level of its logs
   reads of whole objects can pass by the requests in flight: at most 512 MiB and
   the limit of IO-6 times the size of a tile, with the defaults. The hierarchy
   takes 32 bytes a node, and for a remote dataset its text too, which IO-11
-  keeps, some 20 bytes a node; and up to four times what it keeps while it is
+  keeps, some 20 bytes a node, when its pages hold many nodes (pages of one node
+  take many times that, IO-39); and up to four times what it keeps while it is
   read and listed: 122 MB at the peak for a local dataset of 1,049,089 nodes, of
   which 32 MB stay (measured in the review). So that a server that sends without
   end does not fill the memory (EN-42), a file longer than 16 MiB for an
