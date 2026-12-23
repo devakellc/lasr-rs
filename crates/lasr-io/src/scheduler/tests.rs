@@ -13,6 +13,7 @@
 //! counts.
 
 mod panics;
+mod unwanted;
 
 use std::sync::mpsc;
 use std::thread;
