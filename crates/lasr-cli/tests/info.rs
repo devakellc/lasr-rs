@@ -938,6 +938,48 @@ fn the_warnings_of_the_probe_tile_are_told() {
     }
 }
 
+/// Of the extra-bytes descriptors of a file the first 1 MiB are read (D166):
+/// `lasr info` says so once, in both forms, and names the file.
+#[test]
+fn descriptors_that_are_not_read_are_told() {
+    let dir = Scratch::new();
+    let count = 5_500;
+    dir.changed("synthetic/formats/las1.4_pdrf6.las", "a.las", |bytes| {
+        let mut data = bytes[..375].to_vec();
+        for first in (0..count).step_by(341) {
+            let last = count.min(first + 341);
+            data.extend(b"\0\0LASF_Spec\0\0\0\0\0\0\0");
+            data.extend(4u16.to_le_bytes());
+            data.extend(((last - first) as u16 * 192).to_le_bytes());
+            data.extend([0; 32]);
+            for i in first..last {
+                let mut d = [0; 192];
+                d[2] = 1;
+                let name = format!("d{i}");
+                d[4..4 + name.len()].copy_from_slice(name.as_bytes());
+                data.extend(d);
+            }
+        }
+        let points = data.len() as u32;
+        data.resize(data.len() + 100 * (30 + count), 0);
+        data[96..100].copy_from_slice(&points.to_le_bytes());
+        data[100..104].copy_from_slice(&(count.div_ceil(341) as u32).to_le_bytes());
+        data[105..107].copy_from_slice(&(30 + count as u16).to_le_bytes());
+        *bytes = data;
+    });
+    for arguments in [&["info", "a.las"][..], &["info", "--json", "a.las"]] {
+        let output = lasr(&dir.0, arguments);
+        assert_eq!(output.status.code(), Some(0));
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap(),
+            "warning: a.las: the file describes 5500 extra-bytes attributes, and the first 5461 \
+             are read, the most that are; the others cannot be used by name: their bytes are \
+             carried unread as 'extrabytes_5461', and a copy of the file keeps them and their \
+             descriptors, but one merged from several files the bytes alone\n"
+        );
+    }
+}
+
 /// Of several GeoTIFF key directories `lasr info` gives the CRS of the first,
 /// and says that a later one disagrees (D155).
 #[test]
