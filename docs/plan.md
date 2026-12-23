@@ -696,7 +696,9 @@ What P1-5 part 2 leaves to the packages that build on it:
   fetched again when asked for, nothing of more than a quarter of it kept, and
   counted for EN-23. The readers of EPT and COPC then give the raw bytes of a
   page back once it is parsed, as the catalog does with `forget_metadata`, and
-  ask for nothing twice that they gave back. A whole
+  ask for nothing twice that they gave back. Until then nothing bounds the text
+  of the pages of a remote EPT dataset, and the catalog can open such a dataset
+  already (P1-9): one of 60 pages of 32 MiB kept 1,971 MB (IO-39). A whole
   object of unknown length, as EPT tiles are first, reserves twice the mean of
   those received from its host, and what arrives beyond a reservation counts
   (P1-5e); those that start before anything arrived can still pass the bound, by

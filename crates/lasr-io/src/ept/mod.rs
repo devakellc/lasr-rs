@@ -27,8 +27,9 @@
 //! the bytes of the probe tile; the list of the units left out, bounded, and
 //! the key of each. While the hierarchy is read and listed, up to four times
 //! that: 122 MB at the peak for a local dataset of 1,049,089 nodes, of which
-//! 32 MB stay. What a read holds is said by [`EptTiles`] and [`EptTile`]. A file of a dataset longer than
-//! [`MAX_INFO`], [`MAX_PAGE`] or, for a tile, the setting
+//! 32 MB stay. Nothing bounds the text of remote pages yet, of 32 MiB at most
+//! each (D135). What a read holds is said by [`EptTiles`] and [`EptTile`]. A
+//! file of a dataset longer than [`MAX_INFO`], [`MAX_PAGE`] or, for a tile, the setting
 //! [`HttpSettings::max_tile_bytes`](crate::HttpSettings) is not read, local or
 //! remote (D109).
 //!

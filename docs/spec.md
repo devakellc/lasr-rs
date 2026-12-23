@@ -2154,7 +2154,13 @@ proxy; and URLs with their query string at the trace level of its logs
   keeps for each page by its URL (IO-11), which D135 will bound at 256 MiB
   (P2a-4). All these were measured (release builds, one or two runs each). The
   maximum in such pages was not read over HTTP: in proportion it is some 4 GB,
-  and 8 GB with the long query string. Pages are asked for 4,096 at a time.
+  and 8 GB with the long query string. That is not the worst case: neither the
+  maximum of nodes nor the 1,000 pages of D157 bounds the text of remote pages,
+  each of which may have 32 MiB (IO-40), white space included. The opening of a
+  dataset of 60 such pages, each with one node, kept 1,971 MB (run twice); the
+  1,000 pages that the search may read would be some 32 GB in proportion, and a
+  query has no such number. Only D135 will bound what is kept. Pages are asked
+  for 4,096 at a time.
 - **IO-40.** The read units are the tiles `ept-data/D-X-Y-Z.laz`. A tile is a
   complete LAZ file, fetched whole in one request. Its header gives its own
   scale and offset; points are converted to those of the dataset when the two
@@ -3042,16 +3048,16 @@ pub trait StreamingStage: Stage {
   chunk: the run stops with it, as EN-43 says, since every later remote read
   would fail with it too. The same holds for an error of the access of the run
   (IO-17, D145), for a panic while a header is read (EN-43), a defect of lasr-rs
-  that says nothing of the file, for that of an EPT dataset whose tiles do not hold the points
-  of their nodes (IO-40, D132), since chunks done before may be short, and for
-  that of an EPT dataset whose hierarchy is too large (IO-39, D159), which
-  cannot be read whole whatever comes next. `Error::concerns_run` is true for
-  all of them. A COPC file that is too large (D87) is an error of that file: its
-  hierarchy is read whole before any of its points, so that no chunk was made
-  from it, and each query finds the same. A point of a COPC file outside the
-  cube of its node, when a query left nodes out (IO-34), ends the run as that of
-  an EPT dataset does (D161); until P1-7d is built, `Error::concerns_run` is
-  false for it.
+  that says nothing of the file, for that of an EPT dataset whose tiles do not
+  hold the points of their nodes (IO-40, D132), since chunks done before may be
+  short, and for that of an EPT dataset whose hierarchy is too large (IO-39,
+  D159), which cannot be read whole whatever comes next. `Error::concerns_run`
+  is true for all of them. A COPC file that is too large (D87) is an error of
+  that file: its hierarchy is read whole before any of its points, so that no
+  chunk was made from it, and each query finds the same. A point of a COPC file
+  outside the cube of its node, when a query left nodes out (IO-34), ends the
+  run as that of an EPT dataset does (D161); until P1-7d is built,
+  `Error::concerns_run` is false for it.
 - **EN-45.** An interrupt signal cancels the run the same way as an error.
 - **EN-46.** When a chunk has no point left after a stage, the remaining
   stages are skipped for that chunk, as in lasR; `summarise` with metrics
@@ -5394,6 +5400,11 @@ P1-8b (2026-12-23) built D147 and D145 for EPT:
   IO-17.
 - A point of a COPC file outside its node is to end the run too (D161): IO-34
   and EN-44 say so, and P1-7d builds it.
+- The second pass of the review found that a tile listed as left out could still
+  be given, to a chunk that had asked for it before, and the probe tile to any:
+  IO-17 says that nobody gets it from then on. IO-39 no longer reads as if its
+  figures were the worst case. Merged with the catalog of EPT datasets, a search
+  that ends at a limit of pages shows no empty dataset (IO-44).
 
 The critique of an outside reviewer of draft 5 (2026-12-22) found that a
 merged file could hold GPS times of two encodings under one bit. The changes
