@@ -1,9 +1,10 @@
 # Jobs that need a nightly toolchain or a long time (plan 2.5).
 name: Nightly
 
-# Started by hand for now. A schedule is added once the jobs have substance:
-# code in the cast module of lasr-core, fuzz targets, the interoperability
-# job. A long run of the fuzz targets alone, an hour each:
+# Started by hand: it has no schedule. The jobs have the substance now that one
+# was to wait for, but its runs would use billed minutes, so whether there is
+# one, and how often, is the owner's to decide.
+# A long run of the fuzz targets alone, an hour each:
 #   gh workflow run nightly.yml --ref <branch> -f fuzz_seconds=3600 -f fuzz_only=true
 # The reads from an S3 server alone:
 #   gh workflow run nightly.yml --ref <branch> -f s3_only=true
@@ -15,7 +16,7 @@ on:
         type: number
         default: 300
       fuzz_only:
-        description: Run the fuzz targets only, without Miri and the corpus through lasR
+        description: Run the fuzz targets only, and no other job
         type: boolean
         default: false
       s3_only:

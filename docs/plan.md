@@ -437,11 +437,13 @@ What P1-9 leaves:
 - The limits of records of IO-33 (D134) are three constants of
   `las/records.rs` and two of `las/laz.rs`. What a header takes within them is
   checked since P1-9d, and `MAX_DESCRIPTORS` of `las/extra_bytes.rs` limits
-  the descriptors that are read (D166). They do not cover point data: a
-  chunk whose length a table claims is asked for whole, up to 4 GiB, and a
-  file without a usable chunk table up to the length that its server gives;
-  P2a-4, which reads batches within a budget, bounds them (EN-22). It must
-  count the units too: a table of 3.3 KB can list 10,000,000 (269 MB).
+  the descriptors that are read (D166). They do not cover point data: a chunk
+  whose length a table claims is asked for whole, up to 4 GiB, a node of a COPC
+  file as long as its hierarchy claims, up to 2 GiB, checked only against the
+  length of the file and the bytes of the other nodes and pages (`Tree::claim`),
+  and a file without a usable chunk table up to the length that its server
+  gives; P2a-4, which reads batches within a budget, bounds them (EN-22). It
+  must count the units too: a table of 3.3 KB can list 10,000,000 (269 MB).
 - P2a-4 and P2a-6. An attribute whose descriptor was not read (D166) cannot be
   named. No stage runs yet, so that nothing asks for one: a condition, a metric
   or a stage that names an attribute the points do not have, of a file that
@@ -690,9 +692,12 @@ What P1-7 leaves to the packages that build on it:
   run ends and says so, for a local file as for a remote one, and the file is not
   read as plain LAZ instead. The node is never a missing unit, whatever
   `--allow-missing` says. A file whose queries never left a node out, as that of
-  `lasr info` (P2a-6), gives every point and a warning.
-- P2a-6. `lasr info` prints the points of each depth, from
-  `nodes(&Query::default())`.
+  the stage `info` (P2a-6), gives every point and a warning.
+- P2a-6. The stage `info` prints the points of each depth, from
+  `nodes(&Query::default())`: lasR's gives for a COPC file, between the CRS and
+  the schema, the number of levels and of each its points, its nodes, their
+  spacing and two densities (seen in the reference image on 2026-12-23). ST-2
+  does not name these lines yet, and is completed first.
 - Phase 5, the COPC writer. The files of `tests/golden/copc` and the queries
   on them can test what it writes; IO-65 should ask that a point lies in the
   cube of its node after it is rounded.
@@ -996,8 +1001,8 @@ What P1-2 leaves to the packages that build on it:
 On 2026-12-23 every package above is built, and the first criterion is met: one
 dataset stored as LAS, LAZ, COPC and EPT gives the same points (P1-3, P1-7,
 P1-8), a file read through a LAX index gives those of the whole file (P1-10),
-and what each reader gives is written and read again (P1-4, P1-12). The phase
-has not ended. Still to come are:
+which covers the "LAZ with LAX" of VF-4, and what each reader gives is written
+and read again (P1-4, P1-12). The phase has not ended. Still to come are:
 
 - the record of QR-1 and QR-2, and the decision about a gap if there is one
   (P1-11; section P1-11 of `docs/benchmarks.md`);
@@ -1014,8 +1019,8 @@ do not depend on the thread count and memory stays within the budget.
 
 **Entry.** Phase 1 exit, but for P2a-1 and P2a-2: the owner decided on
 2026-12-22 that these two start before it, because they need nothing that phase
-1 still has open (D110). They are done, and so is P2a-0, which changed the
-specification alone. The rest of phase 2a waits for the exit of phase 1. The
+1 still has open (D110). They are done, and so is P2a-0, which changed no
+code of the engine. The rest of phase 2a waits for the exit of phase 1. The
 lasR pin was checked for this phase start (2.2): upstream has three commits past
 `v0.23` (`8a9e03a3`, `c2440bfa` "Fix #381" and `8ae28eb2`), which touch only
 `src/LASRstages/callback.cpp`, `callback.h` and tests, so the pin stays at
