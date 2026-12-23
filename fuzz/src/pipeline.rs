@@ -47,6 +47,9 @@ pub const REFUSED: &[&str] = &[
 /// The most warnings a document gives, whatever it holds.
 const WARNINGS: usize = 5;
 
+/// The most characters of a message, those of its escapes included (EN-8).
+pub const MESSAGE: usize = 400;
+
 /// Reads `data` as the document of a pipeline, and does what a caller does
 /// with it. Returns whether it was read.
 pub fn read(data: &[u8], meter: Meter) -> bool {
@@ -74,11 +77,11 @@ fn acts(c: char) -> bool {
     bidi || c.is_control() || c == '\u{61c}'
 }
 
-/// A message is one line of a few hundred characters, whatever the input.
+/// A message is one line of [`MESSAGE`] characters at most, whatever the input.
 fn check_message(message: &dyn Display) {
     let text = message.to_string();
     assert!(
-        !text.is_empty() && text.chars().count() < 600 && !text.contains(acts),
+        !text.is_empty() && text.chars().count() <= MESSAGE && !text.contains(acts),
         "a message that quotes the input: {text:?}"
     );
 }

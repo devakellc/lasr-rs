@@ -5,6 +5,8 @@
 
 use std::time::Instant;
 
+use serde_json::{Value, json};
+
 use super::budget::unmetered;
 use super::{cases, fuzz_pipeline, path};
 
@@ -155,6 +157,115 @@ fn texts_made_to_cost() {
         assert_eq!(read, readable, "{}", &text[..text.len().min(200)]);
     }
     assert!(started.elapsed().as_secs() < 120, "{:?}", started.elapsed());
+}
+
+/// No message is longer than [`fuzz_pipeline::MESSAGE`] characters, whatever
+/// it quotes: every key and every text of a document with all of them, and of
+/// the documents that are refused, gives way in turn to long texts whose
+/// characters are escaped, take several bytes or neither, in the shapes that
+/// the parsers behind the pipeline take apart.
+#[test]
+fn every_message_is_short() {
+    let mut documents: Vec<Value> = vec![serde_json::from_slice(&sample()).unwrap()];
+    documents.extend([
+        json!({"algoname": "rasterize", "method": ["max"], "res": 1, "output": "a", "connect": "b"}),
+        json!({"algoname": "set_crs", "wkt": "a"}),
+        json!({"algoname": "write_las", "output": "a", "filter": "Z > 1"}),
+        json!({"algoname": "add_rgb", "filter": "Z > 1"}),
+    ].map(|stage| super::document(json!([{"algoname": "reader"}, stage]))));
+
+    let (mut longest, mut escaped, mut refused) = (String::new(), 0, 0);
+    for unit in ["\u{202e}", "\0", "\u{10ffff}", "é", "x"] {
+        let h = unit.repeat(700);
+        let shapes = [
+            h.clone(),
+            format!("{h} > 1"),
+            format!("{h} < {h} < 1"),
+            format!("Z > {h}"),
+            format!("Z %in% 1 {h}"),
+            format!("Z %between% {h}"),
+            format!("-{h}"),
+            format!("-keep_class {h}"),
+            format!("-depth {h}"),
+            format!("head {h}"),
+            format!("{h}_{h}"),
+            format!("{h}_max"),
+            format!("z_p{h}"),
+            format!("{h}_p101"),
+            format!("{h}://{h}"),
+            format!("s3://{h}/{h}"),
+            format!("https://{h}/{h}"),
+        ];
+        for document in &documents {
+            for at in 0..places(document) {
+                for shape in &shapes {
+                    let mut changed = document.clone();
+                    put(&mut changed, &mut { at }, shape);
+                    let text = changed.to_string();
+                    let messages: Vec<String> = match lasr_engine::pipeline::read(text.as_bytes()) {
+                        Ok(read) => read.warnings.iter().map(|w| w.to_string()).collect(),
+                        Err(error) => {
+                            refused += 1;
+                            vec![error.to_string()]
+                        }
+                    };
+                    for message in messages {
+                        escaped += usize::from(message.contains("\\u{"));
+                        if message.chars().count() > longest.chars().count() {
+                            longest = message;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("{} characters: {longest}", longest.chars().count());
+    assert!(
+        longest.chars().count() <= fuzz_pipeline::MESSAGE,
+        "{longest}"
+    );
+    assert!(escaped > 1000 && refused > 1000, "{escaped} {refused}");
+}
+
+/// The number of keys and texts of a document.
+fn places(value: &Value) -> usize {
+    match value {
+        Value::String(_) => 1,
+        Value::Array(elements) => elements.iter().map(places).sum(),
+        Value::Object(members) => members.values().map(|v| 1 + places(v)).sum(),
+        _ => 0,
+    }
+}
+
+/// Puts `text` in the place of the key or the text that `at` others precede.
+fn put(value: &mut Value, at: &mut usize, text: &str) -> bool {
+    match value {
+        Value::String(old) if *at == 0 => {
+            *old = text.into();
+            true
+        }
+        Value::String(_) => {
+            *at -= 1;
+            false
+        }
+        Value::Array(elements) => elements.iter_mut().any(|v| put(v, at, text)),
+        Value::Object(members) => {
+            let keys: Vec<String> = members.keys().cloned().collect();
+            for key in keys {
+                if *at == 0 {
+                    let old = members.remove(&key).unwrap();
+                    members.insert(text.into(), old);
+                    return true;
+                }
+                *at -= 1;
+                if put(members.get_mut(&key).unwrap(), at, text) {
+                    return true;
+                }
+            }
+            false
+        }
+        _ => false,
+    }
 }
 
 /// Warnings are bounded, whatever the document holds.

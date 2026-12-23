@@ -6,7 +6,10 @@
 
 use std::fmt;
 
+use lasr_algo::{acts, quote};
+
 use super::catalogue::Unsupported;
+use crate::printable;
 
 /// Why a pipeline cannot be run. Each is found before anything is read
 /// (EN-1, EN-8).
@@ -75,7 +78,7 @@ impl StageName {
     pub(super) fn new(number: Option<usize>, algoname: &str) -> Self {
         Self {
             number,
-            algoname: shown(algoname),
+            algoname: quote(algoname),
         }
     }
 }
@@ -133,41 +136,29 @@ impl fmt::Display for PipelineWarning {
     }
 }
 
-/// The most characters of a name that a message shows, as many as those of
-/// `lasr-algo` show of a filter.
-const SHOWN: usize = 60;
-
-/// A name of the document fit for a message: at most [`SHOWN`] characters,
-/// those that would act on a terminal escaped.
-pub(super) fn shown(name: &str) -> String {
-    let mut out: String = name
-        .chars()
-        .take(SHOWN)
-        .flat_map(char::escape_debug)
-        .collect();
-    if name.chars().nth(SHOWN).is_some() {
-        out.push_str("...");
-    }
-    out
-}
-
 /// The message of an error about a location, which holds the location whole:
-/// its start and its end, where the reason is, when it is long, and escaped
-/// as [`shown`] escapes a name, but for the quotes.
+/// its start and its end, where the reason is, when it is long. Like a name
+/// ([`quote`]), it is measured with its escapes.
 pub(super) fn shown_message(message: &str) -> String {
-    const START: usize = 160;
     const END: usize = 160;
-    let count = message.chars().count();
-    let mut out = String::new();
-    for (at, c) in message.chars().enumerate() {
-        if count <= START + END || at < START || at >= count - END {
-            match c {
-                '\'' | '"' | '\\' => out.push(c),
-                c => out.extend(c.escape_debug()),
-            }
-        } else if at == START {
-            out.push_str("...");
-        }
+    let width = |c: char| match acts(c) {
+        true => c.escape_default().len(),
+        false => 1,
+    };
+    if message.chars().map(width).sum::<usize>() <= 2 * END {
+        return printable(message).into_owned();
     }
-    out
+    // The bytes of the characters that fit into one end.
+    let fit = |chars: &mut dyn Iterator<Item = char>| -> usize {
+        let mut room = END;
+        let fits = chars.take_while(|&c| {
+            let left = room.checked_sub(width(c));
+            room = left.unwrap_or(0);
+            left.is_some()
+        });
+        fits.map(char::len_utf8).sum()
+    };
+    let start = &message[..fit(&mut message.chars())];
+    let end = &message[message.len() - fit(&mut message.chars().rev())..];
+    format!("{}…{}", printable(start), printable(end))
 }

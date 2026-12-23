@@ -2153,6 +2153,11 @@ and optional connections to earlier stages by identifier.
     a `build_catalog` whose `type` is that of an R object;
   - a name that lasR does not have either: "is not a stage of lasR".
 
+  A message on a pipeline is one line of at most 400 characters, whatever the
+  document holds. It quotes at most 60 characters of a name, a filter or a
+  metric, and the first and last 160 of an error about a location; characters
+  that act on a terminal are escaped (CL-2), and the escapes count.
+
   An unknown key of a supported stage produces a warning, and so does an
   unknown key of `processing`; an unknown top-level key is ignored (EN-4). A
   known key that has no effect where it is produces a warning too: an `output`
@@ -4625,9 +4630,16 @@ not write were run in the reference image. The changes:
   development machine found that the count took in elements that are no file,
   2 bytes of text for 104: it stops at the first that is wrong
   (`fuzz/seeds/refused_files.pipeline`).
-- The parsers of filters and metrics (P2a-2) are behind the pipeline: the most
-  that a filter costs is 16.7 times its document, conditions of three letters,
-  22.2 when all but the first are wrong, and metrics 29.1, those of 513
-  attributes that are all different. The parsers make room for their lists at
-  once: conditions took 38 with lists that grew. Their messages escape the
-  characters that change the direction of the text, as the others do.
+- The parsers of filters and metrics (P2a-2) are behind the pipeline. The most
+  measured, in times the document: conditions 17.8, `e>1` many times; 22.2
+  when all but the first are wrong; a flag with a long list, `-keep_point_source
+  1 1 1 ...`, 25.0; metrics 29.1, those of 513 attributes that are all
+  different. The parsers make room for their lists at once: with lists that
+  grew, conditions took 38 and metrics 33.4. Two seeds of 8,193 elements, one
+  more than a power of two, go over the budget then.
+- The second pass of the review found that a name was cut to 60 characters
+  before its escapes were made, up to 10 characters each, so that a message
+  could take 600. Names are cut by one function now, that of filters and
+  metrics, which counts the escapes, and EN-8 gives the limit of a message.
+  The longest of a test that puts long texts in the place of every key and
+  text is 347 characters.

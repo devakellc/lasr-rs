@@ -10,12 +10,13 @@ use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
+use lasr_algo::quote;
 use lasr_core::{Attribute, BoundingBox, Scaling, StorageType};
 use lasr_io::{Location, MAX_WARNINGS_PER_KIND};
 use serde_json::value::RawValue;
 
 use super::catalogue::{self, Unsupported};
-use super::error::{shown, shown_message};
+use super::error::shown_message;
 use super::{
     CatalogOptions, INDEPENDENT_FILES, Metrics, Operation, Options, Pipeline, PipelineError,
     PipelineWarning, Query, Stage, StageName, StopCondition, UNUSED_FILTER,
@@ -121,7 +122,7 @@ fn options(processing: &mut Object<'_>) -> Result<Options, String> {
             return Err(format!(
                 "`strategy` must be `sequential`, `concurrent-points`, `concurrent-files` or \
                  `nested`, and is '{}'",
-                shown(other)
+                quote(other)
             ));
         }
     };
@@ -190,7 +191,7 @@ fn catalog(
                     });
                 }
                 Some(other) => {
-                    let reason = format!("`type` must be `files`, and is '{}'", shown(other));
+                    let reason = format!("`type` must be `files`, and is '{}'", quote(other));
                     return Err(refused(reason));
                 }
             }
@@ -400,7 +401,7 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
                 other => {
                     let reason = format!(
                         "`condition` must be `outside_bbox` or `chunk_id_below`, and is '{}'",
-                        shown(other)
+                        quote(other)
                     );
                     return Err(reason.into());
                 }
@@ -510,7 +511,7 @@ pub(super) fn storage(data_type: &str) -> Result<StorageType, String> {
             return Err(format!(
                 "`data_type` must be `uchar`, `char`, `ushort`, `short`, `uint`, `int`, \
                  `uint64`, `int64`, `float` or `double`, and is '{}'",
-                shown(other)
+                quote(other)
             ));
         }
     })
@@ -737,7 +738,7 @@ impl Warnings {
         for key in object.members.keys() {
             self.push(PipelineWarning::UnknownKey {
                 stage: stage.cloned(),
-                key: shown(key),
+                key: quote(key),
             });
         }
     }

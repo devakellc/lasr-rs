@@ -110,8 +110,8 @@ pub enum Error {
 /// Whether a character acts on a terminal rather than shows: a control
 /// character, a line or paragraph separator, or one that changes the direction
 /// of the text (Unicode's `Bidi_Control`), with which a name passes for
-/// another.
-fn acts(c: char) -> bool {
+/// another. The one definition of them for every message and report (CL-2).
+pub fn acts(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
@@ -124,8 +124,9 @@ fn acts(c: char) -> bool {
 }
 
 /// `text` for a message: at most [`QUOTED`] characters, those of the escapes
-/// of the characters that act on a terminal included.
-pub(crate) fn quote(text: &str) -> String {
+/// of the characters that act on a terminal included, and `…` when it is cut.
+/// Every message on a pipeline shows its names so.
+pub fn quote(text: &str) -> String {
     let mut out = String::new();
     let mut length = 0;
     for c in text.chars() {
@@ -251,6 +252,11 @@ mod tests {
         assert_eq!(quote("a\tb\n"), "a\\tb\\n");
         // It shows what follows it from right to left.
         assert_eq!(quote("Z\u{202e} > 5\u{2028}"), "Z\\u{202e} > 5\\u{2028}");
+        for c in [
+            '\u{61c}', '\u{200e}', '\u{200f}', '\u{2029}', '\u{2066}', '\u{2069}',
+        ] {
+            assert_eq!(quote(&c.to_string()), c.escape_default().to_string());
+        }
         let long = "é".repeat(100);
         assert_eq!(quote(&long).chars().count(), QUOTED + 1);
         assert!(quote(&"x".repeat(QUOTED)).ends_with('x'));

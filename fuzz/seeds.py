@@ -763,6 +763,8 @@ def pipeline_seeds() -> dict:
     head = b'{"processing":{"files":["a"]},"pipeline":[{"algoname":"reader"'
     end = b"}]}"
     room = WINDOW - len(head) - len(end) - 40
+    plain = [bytes([c]) for c in range(0x21, 0x7f) if c not in b'"\\|']
+    tight = plain + [a + b for a in plain for b in plain]
     return {
         "every_key.pipeline": PIPELINE,
         # The types of attributes, and a name that is made and taken twice.
@@ -787,9 +789,26 @@ def pipeline_seeds() -> dict:
         # The shortest stage, one more than a power of two.
         "budget_stages.pipeline": (head + b"}" + b',{"algoname":"info"}' * 2048
                                    + b"]}"),
-        # A list of the shortest texts, and the shortest numbers of queries.
-        "budget_texts.pipeline": (head + b',"filter":["a>1"'
-                                  + b',"a>1"' * (room // 6) + b"]" + end),
+        # A list of the shortest conditions, one more than a power of two, at
+        # which a list that grows would go over the budget.
+        "budget_texts.pipeline": (head + b',"filter":["e>1"'
+                                  + b',"e>1"' * 8192 + b"]" + end),
+        # The same of metrics, whose attributes are all different: names of one
+        # or two characters, any that JSON writes as they are but the bar.
+        "budget_metric_list.pipeline": (
+            head + b'},{"algoname":"summarise","metrics":["sd"'
+            + b"".join(b',"%s_sd"' % n for n in tight[:8192]) + b"]" + end),
+        # One flag with a long list of numbers.
+        "budget_flag_list.pipeline": (
+            head + b',"filter":"-keep_point_source' + b" 1" * (room // 2 - 20)
+            + b'"' + end),
+        # Names whose characters are all shown as escapes, in an error and in a
+        # warning.
+        "refused_escapes.pipeline": (
+            head + b'},{"algoname":"add_attribute","name":"a","description":"",'
+            + b'"data_type":"%s"}]}' % ("\u202e" * 61).encode()),
+        "escapes.pipeline": (
+            head + b',"%s":0' % ("\u202e" * 61).encode() + end),
         # Metrics of attributes that are all different, each with its group.
         "budget_metrics.pipeline": (
             head + b'},{"algoname":"summarise","metrics":["sd"'
@@ -802,6 +821,7 @@ def pipeline_seeds() -> dict:
             head + b'},{"algoname":"summarise","filter":"-keep_first"}]}'),
         "budget_files.pipeline": head.replace(
             b'["a"]', b'["a"' + b',"a"' * 8192 + b"]") + end,
+        # The shortest numbers of queries.
         "budget_queries.pipeline": head + b"".join(
             b',"%s":[%s]' % (key, b",".join([value] * 8193))
             for key, value in ((b"xcenter", b"0"), (b"ycenter", b"0"),

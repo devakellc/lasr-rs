@@ -735,6 +735,42 @@ fn what_was_parsed_is_in_the_model() {
     assert_eq!(set.len(), 3);
     assert_eq!(set[0], set[2]);
     assert_eq!(metrics.set().attributes(), ["Z", "Intensity"]);
+
+    // Side by side too: a band each.
+    let stage =
+        json!({"algoname": "rasterize", "res": 1, "method": ["max", "max"], "output": "a.tif"});
+    let made = pipeline(&after_reader(stage));
+    let Operation::Rasterize { method, .. } = made.stages()[1].operation() else {
+        panic!()
+    };
+    assert_eq!(method.names(), ["max", "max"]);
+    assert_eq!(method.set().metrics().len(), 2);
+}
+
+/// Two pipelines are equal when all of them is: the catalog, the options and
+/// the stages.
+#[test]
+fn pipelines_that_differ_are_unequal() {
+    let of = |keys: Value, processing| pipeline(&cataloged(&keys, processing));
+    let one = of(json!({}), json!({}));
+    assert_eq!(one, of(json!({}), json!({})));
+    for (keys, processing) in [
+        (json!({"files": ["b.las"]}), json!({})),
+        (json!({"buffer": 5}), json!({})),
+        (json!({"chunk": 100}), json!({})),
+        (json!({"noprocess": [true]}), json!({})),
+        (json!({}), json!({"ncores": 2})),
+        (json!({}), json!({"progress": false})),
+        (json!({}), json!({"verbose": true})),
+        (json!({}), json!({"log_file": "l"})),
+    ] {
+        let other = of(keys.clone(), processing.clone());
+        assert_ne!(one, other, "{keys} {processing}");
+    }
+    let mut longer = cataloged(&json!({}), json!({}));
+    let stages = longer["pipeline"].as_array_mut().unwrap();
+    stages.push(json!({"algoname": "info"}));
+    assert_ne!(one, pipeline(&longer));
 }
 
 /// Forms of lists that lasR refuses too (EN-50), and values that no number or
@@ -851,7 +887,7 @@ fn messages_quote_no_secret() {
     let long = format!("a\u{1b}\n{}://", "b".repeat(5000));
     let message = refusal(&cataloged(&json!({"files": [long]}), json!({})));
     assert!(
-        message.contains("'a\\u{1b}\\nbbb") && message.contains("bbb...bbb"),
+        message.contains("'a\\u{1b}\\nbbb") && message.contains("bbb…bbb"),
         "{message}"
     );
     assert!(message.ends_with("with nothing before it"), "{message}");
@@ -859,7 +895,7 @@ fn messages_quote_no_secret() {
 
     let name = format!("\u{1b}[31m\u{202e}{}", "a".repeat(100));
     let message = refusal(&after_reader(json!({"algoname": name})));
-    let expected = format!("\\u{{1b}}[31m\\u{{202e}}{}...", "a".repeat(54));
+    let expected = format!("\\u{{1b}}[31m\\u{{202e}}{}…", "a".repeat(42));
     assert_eq!(
         message,
         format!("stage 2, '{expected}' is not a stage of lasR")
