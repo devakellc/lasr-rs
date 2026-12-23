@@ -38,6 +38,7 @@ pub struct EptTiles<'d> {
     /// The probe tile, if it is one of the nodes.
     held: Option<EptNode>,
     nodes: Vec<EptNode>,
+    sources: &'d ByteSources,
     reads: Reads<'d>,
 }
 
@@ -66,6 +67,7 @@ impl<'d> EptTiles<'d> {
             dataset,
             held,
             nodes,
+            sources,
             reads: Reads::new(
                 sources,
                 locations,
@@ -77,7 +79,9 @@ impl<'d> EptTiles<'d> {
 }
 
 impl<'d> Iterator for EptTiles<'d> {
-    /// A tile fetched, or the error of one that may not be left out.
+    /// A tile fetched, or the error of one that may not be left out. What a
+    /// server sent for it begins as a LAS file does, else it is an error of the
+    /// run ([`Error::NotTheFile`], D163).
     type Item = Result<FetchedTile<'d>, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -96,6 +100,11 @@ impl<'d> Iterator for EptTiles<'d> {
             let Some(&node) = self.nodes.get(index) else {
                 continue;
             };
+            // Of a tile left out before, too: such an answer is of the run, as
+            // the failure of a request is.
+            let policy = self.dataset.policy();
+            let read = read
+                .and_then(|bytes| policy.received(self.sources, EptUnit::Tile, node.key, bytes));
             match read {
                 Ok(_) if left_out(node.key) => {}
                 Ok(bytes) => {
@@ -124,8 +133,8 @@ impl fmt::Debug for EptTiles<'_> {
     }
 }
 
-/// The bytes of a tile, fetched and not looked at: what a coordinator thread
-/// hands to a thread that computes.
+/// The bytes of a tile, fetched and not looked at but for the first four: what
+/// a coordinator thread hands to a thread that computes.
 pub struct FetchedTile<'d> {
     dataset: &'d EptDataset,
     node: EptNode,
@@ -435,7 +444,9 @@ impl EptDataset {
 /// That the points of a tile have the attributes of the dataset, in the same
 /// order, stored the same way. Scales and offsets of coordinates may differ,
 /// and so may descriptions, and the descriptors of opaque bytes, which hold
-/// the extremes of each file. The flags need no look: they follow from the
+/// the extremes of each file: of these the type is compared, and of every
+/// attribute the name in its file, which may be carried under a generated one
+/// (DM-9, D125, D179). The flags need no look: they follow from the
 /// point format as `ScannerChannel` does, which is an attribute.
 fn check_schema(file: &LasFile, dataset: &Schema) -> Result<(), Error> {
     let refuse = |what: String| {
@@ -462,6 +473,25 @@ fn check_schema(file: &LasFile, dataset: &Schema) -> Result<(), Error> {
                 a.name(),
                 a.storage(),
                 b.storage()
+            ));
+        }
+        if a.name_in_file() != b.name_in_file() {
+            return refuse(format!(
+                "'{}' is '{}' in its file, where that has '{}'",
+                a.name(),
+                a.name_in_file(),
+                b.name_in_file()
+            ));
+        }
+        // The type of LAS, of which `storage` gives the bytes alone.
+        if let (Some(d), Some(e)) = (a.descriptor(), b.descriptor())
+            && d[2] != e[2]
+        {
+            return refuse(format!(
+                "'{}' has the extra-bytes type {}, where that has {}",
+                a.name(),
+                d[2],
+                e[2]
             ));
         }
         let (s, t) = (a.scaling(), b.scaling());

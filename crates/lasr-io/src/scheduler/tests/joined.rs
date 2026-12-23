@@ -25,10 +25,10 @@ fn is_redirected(source: &Arc<dyn ByteSource>) -> bool {
     scheduled(source).unwrap().1.was_redirected()
 }
 
-/// Reads `asked` of `path` as metadata by a source that goes, its request held
-/// by the server; what the reads that come now join. The first request to
-/// `/go` lets the answer go.
-fn hold(rig: &Rig, path: &str, asked: Asked, of_s3: bool) {
+/// Reads `asked` of `path` as metadata by a source of its own, its request held
+/// by the server; what the reads that come join until the batch is dropped. The
+/// first request to `/go` lets the answer go.
+fn hold(rig: &Rig, path: &str, asked: Asked, of_s3: bool) -> Batch {
     rig.server.put("/go", "go");
     rig.server.faults("/go", [Fault::Hold(2)]);
     let before = rig.server.seen().len();
@@ -38,7 +38,7 @@ fn hold(rig: &Rig, path: &str, asked: Asked, of_s3: bool) {
         kind: ReadKind::Metadata,
     }]);
     wait_for("the request", || rig.server.seen().len() == before + 1);
-    drop(batch);
+    batch
 }
 
 fn let_go(rig: &Rig) {
@@ -97,7 +97,7 @@ fn catalog(sources: &ByteSources, location: &Location) -> String {
 }
 
 /// Files, whole and cut short, that a catalog reads while their first bytes
-/// are on their way for a source that has gone, or when they are kept: it says
+/// are on their way for a source that goes meanwhile, or when they are kept: it says
 /// the same as of a file that nobody asked for before (IO-44). The file that
 /// is longer than what is asked for first can be served from what is kept.
 #[test]
@@ -133,12 +133,14 @@ fn a_catalog_says_the_same_of_a_file_whose_header_it_joined() {
             }
 
             rig.server.faults(&path, [Fault::Hold(2)]);
-            hold(&rig, &path, Asked::Range(HEAD), false);
+            let first = hold(&rig, &path, Asked::Range(HEAD), false);
             let before = rig.server.seen().len();
             let joined = build(&sources);
             wait_for("the catalog to join", || {
-                rig.scheduler.metadata_waiting() == 1
+                rig.scheduler.metadata_waiting() == 2
             });
+            drop(first);
+            assert_eq!(rig.scheduler.metadata_waiting(), 1);
             assert_eq!(rig.server.seen().len(), before);
             let_go(&rig);
             assert_eq!(within(&joined), alone, "{name}, {} bytes", bytes.len());
@@ -185,7 +187,7 @@ fn an_object_that_changed_is_asked_for_again() {
 
     // One in flight, asked for by a source that knows no length.
     rig.server.faults("/a", [Fault::Hold(2)]);
-    hold(&rig, "/a", Asked::Range(20..30), false);
+    let _unknown = hold(&rig, "/a", Asked::Range(20..30), false);
     let read = within(&background(move || new.read_metadata(20..30)));
     assert_eq!(read.unwrap(), pattern(600, 1)[20..30]);
     let_go(&rig);

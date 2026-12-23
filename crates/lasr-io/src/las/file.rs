@@ -17,17 +17,17 @@ use lasr_core::record::Record;
 use lasr_core::schema::Schema;
 
 use super::coordinates::Conversion;
-use super::extra_bytes::{self, DESCRIPTOR_SIZE};
+use super::extra_bytes::{self, Described};
 use super::format::{Decode, RESERVED_NAMES, canonical_fields};
 use super::header::{HeaderFault, LasHeader};
 use super::laz::{
     self, Chunking, LASZIP_RECORD, LASZIP_USER, Laz, RecordFault, Table, TableFault, Unit,
 };
 use super::records::{
-    EXTRA_BYTES, LASF_SPEC, MAX_VLR_BYTES, geokeys_warning, parse_vlrs, read_evlrs, read_exact,
-    vlrs_end,
+    MAX_VLR_BYTES, geokeys_warning, parse_vlrs, read_evlrs, read_exact, vlrs_end,
 };
 use super::unpack;
+use crate::answer::{self, Asked};
 use crate::error::Error;
 use crate::location::Location;
 use crate::memory::MemorySource;
@@ -237,15 +237,16 @@ impl LasFile {
     ///
     /// # Errors
     ///
-    /// A file that is not LAS, that is LAS 1.5 or another version than 1.0
-    /// to 1.4 (IO-22, D37), whose header contradicts itself or the file,
-    /// whose header counts more point records than the file holds, whose
-    /// last record is cut, or whose record length is shorter than its point
-    /// format needs while the size of its point data is not the count times
-    /// the format's length, or that is compressed (IO-24, D36); a LAZ file
-    /// without LASzip record, or whose LASzip record does not match its
-    /// point format and record length or names what `laz` does not decode;
-    /// and the errors of the source.
+    /// What a server sent for a remote file and does not begin as a LAS file
+    /// ([`Error::NotTheFile`], D172); a local file that is not LAS; one that
+    /// is LAS 1.5 or another version than 1.0 to 1.4 (IO-22, D37), whose
+    /// header contradicts itself or the file, whose header counts more point
+    /// records than the file holds, whose last record is cut, or whose record
+    /// length is shorter than its point format needs while the size of its
+    /// point data is not the count times the format's length, or that is
+    /// compressed (IO-24, D36); a LAZ file without LASzip record, or whose
+    /// LASzip record does not match its point format and record length or
+    /// names what `laz` does not decode; and the errors of the source.
     pub fn open(source: Arc<dyn ByteSource>) -> Result<Self, Error> {
         let location = source.location().clone();
         let invalid = |offset: Option<u64>, reason: String| Error::InvalidLas {
@@ -255,6 +256,16 @@ impl LasFile {
         };
         let mut bytes = source.read(0..HEADER_READ)?;
         let length = source.length();
+        // What a server sends in place of the file says nothing of it, and a
+        // file of this machine is what it holds (D163, D172).
+        if location.is_remote()
+            && let Some(reason) = answer::foreign(Asked::Las, &bytes, length)
+        {
+            return Err(Error::NotTheFile {
+                location: location.to_string(),
+                reason,
+            });
+        }
         let mut short_header = false;
         let header =
             LasHeader::parse(&bytes, length, &mut short_header).map_err(|fault| match fault {
@@ -300,8 +311,6 @@ impl LasFile {
                     &invalid,
                     "the variable-length records",
                 )?;
-                // To the byte: grown by `Vec` it takes twice its length.
-                bytes.reserve_exact(rest.len());
                 bytes.extend(rest);
                 if end(&bytes).is_none() {
                     return Err(invalid(
@@ -366,17 +375,17 @@ impl LasFile {
         // Those of an extended record only when no variable-length record
         // holds a whole descriptor (D38); the variable-length records that
         // hold none are still read first, for their warnings.
-        let mut records: Vec<&[u8]> = descriptors(&vlrs);
-        let from_extended = !records.iter().any(|r| r.len() >= DESCRIPTOR_SIZE)
-            && header.extra_bytes() > 0
-            && header.number_of_evlrs() > 0;
+        let own = Described::of(vlrs.iter());
+        let from_extended =
+            own.all().next().is_none() && header.extra_bytes() > 0 && header.number_of_evlrs() > 0;
         if from_extended && extended.get().is_none() {
             let _ = extended.set(list_extended(source.as_ref(), &header, &vlrs, &location)?);
         }
-        if from_extended && let Some(e) = extended.get() {
-            records.extend(descriptors(&e.records));
-        }
-        let (schema, decodes) = layout(&header, &records, &mut warnings);
+        let described = match extended.get() {
+            Some(e) if from_extended => Described::of(vlrs.iter().chain(&e.records)),
+            _ => own,
+        };
+        let (schema, decodes) = layout(&header, &described.payloads, &mut warnings);
 
         // The chunk table decides between two counts that disagree (IO-24):
         // read now only then.
@@ -1283,15 +1292,6 @@ fn list(
         units,
         warnings: warnings.finish(location),
     })
-}
-
-/// The payloads of the extra-bytes records among `records`, in their order.
-fn descriptors(records: &[Record]) -> Vec<&[u8]> {
-    records
-        .iter()
-        .filter(|r| r.is(LASF_SPEC, EXTRA_BYTES))
-        .filter_map(|r| r.payload.bytes())
-        .collect()
 }
 
 /// Lists the extended records of a file, as [`LasFile::extended_records`]

@@ -20,6 +20,9 @@
 //! inputs that cost the most: libFuzzer's own limits are absolute and see
 //! nothing that is only out of proportion to a small input.
 //!
+//! `headers` is no module of bodies: it makes the headers of LAS files that
+//! cost the most memory, for `tests/headers.rs` and the tests of `lasr-io`.
+//!
 //! To add a target: a module here (or a function in one), a file
 //! `fuzz_targets/<name>.rs` that calls it, whose first lines name its seeds
 //! and its dictionary (see `targets.py`), and its line in the `bin` list of
@@ -32,6 +35,7 @@ pub mod copc;
 pub mod crs;
 pub mod ept;
 pub mod filter;
+pub mod headers;
 pub mod las;
 pub mod lax;
 pub mod laz;
