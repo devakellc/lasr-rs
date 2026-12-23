@@ -261,6 +261,30 @@ fn a_signed_link_that_expires_ends_the_run() {
     }
 }
 
+/// A `?` with nothing after it, in the link or in what a redirect leads to,
+/// holds no signature: a 403 is of the page, as without it.
+#[test]
+fn an_empty_query_string_is_no_signature() {
+    let long = Duration::from_secs(30);
+    for given in ["?", "?#", "?#X-Amz-Signature=QZXJ"] {
+        let (server, file) = serve_as(given, long, Environment::default());
+        fail_after_the_root_page(&server, &Fault::Status(403), 1);
+        assert_eq!(
+            query(&file).unwrap(),
+            (NODES_OF_THE_ROOT_PAGE, 2),
+            "{given}"
+        );
+        for page in file.missing().0 {
+            let said = page.error.to_string();
+            assert!(!said.contains("expired"), "{said}");
+        }
+    }
+    let (server, file) = serve(long);
+    server.faults("/g", [Fault::Status(403)]);
+    fail_after_the_root_page(&server, &Fault::Redirect(302, "g?".into()), 1);
+    assert_eq!(query(&file).unwrap(), (NODES_OF_THE_ROOT_PAGE, 2));
+}
+
 /// A redirect on the way does not hide the signature, whether it is in the
 /// link given or in the one that the redirect leads to; without one in
 /// either, the 403 is of the page.

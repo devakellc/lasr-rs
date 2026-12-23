@@ -293,10 +293,11 @@ impl Url {
         self.port.unwrap_or(if self.https { 443 } else { 80 })
     }
 
-    /// Whether the URL has a query string, which is sent with every request
-    /// and never printed.
+    /// Whether the URL has a query string that is not empty, which is sent
+    /// with every request and never printed. A `?` with nothing after it is
+    /// sent too, and holds no signature (D154).
     pub fn has_query(&self) -> bool {
-        self.query.is_some()
+        self.query.as_deref().is_some_and(|query| !query.is_empty())
     }
 
     /// The URL of a redirect's `Location`, resolved against this URL as RFC
