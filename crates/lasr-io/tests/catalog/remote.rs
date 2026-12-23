@@ -775,10 +775,93 @@ fn a_hash_in_a_name_on_s3_and_a_question_mark() {
         ("/u:SECRET@other/b.las?x", "'s3://bucket/...'"),
         ("u:SECRET?SECRET@other/b.las", "'s3://bucket/...'"),
         ("s3://u:SECRET?SECRET@other/b.las", "'s3://...'"),
+        ("u:SECRET%40other/b.las?x", "'s3://bucket/...'"),
     ] {
         let error = build(&[name]).unwrap_err().to_string();
         assert!(error.contains(shown), "{name}: {error}");
         assert!(!error.contains("SECRET"), "{error}");
+    }
+}
+
+/// No message shows a password that stands before the `@` of an href, or before
+/// a `%40`, whatever the spelling and wherever the VPC is (IO-4, IO-46): beside
+/// one read over HTTP the `@` of a name is written `%40` (D107), and that of a
+/// location is not.
+#[test]
+fn no_message_shows_the_password_of_an_href() {
+    let server = TestServer::start();
+    let dir = Scratch::new();
+    let local = dir.0.join("a.vpc");
+    let hrefs = [
+        // Locations of S3, with and without what D153 refuses.
+        "/vsis3/AKIA:abc/SECRET@other/b.las?x",
+        "s3://AKIA:abc/SECRET@other/b.las?x",
+        "s3://SECRET@other/b.las?x",
+        "S3://AKIA:abc/SECRET@other/b.las?x",
+        "s3://AKIA:abc/SECRET@other/b.las",
+        "/vsis3/AKIA:abc/SECRET@other/b.las",
+        "s3://AKIA:abc/SECRET#SECRET@other/b.las?x",
+        "s3://AKIA:abc/SECRET?SECRET@other/b.las",
+        " s3://AKIA:abc/SECRET@other/b.las?x",
+        "s3:/AKIA:abc/SECRET@other/b.las?x",
+        // The @ is written %40, or is not there.
+        "/vsis3/AKIA:abc/SECRET%40other/b.las?x",
+        "s3://AKIA:abc/SECRET%40other/b.las?x",
+        "s3://SECRET%40other/b.las?x",
+        "s3://abc/SECRET%40other/b.las?x",
+        "/vsis3/AKIA:abc/SECRET?x",
+        "s3://AKIA:abc/SECRET?x",
+        // URLs, and what is nearly one.
+        "https://AKIA:abc/SECRET@other/b.las",
+        "https://AKIA:abc/SECRET@other/b.las?x",
+        "https://AKIA:abc/SECRET%40other/b.las",
+        " https://AKIA:abc/SECRET@other/b.las",
+        "https:/AKIA:SECRET@other/b.las",
+        "/vsicurl/https://AKIA:abc/SECRET@other/b.las",
+        "/vsicurl/s3://AKIA:abc/SECRET@other/b.las",
+        "/vsicurl/AKIA:abc/SECRET@other/b.las",
+        "\"https://AKIA:abc/SECRET@other/b.las",
+        "ftp://AKIA:abc/SECRET@other/b.las",
+        "/vsigs/AKIA:abc/SECRET@other/b.las",
+    ];
+    for base in ["local", "s3", "http"] {
+        for href in hrefs {
+            let vpc = collection(&[feature(href, json!({"pc:count": null}))]);
+            let location = match base {
+                "local" => {
+                    std::fs::write(&local, &vpc).unwrap();
+                    Location::Local(local.clone())
+                }
+                "s3" => Location::parse("s3://bucket/v/a.vpc").unwrap(),
+                _ => Location::parse(&server.url("/bucket/v/a.vpc")).unwrap(),
+            };
+            server.put("/bucket/v/a.vpc", vpc);
+            let before = server.seen().len();
+            let error = Catalog::build(&[location], &s3_sources(&server)).unwrap_err();
+            let shown = format!("{error} {error:?}");
+            assert!(
+                shown.contains("href cannot be used"),
+                "{base}: {href}: {shown}"
+            );
+            assert!(!shown.contains("SECRET"), "{base}: {href}: {shown}");
+            let asked = server.seen().len() - before;
+            assert_eq!(asked, usize::from(base != "local"), "{base}: {href}");
+        }
+    }
+}
+
+/// The message that refuses a location of S3 beside a VPC read over HTTP
+/// (D106) names it as it is written.
+#[test]
+fn a_refused_location_of_s3_is_named_as_written() {
+    let server = TestServer::start();
+    let vpc = [Location::parse(&server.url("/a.vpc")).unwrap()];
+    for start in ["s3://", "/vsis3/"] {
+        let href = format!("{start}bucket/a b#1.las");
+        server.put("/a.vpc", collection(&[feature(&href, json!({}))]));
+        let error = Catalog::build(&vpc, &s3_sources(&server)).unwrap_err();
+        let error = error.to_string();
+        assert!(error.contains("file is s3://bucket/a b#1.las;"), "{error}");
     }
 }
 

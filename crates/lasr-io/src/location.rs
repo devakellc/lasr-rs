@@ -118,8 +118,11 @@ impl Location {
     /// A reference to an object of S3, a full location or one resolved from
     /// one, is a name: a `#` is part of its key. A `?` is refused, since it may
     /// start a signature pasted by mistake; what follows it is not shown
-    /// (D153), nor is anything of a name that holds an `@`, which may end a
-    /// password.
+    /// (D153), nor is anything of a relative name that holds an `@`, which may
+    /// end a password, or a `%40`, which may stand for one.
+    ///
+    /// A `://` before any `?` makes no name, whatever comes before it: such a
+    /// reference is refused as [`parse`](Self::parse) refuses it.
     pub fn resolve(&self, reference: &str) -> Result<Self, Error> {
         let reference = reference.trim();
         if reference.is_empty() {
@@ -131,7 +134,7 @@ impl Location {
         if url_scheme(reference).is_some_and(|s| s.eq_ignore_ascii_case("s3")) {
             return s3(&reference[5..], reference, true);
         }
-        if url_scheme(reference).is_some()
+        if holds_scheme(reference)
             || broken_scheme(reference).is_some()
             || vsi_prefix(reference).is_some()
         {
@@ -158,7 +161,7 @@ impl Location {
                 };
                 if question {
                     // An @ may end a password, which may hold a '?' (IO-4).
-                    let location = if reference.contains('@') {
+                    let location = if holds_at(reference) {
                         format!("s3://{bucket}/...")
                     } else {
                         resolved.to_string()
@@ -432,7 +435,8 @@ impl fmt::Debug for Url {
 /// the scheme can be told apart, and nothing after it is printed. A scheme
 /// is printed only when it has the characters of one. After a scheme, what
 /// stands for the port and is not a number is not printed either: it may be a
-/// password whose `@` is missing.
+/// password whose `@` is missing. Nothing is printed after the scheme when an
+/// `@` is there as `%40` alone.
 ///
 /// A local path that cannot be opened is printed so too: it may be a URL
 /// without its scheme.
@@ -444,6 +448,10 @@ pub(crate) fn redact(text: &str) -> String {
         Some(at) if is_scheme(&text[prefix..prefix + at]) => text.split_at(prefix + at + 3),
         _ => ("", text),
     };
+    // An @ written %40 may end a password too, and is no proof of it.
+    if !head.is_empty() && !rest.contains('@') && holds_at(rest) {
+        return format!("{head}...");
+    }
     let user_end = rest.rfind('@');
     let query_start = rest.find(['?', '#']);
     let rest = match (user_end, query_start) {
@@ -540,6 +548,18 @@ enum Strictness {
     Sent,
 }
 
+/// Whether `text` holds an `@`, or `%40` for one.
+fn holds_at(text: &str) -> bool {
+    text.contains('@') || text.contains("%40")
+}
+
+/// Whether `reference` holds a `://` before any `?`, after which it may be
+/// part of a query string: it is then no name of a file.
+pub(crate) fn holds_scheme(reference: &str) -> bool {
+    let name = reference.split('?').next().unwrap_or_default();
+    name.contains("://")
+}
+
 /// Whether an `@` follows the host of a URL given without its scheme: in
 /// the path, the query string or the fragment (IO-2).
 pub(crate) fn at_after_host(after_scheme: &str) -> bool {
@@ -600,17 +620,21 @@ fn s3(rest: &str, text: &str, listed: bool) -> Result<Location, Error> {
         location: format!("{prefix}..."),
         reason,
     };
-    if listed && rest.contains('?') {
+    if rest.contains('?') || !listed && rest.contains('#') {
+        let reason = if listed {
+            QUESTION_MARK
+        } else {
+            "an S3 location takes no query string or fragment: a signed URL is an https URL"
+        };
+        // Before an @ or without one, what is no bucket may be a user name and
+        // a password.
+        let bucket = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        if rest.contains("%40") || !rest.contains('@') && !is_bucket(bucket) {
+            return Err(hidden(reason));
+        }
         return Err(Error::InvalidLocation {
             location: redact(text),
-            reason: QUESTION_MARK,
-        });
-    }
-    if !listed && rest.contains('#') || rest.contains('?') {
-        return Err(Error::InvalidLocation {
-            location: redact(text),
-            reason: "an S3 location takes no query string or fragment: a signed URL is an \
-                     https URL",
+            reason,
         });
     }
     let (bucket, key) = rest

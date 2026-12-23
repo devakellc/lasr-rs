@@ -420,6 +420,10 @@ What P1-9 leaves:
   `max_tile_bytes`, is held for the run and counts in the budget (EN-22).
 - P2a-5. The warnings of a dataset are those of its catalog, also as its tiles
   are read: a report takes them from one of the two.
+- P2a-7. Of several GeoTIFF key directories of which one is an extended record,
+  a written copy keeps the first alone and gives no warning, while IO-26 says
+  that the key records are copied as they are: the writer has to copy them all
+  or say what it leaves out. Repeated ordinary records are copied (IO-23).
 - The limits of records of IO-33 (D134) are three constants of
   `las/records.rs` and two of `las/laz.rs`. They do not cover point data: a
   chunk whose length a table claims is asked for whole, up to 4 GiB, and a

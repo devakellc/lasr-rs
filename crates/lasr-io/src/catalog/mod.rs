@@ -48,7 +48,7 @@ pub use header::{RecordHeader, SourceHeader, SourceKind, SpatialIndex};
 use crate::ept::{EptDataset, MissingUnits};
 use crate::error::{Error, guarded, shown_path};
 use crate::las::{LasFile, PointFormat};
-use crate::location::Location;
+use crate::location::{Location, holds_scheme};
 use crate::source::{ByteSources, was_redirected};
 use crate::warning::{Gathered, Warning, WarningKind, describe};
 
@@ -256,21 +256,29 @@ fn beside(redirected: Option<&str>, error: Error) -> Error {
 /// which would cut the name and ask for another file; in a name without
 /// scheme or host, `@` too, which a location given refuses (IO-2). A `%20`
 /// stays what it is in a URL, and `?` starts a query string (D107). What
-/// stands before the path of a full URL is no name and is left as written. An href
-/// beside a local VPC or one on S3 is a name, and is not changed.
+/// stands before the path of a full URL is no name and is left as written. An
+/// href beside a local VPC or one on S3 is a name, and is not changed, nor is
+/// an S3 location or another that holds a `://`, all of them refused beside a
+/// remote VPC: a message must find the `@` of a password in it (IO-4).
 fn as_reference<'a>(base: &Location, href: &'a str) -> Cow<'a, str> {
+    // Spaces are part of a name, and are ignored around a location (IO-2).
+    let trimmed = href.trim();
     let starts = |start: &str| {
-        href.get(..start.len())
+        trimmed
+            .get(..start.len())
             .is_some_and(|s| s.eq_ignore_ascii_case(start))
     };
     let url = ["http://", "https://", "/vsicurl/"].into_iter().any(starts);
-    if !url && !matches!(base, Location::Http(_)) {
+    let location = url || holds_scheme(trimmed) || trimmed.starts_with("/vsis3/");
+    let href = if location { trimmed } else { href };
+    if !url && (location || !matches!(base, Location::Http(_))) {
         return Cow::Borrowed(href);
     }
     // The host, and the user information before it, are what they are: what
     // follows them is a name. Without a path after the host there is none.
     let host = match href.find("//") {
         Some(at) if url || at == 0 => at + 2,
+        _ if url => return Cow::Borrowed(href),
         _ => 0,
     };
     let path = match href[host..].find(['/', '?', '#']) {

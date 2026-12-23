@@ -1054,6 +1054,6 @@ fn key_directories_that_disagree_are_told() {
     assert_eq!(
         String::from_utf8(output.stderr).unwrap(),
         "warning: a.las: the file holds several GeoTIFF key directories that disagree: the first \
-         is used, EPSG:26917; a later one gives EPSG:32617\n"
+         is the CRS of the file, EPSG:26917; a later one gives EPSG:32617\n"
     );
 }
