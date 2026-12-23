@@ -152,7 +152,9 @@ pub enum Error {
     /// its region may be missing (IO-34, D86). What was read before may be short
     /// too, so that the run ends ([`concerns_run`](Self::concerns_run), D161),
     /// for a local file as for a remote one, and no node is left out for it
-    /// (IO-17).
+    /// (IO-17). Also a node read with a selection that moves the points farther
+    /// than the one it was selected for, for the same reason: nodes with points
+    /// of the region may have been left out.
     CopcPlaces {
         /// The file, as its location prints it (IO-4).
         location: String,

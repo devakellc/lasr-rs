@@ -744,9 +744,9 @@ What P1-5 part 2 leaves to the packages that build on it:
   a run that has ended, for S3 access that does not work, for every failure
   that leaves open whether the data is there (IO-17, EN-44, D145, D149, D162),
   for a panic while a header is read (EN-43), for `Error::EptPlaces` (D132),
-  for `Error::CopcPlaces` (D161) and for `Error::EptTooLarge` (D159). `read_tiles` in `crates/lasr-io/tests/remote/scheduler.rs` shows
-  it, and the hierarchy pages of a COPC file ask it
-  (`CopcFile::nodes_but_missing`, P1-7).
+  for `Error::CopcPlaces` (D161) and for `Error::EptTooLarge` (D159).
+  `read_tiles` in `crates/lasr-io/tests/remote/scheduler.rs` shows it, and the
+  hierarchy pages of a COPC file ask it (`CopcFile::nodes_but_missing`, P1-7).
   - P1-8: `Policy::skip` and `find_probe` in `crates/lasr-io/src/ept/mod.rs`
     ask it (P1-8b, `crates/lasr-io/tests/s3/ept.rs`), so that an error of the
     run leaves no page or tile out and never makes another tile the probe tile

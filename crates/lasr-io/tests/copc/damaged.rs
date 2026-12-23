@@ -471,6 +471,13 @@ fn a_node_found_misplaced_after_a_region_is_an_error() {
     let nodes = open(&made("damaged/nodes-swapped")).list(&north()).unwrap();
     let selected = third.las().select(&Selection::all());
     ends_the_run(&third.read(&nodes[0], &selected).unwrap_err());
+    // As a run reads it, from a batch.
+    let fourth = open(&made("damaged/nodes-swapped"));
+    assert_eq!(count(&fourth, &Query::default()).unwrap(), 100);
+    let selected = fourth.las().select(&Selection::all());
+    let (_, bytes) = fourth.batch(&nodes[..1]).next().unwrap();
+    let e = fourth.decode(&nodes[0], &bytes.unwrap(), &selected);
+    ends_the_run(&e.unwrap_err());
 }
 
 /// A region where no node is: none to decode, and refused all the same once a

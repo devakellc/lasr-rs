@@ -934,6 +934,8 @@ fn no_message_shows_the_password_of_an_href() {
         "/vsicurl/SECRET%40other/b.las",
         "https://SECRET%40other/b.las",
         "\"https://AKIA:SECRET/b.las",
+        "https://jane@SECRET%40other/b.las",
+        "x: https://AKIA:SECRET/b.las",
     ];
     for base in ["local", "s3", "http"] {
         for href in hrefs {

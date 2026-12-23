@@ -443,17 +443,21 @@ impl fmt::Debug for Url {
 /// is printed only when it has the characters of one. After a scheme, what
 /// stands for the port and is not a number is not printed either: it may be a
 /// password whose `@` is missing. Nothing is printed after the scheme, or after
-/// a `/vsicurl/` without one, when an `@` is there as `%40` alone. Quotes, a
-/// byte-order mark or other text before the start of the URL change none of
-/// this.
+/// a `/vsicurl/` without one, when a `%40` follows the last `@`, or there is a
+/// `%40` and no `@`. Quotes, a byte-order mark or other text before the scheme
+/// change none of this; that text is printed as `...` when it holds a `:`, an
+/// `@` or a `%40`, and may be a password itself.
 ///
 /// A local path that cannot be opened is printed so too: it may be a URL
-/// without its scheme. A `%40` hides nothing there: files have such names
-/// (D107).
+/// without its scheme. There a `%40` without an `@` hides nothing: files have
+/// such names (D107).
 pub(crate) fn redact(text: &str) -> String {
-    let (head, rest) = text.split_at(url_start(text));
-    // An @ written %40 may end a password too, and is no proof of it.
-    if (!head.is_empty() || text.contains("://")) && !rest.contains('@') && holds_at(rest) {
+    let (head, rest) = url_head(text);
+    // An @ written %40 may end a password too, also after another @. In a name
+    // without scheme or @ it is no proof of one.
+    let may_be_url = !head.is_empty() || text.contains("://") || rest.contains('@');
+    let after = rest.rsplit('@').next().unwrap_or_default();
+    if may_be_url && after.contains("%40") {
         return format!("{head}...");
     }
     let user_end = rest.rfind('@');
@@ -481,32 +485,36 @@ pub(crate) fn redact(text: &str) -> String {
     format!("{head}{rest}")
 }
 
-/// Where what follows the scheme of a URL starts in a text that is no location,
-/// or what follows a `/vsicurl/` that no scheme follows; 0 when neither is
-/// found. What stands before may be printed.
-fn url_start(text: &str) -> usize {
+/// Splits a text that is no location after the scheme of its URL, or after a
+/// `/vsicurl/` that no scheme follows: what may be printed of the first part,
+/// empty when neither is found, and the rest.
+fn url_head(text: &str) -> (String, &str) {
     // Only quotes and the like stand before it: a directory may have its name.
+    let is_of_a_path = |c: char| c.is_alphanumeric() || c == '.';
     let prefix = match text.find("/vsicurl/") {
-        Some(at) if !text[..at].contains(char::is_alphanumeric) => at + 9,
+        Some(at) if !text[..at].contains(is_of_a_path) => at + 9,
         _ => 0,
     };
-    let Some(at) = text[prefix..].find("://") else {
-        return prefix;
+    let (prefix, rest) = text.split_at(prefix);
+    let without_scheme = (prefix.to_owned(), rest);
+    // The first `://` may be in a query string.
+    let Some((before, after)) = rest.split_once("://") else {
+        return without_scheme;
     };
-    // The first `://` may be in a query string, or follow a password.
-    let before = &text[prefix..prefix + at];
-    if before.contains(['?', '#', '@', ':']) || before.contains("%40") {
-        return prefix;
+    if before.contains(['?', '#']) {
+        return without_scheme;
     }
     // The scheme is printed only when it has the characters of one.
     let is_of_a_scheme = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.');
-    let scheme = before.trim_start_matches(|c| !is_of_a_scheme(c));
-    let scheme = scheme.rsplit(|c| !is_of_a_scheme(c)).next();
-    if scheme.is_some_and(is_scheme) {
-        prefix + at + 3
-    } else {
-        prefix
+    let scheme = before.rsplit(|c| !is_of_a_scheme(c)).next();
+    let Some(scheme) = scheme.filter(|scheme| is_scheme(scheme)) else {
+        return without_scheme;
+    };
+    let mut other = &before[..before.len() - scheme.len()];
+    if other.contains(['@', ':']) || other.contains("%40") {
+        other = "...";
     }
+    (format!("{prefix}{other}{scheme}://"), after)
 }
 
 /// The error of a location whose scheme is known but whose `://` is
@@ -759,6 +767,17 @@ mod tests {
             ("\"/vsicurl/u:secret/x", "\"/vsicurl/u:.../x"),
             ("1a://secret%40h/x", "..."),
             ("u%40h?x=https://o/x", "..."),
+            // A %40 after another @, with a scheme or without.
+            ("https://jane@secret%40h/x", "https://..."),
+            ("//me@secret%40h/x", "..."),
+            ("https://jane%40secret@h/x", "https://h/x"),
+            // Text before the scheme that may be a password.
+            ("x: https://u:secret/x", "...https://u:.../x"),
+            ("u:secret/https://h/x", "...https://h/x"),
+            ("secret%40h/https://h/x", "...https://h/x"),
+            ("u@https://u:secret/x", "...https://u:.../x"),
+            ("(see https://u:secret/x", "(see https://u:.../x"),
+            ("../vsicurl/a%40b.las", "../vsicurl/a%40b.las"),
             ("data/https://h/x?secret", "data/https://h/x"),
             // Names of files.
             ("data/a%40b.las", "data/a%40b.las"),

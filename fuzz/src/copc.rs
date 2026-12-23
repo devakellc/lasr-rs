@@ -11,8 +11,8 @@
 //! a node that the region selects, unless it lies outside the cube of its
 //! node, which the reader says then and only then, by the arithmetic of this
 //! body; once it has said so, a region that leaves nodes out is refused, and
-//! every query after it, and none before; a hierarchy that is refused is refused whatever is asked first; every
-//! message names the file.
+//! every query after it, and none before; a hierarchy that is refused is
+//! refused whatever is asked first; every message names the file.
 //!
 //! What a chunk of LAZ decodes to is for the target `laz_read` (`laz.rs`),
 //! whose budget of a read this one takes: only nodes of at most [`BATCH`]

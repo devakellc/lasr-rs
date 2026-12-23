@@ -331,6 +331,17 @@ fn swapped_nodes_end_the_run_of_a_remote_file() {
     let (selected, before) = (file.las().select(&Selection::all()), remote.counts());
     super::damaged::ends_the_run(&file.read(&nodes[0], &selected).unwrap_err());
     assert_eq!(remote.counts(), before);
+
+    // Nor one that the same file, opened once more, gave for a region: of this
+    // one only everything was read.
+    let remote = Remote::serve(&made("damaged/nodes-swapped"), true);
+    let sound = remote.open().list(&north).unwrap();
+    let file = remote.open();
+    fetch(&file, &file.list(&Query::default()).unwrap(), None);
+    remote.server.faults("/f.copc.laz", [Fault::Status(404)]);
+    let (selected, before) = (file.las().select(&Selection::all()), remote.counts());
+    super::damaged::ends_the_run(&file.read(&sound[0], &selected).unwrap_err());
+    assert_eq!(remote.counts(), before);
 }
 
 /// A length that the server does not give changes nothing but when a node

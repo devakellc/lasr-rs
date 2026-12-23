@@ -500,6 +500,8 @@ fn no_combination_prints_a_secret() {
         "SECRET@",
         "SECRET%40",
         "user:SECRET%40",
+        "jane@SECRET%40",
+        "jane@user:SECRET%40",
         "user:pw/SECRET%40",
     ];
     let hosts = [
@@ -550,5 +552,5 @@ fn no_combination_prints_a_secret() {
             }
         }
     }
-    assert_eq!(tried, 15 * 9 * 12 * 6 * 5 * 6);
+    assert_eq!(tried, 15 * 9 * 14 * 6 * 5 * 6);
 }
