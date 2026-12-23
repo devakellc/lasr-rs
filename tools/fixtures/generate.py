@@ -1522,6 +1522,45 @@ def make_chunk_edges(fx):
                    crs=None, **facts)
 
 
+def make_strays(fx):
+    """Two files far apart, one with points outside its header box: each kind
+    of point that DM-24 names, for chunks of 10 m. The squares go from 1000 to
+    1040 in X and from 2000 to 2030 in Y, and only those of the two boxes
+    become chunks (DM-18)."""
+    offset = (1000.0, 2000.0, 0.0)
+    inside, beyond, left_out, unread = range(4)
+    legend = {"0": "inside the header box",
+              "1": "beyond an outer edge of the catalog: owned by the chunk of "
+                   "the file",
+              "2": "in a square that no header box touches: no owner",
+              "3": "in the square of far.las, whose chunk does not read this "
+                   "file: no owner"}
+    for name, x0, y0, strays in (
+            ("near", 100050, 200050, [(99500, 200500, beyond),
+                                      (100500, 199700, beyond),
+                                      (101500, 200500, left_out),
+                                      (103500, 202500, unread)]),
+            ("far", 103050, 202050, [])):
+        at = [(x0 + 250 * i, y0 + 250 * j, inside) for j in range(4)
+              for i in range(4)]
+        pts = [cm_point(x, y, 100 * k, offset, gps_time=float(k),
+                        user_data=role, classification=2)
+               for k, (x, y, role) in enumerate(at + strays)]
+        box = bounds_of(pts[:len(at)], EDGE_SCALE, offset)
+        data, facts = build_las((1, 2), 1, pts, EDGE_SCALE, offset,
+                                defects={"header_bounds": box})
+        fx.add(f"edges/strays/{name}.las", data,
+               purpose=("One of two files far apart, for chunks of 10 m"
+                        + (": 16 points in its header box and four outside "
+                           "it, two beyond the outer edges of the catalog, "
+                           "one in a square that no box touches and one in "
+                           "the square of the other file. UserData holds the "
+                           "role" if strays else ": 16 points in its box")),
+               requirements=["DM-18", "DM-21", "DM-23", "DM-24", "VF-4",
+                             "VF-7"],
+               crs=None, user_data_legend=legend, **facts)
+
+
 # The point format 6 dataset and its EPT octree.
 P6_SCALE = (0.01, 0.01, 0.01)
 P6_OFFSET = (500000.0, 4400000.0, 0.0)
@@ -1787,6 +1826,7 @@ def build_all():
     make_extrabytes(fx)
     make_edges(fx)
     make_chunk_edges(fx)
+    make_strays(fx)
     make_pdrf6(fx)
     make_las15(fx)
     # Self-check: what the generator wrote reads back as it says.

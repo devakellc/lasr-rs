@@ -2349,6 +2349,122 @@
         "4": "on the edge Y = 2010 or 2020"
       }
     },
+    "edges/strays/far.las": {
+      "bounds": [
+        1030.5,
+        2020.5,
+        0.0,
+        1038.0,
+        2028.0,
+        15.0
+      ],
+      "crs": null,
+      "las_version": "1.2",
+      "made_by": "generator",
+      "offset": [
+        1000.0,
+        2000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 16,
+        "bounds": [
+          1030.5,
+          2020.5,
+          0,
+          1038,
+          2028,
+          15
+        ],
+        "crs": null
+      },
+      "point_count": 16,
+      "point_format": 1,
+      "purpose": "One of two files far apart, for chunks of 10 m: 16 points in its box",
+      "requirements": [
+        "DM-18",
+        "DM-21",
+        "DM-23",
+        "DM-24",
+        "VF-4",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "64d5ff18db7015038964717cd709e49ec781e373e32b68d7f98415f4d6602983",
+      "size": 675,
+      "user_data_legend": {
+        "0": "inside the header box",
+        "1": "beyond an outer edge of the catalog: owned by the chunk of the file",
+        "2": "in a square that no header box touches: no owner",
+        "3": "in the square of far.las, whose chunk does not read this file: no owner"
+      }
+    },
+    "edges/strays/near.las": {
+      "bounds": [
+        995.0,
+        1997.0,
+        0.0,
+        1035.0,
+        2025.0,
+        19.0
+      ],
+      "crs": null,
+      "header_bounds": [
+        1000.5,
+        2000.5,
+        0.0,
+        1008.0,
+        2008.0,
+        15.0
+      ],
+      "las_version": "1.2",
+      "made_by": "generator",
+      "offset": [
+        1000.0,
+        2000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 20,
+        "bounds": [
+          995,
+          1997,
+          0,
+          1035,
+          2025,
+          19
+        ],
+        "crs": null
+      },
+      "point_count": 20,
+      "point_format": 1,
+      "purpose": "One of two files far apart, for chunks of 10 m: 16 points in its header box and four outside it, two beyond the outer edges of the catalog, one in a square that no box touches and one in the square of the other file. UserData holds the role",
+      "requirements": [
+        "DM-18",
+        "DM-21",
+        "DM-23",
+        "DM-24",
+        "VF-4",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "e76ef25b5969266c449bd054f9ed10019ad930a20983a52470089fd37b9551f6",
+      "size": 787,
+      "user_data_legend": {
+        "0": "inside the header box",
+        "1": "beyond an outer edge of the catalog: owned by the chunk of the file",
+        "2": "in a square that no header box touches: no owner",
+        "3": "in the square of far.las, whose chunk does not read this file: no owner"
+      }
+    },
     "edges/tiles.vpc": {
       "format": "vpc",
       "lasr_observed": {

@@ -3797,6 +3797,72 @@
     "records": []
    }
   ],
+  "synthetic/edges/strays/far.las.json": [
+   {
+    "source": "synthetic/edges/strays/far.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
+    "point_count": 16,
+    "bounds": [
+     1030.5,
+     2020.5,
+     0,
+     1038,
+     2028,
+     15
+    ],
+    "scale": [
+     0.01,
+     0.01,
+     0.01
+    ],
+    "offset": [
+     1000,
+     2000,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
+   }
+  ],
+  "synthetic/edges/strays/near.las.json": [
+   {
+    "source": "synthetic/edges/strays/near.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
+    "point_count": 20,
+    "bounds": [
+     1000.5,
+     2000.5,
+     0,
+     1008,
+     2008,
+     15
+    ],
+    "scale": [
+     0.01,
+     0.01,
+     0.01
+    ],
+    "offset": [
+     1000,
+     2000,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
+   }
+  ],
   "synthetic/edges/tiles.json": [
    {
     "source": "synthetic/edges/tiles/east.las",

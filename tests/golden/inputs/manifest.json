@@ -47,6 +47,8 @@
     "synthetic/edges/scales/coarse_y.las.json",
     "synthetic/edges/scales/fine.las.json",
     "synthetic/edges/scales/fine_y.las.json",
+    "synthetic/edges/strays/far.las.json",
+    "synthetic/edges/strays/near.las.json",
     "synthetic/edges/tiles/east.las.json",
     "synthetic/edges/tiles/west.las.json",
     "synthetic/edges/window.las.json",
