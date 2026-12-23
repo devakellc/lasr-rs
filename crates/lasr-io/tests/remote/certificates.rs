@@ -87,8 +87,8 @@ fn a_certificate_for_another_name_is_refused() {
 
 /// Needs the network: reads the start of a public object over HTTPS, with
 /// the bundled public roots alone and with a bundle of the test CA added,
-/// which must not replace them. Run with `cargo test -p lasr-io --test
-/// remote -- --ignored`.
+/// which must not replace them. The job `public-server` of `nightly.yml` runs
+/// it by name, after it asked the server with another program.
 #[test]
 #[ignore = "needs the network"]
 fn a_public_server_is_reached_without_bundle() {

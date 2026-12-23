@@ -253,6 +253,36 @@ jobs:
         if: failure()
         run: docker logs store
 
+  # A public server over HTTPS with the public roots that lasr-io brings, which
+  # no server of the tests can show (IO-16). It is not ours, so that it is asked
+  # with curl first: when that step fails, the server or the way to it is at
+  # fault, and lasr-io only when the one after it does. A job of its own, so
+  # that neither hides what the others say. The file is of the public bucket
+  # that the remote benchmark reads; the test names it.
+  public-server:
+    name: Read 64 bytes of public USGS data from AWS
+    if: ${{ !inputs.fuzz_only && !inputs.s3_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Ask AWS for them with curl, not lasr-io
+        run: |
+          curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 60 \
+            --range 0-63 --output start \
+            https://s3-us-west-2.amazonaws.com/usgs-lidar-public/AZ_BrawleyRillito_TL_2018/ept.json
+          [ "$(stat -c %s start)" -eq 64 ]
+      - run: rustup toolchain install
+      # A test that was renamed is none, which must not pass for a success.
+      - name: Ask AWS for them with lasr-io
+        run: |
+          set -o pipefail
+          cargo test -p lasr-io --test remote -- --ignored --nocapture --exact \
+            certificates::a_public_server_is_reached_without_bundle | tee read.log
+          grep -q '^test result: ok. 1 passed' read.log
+
   # The fuzz targets of fuzz/ (QR-8), one job each, listed by fuzz/targets.py
   # from fuzz/Cargo.toml. Each is built by cargo-fuzz with libFuzzer, the
   # address sanitizer and debug assertions (overflow checks included), on a
