@@ -223,10 +223,12 @@ impl EptTile<'_> {
         self.select_scaled(selection, self.dataset.schema().coordinates())
     }
 
-    /// As [`select`](Self::select), with the coordinates read into the scales
-    /// and offsets `coordinates`, those of a chunk whose first source is
-    /// another (DM-14): from those of the tile, rounded once. The nodes are
-    /// then selected for them too ([`EptDataset::nodes_scaled`]).
+    /// As [`select`](Self::select), with the coordinates read straight from
+    /// the scales and offsets of the tile into `coordinates`, rounded once, for
+    /// a caller that tests its region on them so: the nodes are then selected
+    /// for them too ([`EptDataset::nodes_scaled`]). The engine does not use it
+    /// for a chunk of other scales: it reads with [`select`](Self::select) and
+    /// converts the points after the test of the region (D136, DM-14).
     pub fn select_scaled(&self, selection: &Selection, coordinates: [Scaling; 3]) -> Selected {
         let selected = self.file.select_scaled(selection, coordinates);
         if let Some(warning) = selected.warning() {

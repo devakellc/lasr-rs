@@ -266,9 +266,13 @@ impl EptDataset {
         self.nodes_scaled(sources, query, self.schema().coordinates())
     }
 
-    /// As [`nodes`](Self::nodes), for points that are read into the scales and
-    /// offsets `coordinates` ([`EptTile::select_scaled`]), those of a chunk
-    /// whose first source is another (DM-14).
+    /// As [`nodes`](Self::nodes), for a caller that reads the points straight
+    /// into the scales and offsets `coordinates` ([`EptTile::select_scaled`])
+    /// and tests the region on them there. The engine does not, not for a
+    /// chunk of other scales either: it reads into those of the dataset, tests
+    /// the region, and converts the points afterwards (D136, DM-14). Tested
+    /// once converted, points at the edge of a region can be in none of the
+    /// nodes that [`nodes`](Self::nodes) gives.
     ///
     /// # Errors
     ///
