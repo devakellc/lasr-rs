@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fmt::{self, Write as _};
 
 use lasr_core::grid::BoundingBox;
-use lasr_io::ept::{EptFault, EptHierarchy, EptInfo, EptKey, EptNode, EptQuery};
+use lasr_io::ept::{EptFault, EptHierarchy, EptInfo, EptKey, EptNode, EptQuery, PageFault};
 use serde_json::Value;
 
 use super::budget::{Budget, Meter};
@@ -236,7 +236,8 @@ fn select<'t>(
             // The sets grow with every page given.
             match PAGE.run(meter, "reading a page", size, || walk.page(key, text)) {
                 Ok(()) => taken.push(text),
-                Err(reason) => {
+                Err(PageFault::TooLarge(reason)) => panic!("{reason}"),
+                Err(PageFault::Invalid(reason)) => {
                     assert!(!reason.is_empty() && reason.len() < 300, "{reason}");
                     if key == EptKey::ROOT {
                         return None;

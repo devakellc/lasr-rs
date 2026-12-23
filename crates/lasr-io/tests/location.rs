@@ -149,6 +149,23 @@ fn other_schemes_and_incomplete_locations_are_errors() {
     }
 }
 
+/// An empty query string is none for who asks whether a URL may be signed.
+#[test]
+fn an_empty_query_string_counts_as_none() {
+    for (text, has) in [
+        ("https://h.example/a", false),
+        ("https://h.example/a?", false),
+        ("https://h.example/a?#b", false),
+        ("https://h.example/a#?b", false),
+        ("https://h.example/a?b", true),
+    ] {
+        let Location::Http(url) = Location::parse(text).unwrap() else {
+            panic!("{text}")
+        };
+        assert_eq!(url.has_query(), has, "{text}");
+    }
+}
+
 #[test]
 fn query_strings_and_credentials_are_never_printed() {
     let text = "https://user:password@h.example/data/ept.json?X-Amz-Signature=secret&t=1#frag";

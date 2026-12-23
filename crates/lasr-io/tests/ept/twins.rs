@@ -436,7 +436,7 @@ fn a_coordinate_that_does_not_fit_is_never_left_out() {
         }
         other => panic!("{other:?}"),
     }
-    assert!(ept.skipped().is_empty());
+    assert!(ept.skipped().count() == 0);
 }
 
 /// A tile whose points do not have the attributes of the probe tile is an

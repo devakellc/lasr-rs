@@ -298,23 +298,24 @@ fn ranges_merge_at_the_limits_of_io10() {
 }
 
 /// What IO-17 needs of the scheduler: in a batch of tiles, a missing tile
-/// and one that cannot be fetched after its retries give their own errors
-/// while the others arrive, so that a reader skips them when asked, or
-/// fails the run, cancelling what is left.
+/// and one that may not be read give their own errors while the others
+/// arrive, so that a reader skips them when asked, or fails the run,
+/// cancelling what is left. One that cannot be fetched after its retries
+/// fails the run either way (D149).
 #[test]
 fn a_missing_unit_fails_or_is_skipped_as_asked() {
     let server = TestServer::start();
     for i in [0, 1, 3, 4] {
         server.put(&format!("/ept-data/0-0-0-{i}.laz"), pattern(500 + i));
     }
-    server.faults("/ept-data/0-0-0-4.laz", vec![Fault::Status(503); 6]);
+    server.faults("/ept-data/0-0-0-4.laz", [Fault::Status(403)]);
 
     /// The tiles read, and those skipped with their errors, by index.
     type Tiles = (BTreeMap<usize, Vec<u8>>, BTreeMap<usize, Error>);
 
     /// Reads the tiles; skips those that cannot be read when allowed, else
-    /// cancels the run and fails with the first error. An error that ended
-    /// the run is of no tile, and is never skipped.
+    /// cancels the run and fails with the first error. An error of the run is
+    /// of no tile, and is never skipped.
     fn read_tiles(
         sources: &ByteSources,
         server: &TestServer,
@@ -355,8 +356,17 @@ fn a_missing_unit_fails_or_is_skipped_as_asked() {
     }
     assert!(skipped[&2].is_not_found(), "{}", skipped[&2]);
     assert!(skipped[&2].to_string().contains("(1 attempt)"));
-    assert_eq!(skipped[&4].failure(), Some(Failure::Throttled));
-    assert!(skipped[&4].to_string().contains("(6 attempts)"));
+    assert_eq!(skipped[&4].failure(), Some(Failure::Refused));
+    assert!(skipped[&4].to_string().contains("(1 attempt)"));
+
+    // One that the server is too busy to give ends the run, with the option
+    // too, and the same tiles can be read by the next one.
+    server.faults("/ept-data/0-0-0-4.laz", vec![Fault::Status(503); 6]);
+    let error = read_tiles(&sources(quick()), &server, true).unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::Throttled), "{error}");
+    assert!(error.to_string().contains("(6 attempts)"), "{error}");
+    let (read, skipped) = read_tiles(&sources(quick()), &server, true).unwrap();
+    assert_eq!((read.len(), skipped.len()), (4, 1));
 
     // A run that ended has no missing tile, also with the option.
     let ended = sources(quick());

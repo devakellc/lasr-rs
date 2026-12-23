@@ -2571,8 +2571,10 @@ The gain is above: with 3 refusals in 1,000 by chance, 39 to 42 s instead of
 - **Failures that have nothing to do with load.** A read that always gets a
   500 fails six times, so that 1 % of broken objects looks like some 6 % of
   failures. With 30 broken objects among 3,000 small reads, H-4w\* takes 125 s
-  against 35 s with H-4w (measured by the reviewer). By default the first such
-  read fails the run, so that this concerns `--allow-missing`.
+  against 35 s with H-4w (measured by the reviewer). No run of the product goes
+  on so far: the first such read ends it, by default and, since D149, with
+  `--allow-missing` too, where an object that is absent or refused is an answer
+  and no failure.
 
 Simulated:
 

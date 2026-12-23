@@ -132,7 +132,7 @@ fn a_page_lists_its_node_and_those_below_it() {
         ("{}", "how many points its own node 2-1-2-3 holds"),
         (r#"{"3-3-5-7":1}"#, "how many points its own node 2-1-2-3"),
     ] {
-        let reason = given("2-1-2-3", text).unwrap_err();
+        let reason = given("2-1-2-3", text).unwrap_err().to_string();
         assert!(reason.contains(expected), "{text}: {reason}");
     }
     let mut hierarchy = EptHierarchy::new([0.0, 0.0, 0.0, 8.0, 8.0, 8.0]);
@@ -181,7 +181,8 @@ fn counts_of_a_page_are_read_exactly() {
         let mut walk = hierarchy.walk(EptQuery::default());
         walk.wanted();
         let page = format!(r#"{{"0-0-0-0":1,"1-0-0-0":{count}}}"#);
-        walk.page(EptKey::ROOT, page.as_bytes())?;
+        walk.page(EptKey::ROOT, page.as_bytes())
+            .map_err(|fault| fault.to_string())?;
         let pages = walk.wanted().len();
         Ok::<_, String>((pages, walk.finish().get(1).map(|node| node.points())))
     };

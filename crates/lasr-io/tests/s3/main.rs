@@ -23,6 +23,7 @@ mod access;
 mod chain;
 mod copc;
 mod endpoints;
+mod ept;
 mod example;
 mod hostile;
 mod messages;
