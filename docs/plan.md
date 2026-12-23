@@ -433,13 +433,12 @@ What P1-9 leaves:
   count the units too: a table of 3.3 KB can list 10,000,000 (269 MB).
 - Reads that nobody waits for: done (P1-5g). After the error of a catalog the
   queued headers of later files are no longer asked for (IO-11, IO-45), so that
-  `lasr info`, which goes on after a file that fails, waits for the requests in
-  flight at most. A reader that blocks in a read on a thread of its own, and
-  that another thread may no longer need, takes a place of a `Cutoff`
-  (`crates/lasr-io/src/cutoff.rs`), as the catalog's do; one that hands over a
-  `Batch` drops it. An error that a caller goes past must not end the `Cutoff`:
-  the files after it are still needed. A request in flight ends by itself
-  (D169); P2b-4 looks at that again.
+  what reads after the error waits for the requests in flight at most. A reader
+  that blocks in a read on a thread of its own, and that another thread may no
+  longer need, takes a place of a `Cutoff` (`crates/lasr-io/src/cutoff.rs`), as
+  the catalog's do; one that hands over a `Batch` drops it. An error that a
+  caller goes past must not end the `Cutoff`: the files after it are still
+  needed. A request in flight ends by itself (D169); P2b-4 looks at that again.
 - P1-5c. The rule of the limit is slow on remote headers that bring few
   bytes, or late: `docs/benchmarks.md` has the cases, and `cargo test
   --release -p lasr-io --test catalog_remote -- --ignored --nocapture` runs

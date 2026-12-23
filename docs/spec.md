@@ -2287,11 +2287,11 @@ proxy; and URLs with their query string at the trace level of its logs
     run ends the reading at once, and so does a panic of the scheduler: the
     error is then that of the run (EN-43, D130), not one of a file that cannot
     be read.
-    So a run that goes on after the error, as `lasr info` does (D104), waits
-    for the requests in flight at most: of 200 files of which all but the first
-    never answered, with timeouts of 2 s, the next file read through the same
-    sources came within 2.1 s, where it took 103 s while the queued requests
-    kept their places (`docs/benchmarks.md`).
+    So what reads through the same sources after the error waits for the
+    requests in flight at most: of 200 files of which all but the first never
+    answered, with timeouts of 2 s, the next file read through the same sources
+    came within 2.1 s, where it took 103 s while the queued requests kept their
+    places (`docs/benchmarks.md`).
   - What is held is the bytes of the headers being read, at most the ceiling
     of them, and what the catalog keeps of each (IO-47): 25 MB more resident
     for 4,000 files that sent 262 MB.
