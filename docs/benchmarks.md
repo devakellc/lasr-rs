@@ -1021,9 +1021,9 @@ followed from commit `ed7fbfc`, 19:56 to 20:11. The logs are committed as
 [p1-11-readers-decoder.log](../tools/bench/results/p1-11-readers-decoder.log);
 every table under Results is printed from them by `tools/bench/readers.py`, by
 the name given there. **QR-1 and QR-2 are met at every number of threads that
-decides.** What the text calls the trial came before, on this section's machine
-while other work kept it busy: it showed that every part works, and gives no
-result.
+decides.** What the text calls the trial came before, on this section's machine,
+which other work kept busy for most of the time: it showed that every part works,
+and gives no result.
 
 P0-7 and P1-0 measured the decoder: `laz` driven by a program of phase 0 that
 unpacks into columns of its own. This section measures `lasr_io::las`, the
@@ -1095,10 +1095,11 @@ whatever the ratio is, when one of the two processes compared had more than
 0.5 % of steal, or more than 0.25 CPUs busy with others and 0.01 more for each
 thread, or as much below 0, which says that the count is wrong, or when its line
 `WATCH` is missing. At one thread it does so too when a run waited for its CPU
-for more than 0.5 % of its wall time, which `WATCH` can miss, since it covers
-the untimed parts of a process as well: undisturbed, wall and CPU time are
-equal, and in the trial they differed by 0.04 % at most once the machine was
-quiet. Table `quiet` gives the highest ratio of the two; of a series, that of
+for more than 0.5 % of its wall time and 0.01 s, the step in which CPU time is
+given. `WATCH` can miss that, since it covers the untimed parts of a process as
+well: undisturbed, wall and CPU time are
+equal, and in the trial they differed by 0.04 % at most while nothing else
+ran. Table `quiet` gives the highest ratio of the two; of a series, that of
 the medians. For QR-2, whose rounds share one process, all this leaves out the
 whole series. The table gives how many rounds count, and no verdict when fewer
 than five of the seven do: that number of threads is then measured again. The
@@ -1165,7 +1166,9 @@ batch, a batch being one chunk of a LAZ file:
   (QR-2).
 
 Starting the threads and allocating the columns are timed; freeing them is
-not, and is reported apart. After every run, timed or not, the count and a sum
+not, and is reported apart. lasR frees its points before `exec()` returns
+(`Engine::clean`), within its time, as it did for the baselines: Results says
+what that changes. After every run, timed or not, the count and a sum
 of each column kept, which depends on the order of the points, must be those
 of the reference, the file that LAStools' `las2las` decompressed, whose records
 the harness takes apart itself, not with the reader it measures. Of a stream
@@ -1272,19 +1275,8 @@ PARTS="setup selftest checks series paired" THREADS="16" sg docker -c \
     > $D/p1-11-readers-16.log 2>&1" &
 ```
 
-**4. At the very end**, when no number of threads is left to measure again, all
-the logs of 2 and 3 go into the repository, and the files away:
-
-```sh
-mkdir -p tools/bench/results && cp $D/p1-11-readers*.log tools/bench/results/
-rm -r $D
-```
-
-The logs are written outside the repository, so that they do not count as a
-change in what they say of the tree.
-
-Before the files go, `PARTS=decoder` pairs the readers with the decoder of phase
-0, which tells what the reader costs above it, in 14 minutes:
+**4. The readers beside the decoder of phase 0**, in 14 minutes, which tells what
+the reader costs above it:
 
 ```sh
 PARTS="setup selftest decoder" THREADS="1 4 8 16" sg docker -c \
@@ -1292,6 +1284,19 @@ PARTS="setup selftest decoder" THREADS="1 4 8 16" sg docker -c \
     > $D/p1-11-readers-decoder.log 2>&1"
 python3 tools/bench/readers.py $D/p1-11-readers-decoder.log decoder quiet
 ```
+
+**5. At the very end**, when no number of threads is left to measure again, all
+the logs go into the repository, and the files away:
+
+```sh
+mkdir -p tools/bench/results && cp $D/p1-11-readers*.log tools/bench/results/
+cp $D/first.log tools/bench/results/p1-11-first.log
+rm -r $D
+```
+
+The logs are written outside the repository, so that they do not count as a
+change in what they say of the tree. A log that is committed between two runs
+keeps the tree clean, too.
 
 With lasR and LAStools built on the machine, as on that of phase 0,
 `LASR_IMAGE` is left out and the two directories are those of P1-0:
@@ -1305,8 +1310,15 @@ most lost 0.18 % to the hypervisor, others kept between -0.03 and 0.06 CPUs busy
 and at one thread the wall time of a round was at most 0.08 % above its CPU time.
 So every round counts, 7 of 7 and 5 of 5, and nothing was measured again. The
 CPUs were read at 3.0 to 3.6 GHz, at 3.4 for the most part. The lowest reading of
-lasR's CPU at one thread is 1.2 GHz, in its series and in its rounds, with a
-median of 3.4; its seven rounds there lie within 2 % of each other.
+lasR's CPU at one thread is 1.2 GHz, once in its series and once in round 2, whose
+times are the medians of the seven rounds: it did not touch the result. A CPU
+that is idle is read at its nominal 3.0 GHz. That is why many processes of the readers
+have a median of 3.0 in the log at 8 threads and more: one thread reads the
+reference there first, untimed.
+
+The round before the run (Commands, 1) had shown the count of other work to hold
+at 18 and 36 threads: from -0.01 to 0.03 CPUs, no process disturbed
+([p1-11-first.log](../tools/bench/results/p1-11-first.log)).
 
 **The points are the same.** Every run of the readers passed its checks against
 the reference that `las2las` wrote. `summarise()` and a `callback()` of lasR gave
@@ -1343,6 +1355,17 @@ fast as lasR at 1, 4, 8 and 16 threads (table `qr1`; the target is 1).
 With a CPU more than lasR has workers, which gives its main thread a core of its
 own, lasR is still slower: the ratios are 1.23, 1.36 and 1.70 at 4, 8 and 16
 threads.
+
+These ratios favour the readers a little: lasR's time holds the freeing of its
+points, and theirs does not (What is timed). With `free_s` added to the time of
+the readers, the medians are 1.27, 1.29, 1.42 and 1.72 at 1, 4, 8 and 16 threads,
+and QR-1 is met as well.
+
+At 16 threads most of the lead is not in decoding. lasR's main thread alone copies
+the points into one cloud: it used 2.65 s of CPU in a `read` of 2.82 s. The
+readers keep the columns of each batch and never join them. Where neither side
+keeps the points, `stream`, the ratio is 1.25 to 1.30 at every number of threads
+that decides.
 
 **QR-2 is met**: a load of X, Y, Z and the classification is 1.67 to 1.71 times
 as fast as one of every attribute (table `qr2`; the target is 1.5).
@@ -1399,9 +1422,12 @@ So the reader takes 5 to 8 % longer than the decoder of phase 0 with every
 attribute, and 1 to 2 % longer with four columns. The two are not quite alike:
 the reader makes columns for each batch and starts its threads for each run (What
 is timed). Dividing one table by the other, which no round paired, the decoder of
-phase 0 would be 1.37, 1.39, 1.53 and 1.91 times as fast as lasR here: the
-rest of the difference is that of the machines, against lasr-rs at 1 to 8 threads
-and for it at 16, where the i9-14900K had 14 CPUs on 7 cores.
+phase 0 would be 1.37, 1.39, 1.53 and 1.91 times as fast as lasR here. At 1 to 8
+threads a little more than half of what the lead lost is then the reader's. The
+rest is of what else differs between the two measurements, the machine above all,
+and also the C library of the readers, the container of lasR, and baselines above
+one thread that no round paired. At 16 threads the i9-14900K had 14 CPUs on 7
+cores.
 
 **Uncompressed, small batches are faster** (table `batches`), in million points
 per second:
@@ -1416,7 +1442,7 @@ per second:
 
 Batches of 4,096 and of 16,384 points are alike. At one thread batches of a
 million take 1.8 to 1.9 times as long. At 16 threads batches of 65,536 already
-take 1.8 to 2.0 times as long, and batches of a million 3.9 to 4.1 times. That
+take 1.8 to 2.0 times as long, and batches of a million 3.8 to 4.1 times. That
 points to the caches, which was not measured. The streams of this table only fill
 columns. What the stages do with a batch adds to it, so that the engine chooses
 its size with its own measurement (plan, notes of phase 1).
