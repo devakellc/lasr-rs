@@ -5,8 +5,9 @@
 # owner (DM-18, DM-21, DM-24)
 # Golden: yes
 # Shows: 32 points in chunks of 16 and 16: the four outside the header box are
-# dropped (V28)
-# Deviations: V28: 16 and 16 points for 18 and 16, the two beyond the outer
+# dropped (V28). By DM-24 it is 16 and 18, chunks counted from the north-west;
+# this golden file holds the numbers of lasR
+# Deviations: V28: 16 and 16 points for 16 and 18, the two beyond the outer
 # edges being owned [/0/summary/npoints, /0/summary/nsingle,
 # /0/summary/npoints_per_return, /0/summary/npoints_per_class,
 # /0/summary/z_histogram, /0/summary/i_histogram, /0/summary/density,

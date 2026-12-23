@@ -596,6 +596,28 @@ fn remote_inputs_and_ept_are_told_apart_and_refused() {
     assert!(matches!(error, Error::UnknownInput { .. }), "{error}");
 }
 
+/// The encoding of the GPS times of each file, none for one whose point
+/// format has no time, whatever its header says (D137), nor before the file
+/// is opened.
+#[test]
+fn the_encoding_of_gps_times() {
+    use lasr_core::cloud::GpsTimeType::{AdjustedStandard, Week};
+    let untimed = "synthetic/formats/las1.2_pdrf0.las";
+    assert_eq!(edited(untimed, |_| {})[6] & 1, 1);
+    let files = [
+        "synthetic/gps/week.las",
+        "synthetic/gps/adjusted.las",
+        untimed,
+    ];
+    let catalog = build(&files.map(fixture)).unwrap();
+    let given: Vec<_> = catalog.sources().iter().map(|s| s.gps_encoding()).collect();
+    assert_eq!(given, [Some(Week), Some(AdjustedStandard), None]);
+    let vpc = build(&[fixture("synthetic/edges/tiles.vpc")]).unwrap();
+    assert_eq!(vpc.sources()[0].gps_encoding(), None);
+    vpc.fill_all(&sources()).unwrap();
+    assert_eq!(vpc.sources()[0].gps_encoding(), Some(AdjustedStandard));
+}
+
 /// A `.vpc` file longer than any that is read is refused by its length,
 /// before it is read. (The file is sparse, which Windows does not make.)
 #[cfg(unix)]

@@ -5003,6 +5003,72 @@
     ]
    }
   ],
+  "synthetic/gps/adjusted.las.json": [
+   {
+    "source": "synthetic/gps/adjusted.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
+    "point_count": 8,
+    "bounds": [
+     1010,
+     2000,
+     10,
+     1017,
+     2007,
+     10.07
+    ],
+    "scale": [
+     0.01,
+     0.01,
+     0.01
+    ],
+    "offset": [
+     1000,
+     2000,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
+   }
+  ],
+  "synthetic/gps/week.las.json": [
+   {
+    "source": "synthetic/gps/week.las",
+    "kind": "las",
+    "version": "1.2",
+    "point_format": 1,
+    "point_count": 8,
+    "bounds": [
+     1000,
+     2000,
+     10,
+     1007,
+     2007,
+     10.07
+    ],
+    "scale": [
+     0.01,
+     0.01,
+     0.01
+    ],
+    "offset": [
+     1000,
+     2000,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": null,
+     "vertical_epsg": null,
+     "linear_unit": null
+    },
+    "records": []
+   }
+  ],
   "synthetic/pdrf6/dataset.copc.laz.json": [
    {
     "source": "synthetic/pdrf6/dataset.copc.laz",

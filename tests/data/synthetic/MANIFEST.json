@@ -4133,6 +4133,96 @@
       "sha256": "3e5bbe49b3249137a9b75783090445ccd798ed7e5dcd3aad3cbfd17b82704068",
       "size": 6355
     },
+    "gps/adjusted.las": {
+      "bounds": [
+        1010.0,
+        2000.0,
+        10.0,
+        1017.0,
+        2007.0,
+        10.07
+      ],
+      "crs": null,
+      "las_version": "1.2",
+      "made_by": "generator",
+      "offset": [
+        1000.0,
+        2000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 8,
+        "bounds": [
+          1010,
+          2000,
+          10,
+          1017,
+          2007,
+          10.07
+        ],
+        "crs": null
+      },
+      "point_count": 8,
+      "point_format": 1,
+      "purpose": "8 points whose GPS times are adjusted standard GPS time, bit 0 of the global encoding set: seconds since 1980 less 10^9. With the other file of the directory, whose points lie beside these, two sources that one file cannot hold with their times (V97)",
+      "requirements": [
+        "IO-27",
+        "DM-8",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "7f86d5a19b0584643644145fc16bc40efefc2fb9420fdbd32d92bed4550b98c6",
+      "size": 451
+    },
+    "gps/week.las": {
+      "bounds": [
+        1000.0,
+        2000.0,
+        10.0,
+        1007.0,
+        2007.0,
+        10.07
+      ],
+      "crs": null,
+      "las_version": "1.2",
+      "made_by": "generator",
+      "offset": [
+        1000.0,
+        2000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 8,
+        "bounds": [
+          1000,
+          2000,
+          10,
+          1007,
+          2007,
+          10.07
+        ],
+        "crs": null
+      },
+      "point_count": 8,
+      "point_format": 1,
+      "purpose": "8 points whose GPS times are GPS week time, bit 0 of the global encoding unset: seconds of a week. With the other file of the directory, whose points lie beside these, two sources that one file cannot hold with their times (V97)",
+      "requirements": [
+        "IO-27",
+        "DM-8",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "abec98ba0b5aa47968baa4674f0bc8de1b14a9aca5a51d82d5aee4ec3123e87d",
+      "size": 451
+    },
     "las15/pdrf6.las": {
       "bounds": [
         500016.0,

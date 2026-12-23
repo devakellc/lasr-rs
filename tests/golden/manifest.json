@@ -448,6 +448,14 @@
       "size": 6355,
       "sha256": "3e5bbe49b3249137a9b75783090445ccd798ed7e5dcd3aad3cbfd17b82704068"
     },
+    "@TESTDATA@/synthetic/gps/adjusted.las": {
+      "size": 451,
+      "sha256": "7f86d5a19b0584643644145fc16bc40efefc2fb9420fdbd32d92bed4550b98c6"
+    },
+    "@TESTDATA@/synthetic/gps/week.las": {
+      "size": 451,
+      "sha256": "abec98ba0b5aa47968baa4674f0bc8de1b14a9aca5a51d82d5aee4ec3123e87d"
+    },
     "@TESTDATA@/synthetic/las15/pdrf6.las": {
       "size": 91123,
       "sha256": "e54f8f8c97b06a60480ab34dc081e5f734c83cac83c669966511e3357785012e"
@@ -15310,6 +15318,18 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "rasterize_l_shape_query_edge": {
+      "description": "rasterize z_mean at 5 m on a rectangle whose raster ends on a cell line, with a point of the buffer exactly on that line.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "l_shape_query_edge.tif.json",
+        "l_shape_query_edge.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "rasterize_l_shape_window": {
       "description": "rasterize z_mean at 5 m with a window of 15 m on three tiles around an empty corner, by file.",
       "handwritten": false,
@@ -17685,7 +17705,7 @@
           "ids": [
             "V28"
           ],
-          "touches": "16 and 16 points for 18 and 16, the two beyond the outer edges being owned",
+          "touches": "16 and 16 points for 16 and 18, the two beyond the outer edges being owned",
           "fields": [
             "/0/summary/npoints",
             "/0/summary/nsingle",
@@ -17963,6 +17983,52 @@
         "result.json",
         "example_first.laz.json",
         "example_first.laz"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "write_las_gps_adjusted_first": {
+      "description": "write_las of gps/adjusted.las and gps/week.las to one file: the GPS times of the one are of the week, those of the other adjusted standard GPS time.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V97"
+          ],
+          "touches": "lasR writes the file, lasr-rs refuses it before reading, since it keeps gpstime",
+          "fields": [
+            "result.json",
+            "write_las_gps_adjusted_first.las"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "write_las_gps_adjusted_first.las.json",
+        "write_las_gps_adjusted_first.las"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "write_las_gps_week_first": {
+      "description": "write_las of gps/week.las and gps/adjusted.las to one file: the GPS times of the one are of the week, those of the other adjusted standard GPS time.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V97"
+          ],
+          "touches": "lasR writes the file, lasr-rs refuses it before reading, since it keeps gpstime",
+          "fields": [
+            "result.json",
+            "write_las_gps_week_first.las"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "write_las_gps_week_first.las.json",
+        "write_las_gps_week_first.las"
       ],
       "reference_only": [],
       "other_outputs": []

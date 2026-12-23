@@ -133,6 +133,11 @@ CASES = {
         "l_shape_window_queries.tif", L_SHAPE, {"z_mean": []},
         ("rectangles", 15.0, [(1011.0, 2023.0, 1014.0, 2031.0),
                               (1026.0, 2004.0, 1034.0, 2012.0)])),
+    # A rectangle with a point of its buffer on the south line of its raster:
+    # that point is in the cell beyond (DM-29).
+    "rasterize_l_shape_query_edge": (
+        "l_shape_query_edge.tif", L_SHAPE, {"z_mean": []},
+        ("rectangles", 5.0, [(1001.0, 2023.0, 1009.0, 2031.0)])),
     # Circles: one that crosses the box of the file (V16 until lasR v0.23),
     # one whose disc holds that box.
     "rasterize_circle_edge": (
@@ -287,7 +292,8 @@ def read_raster(path: Path):
     return gt, bands
 
 
-def expected_grid(gt, shape, bands: list, pts: dict, circle=None) -> list:
+def expected_grid(gt, shape, bands: list, pts: dict, circle=None,
+                  rects=None) -> list:
     h, w = shape
     x0, r, y1 = gt[0], gt[1], gt[3]
     x, y = pts["x"], pts["y"]
@@ -295,6 +301,14 @@ def expected_grid(gt, shape, bands: list, pts: dict, circle=None) -> list:
     if circle:
         _, xc, yc, radius, buffer = circle
         keep &= (x - xc) ** 2 + (y - yc) ** 2 <= (radius + buffer) ** 2  # DM-23
+    # DM-29: on the outer lines, with queries, only the points of a query.
+    query = np.ones(len(x), bool)
+    if circle:
+        query = (x - xc) ** 2 + (y - yc) ** 2 <= radius ** 2
+    elif rects:
+        query = np.any([(x >= q[0]) & (x <= q[2]) & (y >= q[1]) & (y <= q[3])
+                        for q in rects], axis=0)
+    keep &= query | ((snap((x - x0) / r) < w) & (snap((y1 - y) / r) < h))
     col = np.minimum(snap((x[keep] - x0) / r), w - 1)  # east outer edge
     row = np.minimum(snap((y1 - y[keep]) / r), h - 1)  # south outer edge
     sub = {k: v[keep] for k, v in pts.items()}
@@ -411,7 +425,9 @@ def case_cells(case_id: str, spec, runs: Path, scratch: Path) -> list:
                       min(q[2], box[2]), min(q[3], box[3])) for q in rule[2]]
             written = written_by_boxes(gt, shape, rects)
             mine = [np.where(written, m, np.float32(-9999)) for m in
-                    expected_window(gt, shape, list(bands), pts, rule[1])]
+                    (expected_window(gt, shape, list(bands), pts, rule[1])
+                     if rule[1] > gt[1] else
+                     expected_grid(gt, shape, list(bands), pts, rects=rects))]
         elif kind == "window":
             mine = expected_window(gt, shape, list(bands), pts, rule[1])
         else:

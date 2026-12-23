@@ -157,7 +157,11 @@ a default that a later step must confirm with evidence; the step is named.
 | D130 | A panic in the I/O scheduler's own bookkeeping | It cancels the run, with the cause: every read that waits or comes later ends with an internal error that carries the panic's message, and nothing hangs (EN-43, 5.2). The owner was told that a request that panics is already handled; that if the bookkeeping itself panicked, the worker would die while still counted as idle, a read of metadata would hang for ever, and another read would be told wrongly that the run was cancelled; that no such panic is known today, but the rule for the limit of requests is about to be replaced (P1-5c) and that code runs there; and that the specification did not say what should happen. The other options were to catch the panic and go on with bookkeeping that may be half updated, and to leave it | User, 2026-12-22 |
 | D135 | The metadata kept for a run | At most 256 MiB, a setting (IO-11). Beyond it what was used longest ago is dropped, and fetched again if it is needed, so that a run never fails for it; a reader gives its raw bytes back once it has parsed them, as the catalog does (`forget_metadata`); an object of more than a quarter of the limit is used and not kept. Built with P2a-4, which owns what a run keeps in memory. The owner was told that nothing limits it today, that a server with many large index pages could fill the memory, and that the limit covers only what is kept: bytes arriving at the same moment can still reach about 2 GiB with a hostile server. The other options were no limit for now, and an error when the limit is passed. Answers OQ-93 with option (a) and two refinements of the reviewer | User, 2026-12-22 |
 | D136 | The coordinates that decide which chunk owns a point | Those the source gives, before they are converted to the scale of the chunk (DM-14, DM-16, DM-20 to DM-23), and the same for the cell of a raster (DM-29). Two chunks may have different first sources and so different scales; tested once converted, a point near their edge could have two owners or none | User, 2026-12-22, when the owner asked for an outside critique of the specification to be checked and applied, with what was found |
+| D137 | GPS times of two encodings in one written file | A file that keeps `gpstime` holds times of one encoding, GPS week time or adjusted standard GPS time: when its sources have both, it is refused before a point is read, with an error that names two of the files, one of each (IO-27). The critique of an outside reviewer had shown the mix. The owner was told that LAS files store GPS time as seconds within a week or as seconds since a fixed date, marked by one bit for the whole file; that lasR writes the mix without a word (V97), so that this is stricter; that the way out is one output file per source, or removing the GPS time attribute first; and that a folder with a single odd tile cannot be merged until the user decides what to do with it. The other options were a warning with the file written as in lasR, and a warning with the GPS time dropped | User, 2026-12-22 |
 | D138 | The buffer of a raster with a window | `h + res` (FX-15): `h`, half of what the window exceeds the cell by, counted from the cells a chunk writes and not from its core region. For a window not larger than a cell it is `res`, as before. D142 adds `h` to it for merged rasters | User, 2026-12-22, when the owner asked for an outside critique of the specification to be checked and applied, with what was found |
+| D139 | Sources whose GPS times are all 0 | They count as their header says, so that such a file beside sources of the other encoding is refused as any other is (D137, IO-27). The owner was told that many files have a field for the time that holds only zeros, that such a file is refused beside tiles of the other kind because only reading all its points would show it, and that the user removes the attribute or writes one file per source. The other options were to refuse only when a real time turns up, possibly after hours, and to read those files once in advance. Answers OQ-96 with option (a) | User, 2026-12-23 |
+| D140 | Sources whose header gives the wrong GPS time encoding | The header decides, and `write_las` gets an option, built in P2a-7, that states which encoding the times are of, for users who know that their headers are wrong (IO-27). The owner was told that `pdal translate` marks files as week time by default although the times are the other kind, that the error says how many files are of each kind, and that LAStools can correct a header. The other options were no option, and a warning in place of the refusal. Answers OQ-97 with options (a) and (b) | User, 2026-12-23 |
+| D141 | Written attributes that PDAL takes for its own | When a file is written with an extra-bytes attribute that PDAL takes for one of its own dimensions, such as `z` or `class`, one warning per run names the attribute and says that PDAL will show its values as heights or classes (IO-23). The attribute keeps its name (D120, D127). The owner was told that lasR and lasr-rs read such files rightly, that the source has the same problem, and that the summary of `pdal info` still shows the right range. The other options were to say nothing, and to write the attribute under another name. Built with the stage `write_las` in P2a-7 | User, 2026-12-23 |
 | D142 | The cells that only a window reaches | With a window larger than the cell, a chunk also writes the cells within `h` of its core box, with a buffer of `2h + res` (DM-30, FX-15), so that the raster does not depend on how the run is cut. The owner was told that such cells hold no point and only the window reaches them; that lasR leaves them empty in a chunked run, about 435 of 52,112 cells on the `bcts` tiles at 2 m with a window of 6 m; that in the author's model of 700 layouts the raster was then always that of a run in one piece, which the reviewer was checking, having preferred lasR's way before the model existed; that nothing changes when the window equals the cell; that it costs 3.6 % extra points in place of 2.4 %, and up to 15.0 % in place of 8.9 % for a window of 25 m on cells of 5 m; and that it is one more difference from lasR (V162). Queries keep to the cells of their own region. Answers OQ-95 with option (b) | User, 2026-12-22 |
 | D143 | The cells at the rim of a circle query | As lasR: the disc grown by the need is read, and a cell at the rim can miss points (FX-15, DM-32). The owner was told that whole cells would read 5 to 24 % more area. Answers OQ-94 with option (a) | User, 2026-12-22 |
 | D144 | Points outside the declared box of their file, in rasters of metrics that do not stream | They may be missing from the raster, and the report counts them (DM-24). The other options were an error, and reading every file once beforehand to correct its box. Answers OQ-98 with option (a) | User, 2026-12-22 |
@@ -305,10 +309,11 @@ A point cloud holds the points of one chunk as one column per attribute.
 - **DM-7.** All columns have the same length. `X`, `Y`, `Z` are always present.
 - **DM-8.** A point cloud carries, beside its columns: the coordinate scale
   and offset (4.3), the CRS metadata (4.7), a `buffered` bit per point, and
-  the header fields needed to write the points back (GPS time type, whether
-  the return numbers are synthetic, creation date, project identifier (GUID)
-  and file source ID, which D16 writes back for a by-file chunk, and the
-  records that are passed through, IO-23).
+  the header fields needed to write the points back (GPS time type and whether
+  its points have GPS times, whether the return numbers are synthetic,
+  creation date, project identifier (GUID) and file source ID, which D16
+  writes back for a by-file chunk, and the records that are passed through,
+  IO-23).
 - **DM-9.** The schema of a chunk is the schema of its first source: its own
   source for a by-file chunk, else the first in catalog order. A source that
   lacks an attribute of that schema yields 0 for it. An attribute that only
@@ -548,7 +553,10 @@ ymax' = round((ymax − r/2) / r) × r + r
   from it (lasR's `<`) and `floor(q)` otherwise. A point on a vertical cell
   line therefore falls in the cell east of it and a point on a horizontal line
   in the cell south of it. A point on the east or south outer edge of the
-  raster falls in the last column or row. For a merged raster the edges are
+  raster falls in the last column or row. With queries this holds only for a
+  point that lies in the chunk's query (DM-22), the whole one when it was
+  split. A buffer point on that line belongs to the cell beyond the raster, as
+  in lasR (`rasterize_l_shape_query_edge`). For a merged raster the edges are
   those of the whole grid, never those of a chunk (V21). `x` and `y` are the
   coordinates of the source (DM-16, D136), so every chunk that reads a point
   puts it in the same cell. DM-30 says which chunk writes that cell. With
@@ -588,7 +596,9 @@ ymax' = round((ymax − r/2) / r) × r + r
   that the raster does not tell whether the engine split it
   (`rasterize_l_shape_window_queries`). Nor does it apply with
   `independent_files`, where a chunk reads no neighbour and would put a partial
-  value over the one of the file that holds the points.
+  value over the one of the file that holds the points. The cells of its closed
+  box it does write, since many are written by no other chunk, and DM-32 ranks
+  them.
 - **DM-31.** For a circular query whose chunk buffer is at least one cell, the
   written cells are masked as lasR masks a whole circle (`Raster::write`):
   with `nc` and `nr` the columns and rows of the window the whole circle would
@@ -614,6 +624,9 @@ ymax' = round((ymax − r/2) / r) × r + r
     of every cell a chunk writes. The chunks then agree on the points of a cell
     (DM-29) and, but for the conversions named below, on its value. A value
     wins over no-data, and between two values the chunk with the lower index
+    wins. With `independent_files` the chunks do not agree: a value from a
+    chunk's aligned core region wins over one from the cells of its closed box
+    (DM-30), which can hold a few points of its edge only; then the lower index
     wins.
 
   The result does not depend on the order of execution (V8). For chunks made by
@@ -625,8 +638,9 @@ ymax' = round((ymax − r/2) / r) × r + r
     (DM-9), and the points that a condition near such a step passes or not
     (DM-16). It holds for every metric, `z_min` and `z_max` among them;
   - what works by chunk: `head n` keeps points of each (FX-16), a chunk of a
-    `noprocess` source writes nothing (DM-17), and with `independent_files`
-    cells near an edge miss the points of the neighbour (EN-15).
+    `noprocess` source writes nothing (DM-17), and with `independent_files`,
+    for metrics that do not stream, cells near an edge miss the points of the
+    neighbour (EN-15), and the cells of D142 stay empty.
 
   Points outside the declared box are the matter of DM-24. Chunks of queries
   are not parts of one: where rectangles touch or overlap, a point that two of
@@ -652,8 +666,8 @@ ymax' = round((ymax − r/2) / r) × r + r
   differ at resolutions that are not exact in `f64`, such as 0.1 to 0.3: each
   file has its own origin, FX-15 has no `snap`, and a side of a window on a cell
   line is computed to lie on one side of it in one file and on the other in the
-  next. In the model of the review 57 of 399 runs had such a cell, and none
-  when the resolution was a power of 2.
+  next. In the model of the review, cells that two files share differed in 43
+  of 395 runs, and never at a resolution of 0.5, 1, 2, 4 or 5.
 
 ### 4.6 Vectors
 
@@ -1414,7 +1428,10 @@ proxy; and URLs with their query string at the trace level of its logs
   second (lasR writes one that holds 0): the plan gives a warning that says so
   (P2a-7). A name that is empty or holds a NUL, which ends it, is an error at
   plan time too. More than the 341 descriptors that one record holds go into
-  several, one after the other (V91).
+  several, one after the other (V91). An attribute that PDAL takes for one of
+  its own dimensions, such as `z` or `class`, keeps its name, and one warning
+  per run names it and says that PDAL will show its values in the place of
+  the dimension's (D141).
 - **IO-24.** The header reader tolerates the defects below; each produces a
   warning that names the file:
   - the legacy and the 64-bit point counts disagree: the count that matches
@@ -1606,16 +1623,17 @@ proxy; and URLs with their query string at the trace level of its logs
   file, never in an older version (D18; lasR sets it in LAS 1.2 files too,
   V51), and in every file of formats 6 to 8, with or without a CRS, since
   these hold a CRS in no other form (D65, V95). Bit 0, the GPS time type, is
-  that of the first source in every version, 1.0 and 1.1 included (D67); bit
-  3, synthetic return numbers, is kept in LAS 1.2 to 1.4 when all points come
-  from one source (D68, V96), as the source has it, whatever a stage did to
-  the return numbers: a stage that edits them does not set it, as in lasR, and
-  once `ReturnNumber` is removed it means nothing; the others are 0. lasR
-  writes a WKT record whenever it has a WKT: the source's, or the WKT 2 that
-  GDAL makes from an EPSG code (GeoTIFF keys, `set_crs` by code, EPT `srs`);
-  it writes none for user-defined keys or no CRS (V25, V30). It never writes
-  GeoTIFF keys of its own, and copies the source's whatever the format, also
-  after `set_crs` (V31, V37, V52).
+  that of the sources that have GPS times (IO-27), in every version, 1.0 and
+  1.1 included (D67), and of the first source when none has; bit 3, synthetic
+  return numbers, is kept in LAS 1.2 to 1.4 when all points come from one
+  source (D68, V96), as the source has it, whatever a stage did to the return
+  numbers: a stage that edits them does not set it, as in lasR, and once
+  `ReturnNumber` is removed it means nothing; the others are 0. lasR writes a
+  WKT record whenever it has a WKT: the source's, or the WKT 2 that GDAL makes
+  from an EPSG code (GeoTIFF keys, `set_crs` by code, EPT `srs`); it writes
+  none for user-defined keys or no CRS (V25, V30). It never writes GeoTIFF
+  keys of its own, and copies the source's whatever the format, also after
+  `set_crs` (V31, V37, V52).
 - **IO-27.** Bounds and point counts in a written header are computed from
   the points written. A merged file takes its scale, offset and schema from
   chunk 0, the first chunk of the plan, whatever the chunk that writes
@@ -1623,6 +1641,25 @@ proxy; and URLs with their query string at the trace level of its logs
   they store differently is converted to the field of the file with the
   rounding of IO-25 (DM-9), and attributes that chunk 0 lacks are dropped
   with a warning.
+
+  The GPS times of a file are of one encoding, which bit 0 of its global
+  encoding names: GPS week time or adjusted standard GPS time. When a file
+  keeps `gpstime` and the sources whose points it receives have both, it is
+  refused before a point is read, with an error that says how many sources
+  have each, names the first of each, and says what to do: leave out those of
+  one kind, write one file per source, remove `gpstime`, or correct a header
+  that is wrong (`las2las -set_global_encoding_gps_bit 1` sets the bit;
+  `-adjusted_to_week`, and `-week_to_adjusted <week>` with the number of the
+  week, convert the times too, the first only when the header says adjusted,
+  so that a wrong header is corrected before) (D137;
+  lasR writes the mix, V97). The encoding of a source is what its header says,
+  also when its times are all 0 (D139). For headers that are wrong, an option
+  of `write_las` states the encoding of the times instead (D140, P2a-7). A
+  source whose point format has no GPS time has none, whatever its bit says:
+  its times read as 0 (DM-9), and the bit is that of the sources that have
+  times. Times are not converted: the week that would make a week time
+  absolute is in no header, and could come as an option; the other way the
+  week would be lost.
 
 ### 5.5 LAZ
 
@@ -3383,6 +3420,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V94 | More points than the 32-bit count of a version below LAS 1.4 holds are written, with a warning ("too many points in LAS 1.2 file. limit is 4294967295"), under a count of 4,294,967,295, and the run succeeds (run in the reference image: 4,294,967,296 points of format 0, read from a LAS 1.4 file and written without `version`; no corpus case) | An error when the point is written, which asks for `version` 4 (IO-25); the plan is to pick LAS 1.4 when the catalog shows that the count can pass the limit (D61) | No file whose header miscounts its points |
 | V95 | Bit 4 of the global encoding is 0 in a file of formats 6 to 8 without a CRS (`formats_write_las`, `formats_write_laz`, `remove_rgb`, `add_rgb_existing`, `extrabytes_all_types_write`); PDAL 2.9 warns, "Global encoding WKT flag not set for point format 6 - 10" | 1 in every file of these formats (IO-26, D65) | As the LAS specification says |
 | V96 | Bit 3 of the global encoding of a source, synthetic return numbers, is dropped (run in the reference image on a copy of `version_1.4.las` of `tests/golden/written` with the bit set; no corpus case) | Kept in a file whose points all come from that source (IO-26, D68) | The source said it of these points |
+| V97 | Sources of GPS week time and of adjusted standard GPS time are written into one file without a word, every time as it is, under the bit of the first source (`write_las_gps_week_first`, `write_las_gps_adjusted_first`). PDAL 2.9 (`pdal merge`, and `filters.merge` with `forward=all`) writes the mix too, with the bit 0 in both orders. `las2las -merged` warns: with the week time first it reduces the adjusted times to seconds of a week, with the other first it writes the week times unchanged under the bit of the adjusted. `lasinfo` warns "range violates GPS week time" of the files whose bit is 0 (run in the reference image) | Refused before reading, unless the file does not keep `gpstime` (IO-27, D137) | No reader can tell the times of the two apart |
 | V100 | A feature of a VPC whose `pc:count` is 0 stays in the catalog: its box counts in the box of the catalog, and its points are read when the file has some (run in the reference image on `edges/tiles.vpc` with the count of one tile, then of both, set to 0: 234 points each time, as without the change) | Its file is opened when the catalog is built: left out with a warning when the header counts 0 too, else read with the count and the box of the header, with a warning (IO-44, D72) | An empty tile, whose box may be all zeros, does not stretch the catalog, and no point is lost to a stale count |
 | V101 | A VPC is refused when its `stac_version` is not `1.0.0`, when `pc:count` is absent or when `pc:count`, `proj:wkt2` or `proj:epsg` is `null` ("type must be number, but is null"); a `pc:count` of -1 is read as 2^64 - 1; the file of a feature is its first asset by name, an overview named `a_overview` before `data`, which it then opens (run in the reference image on variants of `edges/tiles.vpc`) | STAC 1.x is read, `null` is an absent value, a missing `pc:count` is read from the header of the file, a negative one is an error, and the asset is the one named `data` or with that role (IO-46, IO-47) | STAC writes `null` for a CRS without code, and names the data asset |
 | V102 | A `proj:wkt2` of whitespace is the CRS, without code, also beside a `proj:epsg`; without `proj:bbox` the CRS of a feature is that of its file, whatever the VPC declares; `proj:code` is not read; a `proj:epsg` that says otherwise than the WKT, a WKT that cannot be read, and a file whose CRS or count is not that of the VPC are passed over silently (run in the reference image) | A blank `proj:wkt2` gives way to the codes, `proj:code` among them; the CRS a VPC declares stands; warnings say when forms, or the VPC and the file, disagree (IO-46, IO-47, DM-35, D70) | A blank text declares nothing (D30); a source of a VPC has the CRS the VPC declares, and a wrong one is not silent |
@@ -3505,6 +3543,8 @@ they stay cheap:
 | OQ-93 | A bound of the metadata kept for the run (IO-11). It is kept without limit, and what is kept is what servers list and callers open: the pages of an EPT or a COPC hierarchy, as many as the hierarchy names, of 32 MiB each at most (D109; measured in the review: 32 pages of 16 MiB leave 546 MiB), and the first 64 KiB of each remote file of a catalog, 625 MiB for 10,000 files. Metadata on its way is not bounded either, since IO-14 never holds it back: as much as the limit of IO-6 times the maximum of the files asked for (measured in the review: 64 objects without end, of 16 MiB at most, held 1,050 MiB with `max_held_bytes` at 32 MiB). The options below bound what is kept, not what arrives. The 280 pages of the dataset of the remote benchmark hold 1.2 MB. Options: (a) at most 256 MiB, a setting, as for the read units of IO-12: beyond it, what was used longest ago is dropped, and fetched again if it is asked for again, so that no run fails and a run of many files costs requests; a page that a reader has parsed is not asked for again; (b) the same number, beyond which a run fails; (c) no bound, the memory being accounted for by P2a-4. Recommendation: (a) Answered on 2026-12-22 (D135): (a), with two refinements of the reviewer: a reader gives its raw bytes back once it has parsed them, and an object of more than a quarter of the limit is not kept | Answered |
 | OQ-94 | The cells at the rim of a circle. A circle chunk reads the disc grown by the buffer, but it writes square cells, and the corners of those at its rim reach beyond that disc: with random centres, 23 of 740 cells for a radius of 15 m and cells of 1 m, and 86 of 1,304 for 100 m, cells of 5 m and a window of 25 m. Such a cell can miss points, and in a merged raster of circles that overlap, the lower circle's value is kept (DM-32) although another circle may have the whole cell. Options: (a) as lasR: the disc grown by the need of FX-15; (b) a larger buffer for circles, so that every written cell is whole: more points read, and the rims of all circles then differ from lasR's. With whole cells the area read grows by 5 to 24 %. The implementer recommends (a), which is what is written: a rim cell is cut by the shape of the query anyway. The reviewer of D136 takes (a) too. Answered on 2026-12-22 (D143): (a) | Answered |
 | OQ-95 | The cells that only a window reaches. With a window larger than `res`, a point counts in cells up to `h` from it (FX-15), and at the edge of the catalog, in gaps between tight file boxes and in an empty corner some of these belong to no chunk's core region: 435 of 52,112 cells at 2 m and 160 of 8,676 at 5 m on the `bcts` tiles by file with a window of 3 `res`, 925 and 294 with one of 5 `res`. Options: (a) as lasR: a chunked run leaves them empty and a run in one chunk fills them, which was written first; the raster then depends on how the run was cut; (b) a chunk made by file, by grid or by a split also writes the cells that the window of a point in its closed core box can reach. Every chunk that writes a cell must then have read all its points, which needs a buffer of `2h + res` instead of `h + res`; the rule of DM-32 stays as it is, and nothing changes for a window not larger than `res`, nor for queries. Modelled on two axes, 700 random catalogs with tight boxes, L-shapes, gaps, diagonals and negative coordinates, by file, by grid and split: (b) with `2h + res` gave the raster of one chunk in all, a buffer a tenth of a cell shorter or `h + res` did not. It costs points read in the buffers: on the `bcts` tiles by file, at 2 m, 3.6 % more points than the files hold instead of 2.4 % for 3 `res` and 5.9 instead of 3.6 % for 5 `res`; at 5 m, 8.9 instead of 5.9 % and 15.0 instead of 8.9 %. The review could not break (b) in 1,599 more catalogs, and found that the pieces of a split rectangle must write only the cells of the whole one. The implementer recommended (b), and the reviewer chose it too, after the model. Answered on 2026-12-22 (D142): (b) | Answered |
+| OQ-96 | A source whose GPS times are all 0, beside sources of the other encoding (D137). Many files of point format 1 hold no time but 0. (a) It counts, as its header says: nothing but reading all its points shows that they are 0, the refusal has to come before that, and 0 is a time in both encodings (midnight of a Sunday; 14 September 2011). The user removes `gpstime` or writes one file per source. (b) A file is refused only when a chunk with a time other than 0 is met, late, after hours of work. (c) The catalog reads such sources first. P1-4b built (a) and recommends it . Answered on 2026-12-23 (D139): (a) | Answered |
+| OQ-97 | A source whose header gives the wrong encoding: bit 0 unset over adjusted times, which `lasinfo` warns of. This is common: `pdal translate` of a file of adjusted times writes the bit 0 by default and leaves the times as they are, and keeps the bit only with `global_encoding=1` or `forward=all` (run in the reference image on `gps/adjusted.las`), so that tiles that went through PDAL often have the wrong bit. Merged with a source whose header is right, D137 refuses a file whose times would all be adjusted. (a) The header decides, as built: the times are known only once they are read, and week times cannot be told from adjusted ones when they are small. The error says how many sources have each and that a header may be wrong; `las2las -set_global_encoding_gps_bit 1` corrects one. (b) Besides, an option of `write_las` that says which encoding the times have. (c) A warning in place of the refusal. The author and the reviewer recommend (a) now and (b) in P2a-7 . Answered on 2026-12-23 (D140): (a) now, with (b) in P2a-7 | Answered |
 | OQ-98 | Points outside the declared box of their file (a stale header, DM-24) in a merged raster of metrics that do not stream. The metrics that stream take every core point inside the raster, whose grid comes from the declared boxes (DM-27); a point beyond it is in none, but where its window reaches the grid (FX-15). For the others a chunk writes the cells of its core region (DM-30), found from declared boxes before any point is read, and such a point can lie in a cell that no chunk writes. Options: (a) it may be missing from the raster, and the report counts the points outside their boxes, which is what is written; (b) such a point is an error when a metric does not stream: no silent difference, but a run fails on a header that is a little wrong; (c) the boxes are corrected from the data before planning: right, but every file is read twice. The implementer recommends (a), and the reviewer of D136 takes it too: lasR drops these points everywhere (V28), and the report says so. Answered on 2026-12-22 (D144): (a) | Answered |
 
 ## 15. References
@@ -4655,6 +4695,22 @@ sends without end. The changes:
   can reach from the start, and measured what the reservation costs large
   tiles.
 
+The critique of an outside reviewer of draft 5 (2026-12-22) found that a
+merged file could hold GPS times of two encodings under one bit. The changes
+of P1-4b:
+
+- IO-27 refuses such a file (D137), and V97 records what lasR, `las2las` and
+  PDAL do with two such files, `gps/week.las` and `gps/adjusted.las`.
+- DM-8 says whether the points of a source have GPS times, without which the
+  type says nothing.
+- OQ-96 and OQ-97 ask about sources whose times are all 0 or whose header is
+  wrong.
+
+The owner answered on 2026-12-23: OQ-96 with (a) (D139), OQ-97 with (a) now
+and (b) in P2a-7 (D140), and that a written attribute that PDAL takes for a
+dimension of its own gets a warning (D141, IO-23). Which names those are was
+run in the reference image and stands in the plan's notes for P2a-7.
+
 An outside critique of draft 5 (2026-12-22), which the owner asked to have
 checked and applied, changed before any of it was built (D136, D138):
 
@@ -4720,3 +4776,16 @@ The owner's answers (D142 to D144) and the second pass of the review
   has an option for it.
 - Five cases more, and a pair of files with points outside a header box
   (`edges/strays`).
+
+The last pass of the review of D136 to D144 (2026-12-23) corrected the text:
+
+- DM-29 put a point of the buffer that lies on the outer line of the raster of a
+  query into its last row, which lasR does not. The rule for the outer edges now
+  holds for the points of the query only. Limited to core points instead, a
+  split rectangle would differ from the whole one in 122 of 5,221 random runs.
+  `rasterize_l_shape_query_edge` records lasR's cell, 36.5 and not 48.4.
+- With `independent_files`, the few edge points that a chunk puts into a cell of
+  its closed box replaced a fuller value of the neighbour in 97 of 3,000 random
+  catalogs, and in 1,415 such a cell was written by no other chunk. DM-32 ranks
+  the cells instead of leaving them out.
+- The chunks of `summarise_strays_chunks` hold 16 and 18 points, in this order.

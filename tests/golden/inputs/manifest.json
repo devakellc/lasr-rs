@@ -78,6 +78,8 @@
     "synthetic/formats/las1.4_pdrf7.las.json",
     "synthetic/formats/las1.4_pdrf8.las.json",
     "synthetic/formats/las1.4_pdrf9.las.json",
+    "synthetic/gps/adjusted.las.json",
+    "synthetic/gps/week.las.json",
     "synthetic/pdrf6/dataset.las.json"
   ]
 }
