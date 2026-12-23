@@ -8,8 +8,8 @@
 //! moves at the end of an interval in which requests waited for a place, and
 //! of no other:
 //!
-//! - it is **raised** by half on a proof that the last raise did no harm: a
-//!   request started since then was answered in full, or its body has flowed
+//! - it is **raised** by half on a proof that the last raise that let
+//!   requests start did no harm: a request started since then was answered in full, or its body has flowed
 //!   for an interval; its headers came within half their timeout; and its
 //!   body received a little more than its share ([`PROOF`]). Not while many
 //!   requests fail, nor while a quarter of those the limit allows are bodies
@@ -125,8 +125,8 @@ pub(crate) struct Limit {
     recent_failed: u64,
     /// From when the limit is held.
     held_from: Option<Instant>,
-    /// When the limit was last raised, and from what, until that raise is
-    /// taken back.
+    /// When a raise last let requests start; and from what the limit was
+    /// last raised, until that raise is taken back.
     raised: Option<Instant>,
     raised_from: Option<usize>,
 }
@@ -192,7 +192,11 @@ impl Limit {
         };
         self.value = fed.clamp(1, highest);
         if self.value > before {
-            self.raised = Some(end);
+            // A raise that lets no request start, as many being in flight,
+            // asks for no new proof: nothing started that could give one.
+            if self.in_flight.len() < self.value {
+                self.raised = Some(end);
+            }
             self.raised_from = Some(before);
         } else if failing
             && !held
@@ -527,6 +531,30 @@ mod tests {
         let mut new = old.clone();
         new.push(attempt(start, 16, 1000, Some(1100), 1 << 20));
         assert_eq!(close(&mut limit, start, 10_000, &new), 18);
+    }
+
+    /// After a link stopped, the limit is 1 with 16 bodies in flight. When they
+    /// flow again one proof raises it step by step until requests start; the
+    /// raise after that needs one of those.
+    #[test]
+    fn a_raise_that_starts_nothing_asks_for_no_new_proof() {
+        let start = Instant::now();
+        let mut limit = limit_from(16, start);
+        let bodies = |bytes: u64| -> Vec<_> {
+            (0..16)
+                .map(|id| attempt(start, id, 0, Some(0), bytes))
+                .collect()
+        };
+        let mut seen = Vec::new();
+        for second in 1..=14 {
+            // Nothing arrives for 6 s, then a MiB a second.
+            let bytes = (second.max(6) - 6) << 20;
+            seen.push(close(&mut limit, start, second * 1000, &bodies(bytes)));
+        }
+        assert_eq!(seen, [1, 1, 1, 1, 1, 1, 2, 3, 5, 8, 12, 18, 18, 18]);
+        let mut new = bodies(9 << 20);
+        new.push(attempt(start, 16, 12_000, Some(12_100), 1 << 20));
+        assert_eq!(close(&mut limit, start, 15_000, &new), 27);
     }
 
     /// What a proof is: a request that ended with its bytes, or whose body has

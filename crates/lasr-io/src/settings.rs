@@ -105,7 +105,7 @@ impl HttpSettings {
 /// a place under it, and looks at the attempts in flight. The measure is a
 /// share, `rate_margin_percent` of [`HttpSettings::min_body_rate`]. The limit
 /// is raised to `growth_percent` of itself, rounded up, when a request started
-/// since the last raise was answered within half of
+/// since the last raise that let requests start was answered within half of
 /// [`HttpSettings::headers_timeout`] and received more than its share; it is
 /// taken down to what the requests in flight receive in shares, when that is
 /// less. Failures that are more than `failure_percent` of the requests that

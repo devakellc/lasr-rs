@@ -289,12 +289,12 @@ fn the_limit_grows_by_half_on_each_proof() {
 /// 5 s (IO-6): at 2 s the limit grows to 18 and the answer 503 to one of the
 /// new requests halves it to 9; the ends at 3 to 6 s leave it at 9, though the
 /// bodies prove that they are fed; the end at 7 s, 5 s after the halving,
-/// raises it to 14, and that at 8 s does not: the 17 requests in flight all
-/// started before that raise. As they end, the retry starts before the
-/// requests that came after it. The read completes, and the counters are
-/// exact: the requests the server saw, one retry, one throttling answer, and
-/// the time waiting, which is when each request reached the server, the
-/// retry's wait counted from the failure.
+/// raises it to 14, which lets no request start, as 17 are in flight, so that
+/// the end at 8 s raises it again, to 21 (D148). As they end, the
+/// retry starts before the requests that came after it. The read completes,
+/// and the counters are exact: the requests the server saw, one retry, one
+/// throttling answer, and the time waiting, which is when each request reached
+/// the server, the retry's wait counted from the failure.
 #[test]
 fn throttling_halves_the_limit_and_holds_it_for_five_seconds() {
     let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
@@ -317,12 +317,12 @@ fn throttling_halves_the_limit_and_holds_it_for_five_seconds() {
         }
         each *= 1.2;
     }
-    assert_eq!(limits, [12, 9, 9, 9, 9, 9, 14, 14]);
-    assert_eq!((rig.server.seen().len(), rig.server.waiting()), (18, 17));
-    // All 17 end, and 14 start at once.
+    assert_eq!(limits, [12, 9, 9, 9, 9, 9, 14, 21]);
+    assert_eq!((rig.server.seen().len(), rig.server.waiting()), (22, 21));
+    // All 21 end, and the 19 that are left start at once.
     rig.grant(1 << 40, None);
     let seen = rig.server.seen();
-    assert_eq!(seen.len(), 32);
+    assert_eq!(seen.len(), 41);
     assert!(seen[18..].iter().any(|seen| seen.path() == "/o/14"));
     rig.complete();
     for (i, read) in within(&reads).into_iter().enumerate() {
