@@ -425,13 +425,22 @@ impl HttpClient {
             )
         };
         // S3 frames the body of a refusal with chunks, so it is read to its
-        // end, not only when a length announces it.
+        // end, not only when a length announces it, or to the limit. The body
+        // says what the refusal is about: one that is lost on the way fails
+        // the request as any lost body does, and is asked for again.
         let refuse = |body| {
             let limit = MAX_REFUSAL as u64;
+            let body = read(body, limit, 0).map_err(|(failure, cause)| {
+                let status = status_text(status);
+                (
+                    failure,
+                    format!("{cause}, in the body of the answer {status}"),
+                )
+            })?;
             Ok(Outcome::Refused(Refused {
                 status,
                 bucket_region: head.bucket_region.clone(),
-                body: read(body, limit, 0).unwrap_or_default(),
+                body,
             }))
         };
         let final_failure = |cause: &str| (Failure::Final, cause.to_string());

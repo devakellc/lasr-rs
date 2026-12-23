@@ -694,6 +694,41 @@ mod tests {
         }
     }
 
+    /// An error of how the run is set up is of no unit (IO-17, D145).
+    #[test]
+    fn what_no_unit_is_at_fault_for_concerns_the_run() {
+        let text = || "x".to_string();
+        for error in [
+            Error::S3Setup {
+                place: text(),
+                reason: text(),
+                transient: true,
+            },
+            Error::S3Unsupported {
+                setup: text(),
+                instead: "x",
+            },
+            Error::NoNetwork { location: text() },
+            Error::Bundle {
+                variable: "SSL_CERT_FILE",
+                path: "x".into(),
+                reason: text(),
+            },
+            Error::Proxy {
+                variable: "HTTPS_PROXY",
+                reason: "x",
+            },
+        ] {
+            assert!(error.concerns_run() && !error.ended_run(), "{error:?}");
+        }
+        let missing = Error::File {
+            path: "x".into(),
+            range: None,
+            error: io::ErrorKind::NotFound.into(),
+        };
+        assert!(!missing.concerns_run());
+    }
+
     #[test]
     fn messages_name_the_location_and_the_range() {
         let file = Error::File {

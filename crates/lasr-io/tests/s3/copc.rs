@@ -68,6 +68,11 @@ fn a_refusal_of_the_run_leaves_no_page_out() {
         (code(403, "AllAccessDisabled"), "(AllAccessDisabled)"),
         (code(404, "NoSuchBucket"), "no bucket of this name"),
         (code(301, "PermanentRedirect"), "a redirect"),
+        (
+            code(403, "SecurityTokenExpired"),
+            "(SecurityTokenExpired, a code that",
+        ),
+        (code(403, "QZXJ"), "(for a reason that"),
         (code(401, "QZXJ"), "401 Unauthorized"),
         (code(400, "QZXJ"), "400 Bad Request"),
     ] {
@@ -102,7 +107,7 @@ fn a_refusal_of_the_run_leaves_no_page_out() {
 fn a_refusal_of_the_object_leaves_its_pages_out() {
     for (fault, attempts) in [
         (code(403, "AccessDenied"), 1),
-        (code(403, "QZXJ"), 1),
+        (Fault::Status(403), 1),
         (code(403, "InvalidObjectState"), 1),
         (code(404, "NoSuchKey"), 1),
         (code(404, "QZXJ"), 1),
@@ -114,6 +119,47 @@ fn a_refusal_of_the_object_leaves_its_pages_out() {
         assert_eq!(query(&file).unwrap(), (NODES_OF_THE_ROOT_PAGE, 2));
         let (missing, _) = file.missing();
         assert!(missing.iter().all(|page| !page.error.concerns_run()));
+    }
+}
+
+/// A refusal whose body is lost on the way says nothing yet: it is asked for
+/// again, and nothing is missing. What the second answer says then holds, also
+/// that the credentials have expired, which are renewed.
+#[test]
+fn a_refusal_that_is_cut_is_asked_for_again() {
+    for (status, name) in [
+        (403, "InvalidAccessKeyId"),
+        (403, "RequestTimeTooSkewed"),
+        (404, "NoSuchBucket"),
+        (400, "ExpiredToken"),
+    ] {
+        let body = format!("<Error><Code>{name}</Code><Message>m</Message></Error>");
+        for sent in [0, 20, body.len() - 1] {
+            let server = serve();
+            let fakes = Fakes::new();
+            let given = AtomicUsize::new(0);
+            fakes.answer(move |_| {
+                let id = format!("ID{}", given.fetch_add(1, Ordering::SeqCst));
+                ok(json(&id, Some(3600)))
+            });
+            let file = open(&sources(&fakes, &server, &[CONTAINER]));
+            let cut = Fault::RefuseCut(status, body.clone(), sent);
+            refuse_after_the_root_page(&server, &cut, 1);
+            assert_eq!(query(&file).unwrap(), (NODES, 0), "{name} cut at {sent}");
+
+            let file = open(&sources(&fakes, &server, &[CONTAINER]));
+            let asked = fakes.asked().len();
+            server.faults(PATH, [Fault::Pass, cut, code(status, name)]);
+            let read = query(&file);
+            if name == "ExpiredToken" {
+                assert_eq!(read.unwrap(), (NODES, 0));
+                assert_eq!(fakes.asked().len(), asked + 1);
+            } else {
+                let error = read.unwrap_err();
+                assert!(error.to_string().contains(name), "{error}");
+                assert_eq!(error.failure(), Some(Failure::Access));
+            }
+        }
     }
 }
 
