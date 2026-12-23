@@ -23,7 +23,9 @@
 //! What a dataset holds: the pages read, 32 bytes a node, and for a remote
 //! dataset their text too, which the I/O scheduler keeps for the run (IO-11),
 //! some 20 bytes a node; the bytes of the probe tile; the list of the units
-//! left out. While pages are read, up to twice that. What a read holds is
+//! left out. While the hierarchy is read and listed, up to four times that:
+//! 122 MB at the peak for a local dataset of 1,049,089 nodes, of which 32 MB
+//! stay. What a read holds is
 //! said by [`EptTiles`] and [`EptTile`]. A file of a dataset longer than
 //! [`MAX_INFO`], [`MAX_PAGE`] or, for a tile, the setting
 //! [`HttpSettings::max_tile_bytes`](crate::HttpSettings) is not read, local or
@@ -251,7 +253,9 @@ impl EptDataset {
     /// # Errors
     ///
     /// A page that cannot be read, unless it may be missing; a run that was
-    /// cancelled. Of a remote dataset, a page that the query does not reach is
+    /// cancelled; [`Error::EptPlaces`] when the query leaves out nodes by their
+    /// cubes and a tile read before holds points outside its own (D132), which
+    /// [`EptTile::read`] says too when the tile is read later. Of a remote dataset, a page that the query does not reach is
     /// not read, and what is wrong with it not known.
     pub fn nodes(&self, sources: &ByteSources, query: &EptQuery) -> Result<Vec<EptNode>, Error> {
         self.nodes_scaled(sources, query, self.schema().coordinates())
@@ -274,26 +278,36 @@ impl EptDataset {
         let mut hierarchy = lock(&self.hierarchy);
         self.count(&mut hierarchy);
         if !self.location.is_remote() && !hierarchy.is_whole() {
-            let all = hierarchy.walk(EptQuery::default());
-            self.fetch_pages(sources, all)?;
+            let mut all = hierarchy.walk(EptQuery::default());
+            self.fetch_pages(sources, &mut all)?;
             self.count(&mut hierarchy);
         }
-        let nodes = self.fetch_pages(sources, hierarchy.walk_within(*query, slack))?;
+        let mut walk = hierarchy.walk_within(*query, slack);
+        self.fetch_pages(sources, &mut walk)?;
+        // Asked of the walk: a query may leave out every node.
+        if walk.others_left_out()
+            && let Some(key) = lock(&self.ledger).ask_part()
+        {
+            return Err(Error::EptPlaces {
+                location: self.policy().locate(EptUnit::Tile, key)?.to_string(),
+                reason: "it was read before, and holds points outside the cube of its node: the \
+                         hierarchy does not say where the points are, and this query of a \
+                         region would miss some"
+                    .to_owned(),
+            });
+        }
+        let nodes = walk.finish();
         self.count(&mut hierarchy);
         Ok(nodes)
     }
 
-    /// Reads the pages that a walk needs and were not read yet, and ends it.
-    fn fetch_pages(
-        &self,
-        sources: &ByteSources,
-        mut walk: EptWalk<'_>,
-    ) -> Result<Vec<EptNode>, Error> {
+    /// Reads the pages that a walk needs and were not read yet.
+    fn fetch_pages(&self, sources: &ByteSources, walk: &mut EptWalk<'_>) -> Result<(), Error> {
         let policy = self.policy();
         loop {
             let wanted = walk.wanted();
             if wanted.is_empty() {
-                return Ok(walk.finish());
+                return Ok(());
             }
             let locations = wanted
                 .iter()
@@ -324,12 +338,19 @@ impl EptDataset {
     /// # Errors
     ///
     /// A location that cannot be read at all: a remote one in a build
-    /// without network access.
+    /// without network access; a node that this dataset, as it was opened, did
+    /// not give.
     pub fn tiles<'d>(
         &'d self,
         sources: &'d ByteSources,
         nodes: &[EptNode],
     ) -> Result<EptTiles<'d>, Error> {
+        if let Some(node) = nodes.iter().find(|node| node.of != self.probe.node.of) {
+            return Err(Error::InvalidEpt {
+                location: self.location.to_string(),
+                reason: format!("the node {} was selected from another dataset", node.key),
+            });
+        }
         EptTiles::new(self, sources, nodes)
     }
 

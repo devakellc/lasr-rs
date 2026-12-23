@@ -240,11 +240,15 @@ impl EptTile<'_> {
     ///
     /// A point that lies farther outside the cube of its node than the
     /// rounding of its writer and of this read explains shows that the
-    /// hierarchy does not say where the points are. When the query that gave
-    /// the node left out others on its word
-    /// ([`EptNode::others_left_out`]), that is an error, since points of its
-    /// region may be in one of them; else a warning of the dataset. A point
-    /// that only the coarser scale of this tile explains is a warning (D132).
+    /// hierarchy does not say where the points are. When a query left out
+    /// nodes on its word ([`EptNode::others_left_out`]), the one that gave
+    /// this node or any other of the dataset before, that is an error, since
+    /// points of its region may be in one of them; else a warning of the
+    /// dataset, and an error of the first query that leaves out nodes later
+    /// ([`EptDataset::nodes`]). So a tile that is kept for several chunks is
+    /// checked for each of them; the scale it is read into is held against the
+    /// query it was opened for alone. A point that only the coarser scale of
+    /// this tile explains is a warning (D132).
     ///
     /// # Errors
     ///
@@ -291,7 +295,10 @@ impl EptTile<'_> {
             for at in [low, high].map(|v| to[axis].coordinate(v)) {
                 let outside = |reach: &[f64; 4]| at < reach[axis] || at > reach[axis + 2];
                 if outside(&far) {
-                    if self.node.others_left_out() {
+                    let mut ledger = lock(&self.dataset.ledger);
+                    let short = ledger.found_outside(self.node.key, true);
+                    drop(ledger);
+                    if short {
                         let cube = self.node.key.cube(cube);
                         return Err(self.misplaced(format!(
                             "it holds a point at {} {at}, outside the cube of its node, {} to \
@@ -302,7 +309,6 @@ impl EptTile<'_> {
                             cube[axis + 3]
                         )));
                     }
-                    lock(&self.dataset.ledger).found_outside(self.node.key, true);
                     return Ok(());
                 }
                 rounded |= outside(&near);

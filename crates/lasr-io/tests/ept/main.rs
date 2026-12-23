@@ -71,7 +71,7 @@ fn key(text: &str) -> EptKey {
 
 /// The keys of nodes, as text.
 fn keys(nodes: &[EptNode]) -> Vec<String> {
-    nodes.iter().map(|n| n.key.to_string()).collect()
+    nodes.iter().map(|n| n.key().to_string()).collect()
 }
 
 /// The points of the nodes of a query, tile by tile, in the order of their
@@ -92,7 +92,7 @@ fn read(
             clouds.push((node, cloud));
         }
     }
-    clouds.sort_by_key(|(node, _)| node.key);
+    clouds.sort_by_key(|(node, _)| node.key());
     Ok(clouds)
 }
 

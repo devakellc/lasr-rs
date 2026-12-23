@@ -90,20 +90,14 @@ fn ept_test_multi_gives_every_point() {
     assert!(ept.warnings().is_empty(), "{:?}", ept.warnings());
 }
 
-/// `write_las_ept_whole`: the same points as the file lasR wrote, whatever
-/// their order, with the scales, offsets, point format and creation date of
-/// its source.
-#[test]
-fn ept_test_multi_equals_what_lasr_wrote() {
-    let case = golden::Manifest::load().case("write_las_ept_whole");
-    let summary = case.summary("ept_whole.laz");
-    let ept = open(&dataset(MULTI));
-    let clouds = read_all(&ept);
+/// That the points of `clouds` are those of a file lasR wrote, whatever their
+/// order.
+fn equals(clouds: &[PointCloud], summary: &Value) {
     let expected = summary["points"]["attributes"].as_object().unwrap();
     assert!(expected.len() > 15, "{}", expected.len());
     for (name, expected) in expected {
         let digest = match golden::attribute_values(&clouds[0], name).unwrap() {
-            Ok(_) => Digest::of_integers(&integers(&clouds, name)),
+            Ok(_) => Digest::of_integers(&integers(clouds, name)),
             Err(_) => {
                 let values = clouds
                     .iter()
@@ -117,6 +111,18 @@ fn ept_test_multi_equals_what_lasr_wrote() {
         differences.retain(|d| *d != format!("{name}: sha256 differs"));
         assert!(differences.is_empty(), "{differences:?}");
     }
+}
+
+/// `write_las_ept_whole`: the same points as the file lasR wrote, whatever
+/// their order, with the scales, offsets, point format and creation date of
+/// its source.
+#[test]
+fn ept_test_multi_equals_what_lasr_wrote() {
+    let case = golden::Manifest::load().case("write_las_ept_whole");
+    let summary = case.summary("ept_whole.laz");
+    let ept = open(&dataset(MULTI));
+    let clouds = read_all(&ept);
+    equals(&clouds, &summary);
     let header = &summary["header"];
     let [x, y, z] = ept.schema().coordinates();
     assert_eq!(
@@ -191,6 +197,29 @@ fn chunks_of_ept_test_multi_count_as_lasr() {
     assert_eq!(json!(found_z), metrics["z_max"]);
 }
 
+/// `write_las_ept_query`: a rectangle that touches the four tiles, which lasR
+/// writes whole; 2,102 of their points lie in it, which are those a chunk has
+/// (V2, DM-23).
+#[test]
+fn a_rectangle_gives_the_tiles_that_lasr_writes() {
+    let summary = golden::Manifest::load()
+        .case("write_las_ept_query")
+        .summary("ept_rectangle.las");
+    let rectangle = [273_450.0, 5_274_450.0, 273_500.0, 5_274_500.0];
+    let [xmin, ymin, xmax, ymax] = rectangle;
+    let query = EptQuery {
+        region: Some(BoundingBox::new(xmin, ymin, xmax, ymax).unwrap()),
+        depth: None,
+    };
+    let ept = open(&dataset(MULTI));
+    let read = read(&ept, &sources(), &query).unwrap();
+    assert_eq!(read.len(), 4);
+    let clouds: Vec<_> = read.into_iter().map(|(_, cloud)| cloud).collect();
+    equals(&clouds, &summary);
+    let kept = inside(&places(&clouds), rectangle);
+    assert_eq!(kept.iter().filter(|k| **k).count(), 2102);
+}
+
 /// `summarise_ept_synthetic`: 3,002 points, and the WKT of `srs`.
 #[test]
 fn the_synthetic_dataset_counts_as_lasr() {
@@ -219,7 +248,7 @@ fn a_depth_limit_reads_the_nodes_of_pages_at_the_limit() {
     let read = read(&ept, &sources(), &query).unwrap();
     let points = |of: &dyn Fn(&str) -> bool| -> Vec<PointCloud> {
         read.iter()
-            .filter(|(node, _)| of(&node.key.to_string()))
+            .filter(|(node, _)| of(&node.key().to_string()))
             .map(|(_, cloud)| cloud.clone())
             .collect()
     };

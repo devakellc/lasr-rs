@@ -1793,42 +1793,49 @@ proxy; and URLs with their query string at the trace level of its logs
   not, V124). The nodes selected for a region must include every node that holds
   a point which lies in the region once converted: the region is tested on the
   points as they are read (DM-23), and rounding may have moved a point out of
-  the cube of its node. So nodes are selected with the closed test of IO-34, the
-  cubes grown by half a step of the scale of the dataset, since a writer that
-  finds the node of a point before it rounds the coordinates may leave the point
-  that far outside its cube (D92), and by half a step of the scale the points
-  are read into, that of the dataset or of the chunk (DM-14): the caller says
-  which when it selects the nodes (D131). The cubes are without end on the sides
-  of the root cube, beyond which a point is in the nearest node. The rule has
-  two exceptions. Where a tile has a coarser scale than the probe tile and its
-  writer rounds so, a point at the edge of a region can still be missed, since
-  the scale of a tile is not known before it is read. And a tile that does not
-  hold the points of its node is not seen by a query that leaves it out. What
-  can be seen is looked for in every tile that is read (D132): a point farther
-  outside its cube than half a step of the scale of its own tile and half a step
-  of the scale it is read into, or than nodes are chosen for, is an error when
-  the query left out nodes by their cubes, with or without `--allow-missing`,
-  since points of its region may be missing, and a warning when it left none
-  out. Between what nodes are chosen for and what the coarser scale of its tile
-  explains, it is a warning. Nodes selected for one scale are not read into one
-  that moves the points farther. A tile whose points do not have the attributes
-  of the probe tile, by name, order, storage and, but for the coordinates,
-  scale, is refused as a unit that cannot be read (D90, V125). A tile gives the
-  points it holds; a warning says when the hierarchy counts others, and one when
-  its GPS times are of the other type than the probe tile's, which are read as
-  they are. The reader holds, for each tile a caller works on, its bytes, those
-  of the chunks being decoded once more, and the points asked for. The tiles of
-  a remote dataset that are asked for together are all handed to the scheduler;
-  those that arrived and were not taken wait within the bound of IO-14, which
-  the first reads of whole objects can pass by the requests in flight: at most
-  512 MiB and the limit of IO-6 times the size of a tile, with the defaults. The
-  hierarchy takes 32 bytes a node, and for a remote dataset its text too, which
-  IO-11 keeps, some 20 bytes a node; up to twice that while a page is read. So
-  that a server that sends without end does not fill the memory (EN-42), a file
-  longer than 16 MiB for an `ept.json`, 32 MiB for a page or 64 MiB for a tile
-  is not read, whatever its answer announces (IO-15, V138, D109); that of a tile
-  is a setting (`max_tile_bytes`), for local datasets too, which the error
-  names.
+  the cube of its node. So nodes are selected by their cubes in X and Y, edges
+  included, the cubes grown by half a step of the scale of the dataset, since a
+  writer that finds the node of a point before it rounds the coordinates may
+  leave the point that far outside its cube (D92), and by half a step of the
+  scale the points are read into, that of the dataset or of the chunk (DM-14):
+  the caller says which when it selects the nodes (D131). The cubes are without
+  end on the sides of the root cube, beyond which a point is in the nearest
+  node. The rule has two exceptions. Where a tile has a coarser scale than the
+  probe tile and its writer rounds so, a point at the edge of a region can still
+  be missed, since the scale of a tile is not known before it is read. And a
+  tile that does not hold the points of its node is not seen by a query that
+  leaves it out. What can be seen is looked for in every tile that is read
+  (D132): a point farther outside its cube than half a step of the scale of its
+  own tile and half a step of the scale it is read into, or than nodes are
+  chosen for, is an error when the query left out nodes by their cubes, with or
+  without `--allow-missing`, since points of its region may be missing, and a
+  warning when it left none out. This is asked of all the queries of a dataset
+  in a run, in whatever order they and the reads come: once a tile is known to
+  hold such a point, a query that leaves nodes out is that error, though it
+  reads other tiles or none; and once a query left nodes out, a tile found so is
+  one, whichever query it is read for, since the answer given before may be
+  short. Between what nodes are chosen for and what the coarser scale of its
+  tile explains, it is a warning. Nodes selected for one scale are not read into
+  one that moves the points farther. A tile whose points do not have the
+  attributes of the probe tile, by name, order, storage and, but for the
+  coordinates, scale, is refused as a unit that cannot be read (D90, V125). A
+  tile gives the points it holds; a warning says when the hierarchy counts
+  others, and one when its GPS times are of the other type than the probe
+  tile's, which are read as they are. The reader holds, for each tile a caller
+  works on, its bytes, those of the chunks being decoded once more, and the
+  points asked for. The tiles of a remote dataset that are asked for together
+  are all handed to the scheduler; those that arrived and were not taken wait
+  within the bound of IO-14, which the first reads of whole objects can pass by
+  the requests in flight: at most 512 MiB and the limit of IO-6 times the size
+  of a tile, with the defaults. The hierarchy takes 32 bytes a node, and for a
+  remote dataset its text too, which IO-11 keeps, some 20 bytes a node; and up
+  to four times what it keeps while it is read and listed: 122 MB at the peak
+  for a local dataset of 1,049,089 nodes, of which 32 MB stay (measured in the
+  review). So that a server that sends without end does not fill the memory
+  (EN-42), a file longer than 16 MiB for an `ept.json`, 32 MiB for a page or 64
+  MiB for a tile is not read, whatever its answer announces (IO-15, V138, D109);
+  that of a tile is a setting (`max_tile_bytes`), for local datasets too, which
+  the error names.
 - **IO-41.** The locations of hierarchy files and tiles are derived from the
   location of `ept.json`, and those of the files of a virtual point cloud
   from the location of the `.vpc` file and its hrefs (IO-46), by one rule
@@ -2264,12 +2271,13 @@ Before reading any point the planner decides what to read and how.
   decoding; and kept, the count of each unit times the share of its XY
   footprint inside the region. For a plain file read partly, kept is the
   file's count times the area share, times 1.5.
-- **EN-14.** Planning of an EPT source is incremental: the hierarchy is
-  loaded for the region of the chunks about to run, pruned by that region
-  grown by the buffer (IO-39). A run over a whole dataset, and any automatic
-  split, needs the whole hierarchy of the region before the first chunk. The
-  hierarchy of a COPC file is loaded whole before its first chunk, whatever
-  the region (IO-34, D83). The plan reports these costs.
+- **EN-14.** Planning of a remote EPT source is incremental: the hierarchy is
+  loaded for the region of the chunks about to run, pruned by that region grown
+  by the buffer (IO-39). A run over a whole dataset, and any automatic split,
+  needs the whole hierarchy of the region before the first chunk. The hierarchy
+  of a local EPT dataset is loaded whole before its first chunk, whatever the
+  region (IO-39, D133). The hierarchy of a COPC file is loaded whole before its
+  first chunk, whatever the region (IO-34, D83). The plan reports these costs.
 - **EN-15.** The buffer of a run is the largest of the user's value and the
   needs of the stages that cannot stream, as in lasR (`Engine::need_buffer`).
   A stage states its need from its parameters. With `independent_files` the
@@ -4627,3 +4635,17 @@ The review of P1-8 (2026-12-22) and the owner's answers changed:
   its total. The cubes are open on the sides of the root cube, as those of COPC.
 - QR-8: a page may hold 8 `n` where it had 16 `n`, under which a tree of its
   values passed; the sets of a walk no longer grow a step at a time.
+
+The third pass (2026-12-23) found that a dataset known to be misplaced still
+answered:
+
+- IO-40 looks at all the queries of a dataset together. As built before, a read
+  of everything warned that the points were not where the hierarchy says, and
+  the region asked next gave 0 of its 10 points without an error, since only the
+  tiles it read were looked at; and a tile opened for a query that left nothing
+  out, then kept for one that did, was checked for the first. The other order is
+  an error too: a region answered first, then a read of everything that finds
+  the tile. What a run of several chunks gives no longer depends on which of
+  them comes first.
+- A node serves the dataset that gave it and cannot be changed; EN-14 loads
+  only the hierarchy of a remote dataset by the region (D133).
