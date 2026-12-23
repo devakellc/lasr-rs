@@ -926,9 +926,9 @@ of tiles, 487 of the 1,592 tiles having more than one request
   request is a **proof** that the last raise did no harm when it started at the
   last raise that let requests start, or later (one that finds as many in
   flight as the new limit, after a fall, lets none start and asks for no new
-  proof), its headers came within half their timeout of IO-8, 15 s, its body
-  received 1.1 shares or more, and it ended with its bytes or has flowed for 1
-  s; a body that ended before its rate is known received enough.
+  proof, D148), its headers came within half their timeout of IO-8, 15 s, its
+  body received 1.1 shares or more, and it ended with its bytes or has flowed
+  for 1 s; a body that ended before its rate is known received enough.
 
   The limit moves in four ways, and in no other. The first three happen at the
   end of an interval in which requests waited:
@@ -987,7 +987,12 @@ of tiles, 487 of the 1,592 tiles having more than one request
   take more than 15 s gives no proof, and the limit stays where it is; one that
   gives each request less than a share, however many there are, is taken for a
   link that is full; and where small reads share a slow link with large ones
-  some bodies are cut and fetched again.
+  some bodies are cut and fetched again. A fourth case was found later, and
+  comes with D148: beside a server that refuses above a few requests at once,
+  large pieces draw more refusals, since the limit climbs back to the number
+  still in flight before a request sent after the refusals was answered (60
+  pieces of 8 MiB from a server that answers 503 above 8 requests: 110 s and 15
+  refusals, against 89.5 s and 10 before D148; simulated).
 
   Phase 0 measured one host and one dataset: the rate was proportional to the
   number of connections up to 32 and grew 1.69 times from 32 to 64, without a

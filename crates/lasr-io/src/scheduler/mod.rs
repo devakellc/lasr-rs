@@ -713,7 +713,9 @@ impl Scheduler {
                 .received
                 .iter()
                 .map(|((host, kind), bytes)| {
-                    (host.to_string(), *kind, bytes.load(Ordering::Relaxed))
+                    // Pairs with the addition in `Observing::received`: who
+                    // sees the bytes here sees them in the attempt too.
+                    (host.to_string(), *kind, bytes.load(Ordering::Acquire))
                 })
                 .collect();
             (state.core.hosts_at(now), received)
