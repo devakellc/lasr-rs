@@ -153,6 +153,13 @@ a default that a later step must confirm with evidence; the step is named.
 | D104 | One file of several that `lasr info` cannot read | The readable sources are printed, every unreadable one is named on standard error, and the exit status is 1; with `--json` the object also lists what could not be read, so that a script that ignores the status still sees it (CL-4). The owner was told that a run fails on the first bad file, as `info` did when built, that one bad file then hides the report on thousands of good ones, and that this needs the catalog to go on past a failure: it is built in the second half of P1-11 | User, 2026-12-22 |
 | D108 | Limit of the search for the probe tile | It stops after 16 tiles in a row that cannot be read, and opening the dataset fails with their cause (IO-38, V139). The owner was told that with 3,000 tiles and none readable opening sent 3,002 requests before its error, which on a large dataset behind an expired signature could take hours; that a dataset with a few missing tiles still opens; that lasR tries every tile; and that the number 16 was the coordinator's proposal, the reviewer having asked for some limit. The other options were to end the search at once on 401 or 403, which fails on buckets that answer 403 for a missing object, and no limit | User, 2026-12-22 |
 | D109 | The longest file of each kind that is read whole | `ept.json` 16 MiB, where real ones hold 1 to 3 KB; a page of an EPT hierarchy 32 MiB, about 1.5 million tiles; an EPT tile 64 MiB, a setting, where the largest of 77 seen holds 0.4 MB; a remote `.vpc` 512 MiB, a setting, about 190,000 tiles like those of `bcts`; a local `.vpc` 2 GiB (IO-15, V138). The owner was told that lasR has no maximum; that a server that sends without end filled the memory of the machine in two reviews; that up to 64 tiles can arrive at once; that parsing a VPC of very small entries takes 4.7 times the size of the file in memory; that a file over the limit gives an error that names the limit; and that very large remote catalogs then need the setting raised. This is the set of the reviewer; the author's, 512 MiB for a tile, 128 MiB for a page, 1 GiB and 4 GiB for a remote and a local `.vpc`, was the other. Answers OQ-89 with an option of its own | User, 2026-12-22 |
+| D110 | Start of phase 2a | Work packages P2a-1 (the pipeline model and its JSON) and P2a-2 (conditions, reader flags and metrics) start before phase 1 has exited, because they need nothing that phase 1 still has open; the rest of phase 2a waits for the exit of phase 1 (plan, section 6). The lasR pin stays at `v0.23`, `c16f7aa9`: checked for this phase start, upstream has three commits past it, `8a9e03a3`, `c2440bfa` ("Fix #381") and `8ae28eb2`, which touch only `src/LASRstages/callback.cpp`, `callback.h` and tests, the stage of R and Python code that lasr-rs does not have | User, 2026-12-22 |
+| D111 | A stage object used twice | Accepted, and run as in lasR: two stages may have one `uid`, and each gives its own element of the result, in pipeline order (EN-2, EN-9). It is an error only when a stage refers to a `uid` that two stages have, which phase 3a checks with the connections. The owner was told that lasR's R package writes both stages with one `uid` and runs them (`summarise_twice`: 30 points, then 12), that EN-2 made it an error, and that no stage of phase 2 refers to another; the other options were a warning each time and the error | User, 2026-12-22 |
+| D112 | A `filter` or an `output` on a stage that uses neither | A condition in the `filter` is an error before anything is read; an `output` is passed over with a warning (EN-8, V144). The owner was told that lasR ignores the filter without a word, so that the stage changes every point, and lists an output file that it never wrote; that the author would warn in both cases and the reviewer would stop on the filter; and that no builder of lasR writes either. Answers OQ-79 | User, 2026-12-22 |
+| D113 | A reader whose lists of queries are empty or differ in length | An error (EN-50, V141). The owner was told that lasR reads the whole catalog for the first, and past the end of the shorter list for the second. Answers OQ-76 with option (a) | User, 2026-12-22 |
+| D114 | `set_crs` with neither a code nor a WKT | An error (EN-50, V142); a way to remove a CRS on purpose can be added when somebody asks. The owner was told that lasR removes the CRS. Answers OQ-77 with option (a) | User, 2026-12-22 |
+| D115 | One metric given twice to `summarise` | One array, with the values of the metric (V145). The owner was told that lasR returns `null` for it. Answers OQ-78 with option (a) | User, 2026-12-22 |
+| D116 | Values of a pipeline without meaning | An `ncores` of 0 is every thread available, as in lasR (EN-6); the other values and forms of OQ-75, those that lasR's builders write and those that only a document written by hand holds, are errors before anything is read, which name the stage and the key (EN-50, V140, V143). The owner was told what lasR does, seen in pipelines made with its R functions: `ncores` 0 gives the same results; an extra attribute with a scale of 0 loses every value; a stop box inside out stops nearly every chunk; `write_las("")` writes a file named `.txt`; a negative buffer kept 200 of 242 points in one test; bins of width 0; a default value too large for its type; and, by hand only, an unknown `strategy`, a `version` of 2.9 and text after the end; and that some pipelines which lasR runs, with lost points or useless output, are then refused. The other options were to refuse `ncores` 0 too, to do as lasR in all, and lasR's reading with a warning. A radius of 0 or less and a rectangle inside out, which OQ-75 lists too, were not named in that question; the owner was told on the same day that they follow it, as errors, and did not object. Answers OQ-75 with option (a) for both kinds | User, 2026-12-22 |
 | D120 | Extra-bytes attributes named as an alias | An extra-bytes attribute named as an alias of appendix A (`z`, `intensity`, `class`) keeps its type and its values and is carried under the generated name `extrabytes_<k>`, with a warning that says where it went, so that no alias is ambiguous and the values can be used in conditions and metrics under that name (DM-3). The owner was told that in lasR the alias always means the built-in attribute: an extra byte `z` of 7 gives a `z_max` of 119.709, which is Z's (V155). Two consequences that follow from D34 and DM-3 are built with it: a written file calls the attribute by its own name, as D34 writes the attributes it carries with their descriptors; and an attribute of opaque bytes named as an alias takes such a name too. Answers OQ-36 with option (c) | User, 2026-12-22 |
 | D121 | Values that are not numbers in conditions | No comparison is true for a value that is not a number, so `Height > 2` drops a point without a height. This holds for every operator of FX-1, `!=`, `%in%`, `%out%`, `%between%` and `%outside%` included. The owner was told that lasR keeps such points, that the author and the independent reviewer both recommended this, and that the results then differ from lasR's for such data, as a deviation says (V158). Answers OQ-81 | User, 2026-12-22 |
 | D122 | `-keep_every_nth` in octree sources | `-keep_every_nth N` counts within each COPC node or EPT tile, from its own start; a unit with fewer than N points keeps none (FX-8). The owner was told that the result then does not depend on which other units were read, or in what order; that the reviewer only read lasR's code here, and ran nothing; and that for EPT lasR reads no such flag. Answers OQ-82 with option (a) | User, 2026-12-22 |
@@ -2204,11 +2211,24 @@ and optional connections to earlier stages by identifier.
 
 - **EN-1.** A pipeline has exactly one reader, before any stage that needs
   points. A connection must name an earlier stage whose product has the kind
-  the stage expects. Violations are reported before anything is read.
-- **EN-2.** A stage without `uid` gets a generated one. Two stages with the
-  same `uid` are an error.
+  the stage expects. Violations are reported before anything is read. No
+  stage of phase 2 has a connection: they are checked from the first stage
+  that has one, in phase 3.
+- **EN-2.** A stage without `uid` gets a generated one, `stage-<n>` with the
+  place `n` that messages give (EN-8), followed by underscores when another
+  stage was given that name: the same document always has the same
+  identifiers (lasR's builders draw them at random). Several stages may have
+  the same `uid`, as those that lasR's builders write for a stage object used
+  twice (`summarise_twice`): each runs, and returns its own result. A
+  connection to a `uid` that several stages have is an error (D111).
 - **EN-3.** The library exposes typed constructors for stages that mirror
-  lasR's `api.h`. JSON is one way to build a pipeline, not the only one.
+  lasR's `api.h`: one function for each constructor of a supported stage,
+  with its name, its arguments and its checks. JSON is one way to build a
+  pipeline, not the only one, and both ways give equal pipelines: the files,
+  the options and the stages with their identifiers are compared, not the place
+  of the first stage in a document (a generated identifier holds that place,
+  EN-2). A pipeline
+  without reader is an error in both (lasR's builder adds one).
 
 ### 6.2 JSON format
 
@@ -2233,7 +2253,7 @@ and optional connections to earlier stages by identifier.
 
 | Key | Meaning |
 |---|---|
-| `ncores`, `strategy` | Mapped to a thread count: `sequential` gives 1; `concurrent-points` (the default) and `concurrent-files` give `ncores[0]`; `nested` gives `ncores[0] × ncores[1]`. The result is capped by the number of available threads. Without `ncores`, one thread (lasR takes half the threads of the current OpenMP team, which is 1 there). lasR's builders write `[n, 0]`, or `[n1, n2]` with `nested`. A command-line thread count takes precedence |
+| `ncores`, `strategy` | Mapped to a thread count: `sequential` gives 1; `concurrent-points` (the default) and `concurrent-files` give `ncores[0]`; `nested` gives `ncores[0] × ncores[1]`. The result is capped by the number of available threads. Without `ncores`, one thread (lasR takes half the threads of the current OpenMP team, which is 1 there). 0 is every thread available, as in lasR, whose OpenMP takes it so (`ncores` 0 runs the chunks on 4 threads with 4 CPUs; `processing_ncores_zero`), but as the second number of `nested`, where it adds none; a number under 0 is an error where the strategy uses it (D116): lasR fails on it ("libgomp: Out of memory") when it starts threads with it, and runs when it does not (`concurrent-points` with stages that use one thread, the second number of `nested`). When the number of threads available cannot be told, 0 gives one thread, with a warning, and another number is kept (P2a-4). lasR's builders write `[n, 0]`, or `[n1, n2]` with `nested`. A command-line thread count takes precedence |
 | `files`, `buffer` | Used only when the pipeline has no `build_catalog` stage. lasR's builders always write `build_catalog`, and never `files` here |
 | `chunk` | The `chunk` of `build_catalog`, written again by lasR's builders. Read only to refuse `independent_files` with a `chunk` |
 | `independent_files` | Each file is processed alone: no buffer, no neighbours. Requires `buffer` 0 and `chunk` 0 |
@@ -2246,13 +2266,84 @@ and optional connections to earlier stages by identifier.
   when present; lasR's builders never write it.
 - **EN-8.** A stage that is not supported makes the run fail before reading,
   with a message that names the stage and says whether it is planned
-  (section 8). An unknown key of a supported stage produces a warning; an
-  unknown top-level key is ignored (EN-4).
+  (section 8). The message starts with the place and the name of the stage,
+  `stage 3, 'triangulate'`, the place counted from 1 among the elements of
+  `pipeline`, and goes on, by the phase of the stage in section 8:
+  - a phase of the plan: "is not supported yet: it is planned for phase 3 of
+    lasr-rs", or for `write_lax` "is not supported: it is optional in phase
+    5 of lasr-rs". What of the stage is meant is said when it is not all of
+    it: "with `connect`" for `rasterize`, "to a `.copc.laz` file" for
+    `write_las`;
+  - deferred: "is not supported: it is deferred to a later version", with the
+    reason;
+  - not planned: "is not supported and not planned", with the reason; also for
+    a `build_catalog` whose `type` is that of an R object;
+  - a name that lasR does not have either: "is not a stage of lasR".
+
+  A message on a pipeline is one line of at most 400 characters, whatever the
+  document holds. It quotes at most 60 characters of a name, a filter or a
+  metric, and the first and last 160 of an error about a location; characters
+  that act on a terminal are escaped (CL-2), and the escapes count.
+
+  An unknown key of a supported stage produces a warning, and so does an
+  unknown key of `processing`; an unknown top-level key is ignored (EN-4). A
+  known key that has no effect where it is produces a warning too: an `output`
+  on a stage that writes none (V144); in `processing`, `files` beside a
+  `build_catalog`, `buffer` and `chunk` when the `build_catalog` gives other
+  values, and `chunk` without one (EN-5). The warnings on one document are
+  bounded, those left out counted. A `filter` that holds a condition, on a
+  stage that uses none, is an error: the stage would change points that the
+  filter was meant to leave (D112).
+- **EN-50.** Documents are also written by hand, and by other programs than
+  lasR's builders. What of them is read, beyond the shapes of appendix B:
+  - a list of one element may be given as the element alone, and `null` as a
+    list is an empty list, as lasR reads both (`get_vector` in `Stage.h`;
+    R writes a vector of one element so); but `names`, `keep` and
+    `noprocess` must be arrays, as in lasR, and `null` for these, for
+    `filter` and for any key that is no list is an error, as in lasR. An
+    empty `noprocess` is a list of the wrong length, not an absent one;
+  - an integer may be written `4.0`; a number with a fraction, or one beyond
+    the range of the key, is an error where an integer is asked for, and so
+    is a boolean where a number is (V140);
+  - `processing` may be absent or `null`, every option then having its
+    default, as in lasR;
+  - of keys of one name in an object the last counts, and a byte-order mark
+    before the document is passed over, as in lasR; any other text beside
+    the document is an error (V140).
+
+  A value of another shape, or one that has no meaning, is an error that
+  names the stage and the key, says what the key must hold, and quotes the
+  value only when it is a word such as a `condition`: a location may hold a
+  signature (IO-4). The values without meaning are:
+  - of the options: a `buffer` or a `chunk` under 0, an `ncores` under 0 or
+    missing for `nested`, an unknown `strategy`;
+  - of a reader: lists of queries that are empty, or `null`, or differ in
+    length (D113), those of one kind beside a valid query of the other
+    included; a radius that is not above 0, a rectangle whose minimum is
+    above its maximum;
+  - of a `set_crs`: neither a code nor a WKT (D114), or a code under 0, also
+    beside a WKT;
+  - of the other stages: a `zwbin`, an `iwbin` or a `res` that is not above 0;
+    an empty `method`; a `default_value` that 32 bits do not hold; an unknown
+    `data_type`; an empty name of an attribute to add or to edit; a `scale` of
+    0; several of `name`, `names` and `keep`, or `names` for
+    `keep_attributes`; a `stop_if` whose box has a minimum above its maximum,
+    or whose `index` does not fit in 32 bits with a sign; a `version` that is
+    not from 0 to 4, a `pdrf` that is not from 0 to 10, or the two together
+    against IO-25; a `write_las` without `output`.
+
+  V140 to V143 say what lasR does with them (D113, D114, D116).
+  Drawflow documents are refused by name (1.2).
 - **EN-9.** The result of a run is a JSON array with one element per stage
   that returns something, in pipeline order, as `Engine::to_json` builds it,
   and nothing else (failed chunks are listed in the run report, EN-44).
   An element is an object with one key, which is lasR's internal name of the
-  stage, not its `algoname`. Shapes for the phase 2 stages:
+  stage, not its `algoname`. Stages that share a `uid` have each their
+  element (D111). A stage that wrote no file returns nothing, and
+  has no element, as in lasR (run in the reference image: a `write_las` whose
+  reader keeps no point). The text is laid out as in the golden files: keys in
+  byte order, two spaces for each level, a line end after the last bracket.
+  Shapes for the phase 2 stages:
 
 | Stage | Key | Value |
 |---|---|---|
@@ -2673,7 +2764,10 @@ added (FX-16).
     `r = NN / 100 × (n − 1) + 1`, every operation of `r` in 32 bits up to 2²⁴
     values, as lasR computes it (`MetricManager::percentile`; R's quantile
     type 7), and in 64 bits beyond, from the decimal number NN (V152); `p0`
-    is the least value and `p100` the greatest; `median` is `p50`;
+    is the least value and `p100` the greatest; `median` is `p50`. Up to 2²⁴
+    values this is lasR's result to the last bit, but for `p0` and `p100` with
+    an infinite value at that end: they are infinite, where the formula gives
+    a value that is no number, and the result JSON has `null` for both;
   - `aboveNN` is the number of values strictly above NN divided by n, in
     32 bits;
   - NN is a decimal number (`z_p97.5`, `z_above2.5`), read as an `f32`, as
@@ -2693,15 +2787,21 @@ added (FX-16).
     `aboveNN` (whose n counts them), and make `mean`, `sum`, `sd`, `cv`,
     `skew`, `kurt`, `median` and `pNN` not a number (V156).
 - **FX-12.** Results are `f32`. In the result JSON an `f32` is written as the
-  `f64` of the same value, in the shortest form that reads back as that `f64`,
-  and always with a fractional part, as lasR writes it: 418.4599914550781 for
-  the `f32` nearest to 418.46 (`summarise_grid_chunks`), 143.0 for a count of
-  143 (`summarise_metrics_empty_chunks`). In `summarise` the no-data of FX-11
-  is −9999, as lasR writes it; a result that is not a number or is infinite is
-  `null`, as lasR's JSON writes both, since JSON has no such number, and a
-  chunk without core points gives `null` (ST-3): `summarise_metrics_one_point`
-  gives a `z_sd` of −9999 to a chunk of one point, and `null` to a chunk
-  without points.
+  `f64` of the same value, in the shortest form that reads back as that
+  `f64`, and always with a fractional part, as lasR writes it:
+  418.4599914550781 for the `f32` nearest to 418.46
+  (`summarise_grid_chunks`), 143.0 for a count of 143
+  (`summarise_metrics_empty_chunks`). From 1e16 on and under 1e-4 a number is
+  written with an exponent of a sign and at least two digits, as the driver
+  of the reference writes it: `1e-05` (`defect_malformed_extrabytes`). Of two
+  shortest forms equally near, the one whose last digit is even is written:
+  835.8623657226562 for 835.86236572265625 (`summarise_all_metrics`). A
+  number that is not finite is `null`, as lasR's JSON writes it, since JSON has
+  no such number. This holds for every floating-point
+  number of the result. In `summarise` the no-data of FX-11
+  is −9999, as lasR writes it, and a chunk without core points gives `null`
+  (ST-3): `summarise_metrics_one_point` gives a `z_sd` of −9999 to a chunk
+  of one point, and `null` to a chunk without points.
 - **FX-13.** A `rasterize` streams when all its metrics are among `max`,
   `min`, `count`, `z_max`, `z_min` and its `window` is not larger than `res`.
   These metrics skip the points the stage filter rejects.
@@ -2835,7 +2935,8 @@ is an execution detail and does not change results.
   which chunks count, OQ-15); `density`, `npoints / area`;
   `pulse_density`, the first returns over `area`, both 0 when `area` is 0,
   as in lasR; and, with `metrics`, an object with one array per metric
-  holding one `f32` per chunk whose area counts (OQ-15), in chunk order. A
+  holding one `f32` per chunk whose area counts (OQ-15), in chunk order,
+  empty when none counts (lasR then gives `null` for the object, V148). A
   chunk without core points, emptied by a filter or a stage or holding
   buffer points only, gives 0 for a metric whose function is `count` and
   `null` for the others, as lasR since v0.23 (lasR issue 249;
@@ -3071,8 +3172,9 @@ v0.23 did not change how lasR reads EPT tiles.
   reader has `las_open` and `las_read`, the LAZ reader `laz_read`, the COPC
   reader `copc_read`, the parser of virtual point clouds `vpc_parse`, S3 access
   `s3_shared_file`, `s3_credentials` and `s3_refusal`, the WKT parser and the
-  rule for GeoTIFF keys (DM-36) `crs`, the `.lax` index `lax`, and filters and
-  metrics `filter_parse` and `metric_parse`. The nightly job runs them with
+  rule for GeoTIFF keys (DM-36) `crs`, the `.lax` index `lax`, filters and
+  metrics `filter_parse` and `metric_parse`, and pipeline JSON
+  `pipeline_read`. The nightly job runs them with
   libFuzzer; the body of a target is a function that uses only the public
   interface of its crate and that the tests of that crate also run on stable,
   over mutations of the fixtures.
@@ -3146,6 +3248,11 @@ v0.23 did not change how lasR reads EPT tiles.
   Parsing the texts of a filter or the names of metrics may hold 16 KiB plus
   64 `n`, and so may evaluating what was parsed on the 130 points of the
   target.
+
+  A call that reads the document of a pipeline may hold 64 KiB plus 32 `n`,
+  and one that prints what was read 16 KiB plus 4 `n`, an error 16 KiB
+  whatever the input: a tree of all the values of the text, 48 times a list
+  of one-digit numbers while it grows, is a finding.
 
   An input is at most 256 KiB long, four times what the reader asks for at once,
   and 512 KiB for the LAZ reader: a chunk table longer than the 64 KiB it asks
@@ -3368,6 +3475,15 @@ v0.23 did not change how lasR reads EPT tiles.
 | V127 | A tile that holds the points of another node, or that the hierarchy does not list, is not noticed, by lasR or PDAL: with two tiles exchanged a query of a region gave 0 of 10 points without a word (run in the review of P1-8) | An error when the query left out nodes, a warning when it left none out; and a warning when a hierarchy that was read whole counts other points than `ept.json` (IO-39, IO-40, D132, D133) | No silent holes; what is not read cannot be checked |
 | V138 | A file that is read whole, a `.vpc`, an `ept.json`, a hierarchy page or a tile of an EPT dataset, is read whatever its length (read in lasR's code: `EPTio::read_file_contents` reads until the server ends) | Each kind of file has a maximum (IO-15, D109) | EN-42: a server that sends without end fills the memory |
 | V139 | The search for the probe tile tries every tile that the hierarchy lists, whatever the failures (`EPTio::find_probe_tile`) | Stops after 16 tiles in a row (IO-38, D108) | 3,000 tiles that a server refuses took 3,002 requests, one after another; behind a signature that expired, a large dataset takes hours to fail |
+| V140 | Forms of a pipeline document that no builder of lasR writes are passed over or changed without a word: text after the document is not read; a number with a fraction is truncated where an integer is asked for (`version` 2.9 writes LAS 1.2), one beyond the type wraps (`epsg` 4294970245 is 2949, `version` 260 is 4, `pdrf` 256 is 0, an `index` of 4294967298 is 2), and `true` is 1; `version` -1 and 255 stand for none; an entry of `filter` that is not a string is skipped; an unknown `strategy` runs on one thread; a `chunk` under 0 is none; an unknown `data_type` is an attribute without type, and aborts the process when a file is written; `keep_attributes` with `names` removes the attributes it names; of `name`, `names` and `keep` given together one is read; a negative `epsg` beside a WKT gives way to it (run in the reference image) | Errors that name the key (EN-50, D116) | A mistake in a document written by hand is found before anything is read |
+| V141 | A reader whose lists of queries are empty, or `null`, reads the whole catalog (`reader_circles` with no centre: the 30 points of `Example.las`), and so does one that has `ycenter` or `ymin` without `xcenter` or `xmin`; empty lists of one kind beside a query of the other are passed over; lists of different lengths are read beyond the shorter ones (one million `xcenter` with one `ycenter` made 5 chunks) (run in the reference image) | Errors that name the lists (EN-50, D113) | A selection that came out empty does not process, and write, everything |
+| V142 | `set_crs` with neither a code above 0 nor a WKT, a negative code included, removes the CRS of the source (`epsg` 0 and an empty WKT for 26917, run in the reference image) | An error (EN-50, DM-37, D114) | A code or a WKT that got lost does not lose the CRS |
+| V143 | Values without meaning that lasR's builders write are used (run in the reference image, from pipelines made in R). `add_extrabytes(scale = 0)`: an attribute set to 5 reads 0 for `int` and `null` for `double`, and is written as 2147483647 or infinity under a scale of 0; with an empty name, a descriptor without name is written. `stop_if_outside` with a box inside out stops every chunk but those that span the inverted interval (`area` 0 for 5, 5, 1, 1). `write_las("")` writes a LAS file named `.txt` in the current directory, and lists `""`. A `buffer` under 0 loses points at the edges of the chunks when the pipeline streams (0 of 30 for -5 on `Example.las`, 200 of 242 on the edge tiles). A `zwbin` of 0 puts every point in the bin -2147483648, and a negative one mirrors the bins. A `default_value` of 1e39 is infinity. A radius of 0 or less and a rectangle whose minimum is above its maximum give 0 points and no warning | Errors that name the key (EN-50, D116) | Each loses points, or writes what nobody asked for, without a word |
+| V144 | A `filter` on a stage that does not use it (`add_rgb`, `set_crs`, `info`) is ignored without a word, and an `output` on such a stage makes an element of the result that names a file never written (`filter` with `output` "x": `{"filter": "x"}`, run in the reference image) | An error for a condition; a warning, and no element, for an `output` (EN-8, EN-9, D112) | The stage would change points that the filter was meant to leave; the result names the files written |
+| V145 | A metric given twice to `summarise` is `null` (`metrics` of `z_max`, `z_max` and `count` on `Example.las`: `z_max` is `[null]` for 978.34, run in the reference image): each name gets two rows for a chunk, and the first, which is empty, is kept | One array, with the values of the metric (EN-9, ST-3, D115) | The value the user asked for |
+| V146 | Without `build_catalog`, the `buffer` of `processing` is truncated to an integer (2.5 is 2, run in the reference image; `execute.cpp`) | The number given (EN-5) | The value the user asked for; lasR reads that of `build_catalog` as given |
+| V147 | An `info` or a `set_crs` before the reader crashes the process (signal 11, run in the reference image) | Accepted: they need no point (EN-1, 8.1) | No crash; the order means what it says |
+| V148 | The `metrics` of a `summarise` are `null` when no chunk counts, every chunk being stopped or every query outside the catalog (`{"metrics": null}`, run in the reference image) | An object with an empty array for each metric (ST-3) | The arrays line up with the chunks that count, here none (D25), and the keys are always there |
 | V150 | A metric name is split at its first underscore, so that no attribute or alias whose name holds one can be used (`gps_time_min` and `summarise_extrabytes_metrics`: "Invalid metric name"), and the text after the number of a function is ignored: `z_p99_junk` is `z_p99`, `z_above205_5` is `z_above205`, `z_p99_max` is `z_p99` (`summarise_metrics_name_tail`) | Split at the last underscore; text after the number is an error; `z_p99_max` is the maximum of an attribute `z_p99` (FX-10, D123). Refused too: `_max` and `_count`, metrics of no attribute, which lasR reads as 0 and as the number of points; `z_aboveinf`, `z_above0x5` and `z_p 50` | Every attribute can be used, and no part of a name is ignored |
 | V151 | The text after a number is ignored in conditions and flags: `Z > 205 & Z < 210` and `Z > 205m` keep the points of `Z > 205`, `Z < 210 < 215` those of `Z < 210` (`filter_text_after_number`), and `-keep_class 2.7` those of class 2. The text before the operator is an attribute that is not there, 0 everywhere, whatever it holds, `<`, `>`, `=`, `!`, `&` or an operator in `%` included: `Z < 210 & Z >= -5` and `205 < Z <= 210` keep every point, `Z => 205` none. A condition without attribute reads 0, `nan` is a value (`Z < nan` keeps every point) and hexadecimal numbers are read. An argument that a flag does not take is ignored (`-keep_first 7`), and of two `head n` the last holds (all run in the reference image) | Errors that name the text (FX-1, FX-5, FX-16, D124). An extra-bytes attribute whose name holds one of these characters cannot be used in a condition | A condition that is dropped without a word gives wrong results |
 | V152 | Above 2^24 points `aboveNN` counts in an `f32` that stops at 16,777,216, and the rank of `pNN` and `median` is computed in an `f32` that no longer holds every whole number, so that it is off by one value or more: past the last one, where lasR reads beyond its array, or short of it, where `p100` is not the maximum (by its formula for 2^24 + 1 values). For a tile of 45,243,335 points, `z_above-1000` is 0.3708 and `z_p100` is 0, with a `z_max` of 1806.35 (run in the reference image) | Every point is counted; the rank is computed in 64 bits above 2^24 values, and as lasR's below; `p0` and `p100` are the least and the greatest value (FX-11) | The results are correct, and no memory is read out of bounds |
@@ -3461,6 +3577,11 @@ they stay cheap:
 | OQ-69 | The exit status of `lasr info` when a source cannot be read. CL-1 gives 2 to an invalid command line and to "every refusal at plan time (EN-10)", which for `lasr run` includes everything found while the catalog is built, a missing or damaged file among them; `lasr info` builds a catalog and has no plan. Options: (a) as built in P1-11: 2 when the words of the command line are refused before any source is looked at (an unknown command or option, no source, a location that cannot be parsed), 1 when a source is missing, damaged or of an unknown kind, or the inputs make no catalog; a script can tell its own mistake from a bad file, but the same missing file gives 1 from `info` and 2 from `run`; (b) the letter of CL-1 for both: 2 for all of these, and 1 only when the result cannot be written; the two commands agree, and 2 says little. The implementer and the reviewer of P1-11 recommended (a). Answered by the owner on 2026-12-22: (a), as D101 | Answered |
 | OQ-70 | The stream of the text of `lasr info` and of `lasr version`. CL-2 says that nothing but the result JSON goes to standard output; CL-4 names standard output for `--json` only, and CL-3 says "prints". Options: (a) as built in P1-11: what a command is asked for goes to standard output, whatever its form, so that `lasr info tiles \| less` and `lasr version > file` work as they do for other programs; warnings and errors go to standard error; (b) the letter of CL-2: the text goes to standard error, and only JSON is ever on standard output, which protects a script that forgot `--json` from parsing text, and gives it nothing. CL-2 was written for `lasr run`, whose `info` stages print to standard error (V23) in both options. The implementer and the reviewer of P1-11 recommended (a). Answered by the owner on 2026-12-22: (a), as D102 | Answered |
 | OQ-71 | `lasr info` on a file whose extended records cannot be listed: the header counts records that the file does not hold. A run reads its points when an ordinary record gives the CRS; otherwise building the catalog lists the extended records too (IO-33), and a run fails as `info` does. CL-4 prints the records. Options: (a) as built in P1-11: an error that names the file, exit status 1, and nothing is printed, as for any source that cannot be read (IO-44); the person who runs `info` to learn what is wrong gets the message and not the header; (b) the source is printed with the records that could be listed, with a warning; a script that reads the JSON cannot tell that the list is short unless a member says so. The implementer and the reviewer of P1-11 recommended (a), since a list that is silently short is worse than none. Answered by the owner on 2026-12-22: (a), as D103 | Answered |
+| OQ-75 | Values and forms of a pipeline that lasR passes over, changes or uses although they mean nothing. **What a builder of lasR writes**, with what lasR then does (V143): `ncores` 0, which is every thread available, with the results of any other number; an `ncores` under 0, which fails ("libgomp: Out of memory") when threads are started with it, and otherwise runs (`concurrent-points` with `summarise` alone, `sequential`, the second number of `nested`); `add_extrabytes` with a `scale` of 0, an attribute that reads 0 or `null` whatever is set, or with an empty name; `stop_if_outside` with a box inside out, which stops nearly every chunk; `write_las("")`, a file named `.txt`; a `buffer` under 0, which loses points when the pipeline streams; bins of width 0 or less; a `default_value` beyond 32 bits, infinity; a radius of 0 or less and a rectangle inside out, 0 points. A `res` of 0 or less and an empty `method` fail in lasR too. Options: (a) as built: `ncores` 0 is read as lasR reads it, the others are errors that name the stage and the key; (b) all are errors; (c) all as lasR. Recommendation: (a): 0 threads has a use and gives right results; each of the others loses points or writes what nobody asked for, without a word. **What only a document written by hand holds** (V140): text after it, fractions, numbers beyond their type and booleans for integers, entries of `filter` that are no string, an unknown `strategy` or `data_type`, a `chunk` under 0, `keep_attributes` with `names`, several of `name`, `names` and `keep`, a negative `epsg` beside a WKT. Options: (a) as built, an error for each; (b) as lasR; (c) lasR's reading with a warning. Recommendation: (a): the document says something else than lasR does, and the correction is a word. Answered on 2026-12-22 (D116): (a) for both kinds | Answered |
+| OQ-76 | A reader whose lists of queries are empty, which `reader_circles` writes when a selection of plots comes out empty. lasR then reads the whole catalog (V141). Options: (a) as built in P2a-1: an error, with one for lists of different lengths, a radius that is not above 0 and a rectangle that is inside out; (b) as lasR, the whole catalog, with a warning; (c) no chunk at all, and an empty result, with a warning. Recommendation: (a): the pipeline asked for queries, (b) can process and write terabytes by mistake, and (c) looks like a success; a program that expects empty selections can test for them. Answered on 2026-12-22 (D113): (a) for lists that are empty or differ in length; the radius and the rectangle are asked in OQ-75 | Answered |
+| OQ-77 | `set_crs` that gives neither a code nor a WKT (`epsg` 0, a negative code, an empty `wkt`). lasR removes the CRS (V142); DM-37 does not say. Options: (a) as built in P2a-1: an error; (b) as lasR: the outputs have no CRS, with a warning; (c) an error, and a form that says it on purpose, if somebody needs to remove a wrong CRS. Recommendation: (a), and (c) when asked: setting the right CRS is what `set_crs` is for. Answered on 2026-12-22 (D114): (a) | Answered |
+| OQ-78 | A metric given twice to `summarise`. lasR gives `null` for it (V145). Options: (a) as the type of the result built in P2a-1 has it: one array for each name, with the values of the metric, the second mention changing nothing; (b) an error that names the metric; (c) as lasR. Recommendation: (a): the result is an object, whose keys are the names, and the second mention asks for nothing else. `rasterize` is not concerned: it makes a band for each mention, as lasR. Answered on 2026-12-22 (D115): (a) | Answered |
+| OQ-79 | A `filter` or an `output` on a stage that uses neither, such as a condition on `add_rgb` or `set_crs`. lasR ignores the filter without a word, and lists an output that is never written in its result (V144). Options: (a) as built in P2a-1: a warning, and the key is ignored; (b) an error, as for reader flags on another stage (V9) and `head n` (V61). Recommendation: (a): lasR's constructors for these stages take no filter, so only a document written by hand has one, and EN-8 makes an unknown key a warning too; (b) if a condition that is not applied is held to be worse than a run that stops. Answered on 2026-12-22 (D112): (b) for a `filter`, (a) for an `output` | Answered |
 | OQ-80 | Texts of filters that lasR accepts by passing over a part of them (V151): what follows a number (`Z > 205 & Z < 210`, `Z < 210 < 215`, `Z > 205m`, `-keep_class 2.7`), an argument that a flag does not take (`-keep_first 7`), a condition without attribute (`> 5`), the value `nan`, a second `head n` or `-depth`. Options: (a) as built in P2a-2, provisionally: an error that names the text, so that a pipeline whose filter lasR half reads stops; (b) as lasR: the pipeline runs and gives lasR's points, those of a filter that nobody wrote; (c) as lasR, with a warning that says what was ignored. Recommendation: (a): the second half of two conditions joined by `&` is lost otherwise. It costs nothing to pipelines whose filters come from lasR's helper functions, which write none of these. Answered on 2026-12-22 (D124): (a), an operator in the attribute included | Answered |
 | OQ-81 | Values that are not numbers, which an extra-bytes attribute stored as a float or `gpstime` may hold. In lasR a condition drops the points for which the opposite comparison is true, so that `Height > 2` keeps the points without a number, and so do all operators but `==` and `%in%` (run in the reference image). Options for conditions: (a) as built in P2a-2, as lasR: only `==` and `%in%` drop these points; (b) a comparison with such a value is false, as in mathematics: only `!=` and `%out%` keep the point; the points kept then differ from lasR's when such values exist, and a deviation row says so. For metrics, which lasR leaves to chance where it sorts (V156), built: `max`, `min`, `mode` and `aboveNN` pass over them, the others give no number. Recommendation: (b) for conditions, since a point without height is not above 2, and the metrics as built. (a) is built, not (b), because section 12 has a behaviour of lasR reproduced until the owner says otherwise. Answered on 2026-12-22 (D121): no comparison is true for such a value, so that, unlike in (b), `!=` and `%out%` drop the point too | Answered |
 | OQ-82 | The record number that `-keep_every_nth` tests in an octree source (FX-8). In a LAS or LAZ file it is the place of the record in the file. An EPT dataset is a set of files whose order is given nowhere, and lasR ignores the flag there; in a COPC file the number of the first record of a node is known only once every node before it in the file is counted, which a query need not read. Options: (a) counted within the read unit, a tile or a node: no request more, the points kept are the same for every query, and the last points of each unit, fewer than N, are never kept; (b) counted over the dataset in key order, as FX-16 orders the units: a query then reads the whole hierarchy first; (c) for COPC by the place in the file, as FX-8 says, from the chunk table, and (a) for EPT. Recommendation: (a) for both, so that the two formats agree. Nothing is built: `ReaderFilter::evaluate` takes the number of the first record of a batch. Answered on 2026-12-22 (D122): (a) | Answered |
@@ -4703,3 +4824,51 @@ The owner answered on 2026-12-23: OQ-96 with (a) (D139), OQ-97 with (a) now
 and (b) in P2a-7 (D140), and that a written attribute that PDAL takes for a
 dimension of its own gets a warning (D141, IO-23). Which names those are was
 run in the reference image and stands in the plan's notes for P2a-7.
+
+P2a-1, the pipeline model, its JSON and the result JSON (2026-12-22), started
+phase 2a (D110). It was built against lasR's parser, its builders and the
+`set_parameters` of each stage, and some 80 documents that lasR's builders do
+not write were run in the reference image. The changes:
+
+- EN-2 says what a generated identifier is, EN-3 what the constructors are,
+  EN-8 what the messages say, and EN-50, new, what of a document written by
+  hand is read and which values are refused.
+- EN-9 says that a stage that wrote no file has no element, and how the text
+  is laid out; FX-12 how numbers under 1e-4 and from 1e16 on are written, and
+  which of two shortest forms equally near. The text written from the values
+  of each golden result is that golden file byte for byte, the
+  densities computed again from the counts and the area; the numbers equal
+  Python's `repr`, which the driver writes, on 199,776 random `f64`.
+- V140 to V148 list where the reader and the result differ from lasR's, and
+  OQ-75 to OQ-79 asked the owner about them.
+- The independent review (2026-12-22) found that lasR's builders do write
+  some of the values that were said to be written by hand only. OQ-75 now
+  tells the two kinds apart, each made in R and run in the reference image,
+  and `ncores` 0 is every thread available, as in lasR (EN-6). EN-50 says
+  which lists must be arrays and names every value that is refused, and
+  V147 and V148 are new. The owner answered on the same day: a stage object
+  may be used twice (D111, EN-2), a filter that a stage would ignore is an
+  error (D112), and OQ-75 to OQ-78 are settled (D113 to D116).
+- QR-8 gives the bounds of memory of the fuzz target `pipeline_read`. The
+  most measured, on documents of 4 KB to 256 KiB made to cost the most, in
+  times the input: 26.2, a list of files whose names have one letter, 4 bytes
+  of text for a location of 104 bytes; 11.0, stages of 20 bytes; 10.7,
+  circles; 10.3, keys that nothing reads, each a node of a map; 8.0, empty
+  texts of a filter. The elements of a list are counted before room is made
+  for them: a list that grows took 32. A run of the target on the
+  development machine found that the count took in elements that are no file,
+  2 bytes of text for 104: it stops at the first that is wrong
+  (`fuzz/seeds/refused_files.pipeline`).
+- The parsers of filters and metrics (P2a-2) are behind the pipeline. The most
+  measured, in times the document: conditions 17.8, `e>1` many times; 22.2
+  when all but the first are wrong; a flag with a long list, `-keep_point_source
+  1 1 1 ...`, 25.0; metrics 29.1, those of 513 attributes that are all
+  different. The parsers make room for their lists at once: with lists that
+  grew, conditions took 38 and metrics 33.4. Two seeds of 8,193 elements, one
+  more than a power of two, go over the budget then.
+- The second pass of the review found that a name was cut to 60 characters
+  before its escapes were made, up to 10 characters each, so that a message
+  could take 600. Names are cut by one function now, that of filters and
+  metrics, which counts the escapes, and EN-8 gives the limit of a message.
+  The longest of a test that puts long texts in the place of every key and
+  text is 347 characters.

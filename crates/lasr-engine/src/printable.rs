@@ -3,6 +3,8 @@
 use std::borrow::Cow;
 use std::fmt::Write;
 
+use lasr_algo::acts;
+
 /// The text with its control characters written as escapes (`\u{1b}`, `\n`):
 /// the user ID of a record, the name of an extra-bytes attribute, a WKT and a
 /// file name are chosen by whoever made the file, and could act on the
@@ -43,20 +45,6 @@ pub(crate) fn printable_json(json: String) -> String {
         }
     }
     shown
-}
-
-/// Whether a character acts rather than shows: a control character, a line or
-/// paragraph separator, or one of Unicode's `Bidi_Control`.
-fn acts(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c,
-            '\u{61c}'
-                | '\u{200e}'
-                | '\u{200f}'
-                | '\u{2028}'..='\u{202e}'
-                | '\u{2066}'..='\u{2069}'
-        )
 }
 
 #[cfg(test)]
