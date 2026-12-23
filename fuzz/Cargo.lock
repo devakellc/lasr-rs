@@ -92,11 +92,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "lasr-engine"
+version = "0.0.0"
+dependencies = [
+ "lasr-algo",
+ "lasr-core",
+ "lasr-io",
+ "serde_json",
+]
+
+[[package]]
 name = "lasr-fuzz"
 version = "0.0.0"
 dependencies = [
  "lasr-algo",
  "lasr-core",
+ "lasr-engine",
  "lasr-io",
  "libfuzzer-sys",
  "peak_alloc",
