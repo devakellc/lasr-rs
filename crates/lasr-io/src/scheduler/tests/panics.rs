@@ -9,6 +9,7 @@ use super::super::limit::{Attempt, Limit, Rule};
 use super::*;
 use crate::catalog::{Catalog, CatalogOptions};
 use crate::ept::MissingUnits;
+use crate::error::TOLD;
 use crate::source::ByteSources;
 
 const MESSAGE: &str = "a panic of the rule";
@@ -391,46 +392,74 @@ fn when_a_catalog_reads_headers() {
 /// A panic of a thread that reads headers (EN-43): the catalog ends with an
 /// error that says so, no file after those on their way is asked for, and the
 /// run is not cancelled. So on the calling thread, which reads local files.
+///
+/// Every thread has a file and a place under the limit. That of the last but
+/// one panics once all the others are asked for; the read of the last, which is
+/// never answered, is given up, which says that the panic is known; and only
+/// then are those before answered.
 #[test]
 fn of_a_reader_of_headers() {
     let las = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/data/synthetic/formats/las1.2_pdrf1.las");
     let las = std::fs::read(las).unwrap();
+    let threads = SchedulerSettings::default().ceiling;
     let settings = SchedulerSettings {
-        initial_limit: 4,
-        ceiling: 4,
+        initial_limit: threads,
         ..SchedulerSettings::default()
     };
     let rig = Rig::new(settings, Jitter::fixed([1.0]));
+    let before = threads - 2;
     let location = |i: usize| {
-        let path = match i {
-            20 => "/panics.las".to_string(),
-            _ => format!("/{i}.las"),
+        let path = if i == before {
+            "/panics-told.las".to_string()
+        } else {
+            format!("/{i}.las")
         };
         rig.server.put(&path, las.clone());
-        // What the threads have taken when the file panics is on its way.
-        if i > 20 {
-            rig.server
-                .faults(&path, [Fault::Delay(Duration::from_millis(20))]);
+        if i < before {
+            rig.server.faults(&path, [Fault::Hold(before + 1)]);
+        } else if i == before + 1 {
+            rig.server.faults(&path, [Fault::Stall]);
         }
         Location::parse(&rig.server.url(&path)).unwrap()
     };
     let inputs: Vec<Location> = (0..500).map(location).collect();
-    let sources = ByteSources::with_scheduler(Arc::clone(&rig.scheduler));
-    let error = Catalog::build(&inputs, &sources).unwrap_err();
-    let expected = "panics.las was not read: internal error: its reader panicked: a panic of \
+    let sources = Arc::new(ByteSources::with_scheduler(Arc::clone(&rig.scheduler)));
+    let build = |inputs: &[Location]| {
+        let (sources, inputs) = (Arc::clone(&sources), inputs.to_vec());
+        background(move || Catalog::build(&inputs, &sources))
+    };
+    let (tell, told) = mpsc::channel();
+    TOLD.lock()
+        .unwrap()
+        .push((inputs[before].to_string(), told));
+    let catalog = build(&inputs);
+    wait_for("the other headers asked for", || {
+        rig.server.seen().len() == before + 1
+    });
+    tell.send(()).unwrap();
+    wait_for("the file after the panic to be given up", || {
+        rig.scheduler.metadata_waiting() == before
+    });
+    assert!(catalog.try_recv().is_err());
+    rig.server.put("/release", pattern(10, 0));
+    rig.server.faults("/release", [Fault::Hold(before + 1)]);
+    let release = rig.source("/release");
+    within(&background(move || release.read_all(MOST))).unwrap();
+    let error = within(&catalog).unwrap_err();
+    let expected = "panics-told.las was not read: internal error: its reader panicked: a panic of \
                     the header reader";
     assert!(error.to_string().ends_with(expected), "{error}");
     assert!(!error.ended_run() && !error.is_not_found());
-    let asked = rig.server.seen().len();
-    assert!((20..100).contains(&asked), "{asked}");
-    Catalog::build(&inputs[..20], &sources).unwrap();
+    // Those before, the one after, and the release.
+    assert_eq!(rig.server.seen().len(), before + 2);
+    within(&build(&inputs[..before])).unwrap();
 
     let dir = std::env::temp_dir().join(format!("lasr-panics-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let local = dir.join("panics.las");
     std::fs::write(&local, &las).unwrap();
-    let error = Catalog::build(&[Location::Local(local)], &sources).unwrap_err();
+    let error = within(&build(&[Location::Local(local)])).unwrap_err();
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(matches!(error, Error::HeaderPanicked { .. }), "{error}");
 }

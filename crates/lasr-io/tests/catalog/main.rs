@@ -15,6 +15,8 @@
 // Miri isolates the tests from the file system.
 #![cfg(not(miri))]
 
+#[path = "../cost/mod.rs"]
+mod cost;
 #[path = "../golden/mod.rs"]
 mod golden;
 

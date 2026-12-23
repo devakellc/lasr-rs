@@ -521,7 +521,7 @@ fn a_reader_of_headers_that_panics_beside_reads_given_up() {
             rig.server.faults(&format!("/{i}.las"), [Fault::Stall]);
         }
         let (tell, told) = mpsc::channel();
-        *TOLD.lock().unwrap() = Some(told);
+        TOLD.lock().unwrap().push((inputs[1].to_string(), told));
         let sources = ByteSources::with_scheduler(Arc::clone(&rig.scheduler));
         let catalog = background(move || Catalog::build(&inputs, &sources));
         wait_for("the headers asked for", || {

@@ -3,11 +3,10 @@
 //! reader (`fuzz/src/pipeline.rs`), which compares what is read with a tree
 //! of the same JSON.
 
-use std::time::Instant;
-
 use serde_json::{Value, json};
 
 use super::budget::unmetered;
+use super::cost::assert_linear;
 use super::{cases, fuzz_pipeline, path};
 
 fn exercise(bytes: &[u8]) -> bool {
@@ -92,71 +91,69 @@ fn deterministic_mutations() {
 }
 
 /// Texts that would cost a tree of values, a stack or a square of their
-/// length: each is read in time linear in its length. The limit is far above
-/// what a debug build takes, and far below a quadratic pass or a hang.
+/// length: each is read in time linear in its length, by the time that a text
+/// of the same form takes that is a sixteenth as long.
 #[test]
 fn texts_made_to_cost() {
-    let n = 1 << 19;
     let document = |processing: &str, stages: &str| {
         format!("{{\"processing\":{{\"files\":\"a\"{processing}}},\"pipeline\":[{stages}]}}")
     };
     let reader = "{\"algoname\":\"reader\"}";
     let with = |keys: &str| document("", &format!("{{\"algoname\":\"reader\",{keys}}}"));
-    let deep = "[".repeat(n) + &"]".repeat(n);
-    let zeros = "0,".repeat(n) + "0";
-    let info = ",{\"algoname\":\"info\"}".repeat(n / 16);
-    // Identifiers that push the names that are made aside.
-    let taken: String = (0..1000)
-        .map(|i| {
-            format!(
-                ",{{\"algoname\":\"info\",\"uid\":\"stage-1{}\"}}",
-                "_".repeat(i)
-            )
-        })
-        .collect();
-    let started = Instant::now();
-    for (text, readable) in [
-        // What is not asked for.
-        (with(&format!("\"x\":{deep}")), true),
-        (with(&format!("\"x\":[{zeros}]")), true),
-        (with(&("\"x\":0,".repeat(n) + "\"x\":0")), true),
-        (document(&format!(",\"x\":{deep}"), reader), true),
-        (document(&",\"x\":0".repeat(n), reader), true),
-        (document("", &format!("{reader}{info}")), true),
-        (document("", &format!("{reader}{taken}")), true),
-        // Where a value is asked for.
-        (with(&format!("\"filter\":{deep}")), false),
-        (
-            with(&format!("\"filter\":[{}\"\"]", "\"\",".repeat(n))),
-            true,
-        ),
-        (with(&format!("\"xcenter\":[{zeros}]")), false),
-        (
-            with(&format!(
-                "\"radius\":[{zeros}],\"xcenter\":[{zeros}],\"ycenter\":[{zeros}]"
-            )),
-            false,
-        ),
-        (document(&format!(",\"ncores\":[{zeros}]"), reader), true),
-        (
-            document(&format!(",\"buffer\":{}", "9".repeat(n)), reader),
-            false,
-        ),
-        (document("", &deep), false),
-        (document("", &zeros), false),
-        ("[".repeat(n), false),
-        ("{\"a\":".repeat(n), false),
-        ("\"".repeat(n), false),
-        (format!("\"{}", "\\".repeat(n)), false),
-        (
-            document("", &format!("{{\"algoname\":\"{}\"}}", "a".repeat(n))),
-            false,
-        ),
-    ] {
-        let read = exercise(text.as_bytes());
-        assert_eq!(read, readable, "{}", &text[..text.len().min(200)]);
-    }
-    assert!(started.elapsed().as_secs() < 120, "{:?}", started.elapsed());
+    let texts = |n: usize| {
+        let deep = "[".repeat(n) + &"]".repeat(n);
+        let zeros = "0,".repeat(n) + "0";
+        let info = ",{\"algoname\":\"info\"}".repeat(n / 16);
+        // Identifiers that push the names that are made aside, as long together
+        // as the other texts.
+        let taken: String = (0..(4 * n).isqrt())
+            .map(|i| {
+                format!(
+                    ",{{\"algoname\":\"info\",\"uid\":\"stage-1{}\"}}",
+                    "_".repeat(i)
+                )
+            })
+            .collect();
+        [
+            // What is not asked for.
+            (with(&format!("\"x\":{deep}")), true),
+            (with(&format!("\"x\":[{zeros}]")), true),
+            (with(&("\"x\":0,".repeat(n) + "\"x\":0")), true),
+            (document(&format!(",\"x\":{deep}"), reader), true),
+            (document(&",\"x\":0".repeat(n), reader), true),
+            (document("", &format!("{reader}{info}")), true),
+            (document("", &format!("{reader}{taken}")), true),
+            // Where a value is asked for.
+            (with(&format!("\"filter\":{deep}")), false),
+            (
+                with(&format!("\"filter\":[{}\"\"]", "\"\",".repeat(n))),
+                true,
+            ),
+            (with(&format!("\"xcenter\":[{zeros}]")), false),
+            (
+                with(&format!(
+                    "\"radius\":[{zeros}],\"xcenter\":[{zeros}],\"ycenter\":[{zeros}]"
+                )),
+                false,
+            ),
+            (document(&format!(",\"ncores\":[{zeros}]"), reader), true),
+            (
+                document(&format!(",\"buffer\":{}", "9".repeat(n)), reader),
+                false,
+            ),
+            (document("", &deep), false),
+            (document("", &zeros), false),
+            ("[".repeat(n), false),
+            ("{\"a\":".repeat(n), false),
+            ("\"".repeat(n), false),
+            (format!("\"{}", "\\".repeat(n)), false),
+            (
+                document("", &format!("{{\"algoname\":\"{}\"}}", "a".repeat(n))),
+                false,
+            ),
+        ]
+    };
+    assert_linear(1 << 13, texts, |text| exercise(text.as_bytes()));
 }
 
 /// No message is longer than [`fuzz_pipeline::MESSAGE`] characters, whatever

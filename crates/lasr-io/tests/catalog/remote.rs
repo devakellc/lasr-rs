@@ -268,18 +268,25 @@ fn the_error_is_that_of_the_first_file_at_fault() {
         error.contains("/0.las") && error.contains("invalid bounding box"),
         "{error}"
     );
-    // 200 files of which the first is at fault at once and the others answer
-    // late: those under way end, and no other is started.
+    // 200 files of which the first is at fault and the others are not answered:
+    // each thread but that of the first can have asked for one, and none of
+    // these is waited for.
     let server = TestServer::start();
     server.put("/0.las", "not a LAS file");
     for path in &paths[1..] {
         server.put(path, bytes(KEYS));
-        server.faults(path, [Fault::Delay(Duration::from_millis(100))]);
+        server.faults(path, [Fault::Stall]);
     }
-    let error = Catalog::build(&locations(&server, &paths), &sources(4)).unwrap_err();
+    let inputs = locations(&server, &paths);
+    let error = within(move || {
+        let sources = sources(4);
+        let error = Catalog::build(&inputs, &sources).unwrap_err();
+        sources.cancel();
+        error
+    });
     assert!(error.to_string().contains("/0.las"), "{error}");
     let asked = server.seen().len();
-    assert!(asked < 100, "{asked}");
+    assert!((1..=4).contains(&asked), "{asked}");
 }
 
 /// The error of file 5 waits for the files before it and for none after: file
