@@ -53,8 +53,8 @@ pub struct HttpSettings {
     pub answer_overhead: u64,
     /// The longest remote `.vpc` file that is read, in bytes (IO-15, D109).
     /// Default 512 MiB, some 190,000 files. A catalog made of very small
-    /// entries can take 6 times its length in memory. A longer catalog is read with a larger value, or
-    /// downloaded: a local file may have 2 GiB.
+    /// entries can take 6 times its length in memory. A longer catalog is read
+    /// with a larger value, or downloaded: a local file may have 2 GiB.
     pub max_vpc_bytes: u64,
     /// The longest tile of an EPT dataset that is read, local or remote, in
     /// bytes (IO-15, D109). Default 64 MiB. As many tiles can arrive at once

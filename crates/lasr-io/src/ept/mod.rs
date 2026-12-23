@@ -140,9 +140,10 @@ impl EptDataset {
     /// a row did not serve: the first ones, by key, that the hierarchy counts
     /// points in, whatever pages lie between them, since the first that serves
     /// is the probe tile. A tile that opens and holds no point is one of them;
-    /// a tile listed in two pages is one tile. A failure that may pass, such as a server that does not
-    /// answer after the retries, is an error whatever `missing` says: which
-    /// tile gives the schema and the scales must not depend on it.
+    /// a tile listed in two pages is one tile. A failure that may pass, such
+    /// as a server that does not answer after the retries, is an error
+    /// whatever `missing` says: which tile gives the schema and the scales
+    /// must not depend on it.
     ///
     /// # Errors
     ///

@@ -577,7 +577,8 @@ fn a_source_is_filled_only_by_its_own_file() {
 }
 
 /// What is refused: an S3 location in a build without network access, by the
-/// byte sources and not by the catalog; and a remote input that is told to be no file by its path, whatever the scheme.
+/// byte sources and not by the catalog; and a remote input that is told to be
+/// no file by its path, whatever the scheme.
 #[test]
 fn what_is_refused_is_named() {
     let refused = |text: &str| {
