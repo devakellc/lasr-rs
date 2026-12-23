@@ -258,7 +258,10 @@ impl Crs {
     ///   before extended ones, that holds more than whitespace before its
     ///   first NUL, taken up to that NUL as lasR takes it (`strnlen` in
     ///   `LASio.cpp`), and kept even when it cannot be parsed;
-    /// - else the GeoTIFF key records, when there is a key directory;
+    /// - else the GeoTIFF key records, when there is a key directory, the
+    ///   first of each kind: a file that repeats them has one CRS (D155),
+    ///   and [`geokeys_disagreement`](Self::geokeys_disagreement) says whether
+    ///   the others are of another;
     /// - else none.
     ///
     /// A WKT record empty before its first NUL thus gives way to the next
@@ -273,24 +276,53 @@ impl Crs {
     /// passed over. The LAS reader of lasr-io reads them all.
     ///
     /// [`Payload::Unread`]: crate::record::Payload::Unread
-    pub fn from_las_records(records: &[Record]) -> Option<Self> {
-        if let Some(wkt) = las_wkt(records.iter()) {
+    pub fn from_las_records<'a, R>(records: R) -> Option<Self>
+    where
+        R: IntoIterator<Item = &'a Record>,
+        R::IntoIter: Clone,
+    {
+        let records = records.into_iter();
+        if let Some(wkt) = las_wkt(records.clone()) {
             return Some(Self::from_wkt(wkt));
         }
-        let keys: Vec<Record> = records
-            .iter()
-            .filter(|r| {
-                r.user() == LASF_PROJECTION.as_bytes()
-                    && matches!(
-                        r.record_id,
-                        GEOKEY_DIRECTORY | GEO_DOUBLE_PARAMS | GEO_ASCII_PARAMS
-                    )
-            })
-            .cloned()
-            .collect();
+        let mut keys: Vec<Record> = Vec::new();
+        for r in records {
+            let is_keys = r.user() == LASF_PROJECTION.as_bytes()
+                && matches!(
+                    r.record_id,
+                    GEOKEY_DIRECTORY | GEO_DOUBLE_PARAMS | GEO_ASCII_PARAMS
+                );
+            if is_keys && !keys.iter().any(|k| k.record_id == r.record_id) {
+                keys.push(r.clone());
+            }
+        }
         keys.iter()
             .any(|r| r.record_id == GEOKEY_DIRECTORY)
             .then(|| Self::from_geokeys(keys))
+    }
+
+    /// What the first GeoTIFF key directory of a LAS file gives, whose keys
+    /// are its CRS when no WKT record is, and what the first directory after
+    /// it gives that says something else; `None` when there is none (D155).
+    /// Who reads the records of a source warns of it.
+    ///
+    /// Two directories say the same when they have the same keys with the same
+    /// values, those in the double and ASCII parameters included, wherever
+    /// they stand in them; of a key that a directory repeats the first entry
+    /// counts, and its revision does not. The parameters of the second
+    /// directory are the second record of their kind, and so on, or the last
+    /// when there are fewer. A later directory without a key, or that cannot
+    /// be read, says nothing. What was left in the source is not known to
+    /// differ.
+    ///
+    /// The records are gone through several times and not copied.
+    pub fn geokeys_disagreement<'a, R>(records: R) -> Option<[CrsInfo; 2]>
+    where
+        R: IntoIterator<Item = &'a Record>,
+        R::IntoIter: Clone,
+    {
+        let found = geokeys::disagreement(records.into_iter())?;
+        Some(found.map(|directory| geokeys_info(&directory)))
     }
 
     /// The CRS of an EPT source (DM-35), as in lasR: `srs.wkt` when not
@@ -827,6 +859,31 @@ mod tests {
         let crs = Crs::from_las_records(&[garbage, wkt(26917, true)]).unwrap();
         assert_eq!(crs.source(), &CrsSource::Wkt(b"not a WKT".to_vec()));
         assert_eq!(crs.info().code, None);
+    }
+
+    /// A file that repeats its key records has the CRS of the first of each
+    /// kind, and the CRS keeps no other: a header has room for 4 MiB of them.
+    #[test]
+    fn repeated_key_records_are_kept_once() {
+        let mut records = keys(&[(PROJ, 32617)]);
+        let kept = records.clone();
+        for _ in 0..3 {
+            records.extend(keys(&[(PROJ, 26917)]));
+            records.push(Record::new(
+                LASF_PROJECTION,
+                GEO_ASCII_PARAMS,
+                false,
+                vec![65],
+            ));
+        }
+        let crs = Crs::from_las_records(&records).unwrap();
+        assert_eq!(crs.info().code, Some(32617));
+        let CrsSource::GeoKeys(found) = crs.source() else {
+            panic!("{crs:?}");
+        };
+        assert_eq!(found[..kept.len()], kept);
+        let ascii = found.iter().filter(|r| r.record_id == GEO_ASCII_PARAMS);
+        assert_eq!((found.len(), ascii.count()), (kept.len() + 1, 1));
     }
 
     #[test]

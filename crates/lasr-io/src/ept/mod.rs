@@ -57,7 +57,7 @@ use self::hierarchy::Step;
 use self::ledger::Ledger;
 use self::reads::Reads;
 use crate::batch::ReadKind;
-use crate::error::Error;
+use crate::error::{Error, guarded};
 use crate::las::LasFile;
 use crate::location::Location;
 use crate::memory::MemorySource;
@@ -124,9 +124,7 @@ struct Probe {
 }
 
 impl EptInfo {
-    /// Reads the `ept.json` at a location, and nothing else: a catalog asks
-    /// its [`point_count`](Self::point_count) before it opens the dataset,
-    /// which needs a tile with points.
+    /// Reads the `ept.json` at a location, and nothing else.
     ///
     /// # Errors
     ///
@@ -178,6 +176,24 @@ impl EptDataset {
         location: &Location,
         missing: MissingUnits,
     ) -> Result<Self, Error> {
+        Self::open_unless_empty(sources, location, missing)?.ok_or_else(|| Error::InvalidEpt {
+            location: location.to_string(),
+            reason: "it holds no point: its hierarchy lists no tile with points".to_owned(),
+        })
+    }
+
+    /// As [`open`](Self::open), for the catalog: `None` for a dataset that
+    /// holds no point (IO-44), all of whose hierarchy was read and lists no
+    /// tile with points, and whose `ept.json` counts none or does not count.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`open`](Self::open).
+    pub(crate) fn open_unless_empty(
+        sources: &ByteSources,
+        location: &Location,
+        missing: MissingUnits,
+    ) -> Result<Option<Self>, Error> {
         let info = EptInfo::read(sources, location)?;
         let mut ledger = Ledger::default();
         for &field in info.ignored() {
@@ -188,14 +204,40 @@ impl EptDataset {
         }
         let mut hierarchy = EptHierarchy::new(info.cube());
         let policy = Policy { location, missing };
-        let probe = find_probe(sources, &policy, &mut hierarchy, &mut ledger)?;
+        let Some(probe) = find_probe(sources, &policy, &mut hierarchy, &mut ledger)? else {
+            return match info.point_count() {
+                None | Some(0) => Ok(None),
+                Some(declared) => Err(Error::InvalidEpt {
+                    location: location.to_string(),
+                    reason: format!(
+                        "it counts {declared} points, and its hierarchy lists no tile with points"
+                    ),
+                }),
+            };
+        };
+        if info.point_count() == Some(0) {
+            // A tile with points was opened: the count is wrong (D151).
+            ledger.warn(Warning {
+                location: location.clone(),
+                kind: WarningKind::EptFieldIgnored { field: "points" },
+            });
+        }
         ledger.measure(
             probe.node.key.depth(),
             probe.file.point_count(),
             probe.bytes,
         );
         let crs = info.crs(probe.file.crs()?);
-        Ok(Self {
+        if let Some(length) = crs.as_ref().and_then(Crs::unparsed_wkt) {
+            ledger.warn(Warning {
+                location: location.clone(),
+                kind: WarningKind::WktNotParsed {
+                    feature: None,
+                    length: length as u64,
+                },
+            });
+        }
+        let dataset = Self {
             location: location.clone(),
             info,
             missing,
@@ -203,7 +245,14 @@ impl EptDataset {
             probe,
             crs,
             ledger: Mutex::new(ledger),
-        })
+        };
+        // The catalog gives what is wrong with the probe tile (IO-47), which is
+        // whole in memory: its extended records and its chunk table too. When
+        // they cannot be read, who reads them gets the error.
+        let Probe { node, file, .. } = &dataset.probe;
+        let _ = (file.extended_records(), file.units());
+        dataset.examine(*node, file);
+        Ok(Some(dataset))
     }
 
     /// Where its `ept.json` is.
@@ -406,7 +455,22 @@ impl EptDataset {
     /// [`MAX_WARNINGS_PER_KIND`](crate::MAX_WARNINGS_PER_KIND) of a kind over
     /// the whole dataset, then a count of the others of that kind.
     pub fn warnings(&self) -> Vec<Warning> {
-        lock(&self.ledger).warnings(&self.location)
+        let ledger = lock(&self.ledger);
+        let mut warnings = ledger.kept().to_vec();
+        warnings.extend(ledger.totals(&self.location));
+        warnings
+    }
+
+    /// The first part of [`warnings`](Self::warnings), those kept, which only
+    /// grow at their end.
+    pub(crate) fn kept_warnings(&self) -> Vec<Warning> {
+        lock(&self.ledger).kept().to_vec()
+    }
+
+    /// The last part of [`warnings`](Self::warnings), what is counted, which
+    /// changes as tiles are read.
+    pub(crate) fn warning_totals(&self) -> Vec<Warning> {
+        lock(&self.ledger).totals(&self.location)
     }
 
     /// The units left out so far (IO-17): of the pages and of the tiles the
@@ -553,13 +617,14 @@ fn is_lasting(error: &Error) -> bool {
     }
 }
 
-/// Finds the probe tile, as [`EptDataset::open`] says.
+/// Finds the probe tile, as [`EptDataset::open`] says; `None` when every page
+/// was read and none counts points in a tile.
 fn find_probe(
     sources: &ByteSources,
     policy: &Policy<'_>,
     hierarchy: &mut EptHierarchy,
     ledger: &mut Ledger,
-) -> Result<Probe, Error> {
+) -> Result<Option<Probe>, Error> {
     let mut search = hierarchy.search();
     let (mut tried, mut last, mut first_failure) = (0u32, None, None);
     // The pages read, those left out, and the limit of them that was met.
@@ -609,16 +674,16 @@ fn find_probe(
                     .map_err(advise)
                     .and_then(|bytes| {
                         let size = bytes.len() as u64;
-                        let source = Arc::new(MemorySource::new(location, bytes));
-                        Ok((LasFile::open(source)?, size))
+                        let source = Arc::new(MemorySource::new(location.clone(), bytes));
+                        Ok((guarded(&location, || LasFile::open(source))?, size))
                     });
                 match opened {
                     Ok((file, bytes)) if file.point_count() > 0 => {
-                        return Ok(Probe {
+                        return Ok(Some(Probe {
                             node,
                             file: Arc::new(file),
                             bytes,
-                        });
+                        }));
                     }
                     Ok(_) => {}
                     Err(error) if is_lasting(&error) => {
@@ -631,6 +696,11 @@ fn find_probe(
                 }
             }
         }
+    }
+    // Empty only when every page was read: not when a limit ended the search
+    // (D157), nor when a page was left out.
+    if tried == 0 && limit.is_none() && ledger.skipped().is_empty() {
+        return Ok(None);
     }
     let gives = "gives the schema of its points";
     let mut reason = match (limit, tried) {

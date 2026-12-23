@@ -32,7 +32,7 @@ use crate::error::Error;
 use crate::location::Location;
 use crate::memory::MemorySource;
 use crate::source::ByteSource;
-use crate::warning::{Collector, Warning, WarningKind};
+use crate::warning::{Collector, Warning, WarningKind, describe};
 
 /// The bytes read when a file is opened (IO-33): its header and its
 /// variable-length records cost one request when they fit in them.
@@ -288,6 +288,8 @@ impl LasFile {
                     &invalid,
                     "the variable-length records",
                 )?;
+                // To the byte: grown by `Vec` it takes twice its length.
+                bytes.reserve_exact(rest.len());
                 bytes.extend(rest);
                 if end(&bytes).is_none() {
                     return Err(invalid(
@@ -310,6 +312,13 @@ impl LasFile {
             &mut warnings,
         );
         for w in vlrs.iter().filter_map(geokeys_warning) {
+            warnings.push(w);
+        }
+        // With extended records, one of which may hold a WKT: once they are
+        // listed.
+        if header.number_of_evlrs() == 0
+            && let Some(w) = geokeys_differ(vlrs.iter())
+        {
             warnings.push(w);
         }
         let length = source.length();
@@ -340,6 +349,8 @@ impl LasFile {
                 let _ = extended.set(listed);
             }
         }
+        // Everything of the first bytes was taken.
+        drop(bytes);
         // Those of an extended record only when no variable-length record
         // holds a whole descriptor (D38); the variable-length records that
         // hold none are still read first, for their warnings.
@@ -487,7 +498,8 @@ impl LasFile {
     /// The CRS of the file (DM-35): its first WKT record that holds
     /// something, ordinary records before extended ones, none when that is an
     /// extended one too long to be read (D134), else its GeoTIFF
-    /// key records. The extended records are listed only when no ordinary
+    /// key records, the first of each kind, with a warning when a later key
+    /// directory disagrees (D155). The extended records are listed only when no ordinary
     /// record holds a WKT and the file has some.
     ///
     /// # Errors
@@ -512,22 +524,23 @@ impl LasFile {
         if first.is_some_and(|r| r.payload.bytes().is_none()) {
             return Ok(None);
         }
-        let mut records = self.vlrs.clone();
-        records.extend_from_slice(extended);
-        Ok(Crs::from_las_records(&records))
+        // Without a copy of the records, of which there can be 77,000.
+        Ok(Crs::from_las_records(self.vlrs.iter().chain(extended)))
     }
 
     /// The header fields a writer needs to write the points back (DM-8):
     /// the GPS time type, whether the return numbers are synthetic, the
     /// creation date, the GUID, the file source ID,
-    /// and every record in file order, the extended ones listed.
+    /// and every record in file order, of the extended ones those listed:
+    /// at most [`MAX_EVLRS`](super::MAX_EVLRS), beyond which a file written
+    /// with them lacks the others, as a warning says (D134).
     ///
     /// # Errors
     ///
     /// Those of [`extended_records`](Self::extended_records).
     pub fn cloud_header(&self) -> Result<Header, Error> {
-        let mut records = self.vlrs.clone();
-        records.extend_from_slice(self.extended_records()?);
+        let extended = self.extended_records()?;
+        let records: Vec<Record> = self.vlrs.iter().chain(extended).cloned().collect();
         Ok(Header {
             gps_time_type: self.header.gps_time_type(),
             has_gps_times: self.header.point_format().has_gps_time(),
@@ -1256,6 +1269,9 @@ fn list_extended(
     for w in records.iter().filter_map(geokeys_warning) {
         warnings.push(w);
     }
+    if let Some(w) = geokeys_differ(vlrs.iter().chain(&records)) {
+        warnings.push(w);
+    }
     // Only an extended record can hold a WKT too long to be parsed.
     if let Some(wkt) = las_wkt(vlrs.iter().chain(&records))
         && wkt.len() > MAX_PARSED_WKT
@@ -1269,6 +1285,17 @@ fn list_extended(
         records,
         warnings: warnings.finish(location),
     })
+}
+
+/// The warning of GeoTIFF key directories that disagree (D155), unless the CRS
+/// is that of a WKT record, or would be if it had been read (D134).
+fn geokeys_differ<'a>(records: impl Iterator<Item = &'a Record> + Clone) -> Option<WarningKind> {
+    let unread = |r: &Record| r.is(LASF_PROJECTION, WKT_RECORD) && r.payload.bytes().is_none();
+    if las_wkt(records.clone()).is_some() || records.clone().any(unread) {
+        return None;
+    }
+    let [used, other] = Crs::geokeys_disagreement(records)?.map(|info| describe(&info));
+    Some(WarningKind::GeoKeysDiffer { used, other })
 }
 
 /// The schema of the points of a file and where each attribute is in a

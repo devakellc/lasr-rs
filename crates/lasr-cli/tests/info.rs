@@ -30,16 +30,6 @@ const REFUSED: &[(&str, &str, &str)] = &[
         "bcts_1.laz",
     ),
     (
-        "lasr/ept-test-multi/ept.json",
-        "EPT sources come with the second half of P1-11",
-        "ept.json",
-    ),
-    (
-        "synthetic/pdrf6/ept/ept.json",
-        "EPT sources come with the second half of P1-11",
-        "ept.json",
-    ),
-    (
         "synthetic/defects/count_larger_than_file.las",
         "a header that counts more points than the file holds is an error (IO-24)",
         "the header counts 150 point records",
@@ -182,7 +172,10 @@ fn every_fixture_has_a_golden_file_or_a_reason() {
         {
             continue;
         }
-        if [".las", ".laz", ".vpc"].iter().any(|e| file.ends_with(e)) {
+        if [".las", ".laz", ".vpc", "/ept.json"]
+            .iter()
+            .any(|e| file.ends_with(e))
+        {
             sources.push(file.as_str());
         } else {
             faults.push(format!(
@@ -892,4 +885,83 @@ fn the_remote_files_of_a_vpc_are_read_once() {
         let made = std::mem::take(&mut *requests.lock().unwrap());
         assert_eq!(made, ["GET /a.las?sig=secret HTTP/1.1"], "{vpc}");
     }
+}
+
+/// The count of an EPT dataset that `ept.json` does not give is `null`, and in
+/// the text not known; a dataset has no version (CL-4).
+#[test]
+fn a_dataset_that_does_not_count_its_points_has_no_count() {
+    let scratch = Scratch::new();
+    let from = repository().join("tests/data/synthetic/pdrf6/ept");
+    for name in ["ept-hierarchy/0-0-0-0.json", "ept-data/0-0-0-0.laz"] {
+        let to = scratch.0.join(name);
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::copy(from.join(name), to).unwrap();
+    }
+    let info = fs::read_to_string(from.join("ept.json")).unwrap();
+    let without = info.replace("\"points\": 3002,", "");
+    assert_ne!(info, without);
+    fs::write(scratch.0.join("ept.json"), without).unwrap();
+    let json = lasr(&scratch.0, &["info", "--json", "ept.json"]);
+    let json = String::from_utf8(json.stdout).unwrap();
+    assert_eq!(json.matches("\"point_count\": null").count(), 2, "{json}");
+    assert!(!json.contains("\"version\""), "{json}");
+    let text = lasr(&scratch.0, &["info", "ept.json"]);
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert_eq!(text.matches("  points       not known\n").count(), 2);
+    assert!(!text.contains("version"), "{text}");
+}
+
+/// What is wrong with the probe tile of a dataset is told, as it is of a file
+/// (IO-47).
+#[test]
+fn the_warnings_of_the_probe_tile_are_told() {
+    let dir = Scratch::new();
+    let ept = "synthetic/pdrf6/ept";
+    for part in ["ept-hierarchy", "ept-data"] {
+        fs::create_dir(dir.0.join(part)).unwrap();
+    }
+    for name in ["ept.json", "ept-hierarchy/0-0-0-0.json"] {
+        dir.changed(&format!("{ept}/{name}"), name, |_| {});
+    }
+    let tile = "ept-data/0-0-0-0.laz";
+    dir.changed(&format!("{ept}/{tile}"), tile, |bytes| {
+        bytes[100..104].copy_from_slice(&6u32.to_le_bytes());
+    });
+    for source in ["ept.json", tile] {
+        let output = lasr(&dir.0, &["info", source]);
+        assert_eq!(output.status.code(), Some(0));
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(error.lines().count(), 1, "{source}: {error}");
+        let told = "0-0-0-0.laz: the header counts 6 variable-length records, 3 fit";
+        assert!(error.contains(told), "{source}: {error}");
+    }
+}
+
+/// Of several GeoTIFF key directories `lasr info` gives the CRS of the first,
+/// and says that a later one disagrees (D155).
+#[test]
+fn key_directories_that_disagree_are_told() {
+    let dir = Scratch::new();
+    let words = [1u16, 1, 0, 1, 3072, 0, 1, 32617];
+    dir.changed("synthetic/crs/geotiff_projected.las", "a.las", |bytes| {
+        let points = u32::from_le_bytes(bytes[96..100].try_into().unwrap());
+        let count = u32::from_le_bytes(bytes[100..104].try_into().unwrap());
+        let mut record = b"\0\0LASF_Projection\0".to_vec();
+        record.extend(34735u16.to_le_bytes());
+        record.extend(16u16.to_le_bytes());
+        record.extend([0; 32]);
+        record.extend(words.iter().flat_map(|w| w.to_le_bytes()));
+        bytes[96..100].copy_from_slice(&(points + record.len() as u32).to_le_bytes());
+        bytes[100..104].copy_from_slice(&(count + 1).to_le_bytes());
+        bytes.splice(points as usize..points as usize, record);
+    });
+    let output = lasr(&dir.0, &["info", "a.las"]);
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("  epsg         26917\n"), "{text}");
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "warning: a.las: the file holds several GeoTIFF key directories that disagree: the first \
+         is the CRS of the file, EPSG:26917; a later one gives EPSG:32617\n"
+    );
 }

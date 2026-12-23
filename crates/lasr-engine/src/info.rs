@@ -25,7 +25,8 @@ use crate::printable::printable_json;
 #[derive(Clone, Debug)]
 pub struct Info {
     sources: Vec<SourceInfo>,
-    point_count: u64,
+    /// `None` when an EPT dataset does not say.
+    point_count: Option<u64>,
     bounds: [f64; 6],
     crs: CrsText,
     warnings: Vec<Warning>,
@@ -37,9 +38,10 @@ struct SourceInfo {
     /// Without query string or credentials (IO-4).
     location: String,
     kind: &'static str,
-    version: String,
+    /// `None` for an EPT dataset.
+    version: Option<String>,
     point_format: u8,
-    point_count: u64,
+    point_count: Option<u64>,
     /// `xmin, ymin, zmin, xmax, ymax, zmax`, as declared.
     bounds: [f64; 6],
     scale: [f64; 3],
@@ -138,12 +140,13 @@ impl SourceInfo {
         // Every field is known: the source is filled.
         let [zmin, zmax] = source.z().unwrap_or([f64::NAN; 2]);
         let scaling = source.scaling().unwrap_or([Scaling::IDENTITY; 3]);
-        let (major, minor) = source.version().unwrap_or_default();
         let records = source.records().unwrap_or_default();
         Self {
             location: source.location().to_string(),
             kind: source.kind().map_or("", |k| k.name()),
-            version: format!("{major}.{minor}"),
+            version: source
+                .version()
+                .map(|(major, minor)| format!("{major}.{minor}")),
             point_format: source.point_format().map_or(0, |f| f.id()),
             point_count: source.point_count(),
             bounds: [
@@ -183,10 +186,9 @@ impl SourceInfo {
                 })
             })
             .collect();
-        json!({
+        let mut object = json!({
             "location": self.location,
             "kind": self.kind,
-            "version": self.version,
             "point_format": self.point_format,
             "point_count": self.point_count,
             "bounds": self.bounds,
@@ -195,7 +197,11 @@ impl SourceInfo {
             "crs": self.crs.to_json(),
             "index": self.index,
             "records": records,
-        })
+        });
+        if let Some(version) = &self.version {
+            object["version"] = json!(version);
+        }
+        object
     }
 }
 
@@ -241,7 +247,7 @@ impl fmt::Display for Info {
         }
         writeln!(f, "catalog")?;
         writeln!(f, "  sources      {}", self.sources.len())?;
-        writeln!(f, "  points       {}", self.point_count)?;
+        write_count(f, self.point_count)?;
         write_bounds(f, &self.bounds)?;
         write!(f, "{}", self.crs)
     }
@@ -251,9 +257,11 @@ impl fmt::Display for SourceInfo {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "{}", printable(&self.location))?;
         writeln!(f, "  kind         {}", self.kind)?;
-        writeln!(f, "  version      {}", self.version)?;
+        if let Some(version) = &self.version {
+            writeln!(f, "  version      {version}")?;
+        }
         writeln!(f, "  format       {}", self.point_format)?;
-        writeln!(f, "  points       {}", self.point_count)?;
+        write_count(f, self.point_count)?;
         write_bounds(f, &self.bounds)?;
         let [x, y, z] = self.scale;
         writeln!(f, "  scale        {x} {y} {z}")?;
@@ -279,6 +287,13 @@ impl fmt::Display for SourceInfo {
             writeln!(f)?;
         }
         Ok(())
+    }
+}
+
+fn write_count(f: &mut fmt::Formatter<'_>, count: Option<u64>) -> fmt::Result {
+    match count {
+        Some(count) => writeln!(f, "  points       {count}"),
+        None => writeln!(f, "  points       not known"),
     }
 }
 

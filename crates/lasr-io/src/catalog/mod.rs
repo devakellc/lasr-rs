@@ -2,13 +2,13 @@
 //! known of each source before a point is read.
 //!
 //! [`Catalog::build`] takes the inputs of a run, which are files and
-//! directories, or one `.vpc` file. The headers of files are read when the
-//! catalog is built; the files of a `.vpc` file are not opened, unless the
-//! VPC does not say where they are or how many points they hold, without
-//! which there is no catalog (lasR opens a file without `proj:bbox` too);
-//! the file system is asked whether the local ones are there.
-//! What else a VPC leaves out is filled when a source is first opened
-//! ([`Catalog::fill`]), or for all of them when a stage needs it before
+//! directories, or one `.vpc` file, or the `ept.json` of one EPT dataset. The
+//! headers of files are read when the catalog is built; the files of a `.vpc`
+//! file are not opened, unless the VPC does not say where they are or how many
+//! points they hold, without which there is no catalog (lasR opens a file
+//! without `proj:bbox` too); the file system is asked whether the local ones
+//! are there. What else a VPC leaves out is filled when a source is first
+//! opened ([`Catalog::fill`]), or for all of them when a stage needs it before
 //! ([`Catalog::fill_all`]).
 //!
 //! The library prints nothing: what was tolerated is in
@@ -17,8 +17,10 @@
 //! Files may be local or remote, and so may a `.vpc` file and those it lists:
 //! every location is opened by [`ByteSources`], which says what it cannot
 //! open. A remote directory cannot be listed and is refused, by `Input::of`.
-//! An `ept.json` is told apart and refused, by `Catalog::build`, where the
-//! third part of work package P1-9 adds it.
+//!
+//! An EPT dataset is one source, opened when the catalog is built and kept
+//! open ([`CatalogSource::ept`]): what a run then reads of it, it reads from
+//! there, and asks for nothing twice.
 //!
 //! What lasR does is read in `FileCollection`
 //! (`src/LASRcore/FileCollection.cpp` at `c16f7aa9`).
@@ -41,11 +43,12 @@ use lasr_core::schema::Schema;
 
 pub use header::{RecordHeader, SourceHeader, SourceKind, SpatialIndex};
 
-use crate::error::Error;
+use crate::ept::{EptDataset, MissingUnits};
+use crate::error::{Error, guarded};
 use crate::las::{LasFile, PointFormat};
-use crate::location::Location;
+use crate::location::{Location, holds_scheme};
 use crate::source::{ByteSources, was_redirected};
-use crate::warning::{Gathered, Warning, WarningKind};
+use crate::warning::{Gathered, Warning, WarningKind, describe};
 
 /// The longest local `.vpc` file that is read, in bytes (D109): 750,000
 /// features like those of lasR's `bcts.vpc`, 2.8 KB each. That of a remote one
@@ -57,7 +60,7 @@ const MAX_VPC: u64 = 2 << 30;
 pub struct Catalog {
     sources: Vec<CatalogSource>,
     bounds: BoundingBox,
-    point_count: u64,
+    point_count: Option<u64>,
     warnings: Mutex<Gathered>,
     /// The VPC the catalog was read from, when a redirect answered it.
     redirected: Option<String>,
@@ -65,8 +68,21 @@ pub struct Catalog {
     records: bool,
 }
 
-/// One source of a catalog (IO-47). Its location, its horizontal bounds and
-/// its point count are always known. The rest is what the header of the file
+/// What [`Catalog::build_with`] is told beside the inputs.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CatalogOptions {
+    /// Keep the headers of the records of each file
+    /// ([`CatalogSource::records`]).
+    pub records: bool,
+    /// What becomes of the run when a unit of an EPT dataset cannot be read
+    /// (IO-17), in the search for its probe tile and, since the catalog keeps
+    /// the dataset, in all that is read of it.
+    pub missing: MissingUnits,
+}
+
+/// One source of a catalog (IO-47). Its location, its horizontal bounds and,
+/// but for an EPT dataset that does not count its points, its point count are
+/// always known. The rest is what the header of the file
 /// says, known once the file was opened: at once for a source given as a
 /// file, later for one listed by a VPC. What the VPC declares stands, also
 /// once the file was opened (DM-35).
@@ -74,12 +90,14 @@ pub struct Catalog {
 pub struct CatalogSource {
     location: Location,
     bounds: BoundingBox,
-    point_count: u64,
+    point_count: Option<u64>,
     /// What a VPC declares beyond these.
     declared_z: Option<[f64; 2]>,
     declared_crs: Option<Arc<Crs>>,
     declared_index: Option<bool>,
     header: OnceLock<SourceHeader>,
+    /// The dataset, when the source is one.
+    ept: Option<Box<EptDataset>>,
 }
 
 /// What an input is.
@@ -163,21 +181,29 @@ fn beside(redirected: Option<&str>, error: Error) -> Error {
 /// which would cut the name and ask for another file; in a name without
 /// scheme or host, `@` too, which a location given refuses (IO-2). A `%20`
 /// stays what it is in a URL, and `?` starts a query string (D107). What
-/// stands before the path of a full URL is no name and is left as written. An href
-/// beside a local VPC or one on S3 is a name, and is not changed.
+/// stands before the path of a full URL is no name and is left as written. An
+/// href beside a local VPC or one on S3 is a name, and is not changed, nor is
+/// an S3 location or another that holds a `://`, all of them refused beside a
+/// remote VPC: a message must find the `@` of a password in it (IO-4).
 fn as_reference<'a>(base: &Location, href: &'a str) -> Cow<'a, str> {
+    // Spaces are part of a name, and are ignored around a location (IO-2).
+    let trimmed = href.trim();
     let starts = |start: &str| {
-        href.get(..start.len())
+        trimmed
+            .get(..start.len())
             .is_some_and(|s| s.eq_ignore_ascii_case(start))
     };
     let url = ["http://", "https://", "/vsicurl/"].into_iter().any(starts);
-    if !url && !matches!(base, Location::Http(_)) {
+    let location = url || holds_scheme(trimmed) || trimmed.starts_with("/vsis3/");
+    let href = if location { trimmed } else { href };
+    if !url && (location || !matches!(base, Location::Http(_))) {
         return Cow::Borrowed(href);
     }
     // The host, and the user information before it, are what they are: what
     // follows them is a name. Without a path after the host there is none.
     let host = match href.find("//") {
         Some(at) if url || at == 0 => at + 2,
+        _ if url => return Cow::Borrowed(href),
         _ => 0,
     };
     let path = match href[host..].find(['/', '?', '#']) {
@@ -221,7 +247,8 @@ fn file_error(path: &Path, error: io::Error) -> Error {
 
 impl Catalog {
     /// The catalog of the inputs of a run (IO-43): files and directories, or
-    /// one `.vpc` file. The headers of files are read; no point is.
+    /// one `.vpc` file, or one `ept.json`. The headers of files are read; no
+    /// point is.
     ///
     /// The order is that of the inputs; the `.las` and `.laz` files of a
     /// directory, not those of its own directories, come in the byte order of
@@ -229,13 +256,18 @@ impl Catalog {
     /// source of zero points is left out, with a warning (IO-44). One file
     /// reached twice, whatever its names, is refused (D73).
     ///
+    /// An EPT dataset is opened for it ([`EptDataset::open`]): that takes the
+    /// `ept.json`, the pages of the hierarchy as far as the first tile that
+    /// can be opened, and that tile, three requests as a rule. An `ept.json`
+    /// in a directory is passed over, as a `.vpc` is.
+    ///
     /// # Errors
     ///
     /// An input that does not exist or is of no known type; a `.vpc` file or
     /// an `ept.json` with any other input; a source that cannot be read, whose
     /// error names it, or whose header declares bounds that are none; a
     /// `.vpc` file that is malformed; no source at all, or none with points.
-    /// A remote directory. Until the third part of P1-9, an `ept.json`. Of
+    /// A remote directory. Those of [`EptDataset::open`]. Of
     /// several files at fault, the first in catalog order, whatever the order
     /// in which remote ones answer; [`Error::Cancelled`] when the run is
     /// cancelled ([`ByteSources::cancel`]).
@@ -243,7 +275,7 @@ impl Catalog {
     /// Remote headers are waited for: a thread of the computation pool never
     /// builds a catalog (EN-19).
     pub fn build(inputs: &[Location], sources: &ByteSources) -> Result<Self, Error> {
-        Self::build_as(inputs, sources, false)
+        Self::build_with(inputs, sources, CatalogOptions::default())
     }
 
     /// As [`build`](Self::build), keeping the headers of the records of each
@@ -257,10 +289,26 @@ impl Catalog {
     /// Those of [`build`](Self::build), and extended records that cannot be
     /// listed.
     pub fn build_with_records(inputs: &[Location], sources: &ByteSources) -> Result<Self, Error> {
-        Self::build_as(inputs, sources, true)
+        let options = CatalogOptions {
+            records: true,
+            ..CatalogOptions::default()
+        };
+        Self::build_with(inputs, sources, options)
     }
 
-    fn build_as(inputs: &[Location], sources: &ByteSources, records: bool) -> Result<Self, Error> {
+    /// As [`build`](Self::build), with options.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`build`](Self::build), and of
+    /// [`build_with_records`](Self::build_with_records) when they are asked
+    /// for.
+    pub fn build_with(
+        inputs: &[Location],
+        sources: &ByteSources,
+        options: CatalogOptions,
+    ) -> Result<Self, Error> {
+        let records = options.records;
         let kinds = inputs
             .iter()
             .map(Input::of)
@@ -275,21 +323,21 @@ impl Catalog {
         }
         match (inputs, &kinds[..]) {
             ([location], [Input::Vpc]) => return Self::from_vpc(location, sources, records),
-            // The third part of P1-9 puts EPT sources here.
-            ([location], [Input::Ept]) => {
-                return Err(Error::InputNotBuilt {
-                    location: location.to_string(),
-                });
-            }
+            ([location], [Input::Ept]) => return Self::from_ept(location, sources, options),
             _ => {}
         }
         let mut files = Vec::new();
         // Those that a directory holds, whose names are no one's typing.
         let mut listed = HashSet::new();
+        let mut beside_files = None;
         for (location, kind) in inputs.iter().zip(&kinds) {
             match (kind, location) {
                 (Input::Directory, Location::Local(path)) => {
                     let found = list(path)?;
+                    let ept = path.join("ept.json");
+                    if beside_files.is_none() && ept.is_file() {
+                        beside_files = Some(ept);
+                    }
                     listed.extend(found.iter().cloned());
                     files.extend(found.into_iter().map(Location::Local));
                 }
@@ -312,12 +360,15 @@ impl Catalog {
             &files.iter().collect::<Vec<_>>(),
             records,
             &|index, header| match header.point_count {
-                0 => Ok(()),
+                Some(0) => Ok(()),
                 _ => header.horizontal(&files[index]).map(drop),
             },
         )
         .map_err(of_listed)?;
-        let mut builder = Builder::default();
+        let mut builder = Builder {
+            ept: beside_files,
+            ..Builder::default()
+        };
         for (location, header) in files.into_iter().zip(headers) {
             builder.push(location, header.point_count, |location| {
                 Ok(CatalogSource {
@@ -328,10 +379,47 @@ impl Catalog {
                     declared_crs: None,
                     declared_index: None,
                     header: OnceLock::from(header),
+                    ept: None,
                 })
             })?;
         }
         builder.finish(records)
+    }
+
+    /// The catalog of an EPT dataset (IO-37): one source, with everything
+    /// known. Its bounds are those of IO-42, which hold no more than numbers
+    /// in order once `ept.json` was read. A panic is an error that names the
+    /// tile or the `ept.json` (EN-43).
+    fn from_ept(
+        location: &Location,
+        sources: &ByteSources,
+        options: CatalogOptions,
+    ) -> Result<Self, Error> {
+        let mut builder = Builder::default();
+        let opened = guarded(location, || {
+            let dataset = EptDataset::open_unless_empty(sources, location, options.missing)?;
+            dataset
+                .map(|dataset| Ok((SourceHeader::of_ept(&dataset, options.records)?, dataset)))
+                .transpose()
+        })?;
+        match opened {
+            None => builder.leave_out(location.clone()),
+            Some((header, dataset)) => {
+                builder.push(location.clone(), header.point_count, |location| {
+                    Ok(CatalogSource {
+                        bounds: header.horizontal(&location)?,
+                        location,
+                        point_count: header.point_count,
+                        declared_z: None,
+                        declared_crs: None,
+                        declared_index: None,
+                        header: OnceLock::from(header),
+                        ept: Some(Box::new(dataset)),
+                    })
+                })?;
+            }
+        }
+        builder.finish(options.records)
     }
 
     /// The catalog of a `.vpc` file (IO-46).
@@ -407,7 +495,9 @@ impl Catalog {
                 &locations,
                 records,
                 &|index, header| match missing[index].1.bounds {
-                    None if header.point_count > 0 => header.horizontal(locations[index]).map(drop),
+                    None if header.point_count > Some(0) => {
+                        header.horizontal(locations[index]).map(drop)
+                    }
                     _ => Ok(()),
                 },
             )
@@ -422,8 +512,8 @@ impl Catalog {
         }
         for (location, item) in items {
             let header = incomplete(&item).then(|| headers.next()).flatten();
-            let held = header.as_ref().map_or(0, |h| h.point_count);
-            let count = item.point_count.filter(|&n| n > 0).unwrap_or(held);
+            let held = header.as_ref().and_then(|h| h.point_count).unwrap_or(0);
+            let count = Some(item.point_count.filter(|&n| n > 0).unwrap_or(held));
             if item.point_count == Some(0) && held > 0 {
                 builder.warnings.push(Warning {
                     location: location.clone(),
@@ -445,6 +535,7 @@ impl Catalog {
                     declared_crs: item.crs,
                     declared_index: item.indexed,
                     header: header.map(OnceLock::from).unwrap_or_default(),
+                    ept: None,
                 })
             })?;
         }
@@ -461,8 +552,9 @@ impl Catalog {
         self.bounds
     }
 
-    /// The sum of the point counts of the sources.
-    pub fn point_count(&self) -> u64 {
+    /// The sum of the point counts of the sources; `None` when that of one is
+    /// not known ([`CatalogSource::point_count`]).
+    pub fn point_count(&self) -> Option<u64> {
         self.point_count
     }
 
@@ -534,18 +626,29 @@ impl Catalog {
     /// [`MAX_WARNINGS_PER_KIND`](crate::MAX_WARNINGS_PER_KIND) of each kind
     /// over the whole catalog. What it gave once stays, at the same place:
     /// filling sources only adds to its end, so that a caller that reported
-    /// `n` warnings reports those after the first `n`.
+    /// `n` warnings reports those after the first `n`. Those of an EPT dataset
+    /// ([`EptDataset::warnings`]) are among them, also those of the tiles
+    /// read since.
     pub fn warnings(&self) -> Vec<Warning> {
-        self.gathered().kept().to_vec()
+        let mut warnings = self.gathered().kept().to_vec();
+        // The catalog of a dataset has no other source, whose warnings could
+        // come before these later.
+        for dataset in self.sources.iter().filter_map(CatalogSource::ept) {
+            warnings.extend(dataset.kept_warnings());
+        }
+        warnings
     }
 
     /// What is counted over the sources known so far: for each kind of
     /// warning that occurred more often than [`warnings`](Self::warnings)
     /// gives it, how many more, and, when the CRS differ, the warning of
-    /// DM-39. These change as sources are filled: a caller reports them once,
-    /// when it fills no more.
+    /// DM-39. These change as sources are filled and the tiles of a dataset
+    /// read: a caller reports them once, at the end.
     pub fn totals(&self) -> Vec<Warning> {
         let mut totals: Vec<Warning> = self.gathered().omitted().collect();
+        for dataset in self.sources.iter().filter_map(CatalogSource::ept) {
+            totals.extend(dataset.warning_totals());
+        }
         totals.extend(self.mixed_crs());
         totals
     }
@@ -577,7 +680,8 @@ impl CatalogSource {
     }
 
     /// The horizontal bounds declared: by the VPC, else by the header of the
-    /// file. Points may lie outside (V28).
+    /// file; of an EPT dataset its `boundsConforming`, else the cube of its
+    /// octree (IO-42). Points may lie outside (V28).
     pub fn bounds(&self) -> BoundingBox {
         self.bounds
     }
@@ -589,8 +693,9 @@ impl CatalogSource {
             .or_else(|| self.header().map(|h| [h.bounds[2], h.bounds[5]]))
     }
 
-    /// The number of points: from the VPC, else from the header.
-    pub fn point_count(&self) -> u64 {
+    /// The number of points: from the VPC, else from the header, or from
+    /// `ept.json`, which alone may not say: then `None` (D95).
+    pub fn point_count(&self) -> Option<u64> {
         self.point_count
     }
 
@@ -628,17 +733,26 @@ impl CatalogSource {
         self.header().map(|h| h.index)
     }
 
-    /// The version of LAS of the file; `None` until it is opened.
+    /// The version of LAS of the file; `None` until it is opened, and for an
+    /// EPT dataset, which is no file (CL-4).
     pub fn version(&self) -> Option<(u8, u8)> {
-        self.header().map(|h| h.version)
+        self.header().and_then(|h| h.version)
     }
 
-    /// The point format of the file; `None` until it is opened.
+    /// The EPT dataset that the source is, open: its tiles are read from it.
+    pub fn ept(&self) -> Option<&EptDataset> {
+        self.ept.as_deref()
+    }
+
+    /// The point format of the file, or of the probe tile of an EPT dataset
+    /// (IO-38), as are the schema, the scales and the records; `None` until
+    /// it is opened.
     pub fn point_format(&self) -> Option<PointFormat> {
         self.header().map(|h| h.point_format)
     }
 
-    /// The encoding of the GPS times of the file, as
+    /// The encoding of the GPS times of the file, or of the probe tile of an
+    /// EPT dataset, as
     /// [`Header::gps_encoding`](lasr_core::cloud::Header::gps_encoding) gives
     /// it: `None` when its point format has no GPS time, and until the file
     /// is opened, which [`point_format`](Self::point_format) tells apart. One
@@ -687,11 +801,10 @@ impl CatalogSource {
                 kind,
             });
         };
-        if header.point_count != self.point_count {
-            push(WarningKind::VpcCountDiffers {
-                declared: self.point_count,
-                held: header.point_count,
-            });
+        if let (Some(declared), Some(held)) = (self.point_count, header.point_count)
+            && declared != held
+        {
+            push(WarningKind::VpcCountDiffers { declared, held });
         }
         if let Some(kind) = self.bounds_differ(header) {
             push(kind);
@@ -782,30 +895,6 @@ fn contradict(a: &CrsInfo, b: &CrsInfo) -> bool {
     horizontal || against(a, b) || against(b, a)
 }
 
-/// A CRS in a few words, for a message: `EPSG:26917 with the vertical
-/// EPSG:5703`, `a geographic CRS without code`.
-fn describe(info: &CrsInfo) -> String {
-    let kind = match info.horizontal_kind {
-        Some(CrsKind::Projected) => "a projected CRS",
-        Some(CrsKind::Geographic) => "a geographic CRS",
-        Some(CrsKind::Geocentric) => "a geocentric CRS",
-        _ => "a CRS",
-    };
-    let horizontal = match (info.horizontal, &info.linear_unit) {
-        (Some(code), _) => format!("EPSG:{code}"),
-        // The factor and not the name, which is the file's to choose.
-        (None, Some(unit)) => format!("{kind} without code, in units of {} m", unit.factor),
-        (None, None) => format!("{kind} without code"),
-    };
-    match (info.vertical, info.kind) {
-        (Some(code), _) => format!("{horizontal} with the vertical EPSG:{code}"),
-        (None, Some(CrsKind::Compound)) => {
-            format!("{horizontal} with a vertical part without code")
-        }
-        _ => horizontal,
-    }
-}
-
 /// Whether two sources have the same CRS (DM-39). lasR compares the code and
 /// the text of the WKT, which GDAL makes for a CRS of GeoTIFF keys. Here two
 /// WKT are the same when their texts are; two CRS of keys or codes when the
@@ -878,6 +967,8 @@ struct Builder {
     /// Whether a source was left out for holding no point.
     empty: bool,
     redirected: Option<String>,
+    /// An `ept.json` in a directory given, which is passed over.
+    ept: Option<PathBuf>,
 }
 
 impl Builder {
@@ -887,15 +978,11 @@ impl Builder {
     fn push(
         &mut self,
         location: Location,
-        point_count: u64,
+        point_count: Option<u64>,
         make: impl FnOnce(Location) -> Result<CatalogSource, Error>,
     ) -> Result<(), Error> {
-        if point_count == 0 {
-            self.empty = true;
-            self.warnings.push(Warning {
-                location,
-                kind: WarningKind::NoPoints,
-            });
+        if point_count == Some(0) {
+            self.leave_out(location);
             return Ok(());
         }
         let source = make(location)?;
@@ -904,12 +991,21 @@ impl Builder {
         Ok(())
     }
 
+    /// Leaves out a source of zero points, with a warning (IO-44).
+    fn leave_out(&mut self, location: Location) {
+        self.empty = true;
+        self.warnings.push(Warning {
+            location,
+            kind: WarningKind::NoPoints,
+        });
+    }
+
     fn finish(self, records: bool) -> Result<Catalog, Error> {
         let error = |reason: &str| Error::Catalog {
             reason: reason.into(),
         };
         let mut bounds: Option<BoundingBox> = None;
-        let mut point_count = 0u64;
+        let mut point_count = Some(0u64);
         for source in &self.sources {
             let b = source.bounds;
             bounds = Some(match bounds {
@@ -922,16 +1018,25 @@ impl Builder {
                 )
                 .map_err(|e| error(&e.to_string()))?,
             });
-            point_count = point_count
-                .checked_add(source.point_count)
-                .ok_or_else(|| error("the point counts of the sources add up to 2^64 or more"))?;
+            point_count = match point_count.zip(source.point_count) {
+                None => None,
+                Some((sum, more)) => Some(sum.checked_add(more).ok_or_else(|| {
+                    error("the point counts of the sources add up to 2^64 or more")
+                })?),
+            };
         }
         let bounds = bounds.ok_or_else(|| {
-            error(if self.empty {
-                "there is nothing to read: every source holds zero points"
-            } else {
-                "there is nothing to read: the inputs hold no LAS or LAZ file"
-            })
+            if self.empty {
+                return error("there is nothing to read: every source holds zero points");
+            }
+            let nothing = "there is nothing to read: the inputs hold no LAS or LAZ file";
+            match self.ept {
+                None => error(nothing),
+                Some(ept) => error(&format!(
+                    "{nothing}; an EPT dataset is read when its ept.json is given: {}",
+                    ept.display()
+                )),
+            }
         })?;
         Ok(Catalog {
             sources: self.sources,
