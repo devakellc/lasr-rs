@@ -2164,10 +2164,11 @@ cargo test --manifest-path spikes/Cargo.toml --release
 
 ## P1-5c: rules for the limit of requests in flight
 
-For OQ-38 of the specification: rule E, which the scheduler has, falls to one
+For OQ-38 of the specification: rule E, which the scheduler had, falls to one
 request at a time in ordinary use, and the owner decided on another with these
 tables on 2026-12-22 (D49): the variant \* of the halving (D80) and rule H-4w
-(D81). Measured on 2026-12-22 on the development machine of this
+(D81), which are now built; "The rule as built", at the end, runs them again
+on the product. Measured on 2026-12-22 on the development machine of this
 document, shared with other work; nothing here touched a remote host. This is
 the second round: an independent review of the first found that the rule then
 recommended, H, sticks low when a server refuses now and then, that the
@@ -2186,7 +2187,7 @@ KiB/s.
 | Rule | Raises | Is taken down, besides halving |
 |---|---|---|
 | A, IO-6 as first specified | When the bytes of an interval rose by 10 % | Never |
-| E, the scheduler's (D40) | On trial; kept when the next interval brought 10 % more bytes, else taken back, with a pause of five intervals | To the bytes of the interval over a share |
+| E, the scheduler's at the time (D40) | On trial; kept when the next interval brought 10 % more bytes, else taken back, with a pause of five intervals | To the bytes of the interval over a share |
 | G' | As E, but a raise is judged only on an interval that starts after a request started since the raise has had its headers | As E, but only when the bodies that flowed through the interval received less than 95 % of a share on average |
 | G'w, G' tuned | As G', bytes being the mean over as many intervals as twice the time to the headers, 6 at most | As G', the bodies being those that flowed through three intervals |
 | H | At an interval with a proof: a request started since the last raise was answered in full, or has flowed for 1 s, its headers within 15 s, half of what they may take, and its body at 1.1 shares or more over its last 5 s (or ended within 1 s); and no more than one in twenty requests that ended failed | To the sum of what the requests in flight count for, when that is under 95 % of the limit: a body that flowed for 1 s, its rate over its last 5 s in shares, 1.5 at most; any other request, 1.5 with a proof and 1 without |
@@ -2214,13 +2215,15 @@ every rule halves on any single refusal:
 The first round also compared F, F', G, N (growth at every interval without a
 failure, under the cap of G) and K (64, halved by failures, with no cap). F
 and G take back raises that no request can have shown yet; N and K lose most
-reads of a slow link or of a server that queues. They are left out here, and
-stay in the code.
+reads of a slow link or of a server that queues. They are left out here.
 
 ### How
 
 `crates/lasr-io/src/scheduler/compare.rs`, test code, runs the same workloads
-in two ways, with the defaults of the product.
+in two ways, with the defaults of the product. It now holds the rule of the
+product, under the name H-4w\*, and E, G'w, G'w\* and 64 beside it; the tables
+up to "What is not known" were printed at commit f2fe1ee, which has every
+rule named here.
 
 - **Simulated**: the rules, the retries and the minimum rate of the scheduler,
   driven in steps of 50 ms by a fluid model of hosts and links. A run gives
@@ -2240,7 +2243,7 @@ unless the name says otherwise. `tools/limit/tables.py` makes the tables from
 what the tests print, and says how to run them:
 
 ```sh
-CASES='600 tiles' RULES="A;H-4w*;G'w*" RUNS=3 cargo test --release \
+CASES='600 tiles' RULES="E;H-4w*;G'w*" RUNS=3 cargo test --release \
     -p lasr-io --lib scheduler::compare::measured -- --ignored --nocapture \
     > runs.tsv
 python3 tools/limit/tables.py named runs.tsv

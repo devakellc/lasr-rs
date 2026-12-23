@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Make the tables of the comparison of P1-5c (OQ-38) from its runs.
 
-    python3 tools/limit/tables.py named FILE... [--rules A,H,64]
-    python3 tools/limit/tables.py drawn FILE... [--rules A,H,64]
+    python3 tools/limit/tables.py named FILE... [--rules 'H-4w*,E,64']
+    python3 tools/limit/tables.py drawn FILE... [--rules 'H-4w*,E,64']
 
 FILE holds what the ignored tests of crates/lasr-io/src/scheduler/compare.rs
 print, lines of fields between tabs:
 
-    CASES='600 tiles' RULES='A;H' RUNS=3 cargo test --release -p lasr-io \\
+    CASES='600 tiles' RULES='E;H-4w*' RUNS=3 cargo test --release -p lasr-io \\
         --lib scheduler::compare::measured -- --ignored --nocapture > FILE
 
 `simulated` and `measured` take the workloads by name, for the table `named`:
