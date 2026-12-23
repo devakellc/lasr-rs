@@ -306,7 +306,7 @@ def quiet(found: list, rounds: Rounds) -> None:
             + (f", no WATCH: {without} results" if without else "")])
     table(f"What else the machine did (disturbed: steal above {STEAL} %, or others above "
           f"{FOREIGN} CPUs and {FOREIGN_PER_THREAD} for each thread, or as far below 0, or a wait "
-          f"for the CPU above {100 * WAIT} % at one thread)",
+          f"for the CPU above {100 * WAIT} % and {ROUNDING} s at one thread)",
           ["Section", "Threads", "Seconds", "Steal, % of the worst CPU", "CPUs busy with others",
            "MHz", "Wall over CPU at one thread, highest", "Disturbed"], rows)
 

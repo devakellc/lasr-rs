@@ -4176,12 +4176,16 @@ v0.23 did not change how lasR reads EPT tiles.
   days, agrees within 3 %. Phase 0 measured, with lasR at `d106d8a4`, 1.51,
   1.53, 1.73 and 2.09 times, and 2.14 with 14 workers (43.18 against 20.17
   million points per second). `laz` alone decodes at 1.06 times the speed
-  of LASzip.
+  of LASzip. Met by the readers of phase 1 (P1-11, 2026-12-23), on another
+  machine: 1.27, 1.30, 1.44 and 1.82 times as fast as lasR v0.23 at 1, 4, 8
+  and 16 threads. On that machine they take 5 to 8 % longer than the phase 0
+  decoder.
 - **QR-2.** Pruning: on the same tile, decoding only what a `max` raster with
   the filter `Classification == 2` needs is at least 1.5 times faster than
   decoding every attribute. Baseline: decoding Z and classification only is
   1.55 to 1.71 times faster (medians at 1 to 16 threads; single rounds down
-  to 1.36 at 14 threads).
+  to 1.36 at 14 threads). Met by the readers of phase 1 (P1-11): 1.67 to 1.71
+  times at 1 to 16 threads, no round below 1.67.
 - **QR-3.** Rasters: a 1 m `max` raster over the four benchmark tiles takes no
   more wall time and no more peak memory than lasR's best strategy.
   Baseline: not measured in phase 0; P2b-4 records it.
@@ -5706,7 +5710,7 @@ QR-1 and QR-2 on the readers:
 - The catalog keeps the version and the point format of a file, and when it is
   asked, as `lasr info` asks, the headers of its records.
 - No parser of external data is added, so no fuzz target is owed (QR-8).
-- QR-1 and QR-2 are not measured yet: `docs/benchmarks.md` gives the commands.
+- QR-1 and QR-2 were not measured then: `docs/benchmarks.md` gave the commands.
 
 The review of that half (2026-12-22) and the owner's answers changed:
 
@@ -5753,6 +5757,10 @@ D164:
 - `lasr info` opens the files of a VPC in one pass (IO-45), so that its warnings
   come in catalog order. It tells what S3 access passed over (D51, D98), which
   it did not.
+
+The measurement of QR-1 and QR-2 on the readers (P1-11, 2026-12-23) met both
+targets at every number of threads that decides (D182): the two requirements give
+the figures beside the baselines, which stay those of phase 0 and P1-0.
 
 P1-4, the LAS and LAZ writer, compared what it writes with the files of
 lasR's corpus and had lasR, PDAL, `laszip` and `lasinfo` read 41 files it wrote
