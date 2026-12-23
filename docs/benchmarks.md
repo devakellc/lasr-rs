@@ -1236,8 +1236,8 @@ record does not start: either something is still running, or the count is wrong
 at many threads and its limits are to be looked at first. The ratios of this
 round are not looked at.
 
-**2. The run of record**, about 100 minutes, reckoned from the trial, 49 of them at
-one thread and 16 at 4: keep the machine free for two hours.
+**2. The run of record**, about 100 minutes, reckoned from the trial, 49 of them
+at one thread and 16 at 4: keep the machine free for two hours.
 
 ```sh
 sg docker -c "nohup tools/bench/readers.sh $F /opt/lasr/rlib /usr/local/bin 7 \
