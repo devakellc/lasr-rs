@@ -214,6 +214,48 @@ fn an_empty_dataset_is_left_out() {
     assert!(text.contains("it counts 3002 points"), "{text}");
 }
 
+/// A dataset whose search for a tile ends at a limit of pages (D157) is not
+/// known to be empty, although no tile was tried, and is refused; one whose
+/// pages were all read is empty, up to the 1,000th.
+#[test]
+fn a_search_that_met_a_limit_shows_no_empty_dataset() {
+    for (read, gone, says) in [
+        (999, 0, None),
+        (1000, 0, Some("was found in 1000 pages of its hierarchy")),
+        (0, 16, Some("pages of it that were left out: 16")),
+        (0, 17, Some("was found before 16 pages of its hierarchy")),
+    ] {
+        for points in [json!(0), json!(null)] {
+            let (dir, path) = dataset(json!({"points": points}));
+            let mut root = json!({"0-0-0-0": 0});
+            for x in 0..read {
+                let key = format!("12-{x}-0-0");
+                root[&key] = json!(-1);
+                let page = json!({key.as_str(): 0}).to_string();
+                dir.write(&format!("ept-hierarchy/{key}.json"), page);
+            }
+            for x in 0..gone {
+                root[format!("11-{x}-0-0")] = json!(-1);
+            }
+            dir.write("ept-hierarchy/0-0-0-0.json", root.to_string());
+            let options = CatalogOptions {
+                missing: MissingUnits::Skip,
+                ..CatalogOptions::default()
+            };
+            let input = [Location::Local(path)];
+            let error = Catalog::build_with(&input, &sources(), options).unwrap_err();
+            let text = error.to_string();
+            let Some(says) = says else {
+                assert!(matches!(error, Error::Catalog { .. }), "{text}");
+                assert!(text.contains("every source holds zero points"), "{text}");
+                continue;
+            };
+            assert!(matches!(error, Error::InvalidEpt { .. }), "{text}");
+            assert!(text.contains(says), "{text}");
+        }
+    }
+}
+
 /// Pages that were left out are told beside the tiles that do not serve.
 #[test]
 fn pages_left_out_are_told_when_no_tile_serves() {

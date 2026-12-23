@@ -1082,6 +1082,48 @@ fn the_warnings_of_the_probe_tile_are_told() {
     }
 }
 
+/// A dataset in whose first 1,000 pages no tile is found (D157) is named by its
+/// `ept.json`, once, in the JSON as on standard error.
+#[test]
+fn a_dataset_whose_search_met_a_limit_is_named() {
+    let dir = Scratch::new();
+    dir.changed("synthetic/pdrf6/ept/ept.json", "ept.json", |_| {});
+    fs::create_dir(dir.0.join("ept-hierarchy")).unwrap();
+    let page = |key: &str, text: &str| {
+        fs::write(dir.0.join(format!("ept-hierarchy/{key}.json")), text).unwrap();
+    };
+    let mut root = r#"{"0-0-0-0":0"#.to_owned();
+    for x in 0..1000 {
+        let key = format!("12-{x}-0-0");
+        root += &format!(r#","{key}":-1"#);
+        page(&key, &format!(r#"{{"{key}":0}}"#));
+    }
+    page("0-0-0-0", &(root + "}"));
+    for json in [false, true] {
+        let arguments = ["info", "ept.json", "--json"];
+        let output = lasr(&dir.0, &arguments[..2 + usize::from(json)]);
+        assert_eq!(output.status.code(), Some(1));
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            error.starts_with("error: cannot read ept.json: "),
+            "{error}"
+        );
+        assert!(error.contains("in 1000 pages of its hierarchy"), "{error}");
+        assert_eq!(error.lines().count(), 1, "{error}");
+        assert_eq!(error.matches("ept.json").count(), 1, "{error}");
+        let out = String::from_utf8(output.stdout).unwrap();
+        if json {
+            assert!(out.contains("\"location\": \"ept.json\""), "{out}");
+            assert!(out.contains("\"error\": \"cannot read ept.json: "), "{out}");
+        } else {
+            assert!(
+                out.contains("  sources      0\n  unreadable   1\n"),
+                "{out}"
+            );
+        }
+    }
+}
+
 /// Of several GeoTIFF key directories `lasr info` gives the CRS of the first,
 /// and says that a later one disagrees (D155).
 #[test]

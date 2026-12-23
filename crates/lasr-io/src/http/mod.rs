@@ -349,7 +349,11 @@ impl HttpClient {
         let mut target = url.clone();
         let mut headers = options.headers.as_slice();
         let mut hops = 0;
+        // Whether the URL given, or one that a redirect led to, has a query
+        // string, which may be a signature that expires (D154).
+        let mut signed = false;
         loop {
+            signed |= target.has_query();
             let outcome = self.attempt(&target, asked, headers, options, observer);
             let after = |cause: String| match hops {
                 0 => cause,
@@ -383,6 +387,14 @@ impl HttpClient {
                     })?;
                     headers = &[];
                     hops += 1;
+                }
+                Ok(Outcome::Status(status)) => {
+                    let cause = format!("the server answered {}", status_text(status));
+                    let (failure, cause) = match status {
+                        400 | 401 | 403 if signed => (Failure::Final, cause + LINK_EXPIRED),
+                        _ => (status_failure(status), cause),
+                    };
+                    return Err(fail(failure, after(cause)));
                 }
                 Err((failure, cause)) => return Err(fail(failure, after(cause))),
             }
@@ -578,10 +590,12 @@ impl HttpClient {
                     _ if options.keep_refusals => refuse(body),
                     _ => {
                         drain(body);
-                        Err(final_failure(
-                            "the server answered 416 to a range that it does not show to be \
-                             past the end of the object",
-                        ))
+                        // Of the run (D149): a range that starts within the
+                        // length known is there, or the object changed, and
+                        // without a length nothing tells which.
+                        let cause = "the server answered 416 to a range that it does not show \
+                                     to be past the end of the object";
+                        Err((Failure::Final, cause.to_string()))
                     }
                 }
             }
@@ -627,10 +641,7 @@ impl HttpClient {
             }
             _ => {
                 drain(body);
-                Err((
-                    status_failure(status),
-                    format!("the server answered {}", status_text(status)),
-                ))
+                Ok(Outcome::Status(status))
             }
         }
     }
@@ -682,6 +693,8 @@ enum Outcome {
     Redirect(u16, Option<String>),
     /// A refusal that is kept.
     Refused(Refused),
+    /// Any other status, which gives nothing of the object.
+    Status(u16),
 }
 
 /// The headers of an answer that the client reads.
@@ -785,12 +798,21 @@ impl ContentRange {
     }
 }
 
-/// The kind of failure of a status that is not a success (IO-9, IO-17).
+/// What the message of a 400, 401 or 403 adds for a URL with a query string,
+/// which it does not show. Any of the three may be what a server says of a
+/// signature that has expired, so that a 403 leaves open there whether the
+/// object may be read (D154).
+const LINK_EXPIRED: &str = ": the URL has a query string, and when that is a signature it may \
+                            have expired: get a new link and run again";
+
+/// The kind of failure of a status that is not a success (IO-9, IO-17), for a
+/// URL without a query string (D154).
 fn status_failure(status: u16) -> Failure {
     match status {
         429 | 503 => Failure::Throttled,
         408 | 500 | 502 | 504 => Failure::TransientStatus,
         404 | 410 => Failure::NotFound,
+        403 => Failure::Refused,
         _ => Failure::Final,
     }
 }
@@ -884,19 +906,24 @@ fn classify(error: ureq::Error) -> (Failure, String) {
 /// read, says that the server gave none (D168): its name was not resolved, no
 /// connection was opened to it, by a proxy neither, TLS was not agreed on, or
 /// the time ended or the connection was lost before the headers were complete.
-/// Any other is of an answer, or of the client, and says nothing of the server.
+/// Any other is of an answer, or of the client, and says nothing of the server;
+/// nor does it that this machine has no descriptor left for a connection.
 fn is_silence(error: &ureq::Error) -> bool {
     use ureq::Error as E;
-    matches!(
-        error,
+    /// `ENFILE` and `EMFILE`; `WSAEMFILE`.
+    const NONE_LEFT: &[i32] = if cfg!(windows) { &[10024] } else { &[23, 24] };
+    match error {
+        E::Io(error) => !error
+            .raw_os_error()
+            .is_some_and(|code| NONE_LEFT.contains(&code)),
         E::Timeout(_)
-            | E::Io(_)
-            | E::HostNotFound
-            | E::ConnectionFailed
-            | E::ConnectProxyFailed(_)
-            | E::Rustls(_)
-            | E::Tls(_)
-    )
+        | E::HostNotFound
+        | E::ConnectionFailed
+        | E::ConnectProxyFailed(_)
+        | E::Rustls(_)
+        | E::Tls(_) => true,
+        _ => false,
+    }
 }
 
 /// A proxy that did not open its tunnel. `ureq` gives it only as text,

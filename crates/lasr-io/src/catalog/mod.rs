@@ -325,8 +325,11 @@ fn as_reference<'a>(base: &Location, href: &'a str) -> Cow<'a, str> {
 /// also when it [goes on](Catalog::build_readable) past sources that cannot be
 /// read: the run has ended, and every file not read yet would be named with
 /// its error (D130); or the reader panicked, a defect that says nothing of the
-/// file (EN-43). S3 access that is refused or not set up, or a network that
-/// does not work, does not: another source may be read without them (D150).
+/// file (EN-43). No other error does, though a run may end with it
+/// ([`Error::concerns_run`]): S3 access that is refused or not set up, a network
+/// that does not work, an answer that leaves open whether the file is there, no
+/// file descriptor left, a dataset that is too large. Another source may be
+/// read all the same (D150, CL-4).
 fn ends_catalog(error: &Error) -> bool {
     error.ended_run() || matches!(error, Error::HeaderPanicked { .. })
 }
@@ -1347,6 +1350,76 @@ impl Builder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The errors that end a run and not the catalog of `lasr info`, and those
+    /// that end both (CL-4).
+    #[test]
+    fn what_ends_a_run_and_not_the_catalog() {
+        use crate::error::Failure;
+        use crate::location::Url;
+        let url = || Box::new(Url::parse("http://host/a.las").unwrap());
+        let text = || "x".to_owned();
+        let request = |failure| Error::Request {
+            url: url(),
+            range: None,
+            failure,
+            cause: text(),
+        };
+        let file = |range, error| Error::File {
+            path: "a.las".into(),
+            range,
+            error,
+        };
+        let failures = [
+            Failure::Throttled,
+            Failure::Timeout,
+            Failure::ConnectionLost,
+            Failure::ConnectFailed,
+            Failure::TransientStatus,
+            Failure::Access,
+            Failure::Final,
+        ];
+        let mut named: Vec<Error> = failures.map(request).into();
+        named.extend([
+            // No descriptor left, a disk that fails, a file that shrank.
+            file(None, io::Error::from_raw_os_error(24)),
+            file(Some(0..9), io::Error::from_raw_os_error(5)),
+            file(Some(0..9), io::ErrorKind::UnexpectedEof.into()),
+            Error::EptTooLarge {
+                location: text(),
+                reason: text(),
+            },
+            Error::EptPlaces {
+                location: text(),
+                reason: text(),
+            },
+        ]);
+        for error in named {
+            assert!(error.concerns_run(), "{error}");
+            assert!(!ends_catalog(&error), "{error}");
+        }
+        for failure in [Failure::NotFound, Failure::Refused, Failure::TooLong] {
+            assert!(!ends_catalog(&request(failure)), "{failure:?}");
+        }
+        let (range, message) = (None, text());
+        for error in [
+            Error::Cancelled {
+                url: url(),
+                range: None,
+            },
+            Error::SchedulerPanicked {
+                url: url(),
+                range,
+                message,
+            },
+            Error::HeaderPanicked {
+                location: Box::new(Location::Local("a.las".into())),
+                message: text(),
+            },
+        ] {
+            assert!(error.concerns_run() && ends_catalog(&error), "{error}");
+        }
+    }
 
     /// A directory whose listing fails half way gives none of its files.
     #[test]

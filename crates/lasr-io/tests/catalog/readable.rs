@@ -305,6 +305,63 @@ fn a_dataset() {
     assert!(found.unreadable.is_empty());
 }
 
+/// With no file descriptor left each file is named, whatever its place, and so
+/// is a directory: such an error, which ends a run (D162), does not end the
+/// catalog. This test starts its own program again with few descriptors, to run
+/// the ignored test below.
+#[cfg(unix)]
+#[test]
+fn no_descriptor_left_names_each_file() {
+    let mut child = std::process::Command::new("sh");
+    child.args(["-c", "ulimit -n 64 && exec \"$0\" \"$@\""]);
+    child.arg(std::env::current_exe().unwrap());
+    child.args(["--ignored", "--exact", "--nocapture", "--test-threads=1"]);
+    child.arg("readable::read_in_a_process_without_descriptors");
+    child.env("LASR_TEST_INFO_FEW_DESCRIPTORS", "1");
+    let output = child.output().unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{output:?}");
+    assert!(text.contains("each was named"), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "run by no_descriptor_left_names_each_file"]
+fn read_in_a_process_without_descriptors() {
+    // Nothing to use up when the ignored tests are run by hand.
+    if std::env::var_os("LASR_TEST_INFO_FEW_DESCRIPTORS").is_none() {
+        return;
+    }
+    let dir = Scratch::new();
+    dir.copy(KEYS, "tiles/b.las");
+    let inputs = [
+        dir.copy(KEYS, "a.las"),
+        dir.0.join("tiles"),
+        dir.0.join("gone"),
+    ];
+    let c = dir.copy(KEYS, "c.las");
+    let inputs = [&inputs[..], &[c]].concat();
+    let inputs: Vec<Location> = inputs.into_iter().map(Location::Local).collect();
+    let mut held = Vec::new();
+    while let Ok(file) = std::fs::File::open("/dev/null") {
+        held.push(file);
+        assert!(held.len() < 100, "the limit is not kept");
+    }
+    let found = readable(&inputs, &sources());
+    let run = Catalog::build(&inputs[..1], &sources());
+    drop(held);
+    let found = found.unwrap();
+    assert!(found.catalog.is_none());
+    let names = ["a.las", "tiles", "gone", "c.las"].map(|name| (name, "cannot open"));
+    assert_unreadable(&found, &names);
+    let ends = found.unreadable.iter().map(|u| u.error.concerns_run());
+    assert!(ends.eq([true, true, false, true]));
+    assert!(run.unwrap_err().concerns_run());
+    let found = readable(&inputs[..2], &sources()).unwrap();
+    assert_eq!(read(&found), ["a.las", "b.las"]);
+    println!("each was named");
+}
+
 /// What is no regular file is never opened, which for a pipe would wait for
 /// ever: it is named, as one that a directory holds is.
 #[cfg(unix)]
@@ -585,6 +642,7 @@ mod remote {
         let nowhere = format!("http://127.0.0.1:{CLOSED_PORT}/x.las");
         for fault in [
             Fault::Status(403),
+            Fault::Status(416),
             Fault::Status(503),
             Fault::Truncate(100),
             Fault::Redirect(302, nowhere),
@@ -602,6 +660,31 @@ mod remote {
             assert_given_up(&found, []);
             assert_eq!(server.seen().len(), 8, "{fault:?}");
         }
+    }
+
+    /// What is no HTTP is an answer too, and so is a refusal that ends a run.
+    #[test]
+    fn an_answer_that_is_no_http() {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            for stream in listener.incoming().take(5) {
+                let mut stream = stream.unwrap();
+                let mut request = [0; 4096];
+                let _ = stream.read(&mut request).unwrap();
+                stream.write_all(b"220 ready for new user\r\n\r\n").unwrap();
+            }
+        });
+        let inputs: Vec<Location> = (0..5)
+            .map(|i| Location::parse(&format!("http://127.0.0.1:{port}/{i}.las")).unwrap())
+            .collect();
+        let found = readable(&inputs, &quick(1)).unwrap();
+        server.join().unwrap();
+        let error = "is not valid HTTP";
+        let expected = ["0.las", "1.las", "2.las", "3.las", "4.las"].map(|name| (name, error));
+        assert_unreadable(&found, &expected);
+        assert!(found.unreadable.iter().all(|u| u.error.concerns_run()));
     }
 
     /// One file read, among the first three or the VPC that lists them all,

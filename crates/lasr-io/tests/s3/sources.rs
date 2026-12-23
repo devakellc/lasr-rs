@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
+use lasr_io::las::LasFile;
 use lasr_io::s3::Outside;
 use lasr_io::{
     Batch, BatchRead, ByteSource, ByteSources, Error, Failure, HttpSettings, Location, ReadKind,
@@ -355,7 +356,7 @@ fn the_body_of_a_refusal_is_read_to_a_limit() {
     let error = open(&sources, "s3://bucket/key")
         .read_all(MOST)
         .unwrap_err();
-    assert_eq!(error.failure(), Some(Failure::Final));
+    assert_eq!(error.failure(), Some(Failure::Refused));
     assert_eq!(sources.counts().total.points.bytes, 64 << 10);
 }
 
@@ -551,17 +552,26 @@ fn failures_of_s3_keep_their_kinds() {
     let signed = sources(&Fakes::new(), &server, &KEYS);
     for (fault, failure, requests) in [
         (code(404, "NoSuchKey"), Failure::NotFound, 1),
-        (code(403, "AccessDenied"), Failure::Final, 1),
+        (code(403, "AccessDenied"), Failure::Refused, 1),
         (code(404, "NoSuchBucket"), Failure::Access, 1),
         (code(503, "SlowDown"), Failure::Throttled, 6),
         (code(400, "RequestTimeout"), Failure::TransientStatus, 6),
+        (code(409, "OperationAborted"), Failure::TransientStatus, 6),
+        // Not counted as throttling answers, though their status is that of one
+        // (IO-13).
+        (code(503, "OperationAborted"), Failure::TransientStatus, 6),
+        (code(503, "RequestTimeout"), Failure::TransientStatus, 6),
     ] {
         let before = server.seen().len();
+        let throttled = signed.counts().total.points.throttled;
         server.faults("/bucket/key", std::iter::repeat_n(fault, requests));
         let error = open(&signed, "s3://bucket/key").read_all(MOST).unwrap_err();
         assert_eq!(error.failure(), Some(failure), "{error}");
         assert_eq!(error.is_not_found(), failure == Failure::NotFound);
         assert_eq!(server.seen().len() - before, requests, "{error}");
+        let throttled = signed.counts().total.points.throttled - throttled;
+        let expected = if failure == Failure::Throttled { 6 } else { 0 };
+        assert_eq!(throttled, expected, "{error}");
         let attempts = format!("({requests} attempt");
         assert!(error.to_string().contains(&attempts), "{error}");
     }
@@ -690,5 +700,31 @@ fn a_whole_object_has_a_maximum_on_every_attempt() {
                 }
             }
         }
+    }
+}
+
+/// A LAZ file whose two point counts disagree has its chunk table read when it
+/// is opened (IO-24). When S3 refuses that read, for the run or for the object,
+/// the file does not open, rather than open with no list of its chunks.
+#[test]
+fn a_refused_chunk_table_ends_the_opening() {
+    let from = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/data/synthetic/defects/counts_legacy_smaller.laz"
+    );
+    for (refusal, run) in [
+        (code(400, "ExpiredToken"), true),
+        (code(403, "AccessDenied"), false),
+    ] {
+        let server = TestServer::start();
+        server.put("/bucket/a.laz", std::fs::read(from).unwrap());
+        let sources = sources(&Fakes::new(), &server, &KEYS);
+        // The first request brings the header, the second the table.
+        server.faults("/bucket/a.laz", [Fault::Pass, refusal]);
+        let error = LasFile::open(open(&sources, "s3://bucket/a.laz")).unwrap_err();
+        assert_eq!(error.concerns_run(), run, "{error}");
+        assert_eq!(server.seen().len(), 2);
+        let file = LasFile::open(open(&sources, "s3://bucket/a.laz")).unwrap();
+        assert_eq!(file.units().unwrap().unwrap().len(), 10);
     }
 }

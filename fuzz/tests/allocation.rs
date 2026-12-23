@@ -72,7 +72,7 @@ fn the_seeds_stay_within_the_budgets() {
         .filter(|p| p.extension().is_some_and(|e| e == "json"));
     let mut pipelines = 0;
     for path in corpus {
-        println!("{}", path.display());
+        let _shown = Shown(&path);
         let data = std::fs::read(&path).expect("a pipeline");
         let name = path.file_stem().expect("a name").to_string_lossy();
         let read = pipeline::read(&data, meter::peak);

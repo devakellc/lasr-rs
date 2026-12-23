@@ -381,3 +381,41 @@ impl fmt::Display for CrsText {
         writeln!(f, "  wkt          {wkt}")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A dataset that is too large (D159), a hierarchy of 100 MB and more, is
+    /// named once by its `ept.json` on standard error, in the text and in the
+    /// JSON, without its query string.
+    #[test]
+    fn a_dataset_that_is_too_large_is_named() {
+        let location = Location::parse("https://u:SECRET@host/d/ept.json?sig=SECRET").unwrap();
+        let shown = "https://host/d/ept.json";
+        let reason = "its hierarchy is too large".to_owned();
+        let error = Error::EptTooLarge {
+            location: location.to_string(),
+            reason,
+        };
+        let info = Info {
+            sources: Vec::new(),
+            unreadable: vec![UnreadableText::of(&Unreadable { location, error })],
+            point_count: Some(0),
+            bounds: None,
+            crs: CrsText::default(),
+            warnings: Vec::new(),
+        };
+        let message = format!("cannot read {shown}: its hierarchy is too large");
+        assert_eq!(info.unreadable().collect::<Vec<_>>(), [message.as_str()]);
+        let json: Value = serde_json::from_str(&info.to_json()).unwrap();
+        let expected = json!([{ "location": shown, "error": message }]);
+        assert_eq!(json["unreadable"], expected);
+        let text = info.to_string();
+        assert!(
+            text.contains("  unreadable   1\n  points       0\n"),
+            "{text}"
+        );
+        assert!(!format!("{text}{json}").contains("SECRET"));
+    }
+}

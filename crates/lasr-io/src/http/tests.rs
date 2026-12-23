@@ -66,10 +66,39 @@ fn statuses_are_classified_as_io9_and_io17_need() {
         (404, Failure::NotFound),
         (410, Failure::NotFound),
         (400, Failure::Final),
-        (403, Failure::Final),
+        (401, Failure::Final),
+        (403, Failure::Refused),
+        (416, Failure::Final),
         (501, Failure::Final),
     ] {
         assert_eq!(status_failure(status), failure, "{status}");
+    }
+}
+
+/// An answer that breaks HTTP, a failure of TLS and whatever else the client
+/// says without a place of its own leave open whether the object is there, and
+/// are final (IO-9, IO-17). Some of them no server can cause as the client is
+/// built; they are given here by hand.
+#[test]
+fn errors_of_the_client_are_not_of_the_object() {
+    use ureq::Error as E;
+    let not_http = "x y z\r\n\r\n".parse::<StatusCode>().unwrap_err();
+    for error in [
+        E::LargeResponseHeader(2, 1),
+        E::BadUri("QZXJ".into()),
+        E::Http(not_http.into()),
+        E::RequireHttpsOnly("QZXJ".into()),
+        E::Rustls(rustls::Error::HandshakeNotComplete),
+        E::Tls("no"),
+        E::TlsRequired,
+        E::TooManyRedirects,
+        E::BodyExceedsLimit(1),
+        E::Other("QZXJ".into()),
+        E::Io(io::Error::new(io::ErrorKind::InvalidData, "no")),
+    ] {
+        let (failure, cause) = classify(error);
+        assert_eq!(failure, Failure::Final, "{cause}");
+        assert!(!cause.contains("QZXJ"), "{cause}");
     }
 }
 
@@ -354,6 +383,11 @@ fn an_error_that_is_no_answer() {
         E::BadUri("x".into()),
         E::RequireHttpsOnly("x".into()),
         E::Other("x".into()),
+        E::Io(io::Error::from_raw_os_error(if cfg!(windows) {
+            10024
+        } else {
+            24
+        })),
     ] {
         assert!(!is_silence(&error), "{error}");
     }
