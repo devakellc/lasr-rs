@@ -22,5 +22,10 @@ lasr-algo = { path = "../lasr-algo" }
 # QR-12: the JSON of `lasr info` (CL-4), with the features lasr-io asks for.
 serde_json = { version = "1.0.157", features = ["float_roundtrip", "raw_value"] }
 
+[dev-dependencies]
+# The JSON of the corpus and of the golden files, read by the conformance
+# tests (tests/golden).
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+
 [lints]
 workspace = true

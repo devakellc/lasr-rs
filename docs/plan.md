@@ -637,7 +637,7 @@ do not depend on the thread count and memory stays within the budget.
 | ID | Work | Covers | Done when |
 |---|---|---|---|
 | P2a-1 | Pipeline model, JSON reader, result JSON, typed constructors | EN-1 to EN-9 | The corpus parses. Each unsupported stage gives its message. The result JSON equals the driver's for `summarise` and writers. A fuzz target for pipeline JSON exists |
-| P2a-2 | Conditions, reader flags, `head n`, metrics | FX-1 to FX-12, FX-16, DM-5, DM-6 | Table tests cover every operator, alias, absolute value, swapped bounds, and every flag of FX-7 to FX-9 with its outcome. Metrics match the reference. Fuzz targets for filter and metric strings exist Corpus cases: `filter_operators`, the `flag_*` cases, `reader_flag_on_stage` (an error here, V9), `reader_keep_every_nth_query` (V42), `summarise_all_metrics` (V26, V44), `summarise_extrabytes_conditions` (V46), `summarise_extrabytes_metrics`, `summarise_metrics_one_point` (FX-12), the `reader_head*` cases (FX-16, D24; `reader_head_ept` and `reader_head_on_stage` with V61). OQ-36, extra-bytes attributes named as an alias, is answered before the aliases are built |
+| P2a-2 | Conditions, reader flags, `head n`, metrics | FX-1 to FX-12, FX-16, DM-5, DM-6 | Table tests cover every operator, alias, absolute value, swapped bounds, and every flag of FX-7 to FX-9 with its outcome. Metrics match the reference. Fuzz targets for filter and metric strings exist. Corpus cases, at the level of points: the fixture's points are read with the readers that exist and the condition, flag or metric is applied to them: `filter_operators`, the `flag_*` cases, `reader_flag_on_stage` (an error here, V9), `reader_keep_every_nth_query` (V42), `summarise_all_metrics` (V26, V44), `summarise_extrabytes_conditions` (V46), `summarise_extrabytes_metrics`, `summarise_metrics_one_point` (FX-12), the `reader_head*` cases (FX-16, D24; `reader_head_ept` and `reader_head_on_stage` with V61). OQ-36, extra-bytes attributes named as an alias, is answered before the aliases are built. Done 2026-12-22: the cases above and seven new ones, which put every operator, function and several flags on fixtures of the repository, give lasR's counts, histograms and metrics exactly, but for the fields that V15, V26, V29, V42, V44, V46, V153 and V154 name, which are checked against the specification; the cases of V9 and V61 and those of V150 and V151 are refused with a message that names the text. `reader_head_ept` is met on the tiles read as LAZ files in key order, 100 points; P2a-6 runs it on the EPT source. The review and the owner's answers (D121 to D127) are built, but for what D122 and D125 leave to P2a-4 and P2a-3 |
 | P2a-3 | Planner: chunks and their order, names and ownership; buffers; read plans; the automatic split; estimates; attribute pruning; partial reads of plain files | EN-10 to EN-16, DM-9, DM-12, DM-17 to DM-25, IO-49 to IO-51 | The limit of DM-12 is checked where a cloud is assembled: `PointCloud::new` and `PointCloud::from_columns` of P1-1 do not check it. The partition invariant holds for every mode and source kind, including tiles that share an edge and points outside declared bounds. Chunk order and names equal lasR's on the corpus. The split follows EN-12, including the cases where it is skipped. Decoded estimates are exact for octree sources; kept estimates are within 10 % for chunks above one million points. A hundred queries on one plain tile decode it once Corpus cases: `summarise_grid_chunks`, `summarise_copc_chunks`, `summarise_ept_chunks`, `summarise_edges_tiles`, `summarise_edges_vpc`, `summarise_overlapping_files`, `reader_circles` and `reader_circles_covering` (DM-19, D23), `query_circle_two_tiles`, `query_rectangle_two_tiles`, `hw_reader_circles_and_rectangles` (V45), `processing_noprocess`, `summarise_ept_buffer`, `summarise_copc_buffer` |
 | P2a-4 | Scheduler and memory: the pool, coordinators, admission, loaded and streaming modes, read-ahead, the shared cache of read units, the `platform` module. Tested with a test stage and a test sink | EN-18 to EN-28, IO-12, IO-14, AR-5, DM-10, QR-4 | Before its tests, the package records the replay of the remote benchmark query of 2.3 (`ept.json`, the 9 hierarchy files and the tile bodies of the query, about 391 MB, in `LASR_RS_DATA` with checksums in `tools/data/manifest.json`). Served by the local test server, the query split into 4, 16 and 64 chunks fetches every tile once at the default limit of IO-12 and meets QR-4; with a small limit (16 MiB) tiles are dropped and fetched again, and the counter of IO-13 equals the number of fetches beyond the first. A run with remote reads and an ordered output completes on a pool of one thread. A LAZ file without a usable chunk table is streamed through a sequential cursor (D44): in batches, it gives the points of the file with its table, in one pass, its bytes fetched once and the memory of one batch, asserted on the requests and the peak. A panic in a job is reported as an error. Float reductions are equal with 1 and 8 threads. On the benchmark tiles with a budget of 4 GiB the peak meets QR-7. The limit of a control group is honoured on Linux |
 | P2a-5 | Stage contract, sinks and reducers, output files, errors, skipped chunks, progress and report | EN-29 to EN-31, EN-34 to EN-49 | Name collisions and outputs equal to inputs fail before reading. Files appear under their final name only when complete, on the three platforms. A cancelled run leaves the committed per-chunk files and nothing else. `--keep-going` records the failed chunk and exits with 1. `stop_if` gives the same result in both modes. The report holds the fields of EN-49 and no query string Corpus cases: `stop_if_*` (V18) but `stop_if_streaming_rasterize`, which P2b-2 runs, `write_las_per_chunk_empty` (no file for an empty chunk), `write_las_buffer_only_chunk` (V35), `summarise_metrics_buffer_only` and `summarise_metrics_emptied_chunk` (ST-3, EN-46, D25), `processing_log_files` (EN-48) |
@@ -647,6 +647,80 @@ do not depend on the thread count and memory stays within the budget.
 
 **Exit.** The partition and determinism invariants of VF-4 pass. `summarise`
 and `write_las` pass conformance from every source kind.
+
+What P2a-2 leaves to the packages that build on it. Its code is in `lasr-algo`,
+since filters and metrics are functions of text, a schema and columns (AR-2)
+that the stages of phase 2a and the rasters of phase 2b share; the table of
+aliases is in `lasr-core`, since the reader of extra bytes in `lasr-io` needs
+it too (D120).
+
+- P2a-1, the pipeline model. It carries the `filter` and the `metrics` of a
+  stage as text. Once both branches are on `main`, parsing a pipeline calls
+  `ReaderFilter::parse(&texts)` for the reader,
+  `StageFilter::parse(&texts)` for every other stage, which refuses flags and
+  `head n` (V9, V61), and `MetricSet::parse(&names)` for the metrics of
+  `summarise`, and later of `rasterize`. Each takes the strings of the JSON as
+  they are, a lone string as a list of one, and gives an error of one line that
+  names the text, to which the caller adds the stage. The results of a stage
+  are under the names that the pipeline gives, not under `Metric::to_string`.
+  A metric that is not a number is written `null`, as lasR writes it (FX-12).
+- P2a-3, the planner. `attributes()` of the three gives the names to select in
+  a read, X, Y and Z among them when they are used; `ReaderFilter::depth()` is
+  the limit of IO-35, which lasR refuses for a file that is not COPC. A filter
+  is tested on the values of the chunk's schema, so an attribute that DM-9
+  converts is converted first, as in lasR for conditions; for flags LASlib
+  tests the value of the file, which differs only for scan angles converted
+  to whole degrees. Attributes with generated names in several sources are
+  matched by the name in the file (D125, DM-9), which
+  `Attribute::name_in_file()` gives for typed and for opaque attributes alike.
+  Two of one file can have the same, since the second of a name and the second
+  of an alias are both kept (D34, D127): the first is matched with the first.
+  It is empty for a descriptor without name, and the generated name itself for
+  bytes that no descriptor covers, which are opaque and have no
+  `descriptor()`: these two are matched by their place, the number after
+  `extrabytes_` in the generated name. The numbers are compared, not the
+  names: a name ends in underscores in a file where another attribute has
+  it. `ReaderFilter::needs_record_numbers()` says that each batch must
+  hold consecutive records, not points picked from them, and come with the
+  number of its first, also in a partial read (IO-49 to IO-51), and
+  `needs_reading_order()` that the units of a chunk go through `head n` in the
+  order of FX-16.
+- P2a-4, reading. `ReaderFilter::evaluate(&batch, first)` takes consecutive
+  records and the number of the first, counted from 0: in the file for LAS and
+  LAZ, in the unit for a COPC node or an EPT tile, each of which starts at 0
+  again (D122), so that a unit of fewer than N points keeps none and the result
+  does not depend on the other units. lasR counts along the stream of a COPC
+  file, 30 points for `-keep_every_nth 100` on `pdrf6/dataset.copc.laz` where
+  the nodes give 29, and ignores the flag on an EPT source. P2a-4 tests it on
+  the format 6 dataset as COPC and as EPT, whole and through a query.
+  `ReaderFilter::start_head()` gives each chunk its count, and `Head::take` is
+  called on its batches in the reading order of FX-16, on the points that also
+  lie in the chunk or its buffer, by one thread at a time; `Head::is_done` says
+  that reading can stop. The order of the sources and of the read units, and
+  the buffer points of other files, are tested there: `reader_head_tiles`
+  passes here because each of its files has 100 points of its own. A
+  `MetricSet` holds the values of one attribute at a time, 8 bytes a point, 16
+  with `median`, `pNN` or `mode`, beside the columns: an estimate of a chunk
+  with metrics counts them.
+- P2a-5, warnings and compaction. `unread(&schema)` of the three gives the
+  attributes that read as 0, and `UnreadOnce`, one for a run, says which of
+  them are told of for the first time (DM-6). Filters and metrics test the
+  points that a stage removed, and buffer points, as any other: the caller
+  drops them from the mask.
+- P2a-6, the stages. `StageFilter::evaluate` gives the mask of a stage, and
+  `MetricSet::evaluate` the metrics of a chunk, `None` where ST-3 writes
+  `null`. The parts of an engine that `crates/lasr-engine/tests/points` holds
+  for its cases go when the stages run them. `add_attribute` refuses a name
+  that is an alias (`lasr_core::canonical_of_alias`), as lasR does, so that no
+  schema holds one (DM-5).
+- P2a-7, writing. The writer gives an extra-bytes attribute the name of
+  `Attribute::name_in_file()`, which differs from its name for one named as an
+  alias (DM-3, D120), and refuses a second attribute of that name that no
+  reader found so. A stage that copies an attribute must not copy that name
+  with it.
+- P2b-3, `rasterize`. A `Sample` keeps its memory from one cell to the next and
+  takes values one by one or from a mask; `max`, `min` and `count` that stream
+  (FX-13) are not built here.
 
 ## 7. Phase 2b: rasters and first release
 

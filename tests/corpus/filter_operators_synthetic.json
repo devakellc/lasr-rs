@@ -1,0 +1,280 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/synthetic/pdrf6/dataset.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "fe2b026ae4d8"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "13e13b5e0a08"
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Z == 205"
+      ],
+      "iwbin": 100.0,
+      "output": "",
+      "uid": "035e89ea8f3d",
+      "zwbin": 1.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Z != 205"
+      ],
+      "iwbin": 100.0,
+      "output": "",
+      "uid": "2fea073078a0",
+      "zwbin": 1.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Z > 205"
+      ],
+      "iwbin": 100.0,
+      "output": "",
+      "uid": "c06d36487963",
+      "zwbin": 1.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Z >= 205"
+      ],
+      "iwbin": 100.0,
+      "output": "",
+      "uid": "008a5d02f446",
+      "zwbin": 1.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Z < 205"
+      ],
+      "iwbin": 100.0,
+      "output": "",
+      "uid": "efcbc32fdefb",
+      "zwbin": 1.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Z <= 205"
+      ],
+      "iwbin": 100.0,
+      "output": "",
+      "uid": "0b056bfe0b33",
+      "zwbin": 1.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Classification %in% 1 5 9"
+      ],
+      "iwbin": 100.0,
+      "output": "",
+      "uid": "351f6504b706",
+      "zwbin": 1.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "class %out% 1 5 9"
+      ],
+      "iwbin": 100.0,
+      "output": "",
+      "uid": "5e72efec5875",
+      "zwbin": 1.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Z %between% 205 210"
+      ],
+      "iwbin": 100.0,
+      "output": "",
+      "uid": "848cf36a9eca",
+      "zwbin": 1.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Z %between% 210 205"
+      ],
+      "iwbin": 100.0,
+      "output": "",
+      "uid": "60a37604b9ab",
+      "zwbin": 1.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Z %outside% 205 210"
+      ],
+      "iwbin": 100.0,
+      "output": "",
+      "uid": "285d92ba405d",
+      "zwbin": 1.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Z %outside% 210 205"
+      ],
+      "iwbin": 100.0,
+      "output": "",
+      "uid": "8baf9947e2ad",
+      "zwbin": 1.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "|ScanAngle| < 6"
+      ],
+      "iwbin": 100.0,
+      "output": "",
+      "uid": "f866d83fee2a",
+      "zwbin": 1.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "|a| %between% 3 12"
+      ],
+      "iwbin": 100.0,
+      "output": "",
+      "uid": "1e4cde8873e8",
+      "zwbin": 1.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "ScanAngle<-6"
+      ],
+      "iwbin": 100.0,
+      "output": "",
+      "uid": "c08c4ccae7d3",
+      "zwbin": 1.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "i > 500",
+        "r == 1"
+      ],
+      "iwbin": 100.0,
+      "output": "",
+      "uid": "724a635d69f3",
+      "zwbin": 1.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "n >= 2"
+      ],
+      "iwbin": 100.0,
+      "output": "",
+      "uid": "e50fd2dc3141",
+      "zwbin": 1.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Overlap == 1"
+      ],
+      "iwbin": 100.0,
+      "output": "",
+      "uid": "77d81e8663c7",
+      "zwbin": 1.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "ScannerChannel != 0"
+      ],
+      "iwbin": 100.0,
+      "output": "",
+      "uid": "c95667de834f",
+      "zwbin": 1.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "gps_time > 300000000.01"
+      ],
+      "iwbin": 100.0,
+      "output": "",
+      "uid": "9b172db2a210",
+      "zwbin": 1.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "ud %in% 1 2 3 4 5 6 7 8 9 10 11 12"
+      ],
+      "iwbin": 100.0,
+      "output": "",
+      "uid": "8586c8a973d9",
+      "zwbin": 1.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Amplitude < 1"
+      ],
+      "iwbin": 100.0,
+      "output": "",
+      "uid": "541e22308ca9",
+      "zwbin": 1.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "Z < Inf"
+      ],
+      "iwbin": 100.0,
+      "output": "",
+      "uid": "055e16e87b99",
+      "zwbin": 1.0
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        "x > 500030"
+      ],
+      "iwbin": 100.0,
+      "output": "",
+      "uid": "3e91239da687",
+      "zwbin": 1.0
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}
