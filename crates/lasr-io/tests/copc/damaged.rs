@@ -6,6 +6,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 
+use lasr_core::attribute::Scaling;
 use lasr_io::copc::{CopcFile, Query, Region, is_copc};
 use lasr_io::las::{LasFile, Selection};
 use lasr_io::{ByteSource, Error, Location, MemorySource, Url, WarningKind};
@@ -172,7 +173,6 @@ fn nodes_with_the_points_of_others_are_seen() {
     let file = open(&made("damaged/nodes-swapped"));
     let errors = outside(&file, &west());
     assert_eq!(errors.len(), 1, "{errors:?}");
-    assert!(file.warnings().is_empty());
     assert_eq!(sound(west()).len(), 47);
     assert_eq!(answers("nodes-swapped", "lasr")[2], Ok(40));
     assert_eq!(answers("nodes-swapped", "pdal")[1], Ok(40));
@@ -201,6 +201,179 @@ fn nodes_with_the_points_of_others_are_seen() {
             assert!(text.contains("2 nodes of its COPC hierarchy"), "{text}");
         }
     }
+}
+
+/// The file of five depths with the cube of its info record moved east by so
+/// many of its half sizes.
+fn cube_moved(by: f64) -> CopcFile {
+    let mut data = bytes(&made("pages"));
+    let at = 375 + 54;
+    let field = |i: usize| f64::from_le_bytes(data[at + i..at + i + 8].try_into().unwrap());
+    let x = field(0) + by * field(24);
+    data[at..at + 8].copy_from_slice(&x.to_le_bytes());
+    open_bytes(data).unwrap()
+}
+
+/// 400 small regions over the points of the file of five depths.
+fn small_regions() -> impl Iterator<Item = Query> {
+    (0..400).map(|i| {
+        let (x, y) = (f64::from(i % 20), f64::from(i / 20));
+        let (x, y) = (500_000.0 + 1.6 * x, 4_400_000.0 + 1.6 * y);
+        within(rectangle([x, y, x + 1.6, y + 1.6]))
+    })
+}
+
+/// The points of a region, or the first error of its query or of its nodes.
+fn count(file: &CopcFile, query: &Query) -> Result<usize, Error> {
+    let selected = file.las().select(&Selection::all());
+    let clouds = file.list(query)?;
+    let clouds = clouds.iter().map(|n| file.read(n, &selected));
+    let clouds = clouds.collect::<Result<Vec<_>, _>>()?;
+    Ok(Points::of(clouds, query.region).len())
+}
+
+/// A file kept open for the chunks of a run, whose cube is wrong: once a read
+/// of everything found points outside their nodes, no region is answered
+/// short, though its own nodes may be sound. What leaves nothing out is still
+/// answered.
+#[test]
+fn a_file_known_to_be_misplaced_answers_no_region() {
+    let sound = open(&made("pages"));
+    for by in [0.3, 1.0, 2.0] {
+        let file = cube_moved(by);
+        let all = count(&file, &Query::default()).unwrap();
+        assert_eq!(all as u64, file.las().point_count());
+        let (mut refused, mut short) = (0, 0);
+        for query in small_regions() {
+            match count(&file, &query) {
+                Ok(found) => assert_eq!(found, count(&sound, &query).unwrap(), "{by}: {query:?}"),
+                Err(e) => {
+                    assert!(matches!(e, Error::CopcHierarchy { .. }), "{e:?}");
+                    let text = e.to_string();
+                    assert!(text.contains("was read before"), "{text}");
+                    refused += 1;
+                }
+            }
+            // The same region asked of a file of which nothing is known: what
+            // was short in silence before.
+            let fresh = count(&cube_moved(by), &query);
+            let expected = count(&sound, &query).unwrap();
+            short += u32::from(fresh.is_ok_and(|found| found < expected));
+        }
+        assert!(refused > 300 && short > 0, "{by}: {refused} {short}");
+        // Whether missing pages are allowed changes nothing.
+        let e = file.list_but_missing(&small_regions().next().unwrap());
+        assert!(matches!(e, Err(Error::CopcHierarchy { .. })));
+        // Nodes left out by the depth limit alone are not missed.
+        assert!(file.list(&down_to(1)).is_ok());
+    }
+}
+
+/// The other order: a region whose nodes are sound is answered short, since
+/// nothing can be known then, and whatever reads the node that shows it, for a
+/// query that leaves nothing out too, gets the error, each time.
+#[test]
+fn a_node_found_misplaced_after_a_region_is_an_error() {
+    let whole = |file: &CopcFile| {
+        let e = count(file, &Query::default()).unwrap_err();
+        assert!(matches!(e, Error::CopcHierarchy { .. }), "{e:?}");
+        e.to_string()
+    };
+    let (sound, file) = (open(&made("pages")), cube_moved(2.0));
+    let short = small_regions()
+        .find(|q| count(&file, q).unwrap() < count(&sound, q).unwrap())
+        .unwrap();
+    // Nodes given for a query of everything before the region was asked.
+    for before in [false, true] {
+        let file = cube_moved(2.0);
+        let nodes = before.then(|| file.list(&Query::default()).unwrap());
+        assert!(count(&file, &short).is_ok());
+        if let Some(nodes) = nodes {
+            let selected = file.las().select(&Selection::all());
+            assert!(nodes.iter().any(|n| file.read(n, &selected).is_err()));
+        }
+        for _ in 0..2 {
+            assert!(whole(&file).contains("lies outside the cube of the node"));
+        }
+        // Found by an error, it is known as well.
+        let e = file.list(&short).unwrap_err().to_string();
+        assert!(e.contains("was read before"), "{e}");
+    }
+    // A node keeps what it was selected for, if it is read through the same
+    // file opened once more.
+    let [first, second] = [(), ()].map(|()| open(&made("damaged/nodes-swapped")));
+    let nodes = first.list(&west()).unwrap();
+    let selected = second.las().select(&Selection::all());
+    assert!(nodes.iter().any(|n| second.read(n, &selected).is_err()));
+}
+
+/// A region where no node is: none to decode, and refused all the same once a
+/// node is known to be misplaced; asked first, it makes a node found so later
+/// an error.
+#[test]
+fn a_region_without_nodes_is_refused_too() {
+    let south = within(rectangle([60.0, 2_999_000.0, 140.0, 2_999_990.0]));
+    let data = super::scales::two_nodes([-113_410, -114_410]);
+    let file = open_bytes(data.clone()).unwrap();
+    assert!(file.list(&south).unwrap().is_empty());
+    count(&file, &Query::default()).unwrap_err();
+    let file = open_bytes(data).unwrap();
+    assert_eq!(count(&file, &Query::default()).unwrap(), 2);
+    let e = file.list(&south).unwrap_err();
+    assert!(matches!(e, Error::CopcHierarchy { .. }), "{e:?}");
+    // With each point in its node, nothing is refused.
+    let data = super::scales::two_nodes([-114_410, -113_410]);
+    let file = open_bytes(data).unwrap();
+    assert_eq!(count(&file, &Query::default()).unwrap(), 2);
+    assert!(file.list(&south).unwrap().is_empty());
+}
+
+/// Files that nothing is wrong with, those with points that rounding carried
+/// over the planes of their nodes (V114) or beyond the root cube among them,
+/// read whole into three scales and then asked for regions: none is refused,
+/// in either order.
+#[test]
+fn no_region_of_a_sound_file_is_refused() {
+    let mut left_out = 0;
+    for path in super::MADE
+        .map(made)
+        .iter()
+        .map(String::as_str)
+        .chain([super::DATASET])
+    {
+        let file = open(path);
+        let own = file.las().schema().coordinates();
+        let [xmin, ymin, _, xmax, ymax, _] = file.las().header().bounds();
+        for _ in 0..2 {
+            for steps in [1.0, 16.0, 0.01] {
+                let to = own.map(|s| Scaling::new(s.scale() * steps, s.offset()).unwrap());
+                let selected = file.las().select_scaled(&Selection::all(), to);
+                let all = file.nodes(&Query::default(), &selected).unwrap();
+                for node in &all {
+                    file.read(node, &selected)
+                        .unwrap_or_else(|e| panic!("{path}: {e}"));
+                }
+                for i in 0..100 {
+                    let place =
+                        |low: f64, high: f64, i: i32| low + (high - low) * f64::from(i) / 10.0;
+                    let (x, y) = (i % 10, i / 10);
+                    let region = rectangle([
+                        place(xmin, xmax, x),
+                        place(ymin, ymax, y),
+                        place(xmin, xmax, x + 1),
+                        place(ymin, ymax, y + 1),
+                    ]);
+                    let nodes = file.nodes(&within(region), &selected);
+                    let nodes = nodes.unwrap_or_else(|e| panic!("{path}: {e}"));
+                    left_out += usize::from(nodes.len() < all.len());
+                }
+            }
+        }
+        let kinds = file.warnings();
+        let outside = |k: &WarningKind| matches!(k, WarningKind::PointsOutsideNodes { .. });
+        assert!(!kinds.iter().any(|w| outside(&w.kind)), "{path}: {kinds:?}");
+    }
+    assert!(left_out > 1000, "{left_out}");
 }
 
 /// The same along Y alone, X being right: 1-0-1-1 and 1-0-0-1 exchanged, and a
@@ -382,7 +555,7 @@ fn a_missing_page_beside_the_region_is_left_out_as_nodes_are() {
     data[b..b + 16].copy_from_slice(&first);
     let other = entry(&data, [1, 1, 1, 0]);
     data[other..other + 16].fill(0);
-    let (_, file) = watched(data, Some(5806), None);
+    let (_, file) = watched(data.clone(), Some(5806), None);
     // Over the south-west, into the two quarters beside it, and short of the
     // middle, 400010 and 3000010.
     let query = Query {
@@ -400,7 +573,10 @@ fn a_missing_page_beside_the_region_is_left_out_as_nodes_are() {
     let refused = |e: &Error| matches!(e, Error::CopcHierarchy { .. });
     let errors = nodes.iter().filter_map(|n| file.read(n, &selected).err());
     assert_eq!(errors.filter(refused).count(), 2);
-    // With the page's place in the region, nothing is left out: a warning.
+    // With the page's place in the region, nothing is left out: a warning, of
+    // a file of which no more was asked.
+    let (_, file) = watched(data, Some(5806), None);
+    let selected = file.las().select(&Selection::all());
     let query = down_to(1);
     let (nodes, missing) = file.list_but_missing(&query).unwrap();
     assert_eq!(missing.len(), 1);

@@ -61,7 +61,10 @@ fn each_fixture_gives_what_its_manifest_says() {
         let b = source.bounds();
         let [zmin, zmax] = source.z().unwrap();
         let bounds = [b.xmin(), b.ymin(), zmin, b.xmax(), b.ymax(), zmax];
-        assert_eq!(serde_json::json!(bounds), entry["bounds"], "{name}");
+        // The box of the header, which the manifest names apart when points lie
+        // outside it (`edges/strays/near.las`).
+        let declared = entry.get("header_bounds").unwrap_or(&entry["bounds"]);
+        assert_eq!(&serde_json::json!(bounds), declared, "{name}");
         assert_eq!(catalog.bounds(), b);
         let scaling = source.scaling().unwrap();
         assert_eq!(

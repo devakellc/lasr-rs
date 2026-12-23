@@ -1388,6 +1388,181 @@ def make_edges(fx):
            crs=None, intensity_legend=mask_legend, **facts)
 
 
+def make_chunk_edges(fx):
+    """Files for the edges between chunks: pairs that overlap and store their
+    coordinates in steps of 0.01 and of 0.25, so that a chunk that reads both
+    rounds the points of one into the steps of the other (DM-14); one under a
+    raster window (FX-15); and tiles that leave a corner of their common box
+    empty (DM-30)."""
+    offset = (1000.0, 2000.0, 0.0)
+    # The steps of the coarse file are at 1009.85, 1010.10, 1019.85, 1020.10:
+    # none on an edge.
+    coarse_offset, coarse_scale = (1000.1, 2000.1, 0.0), (0.25, 0.25, 0.01)
+    interior, over, under, kept, on = range(5)
+
+    def legend(axis, first, second):
+        return {
+            "0": "interior",
+            "1": f"below the edge {axis} = {first}, and at {first}.10 in the "
+                 "steps of the coarse file",
+            "2": f"below the edge {axis} = {second}, and at {second}.10 in "
+                 "the steps of the coarse file",
+            "3": "near an edge, and on its side in the steps of both files",
+            "4": f"on the edge {axis} = {first} or {second}"}
+
+    # Along the axis of the edges and across it, in cm from the offsets.
+    cm = ([(50 + 100 * i, 550, interior) for i in range(30)]
+          + [(999, 200, over), (998, 210, over), (1999, 300, under),
+             (996, 400, kept), (1996, 450, kept), (1004, 800, kept),
+             (2004, 850, kept), (1000, 600, on), (2000, 650, on)])
+    for a, _, role in cm:
+        # What the roles say, by DM-14.
+        x = scaled(a, 0.01, 1000.0)
+        q = (x - coarse_offset[0]) / coarse_scale[0]
+        moved = scaled(int(q + 0.5), coarse_scale[0], coarse_offset[0])
+        for edge, crossing in ((1010.0, over), (1020.0, under)):
+            assert (x < edge < moved) == (role == crossing), (x, moved)
+            assert not moved < edge <= x, (x, moved)
+        assert (x in (1010.0, 1020.0)) == (role == on), x
+    for suffix, axis, first in (("", "X", 1010), ("_y", "Y", 2010)):
+        def turned(a, b):
+            return (b, a) if suffix else (a, b)
+        fine = []
+        for i, (a, b, role) in enumerate(cm):
+            x, y = turned(a, b)
+            fine.append(cm_point(100000 + x, 200000 + y, 100, offset,
+                                 gps_time=float(i), user_data=role,
+                                 classification=2, point_source_id=1))
+        data, facts = build_las((1, 2), 1, fine, EDGE_SCALE, offset,
+                                file_source_id=1)
+        common = ("One of two files that overlap and have other scales and "
+                  f"offsets, for the edges at {axis} = {first} and "
+                  f"{first + 10} of chunks of 10 m")
+        req = ["DM-14", "DM-21", "DM-23", "DM-29", "VF-4", "VF-7"]
+        fx.add(f"edges/scales/fine{suffix}.las", data,
+               purpose=(f"{common}: steps of 0.01. Read into the steps of "
+                        f"coarse{suffix}.las, two points below the first edge "
+                        "and one below the second round over it; two lie on "
+                        "the edges. UserData holds the role of each point, "
+                        "GpsTime its index"),
+               requirements=req, crs=None,
+               user_data_legend=legend(axis, first, first + 10), **facts)
+        if not suffix:
+            fx.add_pdal("edges/scales/fine.copc.laz", data,
+                        {"type": "writers.copc", "forward": "all",
+                         "fixed_seed": True, "threads": 1,
+                         "scale_x": 0.01, "scale_y": 0.01, "scale_z": 0.01,
+                         "offset_x": offset[0], "offset_y": offset[1],
+                         "offset_z": offset[2], "creation_doy": CREATION_DOY,
+                         "creation_year": CREATION_YEAR,
+                         "system_id": SYSTEM_ID, "software_id": SOFTWARE_ID},
+                        purpose=f"{common}: the points of fine.las as COPC, "
+                                "made by PDAL (writers.copc, fixed seed, one "
+                                "thread), so in point format 6",
+                        requirements=req + ["IO-34"], crs=None,
+                        **dict(facts, las_version="1.4", point_format=6))
+        pts = []
+        for i in range(16):
+            x, y = turned(44 + 2 * i, 4)
+            pts.append(point(x=x, y=y, z=100, gps_time=100.0 + i,
+                             classification=2, point_source_id=2))
+        data, facts = build_las((1, 2), 1, pts, coarse_scale, coarse_offset,
+                                file_source_id=2)
+        fx.add(f"edges/scales/coarse{suffix}.las", data,
+               purpose=(f"{common}: steps of 0.25, inside the chunk between "
+                        "the two edges. First in the catalog, it gives that "
+                        "chunk its scale"),
+               requirements=req, crs=None, **facts)
+
+    pts = [cm_point(100050 + 100 * i, 200050 + 100 * j, 100 * i * i, offset,
+                    gps_time=float(30 * j + i), classification=2)
+           for j in range(8) for i in range(30)]
+    data, facts = build_las((1, 2), 1, pts, EDGE_SCALE, offset)
+    fx.add("edges/window.las", data,
+           purpose=("A lattice of 1 m, X from 1000.5 to 1029.5, whose Z grows "
+                    "with the square of X, for a raster of 4 m with a window "
+                    "of 12 m in chunks of 10 m: the edge X = 1010 lies within "
+                    "a cell, the edge 1020 on a cell line"),
+           requirements=["FX-15", "DM-30", "DM-32", "VF-4", "VF-7"],
+           crs=None, **facts)
+
+    # Three tiles of 20 m of four. The south-west one is missing, and above it
+    # the south edge of the box of `nw` lies on a line of 5 m cells with a
+    # point on it, whose cell no tile's aligned box holds. `nw` has a point on
+    # the corner that the tiles share. Lattices of 2.5 m, in cm.
+    tiles = {"se": (102050, 200050, []), "ne": (102100, 202050, [(102500, 202000)]),
+             "nw": (100050, 202050, [(100300, 202000), (102000, 202000),
+                                     (102000, 203000)])}
+    # The second set is the first turned by 90 degrees to negative
+    # coordinates, where DM-28 rounds the other way: the edge is an east one.
+    for folder, turn, where in (
+            ("l_shape", lambda x, y: (x, y),
+             "the south edge of nw, y = 2020, on a 5 m cell line"),
+            ("l_shape_negative", lambda x, y: (-y, x - 204000),
+             "the east edge of nw, x = -2020, on a 5 m cell line")):
+        k = 0
+        for name, (x0, y0, special) in tiles.items():
+            at = [(x0 + 250 * i, y0 + 250 * j) for j in range(8)
+                  for i in range(8)] + special
+            off = (0.0, 0.0, 0.0)
+            pts = []
+            for x, y in at:
+                x, y = turn(x, y)
+                pts.append(cm_point(x, y, 100 * (k % 97), off,
+                                    gps_time=float(k), classification=2))
+                k += 1
+            check_exact(pts, off, [turn(x, y) for x, y in at])
+            data, facts = build_las((1, 2), 1, pts, EDGE_SCALE, off)
+            fx.add(f"edges/{folder}/{name}.las", data,
+                   purpose=("One of three tiles of 20 m that leave the fourth "
+                            f"corner of their common box empty, with {where}, "
+                            "and points on it that no neighbour lies beyond; "
+                            "nw also has a point on the corner that the "
+                            "tiles share"),
+                   requirements=["DM-21", "DM-29", "DM-30", "DM-32", "FX-15",
+                                 "VF-4", "VF-7"],
+                   crs=None, **facts)
+
+
+def make_strays(fx):
+    """Two files far apart, one with points outside its header box: each kind
+    of point that DM-24 names, for chunks of 10 m. The squares go from 1000 to
+    1040 in X and from 2000 to 2030 in Y, and only those of the two boxes
+    become chunks (DM-18)."""
+    offset = (1000.0, 2000.0, 0.0)
+    inside, beyond, left_out, unread = range(4)
+    legend = {"0": "inside the header box",
+              "1": "beyond an outer edge of the catalog: owned by the chunk of "
+                   "the file",
+              "2": "in a square that no header box touches: no owner",
+              "3": "in the square of far.las, whose chunk does not read this "
+                   "file: no owner"}
+    for name, x0, y0, strays in (
+            ("near", 100050, 200050, [(99500, 200500, beyond),
+                                      (100500, 199700, beyond),
+                                      (101500, 200500, left_out),
+                                      (103500, 202500, unread)]),
+            ("far", 103050, 202050, [])):
+        at = [(x0 + 250 * i, y0 + 250 * j, inside) for j in range(4)
+              for i in range(4)]
+        pts = [cm_point(x, y, 100 * k, offset, gps_time=float(k),
+                        user_data=role, classification=2)
+               for k, (x, y, role) in enumerate(at + strays)]
+        box = bounds_of(pts[:len(at)], EDGE_SCALE, offset)
+        data, facts = build_las((1, 2), 1, pts, EDGE_SCALE, offset,
+                                defects={"header_bounds": box})
+        fx.add(f"edges/strays/{name}.las", data,
+               purpose=("One of two files far apart, for chunks of 10 m"
+                        + (": 16 points in its header box and four outside "
+                           "it, two beyond the outer edges of the catalog, "
+                           "one in a square that no box touches and one in "
+                           "the square of the other file. UserData holds the "
+                           "role" if strays else ": 16 points in its box")),
+               requirements=["DM-18", "DM-21", "DM-23", "DM-24", "VF-4",
+                             "VF-7"],
+               crs=None, user_data_legend=legend, **facts)
+
+
 def make_gps(fx):
     """Two tiles side by side whose GPS times are in the two encodings."""
     offset = (1000.0, 2000.0, 0.0)
@@ -1674,6 +1849,10 @@ def build_all():
     make_crs(fx)
     make_extrabytes(fx)
     make_edges(fx)
+    make_chunk_edges(fx)
+    make_strays(fx)
+
+
     make_gps(fx)
     make_pdrf6(fx)
     make_las15(fx)
@@ -2218,8 +2397,10 @@ def generate(no_pdal):
                                  f"{meta.get(k)}")
                 wkt = [p for u, r, p in h["records"]
                        if u == "LASF_Projection" and r == 2112]
-                codes = wkt_codes(wkt[0].rstrip(b"\0").decode("utf-8"))
-                if any(codes[k] != meta["crs"][k] for k in codes):
+                text = wkt[0].rstrip(b"\0").decode("utf-8") if wkt else ""
+                codes = wkt_codes(text) if text else {}
+                if bool(text) != bool(meta["crs"]) or any(
+                        codes[k] != meta["crs"][k] for k in codes):
                     sys.exit(f"{path}: PDAL wrote a CRS with codes {codes}")
                 if not close(h["bounds"], meta["bounds"]):
                     sys.exit(f"{path}: PDAL wrote bounds {h['bounds']}, "

@@ -10,7 +10,8 @@
 //! a region, in the coordinates of the file or in coarser ones (DM-14), is in
 //! a node that the region selects, unless it lies outside the cube of its
 //! node, which the reader says then and only then, by the arithmetic of this
-//! body; a hierarchy that is refused is refused whatever is asked first; every
+//! body; once it has said so, a region that leaves nodes out is refused, and
+//! no other; a hierarchy that is refused is refused whatever is asked first; every
 //! message names the file.
 //!
 //! What a chunk of LAZ decodes to is for the target `laz_read` (`laz.rs`),
@@ -258,6 +259,17 @@ fn walk(
         );
     }
 
+    // A file of which nothing is known gives the nodes of every region; one
+    // known to hold points outside their nodes refuses what leaves some out.
+    let fresh = if said {
+        open(data, source, meter)
+    } else {
+        None
+    };
+    let known_to_be_wrong = said.then_some((file, &own));
+    let file = fresh.as_ref().unwrap_or(file);
+    let own = &select(file.las(), None, size, meter);
+    let mut tried_last = None;
     let coarse = coarser(file).map(|to| file.las().select_scaled(&Selection::all(), to));
     let asked = regions(file).into_iter().chain(east_of_the_plane(file));
     for (i, region) in asked.enumerate() {
@@ -265,7 +277,15 @@ fn walk(
             region: Some(region),
             depth: None,
         };
-        let some = nodes(file, query, &own, size, meter).expect("a hierarchy that was read");
+        let some = nodes(file, query, own, size, meter).expect("a hierarchy that was read");
+        if let Some((file, own)) = known_to_be_wrong {
+            let answer = nodes(file, query, own, size, meter);
+            assert_eq!(
+                answer.is_ok(),
+                some.len() == all.len(),
+                "a region of a file with points outside their nodes: {answer:?}"
+            );
+        }
         assert!(some.iter().all(|k| all.iter().any(|n| n.key() == k.key())));
         let holds = |chosen: &[Node], coarse: bool| {
             let chosen: BTreeSet<_> = chosen.iter().map(Node::key).collect();
@@ -285,14 +305,16 @@ fn walk(
             let wide = nodes(file, query, coarse, size, meter).expect("a hierarchy that was read");
             holds(&wide, true);
         }
-        // A node of a region gives its points, or an error.
-        if i == 0
-            && known
-            && let Some(node) = some.iter().find(|n| n.point_count() <= BATCH)
-            && let Err(e) = file.read(node, &own)
-        {
-            check_error(&e, size, meter);
+        if i == 0 && known {
+            tried_last = some.into_iter().find(|n| n.point_count() <= BATCH);
         }
+    }
+    // A node of a region gives its points, or an error; and may show that the
+    // file is wrong, after which it gives no region.
+    if let Some(node) = tried_last
+        && let Err(e) = file.read(&node, own)
+    {
+        check_error(&e, size, meter);
     }
     whole
 }

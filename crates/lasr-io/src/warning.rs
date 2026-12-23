@@ -316,9 +316,10 @@ pub enum WarningKind {
         /// The nodes with points of the file.
         of: u64,
     },
-    /// Nodes of a COPC file hold points outside their cubes. Every point asked
-    /// for was read, since no node was left out for its place; a query that
-    /// leaves some out is refused (IO-34).
+    /// Nodes of a COPC file hold points outside their cubes. A query that left
+    /// no node out for its place has every point; once this is known, one that
+    /// leaves some out is refused, and a node found so after one did is an
+    /// error (IO-34).
     PointsOutsideNodes {
         /// The points.
         points: u64,
