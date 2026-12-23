@@ -302,8 +302,11 @@ pub enum Error {
         /// The message of the panic, cut when it is long.
         message: String,
     },
-    /// A thread that read the header of a file for a catalog panicked, a defect
-    /// of lasr-rs. It says nothing of the file, which is never left out for it.
+    /// The reader of the header of a file for a catalog, or of what opens an
+    /// EPT dataset, panicked, a defect of lasr-rs. It ends the reading as an
+    /// error of that file does, and the run is not cancelled (EN-43): it is of
+    /// the file and not of the run ([`Error::concerns_run`]). No dataset leaves
+    /// a tile out for it.
     HeaderPanicked {
         /// The file whose header was read, boxed to keep the error small.
         location: Box<Location>,
@@ -814,6 +817,12 @@ mod tests {
         ] {
             assert!(error.concerns_run() && !error.ended_run(), "{error:?}");
         }
+        // A panic of the reader of one file is of that file (EN-43).
+        let panicked = Error::HeaderPanicked {
+            location: Box::new(Location::Local("x".into())),
+            message: text(),
+        };
+        assert!(!panicked.concerns_run() && !panicked.ended_run());
         let missing = Error::File {
             path: "x".into(),
             range: None,

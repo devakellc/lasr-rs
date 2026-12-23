@@ -10,8 +10,8 @@ use std::thread;
 use std::time::Duration;
 
 use lasr_io::{
-    ByteSources, Catalog, Environment, Error, HttpSettings, Location, SourceKind, SpatialIndex,
-    WarningKind,
+    ByteSource, ByteSources, Catalog, Environment, Error, HttpSettings, Location, SourceKind,
+    SpatialIndex, WarningKind,
 };
 use serde_json::{Value, json};
 
@@ -808,6 +808,29 @@ fn a_signed_answer_is_not_given_to_an_unsigned_read() {
         ];
         assert_eq!(asked(&server, 1), expected);
     }
+}
+
+/// What is let go of for an object of S3 is its own answer, and not that of
+/// its URL (IO-11): the first is asked for again, the second is not.
+#[test]
+fn the_metadata_of_an_object_of_s3_is_let_go() {
+    let server = TestServer::start();
+    server.put("/other/x.las", bytes(KEYS));
+    let sources = s3_sources(&server);
+    let [s3, url] = ["s3://other/x.las", &server.url("/other/x.las")]
+        .map(|text| sources.open(&Location::parse(text).unwrap()).unwrap());
+    let read = |source: &Arc<dyn ByteSource>| source.read_metadata(0..100).unwrap();
+    for _ in 0..2 {
+        assert_eq!(read(&s3), read(&url));
+    }
+    assert_eq!(server.seen().len(), 2);
+    sources.forget_metadata(&s3);
+    read(&url);
+    assert_eq!(server.seen().len(), 2);
+    read(&s3);
+    assert_eq!(server.seen().len(), 3);
+    let signed = asked(&server, 2);
+    assert_eq!(signed, [("/other/x.las".to_owned(), true)]);
 }
 
 /// A VPC read from S3 (D106): its relative names are objects beside it, it may
