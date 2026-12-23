@@ -156,6 +156,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D127 | Two extra-bytes attributes of one alias | Both keep their values under generated names, where D34 makes the second of a name opaque: two named `z`, or two named as aliases of one built-in attribute, such as `i` and `intensity` (DM-3). The example put to the owner was "such as `z` and `Z`", which was wrong: `Z` is a canonical name, and stays under D34. Goes beyond D120 | User, 2026-12-22 |
 | D130 | A panic in the I/O scheduler's own bookkeeping | It cancels the run, with the cause: every read that waits or comes later ends with an internal error that carries the panic's message, and nothing hangs (EN-43, 5.2). The owner was told that a request that panics is already handled; that if the bookkeeping itself panicked, the worker would die while still counted as idle, a read of metadata would hang for ever, and another read would be told wrongly that the run was cancelled; that no such panic is known today, but the rule for the limit of requests is about to be replaced (P1-5c) and that code runs there; and that the specification did not say what should happen. The other options were to catch the panic and go on with bookkeeping that may be half updated, and to leave it | User, 2026-12-22 |
 | D135 | The metadata kept for a run | At most 256 MiB, a setting (IO-11). Beyond it what was used longest ago is dropped, and fetched again if it is needed, so that a run never fails for it; a reader gives its raw bytes back once it has parsed them, as the catalog does (`forget_metadata`); an object of more than a quarter of the limit is used and not kept. Built with P2a-4, which owns what a run keeps in memory. The owner was told that nothing limits it today, that a server with many large index pages could fill the memory, and that the limit covers only what is kept: bytes arriving at the same moment can still reach about 2 GiB with a hostile server. The other options were no limit for now, and an error when the limit is passed. Answers OQ-93 with option (a) and two refinements of the reviewer | User, 2026-12-22 |
+| D145 | S3 access that stops working during a run with `--allow-missing` | The run ends with the cause, for every remote format: "missing" covers only data that is really absent or refused (IO-17, IO-20). The owner was told that, as built, a part of the index of a COPC file that could not be read because temporary credentials had expired and could not be renewed would be listed as missing, and the run would go on without it. The other option was to list those parts as missing, with the cause. Follows D50 | User, 2026-12-23 |
 
 ## 2. Terms
 
@@ -1078,14 +1079,41 @@ of tiles, 487 of the 1,592 tiles having more than one request
   point count, since its parent holds only −1 for it. A missing root page is
   always an error. lasR always warns and continues (section 12, V14; D15).
   S3 answers 403 for a missing key when the caller may not list the bucket:
-  the unit cannot be read, whichever it is, and the same rule holds. A bucket
-  that does not exist (`NoSuchBucket`) is a wrong location, not a missing
-  unit.
+  the unit cannot be read, whichever it is, and the same rule holds.
+  Only an error of the unit makes it missing. One of the access of the run ends
+  the run with its cause, with `--allow-missing` as without, because every
+  other unit would fail so too, or be left out although it is there (D145): S3
+  access that is set up and does not work, or that version 1 does not support
+  (IO-19, IO-20), and a refusal of S3 for the credentials, their account, the
+  clock, the bucket or the way requests are made. The code of the refusal tells
+  them apart (the table below); a bucket that does not exist (`NoSuchBucket`)
+  is a wrong location, not a missing unit. `Error::concerns_run` says it for
+  every error, and each reader that skips units asks it.
   The scheduler gives each read of a batch its own bytes or its own error,
   after the retries, and goes on with the others; the reader decides, and
   cancels the run when the unit fails it. An error that says that the run has
   ended, by a cancel or by a panic of the scheduler (D130), is of no unit:
   it is never skipped nor listed as missing, and the reader stops with it.
+
+  What S3 refuses, by the codes of its API reference ("Error") that a GET of an
+  object can meet, `UserSuspended`, which other stores send, and
+  `InvalidTokenId`, which MinIO and its fork send for `InvalidToken`:
+
+  | About | Codes |
+  | --- | --- |
+  | The object: a missing unit | `AccessDenied`, `InvalidObjectState` (archived), `InvalidRange`, `InvalidURI`, `KeyTooLongError`, `NoSuchKey`, `NoSuchVersion`; after the retries of IO-9 `InternalError`, `RequestTimeout`, `ServiceUnavailable`, `SlowDown`; and `OperationAborted` |
+  | The credentials: the run ends | `ExpiredToken`, `InvalidAccessKeyId`, `InvalidSecurity`, `InvalidToken`, `InvalidTokenId`, `MissingSecurityHeader`, `SignatureDoesNotMatch`, `TokenRefreshRequired` |
+  | Their account: the run ends | `AccountProblem`, `AllAccessDisabled`, `InvalidPayer`, `NotSignedUp`, `UserSuspended` |
+  | The clock: the run ends | `RequestTimeTooSkewed` |
+  | The bucket or its region: the run ends | `AuthorizationHeaderMalformed`, `InvalidBucketName`, `NoSuchBucket`, `PermanentRedirect`, `TemporaryRedirect` |
+  | How requests are made: the run ends | `InvalidArgument`, `InvalidRequest`, `MethodNotAllowed`, `NotImplemented` |
+
+  Those of the region end the run only when IO-21 finds no region to follow,
+  and those of expired credentials when IO-19 finds no others. Without a code,
+  or with one that is not in the table (an answer without a body, a proxy,
+  another store), the status decides: 403, 404, 410, 416, and after the retries
+  408, 429, 500, 502, 503 and 504, are of the object; any other, 400 and 401
+  among them, ends the run.
 
 When a run is cancelled (EN-43, EN-45), no request starts or is retried any
 more, every read that waits for the scheduler ends at once with an error
@@ -1217,7 +1245,8 @@ proxy; and URLs with their query string at the trace level of its logs
   two files holds both for the profile, and one key alone in a file is an error
   (D50). The variables are refused before the shared files are read, where the
   AWS SDKs would use them; `AWS_ROLE_ARN` alone, which does nothing for them,
-  only when nothing else gives credentials.
+  only when nothing else gives credentials. Such an error, and any other of
+  S3 access, ends the run also with `--allow-missing` (IO-17, D145).
 - **IO-21.** The region is `AWS_REGION`, else `AWS_DEFAULT_REGION`, else the
   region of the profile, else the one the bucket reports when it refuses a
   request with 301, 307 or 400 (`x-amz-bucket-region`, else `Region` in the
@@ -1703,20 +1732,23 @@ proxy; and URLs with their query string at the trace level of its logs
   and kept for the run; the plan and the counters show what it cost.
 
   With `--allow-missing` a page other than the root page that cannot be read is
-  a missing unit of IO-17, and the nodes below its node are left out. That is
-  settled when the hierarchy is loaded, for the whole run: each page is asked
-  for once, with its retries, and one that could be read later stays missing,
-  so that every chunk is answered from the same nodes. A query that allows no
-  missing page is then an error on that file. Pages that one request was to
-  bring are missing together. Every check of IO-34 is made but the last: the
-  points cannot be added up to those of the header, so that a node which a page
-  that was read leaves out cannot be told from those of the missing pages. The
-  report gives the pages with their keys, and the number of points of the
-  header that no page read lists, which is theirs together. A node that cannot
-  be fetched, or whose bytes do not decode to the points it counts, is a
-  missing unit too, reported with its key and count. A fault of the hierarchy,
-  a point outside its node among them, is not: which points are missing cannot
-  be told, so it is never skipped, whatever is allowed.
+  a missing unit of IO-17, and the nodes below its node are left out. When the
+  error is of the run and not of the page (D145), the query fails with it and
+  nothing of the hierarchy is kept, so that no later query is answered without
+  the pages. What is missing is settled when the hierarchy is loaded, for the
+  whole run: each page is asked for once, with its retries, and one that could
+  be read later stays missing, so that every chunk is answered from the same
+  nodes. A query that allows no missing page is then an error on that file.
+  Pages that one request was to bring are missing together. Every check of
+  IO-34 is made but the last: the points cannot be added up to those of the
+  header, so that a node which a page that was read leaves out cannot be told
+  from those of the missing pages. The report gives the pages with their keys,
+  and the number of points of the header that no page read lists, which is
+  theirs together. A node that cannot be fetched, or whose bytes do not decode
+  to the points it counts, is a missing unit too, reported with its key and
+  count. A fault of the hierarchy, a point outside its node among them, is not:
+  which points are missing cannot be told, so it is never skipped, whatever is
+  allowed.
 
 ### 5.7 EPT, reading
 
@@ -2381,7 +2413,8 @@ pub trait StreamingStage: Stage {
   stage's would break them. An error that says that the run has ended, by a
   cancel or by a panic of the scheduler (IO-17, D130), is not that of a
   chunk: the run stops with it, as EN-43 says, since every later remote read
-  would fail with it too.
+  would fail with it too. The same holds for an error of the access of the run
+  (IO-17, D145), and `Error::concerns_run` is true for both.
 - **EN-45.** An interrupt signal cancels the run the same way as an error.
 - **EN-46.** When a chunk has no point left after a stage, the remaining
   stages are skipped for that chunk, as in lasR; `summarise` with metrics
@@ -3901,6 +3934,23 @@ making a rule of the limit panic (D130). The changes:
   It is now an error of its own kind, and IO-17 and EN-44 say that neither
   option passes over one that ended the run, a cancel included. This follows
   from D130, by which the run is cancelled.
+
+P1-6c built what the owner decided on S3 access that stops working during a
+run with `--allow-missing` (D145). The review of P1-5e had found that the pages
+of a COPC file were then listed as missing for good, also after the access
+worked again. The changes:
+
+- IO-17 says which errors are of the unit and which of the run, with a table of
+  the codes of S3 and what decides without one; IO-20, IO-36 and EN-44 follow.
+- The common case is keys in the environment that expire: S3 answers
+  `ExpiredToken`, which is an error of the request like any other. The object
+  that read the code therefore marks it, by a kind of failure of its own
+  (`Failure::Access`), which the scheduler passes on.
+- `InvalidRequest` and `InvalidArgument` say several things, some of them of
+  one object, such as one encrypted with a key of its owner. They end the run,
+  which loses no data in silence.
+- The messages of a refusal say where the credentials come from: the
+  environment, which of the shared files, or which endpoint.
 
 P1-2 part 2 added the LAS 1.5 files of LAStools, the LAZ files whose
 counts disagree and the fuzz targets of the LAS reader. The changes:
