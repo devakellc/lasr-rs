@@ -376,7 +376,7 @@ fn open(sources: &ByteSources, location: &Location) -> Result<Arc<dyn ByteSource
 fn read(source: &Arc<dyn ByteSource>, records: bool) -> Result<SourceHeader, Error> {
     let read = || {
         #[cfg(test)]
-        if source.location().to_string().ends_with("/panics.las") {
+        if source.location().to_string().ends_with("panics.las") {
             panic!("a panic of the header reader");
         }
         let file = LasFile::open(Arc::new(AsMetadata(Arc::clone(source))))?;
