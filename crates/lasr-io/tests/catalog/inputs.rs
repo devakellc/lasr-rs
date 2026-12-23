@@ -56,7 +56,7 @@ fn each_fixture_gives_what_its_manifest_says() {
             panic!("{name}")
         };
         assert_eq!(source.kind(), Some(kind), "{name}");
-        assert_eq!(Some(source.point_count()), entry["point_count"].as_u64());
+        assert_eq!(source.point_count(), entry["point_count"].as_u64());
         assert_eq!(catalog.point_count(), source.point_count());
         let b = source.bounds();
         let [zmin, zmax] = source.z().unwrap();
@@ -214,7 +214,7 @@ fn the_files_of_a_directory_come_in_byte_order_of_their_names() {
 fn the_catalog_adds_up_its_sources() {
     let catalog = build(&[fixture(EAST), fixture(WEST)]).unwrap();
     assert_eq!(names(&catalog), ["east.las", "west.las"]);
-    assert_eq!(catalog.point_count(), 112 + 113);
+    assert_eq!(catalog.point_count(), Some(112 + 113));
     let (b, [east, west]) = (catalog.bounds(), catalog.sources()) else {
         panic!()
     };
@@ -576,9 +576,9 @@ fn a_source_is_filled_only_by_its_own_file() {
     assert_eq!(w.schema().unwrap().as_ref(), west.schema());
 }
 
-/// What is still refused: an `ept.json`, until the third part of P1-9, local
-/// or remote; an S3 location, by the byte sources and not by the catalog; and
-/// a remote input that is told to be no file by its path, whatever the scheme.
+/// What is refused: an S3 location in a build without network access, by the
+/// byte sources and not by the catalog; and a remote input that is told to be
+/// no file by its path, whatever the scheme.
 #[test]
 fn what_is_refused_is_named() {
     let refused = |text: &str| {
@@ -586,17 +586,12 @@ fn what_is_refused_is_named() {
         assert!(!error.to_string().contains("secret"), "{error}");
         error
     };
-    for text in [
-        "https://h.example/ept/ept.json?sig=secret",
-        "s3://bucket/ept/ept.json",
-    ] {
-        let error = refused(text);
-        assert!(matches!(error, Error::InputNotBuilt { .. }), "{error}");
-    }
-    let error = build(&[fixture("synthetic/pdrf6/ept/ept.json")]).unwrap_err();
-    assert!(matches!(error, Error::InputNotBuilt { .. }), "{error}");
     if !lasr_io::REMOTE {
-        for text in ["s3://bucket/a.copc.laz", "s3://bucket/a.vpc"] {
+        for text in [
+            "s3://bucket/a.copc.laz",
+            "s3://bucket/a.vpc",
+            "s3://bucket/ept/ept.json",
+        ] {
             match refused(text) {
                 Error::NoNetwork { location } => assert_eq!(location, text),
                 error => panic!("{error}"),

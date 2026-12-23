@@ -18,8 +18,8 @@
 //! interface of `lasr-core`, and `budget.rs`.
 
 use lasr_core::crs::{
-    CrsInfo, CrsKind, CrsSource, GEOKEY_DIRECTORY, GeoKeyDirectory, LASF_PROJECTION,
-    MAX_PARSED_WKT, WKT_RECORD, parse_wkt,
+    CrsInfo, CrsKind, CrsSource, GEO_ASCII_PARAMS, GEO_DOUBLE_PARAMS, GEOKEY_DIRECTORY,
+    GeoKeyDirectory, LASF_PROJECTION, MAX_PARSED_WKT, WKT_RECORD, parse_wkt,
 };
 use lasr_core::{Crs, Record};
 
@@ -114,6 +114,33 @@ fn keys(data: &[u8], meter: Meter) {
     assert_eq!(crs.source(), &CrsSource::GeoKeys(records), "kept");
     check_info(crs.info());
     check_table(&crs);
+
+    // Its halves as two directories, and as the parameters of both: the first
+    // is the CRS, and whether the second disagrees does not depend on which
+    // comes first, but for one that says nothing.
+    let (a, b) = data.split_at(size / 2);
+    let record = |id: u16, half: &[u8]| Record::new(LASF_PROJECTION, id, false, half.to_vec());
+    let parameters = [record(GEO_DOUBLE_PARAMS, a), record(GEO_ASCII_PARAMS, b)];
+    let differ = |first: &[u8], second: &[u8]| {
+        let mut records = vec![
+            record(GEOKEY_DIRECTORY, first),
+            record(GEOKEY_DIRECTORY, second),
+        ];
+        records.extend(parameters.iter().cloned());
+        let found = KEYS.run(meter, "comparing key directories", size, || {
+            Crs::geokeys_disagreement(&records)
+        });
+        if let Some([used, _]) = &found {
+            let crs = Crs::from_las_records(&records).expect("a key directory");
+            assert_eq!(crs.info(), used);
+        }
+        found.is_some()
+    };
+    assert!(!differ(a, a) && !differ(b, b), "the same twice");
+    let empty = |half: &[u8]| GeoKeyDirectory::parse(half).map_or(true, |d| d.keys().is_empty());
+    if empty(a) == empty(b) {
+        assert_eq!(differ(a, b), differ(b, a));
+    }
 }
 
 /// The first bytes of `data` as a horizontal and a vertical code.

@@ -29,6 +29,12 @@ The count and the bounds of a source of a .vpc file are those the file declares
 (IO-47): they are compared with its `pc:count` and `proj:bbox`, exactly, and
 only the count, the scales and the offsets with PDAL.
 
+PDAL does not read the EPT dataset ept-test-multi. What the golden file of a
+dataset says is compared with its ept.json (the bounds), with a tile that its
+hierarchy lists first, by PDAL (the format, scales, offsets and records), and
+with what lasR recorded in tests/golden, EPT_CASES (the count and the code of
+the CRS); it has no version, and the kind and the index `ept`.
+
 PDAL refuses some files that the specification reads, and reads others
 otherwise. It then reads a copy made the way the specification reads the file,
 those of inputs.py, and pdal.json says so in `copy`.
@@ -160,6 +166,49 @@ def given_records(source: dict) -> list:
             for r in source["records"]]
 
 
+# What lasR recorded of a dataset: the case and the file whose summary counts
+# every point, and the case of `summarise` that gives the CRS.
+EPT_CASES = {
+    "lasr/ept-test-multi/ept.json": ("write_las_ept_whole/ept_whole.laz.json", "summarise_ept"),
+    "synthetic/pdrf6/ept/ept.json": ("summarise_ept_synthetic/result.json",
+                                     "summarise_ept_synthetic"),
+}
+
+
+def ept_entry(location: str) -> dict:
+    """The fields of CL-4 that others give of an EPT dataset."""
+    path = DATA / location
+    info = json.loads(path.read_text("utf-8"))
+    page = json.loads((path.parent / "ept-hierarchy" / "0-0-0-0.json").read_text("utf-8"))
+    probe = min((tuple(map(int, k.split("-"))) for k, n in page.items() if n > 0))
+    tile = pdal(path.parent / "ept-data" / ("-".join(map(str, probe)) + ".laz"))
+    count, summary = (json.loads((GOLDEN.parent / p).read_text("utf-8")) for p in (
+        EPT_CASES[location][0], EPT_CASES[location][1] + "/result.json"))
+    points = count["points"]["count"] if "points" in count else count[0]["summary"]["npoints"]
+    return {"kind": "ept", "point_format": tile["point_format"], "point_count": points,
+            "bounds": info["boundsConforming"], "scale": tile["scale"],
+            "offset": tile["offset"], "records": tile["records"], "index": "ept",
+            "crs": {"horizontal_epsg": summary[0]["summary"]["crs"]["epsg"]}}
+
+
+def ept_faults(source: dict, entry: dict) -> list:
+    """Where a source of a golden file is not what others say of a dataset."""
+    faults = ["it has a version"] if "version" in source else []
+    for field, expected in entry.items():
+        given = source.get(field)
+        if field == "source":
+            continue
+        if field == "records":
+            given = given_records(source)
+        elif field == "crs":
+            given = {k: given[k] for k in expected}
+        # The bounds to the bit, the numbers of PDAL to its digits.
+        same = given == expected if field == "bounds" else equal(given, expected)
+        if not same:
+            faults.append(f"its {field} is {given}, not {expected}")
+    return faults
+
+
 def catalog_faults(golden: dict) -> list:
     """What the catalog of a golden file does not say of its sources."""
     sources = golden["sources"]
@@ -211,6 +260,11 @@ def main() -> int:
             for source in golden["sources"]:
                 location = source["location"]
                 key = (large, location)
+                if location.endswith("/ept.json"):
+                    entry = read[key] = {"source": location, **ept_entry(location)}
+                    record[name].append(entry)
+                    faults += [f"{name}: {fault}" for fault in ept_faults(source, entry)]
+                    continue
                 if key not in read:
                     path = root / location
                     copy = None if large else copy_of(location)

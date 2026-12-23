@@ -119,9 +119,9 @@ pub(super) fn write(plan: &LasPlan, cloud: &PointCloud) -> Vec<u8> {
 }
 
 /// A written file read again, without a warning but those of a GeoTIFF key
-/// record that counts more keys than it holds and of a WKT too long to be
-/// parsed, both written as they were. Its counts by return are those of its
-/// points.
+/// record that counts more keys than it holds, of key directories that disagree
+/// and of a WKT too long to be parsed, all written as they were. Its counts by
+/// return are those of its points.
 pub(super) fn reopen(data: Vec<u8>) -> LasFile {
     let file = open_bytes("out.las", data).unwrap_or_else(|e| panic!("{e}"));
     file.units().unwrap_or_else(|e| panic!("{e}"));
@@ -131,6 +131,7 @@ pub(super) fn reopen(data: Vec<u8>) -> LasFile {
         matches!(
             k,
             WarningKind::GeoKeysTruncated { .. }
+                | WarningKind::GeoKeysDiffer { .. }
                 | WarningKind::WktNotParsed { .. }
                 // An attribute written under its own name (D120).
                 | WarningKind::ExtraBytesAliases { .. }

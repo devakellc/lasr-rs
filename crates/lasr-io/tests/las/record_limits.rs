@@ -272,6 +272,15 @@ fn extended_records_up_to_the_limit() {
             listed: MAX_EVLRS,
         };
         assert_eq!(kinds(&file), [expected]);
+        // What a writer is handed lacks the last one, and the warning says so.
+        let handed = file.cloud_header().unwrap().records;
+        let extended = handed.iter().filter(|r| r.extended).count();
+        assert_eq!(extended, MAX_EVLRS as usize);
+        let told = file.warnings()[0].to_string();
+        assert!(
+            told.ends_with("a file written from this one lacks them"),
+            "{told}"
+        );
     }
 }
 
