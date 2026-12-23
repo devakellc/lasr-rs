@@ -259,6 +259,14 @@ fn a_signed_link_that_expires_ends_the_run() {
         assert!(error.concerns_run(), "{error}");
         assert!(!error.to_string().contains("expired"), "{error}");
     }
+    // A 416 to a read of the whole object, which asks for no range.
+    let server = TestServer::start();
+    server.faults("/f", [Fault::Status(416)]);
+    let location = Location::parse(&(server.url("/f") + SIGNED)).unwrap();
+    let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+    let error = sources.open(&location).unwrap().read_all(10).unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::Final), "{error}");
+    assert!(!error.to_string().contains("expired"), "{error}");
 }
 
 /// A `?` with nothing after it, in the link or in what a redirect leads to,

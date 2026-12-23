@@ -397,6 +397,43 @@ impl Failure {
     }
 }
 
+/// Whether an error of the system, met when a local file was opened or later
+/// when it was read, says something of the file: that it is not there, may not
+/// be opened, is no regular file, has a name that the system does not take, or
+/// is longer than its reader takes. Any other may pass, or is of the machine:
+/// no descriptor or memory left, a disk that fails, a network mount that went
+/// away, a file that changed while it was read (IO-17, D162). A kind that the
+/// standard library does not name is among them.
+fn is_of_the_file(error: &io::Error, opening: bool) -> bool {
+    use io::ErrorKind as K;
+    /// What Windows says of a share or a drive that is away, some of which the
+    /// standard library takes for a file that is not found, and of a file that
+    /// another program holds: `ERROR_INVALID_DRIVE`,
+    /// `ERROR_SHARING_VIOLATION`, `ERROR_LOCK_VIOLATION`, `ERROR_BAD_NETPATH`,
+    /// `ERROR_NETWORK_ACCESS_DENIED` and `ERROR_BAD_NET_NAME`.
+    const MAY_PASS: [i32; 6] = [15, 32, 33, 53, 65, 67];
+    if cfg!(windows)
+        && error
+            .raw_os_error()
+            .is_some_and(|code| MAY_PASS.contains(&code))
+    {
+        return false;
+    }
+    match error.kind() {
+        // Of lasr-rs itself (IO-15), before anything is read.
+        K::FileTooLarge => true,
+        // A name with a zero byte is `InvalidInput`, and so is what lasr-rs
+        // says of a thing that is no regular file.
+        K::NotFound
+        | K::PermissionDenied
+        | K::IsADirectory
+        | K::NotADirectory
+        | K::InvalidFilename
+        | K::InvalidInput => opening,
+        _ => false,
+    }
+}
+
 impl Error {
     /// The kind of failure of a request, `None` for any other error.
     pub fn failure(&self) -> Option<Failure> {
@@ -478,9 +515,9 @@ impl Error {
     /// (D145, D149). A local file is judged as an object is (D162): one that is
     /// not there, may not be opened, is no regular file or is too long is of
     /// what was read, and every other error, such as no descriptor left or a
-    /// disk that fails, of the run. A reader that skips units that cannot be read (IO-17), and
-    /// an engine that keeps going after a failed chunk (EN-44), ask this first
-    /// and stop with the error, whatever a run allows.
+    /// disk that fails, of the run. A reader that skips units that cannot be
+    /// read (IO-17), and an engine that keeps going after a failed chunk
+    /// (EN-44), ask this first and stop with the error, whatever a run allows.
     ///
     /// Every kind of error is named here, so that a new one is decided.
     pub fn concerns_run(&self) -> bool {
@@ -764,46 +801,32 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Whether an error of the system, met when a local file was opened or later
-/// when it was read, says something of the file: that it is not there, may not
-/// be opened, is no regular file, has a name that the system does not take, or
-/// is longer than its reader takes. Any other may pass, or is of the machine:
-/// no descriptor or memory left, a disk that fails, a network mount that went
-/// away, a file that changed while it was read (IO-17, D162). A kind that the
-/// standard library does not name is among them.
-fn is_of_the_file(error: &io::Error, opening: bool) -> bool {
-    use io::ErrorKind as K;
-    /// What Windows says of a share or a drive that is away, some of which the
-    /// standard library takes for a file that is not found, and of a file that
-    /// another program holds: `ERROR_INVALID_DRIVE`,
-    /// `ERROR_SHARING_VIOLATION`, `ERROR_LOCK_VIOLATION`, `ERROR_BAD_NETPATH`,
-    /// `ERROR_NETWORK_ACCESS_DENIED` and `ERROR_BAD_NET_NAME`.
-    const MAY_PASS: [i32; 6] = [15, 32, 33, 53, 65, 67];
-    if cfg!(windows)
-        && error
-            .raw_os_error()
-            .is_some_and(|code| MAY_PASS.contains(&code))
-    {
-        return false;
-    }
-    match error.kind() {
-        // Of lasr-rs itself (IO-15), before anything is read.
-        K::FileTooLarge => true,
-        // A name with a zero byte is `InvalidInput`, and so is what lasr-rs
-        // says of a thing that is no regular file.
-        K::NotFound
-        | K::PermissionDenied
-        | K::IsADirectory
-        | K::NotADirectory
-        | K::InvalidFilename
-        | K::InvalidInput => opening,
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transient_failures_are_those_of_io9() {
+        let transient = [
+            Failure::Throttled,
+            Failure::Timeout,
+            Failure::ConnectionLost,
+            Failure::ConnectFailed,
+            Failure::TransientStatus,
+        ];
+        for failure in transient {
+            assert!(failure.is_transient(), "{failure:?}");
+        }
+        for failure in [
+            Failure::NotFound,
+            Failure::Refused,
+            Failure::TooLong,
+            Failure::Access,
+            Failure::Final,
+        ] {
+            assert!(!failure.is_transient(), "{failure:?}");
+        }
+    }
 
     /// Errors of a local file, by kind and by the numbers of the system
     /// (D162): the same kind may be of the file when it is opened, and of the
@@ -869,29 +892,6 @@ mod tests {
             assert_eq!(both(|| io::Error::from_raw_os_error(53)), of_the_run);
             assert_eq!(both(|| io::Error::from_raw_os_error(64)), of_the_run);
             assert_eq!(both(|| io::Error::from_raw_os_error(67)), of_the_run);
-        }
-    }
-
-    #[test]
-    fn transient_failures_are_those_of_io9() {
-        let transient = [
-            Failure::Throttled,
-            Failure::Timeout,
-            Failure::ConnectionLost,
-            Failure::ConnectFailed,
-            Failure::TransientStatus,
-        ];
-        for failure in transient {
-            assert!(failure.is_transient(), "{failure:?}");
-        }
-        for failure in [
-            Failure::NotFound,
-            Failure::Refused,
-            Failure::TooLong,
-            Failure::Access,
-            Failure::Final,
-        ] {
-            assert!(!failure.is_transient(), "{failure:?}");
         }
     }
 

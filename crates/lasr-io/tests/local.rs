@@ -150,7 +150,7 @@ fn what_is_no_file_does_not_end_the_run() {
 fn a_file_that_may_not_be_opened_does_not_end_the_run() {
     use std::os::unix::fs::PermissionsExt;
     let (path, _) = pattern_file("closed.bin", 10);
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0)).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
     // Whoever may read everything, such as root, opens it.
     if let Err(error) = LocalFile::open(&path) {
         assert!(!error.concerns_run(), "{error:?}");
