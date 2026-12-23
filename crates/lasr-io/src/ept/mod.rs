@@ -22,12 +22,14 @@
 //!
 //! What a dataset holds: the pages read, 32 bytes a node, and for a remote
 //! dataset their text too, which the I/O scheduler keeps for the run (IO-11),
-//! some 20 bytes a node; the bytes of the probe tile; the list of the units
-//! left out. While the hierarchy is read and listed, up to four times that:
-//! 122 MB at the peak for a local dataset of 1,049,089 nodes, of which 32 MB
-//! stay. What a read holds is
-//! said by [`EptTiles`] and [`EptTile`]. A file of a dataset longer than
-//! [`MAX_INFO`], [`MAX_PAGE`] or, for a tile, the setting
+//! some 20 bytes a node, both when the pages hold many nodes: a remote page of
+//! one node takes some 800 bytes, and more with a long query string (IO-39);
+//! the bytes of the probe tile; the list of the units left out, bounded, and
+//! the key of each. While the hierarchy is read and listed, up to four times
+//! that: 122 MB at the peak for a local dataset of 1,049,089 nodes, of which
+//! 32 MB stay. Nothing bounds the text of remote pages yet, of 32 MiB at most
+//! each (D135). What a read holds is said by [`EptTiles`] and [`EptTile`]. A
+//! file of a dataset longer than [`MAX_INFO`], [`MAX_PAGE`] or, for a tile, the setting
 //! [`HttpSettings::max_tile_bytes`](crate::HttpSettings) is not read, local or
 //! remote (D109).
 //!
@@ -47,9 +49,9 @@ use lasr_core::cloud::Header;
 use lasr_core::crs::Crs;
 use lasr_core::schema::Schema;
 
-pub use hierarchy::{EptHierarchy, EptKey, EptNode, EptQuery, EptWalk};
+pub use hierarchy::{EptHierarchy, EptKey, EptNode, EptQuery, EptWalk, MAX_NODES, PageFault};
 pub use info::{EptFault, EptInfo};
-pub use ledger::{EptUnit, SkippedUnit};
+pub use ledger::{EptUnit, MAX_UNITS_NAMED, SkippedUnit, SkippedUnits};
 pub use tile::{EptTile, EptTiles, FetchedTile};
 
 use self::hierarchy::Step;
@@ -71,11 +73,24 @@ pub const MAX_INFO: u64 = 16 << 20;
 /// (D109).
 pub const MAX_PAGE: u64 = 32 << 20;
 
+/// How many pages of one depth are asked for together. Their locations are made
+/// for these alone, since a page can name millions; more than are ever in
+/// flight at once (IO-6).
+const PAGES_AT_ONCE: usize = 4096;
+
 /// The most tiles that the search for the probe tile tries: when so many in a
 /// row, in the order of their keys, do not serve, the dataset is not opened
 /// (D108). Behind a signature that expired, every one of thousands would be
 /// refused, one request after another.
 pub const MAX_PROBES: u32 = 16;
+
+/// The most pages that the search for the probe tile reads, the root page
+/// included, and the most that it leaves out: when it needs another page then,
+/// the dataset is not opened (D157). Pages are read one after another here, and
+/// a hierarchy can name millions that lead to no tile.
+pub const MAX_PROBE_PAGES: u32 = 1000;
+/// See [`MAX_PROBE_PAGES`].
+pub const MAX_PROBE_PAGES_LEFT_OUT: u32 = 16;
 
 /// What becomes of a run when a unit that a hierarchy lists cannot be read:
 /// not fetched after the retries, not found, or not decoded (IO-17).
@@ -140,18 +155,23 @@ impl EptDataset {
     /// a row did not serve: the first ones, by key, that the hierarchy counts
     /// points in, whatever pages lie between them, since the first that serves
     /// is the probe tile. A tile that opens and holds no point is one of them;
-    /// a tile listed in two pages is one tile. A failure that may pass, such
-    /// as a server that does not answer after the retries, is an error
-    /// whatever `missing` says: which tile gives the schema and the scales
-    /// must not depend on it.
+    /// a tile listed in two pages is one tile. Nor does it ask for another page
+    /// once it read [`MAX_PROBE_PAGES`], or left out
+    /// [`MAX_PROBE_PAGES_LEFT_OUT`]. A failure that may pass, such as a server
+    /// that does not answer after the retries, is an error whatever `missing`
+    /// says: which tile gives the schema and the scales must not depend on it.
     ///
     /// # Errors
     ///
     /// An `ept.json` that cannot be read or is refused ([`EptInfo::parse`]);
     /// a root page that cannot be read, whatever `missing` says (IO-17);
     /// another page that lies on the way to the probe tile, unless it may be
-    /// missing; no tile with points that can be opened, or none among the
-    /// first [`MAX_PROBES`].
+    /// missing; no tile with points that can be opened, or none before the
+    /// search met one of its limits, of tiles or of pages
+    /// ([`Error::InvalidEpt`], D108, D157); [`Error::EptTooLarge`] when the
+    /// pages on the way list more than [`MAX_NODES`] nodes (D147); and any error
+    /// of the run ([`Error::concerns_run`]): it was cancelled, or S3 refuses its
+    /// credentials (D145). None of them is a missing unit.
     pub fn open(
         sources: &ByteSources,
         location: &Location,
@@ -302,18 +322,30 @@ impl EptDataset {
     ///
     /// # Errors
     ///
-    /// A page that cannot be read, unless it may be missing; a run that was
-    /// cancelled; [`Error::EptPlaces`] when the query leaves out nodes by their
-    /// cubes and a tile read before holds points outside its own (D132), which
-    /// [`EptTile::read`] says too when the tile is read later. Of a remote dataset, a page that the query does not reach is
-    /// not read, and what is wrong with it not known.
+    /// A page that cannot be read, unless it may be missing. Errors of the run
+    /// ([`Error::concerns_run`]), whatever may be missing:
+    ///
+    /// - the run was cancelled, or S3 refuses its credentials (D145);
+    /// - [`Error::EptTooLarge`] when the pages list more than [`MAX_NODES`]
+    ///   nodes. Every later call gives it too, whatever its query: one call at
+    ///   a time reads the hierarchy, and no other answers meanwhile (D159);
+    /// - [`Error::EptPlaces`] when the query leaves out nodes by their cubes and
+    ///   a tile read before holds points outside its own (D132), which
+    ///   [`EptTile::read`] says too when the tile is read later.
+    ///
+    /// Of a remote dataset, a page that the query does not reach is not read,
+    /// and what is wrong with it not known.
     pub fn nodes(&self, sources: &ByteSources, query: &EptQuery) -> Result<Vec<EptNode>, Error> {
         self.nodes_scaled(sources, query, self.schema().coordinates())
     }
 
-    /// As [`nodes`](Self::nodes), for points that are read into the scales and
-    /// offsets `coordinates` ([`EptTile::select_scaled`]), those of a chunk
-    /// whose first source is another (DM-14).
+    /// As [`nodes`](Self::nodes), for a caller that reads the points straight
+    /// into the scales and offsets `coordinates` ([`EptTile::select_scaled`])
+    /// and tests the region on them there. The engine does not, not for a
+    /// chunk of other scales either: it reads into those of the dataset, tests
+    /// the region, and converts the points afterwards (D136, DM-14). Tested
+    /// once converted, points at the edge of a region can be in none of the
+    /// nodes that [`nodes`](Self::nodes) gives.
     ///
     /// # Errors
     ///
@@ -325,7 +357,12 @@ impl EptDataset {
         coordinates: [Scaling; 3],
     ) -> Result<Vec<EptNode>, Error> {
         let slack = self.slack(self.schema().coordinates(), coordinates);
+        // Held to the end: another query waits, and is refused if this one
+        // finds the hierarchy too large.
         let mut hierarchy = lock(&self.hierarchy);
+        if let Some(fault) = hierarchy.refused() {
+            return Err(self.policy().page_fault(EptKey::ROOT, fault));
+        }
         self.count(&mut hierarchy);
         if !self.location.is_remote() && !hierarchy.is_whole() {
             let mut all = hierarchy.walk(EptQuery::default());
@@ -359,22 +396,24 @@ impl EptDataset {
             if wanted.is_empty() {
                 return Ok(());
             }
-            let locations = wanted
-                .iter()
-                .map(|&key| policy.locate(EptUnit::Page, key))
-                .collect::<Result<Vec<_>, _>>()?;
-            for (index, read) in Reads::new(sources, locations, ReadKind::Metadata, MAX_PAGE)? {
-                let Some(&key) = wanted.get(index) else {
-                    continue;
-                };
-                let taken = read.and_then(|bytes| {
-                    walk.page(key, &bytes)
-                        .map_err(|reason| policy.invalid_page(key, reason))
-                });
-                if let Err(error) = taken {
-                    let skipped = policy.skip(EptUnit::Page, key, None, error)?;
-                    walk.leave_out(key);
-                    lock(&self.ledger).skip(skipped);
+            for wanted in wanted.chunks(PAGES_AT_ONCE) {
+                let locations = wanted
+                    .iter()
+                    .map(|&key| policy.locate(EptUnit::Page, key))
+                    .collect::<Result<Vec<_>, _>>()?;
+                for (index, read) in Reads::new(sources, locations, ReadKind::Metadata, MAX_PAGE)? {
+                    let Some(&key) = wanted.get(index) else {
+                        continue;
+                    };
+                    let taken = read.and_then(|bytes| {
+                        walk.page(key, &bytes)
+                            .map_err(|fault| policy.page_fault(key, fault))
+                    });
+                    if let Err(error) = taken {
+                        let skipped = policy.skip(EptUnit::Page, key, None, error)?;
+                        walk.leave_out(key);
+                        lock(&self.ledger).skip(skipped);
+                    }
                 }
             }
         }
@@ -382,7 +421,7 @@ impl EptDataset {
 
     /// Fetches the tiles of nodes that [`nodes`](Self::nodes) gave, each
     /// whole and in one request (IO-40), but for the probe tile, which is in
-    /// memory, and the tiles found missing before. The reads of a remote
+    /// memory, and the tiles left out before. The reads of a remote
     /// dataset all start now.
     ///
     /// # Errors
@@ -435,10 +474,19 @@ impl EptDataset {
         lock(&self.ledger).totals(&self.location)
     }
 
-    /// The units left out so far, every one, once, in the order of their keys
-    /// (IO-17).
-    pub fn skipped(&self) -> Vec<SkippedUnit> {
+    /// The units left out so far (IO-17): of the pages and of the tiles the
+    /// first [`MAX_UNITS_NAMED`], with the number of the others.
+    pub fn skipped(&self) -> SkippedUnits {
         lock(&self.ledger).skipped()
+    }
+
+    /// Whether the tile of a node was left out, named in
+    /// [`skipped`](Self::skipped) or only counted there. [`EptTiles`] gives no
+    /// such tile from then on, the probe tile included, so that what is read
+    /// for the node's query lacks its points; a chunk that was given the tile
+    /// before keeps it.
+    pub fn is_left_out(&self, node: &EptNode) -> bool {
+        lock(&self.ledger).is_skipped(node.key)
     }
 
     fn policy(&self) -> Policy<'_> {
@@ -492,7 +540,16 @@ impl Policy<'_> {
         })
     }
 
-    fn invalid_page(&self, key: EptKey, reason: String) -> Error {
+    fn page_fault(&self, key: EptKey, fault: PageFault) -> Error {
+        let reason = match fault {
+            PageFault::Invalid(reason) => reason,
+            PageFault::TooLarge(reason) => {
+                return Error::EptTooLarge {
+                    location: self.location.to_string(),
+                    reason,
+                };
+            }
+        };
         Error::InvalidEpt {
             location: self
                 .locate(EptUnit::Page, key)
@@ -503,9 +560,9 @@ impl Policy<'_> {
     }
 
     /// The unit to list, when it may be left out; else its error again. The
-    /// root page never may, nor may a unit whose error is not its own: the
-    /// run was cancelled, or a coordinate does not fit the scale it is read
-    /// into (DM-14).
+    /// root page never may, nor may a unit whose error is not its own: it is
+    /// of the run ([`Error::concerns_run`], D145), or of the dataset, such as a
+    /// coordinate that does not fit the scale it is read into (DM-14).
     fn skip(
         &self,
         unit: EptUnit,
@@ -522,7 +579,7 @@ impl Policy<'_> {
                 | Error::InvalidEpt { .. }
         );
         let root = unit == EptUnit::Page && key == EptKey::ROOT;
-        if self.missing == MissingUnits::Fail || root || !own {
+        if self.missing == MissingUnits::Fail || root || !own || error.concerns_run() {
             return Err(error);
         }
         Ok(SkippedUnit {
@@ -541,9 +598,13 @@ fn advise(error: Error) -> Error {
 }
 
 /// Whether a unit that failed so would fail again: it is not there, or its
-/// bytes are not what they should be. Any other failure may pass.
+/// bytes are not what they should be. Any other failure may pass, or is of the
+/// run (D145), which another unit would meet too.
 fn is_lasting(error: &Error) -> bool {
     use std::io::ErrorKind;
+    if error.concerns_run() {
+        return false;
+    }
     match error {
         Error::Request { failure, .. } => !failure.is_transient(),
         Error::File { error, .. } => matches!(
@@ -568,8 +629,23 @@ fn find_probe(
 ) -> Result<Option<Probe>, Error> {
     let mut search = hierarchy.search();
     let (mut tried, mut last, mut first_failure) = (0u32, None, None);
+    // The pages read, those left out, and the limit of them that was met.
+    let (mut pages, mut left_out, mut limit) = (0u32, 0u32, None);
     while let Some(step) = search.step() {
         match step {
+            Step::Page(_) if pages == MAX_PROBE_PAGES => {
+                limit = Some(format!(
+                    "in {pages} pages of its hierarchy, the most that the search reads"
+                ));
+                break;
+            }
+            Step::Page(_) if left_out == MAX_PROBE_PAGES_LEFT_OUT => {
+                limit = Some(format!(
+                    "before {left_out} pages of its hierarchy had to be left out, the most that \
+                     the search passes over"
+                ));
+                break;
+            }
             Step::Page(key) => {
                 let read = sources
                     .open(&policy.locate(EptUnit::Page, key)?)
@@ -577,14 +653,16 @@ fn find_probe(
                     .and_then(|bytes| {
                         search
                             .page(key, &bytes)
-                            .map_err(|reason| policy.invalid_page(key, reason))
+                            .map_err(|fault| policy.page_fault(key, fault))
                     });
-                if let Err(error) = read {
-                    if !is_lasting(&error) {
-                        return Err(error);
+                match read {
+                    Ok(()) => pages += 1,
+                    Err(error) if is_lasting(&error) => {
+                        ledger.skip(policy.skip(EptUnit::Page, key, None, error)?);
+                        search.leave_out(key);
+                        left_out += 1;
                     }
-                    ledger.skip(policy.skip(EptUnit::Page, key, None, error)?);
-                    search.leave_out(key);
+                    Err(error) => return Err(error),
                 }
             }
             // Listed in two pages, and tried.
@@ -621,26 +699,35 @@ fn find_probe(
             }
         }
     }
-    if tried == 0 && ledger.skipped().is_empty() {
+    // Empty only when every page was read: not when a limit ended the search
+    // (D157), nor when a page was left out.
+    if tried == 0 && limit.is_none() && ledger.skipped().is_empty() {
         return Ok(None);
     }
     let gives = "gives the schema of its points";
-    let mut reason = match tried {
-        0 => "the pages of its hierarchy that were read list no tile with points".to_owned(),
-        MAX_PROBES => format!(
+    let mut reason = match (limit, tried) {
+        (Some(limit), _) => {
+            format!("no tile that {gives} was found {limit}; the dataset may be sound")
+        }
+        (None, 0) => {
+            "the pages of its hierarchy that were read list no tile with points".to_owned()
+        }
+        (None, MAX_PROBES) => format!(
             "none of the first {tried} tiles that its hierarchy lists with points, after which \
              the search ends, {gives}"
         ),
-        _ => format!("none of the {tried} tiles that its hierarchy lists with points {gives}"),
+        (None, _) => {
+            format!("none of the {tried} tiles that its hierarchy lists with points {gives}")
+        }
     };
     if let Some(error) = first_failure {
         reason += &format!("; the first that could not be opened: {error}");
     }
     let skipped = ledger.skipped();
-    if let Some(first) = skipped.first() {
+    if let Some(first) = skipped.named.first() {
         reason += &format!(
             "; pages of it that were left out: {}, the first because: {}",
-            skipped.len(),
+            skipped.count(),
             first.reason
         );
     }
@@ -661,6 +748,28 @@ mod tests {
     use super::*;
     use crate::error::Failure;
     use crate::location::Url;
+
+    /// A hierarchy that is too large is no fault of the page that shows it:
+    /// the page is not left out, and the search for the probe tile ends.
+    #[test]
+    fn a_hierarchy_that_is_too_large_is_no_missing_page() {
+        let location = Location::Local("d/ept.json".into());
+        let policy = Policy {
+            location: &location,
+            missing: MissingUnits::Skip,
+        };
+        let key = EptKey::new(1, 0, 0, 0).unwrap();
+        let error = policy.page_fault(key, PageFault::TooLarge("too large".to_owned()));
+        assert!(!is_lasting(&error));
+        let error = policy.skip(EptUnit::Page, key, None, error).unwrap_err();
+        assert!(matches!(error, Error::EptTooLarge { .. }), "{error}");
+        assert!(error.to_string().contains("d/ept.json"), "{error}");
+        // It ends the run (D159).
+        assert!(error.concerns_run() && !error.ended_run());
+        let error = policy.page_fault(key, PageFault::Invalid("bad".to_owned()));
+        assert!(is_lasting(&error));
+        policy.skip(EptUnit::Page, key, None, error).unwrap();
+    }
 
     /// The end of the run, by a cancel or by a panic of the scheduler, is no
     /// fault of a unit: it is not left out, nor passed over in the search for
@@ -697,7 +806,118 @@ mod tests {
                 cause: "refused".to_owned(),
             };
             assert!(is_lasting(&refused));
+            // S3 refuses the credentials: of every unit (D145).
+            let access = Error::Request {
+                url: url(),
+                range: None,
+                failure: Failure::Access,
+                cause: "expired".to_owned(),
+            };
+            assert!(!is_lasting(&access));
+            assert!(policy.skip(unit, key, None, access).is_err());
             assert_eq!(policy.skip(unit, key, None, refused).unwrap().key, key);
+        }
+    }
+
+    /// The maximum of the hierarchy (D147) over HTTP, with a maximum near what
+    /// the synthetic dataset has: a hierarchy of 8,388,609 nodes is 130 MB of
+    /// text or so. A query that reads the page that passes it fails, whatever
+    /// may be missing, with nothing listed; from then on every query does, also
+    /// one that reaches known pages alone and was answered before (D159). So
+    /// with the search for the probe tile.
+    #[cfg(feature = "remote")]
+    #[test]
+    fn a_remote_hierarchy_that_is_too_large_is_refused() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        use lasr_core::grid::BoundingBox;
+
+        use crate::http::test_server::TestServer;
+        use crate::{Environment, HttpSettings};
+
+        const PAGE: &str = "/ept-hierarchy/1-1-0-0.json";
+        let server = TestServer::start();
+        server.serve_dir(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/data/synthetic/pdrf6/ept"
+        ));
+        let location = Location::parse(&server.url("/ept.json?sig=S3CR3T")).unwrap();
+        let is_too_large = |error: Error, listed: usize, most: usize| {
+            assert!(matches!(error, Error::EptTooLarge { .. }), "{error}");
+            let text = error.to_string();
+            assert!(text.contains("/ept.json: its hierarchy is"), "{text}");
+            assert!(text.contains(&format!(" {listed} nodes")), "{text}");
+            assert!(text.contains(&format!("at most {most} are")), "{text}");
+            assert!(!text.contains("S3CR3T"), "{text}");
+        };
+        let everything = EptQuery::default();
+        for missing in [MissingUnits::Fail, MissingUnits::Skip] {
+            let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+            let open = || EptDataset::open(&sources, &location, missing).unwrap();
+            let ept = open();
+            let root = lock(&ept.hierarchy).listed;
+            let all = root + 4;
+            // Of the west of the dataset, which the other page is not in.
+            let (x, y) = (500_000.0, 4_400_000.0);
+            let west = EptQuery {
+                region: Some(BoundingBox::new(x, y, x + 31.0, y + 64.0).unwrap()),
+                depth: None,
+            };
+            lock(&ept.hierarchy).most = all - 1;
+            assert!(!ept.nodes(&sources, &west).unwrap().is_empty());
+            for query in [&everything, &west, &everything, &west] {
+                let error = ept.nodes(&sources, query).unwrap_err();
+                is_too_large(error, all, all - 1);
+                assert!(ept.skipped().is_empty() && ept.warnings().is_empty());
+            }
+            let asked = server.seen().iter().filter(|s| s.path() == PAGE).count();
+            assert_eq!(asked, 1 + usize::from(missing == MissingUnits::Skip));
+            // Found by the first query: the west is not answered either.
+            let ept = open();
+            lock(&ept.hierarchy).most = all - 1;
+            is_too_large(ept.nodes(&sources, &everything).unwrap_err(), all, all - 1);
+            is_too_large(ept.nodes(&sources, &west).unwrap_err(), all, all - 1);
+            // From several threads: once one was refused, no call that starts
+            // later is answered.
+            let ept = open();
+            lock(&ept.hierarchy).most = all - 1;
+            let refused = AtomicBool::new(false);
+            std::thread::scope(|scope| {
+                for thread in 0..4 {
+                    let (ept, sources, refused) = (&ept, &sources, &refused);
+                    let west = &west;
+                    scope.spawn(move || {
+                        for turn in 0..50 {
+                            let whole = (thread + turn) % 4 == 3;
+                            let query = if whole { &everything } else { west };
+                            let before = refused.load(Ordering::SeqCst);
+                            match ept.nodes(sources, query) {
+                                Ok(_) => assert!(!before && !whole),
+                                Err(error) => {
+                                    is_too_large(error, all, all - 1);
+                                    refused.store(true, Ordering::SeqCst);
+                                }
+                            }
+                        }
+                    });
+                }
+            });
+            assert!(refused.into_inner());
+            let ept = open();
+            lock(&ept.hierarchy).most = all;
+            assert_eq!(ept.nodes(&sources, &everything).unwrap().len(), 10);
+
+            // The root page itself is too large for the search.
+            let policy = Policy {
+                location: &location,
+                missing,
+            };
+            let mut hierarchy = EptHierarchy::new(ept.info().cube());
+            hierarchy.most = root - 1;
+            let mut ledger = Ledger::default();
+            let error = find_probe(&sources, &policy, &mut hierarchy, &mut ledger).unwrap_err();
+            is_too_large(error, root, root - 1);
+            assert!(ledger.skipped().is_empty());
         }
     }
 }

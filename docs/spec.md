@@ -191,7 +191,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D144 | Points outside the declared box of their file, in rasters of metrics that do not stream | They may be missing from the raster, and the report counts them (DM-24). The other options were an error, and reading every file once beforehand to correct its box. Answers OQ-98 with option (a) | User, 2026-12-22 |
 | D145 | S3 access that stops working during a run with `--allow-missing` | The run ends with the cause, for every remote format: "missing" covers only data that is really absent or refused (IO-17, IO-20). The owner was told that, as built, a part of the index of a COPC file that could not be read because temporary credentials had expired and could not be renewed would be listed as missing, and the run would go on without it. The other option was to list those parts as missing, with the cause. Follows D50 | User, 2026-12-23 |
 | D146 | EPT tiles of a coarser scale than the probe tile | An exception to D132: they give a warning, not an error, which says that a query of a region may miss points at its edge (IO-40). The owner was told that points within half a coarse step of the edge of a region can be missed; that in one made-up dataset 14 to 42 of 3,000 queries were short; that an error would refuse thousands of queries that are complete, and in two of the reviewer's three lossy datasets would catch none of the incomplete ones; and that no real dataset like this is known. The other option was an error. The warning is not certain to come: it appears only when a tile that is read shows it, and in two of the reviewer's sets 3 and 4 of 3,000 queries were short without it (found after the answer) | User, 2026-12-23 |
-| D147 | The largest EPT hierarchy that is read, and the list of its missing pages | 8.4 million nodes over all pages, as D87 for COPC: a larger hierarchy is refused with an error that says so. When units may be missing and more than 1,000 pages are, the report names the first 1,000 and counts the rest. The owner was told that a page is limited to 32 MiB but nothing limits all of them together; that a hostile hierarchy can name millions of pages that do not exist, 2 million taking 6.4 s and 2.3 GB for the list alone in the reviewer's test; that the numbers were proposed and not measured; and that a real dataset of 2 billion points has 282 pages and 1.2 MB of hierarchy. Not built with P1-8: its follow-up, P1-8b, builds it | User, 2026-12-23 |
+| D147 | The largest EPT hierarchy that is read, and the list of its missing pages | 8.4 million nodes over all pages, as D87 for COPC: a larger hierarchy is refused with an error that says so. When units may be missing and more than 1,000 pages are, the report names the first 1,000 and counts the rest. The owner was told that a page is limited to 32 MiB but nothing limits all of them together; that a hostile hierarchy can name millions of pages that do not exist, 2 million taking 6.4 s and 2.3 GB for the list alone in the reviewer's test; that the numbers were proposed and not measured; and that a real dataset of 2 billion points has 282 pages and 1.2 MB of hierarchy. Built in P1-8b, for COPC's missing pages too, whose number D87 bounds only at 4.2 million | User, 2026-12-23 |
 | D148 | When a raise of the limit of requests in flight asks for a new proof | Each raise needs a proof, as D81 says; a raise that lets no request start, because as many are in flight as the new limit after a fall, asks for no new one, so that the limit may rise step by step while requests under way are finishing (IO-6). The rule as first built asked for a new proof after each raise, which no request in flight could give. What the choice rests on, as the owner was told: after a stop of some seconds the rule as built is slow to speed up, 303 s against 125 s with the change for 400 pieces of 2 MB from a slow server that is silent for 6 s in every 20 s; one simulated case with short stops is slower with it, 217 s against 165 s; in 5,000 simulated workloads it lost no more reads than the version as built; the third option, to raise without a proof as the rule as compared did, lost reads in 5 against 2. Answers OQ-100, on the reviewer's recommendation | User, 2026-12-23 |
 | D149 | A failure of the network during a run with `--allow-missing` | A failure of the network or an overloaded server that lasts after all retries (IO-9) ends the run with its cause, for every remote source: "missing" is only data that is absent or that may not be read (IO-17). The owner was told that such a piece was listed as missing and the run went on without it, although the data probably exists, so that results could lack it; and that a run over one bad server now stops. The other option was to keep listing it. Built in P1-6d. Answers OQ-103 with option (b) | User, 2026-12-23 |
 | D150 | `lasr info` over several sources when S3 refuses one of them | The others are reported and the refused one is named, with the exit status of D104, as for a file that cannot be read. The owner was told that the alternative is to stop at the first error of access. Built with the second half of P1-11. Answers OQ-104 with option (a) | User, 2026-12-23 |
@@ -200,6 +200,10 @@ a default that a later step must confirm with evidence; the step is named.
 | D153 | `#` and `?` in the names of a VPC on S3 | A `#` is part of the name; a `?` is refused with a message that names the character, because it may be a pasted signature, of which nothing is shown (IO-46). Answers OQ-102 with option (b), for relative names. The same rule holds for full `s3://` and `/vsis3/` locations in any VPC, which the owner confirmed: a VPC lists names of objects, whatever their form | User, 2026-12-23 |
 | D155 | Several GeoTIFF key directories in one file | The first is the CRS, as PDAL reads it, and a warning says when a later one says something else (DM-35, IO-24). The owner was told that lasR takes the last and warns (V165), and that lasr-rs took the first without a word, so that it could report another CRS than lasR and not say so. Answers OQ-106 with option (a) | User, 2026-12-23 |
 | D156 | A `#` in an S3 location typed as an input | Refused, as before (IO-2): it may start a fragment pasted by mistake. The owner was told that a name which `lasr info` prints for a file of a VPC, such as `s3://bucket/a#1.las`, can then not be typed back as an input | User, 2026-12-23 |
+| D157 | How many pages the search for the probe tile of an EPT dataset reads | Give up early: opening fails with a clear error once 1,000 pages were read, or 16 pages had to be left out, before a tile was found (IO-38). The owner was told that a normal dataset has a usable tile on the first page, and that without a limit a broken or hostile remote dataset could keep the opening busy for about 5 days (calculated at 50 ms a request, not run). The other options were no limit but that of D147, and to read the pages of one depth together. Answers OQ-110 with option (b) | User, 2026-12-23 |
+| D159 | An EPT hierarchy found to be too large in the middle of a run | The run ends, also with `--keep-going`: the dataset is refused for good, and `Error::concerns_run` is true for that error (IO-39, EN-44). The owner was told that such a dataset cannot be read completely whatever happens next, and that otherwise the parts finished before stay in the output, how many of them can differ from run to run. The other option was to fail that part alone. Answers OQ-111 with option (a) | User, 2026-12-23 |
+| D160 | The list of the missing tiles of an EPT dataset | As that of its pages (D147): the first 1,000 by key are named, and the others counted, with the sum of the points that the hierarchy gives for them (IO-17). The owner was told that a hostile file that names 1 million absent tiles used about 1.2 GB of memory. The other option was to name every tile. Answers OQ-112 with option (a) | User, 2026-12-23 |
+| D161 | Points of a COPC node outside its cube, and the run | They end the run, as those of an EPT tile do (D132), also with `--keep-going`, when a query left nodes out (D86): an error of its own kind, for which `Error::concerns_run` is true, apart from the damage for which a local file is read as plain LAZ (D84). The owner was told that chunks done before may lack points; that as built only the part that finds it fails, so that short parts would stay in the output; and that it is built as a separate small change before `--keep-going` exists: P1-7d. The other option was to leave it as built. Answers OQ-113 with option (a) | User, 2026-12-23 |
 
 ## 2. Terms
 
@@ -1277,6 +1281,18 @@ of tiles, 487 of the 1,592 tiles having more than one request
   gave; a missing hierarchy page other than the root with its key and a null
   point count, since its parent holds only −1 for it. A missing root page is
   always an error. lasR always warns and continues (section 12, V14; D15).
+  Of the pages of one dataset or file the first 1,000 by key are named, and the
+  number of the others is given beside them (D147): a hierarchy can name
+  millions that are not there. So with the tiles of an EPT dataset, for whose
+  others the sum of their points is given too (D160). The list and the counts
+  come together (`SkippedUnits`, `MissingPages`), so that no report takes the
+  one for the whole. A tile counts once, however many chunks need it. Once it
+  was left out it is asked for no more and given to nobody, the probe tile
+  included, which is in memory, and a tile that was asked for before and arrives
+  later; a chunk that was given it before keeps it. For that the key of each is
+  kept, and whoever reads its node can ask whether it was left out, named or not
+  (`EptDataset::is_left_out`). A million absent tiles took 57 MB so, where the
+  whole list took 618 MB (one run each, release build).
   S3 answers 403 for a missing key when the caller may not list the bucket:
   the unit cannot be read, whichever it is, and the same rule holds.
   Only an error of the unit makes it missing. One of the access of the run ends
@@ -1998,7 +2014,9 @@ proxy; and URLs with their query string at the trace level of its logs
   node is known to hold such a point, a query that leaves nodes out is that
   error, though it reads other nodes or none; and once a query left nodes out,
   a node found so is one, whichever query it is read for, since the answer
-  given before may be short.
+  given before may be short. It then ends the run (EN-44, D161), and needs a
+  kind of its own for that, apart from the damage above; as built, it still
+  shares that kind (P1-7d).
 
   What these checks cannot see is a cube in the info record that is not the
   cube of the nodes. It makes a query miss the points of the nodes that it
@@ -2038,7 +2056,7 @@ proxy; and URLs with their query string at the trace level of its logs
   Pages that one request was to bring are missing together. Every check of
   IO-34 is made but the last: the points cannot be added up to those of the
   header, so that a node which a page that was read leaves out cannot be told
-  from those of the missing pages. The report gives the pages with their keys,
+  from those of the missing pages. The report gives the pages as IO-17 says,
   and the number of points of the header that no page read lists, which is
   theirs together. A node that cannot be fetched, or whose bytes do not decode
   to the points it counts, is a missing unit too, reported with its key and
@@ -2075,12 +2093,22 @@ proxy; and URLs with their query string at the trace level of its logs
   the first tile that serves ends the search, these are the first 16 tiles in
   the order above that the hierarchy counts points in. A tile that opens and
   holds no point is one of them; a tile listed in two pages is one; pages do not
-  count, whether they are read or left out. A page of a lower key than the first
-  tile is read on the way, and is a unit as any other (IO-17). The tile's bytes
-  stay cached (IO-12). The `schema` of `ept.json` is not used: its names vary
-  between datasets and it omits the LAS flags, which is why lasR does the same.
-  lasR probes the first tile with points in
-  the key order of the hierarchy pages, breadth first (V60).
+  count among them.
+  A page of a lower key than the first tile is read on the way, one after the
+  other, and is a unit as any other (IO-17). They have limits of their own
+  (D157): once 1,000 pages were read, the root page included, or 16 were left
+  out, which `--allow-missing` alone does, the search asks for no other page.
+  When it needs one, opening the dataset fails, whatever may be missing, with an
+  error that names the limit and says that the dataset may be sound. It is then
+  not known to be empty (IO-44). A page left out is not one read; a tile
+  that the pages before list is still tried; an error of the run (IO-17) ends
+  the search at once and leaves out nothing; and what queries read later has
+  only the limit of IO-39. The error is one of the dataset, as when 16 tiles do
+  not serve, and not of the run: another source can still be read. The tile's
+  bytes stay cached (IO-12). The `schema` of `ept.json` is not used: its names
+  vary between datasets and it omits the LAS flags, which is why lasR does the
+  same. lasR probes the first tile with points in the key order of the hierarchy
+  pages, breadth first (V60).
 - **IO-39.** Every key of a loaded hierarchy file is a node. The reader does not
   assume that the parent of a node, or the root tile, exists. A count of 0 is
   skipped. A count of −1 points to another hierarchy file, loaded only when a
@@ -2105,7 +2133,34 @@ proxy; and URLs with their query string at the trace level of its logs
   need not list the root. Pages thus lead to deeper nodes only, and a query
   takes at most 32 rounds of requests for them. Each page is read once, whatever
   points to it; and a node listed in several pages is one node, with the largest
-  of its counts (V121).
+  of its counts (V121). The pages of a dataset may list 8,388,608 nodes
+  together, those without points and those that lead to a page included, as a
+  COPC file may have (D87, D147). The page that passes it is refused before it
+  is kept, and with it the dataset, by an error that says that it is too large
+  and may be sound; it is no missing unit, whatever is allowed, and ends the run
+  (EN-44, D159). From then on every query of the dataset gives that error, on
+  every thread, also one that needs only pages read before. One query at a time
+  reads the hierarchy, so that none answers while another finds it too large;
+  the nodes given by queries that ended before can still be read. A page that
+  cannot be read does not count, in whatever order the pages arrive. What a
+  hierarchy takes depends on the size of its pages. In nine pages, eight of them
+  of a million nodes each, one of that size took 5.4 s and 1.3 GB at the peak
+  when local, of which 0.3 GB stay, and read over HTTP from the same machine
+  7.4 s and 1.3 GB, of which 0.4 GB stay with its text. In pages of one node
+  each, which count twice, 4.2 million fill it: the hierarchy alone then took
+  1.2 GB at the peak, of which 0.7 GB stay. Over HTTP a million such pages took
+  1.0 GB, of which 0.8 GB stay, and with 1,000 characters in the query string of
+  the location 2.0 GB, of which 1.8 GB stay: most of it is what the scheduler
+  keeps for each page by its URL (IO-11), which D135 will bound at 256 MiB
+  (P2a-4). All these were measured (release builds, one or two runs each). The
+  maximum in such pages was not read over HTTP: in proportion it is some 4 GB,
+  and 8 GB with the long query string. That is not the worst case: neither the
+  maximum of nodes nor the 1,000 pages of D157 bounds the text of remote pages,
+  each of which may have 32 MiB (IO-40), white space included. The opening of a
+  dataset of 60 such pages, each with one node, kept 1,971 MB (run twice); the
+  1,000 pages that the search may read would be some 32 GB in proportion, and a
+  query has no such number. Only D135 will bound what is kept. Pages are asked
+  for 4,096 at a time.
 - **IO-40.** The read units are the tiles `ept-data/D-X-Y-Z.laz`. A tile is a
   complete LAZ file, fetched whole in one request. Its header gives its own
   scale and offset; points are converted to those of the dataset when the two
@@ -2155,7 +2210,8 @@ proxy; and URLs with their query string at the trace level of its logs
   reads of whole objects can pass by the requests in flight: at most 512 MiB and
   the limit of IO-6 times the size of a tile, with the defaults. The hierarchy
   takes 32 bytes a node, and for a remote dataset its text too, which IO-11
-  keeps, some 20 bytes a node; and up to four times what it keeps while it is
+  keeps, some 20 bytes a node, when its pages hold many nodes (pages of one node
+  take many times that, IO-39); and up to four times what it keeps while it is
   read and listed: 122 MB at the peak for a local dataset of 1,049,089 nodes, of
   which 32 MB stay (measured in the review). So that a server that sends without
   end does not fill the memory (EN-42), a file longer than 16 MiB for an
@@ -2228,9 +2284,11 @@ proxy; and URLs with their query string at the trace level of its logs
   when the catalog is built (V105); one that is there and cannot be read is
   found when it is opened (IO-47), and so is a remote one. An EPT dataset
   is empty when every page of its hierarchy was read, none lists a point, and
-  `points` is 0 or absent; when `points` says otherwise it is an error. A
-  `points` of 0 beside tiles with points is passed over with a warning, and the
-  count is not known (D151).
+  `points` is 0 or absent; when `points` says otherwise it is an error. One
+  whose search for the probe tile leaves out a page or meets a limit of pages,
+  as with more than 1,000 pages and no tile, is refused and not left out as
+  empty (IO-38, D157). A `points` of 0 beside tiles with points is passed over
+  with a warning, and the count is not known (D151).
 - **IO-45.** The headers of remote sources are read in parallel through the
   I/O scheduler, with the requests of IO-33, counted as metadata (IO-13):
   - Up to as many threads as the ceiling of IO-6 take the files in catalog
@@ -2989,9 +3047,17 @@ pub trait StreamingStage: Stage {
   cancel or by a panic of the scheduler (IO-17, D130), is not that of a
   chunk: the run stops with it, as EN-43 says, since every later remote read
   would fail with it too. The same holds for an error of the access of the run
-  (IO-17, D145), and for a panic while a header is read (EN-43), a defect of
-  lasr-rs that says nothing of the file: `Error::concerns_run` is true for all
-  three.
+  (IO-17, D145), for a panic while a header is read (EN-43), a defect of lasr-rs
+  that says nothing of the file, for that of an EPT dataset whose tiles do not
+  hold the points of their nodes (IO-40, D132), since chunks done before may be
+  short, and for that of an EPT dataset whose hierarchy is too large (IO-39,
+  D159), which cannot be read whole whatever comes next. `Error::concerns_run`
+  is true for all of them. A COPC file that is too large (D87) is an error of
+  that file: its hierarchy is read whole before any of its points, so that no
+  chunk was made from it, and each query finds the same. A point of a COPC file
+  outside the cube of its node, when a query left nodes out (IO-34), ends the
+  run as that of an EPT dataset does (D161); until P1-7d is built,
+  `Error::concerns_run` is false for it.
 - **EN-45.** An interrupt signal cancels the run the same way as an error.
 - **EN-46.** When a chunk has no point left after a stage, the remaining
   stages are skipped for that chunk, as in lasR; `summarise` with metrics
@@ -4048,6 +4114,10 @@ they stay cheap:
 | OQ-103 | What a failure that lasts after all retries (a timeout, a lost connection, 503) means with `--allow-missing`. IO-17 lists the unit as missing; D145 says that missing is only what is absent or refused. Options: (a) the unit is missing, as built; (b) the run ends with the cause. Answered on 2026-12-23 (D149): (b) | Answered |
 | OQ-104 | `lasr info` over several sources when S3 refuses the credentials or the bucket of one. Options: (a) the others are reported and that one is named, as D104 says of an unreadable file; (b) it stops, as a run does (D145). Answered on 2026-12-23 (D150): (a) | Answered |
 | OQ-106 | Several GeoTIFF key directories in one LAS file that disagree. lasR takes the last and warns, PDAL takes the first (V165), and lasr-rs took the first without a word. Options: (a) the first, as PDAL, with a warning when the definitions disagree, recorded as a difference from lasR; (b) the last, as lasR; (c) such a file is refused. Recommendation: (a). Answered on 2026-12-23 (D155): (a) | Answered |
+| OQ-110 | How many pages the search for the probe tile of an EPT dataset may read. It ends after 16 tiles that do not serve (D108), and pages do not count (IO-38). They are read one after the other, so that a remote hierarchy whose pages lead to other pages and to no tile makes opening the dataset take as many requests in a row, up to the 8,388,608 nodes of D147; with `--allow-missing` pages that are not there do so too, about 5 days at 50 ms a request (computed, not run). No real dataset like this is known: the tile of the root or one of its children is nearly always there. Options: (a) as built: no limit but that of D147, and an interrupt ends it; (b) opening fails, with the first cause, once 16 pages had to be left out, or 1,000 were read, before a tile served; (c) the pages of one depth are read together, as a query reads them: faster, still without a limit, and with requests that the search may not need. Recommendation: (b): a dataset in this state is not one to go on with. Answered on 2026-12-23 (D157): (b) | Answered |
+| OQ-111 | What a hierarchy of an EPT dataset that is found to be too large (D147) means for the run. Of a remote dataset the pages are read as the chunks need them, so that it can be found after some chunks were made. Options: (a) the run ends, also with `--keep-going`; (b) the chunk fails, and with `--keep-going` the others run. Answered on 2026-12-23 (D159): (a) | Answered |
+| OQ-112 | Whether the list of missing tiles of an EPT dataset has a bound as that of its pages has (D147). A page of 32 MiB can name a million tiles that are not there, and the list with their locations and reasons took some 0.6 GB, 1.1 GB at the peak. Options: (a) the first 1,000 named, the others counted with their points; (b) every tile named. Answered on 2026-12-23 (D160): (a) | Answered |
+| OQ-113 | What a point of a COPC file outside the cube of its node means for the run, once a query left nodes out (D86). For EPT it ends the run (D132), also with `--keep-going`; for COPC it is `Error::CopcHierarchy`, an error of one file. Options: (a) it ends the run, as for EPT; (b) the chunk fails, and chunks done before that may be short stay in the output. Answered on 2026-12-23 (D161): (a), built in P1-7d | Answered |
 
 ## 15. References
 
@@ -5305,6 +5375,36 @@ answered:
 - The owner answered on 2026-12-23 that tiles coarser than the probe tile keep
   their warning (D146), and that the whole hierarchy and the list of missing
   pages get a maximum (D147), which P1-8b builds.
+
+P1-8b (2026-12-23) built D147 and D145 for EPT:
+
+- IO-39 has a maximum for the nodes of all pages together, and IO-17 names 1,000
+  missing pages and counts the rest, for COPC too. A local dataset that names
+  8,388,591 pages that do not exist took 37 s and 1.1 GB with
+  `--allow-missing`, where 2 million took 2.3 GB before. Whether a hierarchy is
+  too large does not depend on the order in which its pages arrive: one that
+  cannot be read does not count.
+- An error of the run (IO-17, D145) ends a query of an EPT dataset and the
+  search for its probe tile. As built before, refused credentials were a reason
+  to try the next tile, up to 16, and the refusal of a page or a tile left it
+  out. A point outside the cube of its node is an error of the run too
+  (`Error::concerns_run`), since answers given before may be short (D132).
+- The search for the probe tile could read pages without a limit but that of
+  D147. OQ-110 asked, and the owner answered with 1,000 pages read and 16 left
+  out (D157): IO-38 and IO-44.
+- The review found that a dataset refused as too large still answered the
+  queries that needed only pages read before, so that what a run gave depended
+  on the order of its queries. The refusal now holds for the dataset, and ends
+  the run (D159): IO-39 and EN-44.
+- The missing tiles are named up to 1,000 and counted, as the pages are (D160):
+  IO-17.
+- A point of a COPC file outside its node is to end the run too (D161): IO-34
+  and EN-44 say so, and P1-7d builds it.
+- The second pass of the review found that a tile listed as left out could still
+  be given, to a chunk that had asked for it before, and the probe tile to any:
+  IO-17 says that nobody gets it from then on. IO-39 no longer reads as if its
+  figures were the worst case. Merged with the catalog of EPT datasets, a search
+  that ends at a limit of pages shows no empty dataset (IO-44).
 
 The critique of an outside reviewer of draft 5 (2026-12-22) found that a
 merged file could hold GPS times of two encodings under one bit. The changes

@@ -205,7 +205,12 @@ fn a_server_that_fails_does_not_choose_the_probe_tile() {
     let mut without = vec!["2-1-1-0"];
     without.extend(BELOW);
     assert_eq!(rows(clouds.iter().map(|(_, c)| c)), others(&without));
-    let listed: Vec<_> = ept.skipped().iter().map(|u| (u.unit, u.points)).collect();
+    let listed: Vec<_> = ept
+        .skipped()
+        .named
+        .iter()
+        .map(|u| (u.unit, u.points))
+        .collect();
     assert_eq!(listed, [(EptUnit::Page, None), (EptUnit::Tile, Some(847))]);
 }
 
@@ -243,7 +248,7 @@ fn files_without_end_are_refused() {
     let mut without = vec!["2-1-1-0"];
     without.extend(BELOW);
     assert_eq!(rows(clouds.iter().map(|(_, c)| c)), others(&without));
-    let skipped = ept.skipped();
+    let skipped = ept.skipped().named;
     assert_eq!(skipped.len(), 2);
     assert!(
         skipped[0].reason.contains("33554433 bytes long"),
@@ -286,6 +291,21 @@ fn tiles_that_are_all_refused_end_the_opening() {
     assert_eq!(server.seen().len(), 18);
 }
 
+/// The page after the 1,000 that the search for the probe tile reads, and after
+/// the 16 that it leaves out, is not asked for (D157).
+#[test]
+fn no_page_is_asked_for_beyond_the_limits_of_the_search() {
+    for (read, gone, asked) in [(1005, 0, 1000), (3, 20, 1 + 16)] {
+        let copy = super::missing::many_pages("http-probe-pages", read, gone);
+        let server = serve(&copy);
+        let error = EptDataset::open(&quick(), &signed(&server), MissingUnits::Skip).unwrap_err();
+        assert!(error.to_string().contains("may be sound"), "{error}");
+        is_clean(&error.to_string());
+        // And the ept.json.
+        assert_eq!(server.seen().len(), asked + 1);
+    }
+}
+
 /// The west of the synthetic dataset, which the page of 1-1-0-0 is not in.
 fn west() -> EptQuery {
     let (x, y) = (500_000.0, 4_400_000.0);
@@ -317,12 +337,12 @@ fn nothing_printed_shows_the_query_string() {
         shown.push(format!("{fetched:?}"));
         shown.push(format!("{:?}", fetched.open().unwrap()));
     }
-    assert_eq!(ept.skipped().len(), 3);
+    assert_eq!(ept.skipped().count(), 3);
     shown.push(format!("{ept:?} {sources:?}"));
     for warning in ept.warnings() {
         shown.push(format!("{warning} {warning:?}"));
     }
-    for unit in ept.skipped() {
+    for unit in ept.skipped().named {
         shown.push(format!("{} {} {unit:?}", unit.location, unit.reason));
     }
     let strict = EptDataset::open(&sources, &location, MissingUnits::Fail).unwrap();

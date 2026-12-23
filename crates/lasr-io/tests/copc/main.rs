@@ -51,7 +51,7 @@ use std::sync::Arc;
 
 use lasr_core::cloud::PointCloud;
 use lasr_core::grid::BoundingBox;
-use lasr_io::copc::{CopcFile, MissingPage, Node, Query, Region};
+use lasr_io::copc::{CopcFile, MissingPages, Node, Query, Region};
 use lasr_io::las::Selection;
 use lasr_io::{Error, LocalFile, Location, MemorySource};
 
@@ -92,7 +92,7 @@ fn open_bytes(bytes: Vec<u8>) -> Result<CopcFile, Error> {
 }
 
 /// The nodes of a query and the pages it misses.
-type Partial = (Vec<Node>, Vec<Arc<MissingPage>>);
+type Partial = (Vec<Node>, MissingPages);
 
 /// The nodes of a query for reading in the file's own scale, every attribute.
 trait Listing {

@@ -199,6 +199,16 @@ pub enum Error {
         /// What was found.
         reason: String,
     },
+    /// An EPT dataset whose hierarchy lists more nodes than are read (IO-39,
+    /// D147). It may be sound. It is the dataset that cannot be read, not one
+    /// of its pages, so that no unit is left out for it, and the run ends
+    /// (D159): of a remote dataset it can be found after some chunks were made.
+    EptTooLarge {
+        /// The `ept.json`, as its location prints it (IO-4).
+        location: String,
+        /// Its size, and what is read at most.
+        reason: String,
+    },
     /// An EPT dataset in a form that lasr-rs does not read (IO-37): tiles
     /// that are not `laszip`, a hierarchy that is not `json`.
     UnsupportedEpt {
@@ -454,9 +464,13 @@ impl Error {
     /// ([`ended_run`](Self::ended_run)); the network or S3 cannot be used as
     /// the run is set up; S3 refuses its credentials, its clock or its bucket
     /// ([`Failure::Access`]); or a reader of headers panicked, a defect of
-    /// lasr-rs ([`Error::HeaderPanicked`]). A reader that skips units that cannot be read
-    /// (IO-17), and an engine that keeps going after a failed chunk (EN-44),
-    /// ask this first and stop with the error, whatever a run allows (D145).
+    /// lasr-rs ([`Error::HeaderPanicked`]). So is one that says that answers
+    /// given before may be short ([`EptPlaces`](Self::EptPlaces), D132), or
+    /// that a dataset cannot be read whole, whatever comes next
+    /// ([`EptTooLarge`](Self::EptTooLarge), D159). A reader that skips units
+    /// that cannot be read (IO-17), and an engine that keeps going after a
+    /// failed chunk (EN-44), ask this first and stop with the error, whatever a
+    /// run allows (D145).
     ///
     /// Every kind of error is named here, so that a new one is decided.
     pub fn concerns_run(&self) -> bool {
@@ -469,7 +483,8 @@ impl Error {
             | Self::NoNetwork { .. }
             | Self::Bundle { .. }
             | Self::Proxy { .. }
-            | Self::EptPlaces { .. } => true,
+            | Self::EptPlaces { .. }
+            | Self::EptTooLarge { .. } => true,
             Self::Request { failure, .. } => *failure == Failure::Access,
             Self::RedirectedVpc { error, .. } => error.concerns_run(),
             Self::InvalidLocation { .. }
@@ -650,6 +665,7 @@ impl fmt::Display for Error {
             ),
             Self::InvalidEpt { location, reason }
             | Self::EptPlaces { location, reason }
+            | Self::EptTooLarge { location, reason }
             | Self::UnsupportedEpt { location, reason } => {
                 write!(f, "cannot read {location}: {reason}")
             }
@@ -845,6 +861,10 @@ mod tests {
                 location: text(),
                 reason: text(),
             },
+            Error::EptTooLarge {
+                location: text(),
+                reason: text(),
+            },
             Error::HeaderPanicked {
                 location: Box::new(Location::Local("x".into())),
                 message: text(),
@@ -862,6 +882,13 @@ mod tests {
             error: io::ErrorKind::NotFound.into(),
         };
         assert!(!missing.concerns_run());
+        // The hierarchy of a COPC file is read whole before any of its points:
+        // no chunk was made of it when this is found (D87).
+        let copc = Error::CopcTooLarge {
+            location: text(),
+            reason: text(),
+        };
+        assert!(!copc.concerns_run());
         let redirected = Error::RedirectedVpc {
             vpc: text(),
             error: Box::new(missing),
