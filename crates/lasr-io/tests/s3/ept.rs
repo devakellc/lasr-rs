@@ -135,6 +135,75 @@ fn a_refusal_of_the_run_is_no_page_left_out_by_the_search() {
     }
 }
 
+/// An error of S3 that comes with status 200 in place of a page or a tile is no
+/// such unit (D163, D165): it ends the run, whatever its code says, and the
+/// message shows nothing of it. The next read is answered as before.
+#[test]
+fn an_error_body_with_status_200_leaves_no_unit_out() {
+    for unit in [PAGE, TILE, PROBE, ROOT_PAGE] {
+        for refusal in ["InternalError", "SlowDown", "NoSuchKey", "QZXJ"] {
+            let server = serve();
+            let sources = sources(&Fakes::new(), &server, &KEYS);
+            let spoil = || server.faults(unit, [code(200, refusal)]);
+            let error = if unit == PROBE || unit == ROOT_PAGE {
+                spoil();
+                open(&sources, MissingUnits::Skip).unwrap_err()
+            } else {
+                let ept = open(&sources, MissingUnits::Skip).unwrap();
+                spoil();
+                let error = count(&ept, &sources).unwrap_err();
+                assert!(ept.skipped().is_empty() && ept.warnings().is_empty());
+                assert_eq!(count(&ept, &sources).unwrap(), 3002, "{unit}");
+                error
+            };
+            assert!(matches!(error, Error::NotTheFile { .. }), "{error:?}");
+            assert!(error.concerns_run() && !error.ended_run(), "{error}");
+            let shown = format!("{error} {error:?}");
+            assert!(shown.contains(&unit.replace("/bucket/", "s3://bucket/")));
+            assert!(shown.contains("HTML or XML"), "{shown}");
+            assert!(!shown.contains(refusal), "{shown}");
+            let ept = open(&sources, MissingUnits::Skip).unwrap();
+            assert_eq!(ept.probe().0.key().to_string(), "0-0-0-0");
+        }
+    }
+}
+
+/// An answer of S3 that is empty in place of a page or a tile is asked for
+/// again like one with 503, signed anew each time, and is of the run when it
+/// stays empty (D176).
+#[test]
+fn an_empty_answer_is_retried() {
+    for unit in [PAGE, TILE, PROBE, ROOT_PAGE] {
+        for lasts in [false, true] {
+            let server = serve();
+            let sources = sources(&Fakes::new(), &server, &KEYS);
+            // Longer than any number of retries.
+            let empty = vec![Fault::ContentLength(0); if lasts { 20 } else { 1 }];
+            let of_the_search = unit == PROBE || unit == ROOT_PAGE;
+            if of_the_search {
+                server.faults(unit, empty.clone());
+            }
+            let ept = open(&sources, MissingUnits::Skip);
+            let read = ept.and_then(|ept| {
+                if !of_the_search {
+                    server.faults(unit, empty);
+                }
+                let read = count(&ept, &sources);
+                assert!(ept.skipped().is_empty() && ept.warnings().is_empty());
+                read
+            });
+            if lasts {
+                let error = read.unwrap_err();
+                assert_eq!(error.failure(), Some(Failure::Empty), "{error}");
+                assert!(error.concerns_run() && !error.ended_run(), "{error}");
+                assert!(error.to_string().contains("stayed empty"), "{error}");
+            } else {
+                assert_eq!(read.unwrap(), 3002, "{unit}");
+            }
+        }
+    }
+}
+
 /// What is of the object is a missing unit: 403 is what S3 says of a missing
 /// key when the caller may not list.
 #[test]

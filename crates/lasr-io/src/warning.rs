@@ -82,6 +82,34 @@ pub enum WarningKind {
         /// The number of attributes dropped.
         dropped_count: u64,
     },
+    /// The file holds more extra-bytes descriptors than
+    /// [`MAX_DESCRIPTORS`](crate::las::MAX_DESCRIPTORS): the first are read, and
+    /// the bytes that the others describe are carried as opaque bytes and
+    /// copied with their descriptors (IO-33, D166).
+    ExtraBytesNotRead {
+        /// The descriptors the file holds.
+        count: u64,
+        /// The attribute that holds the bytes, when the points have them.
+        carried_as: Option<String>,
+    },
+    /// Extra-bytes descriptors of its source that were not read are not
+    /// written, since they could describe the wrong bytes: the bytes are
+    /// written without names (IO-23, D174).
+    ExtraBytesNotWritten {
+        /// Whether that is because the points come from several sources, which
+        /// may differ in what was not read. Otherwise a stage changed the
+        /// extra bytes before those that an extended record too long to be
+        /// read describes.
+        merged: bool,
+        /// The names of the first of the descriptors that are not written.
+        names: Vec<String>,
+        /// How many they are, but those of `record` and those that describe
+        /// no byte of the points.
+        count: u64,
+        /// Whether an extended record too long to be read is among them, whose
+        /// names are not known.
+        record: bool,
+    },
     /// The header counts more variable-length records than fit before the
     /// point data: the records present are read, as LASlib reads them
     /// (IO-24).
@@ -224,6 +252,39 @@ pub enum WarningKind {
         /// those of a role that is not named, `web_identity_token_file`,
         /// `credential_source` and `source_profile`.
         settings: Vec<&'static str>,
+    },
+    /// A LAZ file that seems to be cut short, as by a download that was broken
+    /// off, or whose offset of the chunk table is damaged: the table, or the
+    /// offset of it, lies at the end of the file or beyond. It is seen when the
+    /// file is opened (IO-24, D178); that the points are then read as one unit
+    /// is told by [`LazSequential`](Self::LazSequential) once the units are
+    /// listed.
+    LazCutShort {
+        /// Where the point data start.
+        points: u64,
+        /// Where the chunk table should start; `None` when the file ends
+        /// before the 8 bytes that say so.
+        table: Option<u64>,
+        /// The length of the file.
+        length: u64,
+    },
+    /// A file, compressed or not, that seems to be cut short in or before its
+    /// extended records: one that its header counts is not all in the file. It
+    /// is seen when the file is opened, and says that these records cannot be
+    /// listed (IO-24, D178). Of a file with [`LazCutShort`](Self::LazCutShort)
+    /// it is not told besides.
+    RecordsCutShort {
+        /// The number of extended records in the header.
+        count: u32,
+        /// The first that is not whole, counted from 0.
+        index: u32,
+        /// Where it should start.
+        start: u64,
+        /// The length of the file.
+        length: u64,
+        /// Whether the points are not concerned, as far as opening the file
+        /// shows.
+        points_held: bool,
     },
     /// A LAZ file whose points are read as one sequential unit, one chunk
     /// after the other, as LASzip reads it: its chunk table cannot be used,
@@ -395,6 +456,10 @@ pub enum WarningKind {
     },
     /// A source of zero points, left out of the catalog (IO-44).
     NoPoints,
+    /// The point counts of the sources, up to this one in catalog order, add up
+    /// to 2^64 or more: a header or a VPC that is wrong. Their sum is not given
+    /// (CL-4); a run refuses such a catalog instead.
+    PointCountsTooLarge,
     /// Sources whose CRS is not that of the first source, which is used
     /// (DM-39). The location of the warning is the first of them.
     MixedCrs {
@@ -503,6 +568,8 @@ impl WarningKind {
             Self::MoreRecordsThanCounted { .. } => "MoreRecordsThanCounted",
             Self::ExtraBytesLength { .. } => "ExtraBytesLength",
             Self::ExtraBytesUnbacked { .. } => "ExtraBytesUnbacked",
+            Self::ExtraBytesNotRead { .. } => "ExtraBytesNotRead",
+            Self::ExtraBytesNotWritten { .. } => "ExtraBytesNotWritten",
             Self::MissingRecords { .. } => "MissingRecords",
             Self::GeoKeysTruncated { .. } => "GeoKeysTruncated",
             Self::GeoKeysDiffer { .. } => "GeoKeysDiffer",
@@ -518,6 +585,8 @@ impl WarningKind {
             Self::IndexNotUsed { .. } => "IndexNotUsed",
             Self::WktNotParsed { .. } => "WktNotParsed",
             Self::S3SettingsPassedOver { .. } => "S3SettingsPassedOver",
+            Self::LazCutShort { .. } => "LazCutShort",
+            Self::RecordsCutShort { .. } => "RecordsCutShort",
             Self::LazSequential { .. } => "LazSequential",
             Self::ChunksBeyondCount { .. } => "ChunksBeyondCount",
             Self::PointDataUncounted { .. } => "PointDataUncounted",
@@ -541,6 +610,7 @@ impl WarningKind {
             Self::LongWkt { .. } => "LongWkt",
             Self::Omitted { .. } => "Omitted",
             Self::NoPoints => "NoPoints",
+            Self::PointCountsTooLarge => "PointCountsTooLarge",
             Self::MixedCrs { .. } => "MixedCrs",
             Self::VpcCrsConflict { .. } => "VpcCrsConflict",
             Self::VpcWktInvalid { .. } => "VpcWktInvalid",
@@ -726,6 +796,62 @@ impl fmt::Display for Warning {
                 }
                 Ok(())
             }
+            WarningKind::ExtraBytesNotRead { count, carried_as } => {
+                let most = crate::las::MAX_DESCRIPTORS;
+                write!(
+                    f,
+                    "the file describes {count} extra-bytes attributes, and the first {most} are \
+                     read, the most that are; the others cannot be used by name"
+                )?;
+                match carried_as {
+                    Some(name) => write!(
+                        f,
+                        ": their bytes are carried unread as '{name}', and a copy of the file \
+                         keeps them and their descriptors, but one merged from several files the \
+                         bytes alone"
+                    ),
+                    None => write!(
+                        f,
+                        ", and the points hold no byte of them: a copy of the file leaves out \
+                         their descriptors"
+                    ),
+                }
+            }
+            WarningKind::ExtraBytesNotWritten {
+                merged,
+                names,
+                count,
+                record,
+            } => {
+                write!(f, "extra-bytes attributes lose their names: ")?;
+                if *count > 0 {
+                    let more = if *count > names.len() as u64 {
+                        ", ..."
+                    } else {
+                        ""
+                    };
+                    let names = names.join("', '");
+                    write!(f, "{count} of its first source ('{names}'{more})")?;
+                }
+                if *record {
+                    let and = if *count > 0 { ", and " } else { "" };
+                    write!(
+                        f,
+                        "{and}those of an extended record of its first source, which was too long \
+                         to be read"
+                    )?;
+                }
+                let why = if *merged {
+                    "its points come from several sources, which may differ in attributes whose \
+                     descriptors were not read"
+                } else {
+                    "the extra bytes before them are no longer those of the source"
+                };
+                write!(
+                    f,
+                    ". Their values are kept as bytes without a descriptor, since {why}"
+                )
+            }
             WarningKind::MissingRecords { declared, present } => write!(
                 f,
                 "the header counts {declared} variable-length records, {present} fit before the \
@@ -851,6 +977,49 @@ impl fmt::Display for Warning {
                  settings {}, which are passed over",
                 settings.join(", ")
             ),
+            WarningKind::LazCutShort {
+                points,
+                table,
+                length,
+            } => {
+                write!(f, "it seems to be cut short, as by a broken download")?;
+                match table {
+                    Some(table) => write!(
+                        f,
+                        ", or the offset of its chunk table is damaged: the table should be at \
+                         byte {table}"
+                    )?,
+                    None => write!(
+                        f,
+                        ": its point data start at byte {points} with the 8 bytes that say where \
+                         its chunk table is"
+                    )?,
+                }
+                write!(
+                    f,
+                    ", and the file has {length} bytes; reading its points may fail"
+                )
+            }
+            WarningKind::RecordsCutShort {
+                count,
+                index,
+                start,
+                length,
+                points_held,
+            } => {
+                write!(
+                    f,
+                    "it seems to be cut short, as by a broken download, or what says where its \
+                     extended records are is damaged: the header counts {count} of them, record \
+                     {index} should start at byte {start}, and the file has {length} bytes; its \
+                     extended records cannot be read"
+                )?;
+                f.write_str(if *points_held {
+                    ", its points can"
+                } else {
+                    ", and reading its points may fail"
+                })
+            }
             WarningKind::LazSequential { reason } => write!(
                 f,
                 "{reason}; its points are read as one sequential unit, one chunk after the other"
@@ -982,6 +1151,11 @@ impl fmt::Display for Warning {
                     "the source holds zero points and is left out of the catalog"
                 )
             }
+            WarningKind::PointCountsTooLarge => write!(
+                f,
+                "with this source the point counts add up to 2^64 or more, which no files hold: \
+                 their sum is not given"
+            ),
             WarningKind::MixedCrs { first, count } => write!(
                 f,
                 "the CRS is not that of the first source, {first}, which is used; {count} \

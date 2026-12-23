@@ -360,10 +360,7 @@ fn a_cube_that_is_not_that_of_the_nodes_gives_a_warning() {
     let nodes = file.list(&within(region)).unwrap();
     let selected = file.las().select(&Selection::all());
     let refused = nodes.iter().find_map(|n| file.read(n, &selected).err());
-    assert!(matches!(
-        refused,
-        Some(lasr_io::Error::CopcHierarchy { .. })
-    ));
+    assert!(matches!(refused, Some(lasr_io::Error::CopcPlaces { .. })));
 }
 
 /// One file used by several threads at once, each query loading pages.

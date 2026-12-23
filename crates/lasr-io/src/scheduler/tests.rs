@@ -12,6 +12,7 @@
 //! at the server for the test turn them off, so that only the test's clock
 //! counts.
 
+mod empty;
 mod joined;
 mod panics;
 mod unwanted;
@@ -905,7 +906,7 @@ fn a_panic_in_an_attempt_fails_its_request_and_nothing_else() {
         let message = error.to_string();
         assert!(message.contains("internal error"), "{message}");
         assert!(
-            message.contains("a panic injected for /boom.json"),
+            message.contains("the request panicked: a message that is not shown"),
             "{message}"
         );
         assert!(message.contains("(1 attempt)"), "{message}");
@@ -1515,6 +1516,7 @@ fn reserved(sizes: &Sizes, rig: &Rig, length: Option<u64>, asked: Asked) -> u64 
         parts: Vec::new(),
         received: Arc::default(),
         batch: Some(Arc::default()),
+        left: Arc::default(),
         reserved: 0,
     })
 }

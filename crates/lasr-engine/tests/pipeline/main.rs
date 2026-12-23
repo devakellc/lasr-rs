@@ -4,6 +4,8 @@
 
 #[path = "../../../../fuzz/src/budget.rs"]
 mod budget;
+#[path = "../../../lasr-io/tests/cost/mod.rs"]
+mod cost;
 #[path = "../../../../fuzz/src/pipeline.rs"]
 mod fuzz_pipeline;
 

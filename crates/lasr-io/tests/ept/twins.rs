@@ -532,6 +532,37 @@ fn a_tile_is_refused_for_each_difference_and_says_which() {
     assert!(error.contains("where that has 'amplitude'"), "{error}");
 }
 
+/// What the storage and the name in the schema do not show, for attributes
+/// that are carried as opaque bytes or under a generated name: two `u32` where
+/// the probe tile has two `f32`, and one named `z` where it has `intensity`.
+/// The extremes of a tile are its own.
+#[test]
+fn a_tile_of_other_opaque_bytes_or_aliases_is_refused() {
+    let read = |probe: Vec<u8>, tile: Vec<u8>| {
+        let copy = Copy::made(
+            "opaque",
+            &[("0-0-0-0", r#"{"0-0-0-0":1,"1-0-0-0":1}"#)],
+            &[("0-0-0-0", probe), ("1-0-0-0", tile)],
+        );
+        read(&open(&copy.location()), &sources(), &EptQuery::default())
+    };
+    let floats = || las_with("pair", 19, 8, 1.0);
+    let mut extremes = floats();
+    // The minimum and its option bit.
+    extremes[281 + 3] |= 2;
+    extremes[281 + 64..281 + 88].fill(7);
+    assert_eq!(read(floats(), extremes).unwrap().len(), 2);
+    let error = read(floats(), las_with("pair", 15, 8, 1.0)).unwrap_err();
+    let expected = "'pair' has the extra-bytes type 15, where that has 19";
+    assert!(error.to_string().contains(expected), "{error}");
+
+    let intensity = || las_with("intensity", 3, 2, 0.5);
+    assert_eq!(read(intensity(), intensity()).unwrap().len(), 2);
+    let error = read(intensity(), las_with("z", 3, 2, 0.5)).unwrap_err();
+    let expected = "'extrabytes_0' is 'z' in its file, where that has 'intensity'";
+    assert!(error.to_string().contains(expected), "{error}");
+}
+
 /// GPS times of the other type are read as they are, with a warning.
 #[test]
 fn a_tile_of_the_other_gps_time_type_is_a_warning() {

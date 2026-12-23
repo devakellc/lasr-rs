@@ -35,7 +35,7 @@ mod region;
 mod unpack;
 mod writer;
 
-pub use extra_bytes::MAX_ZERO_ATTRIBUTES;
+pub use extra_bytes::{MAX_DESCRIPTORS, MAX_ZERO_ATTRIBUTES};
 pub use file::{HEADER_READ, LasFile, Selected, Selection};
 pub use format::PointFormat;
 pub use header::{Las14Fields, LasHeader, PointCounts, ResolvedCount};

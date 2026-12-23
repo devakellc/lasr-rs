@@ -305,23 +305,44 @@ impl ByteSources {
     /// never merges with each other and whose lengths are learned apart
     /// (IO-1, IO-10); the metadata they read is kept once, by URL (IO-11).
     pub fn open(&self, location: &Location) -> Result<Arc<dyn ByteSource>, Error> {
-        match location {
-            Location::Local(path) => Ok(Arc::new(LocalFile::open(path)?)),
-            #[cfg(feature = "remote")]
-            Location::Http(url) => Ok(Arc::new(crate::scheduler::ScheduledObject::new(
-                self.scheduler()?,
-                url.clone(),
-            ))),
-            #[cfg(feature = "remote")]
+        self.open_as(location, false)
+    }
+
+    /// [`ByteSources::open`], for a tile or a hierarchy page of an EPT
+    /// dataset, which is never empty: a server that answers a read of the whole
+    /// with success and no byte is asked again, as after a 503, and the read
+    /// fails when the answer stays empty (IO-9, D176). A local file is read as
+    /// it is.
+    pub(crate) fn open_unit(&self, location: &Location) -> Result<Arc<dyn ByteSource>, Error> {
+        self.open_as(location, true)
+    }
+
+    #[cfg_attr(not(feature = "remote"), allow(unused_variables))]
+    fn open_as(
+        &self,
+        location: &Location,
+        never_empty: bool,
+    ) -> Result<Arc<dyn ByteSource>, Error> {
+        #[cfg(feature = "remote")]
+        use crate::scheduler::ScheduledObject;
+        #[cfg(feature = "remote")]
+        let object = match location {
+            Location::Local(path) => return Ok(Arc::new(LocalFile::open(path)?)),
+            Location::Http(url) => ScheduledObject::new(self.scheduler()?, url.clone()),
             Location::S3 { bucket, key } => {
                 let object = self.s3()?.object(bucket, key)?;
-                Ok(Arc::new(crate::scheduler::ScheduledObject::of_s3(
-                    self.scheduler()?,
-                    location.clone(),
-                    object,
-                )))
+                ScheduledObject::of_s3(self.scheduler()?, location.clone(), object)
             }
-            #[cfg(not(feature = "remote"))]
+        };
+        #[cfg(feature = "remote")]
+        return Ok(Arc::new(if never_empty {
+            object.never_empty()
+        } else {
+            object
+        }));
+        #[cfg(not(feature = "remote"))]
+        match location {
+            Location::Local(path) => Ok(Arc::new(LocalFile::open(path)?)),
             Location::Http(_) | Location::S3 { .. } => Err(Error::NoNetwork {
                 location: location.to_string(),
             }),
@@ -531,6 +552,44 @@ pub(crate) fn was_redirected(source: &Arc<dyn ByteSource>) -> bool {
     #[cfg(not(feature = "remote"))]
     let _ = source;
     false
+}
+
+/// How far the last request to a source came.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(feature = "remote"), allow(dead_code))]
+pub(crate) enum Reached {
+    /// It was not sent, for a reason that says nothing of a server: none was
+    /// asked for, this machine has no file descriptor left for a connection, or
+    /// lasr-rs panicked.
+    Nobody,
+    /// A server that did not answer: no connection, directly or through a proxy,
+    /// no TLS, or no headers of an answer.
+    NoAnswer,
+    /// A server that answered, whatever it said, if only in part. A redirect
+    /// that is followed is no answer: it leads to another request.
+    Answer,
+}
+
+/// What became of the last request to a source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LastRequest {
+    pub(crate) reached: Reached,
+    /// Whether a redirect had led to it, and so to another server.
+    pub(crate) led_on: bool,
+}
+
+/// The last request to `source`, which this reader alone reads.
+pub(crate) fn last_request(source: &Arc<dyn ByteSource>) -> LastRequest {
+    #[cfg(feature = "remote")]
+    if let Some((_, object)) = crate::scheduler::scheduled(source) {
+        return object.last_request();
+    }
+    #[cfg(not(feature = "remote"))]
+    let _ = source;
+    LastRequest {
+        reached: Reached::Nobody,
+        led_on: false,
+    }
 }
 
 impl fmt::Debug for ByteSources {

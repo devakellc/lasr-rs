@@ -16,10 +16,13 @@
 
 #![forbid(unsafe_code)]
 
+use std::backtrace::{Backtrace, BacktraceStatus};
 use std::ffi::OsString;
 use std::io::{self, Write};
+use std::panic::{self, PanicHookInfo};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::{Mutex, PoisonError};
 
 use lasr_engine::{ByteSources, Environment, HttpSettings, Info, Location, printable};
 use lexopt::{Arg, Parser, ValueExt};
@@ -32,7 +35,15 @@ Usage:
                                    that is followed
   lasr help                        print this text
 
-A source is a LAS or LAZ file, a directory of such files, or one .vpc file.
+A source is a LAS or LAZ file, COPC included, or a directory of such files; or
+the only source is a .vpc file or the ept.json of an EPT dataset. All but a
+directory may be given by an http, https or s3 URL.
+
+A file or a directory that is missing or cannot be read is named on standard
+error and the others are printed; the exit status is then 1. When a server, or
+one that it redirects to, does not answer, does not finish its answers or is
+overloaded for 3 files in a row and it gave none, its other files are named
+without being asked for.
 ";
 
 /// What the command line asks for.
@@ -49,11 +60,15 @@ enum Failure {
     Usage(String),
     /// The command failed: exit status 1.
     Failed(String),
+    /// The result was printed, without the sources that could not be read, each
+    /// of which was named: exit status 1.
+    Incomplete,
     /// Standard output was closed by who read it: exit status 1, nothing said.
     Closed,
 }
 
 fn main() -> ExitCode {
+    panic::set_hook(Box::new(tell_panic));
     let failure = match parse(std::env::args_os().skip(1)).and_then(run) {
         Ok(()) => return ExitCode::SUCCESS,
         Err(failure) => failure,
@@ -68,8 +83,32 @@ fn main() -> ExitCode {
             say(&format!("error: {message}"));
             ExitCode::from(1)
         }
-        Failure::Closed => ExitCode::from(1),
+        Failure::Incomplete | Failure::Closed => ExitCode::from(1),
     }
+}
+
+/// Tells of a panic, a defect of lasr-rs, on standard error: its place in the
+/// code, once for each place, and what called it when `RUST_BACKTRACE` asks.
+/// An error names the file it came with (EN-43) after that. The hook of the
+/// standard library would print the message, which may repeat a part of a
+/// location that no message shows (IO-4), and act on the terminal.
+fn tell_panic(info: &PanicHookInfo<'_>) {
+    static TOLD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let place = info
+        .location()
+        .map_or_else(|| "an unknown place".into(), ToString::to_string);
+    let mut told = TOLD.lock().unwrap_or_else(PoisonError::into_inner);
+    if told.contains(&place) {
+        return;
+    }
+    say(&format!(
+        "internal error: a panic at {place}, a defect of lasr-rs to be reported"
+    ));
+    let trace = Backtrace::capture();
+    if trace.status() == BacktraceStatus::Captured {
+        trace.to_string().lines().for_each(say);
+    }
+    told.push(place);
 }
 
 /// Prints a line on standard error, with nothing in it that acts on the
@@ -203,10 +242,17 @@ fn run(command: Command) -> Result<(), Failure> {
             for warning in info.warnings() {
                 say(&format!("warning: {warning}"));
             }
+            for unreadable in info.unreadable() {
+                say(&format!("error: {unreadable}"));
+            }
             if json {
-                print(&(info.to_json() + "\n"))
+                print(&(info.to_json() + "\n"))?;
             } else {
-                print(&info.to_string())
+                print(&info.to_string())?;
+            }
+            match info.unreadable().len() {
+                0 => Ok(()),
+                _ => Err(Failure::Incomplete),
             }
         }
     }
@@ -243,7 +289,9 @@ mod tests {
     fn parsed(arguments: &[&str]) -> Result<Command, String> {
         parse(arguments.iter().map(OsString::from)).map_err(|failure| match failure {
             Failure::Usage(message) => message,
-            Failure::Failed(_) | Failure::Closed => panic!("not a usage error"),
+            Failure::Failed(_) | Failure::Incomplete | Failure::Closed => {
+                panic!("not a usage error")
+            }
         })
     }
 
@@ -260,6 +308,40 @@ mod tests {
     #[test]
     fn remote_feature_matches_lasr_engine() {
         assert_eq!(lasr_engine::REMOTE, cfg!(feature = "remote"));
+    }
+
+    /// What the test below runs in a process of its own.
+    #[test]
+    #[ignore = "it is run by another test, in a process of its own"]
+    fn panics_in_threads() {
+        // The arguments are those of the tests, which are no command.
+        let _ = main();
+        for i in 0..3 {
+            let thread = std::thread::spawn(move || panic!("thread {i} at ?sig=SECRET"));
+            assert!(thread.join().is_err());
+        }
+        assert!(std::thread::spawn(|| panic!("another")).join().is_err());
+    }
+
+    /// A panic is told by its place alone, once for each.
+    #[test]
+    fn a_panic_is_told_without_its_message() {
+        for backtrace in ["0", "1"] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::panics_in_threads", "--ignored"])
+                .arg("--nocapture")
+                .env("RUST_BACKTRACE", backtrace)
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            let error = String::from_utf8(output.stderr).unwrap();
+            assert!(!error.contains("SECRET"), "{error}");
+            let start = "internal error: a panic at ";
+            let told: Vec<&str> = error.lines().filter(|l| l.starts_with(start)).collect();
+            assert_eq!(told.len(), 2, "{error}");
+            assert!(told.iter().all(|line| line.contains("main.rs:")), "{error}");
+            assert_eq!(error.contains("\n   0: "), backtrace == "1", "{error}");
+        }
     }
 
     #[test]

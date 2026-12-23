@@ -14,7 +14,9 @@
 //! what becomes of those outside the declared bounds (DM-24).
 //!
 //! A page or a tile that cannot be read fails the call, or is left out,
-//! warned of and listed, as [`MissingUnits`] says (IO-17).
+//! warned of and listed, as [`MissingUnits`] says (IO-17). What a server sends
+//! in place of one, such as a sign-in page, ends the run
+//! ([`Error::NotTheFile`]).
 //!
 //! [`EptDataset::nodes`] and [`EptDataset::tiles`] wait for the network when
 //! the dataset is remote: they are for a coordinator thread (EN-19). Opening
@@ -57,6 +59,7 @@ pub use tile::{EptTile, EptTiles, FetchedTile};
 use self::hierarchy::Step;
 use self::ledger::Ledger;
 use self::reads::Reads;
+use crate::answer::{self, Asked};
 use crate::batch::ReadKind;
 use crate::error::{Error, guarded};
 use crate::las::LasFile;
@@ -94,7 +97,8 @@ pub const MAX_PROBE_PAGES_LEFT_OUT: u32 = 16;
 
 /// What becomes of a run when a unit that a hierarchy lists is missing: it is
 /// not there, may not be read, or is damaged (IO-17). Any other error ends the
-/// run in both cases ([`Error::concerns_run`]).
+/// run in both cases ([`Error::concerns_run`]), and so does an answer of a
+/// server that does not even begin as the unit does (D163, D165).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MissingUnits {
     /// It fails, with the error of the unit.
@@ -132,7 +136,17 @@ impl EptInfo {
     ///
     /// A file that cannot be read; those of [`parse`](Self::parse).
     pub fn read(sources: &ByteSources, location: &Location) -> Result<Self, Error> {
-        let bytes = sources.open(location)?.read_all_metadata(MAX_INFO)?;
+        let source = sources.open(location)?;
+        let bytes = source.read_all_metadata(MAX_INFO)?;
+        if location.is_remote()
+            && let Some(reason) = answer::foreign(Asked::EptInfo, &bytes, Some(bytes.len() as u64))
+        {
+            sources.forget_metadata(&source);
+            return Err(Error::InvalidEpt {
+                location: location.to_string(),
+                reason,
+            });
+        }
         Self::parse(&bytes).map_err(|fault| {
             let location = location.to_string();
             match fault {
@@ -160,7 +174,9 @@ impl EptDataset {
     /// once it read [`MAX_PROBE_PAGES`], or left out
     /// [`MAX_PROBE_PAGES_LEFT_OUT`]. A failure that may pass, such as a server
     /// that does not answer after the retries, is an error whatever `missing`
-    /// says: which tile gives the schema and the scales must not depend on it.
+    /// says, and so is an answer that is no tile or page at all
+    /// ([`Error::NotTheFile`]): which tile gives the schema and the scales
+    /// must not depend on it.
     ///
     /// # Errors
     ///
@@ -172,8 +188,8 @@ impl EptDataset {
     /// ([`Error::InvalidEpt`], D108, D157); [`Error::EptTooLarge`] when the
     /// pages on the way list more than [`MAX_NODES`] nodes (D147); and any error
     /// of the run ([`Error::concerns_run`]): it was cancelled, or the error
-    /// leaves open whether the data is there (IO-17, D145, D149, D162). None of
-    /// them is a missing unit.
+    /// leaves open whether the data is there (IO-17, D145, D149, D162, D163,
+    /// D165, D171). None of them is a missing unit.
     pub fn open(
         sources: &ByteSources,
         location: &Location,
@@ -329,7 +345,8 @@ impl EptDataset {
     ///
     /// - the run was cancelled, or the error leaves open whether the data is
     ///   there, such as that of a server that still fails after the retries
-    ///   (IO-17, D145, D149, D162);
+    ///   (IO-17, D145, D149, D162), or that of an answer that is no page at all
+    ///   ([`Error::NotTheFile`], D165);
     /// - [`Error::EptTooLarge`] when the pages list more than [`MAX_NODES`]
     ///   nodes. Every later call gives it too, whatever its query: one call at
     ///   a time reads the hierarchy, and no other answers meanwhile (D159);
@@ -405,18 +422,29 @@ impl EptDataset {
                     .iter()
                     .map(|&key| policy.locate(EptUnit::Page, key))
                     .collect::<Result<Vec<_>, _>>()?;
-                for (index, read) in Reads::new(sources, locations, ReadKind::Metadata, MAX_PAGE)? {
+                let mut reads = Reads::new(sources, locations, ReadKind::Metadata, MAX_PAGE)?;
+                while let Some((index, read)) = reads.next() {
                     let Some(&key) = wanted.get(index) else {
                         continue;
                     };
-                    let taken = read.and_then(|bytes| {
-                        walk.page(key, &bytes)
-                            .map_err(|fault| policy.page_fault(key, fault))
-                    });
-                    if let Err(error) = taken {
-                        let skipped = policy.skip(EptUnit::Page, key, None, error)?;
-                        walk.leave_out(key);
-                        lock(&self.ledger).skip(skipped);
+                    let taken = read
+                        .and_then(|bytes| policy.received(sources, EptUnit::Page, key, bytes))
+                        .and_then(|bytes| {
+                            walk.page(key, &bytes)
+                                .map_err(|fault| policy.refused_page(sources, key, &bytes, fault))
+                        });
+                    let Err(error) = taken else {
+                        continue;
+                    };
+                    match policy.skip(EptUnit::Page, key, None, error) {
+                        Ok(skipped) => {
+                            walk.leave_out(key);
+                            lock(&self.ledger).skip(skipped);
+                        }
+                        Err(error) => {
+                            forget_pages(sources, &policy, wanted, reads, &error)?;
+                            return Err(error);
+                        }
                     }
                 }
             }
@@ -544,6 +572,69 @@ impl Policy<'_> {
         })
     }
 
+    /// The bytes read for a unit, when they may be looked at as the unit: what
+    /// a server sent must begin as one, else it is an answer to something else,
+    /// which says nothing of the unit and ends the run (D163, D165). It is not
+    /// kept, so that the page is asked for again when it is read again; of the
+    /// pages asked for with it [`forget_pages`] takes care. A file
+    /// of this machine is what it holds: whatever is wrong with it, it is a
+    /// damaged unit.
+    fn received(
+        &self,
+        sources: &ByteSources,
+        unit: EptUnit,
+        key: EptKey,
+        bytes: Vec<u8>,
+    ) -> Result<Vec<u8>, Error> {
+        if !self.location.is_remote() {
+            return Ok(bytes);
+        }
+        let asked = match unit {
+            EptUnit::Tile => Asked::Las,
+            EptUnit::Page => Asked::EptPage,
+        };
+        match answer::foreign(asked, &bytes, Some(bytes.len() as u64)) {
+            None => Ok(bytes),
+            Some(reason) => Err(self.not_the_file(sources, unit, key, reason)?),
+        }
+    }
+
+    /// The error of a page whose bytes were refused with `fault`. One that a
+    /// server sent and that names no node at all is no damaged page (D171).
+    fn refused_page(
+        &self,
+        sources: &ByteSources,
+        key: EptKey,
+        bytes: &[u8],
+        fault: PageFault,
+    ) -> Error {
+        if self.location.is_remote()
+            && matches!(fault, PageFault::Invalid(_))
+            && let Some(reason) = answer::names_no_node(bytes)
+        {
+            return self
+                .not_the_file(sources, EptUnit::Page, key, reason)
+                .unwrap_or_else(|error| error);
+        }
+        self.page_fault(key, fault)
+    }
+
+    /// The error of what a server sent in place of a unit, which is not kept.
+    fn not_the_file(
+        &self,
+        sources: &ByteSources,
+        unit: EptUnit,
+        key: EptKey,
+        reason: String,
+    ) -> Result<Error, Error> {
+        let location = self.locate(unit, key)?;
+        sources.forget_metadata(&sources.open(&location)?);
+        Ok(Error::NotTheFile {
+            location: location.to_string(),
+            reason,
+        })
+    }
+
     fn page_fault(&self, key: EptKey, fault: PageFault) -> Error {
         let reason = match fault {
             PageFault::Invalid(reason) => reason,
@@ -596,6 +687,33 @@ impl Policy<'_> {
     }
 }
 
+/// Lets go of the pages `wanted` that were asked for together, when `error` of
+/// one ends the query: a server that sent something else for one may have sent
+/// it for the others, and what the I/O scheduler keeps would be given to a
+/// later query as if it came then. Nothing is waited for: once `reads` is
+/// dropped, those not yet sent are withdrawn, and what those in flight bring is
+/// not kept (IO-11).
+fn forget_pages(
+    sources: &ByteSources,
+    policy: &Policy<'_>,
+    wanted: &[EptKey],
+    reads: Reads<'_>,
+    error: &Error,
+) -> Result<(), Error> {
+    // Of a hierarchy that is too large no page is read again (D159).
+    if !policy.location.is_remote() || matches!(error, Error::EptTooLarge { .. }) {
+        return Ok(());
+    }
+    // Before what is kept is forgotten: a page that arrived in between would
+    // be kept after all. No test holds this order.
+    drop(reads);
+    for &key in wanted {
+        let page = policy.locate(EptUnit::Page, key)?;
+        sources.forget_metadata(&sources.open(&page)?);
+    }
+    Ok(())
+}
+
 /// Names the setting to raise in the error of a tile that is too long.
 fn advise(error: Error) -> Error {
     error.advising("the setting max_tile_bytes allows longer tiles")
@@ -603,8 +721,8 @@ fn advise(error: Error) -> Error {
 
 /// Whether a unit that failed so would fail again: it is not there, may not be
 /// read, or its bytes are not what they should be. Any other failure may pass,
-/// or is of the run (IO-17, D145, D149, D162), which another unit would meet
-/// too.
+/// or is of the run (IO-17, D145, D149, D162, D163, D165), which another unit
+/// would meet too.
 fn is_lasting(error: &Error) -> bool {
     let of_a_unit = matches!(
         error,
@@ -646,12 +764,13 @@ fn find_probe(
             }
             Step::Page(key) => {
                 let read = sources
-                    .open(&policy.locate(EptUnit::Page, key)?)
+                    .open_unit(&policy.locate(EptUnit::Page, key)?)
                     .and_then(|source| source.read_all_metadata(MAX_PAGE))
+                    .and_then(|bytes| policy.received(sources, EptUnit::Page, key, bytes))
                     .and_then(|bytes| {
                         search
                             .page(key, &bytes)
-                            .map_err(|fault| policy.page_fault(key, fault))
+                            .map_err(|fault| policy.refused_page(sources, key, &bytes, fault))
                     });
                 match read {
                     Ok(()) => pages += 1,
@@ -669,11 +788,13 @@ fn find_probe(
                 (tried, last) = (tried + 1, Some(node.key));
                 let location = policy.locate(EptUnit::Tile, node.key)?;
                 let opened = sources
-                    .open(&location)
+                    .open_unit(&location)
                     .and_then(|source| source.read_all(sources.settings().max_tile_bytes))
                     .map_err(advise)
                     .and_then(|bytes| {
                         let size = bytes.len() as u64;
+                        // At the location of the tile: what a server sent is
+                        // told from a damaged file there (D163).
                         let source = Arc::new(MemorySource::new(location.clone(), bytes));
                         Ok((guarded(&location, || LasFile::open(source))?, size))
                     });
@@ -815,6 +936,7 @@ mod tests {
                 failed(Failure::Access),
                 failed(Failure::Throttled),
                 failed(Failure::Timeout),
+                failed(Failure::Empty),
                 failed(Failure::Final),
                 local(std::io::ErrorKind::Other),
             ] {

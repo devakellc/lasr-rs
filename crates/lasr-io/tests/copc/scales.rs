@@ -125,6 +125,8 @@ fn nodes_are_read_into_the_scale_they_were_chosen_for() {
     let query = within(rectangle([500_016.0, 4_400_000.0, 500_020.0, 4_400_004.0]));
     let nodes = file.nodes(&query, &own).unwrap();
     let e = file.read(&nodes[0], &coarse).unwrap_err();
+    // Of the run: the node is no missing unit, and the region would lack points.
+    assert!(matches!(e, Error::CopcPlaces { .. }), "{e:?}");
     assert!(
         e.to_string()
             .contains("selected for points read into another scale"),
@@ -190,7 +192,7 @@ fn a_point_two_steps_from_its_node_is_seen() {
             file.warnings()
         );
         // Known now, and refused when it is asked.
-        let refused = |e: &Error| matches!(e, Error::CopcHierarchy { .. });
+        let refused = |e: &Error| matches!(e, Error::CopcPlaces { .. });
         let known = file.nodes(&east, &selected);
         assert_eq!(known.is_err_and(|e| refused(&e)), seen, "{what}");
         // Asked first, and found by the nodes of the query.
@@ -221,6 +223,10 @@ pub(super) fn two_nodes(stored: [i32; 2]) -> Vec<u8> {
     // The header of `small`, whose records end at 683, and the nodes: the
     // point raw, the count, and layers of nothing.
     let mut data = bytes(&made("small"))[..691].to_vec();
+    // It has neither a chunk table nor an extended record, which the reader does
+    // not need: the offset is that of a compressor that wrote no table.
+    data[683..].copy_from_slice(&683i64.to_le_bytes());
+    data[243..247].fill(0);
     let mut put = |at: usize, value: f64| data[at..at + 8].copy_from_slice(&value.to_le_bytes());
     put(131, 0.01);
     put(155, 1244.1);
