@@ -12,45 +12,64 @@ use super::region::Region;
 /// The most bytes read of the body of a refusal. S3's take one or two KB.
 pub const MAX_REFUSAL: usize = 64 << 10;
 
-/// The codes that a message may name: those of "Error responses", Amazon S3
-/// API Reference, that a GET of an object can meet, and `InvalidTokenId`,
-/// which MinIO and its fork send for `InvalidToken`. Any other is not kept.
-const CODES: [&str; 35] = [
-    "AccessDenied",
-    "AccountProblem",
-    "AllAccessDisabled",
-    "AuthorizationHeaderMalformed",
-    "ExpiredToken",
-    "InternalError",
-    "InvalidAccessKeyId",
-    "InvalidArgument",
-    "InvalidBucketName",
-    "InvalidObjectState",
-    "InvalidPayer",
-    "InvalidRange",
-    "InvalidRequest",
-    "InvalidSecurity",
-    "InvalidToken",
-    "InvalidTokenId",
-    "InvalidURI",
-    "KeyTooLongError",
-    "MethodNotAllowed",
-    "MissingSecurityHeader",
-    "NoSuchBucket",
-    "NoSuchKey",
-    "NoSuchVersion",
-    "NotImplemented",
-    "NotSignedUp",
-    "OperationAborted",
-    "PermanentRedirect",
-    "RequestTimeTooSkewed",
-    "RequestTimeout",
-    "ServiceUnavailable",
-    "SignatureDoesNotMatch",
-    "SlowDown",
-    "TemporaryRedirect",
-    "TokenRefreshRequired",
-    "UserSuspended",
+/// What a refusal is about, which decides whether a run that allows missing
+/// units may go on without what it asked for (IO-17, D145).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum About {
+    /// The object asked for: it is not there, or S3 does not give it. Another
+    /// may be read. So are the refusals that pass and are retried.
+    Object,
+    /// The access of the run: its credentials, their account, its clock, the
+    /// bucket or how requests are made. Another object of the bucket is
+    /// refused the same way.
+    Access,
+}
+
+/// The codes that a message may name, and what each is about: those of
+/// "Error", Amazon S3 API Reference, that a GET of an object can meet;
+/// `UserSuspended`, which other stores send; and `InvalidTokenId`, which MinIO
+/// and its fork send for `InvalidToken`. Any other is not kept.
+///
+/// `AccessDenied` is what S3 says of a key that is not there to a caller who
+/// may not list the bucket. `InvalidRequest` and `InvalidArgument` say several
+/// things, of the object (one encrypted with a key of its owner) as of the
+/// request: they are taken for the worse.
+pub(super) const CODES: [(&str, About); 35] = [
+    ("AccessDenied", About::Object),
+    ("AccountProblem", About::Access),
+    ("AllAccessDisabled", About::Access),
+    ("AuthorizationHeaderMalformed", About::Access),
+    ("ExpiredToken", About::Access),
+    ("InternalError", About::Object),
+    ("InvalidAccessKeyId", About::Access),
+    ("InvalidArgument", About::Access),
+    ("InvalidBucketName", About::Access),
+    ("InvalidObjectState", About::Object),
+    ("InvalidPayer", About::Access),
+    ("InvalidRange", About::Object),
+    ("InvalidRequest", About::Access),
+    ("InvalidSecurity", About::Access),
+    ("InvalidToken", About::Access),
+    ("InvalidTokenId", About::Access),
+    ("InvalidURI", About::Object),
+    ("KeyTooLongError", About::Object),
+    ("MethodNotAllowed", About::Access),
+    ("MissingSecurityHeader", About::Access),
+    ("NoSuchBucket", About::Access),
+    ("NoSuchKey", About::Object),
+    ("NoSuchVersion", About::Object),
+    ("NotImplemented", About::Access),
+    ("NotSignedUp", About::Access),
+    ("OperationAborted", About::Object),
+    ("PermanentRedirect", About::Access),
+    ("RequestTimeTooSkewed", About::Access),
+    ("RequestTimeout", About::Object),
+    ("ServiceUnavailable", About::Object),
+    ("SignatureDoesNotMatch", About::Access),
+    ("SlowDown", About::Object),
+    ("TemporaryRedirect", About::Access),
+    ("TokenRefreshRequired", About::Access),
+    ("UserSuspended", About::Access),
 ];
 
 /// What the body of a refusal says.
@@ -110,6 +129,22 @@ pub fn parse_refusal(bytes: &[u8]) -> Refusal {
 }
 
 impl Refusal {
+    /// What a refusal with this status is about: what its code says, else the
+    /// status. Without a code that is known (an answer without a body, a
+    /// proxy, another store), the object is taken for missing only for 403 and
+    /// for what says that it is not there, that the range is not, or that the
+    /// server is in trouble; any other status says that the requests of the
+    /// run are not taken.
+    #[cfg(feature = "remote")]
+    pub(super) fn about(&self, status: u16) -> About {
+        let known = CODES.iter().find(|(code, _)| self.code == Some(*code));
+        match (known, status) {
+            (Some((_, about)), _) => *about,
+            (None, 403 | 404 | 408 | 410 | 416 | 429 | 500 | 502 | 503 | 504) => About::Object,
+            (None, _) => About::Access,
+        }
+    }
+
     /// The text of a child of the root, the first of its name.
     fn read(&mut self, name: &[u8], text: &[u8]) {
         let Ok(text) = std::str::from_utf8(text) else {
@@ -118,7 +153,10 @@ impl Refusal {
         let text = text.trim();
         match name {
             b"Code" if self.code.is_none() => {
-                self.code = CODES.into_iter().find(|code| *code == text);
+                self.code = CODES
+                    .iter()
+                    .map(|(code, _)| *code)
+                    .find(|code| *code == text);
             }
             b"Region" if self.region.is_none() => self.region = Region::parse(text),
             b"ActualObjectSize" if self.size.is_none() => {
