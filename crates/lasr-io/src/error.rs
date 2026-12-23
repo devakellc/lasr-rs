@@ -7,12 +7,13 @@
 //! retries (IO-9) and the adaptive limit (IO-6) treat differently, and tells
 //! a missing object apart (IO-17).
 
+use std::any::Any;
 use std::fmt;
 use std::io;
 use std::ops::Range;
 use std::path::PathBuf;
 
-use crate::location::{Url, redact};
+use crate::location::{Location, Url, redact};
 
 /// An error of lasr-io. Each message names the location, the byte range and
 /// the cause, never a query string or a credential (IO-4).
@@ -298,6 +299,14 @@ pub enum Error {
         url: Box<Url>,
         /// The bytes asked for, or `None` for the whole object.
         range: Option<Range<u64>>,
+        /// The message of the panic, cut when it is long.
+        message: String,
+    },
+    /// A thread that read the header of a file for a catalog panicked, a defect
+    /// of lasr-rs. It says nothing of the file, which is never left out for it.
+    HeaderPanicked {
+        /// The file whose header was read, boxed to keep the error small.
+        location: Box<Location>,
         /// The message of the panic, cut when it is long.
         message: String,
     },
@@ -659,6 +668,11 @@ impl fmt::Display for Error {
                  panicked, which cancelled the run: {message}",
                 Bytes(range)
             ),
+            Self::HeaderPanicked { location, message } => write!(
+                f,
+                "the header of {location} was not read: internal error: its reader panicked: \
+                 {message}"
+            ),
             Self::Cancelled { url, range } => write!(
                 f,
                 "the read of {} of {url} was stopped: the run was cancelled",
@@ -669,6 +683,23 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+/// The most characters of a panic's message that an error repeats: each read
+/// that waits gets a copy.
+const MAX_PANIC_MESSAGE: usize = 300;
+
+/// The message of a panic, from its payload, cut at [`MAX_PANIC_MESSAGE`].
+pub(crate) fn panic_message(payload: &(dyn Any + Send)) -> String {
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("no message");
+    match message.char_indices().nth(MAX_PANIC_MESSAGE) {
+        Some((end, _)) => format!("{}…", &message[..end]),
+        None => message.to_string(),
+    }
+}
 
 #[cfg(test)]
 mod tests {

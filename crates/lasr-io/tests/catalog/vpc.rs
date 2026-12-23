@@ -173,11 +173,19 @@ fn counts_are_64_bit_numbers() {
         assert_eq!(c.sources()[0].point_count(), Some(expected));
     }
     // lasR reads -1 as 2^64 - 1.
-    for count in [json!(-1), json!(1.5), json!("10"), json!([10]), json!(true)] {
+    let beyond: Value = serde_json::from_str("18446744073709551616").unwrap();
+    for count in [
+        json!(-1),
+        json!(1.5),
+        json!("10"),
+        json!([10]),
+        json!(true),
+        beyond,
+    ] {
         let f = feature("a.laz", json!({"pc:count": count}));
         let message = malformed(collection(&[f]).to_string());
         assert!(
-            message.contains("'pc:count' is not a whole number"),
+            message.contains("'pc:count' is not a whole number from 0 to 2^64 - 1"),
             "{message}"
         );
     }

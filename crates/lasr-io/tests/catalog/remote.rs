@@ -719,6 +719,86 @@ pub(super) fn asked(server: &TestServer, before: usize) -> Vec<(String, bool)> {
     asked
 }
 
+/// Names with a `#` or a `?` of objects of S3 in a VPC (D153), relative and
+/// full: the first is part of the key, the second is refused, and what follows
+/// it, a signature perhaps, is not shown.
+#[test]
+fn a_hash_in_a_name_on_s3_and_a_question_mark() {
+    let server = TestServer::start();
+    let open = |href: &str| feature(href, json!({"pc:count": null}));
+    let vpc = [Location::parse("s3://bucket/v/a.vpc").unwrap()];
+    let build = |hrefs: &[&str]| {
+        let listed: Vec<Value> = hrefs.iter().map(|href| open(href)).collect();
+        server.put("/bucket/v/a.vpc", collection(&listed));
+        Catalog::build(&vpc, &s3_sources(&server))
+    };
+    for path in [
+        "/bucket/v/a%231.las",
+        "/other/b%232.las",
+        "/other/c%233.las",
+    ] {
+        server.put(path, bytes(KEYS));
+    }
+    let names = ["a#1.las", "s3://other/b#2.las", "/vsis3/other/c#3.las"];
+    let catalog = build(&names).unwrap();
+    let found: Vec<String> = (catalog.sources().iter())
+        .map(|s| s.location().to_string())
+        .collect();
+    let expected = ["bucket/v/a#1.las", "other/b#2.las", "other/c#3.las"];
+    assert_eq!(found, expected.map(|key| format!("s3://{key}")));
+
+    for (name, shown) in [
+        ("b.las?X-Amz-Signature=SECRET", "s3://bucket/v/b.las"),
+        ("../c#1.las?SECRET", "s3://bucket/c#1.las"),
+        ("s3://other/b.las?SECRET", "s3://other/b.las"),
+        ("S3://other/b.las?SECRET#1", "S3://other/b.las"),
+        ("/vsis3/other/b.las?SECRET", "/vsis3/other/b.las"),
+    ] {
+        let before = server.seen().len();
+        let error = build(&["a#1.las", name]).unwrap_err().to_string();
+        for part in [
+            "feature 2",
+            shown,
+            "a '?'",
+            "signature",
+            "https URL",
+            "rename",
+        ] {
+            assert!(error.contains(part), "{name}: {part}: {error}");
+        }
+        assert!(!error.contains("SECRET"), "{error}");
+        assert_eq!(server.seen().len() - before, 1, "the VPC alone");
+    }
+}
+
+/// One object listed as an object of S3 and by its URL, read at the same time:
+/// each answer is that of its own request, signed for the first and not for the
+/// second (IO-4), which a private bucket refuses.
+#[test]
+fn a_signed_answer_is_not_given_to_an_unsigned_read() {
+    for url_first in [true, false] {
+        let server = TestServer::start();
+        server.put("/other/x.las", bytes(KEYS));
+        // Both reads wait at once.
+        let late = || Fault::Delay(Duration::from_millis(200));
+        server.faults("/other/x.las", [late(), late()]);
+        let open = |href: &str| feature(href, json!({"pc:count": null}));
+        let mut listed = [open(&server.url("/other/x.las")), open("s3://other/x.las")];
+        if !url_first {
+            listed.reverse();
+        }
+        server.put("/bucket/v/a.vpc", collection(&listed));
+        let vpc = [Location::parse("s3://bucket/v/a.vpc").unwrap()];
+        let catalog = Catalog::build(&vpc, &s3_sources(&server)).unwrap();
+        assert_eq!(catalog.sources().len(), 2);
+        let expected = [
+            ("/other/x.las".into(), false),
+            ("/other/x.las".into(), true),
+        ];
+        assert_eq!(asked(&server, 1), expected);
+    }
+}
+
 /// A VPC read from S3 (D106): its relative names are objects beside it, it may
 /// name objects of other buckets, all asked with signed requests, and a URL in
 /// it is asked without.

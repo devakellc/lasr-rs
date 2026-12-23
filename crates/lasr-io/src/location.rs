@@ -12,6 +12,7 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::error::Error;
 
@@ -70,7 +71,7 @@ impl Location {
             return Err(broken(start));
         }
         if let Some(rest) = text.strip_prefix("/vsis3/") {
-            return s3(rest, text);
+            return s3(rest, text, false);
         }
         if let Some(prefix) = vsi_prefix(text) {
             return Err(Error::UnsupportedPrefix {
@@ -79,7 +80,7 @@ impl Location {
         }
         match url_scheme(text) {
             Some(scheme) if is_http(scheme) => Url::parse(text).map(Self::Http),
-            Some(scheme) if scheme.eq_ignore_ascii_case("s3") => s3(&text[5..], text),
+            Some(scheme) if scheme.eq_ignore_ascii_case("s3") => s3(&text[5..], text, false),
             Some(scheme) => Err(Error::UnsupportedScheme {
                 scheme: scheme.to_ascii_lowercase(),
             }),
@@ -113,10 +114,21 @@ impl Location {
     /// location. A URL keeps its query string when the reference, being
     /// neither a full URL nor `//host`, brings none, and never doubles it
     /// (IO-3). An empty reference is this location.
+    ///
+    /// A reference to an object of S3, a full location or one resolved from
+    /// one, is a name: a `#` is part of its key. A `?` is refused, since it may
+    /// start a signature pasted by mistake; what follows it is not shown
+    /// (D153).
     pub fn resolve(&self, reference: &str) -> Result<Self, Error> {
         let reference = reference.trim();
         if reference.is_empty() {
             return Ok(self.clone());
+        }
+        if let Some(rest) = reference.strip_prefix("/vsis3/") {
+            return s3(rest, reference, true);
+        }
+        if url_scheme(reference).is_some_and(|s| s.eq_ignore_ascii_case("s3")) {
+            return s3(&reference[5..], reference, true);
         }
         if url_scheme(reference).is_some()
             || broken_scheme(reference).is_some()
@@ -129,22 +141,27 @@ impl Location {
                 .resolve_reference(reference, Strictness::Given)
                 .map(Self::Http),
             Self::S3 { bucket, key } => {
-                if reference.contains(['?', '#']) {
-                    return Err(Error::InvalidLocation {
-                        location: format!("s3://{bucket}/..."),
-                        reason: "an S3 location takes no query string or fragment",
-                    });
-                }
-                let path = if reference.starts_with('/') {
-                    remove_dot_segments(reference)
+                let (name, question) = match reference.split_once('?') {
+                    Some((before, _)) => (before, true),
+                    None => (reference, false),
+                };
+                let path = if name.starts_with('/') {
+                    remove_dot_segments(name)
                 } else {
                     let directory = key.rfind('/').map_or("", |at| &key[..=at]);
-                    remove_dot_segments(&format!("/{directory}{reference}"))
+                    remove_dot_segments(&format!("/{directory}{name}"))
                 };
-                Ok(Self::S3 {
+                let resolved = Self::S3 {
                     bucket: bucket.clone(),
                     key: path.trim_start_matches('/').to_string(),
-                })
+                };
+                if question {
+                    return Err(Error::InvalidLocation {
+                        location: resolved.to_string(),
+                        reason: QUESTION_MARK,
+                    });
+                }
+                Ok(resolved)
             }
             Self::Local(path) => {
                 if Path::new(reference).has_root() {
@@ -189,8 +206,10 @@ pub struct Url {
     port: Option<u16>,
     /// The path, empty or starting with `/`.
     path: String,
-    /// The query string, without the `?`.
-    query: Option<String>,
+    /// The query string, without the `?`. The files of a VPC or of a dataset
+    /// share that of its URL: a signature can take 1,500 bytes, and a VPC list
+    /// 700,000 files.
+    query: Option<Arc<str>>,
 }
 
 impl Url {
@@ -237,7 +256,7 @@ impl Url {
         };
         let rest = rest.split_once('#').map_or(rest, |(before, _)| before);
         let (rest, query) = match rest.split_once('?') {
-            Some((before, query)) => (before, Some(query.to_string())),
+            Some((before, query)) => (before, Some(query.into())),
             None => (rest, None),
         };
         let (authority, path) = rest.find('/').map_or((rest, ""), |at| rest.split_at(at));
@@ -331,7 +350,7 @@ impl Url {
             });
         }
         let (path, query) = match reference.split_once('?') {
-            Some((path, query)) => (path, Some(query.to_string())),
+            Some((path, query)) => (path, Some(query.into())),
             None => (reference, None),
         };
         let (path, query) = if path.is_empty() {
@@ -556,19 +575,31 @@ fn vsi_prefix(text: &str) -> Option<&str> {
     }
 }
 
+/// Why the name of an object of S3 in another file is refused (D153).
+const QUESTION_MARK: &str = "the name holds a '?', which may start the signature of a URL pasted \
+                             by mistake, so that what follows is not shown: list a signed URL as \
+                             an https URL, or rename an object whose name holds a '?'";
+
 /// An S3 location from `bucket/key`, the rest of `s3://` or `/vsis3/`
 /// (IO-2). The bucket follows S3's rules for names, which leave no room for
 /// user information; a `?` or a `#` is refused, since an S3 location takes
 /// no query string and a signed URL is an `https` URL. A key that holds
-/// either cannot be named.
-fn s3(rest: &str, text: &str) -> Result<Location, Error> {
+/// either cannot be named, but for a `#` in one that another file lists
+/// (`listed`, D153).
+fn s3(rest: &str, text: &str, listed: bool) -> Result<Location, Error> {
     let prefix = &text[..text.len() - rest.len()];
     // Nothing of the rest is shown while it may hold anything.
     let hidden = |reason| Error::InvalidLocation {
         location: format!("{prefix}..."),
         reason,
     };
-    if rest.contains(['?', '#']) {
+    if listed && rest.contains('?') {
+        return Err(Error::InvalidLocation {
+            location: redact(text),
+            reason: QUESTION_MARK,
+        });
+    }
+    if !listed && rest.contains('#') || rest.contains('?') {
         return Err(Error::InvalidLocation {
             location: redact(text),
             reason: "an S3 location takes no query string or fragment: a signed URL is an \

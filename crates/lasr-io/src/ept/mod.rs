@@ -194,7 +194,7 @@ impl EptDataset {
             };
         };
         if info.point_count() == Some(0) {
-            // A tile with points was opened: the count is wrong (OQ-99).
+            // A tile with points was opened: the count is wrong (D151).
             ledger.warn(Warning {
                 location: location.clone(),
                 kind: WarningKind::EptFieldIgnored { field: "points" },

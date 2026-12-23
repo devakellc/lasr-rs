@@ -384,6 +384,53 @@ fn when_a_catalog_reads_headers() {
     case.assert_ended(MESSAGE);
 }
 
+/// A panic of a thread that reads headers (EN-43): the catalog ends with an
+/// error that says so, no file after those on their way is asked for, and the
+/// run is not cancelled. So on the calling thread, which reads local files.
+#[test]
+fn of_a_reader_of_headers() {
+    let las = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/data/synthetic/formats/las1.2_pdrf1.las");
+    let las = std::fs::read(las).unwrap();
+    let settings = SchedulerSettings {
+        initial_limit: 4,
+        ceiling: 4,
+        ..SchedulerSettings::default()
+    };
+    let rig = Rig::new(settings, Jitter::fixed([1.0]));
+    let location = |i: usize| {
+        let path = match i {
+            20 => "/panics.las".to_string(),
+            _ => format!("/{i}.las"),
+        };
+        rig.server.put(&path, las.clone());
+        // What the threads have taken when the file panics is on its way.
+        if i > 20 {
+            rig.server
+                .faults(&path, [Fault::Delay(Duration::from_millis(20))]);
+        }
+        Location::parse(&rig.server.url(&path)).unwrap()
+    };
+    let inputs: Vec<Location> = (0..500).map(location).collect();
+    let sources = ByteSources::with_scheduler(Arc::clone(&rig.scheduler));
+    let error = Catalog::build(&inputs, &sources).unwrap_err();
+    let expected = "panics.las was not read: internal error: its reader panicked: a panic of \
+                    the header reader";
+    assert!(error.to_string().ends_with(expected), "{error}");
+    assert!(!error.ended_run() && !error.is_not_found());
+    let asked = rig.server.seen().len();
+    assert!((20..100).contains(&asked), "{asked}");
+    Catalog::build(&inputs[..20], &sources).unwrap();
+
+    let dir = std::env::temp_dir().join(format!("lasr-panics-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let local = dir.join("panics.las");
+    std::fs::write(&local, &las).unwrap();
+    let error = Catalog::build(&[Location::Local(local)], &sources).unwrap_err();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(matches!(error, Error::HeaderPanicked { .. }), "{error}");
+}
+
 /// The thread that takes point data, `Scheduler::release`: the read it took
 /// is given, the next one of its batch ends with the error.
 #[test]

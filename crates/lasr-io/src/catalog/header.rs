@@ -10,6 +10,7 @@
 use std::fs::Metadata;
 use std::io;
 use std::ops::Range;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -23,7 +24,7 @@ use lasr_core::schema::Schema;
 
 use crate::copc::is_copc;
 use crate::ept::EptDataset;
-use crate::error::Error;
+use crate::error::{Error, panic_message};
 use crate::las::{LasFile, PointFormat};
 use crate::location::Location;
 use crate::source::{ByteSource, ByteSources, LocalFile, forget_metadata};
@@ -154,7 +155,7 @@ impl SourceHeader {
 
     /// What the catalog keeps of an EPT dataset (IO-38, IO-42): the bounds and
     /// the point count of its `ept.json`, a count of 0 being none, since a
-    /// tile with points was opened (OQ-99); the point format, the schema and
+    /// tile with points was opened (D151); the point format, the schema and
     /// the `records` of its probe tile. Its warnings stay with the dataset,
     /// which gives them.
     pub(super) fn of_ept(dataset: &EptDataset, records: bool) -> Result<Self, Error> {
@@ -232,7 +233,8 @@ fn headers_of(file: &LasFile) -> Result<Vec<RecordHeader>, Error> {
 /// is waited for. The reads of those on their way end by themselves, or with
 /// the run when it is cancelled (EN-43), and what they bring is dropped. When
 /// the run is cancelled, [`Error::Cancelled`] at once, unless a file before
-/// the first that was cancelled had failed.
+/// the first that was cancelled had failed. A reader that panics is a file
+/// that fails, with [`Error::HeaderPanicked`].
 pub(super) fn read_all(
     sources: &ByteSources,
     locations: &[&Location],
@@ -310,8 +312,8 @@ pub(super) fn read_all(
                 break;
             }
             // Every file up to the first known to have failed was taken by a
-            // thread, which sends what it read unless it panicked (EN-43).
-            let (read, header) = receiver.recv().expect("a thread reading headers panicked");
+            // thread, which sends what it read, or that it panicked.
+            let (read, header) = receiver.recv().expect("each file taken is answered");
             let header = accepted(read, header);
             if header.is_err() {
                 turns.fail(read);
@@ -369,10 +371,23 @@ fn open(sources: &ByteSources, location: &Location) -> Result<Arc<dyn ByteSource
 }
 
 /// Reads the header of a file, keeps what the catalog needs, and lets go of
-/// the rest.
+/// the rest. A panic, a defect of lasr-rs, is an error as that of any file:
+/// it ends the reading of the others, and its caller goes on (EN-43).
 fn read(source: &Arc<dyn ByteSource>, records: bool) -> Result<SourceHeader, Error> {
-    let file = LasFile::open(Arc::new(AsMetadata(Arc::clone(source))))?;
-    SourceHeader::of(&file, records)
+    let read = || {
+        #[cfg(test)]
+        if source.location().to_string().ends_with("/panics.las") {
+            panic!("a panic of the header reader");
+        }
+        let file = LasFile::open(Arc::new(AsMetadata(Arc::clone(source))))?;
+        SourceHeader::of(&file, records)
+    };
+    panic::catch_unwind(AssertUnwindSafe(read)).unwrap_or_else(|payload| {
+        Err(Error::HeaderPanicked {
+            location: Box::new(source.location().clone()),
+            message: panic_message(payload.as_ref()),
+        })
+    })
 }
 
 /// A source whose every read is one of metadata (IO-13): the catalog reads no

@@ -156,7 +156,7 @@ fn the_box_is_the_conforming_one_or_the_cube() {
 }
 
 /// A count that is not given is not known (D95), and one of 0 is none when a
-/// tile with points is there, with a warning (OQ-99).
+/// tile with points is there, with a warning (D151).
 #[test]
 fn a_dataset_that_does_not_count_its_points() {
     let ignored = WarningKind::EptFieldIgnored { field: "points" };
