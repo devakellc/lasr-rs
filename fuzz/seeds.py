@@ -75,6 +75,10 @@ does not find from those in a run of minutes, or at all.
   its cost is out of proportion if any of them takes a copy of the long name.
   `budget_*.aws` and `budget_*.json` cost the most for their size, as above.
 
+  `filter_*.txt` and `metric_*.txt` are the texts of filters and the names of
+  metrics, one a line; those named `refused` hold one that is no filter or no
+  metric. `budget_*.txt` cost the most for their size.
+
 Every LAS and LAZ file opens, and its points read, but for the two that are
 refused and the budgets of the COPC reader, whose hierarchies only are read,
 and every index is accepted. They are made from the headers and points
@@ -650,10 +654,77 @@ def s3_seeds() -> dict:
     }
 
 
+def name(i: int) -> str:
+    """The i-th name of letters that are no alias (appendix A of the
+    specification), the shortest first."""
+    letters = "BCDEFHJKLMOPQSTUVWXYZbfhjlmqv"
+    out = letters[i % len(letters)]
+    while i >= len(letters):
+        i = i // len(letters) - 1
+        out += letters[i % len(letters)]
+    return out
+
+
+def filter_seeds() -> dict:
+    """Filters and metrics, one a line (FX-1 to FX-12, FX-16)."""
+    conditions = [
+        "Z > 2.5", "Z >= 2.5", "z<2.5", "Z <= 2.5", "Intensity == 13",
+        "i != 13", "class %in% 1 2 3", "Classification %out% 1 2 3",
+        "Z %between% 1 4", "Z %between% 4 1", "Z %outside% 1 4",
+        "|ScanAngle| < 6", "|a| %between% 3 12", "Withheld == 1",
+        "t_x > 0", "t_x %in% -4.5 0.5 1.5", "foo < 1", "x > 500020",
+        "Z < Inf", "t_x != 0.5", "t_x %out% 0.5",
+        "r %in% " + " ".join(map(str, range(12)))]
+    flags = [
+        "-keep_first", "-keep_last", "-keep_single", "-keep_class 1 2",
+        "-drop_class 7", "-keep_return 1 2", "-drop_return 3", "-keep_z 0 4",
+        "-drop_z_below 1", "-drop_z_above 3.5", "-drop_withheld",
+        "-drop_overlap", "-keep_scan_angle -1.5 0.03", "-keep_intensity 3 8",
+        # At a value that points hold, in the cloud of the body.
+        "-keep_intensity_above 5", "-keep_point_source 1 2",
+        "-keep_point_source 1 -keep_point_source 2", "-drop_point_source 3",
+        "-keep_class 1 -keep_class 2", "-drop_z_below -inf -drop_z_above .5e1",
+        "-keep_class 1 -keep_first -keep_class 1", "-keep_every_nth 2",
+        "-depth 3", "head 5"]
+    metrics = ["max", "min", "p95", "above2.5", "mean", "z_median", "i_sd",
+               "c_mode", "|a|_cv", "gps_time_min", "point_source_id_mode",
+               "Z_sum", "r_count", "i_skew", "i_kurt", "t_x_p97.5", "foo_max",
+               "t_x_mode", "t_x_mean", "z_p0", "z_p100", "z_above-1e-3",
+               "|z|_min"]
+    refused = [
+        "Z > 5 & Z < 10", "Z %between% 1", "Z %in% 1  2", "Z = 5", "> 5",
+        "Z > nan", "-keep_random_fraction 0.1", "-keep_class 40",
+        "-keep_first 7", "-translate_z 5", "head 0", "head x > 5",
+        "head 5\nhead 6", "-depth 1 -depth 2", "Z < 7 & Z >= -1",
+        "0 < Z <= 5", "Z => 5", "-5 < Z <= 10"]
+    names = ["z_p99_junk", "z_above820_5", "z_p", "z_p101", "_max", "Z_MAX",
+             "", "z_max "]
+    made = {
+        "filter_both.txt": ["Z > -1.5", "-drop_class 7", "", "i != 3",
+                            " -keep_class 1 2 3 -keep_class 4 5", "head 3"],
+        # A list searched for each point.
+        "filter_list_64k.txt": ["Z %in% " + " ".join(
+            str(i / 100) for i in range(11000))],
+        # One more than a power of two, at which the lists grow.
+        "budget_filter_conditions.txt": ["B<1"] * 2049,
+        "budget_filter_attributes.txt": [name(i) + "<1" for i in range(513)],
+        "metric_names.txt": metrics,
+        "budget_metric_attributes.txt": [name(i) + "_sd" for i in range(1025)],
+    }
+    # One a seed: several hold together, and keep few points or none, whatever
+    # one of them does.
+    made |= {f"filter_condition_{i:02}.txt": [t]
+             for i, t in enumerate(conditions)}
+    made |= {f"filter_flag_{i:02}.txt": [t] for i, t in enumerate(flags)}
+    made |= {f"filter_refused_{i:02}.txt": [t] for i, t in enumerate(refused)}
+    made |= {f"metric_refused_{i:02}.txt": [t] for i, t in enumerate(names)}
+    return {n: "\n".join(t).encode() for n, t in made.items()}
+
+
 def main() -> int:
     if sys.argv[1:] not in ([], ["--check"]):
         sys.exit(__doc__)
-    made = seeds() | indexes() | s3_seeds()
+    made = seeds() | indexes() | s3_seeds() | filter_seeds()
     if not sys.argv[1:]:
         (SEEDS / "crs").mkdir(parents=True, exist_ok=True)
         for name, data in made.items():

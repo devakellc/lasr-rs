@@ -6,6 +6,7 @@
     "lasr": "c16f7aa913fdcdad23e0966850693570d5aaff7d"
   },
   "files": [
+    "alias.las",
     "crs_codes_geographic.las",
     "crs_codes_projected.las",
     "crs_codes_vertical.las",

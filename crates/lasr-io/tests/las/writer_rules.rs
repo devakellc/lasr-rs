@@ -1390,6 +1390,213 @@ fn an_attribute_never_takes_the_values_of_another() {
     }
 }
 
+/// The descriptors of a file: type, options, name and description.
+fn descriptors(file: &LasFile) -> Vec<(u8, u8, String, String)> {
+    let text = |b: &[u8]| {
+        let end = b.iter().position(|&b| b == 0).unwrap_or(b.len());
+        String::from_utf8_lossy(&b[..end]).into_owned()
+    };
+    let records = file.records().iter().filter(|r| r.is("LASF_Spec", 4));
+    records
+        .flat_map(|r| r.payload.bytes().unwrap().as_chunks::<192>().0)
+        .map(|d| (d[2], d[3], text(&d[4..36]), text(&d[160..192])))
+        .collect()
+}
+
+/// A source whose extra-bytes descriptors have these types and names, and
+/// descriptions `0`, `1` and so on, of two points whose extra bytes count up.
+fn named(made: &[(u8, &str)]) -> Input {
+    let sizes: Vec<u16> = made
+        .iter()
+        .map(|&(t, _)| [3, 1, 1, 2, 2, 4][t as usize])
+        .collect();
+    let mut all = Vec::new();
+    for (i, &(data_type, name)) in made.iter().enumerate() {
+        let mut d = [0u8; 192];
+        // Three bytes of type 0, which are opaque.
+        (d[2], d[3]) = (data_type, if data_type == 0 { 3 } else { 0 });
+        d[4..4 + name.len()].copy_from_slice(name.as_bytes());
+        d[160] = b'0' + i as u8;
+        all.extend(d);
+    }
+    let width = NonZeroU16::new(sizes.iter().sum()).unwrap();
+    let bare = Attribute::extra_bytes("extrabytes_0", width, None, "").unwrap();
+    let content = Content::new(schema([bare], &[]));
+    // The writer makes no record for bytes without descriptor: it is put
+    // into the file.
+    let mut cloud = PointCloud::new(content.schema.clone(), 2);
+    if let lasr_core::ValuesMut::Bytes { data, .. } = cloud.values_mut(3) {
+        data.iter_mut().zip(1..).for_each(|(b, i)| *b = i);
+    }
+    let bytes = write(&content.plan(&version(4)).unwrap(), &cloud);
+    let start = u32::from_le_bytes(bytes[96..100].try_into().unwrap()) as usize;
+    let mut data = bytes[..start].to_vec();
+    data.extend(0u16.to_le_bytes());
+    data.extend(b"LASF_Spec\0\0\0\0\0\0\0");
+    data.extend(4u16.to_le_bytes());
+    data.extend((all.len() as u16).to_le_bytes());
+    data.extend([0; 32]);
+    data.extend(all);
+    let end = data.len() as u32;
+    data[96..100].copy_from_slice(&end.to_le_bytes());
+    let records = u32::from_le_bytes(data[100..104].try_into().unwrap()) + 1;
+    data[100..104].copy_from_slice(&records.to_le_bytes());
+    data.extend(&bytes[start..]);
+    Input::of(open_bytes("named.las", data).unwrap(), &Selection::all())
+}
+
+/// The plain copy of a source gives every attribute its own name back,
+/// whatever a reader calls it (D120): one named as an alias, typed or
+/// opaque, two of one alias (D127), beside a canonical name and a generated
+/// one that are the file's own; and the copy reads as the source.
+#[test]
+fn a_copy_gives_attributes_their_own_names_back() {
+    /// Types and names in the file.
+    type Made<'a> = &'a [(u8, &'a str)];
+    let sources: [(Made<'_>, &[&str]); 7] = [
+        (&[(3, "z")], &["extrabytes_0"]),
+        (&[(3, "z"), (5, "z")], &["extrabytes_0", "extrabytes_2"]),
+        (
+            &[(1, "i"), (3, "intensity"), (3, "Intensity")],
+            &["extrabytes_0", "extrabytes_1", "extrabytes_3"],
+        ),
+        (
+            &[(3, "z"), (3, "extrabytes_0"), (3, "Z"), (3, "")],
+            &[
+                "extrabytes_0_",
+                "extrabytes_0",
+                "extrabytes_4",
+                "extrabytes_6",
+            ],
+        ),
+        // Opaque bytes of an alias, before and after a typed one.
+        (
+            &[(0, "z"), (3, "z"), (0, "z")],
+            &["extrabytes_0", "extrabytes_3", "extrabytes_5"],
+        ),
+        (
+            &[(3, "a_b"), (3, "a_b"), (3, "class")],
+            &["a_b", "extrabytes_2", "extrabytes_4"],
+        ),
+        // The second of a name is opaque and was named as an alias first.
+        (
+            &[(0, "nir"), (3, "v"), (3, "nir")],
+            &["extrabytes_0", "v", "extrabytes_5"],
+        ),
+    ];
+    for (made, read) in sources {
+        let input = named(made);
+        let names: Vec<&str> = input.cloud.schema().attributes()[10..]
+            .iter()
+            .map(|a| a.name())
+            .collect();
+        assert_eq!(names, read, "{made:?}");
+        for options in [LAS, LAZ] {
+            let (data, kinds) = input.write(&options);
+            assert_eq!(kinds, [], "{made:?}");
+            let again = open_bytes("copy.las", data).unwrap();
+            let written = descriptors(&again);
+            let expected: Vec<_> = (0..)
+                .zip(made)
+                .map(|(i, &(t, name))| (t, if t == 0 { 3 } else { 0 }, name.into(), format!("{i}")))
+                .collect();
+            assert_eq!(written, expected);
+            let cloud = read_all(&again);
+            assert_eq!(cloud.schema(), input.cloud.schema());
+            assert_eq!(cloud.columns(), input.cloud.columns());
+        }
+    }
+}
+
+/// A description that is not UTF-8 is written back as its bytes for the
+/// second attribute of an alias too, not only for the first of its name.
+#[test]
+fn the_second_of_an_alias_keeps_the_bytes_of_its_description() {
+    let (mut data, _) = named(&[(3, "z"), (3, "z")]).write(&LAS);
+    // The second descriptor of the record that follows the header.
+    let at = 375 + 54 + 192;
+    assert_eq!((data[at + 4], data[at + 160]), (b'z', b'1'));
+    data[at + 160..at + 163].copy_from_slice(b"\xE9t\xE9");
+    let input = Input::of(
+        open_bytes("latin.las", data.clone()).unwrap(),
+        &Selection::all(),
+    );
+    let (out, kinds) = input.write(&LAS);
+    assert_eq!(kinds, []);
+    assert_eq!(out[at..at + 192], data[at..at + 192]);
+}
+
+/// What stages make of attributes that have another name in their file.
+#[test]
+fn stages_and_attributes_that_have_another_name_in_their_file() {
+    let input = named(&[(3, "z"), (3, "v"), (3, "z")]);
+    let [first, v, second] = &input.cloud.schema().attributes()[10..] else {
+        panic!("three attributes")
+    };
+    assert_eq!(
+        (first.name(), second.name()),
+        ("extrabytes_0", "extrabytes_4")
+    );
+    let records = input.header.records.to_vec();
+    let content = |all: Vec<Attribute>| Content::new(schema(all, &[])).records(records.clone());
+    let names = |all: Vec<Attribute>| -> Vec<(String, String)> {
+        let (file, kinds) = content(all).write(&LAS);
+        assert_eq!(kinds, []);
+        descriptors(&file).into_iter().map(|d| (d.2, d.3)).collect()
+    };
+    let pair = |name: &str, description: &str| (name.to_owned(), description.to_owned());
+    // The first removed: the second keeps its name and its description, and
+    // is read with its values, unlike the second of another name.
+    assert_eq!(
+        names(vec![v.clone(), second.clone()]),
+        [pair("v", "1"), pair("z", "2")]
+    );
+    // `extrabytes_0` removed and another added under that name: it is not `z`.
+    let added = typed("extrabytes_0", StorageType::F32);
+    assert_eq!(
+        names(vec![v.clone(), second.clone(), added.clone()]),
+        [pair("v", "1"), pair("z", "2"), pair("extrabytes_0", "")]
+    );
+    let (file, _) = content(vec![second.clone(), added]).write(&LAS);
+    assert_eq!(extra_names(&file), ["extrabytes_0_", "extrabytes_0"]);
+    // In another order, and with a description that a stage changed.
+    let changed = Attribute::new("z", first.storage(), first.scaling(), "new");
+    let changed = changed.carried_as(first.name().to_owned());
+    assert_eq!(
+        names(vec![second.clone(), changed]),
+        [pair("z", "2"), pair("z", "new")]
+    );
+    // One that is `z` in the schema too is no attribute of the source: only
+    // the caller could tell it from the others. Alone it is written.
+    let own = typed("z", StorageType::U16);
+    assert_eq!(
+        names(vec![v.clone(), own.clone()]),
+        [pair("v", "1"), pair("z", "")]
+    );
+    for all in [[first.clone(), own.clone()], [own, first.clone()]] {
+        let e = content(all.to_vec()).refusal(&LAS);
+        assert!(e.contains("under the name 'z'"), "{e}");
+        assert!(
+            e.contains("'extrabytes_0'") && e.contains("give one another name"),
+            "{e}"
+        );
+    }
+    // A name of a file that is not that of an alias has one typed attribute.
+    let twice = |name: &str| typed("v", StorageType::U16).carried_as(name.to_owned());
+    let e = content(vec![twice("extrabytes_7"), twice("extrabytes_9")]).refusal(&LAS);
+    assert!(e.contains("under the name 'v'"), "{e}");
+    // The rules of names are for the one that is written.
+    let long = "a_name_that_fills_all_32_bytes__+";
+    let (_, kinds) = content(vec![typed(long, StorageType::U8).carried_as("w")]).write(&LAS);
+    let cut = WarningKind::AttributeNameCut {
+        name: long.into(),
+        written: long[..31].into(),
+    };
+    assert_eq!(kinds, [cut]);
+    let e = content(vec![typed("", StorageType::U8).carried_as("w")]).refusal(&LAS);
+    assert!(e.contains("empty or holds a NUL"), "{e}");
+}
+
 /// A name that a file cannot hold: empty, or with a NUL, which ends it.
 #[test]
 fn names_that_no_file_holds() {

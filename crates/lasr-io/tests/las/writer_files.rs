@@ -200,6 +200,9 @@ pub(super) fn long_wkt(length: usize) -> Vec<u8> {
 /// EPSG codes of its CRS, and its bytes.
 type WrittenFile = (String, PointCloud, [Option<u32>; 2], Vec<u8>);
 
+/// The file with an extra-bytes attribute named `z`.
+const ALIAS: &str = "alias.las";
+
 /// Every file.
 fn files() -> Vec<WrittenFile> {
     let mut out = Vec::new();
@@ -402,6 +405,19 @@ fn files() -> Vec<WrittenFile> {
         [None; 2],
         pieces(&made.plan(&LAZ), &made.cloud, &[100]),
     );
+    // An attribute that is named `z` in its file, as a reader gives it back
+    // (D120).
+    let points = pattern(6, 100);
+    let mut schema = points.schema().clone();
+    let scaling = Scaling::new(0.01, -5.0).unwrap();
+    let z = Attribute::new("z", StorageType::I32, scaling, "in metres");
+    schema.push(z.carried_as("extrabytes_0")).unwrap();
+    let mut columns = points.columns().to_vec();
+    columns.push((0..100).map(|i| i * 1000 - 7).collect::<Vec<i32>>().into());
+    let flags = points.flags().to_vec();
+    let made = Made::new(PointCloud::from_columns(schema, columns, flags).unwrap());
+    let data = pieces(&made.plan(&LAS), &made.cloud, &[100]);
+    add(ALIAS, &made.cloud, [None; 2], data);
     // The densest chunks there are: identical points (D43). And no point.
     for format in [0, 6] {
         let one = part(&pattern(format, 1), 0..1);
@@ -558,17 +574,37 @@ fn other_programs_read_what_the_writer_wrote() {
         // PDAL.
         let pdal = &read["pdal"];
         assert_eq!(pdal["count"], count, "{name}: {pdal}");
-        assert_eq!(numbers(&pdal["bounds"]), bounds, "{name}");
+        let mut expected = bounds.clone();
+        // PDAL takes an extra-bytes attribute `z` for its dimension Z.
+        if name == ALIAS {
+            let z = golden::attribute_floats(cloud, "extrabytes_0").unwrap();
+            let b = expected.as_mut().unwrap();
+            (b[2], b[5]) = (z[0], z[z.len() - 1]);
+        }
+        assert_eq!(numbers(&pdal["bounds"]), expected, "{name}");
         let legacy = !file.header().point_format().is_extended();
         // Class 12 of formats 0 to 5 is PDAL's flag `Overlap` (`fixtures`).
-        let skip = |n: &str| legacy && (n == "Classification" || n == "Overlap");
+        // PDAL shows the values of `z` as Z, here in steps of the scale of Z,
+        // and those of Z nowhere.
+        if name == ALIAS {
+            let z = golden::attribute_floats(cloud, "extrabytes_0").unwrap();
+            let steps: Vec<i64> = z.iter().map(|v| (v * 100.0).round() as i64).collect();
+            let shown = &pdal["attributes"]["Z"];
+            let differences = Digest::of_integers(&steps).differences(shown, "PDAL's Z");
+            assert_eq!(differences, [""; 0]);
+            assert_eq!(pdal["extra_dimensions"], serde_json::json!([]));
+        }
+        let skip = |n: &str| {
+            (legacy && (n == "Classification" || n == "Overlap")) || (name == ALIAS && n == "Z")
+        };
         let what = format!("{name}: pdal");
         compared[1] += digests.compare(&pdal["attributes"], skip, &what, &mut problems);
         // The extra bytes it shows by itself: every attribute with a type,
         // in LAS 1.4 only.
         let shown = pdal["extra_dimensions"].as_array().unwrap();
         for a in cloud.schema().attributes() {
-            let extra = !is_canonical(a.name()) && a.storage().is_numeric();
+            let extra =
+                !is_canonical(a.name()) && a.storage().is_numeric() && a.name_in_file() == a.name();
             let expected = extra && file.header().version().1 == 4;
             assert_eq!(
                 shown.contains(&a.name().into()),
