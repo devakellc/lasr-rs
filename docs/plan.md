@@ -134,8 +134,11 @@ GitHub Actions on `devakellc/lasr-rs`.
 - On every pull request and on pushes to `main`: format, lints, the
   documentation of the code (`cargo doc`, private items included, a warning
   such as a broken link being an error); tier 1 tests on Linux x86-64, macOS
-  arm64 and Windows x86-64; a compile check for Linux arm64 without the
-  `remote` feature; `cargo deny`. The build for Linux arm64 with `remote`,
+  arm64 and Windows x86-64, with and without the default features; a compile
+  check for Linux arm64 without the `remote` feature; `cargo deny`. The tests
+  run in several jobs side by side on Linux and Windows, where one job took up
+  to 16 minutes; `tools/ci/tests.py` cuts them for Windows, so that every test
+  program is in exactly one part. The build for Linux arm64 with `remote`,
   whose TLS crypto provider is native code, is checked at each release (P2b-4,
   QR-9).
 - On request, by the workflow `nightly.yml`: it has no schedule yet, so that

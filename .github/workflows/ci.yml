@@ -19,6 +19,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # Enough for the lines of a backtrace, and less to write, link and cache.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   lint:
@@ -38,8 +40,10 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
-          key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-${{ github.job }}-
+          key: ${{ runner.os }}-${{ github.job }}-${{ matrix.part }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ github.job }}-${{ matrix.part }}-
+            ${{ runner.os }}-${{ github.job }}-
       - run: rustup toolchain install
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
@@ -72,23 +76,50 @@ jobs:
       - run: python3 fuzz/seeds.py --check
       - run: python3 fuzz/targets.py check
 
+  # `cargo test --workspace`, with and without the default features, on each
+  # platform. The parts run side by side, since together they take a quarter of
+  # an hour on Windows; tools/ci/tests.py cuts its two halves in two again.
   test:
-    name: Test on ${{ matrix.name }}
+    name: Test on ${{ matrix.name }}, ${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: Linux x86-64, os: ubuntu-latest }
-          - { name: macOS arm64, os: macos-latest }
-          - { name: Windows x86-64, os: windows-latest }
+          - name: Linux x86-64
+            part: default
+            os: ubuntu-latest
+            run: cargo test --workspace
+          - name: Linux x86-64
+            part: no-default
+            os: ubuntu-latest
+            run: cargo test --workspace --no-default-features
+          - name: macOS arm64
+            part: all
+            os: macos-latest
+            run: cargo test --workspace && cargo test --workspace --no-default-features
+          - name: Windows x86-64
+            part: default-slow
+            os: windows-latest
+            run: python tools/ci/tests.py slow
+          - name: Windows x86-64
+            part: default-rest
+            os: windows-latest
+            run: python tools/ci/tests.py rest
+          - name: Windows x86-64
+            part: no-default-slow
+            os: windows-latest
+            run: python tools/ci/tests.py slow --no-default-features
+          - name: Windows x86-64
+            part: no-default-rest
+            os: windows-latest
+            run: python tools/ci/tests.py rest --no-default-features
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - *checkout
       - *cache
       - run: rustup toolchain install
-      - run: cargo test --workspace
-      - run: cargo test --workspace --no-default-features
+      - run: ${{ matrix.run }}
 
   linux-arm64:
     name: Check Linux arm64 without remote
