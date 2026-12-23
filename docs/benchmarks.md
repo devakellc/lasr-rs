@@ -2657,6 +2657,54 @@ cheap. The owner chose both on 2026-12-22 (D80, D81).
   P2b-4 says what a real host has to show, and two refinements of the reviewer
   that were only simulated.
 
+### The rule as built
+
+The product's rule beside rule E, measured on 2026-12-23 at commit b3475a3 as
+the tables of "Measured" were: the scheduler itself against the test server on
+the loopback interface, seconds, the median with the lowest and the highest
+when they differ, the runs in brackets when there were several. Six test
+processes ran at once on a machine shared with other work, whose load was 0.15
+to 34.9 at the start of a run on 30 processors; the delays and rates of the
+test server set the times of nearly all of these workloads. E ran once each,
+as test code. "–": not run. No read failed in a run that ended.
+
+| Workload | E | H-4w\* |
+|---|---|---|
+| 2000 of 375 B, headers 0.28 s | 548 | 12.3 [3] |
+| 600 tiles, headers 0.28 s | 9.3 | 9.1 [3] |
+| 600 tiles, headers 1.5 s | 39.3 | 24.5 [3] |
+| 4 KiB/s, 2000 of 375 B | 786 | 199 |
+| 2000 of 375 B, headers 1.5 s | – | 54.5 [3] |
+| 3000 headers of files, 64 KiB, headers 0.28 s | 20.6 | 20.6 [3] |
+| 3000 headers of files, 64 KiB, headers 1.5 s | – | 81.7 [3] |
+| 300 headers of files, 64 KiB, headers 1.5 s | 96.9 | 14.8 [3] |
+| 16 KiB/s, 40 tiles among 400 of 375 B | 507 | 561, 16 cut |
+| 200 tiles at the worst phase | 16.4 | 6.0 |
+| 20 bursts of 200 tiles every 10.35 s | 201 | 199 |
+| 30 bursts of 100 of 375 B every 1.35 s | 829 | 39.7 |
+| 2000 of 375 B, headers 3 s | – | 109 |
+| wave of 8 503s, 1200 of 10 KB | 6.2, 8 × 503 | 6.1, 8 × 503 [3] |
+| 503 above 20, 3000 of 10 KB | 4.9, 24 × 503 | 4.9 (4.8 to 4.9), 123 × 503 [3] |
+| 503 above 8, headers 0.28 s, 600 tiles | 77.6, 46 × 503 | 78.2 (77.4 to 78.2), 72 × 503 [3] |
+| 503 above 8, headers 0.28 s, 60 of 8 MiB | 106, 11 × 503 | 89.5 (89.5 to 89.6), 10 × 503 [3] |
+| 3 in 1000 answered 503, 8000 of 375 B | stopped at 900, 3,246 of 8,000 read, 1 cut, 8 × 503 | 38.6 (38.6 to 38.7), 18 × 503 [3] |
+| 1 in 100 answered 503, 3000 tiles | 162, 35 × 503 | 31.5 (31.4 to 31.8), 35 × 503 [3] |
+| 500 above 20, 1500 tiles | 57.9, 742 cut | 66.5 (66.5 to 67.0), 233 cut [3] |
+| 1 body at 5 KB/s among 2000 of 375 B | 551 | 128 |
+| 1 stalled first, then 2000 of 375 B | 582, 1 cut | 31.3, 1 cut |
+| 8 stalled first, then 2000 of 375 B | 594, 8 cut | 51.0, 8 cut |
+| 16 KiB/s steady, 40 tiles | 496 | 496 |
+| 16 KiB/s ±0.3 at random, worst seed, 40 tiles | 492 | 492 |
+| 32 KiB/s, headers 1.5 s, 100 tiles | 628 | 625 |
+| 10 MB/s, nothing for 1.5 s of every 10, 1500 tiles | 345 | 45.4 |
+
+The rule as built raises the limit on a proof only (OQ-100), which the rule
+compared above did not keep to after a halving. In the simulation that changes
+no named workload by more than 6 %, and 1,500 drawn ones as OQ-100 says. The
+rule is slower than E in two rows: small reads that share a slow link with
+tiles, where 16 attempts are cut and fetched again, and a server that answers
+500 above 20 requests at once, where E has three times as many attempts fail.
+
 ## P1-6: the read of a private bucket
 
 Read by hand, by the owner, with keys made for the test: the plan asks for one
