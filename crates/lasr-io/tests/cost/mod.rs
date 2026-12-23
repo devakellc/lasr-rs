@@ -13,8 +13,10 @@ const TIMES: usize = 16;
 const MOST: f64 = 4.0;
 
 /// Below this, one pair is enough to call it linear: a pass above [`MOST`]
-/// would need its short side held up for longer than it takes.
+/// would need its short side held up for longer than it takes. Any stop does
+/// that to a text of fewer bytes than [`SHORT`], which one pair never settles.
 const SURELY: f64 = 2.0;
+const SHORT: usize = 1 << 12;
 
 /// How often a pair is timed before a measurement between the two counts: what
 /// else the machine does may stop one side, but not every time.
@@ -61,7 +63,11 @@ fn beyond_linear(short: &str, long: &str, read: impl Fn(&str)) -> Option<f64> {
         (of_short, of_long) = (of_short.min(pair.0), of_long.min(pair.1));
         pairs.push(pair.1 / pair.0);
         let (count, passed) = (pairs.len(), started.elapsed());
-        let most = if count < FEW { SURELY } else { MOST };
+        let most = match count {
+            FEW.. => MOST,
+            _ if long.len() < SHORT => 0.0,
+            _ => SURELY,
+        };
         if of_long / of_short < most && passed >= SETTLED {
             return None;
         }
@@ -105,6 +111,28 @@ fn a_quadratic_pass_is_told() {
     let scan = |text: &str| assert!(text.bytes().all(|b| std::hint::black_box(b) == b'a'));
     assert_eq!(beyond_linear(&short, &long, scan), None);
     let quadratic = |text: &str| (0..text.len()).for_each(|end| scan(&text[..end]));
+    let beyond = beyond_linear(&short, &long, quadratic);
+    assert!(beyond.is_some_and(|times| times > 8.0), "{beyond:?}");
+}
+
+/// A machine that stops the program once, for as long as the shortest texts are
+/// timed and in the first of them, hides no quadratic pass.
+#[test]
+fn one_stop_hides_no_quadratic_pass() {
+    let [short, long] = [1 << 5, TIMES << 5].map(|n| "a".repeat(n));
+    let stopped = std::cell::Cell::new(false);
+    let quadratic = |text: &str| {
+        if !stopped.replace(true) {
+            std::thread::sleep(SETTLED);
+        }
+        for end in 0..text.len() {
+            assert!(
+                text.as_bytes()[..end]
+                    .iter()
+                    .all(|b| std::hint::black_box(*b) == b'a')
+            );
+        }
+    };
     let beyond = beyond_linear(&short, &long, quadratic);
     assert!(beyond.is_some_and(|times| times > 8.0), "{beyond:?}");
 }
