@@ -196,6 +196,9 @@ a default that a later step must confirm with evidence; the step is named.
 | D149 | A failure of the network during a run with `--allow-missing` | A failure of the network or an overloaded server that lasts after all retries (IO-9) ends the run with its cause, for every remote source: "missing" is only data that is absent or that may not be read (IO-17). The owner was told that such a piece was listed as missing and the run went on without it, although the data probably exists, so that results could lack it; and that a run over one bad server now stops. The other option was to keep listing it. Built in P1-6d. Answers OQ-103 with option (b) | User, 2026-12-23 |
 | D150 | `lasr info` over several sources when S3 refuses one of them | The others are reported and the refused one is named, with the exit status of D104, as for a file that cannot be read. The owner was told that the alternative is to stop at the first error of access. Built with the second half of P1-11. Answers OQ-104 with option (a) | User, 2026-12-23 |
 | D154 | A signed HTTPS link whose signature expires during a run | The run ends, also with `--allow-missing`: on 400 and 401 always, on 403 only when the URL has a query string, where the signature is (IO-17). A 403 for a link without one still leaves the unit out. The owner was told that until then all three left pages and tiles missing, so that large parts of the data could be left out when a link expires, and that signed links often last about an hour. Follows D145 and D149. Answers OQ-105 | User, 2026-12-23 |
+| D158 | A 403 after a redirect, when only one end has a query string | A query string at either end counts: in the link given or in any URL that a redirect led to, it makes a 403 end the run, also with `--allow-missing` (D154, IO-17). The owner was told that no data is then left out silently, but that a run on an archive that redirects plain links to signed ones stops at the first file it may not read. Answers OQ-115 with option (a) | User, 2026-12-23 |
+| D162 | A local file that cannot be read for a reason that may pass | The run ends, also with `--allow-missing`: only files that do not exist, may not be opened, or are not regular files are left out, and any other read error ends the run (IO-17). The owner was told that with no file descriptor left a local EPT dataset gave 31 points and listed 6 tiles as missing, without an error. Extends D149 to local files. Answers OQ-116 | User, 2026-12-23 |
+| D163 | A remote tile that is no LAS or LAZ file at all | The run ends, also with `--allow-missing`: such a tile is, for example, a sign-in page that a server sends with 200 once a session has expired. A tile that begins as LAS (`LASF`) and is damaged is still left out (IO-17). The owner was told that until then it counts as damaged and is left out. To be built in P1-8c. Answers OQ-117 | User, 2026-12-23 |
 
 ## 2. Terms
 
@@ -849,8 +852,10 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   known one too: more bytes are the same error, and fewer a connection that
   ended early, which IO-9 retries (IO-15). So once the length of an object is
   known, no read comes back short in silence. An answer whose end only the end
-  of the connection marks gives no length (IO-15). Local files, HTTP objects and
-  S3 objects are byte sources. Readers never assume a file system.
+  of the connection marks gives no length (IO-15). The length of a local file is
+  the one it has when it is opened; one that shrinks after that and ends before
+  a range does is a final error too. Local files, HTTP objects and S3 objects
+  are byte sources. Readers never assume a file system.
 - **IO-2.** Accepted locations: a local path; `http://` and `https://` URLs;
   `s3://bucket/key`. For compatibility with lasR pipelines, the prefixes
   `/vsicurl/` and `/vsis3/` are accepted and mapped to the two forms above.
@@ -898,7 +903,8 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   `@`, it is printed. What stands for the port of a URL and is not a number is not
   printed.
 - **IO-5.** Local files are read with positional reads from the calling
-  thread. They do not go through the I/O scheduler.
+  thread. They do not go through the I/O scheduler. What is no regular file is
+  refused before it is opened: a named pipe would never answer.
 
 ### 5.2 I/O scheduler
 
@@ -1102,23 +1108,24 @@ of tiles, 487 of the 1,592 tiles having more than one request
   an attempt after a transient failure (IO-9); it is counted when its request
   is handed to a thread, a moment before the attempt, and taken off again when
   the run is cancelled before a thread takes it. A throttling answer is a 429
-  or a 503. A read unit fetched again is counted when the cache of read units
-  of IO-12, which alone knows that it dropped it, asks for it again and says
-  so. Time waiting is the time requests spend in the scheduler without being
-  in flight: queued for a place under the limit of IO-6, held back by the
-  bytes readers have not taken (IO-14), or waiting out a back-off, summed over
-  requests; a wait ends when the attempt it precedes starts or when the
-  request is dropped or cancelled, and the counts also hold the waits going on
-  when they are read. It is not the time of an attempt, which IO-8 bounds. A
-  host is `host:port`; the counters are kept for the host of the URL a read
-  names, even when a redirect leads to another, and connections for the host
-  they reach. A connection opened is one established and ready for requests:
-  TCP, then TLS and a proxy's tunnel when there are. One whose handshake or
-  tunnel fails is not counted, and one through a proxy counts once, for the
-  host it reaches. Connections cannot be counted apart for metadata and point
-  data: one connection serves both. Connections opened are counted through the
-  `unversioned` transport API of `ureq`, which its semver promise does not
-  cover; QR-12 therefore pins `ureq` to one minor version.
+  or a 503, but not a 503 with which S3 gives `OperationAborted` or
+  `RequestTimeout`: it says nothing of the load. A read unit fetched again is
+  counted when the cache of read units of IO-12, which alone knows that it
+  dropped it, asks for it again and says so. Time waiting is the time requests
+  spend in the scheduler without being in flight: queued for a place under the
+  limit of IO-6, held back by the bytes readers have not taken (IO-14), or
+  waiting out a back-off, summed over requests; a wait ends when the attempt it
+  precedes starts or when the request is dropped or cancelled, and the counts
+  also hold the waits going on when they are read. It is not the time of an
+  attempt, which IO-8 bounds. A host is `host:port`; the counters are kept for
+  the host of the URL a read names, even when a redirect leads to another, and
+  connections for the host they reach. A connection opened is one established
+  and ready for requests: TCP, then TLS and a proxy's tunnel when there are. One
+  whose handshake or tunnel fails is not counted, and one through a proxy counts
+  once, for the host it reaches. Connections cannot be counted apart for
+  metadata and point data: one connection serves both. Connections opened are
+  counted through the `unversioned` transport API of `ureq`, which its semver
+  promise does not cover; QR-12 therefore pins `ureq` to one minor version.
 - **IO-14.** The scheduler fetches the read units of the next chunks ahead of
   time. The bytes waiting to be decoded are limited (default 512 MiB); when the
   limit is reached no request is issued until decoding catches up. P1-5 builds
@@ -1159,7 +1166,8 @@ of tiles, 487 of the 1,592 tiles having more than one request
   answer to a ranged request is 206 with a `Content-Range` that starts where
   the range does and, when it gives the length of the object, ends where the
   range or the object ends; 416 with `bytes */length` for a range that starts
-  at or after the end gives no bytes. The body of a 206 is read up to the
+  at or after the end gives no bytes, and any other 416 is a final error. The
+  body of a 206 is read up to the
   length of its `Content-Range` and one byte more, never to the end of its
   framing: a longer body, a `Content-Length` that contradicts the range, or
   chunks that end before the range does are a final error; a connection that
@@ -1202,7 +1210,8 @@ of tiles, 487 of the 1,592 tiles having more than one request
   `InvalidRange`, without `Content-Range`: it gives no bytes, and the length
   when the body holds it. When the body does not, it is taken only while no
   length is known, or for a range that starts at or after the length; for any
-  other it is the final error of IO-1.
+  other it is the final error of IO-1. A size that the range starts within is a
+  final error as well.
 
   The body of a range is as long as the range at most. How long a whole
   object is may not be known before it is read, and a server may send without
@@ -1256,32 +1265,35 @@ of tiles, 487 of the 1,592 tiles having more than one request
   first remote location is opened, so a run over local files never reads
   them; a bundle that cannot be read, holds no certificate, or holds one
   without the structure of an X.509 certificate is an error that names it.
-- **IO-17.** A read unit that a hierarchy lists and that cannot be read (not
-  fetched, not found locally, or not decoded) fails the run. With
-  `--allow-missing` it is skipped with a warning, and the run report lists it
-  (EN-49): a missing tile with the point count its hierarchy gave; a missing
-  hierarchy page other than the root with its key and a null point count, since
-  its parent holds only −1 for it. A missing root page is always an error. lasR
-  always warns and continues (section 12, V14; D15).
+- **IO-17.** A read unit that a hierarchy lists and that cannot be read fails
+  the run. With `--allow-missing` one that is missing, in the sense below, is
+  skipped with a warning, and the run report lists it (EN-49): a missing tile
+  with the point count its hierarchy gave; a missing hierarchy page other than
+  the root with its key and a null point count, since its parent holds only −1
+  for it. A missing root page is always an error. lasR always warns and
+  continues (section 12, V14; D15).
   Missing is only data that is absent or that may not be read, or that is there
   and damaged. An error that leaves open whether the data is there ends the run
-  with its cause, with `--allow-missing` as without, for every remote source:
-  the result would otherwise lack data that exists (D145, D149, D154).
+  with its cause, with `--allow-missing` as without, for remote sources and
+  local files: the result would otherwise lack data that exists (D145, D149,
+  D154, D162).
   `Error::concerns_run` says it for every error, and each reader that skips
   units asks it; so does the engine with `--keep-going` (EN-44).
 
   | What the read met | It ends |
   | --- | --- |
   | 404 or 410 | the unit |
-  | 403 for a URL without a query string: a server says that the unit may not be read, and S3 says it too of a missing key when the caller may not list the bucket | the unit |
-  | 403 for a URL with a query string, the link given or one that a redirect led to (OQ-115): its signature may have expired (D154) | the run |
-  | 416 to a range that the hierarchy names, when the server does not show that it is past the end (IO-15) | the unit |
+  | 403 for a URL without a query string, or with an empty one, a `?` with nothing after it: a server says that the unit may not be read, and S3 says it too of a missing key when the caller may not list the bucket | the unit |
+  | 403 for a URL with a query string, the link given or one that a redirect led to (D158): its signature may have expired (D154) | the run |
+  | 416, unless it shows that the range starts at or after the end, which gives no bytes (IO-15): nothing is asked for past the length that is known, so that the object changed (IO-1) or the server is wrong and the data is there; when no length is known, nothing tells whether it is | the run |
   | An object longer than its reader takes (IO-15, D109) | the unit |
   | A tile, page or node that arrives and is damaged or cut in the store itself: it does not decode, or holds other points than its hierarchy counts | the unit; what a damaged COPC hierarchy means is D84 |
-  | A local file that is not there, may not be opened or cannot be read | the unit |
+  | A remote tile that does not begin as a LAS file (`LASF`), such as a sign-in page sent with 200 (D163; until P1-8c builds it, the unit) | the run |
+  | A local file that is not there, may not be opened, is no regular file, or has a name that the system does not take (D162) | the unit |
+  | Any other error of a local file: no descriptor or memory left, a disk that fails, a time-out, a network mount or drive that went away, a file in use on Windows, a file that shrinks while it is read, any error met once it is open (D162) | the run |
   | After the retries of IO-9: a timeout, a lost connection, a name that does not resolve, a host that cannot be reached, 408, 429, 500, 502, 503, 504 | the run |
   | TLS and certificates, a proxy that refuses, 407 | the run |
-  | A body that is cut or does not match its length, an answer that breaks HTTP or IO-15, a server that ignores `Range` | the run |
+  | A body that is cut or does not match its length, as `Content-Length`, chunks, `Content-Range` or the length known show it, an answer that breaks HTTP or IO-15, a server that ignores `Range` | the run |
   | An object whose length changed while it was read (IO-1) | the run |
   | 401: the credentials that the server asks for are not there or are wrong, which is of every request | the run |
   | 400, which some servers answer to a signature that has expired (D154), and any other status, a redirect that leads nowhere | the run |
@@ -1295,7 +1307,8 @@ of tiles, 487 of the 1,592 tiles having more than one request
 
   | About | Codes | It ends |
   | --- | --- | --- |
-  | The object | `AccessDenied`, `InvalidObjectState` (archived), `InvalidRange`, `InvalidURI`, `KeyTooLongError`, `NoSuchKey`, `NoSuchVersion` | the unit |
+  | The object | `AccessDenied`, `InvalidObjectState` (archived), `InvalidURI`, `KeyTooLongError`, `NoSuchKey`, `NoSuchVersion` | the unit |
+  | The range | `InvalidRange`, when IO-15 does not take it for the end of the object | the run |
   | The server at that moment | `InternalError`, `OperationAborted`, `RequestTimeout`, `ServiceUnavailable`, `SlowDown`, after the retries of IO-9 | the run |
   | The credentials | `ExpiredToken`, `InvalidAccessKeyId`, `InvalidSecurity`, `InvalidToken`, `InvalidTokenId`, `MissingSecurityHeader`, `SignatureDoesNotMatch`, `TokenRefreshRequired` | the run |
   | Their account | `AccountProblem`, `AllAccessDisabled`, `InvalidPayer`, `NotSignedUp`, `UserSuspended` | the run |
@@ -1323,6 +1336,20 @@ of tiles, 487 of the 1,592 tiles having more than one request
   itself, and the object may be there. An error for a URL with a query string
   says for 400, 401 and 403 that its signature may have expired, and shows
   nothing of it (IO-4).
+
+  Two cuts cannot be seen, since HTTP does not tell them from an answer that is
+  complete: those of a body whose end only the end of the connection marks,
+  with neither `Content-Length` nor chunks. A whole object cut so, while its
+  length is not known, arrives as a shorter object and is judged by its content:
+  a tile that begins as LAS is then taken for one that is damaged in the store.
+  A refusal of S3 cut so is judged by what is left of it: a 403 of which nothing
+  is left, and a 404 whose code is lost, count as a missing unit, whatever the
+  code was. S3 itself frames both.
+
+  A local error is told by its kind and by whether the file was being opened or
+  read. A network mount that went away whole may leave an empty directory, or on
+  Windows a path that is not found: its files are then not there, and no error
+  tells them from files that never were.
 
   The scheduler gives each read of a batch its own bytes or its own error,
   after the retries, and goes on with the others; the reader decides, and
@@ -2015,7 +2042,7 @@ proxy; and URLs with their query string at the trace level of its logs
 
   With `--allow-missing` a page other than the root page that cannot be read is
   a missing unit of IO-17, and the nodes below its node are left out. When the
-  error is of the run and not of the page (IO-17, D145, D149), the query fails
+  error is of the run and not of the page (IO-17), the query fails
   with it and nothing of the hierarchy is kept, so that no later query is
   answered without the pages. What is missing is settled when the hierarchy is
   loaded, for the whole run: each page is asked for once, with its retries, and
@@ -2026,11 +2053,11 @@ proxy; and URLs with their query string at the trace level of its logs
   the header, so that a node which a page that was read leaves out cannot be
   told from those of the missing pages. The report gives the pages with their
   keys, and the number of points of the header that no page read lists, which is
-  theirs together. A node that cannot be fetched, or whose bytes do not decode
-  to the points it counts, is a missing unit too, reported with its key and
-  count. A fault of the hierarchy, a point outside its node among them, is not:
-  which points are missing cannot be told, so it is never skipped, whatever is
-  allowed.
+  theirs together. A node that is absent or may not be read, or whose bytes do
+  not decode to the points it counts, is a missing unit too, reported with its
+  key and count; one whose error is of the run (IO-17) ends it. A fault of
+  the hierarchy, a point outside its node among them, is not: which points are
+  missing cannot be told, so it is never skipped, whatever is allowed.
 
 ### 5.7 EPT, reading
 
@@ -2940,8 +2967,9 @@ pub trait StreamingStage: Stage {
   cancel or by a panic of the scheduler (IO-17, D130), is not that of a
   chunk: the run stops with it, as EN-43 says, since every later remote read
   would fail with it too. The same holds for every other error that IO-17 says
-  ends the run, such as a server that is overloaded after all retries (D145,
-  D149): `Error::concerns_run` is true for all of them.
+  ends the run, such as a server that is overloaded after all retries or a
+  machine without a file descriptor left (D145, D149, D162):
+  `Error::concerns_run` is true for all of them.
 - **EN-45.** An interrupt signal cancels the run the same way as an error.
 - **EN-46.** When a chunk has no point left after a stage, the remaining
   stages are skipped for that chunk, as in lasR; `summarise` with metrics
@@ -3359,7 +3387,7 @@ Options common to `run` and `plan`:
 | `--memory SIZE` | Memory budget, a number with an optional suffix `K`, `M`, `G` or `T`, powers of 1024: `16G` is 16 GiB |
 | `--io-concurrency N` | Ceiling of the requests in flight |
 | `--temp-dir DIR` | Directory for spill and scratch files instead of beside the outputs |
-| `--allow-missing` | Skip, with a warning, the read units that a hierarchy lists and that are absent, may not be read or are damaged. Whatever leaves open whether the data is there, such as a network that fails, ends the run (IO-17) |
+| `--allow-missing` | Skip, with a warning, the read units that a hierarchy lists and that are absent, may not be read or are damaged. Whatever leaves open whether the data is there, such as a network or a disk that fails, ends the run (IO-17) |
 | `--keep-going` | Continue after a failed chunk (EN-44) |
 | `--keep-partial` | Keep incomplete outputs after a failure (EN-39) |
 | `--report FILE` | Write the run report (EN-49) |
@@ -3993,7 +4021,10 @@ they stay cheap:
 | OQ-103 | What a failure that lasts after all retries (a timeout, a lost connection, 503) means with `--allow-missing`. IO-17 lists the unit as missing; D145 says that missing is only what is absent or refused. Options: (a) the unit is missing, as built; (b) the run ends with the cause. Answered on 2026-12-23 (D149): (b) | Answered |
 | OQ-104 | `lasr info` over several sources when S3 refuses the credentials or the bucket of one. Options: (a) the others are reported and that one is named, as D104 says of an unreadable file; (b) it stops, as a run does (D145). Answered on 2026-12-23 (D150): (a) | Answered |
 | OQ-105 | What the end of the signature of a plain HTTPS link (`https://…?X-Amz-Expires=…`) during a run means with `--allow-missing`. The server then refuses each page and tile that is left, which IO-17 took for units that may not be read. Options: (a) they are missing, as built; (b) the run ends with the cause, as for S3 credentials that expire (D145). Since a 403 is also what a server says of one object that may not be read, (b) needs a sign of a signature: the query string. Answered on 2026-12-23 (D154): (b), on 400 and 401 always and on 403 only with a query string | Answered |
-| OQ-115 | A 403 after a redirect, for a link of which only one end has a query string (D154). Many archives answer a plain link with a redirect to a signed one, made anew for each request, whose signature hardly expires during a run: a 403 there is more likely of the object. The other way round, a signed link may lead to a URL without a query string. D154 speaks of "the URL". Options: (a) a query string in the link given or in any URL that a redirect led to ends the run, as built: nothing is left out in silence, but with `--allow-missing` a run stops at a unit of such an archive that may not be read; (b) only that of the link given counts; (c) only that of the URL that answered counts. Recommendation: (a) | When a user of such an archive needs `--allow-missing` |
+| OQ-115 | A 403 after a redirect, for a link of which only one end has a query string (D154). Many archives answer a plain link with a redirect to a signed one, made anew for each request, whose signature hardly expires during a run: a 403 there is more likely of the object. The other way round, a signed link may lead to a URL without a query string. D154 speaks of "the URL". Options: (a) a query string in the link given or in any URL that a redirect led to ends the run, as built: nothing is left out in silence, but with `--allow-missing` a run stops at a unit of such an archive that may not be read; (b) only that of the link given counts; (c) only that of the URL that answered counts. Answered on 2026-12-23 (D158): (a) | Answered |
+| OQ-116 | A local file that cannot be read for a reason that may pass (no file descriptor left, a disk error, a network drive that went away) with `--allow-missing`. IO-17 took every local error for one of the file; the review of P1-6d used up the descriptors, and a local EPT dataset gave 31 points and listed 6 tiles as missing. Options: (a) the unit is missing, as built; (b) the run ends, as for remote data (D149), unless the file does not exist, may not be opened or is no regular file. Answered on 2026-12-23 (D162): (b) | Answered |
+| OQ-117 | A remote tile that arrives whole and is no LAS or LAZ file at all, such as a sign-in page sent with 200 once a session has expired, with `--allow-missing`. IO-17 takes it for a damaged tile. Options: (a) the tile is missing, as built; (b) the run ends, and only a tile that begins as LAS and is damaged is left out. Answered on 2026-12-23 (D163): (b) | Answered |
+| OQ-118 | A remote EPT hierarchy page that is no JSON at all, with `--allow-missing`: the sign-in page of OQ-117 may come in place of a page as well as of a tile, and the page then leaves out every node below it. D163 speaks of tiles. Options: (a) the page is missing, as built (IO-39, D91); (b) the run ends when the page does not begin as a JSON object, and only one that does and makes no sense is left out. Recommendation: (b), by the reason of D163 | Before P1-8c |
 
 ## 15. References
 
@@ -4577,12 +4608,23 @@ fetched after the retries was missing, whatever the reason. The changes:
 - IO-17 has one table of what ends the unit and what ends the run, for plain
   HTTP, S3 and local files; the codes of S3 follow it, those of a server in
   trouble now among those that end the run. EN-44 points at it.
-- 403 and 416 have a kind of failure of their own (`Failure::Refused`), so that
-  every kind of failure is wholly of the object or wholly of the run.
+- 403 has a kind of failure of its own (`Failure::Refused`), so that every kind
+  of failure is wholly of the object or wholly of the run.
+- The review found that a 416 to a range within the object left out pages that
+  were there. No range is asked for past the length that is known, so that such
+  an answer contradicts it: every 416 that does not show the end of the object
+  now ends the run, `InvalidRange` of S3 among them.
+- An error of a local file that may pass ends the run (D162, OQ-116): the review
+  used up the file descriptors, and tiles that were there were listed as
+  missing. What a local file is, is asked before it is opened, and a file that
+  shrinks while it is read is an error in place of fewer bytes.
+- A remote tile that is no LAS file at all is to end the run (D163, OQ-117),
+  which P1-8c builds. OQ-118 asks the same of a hierarchy page.
 - 401 ends the run, by the reason of D145: the server asks for credentials that
   are missing or wrong, which concerns every request.
 - A link whose signature expires ends the run (D154, OQ-105): a 403 is of the
-  run when the URL has a query string, that of a redirect included (OQ-115).
+  run when the URL has a query string that is not empty, that of a redirect
+  included (D158, OQ-115).
 - `OperationAborted` of S3 is retried, as AWS asks. IO-6 and IO-9 name the two
   codes of S3 that are retried with a status that is not.
 - The remote catalog needed no change: it stops at the first header that it
