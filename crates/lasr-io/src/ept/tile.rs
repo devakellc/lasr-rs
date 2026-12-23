@@ -21,7 +21,9 @@ use crate::source::ByteSources;
 use crate::warning::{Warning, WarningKind};
 
 /// The tiles of some nodes, as they arrive: not in the order of the nodes
-/// when the dataset is remote. A tile that is left out (IO-17) is not given.
+/// when the dataset is remote. A tile that is left out (IO-17) is not given,
+/// also when it was asked for before and arrived since: what is listed as
+/// missing is missing for whoever comes to it later.
 ///
 /// All the reads of a remote dataset are handed to the I/O scheduler at once.
 /// Beside the tiles taken, this holds those that arrived and wait. Once they
@@ -52,7 +54,7 @@ impl<'d> EptTiles<'d> {
             nodes
                 .iter()
                 .copied()
-                .filter(|n| n.key != probe && !ledger.is_skipped(n.key, EptUnit::Tile))
+                .filter(|n| n.key != probe && !ledger.is_skipped(n.key))
                 .collect()
         };
         let policy = dataset.policy();
@@ -79,7 +81,10 @@ impl<'d> Iterator for EptTiles<'d> {
     type Item = Result<FetchedTile<'d>, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if let Some(node) = self.held.take() {
+        let left_out = |key| lock(&self.dataset.ledger).is_skipped(key);
+        if let Some(node) = self.held.take()
+            && !left_out(node.key)
+        {
             return Some(Ok(FetchedTile {
                 dataset: self.dataset,
                 node,
@@ -92,6 +97,7 @@ impl<'d> Iterator for EptTiles<'d> {
                 continue;
             };
             match read {
+                Ok(_) if left_out(node.key) => {}
                 Ok(bytes) => {
                     return Some(Ok(FetchedTile {
                         dataset: self.dataset,
@@ -223,10 +229,12 @@ impl EptTile<'_> {
         self.select_scaled(selection, self.dataset.schema().coordinates())
     }
 
-    /// As [`select`](Self::select), with the coordinates read into the scales
-    /// and offsets `coordinates`, those of a chunk whose first source is
-    /// another (DM-14): from those of the tile, rounded once. The nodes are
-    /// then selected for them too ([`EptDataset::nodes_scaled`]).
+    /// As [`select`](Self::select), with the coordinates read straight from
+    /// the scales and offsets of the tile into `coordinates`, rounded once, for
+    /// a caller that tests its region on them so: the nodes are then selected
+    /// for them too ([`EptDataset::nodes_scaled`]). The engine does not use it
+    /// for a chunk of other scales: it reads with [`select`](Self::select) and
+    /// converts the points after the test of the region (D136, DM-14).
     pub fn select_scaled(&self, selection: &Selection, coordinates: [Scaling; 3]) -> Selected {
         let selected = self.file.select_scaled(selection, coordinates);
         if let Some(warning) = selected.warning() {
@@ -390,8 +398,9 @@ impl EptDataset {
     }
 
     /// Warns of what is odd in a tile, the first time it is opened: a tile
-    /// that several chunks need is opened for each.
-    fn examine(&self, node: EptNode, file: &LasFile) {
+    /// that several chunks need is opened for each. The probe tile is opened
+    /// with the dataset.
+    pub(super) fn examine(&self, node: EptNode, file: &LasFile) {
         let mut ledger = lock(&self.ledger);
         if !ledger.examine(node.key) {
             return;

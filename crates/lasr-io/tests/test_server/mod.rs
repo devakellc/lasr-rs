@@ -81,6 +81,8 @@ pub enum Fault {
     /// Answer with this status and this body, announced whole, of which this
     /// many bytes are sent; then close the connection.
     RefuseCut(u16, String, usize),
+    /// Send this text in place of an answer, then close the connection.
+    Raw(String),
     /// Wait this long, then answer plainly.
     Delay(Duration),
     /// Wait until this many requests with a `Hold` of the same count wait,
@@ -247,11 +249,42 @@ struct State {
     unsent: BTreeMap<usize, u64>,
     /// The bytes each of them may send now.
     allowance: HashMap<usize, u64>,
+    /// How the server treats every GET ([`TestServer::shape`]).
+    shape: Shape,
+    /// When the next request may be served, one after the other.
+    next_slot: Option<Instant>,
+    /// The second counted now, by its start, and the GETs that came in it.
+    second: Option<(Instant, usize)>,
+    /// The GETs that came so far.
+    asked: u64,
+    /// The GETs being answered.
+    answering: usize,
     /// Bytes of bodies sent, every answer together, counted before they
     /// are written.
     body_bytes: u64,
     /// What happened on each connection, in order.
     events: Vec<Event>,
+}
+
+/// How a server treats every GET, besides the faults of its script.
+#[derive(Clone, Debug, Default)]
+pub struct Shape {
+    /// How long the headers of each answer wait.
+    pub delay: Duration,
+    /// When not zero, the server answers one request after the other, in
+    /// the order they arrive, each taking this long before its delay.
+    pub each: Duration,
+    /// When given, a request that comes while this many are being answered
+    /// meets this fault after its delay.
+    pub at_most: Option<(usize, Fault)>,
+    /// When given, a request beyond this many in one second is answered 503
+    /// after its delay.
+    pub per_second: Option<usize>,
+    /// When given, this share of the requests, by chance, meets this fault
+    /// after its delay.
+    pub at_random: Option<(f64, Fault)>,
+    /// Another number gives other requests that chance.
+    pub luck: u64,
 }
 
 impl TestServer {
@@ -338,6 +371,11 @@ impl TestServer {
     /// own path is spent.
     pub fn faults_any(&self, faults: impl IntoIterator<Item = Fault>) {
         self.shared.lock().any_faults.extend(faults);
+    }
+
+    /// From now on, treats every GET as `shape` says.
+    pub fn shape(&self, shape: Shape) {
+        self.shared.lock().shape = shape;
     }
 
     /// Every request received so far, in order of arrival.
@@ -548,6 +586,55 @@ impl Shared {
             connection,
             what,
         });
+    }
+
+    /// A GET arrived: waits as the shape of the server says. Returns the
+    /// fault that the shape gives it, if any.
+    fn enter(&self) -> Option<Fault> {
+        let (wait, fault) = {
+            let mut state = self.lock();
+            state.answering += 1;
+            let shape = state.shape.clone();
+            let mut wait = shape.delay;
+            if !shape.each.is_zero() {
+                let now = Instant::now();
+                let slot = state.next_slot.map_or(now, |slot| slot.max(now));
+                state.next_slot = Some(slot + shape.each);
+                wait += slot + shape.each - now;
+            }
+            let now = Instant::now();
+            let second = match state.second {
+                Some((from, count)) if now - from < Duration::from_secs(1) => (from, count + 1),
+                _ => (now, 1),
+            };
+            state.second = Some(second);
+            state.asked += 1;
+            // SplitMix64 of the number of the request, as a share.
+            let asked = state.asked + (shape.luck << 32);
+            let mut z = asked.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            let drawn = ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64;
+            let fault = match (shape.at_most, shape.at_random) {
+                (Some((most, fault)), _) if state.answering > most => Some(fault),
+                _ if shape.per_second.is_some_and(|most| second.1 > most) => {
+                    Some(Fault::Status(503))
+                }
+                (_, Some((share, fault))) if drawn < share => Some(fault),
+                _ => None,
+            };
+            (wait, fault)
+        };
+        // A stopping server does not wait for the requests that queue.
+        let until = Instant::now() + wait;
+        while !self.stopping() {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            thread::sleep(left.min(Duration::from_millis(200)));
+        }
+        fault
     }
 
     fn object(&self, path: &str) -> Option<Arc<Vec<u8>>> {
@@ -818,7 +905,10 @@ fn serve(
             return;
         }
         let keep_open = if method == "GET" || method == "PUT" {
-            answer(shared, index, &mut stream, wire, &path, &headers, fault)
+            let fault = shared.enter().or(fault);
+            let kept = answer(shared, index, &mut stream, wire, &path, &headers, fault);
+            shared.lock().answering -= 1;
+            kept
         } else {
             write_head(&mut stream, 405, &[], Some(0)).is_ok()
         };
@@ -898,6 +988,12 @@ fn answer(
         Some(Fault::RefuseCut(status, body, sent)) => {
             let _ = write_head(stream, *status, &[], Some(body.len() as u64))
                 .and_then(|()| stream.write_all(&body.as_bytes()[..*sent]))
+                .and_then(|()| stream.flush());
+            return false;
+        }
+        Some(Fault::Raw(text)) => {
+            let _ = stream
+                .write_all(text.as_bytes())
                 .and_then(|()| stream.flush());
             return false;
         }

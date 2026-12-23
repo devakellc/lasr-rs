@@ -24,7 +24,7 @@ fn summary(case: &str) -> Value {
 /// record of the bounds, within the tolerance that `tests/golden/README.md`
 /// gives areas.
 fn assert_count_and_bounds(catalog: &Catalog, golden: &Value) {
-    assert_eq!(catalog.point_count(), golden["npoints"].as_u64().unwrap());
+    assert_eq!(catalog.point_count(), golden["npoints"].as_u64());
     let area: f64 = catalog
         .sources()
         .iter()

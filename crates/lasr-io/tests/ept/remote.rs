@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use lasr_io::ept::{EptDataset, EptQuery, EptUnit, MAX_INFO, MAX_PAGE, MissingUnits};
-use lasr_io::{ByteSources, Environment, Error, HttpSettings, Location};
+use lasr_io::{ByteSources, Environment, Error, Failure, HttpSettings, Location};
 
 use super::missing::{BELOW, one_unit_missing, others};
 use super::test_server::{Fault, TestServer};
@@ -28,6 +28,11 @@ fn signed(server: &TestServer) -> Location {
         .url(&format!("/ept.json?{QUERY}"))
         .replace("://", "://someone:PASSW0RD@");
     Location::parse(&url).unwrap()
+}
+
+/// The same by a URL without a query string.
+fn unsigned(server: &TestServer) -> Location {
+    Location::parse(&server.url("/ept.json")).unwrap()
 }
 
 fn serve(copy: &Copy) -> TestServer {
@@ -179,34 +184,101 @@ fn a_missing_root_page_always_fails() {
     }
 }
 
-/// A unit that fails after the retries of IO-9 is missing as one that is not
-/// there. But the probe tile does not depend on what a server answers now: a
-/// failure that may pass is an error, whatever may be missing.
+/// The probe tile does not depend on what a server answers now: a failure that
+/// may pass is an error, whatever may be missing, and so is a refusal of a
+/// signed link, whose signature may have expired (D93, D149, D154). A tile that
+/// is not there or may not be read is passed over. Nor is a page or a tile left
+/// out of a query for such an error: the query ends with it, and the same
+/// dataset is read whole once the server answers again.
 #[test]
 fn a_server_that_fails_does_not_choose_the_probe_tile() {
+    const PROBE: &str = "/ept-data/0-0-0-0.laz";
     let copy = Copy::new("http-faults", SYNTHETIC);
-    let server = serve(&copy);
     let down = || vec![Fault::Status(503); 6];
-    let location = signed(&server);
-    server.faults("/ept-data/0-0-0-0.laz", down());
-    let error = EptDataset::open(&quick(), &location, MissingUnits::Skip).unwrap_err();
-    assert!(error.to_string().contains("0-0-0-0.laz"), "{error}");
-    let paths = requests(&server);
-    assert_eq!(paths["/ept-data/0-0-0-0.laz"], 6);
-    assert_eq!(paths.len(), 3, "{paths:?}");
-    // One that is refused for good is passed over.
-    server.faults("/ept-data/0-0-0-0.laz", [Fault::Status(403)]);
+    for missing in [MissingUnits::Fail, MissingUnits::Skip] {
+        for (faults, words) in [
+            (down(), "503"),
+            (vec![Fault::Status(403)], "may have expired"),
+            (vec![Fault::Status(401)], "may have expired"),
+        ] {
+            let server = serve(&copy);
+            let asked = faults.len();
+            server.faults(PROBE, faults);
+            let error = EptDataset::open(&quick(), &signed(&server), missing).unwrap_err();
+            assert!(error.concerns_run(), "{error}");
+            let text = error.to_string();
+            assert!(
+                text.contains("0-0-0-0.laz") && text.contains(words),
+                "{text}"
+            );
+            is_clean(&format!("{text} {error:?}"));
+            let paths = requests(&server);
+            assert_eq!(paths[PROBE], asked);
+            assert_eq!(paths.len(), 3, "{paths:?}");
+        }
+        // One that is not there, or that may not be read by a link without a
+        // signature, is passed over.
+        for (status, link) in [(404, signed as fn(&_) -> _), (403, unsigned)] {
+            let server = serve(&copy);
+            server.faults(PROBE, [Fault::Status(status)]);
+            let ept = EptDataset::open(&quick(), &link(&server), missing).unwrap();
+            assert_eq!(ept.probe().0.key(), key("1-0-0-0"), "{status}");
+        }
+    }
+    let server = serve(&copy);
     let sources = quick();
-    let ept = EptDataset::open(&sources, &location, MissingUnits::Skip).unwrap();
-    assert_eq!(ept.probe().0.key(), key("1-0-0-0"));
-    server.faults("/ept-data/2-1-1-0.laz", down());
-    server.faults("/ept-hierarchy/1-1-0-0.json", down());
+    let ept = EptDataset::open(&sources, &signed(&server), MissingUnits::Skip).unwrap();
+    for unit in ["/ept-hierarchy/1-1-0-0.json", "/ept-data/2-1-1-0.laz"] {
+        for (faults, failure) in [
+            (down(), Failure::Throttled),
+            (vec![Fault::Drop; 6], Failure::ConnectionLost),
+            (vec![Fault::Status(403)], Failure::Final),
+        ] {
+            server.faults(unit, faults);
+            let error = read(&ept, &sources, &EptQuery::default()).unwrap_err();
+            assert_eq!(error.failure(), Some(failure), "{error}");
+            assert!(error.concerns_run(), "{error}");
+            is_clean(&format!("{error} {error:?}"));
+            assert_eq!(ept.skipped().count(), 0, "{error}");
+        }
+    }
     let clouds = read(&ept, &sources, &EptQuery::default()).unwrap();
-    let mut without = vec!["2-1-1-0"];
-    without.extend(BELOW);
-    assert_eq!(rows(clouds.iter().map(|(_, c)| c)), others(&without));
-    let listed: Vec<_> = ept.skipped().iter().map(|u| (u.unit, u.points)).collect();
-    assert_eq!(listed, [(EptUnit::Page, None), (EptUnit::Tile, Some(847))]);
+    assert_eq!(rows(clouds.iter().map(|(_, c)| c)), others(&[]));
+    assert_eq!(ept.skipped().count(), 0);
+}
+
+/// An error of the run met among units that the search for the probe tile
+/// passes over ends it there with that error (D157): it is none of the 16 tiles
+/// or pages that may be left out, and nothing after it is asked for.
+#[test]
+fn an_error_of_the_run_ends_the_search_in_the_middle() {
+    for (unit, end) in [("ept-hierarchy", ".json"), ("ept-data", ".laz")] {
+        let points = if unit == "ept-data" { 7 } else { -1 };
+        let listed: Vec<String> = (1..=20)
+            .map(|x| format!("\"9-{x}-0-0\":{points}"))
+            .collect();
+        let copy = Copy::new(&format!("http-middle-{unit}"), SYNTHETIC);
+        copy.page("0-0-0-0", &format!("{{{}}}", listed.join(",")));
+        for at in [1, 8, 16] {
+            for (faults, words) in [
+                (vec![Fault::Status(503); 6], "503"),
+                (vec![Fault::Status(403)], "may have expired"),
+            ] {
+                let server = serve(&copy);
+                let asked = faults.len();
+                server.faults(&format!("/{unit}/9-{at}-0-0{end}"), faults);
+                let location = signed(&server);
+                let error = EptDataset::open(&quick(), &location, MissingUnits::Skip).unwrap_err();
+                assert!(error.concerns_run(), "{error}");
+                let text = error.to_string();
+                let name = format!("9-{at}-0-0{end}");
+                assert!(text.contains(&name) && text.contains(words), "{text}");
+                // The ept.json, the root page, and those before it, which are
+                // not there.
+                assert_eq!(server.seen().len(), 2 + at - 1 + asked, "{text}");
+            }
+        }
+    }
 }
 
 /// A server that sends an `ept.json` without end, or announces a page or a
@@ -243,7 +315,7 @@ fn files_without_end_are_refused() {
     let mut without = vec!["2-1-1-0"];
     without.extend(BELOW);
     assert_eq!(rows(clouds.iter().map(|(_, c)| c)), others(&without));
-    let skipped = ept.skipped();
+    let skipped = ept.skipped().named;
     assert_eq!(skipped.len(), 2);
     assert!(
         skipped[0].reason.contains("33554433 bytes long"),
@@ -264,8 +336,9 @@ fn files_without_end_are_refused() {
     assert_eq!(paths["/ept-data/2-1-1-0.laz"], 1);
 }
 
-/// Behind a signature that expired, opening sends 18 requests and no more:
-/// `ept.json`, the root page, and the first 16 tiles.
+/// When every tile may not be read, opening sends 18 requests and no more:
+/// `ept.json`, the root page, and the first 16 tiles. Behind a signature that
+/// expired it ends at the first tile (D154).
 #[test]
 fn tiles_that_are_all_refused_end_the_opening() {
     let copy = Copy::new("http-refused", SYNTHETIC);
@@ -273,17 +346,40 @@ fn tiles_that_are_all_refused_end_the_opening() {
         .map(|i| format!(r#""9-{}-{}-0":7"#, i / 50, i % 50))
         .collect();
     copy.page("0-0-0-0", &format!("{{{}}}", page.join(",")));
-    let server = serve(&copy);
-    server.faults_any([Fault::Pass, Fault::Pass]);
-    server.faults_any(vec![Fault::Status(403); 600]);
-    let error = EptDataset::open(&quick(), &signed(&server), MissingUnits::Skip).unwrap_err();
-    let text = error.to_string();
-    assert!(
-        text.contains("none of the first 16 tiles") && text.contains("403"),
-        "{text}"
-    );
-    is_clean(&text);
-    assert_eq!(server.seen().len(), 18);
+    for (link, words, run, asked) in [
+        (
+            unsigned as fn(&_) -> _,
+            "none of the first 16 tiles",
+            false,
+            18,
+        ),
+        (signed, "may have expired", true, 3),
+    ] {
+        let server = serve(&copy);
+        server.faults_any([Fault::Pass, Fault::Pass]);
+        server.faults_any(vec![Fault::Status(403); 600]);
+        let error = EptDataset::open(&quick(), &link(&server), MissingUnits::Skip).unwrap_err();
+        assert_eq!(error.concerns_run(), run, "{error}");
+        let text = error.to_string();
+        assert!(text.contains(words) && text.contains("403"), "{text}");
+        is_clean(&text);
+        assert_eq!(server.seen().len(), asked, "{text}");
+    }
+}
+
+/// The page after the 1,000 that the search for the probe tile reads, and after
+/// the 16 that it leaves out, is not asked for (D157).
+#[test]
+fn no_page_is_asked_for_beyond_the_limits_of_the_search() {
+    for (read, gone, asked) in [(1005, 0, 1000), (3, 20, 1 + 16)] {
+        let copy = super::missing::many_pages("http-probe-pages", read, gone);
+        let server = serve(&copy);
+        let error = EptDataset::open(&quick(), &signed(&server), MissingUnits::Skip).unwrap_err();
+        assert!(error.to_string().contains("may be sound"), "{error}");
+        is_clean(&error.to_string());
+        // And the ept.json.
+        assert_eq!(server.seen().len(), asked + 1);
+    }
 }
 
 /// The west of the synthetic dataset, which the page of 1-1-0-0 is not in.
@@ -317,12 +413,12 @@ fn nothing_printed_shows_the_query_string() {
         shown.push(format!("{fetched:?}"));
         shown.push(format!("{:?}", fetched.open().unwrap()));
     }
-    assert_eq!(ept.skipped().len(), 3);
+    assert_eq!(ept.skipped().count(), 3);
     shown.push(format!("{ept:?} {sources:?}"));
     for warning in ept.warnings() {
         shown.push(format!("{warning} {warning:?}"));
     }
-    for unit in ept.skipped() {
+    for unit in ept.skipped().named {
         shown.push(format!("{} {} {unit:?}", unit.location, unit.reason));
     }
     let strict = EptDataset::open(&sources, &location, MissingUnits::Fail).unwrap();

@@ -259,7 +259,11 @@ fn a_real_store_is_read() {
         // Without a signature the store answers AccessDenied, as for a key that
         // is not there: that is of the object (IO-17).
         let run = what != "no signature";
-        let failure = if run { Failure::Access } else { Failure::Final };
+        let failure = if run {
+            Failure::Access
+        } else {
+            Failure::Refused
+        };
         assert_eq!(error.failure(), Some(failure), "{what}: {error}");
         assert_eq!(error.concerns_run(), run, "{what}: {error}");
         let message = error.to_string();

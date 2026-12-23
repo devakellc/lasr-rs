@@ -50,14 +50,14 @@
 //! nothing to do wakes no other. The caller of a batch waits on a channel
 //! for its results.
 //!
-//! The rate of IO-6 is measured on the bytes of bodies as each read of a
-//! body returns, which the client tells as the call runs ([`Observer`]).
-//! They are counted without the lock of the state, on atomic counters, and
-//! moved into the interval open now at each event; the end of an interval
-//! is an event of its own, at which a worker wakes when requests waited in
-//! it for a place under the limit. Bytes that arrive after the
-//! end of an interval and before that worker takes them count in the
-//! interval that ends: the latency of a wake-up.
+//! What IO-6 looks at is each attempt in flight: when it started, when the
+//! headers of its object came, and the bytes of the body so far, which the
+//! client tells as the call runs ([`Observer`]). They are kept without the
+//! lock of the state, on atomics ([`core::Flight`]), and read at each
+//! event; the end of an interval is an event of its own, at which a worker
+//! wakes when requests waited in it for a place under the limit. Bytes that
+//! arrive after the end of an interval and before that worker reads them
+//! count in the interval that ends: the latency of a wake-up.
 //!
 //! Cancelling (EN-43, EN-45). No job starts or is retried any more; every
 //! batch that waits is told at once, and gives [`Error::Cancelled`] for each
@@ -77,13 +77,13 @@
 #[cfg(test)]
 mod candidates;
 mod clock;
+#[cfg(test)]
+mod compare;
 mod core;
 mod guard;
 mod limit;
 mod merge;
 mod retry;
-#[cfg(test)]
-mod sim;
 #[cfg(test)]
 mod tests;
 
@@ -102,13 +102,13 @@ use std::thread;
 use std::time::Instant;
 
 use self::clock::{Clock, Listener};
-use self::core::{Core, Gate, Job as Queued, Outcome};
+use self::core::{Core, Flight, Gate, Job as Queued, Outcome};
 use self::guard::{Guarded, Held};
 use self::merge::merge;
 use self::retry::Jitter;
 use crate::batch::{Asked, ReadKind};
 use crate::counters::{HostCounts, IoCounts};
-use crate::error::{Error, Failure};
+use crate::error::{Error, Failure, panic_message};
 use crate::http::{Answer, HttpClient, Observer, RequestOptions, learn};
 use crate::location::{Location, Url};
 use crate::s3::S3Object;
@@ -119,6 +119,7 @@ use crate::source::ByteSource;
 /// length once an answer gave it (IO-1). Shared by the reads of a source.
 pub(crate) struct Object {
     url: Url,
+    name: CacheName,
     /// What signs its requests, for an object of S3.
     s3: Option<S3Object>,
     /// `host:port`, as the counters name hosts.
@@ -131,6 +132,10 @@ impl Object {
     fn new(url: Url) -> Self {
         Self {
             host: Arc::from(format!("{}:{}", url.host(), url.port())),
+            name: CacheName {
+                url: url.clone(),
+                of_s3: false,
+            },
             url,
             s3: None,
             length: OnceLock::new(),
@@ -144,11 +149,10 @@ impl Object {
     }
 
     fn of_s3(s3: S3Object) -> Self {
-        let url = s3.url().clone();
-        Self {
-            s3: Some(s3),
-            ..Self::new(url)
-        }
+        let mut object = Self::new(s3.url().clone());
+        object.name.of_s3 = true;
+        object.s3 = Some(s3);
+        object
     }
 
     /// Learns the length an answer gives, or fails when the answer contradicts
@@ -373,12 +377,21 @@ fn slice(bytes: &[u8], start: u64, asked: &Asked) -> Vec<u8> {
     bytes.get(from..to).map(<[u8]>::to_vec).unwrap_or_default()
 }
 
+/// An object as the metadata of the run names it. One of S3 and the same URL
+/// given as a URL are two: the first is asked with signed requests, the second
+/// without, and neither may get the answer of the other (IO-4).
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct CacheName {
+    url: Url,
+    of_s3: bool,
+}
+
 /// What metadata is asked for by, while it is on its way. A read of a whole
 /// object that takes more bytes than another does not wait for the request of
 /// that one, which may be refused what this one takes.
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct CacheKey {
-    url: Url,
+    name: CacheName,
     asked: Asked,
 }
 
@@ -409,14 +422,14 @@ impl Cached {
 /// the reads that wait for it.
 #[derive(Default)]
 struct Cache {
-    ready: HashMap<Url, Vec<Cached>>,
+    ready: HashMap<CacheName, Vec<Cached>>,
     pending: HashMap<CacheKey, Vec<Delivery>>,
 }
 
 impl Cache {
-    /// The bytes asked for of `url`, when metadata received holds them all.
-    fn get(&self, url: &Url, asked: &Asked) -> Option<Vec<u8>> {
-        let entries = self.ready.get(url)?;
+    /// The bytes asked for of `name`, when metadata received holds them all.
+    fn get(&self, name: &CacheName, asked: &Asked) -> Option<Vec<u8>> {
+        let entries = self.ready.get(name)?;
         let cached = entries.iter().find(|cached| cached.holds(asked))?;
         Some(slice(&cached.bytes, cached.start, asked))
     }
@@ -443,7 +456,7 @@ impl Cache {
         for delivery in self.pending.remove(&key).unwrap_or_default() {
             delivery.send(Ok(bytes.clone()));
         }
-        let entries = self.ready.entry(key.url).or_default();
+        let entries = self.ready.entry(key.name).or_default();
         if entries.iter().any(|cached| cached.whole) {
             return;
         }
@@ -482,9 +495,6 @@ struct Shared {
     settings: SchedulerSettings,
     state: Guarded<State>,
     wake: Condvar,
-    /// Bytes of bodies received since the last event, for the rate of IO-6;
-    /// counted without the lock of the state.
-    arrived: AtomicU64,
     /// The bytes that requests of point data in flight have received beyond
     /// what they reserved (IO-14).
     beyond: Arc<AtomicU64>,
@@ -492,6 +502,10 @@ struct Shared {
     /// the tests of what a panic does (EN-43).
     #[cfg(test)]
     panic_on: Mutex<Option<String>>,
+    /// Makes an attempt panic once as many bytes of a body arrived; 0 for
+    /// never: the same, in the middle of a body.
+    #[cfg(test)]
+    panic_at: AtomicU64,
     /// How often an idle worker looked at the state, for the test that they
     /// sleep while nothing happens.
     #[cfg(test)]
@@ -549,12 +563,12 @@ impl Scheduler {
         clock: Clock,
         jitter: Jitter,
     ) -> Self {
-        let core = Core::new(&settings.scheduler, settings.cut_rate(), clock.now());
+        let core = Core::new(settings, clock.now());
         Self::with_core(client, &settings.scheduler, clock, jitter, core)
     }
 
     /// A scheduler whose limit `rule` sets, for the tests that compare
-    /// rules (OQ-37).
+    /// rules (P1-5c).
     #[cfg(test)]
     fn with_rule(
         client: Arc<HttpClient>,
@@ -602,10 +616,11 @@ impl Scheduler {
                 closing: false,
             }),
             wake: Condvar::new(),
-            arrived: AtomicU64::new(0),
             beyond: Arc::default(),
             #[cfg(test)]
             panic_on: Mutex::new(None),
+            #[cfg(test)]
+            panic_at: AtomicU64::new(0),
             #[cfg(test)]
             looks: AtomicU64::new(0),
             #[cfg(test)]
@@ -648,12 +663,12 @@ impl Scheduler {
             let to = match kind {
                 ReadKind::Points => To::Read(delivery),
                 ReadKind::Metadata => {
-                    if let Some(bytes) = state.cache.get(&object.url, &asked) {
+                    if let Some(bytes) = state.cache.get(&object.name, &asked) {
                         delivery.send(object.check_whole(bytes, &asked));
                         continue;
                     }
                     let key = CacheKey {
-                        url: object.url.clone(),
+                        name: object.name.clone(),
                         asked: asked.clone(),
                     };
                     if state.cache.wait(key.clone(), delivery) {
@@ -751,11 +766,11 @@ impl Scheduler {
             .locked(|state| state.core.refetched(&object.host, ReadKind::Points));
     }
 
-    /// Drops the metadata received of `object`, by its URL (IO-11). What is
+    /// Drops the metadata received of `object`, by its name (IO-11). What is
     /// on its way still reaches the reads that wait for it.
     pub(crate) fn forget(&self, object: &Object) {
         self.shared
-            .locked(|state| state.cache.ready.remove(&object.url));
+            .locked(|state| state.cache.ready.remove(&object.name));
     }
 
     /// A reader took `bytes` of point data of `batch`: they are no longer
@@ -982,23 +997,6 @@ impl State {
     }
 }
 
-/// The most characters of a panic's message that an error repeats: each read
-/// that waits gets a copy.
-const MAX_PANIC_MESSAGE: usize = 300;
-
-/// The message of a panic, from its payload, cut at [`MAX_PANIC_MESSAGE`].
-fn panic_message(payload: &(dyn Any + Send)) -> String {
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("no message");
-    match message.char_indices().nth(MAX_PANIC_MESSAGE) {
-        Some((end, _)) => format!("{}…", &message[..end]),
-        None => message.to_string(),
-    }
-}
-
 /// What decides whether a job may start once the limit leaves room for it:
 /// the bytes held for readers, with those that requests in flight received
 /// beyond what they reserved, and the bytes reserved (IO-14).
@@ -1135,7 +1133,6 @@ impl Shared {
         if state.cancelled || state.closing {
             return;
         }
-        self.take_arrived(state);
         let now = self.clock.now();
         let max_held = self.settings.max_held_bytes;
         while let Some(mut job) = {
@@ -1232,13 +1229,6 @@ impl Shared {
         state.handoff.pop_front()
     }
 
-    /// Moves the bytes received since the last event into the interval of
-    /// IO-6 open now.
-    fn take_arrived(&self, state: &mut State) {
-        let arrived = self.arrived.swap(0, Ordering::Relaxed);
-        state.core.add_bytes(arrived);
-    }
-
     /// No worker could be started and none runs: the reads that wait fail.
     fn no_worker(&self, state: &mut State, error: &std::io::Error) {
         let cause = format!("no thread could be started for remote reads: {error}");
@@ -1291,6 +1281,7 @@ impl Shared {
             received: &job.data.received,
             progress: (job.data.batch.as_ref())
                 .map(|_| Progress::new(job.data.reserved, &self.beyond)),
+            flight: job.flight(),
         };
         let data = &job.data;
         // The client reads the body to its end inside this call, on this
@@ -1326,7 +1317,6 @@ impl Shared {
     /// The attempt of `job` ended: `core` decides what follows, and the
     /// reads get their bytes or their error when the request is over.
     fn finish(&self, state: &mut State, job: Queued<Job>, result: Result<Answer, Error>) {
-        self.take_arrived(state);
         state.ended(&job);
         let now = self.clock.now();
         let failure = result
@@ -1349,10 +1339,7 @@ impl Shared {
                 Err(error @ (Error::S3Setup { .. } | Error::S3Unsupported { .. })),
             ) => self.fail_with(state, &data, &|| s3_error(&error)),
             (Outcome::Failed { data, attempts }, Err(error)) => {
-                let (failure, cause) = match error {
-                    Error::Request { failure, cause, .. } => (failure, cause),
-                    other => (Failure::Final, other.to_string()),
-                };
+                let (failure, cause) = failure_and_cause(error);
                 let attempts = match attempts {
                     1 => "1 attempt".to_string(),
                     n => format!("{n} attempts"),
@@ -1421,6 +1408,16 @@ impl Shared {
                 To::Cache(key) => state.cache.fail(key, error),
             }
         }
+    }
+}
+
+/// The kind of failure of a request that is over, and its cause. An attempt
+/// gives no other error than that of a request, but for those of S3 access,
+/// which are passed on as they are; any other would say nothing of the object.
+fn failure_and_cause(error: Error) -> (Failure, String) {
+    match error {
+        Error::Request { failure, cause, .. } => (failure, cause),
+        other => (Failure::Final, other.to_string()),
     }
 }
 
@@ -1504,8 +1501,8 @@ fn work(shared: &Arc<Shared>) {
 }
 
 /// What the client tells of a call: counted for the host and kind of its
-/// job, and the bytes added to the rate of IO-6 as they arrive, without the
-/// lock of the state: a body is read some 64 times a MiB over TLS.
+/// job, and for its attempt, at which IO-6 looks, without the lock of the
+/// state: a body is read some 64 times a MiB over TLS.
 struct Observing<'a> {
     shared: &'a Shared,
     host: &'a Arc<str>,
@@ -1513,6 +1510,8 @@ struct Observing<'a> {
     received: &'a AtomicU64,
     /// For point data, which is held back (IO-14).
     progress: Option<Progress>,
+    /// The attempt, for the limit of IO-6.
+    flight: Option<&'a Arc<Flight>>,
 }
 
 impl Observer for Observing<'_> {
@@ -1522,10 +1521,26 @@ impl Observer for Observing<'_> {
     }
 
     fn received(&self, bytes: u64) {
-        self.received.fetch_add(bytes, Ordering::Relaxed);
-        self.shared.arrived.fetch_add(bytes, Ordering::Relaxed);
+        // The attempt first: who sees the bytes in the counter, a test that
+        // waits for them, finds that the rule of the limit sees them too.
+        if let Some(flight) = self.flight {
+            flight.received(bytes);
+        }
+        self.received.fetch_add(bytes, Ordering::Release);
         if let Some(progress) = &self.progress {
             progress.add(bytes);
+            #[cfg(test)]
+            {
+                let at = self.shared.panic_at.load(Ordering::Relaxed);
+                let received = progress.received.load(Ordering::Relaxed);
+                assert!(at == 0 || received < at, "a panic injected in a body");
+            }
+        }
+    }
+
+    fn answered(&self) {
+        if let Some(flight) = self.flight {
+            flight.answered(self.shared.clock.now());
         }
     }
 }

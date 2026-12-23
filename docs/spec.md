@@ -102,7 +102,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D37 | LAS versions other than 1.0 to 1.5 | Refused, with a message that names the version, as LAS 1.5 is (IO-22). lasR warns and reads (V70). Answers OQ-35 with option (b) | User, 2026-12-22 |
 | D38 | Extra-bytes descriptors in an ordinary and an extended record | Those of the variable-length records; those of extended records only when no variable-length record holds a whole descriptor, so that a file whose descriptors are in variable-length records costs no request for its extended records when it is opened (DM-3, IO-33). LASlib lets those of an extended record replace the others, and lasR shows its attribute (V71) | User, 2026-12-22 |
 | D39 | Extra-bytes attributes that read as 0 | At most 16 typed attributes that the point records do not hold whole read as 0 (IO-24), so that the memory a read allocates stays bounded by what the file holds: 16 attributes of at most 8 bytes add at most 128 bytes a point. Without a limit, a file of 22 MB whose descriptors declared 13,640 such attributes made one read ask for 109 GB; the files of lasR issue 117 have one or two. Beyond 16 they are dropped, with one warning that names those read as 0 and counts those dropped. lasR has no such limit and keeps them all (V72) | User, 2026-12-22 |
-| D40 | Rule of the limit of requests in flight | Rule E of OQ-37 (IO-6): the limit is capped at the rate measured in an interval in which requests waited, over twice the minimum rate of D33; it grows by probing, a raise by half being kept only when the bytes of the next interval in which requests waited rose by 10 %, else taken back and followed by a pause of five such intervals; an interval without demand is no baseline; and it is halved at most once in an interval. It replaces the rule of draft 1 (A), which after one wave of throttling answers stayed at 1 for the rest of the run, went to the ceiling on bursts whatever the link, and let 34 to 40 of 40 reads fail on slow links whose rate varies. What the choice rests on, as the owner was told: a comparison by its author, in a simulation of a link (a fluid model, not a measurement) on 15 cases, and two probes on the real scheduler at settings ten times faster than the defaults; its tables were printed again and match its summary; the independent reviewer had not checked the comparison yet; the constants still need a real server in phase 2b. The simpler alternative offered was D (the same cap, growth by half in each interval in which requests waited and nothing failed, one halving in an interval). Left to P2b-4, with OQ-6: the margin of the cap (twice the minimum rate), the pause after a probe that brought nothing, the hold of 5 s, whether one halving in an interval is enough against a real server's throttling, whether the gain of a probe shows through the variation of a real link, and how S3 and others answer 64 connections. Building it raised OQ-38, which the comparison did not show. Answers OQ-37 with option (e) | User, 2026-12-22 |
+| D40 | Rule of the limit of requests in flight | Rule E of OQ-37 (IO-6): the limit is capped at the rate measured in an interval in which requests waited, over twice the minimum rate of D33; it grows by probing, a raise by half being kept only when the bytes of the next interval in which requests waited rose by 10 %, else taken back and followed by a pause of five such intervals; an interval without demand is no baseline; and it is halved at most once in an interval. It replaces the rule of draft 1 (A), which after one wave of throttling answers stayed at 1 for the rest of the run, went to the ceiling on bursts whatever the link, and let 34 to 40 of 40 reads fail on slow links whose rate varies. What the choice rests on, as the owner was told: a comparison by its author, in a simulation of a link (a fluid model, not a measurement) on 15 cases, and two probes on the real scheduler at settings ten times faster than the defaults; its tables were printed again and match its summary; the independent reviewer had not checked the comparison yet; the constants still need a real server in phase 2b. The simpler alternative offered was D (the same cap, growth by half in each interval in which requests waited and nothing failed, one halving in an interval). Left to P2b-4, with OQ-6: the margin of the cap (twice the minimum rate), the pause after a probe that brought nothing, the hold of 5 s, whether one halving in an interval is enough against a real server's throttling, whether the gain of a probe shows through the variation of a real link, and how S3 and others answer 64 connections. Building it raised OQ-38, which the comparison did not show. Answers OQ-37 with option (e). Replaced by D81 | User, 2026-12-22 |
 | D41 | Extra bytes in LASzip items of version 1 | Refused when the file is opened, with an error that names the cause and that `laszip` decompresses the file (IO-29). `laz` 0.14.0 decodes them with the code of version 2: from the third point on every value was wrong, coordinates included, and a read of ten points gave them without an error. The owner was told that lasR reads these files, that PDAL 2.9 gives wrong values too, and that they date from LASzip 1.x, before about 2011, and should be rare. No decoder of our own (V74) | User, 2026-12-22 |
 | D42 | A LAZ count that ends within a chunk | The count of the header is read, whatever the point format, with a warning when whole chunks lie beyond it (IO-24). The owner was told that lasR and LASzip fail on such a file of formats 0 to 5, confirmed on 28 files, and read it for formats 6 to 10, that lasR reads the count of an uncompressed file, and that PDAL reads the count (V73) | User, 2026-12-22 |
 | D43 | A LAZ count that its bytes cannot hold | A file is refused when one of its units counts more than 4,096 points per byte of its compressed points (IO-29). The owner was told that the densest files `laszip` wrote in the review held 500 to 665 identical points a byte, that the models of LASzip cap it near 1,900, and that this is a sanity check on the count, not a bound on memory, which IO-29 bounds otherwise; and chose 4,096 over the 2,048 of the review, as twice that cap, so that an error in the estimate cannot refuse a valid file | User, 2026-12-22 |
@@ -133,6 +133,8 @@ a default that a later step must confirm with evidence; the step is named.
 | D73 | One file reached twice | The run is refused with an error that gives both names, whatever they are: a directory and a file in it, a relative and an absolute path, a link (IO-43, V106). The owner was told that lasR reads the file twice, every point counting double, and that two spellings of one file gave 452 points for a file of 113. The author recommended to read twice with a warning, the reviewer to refuse, since double points corrupt counts and densities and are hardly ever wanted | User, 2026-12-22 |
 | D74 | Bytes of remote headers | Dropped once the catalog has what it needs of a file, at one more request when the points of the file are read (IO-11); in phase 2a the planner hands the parsed header to the reader of the points, which removes that request. The owner was told that, kept for the run, the first 64 KiB of 10,000 remote files would hold 655 MB, and that 30,000 files that sent 1.97 GB grew the process by about 194 MB as built. Answers OQ-72 with options (a), then (c) | User, 2026-12-22 |
 | D75 | A WKT longer than GDAL reads | A WKT of more than 100,000 bytes is kept as text and not parsed, with a warning: the CRS has its text and no code, kind or unit, as one that cannot be parsed (DM-36), and a writer gets the text back (IO-26). The rule holds for every WKT that is read: a record of a LAS file, the `srs` of an EPT dataset, a VPC. A hostile WKT costs the parser about 62 times its text, and in an extended record it has no limit of length: 1 GB of WKT would ask for about 60 GB. The alternatives were to refuse the file and to leave it as it was. The owner first set 65,535 bytes, what an ordinary record can hold. The work then showed that GDAL, and so lasR, reads the codes of a WKT of up to 100,000 bytes and keeps a longer one as text; the owner took that limit the same day, so that the codes are those of lasR at every length. A hostile WKT then costs about 6 MB instead of 4, and no real WKT, which takes a few kilobytes, is known between the two sizes. Answers OQ-56 with option (b) | User, 2026-12-22 |
+| D80 | When a failure halves the limit | A 503 or 429, a timeout, a lost connection, and now a 500, 502 or 504 and a connection that cannot be opened too, halve the limit of requests in flight only when such failures are more than one in twenty of the requests that ended in the last three intervals; at most once in an interval, as before (IO-6). With fewer than 20 answers in that time a single failure still halves it. It replaces the halving on every single 503, timeout or lost connection. What the choice rests on, as the owner was told: 3,000 tiles with 1 request in 100 refused take 32 s instead of 94 to 160 s, measured by the author and by the reviewer; where it does harm, a simulated server that shuts out clients that ignore refusals lost 470 to 990 of 5,000 reads against none (measured later on the scheduler, once each: 364 with this halving and 340 with the one before, so that both lose there), and with `--allow-missing` 30 broken objects among 3,000 small reads took 125 s instead of 35 s; everything was tested on a local server, and how S3 reacts is unknown. The number is a first setting, tested on a real server in phase 2b before the first release (P2b-4, OQ-6), with two refinements of the reviewer. The other options were to halve on every failure as before, and to forgive only lost connections and timeouts while every 503 halves. Answers the first part of OQ-38 | User, 2026-12-22 |
+| D81 | Rule of the limit of requests in flight, again | Rule H-4w of P1-5c, in place of rule E (D40): no trial raises. The limit is raised by half at the end of an interval in which requests waited when a request started since the last raise has shown that the raise did no harm, and not while a quarter of the requests in flight are bodies that starve; a raise after which requests fail is taken back; the limit is taken down to what the bodies in flight receive, in shares of twice the minimum rate; `docs/benchmarks.md`, P1-5c, states it as compared, and IO-6 as built. What the choice rests on, as the owner was told: rule E had to go; the author leaned to H-4w by a small margin and the reviewer was about 65 % sure of it over G'w; H-4w stays low where headers take more than 15 s or a server gives each request under 2 KiB/s, and has bodies cut where small reads share a slow link with large ones; G'w starts more slowly, is held by a stalled body and by links that stop for seconds; changing between them later is cheap, both needing the same groundwork; neither has run against a real server. Answers the second part of OQ-38 | User, 2026-12-22 |
 | D83 | How much of a COPC hierarchy is checked | Every page, always, as lasR: the first read of a file loads and checks the whole hierarchy, once, kept for the run (IO-33, IO-34, EN-14). The owner was told that lasr-rs as first built read only the pages a query needs and could not see a node that the hierarchy leaves out: a rectangle that holds 332 points returned 282 with no error and no warning, and 148 of 149 such defects went unseen; that lasR returns all 332, because it reads the whole hierarchy, compares its total with the header's count, and reads the file whole on a mismatch; that this takes microseconds to half a second for a local file (1 million nodes) and, for a remote file, the whole hierarchy once a run at 32 bytes a node, about 1.6 MB for 50,000 nodes and 160 MB for 5 million, also for a small query; and that a limit can be added later if remote files with millions of nodes come up. The other options were every page for local files only, and only the pages a query needs. Answers OQ-60 | User, 2026-12-22 |
 | D84 | A damaged COPC hierarchy | On a local file a warning, and the file is read as plain LAZ, as lasR does; on a remote file an error that names the damage, so that nobody downloads a whole file unasked. Built with the planner (P2a-3); the reader reports the damage as an error of its own kind (IO-34, V115). The owner was told that lasR warns, drops the hierarchy and reads the file whole, which gives the right points, and that a bad LAX index is ignored with a warning. Answers OQ-59 with option (c) | User, 2026-12-22 |
 | D85 | The cubes of COPC nodes when nodes are chosen | Each is widened by one coordinate step of the file (IO-34, V114). The owner was told that PDAL assigns a point to its node before it rounds the coordinates; that without the step lasR and PDAL both return 371 of 439 points in one rectangle of a file that PDAL wrote; and that in 9,000 test queries the widening caused no harm. That the step into which the points are read counts as well (DM-23) corrects a defect; since D136, which tests points on the coordinates of the file, that part is a margin | User, 2026-12-22 |
@@ -176,7 +178,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D131 | The margin around the cubes of EPT nodes | A full step (IO-40), which amends D92: half a step of the scale of the dataset for the rounding of its writer, and half a step of the scale the points are read into for that of the reader. The owner was told that without the second half up to 284 of 3,000 test queries lost points in silence when a dataset is read into the scale of another source; that in its own scale it matters only when the offsets of the tiles do not fit together, which was not seen in a real dataset; and that the cost is higher than said for D92, 0.7 to 8.7 % more tiles for queries built to hit the edges of tiles, and about 0.03 % for ordinary ones | User, 2026-12-22 |
 | D132 | Points of an EPT tile outside its cube | The rule of D86: a query of a region that left nodes out is an error, a read that left nothing out gives a warning (IO-40). The owner was told that with two tiles swapped, or wrong bounds, a query of a region misses points in silence (0 of 10 found in the tests of the review), as in lasR and PDAL; that the check costs no request and almost no time; and that it sees only the tiles that were read | User, 2026-12-22 |
 | D133 | How much of an EPT hierarchy is checked | All of it when the dataset is local, before the first query; of a remote one the pages that a query needs, its total being compared when all were read anyway (IO-39). The owner was told that comparing the total with the count of `ept.json` shows a tile that the hierarchy leaves out, but only once every page was read; that each page of a remote dataset is a request, 282 (1.2 MB) for a dataset of 2 billion points where a small query needs 9; that one unreadable page would then fail a query elsewhere; that lasR and PDAL never notice; and that a small query of a remote dataset can still miss such a tile in silence | User, 2026-12-22 |
-| D134 | Limits on the records of a file | The header with its variable-length records, the first 4 MiB of the file, beyond which the file is refused; the CRS and extra-bytes descriptors in extended records, 1 MiB together, beyond which they are skipped with a warning and the points are still read; at most 1,000 extended records, the rest not listed, with a warning (IO-33). The owner was told that a hostile file or server can use the sizes a header announces to fill memory, that up to 64 headers are read at once, that the reviewer measured about three times these sizes in memory for each file, and that 64 hostile headers should stay near 1 GB with these numbers and take about 6 GB with the wider ones first built, 16 MiB, 16 MiB and 10,000. Measured since, as built: 11 MB for one hostile header and 306 MB for 64 read at once, 700 MB if all 64 were at their greatest at the same moment. Answers OQ-92; its limit of a chunk table, 10,000,000 chunks, was not put to the owner and stands as built | User, 2026-12-22 |
+| D134 | Limits on the records of a file | The header with its variable-length records, the first 4 MiB of the file, beyond which the file is refused; the CRS and extra-bytes descriptors in extended records, 1 MiB together, beyond which they are skipped with a warning and the points are still read; at most 1,000 extended records, the rest not listed, with a warning (IO-33). The owner was told that a hostile file or server can use the sizes a header announces to fill memory, that up to 64 headers are read at once, that the reviewer measured about three times these sizes in memory for each file, and that 64 hostile headers should stay near 1 GB with these numbers and take about 6 GB with the wider ones first built, 16 MiB, 16 MiB and 10,000. Measured since, as built: 11 MB for one hostile header and 460 MB for 64 read at once, 690 MB if all 64 were at their greatest at the same moment; 13, 720 and 810 MB when the catalog also keeps the list of the records. The numbers given here before, 306 and 700 MB, were too low: a review measured 25 MB for one and 881 MB for 64, until the records were no longer copied. Answers OQ-92; its limit of a chunk table, 10,000,000 chunks, was not put to the owner and stands as built | User, 2026-12-22 |
 | D135 | The metadata kept for a run | At most 256 MiB, a setting (IO-11). Beyond it what was used longest ago is dropped, and fetched again if it is needed, so that a run never fails for it; a reader gives its raw bytes back once it has parsed them, as the catalog does (`forget_metadata`); an object of more than a quarter of the limit is used and not kept. Built with P2a-4, which owns what a run keeps in memory. The owner was told that nothing limits it today, that a server with many large index pages could fill the memory, and that the limit covers only what is kept: bytes arriving at the same moment can still reach about 2 GiB with a hostile server. The other options were no limit for now, and an error when the limit is passed. Answers OQ-93 with option (a) and two refinements of the reviewer | User, 2026-12-22 |
 | D136 | The coordinates that decide which chunk owns a point | Those the source gives, before they are converted to the scale of the chunk (DM-14, DM-16, DM-20 to DM-23), and the same for the cell of a raster (DM-29). Two chunks may have different first sources and so different scales; tested once converted, a point near their edge could have two owners or none | User, 2026-12-22, when the owner asked for an outside critique of the specification to be checked and applied, with what was found |
 | D137 | GPS times of two encodings in one written file | A file that keeps `gpstime` holds times of one encoding, GPS week time or adjusted standard GPS time: when its sources have both, it is refused before a point is read, with an error that names two of the files, one of each (IO-27). The critique of an outside reviewer had shown the mix. The owner was told that LAS files store GPS time as seconds within a week or as seconds since a fixed date, marked by one bit for the whole file; that lasR writes the mix without a word (V97), so that this is stricter; that the way out is one output file per source, or removing the GPS time attribute first; and that a folder with a single odd tile cannot be merged until the user decides what to do with it. The other options were a warning with the file written as in lasR, and a warning with the GPS time dropped | User, 2026-12-22 |
@@ -189,9 +191,24 @@ a default that a later step must confirm with evidence; the step is named.
 | D144 | Points outside the declared box of their file, in rasters of metrics that do not stream | They may be missing from the raster, and the report counts them (DM-24). The other options were an error, and reading every file once beforehand to correct its box. Answers OQ-98 with option (a) | User, 2026-12-22 |
 | D145 | S3 access that stops working during a run with `--allow-missing` | The run ends with the cause, for every remote format: "missing" covers only data that is really absent or refused (IO-17, IO-20). The owner was told that, as built, a part of the index of a COPC file that could not be read because temporary credentials had expired and could not be renewed would be listed as missing, and the run would go on without it. The other option was to list those parts as missing, with the cause. Follows D50 | User, 2026-12-23 |
 | D146 | EPT tiles of a coarser scale than the probe tile | An exception to D132: they give a warning, not an error, which says that a query of a region may miss points at its edge (IO-40). The owner was told that points within half a coarse step of the edge of a region can be missed; that in one made-up dataset 14 to 42 of 3,000 queries were short; that an error would refuse thousands of queries that are complete, and in two of the reviewer's three lossy datasets would catch none of the incomplete ones; and that no real dataset like this is known. The other option was an error. The warning is not certain to come: it appears only when a tile that is read shows it, and in two of the reviewer's sets 3 and 4 of 3,000 queries were short without it (found after the answer) | User, 2026-12-23 |
-| D147 | The largest EPT hierarchy that is read, and the list of its missing pages | 8.4 million nodes over all pages, as D87 for COPC: a larger hierarchy is refused with an error that says so. When units may be missing and more than 1,000 pages are, the report names the first 1,000 and counts the rest. The owner was told that a page is limited to 32 MiB but nothing limits all of them together; that a hostile hierarchy can name millions of pages that do not exist, 2 million taking 6.4 s and 2.3 GB for the list alone in the reviewer's test; that the numbers were proposed and not measured; and that a real dataset of 2 billion points has 282 pages and 1.2 MB of hierarchy. Not built with P1-8: its follow-up, P1-8b, builds it | User, 2026-12-23 |
+| D147 | The largest EPT hierarchy that is read, and the list of its missing pages | 8.4 million nodes over all pages, as D87 for COPC: a larger hierarchy is refused with an error that says so. When units may be missing and more than 1,000 pages are, the report names the first 1,000 and counts the rest. The owner was told that a page is limited to 32 MiB but nothing limits all of them together; that a hostile hierarchy can name millions of pages that do not exist, 2 million taking 6.4 s and 2.3 GB for the list alone in the reviewer's test; that the numbers were proposed and not measured; and that a real dataset of 2 billion points has 282 pages and 1.2 MB of hierarchy. Built in P1-8b, for COPC's missing pages too, whose number D87 bounds only at 4.2 million | User, 2026-12-23 |
+| D148 | When a raise of the limit of requests in flight asks for a new proof | Each raise needs a proof, as D81 says; a raise that lets no request start, because as many are in flight as the new limit after a fall, asks for no new one, so that the limit may rise step by step while requests under way are finishing (IO-6). The rule as first built asked for a new proof after each raise, which no request in flight could give. What the choice rests on, as the owner was told: after a stop of some seconds the rule as built is slow to speed up, 303 s against 125 s with the change for 400 pieces of 2 MB from a slow server that is silent for 6 s in every 20 s; one simulated case with short stops is slower with it, 217 s against 165 s; in 5,000 simulated workloads it lost no more reads than the version as built; the third option, to raise without a proof as the rule as compared did, lost reads in 5 against 2. Answers OQ-100, on the reviewer's recommendation | User, 2026-12-23 |
 | D149 | A failure of the network during a run with `--allow-missing` | A failure of the network or an overloaded server that lasts after all retries (IO-9) ends the run with its cause, for every remote source: "missing" is only data that is absent or that may not be read (IO-17). The owner was told that such a piece was listed as missing and the run went on without it, although the data probably exists, so that results could lack it; and that a run over one bad server now stops. The other option was to keep listing it. Built in P1-6d. Answers OQ-103 with option (b) | User, 2026-12-23 |
 | D150 | `lasr info` over several sources when S3 refuses one of them | The others are reported and the refused one is named, with the exit status of D104, as for a file that cannot be read. The owner was told that the alternative is to stop at the first error of access. Built with the second half of P1-11. Answers OQ-104 with option (a) | User, 2026-12-23 |
+| D151 | An `ept.json` that counts 0 points while its tiles hold some | It is opened, with a warning, and its count is not known (IO-44). Answers OQ-99 with option (a) | User, 2026-12-23 |
+| D152 | An `ept.json` listed by a VPC | Refused in version 1 (IO-46). The owner was told that lasR fails on it too and that PDAL reads it. Answers OQ-101 with option (a) | User, 2026-12-23 |
+| D153 | `#` and `?` in the names of a VPC on S3 | A `#` is part of the name; a `?` is refused with a message that names the character, because it may be a pasted signature, of which nothing is shown (IO-46). Answers OQ-102 with option (b), for relative names. The same rule holds for full `s3://` and `/vsis3/` locations in any VPC, which the owner confirmed: a VPC lists names of objects, whatever their form | User, 2026-12-23 |
+| D154 | A signed HTTPS link whose signature expires during a run | The run ends, also with `--allow-missing`: on 400 and 401 always, on 403 only when the URL has a query string, where the signature is (IO-17). A 403 for a link without one still leaves the unit out. The owner was told that until then all three left pages and tiles missing, so that large parts of the data could be left out when a link expires, and that signed links often last about an hour. Follows D145 and D149. Answers OQ-105 | User, 2026-12-23 |
+| D155 | Several GeoTIFF key directories in one file | The first is the CRS, as PDAL reads it, and a warning says when a later one says something else (DM-35, IO-24). The owner was told that lasR takes the last and warns (V165), and that lasr-rs took the first without a word, so that it could report another CRS than lasR and not say so. Answers OQ-106 with option (a) | User, 2026-12-23 |
+| D156 | A `#` in an S3 location typed as an input | Refused, as before (IO-2): it may start a fragment pasted by mistake. The owner was told that a name which `lasr info` prints for a file of a VPC, such as `s3://bucket/a#1.las`, can then not be typed back as an input | User, 2026-12-23 |
+| D157 | How many pages the search for the probe tile of an EPT dataset reads | Give up early: opening fails with a clear error once 1,000 pages were read, or 16 pages had to be left out, before a tile was found (IO-38). The owner was told that a normal dataset has a usable tile on the first page, and that without a limit a broken or hostile remote dataset could keep the opening busy for about 5 days (calculated at 50 ms a request, not run). The other options were no limit but that of D147, and to read the pages of one depth together. Answers OQ-110 with option (b) | User, 2026-12-23 |
+| D158 | A 403 after a redirect, when only one end has a query string | A query string at either end counts: in the link given or in any URL that a redirect led to, it makes a 403 end the run, also with `--allow-missing` (D154, IO-17). The owner was told that no data is then left out silently, but that a run on an archive that redirects plain links to signed ones stops at the first file it may not read. Answers OQ-115 with option (a) | User, 2026-12-23 |
+| D159 | An EPT hierarchy found to be too large in the middle of a run | The run ends, also with `--keep-going`: the dataset is refused for good, and `Error::concerns_run` is true for that error (IO-39, EN-44). The owner was told that such a dataset cannot be read completely whatever happens next, and that otherwise the parts finished before stay in the output, how many of them can differ from run to run. The other option was to fail that part alone. Answers OQ-111 with option (a) | User, 2026-12-23 |
+| D160 | The list of the missing tiles of an EPT dataset | As that of its pages (D147): the first 1,000 by key are named, and the others counted, with the sum of the points that the hierarchy gives for them (IO-17). The owner was told that a hostile file that names 1 million absent tiles used about 1.2 GB of memory. The other option was to name every tile. Answers OQ-112 with option (a) | User, 2026-12-23 |
+| D161 | Points of a COPC node outside its cube, and the run | They end the run, as those of an EPT tile do (D132), also with `--keep-going`, when a query left nodes out (D86): an error of its own kind, for which `Error::concerns_run` is true, apart from the damage for which a local file is read as plain LAZ (D84). The owner was told that chunks done before may lack points; that as built only the part that finds it fails, so that short parts would stay in the output; and that it is built as a separate small change before `--keep-going` exists: P1-7d. The other option was to leave it as built. Answers OQ-113 with option (a) | User, 2026-12-23 |
+| D162 | A local file that cannot be read for a reason that may pass | The run ends, also with `--allow-missing`: only files that do not exist, may not be opened, or are not regular files are left out, and any other read error ends the run (IO-17). The owner was told that with no file descriptor left a local EPT dataset gave 31 points and listed 6 tiles as missing, without an error. Extends D149 to local files. Answers OQ-116 | User, 2026-12-23 |
+| D163 | A remote tile that is no LAS or LAZ file at all | The run ends, also with `--allow-missing`: such a tile is, for example, a sign-in page that a server sends with 200 once a session has expired. A tile that begins as LAS (`LASF`) and is damaged is still left out (IO-17). The owner was told that until then it counts as damaged and is left out. To be built in P1-8c. Answers OQ-117 | User, 2026-12-23 |
+| D165 | A remote EPT hierarchy page that is no index page at all | The run ends, also with `--allow-missing`, by the same rule as for tiles (D163): an answer that does not even start like an index page (JSON) ends the run, and a damaged index page is still left out (IO-17, IO-39). The owner was told that a sign-in page may come in place of an index page too, and that every tile listed below that page was then left out. To be built in P1-8c. Answers OQ-118 with option (b) | User, 2026-12-23 |
 
 ## 2. Terms
 
@@ -718,13 +735,24 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   one, then to the key records (D30; lasR takes it for the CRS, which then
   has neither code nor WKT, V64), and a WKT in an extended record comes
   before the key records (D32; lasR reads it only when the keys and the
-  WKT of an ordinary record give no valid CRS, V66). The CRS of an EPT source
-  is, as in lasR: `srs.wkt`; else the code of `srs`, when the EPSG table gives
-  it a WKT (DM-40; lasR has GDAL make one); else the CRS of the probe tile
-  (IO-38); else the codes of `srs`. A missing or empty `srs` is accepted. V32
-  records that lasR's order was once a deviation. Whatever was read is kept
-  unchanged. A source of a VPC has the CRS the VPC declares (IO-46), as in lasR
-  (`summarise_bcts_vpc`).
+  WKT of an ordinary record give no valid CRS, V66). When a file holds several
+  key directories (record 34735), the first is read, as in PDAL, in the order of
+  the WKT records, with the first record of doubles (34736) and the first of
+  text (34737); lasR reads the last (D155, V165). When these keys are the CRS of
+  the file, a warning says when a later directory disagrees (IO-24): when it
+  does not have the same keys with the same values. A value in the doubles, in
+  the text or after the entries of the directory itself is what stands there,
+  wherever that is, a citation included; the second directory goes with the
+  second record of doubles and of text, and so on, or with the last when there
+  are fewer. The order of the keys, the revision and an entry that repeats a key
+  say nothing, nor does a later directory without a key or that cannot be read;
+  what was left in the file (IO-33) is not known to disagree. The CRS of an EPT
+  source is, as in lasR: `srs.wkt`; else
+  the code of `srs`, when the EPSG table gives it a WKT (DM-40; lasR has GDAL
+  make one); else the CRS of the probe tile (IO-38); else the codes of `srs`. A
+  missing or empty `srs` is accepted. V32 records that lasR's order was once a
+  deviation. Whatever was read is kept unchanged. A source of a VPC has the CRS
+  the VPC declares (IO-46), as in lasR (`summarise_bcts_vpc`).
 - **DM-36.** The CRS module extracts, without a CRS database:
   - from a WKT string, WKT 1 or WKT 2: the EPSG code of the root object when
     it carries one; the kind of the root object: projected, geographic,
@@ -845,8 +873,10 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   known one too: more bytes are the same error, and fewer a connection that
   ended early, which IO-9 retries (IO-15). So once the length of an object is
   known, no read comes back short in silence. An answer whose end only the end
-  of the connection marks gives no length (IO-15). Local files, HTTP objects and
-  S3 objects are byte sources. Readers never assume a file system.
+  of the connection marks gives no length (IO-15). The length of a local file is
+  the one it has when it is opened; one that shrinks after that and ends before
+  a range does is a final error too. Local files, HTTP objects and S3 objects
+  are byte sources. Readers never assume a file system.
 - **IO-2.** Accepted locations: a local path; `http://` and `https://` URLs;
   `s3://bucket/key`. For compatibility with lasR pipelines, the prefixes
   `/vsicurl/` and `/vsis3/` are accepted and mapped to the two forms above.
@@ -866,10 +896,11 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   redirect, which a server sends, is read by RFC 3986 alone (IO-15). The
   bucket of an S3 location follows S3's rules for names: 3 to 63 lower-case
   letters, digits, dots and hyphens, beginning and ending with a letter or a
-  digit, which leaves no room for user information. An S3 location takes no
-  query string and no fragment: a `?` or a `#` makes it invalid, its message
-  redacted and saying that a signed URL is an `https` URL, so that a key that
-  holds `?` or `#` cannot be named.
+  digit, which leaves no room for user information. An S3 location that a user
+  gives takes no query string and no fragment: a `?` or a `#` makes it invalid,
+  its message redacted and saying that a signed URL is an `https` URL, so that a
+  key that holds `?` or `#` cannot be named (D156). In a VPC a `#` can (D153,
+  IO-46), so that a name printed for a file of a VPC may not be one to type.
 - **IO-3.** The query string of a URL is sent with every request for that URL
   and for the URLs derived from it (IO-41), which is how signed URLs work.
 - **IO-4.** Query strings and credentials MUST NOT appear in errors, logs,
@@ -894,7 +925,8 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   `@`, it is printed. What stands for the port of a URL and is not a number is not
   printed.
 - **IO-5.** Local files are read with positional reads from the calling
-  thread. They do not go through the I/O scheduler.
+  thread. They do not go through the I/O scheduler. What is no regular file is
+  refused before it is opened: a named pipe would never answer.
 
 ### 5.2 I/O scheduler
 
@@ -906,74 +938,94 @@ of tiles, 487 of the 1,592 tiles having more than one request
 (`docs/benchmarks.md`).
 
 - **IO-6.** The number of requests in flight is limited globally, not per
-  reader, and the limit adapts (D40). It starts at 8 and stays between 1 and a
-  ceiling of 64. The run is cut into intervals of 1 s that follow each other
-  from its start. For each interval the scheduler knows the bytes of the
-  bodies of answers received in it, counted as each read of a body returns
-  (IO-13), whatever their host and kind, and whether requests waited in it, at
-  any moment, for a place under the limit; a request held back by the bytes
-  that readers have not taken (IO-14) does not wait for a place. The limit
-  moves in three ways, and in no other:
-  - **The cap.** At the end of an interval in which requests waited, the limit
-    becomes at most the bytes of the interval divided by what one request
-    receives in it at twice the minimum rate of IO-8 (2 KiB in 1 s with the
-    defaults), rounded down, and at least 1, so that at the rate measured each
-    request keeps twice the rate under which its body would be cut. The cap
-    also applies in a hold and in a pause. Without a minimum rate there is
-    none.
-  - **The probe.** At the end of an interval in which requests waited, in
-    which nothing halved the limit and which ends 5 s or more after the last
-    failure that halves or holds it, the limit is raised to `ceil(1.5 ×
-    limit)`, the cap and the ceiling permitting. At the end of the next
-    interval in which requests waited, the raise is kept if its bytes are at
-    least 10 % more than those of the interval before the raise, and the limit
-    is raised again at once; if not, the limit goes back to what it was before
-    the raise, and five more intervals in which requests waited pass before
-    the next one. A failure that halves or holds the limit forgets the raise
-    on trial and the pause.
-  - **The halving.** On a throttling answer (HTTP 429 or 503), a timeout or a
-    lost connection, the limit becomes `max(1, floor(limit / 2))`, at most
-    once in an interval, since the answers of requests sent together tell one
-    state of the server. Each such failure, also one that does not halve the
-    limit, holds it: no raise for 5 s from then. A connection that cannot be
-    opened and the other transient statuses of IO-9 do neither.
+  reader, and the limit adapts (D80, D81). It starts at 8 and stays between 1
+  and a ceiling of 64. The run is cut into intervals of 1 s that follow each
+  other from its start. The scheduler knows of each request in flight when it
+  started, when the headers of the answer that gives the object came, not those
+  of a redirect on the way nor of an error page, and how many bytes of the body
+  came since then; of each interval, whether requests waited in it, at any
+  moment, for a place under the limit. A request held back by the bytes that
+  readers have not taken (IO-14) does not wait for a place. A retry is a
+  request of its own.
 
-  An interval in which no request waited changes nothing and is no baseline,
-  neither for a raise nor for a pause: idle time and a demand smaller than the
-  limit say nothing about the link. A limit that falls stops no request in
-  flight; none starts until fewer than the limit are. Each of these numbers is
-  a setting (`SchedulerSettings`): the start, `initial_limit` (8); `ceiling`
-  (64); `interval` (1 s; with 0 nothing is measured, the limit is never raised
-  or capped, and every failure halves it); the threshold,
-  `growth_threshold_percent` (10); the raise, `growth_percent` (150); the
-  pause, `probe_pause` (5 intervals); the margin of the cap,
-  `rate_margin_percent` (200, of the setting `min_body_rate`; 0: no cap); and
-  the hold, `hold_after_halving` (5 s). That the halving is by half, once in
-  an interval, is not.
+  A **share** is the rate that each request is to keep: twice the minimum rate
+  of IO-8, 2 KiB/s. The rate of a body is that of its last 5 s, of an interval
+  when the setting makes that longer, or of the time since its headers when
+  that is shorter, and is known once it has flowed for an interval, 1 s. A
+  request is a **proof** that the last raise did no harm when it started at the
+  last raise that let requests start, or later (one that finds as many in
+  flight as the new limit, after a fall, lets none start and asks for no new
+  proof), its headers came within half their timeout of IO-8, 15 s, its body
+  received 1.1 shares or more, and it ended with its bytes or has flowed for 1
+  s; a body that ended before its rate is known received enough.
+
+  The limit moves in four ways, and in no other. The first three happen at the
+  end of an interval in which requests waited:
+  - **Raised.** It becomes the sum of the requests in flight, each counted with
+    the shares that its body receives, 1.5 at most, and with 1.5 when its rate
+    is not known yet, as each place is that a request left as it ended; rounded
+    up, and at most `ceil(1.5 × limit)` and the ceiling. So it grows by half
+    when bodies receive 1.5 shares or more. It needs a proof among the requests
+    that ended in the interval or are in flight at its end, and none is made
+    when more than 1 in 20 of the requests that ended in the interval failed,
+    when the bodies that receive less than 95 % of a share are a quarter of the
+    limit or more, or less than 5 s after the limit was last held.
+  - **Taken down.** When that sum is less than 95 % of the limit, it becomes the
+    sum, rounded down, and at least 1: the link feeds no more. Each request
+    counts 1 at most in it when anything but the 5 s stands against a raise.
+    Without a minimum rate there is no share, every body counts in full, and
+    nothing takes the limit down.
+  - **Taken back.** When more than 1 in 20 of the requests that ended in the
+    interval failed, though they did not halve the limit and it is not held, the
+    last raise is undone, once, and the limit is held for 5 s.
+  - **Halved.** A failure that IO-9 retries, whatever its kind (429, 503, 408,
+    500, 502 and 504, the codes of S3 that IO-9 names, a timeout, a lost
+    connection, one that cannot be opened), makes the limit
+    `max(1, floor(limit / 2))` when more than 1 in 20 of the requests that ended
+    in the last three intervals failed so; at most once in an interval, since
+    the answers of requests sent together tell one state of the server. Each
+    such failure, also one that comes after the halving of its interval, holds
+    the limit: no raise for 5 s from then. A failure among many answers in those
+    three intervals halves and holds nothing by itself, but it counts in its own
+    interval, where it can stand against a raise or take the last one back. With
+    fewer than 20 answers in the three intervals a single failure halves the
+    limit. A missing object is an answer.
+
+  An interval in which no request waited changes nothing: idle time and a
+  demand smaller than the limit say nothing about the link. Bursts of reads
+  take the limit to what they need. A limit that falls stops no request in
+  flight; none starts until fewer than the limit are, and that more are in
+  flight raises nothing. These numbers are settings (`SchedulerSettings`): the
+  start, `initial_limit` (8); `ceiling` (64); `interval` (1 s; with 0 nothing
+  is measured, the limit is never raised and every failure halves it); the
+  raise, `growth_percent` (150); the share, `rate_margin_percent` (200, of the
+  setting `min_body_rate`; 0: no share); the failures that pass,
+  `failure_percent` (5, the 1 in 20 wherever it stands above); and the hold,
+  `hold_after_halving` (5 s). These are constants of the rule: the 1.1 shares
+  of a proof, the 95 %, the quarter, the 5 s over which a rate is taken, the
+  half of the timeout, the three intervals, and that a halving is by half, once
+  in an interval.
 
   Each time something changes (a request queued or ended, an interval or a
   back-off over), every request that the limit lets start is started at once,
   in the order of need, which is the order in which the requests were queued.
   The end of an interval in which requests waited is an event of its own, also
-  at the ceiling and when every place is taken, so that the cap follows a link
+  at the ceiling and when every place is taken, so that the limit follows a link
   that slows while no request ends.
 
-  This rule has a known flaw, and is not the last word (D49, OQ-38). The cap
-  takes the bytes of an interval for what the link can carry, which they are
-  not when the requests are small, when the interval was spent waiting for
-  headers, or when the requests started near its end: the limit then falls, to
-  1 at worst, with no body in danger. This is ordinary use: 2,000 reads of 375
-  bytes, 0.28 s to headers, from the local test server took 549.6 s, against
-  9.0 s at a fixed limit of 64. Every read completes. P1-5c settles the rule,
-  and nothing reads remote catalogs before it does.
+  Where the rule is weak, as the owner was told (D81): a server whose headers
+  take more than 15 s gives no proof, and the limit stays where it is; one that
+  gives each request less than a share, however many there are, is taken for a
+  link that is full; and where small reads share a slow link with large ones
+  some bodies are cut and fetched again.
 
   Phase 0 measured one host and one dataset: the rate was proportional to the
   number of connections up to 32 and grew 1.69 times from 32 to 64, without a
   throttling answer; by arithmetic on the measured request time, not by
   measurement, a limit growing by one per step would have reached 32 only when
   the benchmark query was nearly fetched. P2b-4 confirms these defaults on a
-  second host that the owner names (OQ-6), with the questions that D40 leaves
-  to it.
+  second host that the owner names (OQ-6), with the questions that D80 and D81
+  leave to it.
 - **IO-7.** Connections are kept open and reused. The pool of idle
   connections per host is at least as large as the ceiling of IO-6: it is
   the ceiling, per host and in all.
@@ -1007,24 +1059,26 @@ of tiles, 487 of the 1,592 tiles having more than one request
   and each retry (IO-9) as much as the attempt.
 - **IO-9.** A failed request is retried up to 5 times with exponential back-off
   and jitter when the failure is transient: connection errors, timeouts, HTTP
-  408, 429, 500, 502, 503, 504. Retry k, counted from 0, waits `0.2 s × 2^k ×
-  u`, with `u` drawn uniformly in [0.5, 1.5], and at most 20 s. Other failures
-  are final. The transient connection errors are: a name that does not resolve,
-  a connection refused or a host that cannot be reached, a connection reset or
-  ended before the answer was complete, and a proxy that closes the connection
-  without answering or answers 500, 502, 503 or 504 to `CONNECT`. Final
-  failures include TLS and certificate errors, a proxy's 4xx to `CONNECT` (407
-  asking for credentials), an answer that breaks IO-15 and an object whose
-  length changed (IO-1). The final error names the URL (IO-4), the byte range
-  asked of the server, the attempts made and the last cause. A request that
-  waits out its back-off holds no place under the limit of IO-6; once its wait
-  is over it goes before the requests queued after it. A credential endpoint
-  that fails (IO-19) is not retried here: it had attempts of its own, and its
-  error is kept for 30 s, longer than the five waits together, so that a retry
-  would meet it again. Each read that needs the credentials ends with that
-  error, and no request is sent. The retry count, the first wait and the
-  longest are settings; with the defaults no wait passes 4.8 s (retry 4, `u` =
-  1.5), and the bound of 20 s concerns other settings.
+  408, 429, 500, 502, 503, 504, and from S3 the codes `RequestTimeout`, which
+  comes with 400, and `OperationAborted`, which comes with 409, whatever their
+  status. Retry k, counted from 0, waits `0.2 s × 2^k × u`, with `u` drawn
+  uniformly in [0.5, 1.5], and at most 20 s. Other failures are final. The
+  transient connection errors are: a name that does not resolve, a connection
+  refused or a host that cannot be reached, a connection reset or ended before
+  the answer was complete, and a proxy that closes the connection without
+  answering or answers 500, 502, 503 or 504 to `CONNECT`. Final failures include
+  TLS and certificate errors, a proxy's 4xx to `CONNECT` (407 asking for
+  credentials), an answer that breaks IO-15 and an object whose length changed
+  (IO-1). The final error names the URL (IO-4), the byte range asked of the
+  server, the attempts made and the last cause. A request that waits out its
+  back-off holds no place under the limit of IO-6; once its wait is over it goes
+  before the requests queued after it. A credential endpoint that fails (IO-19)
+  is not retried here: it had attempts of its own, and its error is kept for 30
+  s, longer than the five waits together, so that a retry would meet it again.
+  Each read that needs the credentials ends with that error, and no request is
+  sent. The retry count, the first wait and the longest are settings; with the
+  defaults no wait passes 4.8 s (retry 4, `u` = 1.5), and the bound of 20 s
+  concerns other settings.
 - **IO-10.** Ranges of the same object are merged into one request when the
   gap between them is at most 64 KiB and the merged request is at most 8 MiB.
   The ranges a reader hands over at once are taken in the order of their
@@ -1040,20 +1094,22 @@ of tiles, 487 of the 1,592 tiles having more than one request
   are metadata; what they read is kept, so that a read of bytes inside what was
   kept makes no request, and a read of the same bytes as a request on its way
   waits for that request; a read of a whole object waits for one that takes as
-  many bytes at most (IO-15), and has a request of its own beside one that
-  takes another number. A whole object is kept once, and nothing beside it. A
-  read of N bytes holds 2 N at its peak, what is kept and the copy of the
-  reader, one more for each other reader that waits, and leaves N (measured:
-  128 and 64 MiB for 64). What is kept is at most 256 MiB, a setting (D135):
-  beyond it, what was used longest ago is dropped, and fetched again if it is
-  asked for again, so that no run fails for it. An object of more than a
-  quarter of the limit is used and not kept. A reader gives its raw bytes back
-  once it has parsed them, and asks for nothing twice that it gave back: the
-  catalog does already, read by read, since the first 64 KiB of 10,000 files
-  would hold 655 MB (D74). P2a-4 builds the rest and counts it in what EN-23
-  reserves; until then what is kept has no limit, and is as many pages as a
-  server lists. The limit is one of what is kept, not of what arrives (IO-14).
-  Point data is never kept but by the cache of read units (IO-12).
+  many bytes at most (IO-15), and has a request of its own beside one that takes
+  another number. An object of S3 and the same object given as a URL are two:
+  the first is asked with signed requests, the second without, and neither is
+  given what the other received. A whole object is kept once, and nothing beside
+  it. A read of N bytes holds 2 N at its peak, what is kept and the copy of the
+  reader, one more for each other reader that waits, and leaves N (measured: 128
+  and 64 MiB for 64). What is kept is at most 256 MiB, a setting (D135): beyond
+  it, what was used longest ago is dropped, and fetched again if it is asked for
+  again, so that no run fails for it. An object of more than a quarter of the
+  limit is used and not kept. A reader gives its raw bytes back once it has
+  parsed them, and asks for nothing twice that it gave back: the catalog does
+  already, read by read, since the first 64 KiB of 10,000 files would hold 655
+  MB (D74). P2a-4 builds the rest and counts it in what EN-23 reserves; until
+  then what is kept has no limit, and is as many pages as a server lists. The
+  limit is one of what is kept, not of what arrives (IO-14). Point data is never
+  kept but by the cache of read units (IO-12).
 - **IO-12.** A read unit that several chunks need is fetched once: its bytes
   are kept until the last chunk that needs it, as the plan knows, has decoded
   it. The bytes so kept are limited (default 256 MiB); beyond the limit the
@@ -1076,23 +1132,24 @@ of tiles, 487 of the 1,592 tiles having more than one request
   an attempt after a transient failure (IO-9); it is counted when its request
   is handed to a thread, a moment before the attempt, and taken off again when
   the run is cancelled before a thread takes it. A throttling answer is a 429
-  or a 503. A read unit fetched again is counted when the cache of read units
-  of IO-12, which alone knows that it dropped it, asks for it again and says
-  so. Time waiting is the time requests spend in the scheduler without being
-  in flight: queued for a place under the limit of IO-6, held back by the
-  bytes readers have not taken (IO-14), or waiting out a back-off, summed over
-  requests; a wait ends when the attempt it precedes starts or when the
-  request is dropped or cancelled, and the counts also hold the waits going on
-  when they are read. It is not the time of an attempt, which IO-8 bounds. A
-  host is `host:port`; the counters are kept for the host of the URL a read
-  names, even when a redirect leads to another, and connections for the host
-  they reach. A connection opened is one established and ready for requests:
-  TCP, then TLS and a proxy's tunnel when there are. One whose handshake or
-  tunnel fails is not counted, and one through a proxy counts once, for the
-  host it reaches. Connections cannot be counted apart for metadata and point
-  data: one connection serves both. Connections opened are counted through the
-  `unversioned` transport API of `ureq`, which its semver promise does not
-  cover; QR-12 therefore pins `ureq` to one minor version.
+  or a 503, but not a 503 with which S3 gives `OperationAborted` or
+  `RequestTimeout`: it says nothing of the load. A read unit fetched again is
+  counted when the cache of read units of IO-12, which alone knows that it
+  dropped it, asks for it again and says so. Time waiting is the time requests
+  spend in the scheduler without being in flight: queued for a place under the
+  limit of IO-6, held back by the bytes readers have not taken (IO-14), or
+  waiting out a back-off, summed over requests; a wait ends when the attempt it
+  precedes starts or when the request is dropped or cancelled, and the counts
+  also hold the waits going on when they are read. It is not the time of an
+  attempt, which IO-8 bounds. A host is `host:port`; the counters are kept for
+  the host of the URL a read names, even when a redirect leads to another, and
+  connections for the host they reach. A connection opened is one established
+  and ready for requests: TCP, then TLS and a proxy's tunnel when there are. One
+  whose handshake or tunnel fails is not counted, and one through a proxy counts
+  once, for the host it reaches. Connections cannot be counted apart for
+  metadata and point data: one connection serves both. Connections opened are
+  counted through the `unversioned` transport API of `ureq`, which its semver
+  promise does not cover; QR-12 therefore pins `ureq` to one minor version.
 - **IO-14.** The scheduler fetches the read units of the next chunks ahead of
   time. The bytes waiting to be decoded are limited (default 512 MiB); when the
   limit is reached no request is issued until decoding catches up. P1-5 builds
@@ -1133,7 +1190,8 @@ of tiles, 487 of the 1,592 tiles having more than one request
   answer to a ranged request is 206 with a `Content-Range` that starts where
   the range does and, when it gives the length of the object, ends where the
   range or the object ends; 416 with `bytes */length` for a range that starts
-  at or after the end gives no bytes. The body of a 206 is read up to the
+  at or after the end gives no bytes, and any other 416 is a final error. The
+  body of a 206 is read up to the
   length of its `Content-Range` and one byte more, never to the end of its
   framing: a longer body, a `Content-Length` that contradicts the range, or
   chunks that end before the range does are a final error; a connection that
@@ -1170,12 +1228,14 @@ of tiles, 487 of the 1,592 tiles having more than one request
   When S3 refuses a request, up to 64 KiB of the body are read, chunked as S3
   sends it, to learn why: the code, the region of the bucket, the size of the
   object. A message names the code when it is one of a list that lasr-rs knows,
+  or has the form of a code and is no piece of what signed the request (IO-17),
   and nothing else of the body, in which S3 may send back the session token. A
   416 of S3 says that the range starts at or after the end by its code
   `InvalidRange`, without `Content-Range`: it gives no bytes, and the length
   when the body holds it. When the body does not, it is taken only while no
   length is known, or for a range that starts at or after the length; for any
-  other it is the final error of IO-1.
+  other it is the final error of IO-1. A size that the range starts within is a
+  final error as well.
 
   The body of a range is as long as the range at most. How long a whole
   object is may not be known before it is read, and a server may send without
@@ -1229,60 +1289,109 @@ of tiles, 487 of the 1,592 tiles having more than one request
   first remote location is opened, so a run over local files never reads
   them; a bundle that cannot be read, holds no certificate, or holds one
   without the structure of an X.509 certificate is an error that names it.
-- **IO-17.** A read unit that a hierarchy lists and that cannot be read (not
-  fetched after the retries of IO-9, not found locally, or not decoded) fails
-  the run. With `--allow-missing` it is skipped with a warning, and the run
-  report lists it (EN-49): a missing tile with the point count its hierarchy
-  gave; a missing hierarchy page other than the root with its key and a null
-  point count, since its parent holds only −1 for it. A missing root page is
-  always an error. lasR always warns and continues (section 12, V14; D15).
-  S3 answers 403 for a missing key when the caller may not list the bucket:
-  the unit cannot be read, whichever it is, and the same rule holds.
-  Only an error of the unit makes it missing. One of the access of the run ends
-  the run with its cause, with `--allow-missing` as without, because every
-  other unit would fail so too, or be left out although it is there (D145): S3
-  access that is set up and does not work, or that version 1 does not support
-  (IO-19, IO-20), and a refusal of S3 for the credentials, their account, the
-  clock, the bucket or the way requests are made. The code of the refusal tells
-  them apart (the table below); a bucket that does not exist (`NoSuchBucket`)
-  is a wrong location, not a missing unit. `Error::concerns_run` says it for
-  every error, and each reader that skips units asks it.
-  The scheduler gives each read of a batch its own bytes or its own error,
-  after the retries, and goes on with the others; the reader decides, and
-  cancels the run when the unit fails it. An error that says that the run has
-  ended, by a cancel or by a panic of the scheduler (D130), is of no unit:
-  it is never skipped nor listed as missing, and the reader stops with it.
+- **IO-17.** A read unit that a hierarchy lists and that cannot be read fails
+  the run. With `--allow-missing` one that is missing, in the sense below, is
+  skipped with a warning, and the run report lists it (EN-49): a missing tile
+  with the point count its hierarchy gave; a missing hierarchy page other than
+  the root with its key and a null point count, since its parent holds only −1
+  for it. A missing root page is always an error. lasR always warns and
+  continues (section 12, V14; D15).
+  Of the pages of one dataset or file the first 1,000 by key are named, and the
+  number of the others is given beside them (D147): a hierarchy can name
+  millions that are not there. So with the tiles of an EPT dataset, for whose
+  others the sum of their points is given too (D160). The list and the counts
+  come together (`SkippedUnits`, `MissingPages`), so that no report takes the
+  one for the whole. A tile counts once, however many chunks need it. Once it
+  was left out it is asked for no more and given to nobody, the probe tile
+  included, which is in memory, and a tile that was asked for before and arrives
+  later; a chunk that was given it before keeps it. For that the key of each is
+  kept, and whoever reads its node can ask whether it was left out, named or not
+  (`EptDataset::is_left_out`). A million absent tiles took 57 MB so, where the
+  whole list took 618 MB (one run each, release build).
+  Missing is only data that is absent or that may not be read, or that is there
+  and damaged. An error that leaves open whether the data is there ends the run
+  with its cause, with `--allow-missing` as without, for remote sources and
+  local files: the result would otherwise lack data that exists (D145, D149,
+  D154, D162).
+  `Error::concerns_run` says it for every error, and each reader that skips
+  units asks it; so does the engine with `--keep-going` (EN-44).
 
-  What S3 refuses, by the codes of its API reference ("Error") that a GET of an
-  object can meet, `UserSuspended`, which other stores send, and
-  `InvalidTokenId`, which MinIO and its fork send for `InvalidToken`:
-
-  | About | Codes |
+  | What the read met | It ends |
   | --- | --- |
-  | The object: a missing unit | `AccessDenied`, `InvalidObjectState` (archived), `InvalidRange`, `InvalidURI`, `KeyTooLongError`, `NoSuchKey`, `NoSuchVersion`; after the retries of IO-9 `InternalError`, `RequestTimeout`, `ServiceUnavailable`, `SlowDown`; and `OperationAborted` |
-  | The credentials: the run ends | `ExpiredToken`, `InvalidAccessKeyId`, `InvalidSecurity`, `InvalidToken`, `InvalidTokenId`, `MissingSecurityHeader`, `SignatureDoesNotMatch`, `TokenRefreshRequired` |
-  | Their account: the run ends | `AccountProblem`, `AllAccessDisabled`, `InvalidPayer`, `NotSignedUp`, `UserSuspended` |
-  | The clock: the run ends | `RequestTimeTooSkewed` |
-  | The bucket or its region: the run ends | `AuthorizationHeaderMalformed`, `InvalidBucketName`, `NoSuchBucket`, `PermanentRedirect`, `TemporaryRedirect` |
-  | How requests are made: the run ends | `InvalidArgument`, `InvalidRequest`, `MethodNotAllowed`, `NotImplemented` |
+  | 404 or 410 | the unit |
+  | 403 for a URL without a query string, or with an empty one, a `?` with nothing after it: a server says that the unit may not be read, and S3 says it too of a missing key when the caller may not list the bucket | the unit |
+  | 403 for a URL with a query string, the link given or one that a redirect led to (D158): its signature may have expired (D154) | the run |
+  | 416, unless it shows that the range starts at or after the end, which gives no bytes (IO-15): nothing is asked for past the length that is known, so that the object changed (IO-1) or the server is wrong and the data is there; when no length is known, nothing tells whether it is | the run |
+  | An object longer than its reader takes (IO-15, D109) | the unit |
+  | A tile, page or node that arrives and is damaged or cut in the store itself: it does not decode, or holds other points than its hierarchy counts | the unit; what a damaged COPC hierarchy means is D84 |
+  | A remote tile that does not begin as a LAS file (`LASF`), such as a sign-in page sent with 200 (D163; until P1-8c builds it, the unit) | the run |
+  | A remote EPT hierarchy page that does not begin as a JSON object, such as the same sign-in page (D165; until P1-8c builds it, the unit) | the run |
+  | A local file that is not there, may not be opened, is no regular file, or has a name that the system does not take (D162) | the unit |
+  | Any other error of a local file: no descriptor or memory left, a disk that fails, a time-out, a network mount or drive that went away, a file in use on Windows, a file that shrinks while it is read, a loop of symbolic links, any error met once it is open (D162) | the run |
+  | After the retries of IO-9: a timeout, a lost connection, a name that does not resolve, a host that cannot be reached, 408, 429, 500, 502, 503, 504 | the run |
+  | TLS and certificates, a proxy that refuses, 407 | the run |
+  | A body that is cut or does not match its length, as `Content-Length`, chunks, `Content-Range` or the length known show it, an answer that breaks HTTP or IO-15, a server that ignores `Range` | the run |
+  | An object whose length changed while it was read (IO-1) | the run |
+  | 401: the credentials that the server asks for are not there or are wrong, which is of every request | the run |
+  | 400, which some servers answer to a signature that has expired (D154), and any other status, a redirect that leads nowhere | the run |
+  | S3 access that is set up and does not work, or that version 1 does not support (IO-19, IO-20) | the run |
+  | A cancel, or a panic of the scheduler, of a request (D130) or of what reads a header (EN-43) | the run |
+  | An EPT dataset whose hierarchy is too large (IO-39, D159), or whose tiles do not hold the points of their nodes (IO-40, D132) | the run |
+
+  A refusal of S3 is told by its code first. The codes are those of its API
+  reference ("Error") that a GET of an object can meet, `UserSuspended`, which
+  other stores send, and `InvalidTokenId`, which MinIO and its fork send for
+  `InvalidToken`:
+
+  | About | Codes | It ends |
+  | --- | --- | --- |
+  | The object | `AccessDenied`, `InvalidObjectState` (archived), `InvalidURI`, `KeyTooLongError`, `NoSuchKey`, `NoSuchVersion` | the unit |
+  | The range | `InvalidRange`, when IO-15 does not take it for the end of the object | the run |
+  | The server at that moment | `InternalError`, `OperationAborted`, `RequestTimeout`, `ServiceUnavailable`, `SlowDown`, after the retries of IO-9 | the run |
+  | The credentials | `ExpiredToken`, `InvalidAccessKeyId`, `InvalidSecurity`, `InvalidToken`, `InvalidTokenId`, `MissingSecurityHeader`, `SignatureDoesNotMatch`, `TokenRefreshRequired` | the run |
+  | Their account | `AccountProblem`, `AllAccessDisabled`, `InvalidPayer`, `NotSignedUp`, `UserSuspended` | the run |
+  | The clock | `RequestTimeTooSkewed` | the run |
+  | The bucket or its region | `AuthorizationHeaderMalformed`, `InvalidBucketName`, `NoSuchBucket`, `PermanentRedirect`, `TemporaryRedirect` | the run |
+  | How requests are made | `InvalidArgument`, `InvalidRequest`, `MethodNotAllowed`, `NotImplemented` | the run |
 
   Those of the region end the run only when IO-21 finds no region to follow,
   and those of expired credentials when IO-19 finds no others. Without a code,
   or with one that is not in the table (an answer without a body, a proxy,
   another store), the status and the body decide:
 
-  | Answer without a known code | About |
+  | Answer without a known code | It ends |
   | --- | --- |
-  | 403 without a body | The object: a missing unit |
-  | 403 with a body: another store gives a reason that lasr-rs does not know, such as `SecurityTokenExpired`, which may be the credentials | The access: the run ends |
-  | 404, 410, 416; after the retries 408, 429, 500, 502, 503, 504 | The object: a missing unit |
-  | Any other status, 400 and 401 among them | The access: the run ends |
+  | 403 without a body | the unit |
+  | 403 with a body: another store gives a reason that lasr-rs does not know, such as `SecurityTokenExpired`, which may be the credentials | the run |
+  | Any other status | as in the first table |
 
   The message shows a code that is not in the table when it has the form of
   one, letters and dots, 64 at most, and is no piece of what signed the
   request; else it says that the reason is not known. A body that is lost on
   the way says nothing: the request failed as with any lost body, and is
-  retried (IO-9).
+  retried (IO-9). A code of the object that comes with a status which IO-9
+  retries is retried like it, and then ends the run: the answer contradicts
+  itself, and the object may be there. An error for a URL with a query string
+  says for 400, 401 and 403 that its signature may have expired, and shows
+  nothing of it (IO-4).
+
+  Two cuts cannot be seen, since HTTP does not tell them from an answer that is
+  complete: those of a body whose end only the end of the connection marks,
+  with neither `Content-Length` nor chunks. A whole object cut so, while its
+  length is not known, arrives as a shorter object and is judged by its content:
+  a tile that begins as LAS is then taken for one that is damaged in the store.
+  A refusal of S3 cut so is judged by what is left of it: a 403 of which nothing
+  is left, and a 404 whose code is lost, count as a missing unit, whatever the
+  code was. S3 itself frames both.
+
+  A local error is told by its kind and by whether the file was being opened or
+  read. A network mount that went away whole may leave an empty directory, or on
+  Windows a path that is not found: its files are then not there, and no error
+  tells them from files that never were.
+
+  The scheduler gives each read of a batch its own bytes or its own error,
+  after the retries, and goes on with the others; the reader decides, and
+  cancels the run when the unit fails it.
 
 When a run is cancelled (EN-43, EN-45), no request starts or is retried any
 more, every read that waits for the scheduler ends at once with an error
@@ -1465,40 +1574,41 @@ proxy; and URLs with their query string at the trace level of its logs
   them when it reads); the `liblas` copy of the WKT record when a WKT record is
   written (D17; lasR keeps it, V50); and waveform data. The GeoTIFF key records
   follow IO-26. lasR copies every other record, with descriptions cut to 31
-  characters. The payload of an extended record is read only when a writer
-  needs it. The header of a written file holds `lasr-rs <version>` as its
-  generating software and an empty system identifier (lasR writes `lasr with
-  LASlib`). The extra-bytes record is rebuilt as lasR rebuilds it: one
-  descriptor per typed attribute (DM-3), with its data type, its own name and
-  its description; option bit 3 when the scale is not 1 and bit 4 when the
-  offset is not 0, the scale and the offset in the first of their three slots,
-  the other slots, and the slots of an option not set, holding 1 for scales and
-  0 for offsets; no-data, minimum and maximum cleared with their option bits;
-  every reserved byte 0. Opaque descriptors are copied (DM-3). Bytes that no
-  descriptor covers come last in a record, after an attribute that a stage
-  added. A name or a description that the source gave in bytes that are not
-  UTF-8 is written back as those bytes. A name longer than the 32 bytes of its
-  field is cut to 31 at most, at a character, with a warning (D60, V90); a
-  longer description is cut. A typed attribute is always the first descriptor
-  of its name: a reader gives the name to the first (D34) and lasR shows the
-  values of the last (V67), so that a new attribute could be read with the
-  bytes of another. Two attributes that would be written under one name, cut or
-  not, are therefore an error at plan time, as when a stage removes the first
-  attribute of a name that a source gives twice and another adds one of that
-  name; the plain copy of such a source keeps its descriptors as they were. So
-  does that of a source with several attributes of one alias (D127), each of
-  which a reader keeps under a name of its own, in whatever order they are
-  written; an attribute that a stage made under the name of the alias is
-  refused beside them. When a stage only removes the first, the bytes of the
-  second stay with their descriptor (D26), and a reader of the written file
-  finds an attribute of the name that was removed, with the values of the
-  second (lasR writes one that holds 0): the plan gives a warning that says so
-  (P2a-7). A name that is empty or holds a NUL, which ends it, is an error at
-  plan time too. More than the 341 descriptors that one record holds go into
-  several, one after the other (V91). An attribute that PDAL takes for one of
-  its own dimensions, such as `z` or `class`, keeps its name, and one warning
-  per run names it and says that PDAL will show its values in the place of
-  the dimension's (D141).
+  characters. The payload of an extended record is read only when a writer needs
+  it. Of a file with more than 1,000 extended records only the first 1,000 are
+  passed on: the others are never listed (IO-33, D134), and the warning of the
+  reader says that a written file lacks them. The header of a written file holds
+  `lasr-rs <version>` as its generating software and an empty system identifier
+  (lasR writes `lasr with LASlib`). The extra-bytes record is rebuilt as lasR
+  rebuilds it: one descriptor per typed attribute (DM-3), with its data type,
+  its own name and its description; option bit 3 when the scale is not 1 and bit
+  4 when the offset is not 0, the scale and the offset in the first of their
+  three slots, the other slots, and the slots of an option not set, holding 1
+  for scales and 0 for offsets; no-data, minimum and maximum cleared with their
+  option bits; every reserved byte 0. Opaque descriptors are copied (DM-3).
+  Bytes that no descriptor covers come last in a record, after an attribute that
+  a stage added. A name or a description that the source gave in bytes that are
+  not UTF-8 is written back as those bytes. A name longer than the 32 bytes of
+  its field is cut to 31 at most, at a character, with a warning (D60, V90); a
+  longer description is cut. A typed attribute is always the first descriptor of
+  its name: a reader gives the name to the first (D34) and lasR shows the values
+  of the last (V67), so that a new attribute could be read with the bytes of
+  another. Two attributes that would be written under one name, cut or not, are
+  therefore an error at plan time, as when a stage removes the first attribute
+  of a name that a source gives twice and another adds one of that name; the
+  plain copy of such a source keeps its descriptors as they were. So does that
+  of a source with several attributes of one alias (D127), each of which a
+  reader keeps under a name of its own, in whatever order they are written; an
+  attribute that a stage made under the name of the alias is refused beside
+  them. When a stage only removes the first, the bytes of the second stay with
+  their descriptor (D26), and a reader of the written file finds an attribute of
+  the name that was removed, with the values of the second (lasR writes one that
+  holds 0): the plan gives a warning that says so (P2a-7). A name that is empty
+  or holds a NUL, which ends it, is an error at plan time too. More than the 341
+  descriptors that one record holds go into several, one after the other (V91).
+  An attribute that PDAL takes for one of its own dimensions, such as `z` or
+  `class`, keeps its name, and one warning per run names it and says that PDAL
+  will show its values in the place of the dimension's (D141).
 - **IO-24.** The header reader tolerates the defects below; each produces a
   warning that names the file:
   - the legacy and the 64-bit point counts disagree: the count that matches
@@ -1528,6 +1638,11 @@ proxy; and URLs with their query string at the trace level of its logs
     all, V72);
   - the header counts more variable length records than are present, or a
     GeoTIFF key directory counts more keys than it holds;
+  - the file holds several GeoTIFF key directories, its CRS is that of the
+    first, and a later one disagrees (DM-35, D155): one warning for a file,
+    which gives the CRS used and that of the first directory that differs. It
+    comes when the extended records are listed, if there are any, since one of
+    them may hold a WKT;
   - as LASlib tolerates them: a variable-length record whose payload runs
     past the start of the point data, cut there; a header of LAS 1.3
     shorter than 235 bytes, read without a start of waveform data;
@@ -1869,8 +1984,9 @@ proxy; and URLs with their query string at the trace level of its logs
     has no CRS, not that of its keys, which may be another (DM-35); without
     its descriptors the extra bytes are carried unread (DM-3).
   - The extended records listed: the first 1,000. More give a warning that
-    says how many the header counts, and what the others hold, a CRS or
-    descriptors perhaps, is not known; the CRS is then that of the GeoTIFF
+    says how many the header counts, that what the others hold, a CRS or
+    descriptors perhaps, is not known, and that a file written from this one
+    lacks them (IO-23); the CRS is then that of the GeoTIFF
     keys, if the file has them. The count is looked at before the first is
     read. Records that lie more than 64 KiB apart cost a request each, so
     that listing them asks for at most 1,000 windows of 64 KiB, held one at a
@@ -1881,15 +1997,25 @@ proxy; and URLs with their query string at the trace level of its logs
     are listed for a read of the points. A table that is read only to choose
     between two point counts (IO-24) is counted, its entries kept up to 65,536
     chunks; one of more than 1 MiB is not read further for that, and the 64-bit
-    count is used.
+    count is used. That of the probe tile of an EPT dataset is expanded when the
+    catalog is built, for its warnings (IO-47): a tile of 66 MB made of 2,350,000
+    chunks takes 216 MB then, in place of 73.
 
   The bytes of the records exist about twice while a header is read. Measured
   on made-up objects, as the most that was allocated: 9 MB for one header with
-  4 MiB of variable-length records, 11 MB when they are 77,000 empty ones or
-  with 1 MiB of an extended WKT, 2 MB for 10,000,000 equal chunks and 1 MB for
-  1,000 extended records of 1 MiB each; and 306 MB for 64 headers of the worst
-  kind read at once, 700 MB if all 64 reached their greatest at the same
-  moment.
+  4 MiB of variable-length records, 11 MB when they are 77,600 empty ones, with
+  or without 1 MiB of an extended WKT or of descriptors, 2 MB for 10,000,000
+  equal chunks and 1 MB for 1,000 extended records of 1 MiB each; and 460 MB
+  for 64 headers of the worst kind read at once, 690 MB if all 64 reached their
+  greatest at the same moment. A catalog that also keeps the list of the
+  records, as `lasr info` asks for, takes 13 MB for one such header and 720 MB
+  for 64, 810 MB at the same moment, and keeps 5.4 MB of each file. The CRS of
+  a file keeps the first of each kind of GeoTIFF key record, 200 kB at most.
+  The key directories after the first are compared with it one at a time and not
+  kept (DM-35), which left these figures as they were; the bytes of values
+  compared are at most 4 times those of the key records of the file, a directory
+  that repeats the one before not being compared again, and a file made to need
+  more is told as one whose directories disagree.
 - **IO-34.** The read units are the octree nodes. A node is selected when its
   cube touches the region asked for (a closed test) and its depth is at most
   the depth limit. Each node is one LAZ chunk with its own point count, decoded
@@ -1940,7 +2066,9 @@ proxy; and URLs with their query string at the trace level of its logs
   node is known to hold such a point, a query that leaves nodes out is that
   error, though it reads other nodes or none; and once a query left nodes out,
   a node found so is one, whichever query it is read for, since the answer
-  given before may be short.
+  given before may be short. It then ends the run (EN-44, D161), and needs a
+  kind of its own for that, apart from the damage above; as built, it still
+  shares that kind (P1-7d).
 
   What these checks cannot see is a cube in the info record that is not the
   cube of the nodes. It makes a query miss the points of the nodes that it
@@ -1971,22 +2099,22 @@ proxy; and URLs with their query string at the trace level of its logs
 
   With `--allow-missing` a page other than the root page that cannot be read is
   a missing unit of IO-17, and the nodes below its node are left out. When the
-  error is of the run and not of the page (D145), the query fails with it and
-  nothing of the hierarchy is kept, so that no later query is answered without
-  the pages. What is missing is settled when the hierarchy is loaded, for the
-  whole run: each page is asked for once, with its retries, and one that could
-  be read later stays missing, so that every chunk is answered from the same
-  nodes. A query that allows no missing page is then an error on that file.
-  Pages that one request was to bring are missing together. Every check of
-  IO-34 is made but the last: the points cannot be added up to those of the
-  header, so that a node which a page that was read leaves out cannot be told
-  from those of the missing pages. The report gives the pages with their keys,
-  and the number of points of the header that no page read lists, which is
-  theirs together. A node that cannot be fetched, or whose bytes do not decode
-  to the points it counts, is a missing unit too, reported with its key and
-  count. A fault of the hierarchy, a point outside its node among them, is not:
-  which points are missing cannot be told, so it is never skipped, whatever is
-  allowed.
+  error is of the run and not of the page (IO-17), the query fails
+  with it and nothing of the hierarchy is kept, so that no later query is
+  answered without the pages. What is missing is settled when the hierarchy is
+  loaded, for the whole run: each page is asked for once, with its retries, and
+  one that could be read later stays missing, so that every chunk is answered
+  from the same nodes. A query that allows no missing page is then an error on
+  that file. Pages that one request was to bring are missing together. Every
+  check of IO-34 is made but the last: the points cannot be added up to those of
+  the header, so that a node which a page that was read leaves out cannot be
+  told from those of the missing pages. The report gives the pages as IO-17
+  says, and the number of points of the header that no page read lists, which is
+  theirs together. A node that is absent or may not be read, or whose bytes do
+  not decode to the points it counts, is a missing unit too, reported with its
+  key and count; one whose error is of the run (IO-17) ends it. A fault of
+  the hierarchy, a point outside its node among them, is not: which points are
+  missing cannot be told, so it is never skipped, whatever is allowed.
 
 ### 5.7 EPT, reading
 
@@ -2008,20 +2136,31 @@ proxy; and URLs with their query string at the trace level of its logs
   follows DM-35. The probe tile is the tile with the lowest key, ordered by
   depth then x, y, z, among those that hold points and can be opened
   (D21). A tile that is not there or is no readable file is passed over; a
-  failure that may pass (IO-9, once the retries are spent) is an error, with or
-  without `--allow-missing`, so that the probe tile, and with it the scale and
-  the schema of the outputs, does not depend on how a server fared (D93). The
-  search stops after 16 tiles in a row that do not serve, and opening the
-  dataset fails with the cause of the first (D108, V139): since the first tile
-  that serves ends the search, these are the first 16 tiles in the order above
-  that the hierarchy counts points in. A tile that opens and holds no point is
-  one of them; a tile listed in two pages is one; pages do not count, whether
-  they are read or left out. A page of a
-  lower key than the first tile is read on the way, and is a unit as any other
-  (IO-17). The tile's bytes stay cached (IO-12). The `schema` of `ept.json` is
-  not used: its names vary between datasets and it omits the LAS flags,
-  which is why lasR does the same. lasR probes the first tile with points in
-  the key order of the hierarchy pages, breadth first (V60).
+  failure that may pass (IO-9, once the retries are spent), and any other that
+  IO-17 says ends the run, is an error, with or without `--allow-missing`, so
+  that the probe tile, and with it the scale and the schema of the outputs,
+  does not depend on how a server fared (D93). The search stops after 16 tiles
+  in a row that do not serve, and opening the dataset fails with the cause of
+  the first (D108, V139). When no tile serves and pages were left out, the
+  error says how many, and why the first was. Since the first tile that serves
+  ends the search, these are the first 16 tiles in the order above that the
+  hierarchy counts points in. A tile that opens and holds no point is one of
+  them; a tile listed in two pages is one; pages do not count among them. A
+  page of a lower key than the first tile is read on the way, one after the
+  other, and is a unit as any other (IO-17). They have limits of their own
+  (D157): once 1,000 pages were read, the root page included, or 16 were left
+  out, which `--allow-missing` alone does, the search asks for no other page.
+  When it needs one, opening the dataset fails, whatever may be missing, with
+  an error that names the limit and says that the dataset may be sound. It is
+  then not known to be empty (IO-44). A page left out is not one read; a tile
+  that the pages before list is still tried; an error of the run (IO-17) ends
+  the search at once and leaves out nothing; and what queries read later has
+  only the limit of IO-39. The error is one of the dataset, as when 16 tiles do
+  not serve, and not of the run: another source can still be read. The tile's
+  bytes stay cached (IO-12). The `schema` of `ept.json` is not used: its names
+  vary between datasets and it omits the LAS flags, which is why lasR does the
+  same. lasR probes the first tile with points in the key order of the
+  hierarchy pages, breadth first (V60).
 - **IO-39.** Every key of a loaded hierarchy file is a node. The reader does not
   assume that the parent of a node, or the root tile, exists. A count of 0 is
   skipped. A count of −1 points to another hierarchy file, loaded only when a
@@ -2046,7 +2185,34 @@ proxy; and URLs with their query string at the trace level of its logs
   need not list the root. Pages thus lead to deeper nodes only, and a query
   takes at most 32 rounds of requests for them. Each page is read once, whatever
   points to it; and a node listed in several pages is one node, with the largest
-  of its counts (V121).
+  of its counts (V121). The pages of a dataset may list 8,388,608 nodes
+  together, those without points and those that lead to a page included, as a
+  COPC file may have (D87, D147). The page that passes it is refused before it
+  is kept, and with it the dataset, by an error that says that it is too large
+  and may be sound; it is no missing unit, whatever is allowed, and ends the run
+  (EN-44, D159). From then on every query of the dataset gives that error, on
+  every thread, also one that needs only pages read before. One query at a time
+  reads the hierarchy, so that none answers while another finds it too large;
+  the nodes given by queries that ended before can still be read. A page that
+  cannot be read does not count, in whatever order the pages arrive. What a
+  hierarchy takes depends on the size of its pages. In nine pages, eight of them
+  of a million nodes each, one of that size took 5.4 s and 1.3 GB at the peak
+  when local, of which 0.3 GB stay, and read over HTTP from the same machine
+  7.4 s and 1.3 GB, of which 0.4 GB stay with its text. In pages of one node
+  each, which count twice, 4.2 million fill it: the hierarchy alone then took
+  1.2 GB at the peak, of which 0.7 GB stay. Over HTTP a million such pages took
+  1.0 GB, of which 0.8 GB stay, and with 1,000 characters in the query string of
+  the location 2.0 GB, of which 1.8 GB stay: most of it is what the scheduler
+  keeps for each page by its URL (IO-11), which D135 will bound at 256 MiB
+  (P2a-4). All these were measured (release builds, one or two runs each). The
+  maximum in such pages was not read over HTTP: in proportion it is some 4 GB,
+  and 8 GB with the long query string. That is not the worst case: neither the
+  maximum of nodes nor the 1,000 pages of D157 bounds the text of remote pages,
+  each of which may have 32 MiB (IO-40), white space included. The opening of a
+  dataset of 60 such pages, each with one node, kept 1,971 MB (run twice); the
+  1,000 pages that the search may read would be some 32 GB in proportion, and a
+  query has no such number. Only D135 will bound what is kept. Pages are asked
+  for 4,096 at a time.
 - **IO-40.** The read units are the tiles `ept-data/D-X-Y-Z.laz`. A tile is a
   complete LAZ file, fetched whole in one request. Its header gives its own
   scale and offset; points are converted to those of the dataset when the two
@@ -2096,7 +2262,8 @@ proxy; and URLs with their query string at the trace level of its logs
   reads of whole objects can pass by the requests in flight: at most 512 MiB and
   the limit of IO-6 times the size of a tile, with the defaults. The hierarchy
   takes 32 bytes a node, and for a remote dataset its text too, which IO-11
-  keeps, some 20 bytes a node; and up to four times what it keeps while it is
+  keeps, some 20 bytes a node, when its pages hold many nodes (pages of one node
+  take many times that, IO-39); and up to four times what it keeps while it is
   read and listed: 122 MB at the peak for a local dataset of 1,049,089 nodes, of
   which 32 MB stay (measured in the review). So that a server that sends without
   end does not fill the memory (EN-42), a file longer than 16 MiB for an
@@ -2139,8 +2306,10 @@ proxy; and URLs with their query string at the trace level of its logs
   `.vpc` file. Mixing these kinds is an error, as in lasR. Catalog order is
   the order given; the files of a directory are taken in byte order of their
   names (lasR takes the order of the operating system, V19); a VPC keeps the
-  order of its features. What an input is follows from the extension of its
-  name, in any case (V103); a `.lax` file is passed over, as in lasR, and any
+  order of its features. An `ept.json` in a directory is passed over, as in
+  lasR; when the directory holds no other input, the error names it and says
+  that it is to be given itself. What an input is follows from the extension of
+  its name, in any case (V103); a `.lax` file is passed over, as in lasR, and any
   other file is an error. Any of them may be remote (V108), but what a remote
   directory holds cannot be listed. A remote file is told by the end of its
   path as it is written, whatever its query string and nothing decoded, and
@@ -2165,7 +2334,13 @@ proxy; and URLs with their query string at the trace level of its logs
   finite or have a minimum above their maximum (D71, V104). The file system
   is asked whether the local files of a VPC are there and are regular files
   when the catalog is built (V105); one that is there and cannot be read is
-  found when it is opened (IO-47), and so is a remote one.
+  found when it is opened (IO-47), and so is a remote one. An EPT dataset
+  is empty when every page of its hierarchy was read, none lists a point, and
+  `points` is 0 or absent; when `points` says otherwise it is an error. One
+  whose search for the probe tile leaves out a page or meets a limit of pages,
+  as with more than 1,000 pages and no tile, is refused and not left out as
+  empty (IO-38, D157). A `points` of 0 beside tiles with points is passed over
+  with a warning, and the count is not known (D151).
 - **IO-45.** The headers of remote sources are read in parallel through the
   I/O scheduler, with the requests of IO-33, counted as metadata (IO-13):
   - Up to as many threads as the ceiling of IO-6 take the files in catalog
@@ -2203,6 +2378,11 @@ proxy; and URLs with their query string at the trace level of its logs
     0 (D72). A file without a CRS, an index or vertical bounds in the VPC costs
     nothing when the catalog is built: DM-39 compares the CRS that are known.
     The others cost their one when they are filled (IO-47).
+  - An EPT dataset costs three requests when its first tile serves:
+    `ept.json`, the root page and that tile; and one more for each page and
+    each tile tried before the tile that serves, 16 tiles at most (IO-38). They
+    are made one after the other. What they brought is not asked for again:
+    the run reads the dataset that the catalog opened.
 - **IO-46.** A `.vpc` file (virtual point cloud, a STAC item collection) is
   read as a catalog without opening the files it lists. It supplies bounds,
   point count, CRS and whether the file is indexed. STAC versions 1.x are
@@ -2217,26 +2397,36 @@ proxy; and URLs with their query string at the trace level of its logs
     with a value of another type is an error, which gives the number of the
     feature and quotes nothing of the file, whose hrefs may be signed (IO-4).
   - Of members of one name in a JSON object the last counts, as in lasR.
-  - The file is the `href` of the asset named `data`, else of the first asset
-    by name whose roles hold `data`, else of the only asset (V101), resolved as
+  - The file is the `href` of the asset named `data`, else of the first asset by
+    name whose roles hold `data`, else of the only asset (V101), resolved as
     IO-41 says. Beside a VPC on this machine or on S3 it is a location of IO-2
     or a path, not a URI: `%20` is three characters of a name, and a `file://`
-    URL is refused as IO-2 refuses it. Beside a VPC read over HTTP, and in a
-    full `http` or `https` URL anywhere, it is a URL into which writers put
-    names as they are, lasR's `write_vpc` and PDAL's `wrench` among them: a
-    space, a character beyond ASCII, one that no path of a URL holds, brackets
-    among them, a `%` that starts no code and a `#` are percent-encoded, so
-    that `tile#1.las` asks for the file of that name and not for `tile`, and in
-    a relative one an `@` too;
-    `%20` is a space, and a `?` starts a query string (D107). In a full URL
-    only what follows the host is a name: user information is sent as it is
-    written, and an IPv6 address keeps its brackets.
+    URL is refused as IO-2 refuses it. In the name of an object of S3, relative
+    or a full S3 location, a `#` is part of the key, and a `?` is an error: it
+    may start a signature pasted by mistake, so that the message names the `?`,
+    shows nothing of what follows it, and says to list a signed URL as an
+    `https` URL or to rename the object (D153). An `@` in it may end a password,
+    and so may a `%40`: of a relative name with either the message shows nothing
+    but the bucket of the VPC, and a full location is shown as IO-4 says,
+    without what stands before the last `@`, and not at all when it holds a
+    `%40` or, without an `@`, does not start with the name of a bucket. A name
+    in which a `://` stands before any `?` is refused beside every VPC, as IO-2
+    refuses such a location. Beside a VPC read over HTTP, and in a full `http`
+    or `https` URL anywhere, it is a URL into which writers put names as they
+    are, lasR's `write_vpc` and PDAL's `wrench` among them: a space, a character
+    beyond ASCII, one that no path of a URL holds, brackets among them, a `%`
+    that starts no code and a `#` are percent-encoded, so that `tile#1.las` asks
+    for the file of that name and not for `tile`, and in a relative one an `@`
+    too;
+    `%20` is a space, and a `?` starts a query string
+    (D107). In a full URL only what follows the host is a name: user information
+    is sent as it is written, and an IPv6 address keeps its brackets.
   - An S3 location, in any spelling, is refused in a VPC read over HTTP or
     HTTPS, redirected or not, before any file is asked for (D106): it would
     be requested with the credentials of the user. An `https` URL of S3
     needs no such rule, since it is requested without any.
-  - An `ept.json`, an `href` longer than 8,192 bytes and one that holds a
-    control character, those of the direction of text included, are refused.
+  - An `ept.json` (D152), an `href` longer than 8,192 bytes and one that holds
+    a control character, those of the direction of text included, are refused.
   - The bounds are `proj:bbox`, of 4 or 6 numbers, checked as IO-44 says; the
     `bbox` of the feature, in WGS 84, is not used. The box of a feature that
     counts 0 points is not looked at.
@@ -2285,6 +2475,15 @@ proxy; and URLs with their query string at the trace level of its logs
     `write_vpc` drops for a file of GeoTIFF keys. A vertical part without a
     code contradicts nothing: PDAL writes an "unknown" one for a file that has
     none.
+
+  Everything is known of an EPT dataset when the catalog is built: the bounds
+  and the count of IO-42, the CRS of DM-35, and the point format, scale, offset,
+  schema and records of its probe tile (IO-38). A count that `ept.json` does not
+  give is not known (D95), nor is then that of the catalog. The catalog keeps
+  the dataset open, its probe tile in memory, and gives its warnings among its
+  own: those of `ept.json`, of the pages read and of the probe tile, its
+  extended records and chunk table included, once the catalog is built, and
+  those of the other tiles as they are read.
 
   A `.lax` file counts as an index when it is a regular file that starts as
   one does. A catalog gives at most 4 warnings of a kind over all its sources,
@@ -2879,10 +3078,14 @@ pub trait StreamingStage: Stage {
   what the server says, and nothing bounds the ranges they are read with; the
   second part of P1-9, which opens remote headers, closes it.
 - **EN-43.** The first error cancels the run: no new request is issued and
-  running chunks stop at their next check. The error is reported once, with
-  its context. A panic in a job is reported as an internal error with its
-  location. One in the bookkeeping of the I/O scheduler cancels the run, and
-  its message is the error of every remote read not yet given (D130, 5.2).
+  running chunks stop at their next check. The error is reported once, with its
+  context. A panic in a job is reported as an internal error with its location;
+  one of a thread that reads headers for the catalog, or that opens an EPT
+  dataset, names the file that was read: the `ept.json`, or the tile when it
+  came while a probe tile was opened. The catalog ends with it, and it is not
+  taken for an error of that file, for which something could be left out
+  (EN-44). One in the bookkeeping of the I/O scheduler cancels the run, and its
+  message is the error of every remote read not yet given (D130, 5.2).
 - **EN-44.** With the option to keep going, a chunk that fails is reported on
   standard error and recorded in the run report (EN-49), as an object with
   its `index`, `name` and `error`, in chunk order; the other chunks run, and
@@ -2895,8 +3098,20 @@ pub trait StreamingStage: Stage {
   stage's would break them. An error that says that the run has ended, by a
   cancel or by a panic of the scheduler (IO-17, D130), is not that of a
   chunk: the run stops with it, as EN-43 says, since every later remote read
-  would fail with it too. The same holds for an error of the access of the run
-  (IO-17, D145), and `Error::concerns_run` is true for both.
+  would fail with it too. The same holds for every other error that IO-17 says
+  ends the run: one that leaves open whether the data is there, such as that of
+  a server that is overloaded after all retries or of a machine without a file
+  descriptor left (D145, D149, D162); a panic while a header is read (EN-43), a
+  defect of lasr-rs that says nothing of the file; that of an EPT dataset whose
+  tiles do not hold the points of their nodes (IO-40, D132), since chunks done
+  before may be short; and that of an EPT dataset whose hierarchy is too large
+  (IO-39, D159), which cannot be read whole whatever comes next.
+  `Error::concerns_run` is true for all of them. A COPC file that is too large
+  (D87) is an error of that file: its hierarchy is read whole before any of its
+  points, so that no chunk was made from it, and each query finds the same. A
+  point of a COPC file outside the cube of its node, when a query left nodes
+  out (IO-34), ends the run as that of an EPT dataset does (D161); until P1-7d
+  is built, `Error::concerns_run` is false for it.
 - **EN-45.** An interrupt signal cancels the run the same way as an error.
 - **EN-46.** When a chunk has no point left after a stage, the remaining
   stages are skipped for that chunk, as in lasR; `summarise` with metrics
@@ -3314,7 +3529,7 @@ Options common to `run` and `plan`:
 | `--memory SIZE` | Memory budget, a number with an optional suffix `K`, `M`, `G` or `T`, powers of 1024: `16G` is 16 GiB |
 | `--io-concurrency N` | Ceiling of the requests in flight |
 | `--temp-dir DIR` | Directory for spill and scratch files instead of beside the outputs |
-| `--allow-missing` | Skip, with a warning, the read units that a hierarchy lists and that cannot be read: not fetched, not found or not decoded (IO-17) |
+| `--allow-missing` | Skip, with a warning, the read units that a hierarchy lists and that are absent, may not be read or are damaged. Whatever leaves open whether the data is there, such as a network or a disk that fails, ends the run (IO-17) |
 | `--keep-going` | Continue after a failed chunk (EN-44) |
 | `--keep-partial` | Keep incomplete outputs after a failure (EN-39) |
 | `--report FILE` | Write the run report (EN-49) |
@@ -3351,7 +3566,8 @@ Options common to `run` and `plan`:
   - `sources`: one object per source, in catalog order, with `location`
     (without its query string, IO-4); `kind` (`las`, `laz`, `copc` or
     `ept`); `version` (`"1.4"`; absent for EPT); `point_format`;
-    `point_count`; `bounds` (`[xmin, ymin, zmin, xmax, ymax, zmax]`, as
+    `point_count` (null for an EPT dataset that does not give it, D95);
+    `bounds` (`[xmin, ymin, zmin, xmax, ymax, zmax]`, as
     declared); `scale` and `offset` (three numbers each); `crs`, with
     `wkt` (empty when none is known), `horizontal_epsg` and `vertical_epsg`
     (DM-36, DM-40; null when absent) and `linear_unit` (the name, as the
@@ -3360,9 +3576,9 @@ Options common to `run` and `plan`:
     `index` (`none`, `lax`, `copc` or `ept`); and `records`, one object per
     variable-length or extended record with its `user_id`, `record_id`,
     `description` and `length` (for EPT, those of the probe tile, IO-38);
-  - `catalog`: `sources`, the number of sources; `point_count`, their sum;
-    `bounds`, the union of their bounds; and `crs`, the CRS that DM-39
-    selects, in the form above.
+  - `catalog`: `sources`, the number of sources; `point_count`, their sum
+    (null when one is); `bounds`, the union of their bounds; and `crs`, the
+    CRS that DM-39 selects, in the form above.
 
   Every file is opened once, so that what is told of a source is told of one
   file, though another may take its place meanwhile.
@@ -3834,6 +4050,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V160 | The coordinates of the first file of a chunk's list give the scale of the chunk, and the others are rounded into it before the test of the chunk's box; so a point near an edge between chunks can be in two or in none. Of the 39 points of `edges/scales/fine.las` read with `coarse.las` in chunks of 10 m, two are counted twice and one never, beside one on the edge that is counted twice for V1 (`summarise_scales_chunks`, and `summarise_scales_y_chunks` along Y); in a raster the point can also change cell (`rasterize_scales_chunks`) | The owner and the cell are decided on the coordinates of the source (DM-23, DM-29, D136) | Each point is processed once |
 | V161 | The buffer of a raster with a window is the larger of the cell and half of what the window exceeds it by, counted from the box of the chunk; the cells that a chunk writes reach beyond that box and miss points (`rasterize_window_chunks`: 118.5 where one chunk gives 102.17, in the two cells of one column) | The sum of the two, and `h` more for the cells of V162 (FX-15, D138, D142) | A chunk has all points of the cells it writes |
 | V162 | With a window larger than the cell, the cells that hold no point of any file's box and that only a window reaches, around the files and between them, are empty in a run cut into chunks and filled in a run in one: 435 of 52,112 cells on the `bcts` tiles by file at 2 m with a window of 6 m (computed); `rasterize_l_shape_window` and `rasterize_l_shape_window_chunks` against `rasterize_l_shape_window_whole` | A chunk writes them too (DM-30, D142) | The raster does not depend on how the run is cut |
+| V165 | Of several GeoTIFF key directories in one file the last is the CRS, with the warning "variable length records contain more than one GeoKeyDirectoryTag", whether they agree or not. A file with directories for EPSG:26917 and EPSG:32617 has the code 32617, and one with the two in the other order 26917; PDAL gives the first of each (both run in the reference image) | The first, with a warning when a later one disagrees (DM-35, D155) | As PDAL reads it, and the CRS does not change without a word |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -3858,7 +4075,7 @@ they stay cheap:
 | OQ-3 | Embed an EPSG table (code to WKT) so that `set_crs` with a code can feed COPC and LAS 1.4 writers. The `crs-definitions` crate (CC0) has about 6,000 horizontal definitions and no vertical ones. Answered on 2026-12-12 (D19): the table is embedded in phase 1 (DM-40, P1-1) | Answered |
 | OQ-4 | FlatGeobuf: the `flatgeobuf` crate and its dependencies, or a writer of our own without spatial index | Phase 5 |
 | OQ-5 | LAS 1.5 (approved in August 2025: a 393-byte header, formats 6 to 10 only, a new LAZ item version that `laz` supports): read it, and from when? Answered on 2026-12-12: refused in version 1 (D14) | Answered |
-| OQ-6 | Defaults of the I/O scheduler (IO-6, IO-10, IO-12, IO-14). Phase 0 measured one host and one dataset (`docs/benchmarks.md`): IO-6 now proposes a ceiling of 64 and growth by half; the limits of IO-12 and IO-14 were never approached (peaks of 26 MB kept, computed from the hierarchy for chunks in row order, and 6 MB waiting, measured), and a model of a wider query needs about 100 MB kept (computed); nothing was learned about IO-10 or about halving after throttling, which never occurred. P1-5 builds IO-6 and IO-10 with these values as settings and tests the halving against the local server throttling; P2a-4 checks IO-12 on the recorded replay (QR-4); P2b-4 runs the remote benchmark at default settings on a second host that the owner names, and confirms or changes the defaults. D40 replaced the rule of IO-6 on a simulation, and leaves to that run: the margin of the cap, the pause after a probe that brought nothing, the hold, whether one halving in an interval is enough against real throttling, whether the gain of a probe shows through real variation, and how S3 and others answer 64 connections | Phase 2b (P2b-4) |
+| OQ-6 | Defaults of the I/O scheduler (IO-6, IO-10, IO-12, IO-14). Phase 0 measured one host and one dataset (`docs/benchmarks.md`): IO-6 now proposes a ceiling of 64 and growth by half; the limits of IO-12 and IO-14 were never approached (peaks of 26 MB kept, computed from the hierarchy for chunks in row order, and 6 MB waiting, measured), and a model of a wider query needs about 100 MB kept (computed); nothing was learned about IO-10 or about halving after throttling, which never occurred. P1-5 builds IO-6 and IO-10 with these values as settings and tests the halving against the local server throttling; P2a-4 checks IO-12 on the recorded replay (QR-4); P2b-4 runs the remote benchmark at default settings on a second host that the owner names, and confirms or changes the defaults. D80 and D81 replaced the halving and the rule of IO-6 on a simulation and a local server, and leave to that run what the note for P2b-4 in the plan lists: how often and when real servers refuse, which decides the one in twenty, what they do to a client that lets some refusals pass, and whether the limit comes back after each fall | Phase 2b (P2b-4) |
 | OQ-7 | The split target of EN-12 and the constants of the memory estimates. lasR's best result on a 58-million-point query was about 36 chunks, for a pipeline without buffer | Phase 2 |
 | OQ-8 | Triangulation: a port of lasR's patched delaunator and of its incremental code, or the `spade` crate for both | Phase 3 |
 | OQ-9 | Edge-strip cache so each plain file is decoded once per run (5.9): worth its complexity? | Phase 3 |
@@ -3889,8 +4106,8 @@ they stay cheap:
 | OQ-34 | A point record length shorter than the point format needs. LASlib warns ("point size 27 too small by 1 bytes for point type 1. assuming point_size of 28") and reads records of the size of the format: every point after the first is read from the wrong bytes, and a file of format 1 whose records are 20 bytes long fails after 71 of its 100 points ("end-of-file"), both run in the reference image. Options: (a) as lasR; (b) as built in P1-2: an error that names the length and the format. Recommendation: (b). Answered on 2026-12-22 (D36): neither: when the size of the point data is the count times the format's length, only the field is wrong (lasR then reads every point right) and the records are read at that length; otherwise an error. With V69 | Answered |
 | OQ-35 | LAS versions other than 1.0 to 1.5. LASlib warns ("unknown version 1.6 (allowed 1.0-1.5)") and reads: a file marked 1.6 as LAS 1.5, so that a header of 375 bytes is refused ("header_size should at least be 393") and one of 393 read; a file marked 2.0 with a header of 227 bytes as LAS 1.0 to 1.2, all its points read. Options: (a) as LASlib; (b) as built in P1-2: refused as LAS 1.5 is (IO-22), with a message that names the version, and so is a major version other than 1. Recommendation: (b): no such version exists, and D14 refuses 1.5. Answered on 2026-12-22 (D37): (b), with V70 | Answered |
 | OQ-36 | Extra-bytes attributes named as an alias of appendix A. D34 reserves the canonical names of DM-2, compared exactly, so an extra-bytes attribute may be named `z`, `intensity`, `class`, `Red`, `nir` or `x`, and is read under that name. lasR reads it too, but in conditions and metrics the alias wins: an extra byte `z` of 7 gives a `z_max` of 119.709, which is Z. Its `add_attribute` refuses such names as reserved words, and `flags` and `ScanAngleRank` break or hide in its callback (run in the reference image by the reviewer of P1-2). With DM-5, which accepts the aliases in conditions and metrics, such an attribute cannot be reached there; stage parameters, which take the exact name, reach it. Options: (a) reserve the aliases too, as D34 reserves the canonical names: the attribute is carried as opaque bytes under `extrabytes_<k>`, kept but unreadable; (b) as lasR: the attribute is read and reachable by its exact name in stage parameters only, an alias in a condition or a metric naming the canonical attribute, with one warning per run and attribute when a schema holds an attribute named as an alias; (c) as (a), but carried as a typed attribute under `extrabytes_<k>`, so that its values stay reachable under that name. Recommendation: (c): no alias becomes ambiguous, and the values stay readable; the warning of D34 says where they went. Answered on 2026-12-22 (D120): (c) | Answered |
-| OQ-37 | The rule of the limit of IO-6, as first specified. P1-5 built it and found three flaws, in a simulation that drives the rules of the scheduler and the minimum rate of IO-8 (D33) with the defaults in virtual time (`crates/lasr-io/src/scheduler/sim.rs`, a fluid model, not a measurement; its tables are printed by the ignored test `tables`, with the rules not chosen kept in `candidates.rs`), and on the scheduler itself at settings ten times faster: (1) on a steady server the bytes of an interval no longer grow once the limit stops, so one wave of throttling answers, which halves it once per answer, leaves it at 1 for the rest of the run (1,200 reads of a server answering in 20 ms: 120 s, against 1.9 s at a fixed 64; on the scheduler at scaled settings, 2.8 s, against 0.7 s with candidates D and E below); a server that throttles above 20 requests in flight leaves it at 1 too (263 s instead of 15 s at a fixed 24); (2) an interval without bytes is a baseline, so bursts of 40 reads 2 s apart ratchet it to 64 whatever the link; (3) a run completes on a steady slow link only while the bytes of an interval vary by less than the threshold: at 4 or 16 KiB/s varying by 10 % or 30 % from one second to the next, 34 to 40 of 40 reads of 200 KiB run out of retries, the limit climbing back to the ceiling within 30 s of each halving and the minimum rate cutting every body once a minute. Candidates, compared on 15 cases (fast links, a link limited in total, throttling, bursts, slow links steady and varying, a link that falls from fast to slow): (A) IO-6 as first specified: the limit grows by half at the end of each interval whose bytes grew by 10 % over those of the interval before, whether or not requests waited, and each throttling answer, timeout or lost connection halves it and holds it for 5 s; (B) a cap of the limit at the rate measured in an interval in which requests waited, over twice the minimum rate, and growth by probing: when requests waited, raise by half and keep the raise only if the bytes of the next interval rose by the threshold, else step back and pause five intervals, intervals without demand being no baseline; (C) the same cap, and growth by half each interval in which requests waited and nothing failed; (D) C with at most one halving per interval, since the answers of requests sent together tell one state of the server, as TCP takes one decrease per round trip; (E) B with the halving of D. B to E complete every read of every case; A fails 34 to 40 of 40 on the slow varying links. They are within 1.11 of the best fixed limit everywhere but after throttling, where D and E end sooner: 1.46 against a server throttling above 20, with 20 throttling answers in 3,000 requests, against 4.06 and 35 for B and C; after one wave, on a job of 2 s at best, 6 times the best for D and E and 7 times for B and C, the hold of 5 s costing most. E opens no more requests than bring bytes (27 on a link limited to 10 MB/s, where C and D open 64; 8 to 12 for bursts, where D opens 41), at up to 8 % more time where more requests would have helped. Options: (a) keep A and say what it does; (b) to (e) as above. Recommendation: (e), B with one halving per interval: every read completes, throttling is recovered from quickly, and no more connections are opened than bring bytes, which a ceiling that is a politeness limit (OQ-6) asks for; (d) if the owner prefers the simpler rule. What only a real second host can settle (P2b-4, OQ-6): the margin of the cap (twice the minimum rate), the pause after a probe that brought nothing, the hold, whether one halving per interval is enough against a real server's throttling, whether a probe's gain is visible through real variation, and how S3 and others answer 64 connections Answered on 2026-12-22 (D40): (e); IO-6 states the rule as built, and what only a real second host can settle stays with P2b-4 under OQ-6 | Answered |
-| OQ-38 | The rule of the limit of IO-6, again: rule E (D40), which the pull request that built it merges with (D49), falls to one request at a time in ordinary use. Its cap divides the bytes of an interval in which requests waited by twice the minimum rate, whatever kept them low, and its comparison (OQ-37) had no such case: it handed reads over at the start of an interval, read 10 KB or more at a time and had the headers within 0.3 s. Every read completes in all that follows, and no body was in danger in these three cases. (1) Many small reads: a few requests of 375 bytes, the header of a LAS file, bring few bytes, the limit falls, fewer requests bring fewer, down to 1 for as long as the reads are small. (2) A server whose headers take longer than an interval: an interval that receives nothing caps at 1. (3) A batch that starts with less than one header latency left in the interval: what is left brings nothing, and the limit falls to 1 at once. This is common, not special: with 0.28 s to headers it takes 7 of 20 hand-over phases, and it strikes in mid-run too (in 20 bursts of 200 tiles the limit fell from 41 or 62 to 1 several times). **Measured** on the real scheduler, with the product's defaults, against the local test server, which delays its headers, one run each, by the second review: 2,000 reads of 375 bytes, 0.28 s to headers: 549.6 s with E, 12.5 s with A (the rule first specified), 12.5 s with a prototype of F, 9.0 s at a fixed 64. 200 tiles of 250 KB, 1.5 s to headers: 246 s with E, 24.5 s with F, 6.5 s at a fixed 64. 200 tiles, 0.28 s: 4.0 s with E when handed over 0.1 s into an interval, 14.5 s when 0.85 s into it. 600 tiles, 1.5 s to headers: 71.0 s with F, 20.5 s with A, 15.5 s at a fixed 64. **Simulated**, not measured: the same small reads, 691 s with E, 14.5 s with A and F, 11 s at a fixed 64; 1,000 tiles, 1.5 s to headers, 1,588 s with E, 36 s with A, 39 s with F, 30 s at a fixed 64; 1,000 tiles handed over 0.1 s before the end of an interval, 25 s with E, 14 s with F, 11 s at a fixed 64 (`where_the_cap_misjudges` and the last cases of `tables`); the 7 of 20 phases, 200 tiles taking about 16.5 s instead of 5.2 to 5.7 s, and the bursts, in the reviewer's own model. There, without any cap, 3 to 37 reads fail in seven of nine slow links whose rate varies at random: a cap must stay, or something in its place. Candidates. (a) E as it is. (b) F: an interval caps only when the body of a request flowed through the whole of it; in the simulation it completes every read of the 15 cases of OQ-37 in the same time to 0.1 %, with 12 bodies cut instead of 8 of 40 on the links of 4 KiB/s. The client must tell when each body starts, a small change. It leaves three gaps: one slow body among small reads holds the limit at 3 or 4 while it lasts (simulated, a body at 5 KB/s); one stalled body takes it lower still, down to 1 (simulated), and the reads beside it wait (measured, 1,000 small reads: 46.8 s with F, 16.6 s with A, 5.1 s at a fixed 64); and headers slower than an interval, a fault of the probe that E shares, which judges a raise on an interval that the requests it started cannot have reached (measured, the 600 tiles above, the limit staying at 12 to 18; the simulated 39 s flatters F). (c) No cap in an interval that receives nothing: the smallest change, which cures cases 2 and 3 in the simulation, not the small reads. (d) G, proposed by the reviewer: an interval caps only when the bodies that flowed through the whole of it received on average less than their share, 2 KiB/s. In the simulation, the only place it was run, it closes the first gap of F, not the other two, and equals F on the slow links; it needs the bytes of each body. (e) A simpler rule without probing, to be drawn up. With (b), (c) or (d), the reviewer proposes to judge a raise only once requests started after it could have answered: with an interval of 5 s in place of 1 s, F takes 70 s instead of 351 s for 1,000 tiles at 3 s to headers, but 27 s instead of 14 s at 0.28 s (simulated), so that the wait should follow the latency. The author recommends (b) and the reviewer (d), (b) being a fair first step; neither has compared all of them on the real scheduler. P1-5c does (the plan), and the owner decides with its table. Until then the product runs (a), slow in these cases but safe, and nothing reads remote catalogs, or remote data in earnest | P1-5c, directly after the pull request of P1-5 part 2 |
+| OQ-37 | The rule of the limit of IO-6, as first specified. P1-5 built it and found three flaws, in a simulation that drives the rules of the scheduler and the minimum rate of IO-8 (D33) with the defaults in virtual time (`crates/lasr-io/src/scheduler/sim.rs` of commit f2fe1ee, a fluid model, not a measurement, with the rules not chosen in `candidates.rs` there; its tables are printed by the ignored test `tables`), and on the scheduler itself at settings ten times faster: (1) on a steady server the bytes of an interval no longer grow once the limit stops, so one wave of throttling answers, which halves it once per answer, leaves it at 1 for the rest of the run (1,200 reads of a server answering in 20 ms: 120 s, against 1.9 s at a fixed 64; on the scheduler at scaled settings, 2.8 s, against 0.7 s with candidates D and E below); a server that throttles above 20 requests in flight leaves it at 1 too (263 s instead of 15 s at a fixed 24); (2) an interval without bytes is a baseline, so bursts of 40 reads 2 s apart ratchet it to 64 whatever the link; (3) a run completes on a steady slow link only while the bytes of an interval vary by less than the threshold: at 4 or 16 KiB/s varying by 10 % or 30 % from one second to the next, 34 to 40 of 40 reads of 200 KiB run out of retries, the limit climbing back to the ceiling within 30 s of each halving and the minimum rate cutting every body once a minute. Candidates, compared on 15 cases (fast links, a link limited in total, throttling, bursts, slow links steady and varying, a link that falls from fast to slow): (A) IO-6 as first specified: the limit grows by half at the end of each interval whose bytes grew by 10 % over those of the interval before, whether or not requests waited, and each throttling answer, timeout or lost connection halves it and holds it for 5 s; (B) a cap of the limit at the rate measured in an interval in which requests waited, over twice the minimum rate, and growth by probing: when requests waited, raise by half and keep the raise only if the bytes of the next interval rose by the threshold, else step back and pause five intervals, intervals without demand being no baseline; (C) the same cap, and growth by half each interval in which requests waited and nothing failed; (D) C with at most one halving per interval, since the answers of requests sent together tell one state of the server, as TCP takes one decrease per round trip; (E) B with the halving of D. B to E complete every read of every case; A fails 34 to 40 of 40 on the slow varying links. They are within 1.11 of the best fixed limit everywhere but after throttling, where D and E end sooner: 1.46 against a server throttling above 20, with 20 throttling answers in 3,000 requests, against 4.06 and 35 for B and C; after one wave, on a job of 2 s at best, 6 times the best for D and E and 7 times for B and C, the hold of 5 s costing most. E opens no more requests than bring bytes (27 on a link limited to 10 MB/s, where C and D open 64; 8 to 12 for bursts, where D opens 41), at up to 8 % more time where more requests would have helped. Options: (a) keep A and say what it does; (b) to (e) as above. Recommendation: (e), B with one halving per interval: every read completes, throttling is recovered from quickly, and no more connections are opened than bring bytes, which a ceiling that is a politeness limit (OQ-6) asks for; (d) if the owner prefers the simpler rule. What only a real second host can settle (P2b-4, OQ-6): the margin of the cap (twice the minimum rate), the pause after a probe that brought nothing, the hold, whether one halving per interval is enough against a real server's throttling, whether a probe's gain is visible through real variation, and how S3 and others answer 64 connections Answered on 2026-12-22 (D40): (e); it was built and then replaced (D81), and what only a real second host can settle stays with P2b-4 under OQ-6 | Answered |
+| OQ-38 | The rule of the limit of IO-6, again: rule E (D40), which the pull request that built it merges with (D49), falls to one request at a time in ordinary use. Its cap divides the bytes of an interval in which requests waited by twice the minimum rate, whatever kept them low, and its comparison (OQ-37) had no such case: it handed reads over at the start of an interval, read 10 KB or more at a time and had the headers within 0.3 s. Every read completes in all that follows, and no body was in danger in these three cases. (1) Many small reads: a few requests of 375 bytes, the header of a LAS file, bring few bytes, the limit falls, fewer requests bring fewer, down to 1 for as long as the reads are small. (2) A server whose headers take longer than an interval: an interval that receives nothing caps at 1. (3) A batch that starts with less than one header latency left in the interval: what is left brings nothing, and the limit falls to 1 at once. This is common, not special: with 0.28 s to headers it takes 7 of 20 hand-over phases, and it strikes in mid-run too (in 20 bursts of 200 tiles the limit fell from 41 or 62 to 1 several times). **Measured** on the real scheduler, with the product's defaults, against the local test server, which delays its headers, one run each, by the second review: 2,000 reads of 375 bytes, 0.28 s to headers: 549.6 s with E, 12.5 s with A (the rule first specified), 12.5 s with a prototype of F, 9.0 s at a fixed 64. 200 tiles of 250 KB, 1.5 s to headers: 246 s with E, 24.5 s with F, 6.5 s at a fixed 64. 200 tiles, 0.28 s: 4.0 s with E when handed over 0.1 s into an interval, 14.5 s when 0.85 s into it. 600 tiles, 1.5 s to headers: 71.0 s with F, 20.5 s with A, 15.5 s at a fixed 64. **Simulated**, not measured: the same small reads, 691 s with E, 14.5 s with A and F, 11 s at a fixed 64; 1,000 tiles, 1.5 s to headers, 1,588 s with E, 36 s with A, 39 s with F, 30 s at a fixed 64; 1,000 tiles handed over 0.1 s before the end of an interval, 25 s with E, 14 s with F, 11 s at a fixed 64 (`where_the_cap_misjudges` and the last cases of `tables`); the 7 of 20 phases, 200 tiles taking about 16.5 s instead of 5.2 to 5.7 s, and the bursts, in the reviewer's own model. There, without any cap, 3 to 37 reads fail in seven of nine slow links whose rate varies at random: a cap must stay, or something in its place. Candidates. (a) E as it is. (b) F: an interval caps only when the body of a request flowed through the whole of it; in the simulation it completes every read of the 15 cases of OQ-37 in the same time to 0.1 %, with 12 bodies cut instead of 8 of 40 on the links of 4 KiB/s. The client must tell when each body starts, a small change. It leaves three gaps: one slow body among small reads holds the limit at 3 or 4 while it lasts (simulated, a body at 5 KB/s); one stalled body takes it lower still, down to 1 (simulated), and the reads beside it wait (measured, 1,000 small reads: 46.8 s with F, 16.6 s with A, 5.1 s at a fixed 64); and headers slower than an interval, a fault of the probe that E shares, which judges a raise on an interval that the requests it started cannot have reached (measured, the 600 tiles above, the limit staying at 12 to 18; the simulated 39 s flatters F). (c) No cap in an interval that receives nothing: the smallest change, which cures cases 2 and 3 in the simulation, not the small reads. (d) G, proposed by the reviewer: an interval caps only when the bodies that flowed through the whole of it received on average less than their share, 2 KiB/s. In the simulation, the only place it was run, it closes the first gap of F, not the other two, and equals F on the slow links; it needs the bytes of each body. (e) A simpler rule without probing, to be drawn up. With (b), (c) or (d), the reviewer proposes to judge a raise only once requests started after it could have answered: with an interval of 5 s in place of 1 s, F takes 70 s instead of 351 s for 1,000 tiles at 3 s to headers, but 27 s instead of 14 s at 0.28 s (simulated), so that the wait should follow the latency. P1-5c compared them all, on the real scheduler against the local test server and in the simulation, with workloads drawn at random besides, in two rounds with an independent review between them (`docs/benchmarks.md`, P1-5c). (e) became rule H, which raises the limit on a proof that the last raise did no harm; the review found that its memory of a limit that failed makes it stick low when a server refuses now and then (1 % of refusals by chance: 660 to 1,343 s against 28 s at a fixed 64, measured), and it is left without it. Two rules remain, each tuned once: H-4w (H without its memory) and G'w (G judging a raise over a window that follows the time to the headers). What matters more than the choice between them is a change to the halving: every rule here halves on any single 503, and none comes down when a server answers 500 above a number of requests. In the variant * a failure halves the limit only when failures are more than one in twenty of the answers of the last three intervals, 500, 502 and 504 counting too: at 3 refusals in 1,000, 39 s with H-4w* and 42 s with G'w* instead of 95 to 225 s without (measured). Its price: up to three and a half times as many refusals from a server that limits requests a second (simulated); a gain that fades above 3 % of refusals; reads lost on a server that shuts out clients that ignore refusals (470 to 990 of 5,000, in the reviewer's model); and with `--allow-missing`, a run slowed by objects that always answer 500 (125 s against 35 s for 30 among 3,000 small reads, measured); and of 6,000 drawn workloads (simulated) H-4w* and G'w* lost reads that another rule kept in 18 and 14, against 109 to 167 without. H-4w* starts faster (600 tiles in 9.1 s against 11.7 s; 3,000 file headers of a catalog at 1.5 s in 82 s against 91 s); G'w* opens fewer connections (12 on average against 16) and cuts no body where small reads share a slow link with large ones (none against 16). The tables single out the variant, not the rule under it; the author recommended H-4w* by a small margin, and the reviewer, after repeating the measurements, about 65 % sure of it. What stays unknown: any real remote host. Answered on 2026-12-22: the variant * for the halving (D80) and H-4w for the rule (D81), built in the second stage of P1-5c (IO-6); building them raised OQ-100 | Answered |
 | OQ-40 | A profile that holds static keys and also `sso_*`, `credential_process`, `login_session` or `role_arn`. Tools that copy the temporary keys of a single sign-on into the credentials file, for programs that do not know it, make such profiles. IO-20 says that a profile with these settings fails; the AWS command line uses a role and single sign-on before the keys, and the keys of the credentials file before `login_session` and `credential_process`, but keys of the config file after `credential_process`; GDAL 3.8.4, the version lasR uses in the reference image, uses the keys in every case, `role_arn` included (the reviewer of P1-6 ran both against a local server); GDAL 3.12.0 uses the keys before a role, and single sign-on and `credential_process` before the keys; the AWS SDK for Go uses the keys before all but a role taken with `source_profile` (from their sources). Options: (a) refused, whatever keys it holds; (b) complete static keys are used when the profile has no `role_arn`, the other settings being refused only without keys; (c) keys first, always. Answered on 2026-12-22 (D51): (b) | Answered |
 | OQ-41 | An endpoint in the profile: `endpoint_url`, or a `services` section with an `endpoint_url` for `s3`, which AWS documents beside the variables and its command line reads. IO-21 does not name them, and GDAL ignores them. Ignored, the requests signed with the keys of another store would go to AWS. Options: (a) refused by name, with the variable to set instead; (b) read, after the variables, the entry for `s3` of the `services` section before the plain `endpoint_url`, with an error for a section that is named and missing, and the profile's own `ignore_configured_endpoint_urls`; (c) ignored, as GDAL. Answered on 2026-12-22 (D52): (b) | Answered |
 | OQ-42 | How a bucket is named at a custom endpoint. IO-21 said both that `AWS_VIRTUAL_HOSTING` defaults to true as in GDAL and that a custom endpoint uses path-style addressing. The AWS command line names it in the path; the default that the AWS SDK for Go documents is the host, as GDAL's. Options: (a) as built: `AWS_S3_ENDPOINT`, the variable of GDAL, follows GDAL, the bucket in the host unless `AWS_VIRTUAL_HOSTING` is false; the endpoints of AWS's variables name it in the path unless it is true; (b) every custom endpoint names it in the path unless `AWS_VIRTUAL_HOSTING` is true, which breaks no store but differs from GDAL's default; (c) every one in the host, as GDAL. Answered on 2026-12-22 (D53): (a) | Answered |
@@ -3944,8 +4161,22 @@ they stay cheap:
 | OQ-96 | A source whose GPS times are all 0, beside sources of the other encoding (D137). Many files of point format 1 hold no time but 0. (a) It counts, as its header says: nothing but reading all its points shows that they are 0, the refusal has to come before that, and 0 is a time in both encodings (midnight of a Sunday; 14 September 2011). The user removes `gpstime` or writes one file per source. (b) A file is refused only when a chunk with a time other than 0 is met, late, after hours of work. (c) The catalog reads such sources first. P1-4b built (a) and recommends it . Answered on 2026-12-23 (D139): (a) | Answered |
 | OQ-97 | A source whose header gives the wrong encoding: bit 0 unset over adjusted times, which `lasinfo` warns of. This is common: `pdal translate` of a file of adjusted times writes the bit 0 by default and leaves the times as they are, and keeps the bit only with `global_encoding=1` or `forward=all` (run in the reference image on `gps/adjusted.las`), so that tiles that went through PDAL often have the wrong bit. Merged with a source whose header is right, D137 refuses a file whose times would all be adjusted. (a) The header decides, as built: the times are known only once they are read, and week times cannot be told from adjusted ones when they are small. The error says how many sources have each and that a header may be wrong; `las2las -set_global_encoding_gps_bit 1` corrects one. (b) Besides, an option of `write_las` that says which encoding the times have. (c) A warning in place of the refusal. The author and the reviewer recommend (a) now and (b) in P2a-7 . Answered on 2026-12-23 (D140): (a) now, with (b) in P2a-7 | Answered |
 | OQ-98 | Points outside the declared box of their file (a stale header, DM-24) in a merged raster of metrics that do not stream. The metrics that stream take every core point inside the raster, whose grid comes from the declared boxes (DM-27); a point beyond it is in none, but where its window reaches the grid (FX-15). For the others a chunk writes the cells of its core region (DM-30), found from declared boxes before any point is read, and such a point can lie in a cell that no chunk writes. Options: (a) it may be missing from the raster, and the report counts the points outside their boxes, which is what is written; (b) such a point is an error when a metric does not stream: no silent difference, but a run fails on a header that is a little wrong; (c) the boxes are corrected from the data before planning: right, but every file is read twice. The implementer recommends (a), and the reviewer of D136 takes it too: lasR drops these points everywhere (V28), and the report says so. Answered on 2026-12-22 (D144): (a) | Answered |
+| OQ-99 | An `ept.json` whose `points` is 0 while its hierarchy lists tiles with points. IO-44 leaves a source of zero points out; for a VPC the owner chose to open the file before believing a count of 0 (D72). lasR does not read `points` at all, and reads such a dataset. Options: (a) as built in P1-9: the dataset is opened, `points` is passed over with a warning, and the count is not known (D95); a dataset is left out only when its whole hierarchy lists no point and `ept.json` counts none; (b) left out with a warning on the word of `ept.json`, which costs one request in place of three and may lose every point. Recommendation: (a), the rule of D72. Answered on 2026-12-23 (D151): (a) | Answered |
+| OQ-100 | A raise of the limit of IO-6 without a proof. D81 says that the limit is raised when a request started since the last raise has shown that it did no harm. The rule as compared in P1-5c did more, which nobody had noticed: after a fall more requests are in flight than the limit allows, and when they are fed their sum was higher than the limit and raised it without any proof. (a) Only a proof raises the limit, and each raise asks for a new one: as first built. It is slow after a link stopped for some seconds. The limit then falls to 1 or 2 with up to 64 bodies in flight; when they flow again it rises one step, all of them started before that raise, so that none is a proof, and nothing new starts until nearly all have ended. (b) As compared: the limit may also rise without a proof, to the number of requests in flight that are fed, up to half more. (c) Only a proof raises the limit, as D81 says, but a raise that lets no request start, because as many are in flight, asks for no new proof: nothing started that could give one. **Measured** by the reviewer, once each, 10 MB/s with nothing for 6 s of every 20 s, 400 bodies of 2 MB: 151.8 s with (a) and 111.9 s with (c) with headers at 0.28 s, 302.5 s and 124.9 s with headers at 1.5 s. **Simulated**, 5,000 drawn workloads: lost more reads than another of the three (a) 3, (b) 5, (c) 2; over twice the time of the best (a) 13, (b) 4, (c) 3; not ended in the time given (a) 34, (b) 31, (c) 33. Against (c): stops of 1.5 s in every 10 s, headers at 1.5 s, tiles of 250 KB, take 217 s against 165 s (simulated); and after a server refused requests, once the 5 s are over, one proof started before the refusals takes the limit back up to the number still in flight, one step in each interval, before any request sent since then has shown that the server serves again; no request starts by those steps, and the first that lets one start asks for a new proof afterwards. A second difference between the rule as compared and as built is kept in all three: the first carried proofs and counts of failures over from intervals in which no request waited, the second forgets them, as IO-6 says; that changed 189 of the 5,000 workloads, 3 slower by more than 1.25 times and 3 faster, and lost no read. Recommendation: (c), which keeps to D81 and cures what (a) costs. Answered on 2026-12-23 (D148): (c). Found after the answer: with a server that answers 503 above 8 requests at once, 60 objects of 8 MiB take 110 s with (c) and 89.5 s with (a), and draw 15 refusals against 10, measured | Answered |
+| OQ-101 | An `ept.json` listed by a VPC. IO-46 refuses it. lasR takes it for a LAS file and fails when it reads the first chunk, or at the start without `proj:bbox`; PDAL 2.9 reads it, through `readers.stac` (all 3,002 points of the synthetic dataset; both run in the reference image). Options: (a) refused, as built: a run reads one EPT source, given alone (IO-37), as in lasR; (b) accepted when it is the only feature; (c) accepted among files, which would make a run read several datasets, each opened when the catalog is built, in the scale of the first source. No VPC that lists one was found. Recommendation: (a) for version 1. Answered on 2026-12-23 (D152): (a) | Answered |
+| OQ-102 | A relative name with `#` or `?` in a VPC read from S3. An S3 location takes neither (IO-2), so that such a name was refused, though S3 allows both in a key. Options: (a) refused, as first built: no file with such a name can be listed; (b) `#` is part of the key, which S3 has no other use for, and `?` is refused with a message that names the character and a way out, since it may start a signature that would be printed as part of a name; (c) both are part of the key: a signature pasted by mistake is asked for as a name and shown in messages. The reviewer of P1-9 recommended (b). Answered on 2026-12-23 (D153): (b) | Answered |
 | OQ-103 | What a failure that lasts after all retries (a timeout, a lost connection, 503) means with `--allow-missing`. IO-17 lists the unit as missing; D145 says that missing is only what is absent or refused. Options: (a) the unit is missing, as built; (b) the run ends with the cause. Answered on 2026-12-23 (D149): (b) | Answered |
 | OQ-104 | `lasr info` over several sources when S3 refuses the credentials or the bucket of one. Options: (a) the others are reported and that one is named, as D104 says of an unreadable file; (b) it stops, as a run does (D145). Answered on 2026-12-23 (D150): (a) | Answered |
+| OQ-105 | What the end of the signature of a plain HTTPS link (`https://…?X-Amz-Expires=…`) during a run means with `--allow-missing`. The server then refuses each page and tile that is left, which IO-17 took for units that may not be read. Options: (a) they are missing, as built; (b) the run ends with the cause, as for S3 credentials that expire (D145). Since a 403 is also what a server says of one object that may not be read, (b) needs a sign of a signature: the query string. Answered on 2026-12-23 (D154): (b), on 400 and 401 always and on 403 only with a query string | Answered |
+| OQ-106 | Several GeoTIFF key directories in one LAS file that disagree. lasR takes the last and warns, PDAL takes the first (V165), and lasr-rs took the first without a word. Options: (a) the first, as PDAL, with a warning when the definitions disagree, recorded as a difference from lasR; (b) the last, as lasR; (c) such a file is refused. Recommendation: (a). Answered on 2026-12-23 (D155): (a) | Answered |
+| OQ-110 | How many pages the search for the probe tile of an EPT dataset may read. It ends after 16 tiles that do not serve (D108), and pages do not count (IO-38). They are read one after the other, so that a remote hierarchy whose pages lead to other pages and to no tile makes opening the dataset take as many requests in a row, up to the 8,388,608 nodes of D147; with `--allow-missing` pages that are not there do so too, about 5 days at 50 ms a request (computed, not run). No real dataset like this is known: the tile of the root or one of its children is nearly always there. Options: (a) as built: no limit but that of D147, and an interrupt ends it; (b) opening fails, with the first cause, once 16 pages had to be left out, or 1,000 were read, before a tile served; (c) the pages of one depth are read together, as a query reads them: faster, still without a limit, and with requests that the search may not need. Recommendation: (b): a dataset in this state is not one to go on with. Answered on 2026-12-23 (D157): (b) | Answered |
+| OQ-111 | What a hierarchy of an EPT dataset that is found to be too large (D147) means for the run. Of a remote dataset the pages are read as the chunks need them, so that it can be found after some chunks were made. Options: (a) the run ends, also with `--keep-going`; (b) the chunk fails, and with `--keep-going` the others run. Answered on 2026-12-23 (D159): (a) | Answered |
+| OQ-112 | Whether the list of missing tiles of an EPT dataset has a bound as that of its pages has (D147). A page of 32 MiB can name a million tiles that are not there, and the list with their locations and reasons took some 0.6 GB, 1.1 GB at the peak. Options: (a) the first 1,000 named, the others counted with their points; (b) every tile named. Answered on 2026-12-23 (D160): (a) | Answered |
+| OQ-113 | What a point of a COPC file outside the cube of its node means for the run, once a query left nodes out (D86). For EPT it ends the run (D132), also with `--keep-going`; for COPC it is `Error::CopcHierarchy`, an error of one file. Options: (a) it ends the run, as for EPT; (b) the chunk fails, and chunks done before that may be short stay in the output. Answered on 2026-12-23 (D161): (a), built in P1-7d | Answered |
+| OQ-115 | A 403 after a redirect, for a link of which only one end has a query string (D154). Many archives answer a plain link with a redirect to a signed one, made anew for each request, whose signature hardly expires during a run: a 403 there is more likely of the object. The other way round, a signed link may lead to a URL without a query string. D154 speaks of "the URL". Options: (a) a query string in the link given or in any URL that a redirect led to ends the run, as built: nothing is left out in silence, but with `--allow-missing` a run stops at a unit of such an archive that may not be read; (b) only that of the link given counts; (c) only that of the URL that answered counts. Answered on 2026-12-23 (D158): (a) | Answered |
+| OQ-116 | A local file that cannot be read for a reason that may pass (no file descriptor left, a disk error, a network drive that went away) with `--allow-missing`. IO-17 took every local error for one of the file; the review of P1-6d used up the descriptors, and a local EPT dataset gave 31 points and listed 6 tiles as missing. Options: (a) the unit is missing, as built; (b) the run ends, as for remote data (D149), unless the file does not exist, may not be opened or is no regular file. Answered on 2026-12-23 (D162): (b) | Answered |
+| OQ-117 | A remote tile that arrives whole and is no LAS or LAZ file at all, such as a sign-in page sent with 200 once a session has expired, with `--allow-missing`. IO-17 takes it for a damaged tile. Options: (a) the tile is missing, as built; (b) the run ends, and only a tile that begins as LAS and is damaged is left out. Answered on 2026-12-23 (D163): (b) | Answered |
+| OQ-118 | A remote EPT hierarchy page that is no JSON at all, with `--allow-missing`: the sign-in page of OQ-117 may come in place of a page as well as of a tile, and the page then leaves out every node below it. D163 speaks of tiles. Options: (a) the page is missing, as built (IO-39, D91); (b) the run ends when the page does not begin as a JSON object, and only one that does and makes no sense is left out. Answered on 2026-12-23 (D165): (b) | Answered |
 
 ## 15. References
 
@@ -4522,6 +4753,39 @@ making a rule of the limit panic (D130). The changes:
   option passes over one that ended the run, a cancel included. This follows
   from D130, by which the run is cancelled.
 
+P1-6d built what the owner decided on failures of the network and on signed
+links with `--allow-missing` (D149, D154). Until then a unit that could not be
+fetched after the retries was missing, whatever the reason. The changes:
+
+- IO-17 has one table of what ends the unit and what ends the run, for plain
+  HTTP, S3 and local files; the codes of S3 follow it, those of a server in
+  trouble now among those that end the run. EN-44 points at it.
+- 403 has a kind of failure of its own (`Failure::Refused`), so that every kind
+  of failure is wholly of the object or wholly of the run.
+- The review found that a 416 to a range within the object left out pages that
+  were there. No range is asked for past the length that is known, so that such
+  an answer contradicts it: every 416 that does not show the end of the object
+  now ends the run, `InvalidRange` of S3 among them.
+- An error of a local file that may pass ends the run (D162, OQ-116): the review
+  used up the file descriptors, and tiles that were there were listed as
+  missing. What a local file is, is asked before it is opened, and a file that
+  shrinks while it is read is an error in place of fewer bytes.
+- A remote tile that is no LAS file at all is to end the run (D163, OQ-117),
+  and so is a hierarchy page that is no JSON (D165, OQ-118); P1-8c builds both.
+- 401 ends the run, by the reason of D145: the server asks for credentials that
+  are missing or wrong, which concerns every request.
+- A link whose signature expires ends the run (D154, OQ-105): a 403 is of the
+  run when the URL has a query string that is not empty, that of a redirect
+  included (D158, OQ-115).
+- `OperationAborted` of S3 is retried, as AWS asks. IO-6 and IO-9 name the two
+  codes of S3 that are retried with a status that is not.
+- The remote catalog needed no change: it stops at the first header that it
+  cannot read, with the error of that file, and keeps nothing of it. A test
+  shows on which side each failure falls there, also beside a VPC that was
+  redirected, which is said of a file that is not there alone.
+- A LAX file is only looked for beside a local file (IO-48), so no index is
+  ignored for a failure of the network, and D55 stands as it is.
+
 P1-6c built what the owner decided on S3 access that stops working during a
 run with `--allow-missing` (D145). The review of P1-5e had found that the pages
 of a COPC file were then listed as missing for good, also after the access
@@ -4575,6 +4839,20 @@ counts disagree and the fuzz targets of the LAS reader. The changes:
   (`fuzz/seeds/zero_columns_64k.las`) takes 35 times its size to read, and
   fails.
 - D46 limits the license NCSA to `libfuzzer-sys` (`deny.toml`).
+
+P1-5c compared the rules for the limit of IO-6 in two rounds and built what
+the owner chose with its tables (`docs/benchmarks.md`). The changes:
+
+- IO-6 is rewritten: the limit looks at each request in flight, not at the
+  bytes of an interval (D81), and only failures that are more than 1 in 20
+  halve it, 500, 502, 504 and connections that cannot be opened among them
+  (D80). The settings `growth_threshold_percent` and `probe_pause` are gone,
+  and `failure_percent` is new.
+- D80 and D81 answer OQ-38; D81 replaces D40. OQ-6 and the plan's note for
+  P2b-4 hold what only a real host can show.
+- OQ-100, new and answered: the rule as compared could raise the limit without
+  a proof. The rule as built does not, and asks for no new proof after a raise
+  that lets no request start (D148).
 
 P1-2c bounded the WKT that is parsed and added the fuzz target of the CRS.
 The changes:
@@ -5190,6 +5468,36 @@ answered:
   their warning (D146), and that the whole hierarchy and the list of missing
   pages get a maximum (D147), which P1-8b builds.
 
+P1-8b (2026-12-23) built D147 and D145 for EPT:
+
+- IO-39 has a maximum for the nodes of all pages together, and IO-17 names 1,000
+  missing pages and counts the rest, for COPC too. A local dataset that names
+  8,388,591 pages that do not exist took 37 s and 1.1 GB with
+  `--allow-missing`, where 2 million took 2.3 GB before. Whether a hierarchy is
+  too large does not depend on the order in which its pages arrive: one that
+  cannot be read does not count.
+- An error of the run (IO-17, D145) ends a query of an EPT dataset and the
+  search for its probe tile. As built before, refused credentials were a reason
+  to try the next tile, up to 16, and the refusal of a page or a tile left it
+  out. A point outside the cube of its node is an error of the run too
+  (`Error::concerns_run`), since answers given before may be short (D132).
+- The search for the probe tile could read pages without a limit but that of
+  D147. OQ-110 asked, and the owner answered with 1,000 pages read and 16 left
+  out (D157): IO-38 and IO-44.
+- The review found that a dataset refused as too large still answered the
+  queries that needed only pages read before, so that what a run gave depended
+  on the order of its queries. The refusal now holds for the dataset, and ends
+  the run (D159): IO-39 and EN-44.
+- The missing tiles are named up to 1,000 and counted, as the pages are (D160):
+  IO-17.
+- A point of a COPC file outside its node is to end the run too (D161): IO-34
+  and EN-44 say so, and P1-7d builds it.
+- The second pass of the review found that a tile listed as left out could still
+  be given, to a chunk that had asked for it before, and the probe tile to any:
+  IO-17 says that nobody gets it from then on. IO-39 no longer reads as if its
+  figures were the worst case. Merged with the catalog of EPT datasets, a search
+  that ends at a limit of pages shows no empty dataset (IO-44).
+
 The critique of an outside reviewer of draft 5 (2026-12-22) found that a
 merged file could hold GPS times of two encodings under one bit. The changes
 of P1-4b:
@@ -5296,9 +5604,41 @@ took in S3, the maximum of a whole object, COPC and `lasr info`:
   setting and says that the file can be downloaded.
 - S3 files and VPC files are read as other remote ones, and an `s3://` name is
   followed in a VPC of this machine or one read from S3 (D106). There it is a
-  location of IO-2 and not a URL: a name that holds `#` or `?` is refused.
+  location of IO-2 and not a URL: a name that holds `#` or `?` is refused
+  (until D153).
 - IO-45: a cancel or a panic of the scheduler while headers are read ends the
   catalog with that error (`Error::ended_run`).
+
+The third part of P1-9 (2026-12-23) makes an EPT dataset the source of a run:
+
+- IO-43 says what an `ept.json` in a directory or beside other inputs is, each
+  run through lasR; IO-44 which dataset is empty (D151); IO-45 what opening
+  one costs; IO-47 what the catalog keeps of it.
+- lasR and PDAL were run on a VPC that lists an `ept.json` (D152): it stays
+  refused.
+- `lasr info` prints datasets (CL-4): a count that `ept.json` does not give is
+  `null`.
+- IO-37: a WKT in `ept.json` that is too long to be parsed is now told, as D75
+  says for every WKT.
+- The second review of the remote catalog: the records of a header were copied
+  to look for its CRS, which took twice what IO-33 said, and a CRS kept every
+  repeated key record, 4 MB a file; a panic of a thread that reads headers did
+  not end the reading, and now is an error that names the file; a signed and an
+  unsigned read of one object on S3 could get one answer (IO-11); a copy of a
+  file with more than 1,000 extended records lacks the others, which IO-23 and
+  the warning now say. The files of a remote VPC share its query string.
+- The owner answered OQ-99, OQ-101 and OQ-102 (D151 to D153): a `#` in the
+  name of an object of S3 in a VPC is part of the name.
+- The review of it: the warnings of the probe tile came only once its points
+  were read, and now with the catalog (IO-47); a panic while a dataset is opened
+  names the `ept.json` or the tile (EN-43), and nothing is left out for a panic
+  of a reader (EN-44); the error of a dataset without a probe tile says which
+  pages were left out (IO-38); and what may be a password is not shown of a
+  refused name on S3 (IO-46).
+- The owner answered OQ-106 (D155): of several GeoTIFF key directories the first
+  stays the CRS, and a later one that disagrees is a warning (DM-35, IO-24,
+  V165). D153 holds for full S3 locations, and one that is typed takes no `#`
+  (D156, IO-2).
 
 An outside critique of draft 5 (2026-12-22), which the owner asked to have
 checked and applied, changed before any of it was built (D136, D138):

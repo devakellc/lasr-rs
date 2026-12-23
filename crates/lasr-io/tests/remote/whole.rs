@@ -47,6 +47,8 @@ fn read(server: &TestServer, kind: ReadKind, most: u64) -> (Result<Vec<u8>, Erro
 fn is_refused(error: &Error, most: u64) {
     assert_eq!(error.failure(), Some(Failure::TooLong), "{error}");
     assert!(error.is_too_long() && !Failure::TooLong.is_transient());
+    // Of the object, and not of the run (IO-17).
+    assert!(!error.concerns_run(), "{error}");
     let text = error.to_string();
     assert!(text.contains("/a failed"), "{text}");
     assert!(

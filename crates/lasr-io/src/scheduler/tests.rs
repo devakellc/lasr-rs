@@ -21,8 +21,10 @@ use std::time::{Duration, Instant};
 use super::clock::ManualClock;
 use super::*;
 use crate::batch::{Batch, BatchRead};
+use crate::copc::{CopcFile, Query};
 use crate::env::Environment;
 use crate::http::test_server::{CLOSED_PORT, Fault, TestServer};
+use crate::las::Selection;
 use crate::settings::HttpSettings;
 
 const KIB: usize = 1 << 10;
@@ -257,18 +259,14 @@ impl Rig {
     }
 }
 
-/// While requests wait, the limit is raised by half at the end of an
-/// interval, and the raise kept when the next brought 10 % more (IO-6): from
-/// 8, while each request may take 1,000 bytes a second, to 41; there a link
-/// of 28,000 bytes a second is full, the raise from 27 brought 3.7 %, and
-/// the limit steps back to 27 and pauses for five intervals. Then the link
-/// is wider and it goes on to the ceiling, where exactly 64 requests wait at
-/// the server. The limit is what reaches the server, but for the bodies in
-/// flight above it when it steps back, which are not stopped. The read
-/// completes.
+/// While requests wait, the limit is raised by half at the end of each
+/// interval in which a request started since the last raise received more than
+/// its share of 2 KiB/s (IO-6): from 8, each request taking 4,000 bytes a
+/// second, to the ceiling, where exactly 64 requests wait at the server. The
+/// read completes.
 #[test]
-fn the_limit_grows_by_half_while_raises_pay() {
-    let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
+fn the_limit_grows_by_half_on_each_proof() {
+    let rig = Rig::with_http(&capped(SchedulerSettings::default()), Jitter::fixed([1.0]));
     rig.server.limit_rate();
     let size = 64 * KIB;
     let paths = rig.objects(100, size);
@@ -276,17 +274,13 @@ fn the_limit_grows_by_half_while_raises_pay() {
     rig.settle();
     assert_eq!((rig.scheduler.limit(), rig.server.waiting()), (8, 8));
     let mut limits = Vec::new();
-    for second in 0..13 {
-        let link = (second < 5).then_some(28_000);
-        rig.grant(1000, link);
+    for _ in 0..7 {
+        rig.grant(4000, None);
         rig.advance(SECOND);
         limits.push(rig.scheduler.limit());
-        assert_eq!(
-            rig.server.waiting(),
-            limits.iter().copied().max().unwrap_or(0)
-        );
+        assert_eq!(rig.server.waiting(), rig.scheduler.limit());
     }
-    assert_eq!(limits, [12, 18, 27, 41, 27, 27, 27, 27, 27, 27, 41, 27, 27]);
+    assert_eq!(limits, [12, 18, 27, 41, 62, 64, 64]);
     rig.complete();
     let reads = within(&reads);
     for (i, read) in reads.into_iter().enumerate() {
@@ -300,15 +294,16 @@ fn the_limit_grows_by_half_while_raises_pay() {
     assert_eq!(counts.connections, rig.server.connections() as u64);
 }
 
-/// A throttling answer halves the limit and holds it for 5 s (IO-6): at
-/// 2 s the limit grows to 18 and the answer 503 to one of the new requests
-/// halves it to 9; the bytes grow by 20 % each second, yet the ends at 3 to
-/// 6 s leave it at 9; the end at 7 s, 5 s after the halving, grows it to
-/// 14, and the end at 8 s to 21, when the retry starts before the requests
-/// that came after it. The read completes, and the counters are exact: the
-/// requests the server saw, one retry, one throttling answer, and the time
-/// waiting, which is when each request reached the server, the retry's wait
-/// counted from the failure.
+/// A throttling answer among few others halves the limit and holds it for
+/// 5 s (IO-6): at 2 s the limit grows to 18 and the answer 503 to one of the
+/// new requests halves it to 9; the ends at 3 to 6 s leave it at 9, though the
+/// bodies prove that they are fed; the end at 7 s, 5 s after the halving,
+/// raises it to 14, which lets no request start, as 17 are in flight, so that
+/// the end at 8 s raises it again, to 21 (D148). As they end, the
+/// retry starts before the requests that came after it. The read completes,
+/// and the counters are exact: the requests the server saw, one retry, one
+/// throttling answer, and the time waiting, which is when each request reached
+/// the server, the retry's wait counted from the failure.
 #[test]
 fn throttling_halves_the_limit_and_holds_it_for_five_seconds() {
     let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
@@ -332,13 +327,12 @@ fn throttling_halves_the_limit_and_holds_it_for_five_seconds() {
         each *= 1.2;
     }
     assert_eq!(limits, [12, 9, 9, 9, 9, 9, 14, 21]);
+    assert_eq!((rig.server.seen().len(), rig.server.waiting()), (22, 21));
+    // All 21 end, and the 19 that are left start at once.
+    rig.grant(1 << 40, None);
     let seen = rig.server.seen();
-    let mut last: Vec<_> = seen[seen.len() - 4..]
-        .iter()
-        .map(|seen| seen.path().to_string())
-        .collect();
-    last.sort();
-    assert_eq!(last, ["/o/14", "/o/18", "/o/19", "/o/20"]);
+    assert_eq!(seen.len(), 41);
+    assert!(seen[18..].iter().any(|seen| seen.path() == "/o/14"));
     rig.complete();
     for (i, read) in within(&reads).into_iter().enumerate() {
         assert_eq!(read.unwrap(), pattern(size, i), "{i}");
@@ -355,7 +349,8 @@ fn throttling_halves_the_limit_and_holds_it_for_five_seconds() {
 
 /// The bounds of the client on the wall clock turned off, as in `Rig::new`,
 /// but with the minimum rate of D33, over windows that no test lasts: the
-/// limit is capped as in the product, and nothing is cut.
+/// limit follows what the bodies receive, as in the product, and nothing is
+/// cut.
 fn capped(scheduler: SchedulerSettings) -> HttpSettings {
     let hour = Duration::from_secs(3600);
     HttpSettings {
@@ -367,10 +362,8 @@ fn capped(scheduler: SchedulerSettings) -> HttpSettings {
     }
 }
 
-/// What the owner chose the rule of IO-6 for (D40, OQ-37), first part: after
-/// a wave of throttling answers the run recovers. The eight requests of the
-/// start are all answered 503, which halves the limit once, to 4, where the
-/// rule first specified went to 1 and stayed there. Each request then brings
+/// After a wave of throttling answers the run recovers (IO-6). The eight requests of the
+/// start are all answered 503, which halves the limit once, to 4. Each request then brings
 /// 6,000 bytes a second; the limit is held for 5 s, grows by half at every
 /// end, and is at the ceiling 12 s after the wave.
 #[test]
@@ -401,13 +394,12 @@ fn a_wave_of_throttling_answers_is_recovered_from() {
     assert_eq!((points.throttled, points.retries), (8, 8));
 }
 
-/// Second part: bursts of reads with idle time between them do not take the
-/// limit to the ceiling. Twelve bursts of 40 reads 2 s apart, each answered
-/// within its interval: the first raises the limit to 12, the second brings
-/// no more and takes it back, and the next raise waits for five more bursts;
-/// the idle intervals between them count for nothing.
+/// Bursts of reads with idle time between them take the limit to what they
+/// need and no further: twelve bursts of 40 reads 2 s apart, each answered
+/// within its interval. While some wait for a place, each burst raises it;
+/// at 41 none waits, and it stays there.
 #[test]
-fn bursts_do_not_ratchet_the_limit() {
+fn bursts_raise_the_limit_to_what_they_need() {
     let rig = Rig::with_http(&capped(SchedulerSettings::default()), Jitter::fixed([1.0]));
     let paths = rig.objects(40, 1000);
     let mut limits = Vec::new();
@@ -418,16 +410,17 @@ fn bursts_do_not_ratchet_the_limit() {
         rig.clock.advance(2 * SECOND);
         limits.push(rig.scheduler.limit());
     }
-    assert_eq!(limits, [12, 8, 8, 8, 8, 8, 8, 12, 8, 8, 8, 8]);
+    assert_eq!(limits, [12, 18, 27, 41, 41, 41, 41, 41, 41, 41, 41, 41]);
 }
 
-/// Third part: on a slow link the limit is what the link can serve at twice
-/// the minimum rate (D33). It starts at 8 and the ceiling is 8; the link
-/// slows to 10 KiB/s and the next interval takes it to 5, to 3 at 7 KiB/s,
-/// to 1 when nothing arrives. The bodies in flight above it are not
-/// stopped, and no other request starts until they are done.
+/// On a slow link the limit falls to what the link feeds, at twice the
+/// minimum rate for each request (D33). Eight bodies share 10 KiB in the
+/// first second, 5 shares; 7 KiB in the next, 8.5 KiB/s on average, 4 shares;
+/// then nothing: 2 shares of the 17 KiB after 3 and 4 s, 1 after 5 s. The
+/// bodies in flight above the limit are not stopped, and no other request
+/// starts until they are done.
 #[test]
-fn a_slow_link_caps_the_limit() {
+fn a_slow_link_takes_the_limit_down() {
     let settings = SchedulerSettings {
         ceiling: 8,
         ..SchedulerSettings::default()
@@ -439,16 +432,63 @@ fn a_slow_link_caps_the_limit() {
     let reads = rig.read_all(&paths);
     rig.settle();
     let mut limits = Vec::new();
-    for kib in [40, 10, 7, 0] {
+    for kib in [10, 7, 0, 0, 0] {
         rig.grant(1 << 20, Some(kib << 10));
         rig.advance(SECOND);
         limits.push(rig.scheduler.limit());
         assert_eq!(rig.server.waiting(), 8);
     }
-    assert_eq!(limits, [8, 5, 3, 1]);
+    assert_eq!(limits, [5, 4, 2, 2, 1]);
     assert_eq!(rig.server.seen().len(), 8);
     rig.complete();
     assert!(within(&reads).iter().all(Result::is_ok));
+}
+
+/// Failures by chance pass (D80): 100 reads answered at once at a limit of 8,
+/// among them one refusal, one 500 and two lost connections, leave it as it
+/// was; the same four among 20 reads halve it.
+#[test]
+fn failures_among_many_answers_leave_the_limit() {
+    for (count, limit) in [(100, 8), (20, 4)] {
+        let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([0.5]));
+        let paths = rig.objects(count, 100);
+        // Late in the queue, the other answers first.
+        let faults = [
+            Fault::Status(503),
+            Fault::Status(500),
+            Fault::Drop,
+            Fault::Drop,
+        ];
+        assert!(within(&rig.read_all(&paths[4..])).iter().all(Result::is_ok));
+        for (path, fault) in paths.iter().zip(faults) {
+            rig.server.faults(path, [fault]);
+        }
+        let reads = rig.read_all(&paths[..4]);
+        wait_for("four retries", || rig.scheduler.deadlines().len() == 4);
+        assert_eq!(rig.scheduler.limit(), limit, "{count}");
+        rig.clock.advance(SECOND);
+        assert!(within(&reads).iter().all(Result::is_ok));
+    }
+}
+
+/// The headers that start a body are those of the object, not of a redirect
+/// on the way to it, after which the request waits for another server (IO-6).
+#[test]
+fn a_redirect_starts_no_body() {
+    let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
+    rig.server
+        .faults("/x", [Fault::Redirect(302, "/moved".into())]);
+    rig.server.put("/moved", pattern(100, 0));
+    rig.server.faults("/moved", [Fault::Stall]);
+    let source = rig.source("/x");
+    let read = background(move || source.read(0..100));
+    wait_for("the redirect to be followed", || {
+        rig.server.seen().len() == 2
+    });
+    let body = || rig.scheduler.shared.lock().core.shown_now()[0].body;
+    assert_eq!(body(), None);
+    rig.scheduler.cancel();
+    assert!(within(&read).is_err());
 }
 
 /// The same on the system's clock with every place taken: a limit at the
@@ -456,7 +496,7 @@ fn a_slow_link_caps_the_limit() {
 /// at the end of the interval with no other event, since one worker more
 /// than the ceiling watches the clock.
 #[test]
-fn a_stalled_link_caps_the_limit_at_the_ceiling() {
+fn a_stalled_link_takes_the_limit_down_from_the_ceiling() {
     let settings = SchedulerSettings {
         ceiling: 8,
         interval: Duration::from_millis(50),
@@ -557,8 +597,7 @@ fn retries_wait_as_io9_says() {
 }
 
 /// Every transient failure is retried, and the read succeeds on its second
-/// attempt; throttling, timeouts and lost connections halve the limit, the
-/// other transient statuses do not. Every final failure ends the read at
+/// attempt; alone, each halves the limit (D80). Every final failure ends the read at
 /// its first attempt. A host that refuses connections is retried five
 /// times, then the failure stands.
 #[test]
@@ -577,18 +616,18 @@ fn every_kind_of_failure_through_the_retries() {
         ..http.clone()
     };
     let transient = [
-        (Fault::Status(429), Failure::Throttled, 4),
-        (Fault::Status(503), Failure::Throttled, 4),
-        (Fault::Status(408), Failure::TransientStatus, 8),
-        (Fault::Status(500), Failure::TransientStatus, 8),
-        (Fault::Status(502), Failure::TransientStatus, 8),
-        (Fault::Status(504), Failure::TransientStatus, 8),
-        (Fault::Drop, Failure::ConnectionLost, 4),
-        (Fault::Reset, Failure::ConnectionLost, 4),
-        (Fault::Truncate(5), Failure::ConnectionLost, 4),
-        (Fault::Stall, Failure::Timeout, 4),
+        (Fault::Status(429), Failure::Throttled),
+        (Fault::Status(503), Failure::Throttled),
+        (Fault::Status(408), Failure::TransientStatus),
+        (Fault::Status(500), Failure::TransientStatus),
+        (Fault::Status(502), Failure::TransientStatus),
+        (Fault::Status(504), Failure::TransientStatus),
+        (Fault::Drop, Failure::ConnectionLost),
+        (Fault::Reset, Failure::ConnectionLost),
+        (Fault::Truncate(5), Failure::ConnectionLost),
+        (Fault::Stall, Failure::Timeout),
     ];
-    for (fault, failure, limit) in transient {
+    for (fault, failure) in transient {
         let settings = if fault == Fault::Stall {
             &stalled
         } else {
@@ -603,14 +642,14 @@ fn every_kind_of_failure_through_the_retries() {
         assert_eq!((points.requests, points.retries), (2, 1), "{fault:?}");
         let throttled = u64::from(failure == Failure::Throttled);
         assert_eq!(points.throttled, throttled, "{fault:?}");
-        assert_eq!(rig.scheduler.limit(), limit, "{fault:?}");
+        assert_eq!(rig.scheduler.limit(), 4, "{fault:?}");
         assert_eq!(rig.server.seen().len(), 2, "{fault:?}");
     }
     let finals = [
         (Fault::Status(404), Failure::NotFound),
         (Fault::Status(410), Failure::NotFound),
         (Fault::Status(400), Failure::Final),
-        (Fault::Status(403), Failure::Final),
+        (Fault::Status(403), Failure::Refused),
         (Fault::Status(501), Failure::Final),
         (Fault::IgnoreRange, Failure::Final),
     ];
@@ -637,7 +676,8 @@ fn every_kind_of_failure_through_the_retries() {
     let points = counts.hosts[&host].points;
     assert_eq!((points.requests, points.retries), (6, 5));
     assert_eq!(counts.hosts[&host].connections, 0);
-    assert_eq!(rig.scheduler.limit(), 8);
+    // Six failures, of one interval.
+    assert_eq!(rig.scheduler.limit(), 4);
 }
 
 /// Metadata is kept for the run (IO-11): asked for again, whole or in part,
@@ -718,6 +758,7 @@ fn cancelling_stops_waiting_and_in_flight_requests() {
         headers_timeout: hour,
         scheduler: SchedulerSettings {
             initial_limit: 2,
+            failure_percent: 100,
             backoff: hour,
             ..SchedulerSettings::default()
         },
@@ -881,6 +922,34 @@ fn a_panic_in_an_attempt_fails_its_request_and_nothing_else() {
     assert_eq!(rig.scheduler.limit(), 1);
 }
 
+/// A panic in an attempt whose body has arrived in part leaves nothing of
+/// it counted (IO-14): neither the bytes beyond what it reserved, here all of
+/// them since nobody knew the length, nor a reservation or a place.
+#[test]
+fn a_panic_in_a_body_gives_its_bytes_back() {
+    let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
+    rig.server.limit_rate();
+    let paths = rig.objects(1, 1 << 20);
+    let shared = &rig.scheduler.shared;
+    shared.panic_at.store(300_000, Ordering::Relaxed);
+    let reads = rig.read_all(&paths);
+    wait_for("the request at the server", || rig.server.waiting() == 1);
+    rig.server.grant(200_000, None);
+    let beyond = || shared.beyond.load(Ordering::Relaxed);
+    wait_for("the bytes to be counted", || beyond() == 200_000);
+    rig.server.grant(200_000, None);
+    let error = within(&reads).remove(0).unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::Final));
+    let message = error.to_string();
+    assert!(message.contains("a panic injected in a body"), "{message}");
+    assert_eq!(beyond(), 0);
+    let state = shared.lock();
+    assert_eq!(
+        (state.reserved, state.held, state.core.in_flight()),
+        (0, 0, 0)
+    );
+}
+
 /// Workers without a request sleep while nothing happens, also while a
 /// request waits for a place and a retry for its time, on the system's
 /// clock: one of them wakes for the next deadline, and none wakes the
@@ -948,6 +1017,8 @@ fn the_watch_is_handed_over() {
         read_timeout: hour,
         headers_timeout: hour,
         scheduler: SchedulerSettings {
+            // The failure leaves the limit as it is.
+            failure_percent: 100,
             backoff: hour,
             max_backoff: hour,
             ..SchedulerSettings::default()
@@ -1030,8 +1101,9 @@ fn a_worker_with_nothing_to_do_wakes_no_other() {
 
 /// An event that leaves nothing to start but a time to wait for wakes a
 /// worker to watch for it, on the system's clock: a request that must wait
-/// for the only place, taken by one that stalls, starts at the end of the
-/// interval, which raises the limit. Once with no worker watching, once
+/// for the only place, taken by one whose body stalls, starts at the end of an
+/// interval, which raises the limit: without a minimum rate no body is too
+/// slow. Once with no worker watching, once
 /// with one that watches for a retry an hour away.
 #[test]
 fn a_nearer_time_is_watched_for() {
@@ -1074,7 +1146,7 @@ fn a_nearer_time_is_watched_for() {
         };
         asleep(0);
         assert_eq!(rig.scheduler.limit(), 1);
-        rig.server.faults("/o/1", [Fault::Stall]);
+        rig.server.faults("/o/1", [Fault::StallBody(5)]);
         let stalled = rig.read_all(&paths[1..2]);
         asleep(1);
         rig.server.put("/waits", pattern(100, 1));
@@ -1188,6 +1260,84 @@ fn without_a_thread_the_reads_that_wait_fail() {
         );
     }
     rig.server.grant(1 << 20, None);
+    assert!(within(&first).iter().all(Result::is_ok));
+}
+
+/// A COPC file with pages below its root page, whose root page is kept
+/// already: the next query asks for the two others alone.
+fn copc_after_its_root_page(rig: &Rig) -> Arc<CopcFile> {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/golden/copc/made/pages.copc.laz"
+    );
+    rig.server.put("/f.copc.laz", std::fs::read(path).unwrap());
+    let source = rig.source("/f.copc.laz");
+    let file = CopcFile::open(Arc::clone(&source)).unwrap();
+    source.read_metadata(file.info().root_page()).unwrap();
+    Arc::new(file)
+}
+
+/// How many nodes a query that allows missing pages gives, and the pages.
+fn nodes_and_missing(file: &CopcFile) -> Result<(usize, u64), Error> {
+    let selected = file.las().select(&Selection::all());
+    file.nodes_but_missing(&Query::default(), &selected)
+        .map(|(nodes, missing)| (nodes.len(), missing.count()))
+}
+
+/// A reader that skips units does not skip those whose request panicked: the
+/// query ends, and the file is read whole afterwards (IO-17, D149).
+#[test]
+fn a_panic_in_a_request_leaves_no_page_out() {
+    let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
+    let file = copc_after_its_root_page(&rig);
+    let panic_on = |path: Option<&str>| {
+        // The panic is raised while the lock is held, which poisons it.
+        let mut fault = rig
+            .scheduler
+            .shared
+            .panic_on
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        *fault = path.map(String::from);
+    };
+    panic_on(Some("/f.copc.laz"));
+    let query = |file: &Arc<CopcFile>| {
+        let file = Arc::clone(file);
+        within(&background(move || nodes_and_missing(&file)))
+    };
+    let error = query(&file).unwrap_err();
+    assert!(error.to_string().contains("panicked"), "{error}");
+    assert!(error.concerns_run() && !error.ended_run(), "{error}");
+    assert_eq!(file.missing().0.count(), 0);
+    panic_on(None);
+    assert_eq!(query(&file).unwrap(), (149, 0));
+}
+
+/// Nor those for which no thread could be started.
+#[test]
+fn a_thread_that_cannot_be_started_leaves_no_page_out() {
+    let settings = SchedulerSettings {
+        initial_limit: 1,
+        ..SchedulerSettings::default()
+    };
+    let rig = Rig::new(settings, Jitter::fixed([1.0]));
+    let file = copc_after_its_root_page(&rig);
+    rig.server.limit_rate();
+    let first = rig.read_all(&rig.objects(1, 100));
+    rig.settle();
+    let query = {
+        let file = Arc::clone(&file);
+        background(move || nodes_and_missing(&file))
+    };
+    wait_for("the pages queued", || rig.scheduler.waiting() == 1);
+    let refusal = std::io::Error::other("no more threads");
+    let shared = &rig.scheduler.shared;
+    shared.locked(|state| shared.no_worker(state, &refusal));
+    let error = within(&query).unwrap_err();
+    assert!(error.to_string().contains("no more threads"), "{error}");
+    assert!(error.concerns_run() && !error.ended_run(), "{error}");
+    assert_eq!(file.missing().0.count(), 0);
+    rig.grant(1 << 20, None);
     assert!(within(&first).iter().all(Result::is_ok));
 }
 
@@ -1354,124 +1504,6 @@ fn a_reader_goes_on_while_another_batch_holds_the_bytes() {
     wait_for("nothing held", || rig.scheduler.held() == 0);
 }
 
-/// The rules compared on the real scheduler and client.
-#[derive(Clone, Copy, Debug)]
-enum Candidate {
-    A,
-    D,
-    E,
-}
-
-impl Candidate {
-    fn rule(self, settings: &SchedulerSettings) -> Box<dyn super::limit::Rule> {
-        let now = Instant::now();
-        let min_rate = HttpSettings::default().min_body_rate;
-        match self {
-            Self::A => Box::new(super::candidates::Grown::new(settings, now)),
-            Self::D => Box::new(super::candidates::Grow::once(settings, min_rate, now)),
-            Self::E => Box::new(super::limit::Limit::new(settings, min_rate, now)),
-        }
-    }
-}
-
-/// A scheduler on the system clock with `candidate` for its limit, at
-/// settings ten times faster than the defaults: an interval of 100 ms, a
-/// hold of 500 ms, a first back-off of 20 ms.
-fn scaled(candidate: Candidate) -> (TestServer, Arc<Scheduler>) {
-    let settings = SchedulerSettings {
-        interval: Duration::from_millis(100),
-        hold_after_halving: Duration::from_millis(500),
-        backoff: Duration::from_millis(20),
-        ..SchedulerSettings::default()
-    };
-    let http = HttpSettings {
-        scheduler: settings.clone(),
-        ..HttpSettings::default()
-    };
-    let client = Arc::new(HttpClient::new(&http, &Environment::default()).unwrap());
-    let rule = candidate.rule(&settings);
-    let scheduler = Arc::new(Scheduler::with_rule(
-        client,
-        &settings,
-        Clock::System,
-        Jitter::fixed([1.0]),
-        rule,
-    ));
-    (TestServer::start(), scheduler)
-}
-
-/// The two probes of the review of pull request 12 on the real scheduler,
-/// for the rule first specified (A), candidate D and the rule chosen (E,
-/// OQ-37), at scaled settings: eight throttling answers then a server that answers each of
-/// 1,200 reads in 2 ms, the limit printed at the end of each interval; and
-/// bursts of 40 reads 200 ms apart, the limit printed at each burst. An
-/// experiment on the wall clock; what the choice rests on is pinned on a clock
-/// of the test's own by `a_wave_of_throttling_answers_is_recovered_from` and
-/// `bursts_do_not_ratchet_the_limit`. Run with `--ignored --nocapture`.
-#[test]
-#[ignore = "an experiment on the system clock for OQ-37; prints what it sees"]
-fn the_probes_of_the_review_on_the_real_scheduler() {
-    for candidate in [Candidate::A, Candidate::D, Candidate::E] {
-        let (server, scheduler) = scaled(candidate);
-        let paths: Vec<String> = (0..1200).map(|i| format!("/o/{i}")).collect();
-        for path in &paths {
-            server.put(path, pattern(10_000, 0));
-        }
-        server.faults_any(vec![Fault::Status(503); 8]);
-        server.faults_any(vec![Fault::Delay(Duration::from_millis(2)); 3000]);
-        let started = Instant::now();
-        let reads: Vec<BatchRead> = paths
-            .iter()
-            .map(|path| {
-                let url = Url::parse(&server.url(path)).unwrap();
-                let source: Arc<dyn ByteSource> =
-                    Arc::new(ScheduledObject::new(Arc::clone(&scheduler), url));
-                BatchRead::whole(source, ReadKind::Points, MOST)
-            })
-            .collect();
-        let batch = Batch::new(reads);
-        let reader = thread::spawn(move || batch.filter(|(_, read)| read.is_ok()).count());
-        let mut limits = Vec::new();
-        while !reader.is_finished() && started.elapsed() < Duration::from_secs(60) {
-            thread::sleep(Duration::from_millis(100));
-            limits.push(scheduler.limit());
-        }
-        let read = reader.join().unwrap();
-        println!(
-            "PROBE wave {candidate:?}: {read} read in {:.2} s; limit per 100 ms: {limits:?}",
-            started.elapsed().as_secs_f64()
-        );
-        scheduler.shared.client.shutdown();
-        drop(server);
-
-        let (server, scheduler) = scaled(candidate);
-        let mut seen = Vec::new();
-        let mut readers = Vec::new();
-        for burst in 0..10 {
-            let reads: Vec<BatchRead> = (0..40)
-                .map(|i| {
-                    let path = format!("/b/{burst}/{i}");
-                    server.put(&path, pattern(10_000, 0));
-                    let url = Url::parse(&server.url(&path)).unwrap();
-                    let source: Arc<dyn ByteSource> =
-                        Arc::new(ScheduledObject::new(Arc::clone(&scheduler), url));
-                    BatchRead::whole(source, ReadKind::Points, MOST)
-                })
-                .collect();
-            let batch = Batch::new(reads);
-            readers.push(thread::spawn(move || batch.count()));
-            thread::sleep(Duration::from_millis(200));
-            seen.push(scheduler.limit());
-        }
-        for reader in readers {
-            reader.join().unwrap();
-        }
-        println!("PROBE bursts {candidate:?}: limit at each burst: {seen:?}");
-        scheduler.shared.client.shutdown();
-        drop(server);
-    }
-}
-
 /// A request of point data, as the gate sees it, and what it reserves.
 fn reserved(sizes: &Sizes, rig: &Rig, length: Option<u64>, asked: Asked) -> u64 {
     let url = Url::parse(&rig.server.url("/a")).unwrap();
@@ -1634,7 +1666,10 @@ fn objects_received_say_what_the_next_reserve() {
 #[test]
 fn nothing_is_kept_beside_a_whole_object() {
     let mut cache = Cache::default();
-    let url = Url::parse("http://host/a").unwrap();
+    let name = CacheName {
+        url: Url::parse("http://host/a").unwrap(),
+        of_s3: false,
+    };
     for asked in [
         Asked::Range(0..10),
         Asked::Whole { most: 1000 },
@@ -1647,15 +1682,15 @@ fn nothing_is_kept_beside_a_whole_object() {
             Asked::Whole { .. } => vec![2; 100],
         });
         let key = CacheKey {
-            url: url.clone(),
+            name: name.clone(),
             asked,
         };
         cache.resolve(key, bytes);
-        let kept = &cache.ready[&url];
+        let kept = &cache.ready[&name];
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].bytes.capacity(), kept[0].bytes.len());
     }
-    assert!(cache.ready[&url][0].whole);
+    assert!(cache.ready[&name][0].whole);
 }
 
 /// Metadata is never held back, and holds no point data back (IO-14): what
@@ -1701,4 +1736,20 @@ fn metadata_counts_for_no_tile() {
         .next()
         .unwrap();
     assert_eq!(objects, 2);
+}
+
+/// An error of an attempt that is of no known kind says nothing of the
+/// object, though the same error may be of one source elsewhere (IO-17). No
+/// attempt gives one: it is made here by hand.
+#[test]
+fn an_error_of_no_known_kind_is_of_the_run() {
+    let other = Error::InvalidLas {
+        location: "f".into(),
+        offset: None,
+        reason: "no".into(),
+    };
+    assert!(!other.concerns_run());
+    let (failure, cause) = failure_and_cause(other);
+    assert_eq!(failure, Failure::Final);
+    assert!(cause.contains("no"), "{cause}");
 }

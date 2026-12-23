@@ -5,9 +5,10 @@
 //! its steps, panic here when a test asks for it, on a worker or on a thread
 //! of the caller; each test sets a state in which nothing else runs.
 
-use super::super::limit::{Limit, Rule};
+use super::super::limit::{Attempt, Limit, Rule};
 use super::*;
-use crate::catalog::Catalog;
+use crate::catalog::{Catalog, CatalogOptions};
+use crate::ept::MissingUnits;
 use crate::source::ByteSources;
 
 const MESSAGE: &str = "a panic of the rule";
@@ -67,14 +68,11 @@ impl Trapped {
 
 impl Rule for Trapped {
     fn get(&self) -> usize {
+        self.at("get");
         self.rule.get()
     }
     fn next_end(&self) -> Option<Instant> {
         self.rule.next_end()
-    }
-    fn add(&mut self, bytes: u64) {
-        self.at("add");
-        self.rule.add(bytes);
     }
     fn waited(&mut self) {
         self.rule.waited();
@@ -87,9 +85,13 @@ impl Rule for Trapped {
         self.at("tick");
         self.rule.tick(now)
     }
-    fn halve(&mut self, now: Instant) -> bool {
-        self.at("halve");
-        self.rule.halve(now)
+    fn show(&mut self, now: Instant, in_flight: &[Attempt]) {
+        self.at("show");
+        self.rule.show(now, in_flight);
+    }
+    fn ended(&mut self, now: Instant, attempt: &Attempt, failure: Option<Failure>) {
+        self.at("ended");
+        self.rule.ended(now, attempt, failure);
     }
 }
 
@@ -121,7 +123,7 @@ impl Case {
         let clock = ManualClock::new();
         let trap = Arc::new(Mutex::new(None));
         let rule = Trapped {
-            rule: Limit::new(&http.scheduler, 0, clock.now()),
+            rule: Limit::new(&http, clock.now()),
             trap: Arc::clone(&trap),
             clock: Arc::new(ManualClockDebug(Arc::clone(&clock))),
         };
@@ -263,19 +265,21 @@ fn assert_internal(error: &Error, message: &str) {
 }
 
 /// A worker that ends an attempt, `Shared::finish`: before anything is
-/// counted (`add`), in the middle, when the failure halves the limit
-/// (`halve`), and after the reads have their bytes, when the next requests
-/// are dispatched (`tick`). The reads that met the panic are of point data,
+/// counted (`show`, `tick`), when the rule is told of the attempt, an answer
+/// or a refusal (`ended`), and after the reads have their bytes, when the next
+/// requests are dispatched (`get`). The reads that met the panic are of point data,
 /// whose way back is lost with the job, or of metadata. Once the rule panics
 /// at every later call too, and once the cleaning up panics.
 #[test]
 fn at_the_end_of_an_attempt() {
-    for (call, always, twice) in [
-        ("add", false, false),
-        ("halve", false, false),
-        ("tick", false, false),
-        ("halve", true, false),
-        ("halve", false, true),
+    for (call, refused, always, twice) in [
+        ("show", false, false, false),
+        ("tick", false, false, false),
+        ("ended", false, false, false),
+        ("ended", true, false, false),
+        ("get", false, false, false),
+        ("ended", true, true, false),
+        ("ended", true, false, true),
     ] {
         for kind in [ReadKind::Points, ReadKind::Metadata] {
             let mut case = Case::with_reads();
@@ -288,7 +292,7 @@ fn at_the_end_of_an_attempt() {
                 twice,
                 ..TRAP
             };
-            if call == "halve" {
+            if refused {
                 case.rig.server.faults("/met", [Fault::Status(503)]);
                 case.arm(trap);
                 case.waiting.push(case.read("/met", kind));
@@ -300,7 +304,7 @@ fn at_the_end_of_an_attempt() {
                 case.asleep(3, 3);
                 case.arm(trap);
                 case.rig.server.grant(1 << 20, None);
-                if call == "tick" {
+                if call == "get" {
                     for read in within(&met) {
                         assert_eq!(read.unwrap(), pattern(100, 0));
                     }
@@ -382,6 +386,111 @@ fn when_a_catalog_reads_headers() {
     drop(case.batch("/submitted", ReadKind::Points));
     assert_internal(&within(&catalog).unwrap_err(), MESSAGE);
     case.assert_ended(MESSAGE);
+}
+
+/// A panic of a thread that reads headers (EN-43): the catalog ends with an
+/// error that says so, no file after those on their way is asked for, and the
+/// run is not cancelled. So on the calling thread, which reads local files.
+#[test]
+fn of_a_reader_of_headers() {
+    let las = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/data/synthetic/formats/las1.2_pdrf1.las");
+    let las = std::fs::read(las).unwrap();
+    let settings = SchedulerSettings {
+        initial_limit: 4,
+        ceiling: 4,
+        ..SchedulerSettings::default()
+    };
+    let rig = Rig::new(settings, Jitter::fixed([1.0]));
+    let location = |i: usize| {
+        let path = match i {
+            20 => "/panics.las".to_string(),
+            _ => format!("/{i}.las"),
+        };
+        rig.server.put(&path, las.clone());
+        // What the threads have taken when the file panics is on its way.
+        if i > 20 {
+            rig.server
+                .faults(&path, [Fault::Delay(Duration::from_millis(20))]);
+        }
+        Location::parse(&rig.server.url(&path)).unwrap()
+    };
+    let inputs: Vec<Location> = (0..500).map(location).collect();
+    let sources = ByteSources::with_scheduler(Arc::clone(&rig.scheduler));
+    let error = Catalog::build(&inputs, &sources).unwrap_err();
+    let expected = "panics.las was not read: internal error: its reader panicked: a panic of \
+                    the header reader";
+    assert!(error.to_string().ends_with(expected), "{error}");
+    assert!(!error.ended_run() && !error.is_not_found());
+    let asked = rig.server.seen().len();
+    assert!((20..100).contains(&asked), "{asked}");
+    Catalog::build(&inputs[..20], &sources).unwrap();
+
+    let dir = std::env::temp_dir().join(format!("lasr-panics-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let local = dir.join("panics.las");
+    std::fs::write(&local, &las).unwrap();
+    let error = Catalog::build(&[Location::Local(local)], &sources).unwrap_err();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(matches!(error, Error::HeaderPanicked { .. }), "{error}");
+}
+
+/// A panic while an EPT dataset is opened for the catalog (EN-43): the error
+/// names the probe tile, or the `ept.json` for anything else, also when units
+/// may be missing, and the sources serve the next catalog.
+#[test]
+fn of_the_opening_of_a_dataset() {
+    let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
+    let sources = ByteSources::with_scheduler(Arc::clone(&rig.scheduler));
+    let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/data/synthetic/pdrf6/ept");
+    let scratch = std::env::temp_dir().join(format!("lasr-ept-{}", std::process::id()));
+    let names = [
+        "ept.json",
+        "ept-hierarchy/0-0-0-0.json",
+        "ept-data/0-0-0-0.laz",
+    ];
+    let datasets = [
+        ("panics-tile", Some("ept-data/0-0-0-0.laz")),
+        ("panics-json", Some("ept.json")),
+        ("sound", None),
+    ];
+    for (directory, named) in datasets {
+        let local = scratch.join(directory);
+        for name in names {
+            let bytes = std::fs::read(from.join(name)).unwrap();
+            let to = local.join(name);
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            std::fs::write(to, &bytes).unwrap();
+            rig.server.put(&format!("/{directory}/{name}"), bytes);
+        }
+        let url = rig.server.url(&format!("/{directory}/ept.json"));
+        for location in [
+            Location::Local(local.join("ept.json")),
+            Location::parse(&url).unwrap(),
+        ] {
+            for missing in [MissingUnits::Fail, MissingUnits::Skip] {
+                let options = CatalogOptions {
+                    missing,
+                    ..CatalogOptions::default()
+                };
+                let built = Catalog::build_with(std::slice::from_ref(&location), &sources, options);
+                match (built, named) {
+                    (Ok(_), None) => {}
+                    (Err(error @ Error::HeaderPanicked { .. }), Some(name)) => {
+                        let expected = location.resolve(name).unwrap().to_string();
+                        let expected = format!(
+                            "{expected} was not read: internal error: its reader panicked: a \
+                             panic of the header reader"
+                        );
+                        assert_eq!(error.to_string(), expected);
+                    }
+                    (built, _) => panic!("{location}: {built:?}"),
+                }
+            }
+        }
+    }
+    std::fs::remove_dir_all(&scratch).unwrap();
 }
 
 /// The thread that takes point data, `Scheduler::release`: the read it took

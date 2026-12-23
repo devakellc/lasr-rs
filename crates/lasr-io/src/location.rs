@@ -12,6 +12,7 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::error::Error;
 
@@ -70,7 +71,7 @@ impl Location {
             return Err(broken(start));
         }
         if let Some(rest) = text.strip_prefix("/vsis3/") {
-            return s3(rest, text);
+            return s3(rest, text, false);
         }
         if let Some(prefix) = vsi_prefix(text) {
             return Err(Error::UnsupportedPrefix {
@@ -79,7 +80,7 @@ impl Location {
         }
         match url_scheme(text) {
             Some(scheme) if is_http(scheme) => Url::parse(text).map(Self::Http),
-            Some(scheme) if scheme.eq_ignore_ascii_case("s3") => s3(&text[5..], text),
+            Some(scheme) if scheme.eq_ignore_ascii_case("s3") => s3(&text[5..], text, false),
             Some(scheme) => Err(Error::UnsupportedScheme {
                 scheme: scheme.to_ascii_lowercase(),
             }),
@@ -113,12 +114,27 @@ impl Location {
     /// location. A URL keeps its query string when the reference, being
     /// neither a full URL nor `//host`, brings none, and never doubles it
     /// (IO-3). An empty reference is this location.
+    ///
+    /// A reference to an object of S3, a full location or one resolved from
+    /// one, is a name: a `#` is part of its key. A `?` is refused, since it may
+    /// start a signature pasted by mistake; what follows it is not shown
+    /// (D153), nor is anything of a relative name that holds an `@`, which may
+    /// end a password, or a `%40`, which may stand for one.
+    ///
+    /// A `://` before any `?` makes no name, whatever comes before it: such a
+    /// reference is refused as [`parse`](Self::parse) refuses it.
     pub fn resolve(&self, reference: &str) -> Result<Self, Error> {
         let reference = reference.trim();
         if reference.is_empty() {
             return Ok(self.clone());
         }
-        if url_scheme(reference).is_some()
+        if let Some(rest) = reference.strip_prefix("/vsis3/") {
+            return s3(rest, reference, true);
+        }
+        if url_scheme(reference).is_some_and(|s| s.eq_ignore_ascii_case("s3")) {
+            return s3(&reference[5..], reference, true);
+        }
+        if holds_scheme(reference)
             || broken_scheme(reference).is_some()
             || vsi_prefix(reference).is_some()
         {
@@ -129,22 +145,33 @@ impl Location {
                 .resolve_reference(reference, Strictness::Given)
                 .map(Self::Http),
             Self::S3 { bucket, key } => {
-                if reference.contains(['?', '#']) {
-                    return Err(Error::InvalidLocation {
-                        location: format!("s3://{bucket}/..."),
-                        reason: "an S3 location takes no query string or fragment",
-                    });
-                }
-                let path = if reference.starts_with('/') {
-                    remove_dot_segments(reference)
+                let (name, question) = match reference.split_once('?') {
+                    Some((before, _)) => (before, true),
+                    None => (reference, false),
+                };
+                let path = if name.starts_with('/') {
+                    remove_dot_segments(name)
                 } else {
                     let directory = key.rfind('/').map_or("", |at| &key[..=at]);
-                    remove_dot_segments(&format!("/{directory}{reference}"))
+                    remove_dot_segments(&format!("/{directory}{name}"))
                 };
-                Ok(Self::S3 {
+                let resolved = Self::S3 {
                     bucket: bucket.clone(),
                     key: path.trim_start_matches('/').to_string(),
-                })
+                };
+                if question {
+                    // An @ may end a password, which may hold a '?' (IO-4).
+                    let location = if holds_at(reference) {
+                        format!("s3://{bucket}/...")
+                    } else {
+                        resolved.to_string()
+                    };
+                    return Err(Error::InvalidLocation {
+                        location,
+                        reason: QUESTION_MARK,
+                    });
+                }
+                Ok(resolved)
             }
             Self::Local(path) => {
                 if Path::new(reference).has_root() {
@@ -189,8 +216,10 @@ pub struct Url {
     port: Option<u16>,
     /// The path, empty or starting with `/`.
     path: String,
-    /// The query string, without the `?`.
-    query: Option<String>,
+    /// The query string, without the `?`. The files of a VPC or of a dataset
+    /// share that of its URL: a signature can take 1,500 bytes, and a VPC list
+    /// 700,000 files.
+    query: Option<Arc<str>>,
 }
 
 impl Url {
@@ -237,7 +266,7 @@ impl Url {
         };
         let rest = rest.split_once('#').map_or(rest, |(before, _)| before);
         let (rest, query) = match rest.split_once('?') {
-            Some((before, query)) => (before, Some(query.to_string())),
+            Some((before, query)) => (before, Some(query.into())),
             None => (rest, None),
         };
         let (authority, path) = rest.find('/').map_or((rest, ""), |at| rest.split_at(at));
@@ -293,10 +322,11 @@ impl Url {
         self.port.unwrap_or(if self.https { 443 } else { 80 })
     }
 
-    /// Whether the URL has a query string, which is sent with every request
-    /// and never printed.
+    /// Whether the URL has a query string that is not empty, which is sent
+    /// with every request and never printed. A `?` with nothing after it is
+    /// sent too, and holds no signature (D154).
     pub fn has_query(&self) -> bool {
-        self.query.is_some()
+        self.query.as_deref().is_some_and(|query| !query.is_empty())
     }
 
     /// The URL of a redirect's `Location`, resolved against this URL as RFC
@@ -331,7 +361,7 @@ impl Url {
             });
         }
         let (path, query) = match reference.split_once('?') {
-            Some((path, query)) => (path, Some(query.to_string())),
+            Some((path, query)) => (path, Some(query.into())),
             None => (reference, None),
         };
         let (path, query) = if path.is_empty() {
@@ -406,7 +436,8 @@ impl fmt::Debug for Url {
 /// the scheme can be told apart, and nothing after it is printed. A scheme
 /// is printed only when it has the characters of one. After a scheme, what
 /// stands for the port and is not a number is not printed either: it may be a
-/// password whose `@` is missing.
+/// password whose `@` is missing. Nothing is printed after the scheme when an
+/// `@` is there as `%40` alone.
 ///
 /// A local path that cannot be opened is printed so too: it may be a URL
 /// without its scheme.
@@ -418,6 +449,10 @@ pub(crate) fn redact(text: &str) -> String {
         Some(at) if is_scheme(&text[prefix..prefix + at]) => text.split_at(prefix + at + 3),
         _ => ("", text),
     };
+    // An @ written %40 may end a password too, and is no proof of it.
+    if !head.is_empty() && !rest.contains('@') && holds_at(rest) {
+        return format!("{head}...");
+    }
     let user_end = rest.rfind('@');
     let query_start = rest.find(['?', '#']);
     let rest = match (user_end, query_start) {
@@ -514,6 +549,18 @@ enum Strictness {
     Sent,
 }
 
+/// Whether `text` holds an `@`, or `%40` for one.
+fn holds_at(text: &str) -> bool {
+    text.contains('@') || text.contains("%40")
+}
+
+/// Whether `reference` holds a `://` before any `?`, after which it may be
+/// part of a query string: it is then no name of a file.
+pub(crate) fn holds_scheme(reference: &str) -> bool {
+    let name = reference.split('?').next().unwrap_or_default();
+    name.contains("://")
+}
+
 /// Whether an `@` follows the host of a URL given without its scheme: in
 /// the path, the query string or the fragment (IO-2).
 pub(crate) fn at_after_host(after_scheme: &str) -> bool {
@@ -556,23 +603,39 @@ fn vsi_prefix(text: &str) -> Option<&str> {
     }
 }
 
+/// Why the name of an object of S3 in another file is refused (D153).
+const QUESTION_MARK: &str = "the name holds a '?', which may start the signature of a URL pasted \
+                             by mistake, so that what follows is not shown: list a signed URL as \
+                             an https URL, or rename an object whose name holds a '?'";
+
 /// An S3 location from `bucket/key`, the rest of `s3://` or `/vsis3/`
 /// (IO-2). The bucket follows S3's rules for names, which leave no room for
 /// user information; a `?` or a `#` is refused, since an S3 location takes
 /// no query string and a signed URL is an `https` URL. A key that holds
-/// either cannot be named.
-fn s3(rest: &str, text: &str) -> Result<Location, Error> {
+/// either cannot be named, but for a `#` in one that another file lists
+/// (`listed`, D153).
+fn s3(rest: &str, text: &str, listed: bool) -> Result<Location, Error> {
     let prefix = &text[..text.len() - rest.len()];
     // Nothing of the rest is shown while it may hold anything.
     let hidden = |reason| Error::InvalidLocation {
         location: format!("{prefix}..."),
         reason,
     };
-    if rest.contains(['?', '#']) {
+    if rest.contains('?') || !listed && rest.contains('#') {
+        let reason = if listed {
+            QUESTION_MARK
+        } else {
+            "an S3 location takes no query string or fragment: a signed URL is an https URL"
+        };
+        // Before an @ or without one, what is no bucket may be a user name and
+        // a password.
+        let bucket = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        if rest.contains("%40") || !rest.contains('@') && !is_bucket(bucket) {
+            return Err(hidden(reason));
+        }
         return Err(Error::InvalidLocation {
             location: redact(text),
-            reason: "an S3 location takes no query string or fragment: a signed URL is an \
-                     https URL",
+            reason,
         });
     }
     let (bucket, key) = rest

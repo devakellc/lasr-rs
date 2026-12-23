@@ -66,10 +66,39 @@ fn statuses_are_classified_as_io9_and_io17_need() {
         (404, Failure::NotFound),
         (410, Failure::NotFound),
         (400, Failure::Final),
-        (403, Failure::Final),
+        (401, Failure::Final),
+        (403, Failure::Refused),
+        (416, Failure::Final),
         (501, Failure::Final),
     ] {
         assert_eq!(status_failure(status), failure, "{status}");
+    }
+}
+
+/// An answer that breaks HTTP, a failure of TLS and whatever else the client
+/// says without a place of its own leave open whether the object is there, and
+/// are final (IO-9, IO-17). Some of them no server can cause as the client is
+/// built; they are given here by hand.
+#[test]
+fn errors_of_the_client_are_not_of_the_object() {
+    use ureq::Error as E;
+    let not_http = "x y z\r\n\r\n".parse::<StatusCode>().unwrap_err();
+    for error in [
+        E::LargeResponseHeader(2, 1),
+        E::BadUri("QZXJ".into()),
+        E::Http(not_http.into()),
+        E::RequireHttpsOnly("QZXJ".into()),
+        E::Rustls(rustls::Error::HandshakeNotComplete),
+        E::Tls("no"),
+        E::TlsRequired,
+        E::TooManyRedirects,
+        E::BodyExceedsLimit(1),
+        E::Other("QZXJ".into()),
+        E::Io(io::Error::new(io::ErrorKind::InvalidData, "no")),
+    ] {
+        let (failure, cause) = classify(error);
+        assert_eq!(failure, Failure::Final, "{cause}");
+        assert!(!cause.contains("QZXJ"), "{cause}");
     }
 }
 
@@ -229,6 +258,8 @@ struct Seen {
     sent: AtomicU64,
     received: AtomicU64,
     reads: AtomicU64,
+    /// The bytes received when the headers of the object came.
+    answered: Mutex<Vec<u64>>,
 }
 
 impl Observer for Seen {
@@ -239,6 +270,11 @@ impl Observer for Seen {
     fn received(&self, bytes: u64) {
         self.received.fetch_add(bytes, Ordering::SeqCst);
         self.reads.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn answered(&self) {
+        let received = self.received.load(Ordering::SeqCst);
+        self.answered.lock().unwrap().push(received);
     }
 }
 
@@ -264,6 +300,9 @@ fn the_observer_sees_each_request_and_each_byte() {
     // The body came in more than one read: the bytes were told as they
     // arrived, not once at the end.
     assert!(seen.reads.load(Ordering::SeqCst) > 1);
+    // The headers of the object came once, before its body: not those of the
+    // redirect.
+    assert_eq!(*seen.answered.lock().unwrap(), [0]);
 
     // A failed request is a request sent; an error page is bytes received.
     server.put("/page", b"x".to_vec());
@@ -275,6 +314,7 @@ fn the_observer_sees_each_request_and_each_byte() {
         .unwrap_err();
     assert_eq!(error.failure(), Some(Failure::Throttled));
     assert_eq!(seen.sent.load(Ordering::SeqCst), 1);
+    assert!(seen.answered.lock().unwrap().is_empty());
 }
 
 /// Shutting the client down interrupts a request blocked on a read at once,

@@ -3,6 +3,8 @@
 //!
 //! - `bcts`: the plan's P1-9 row, the `bcts` tiles as files, as a directory
 //!   and as `bcts.vpc`, against the golden files that record lasR;
+//! - `ept`: an EPT dataset as the source of a run, against the golden files,
+//!   local and behind a URL;
 //! - `inputs`: what the inputs may be, their order, and what fails;
 //! - `remote`: files and VPC files behind URLs, from the local test server:
 //!   what they cost in requests, and that the catalog and its errors are the
@@ -29,6 +31,7 @@ mod fuzz_vpc;
 mod test_server;
 
 mod bcts;
+mod ept;
 mod hostile;
 mod inputs;
 #[cfg(feature = "remote")]
