@@ -50,7 +50,7 @@ use lasr_core::schema::{AttributeId, Schema};
 
 use self::laz::Codec;
 use self::pack::Packing;
-use self::records::{MAX_VLR, Projection};
+use self::records::{Extra, MAX_VLR, Projection};
 use super::format::{PointFormat, RESERVED_NAMES};
 use super::header::{HEADER_SIZE_12, HEADER_SIZE_13, HEADER_SIZE_14};
 use super::laz::MAX_EXTRA_BYTES;
@@ -339,6 +339,10 @@ impl LasPlan {
             .filter(|(_, a)| is_described(a))
             .map(|(_, a)| a)
             .collect();
+        let bare: Vec<&Attribute> = extra()
+            .filter(|(_, a)| !is_described(a))
+            .map(|(_, a)| a)
+            .collect();
         let columns: Vec<usize> = extra()
             .filter(|(_, a)| is_described(a))
             .chain(extra().filter(|(_, a)| !is_described(a)))
@@ -384,8 +388,9 @@ impl LasPlan {
             Some(codec) => Some(records::laszip(codec.record().map_err(|e| e.to_string())?)),
             None => None,
         };
-        let descriptors = records::descriptors(&described, source, &mut kinds)?;
-        let (vlrs, evlrs) = records::assemble(source, descriptors, projection, laszip);
+        let extra = records::extra(&described, &bare, source, &mut kinds)?;
+        let describes = !described.is_empty() || extra == Extra::Source;
+        let (vlrs, evlrs) = records::assemble(source, extra, projection, laszip);
         if let Some(r) = evlrs.first().filter(|_| old) {
             return Err(format!(
                 "the record {} is an extended one, which only LAS 1.4 can hold: write the file \
@@ -416,10 +421,10 @@ impl LasPlan {
         // LAS 1.4 defines the extra-bytes record, a WKT in formats 0 to 5 and
         // extended records, and PDAL reads the first two only there (D64,
         // V59).
-        if let Some(version) = options.version.filter(|_| old && !described.is_empty()) {
+        if let Some(version) = options.version.filter(|_| old && describes) {
             kinds.push(WarningKind::ExtraBytesInOldVersion { version });
         }
-        let needs_14 = format.is_extended() || wkt || !evlrs.is_empty() || !described.is_empty();
+        let needs_14 = format.is_extended() || wkt || !evlrs.is_empty() || describes;
         let version = options.version.unwrap_or(if needs_14 { 4 } else { 2 });
         let size = u64::from(header_size(version))
             + vlrs.iter().map(|r| 54 + r.payload.len()).sum::<u64>();

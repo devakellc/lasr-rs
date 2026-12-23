@@ -24,6 +24,10 @@
 //! bytes with its descriptor, with a warning (D35). lasR applies them, and a
 //! scale of 0 reads every value as the offset.
 //!
+//! At most the first [`MAX_DESCRIPTORS`] descriptors are read (D166): the bytes
+//! that the others describe are carried as those that no descriptor covers,
+//! with a warning, and [`Described`] tells a writer which they are.
+//!
 //! Names are unique in a schema. The first descriptor of a name is read; a
 //! descriptor whose name an earlier one has, that has the name of a canonical
 //! attribute or a flag of DM-2 whether the point format has it or not, or
@@ -42,7 +46,7 @@
 //! alias both keep their values (D127).
 //!
 //! A generated name is none that a descriptor of the file has, whether it
-//! stands before or after, so that it never takes the name of an attribute
+//! stands before or after and is read or not, so that it never takes the name of an attribute
 //! that has one.
 
 use std::collections::HashSet;
@@ -53,7 +57,10 @@ use lasr_core::attribute::{
     Attribute, EXTRA_BYTES_DESCRIPTOR, Scaling, StorageType, extra_bytes_size,
 };
 
+use lasr_core::record::Record;
+
 use super::format::Decode;
+use super::records::{EXTRA_BYTES, LASF_SPEC, MAX_EVLR_BYTES};
 use crate::warning::{AliasRenamed, Collector, MAX_LISTED_ALIASES, WarningKind};
 
 /// The bytes of one descriptor.
@@ -64,6 +71,11 @@ pub(crate) const DESCRIPTOR_SIZE: usize = EXTRA_BYTES_DESCRIPTOR;
 /// owner to confirm: 16 attributes of at most 8 bytes add at most 128 bytes
 /// per point to a read, whatever the descriptors say.
 pub const MAX_ZERO_ATTRIBUTES: usize = 16;
+
+/// The most extra-bytes descriptors that are read of a file (IO-33, D166):
+/// those that 1 MiB holds, as much as is read of extended records. Each makes
+/// an attribute, of up to 600 bytes, that the catalog keeps for the run.
+pub const MAX_DESCRIPTORS: usize = MAX_EVLR_BYTES as usize / DESCRIPTOR_SIZE;
 
 /// The names of dropped attributes a warning lists.
 const LISTED: usize = 8;
@@ -111,8 +123,73 @@ fn typed_decode(storage: StorageType, offset: usize) -> Decode {
 /// A NUL-padded text field as a string, up to its first NUL; bytes that are
 /// not UTF-8 are replaced.
 pub(crate) fn text(bytes: &[u8]) -> String {
-    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-    String::from_utf8_lossy(&bytes[..end]).into_owned()
+    String::from_utf8_lossy(until_nul(bytes)).into_owned()
+}
+
+/// The bytes of a NUL-padded text field.
+pub(crate) fn until_nul(bytes: &[u8]) -> &[u8] {
+    &bytes[..bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len())]
+}
+
+/// The descriptors of a file, from its records, as [`layout`] reads them.
+pub(crate) struct Described<'a> {
+    /// The payloads they are in, in the order they are read.
+    pub(crate) payloads: Vec<&'a [u8]>,
+    /// Whether they are those of extended records of which one was left in
+    /// the file, being too long: `payloads` are those before it.
+    pub(crate) unread: bool,
+}
+
+impl<'a> Described<'a> {
+    /// Those of the variable-length records among `records`, or when none of
+    /// them holds a whole one, those of the extended records after them (D38).
+    /// They follow one another from the first extra byte, so that after a
+    /// record that was not read it is not known what the next describe.
+    pub(crate) fn of(records: impl Iterator<Item = &'a Record> + Clone) -> Self {
+        let own = |extended: bool| {
+            records
+                .clone()
+                .filter(move |r| r.extended == extended && r.is(LASF_SPEC, EXTRA_BYTES))
+                .map(|r| r.payload.bytes())
+        };
+        let mut payloads: Vec<&[u8]> = own(false).flatten().collect();
+        let mut unread = false;
+        if !payloads.iter().any(|p| p.len() >= DESCRIPTOR_SIZE) {
+            payloads.extend(own(true).map_while(|p| p));
+            unread = own(true).any(|p| p.is_none());
+        }
+        Self { payloads, unread }
+    }
+
+    /// The descriptors, whole ones only.
+    pub(crate) fn all(&self) -> impl Iterator<Item = &'a [u8; DESCRIPTOR_SIZE]> {
+        self.payloads
+            .iter()
+            .flat_map(|p| p.as_chunks::<DESCRIPTOR_SIZE>().0)
+    }
+}
+
+/// Whether `attribute` is what [`layout`] made of the descriptor `d`.
+pub(crate) fn is_made_of(attribute: &Attribute, d: &[u8; DESCRIPTOR_SIZE]) -> bool {
+    if let Some(own) = attribute.descriptor() {
+        return own == d;
+    }
+    let name = text(&d[4..36]);
+    (1..=10).contains(&d[2])
+        && typed_attribute(d, d[2], d[3], &name).is_ok_and(|made| {
+            made.storage() == attribute.storage()
+                && made.scaling() == attribute.scaling()
+                && made.description() == attribute.description()
+                && name == attribute.name_in_file()
+        })
+}
+
+/// Whether `attribute` is the bytes from byte `at` of the extra bytes that no
+/// descriptor read covers.
+pub(crate) fn is_bare_from(attribute: &Attribute, at: usize) -> bool {
+    let own = attribute.name().strip_prefix(GENERATED);
+    attribute.descriptor().is_none()
+        && own.is_some_and(|k| k.trim_end_matches('_') == at.to_string())
 }
 
 /// The extra-bytes attributes of records whose extra bytes start at byte
@@ -133,15 +210,18 @@ pub(crate) fn layout(
     let is_taken = |name: &str, names: &HashSet<String>| {
         name.is_empty() || taken(name) || names.contains(name)
     };
-    // The names of the file itself, which no generated name takes. A name in
-    // a descriptor has at most 32 bytes, which bounds the underscores tried.
-    let own: HashSet<String> = records
+    // The names of the file itself, which no generated name takes, as their
+    // bytes. A name in a descriptor has at most 32 bytes, which bounds the
+    // underscores tried.
+    let own: HashSet<&[u8]> = records
         .iter()
         .flat_map(|record| record.as_chunks::<DESCRIPTOR_SIZE>().0)
-        .map(|d| text(&d[4..36]))
-        .filter(|name| name.starts_with(GENERATED))
+        .map(|d| until_nul(&d[4..36]))
+        .filter(|name| name.starts_with(GENERATED.as_bytes()))
         .collect();
-    let is_used = |name: &str, names: &HashSet<String>| own.contains(name) || is_taken(name, names);
+    let is_used = |name: &str, names: &HashSet<String>| {
+        own.contains(name.as_bytes()) || is_taken(name, names)
+    };
     let mut aliases = Aliases::default();
     // The descriptors follow one another from the first extra byte:
     // `described` is the end of the bytes they describe, whether the records
@@ -151,6 +231,7 @@ pub(crate) fn layout(
     let mut zero = Vec::new();
     let mut dropped = Vec::new();
     let mut dropped_count = 0u64;
+    let mut count = 0usize;
     for (index, record) in records.iter().enumerate() {
         if !record.len().is_multiple_of(DESCRIPTOR_SIZE) {
             warnings.push(WarningKind::ExtraBytesLength {
@@ -159,6 +240,10 @@ pub(crate) fn layout(
             });
         }
         for d in record.as_chunks::<DESCRIPTOR_SIZE>().0 {
+            count += 1;
+            if count > MAX_DESCRIPTORS {
+                continue;
+            }
             let (data_type, options) = (d[2], d[3]);
             let size = extra_bytes_size(d);
             let at = described;
@@ -266,15 +351,28 @@ pub(crate) fn layout(
             dropped_count,
         });
     }
+    let unread = count > MAX_DESCRIPTORS;
+    let mut carried_as = None;
     if covered < held {
         let name = fallback(covered, &names, &is_used);
+        carried_as = Some(name.clone());
         out.extend(opaque(
             &name,
             start + covered,
             held - covered,
             None,
-            String::from("Extra bytes that no descriptor covers"),
+            String::from(if unread {
+                "Extra bytes whose descriptors were not read"
+            } else {
+                "Extra bytes that no descriptor covers"
+            }),
         ));
+    }
+    if unread {
+        warnings.push(WarningKind::ExtraBytesNotRead {
+            count: count as u64,
+            carried_as,
+        });
     }
     out
 }
@@ -769,8 +867,9 @@ mod tests {
         }
     }
 
-    /// Many descriptors make a layout in time linear in their number, and
-    /// at most `MAX_WARNINGS_PER_KIND` warnings of a kind, then their count.
+    /// Many descriptors make a layout in time linear in their number, with
+    /// one attribute for those beyond the limit, and at most
+    /// `MAX_WARNINGS_PER_KIND` warnings of a kind, then their count.
     #[test]
     fn many_descriptors() {
         use crate::warning::MAX_WARNINGS_PER_KIND;
@@ -780,15 +879,20 @@ mod tests {
         }
         let mut warnings = Collector::default();
         let l = layout(&[&d], 20, 30_000, &|_| false, &mut warnings);
-        assert_eq!(l.len(), 30_000);
+        assert_eq!(l.len(), MAX_DESCRIPTORS + 1);
+        assert_eq!(l[MAX_DESCRIPTORS].attribute.name(), "extrabytes_5461");
         assert_eq!(l[0].attribute.name(), "same");
         let kinds = kinds(warnings);
-        assert_eq!(kinds.len(), MAX_WARNINGS_PER_KIND + 1);
+        assert_eq!(kinds.len(), MAX_WARNINGS_PER_KIND + 2);
+        assert!(kinds.contains(&WarningKind::ExtraBytesNotRead {
+            count: 30_000,
+            carried_as: Some("extrabytes_5461".into())
+        }));
         assert_eq!(
             kinds.last(),
             Some(&WarningKind::Omitted {
                 kind: "ExtraBytesRenamed",
-                count: 29_999 - MAX_WARNINGS_PER_KIND as u64
+                count: (MAX_DESCRIPTORS - 1 - MAX_WARNINGS_PER_KIND) as u64
             })
         );
     }

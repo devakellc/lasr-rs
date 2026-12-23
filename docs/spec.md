@@ -178,7 +178,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D131 | The margin around the cubes of EPT nodes | A full step (IO-40), which amends D92: half a step of the scale of the dataset for the rounding of its writer, and half a step of the scale the points are read into for that of the reader. The owner was told that without the second half up to 284 of 3,000 test queries lost points in silence when a dataset is read into the scale of another source; that in its own scale it matters only when the offsets of the tiles do not fit together, which was not seen in a real dataset; and that the cost is higher than said for D92, 0.7 to 8.7 % more tiles for queries built to hit the edges of tiles, and about 0.03 % for ordinary ones | User, 2026-12-22 |
 | D132 | Points of an EPT tile outside its cube | The rule of D86: a query of a region that left nodes out is an error, a read that left nothing out gives a warning (IO-40). The owner was told that with two tiles swapped, or wrong bounds, a query of a region misses points in silence (0 of 10 found in the tests of the review), as in lasR and PDAL; that the check costs no request and almost no time; and that it sees only the tiles that were read | User, 2026-12-22 |
 | D133 | How much of an EPT hierarchy is checked | All of it when the dataset is local, before the first query; of a remote one the pages that a query needs, its total being compared when all were read anyway (IO-39). The owner was told that comparing the total with the count of `ept.json` shows a tile that the hierarchy leaves out, but only once every page was read; that each page of a remote dataset is a request, 282 (1.2 MB) for a dataset of 2 billion points where a small query needs 9; that one unreadable page would then fail a query elsewhere; that lasR and PDAL never notice; and that a small query of a remote dataset can still miss such a tile in silence | User, 2026-12-22 |
-| D134 | Limits on the records of a file | The header with its variable-length records, the first 4 MiB of the file, beyond which the file is refused; the CRS and extra-bytes descriptors in extended records, 1 MiB together, beyond which they are skipped with a warning and the points are still read; at most 1,000 extended records, the rest not listed, with a warning (IO-33). The owner was told that a hostile file or server can use the sizes a header announces to fill memory, that up to 64 headers are read at once, that the reviewer measured about three times these sizes in memory for each file, and that 64 hostile headers should stay near 1 GB with these numbers and take about 6 GB with the wider ones first built, 16 MiB, 16 MiB and 10,000. Measured since, as built: 11 MB for one hostile header of 77,600 records and 460 MB for 64 read at once, 690 MB if all 64 were at their greatest at the same moment. The numbers given here before, 306 and 700 MB, were too low: a review measured 25 MB for one and 881 MB for 64, until the records were no longer copied. Nor are those the worst: a header of 21,483 extra-bytes descriptors takes 32 MB, 64 of them 1.2 to 1.4 GB, and 2.1 GB at the same moment (P1-9d), which is more than the owner was told; OQ-125 asks about it. IO-33 has the figures, those of a catalog that keeps the list of the records too. Answers OQ-92; its limit of a chunk table, 10,000,000 chunks, was not put to the owner and stands as built | User, 2026-12-22 |
+| D134 | Limits on the records of a file | The header with its variable-length records, the first 4 MiB of the file, beyond which the file is refused; the CRS and extra-bytes descriptors in extended records, 1 MiB together, beyond which they are skipped with a warning and the points are still read; at most 1,000 extended records, the rest not listed, with a warning (IO-33). The owner was told that a hostile file or server can use the sizes a header announces to fill memory, that up to 64 headers are read at once, that the reviewer measured about three times these sizes in memory for each file, and that 64 hostile headers should stay near 1 GB with these numbers and take about 6 GB with the wider ones first built, 16 MiB, 16 MiB and 10,000. Measured since, as built: 11 MB for one hostile header of 77,600 records and 460 MB for 64 read at once, 690 MB if all 64 were at their greatest at the same moment. The numbers given here before, 306 and 700 MB, were too low: a review measured 25 MB for one and 881 MB for 64, until the records were no longer copied. Nor were those the worst: a header of 21,483 extra-bytes descriptors took 32 MB, 64 of them 1.2 to 1.4 GB (P1-9d), until D166 limited those in variable-length records too. As built since, no header takes more than 15 MB, and 64 of them 590 to 680 MB, 980 MB at the same moment. IO-33 has the figures, those of a catalog that keeps the list of the records too. Answers OQ-92; its limit of a chunk table, 10,000,000 chunks, was not put to the owner and stands as built | User, 2026-12-22 |
 | D135 | The metadata kept for a run | At most 256 MiB, a setting (IO-11). Beyond it what was used longest ago is dropped, and fetched again if it is needed, so that a run never fails for it; a reader gives its raw bytes back once it has parsed them, as the catalog does (`forget_metadata`); an object of more than a quarter of the limit is used and not kept. Built with P2a-4, which owns what a run keeps in memory. The owner was told that nothing limits it today, that a server with many large index pages could fill the memory, and that the limit covers only what is kept: bytes arriving at the same moment can still reach about 2 GiB with a hostile server. The other options were no limit for now, and an error when the limit is passed. Answers OQ-93 with option (a) and two refinements of the reviewer | User, 2026-12-22 |
 | D136 | The coordinates that decide which chunk owns a point | Those the source gives, before they are converted to the scale of the chunk (DM-14, DM-16, DM-20 to DM-23), and the same for the cell of a raster (DM-29). Two chunks may have different first sources and so different scales; tested once converted, a point near their edge could have two owners or none | User, 2026-12-22, when the owner asked for an outside critique of the specification to be checked and applied, with what was found |
 | D137 | GPS times of two encodings in one written file | A file that keeps `gpstime` holds times of one encoding, GPS week time or adjusted standard GPS time: when its sources have both, it is refused before a point is read, with an error that names two of the files, one of each (IO-27). The critique of an outside reviewer had shown the mix. The owner was told that LAS files store GPS time as seconds within a week or as seconds since a fixed date, marked by one bit for the whole file; that lasR writes the mix without a word (V97), so that this is stricter; that the way out is one output file per source, or removing the GPS time attribute first; and that a folder with a single odd tile cannot be merged until the user decides what to do with it. The other options were a warning with the file written as in lasR, and a warning with the GPS time dropped | User, 2026-12-22 |
@@ -200,6 +200,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D153 | `#` and `?` in the names of a VPC on S3 | A `#` is part of the name; a `?` is refused with a message that names the character, because it may be a pasted signature, of which nothing is shown (IO-46). Answers OQ-102 with option (b), for relative names. The same rule holds for full `s3://` and `/vsis3/` locations in any VPC, which the owner confirmed: a VPC lists names of objects, whatever their form | User, 2026-12-23 |
 | D155 | Several GeoTIFF key directories in one file | The first is the CRS, as PDAL reads it, and a warning says when a later one says something else (DM-35, IO-24). The owner was told that lasR takes the last and warns (V165), and that lasr-rs took the first without a word, so that it could report another CRS than lasR and not say so. Answers OQ-106 with option (a) | User, 2026-12-23 |
 | D156 | A `#` in an S3 location typed as an input | Refused, as before (IO-2): it may start a fragment pasted by mistake. The owner was told that a name which `lasr info` prints for a file of a VPC, such as `s3://bucket/a#1.las`, can then not be typed back as an input | User, 2026-12-23 |
+| D166 | Many extra-bytes descriptors in variable-length records | At most 1 MiB of descriptors is read of a file, the first 5,461, as of extended records (D134), with a warning beyond that; the bytes that the others describe are carried unread, and a copy keeps them and every descriptor (DM-3, IO-23, IO-33). The owner was told that a header that lists about 21,000 took 32 MB and 64 of them up to 1.4 GB, where about 1 GB had been accepted, and that with the limit one takes 15 MB and 64 about 590 MB. Measured as built: 11 MB for that header, 15 MB for the worst, and 590 to 680 MB for 64 of those. Answers OQ-125 | User, 2026-12-23 |
 
 ## 2. Terms
 
@@ -308,7 +309,14 @@ type, a scale, an offset and a description. The value of an attribute is
   takes the name of its descriptor; bytes that no descriptor covers take the
   name `extrabytes_<k>`, `k` their first byte among the extra bytes, made
   unique with underscores: a generated name is none that a descriptor of the
-  file has, before or after, so that it never displaces an attribute. The first
+  file has, before or after, so that it never displaces an attribute. At most
+  the first 5,461 descriptors are read (IO-33, D166); the bytes that the others
+  describe are carried as those that no descriptor covers, in one attribute
+  from the first of them on, with one warning for the file that counts the
+  descriptors and names that attribute, or says that the records hold no byte
+  of them. An extended record of descriptors that is too long to be read
+  (IO-33) ends them too: what lies behind the bytes it describes is not known,
+  so the descriptors of later extended records are not used. The first
   attribute of a name is read; a later one of the same name, one without a
   name, and one named as any canonical attribute or flag of DM-2, whether the
   point format has it or not, are carried as opaque bytes with their descriptor
@@ -1519,10 +1527,22 @@ proxy; and URLs with their query string at the trace level of its logs
   for scales and 0 for offsets; no-data, minimum and maximum cleared with their
   option bits; every reserved byte 0. Opaque descriptors are copied (DM-3).
   Bytes that no descriptor covers come last in a record, after an attribute that
-  a stage added. A name or a description that the source gave in bytes that are
-  not UTF-8 is written back as those bytes. A name longer than the 32 bytes of
-  its field is cut to 31 at most, at a character, with a warning (D60, V90); a
-  longer description is cut. A typed attribute is always the first descriptor of
+  a stage added. When not all descriptors of a source were read (DM-3, D166),
+  or an extended record of them was too long to be, a copy whose extra bytes
+  are all there as they were keeps the extra-bytes records of the source to the
+  byte, where they are, and makes none. When a stage added or removed
+  attributes, and the bytes without descriptor are still among them, the
+  descriptors that were not read follow, unchanged, those that are written, as
+  their bytes follow; when the points have no such bytes, removed or never
+  there, those descriptors are left out, as others without bytes are (D39). An
+  extended record that was not read cannot follow others: it is then left out,
+  with a warning. An attribute that a stage adds under the name of a descriptor
+  that was not read is an error at plan time, and when more than 5,461
+  attributes are written the warning of DM-3 is given for the written file. A
+  name or a description that the source gave in bytes that are not UTF-8 is
+  written back as those bytes. A name longer than the 32 bytes of its field is
+  cut to 31 at most, at a character, with a warning (D60, V90); a longer
+  description is cut. A typed attribute is always the first descriptor of
   its name: a reader gives the name to the first (D34) and lasR shows the values
   of the last (V67), so that a new attribute could be read with the bytes of
   another. Two attributes that would be written under one name, cut or not, are
@@ -1580,6 +1600,8 @@ proxy; and URLs with their query string at the trace level of its logs
     shorter than 235 bytes, read without a start of waveform data;
     extra-bytes records that are not a whole number of descriptors, whose
     bytes after their last whole one are ignored;
+  - the file holds more than 5,461 extra-bytes descriptors, of which the first
+    are read (DM-3, D166);
   - a point record length shorter than the point format needs, when the
     size of the point data is exactly the point count times the length the
     format needs: the field is taken to be wrong, and the records are read
@@ -1904,7 +1926,7 @@ proxy; and URLs with their query string at the trace level of its logs
 
   What a header says of lengths and counts is a claim, and so is the length
   that a server gives to an object, or a sparse file to a hole. No read of
-  records asks for more than these limits, whatever they claim, for a local
+  records asks for, or makes, more than these limits, whatever they claim, for a local
   file as for a remote one (EN-42, D134):
   - The header and the variable-length records: the first 4 MiB of the file.
     Only what holds the records that the header counts is read, not what lies
@@ -1915,6 +1937,13 @@ proxy; and URLs with their query string at the trace level of its logs
     warning, so that the points are not lost for it: without its WKT the file
     has no CRS, not that of its keys, which may be another (DM-35); without
     its descriptors the extra bytes are carried unread (DM-3).
+  - The extra-bytes descriptors that are read: the first 5,461, which are
+    1 MiB, in the order of DM-3 (D166). This limit and the one before it are
+    two, not one for both kinds of records: descriptors of extended records
+    are read only when no variable-length record holds one. The records are
+    in memory whole; the limit is on what is made of them, an attribute with
+    its name, its description and perhaps its descriptor, up to 600 bytes
+    each. A descriptor that its record cuts is none and does not count.
   - The extended records listed: the first 1,000. More give a warning that
     says how many the header counts, that what the others hold, a CRS or
     descriptors perhaps, is not known, and that a file written from this one
@@ -1943,21 +1972,23 @@ proxy; and URLs with their query string at the trace level of its logs
     descriptors;
   - 2 MB for 10,000,000 equal chunks, and 1 MB for 1,000 extended records of
     1 MiB each;
-  - 32 MB, the most, with 21,483 extra-bytes descriptors in variable-length
-    records, in a file whose point records hold a byte for each. The catalog
-    keeps 13 MB of such a file, its schema.
+  - 11 MB with 21,483 extra-bytes descriptors in variable-length records, of
+    which 5,461 are read, in a file whose point records hold a byte for each
+    (32 MB before D166); and 15 MB, the most, with 5,461 of them, 57,000 other
+    records and 1 MiB of an extended WKT. The catalog keeps 3.5 to 4.6 MB of
+    such a file, most of it its schema.
 
   64 headers read at once take 440 to 490 MB when each has 77,600 empty
   records and a long WKT, and 690 MB if all reached their greatest at the same
-  moment; with the descriptors 1.2 to 1.4 GB, and 2.1 GB at the same moment,
-  more than D134 was decided on (OQ-125). A catalog that also keeps the list of
-  the records, as `lasr info` asks for, takes up to 17 MB for one header of
-  empty records, whose names fill their fields, and 950 MB for 64, 1.1 GB at
-  the same moment, and keeps 8.7 MB of each file for the list; with 1 MiB of
-  extended descriptors besides, 23 MB, 1.2 GB and 1.5 GB. Tests hold the
-  figures of one header, but for those of the chunks and of the 1,000 extended
-  records (`fuzz/tests/headers.rs`), and 64 of the first kind to 690 MB
-  (`crates/lasr-io/tests/header_memory.rs`).
+  moment; with the last of those above 590 to 680 MB, and 980 MB at the same
+  moment. A catalog that also keeps the list of the records, as `lasr info`
+  asks for, takes up to 17 MB for one header of empty records, whose names fill
+  their fields, and 950 MB for 64, 1.1 GB at the same moment, and keeps 8.7 MB
+  of each file for the list; with 5,461 descriptors besides, 21 MB, 1.1 GB and
+  1.4 GB; with 1 MiB of extended descriptors, 23 MB, 1.2 GB and 1.5 GB. Tests
+  hold the figures of one header, but for those of the chunks and of the 1,000
+  extended records (`fuzz/tests/headers.rs`), and 64 of the first kind to
+  690 MB (`crates/lasr-io/tests/header_memory.rs`).
 
   The CRS of a file keeps the first of each kind of GeoTIFF key record, 200 kB
   at most. The key directories after the first are compared with it one at a
@@ -4065,7 +4096,7 @@ they stay cheap:
 | OQ-103 | What a failure that lasts after all retries (a timeout, a lost connection, 503) means with `--allow-missing`. IO-17 lists the unit as missing; D145 says that missing is only what is absent or refused. Options: (a) the unit is missing, as built; (b) the run ends with the cause. Answered on 2026-12-23 (D149): (b) | Answered |
 | OQ-104 | `lasr info` over several sources when S3 refuses the credentials or the bucket of one. Options: (a) the others are reported and that one is named, as D104 says of an unreadable file; (b) it stops, as a run does (D145). Answered on 2026-12-23 (D150): (a) | Answered |
 | OQ-106 | Several GeoTIFF key directories in one LAS file that disagree. lasR takes the last and warns, PDAL takes the first (V165), and lasr-rs took the first without a word. Options: (a) the first, as PDAL, with a warning when the definitions disagree, recorded as a difference from lasR; (b) the last, as lasR; (c) such a file is refused. Recommendation: (a). Answered on 2026-12-23 (D155): (a) | Answered |
-| OQ-125 | Extra-bytes descriptors in variable-length records. D134 limits those in extended records to 1 MiB, 5,461 of them, and those in variable-length records only by the 4 MiB of the header, which hold 21,483. Each becomes an attribute with its name, its description and, when it is carried as opaque bytes, a copy of its descriptor. A header made so takes 32 MB, 64 read at once 1.2 to 1.4 GB measured and 2.1 GB at the same moment, where the owner was told near 1 GB; and the catalog keeps 13 MB of each such file for the run, 13 GB for 1,000 of them (computed). Real files have a handful. Options: (a) as built, with the figures corrected; (b) the limit of extended records for these too: descriptors beyond 1 MiB are not read, with a warning, and the bytes they describe are carried unread, so that such a header takes 15 MB and 64 of them 600 MB, 1 GB at the same moment, and about 4 MB is kept of each file (measured on a file with that many descriptors and 58,000 other records); (c) a file with more is refused. Recommendation: (b) | Before remote files that nobody vouches for are read |
+| OQ-125 | Extra-bytes descriptors in variable-length records. D134 limits those in extended records to 1 MiB, 5,461 of them, and those in variable-length records only by the 4 MiB of the header, which hold 21,483. Each becomes an attribute with its name, its description and, when it is carried as opaque bytes, a copy of its descriptor. A header made so takes 32 MB, 64 read at once 1.2 to 1.4 GB measured and 2.1 GB at the same moment, where the owner was told near 1 GB; and the catalog keeps 13 MB of each such file for the run, 13 GB for 1,000 of them (computed). Real files have a handful. Options: (a) as built, with the figures corrected; (b) the limit of extended records for these too: descriptors beyond 1 MiB are not read, with a warning, and the bytes they describe are carried unread, so that such a header takes 15 MB and 64 of them 600 MB, 1 GB at the same moment, and about 4 MB is kept of each file (measured on a file with that many descriptors and 58,000 other records); (c) a file with more is refused. Recommendation: (b) | Answered: (b) (D166) |
 
 ## 15. References
 
@@ -5470,7 +5501,11 @@ P1-9d (2026-12-23) checks the memory of hostile headers in tests, where it was
 measured by hand. The figures for headers of empty records hold; those of a
 catalog that keeps the list of the records were of short names and are higher
 (IO-33). The worst header was not among those measured: one of extra-bytes
-descriptors takes 32 MB and not 11 (D134, OQ-125).
+descriptors took 32 MB and not 11. The owner answered OQ-125 (D166): the
+limit of 1 MiB for descriptors holds for variable-length records too, a copy
+keeps those that were not read (DM-3, IO-23), and the figures of IO-33 are lower
+again. Building it found that descriptors after an extended record too long to
+be read were taken for its own: they are no longer used.
 
 An outside critique of draft 5 (2026-12-22), which the owner asked to have
 checked and applied, changed before any of it was built (D136, D138):

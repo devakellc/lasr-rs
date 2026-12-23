@@ -103,6 +103,16 @@ pub fn descriptors() -> Vec<Repeated> {
     (0..63).map(record).collect()
 }
 
+/// As many of those descriptors as are read, in 17 records, then empty
+/// records whose names fill their fields, up to the 4 MiB that are read.
+pub fn descriptors_and_named() -> Vec<Repeated> {
+    let mut out = descriptors();
+    out.truncate(17);
+    let (_, empty) = empty_named().remove(0);
+    out.push((56_900, empty));
+    out
+}
+
 /// An extended record of as many extra-bytes descriptors as are read of those
 /// records (`MAX_EVLR_BYTES`).
 pub fn extended_descriptors() -> Vec<u8> {

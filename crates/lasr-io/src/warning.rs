@@ -82,6 +82,21 @@ pub enum WarningKind {
         /// The number of attributes dropped.
         dropped_count: u64,
     },
+    /// The file holds more extra-bytes descriptors than
+    /// [`MAX_DESCRIPTORS`](crate::las::MAX_DESCRIPTORS): the first are read, and
+    /// the bytes that the others describe are carried as opaque bytes and
+    /// copied with their descriptors (IO-33, D166).
+    ExtraBytesNotRead {
+        /// The descriptors the file holds.
+        count: u64,
+        /// The attribute that holds the bytes, when the points have them.
+        carried_as: Option<String>,
+    },
+    /// The points of a file whose extended record of extra-bytes descriptors
+    /// was too long to be read were given other extra bytes: the record,
+    /// whose descriptors follow one another from the first extra byte, would
+    /// describe the wrong ones, and is not written (IO-23).
+    ExtraBytesNotWritten,
     /// The header counts more variable-length records than fit before the
     /// point data: the records present are read, as LASlib reads them
     /// (IO-24).
@@ -503,6 +518,8 @@ impl WarningKind {
             Self::MoreRecordsThanCounted { .. } => "MoreRecordsThanCounted",
             Self::ExtraBytesLength { .. } => "ExtraBytesLength",
             Self::ExtraBytesUnbacked { .. } => "ExtraBytesUnbacked",
+            Self::ExtraBytesNotRead { .. } => "ExtraBytesNotRead",
+            Self::ExtraBytesNotWritten => "ExtraBytesNotWritten",
             Self::MissingRecords { .. } => "MissingRecords",
             Self::GeoKeysTruncated { .. } => "GeoKeysTruncated",
             Self::GeoKeysDiffer { .. } => "GeoKeysDiffer",
@@ -726,6 +743,28 @@ impl fmt::Display for Warning {
                 }
                 Ok(())
             }
+            WarningKind::ExtraBytesNotRead { count, carried_as } => {
+                let most = crate::las::MAX_DESCRIPTORS;
+                write!(
+                    f,
+                    "the file describes {count} extra-bytes attributes, and the first {most} are \
+                     read, the most that are; the others cannot be used by name"
+                )?;
+                match carried_as {
+                    Some(name) => write!(
+                        f,
+                        ": their bytes are carried unread as '{name}', and a copy of the points \
+                         keeps them and their descriptors"
+                    ),
+                    None => write!(f, ", and the points hold no byte of them"),
+                }
+            }
+            WarningKind::ExtraBytesNotWritten => write!(
+                f,
+                "the extended record of extra-bytes descriptors of its source was too long to be \
+                 read, and is not written, since the extra bytes of the points are no longer \
+                 those of the source: the bytes it described are kept without names"
+            ),
             WarningKind::MissingRecords { declared, present } => write!(
                 f,
                 "the header counts {declared} variable-length records, {present} fit before the \

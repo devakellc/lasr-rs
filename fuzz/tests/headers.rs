@@ -18,6 +18,7 @@ fn a_hostile_header_holds_what_the_specification_says() {
     let extended = &[headers::extended_descriptors()][..];
     let (empty, named) = (headers::empty(), headers::empty_named());
     let descriptors = headers::descriptors();
+    let mixed = headers::descriptors_and_named();
     // The variable-length records, the extended ones, and the most that may be
     // held, in kB, without the list of the records and with it: 2 to 6 % over
     // what was measured. A figure that changes is changed in IO-33 too.
@@ -58,13 +59,25 @@ fn a_hostile_header_holds_what_the_specification_says() {
             &[],
             [8_700, 8_700],
         ),
-        // The most of all (OQ-125).
-        ("descriptors", &descriptors, &[], [32_900, 32_900]),
+        ("descriptors", &descriptors, &[], [11_500, 11_500]),
+        ("descriptors and named", &mixed, &[], [13_100, 19_700]),
+        (
+            "descriptors and named, long WKT",
+            &mixed,
+            long,
+            [15_300, 21_800],
+        ),
+        (
+            "descriptors and named, costly WKT",
+            &mixed,
+            costly,
+            [15_800, 19_900],
+        ),
         (
             "descriptors, costly WKT",
             &descriptors,
             costly,
-            [32_900, 32_900],
+            [14_200, 14_200],
         ),
     ];
 
