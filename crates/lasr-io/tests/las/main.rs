@@ -6,7 +6,10 @@
 //!   lasR's reading of the formats PDAL does not read;
 //! - `cases`: the corpus cases of the plan's P1-2 row at the level of the
 //!   reader, against their golden files and deviations;
+//! - `cut`: files that are cut short, and what is told of them (D178);
 //! - `defects`: the tolerated and refused defects of IO-24 and LAS 1.5;
+//! - `descriptor_limit`: the most extra-bytes descriptors that are read, and
+//!   copies of files that hold more;
 //! - `hostile`: truncations, extreme header fields and mutations, in bounded
 //!   time, the mutations through the bodies of the fuzz targets of the
 //!   reader (`fuzz/src/las.rs`, QR-8);
@@ -49,7 +52,9 @@ use fuzz_las as las;
 mod test_server;
 
 mod cases;
+mod cut;
 mod defects;
+mod descriptor_limit;
 mod fixtures;
 mod hostile;
 mod laz;

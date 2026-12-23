@@ -160,6 +160,7 @@ version = "0.0.0"
 dependencies = [
  "lasr-engine",
  "lexopt",
+ "rustls",
 ]
 
 [[package]]

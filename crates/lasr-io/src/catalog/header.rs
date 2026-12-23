@@ -7,12 +7,12 @@
 //! same error, whatever the number of threads and the order in which the
 //! network answers.
 
+use std::collections::HashMap;
 use std::fs::Metadata;
 use std::io;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread;
 
@@ -23,13 +23,17 @@ use lasr_core::schema::Schema;
 
 use crate::batch::Asked;
 use crate::copc::is_copc;
-use crate::cutoff::Cutoff;
 use crate::ept::EptDataset;
-use crate::error::{Error, guarded};
+use crate::error::{Error, Failure, guarded};
 use crate::las::{LasFile, PointFormat};
 use crate::location::Location;
-use crate::source::{ByteSource, ByteSources, LocalFile, forget_metadata, read_metadata_until};
+use crate::source::{
+    ByteSource, ByteSources, LastRequest, LocalFile, Reached, forget_metadata, last_request,
+    read_metadata_until,
+};
 use crate::warning::Warning;
+
+use super::turns::{How, SILENT_FILES, Server, Told, Turns};
 
 /// What a source is (IO-47).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -213,9 +217,24 @@ fn headers_of(file: &LasFile) -> Result<Vec<RecordHeader>, Error> {
         .collect())
 }
 
-/// The headers of files, in the order of their locations, with the headers of
-/// their `records` when they are asked for. `accept` is asked about each, with
-/// its index, on the calling thread.
+/// The header of a file, or why there is none.
+pub(super) type Read = Result<SourceHeader, Error>;
+
+/// How the headers of many files are read.
+#[derive(Clone, Copy)]
+pub(super) struct Reading {
+    /// Whether the headers of their records are read too.
+    pub(super) records: bool,
+    /// Whether an error ends the reading. Any other takes the place of the
+    /// header of its file.
+    pub(super) stops: fn(&Error) -> bool,
+    /// Whether a server that fails for file after file is given up (D168), which a
+    /// reading that ends with the first error has no use for.
+    pub(super) gives_up: bool,
+}
+
+/// The headers of files, in the order of their locations. `accept` is asked
+/// about each, with its index, on the calling thread.
 ///
 /// Local files are read one after the other on the calling thread (IO-5).
 /// When there are remote ones, up to as many threads as the scheduler lets
@@ -226,10 +245,16 @@ fn headers_of(file: &LasFile) -> Result<Vec<RecordHeader>, Error> {
 /// of files. These threads wait for the network, and so does the calling one:
 /// it is no thread of the computation pool (EN-19).
 ///
+/// The error of a file that cannot be read or is not accepted takes the place
+/// of its header, unless it ends the reading. When this
+/// [gives up](Reading::gives_up) servers, a file that is not asked for because
+/// its server fails for file after file has [`Error::ServerGivenUp`] there; which these
+/// are, [`Turns`] says.
+///
 /// # Errors
 ///
-/// That of the first location, in this order, whose file cannot be read or is
-/// not accepted; it names the file (IO-44). It is given as soon as every file
+/// That of the first location, in this order, whose error ends the reading; it names
+/// the file (IO-44). It is given as soon as every file
 /// before it was read: none after it is started once it is known, and none
 /// is waited for. The reads of those are given up: a request that is queued
 /// never starts, and one in flight ends by itself, or with the run when it is
@@ -240,44 +265,69 @@ fn headers_of(file: &LasFile) -> Result<Vec<RecordHeader>, Error> {
 pub(super) fn read_all(
     sources: &ByteSources,
     locations: &[&Location],
-    records: bool,
+    reading: Reading,
     accept: &dyn Fn(usize, &SourceHeader) -> Result<(), Error>,
-) -> Result<Vec<SourceHeader>, Error> {
-    let accepted = |index: usize, header: Result<SourceHeader, Error>| {
+) -> Result<Vec<Read>, Error> {
+    let Reading {
+        records,
+        stops,
+        gives_up,
+    } = reading;
+    let accepted = |index: usize, header: Read| -> Read {
         let header = header?;
         accept(index, &header)?;
         Ok(header)
     };
-    let one = |index: usize| {
-        let header = open(sources, locations[index]).and_then(|source| read(&source, records));
-        accepted(index, header)
-    };
-    let remote = locations.iter().filter(|l| l.is_remote()).count();
-    let threads = remote.min(sources.requests_at_once());
-    if threads <= 1 {
-        return (0..locations.len()).map(one).collect();
-    }
-
     // Opening a remote file asks for nothing yet; local ones are opened in
     // their turn, or thousands would be open at once.
-    let mut results: Vec<Option<Result<SourceHeader, Error>>> = Vec::new();
+    let mut results: Vec<Option<Read>> = Vec::new();
     results.resize_with(locations.len(), || None);
-    let turns = Arc::new(Turns::new());
-    let mut jobs = Vec::with_capacity(remote);
+    let mut jobs = HashMap::new();
+    // Without those that are refused here, which say nothing of their server.
+    let mut files = Vec::new();
     for (index, location) in locations.iter().enumerate() {
-        if !location.is_remote() {
+        let Some(server) = Server::of(location) else {
             continue;
-        }
+        };
         match open(sources, location) {
-            Ok(source) => jobs.push((index, source)),
+            Ok(source) => {
+                jobs.insert(index, source);
+                files.push((index, server));
+            }
             Err(error) => {
-                turns.fail(index);
+                let stop = stops(&error);
                 results[index] = Some(Err(error));
-                break;
+                if stop {
+                    break;
+                }
             }
         }
     }
-    let jobs: Arc<[(usize, Arc<dyn ByteSource>)]> = jobs.into();
+    let turns = Arc::new(Turns::new(&files, gives_up));
+    let jobs = Arc::new(jobs);
+    let one_by_one = |results: Vec<Option<Read>>| {
+        let one = |(index, known): (usize, Option<Read>)| {
+            let location = locations[index];
+            let header = if let Some(known) = known {
+                known
+            } else if !location.is_remote() {
+                open(sources, location).and_then(|source| read(&source, records))
+            } else if turns.take_in_order(index) {
+                let header = read(&jobs[&index], records);
+                turns.settle(index, told(&jobs[&index], &header));
+                header
+            } else {
+                // Every file before it was settled, and it was not freed.
+                Err(not_asked(location, &turns, index))
+            };
+            or_stop(accepted(index, header), stops)
+        };
+        results.into_iter().enumerate().map(one).collect()
+    };
+    let threads = jobs.len().min(sources.requests_at_once());
+    if threads <= 1 {
+        return one_by_one(results);
+    }
     let (sender, receiver) = mpsc::channel();
     let mut readers = 0;
     // The threads are not joined: what they borrow would keep this from
@@ -285,14 +335,25 @@ pub(super) fn read_all(
     for _ in 0..threads {
         let (jobs, turns, sender) = (Arc::clone(&jobs), Arc::clone(&turns), sender.clone());
         let work = move || {
-            while let Some((index, source)) = turns.take(&jobs) {
+            while let Some(index) = turns.take() {
+                let source = &jobs[&index];
                 let header = read_in_turn(source, records, (&turns, index));
-                if header.is_err() {
+                // Said here: the calling thread may be reading a local file.
+                if header.as_ref().is_err_and(stops) {
                     turns.fail(index);
                 }
-                // Nobody listens once an error was given.
-                if sender.send((index, header)).is_err() {
-                    return;
+                let given_up = turns.settle(index, told(source, &header));
+                let not_asked = given_up.into_iter().map(|index| {
+                    (
+                        index,
+                        Err(not_asked(jobs[&index].location(), &turns, index)),
+                    )
+                });
+                for answer in std::iter::once((index, header)).chain(not_asked) {
+                    // Nobody listens once an error was given.
+                    if sender.send(answer).is_err() {
+                        return;
+                    }
                 }
             }
         };
@@ -304,65 +365,97 @@ pub(super) fn read_all(
     drop(sender);
     if readers == 0 {
         // The system refuses threads: one after the other.
-        return (0..locations.len()).map(one).collect();
+        return one_by_one(results);
     }
     let mut headers = Vec::with_capacity(locations.len());
     for index in 0..locations.len() {
         while results[index].is_none() {
             if !locations[index].is_remote() {
-                results[index] = Some(one(index));
+                let source = open(sources, locations[index]);
+                let header = source.and_then(|source| read(&source, records));
+                results[index] = Some(accepted(index, header));
                 break;
             }
-            // Every file up to the first known to have failed was taken by a
-            // thread, which sends what it read, or that it panicked.
-            let (read, header) = receiver.recv().expect("each file taken is answered");
+            // Every file up to the first known to have failed is taken by a
+            // thread, which sends what it read, or that it panicked; or it is
+            // given up by one, which says so.
+            let (read, header) = receiver.recv().expect("each file is answered");
             let header = accepted(read, header);
-            if header.is_err() {
+            // One that is not accepted, which its thread does not know.
+            if header.as_ref().is_err_and(stops) {
                 turns.fail(read);
             }
             results[read] = Some(header);
         }
-        match results[index].take() {
-            Some(Ok(header)) => headers.push(header),
-            Some(Err(error)) => {
+        if let Some(header) = results[index].take() {
+            let header = or_stop(header, stops);
+            if header.is_err() {
+                // A local file, or one that could not be opened.
                 turns.fail(index);
-                return Err(error);
             }
-            None => {}
+            headers.push(header?);
         }
     }
     Ok(headers)
 }
 
-/// Whose turn it is to be read: the files are taken in their order, and none
-/// after one known to have failed.
-#[derive(Debug)]
-struct Turns {
-    next: AtomicUsize,
-    /// The files that still matter: those up to the first known to have
-    /// failed.
-    needed: Cutoff,
+/// What was read, or the error that ends the reading of the others.
+fn or_stop(header: Read, stops: fn(&Error) -> bool) -> Result<Read, Error> {
+    match header {
+        Err(error) if stops(&error) => Err(error),
+        header => Ok(header),
+    }
 }
 
-impl Turns {
-    fn new() -> Self {
-        Self {
-            next: AtomicUsize::new(0),
-            needed: Cutoff::new(),
+/// What a file that was asked for tells of its server. A request that still
+/// fails after all its retries says nothing of the file and counts against the
+/// server (D168, D186, D187); what is not retried ends the row, unless no server
+/// answered at all, as when TLS is not agreed on.
+///
+/// Every kind of failure is named here, so that a new one is decided (IO-45).
+fn told(source: &Arc<dyn ByteSource>, header: &Read) -> Told {
+    let failure = match header {
+        Ok(_) => return Told::Read,
+        Err(Error::Request { failure, .. }) => failure,
+        Err(_) => return Told::Answered,
+    };
+    let LastRequest { reached, led_on } = last_request(source);
+    let how = match (failure, reached) {
+        (Failure::Throttled | Failure::TransientStatus, _) => How::Overloaded,
+        (
+            Failure::Timeout
+            | Failure::ConnectionLost
+            | Failure::ConnectFailed
+            | Failure::Empty
+            | Failure::Final,
+            Reached::NoAnswer,
+        ) => How::Silent,
+        (
+            Failure::Timeout | Failure::ConnectionLost | Failure::ConnectFailed | Failure::Empty,
+            Reached::Answer,
+        ) => How::Unfinished,
+        // Of this machine, or of lasr-rs.
+        (
+            Failure::Timeout | Failure::ConnectionLost | Failure::ConnectFailed | Failure::Empty,
+            Reached::Nobody,
+        )
+        | (Failure::Final, Reached::Answer | Reached::Nobody)
+        | (Failure::NotFound | Failure::Refused | Failure::TooLong | Failure::Access, _) => {
+            return Told::Answered;
         }
-    }
+    };
+    Told::Failed { how, led_on }
+}
 
-    /// The next file of `jobs`, by its index, or `None` when there is none
-    /// left to read. A file taken before one that failed is always given:
-    /// its own error, if it has one, is the one to tell.
-    fn take<'a, T>(&self, jobs: &'a [(usize, T)]) -> Option<(usize, &'a T)> {
-        let (index, job) = jobs.get(self.next.fetch_add(1, Ordering::Relaxed))?;
-        self.needed.needs(*index).then_some((*index, job))
-    }
-
-    /// The file at `index` failed: the reads of those after it are given up.
-    fn fail(&self, index: usize) {
-        self.needed.end_at(index + 1);
+/// The error of a file whose server was given up.
+fn not_asked(location: &Location, turns: &Turns, index: usize) -> Error {
+    let row = turns.given_up_for(index);
+    Error::ServerGivenUp {
+        location: Box::new(location.clone()),
+        server: Server::of(location).map_or_else(String::new, |server| server.name()),
+        files: SILENT_FILES,
+        how: row.how,
+        redirected: row.led_on,
     }
 }
 
@@ -377,11 +470,12 @@ fn open(sources: &ByteSources, location: &Location) -> Result<Arc<dyn ByteSource
 /// Reads the header of a file, keeps what the catalog needs, and lets go of
 /// the rest. A panic is an error that names the file ([`guarded`]).
 fn read(source: &Arc<dyn ByteSource>, records: bool) -> Result<SourceHeader, Error> {
-    read_in_turn(source, records, (&Arc::new(Turns::new()), 0))
+    read_in_turn(source, records, (&Arc::new(Turns::new(&[], false)), 0))
 }
 
 /// [`read`], for the file at this index of `turns`: given up, with
-/// [`Error::Cancelled`], once a file before it failed.
+/// [`Error::Cancelled`], once a file
+/// before it failed with an error that ends the reading.
 fn read_in_turn(
     source: &Arc<dyn ByteSource>,
     records: bool,
@@ -439,7 +533,7 @@ impl ByteSource for AsMetadata {
 
 /// Refuses what is not a regular file: opening a named pipe that the files of
 /// a VPC may name would wait for ever (EN-42).
-fn regular(path: &Path) -> Result<Metadata, Error> {
+pub(super) fn regular(path: &Path) -> Result<Metadata, Error> {
     let error = |error| Error::File {
         path: path.to_path_buf(),
         range: None,
@@ -510,25 +604,6 @@ fn has_lax(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A file before one that failed is given, though it is taken after the
-    /// failure is known: its error is the one to tell. Those after it are not.
-    #[test]
-    fn a_file_before_one_that_failed_is_still_read() {
-        let jobs: Vec<(usize, ())> = [3, 5, 6, 8, 9].map(|index| (index, ())).into();
-        let turns = Turns::new();
-        let take = || turns.take(&jobs).map(|(index, ())| index);
-        assert_eq!(take(), Some(3));
-        turns.fail(6);
-        assert_eq!(take(), Some(5));
-        // A later failure does not move the first one, an earlier one does.
-        turns.fail(9);
-        assert_eq!(take(), Some(6));
-        assert_eq!(take(), None);
-        turns.fail(4);
-        assert!(turns.needed.needs(4) && !turns.needed.needs(5));
-        assert_eq!([take(), take(), take()], [None; 3]);
-    }
 
     /// Two devices may each have a file of one number: both count.
     #[cfg(all(unix, not(miri)))]
