@@ -92,11 +92,23 @@ pub enum WarningKind {
         /// The attribute that holds the bytes, when the points have them.
         carried_as: Option<String>,
     },
-    /// The points of a file whose extended record of extra-bytes descriptors
-    /// was too long to be read were given other extra bytes: the record,
-    /// whose descriptors follow one another from the first extra byte, would
-    /// describe the wrong ones, and is not written (IO-23).
-    ExtraBytesNotWritten,
+    /// Extra-bytes descriptors of its source that were not read are not
+    /// written, since they could describe the wrong bytes: the bytes are
+    /// written without names (IO-23, D174).
+    ExtraBytesNotWritten {
+        /// Whether that is because the points come from several sources, which
+        /// may differ in what was not read. Otherwise a stage changed the
+        /// extra bytes before those that an extended record too long to be
+        /// read describes.
+        merged: bool,
+        /// The names of the first of the descriptors that are not written.
+        names: Vec<String>,
+        /// How many they are, but those of `record`.
+        count: u64,
+        /// Whether an extended record too long to be read is among them, whose
+        /// names are not known.
+        record: bool,
+    },
     /// The header counts more variable-length records than fit before the
     /// point data: the records present are read, as LASlib reads them
     /// (IO-24).
@@ -519,7 +531,7 @@ impl WarningKind {
             Self::ExtraBytesLength { .. } => "ExtraBytesLength",
             Self::ExtraBytesUnbacked { .. } => "ExtraBytesUnbacked",
             Self::ExtraBytesNotRead { .. } => "ExtraBytesNotRead",
-            Self::ExtraBytesNotWritten => "ExtraBytesNotWritten",
+            Self::ExtraBytesNotWritten { .. } => "ExtraBytesNotWritten",
             Self::MissingRecords { .. } => "MissingRecords",
             Self::GeoKeysTruncated { .. } => "GeoKeysTruncated",
             Self::GeoKeysDiffer { .. } => "GeoKeysDiffer",
@@ -753,18 +765,52 @@ impl fmt::Display for Warning {
                 match carried_as {
                     Some(name) => write!(
                         f,
-                        ": their bytes are carried unread as '{name}', and a copy of the points \
-                         keeps them and their descriptors"
+                        ": their bytes are carried unread as '{name}', and a copy of the file \
+                         keeps them and their descriptors, but one merged from several files the \
+                         bytes alone"
                     ),
-                    None => write!(f, ", and the points hold no byte of them"),
+                    None => write!(
+                        f,
+                        ", and the points hold no byte of them: a copy of the file leaves out \
+                         their descriptors"
+                    ),
                 }
             }
-            WarningKind::ExtraBytesNotWritten => write!(
-                f,
-                "the extended record of extra-bytes descriptors of its source was too long to be \
-                 read, and is not written, since the extra bytes of the points are no longer \
-                 those of the source: the bytes it described are kept without names"
-            ),
+            WarningKind::ExtraBytesNotWritten {
+                merged,
+                names,
+                count,
+                record,
+            } => {
+                write!(f, "extra-bytes attributes lose their names: ")?;
+                if *count > 0 {
+                    let more = if *count > names.len() as u64 {
+                        ", ..."
+                    } else {
+                        ""
+                    };
+                    let names = names.join("', '");
+                    write!(f, "{count} of its first source ('{names}'{more})")?;
+                }
+                if *record {
+                    let and = if *count > 0 { ", and " } else { "" };
+                    write!(
+                        f,
+                        "{and}those of an extended record of its first source, which was too long \
+                         to be read"
+                    )?;
+                }
+                let why = if *merged {
+                    "its points come from several sources, which may differ in attributes whose \
+                     descriptors were not read"
+                } else {
+                    "the extra bytes before them are no longer those of the source"
+                };
+                write!(
+                    f,
+                    ". Their values are kept as bytes without a descriptor, since {why}"
+                )
+            }
             WarningKind::MissingRecords { declared, present } => write!(
                 f,
                 "the header counts {declared} variable-length records, {present} fit before the \

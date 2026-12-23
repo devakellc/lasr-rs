@@ -974,8 +974,8 @@ fn descriptors_that_are_not_read_are_told() {
             String::from_utf8(output.stderr).unwrap(),
             "warning: a.las: the file describes 5500 extra-bytes attributes, and the first 5461 \
              are read, the most that are; the others cannot be used by name: their bytes are \
-             carried unread as 'extrabytes_5461', and a copy of the points keeps them and their \
-             descriptors\n"
+             carried unread as 'extrabytes_5461', and a copy of the file keeps them and their \
+             descriptors, but one merged from several files the bytes alone\n"
         );
     }
 }

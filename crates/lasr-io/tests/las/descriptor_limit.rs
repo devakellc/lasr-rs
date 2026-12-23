@@ -3,19 +3,22 @@
 //! loses neither. The files are made here, of LAS 1.4 and point format 6.
 
 use std::num::NonZeroU16;
+use std::sync::Arc;
 
 use lasr_core::attribute::{Attribute, Scaling, StorageType};
 use lasr_core::cloud::PointCloud;
 use lasr_core::schema::Schema;
-use lasr_io::WarningKind;
-use lasr_io::las::{LasFile, MAX_DESCRIPTORS, Selection};
+use lasr_io::las::{LasContent, LasFile, LasOptions, LasPlan, MAX_DESCRIPTORS, Selection};
+use lasr_io::{Location, WarningKind};
 
-use super::writer::{Input, LAS, LAZ};
+use super::writer::{Input, LAS, LAZ, timed, write};
 use super::{bytes, open_bytes};
 
 /// The bytes of the header of LAS 1.4, and of a record of format 6.
 const HEADER: usize = 375;
 const FORMAT: usize = 30;
+/// The bytes of a record of format 1.
+const FORMAT_1: usize = 28;
 /// The points of the files.
 const POINTS: usize = 3;
 
@@ -66,13 +69,19 @@ fn record(extended: bool, payload: &[u8]) -> Vec<u8> {
 /// A file of points of `extra` bytes with these records before and after its
 /// points.
 fn file(extra: usize, ordinary: &[Vec<u8>], extended: &[Vec<u8>]) -> Vec<u8> {
-    let source = bytes("synthetic/formats/las1.4_pdrf6.las");
+    file_of(6, extra, ordinary, extended)
+}
+
+/// [`file`], of point format 1 or 6.
+fn file_of(format: u8, extra: usize, ordinary: &[Vec<u8>], extended: &[Vec<u8>]) -> Vec<u8> {
+    let source = bytes(&format!("synthetic/formats/las1.4_pdrf{format}.las"));
+    let size = if format == 1 { FORMAT_1 } else { FORMAT };
     let from = u32::from_le_bytes(source[96..100].try_into().unwrap()) as usize;
     let mut data = source[..HEADER].to_vec();
     data.extend(ordinary.concat());
     let points = data.len();
     for p in 0..POINTS {
-        data.extend(&source[from + FORMAT * p..from + FORMAT * (p + 1)]);
+        data.extend(&source[from + size * p..from + size * (p + 1)]);
         data.extend((0..extra).map(|i| value(p, i)));
     }
     let end = data.len() as u64;
@@ -80,13 +89,16 @@ fn file(extra: usize, ordinary: &[Vec<u8>], extended: &[Vec<u8>]) -> Vec<u8> {
     let mut set = |at: usize, value: &[u8]| data[at..at + value.len()].copy_from_slice(value);
     set(96, &(points as u32).to_le_bytes());
     set(100, &(ordinary.len() as u32).to_le_bytes());
-    set(105, &((FORMAT + extra) as u16).to_le_bytes());
+    set(105, &((size + extra) as u16).to_le_bytes());
     set(
         235,
         &if extended.is_empty() { 0 } else { end }.to_le_bytes(),
     );
     set(243, &(extended.len() as u32).to_le_bytes());
     set(247, &(POINTS as u64).to_le_bytes());
+    if format == 1 {
+        set(107, &(POINTS as u32).to_le_bytes());
+    }
     data
 }
 
@@ -157,7 +169,8 @@ fn the_first_descriptors_are_read() {
             told,
             "made.las: the file describes 5462 extra-bytes attributes, and the first 5461 are \
              read, the most that are; the others cannot be used by name: their bytes are carried \
-             unread as 'extrabytes_5461', and a copy of the points keeps them and their descriptors"
+             unread as 'extrabytes_5461', and a copy of the file keeps them and their descriptors, \
+             but one merged from several files the bytes alone"
         );
         let attributes = extra(read.schema());
         assert_eq!(attributes.len(), MAX_DESCRIPTORS + 1);
@@ -165,6 +178,10 @@ fn the_first_descriptors_are_read() {
         let bare = &attributes[MAX_DESCRIPTORS];
         assert_eq!(bare.storage(), StorageType::Bytes(NonZeroU16::MIN));
         assert_eq!(bare.descriptor(), None);
+        assert_eq!(
+            bare.description(),
+            "Extra bytes whose descriptors were not read"
+        );
     }
 }
 
@@ -210,7 +227,9 @@ fn what_the_others_describe() {
     assert_eq!(kinds(&read), [none]);
     let told = read.warnings()[0].to_string();
     assert!(
-        told.ends_with("and the points hold no byte of them"),
+        told.ends_with(
+            "and the points hold no byte of them: a copy of the file leaves out their descriptors"
+        ),
         "{told}"
     );
 
@@ -270,7 +289,12 @@ fn changed(input: &Input, attributes: Vec<Attribute>) -> Input {
         cloud: PointCloud::new(schema, POINTS),
         crs: None,
         header: input.header.clone(),
-        file: open(file(0, &[], &[])),
+        file: open(file_of(
+            input.file.header().point_format().id(),
+            0,
+            &[],
+            &[],
+        )),
     }
 }
 
@@ -369,7 +393,145 @@ fn an_extended_record_that_was_not_read() {
         let added = Attribute::new("new", StorageType::U8, Scaling::IDENTITY, "");
         let own = extra(input.cloud.schema()).to_vec();
         let (out, told) = changed(&input, [&own[..], &[added]].concat()).write(&LAS);
-        assert_eq!(told, [WarningKind::ExtraBytesNotWritten]);
+        assert_eq!(
+            told,
+            [WarningKind::ExtraBytesNotWritten {
+                merged: false,
+                names: vec![],
+                count: 0,
+                record: true
+            }]
+        );
         assert_eq!(open(out).header().number_of_evlrs(), 0);
     }
+}
+
+/// Descriptors that were not read make a file LAS 1.4 also when they are the
+/// only ones written, in the point formats of older versions, and are told of
+/// in an older version (D64).
+#[test]
+fn unread_descriptors_alone_need_las_1_4() {
+    let all = descriptors(5_500);
+    let source = file_of(1, all.len(), &records(&all, 341), &[]);
+    let input = Input::of(open(source), &Selection::all());
+    let own = extra(input.cloud.schema());
+    let rest = changed(&input, own[MAX_DESCRIPTORS..].to_vec());
+    let (out, told) = rest.write(&LAS);
+    assert_eq!(told, []);
+    assert_eq!((out[24], out[25], out[104]), (1, 4, 1));
+    assert!(held(out) == all[MAX_DESCRIPTORS..]);
+
+    let old = LasOptions {
+        version: Some(2),
+        ..LAS
+    };
+    let (out, told) = rest.write(&old);
+    assert_eq!(told, [WarningKind::ExtraBytesInOldVersion { version: 2 }]);
+    assert_eq!(out[25], 2);
+}
+
+/// Files merged into one, of which the first has descriptors that were not
+/// read: those are left out, since the others may differ in them, as here,
+/// where nothing that was read tells the files apart; every byte stays, each
+/// file's own (D174).
+#[test]
+fn merged_files_keep_the_bytes_and_drop_the_names() {
+    let all = descriptors(MAX_DESCRIPTORS + 60);
+    let mut swapped = all.clone();
+    swapped.swap(5_490, 5_504);
+    let count = all.len();
+    let ordinary = |d: &[Descriptor]| file(count, &records(d, 341), &[]);
+    let extended = |d: &[Descriptor]| file(count, &[], &[record(true, &d.concat())]);
+    let names: Vec<String> = (MAX_DESCRIPTORS..)
+        .take(8)
+        .map(|i| format!("d{i}"))
+        .collect();
+    let lost = |count: u64, record: bool| WarningKind::ExtraBytesNotWritten {
+        merged: true,
+        names: if count > 0 { names.clone() } else { vec![] },
+        count,
+        record,
+    };
+    for (first, second, told, kept) in [
+        (
+            ordinary(&all),
+            ordinary(&swapped),
+            vec![lost(60, false)],
+            5_461,
+        ),
+        // Of one of the two only: the other has no descriptor there.
+        (
+            ordinary(&all),
+            ordinary(&all[..MAX_DESCRIPTORS]),
+            vec![lost(60, false)],
+            5_461,
+        ),
+        // The first: there is nothing to leave out.
+        (
+            ordinary(&all[..MAX_DESCRIPTORS]),
+            ordinary(&all),
+            vec![],
+            5_461,
+        ),
+        (extended(&all), extended(&swapped), vec![lost(0, true)], 0),
+    ] {
+        let sources = [first, second].map(|data| {
+            let points: Vec<Vec<u8>> = point_bytes(&data).iter().map(|b| b.to_vec()).collect();
+            (Input::of(open(data), &Selection::all()), points)
+        });
+        let (one, two) = (&sources[0].0, &sources[1].0);
+        let names = |i: &Input| -> Vec<_> {
+            let of = |a: &Attribute| (a.name().to_owned(), a.storage(), a.scaling());
+            i.cloud.schema().attributes().iter().map(of).collect()
+        };
+        assert_eq!(names(one), names(two));
+        let plan = LasPlan::new(
+            &LAS,
+            &LasContent {
+                location: &Location::Local("out.las".into()),
+                schema: one.cloud.schema(),
+                crs: None,
+                header: &one.header,
+                source: Some(Arc::clone(one.file.source())),
+                extended_source: true,
+                single_source: false,
+                timed_sources: &timed(&one.file),
+            },
+        )
+        .unwrap();
+        let kinds: Vec<_> = plan.warnings().iter().map(|w| w.kind.clone()).collect();
+        assert_eq!(kinds, told);
+        for (input, points) in &sources {
+            // In the schema of the first (DM-9), whose descriptions alone may
+            // be others.
+            let mut cloud = PointCloud::from_columns(
+                one.cloud.schema().clone(),
+                input.cloud.columns().to_vec(),
+                input.cloud.flags().to_vec(),
+            )
+            .unwrap();
+            *cloud.header_mut() = input.header.clone();
+            let out = write(&plan, &cloud);
+            assert!(point_bytes(&out) == *points);
+            assert_eq!(held(out.clone()).len(), kept);
+            let read = open(out);
+            assert_eq!(read.header().number_of_evlrs(), 0);
+            let last = extra(read.schema()).last().unwrap();
+            assert_eq!(last.name(), format!("extrabytes_{kept}"));
+            assert_eq!(last.storage().size(), count - kept);
+        }
+    }
+    let told = |kind| lasr_io::Warning {
+        location: Location::Local("out.las".into()),
+        kind,
+    };
+    let told = |kind| told(kind).to_string();
+    assert_eq!(
+        told(lost(60, false)),
+        "out.las: extra-bytes attributes lose their names: 60 of its first source ('d5461', \
+         'd5462', 'd5463', 'd5464', 'd5465', 'd5466', 'd5467', 'd5468', ...). Their values are \
+         kept as bytes without a descriptor, since its points come from several sources, which \
+         may differ in attributes whose descriptors were not read"
+    );
+    assert!(told(lost(0, true)).contains("those of an extended record of its first source"));
 }

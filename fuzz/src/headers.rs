@@ -113,18 +113,31 @@ pub fn descriptors_and_named() -> Vec<Repeated> {
     out
 }
 
+/// The bytes that are read of extended records (`MAX_EVLR_BYTES`).
+const EXTENDED: usize = 1 << 20;
+
 /// An extended record of as many extra-bytes descriptors as are read of those
-/// records (`MAX_EVLR_BYTES`).
-pub fn extended_descriptors() -> Vec<u8> {
-    let payload: Vec<u8> = (0..(1 << 20) / 192).flat_map(descriptor).collect();
+/// records beside `other` bytes.
+pub fn extended_descriptors(other: usize) -> Vec<u8> {
+    let count = (EXTENDED - other) / 192;
+    let payload: Vec<u8> = (0..count).flat_map(descriptor).collect();
     made(b"LASF_Spec", 4, 8, b"", &payload)
 }
 
 /// An extended WKT record of as many bytes as are read of those records
 /// (`MAX_EVLR_BYTES`), too long to be parsed.
 pub fn long_wkt() -> Vec<u8> {
-    let payload = vec![b'A'; 1 << 20];
+    let payload = vec![b'A'; EXTENDED];
     made(b"LASF_Projection", 2112, 8, b"", &payload)
+}
+
+/// The WKT that costs the most of all that are parsed, and as many descriptors
+/// as are read beside it, 4,942: the most that a header takes without the list
+/// of its records.
+pub fn costly_wkt_and_descriptors() -> Vec<Vec<u8>> {
+    let wkt = costly_wkt();
+    let descriptors = extended_descriptors(wkt.len() - 60);
+    vec![wkt, descriptors]
 }
 
 /// An extended WKT record that costs the most of all that are parsed (D75).

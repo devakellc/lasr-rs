@@ -8,7 +8,10 @@
 //! Once a program has freed a large block, glibc keeps those it frees later,
 //! more or less of them by chance, unless the size from which a block goes
 //! back to the system is set when the process starts. So the test starts its
-//! own program again with that size set.
+//! own program again with that size set (`MALLOC_MMAP_THRESHOLD_`), and
+//! without other settings of glibc. `lasr` runs without: it holds more
+//! resident than is measured here, up to twice as much for 64 files, which
+//! IO-33 gives.
 
 #![cfg(all(target_os = "linux", target_env = "gnu", not(miri)))]
 
@@ -20,6 +23,24 @@ mod headers;
 mod test_server;
 
 use lasr_io::{ByteSources, Catalog, Environment, HttpSettings, Location};
+
+/// A file that is deleted also when a check fails.
+struct Scratch(std::path::PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Whether the system gives huge pages to memory that did not ask for them:
+/// blocks are then resident in steps of 2 MiB, and 64 files take more than the
+/// limit though nothing holds more.
+#[cfg(feature = "remote")]
+fn huge_pages() -> bool {
+    std::fs::read_to_string("/sys/kernel/mm/transparent_hugepage/enabled")
+        .is_ok_and(|s| s.contains("[always]"))
+}
 
 /// Set for the process that measures.
 const MEASURES: &str = "LASR_TEST_MEASURES_HEADERS";
@@ -52,6 +73,9 @@ fn hostile_headers_stay_within_their_limits() {
     child.args(["--ignored", "--exact", "--nocapture", "measure_headers"]);
     child.env(MEASURES, "1");
     child.env("MALLOC_MMAP_THRESHOLD_", (128 << 10).to_string());
+    // Settings of glibc in whose place its defaults are measured, such as
+    // `glibc.malloc.hugetlb`, which makes blocks take whole huge pages.
+    child.env_remove("GLIBC_TUNABLES");
     let output = child.output().unwrap();
     let text = String::from_utf8_lossy(&output.stdout);
     println!("{text}");
@@ -69,15 +93,18 @@ fn measure_headers() {
     }
     let file = headers::file(&headers::empty(), &[headers::long_wkt()]);
 
-    let path = std::env::temp_dir().join(format!("lasr-header-{}.las", std::process::id()));
-    std::fs::write(&path, &file).unwrap();
-    let one = [Location::Local(path.clone())];
+    let name = format!("lasr-header-{}.las", std::process::id());
+    let path = Scratch(std::env::temp_dir().join(name));
+    std::fs::write(&path.0, &file).unwrap();
+    let one = [Location::Local(path.0.clone())];
     // 11 or 12 MB are measured, and 16 or 17 with a copy of the records.
     check(&one, HttpSettings::default(), 14);
-    std::fs::remove_file(&path).unwrap();
+    drop(path);
 
     #[cfg(feature = "remote")]
-    {
+    if huge_pages() {
+        println!("64 files are not measured: transparent huge pages are always on");
+    } else {
         let server = test_server::TestServer::start();
         // The query string makes each a file of its own.
         let inputs: Vec<_> = (0..64)

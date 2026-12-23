@@ -34,6 +34,8 @@
 //! lists as deviations.
 
 mod laz;
+#[cfg(test)]
+mod names;
 mod pack;
 mod records;
 
@@ -51,6 +53,7 @@ use lasr_core::schema::{AttributeId, Schema};
 use self::laz::Codec;
 use self::pack::Packing;
 use self::records::{Extra, MAX_VLR, Projection};
+use super::extra_bytes::MAX_DESCRIPTORS;
 use super::format::{PointFormat, RESERVED_NAMES};
 use super::header::{HEADER_SIZE_12, HEADER_SIZE_13, HEADER_SIZE_14};
 use super::laz::MAX_EXTRA_BYTES;
@@ -106,7 +109,9 @@ pub struct LasContent<'a> {
     /// Whether the points all come, as the plan of the run knows, from one
     /// source file: the file then keeps its GUID and its file source ID,
     /// which are 0 otherwise (D16), and what it says of its return numbers
-    /// (D68).
+    /// (D68). Extra-bytes descriptors of `header` that were not read are
+    /// written only then (D166): sources whose schemas are equal may differ
+    /// in them, also the tiles of an EPT dataset, which are many files.
     pub single_source: bool,
     /// Every source whose points the file receives and whose point format
     /// has GPS times, in the order of the catalog, a single source included.
@@ -388,8 +393,19 @@ impl LasPlan {
             Some(codec) => Some(records::laszip(codec.record().map_err(|e| e.to_string())?)),
             None => None,
         };
-        let extra = records::extra(&described, &bare, source, &mut kinds)?;
-        let describes = !described.is_empty() || extra == Extra::Source;
+        let extra = records::extra(
+            MAX_DESCRIPTORS,
+            &described,
+            &bare,
+            source,
+            content.single_source,
+            &mut kinds,
+        )?;
+        // Also of descriptors that were not read alone (D166).
+        let describes = match &extra {
+            Extra::Source => true,
+            Extra::Made(records) => !records.is_empty(),
+        };
         let (vlrs, evlrs) = records::assemble(source, extra, projection, laszip);
         if let Some(r) = evlrs.first().filter(|_| old) {
             return Err(format!(

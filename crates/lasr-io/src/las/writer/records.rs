@@ -18,9 +18,7 @@ use lasr_core::crs::{
 };
 use lasr_core::record::{Payload, Record};
 
-use super::super::extra_bytes::{
-    Described, MAX_DESCRIPTORS, is_bare_from, is_made_of, text, until_nul,
-};
+use super::super::extra_bytes::{Described, LISTED, is_bare_from, is_made_of, text, until_nul};
 use super::super::laz::{LASZIP_RECORD, LASZIP_USER};
 use super::super::records::{EXTRA_BYTES, LASF_SPEC};
 use crate::warning::WarningKind;
@@ -313,7 +311,7 @@ fn is_aliased(attribute: &Attribute) -> bool {
 }
 
 /// The extra-bytes records of a written file.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub(super) enum Extra {
     /// Those of the source, as they are and where they are.
     Source,
@@ -330,20 +328,31 @@ pub(super) enum Extra {
 /// they were, its records are copied; else the descriptors that were not read
 /// follow those made, as their bytes follow. An extended record that was not
 /// read cannot be cut so: it is left out, with a warning.
+///
+/// Nor are they written, with a warning, when the points come from several
+/// sources, `source` being the records of the first: two whose schemas are
+/// equal may differ in what was not read (D174).
+///
+/// `most` descriptors were read: [`MAX_DESCRIPTORS`](super::MAX_DESCRIPTORS),
+/// but in tests.
 pub(super) fn extra(
+    most: usize,
     described: &[&Attribute],
     bare: &[&Attribute],
     source: &[Record],
+    single_source: bool,
     warnings: &mut Vec<WarningKind>,
 ) -> Result<Extra, String> {
     let found = Described::of(source.iter());
-    let read: Vec<_> = found.all().take(MAX_DESCRIPTORS).collect();
-    let mut rest = found.all().skip(MAX_DESCRIPTORS).peekable();
+    let read: Vec<_> = found.all().take(most).collect();
+    let mut rest = found.all().skip(most).peekable();
     let at = read.iter().map(|d| extra_bytes_size(d)).sum();
     let has_rest = (rest.peek().is_some() || found.unread)
         && matches!(bare, [bytes] if is_bare_from(bytes, at));
     let mut others = Vec::new();
-    if has_rest {
+    if has_rest && !single_source {
+        warnings.push(not_written(true, rest, found.unread));
+    } else if has_rest {
         let of_bytes = read.iter().filter(|d| extra_bytes_size(d) > 0);
         if of_bytes.clone().count() == described.len()
             && of_bytes.zip(described).all(|(d, a)| is_made_of(a, d))
@@ -351,7 +360,7 @@ pub(super) fn extra(
             return Ok(Extra::Source);
         }
         if found.unread {
-            warnings.push(WarningKind::ExtraBytesNotWritten);
+            warnings.push(not_written(false, std::iter::empty(), true));
         }
         others.extend(rest);
     }
@@ -368,16 +377,16 @@ pub(super) fn extra(
     {
         return Err(format!(
             "the attribute '{}' would be written under the name of one that its source describes \
-             after the first {MAX_DESCRIPTORS}, the most that are read, and whose bytes are \
+             after the first {most}, the most that are read, and whose bytes are \
              copied: give it another name",
             a.name()
         ));
     }
     let records = descriptors(described, source, warnings)?;
     let count = described.len() + others.len();
-    if described.len() > MAX_DESCRIPTORS {
+    if described.len() > most {
         // Attributes of the points that a reader will not find.
-        let read = &described[..MAX_DESCRIPTORS];
+        let read = &described[..most];
         let at: usize = read.iter().map(|a| a.storage().size()).sum();
         warnings.push(WarningKind::ExtraBytesNotRead {
             count: count as u64,
@@ -395,6 +404,28 @@ pub(super) fn extra(
     others.iter().for_each(|d| all.extend(*d));
     let records = all.chunks(DESCRIPTORS_PER_RECORD * EXTRA_BYTES_DESCRIPTOR);
     Ok(Extra::Made(records.map(extra_record).collect()))
+}
+
+/// The warning that these descriptors are not written, and when `record`, nor
+/// an extended record of them that was not read.
+fn not_written<'a>(
+    merged: bool,
+    descriptors: impl Iterator<Item = &'a [u8; EXTRA_BYTES_DESCRIPTOR]>,
+    record: bool,
+) -> WarningKind {
+    let (mut names, mut count) = (Vec::new(), 0);
+    for d in descriptors {
+        if names.len() < LISTED {
+            names.push(text(&d[4..36]));
+        }
+        count += 1;
+    }
+    WarningKind::ExtraBytesNotWritten {
+        merged,
+        names,
+        count,
+        record,
+    }
 }
 
 /// An extra-bytes record of these descriptors.
@@ -590,7 +621,7 @@ pub(super) fn assemble(
     };
     let (crs_at, mut crs_vlrs) = split(false);
     let (crs_extended_at, mut crs_evlrs) = split(true);
-    let extra_in_place = extra == Extra::Source;
+    let extra_in_place = matches!(extra, Extra::Source);
     let mut extra = match extra {
         Extra::Source => Vec::new(),
         Extra::Made(records) => records,

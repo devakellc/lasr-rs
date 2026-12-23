@@ -15,8 +15,9 @@ use lasr_io::{ByteSources, Catalog, Environment, HttpSettings, Location};
 fn a_hostile_header_holds_what_the_specification_says() {
     let (long, costly) = (headers::long_wkt(), headers::costly_wkt());
     let (long, costly) = (&[long][..], &[costly][..]);
-    let extended = &[headers::extended_descriptors()][..];
+    let extended = &[headers::extended_descriptors(0)][..];
     let (empty, named) = (headers::empty(), headers::empty_named());
+    let both = headers::costly_wkt_and_descriptors();
     let descriptors = headers::descriptors();
     let mixed = headers::descriptors_and_named();
     // The variable-length records, the extended ones, and the most that may be
@@ -40,6 +41,18 @@ fn a_hostile_header_holds_what_the_specification_says() {
             &named,
             extended,
             [15_000, 24_000],
+        ),
+        (
+            "empty, costly WKT and descriptors",
+            &empty,
+            &both,
+            [17_100, 19_800],
+        ),
+        (
+            "named, costly WKT and descriptors",
+            &named,
+            &both,
+            [17_100, 23_300],
         ),
         (
             "small directories",

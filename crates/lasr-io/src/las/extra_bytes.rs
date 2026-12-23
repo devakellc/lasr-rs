@@ -46,8 +46,8 @@
 //! alias both keep their values (D127).
 //!
 //! A generated name is none that a descriptor of the file has, whether it
-//! stands before or after and is read or not, so that it never takes the name of an attribute
-//! that has one.
+//! stands before or after and is read or not, so that it never takes the name
+//! of an attribute that has one.
 
 use std::collections::HashSet;
 use std::num::NonZeroU16;
@@ -78,7 +78,7 @@ pub const MAX_ZERO_ATTRIBUTES: usize = 16;
 pub const MAX_DESCRIPTORS: usize = MAX_EVLR_BYTES as usize / DESCRIPTOR_SIZE;
 
 /// The names of dropped attributes a warning lists.
-const LISTED: usize = 8;
+pub(crate) const LISTED: usize = 8;
 
 /// An extra-bytes attribute and where its values are.
 #[derive(Clone, Debug, PartialEq)]
@@ -205,6 +205,19 @@ pub(crate) fn layout(
     taken: &dyn Fn(&str) -> bool,
     warnings: &mut Collector,
 ) -> Vec<ExtraAttribute> {
+    layout_up_to(MAX_DESCRIPTORS, records, start, held, taken, warnings)
+}
+
+/// [`layout`] of the first `most` descriptors, which is another number only
+/// in tests.
+pub(crate) fn layout_up_to(
+    most: usize,
+    records: &[&[u8]],
+    start: usize,
+    held: usize,
+    taken: &dyn Fn(&str) -> bool,
+    warnings: &mut Collector,
+) -> Vec<ExtraAttribute> {
     let mut out: Vec<ExtraAttribute> = Vec::new();
     let mut names: HashSet<String> = HashSet::new();
     let is_taken = |name: &str, names: &HashSet<String>| {
@@ -241,7 +254,7 @@ pub(crate) fn layout(
         }
         for d in record.as_chunks::<DESCRIPTOR_SIZE>().0 {
             count += 1;
-            if count > MAX_DESCRIPTORS {
+            if count > most {
                 continue;
             }
             let (data_type, options) = (d[2], d[3]);
@@ -351,7 +364,7 @@ pub(crate) fn layout(
             dropped_count,
         });
     }
-    let unread = count > MAX_DESCRIPTORS;
+    let unread = count > most;
     let mut carried_as = None;
     if covered < held {
         let name = fallback(covered, &names, &is_used);
@@ -435,7 +448,7 @@ fn fallback(
 /// The typed attribute of a descriptor of type 1 to 10, or the scale and
 /// offset it gives when they make no scaling: a scale of 0 or not finite,
 /// an offset not finite.
-fn typed_attribute(
+pub(crate) fn typed_attribute(
     d: &[u8],
     data_type: u8,
     options: u8,
