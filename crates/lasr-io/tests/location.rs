@@ -464,7 +464,8 @@ fn s3_locations_name_a_bucket_and_take_no_query() {
 /// message of its error holds `SECRET`, which the parts put only where it is
 /// user information, a query string or a fragment. A text without `://` may
 /// be a local path, and the key of an S3 location may hold `:` and `@`:
-/// both are printed as given.
+/// both are printed as given. So is the path of a valid URL, which may hold
+/// `%40`: what follows a host and a port that is a number is a name (D107).
 #[test]
 fn no_combination_prints_a_secret() {
     let prefixes = [
@@ -476,6 +477,13 @@ fn no_combination_prints_a_secret() {
         "/vsicurl/",
         "/vsis3/",
         "/vsizip/",
+        "\u{feff}/vsicurl/",
+        "\"/vsicurl/",
+        "/vsicurl/\"",
+        "'",
+        "x: ",
+        "url=",
+        "data/",
     ];
     let schemes = [
         "https://", "http://", "HTTPS://", "s3://", "https:/", "https//", "https:", "gs://", "",
@@ -490,6 +498,9 @@ fn no_combination_prints_a_secret() {
         "user:12#SECRET@",
         "us er:SECRET@",
         "SECRET@",
+        "SECRET%40",
+        "user:SECRET%40",
+        "user:pw/SECRET%40",
     ];
     let hosts = [
         "h.example",
@@ -529,7 +540,9 @@ fn no_combination_prints_a_secret() {
                                 Ok(location) => format!("{location} {location:?}"),
                                 Err(error) => format!("{error} {error:?}"),
                             };
-                            assert!(!shown.contains("SECRET"), "{text:?} printed {shown:?}");
+                            // A host is printed in lower case.
+                            let hidden = !shown.to_uppercase().contains("SECRET");
+                            assert!(hidden, "{text:?} printed {shown:?}");
                             tried += 1;
                         }
                     }
@@ -537,5 +550,5 @@ fn no_combination_prints_a_secret() {
             }
         }
     }
-    assert_eq!(tried, 8 * 9 * 9 * 6 * 5 * 6);
+    assert_eq!(tried, 15 * 9 * 12 * 6 * 5 * 6);
 }

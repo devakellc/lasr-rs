@@ -297,6 +297,12 @@ impl Url {
         if host.is_empty() {
             return Err(invalid("the URL has no host"));
         }
+        // Printed as a host, it could be a password (IO-4).
+        if host.contains("%40") {
+            return Err(invalid(
+                "a host holds no %40: the @ after user information is written as it is",
+            ));
+        }
         Ok(Self {
             https,
             userinfo,
@@ -436,21 +442,18 @@ impl fmt::Debug for Url {
 /// the scheme can be told apart, and nothing after it is printed. A scheme
 /// is printed only when it has the characters of one. After a scheme, what
 /// stands for the port and is not a number is not printed either: it may be a
-/// password whose `@` is missing. Nothing is printed after the scheme when an
-/// `@` is there as `%40` alone.
+/// password whose `@` is missing. Nothing is printed after the scheme, or after
+/// a `/vsicurl/` without one, when an `@` is there as `%40` alone. Quotes, a
+/// byte-order mark or other text before the start of the URL change none of
+/// this.
 ///
 /// A local path that cannot be opened is printed so too: it may be a URL
-/// without its scheme.
+/// without its scheme. A `%40` hides nothing there: files have such names
+/// (D107).
 pub(crate) fn redact(text: &str) -> String {
-    // The scheme is printed only when it has the characters of one, after
-    // a `/vsicurl/` if there is one: the first `://` may be in a query.
-    let prefix = if text.starts_with("/vsicurl/") { 9 } else { 0 };
-    let (head, rest) = match text[prefix..].find("://") {
-        Some(at) if is_scheme(&text[prefix..prefix + at]) => text.split_at(prefix + at + 3),
-        _ => ("", text),
-    };
+    let (head, rest) = text.split_at(url_start(text));
     // An @ written %40 may end a password too, and is no proof of it.
-    if !head.is_empty() && !rest.contains('@') && holds_at(rest) {
+    if (!head.is_empty() || text.contains("://")) && !rest.contains('@') && holds_at(rest) {
         return format!("{head}...");
     }
     let user_end = rest.rfind('@');
@@ -476,6 +479,34 @@ pub(crate) fn redact(text: &str) -> String {
         }
     }
     format!("{head}{rest}")
+}
+
+/// Where what follows the scheme of a URL starts in a text that is no location,
+/// or what follows a `/vsicurl/` that no scheme follows; 0 when neither is
+/// found. What stands before may be printed.
+fn url_start(text: &str) -> usize {
+    // Only quotes and the like stand before it: a directory may have its name.
+    let prefix = match text.find("/vsicurl/") {
+        Some(at) if !text[..at].contains(char::is_alphanumeric) => at + 9,
+        _ => 0,
+    };
+    let Some(at) = text[prefix..].find("://") else {
+        return prefix;
+    };
+    // The first `://` may be in a query string, or follow a password.
+    let before = &text[prefix..prefix + at];
+    if before.contains(['?', '#', '@', ':']) || before.contains("%40") {
+        return prefix;
+    }
+    // The scheme is printed only when it has the characters of one.
+    let is_of_a_scheme = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.');
+    let scheme = before.trim_start_matches(|c| !is_of_a_scheme(c));
+    let scheme = scheme.rsplit(|c| !is_of_a_scheme(c)).next();
+    if scheme.is_some_and(is_scheme) {
+        prefix + at + 3
+    } else {
+        prefix
+    }
 }
 
 /// The error of a location whose scheme is known but whose `://` is
@@ -718,6 +749,20 @@ mod tests {
             ("https://h/p@q?x=1", "https://q"),
             ("/vsicurl/ftp://u:secret@h/x", "/vsicurl/ftp://h/x"),
             ("plain/path?x", "plain/path"),
+            ("\"https://secret%40h/x", "\"https://..."),
+            ("\"https://u:secret/x\"", "\"https://u:.../x\""),
+            (
+                "\u{feff}/vsicurl/https://secret%40h/x",
+                "\u{feff}/vsicurl/https://...",
+            ),
+            ("/vsicurl/secret%40h/x", "/vsicurl/..."),
+            ("\"/vsicurl/u:secret/x", "\"/vsicurl/u:.../x"),
+            ("1a://secret%40h/x", "..."),
+            ("u%40h?x=https://o/x", "..."),
+            ("data/https://h/x?secret", "data/https://h/x"),
+            // Names of files.
+            ("data/a%40b.las", "data/a%40b.las"),
+            ("data/vsicurl/a%40b.las", "data/vsicurl/a%40b.las"),
         ];
         for (text, expected) in cases {
             assert_eq!(redact(text), expected, "{text}");
