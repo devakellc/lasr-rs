@@ -1014,12 +1014,16 @@ series; `p04-rates` of such a log has lasR rows only.
 
 ## P1-11: the readers, for QR-1 and QR-2
 
-**Not measured yet.** The harness was tried on this section's machine, which
-other work kept busy for most of the time: on a small file, and for one round of
-the tile at 1 and 4 threads, to see that every part works. No figure of those
-trials is a result, and none is given but where it explains the method. The
-measurement of record is made with the commands below on the quiet machine, and
-its tables go under Results.
+Measured on 2026-12-23 in one complete run of `tools/bench/readers.sh` from
+commit `70f6a8d`, 18:17 to 19:54 UTC; the comparison with the decoder of phase 0
+followed from commit `ed7fbfc`, 19:56 to 20:11. The logs are committed as
+[p1-11-readers.log](../tools/bench/results/p1-11-readers.log) and
+[p1-11-readers-decoder.log](../tools/bench/results/p1-11-readers-decoder.log);
+every table under Results is printed from them by `tools/bench/readers.py`, by
+the name given there. **QR-1 and QR-2 are met at every number of threads that
+decides.** What the text calls the trial came before, on this section's machine,
+which other work kept busy for most of the time: it showed that every part works,
+and gives no result.
 
 P0-7 and P1-0 measured the decoder: `laz` driven by a program of phase 0 that
 unpacks into columns of its own. This section measures `lasr_io::las`, the
@@ -1090,12 +1094,17 @@ side alone is not spread over the round:
 whatever the ratio is, when one of the two processes compared had more than
 0.5 % of steal, or more than 0.25 CPUs busy with others and 0.01 more for each
 thread, or as much below 0, which says that the count is wrong, or when its line
-`WATCH` is missing. For QR-2, whose rounds share one process, that leaves out
-the whole series. It gives how many rounds count, and no verdict when fewer than
-five of the seven do: that number of threads is then measured again. The limits
-were set before the measurement. A burst shorter than a process, which takes
-from some seconds to a minute, is averaged over it, and can pass; the range of
-the rounds shows it.
+`WATCH` is missing. At one thread it does so too when a run waited for its CPU
+for more than 0.5 % of its wall time and 0.01 s, the step in which CPU time is
+given. `WATCH` can miss that, since it covers the untimed parts of a process as
+well: undisturbed, wall and CPU time are equal, and in the trial they differed
+by 0.04 % at most while nothing else ran. Table `quiet` gives the highest ratio
+of the two; of a series, that of the medians. For QR-2, whose rounds share one
+process, all this leaves out the whole series. The table gives how many rounds
+count, and no verdict when fewer than five of the seven do: that number of
+threads is then measured again. The limits were set before the measurement. A
+burst shorter than a process, which takes from some seconds to a minute, is
+averaged over it, and can pass; the range of the rounds shows it.
 
 ### lasR and its container
 
@@ -1124,7 +1133,11 @@ What the container costs:
   half a second between two runs, and about 0.1 s of CPU of Docker's daemons;
 - a system call passes the container's filter: 0.43 against 0.40 microseconds.
   The filter turns no mitigation on (`Speculation_Store_Bypass` in
-  `/proc/self/status` is the same inside and outside).
+  `/proc/self/status` is the same inside and outside);
+- the container and the session of the user are in control groups of equal
+  weight, so that other work of the same user takes CPU time from the readers
+  and hardly any from lasR: that works against lasr-rs, never for it, and is one
+  more reason for a quiet machine.
 
 LAStools' `laszip -dry`, one program file run on the host and in the container
 in turn on 4 million points of the tile, took 1.83 and 1.82 s of CPU, and the
@@ -1152,7 +1165,9 @@ batch, a batch being one chunk of a LAZ file:
   (QR-2).
 
 Starting the threads and allocating the columns are timed; freeing them is
-not, and is reported apart. After every run, timed or not, the count and a sum
+not, and is reported apart. lasR frees its points before `exec()` returns
+(`Engine::clean`), within its time, as it did for the baselines: Results says
+what that changes. After every run, timed or not, the count and a sum
 of each column kept, which depends on the order of the points, must be those
 of the reference, the file that LAStools' `las2las` decompressed, whose records
 the harness takes apart itself, not with the reader it measures. Of a stream
@@ -1236,8 +1251,7 @@ record does not start: either something is still running, or the count is wrong
 at many threads and its limits are to be looked at first. The ratios of this
 round are not looked at.
 
-**2. The run of record**, about 100 minutes, reckoned from the trial, 49 of them
-at one thread and 16 at 4: keep the machine free for two hours.
+**2. The run of record**, 97 minutes on this machine: keep it free for two hours.
 
 ```sh
 sg docker -c "nohup tools/bench/readers.sh $F /opt/lasr/rlib /usr/local/bin 7 \
@@ -1260,18 +1274,28 @@ PARTS="setup selftest checks series paired" THREADS="16" sg docker -c \
     > $D/p1-11-readers-16.log 2>&1" &
 ```
 
-**4. At the very end**, when no number of threads is left to measure again, all
-the logs of 2 and 3 go into the repository, and the files away:
+**4. The readers beside the decoder of phase 0**, in 14 minutes, which tells what
+the reader costs above it:
+
+```sh
+PARTS="setup selftest decoder" THREADS="1 4 8 16" sg docker -c \
+    "tools/bench/readers.sh $F /opt/lasr/rlib /usr/local/bin 5 \
+    > $D/p1-11-readers-decoder.log 2>&1"
+python3 tools/bench/readers.py $D/p1-11-readers-decoder.log decoder quiet
+```
+
+**5. At the very end**, when no number of threads is left to measure again, all
+the logs go into the repository, and the files away:
 
 ```sh
 mkdir -p tools/bench/results && cp $D/p1-11-readers*.log tools/bench/results/
+cp $D/first.log tools/bench/results/p1-11-first.log
 rm -r $D
 ```
 
 The logs are written outside the repository, so that they do not count as a
-change in what they say of the tree. `PARTS=decoder`, while the reference is
-still in place, pairs the readers with the decoder of phase 0, which tells what
-the reader costs above it.
+change in what they say of the tree. A log that is committed between two runs
+keeps the tree clean, too.
 
 With lasR and LAStools built on the machine, as on that of phase 0,
 `LASR_IMAGE` is left out and the two directories are those of P1-0:
@@ -1279,14 +1303,149 @@ With lasR and LAStools built on the machine, as on that of phase 0,
 
 ### Results
 
-| | |
-|---|---|
-| Date, commit, log | not measured yet |
-| Rounds that do not count, and why (table `quiet`) | not measured yet |
-| QR-1 (table `qr1`) | not measured yet |
-| QR-2 (table `qr2`) | not measured yet |
-| Rates (table `rates`) | not measured yet |
-| Sizes of batch, for EN-40 (table `batches`) | not measured yet |
+**Nothing disturbed the run** (table `quiet`): of the 161 processes and series
+watched, and the 40 of the second log, none was above a limit. The CPU that lost
+most lost 0.18 % to the hypervisor, others kept between -0.03 and 0.06 CPUs busy,
+and at one thread the wall time of a round was at most 0.08 % above its CPU time.
+So every round counts, 7 of 7 and 5 of 5, and nothing was measured again. The
+CPUs were read at 3.0 to 3.6 GHz, at 3.4 for the most part. The lowest reading of
+lasR's CPU at one thread is 1.2 GHz, in its series and in round 2, whose times
+are the medians of the seven rounds: it did not touch the result. A CPU that is
+idle is read at its nominal 3.0 GHz. That is why many processes of the readers
+have a median of 3.0 in the log at 8 threads and more: one thread reads the
+reference there first, untimed.
+
+The round before the run (Commands, 1) had shown the count of other work to hold
+at 18 and 36 threads: from -0.01 to 0.03 CPUs, no process disturbed
+([p1-11-first.log](../tools/bench/results/p1-11-first.log)).
+
+**The points are the same.** Every run of the readers passed its checks against
+the reference that `las2las` wrote. `summarise()` and a `callback()` of lasR gave
+the 45,243,335 points, the points of each class and the sums of the coordinates
+of P0-4 (Correctness there).
+
+**QR-1 is met**: the readers load the tile 1.27, 1.30, 1.44 and 1.82 times as
+fast as lasR at 1, 4, 8 and 16 threads (table `qr1`; the target is 1).
+
+| Pair | Threads | Median | Range | Target met |
+|---|---|---|---|---|
+| load / lasR `nothing(read = TRUE)` | 1 | 1.267 | 1.260 to 1.285 | yes |
+| load / lasR `nothing(read = TRUE)` | 4 | 1.301 | 1.297 to 1.305 | yes |
+| load / lasR `nothing(read = TRUE)` | 8 | 1.444 | 1.442 to 1.450 | yes |
+| load / lasR `nothing(read = TRUE)` | 16 | 1.815 | 1.794 to 1.827 | yes |
+| load / lasR `nothing(read = TRUE)` | 18 | 1.946 | 1.926 to 1.960 | not judged |
+| load / lasR `nothing(read = TRUE)` | 36 | 2.698 | 2.664 to 2.951 | not judged |
+| load from memory, as the baseline / lasR `nothing(read = TRUE)` | 1 | 1.267 | 1.264 to 1.285 |  |
+| load from memory, as the baseline / lasR `nothing(read = TRUE)` | 4 | 1.302 | 1.299 to 1.306 |  |
+| load from memory, as the baseline / lasR `nothing(read = TRUE)` | 8 | 1.445 | 1.444 to 1.454 |  |
+| load from memory, as the baseline / lasR `nothing(read = TRUE)` | 16 | 1.817 | 1.801 to 1.829 |  |
+| load from memory, as the baseline / lasR `nothing(read = TRUE)` | 18 | 1.949 | 1.925 to 1.962 |  |
+| load from memory, as the baseline / lasR `nothing(read = TRUE)` | 36 | 2.707 | 2.684 to 2.945 |  |
+| stream / lasR `nothing(stream = TRUE)` | 1 | 1.292 | 1.280 to 1.306 |  |
+| stream / lasR `nothing(stream = TRUE)` | 4 | 1.249 | 1.244 to 1.258 |  |
+| stream / lasR `nothing(stream = TRUE)` | 8 | 1.257 | 1.254 to 1.259 |  |
+| stream / lasR `nothing(stream = TRUE)` | 16 | 1.295 | 1.290 to 1.300 |  |
+| stream / lasR `nothing(stream = TRUE)` | 18 | 1.324 | 1.302 to 1.336 |  |
+| stream / lasR `nothing(stream = TRUE)` | 36 | 1.990 | 1.899 to 2.395 |  |
+| load / lasR `nothing(read = TRUE)` with a CPU more than workers | 4 | 1.228 | 1.219 to 1.235 |  |
+| load / lasR `nothing(read = TRUE)` with a CPU more than workers | 8 | 1.357 | 1.356 to 1.362 |  |
+| load / lasR `nothing(read = TRUE)` with a CPU more than workers | 16 | 1.699 | 1.681 to 1.751 |  |
+
+With a CPU more than lasR has workers, which gives its main thread a core of its
+own, lasR is still slower: the ratios are 1.23, 1.36 and 1.70 at 4, 8 and 16
+threads.
+
+These ratios favour the readers a little: lasR's time holds the freeing of its
+points, and theirs does not (What is timed). With `free_s` added to the time of
+the readers, the medians are 1.27, 1.29, 1.42 and 1.72 at 1, 4, 8 and 16 threads,
+and QR-1 is met as well.
+
+At 16 threads most of the lead is not in decoding. lasR's main thread alone copies
+the points into one cloud: it used 2.65 s of CPU in a `read` of 2.82 s. The
+readers keep the columns of each batch and never join them. Where neither side
+keeps the points, `stream`, the ratio is 1.25 to 1.30 at every number of threads
+that decides.
+
+**QR-2 is met**: a load of X, Y, Z and the classification is 1.67 to 1.71 times
+as fast as one of every attribute (table `qr2`; the target is 1.5).
+
+| Pair | Threads | Median | Range | Target met |
+|---|---|---|---|---|
+| load: X, Y, Z and classification / all | 1 | 1.706 | 1.688 to 1.714 | yes |
+| load: X, Y, Z and classification / all | 4 | 1.714 | 1.705 to 1.718 | yes |
+| load: X, Y, Z and classification / all | 8 | 1.697 | 1.691 to 1.708 | yes |
+| load: X, Y, Z and classification / all | 16 | 1.672 | 1.670 to 1.677 | yes |
+| load: X, Y, Z and classification / all | 18 | 1.675 | 1.672 to 1.679 | not judged |
+| load: X, Y, Z and classification / all | 36 | 1.671 | 1.658 to 1.685 | not judged |
+| load from memory, as the baseline: X, Y, Z and classification / all | 1 | 1.705 | 1.689 to 1.720 |  |
+| load from memory, as the baseline: X, Y, Z and classification / all | 4 | 1.712 | 1.702 to 1.715 |  |
+| load from memory, as the baseline: X, Y, Z and classification / all | 8 | 1.697 | 1.690 to 1.705 |  |
+| load from memory, as the baseline: X, Y, Z and classification / all | 16 | 1.675 | 1.670 to 1.679 |  |
+| load from memory, as the baseline: X, Y, Z and classification / all | 18 | 1.676 | 1.672 to 1.681 |  |
+| load from memory, as the baseline: X, Y, Z and classification / all | 36 | 1.681 | 1.657 to 1.686 |  |
+
+The rates (table `rates`), in million points per second, median (best). `zc` is
+X, Y, Z and the classification:
+
+| Series | 1 | 4 | 8 | 16 | 18 | 36 |
+|---|---|---|---|---|---|---|
+| readers-load-all | 1.86 (1.88) | 7.39 (7.43) | 14.77 (14.80) | 29.33 (29.36) | 32.78 (32.82) | 43.82 (43.90) |
+| readers-load-zc | 3.18 (3.19) | 12.67 (12.69) | 25.06 (25.20) | 49.06 (49.15) | 54.93 (55.01) | 73.21 (73.87) |
+| readers-memory-all | 1.87 (1.88) | 7.41 (7.44) | 14.80 (14.84) | 29.37 (29.40) | 32.86 (32.90) | 43.88 (43.90) |
+| readers-memory-zc | 3.19 (3.19) | 12.68 (12.71) | 25.10 (25.19) | 49.18 (49.35) | 55.07 (55.18) | 73.49 (73.87) |
+| readers-stream-all | 1.95 (1.96) | 7.79 (7.80) | 15.48 (15.53) | 30.52 (30.57) | 34.17 (34.20) | 44.69 (45.05) |
+| lasr-read | 1.43 (1.46) | 5.62 (5.63) | 10.18 (10.21) | 16.14 (16.55) | 16.85 (16.98) | 15.90 (16.29) |
+| lasr-stream | 1.51 (1.52) | 6.25 (6.25) | 12.29 (12.31) | 23.54 (23.63) | 25.76 (26.11) | 21.96 (22.62) |
+| lasr-summarise | 1.16 (1.17) | 4.94 (5.00) | 5.62 (5.73) | 5.69 (5.79) | 5.67 (5.76) | 4.76 (4.89) |
+
+From 16 threads on lasR's `read` stays at 16 to 17 million here, and the readers
+gain a third from the second threads of the cores.
+
+**At 1 to 8 threads the lead is smaller than that of the baselines**, which were
+1.45, 1.44, 1.61 and 1.69 for the decoder of phase 0 on the i9-14900K. To tell
+the machine from the reader, the second log pairs the reader with that decoder on
+this machine, both loading from memory, in 5 rounds (table `decoder`):
+
+| Pair | Threads | Median | Range |
+|---|---|---|---|
+| readers / decoder, all | 1 | 0.928 | 0.925 to 0.929 |
+| readers / decoder, all | 4 | 0.939 | 0.936 to 0.941 |
+| readers / decoder, all | 8 | 0.942 | 0.941 to 0.946 |
+| readers / decoder, all | 16 | 0.951 | 0.948 to 0.955 |
+| readers / decoder, zc | 1 | 0.983 | 0.981 to 0.986 |
+| readers / decoder, zc | 4 | 0.990 | 0.976 to 0.997 |
+| readers / decoder, zc | 8 | 0.978 | 0.976 to 0.984 |
+| readers / decoder, zc | 16 | 0.980 | 0.976 to 0.983 |
+
+So the reader takes 5 to 8 % longer than the decoder of phase 0 with every
+attribute, and 1 to 2 % longer with four columns. The two are not quite alike:
+the reader makes columns for each batch and starts its threads for each run (What
+is timed). Dividing one table by the other, which no round paired, the decoder of
+phase 0 would be 1.37, 1.39, 1.53 and 1.91 times as fast as lasR here. At 1 to 8
+threads about half of what the lead lost is then the reader's. The rest is of
+what else differs between the two measurements, the machine above all, and also
+the C library of the readers, the container of lasR, and baselines above one
+thread that no round paired and that are known to 3 %, so that the half is no
+sharp figure. At 16 threads the i9-14900K had 14 CPUs on 7
+cores.
+
+**Uncompressed, small batches are faster** (table `batches`), in million points
+per second:
+
+| Batch | readers-stream-all, 1 threads | readers-stream-zc, 1 threads | readers-stream-all, 16 threads | readers-stream-zc, 16 threads |
+|---|---|---|---|---|
+| 4096 | 41.30 | 91.07 | 637.23 | 1342.53 |
+| 16384 | 41.51 | 90.65 | 643.58 | 1362.75 |
+| 65536 | 36.82 | 80.09 | 356.53 | 681.38 |
+| 262144 | 36.36 | 77.90 | 188.36 | 383.74 |
+| 1048576 | 23.51 | 47.67 | 166.76 | 335.38 |
+
+Batches of 4,096 and of 16,384 points are alike. At one thread batches of a
+million take 1.8 to 1.9 times as long. At 16 threads batches of 65,536 already
+take 1.8 to 2.0 times as long, and batches of a million 3.8 to 4.1 times. That
+points to the caches, which was not measured. The streams of this table only fill
+columns. What the stages do with a batch adds to it, so that the engine chooses
+its size with its own measurement (plan, notes of phase 1).
 
 ## P0-6: the remote stack
 
