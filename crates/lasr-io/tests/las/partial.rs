@@ -18,14 +18,14 @@ use lasr_io::{ByteSource, Error, LocalFile, Location, MemorySource};
 use super::{bytes, golden, open, read_all};
 
 /// The values of the points `range` of a column.
-fn slice(column: &Column, range: Range<usize>) -> Vec<u8> {
+pub(super) fn slice(column: &Column, range: Range<usize>) -> Vec<u8> {
     let width = column.storage().size();
     column.as_bytes()[range.start * width..range.end * width].to_vec()
 }
 
 /// Whether `part` holds the points `range` of `whole`, attribute by
 /// attribute and flag by flag, for the attributes and flags of `part`.
-fn same_points(part: &PointCloud, whole: &PointCloud, range: Range<usize>) {
+pub(super) fn same_points(part: &PointCloud, whole: &PointCloud, range: Range<usize>) {
     assert_eq!(part.len(), range.len());
     for (i, attribute) in part.schema().attributes().iter().enumerate() {
         let AttributeId::Column(j) = whole.schema().find(attribute.name()).unwrap() else {
@@ -164,14 +164,14 @@ fn many_threads_read_ranges_of_one_file_at_once() {
 
 /// A source that counts its reads and records their ranges.
 #[derive(Debug)]
-struct Counting {
+pub(super) struct Counting {
     inner: MemorySource,
     reads: AtomicUsize,
     ranges: Mutex<Vec<Range<u64>>>,
 }
 
 impl Counting {
-    fn new(name: &str, data: Vec<u8>) -> Arc<Self> {
+    pub(super) fn new(name: &str, data: Vec<u8>) -> Arc<Self> {
         Arc::new(Self {
             inner: MemorySource::new(Location::Local(name.into()), data),
             reads: AtomicUsize::new(0),
@@ -179,7 +179,7 @@ impl Counting {
         })
     }
 
-    fn reads(&self) -> usize {
+    pub(super) fn reads(&self) -> usize {
         self.reads.load(Ordering::SeqCst)
     }
 }
@@ -196,9 +196,9 @@ impl ByteSource for Counting {
         self.ranges.lock().unwrap().push(range.clone());
         self.inner.read(range)
     }
-    fn read_all(&self) -> Result<Vec<u8>, Error> {
+    fn read_all(&self, most: u64) -> Result<Vec<u8>, Error> {
         self.reads.fetch_add(1, Ordering::SeqCst);
-        self.inner.read_all()
+        self.inner.read_all(most)
     }
 }
 

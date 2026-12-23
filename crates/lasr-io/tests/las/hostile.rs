@@ -15,7 +15,7 @@ use lasr_io::las::Selection;
 use lasr_io::{Error, WarningKind};
 
 use super::budget::unmetered;
-use super::{bytes, fuzz_las, open_bytes};
+use super::{bytes, fuzz_las, fuzz_laz, open_bytes};
 
 /// Everything a caller does with a file. Returns the error of `open`, if
 /// any. A read of the points a header counts allocates no more than the
@@ -307,8 +307,11 @@ fn deterministic_mutations() {
     assert!(opened > total / 4 && opened < total, "{opened} of {total}");
 }
 
-/// The fixtures that IO-22 and IO-24 refuse, under `tests/data`.
-const REFUSED: [&str; 4] = [
+/// The fixtures that IO-22 and IO-24 refuse, under `tests/data`, and the
+/// two seeds that IO-29 refuses.
+const REFUSED: [&str; 6] = [
+    "laz_extra_60000.laz",
+    "laz_items_65535.laz",
     "synthetic/defects/count_larger_than_file.las",
     "synthetic/defects/truncated_last_record.las",
     "synthetic/las15/pdrf6.las",
@@ -317,8 +320,10 @@ const REFUSED: [&str; 4] = [
 
 /// Every LAS and LAZ file of `tests/data` and `fuzz/seeds`, as it is, through
 /// the bodies of the fuzz targets, whose seeds most are: each opens but those
-/// that IO-22 and IO-24 refuse, and the points of each uncompressed one that
-/// opens read.
+/// that IO-22, IO-24 and IO-29 refuse, and the points of each that opens
+/// read, by the body of its kind of file. The three COPC files among the
+/// seeds have no chunk table, which the reader of their hierarchy does not
+/// need: `tests/copc` reads them.
 #[test]
 fn fixtures_through_the_fuzz_targets() {
     let root = super::golden::path("tests/data");
@@ -335,6 +340,9 @@ fn fixtures_through_the_fuzz_targets() {
             }
         }
     }
+    let all = files.len();
+    files.retain(|p| !(p.starts_with(&made) && p.to_string_lossy().contains("copc_")));
+    assert_eq!(files.len(), all - 3);
     files.sort();
     let mut refused = Vec::new();
     for path in &files {
@@ -346,12 +354,19 @@ fn fixtures_through_the_fuzz_targets() {
             .replace('\\', "/");
         let data = std::fs::read(path).unwrap();
         let opened = fuzz_las::open(&data, unmetered);
-        let read = fuzz_las::read(&data, unmetered);
+        let read = [
+            fuzz_las::read(&data, unmetered),
+            fuzz_laz::read(&data, unmetered),
+        ];
         if !opened {
             refused.push(name.clone());
         }
         let uncompressed = name.ends_with(".las");
-        assert_eq!(read, opened && uncompressed, "{name}");
+        assert_eq!(
+            read,
+            [opened && uncompressed, opened && !uncompressed],
+            "{name}"
+        );
     }
     assert!(files.len() >= 90, "{} files", files.len());
     assert_eq!(refused, REFUSED);

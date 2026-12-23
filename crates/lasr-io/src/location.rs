@@ -11,7 +11,7 @@
 //! network access still recognises a remote location and refuses to open it.
 
 use std::fmt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use crate::error::Error;
 
@@ -104,7 +104,10 @@ impl Location {
     ///
     /// A full URL, `s3://` location or `/vsi…/` location is itself. Any
     /// other reference is resolved against this location as RFC 3986 section
-    /// 5.2 resolves it, dot segments removed: from the root of the host, the
+    /// 5.2 resolves it, dot segments removed, but for the `..` of a local
+    /// path, which the file system resolves: the parent of a directory that
+    /// is a link is not the directory that holds the link. It is resolved
+    /// from the root of the host, the
     /// bucket or the file system when it starts with `/` (on a local path,
     /// any absolute path is itself), else from the directory of this
     /// location. A URL keeps its query string when the reference, being
@@ -150,18 +153,12 @@ impl Location {
                 let mut resolved = path.parent().map(Path::to_path_buf).unwrap_or_default();
                 let separators: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
                 for part in reference.split(separators) {
-                    match part {
-                        "" | "." => {}
-                        ".." => match resolved.components().next_back() {
-                            Some(Component::Normal(_)) => {
-                                resolved.pop();
-                            }
-                            Some(Component::RootDir | Component::Prefix(_)) => {}
-                            _ => resolved.push(".."),
-                        },
-                        name => resolved.push(name),
+                    if !matches!(part, "" | ".") {
+                        resolved.push(part);
                     }
                 }
+                // A catalog keeps one per source: no spare capacity.
+                resolved.shrink_to_fit();
                 Ok(Self::Local(resolved))
             }
         }
@@ -407,7 +404,12 @@ impl fmt::Debug for Url {
 /// and may hold `/`, `?` and `#`; a query string starts at the first `?` or
 /// `#`, and may hold `@`. When an `@` follows a `?` or a `#`, nothing after
 /// the scheme can be told apart, and nothing after it is printed. A scheme
-/// is printed only when it has the characters of one.
+/// is printed only when it has the characters of one. After a scheme, what
+/// stands for the port and is not a number is not printed either: it may be a
+/// password whose `@` is missing.
+///
+/// A local path that cannot be opened is printed so too: it may be a URL
+/// without its scheme.
 pub(crate) fn redact(text: &str) -> String {
     // The scheme is printed only when it has the characters of one, after
     // a `/vsicurl/` if there is one: the first `://` may be in a query.
@@ -426,6 +428,18 @@ pub(crate) fn redact(text: &str) -> String {
         (None, _) => rest,
     };
     let rest = rest.split(['?', '#']).next().unwrap_or_default();
+    if !head.is_empty() {
+        let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+        // An IPv6 address has colons of its own, in brackets.
+        let host = authority.find(']').map_or(0, |at| at + 1);
+        if let Some(at) = authority[host..].find(':')
+            && !authority[host + at + 1..]
+                .bytes()
+                .all(|b| b.is_ascii_digit())
+        {
+            return format!("{head}{}:...{path}", &authority[..host + at]);
+        }
+    }
     format!("{head}{rest}")
 }
 
@@ -585,7 +599,8 @@ fn s3(rest: &str, text: &str) -> Result<Location, Error> {
 /// Whether `name` follows S3's rules for the name of a bucket: 3 to 63
 /// lower-case letters, digits, dots and hyphens, beginning and ending with a
 /// letter or a digit.
-fn is_bucket(name: &str) -> bool {
+#[cfg_attr(not(feature = "remote"), allow(dead_code))]
+pub(crate) fn is_bucket(name: &str) -> bool {
     let edge = |c: Option<char>| c.is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
     (3..=63).contains(&name.len())
         && name

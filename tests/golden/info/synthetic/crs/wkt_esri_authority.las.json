@@ -1,0 +1,68 @@
+{
+  "catalog": {
+    "bounds": [
+      499991.08,
+      4399990.91,
+      -41.25,
+      500009.39,
+      4400009.64,
+      196.32
+    ],
+    "crs": {
+      "horizontal_epsg": null,
+      "linear_unit": {
+        "factor": 1.0,
+        "name": "metre"
+      },
+      "vertical_epsg": null,
+      "wkt": "PROJCS[\"WGS_1984_Web_Mercator_Auxiliary_Sphere (deprecated)\",GEOGCS[\"WGS 84\",DATUM[\"WGS_1984\",SPHEROID[\"WGS 84\",6378137,298.257223563,AUTHORITY[\"EPSG\",\"7030\"]],AUTHORITY[\"EPSG\",\"6326\"]],PRIMEM[\"Greenwich\",0],UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Mercator_1SP\"],PARAMETER[\"central_meridian\",0],PARAMETER[\"scale_factor\",1],PARAMETER[\"false_easting\",0],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],EXTENSION[\"PROJ4\",\"+proj=merc +a=6378137 +b=6378137 +lat_ts=0 +lon_0=0 +x_0=0 +y_0=0 +k=1 +units=m +nadgrids=@null +wktext +no_defs\"],AUTHORITY[\"ESRI\",\"102100\"]]"
+    },
+    "point_count": 50,
+    "sources": 1
+  },
+  "sources": [
+    {
+      "bounds": [
+        499991.08,
+        4399990.91,
+        -41.25,
+        500009.39,
+        4400009.64,
+        196.32
+      ],
+      "crs": {
+        "horizontal_epsg": null,
+        "linear_unit": {
+          "factor": 1.0,
+          "name": "metre"
+        },
+        "vertical_epsg": null,
+        "wkt": "PROJCS[\"WGS_1984_Web_Mercator_Auxiliary_Sphere (deprecated)\",GEOGCS[\"WGS 84\",DATUM[\"WGS_1984\",SPHEROID[\"WGS 84\",6378137,298.257223563,AUTHORITY[\"EPSG\",\"7030\"]],AUTHORITY[\"EPSG\",\"6326\"]],PRIMEM[\"Greenwich\",0],UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Mercator_1SP\"],PARAMETER[\"central_meridian\",0],PARAMETER[\"scale_factor\",1],PARAMETER[\"false_easting\",0],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],EXTENSION[\"PROJ4\",\"+proj=merc +a=6378137 +b=6378137 +lat_ts=0 +lon_0=0 +x_0=0 +y_0=0 +k=1 +units=m +nadgrids=@null +wktext +no_defs\"],AUTHORITY[\"ESRI\",\"102100\"]]"
+      },
+      "index": "none",
+      "kind": "las",
+      "location": "synthetic/crs/wkt_esri_authority.las",
+      "offset": [
+        500000.0,
+        4400000.0,
+        0.0
+      ],
+      "point_count": 50,
+      "point_format": 1,
+      "records": [
+        {
+          "description": "OGC WKT",
+          "length": 636,
+          "record_id": 2112,
+          "user_id": "LASF_Projection"
+        }
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "version": "1.4"
+    }
+  ]
+}

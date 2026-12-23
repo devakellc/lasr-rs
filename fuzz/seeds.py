@@ -18,23 +18,83 @@ does not find from those in a run of minutes, or at all.
   without bytes, times points, as fit in it: without the limit
   las::MAX_ZERO_ATTRIBUTES its points take 34 bytes per byte of file.
 
-  `budget_*.las` are not seeds: they cost the most memory for their size, of
-  the files known, and the budgets of src/las.rs stand on them. The tests of
-  the fuzz package run them. They take 10 to 30 ms a run under libFuzzer,
-  against 1 ms for most seeds, and the inputs it makes of them would take
-  most of its time.
+  The fourth, `long_wkt_64k.las`, holds in an extended record a WKT of
+  159,992 bytes, more than the 100,000 that are parsed (crs::MAX_PARSED_WKT,
+  D75), of nodes in nodes: parsed, it would take 54 times its length. The
+  seed `crs/long.wkt` is that text for the target `crs`, whose other seeds
+  here, `crs/*.keys`, are the key directories of the synthetic fixtures. The
+  fifth, `two_wkt_64k.las`, has a WKT in an ordinary record, which is the CRS,
+  and one that is too long in an extended record, which is not.
 
-Every file opens, and its points read. They are made from the headers and
-points of two synthetic fixtures, byte by byte.
+  `laz_*.laz` are for the target of the LAZ reader. Their chunks are zeros
+  after the first point, which decode to the same point again and again,
+  hundreds a byte: `laz_deep.laz` holds more points in a chunk than the body
+  reaches into, in records long enough that keeping those before a range is
+  seen, `laz_deep_no_table.laz` the same without a chunk table.
+  `laz_table_past_64k.laz` has a chunk table longer than the 64 KiB that the
+  reader asks for at once (file.rs, TABLE_READ): as the point data hold 20
+  bytes at least for each chunk, no such file is shorter than 400 KB.
+  `laz_extra_60000.laz` has more extra bytes a point than are read, and is
+  refused: without the limit it takes 139 MB to read one point.
+  `laz_counts_disagree.laz`, of one point, has a legacy count of 2: opening it
+  reads its chunk table, whose models take more than all else of so small a
+  file, so that it is the nearest here to the budget of opening.
+  `laz_items_65535.laz`, whose LASzip record counts items that it does not
+  hold, is refused before the crate `laz` makes room for them.
+
+  `budget_*` are not seeds: they cost the most memory for their size, of
+  the files known, and the budgets of src/ stand on them. The tests of
+  the fuzz package run them. The LAS and LAZ files take 10 to 30 ms a run under libFuzzer,
+  against 1 ms for most LAS seeds, and the inputs it makes of them would take
+  most of its time. `budget_laz_extra.laz` has the most extra bytes a point
+  that are read, and noise that meets the four scanner channels, for each of
+  which the decoder makes its models; `budget_laz_units.laz` has the most
+  chunks for its size.
+
+  `copc_*.laz` and `budget_copc_*.laz` are for the target of the COPC
+  reader. `copc_pages_31_deep.laz` has a page at every depth a key can have,
+  each reached from the one above it, as deep as a hierarchy can be.
+  `budget_copc_nodes.laz` has the most nodes for its size, of one byte each,
+  whose points do not decode, and `budget_copc_pages.laz` the most pages, of
+  one entry each: what the reader keeps of a hierarchy is the largest beside
+  them.
+
+  `form_*.lax` are the forms of an index (IO-48) that no fixture has: with
+  intervals of 64 bits, some beyond record 2^32; with a quadtree without
+  signature; and with a deep tree, whose cells are on every level.
+
+  The `*.vpc` files are those of the target of virtual point clouds, and
+  every one is read: every form of what is read; many values that are not,
+  of which a tree takes 16 times the text and more; a WKT longer than those
+  that are parsed; and, not seeds, the WKT and the features that cost the
+  most.
+
+  `s3_*.aws` are shared files of AWS, `s3_*.json` answers of a credential
+  endpoint (IO-19), with keys made for this, `s3_*.xml` errors of S3 (IO-21). `s3_names_64k.aws` has long names
+  of a section and of a setting with thousands of short settings under them:
+  its cost is out of proportion if any of them takes a copy of the long name.
+  `budget_*.aws` and `budget_*.json` cost the most for their size, as above.
+
+  `filter_*.txt` and `metric_*.txt` are the texts of filters and the names of
+  metrics, one a line; those named `refused` hold one that is no filter or no
+  metric. `budget_*.txt` cost the most for their size.
+
+Every LAS and LAZ file opens, and its points read, but for the two that are
+refused and the budgets of the COPC reader, whose hierarchies only are read,
+and every index is accepted. They are made from the headers and points
+of two synthetic fixtures, byte by byte, and the chunk tables with the
+arithmetic coder of LASzip (`Encoder`).
 """
 
+import random
 import struct
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SEEDS = ROOT / "fuzz" / "seeds"
-FORMATS = ROOT / "tests" / "data" / "synthetic" / "formats"
+SYNTHETIC = ROOT / "tests" / "data" / "synthetic"
+FORMATS = SYNTHETIC / "formats"
 WINDOW = 64 << 10
 PROJECTION = b"LASF_Projection"
 SPEC = b"LASF_Spec"
@@ -81,6 +141,371 @@ def las(fixture: str, vlrs: list, points: int, extra: int = 0,
     return bytes(out + b"".join(evlrs))
 
 
+def lax(levels: int, found: list, wide: bool = False, old: bool = False) -> bytes:
+    """An index of these cells, (number, intervals with both ends), over a
+    square of 64 m; each interval counts one point."""
+    tree = b"" if old else b"LASQ" + struct.pack("<I", 0)
+    out = [b"LASX", struct.pack("<I", 0), b"LASS", struct.pack("<I", 0), tree,
+           struct.pack("<3I4f", levels, 0, 0, 0, 64, 0, 64),
+           b"LASV", struct.pack("<2I", int(wide), len(found))]
+    number = "Q" if wide else "I"
+    for cell, intervals in found:
+        out.append(struct.pack(f"<2I{number}", cell, len(intervals),
+                               len(intervals)))
+        out += [struct.pack(f"<2{number}", *i) for i in intervals]
+    return b"".join(out)
+
+
+def first_cell(level: int) -> int:
+    """The number of the first cell of a level."""
+    return (4**level - 1) // 3
+
+
+def indexes() -> dict:
+    far = 2**32
+    few = [(1, [(0, 9), (2000, 2009)]), (9, [(10, 19)]), (10, [(20, 1999)])]
+    # In each level the last quarter is cut again: the others are cells.
+    deep = [(first_cell(level) + 4**level - 4 + q, [(3 * level + q,) * 2])
+            for level in range(1, 16) for q in range(3)]
+    return {
+        # Up to the last record that an interval can end at.
+        "form_wide.lax": lax(2, few + [(20, [(far - 5, far + 5),
+                                             (2**64 - 9, 2**64 - 2)])],
+                             wide=True),
+        "form_old.lax": lax(2, few, old=True),
+        "form_deep.lax": lax(15, deep),
+        # One more than a power of two, at which the lists grow.
+        "budget_cells.lax": lax(8, [(first_cell(8) + i, [])
+                                    for i in range(4097)]),
+        "budget_intervals.lax": lax(8, [(first_cell(8),
+                                         [(2000 * i,) * 2 for i in range(4097)])]),
+    }
+
+
+def values_wkt(count: int) -> bytes:
+    """A WKT node of `count` children of one digit, 2 bytes of text each."""
+    return b"A[" + b"1," * (count - 1) + b"1]"
+
+
+# 62 WKT nodes, each in the one before: 3 bytes of text each and a list of
+# four children.
+NESTED = b"A[" * 62 + b"1" + b"]" * 62
+
+
+def key_directories() -> dict:
+    """The GeoTIFF key directories of the CRS fixtures, by their names."""
+    found = {}
+    for path in sorted((SYNTHETIC / "crs").glob("*.las")):
+        data = path.read_bytes()
+        at = struct.unpack_from("<H", data, 94)[0]
+        for _ in range(struct.unpack_from("<I", data, 100)[0]):
+            record_id, length = struct.unpack_from("<HH", data, at + 18)
+            keys = data[at + 54:at + 54 + length]
+            if record_id == 34735 and keys not in found.values():
+                found[f"crs/{path.stem}.keys"] = keys
+            at += 54 + length
+    return found
+
+
+def feature(more: str, href: str = "a") -> str:
+    """The shortest feature of a virtual point cloud, with more properties."""
+    return ('{"type":"Feature","stac_version":"1.0","assets":{"":{"href":"'
+            + href + '"}},"properties":{"pc:count":1,"proj:bbox":[0,0,1,1]'
+            + more + "}}")
+
+
+def vpc(features: list) -> bytes:
+    return ('{"type":"FeatureCollection","features":[' + ",".join(features)
+            + "]}").encode()
+
+
+def clouds() -> dict:
+    """Virtual point clouds (IO-46)."""
+    wkt = WKT.decode().replace('"', '\\"')
+    forms = [
+        feature(',"proj:epsg":32617,"index:indexed":true,"proj:wkt2":"'
+                + wkt + '"', "https://h.example/a.copc.laz?sig=1"),
+        feature(',"proj:epsg":4326,"index:indexed":false,"datetime":null',
+                "../b/./a.laz"),
+        feature(',"proj:wkt2":"VERT_CS[\\"v\\"]","proj:epsg":4326', "s3://bkt/a"),
+        feature(',"proj:wkt2":"nonsense"'),
+        feature(',"proj:epsg":26917,"proj:code":"EPSG:3005"'),
+        feature(',"proj:code":"ESRI:102001"'),
+        # The last code that 32 bits hold, and the first that they do not.
+        feature(',"proj:code":"EPSG:4294967295"'),
+        feature(',"proj:code":"EPSG:4294967296"'),
+        feature(',"proj:code":"EPSG:3005","proj:wkt2":null,"proj:epsg":0'),
+        feature(',"proj:projjson":{"id":{"authority":"EPSG","code":3005}}'),
+        '{"type":"Feature","stac_version":"1.1.0-rc.1","assets":{"b":{"href":'
+        '"b","roles":["x","data"]},"a":{"href":"\\u0061","roles":["data"]}},'
+        '"properties":{"pc:count":1e3,"proj:bbox":[0,0,-1.5,1,1,2e0]}}',
+        '{"type":"Feature","stac_version":"1.0.0","assets":{"o":{"href":"o"},'
+        '"data":{"href":"d"}},"properties":{"pc:count":0,"proj:bbox":[1,0]}}',
+        # Assets of one name: the last counts, with or without the role.
+        '{"type":"Feature","stac_version":"1.0","assets":{"b":{"href":"x",'
+        '"roles":["data"]},"\\u0062":{"href":"y"},"c":{"href":"z","roles":'
+        '["data"]}},"properties":{"pc:count":1,"proj:code":"EPSG:26917+5703"}}',
+        '{"type":"Feature","stac_version":"1.0.0","assets":{"data":{"href":'
+        '"d"}},"properties":{"datetime":7}}',
+    ]
+    # On its own, as the review found that it made the parser and the target
+    # disagree.
+    same_name = ('{"type":"Feature","stac_version":"1.0","assets":{"b":{"href":'
+                 '"x","roles":["data"]},"b":{"href":"y"}},"properties":'
+                 '{"pc:count":1,"proj:bbox":[0,0,1,1]}}')
+    return {
+        "vpc_same_name.vpc": vpc([same_name]),
+        "vpc_forms.vpc": vpc(forms),
+        "vpc_values_64k.vpc": vpc([feature(',"x":[' + "0," * 40000 + "0]")]),
+        "vpc_wkt_200k.vpc": vpc(
+            [feature(',"proj:wkt2":"' + wkt.replace(
+                "UNIT[", "A[" + "1," * 100000 + "1],UNIT[", 1) + '"')]),
+        # Both just past a power of two, at which the lists grow.
+        "budget_features.vpc": vpc(
+            ['{"type":"Feature","stac_version":"1.0","assets":{"":{"href":"a"}},'
+             '"properties":{"proj:epsg":%d}}' % (i + 1) for i in range(513)]),
+        "budget_wkt.vpc": vpc(
+            [feature(',"proj:wkt2":"A[' + "1," * 16384 + '1]"')]),
+    }
+
+
+class Model:
+    """An adaptive model of LASzip's arithmetic coder
+    (`ArithmeticModel::update` in arithmeticmodel.cpp)."""
+
+    def __init__(self, symbols: int):
+        self.count = [1] * symbols
+        self.total, self.cycle = 0, symbols
+        self.update()
+        self.left = self.cycle = (symbols + 6) >> 1
+
+    def update(self):
+        self.total += self.cycle
+        if self.total > 1 << 15:
+            self.count = [(c + 1) >> 1 for c in self.count]
+            self.total = sum(self.count)
+        scale, low, self.start = (1 << 31) // self.total, 0, []
+        for c in self.count:
+            self.start.append((scale * low) >> 16)
+            low += c
+        self.left = self.cycle = min((5 * self.cycle) >> 2,
+                                     (len(self.count) + 6) << 3)
+
+
+class Encoder:
+    """LASzip's arithmetic coder and its compressor of 32-bit integers
+    (arithmeticencoder.cpp, integercompressor.cpp), for chunk tables."""
+
+    def __init__(self, contexts: int):
+        self.out, self.base, self.length = bytearray(), 0, (1 << 32) - 1
+        self.k = [Model(33) for _ in range(contexts)]
+        self.high = [Model(1 << min(k, 8)) for k in range(1, 33)]
+        # The model of one bit: zeros, bits, bits to its update, its cycle.
+        self.zeros, self.seen, self.left, self.cycle = 1, 2, 4, 4
+        self.probability = 1 << 12
+
+    def narrow(self, low: int, length: int):
+        """The interval becomes the `length` from `low` in it."""
+        self.base, self.length = self.base + low, length
+        if self.base >> 32:
+            self.base &= (1 << 32) - 1
+            at = len(self.out) - 1
+            while self.out[at] == 255:
+                self.out[at] = 0
+                at -= 1
+            self.out[at] += 1
+        while self.length < 1 << 24:
+            self.out.append(self.base >> 24)
+            self.base = (self.base << 8) & ((1 << 32) - 1)
+            self.length = (self.length << 8) & ((1 << 32) - 1)
+
+    def symbol(self, model: Model, s: int):
+        if s == len(model.count) - 1:
+            low = model.start[s] * (self.length >> 15)
+            self.narrow(low, self.length - low)
+        else:
+            step = self.length >> 15
+            low = model.start[s] * step
+            self.narrow(low, model.start[s + 1] * step - low)
+        model.count[s] += 1
+        model.left -= 1
+        if model.left == 0:
+            model.update()
+
+    def bits(self, n: int, value: int):
+        if n > 19:
+            step = self.length >> 16
+            self.narrow((value & 0xFFFF) * step, step)
+            n, value = n - 16, value >> 16
+        step = self.length >> n
+        self.narrow(value * step, step)
+
+    def bit(self, one: int):
+        """A bit with its model (`ArithmeticBitModel::update`)."""
+        low = self.probability * (self.length >> 13)
+        self.narrow(*((low, self.length - low) if one else (0, low)))
+        self.zeros += not one
+        self.left -= 1
+        if self.left:
+            return
+        self.seen += self.cycle
+        if self.seen > 1 << 13:
+            self.seen, self.zeros = (self.seen + 1) >> 1, (self.zeros + 1) >> 1
+            self.seen += self.zeros == self.seen
+        self.probability = (self.zeros * ((1 << 31) // self.seen)) >> 18
+        self.left = self.cycle = min((5 * self.cycle) >> 2, 64)
+
+    def integer(self, before: int, value: int, context: int):
+        c = (value - before + (1 << 31)) % (1 << 32) - (1 << 31)
+        k = (-c if c <= 0 else c - 1).bit_length()
+        self.symbol(self.k[context], k)
+        if k == 0:
+            self.bit(c)
+        if k in (0, 32):
+            return
+        c = c - 1 if c >= 0 else c + (1 << k) - 1
+        low = max(k - 8, 0)
+        self.symbol(self.high[k - 1], c >> low)
+        if low:
+            self.bits(low, c & ((1 << low) - 1))
+
+    def done(self) -> bytes:
+        if self.length > 1 << 25:
+            self.narrow(1 << 24, 1 << 23)
+            return bytes(self.out) + bytes(3)
+        self.narrow(1 << 23, 1 << 15)
+        return bytes(self.out) + bytes(2)
+
+
+def chunk_table(chunks: list, variable: bool) -> bytes:
+    """The chunk table of these (points, bytes)."""
+    encoder, before = Encoder(2), (0, 0)
+    for chunk in chunks:
+        if variable:
+            encoder.integer(before[0], chunk[0], 0)
+        encoder.integer(before[1], chunk[1], 1)
+        before = chunk
+    return struct.pack("<II", 0, len(chunks)) + encoder.done()
+
+
+def laz(fixture: str, extra: int, chunk_size: int, points: int,
+        chunks: list, table: bool = True) -> bytes:
+    """A LAZ file of point format 0 or 6 with the header of a synthetic
+    fixture, whose chunks are these (points, bytes); without `table`, that
+    of a compressor that was interrupted."""
+    layered = fixture.endswith("pdrf6.las")
+    items = [(10, 30, 3), (14, extra, 3)] if layered else [(6, 20, 2),
+                                                           (0, extra, 2)]
+    items = items[:2 if extra else 1]
+    record = struct.pack("<HHBBHIIqqH", 3 if layered else 2, 0, 3, 4, 3, 0,
+                         chunk_size, -1, -1, len(items))
+    record += b"".join(struct.pack("<HHH", *item) for item in items)
+    out = bytearray(las(fixture, [vlr(b"laszip encoded", 22204, record)], 0,
+                        extra))
+    out[104] |= 0x80
+    if layered:
+        struct.pack_into("<Q", out, 247, points)
+    else:
+        struct.pack_into("<I", out, 107, points)
+    start, data = len(out), b"".join(c[1] for c in chunks)
+    end = start + 8 + len(data)
+    out += struct.pack("<q", end if table else start) + data
+    if table:
+        out += chunk_table([(n, len(c)) for n, c in chunks],
+                           chunk_size == 0xFFFFFFFF)
+    return bytes(out)
+
+
+def layered(points: int, extra: int, xy: bytes) -> bytes:
+    """A layered chunk of format 6: a point of zeros raw, the count, the
+    sizes of the layers, and the first alone, of the changes, X and Y."""
+    return (bytes(30 + extra) + struct.pack("<II", points, len(xy))
+            + bytes(4 * (8 + extra)) + xy)
+
+
+def copc(count: int, pages: list, points: bytes) -> bytes:
+    """A COPC file of `count` points with the header of a synthetic fixture,
+    and these bytes as its points. Each page is a list of (key, offset, size, count), the root
+    page first, one after the other after the points; the offset of a node
+    counts from the first byte of the points, and that of a page, for a
+    count of -1, is its number."""
+    record = struct.pack("<HHBBHIIqqHHHH", 3, 0, 3, 4, 3, 0, 0xFFFFFFFF, -1,
+                         -1, 1, 10, 30, 3)
+    vlrs = [vlr(b"copc", 1, bytes(160)), vlr(b"laszip encoded", 22204, record)]
+    out = bytearray(las("las1.4_pdrf6.las", vlrs, 0))
+    out[104] |= 0x80
+    first = len(out) + 8
+    # An interrupted compressor: nothing here reads the chunk table.
+    out += struct.pack("<q", len(out)) + points
+    places, at = [], len(out) + 60
+    for page in pages:
+        places.append((at, 32 * len(page)))
+        at += 32 * len(page)
+    body = b"".join(
+        struct.pack("<iiiiQii", *key, *places[offset], n) if n == -1
+        else struct.pack("<iiiiQii", *key, first + offset, size, n)
+        for page in pages for key, offset, size, n in page)
+    struct.pack_into("<QIQ", out, 235, len(out), 1, count)
+    struct.pack_into("<5dQQ2d", out, 375 + 54, 400_010, 3_000_010, 100, 16, 1,
+                     *places[0], 0, 0)
+    return bytes(out + evlr(b"copc", 1000, body))
+
+
+def copc_seeds() -> dict:
+    def node(i: int, depth: int = 13) -> tuple:
+        return (depth, i, 0, 0)
+
+    # One node at the bottom of 31 pages, of two points: the first raw, and
+    # the changes of the second, zeros.
+    chunk = layered(2, 0, bytes(8))
+    chain = [[((d + 1, 0, 0, 0), d + 1, 0, -1)] for d in range(31)]
+    chain.append([((31, 0, 0, 0), 0, len(chunk), 2)])
+    room = (256 << 10) - 1000
+    many, paged = room // 33, room // 65
+    return {
+        "copc_pages_31_deep.laz": copc(2, chain, chunk),
+        "budget_copc_nodes.laz": copc(many, [
+            [(node(i), i, 1, 1) for i in range(many)]], bytes(many)),
+        "budget_copc_pages.laz": copc(paged, [
+            [(node(i, 12), i + 1, 0, -1) for i in range(paged)]] + [
+            [(node(i, 12), i, 1, 1)] for i in range(paged)], bytes(paged)),
+    }
+
+
+def laz_seeds() -> dict:
+    las12, las14 = "las1.2_pdrf0.las", "las1.4_pdrf6.las"
+    random.seed(6)
+    noise = random.randbytes(400)
+    # Chunks of 20 or 22 bytes: a point raw and nothing, but for the first,
+    # which holds the 10 points that the header counts. The points of the
+    # others, any number, are what makes the table long.
+    many = [(1000, bytes(64))] + [
+        (random.randrange(1 << 31), bytes(20 + 2 * (i % 2)))
+        for i in range(17_000)]
+    long_table = laz(las12, 0, 0xFFFFFFFF, 10, many)
+    assert len(chunk_table([(n, len(c)) for n, c in many], True)) > WINDOW
+    items = bytearray(laz(las12, 0, 1000, 1, [(1, bytes(24))]))
+    struct.pack_into("<H", items, 227 + 54 + 32, 65535)
+    disagree = bytearray(laz(las14, 0, 1000, 1, [(1, layered(1, 0, bytes(8)))]))
+    struct.pack_into("<I", disagree, 107, 2)
+    return {
+        "laz_deep.laz": laz(las14, 256, 200_000, 100_000, [
+            (100_000, layered(100_000, 256, bytes(1024)))]),
+        "laz_deep_no_table.laz": laz(las12, 0, 50_000, 120_000, [
+            (0, bytes(8192))], table=False),
+        "laz_table_past_64k.laz": long_table,
+        "laz_items_65535.laz": bytes(items),
+        "laz_counts_disagree.laz": bytes(disagree),
+        "laz_extra_60000.laz": laz(las12, 60_000, 1000, 1, [
+            (1, bytes(60_020 + 64))]),
+        "budget_laz_extra.laz": laz(las14, 4096, 1000, 30, [
+            (30, layered(30, 4096, noise))]),
+        # One more chunk than a size at which the list of units grows.
+        "budget_laz_units.laz": laz(las12, 0, 1, 8193, [
+            (1, bytes(24))] * 8193),
+    }
+
+
 def seeds() -> dict:
     las12, las14 = "las1.2_pdrf0.las", "las1.4_pdrf6.las"
     amplitude = descriptor(b"Amplitude", 3)
@@ -94,7 +519,8 @@ def seeds() -> dict:
     opaque = [struct.pack("<2xBB32s124x32s", 0, 1,
                           b"%05d" % i + b"\xff" * 27, b"\xff" * 32)
               for i in range(376)]
-    return {
+    long = b"A[" + (NESTED + b",") * 851 + b"1]"
+    return clouds() | {
         # A WKT across the 64 KiB, then the descriptor of the extra bytes.
         "records_past_64k.las": las(
             las12, [vlr(b"fuzz", 1, bytes(65000)),
@@ -108,6 +534,20 @@ def seeds() -> dict:
              evlr(PROJECTION, 2112, WKT.ljust(600, b" ")),
              evlr(SPEC, 4, amplitude)]),
         "zero_columns_64k.las": las(las12, records, room // 20),
+        "long_wkt_64k.las": las(
+            las14, [], 10, 0, [evlr(PROJECTION, 2112, long)]),
+        "crs/long.wkt": long,
+        "two_wkt_64k.las": las(
+            las14, [vlr(PROJECTION, 2112, WKT)], 10, 0,
+            [evlr(PROJECTION, 2112, WKT.ljust(100001, b" "))]),
+        **key_directories(),
+        # The most for its size: children one more than a power of two, so
+        # that their list has just grown and its old block is still there.
+        "crs/budget_values.wkt": values_wkt(16385),
+        # The most of all that are parsed, in just under 100,000 bytes: the
+        # same for the root, whose first children are nodes in nodes.
+        "crs/budget_nodes.wkt":
+            b"A[" + (NESTED + b",") * 183 + b"1," * (32768 - 183) + b"1]",
         "budget_descriptors.las": las(las12, descriptors(opaque), 1,
                                       len(opaque)),
         # Points that cost the most under that limit: records of 20 bytes
@@ -115,21 +555,182 @@ def seeds() -> dict:
         "budget_points.las": las(
             las12, descriptors(unbacked[:16]),
             (WINDOW - 227 - 54 - 16 * 192) // 20),
-        # A child of a WKT node in 2 bytes, one more than a power of two.
         "budget_wkt.las": las(
-            las12, [vlr(PROJECTION, 2112, b"A[" + b"1," * 16384 + b"1]")], 1),
+            las12, [vlr(PROJECTION, 2112, values_wkt(16385))], 1),
+        **laz_seeds(),
+        **copc_seeds(),
     }
+
+
+SHARED_FILE = b"""\
+# made for the fuzz targets
+[default]
+region = us-east-2
+aws_access_key_id = MADEUPID
+aws_secret_access_key = made/up+key=
+aws_session_token = made/up+token==
+
+[profile dev]
+sso_session = my-sso
+services = local
+s3 =
+    max_concurrent_requests=10
+    endpoint_url = http://localhost
+[sso-session my-sso]
+sso_region = us-east-1
+[services local]
+s3 =
+  endpoint_url = http://localhost:9000
+[profile "with space"]
+credential_process = /bin/x --option
+  continued
+"""
+
+ANSWER = (b'{"Code":"Success","LastUpdated":"2012-04-26T16:39:16Z",'
+          b'"Type":"AWS-HMAC","AccessKeyId":"MADEUPID",'
+          b'"SecretAccessKey":"made/up+key=","Token":"made/up+token==",'
+          b'"Expiration":"2017-05-17T15:09:54.5+02:00","Other":[1,{"a":null}]}')
+
+
+def fill(size: int, line) -> bytes:
+    """line(0), line(1)... as long as they fit in `size` bytes."""
+    out = bytearray()
+    for i in range(size):
+        more = line(i)
+        if len(out) + len(more) > size:
+            break
+        out += more
+    return bytes(out)
+
+
+def s3_seeds() -> dict:
+    long = b"a" * (WINDOW // 4)
+    setting = lambda i: b"%x=\n" % i
+    nested = lambda i: b" %x=\n" % i
+    deep = b'{"":' * 120 + b"0" + b"}" * 120 + b","
+    return {
+        "s3_shared_file.aws": SHARED_FILE,
+        "s3_windows.aws": b"\xef\xbb\xbf" + SHARED_FILE.replace(b"\n",
+                                                                b"\r\n"),
+        "s3_names_64k.aws": (b"[" + long + b"]\n" + fill(WINDOW // 4, setting)
+                             + b"z" + long + b"=\n"
+                             + fill(WINDOW // 4 - 8, nested)),
+        # A node of a map for each section, and one for its nested setting.
+        "budget_sections.aws": fill(WINDOW, lambda i: b"[%x]\na=\n b=\n" % i),
+        "s3_answer.json": ANSWER,
+        "s3_container.json": (b'{"AccessKeyId":"MADEUPID",'
+                              b'"SecretAccessKey":"key","Token":"token",'
+                              b'"Expiration":"2017-05-17T15:09:54Z"}'),
+        # A token that goes on with a line end, which no header may hold.
+        "s3_continued.aws": (b"[default]\naws_access_key_id = MADEUPID\n"
+                             b"aws_secret_access_key = key\n"
+                             b"aws_session_token = to\n  ken\n"),
+        "s3_refused_line_end.json": ANSWER.replace(b"token==", b"to\\nken"),
+        "s3_refused_failed.json": (b'{"Code" : "Failed", '
+                                   b'"Message" : "\\u00e9"}'),
+        "s3_moved.xml": (
+            b'<?xml version="1.0" encoding="UTF-8"?>\n<Error>'
+            b"<Code>AuthorizationHeaderMalformed</Code><Message>The authorization"
+            b" header is malformed; the region 'us-east-1' is wrong; expecting"
+            b" 'eu-west-3'</Message><Region>eu-west-3</Region>"
+            b"<RequestId>MADEUP</RequestId><HostId>made/up=</HostId></Error>"),
+        "s3_range.xml": (
+            b"<Error><Code>InvalidRange</Code><Message>m</Message>"
+            b"<RangeRequested>bytes=100-</RangeRequested>"
+            b"<ActualObjectSize>100</ActualObjectSize></Error>"),
+        "s3_nested.xml": (
+            b'\xef\xbb\xbf<!-- c --><Error xmlns="x"><a><Code>ExpiredToken</Code>'
+            b"</a><b/><Code> SlowDown </Code></Error>"),
+        # A region that would lead to another host.
+        "s3_unknown_region.xml": (b"<Error><Code>Made</Code><Region>evil.example"
+                                  b"/x</Region></Error>"),
+        # What it says lies past what is read of it.
+        "s3_past_64k.xml": (b"<Error><Message>" + b"<a>m</a>" * (WINDOW // 8)
+                            + b"</Message><Code>SlowDown</Code></Error>"),
+        # Objects of one member, one in the other.
+        "budget_objects.json": (
+            b'{"AccessKeyId":"A","SecretAccessKey":"S","x":['
+            + deep * ((WINDOW - 50) // len(deep)) + b"0]}"),
+    }
+
+
+def name(i: int) -> str:
+    """The i-th name of letters that are no alias (appendix A of the
+    specification), the shortest first."""
+    letters = "BCDEFHJKLMOPQSTUVWXYZbfhjlmqv"
+    out = letters[i % len(letters)]
+    while i >= len(letters):
+        i = i // len(letters) - 1
+        out += letters[i % len(letters)]
+    return out
+
+
+def filter_seeds() -> dict:
+    """Filters and metrics, one a line (FX-1 to FX-12, FX-16)."""
+    conditions = [
+        "Z > 2.5", "Z >= 2.5", "z<2.5", "Z <= 2.5", "Intensity == 13",
+        "i != 13", "class %in% 1 2 3", "Classification %out% 1 2 3",
+        "Z %between% 1 4", "Z %between% 4 1", "Z %outside% 1 4",
+        "|ScanAngle| < 6", "|a| %between% 3 12", "Withheld == 1",
+        "t_x > 0", "t_x %in% -4.5 0.5 1.5", "foo < 1", "x > 500020",
+        "Z < Inf", "t_x != 0.5", "t_x %out% 0.5",
+        "r %in% " + " ".join(map(str, range(12)))]
+    flags = [
+        "-keep_first", "-keep_last", "-keep_single", "-keep_class 1 2",
+        "-drop_class 7", "-keep_return 1 2", "-drop_return 3", "-keep_z 0 4",
+        "-drop_z_below 1", "-drop_z_above 3.5", "-drop_withheld",
+        "-drop_overlap", "-keep_scan_angle -1.5 0.03", "-keep_intensity 3 8",
+        # At a value that points hold, in the cloud of the body.
+        "-keep_intensity_above 5", "-keep_point_source 1 2",
+        "-keep_point_source 1 -keep_point_source 2", "-drop_point_source 3",
+        "-keep_class 1 -keep_class 2", "-drop_z_below -inf -drop_z_above .5e1",
+        "-keep_class 1 -keep_first -keep_class 1", "-keep_every_nth 2",
+        "-depth 3", "head 5"]
+    metrics = ["max", "min", "p95", "above2.5", "mean", "z_median", "i_sd",
+               "c_mode", "|a|_cv", "gps_time_min", "point_source_id_mode",
+               "Z_sum", "r_count", "i_skew", "i_kurt", "t_x_p97.5", "foo_max",
+               "t_x_mode", "t_x_mean", "z_p0", "z_p100", "z_above-1e-3",
+               "|z|_min"]
+    refused = [
+        "Z > 5 & Z < 10", "Z %between% 1", "Z %in% 1  2", "Z = 5", "> 5",
+        "Z > nan", "-keep_random_fraction 0.1", "-keep_class 40",
+        "-keep_first 7", "-translate_z 5", "head 0", "head x > 5",
+        "head 5\nhead 6", "-depth 1 -depth 2", "Z < 7 & Z >= -1",
+        "0 < Z <= 5", "Z => 5", "-5 < Z <= 10"]
+    names = ["z_p99_junk", "z_above820_5", "z_p", "z_p101", "_max", "Z_MAX",
+             "", "z_max "]
+    made = {
+        "filter_both.txt": ["Z > -1.5", "-drop_class 7", "", "i != 3",
+                            " -keep_class 1 2 3 -keep_class 4 5", "head 3"],
+        # A list searched for each point.
+        "filter_list_64k.txt": ["Z %in% " + " ".join(
+            str(i / 100) for i in range(11000))],
+        # One more than a power of two, at which the lists grow.
+        "budget_filter_conditions.txt": ["B<1"] * 2049,
+        "budget_filter_attributes.txt": [name(i) + "<1" for i in range(513)],
+        "metric_names.txt": metrics,
+        "budget_metric_attributes.txt": [name(i) + "_sd" for i in range(1025)],
+    }
+    # One a seed: several hold together, and keep few points or none, whatever
+    # one of them does.
+    made |= {f"filter_condition_{i:02}.txt": [t]
+             for i, t in enumerate(conditions)}
+    made |= {f"filter_flag_{i:02}.txt": [t] for i, t in enumerate(flags)}
+    made |= {f"filter_refused_{i:02}.txt": [t] for i, t in enumerate(refused)}
+    made |= {f"metric_refused_{i:02}.txt": [t] for i, t in enumerate(names)}
+    return {n: "\n".join(t).encode() for n, t in made.items()}
 
 
 def main() -> int:
     if sys.argv[1:] not in ([], ["--check"]):
         sys.exit(__doc__)
-    made = seeds()
+    made = seeds() | indexes() | s3_seeds() | filter_seeds()
     if not sys.argv[1:]:
-        SEEDS.mkdir(exist_ok=True)
+        (SEEDS / "crs").mkdir(parents=True, exist_ok=True)
         for name, data in made.items():
             (SEEDS / name).write_bytes(data)
-    there = {p.name: p.read_bytes() for p in SEEDS.glob("*")}
+    there = {p.relative_to(SEEDS).as_posix(): p.read_bytes()
+             for p in SEEDS.rglob("*") if p.is_file()}
     wrong = sorted(n for n in made.keys() | there.keys()
                    if made.get(n) != there.get(n))
     if wrong:

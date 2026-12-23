@@ -12,7 +12,7 @@ use std::io;
 use std::ops::Range;
 use std::path::PathBuf;
 
-use crate::location::Url;
+use crate::location::{Url, redact};
 
 /// An error of lasr-io. Each message names the location, the byte range and
 /// the cause, never a query string or a credential (IO-4).
@@ -42,10 +42,26 @@ pub enum Error {
         /// The location.
         location: String,
     },
-    /// An S3 location: signed S3 access comes with work package P1-6.
-    S3NotBuilt {
-        /// The location.
-        location: String,
+    /// An S3 setup that lasr-rs does not support (IO-20): refused by name,
+    /// where an unsigned request would fail without saying why.
+    S3Unsupported {
+        /// The setup, such as `an AWS profile that sets role_arn`.
+        setup: String,
+        /// What to do instead.
+        instead: &'static str,
+    },
+    /// An S3 setup that cannot be used (IO-19, IO-21): a variable or a shared
+    /// file that holds something else than it should, a credential endpoint
+    /// that gives no credentials. Nothing of what they hold is kept.
+    S3Setup {
+        /// The variable, the file or the endpoint.
+        place: String,
+        /// What is wrong.
+        reason: String,
+        /// Whether it is the failure of an endpoint that may work again a
+        /// moment later. The credential chain asks it again
+        /// `s3::RETRY_AFTER` after the failure, not before.
+        transient: bool,
     },
     /// A local file that cannot be opened or read.
     File {
@@ -53,6 +69,16 @@ pub enum Error {
         path: PathBuf,
         /// The bytes being read, or `None` when opening.
         range: Option<Range<u64>>,
+        /// The cause.
+        error: io::Error,
+    },
+    /// A file found by listing a directory that cannot be opened, such as a
+    /// link to nothing. Its name is one of the file system and no URL: the
+    /// message gives it whole, where that of [`File`](Self::File) may leave out
+    /// what could be a secret.
+    Listed {
+        /// The path.
+        path: PathBuf,
         /// The cause.
         error: io::Error,
     },
@@ -98,13 +124,50 @@ pub enum Error {
     },
     /// A LAS or LAZ file in a form that lasr-rs does not read: LAS 1.5
     /// (IO-22, D14), a version other than 1.0 to 1.4, a point format above
-    /// 10, the points of a LAZ file (LAZ decoding comes with work package
-    /// P1-3).
+    /// 10, a LAZ compressor or item version that `laz` does not decode.
     UnsupportedLas {
         /// The file, as its location prints it (IO-4).
         location: String,
         /// What is not supported.
         reason: String,
+    },
+    /// A COPC file whose hierarchy contradicts itself, the file or the points
+    /// it leads to (IO-34): it does not say where the points are, so that how
+    /// many a query would miss, and which, cannot be told. It concerns the
+    /// file and not one node: it is never a missing unit, whatever a run
+    /// allows (IO-17). A local file is read as the LAZ file it is instead, with
+    /// a warning, a remote one refused (D84): the planner tells by this kind.
+    CopcHierarchy {
+        /// The file, as its location prints it (IO-4).
+        location: String,
+        /// The byte of the file where the fault was found.
+        offset: u64,
+        /// What was found and what was expected.
+        reason: String,
+    },
+    /// A COPC file whose hierarchy takes more bytes than are read (IO-34, D87).
+    /// It may be sound. The planner treats the file as one whose hierarchy is
+    /// damaged ([`CopcHierarchy`](Self::CopcHierarchy), D84), and it is no
+    /// missing unit either.
+    CopcTooLarge {
+        /// The file, as its location prints it (IO-4).
+        location: String,
+        /// Its size, and what is read at most.
+        reason: String,
+    },
+    /// A coordinate of a source that does not fit in the 32-bit stored
+    /// integers of the scale and offset it is read into (DM-14).
+    Coordinate {
+        /// The source, as its location prints it (IO-4).
+        location: String,
+        /// `X`, `Y` or `Z`.
+        axis: &'static str,
+        /// The coordinate.
+        coordinate: f64,
+        /// The scale it is read into.
+        scale: f64,
+        /// The offset it is read into.
+        offset: f64,
     },
     /// Point records asked for beyond those of a file: a fault of the
     /// caller, not of the file.
@@ -116,8 +179,95 @@ pub enum Error {
         /// The number of point records of the file.
         count: u64,
     },
+    /// A LAS or LAZ file that cannot be written as it is asked for (IO-25,
+    /// IO-26, DM-38).
+    LasNotWritten {
+        /// The file to write, as its location prints it (IO-4).
+        location: String,
+        /// Why.
+        reason: String,
+    },
+    /// A value of a point that its field of a LAS or LAZ file cannot hold
+    /// (IO-25, V39, V55).
+    PointValue {
+        /// The file to write, as its location prints it (IO-4).
+        location: String,
+        /// The attribute.
+        attribute: String,
+        /// Its value, `offset + scale × stored`.
+        value: f64,
+        /// The point format of the file.
+        format: u8,
+    },
+    /// An output that cannot be written.
+    Output {
+        /// The file to write, as its location prints it (IO-4).
+        location: String,
+        /// The cause.
+        error: io::Error,
+    },
+    /// A point that does not lie where the spatial index of its file says:
+    /// the index was made for other points, and what it selects may miss
+    /// some (IO-48).
+    IndexMismatch {
+        /// The file, as its location prints it (IO-4).
+        location: String,
+        /// The record of the point, from 0.
+        record: u64,
+        /// Its X.
+        x: f64,
+        /// Its Y.
+        y: f64,
+    },
+    /// The inputs of a run make no catalog (IO-43): kinds that do not mix,
+    /// nothing to read, or what no catalog can hold.
+    Catalog {
+        /// What is wrong.
+        reason: String,
+    },
+    /// Two sources of a run that are one file, whose points would count
+    /// twice (IO-43, D73).
+    SameFile {
+        /// The first, as its location prints it (IO-4).
+        first: String,
+        /// The second.
+        second: String,
+    },
+    /// An input that is neither a directory nor a file of a known type
+    /// (IO-43).
+    UnknownInput {
+        /// The input, as its location prints it (IO-4).
+        location: String,
+    },
+    /// An input that the catalog does not take yet: a remote one or an
+    /// `ept.json`, which come with the second half of work package P1-9.
+    InputNotBuilt {
+        /// The input, as its location prints it (IO-4).
+        location: String,
+    },
+    /// A `.vpc` file that cannot be read (IO-46).
+    InvalidVpc {
+        /// The file, as its location prints it (IO-4).
+        location: String,
+        /// The feature at fault, counted from 1, when it is one.
+        feature: Option<u64>,
+        /// What is wrong.
+        reason: String,
+    },
+    /// A remote read that did not complete because the I/O scheduler
+    /// panicked, a defect of lasr-rs, which cancelled the run (EN-43, D130).
+    /// It says nothing of the object: see [`Error::ended_run`].
+    SchedulerPanicked {
+        /// The URL being read, boxed to keep the error small.
+        url: Box<Url>,
+        /// The bytes asked for, or `None` for the whole object.
+        range: Option<Range<u64>>,
+        /// The message of the panic, cut when it is long.
+        message: String,
+    },
     /// A remote read that did not complete because the run was cancelled
-    /// (EN-43, EN-45).
+    /// (EN-43, EN-45). It says nothing of the object: see
+    /// [`Error::ended_run`].
     Cancelled {
         /// The URL being read, boxed to keep the error small.
         url: Box<Url>,
@@ -149,10 +299,14 @@ pub enum Failure {
     TransientStatus,
     /// The object does not exist: 404 or 410 (IO-17).
     NotFound,
+    /// The object is longer than the most bytes that its reader takes of a
+    /// whole object (IO-15).
+    TooLong,
     /// Any other failure: another status, a TLS or certificate error, a
     /// proxy that refuses the tunnel (4xx), an answer that breaks HTTP or
     /// the rules of IO-15, among them one that sends too much beyond its
-    /// body, an object whose length changed while it was read.
+    /// body, an object whose length changed while it was read, a panic in the
+    /// attempt, which is a defect of lasr-rs.
     Final,
 }
 
@@ -180,12 +334,75 @@ impl Error {
         }
     }
 
+    /// Whether the same call may succeed later: a request that IO-9 retries,
+    /// or a credential endpoint that did not answer.
+    pub fn is_transient(&self) -> bool {
+        match self {
+            Self::Request { failure, .. } => failure.is_transient(),
+            Self::S3Setup { transient, .. } => *transient,
+            _ => false,
+        }
+    }
+
+    /// Whether the error says that an object or a file is longer than the most
+    /// bytes that its reader takes (IO-15).
+    pub fn is_too_long(&self) -> bool {
+        match self {
+            Self::Request { failure, .. } => *failure == Failure::TooLong,
+            Self::File { error, .. } => error.kind() == io::ErrorKind::FileTooLarge,
+            _ => false,
+        }
+    }
+
+    /// The error of an object or a file that is too long, with what its user
+    /// can do about it, such as the setting to raise, after its message. Any
+    /// other error as it is.
+    #[must_use]
+    pub fn advising(self, advice: &str) -> Self {
+        if !self.is_too_long() {
+            return self;
+        }
+        match self {
+            Self::Request {
+                url,
+                range,
+                failure,
+                cause,
+            } => Self::Request {
+                url,
+                range,
+                failure,
+                cause: format!("{cause}; {advice}"),
+            },
+            Self::File { path, range, error } => Self::File {
+                path,
+                range,
+                error: io::Error::new(error.kind(), format!("{error}; {advice}")),
+            },
+            other => other,
+        }
+    }
+
+    /// Whether the run has ended, by a cancel or by a panic of the I/O
+    /// scheduler: the read was stopped, and every later remote read ends so
+    /// too. Such an error says nothing of what was read. A reader that skips
+    /// units that cannot be read (IO-17), and an engine that keeps going
+    /// after a failed chunk (EN-44), ask this first and stop.
+    pub fn ended_run(&self) -> bool {
+        matches!(
+            self,
+            Self::Cancelled { .. } | Self::SchedulerPanicked { .. }
+        )
+    }
+
     /// Whether the error says that the object or the file does not exist,
     /// remote or local (IO-17).
     pub fn is_not_found(&self) -> bool {
         match self {
             Self::Request { failure, .. } => *failure == Failure::NotFound,
-            Self::File { error, .. } => error.kind() == io::ErrorKind::NotFound,
+            Self::File { error, .. } | Self::Listed { error, .. } => {
+                error.kind() == io::ErrorKind::NotFound
+            }
             _ => false,
         }
     }
@@ -227,15 +444,43 @@ impl fmt::Display for Error {
                 "cannot read {location}: this build of lasr-rs has no network access (it was \
                  built without the feature `remote`)"
             ),
-            Self::S3NotBuilt { location } => write!(
-                f,
-                "cannot read {location}: S3 access is not built yet in this version of lasr-rs"
-            ),
+            Self::S3Unsupported { setup, instead } => {
+                write!(f, "lasr-rs does not support {setup}: {instead}")
+            }
+            Self::S3Setup { place, reason, .. } => {
+                write!(f, "cannot set up S3 access: {place}: {reason}")
+            }
             Self::File {
                 path,
                 range: None,
                 error,
-            } => write!(f, "cannot open {}: {error}", path.display()),
+            } => {
+                // What a user typed, or a VPC names, may be a URL that lost its
+                // scheme, whose signature or password must not be shown
+                // (IO-4). A path at which there is something is none: it is
+                // not allowed, or is refused by the catalog, whose error has a
+                // text of its own, for not being a regular file.
+                let whole = path.to_string_lossy();
+                let is_there = error.kind() == io::ErrorKind::PermissionDenied
+                    || (error.kind() == io::ErrorKind::InvalidInput && error.get_ref().is_some());
+                let shown = if is_there {
+                    whole.to_string()
+                } else {
+                    redact(&whole)
+                };
+                write!(f, "cannot open {shown}: {error}")?;
+                if shown != whole {
+                    write!(
+                        f,
+                        " (a part of the name that could be a signature or a password is left \
+                         out; a URL starts with https:// or http://)"
+                    )?;
+                }
+                Ok(())
+            }
+            Self::Listed { path, error } => {
+                write!(f, "cannot open {}: {error}", path.display())
+            }
             Self::File { path, range, error } => write!(
                 f,
                 "cannot read {} of {}: {error}",
@@ -271,9 +516,26 @@ impl fmt::Display for Error {
                 offset: None,
                 reason,
             } => write!(f, "cannot read {location}: {reason}"),
-            Self::UnsupportedLas { location, reason } => {
+            Self::CopcHierarchy {
+                location,
+                offset,
+                reason,
+            } => write!(f, "cannot read {location}: at byte {offset}, {reason}"),
+            Self::UnsupportedLas { location, reason } | Self::CopcTooLarge { location, reason } => {
                 write!(f, "cannot read {location}: {reason}")
             }
+            Self::Coordinate {
+                location,
+                axis,
+                coordinate,
+                scale,
+                offset,
+            } => write!(
+                f,
+                "cannot read {location}: the {axis} coordinate {coordinate} of a point does not \
+                 fit in the 32-bit stored integers of the scale {scale} and offset {offset} it is \
+                 read into"
+            ),
             Self::PointRange {
                 location,
                 range,
@@ -282,6 +544,71 @@ impl fmt::Display for Error {
                 f,
                 "point records {}..{} asked of {location}, which holds {count}",
                 range.start, range.end
+            ),
+            Self::LasNotWritten { location, reason } => {
+                write!(f, "cannot write {location}: {reason}")
+            }
+            Self::PointValue {
+                location,
+                attribute,
+                value,
+                format,
+            } => write!(
+                f,
+                "cannot write {location}: a point has the {attribute} {value}, which a record of \
+                 point format {format} cannot hold"
+            ),
+            Self::Output { location, error } => write!(f, "cannot write {location}: {error}"),
+            Self::IndexMismatch {
+                location,
+                record,
+                x,
+                y,
+            } => write!(
+                f,
+                "the spatial index of {location} does not fit its points: record {record}, at \
+                 {x}, {y}, lies outside the cell the index puts it in"
+            ),
+            Self::Catalog { reason } => write!(f, "cannot build the catalog: {reason}"),
+            Self::SameFile { first, second } if first == second => write!(
+                f,
+                "cannot build the catalog: {first} is given twice, and its points would count \
+                 twice"
+            ),
+            Self::SameFile { first, second } => write!(
+                f,
+                "cannot build the catalog: {first} and {second} are the same file, and its \
+                 points would count twice"
+            ),
+            Self::UnknownInput { location } => write!(
+                f,
+                "cannot read {location}: an input is a .las, .laz or .vpc file, a directory or \
+                 an ept.json"
+            ),
+            Self::InputNotBuilt { location } => write!(
+                f,
+                "cannot read {location}: remote inputs and EPT datasets are not built yet in \
+                 this version of lasr-rs"
+            ),
+            Self::InvalidVpc {
+                location,
+                feature: Some(feature),
+                reason,
+            } => write!(f, "cannot read {location}: feature {feature}: {reason}"),
+            Self::InvalidVpc {
+                location,
+                feature: None,
+                reason,
+            } => write!(f, "cannot read {location}: {reason}"),
+            Self::SchedulerPanicked {
+                url,
+                range,
+                message,
+            } => write!(
+                f,
+                "the read of {} of {url} was stopped: internal error: the I/O scheduler \
+                 panicked, which cancelled the run: {message}",
+                Bytes(range)
             ),
             Self::Cancelled { url, range } => write!(
                 f,
@@ -310,7 +637,7 @@ mod tests {
         for failure in transient {
             assert!(failure.is_transient(), "{failure:?}");
         }
-        for failure in [Failure::NotFound, Failure::Final] {
+        for failure in [Failure::NotFound, Failure::TooLong, Failure::Final] {
             assert!(!failure.is_transient(), "{failure:?}");
         }
     }

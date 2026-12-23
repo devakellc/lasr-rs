@@ -10,7 +10,8 @@
 //! each kind and, for a kind that occurred more often, one that counts the
 //! others ([`WarningKind::Omitted`]): every kind that occurred is given,
 //! whatever the others, and a file cannot make its reader keep an unbounded
-//! list.
+//! list. The warnings of a written LAS or LAZ file are those of its plan
+//! ([`LasPlan::warnings`](crate::las::LasPlan::warnings)), and name that file.
 
 use std::collections::HashMap;
 use std::mem::{Discriminant, discriminant};
@@ -29,7 +30,8 @@ pub struct Warning {
 }
 
 /// What a reader tolerated. The first five are the defects of IO-24; the
-/// others are tolerated as LASlib, and therefore lasR, tolerates them.
+/// others are tolerated as LASlib, and therefore lasR, tolerates them; the last
+/// before [`Omitted`](Self::Omitted) are a writer's.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum WarningKind {
@@ -122,6 +124,17 @@ pub enum WarningKind {
         /// The name it is carried under.
         carried_as: String,
     },
+    /// Extra-bytes attributes named as aliases of canonical attributes
+    /// (appendix A of the specification), which conditions and metrics read
+    /// as those attributes: they are carried under other names, with their
+    /// types and their values (DM-3, D120). One warning says where they went.
+    ExtraBytesAliases {
+        /// The first [`MAX_LISTED_ALIASES`] of them, in the order of the
+        /// descriptors.
+        renamed: Vec<AliasRenamed>,
+        /// The number of all of them.
+        count: u64,
+    },
     /// An extra-bytes descriptor of type 1 to 10 whose scale is 0 or not
     /// finite, or whose offset is not finite: its bytes are carried unread,
     /// with its descriptor (DM-3).
@@ -152,6 +165,148 @@ pub enum WarningKind {
         /// The length the records are read at.
         used: u16,
     },
+    /// The `.lax` index beside the file is not used: it cannot be read, is
+    /// malformed or does not fit the file. Its points are found by decoding
+    /// it whole (IO-48, IO-49).
+    IndexNotUsed {
+        /// The index.
+        index: Location,
+        /// Why.
+        reason: String,
+    },
+    /// The WKT that is the CRS of the source is longer than
+    /// [`MAX_PARSED_WKT`](lasr_core::crs::MAX_PARSED_WKT): it is kept and
+    /// passed on as text, and no code, kind or unit is read from it (D75).
+    WktNotParsed {
+        /// The feature that gives it, counted from 1, when the source is a
+        /// VPC: its `proj:wkt2`.
+        feature: Option<u64>,
+        /// Its length in bytes.
+        length: u64,
+    },
+    /// An AWS profile holds static keys, which are used, beside settings that
+    /// say to get credentials in a way lasr-rs does not know: those are
+    /// passed over (IO-20, D51). The location is the shared file that holds
+    /// the keys, by its usual name, or by the variable that names it.
+    S3SettingsPassedOver {
+        /// The settings: `sso_*`, `credential_process`, `login_session`, and
+        /// those of a role that is not named, `web_identity_token_file`,
+        /// `credential_source` and `source_profile`.
+        settings: Vec<&'static str>,
+    },
+    /// A LAZ file whose points are read as one sequential unit, one chunk
+    /// after the other, as LASzip reads it: its chunk table cannot be used,
+    /// or it was compressed without chunks (IO-29).
+    LazSequential {
+        /// Why.
+        reason: String,
+    },
+    /// The chunks of a LAZ file hold more points than its header counts: the
+    /// count is used, as lasR and PDAL do (IO-24).
+    ChunksBeyondCount {
+        /// The count of the header.
+        count: u64,
+        /// The chunks the chunk table lists.
+        chunks: u64,
+        /// The points they hold at least: all but the last chunk of a file of
+        /// fixed-size chunks hold the chunk size, and the last at least one.
+        held: u64,
+    },
+    /// The header of a LAZ file counts no point, its chunk table cannot be
+    /// used or it has none, and its point data hold bytes enough for one:
+    /// what a compressor that was interrupted leaves. No point is read
+    /// (IO-24).
+    PointDataUncounted {
+        /// The bytes after the start of the chunks.
+        bytes: u64,
+        /// Why the chunks are not known.
+        reason: String,
+    },
+    /// The coordinates of a source are read into a scale and offset that
+    /// they do not fit exactly: each is rounded to the nearest stored
+    /// integer, halves away from zero (DM-14).
+    CoordinatesRounded {
+        /// The scale and offset of the source, per axis, as the bits of
+        /// `f64`s.
+        from: [[u64; 2]; 3],
+        /// The scale and offset they are read into, the same way.
+        to: [[u64; 2]; 3],
+    },
+    /// The box of the header of a COPC file reaches beyond the cube of its
+    /// octree along X or Y. A header that says too much and a writer that put
+    /// the points beyond the cube in the nearest node lose nothing; a cube
+    /// that is not the one of the nodes makes queries of a region lose points
+    /// (IO-34).
+    BoundsBeyondCube {
+        /// How far, as the bits of an `f64`.
+        by: u64,
+    },
+    /// Nodes of a COPC file whose cubes lie beside the box of the header, though
+    /// they hold points: the box or the cube of the octree is wrong. When it is
+    /// the cube, queries of a region lose points (IO-34).
+    NodesBesideBounds {
+        /// The nodes beside the box.
+        nodes: u64,
+        /// The nodes with points of the file.
+        of: u64,
+    },
+    /// Nodes of a COPC file hold points outside their cubes. Every point asked
+    /// for was read, since no node was left out for its place; a query that
+    /// leaves some out is refused (IO-34).
+    PointsOutsideNodes {
+        /// The points.
+        points: u64,
+        /// The nodes that hold them.
+        nodes: u64,
+    },
+    /// A bucket of AWS S3 is in another region than the one that is set: the
+    /// bucket's is used for it (IO-21, D98). The location is the bucket.
+    S3RegionOfBucket {
+        /// The region that the environment or the AWS profile gives, `None`
+        /// when it is not written as a region of AWS: what a variable holds
+        /// may be a secret in the wrong place, and is not shown then.
+        given: Option<String>,
+        /// The region that the bucket reported, `None` as for the other.
+        used: Option<String>,
+    },
+    /// Attributes that a written LAS or LAZ file does not hold, because its
+    /// point format has no field for them (IO-25).
+    AttributesNotWritten {
+        /// Their names.
+        attributes: Vec<String>,
+        /// The point format.
+        format: u8,
+    },
+    /// An extra-bytes attribute whose name is longer than the 32 bytes of a
+    /// descriptor: it is written under the start of its name, as lasR writes
+    /// it.
+    AttributeNameCut {
+        /// Its name.
+        name: String,
+        /// The name in the file.
+        written: String,
+    },
+    /// The source of a written file holds a CRS as a WKT and as GeoTIFF key
+    /// records: the WKT is written, not the keys (IO-26, V52).
+    GeoKeysNotWritten,
+    /// A CRS, or a part of it, that a written file does not hold (IO-26).
+    CrsNotWritten {
+        /// What is not written, and why.
+        reason: String,
+    },
+    /// A written file of extra-bytes attributes in a version below LAS 1.4,
+    /// which was asked for: extra bytes are defined in LAS 1.4, and some
+    /// programs show none in an older file, PDAL among them (D64).
+    ExtraBytesInOldVersion {
+        /// The minor version.
+        version: u8,
+    },
+    /// A written file holds a WKT that is longer than GDAL parses, so that
+    /// programs built on it read no CRS, or do not read the file.
+    LongWkt {
+        /// The bytes of the WKT.
+        length: u64,
+    },
     /// More warnings of one kind than [`MAX_WARNINGS_PER_KIND`] at once: how
     /// many more of that kind were not kept.
     Omitted {
@@ -160,7 +315,98 @@ pub enum WarningKind {
         /// Their number.
         count: u64,
     },
+    /// A source of zero points, left out of the catalog (IO-44).
+    NoPoints,
+    /// Sources whose CRS is not that of the first source, which is used
+    /// (DM-39). The location of the warning is the first of them.
+    MixedCrs {
+        /// The first source.
+        first: Location,
+        /// The number of sources whose CRS differs.
+        count: u64,
+    },
+    /// Two forms of the CRS of a feature of a VPC describe different CRS: the
+    /// first of `proj:wkt2`, `proj:epsg` and `proj:code` is used (IO-46).
+    VpcCrsConflict {
+        /// The feature, counted from 1.
+        feature: u64,
+        /// The form used.
+        used: &'static str,
+        /// The form that says otherwise, `proj:epsg` or `proj:code`.
+        other: &'static str,
+        /// Its code.
+        code: u32,
+    },
+    /// The `proj:wkt2` of a feature of a VPC is no CRS that can be read: it
+    /// is kept, and no code, kind or unit is read from it (IO-46).
+    VpcWktInvalid {
+        /// The feature, counted from 1.
+        feature: u64,
+    },
+    /// A feature of a VPC gives its CRS only in a form that is not read: the
+    /// CRS is that of the file, once opened (IO-46).
+    VpcCrsNotRead {
+        /// The feature, counted from 1.
+        feature: u64,
+        /// The form: `proj:projjson`, or a `proj:code` that is not one code of
+        /// EPSG.
+        form: &'static str,
+    },
+    /// The header of a file counts another number of points than the VPC
+    /// that lists it, whose count stands (IO-47) unless it is 0 (D72).
+    VpcCountDiffers {
+        /// The count of the VPC.
+        declared: u64,
+        /// The count of the file.
+        held: u64,
+    },
+    /// The box of the header of a file is not the one that the VPC that lists
+    /// it declares, which stands (IO-47). Of its edges, the one that is the
+    /// farthest from the header's.
+    VpcBoundsDiffer {
+        /// The edge: `xmin`, `ymin`, `zmin`, `xmax`, `ymax` or `zmax`.
+        edge: &'static str,
+        /// Where the VPC has it, as the bits of an `f64`.
+        declared: u64,
+        /// Where the header has it, as the bits of an `f64`.
+        held: u64,
+    },
+    /// The CRS of a file is not the one that the VPC that lists it declares,
+    /// which stands (DM-35): another code, another kind or unit where a code
+    /// is missing, or a vertical part that one of them lacks.
+    VpcCrsDiffers {
+        /// The CRS of the VPC, in words.
+        declared: String,
+        /// The CRS of the file, in words.
+        held: String,
+    },
+    /// More warnings of one kind over the sources of a catalog than
+    /// [`MAX_WARNINGS_PER_KIND`]: how many more. The location of the warning
+    /// is the first source whose warning is not given.
+    OmittedInCatalog {
+        /// The kind, as [`WarningKind::name`] names it.
+        kind: &'static str,
+        /// Their number.
+        count: u64,
+    },
 }
+
+/// An extra-bytes attribute carried under another name because its own is an
+/// alias ([`WarningKind::ExtraBytesAliases`]).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct AliasRenamed {
+    /// The name of its descriptor.
+    pub name: String,
+    /// The name it is carried under.
+    pub carried_as: String,
+    /// The attribute that its name is an alias of.
+    pub canonical: &'static str,
+    /// Whether it is carried as opaque bytes, which have no value.
+    pub opaque: bool,
+}
+
+/// The attributes that one [`WarningKind::ExtraBytesAliases`] names.
+pub const MAX_LISTED_ALIASES: usize = 16;
 
 impl WarningKind {
     /// The name of the kind, as its variant is named.
@@ -175,10 +421,37 @@ impl WarningKind {
             Self::RecordCut { .. } => "RecordCut",
             Self::ExtraBytesEmpty { .. } => "ExtraBytesEmpty",
             Self::ExtraBytesRenamed { .. } => "ExtraBytesRenamed",
+            Self::ExtraBytesAliases { .. } => "ExtraBytesAliases",
             Self::ExtraBytesScaling { .. } => "ExtraBytesScaling",
             Self::ShortHeader { .. } => "ShortHeader",
             Self::RecordLengthShort { .. } => "RecordLengthShort",
+            Self::IndexNotUsed { .. } => "IndexNotUsed",
+            Self::WktNotParsed { .. } => "WktNotParsed",
+            Self::S3SettingsPassedOver { .. } => "S3SettingsPassedOver",
+            Self::LazSequential { .. } => "LazSequential",
+            Self::ChunksBeyondCount { .. } => "ChunksBeyondCount",
+            Self::PointDataUncounted { .. } => "PointDataUncounted",
+            Self::CoordinatesRounded { .. } => "CoordinatesRounded",
+            Self::BoundsBeyondCube { .. } => "BoundsBeyondCube",
+            Self::NodesBesideBounds { .. } => "NodesBesideBounds",
+            Self::PointsOutsideNodes { .. } => "PointsOutsideNodes",
+            Self::S3RegionOfBucket { .. } => "S3RegionOfBucket",
+            Self::AttributesNotWritten { .. } => "AttributesNotWritten",
+            Self::AttributeNameCut { .. } => "AttributeNameCut",
+            Self::GeoKeysNotWritten => "GeoKeysNotWritten",
+            Self::CrsNotWritten { .. } => "CrsNotWritten",
+            Self::ExtraBytesInOldVersion { .. } => "ExtraBytesInOldVersion",
+            Self::LongWkt { .. } => "LongWkt",
             Self::Omitted { .. } => "Omitted",
+            Self::NoPoints => "NoPoints",
+            Self::MixedCrs { .. } => "MixedCrs",
+            Self::VpcCrsConflict { .. } => "VpcCrsConflict",
+            Self::VpcWktInvalid { .. } => "VpcWktInvalid",
+            Self::VpcBoundsDiffer { .. } => "VpcBoundsDiffer",
+            Self::OmittedInCatalog { .. } => "OmittedInCatalog",
+            Self::VpcCrsNotRead { .. } => "VpcCrsNotRead",
+            Self::VpcCountDiffers { .. } => "VpcCountDiffers",
+            Self::VpcCrsDiffers { .. } => "VpcCrsDiffers",
         }
     }
 }
@@ -190,7 +463,7 @@ pub const MAX_WARNINGS_PER_KIND: usize = 4;
 /// Collects the warnings of one reading of a source, keeping at most
 /// [`MAX_WARNINGS_PER_KIND`] of each kind, in the order they were made, and
 /// counting the others of each kind.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Collector {
     kinds: Vec<WarningKind>,
     /// Per kind, the warnings kept and those not, with the name of the kind,
@@ -231,6 +504,58 @@ impl Collector {
                 kind,
             })
             .collect()
+    }
+}
+
+/// Gathers the warnings of the sources of a catalog: at most
+/// [`MAX_WARNINGS_PER_KIND`] of each kind over all of them, in the order they
+/// come, and a count of the others.
+#[derive(Debug, Default)]
+pub(crate) struct Gathered {
+    kept: Vec<Warning>,
+    /// Per kind, by its name, the warnings kept.
+    counts: HashMap<&'static str, usize>,
+    /// Per kind, in the order they first occurred, those not kept: the first
+    /// source and their number.
+    omitted: Vec<(&'static str, Location, u64)>,
+}
+
+impl Gathered {
+    /// Keeps a warning, or counts it beyond the limit of its kind. One that
+    /// counts what a source did not give adds to the count of that kind.
+    pub(crate) fn push(&mut self, warning: Warning) {
+        let (kind, count) = match warning.kind {
+            WarningKind::Omitted { kind, count } => (kind, count),
+            _ => {
+                let kept = self.counts.entry(warning.kind.name()).or_default();
+                if *kept < MAX_WARNINGS_PER_KIND {
+                    *kept += 1;
+                    self.kept.push(warning);
+                    return;
+                }
+                (warning.kind.name(), 1)
+            }
+        };
+        match self.omitted.iter_mut().find(|(k, ..)| *k == kind) {
+            Some((.., n)) => *n += count,
+            None => self.omitted.push((kind, warning.location, count)),
+        }
+    }
+
+    /// The warnings kept, in the order they came.
+    pub(crate) fn kept(&self) -> &[Warning] {
+        &self.kept
+    }
+
+    /// For each kind that occurred more often, how many more.
+    pub(crate) fn omitted(&self) -> impl Iterator<Item = Warning> {
+        self.omitted.iter().map(|(kind, location, count)| Warning {
+            location: location.clone(),
+            kind: WarningKind::OmittedInCatalog {
+                kind,
+                count: *count,
+            },
+        })
     }
 }
 
@@ -309,6 +634,27 @@ impl fmt::Display for Warning {
                  or of an attribute of LAS, or none; its bytes are carried unread as \
                  '{carried_as}'"
             ),
+            WarningKind::ExtraBytesAliases { renamed, count } => {
+                f.write_str(
+                    "conditions and metrics give the names of these extra-bytes attributes to \
+                     attributes of LAS, so they are carried under other names:",
+                )?;
+                for (i, r) in renamed.iter().enumerate() {
+                    let comma = if i == 0 { "" } else { ";" };
+                    write!(
+                        f,
+                        "{comma} '{}' (read as '{}') as '{}'",
+                        r.name, r.canonical, r.carried_as
+                    )?;
+                    if r.opaque {
+                        f.write_str(", opaque bytes without a value")?;
+                    }
+                }
+                match count.saturating_sub(renamed.len() as u64) {
+                    0 => Ok(()),
+                    more => write!(f, "; and {more} more"),
+                }
+            }
             WarningKind::ExtraBytesScaling {
                 name,
                 scale,
@@ -336,9 +682,174 @@ impl fmt::Display for Warning {
                  the point data, the point count times {used}, which shorter records followed by \
                  stray bytes would have too"
             ),
+            WarningKind::IndexNotUsed { index, reason } => write!(
+                f,
+                "the spatial index {index} is not used: {reason}; without it a query decodes the \
+                 whole file"
+            ),
+            WarningKind::WktNotParsed { feature, length } => {
+                match feature {
+                    Some(feature) => write!(f, "the proj:wkt2 of feature {feature}")?,
+                    None => write!(f, "the WKT of the CRS")?,
+                }
+                write!(
+                    f,
+                    " is {length} bytes long, more than the {} that are parsed; it is kept as \
+                     text, and no EPSG code is read from it",
+                    lasr_core::crs::MAX_PARSED_WKT
+                )
+            }
+            WarningKind::S3SettingsPassedOver { settings } => write!(
+                f,
+                "the static keys of the AWS profile are used; lasr-rs does not support its \
+                 settings {}, which are passed over",
+                settings.join(", ")
+            ),
+            WarningKind::LazSequential { reason } => write!(
+                f,
+                "{reason}; its points are read as one sequential unit, one chunk after the other"
+            ),
+            WarningKind::ChunksBeyondCount {
+                count,
+                chunks,
+                held,
+            } => write!(
+                f,
+                "the {chunks} chunks of its chunk table hold at least {held} points, more than \
+                 the {count} its header counts; {count} are read"
+            ),
+            WarningKind::PointDataUncounted { bytes, reason } => write!(
+                f,
+                "its header counts no point, and its point data hold {bytes} bytes; no point is \
+                 read ({reason})"
+            ),
+            WarningKind::CoordinatesRounded { from, to } => {
+                write!(f, "its coordinates are read into another scale and offset")?;
+                for (axis, (from, to)) in ["X", "Y", "Z"].iter().zip(from.iter().zip(to)) {
+                    let [fs, fo, ts, to] = [from[0], from[1], to[0], to[1]].map(f64::from_bits);
+                    write!(
+                        f,
+                        "; {axis} of scale {fs} and offset {fo} into {ts} and {to}"
+                    )?;
+                }
+                write!(f, "; each is rounded to the nearest, halves away from zero")
+            }
+            WarningKind::BoundsBeyondCube { by } => write!(
+                f,
+                "the box of its header reaches {} beyond the cube of its COPC hierarchy: when the \
+                 cube is the one that is wrong, queries of a region of the file miss points",
+                f64::from_bits(*by)
+            ),
+            WarningKind::NodesBesideBounds { nodes, of } => write!(
+                f,
+                "{nodes} of the {of} nodes of its COPC hierarchy lie beside the box of its \
+                 header: when the cube of the hierarchy is the one that is wrong, queries of a \
+                 region of the file miss points"
+            ),
+            WarningKind::PointsOutsideNodes { points, nodes } => write!(
+                f,
+                "{points} points of {nodes} nodes of its COPC hierarchy lie outside the cubes of \
+                 their nodes: they are read, and a query of a part of the file is refused"
+            ),
+            WarningKind::S3RegionOfBucket { given, used } => {
+                let named = |region: &Option<String>| {
+                    region.as_ref().map_or_else(
+                        || "another region".to_string(),
+                        |r| format!("the region {r}"),
+                    )
+                };
+                write!(
+                    f,
+                    "the bucket is in {}, which is used for it; AWS_REGION, AWS_DEFAULT_REGION or \
+                     the AWS profile gives {}",
+                    named(used),
+                    named(given)
+                )
+            }
+            WarningKind::AttributesNotWritten { attributes, format } => write!(
+                f,
+                "point format {format} has no field for {}, not written",
+                attributes.join(", ")
+            ),
+            WarningKind::AttributeNameCut { name, written } => write!(
+                f,
+                "the name of the attribute '{name}' is longer than the 32 bytes of an \
+                 extra-bytes descriptor; it is written as '{written}'"
+            ),
+            WarningKind::GeoKeysNotWritten => write!(
+                f,
+                "its source holds a CRS as a WKT and as GeoTIFF keys; the WKT is written, not \
+                 the keys"
+            ),
+            WarningKind::CrsNotWritten { reason } => write!(f, "{reason}"),
+            WarningKind::ExtraBytesInOldVersion { version } => write!(
+                f,
+                "it holds extra-bytes attributes in LAS 1.{version}, which some programs, PDAL \
+                 among them, show only in LAS 1.4"
+            ),
+            WarningKind::LongWkt { length } => write!(
+                f,
+                "the WKT of its CRS is {length} bytes long, more than the 100,000 that GDAL \
+                 parses: other programs may read no CRS from the file, or not read it"
+            ),
             WarningKind::Omitted { kind, count } => {
                 write!(f, "{count} more warnings of the kind {kind} are not given")
             }
+            WarningKind::NoPoints => {
+                write!(
+                    f,
+                    "the source holds zero points and is left out of the catalog"
+                )
+            }
+            WarningKind::MixedCrs { first, count } => write!(
+                f,
+                "the CRS is not that of the first source, {first}, which is used; {count} \
+                 sources differ from it"
+            ),
+            WarningKind::VpcCrsConflict {
+                feature,
+                used,
+                other,
+                code,
+            } => write!(
+                f,
+                "the {used} of feature {feature} is not the CRS of its {other}, EPSG:{code}; the \
+                 {used} is used"
+            ),
+            WarningKind::VpcWktInvalid { feature } => write!(
+                f,
+                "the proj:wkt2 of feature {feature} is no CRS that can be read; it is kept, and \
+                 no EPSG code is read from it"
+            ),
+            WarningKind::VpcCrsNotRead { feature, form } => write!(
+                f,
+                "feature {feature} gives its CRS as {form} alone, which is not read; the CRS of \
+                 the file is used"
+            ),
+            WarningKind::VpcCountDiffers { declared, held } => write!(
+                f,
+                "the virtual point cloud counts {declared} points, the header of the file {held}"
+            ),
+            WarningKind::VpcCrsDiffers { declared, held } => write!(
+                f,
+                "the virtual point cloud declares {declared}, which is used, the file {held}"
+            ),
+            WarningKind::VpcBoundsDiffer {
+                edge,
+                declared,
+                held,
+            } => write!(
+                f,
+                "the virtual point cloud declares a box whose {edge} is {}, which is used, the \
+                 header of the file has it at {}",
+                f64::from_bits(*declared),
+                f64::from_bits(*held)
+            ),
+            WarningKind::OmittedInCatalog { kind, count } => write!(
+                f,
+                "{count} more warnings of the kind {kind}, on this source and others, are not \
+                 given"
+            ),
         }
     }
 }

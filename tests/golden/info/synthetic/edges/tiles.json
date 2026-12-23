@@ -1,0 +1,88 @@
+{
+  "catalog": {
+    "bounds": [
+      1000.0,
+      2000.0,
+      100.08,
+      1200.0,
+      2100.0,
+      120.0
+    ],
+    "crs": {
+      "horizontal_epsg": null,
+      "linear_unit": null,
+      "vertical_epsg": null,
+      "wkt": ""
+    },
+    "point_count": 225,
+    "sources": 2
+  },
+  "sources": [
+    {
+      "bounds": [
+        1099.99,
+        2000.0,
+        100.08,
+        1200.0,
+        2100.0,
+        120.0
+      ],
+      "crs": {
+        "horizontal_epsg": null,
+        "linear_unit": null,
+        "vertical_epsg": null,
+        "wkt": ""
+      },
+      "index": "none",
+      "kind": "las",
+      "location": "synthetic/edges/tiles/east.las",
+      "offset": [
+        1100.0,
+        2000.0,
+        0.0
+      ],
+      "point_count": 112,
+      "point_format": 1,
+      "records": [],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "version": "1.2"
+    },
+    {
+      "bounds": [
+        1000.0,
+        2000.0,
+        100.35000000000001,
+        1100.01,
+        2100.0,
+        119.84
+      ],
+      "crs": {
+        "horizontal_epsg": null,
+        "linear_unit": null,
+        "vertical_epsg": null,
+        "wkt": ""
+      },
+      "index": "none",
+      "kind": "las",
+      "location": "synthetic/edges/tiles/west.las",
+      "offset": [
+        1100.0,
+        2000.0,
+        0.0
+      ],
+      "point_count": 113,
+      "point_format": 1,
+      "records": [],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "version": "1.2"
+    }
+  ]
+}

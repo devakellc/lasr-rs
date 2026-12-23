@@ -1,0 +1,21 @@
+﻿# made for the fuzz targets
+[default]
+region = us-east-2
+aws_access_key_id = MADEUPID
+aws_secret_access_key = made/up+key=
+aws_session_token = made/up+token==
+
+[profile dev]
+sso_session = my-sso
+services = local
+s3 =
+    max_concurrent_requests=10
+    endpoint_url = http://localhost
+[sso-session my-sso]
+sso_region = us-east-1
+[services local]
+s3 =
+  endpoint_url = http://localhost:9000
+[profile "with space"]
+credential_process = /bin/x --option
+  continued

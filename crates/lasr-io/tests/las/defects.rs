@@ -4,7 +4,7 @@
 
 use lasr_core::crs::Crs;
 use lasr_core::schema::AttributeId;
-use lasr_io::las::LasFile;
+use lasr_io::las::{LasFile, Selection};
 use lasr_io::{Error, WarningKind};
 
 use super::{bytes, open, open_bytes, open_unsized, read_all, try_open};
@@ -203,39 +203,50 @@ fn las_1_5_files_of_lastools_are_refused() {
 }
 
 /// The LAZ files whose legacy and 64-bit point counts disagree, in the two
-/// directions of the LAS files (IO-24, V27): they open, with the counts of
-/// the manifest and a warning that names the file. Their chunk table, 10
-/// chunks of 10 points, allows 100 points and not 60, so that IO-24 reads
-/// 100 from both; reading them through the chunk table is for the LAZ reader
-/// of work package P1-3, which gives `PointCounts::resolve` what the table
-/// allows, and tests it.
+/// directions of the LAS files (IO-24, V27), 100 points in 10 chunks of 10:
+/// the chunk table allows a count above 90 and at most 100, so that both
+/// read the points of their LAS twins, 100, with a warning, whichever of the
+/// two counts it is. PDAL reads the 64-bit count and lasR the legacy one,
+/// each the first points of the file (the manifest; the corpus cases
+/// `defect_counts_legacy_*_laz` compare lasR's `summarise`).
 #[test]
-fn laz_files_whose_counts_disagree_open_with_a_warning() {
+fn laz_files_whose_counts_disagree_read_what_the_chunk_table_allows() {
     let manifest = super::golden::json(&super::golden::path("tests/data/synthetic/MANIFEST.json"));
-    for (name, legacy, extended) in [
-        ("counts_legacy_smaller.laz", 60, 100),
-        ("counts_legacy_larger.laz", 100, 60),
+    for (name, legacy, extended, lasr) in [
+        ("counts_legacy_smaller", 60u32, 100u64, 60u64),
+        ("counts_legacy_larger", 100, 60, 100),
     ] {
-        let f = open(&format!("synthetic/defects/{name}"));
+        let laz = format!("{name}.laz");
+        let f = open(&format!("synthetic/defects/{laz}"));
         assert!(f.is_compressed(), "{name}");
         let counts = f.header().point_counts();
         assert_eq!((counts.legacy, counts.extended), (legacy, Some(extended)));
-        assert!(
-            warnings(&f, name)
-                .iter()
-                .any(|w| matches!(w, WarningKind::PointCountsDisagree { .. })),
-            "{name}"
+        assert_eq!(f.point_count(), 100, "{name}");
+        assert_eq!(
+            warnings(&f, &laz),
+            [WarningKind::PointCountsDisagree {
+                legacy,
+                extended,
+                used: 100
+            }]
         );
-        let facts = &manifest["files"][format!("defects/{name}")];
-        assert_eq!(facts["point_count"], 100, "{name}");
-        let laszip = &facts["laszip"];
-        let (n, s) = (
-            laszip["chunks"].as_u64().unwrap(),
-            laszip["chunk_size"].as_u64().unwrap(),
+        let units = f.units().unwrap().unwrap();
+        assert_eq!(units.len(), 10, "{name}");
+        assert!(units.iter().all(|u| u.len() == 10), "{name}");
+        let cloud = read_all(&f);
+        assert_eq!(
+            cloud,
+            read_all(&open(&format!("synthetic/defects/{name}.las")))
         );
-        assert_eq!((n, s), (10, 10), "{name}");
-        let allowed = |c: u64| c > (n - 1) * s && c <= n * s;
-        assert_eq!(counts.resolve(allowed).count, 100, "{name}");
+        // What PDAL reads of the same file: its 64-bit count of points.
+        let facts = &manifest["files"][format!("defects/{laz}")];
+        assert_eq!(facts["pdal"]["count"], extended, "{name}");
+        assert_eq!(facts["lasr_observed"]["points"], lasr, "{name}");
+        let first = f
+            .read(0..extended, &f.select(&Selection::all()))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let bounds: Vec<f64> = super::golden::bounds(&first).unwrap().into();
+        assert_eq!(facts["pdal"]["bounds"], serde_json::json!(bounds), "{name}");
     }
 }
 
@@ -335,19 +346,16 @@ fn other_forms_are_refused_with_what_was_expected() {
 }
 
 #[test]
-fn the_points_of_a_laz_file_are_refused_until_p1_3() {
+fn the_header_and_records_of_a_laz_file_are_read() {
     for file in ["lasr/Example.laz", "synthetic/pdrf6/dataset.laz"] {
         let f = open(file);
         assert!(f.is_compressed());
         assert!(f.point_count() > 0);
-        let e = f
+        // Its points too, which the tests of the LAZ reader compare (P1-3).
+        let cloud = f
             .read(0..1, &f.select(&lasr_io::las::Selection::all()))
-            .unwrap_err()
-            .to_string();
-        assert!(
-            e.contains("reading the points of a LAZ file is not built yet"),
-            "{e}"
-        );
+            .unwrap();
+        assert_eq!(cloud.len(), 1);
     }
     // The header, the records and the CRS of a LAZ file are read.
     let f = open("synthetic/pdrf6/dataset.laz");
@@ -458,20 +466,20 @@ fn extra_bytes_where_the_specification_is_silent() {
     // second carried unread with its descriptor.
     let data = with_extra_bytes(
         &[[
-            descriptor(3, 0, "a", 0.0, 0.0),
-            descriptor(3, 0, "a", 0.0, 0.0),
+            descriptor(3, 0, "v", 0.0, 0.0),
+            descriptor(3, 0, "v", 0.0, 0.0),
         ]
         .concat()],
         &|i| u16s(i as u16, 1000 + i as u16),
     );
     let f = open_bytes("duplicate.las", data).unwrap();
-    assert_eq!(column::<u16>(&f, "a")[..3], [0, 1, 2]);
+    assert_eq!(column::<u16>(&f, "v")[..3], [0, 1, 2]);
     let carried = read_all(&f);
     let AttributeId::Column(c) = carried.schema().find("extrabytes_2").unwrap() else {
         panic!("a column")
     };
     let attribute = &carried.schema().attributes()[c];
-    assert_eq!(attribute.descriptor().unwrap()[4], b'a');
+    assert_eq!(attribute.descriptor().unwrap()[4], b'v');
     assert_eq!(
         carried.columns()[c].as_bytes()[..4],
         [0xE8, 0x03, 0xE9, 0x03]
@@ -479,7 +487,7 @@ fn extra_bytes_where_the_specification_is_silent() {
     assert_eq!(
         f.warnings()[0].kind,
         WarningKind::ExtraBytesRenamed {
-            name: "a".into(),
+            name: "v".into(),
             carried_as: "extrabytes_2".into()
         }
     );
@@ -509,10 +517,10 @@ fn extra_bytes_where_the_specification_is_silent() {
         WarningKind::ExtraBytesScaling { .. }
     ));
     // Several extra-bytes records are read one after the other, as LASlib
-    // reads them (lasR: p and q).
+    // reads them (lasR: both).
     let data = with_extra_bytes(
         &[
-            descriptor(3, 0, "p", 0.0, 0.0),
+            descriptor(3, 0, "m", 0.0, 0.0),
             descriptor(3, 0, "q", 0.0, 0.0),
         ],
         &|i| u16s(i as u16, 500 + i as u16),
@@ -520,14 +528,14 @@ fn extra_bytes_where_the_specification_is_silent() {
     let f = open_bytes("two_records.las", data).unwrap();
     assert_eq!(column::<u16>(&f, "q")[..2], [500, 501]);
     // Each record is cut into its own descriptors: 8 stray bytes after the
-    // first do not shift the second (lasR: p and q).
-    let mut first = descriptor(3, 0, "p", 0.0, 0.0);
+    // first do not shift the second (lasR: both).
+    let mut first = descriptor(3, 0, "m", 0.0, 0.0);
     first.extend([0xEE; 8]);
     let data = with_extra_bytes(&[first, descriptor(3, 0, "q", 0.0, 0.0)], &|i| {
         u16s(i as u16, 500 + i as u16)
     });
     let f = open_bytes("stray.las", data).unwrap();
-    assert_eq!(column::<u16>(&f, "p")[..2], [0, 1]);
+    assert_eq!(column::<u16>(&f, "m")[..2], [0, 1]);
     assert_eq!(column::<u16>(&f, "q")[..2], [500, 501]);
     assert_eq!(
         f.warnings().into_iter().map(|w| w.kind).collect::<Vec<_>>(),
@@ -610,6 +618,52 @@ fn headers_where_the_specification_is_silent() {
         e.contains("the header counts 5 extended records; record 1"),
         "{e}"
     );
+}
+
+/// D75: the WKT of an extended record that is too long to be parsed is the CRS
+/// of the file, as text, with a warning once the record is listed; it is
+/// passed to a writer whole. A WKT of an ordinary record before it is the CRS,
+/// and nothing is said of the other.
+#[test]
+fn a_wkt_too_long_to_be_parsed_is_kept_with_a_warning() {
+    let file = "synthetic/crs/wkt_evlr_long.las";
+    let f = open(file);
+    let crs = f.crs().unwrap().unwrap();
+    assert_eq!(crs.info(), &Default::default());
+    assert_eq!(crs.unparsed_wkt(), Some(100_001));
+    let wkt = crs.wkt().unwrap();
+    assert!(wkt.starts_with(b"PROJCS[") && wkt.ends_with(b"\"26917\"]]"));
+    let warnings = f.warnings();
+    let kinds: Vec<_> = warnings.iter().map(|w| w.kind.clone()).collect();
+    assert_eq!(
+        kinds,
+        [WarningKind::WktNotParsed {
+            feature: None,
+            length: 100_001
+        }]
+    );
+    let message = warnings[0].to_string();
+    assert!(
+        message.contains("wkt_evlr_long.las: the WKT of the CRS is 100001 bytes long, more than")
+            && message.contains("100000 that"),
+        "{message}"
+    );
+    // The record as a writer gets it: the text and its NUL.
+    let header = f.cloud_header().unwrap();
+    assert_eq!(header.records.last().unwrap().payload.len(), 100_002);
+    assert_eq!(read_all(&f), read_all(&open("synthetic/crs/wkt_evlr.las")));
+
+    // The same record after a WKT in an ordinary one, that of wkt_vlr.las.
+    let (long, mut both) = (bytes(file), bytes("synthetic/crs/wkt_vlr.las"));
+    let start = u64::from_le_bytes(long[235..243].try_into().unwrap());
+    let end = both.len() as u64;
+    both[235..243].copy_from_slice(&end.to_le_bytes());
+    both[243..247].copy_from_slice(&1u32.to_le_bytes());
+    both.extend(&long[start as usize..]);
+    let f = open_bytes("both.las", both).unwrap();
+    assert_eq!(f.extended_records().unwrap()[0].payload.len(), 100_002);
+    assert_eq!(f.crs().unwrap().unwrap().info().code, Some(26917));
+    assert!(f.warnings().is_empty(), "{:?}", f.warnings());
 }
 
 /// D36: a record length shorter than the point format needs. When the size
@@ -762,6 +816,62 @@ fn names_of_las_are_never_taken_by_extra_bytes() {
     schema.add_flag(lasr_core::flags::Flag::Overlap).unwrap();
 }
 
+/// D120: an extra-bytes attribute named as an alias of appendix A is read
+/// under a generated name, with its type, its scaling and its values, and the
+/// warning says where they went (lasR reads it under its own name, which its
+/// conditions and metrics give to the canonical attribute). Every alias, on
+/// a format that has its attribute and on one that lacks it.
+#[test]
+fn names_of_aliases_give_way_and_keep_their_values() {
+    let mut seen = 0;
+    for (canonical, aliases) in lasr_core::alias::ALIASES {
+        for &alias in aliases {
+            let descriptors = [
+                descriptor(3, 0, "first", 0.0, 0.0),
+                descriptor(4, 0x18, alias, 0.5, 100.0),
+            ];
+            let data = with_extra_bytes(&descriptors, &|i| {
+                let mut b = (i as u16).to_le_bytes().to_vec();
+                b.extend((-(i as i16)).to_le_bytes());
+                b
+            });
+            let f = open_bytes("alias.las", data).unwrap();
+            assert_eq!(f.schema().find(alias), None, "{alias}");
+            let cloud = read_all(&f);
+            let id = cloud.schema().find("extrabytes_2").unwrap();
+            let mut values = [0.0; 3];
+            cloud.read_f64(id, 0, &mut values).unwrap();
+            assert_eq!(values, [100.0, 99.5, 99.0], "{alias}");
+            let AttributeId::Column(c) = id else {
+                panic!("a column")
+            };
+            let attribute = &cloud.schema().attributes()[c];
+            assert_eq!(attribute.name_in_file(), alias);
+            assert_eq!(attribute.storage(), lasr_core::StorageType::I16);
+            let warnings = f.warnings();
+            assert_eq!(warnings.len(), 1, "{warnings:?}");
+            assert_eq!(
+                warnings[0].kind,
+                WarningKind::ExtraBytesAliases {
+                    renamed: vec![lasr_io::AliasRenamed {
+                        name: alias.into(),
+                        carried_as: "extrabytes_2".into(),
+                        canonical,
+                        opaque: false,
+                    }],
+                    count: 1,
+                }
+            );
+            let text = warnings[0].to_string();
+            assert!(text.contains(&format!("'{alias}'")), "{text}");
+            assert!(text.contains(&format!("'{canonical}'")), "{text}");
+            assert!(text.contains("'extrabytes_2'"), "{text}");
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 58);
+}
+
 /// D38: descriptors in both an ordinary and an extended record. The
 /// ordinary record's are read, and those of the extended record only when
 /// no ordinary record holds any; LASlib lets the extended record's replace
@@ -853,7 +963,7 @@ fn format6_with(
 #[test]
 fn an_ordinary_record_without_a_whole_descriptor_gives_way() {
     let pq = [
-        descriptor(3, 0, "p", 0.0, 0.0),
+        descriptor(3, 0, "m", 0.0, 0.0),
         descriptor(3, 0, "q", 0.0, 0.0),
     ]
     .concat();
@@ -877,7 +987,7 @@ fn an_ordinary_record_without_a_whole_descriptor_gives_way() {
     ] {
         let data = format6_with(&[ordinary], std::slice::from_ref(&pq), &values);
         let f = open_bytes(name, data).unwrap();
-        assert_eq!(column::<u16>(&f, "p")[..2], [100, 101], "{name}");
+        assert_eq!(column::<u16>(&f, "m")[..2], [100, 101], "{name}");
         assert_eq!(column::<u16>(&f, "q")[..2], [2000, 2001], "{name}");
         let kinds: Vec<WarningKind> = f.warnings().into_iter().map(|w| w.kind).collect();
         assert_eq!(kinds, warning.into_iter().collect::<Vec<_>>(), "{name}");
@@ -901,13 +1011,13 @@ fn several_extended_records_are_read_one_after_the_other() {
     let data = format6_with(
         &[],
         &[
-            descriptor(3, 0, "p", 0.0, 0.0),
+            descriptor(3, 0, "m", 0.0, 0.0),
             descriptor(3, 0, "q", 0.0, 0.0),
         ],
         &values,
     );
     let f = open_bytes("two_extended.las", data).unwrap();
-    assert_eq!(column::<u16>(&f, "p")[..2], [100, 101]);
+    assert_eq!(column::<u16>(&f, "m")[..2], [100, 101]);
     assert_eq!(column::<u16>(&f, "q")[..2], [2000, 2001]);
 }
 

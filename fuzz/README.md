@@ -9,7 +9,7 @@ nightly toolchain, both pinned there.
 |---|---|
 | `fuzz_targets/` | One file per target, which names its seeds and dictionary and calls a body |
 | `src/` | The bodies, also run by the tests of the crates they fuzz; the memory budgets and the allocator that counts them |
-| `seeds/` | The seeds that no fixture gives, and the files that cost the most memory (`budget_*.las`), written by `seeds.py` |
+| `seeds/` | The seeds that no fixture gives, and the files that cost the most memory (`budget_*`), written by `seeds.py` |
 | `targets.py` | The targets, their seeds and their libFuzzer options |
 | `tests/` | The bodies over the fixtures and `seeds/` with the allocator that counts, on stable |
 
@@ -24,7 +24,13 @@ cargo +nightly fuzz run --debug-assertions las_open -- \
   -max_total_time=300 $(python3 fuzz/targets.py prepare las_open)
 ```
 
-`prepare` empties `fuzz/corpus/<target>` and fills it with the seeds.
+`prepare` empties `fuzz/corpus/<target>` and fills it with the seeds and with
+the files of `fuzz/kept/<target>`, if there are any. The nightly job puts there
+what the last run on `main` found; to do the same by hand:
+
+```sh
+gh run download <run> --name fuzz-corpus-las_open --dir fuzz/kept/las_open
+```
 
 ## Run a finding again
 
@@ -38,7 +44,7 @@ cargo test --manifest-path fuzz/Cargo.toml        # on stable
 cargo +nightly fuzz run --debug-assertions las_open fuzz/artifacts/las_open/<file>
 ```
 
-The tests run every file under `fuzz/artifacts` through both bodies and print
+The tests run every file under `fuzz/artifacts` through every body and print
 the name of the one that fails. They have no address sanitizer and no limit
 of time, so an input that passes them needs the third line.
 `cargo +nightly fuzz tmin` with the same arguments makes the input smaller.

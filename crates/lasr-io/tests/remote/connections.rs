@@ -12,7 +12,7 @@ use std::thread;
 use lasr_io::{ByteSource, HttpClient, HttpSettings};
 
 use crate::test_server::{Fault, TestServer};
-use crate::{client, client_with, host_key, object, pattern};
+use crate::{MOST, client, client_with, host_key, object, pattern};
 
 #[test]
 fn connections_are_kept_open_and_reused() {
@@ -24,7 +24,7 @@ fn connections_are_kept_open_and_reused() {
     let ept = object(&client, &server.url("/ept.json"));
     for i in 0..20 {
         tile.read(i * 10..i * 10 + 10).unwrap();
-        ept.read_all().unwrap();
+        ept.read_all(MOST).unwrap();
     }
     assert_eq!(server.connections(), 1);
     assert!(server.seen().iter().all(|seen| seen.connection == 0));
@@ -63,9 +63,9 @@ fn connections_are_counted_per_host() {
     first.put("/a", pattern(10));
     second.put("/b", pattern(10));
     let client = client(&[]);
-    object(&client, &first.url("/a")).read_all().unwrap();
-    object(&client, &second.url("/b")).read_all().unwrap();
-    object(&client, &first.url("/a")).read_all().unwrap();
+    object(&client, &first.url("/a")).read_all(MOST).unwrap();
+    object(&client, &second.url("/b")).read_all(MOST).unwrap();
+    object(&client, &first.url("/a")).read_all(MOST).unwrap();
     let expected = BTreeMap::from([(host_key(&first), 1), (host_key(&second), 1)]);
     assert_eq!(client.connections_opened(), expected);
 }

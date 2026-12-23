@@ -1,16 +1,17 @@
 # Test data
 
-The fixtures of lasr-rs (plan 2.3, work package P0-3). Four groups, each
+The fixtures of lasr-rs (plan 2.3, work package P0-3). Five groups, each
 with its own origin and license:
 
 | Where | What | Origin | License |
 |---|---|---|---|
 | `tests/data/synthetic/` | Synthetic LAS, LAZ, COPC and EPT files | Made by [generate.py](../../tools/fixtures/generate.py) | GPL-3, as this repository |
 | `tests/data/lasr/` | lasR's fixtures of at most 256 KB | lasR, `inst/extdata` at commit `c16f7aa9` (`v0.23`) | GPL-3 |
+| `tests/data/laz-crate/` | Two LAZ files of formats 4 and 5 | The encoder of the Rust crate `laz` 0.14.0, from `synthetic/formats` | GPL-3, as this repository |
 | `tests/data/wkt/` | 38 WKT strings for CRS extraction (P1-1) | GDAL 3.8.4 of the reference image; lasR's fixtures and results; a USGS 3DEP tile | See [WKT strings](#wkt-strings) |
 | Data directory, not committed | lasR's larger fixtures and four benchmark tiles | lasR at `c16f7aa9` (`v0.23`); USGS 3D Elevation Program | GPL-3; public domain |
 
-Everything committed under `tests/data` takes about 1.2 MB.
+Everything committed under `tests/data` takes about 1.3 MB.
 
 ## Synthetic fixtures
 
@@ -35,7 +36,7 @@ made, and again at `v0.23`, which gave the same points, messages and errors.
 |---|---|---|
 | `formats/` | 25 | Every valid pair of LAS version and point format: 1.0 and 1.1 with formats 0 and 1, 1.2 with 0 to 3, 1.3 with 0 to 5, 1.4 with 0 to 10. 100 points, every field varied, the extremes included (IO-22, DM-2, DM-4) |
 | `defects/` | 12 | Header defects a tolerant reader must survive (IO-24), and stale header bounds (DM-24); two of them also as LAZ |
-| `crs/` | 10 | The same 50 points with each kind of CRS record (DM-35, DM-36) |
+| `crs/` | 17 | The same 50 points with each kind of CRS record (DM-35, DM-36), a WKT too long to be parsed among them (D75) |
 | `extrabytes/` | 1 | Extra-bytes descriptors of types 1 to 10 with and without scale and offset, type 0, a deprecated array type, trailing bytes (DM-3) |
 | `edges/` | 5 | Two tiles sharing an edge and their VPC, points on 1 m and 7 m cell lines, negative coordinates (DM-20, DM-21, DM-28, DM-29) |
 | `pdrf6/` | 16 | One format 6 dataset as LAS, LAZ, COPC and EPT with the same scale and offset (VF-4) |
@@ -129,6 +130,17 @@ Known limits (plan 2.3): lasR's fixtures cover LAS 1.0, 1.2 and 1.4 and point
 formats 0, 1, 6 and 7 only. `ept-test-multi` has no root tile, which PDAL
 does not read, and is a requantised copy of `Topography.las`: it is compared
 with lasR's counts only.
+
+## Files of the `laz` crate
+
+`formats_las1.3_pdrf4.laz` and `formats_las1.3_pdrf5.laz` are the synthetic
+fixtures of these names, compressed in chunks of 30 points by the encoder of
+the Rust crate `laz` 0.14.0 with its default items. It labels the wave
+packets version 2, which LASzip and lasR refuse, though they are LASzip's
+version 1 (V76): `run.sh laz` checks that `laszip` gives back the records of
+the fixtures from copies with the label 1. A test checks that they are what
+`laz` writes, and another writes them again
+(`crates/lasr-io/tests/las/laz_limits.rs`).
 
 ## WKT strings
 

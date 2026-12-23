@@ -4,7 +4,8 @@
 #
 # Covers: metric names (FX-10) on extra-bytes attributes (DM-3)
 # Expect: error, "Invalid metric name"
-# Deviations: none
+# Deviations: V150: lasR fails, lasr-rs gives the maximum of t4_scaled
+# [result.json]
 pipeline <- reader() + summarise(metrics = c("t4_scaled_max"))
 on <- fixture("synthetic", "extrabytes", "all_types.las")
 with <- list(ncores = sequential())

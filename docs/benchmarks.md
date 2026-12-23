@@ -1012,6 +1012,92 @@ The part `p04lasr` of `spikes/run.sh` runs the four lasR series of P0-4 and
 its seven paired rounds against `laz` and LAStools, without the other `laz`
 series; `p04-rates` of such a log has lasR rows only.
 
+## P1-11: the readers, for QR-1 and QR-2
+
+**Not measured yet.** The harness is built and was tried on small files only,
+on a machine shared with other work; no figure of those trials is kept. The
+measurement of record is made with the commands below on a quiet machine, and
+its tables replace this paragraph.
+
+P0-7 and P1-0 measured the decoder: `laz` driven by a program of phase 0 that
+unpacks into columns of its own. This section measures `lasr_io::las`, the
+reader the engine will use, on the same tile, beside lasR `v0.23`.
+
+### What is timed
+
+`crates/lasr-io/examples/readers` times, on N threads that each take the next
+batch, a batch being one chunk of a LAZ file:
+
+- **load**: opens the file from its path, reads its header and chunk table,
+  then every chunk into columns that are all kept to the end: what lasR's
+  `exec()` of `reader() + nothing(read = TRUE)` does, the baseline of QR-1;
+- **stream**: the same, each batch dropped once read, beside lasR's
+  `nothing(stream = TRUE)`;
+- **memory**: the load of a file whose bytes were read and whose header was
+  parsed before, which is what phase 0 timed as `load`;
+- each with every attribute (`all`), or with X, Y, Z and the classification
+  (`zc`), which a `max` raster with the filter `Classification == 2` needs
+  (QR-2).
+
+Starting the threads and allocating the columns are timed; freeing them is
+not, and is reported apart. After every run, timed or not, the count and a sum
+of each column kept, which depends on the order of the points, must be those
+of the reference, the file that LAStools' `las2las` decompressed, whose records
+the harness takes apart itself, not with the reader it measures. Of a stream
+that is timed only the count is checked; after the last round each stream runs
+once more, untimed, and is summed. A reader that reads nothing is stopped by
+these checks at the start of the script.
+
+`tools/bench/readers.sh` measures, with the CPU sets, the untimed run and the
+seven rounds of P0-7, and lasR through the program of P0-4
+(`spikes/lasr/decode.R`):
+
+- QR-1 from paired rounds, a process of the readers and one of lasR one after
+  the other, at 1, 4, 8, 14 and 16 threads; P1-0 paired one thread only. The
+  target is held against `load`, which reads the file as lasR does; the
+  baselines of QR-1 are of the load from memory, whose ratio stands beside;
+- QR-2 from the rounds of the series, as P0-7 took it, for `load` and, beside,
+  from memory as its baselines. It holds for point formats 6 and above, stored
+  in layers: a chunk of formats 0 to 5 is decoded whole, and a trial on a file
+  of format 1 gave next to nothing;
+- the rates of every series;
+- an uncompressed file by sizes of batch, for EN-40 (plan, notes of phase 1).
+
+lasR asked for 16 threads runs 14 workers, one per performance CPU online, and
+warns, while the readers run the 16 they are asked for: the column 14 compares
+equals, and the column 16 is what a user who asks both for 16 gets.
+
+Not like for like with phase 0: each batch has columns of its own, where the
+program of phase 0 filled one set of columns for the file; `zc` keeps the four
+columns named, where phase 0 also kept the return numbers and the scanner
+channel; threads are started for each run, where phase 0 had a pool.
+
+### Commands
+
+The tile of P0-4 on a memory file system, which takes 1.6 GB with the
+reference written beside it, then the run and its tables:
+
+```sh
+REF=$LASR_RS_DATA/ref
+mkdir -p /dev/shm/lasr-rs-bench
+LOG=/dev/shm/lasr-rs-bench/p1-11-readers.log
+cp $LASR_RS_DATA/benchmark/USGS_LPC_CA_NorthCoastRanges_B23_502378.laz \
+    /dev/shm/lasr-rs-bench/input.laz
+tools/bench/readers.sh /dev/shm/lasr-rs-bench/input.laz $REF/rlib-c16f7aa9 \
+    $REF/src/LAStools-c46290e/bin64 7 \
+    > $LOG 2>&1
+python3 tools/bench/readers.py $LOG
+mkdir -p tools/bench/results && cp $LOG tools/bench/results/
+rm -r /dev/shm/lasr-rs-bench
+```
+
+The log is written outside the repository, so that it does not count as a
+change in what the log says of the tree. It is committed and the tables go into
+this section. The log gives, for each series, how busy the performance cores
+were in the second before it. `PARTS=decoder`, after a run that left the
+reference in place, pairs the readers with the decoder of phase 0, which tells
+what the reader costs above it.
+
 ## P0-6: the remote stack
 
 Measured on 2026-12-11 in one run of `spikes/run_p06.sh` from commit
@@ -2567,3 +2653,87 @@ cheap. The owner chose both on 2026-12-22 (D80, D81).
 - One in twenty and three intervals are a first setting. The plan's note for
   P2b-4 says what a real host has to show, and two refinements of the reviewer
   that were only simulated.
+
+## P1-6: the read of a private bucket
+
+Read by hand, by the owner, with keys made for the test: the plan asks for one
+recorded read of a bucket of AWS that only signed requests can read. The job
+`s3` of `nightly.yml` reads another S3 server, a fork of MinIO.
+
+What to have:
+
+- a bucket that is not public, in another region than `us-east-1`: requests go
+  there first when no region is given, and a bucket that is there has no other
+  to report;
+- a file in it of some tens of MB, so that several requests are made at once,
+  and the same file on this machine;
+- a user of IAM whose policy allows `s3:GetObject` on that file and nothing
+  else, with an access key of its own (`AKIA...`), deleted afterwards.
+
+The commands run in a shell that has nothing of yours: no `AWS_*` variable, a
+session token or an endpoint among them, and an empty home, so that
+`~/.aws/config` gives no region and no endpoint either. The keys are typed into
+it, and are neither in a command nor in the history. In a terminal of your own,
+in the repository:
+
+```sh
+cargo build --release -p lasr-io --example read_source
+env -i HOME="$(mktemp -d)" PATH="$PATH" TERM="$TERM" bash --noprofile --norc
+```
+
+In the shell that this opens, a bash whatever yours is, enter these lines alone,
+nothing after the closing brace, and answer the two questions one at a time. The
+braces keep a line that is pasted from being taken for an answer:
+
+```sh
+unset HISTFILE
+{
+  read -rp 'key ID: ' AWS_ACCESS_KEY_ID
+  read -rsp 'secret key (not shown): ' AWS_SECRET_ACCESS_KEY
+  echo
+  export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+}
+```
+
+When the prompt is back, with the names of the bucket and the file, and two
+regions, that of the bucket and any other:
+
+```sh
+file=s3://bucket/key
+its=eu-west-3 other=eu-central-1
+run=target/release/examples/read_source
+$run $file                             # 1: the region left out
+AWS_REGION=$its $run $file             # 2: the region of the bucket given
+AWS_REGION=$other $run $file           # 3: another region given
+unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+export AWS_EC2_METADATA_DISABLED=true  # on a machine of AWS, its role
+AWS_REGION=$its $run $file             # 4: no keys
+sha256sum the-local-file
+exit
+```
+
+Behind a proxy, `HTTPS_PROXY` is set in that shell too. The program prints the
+location, the number of bytes, their SHA-256, the region that the bucket
+reported and the counters, and no key. What to expect: 1 and 3 say
+`region    eu-west-3, reported by the bucket` and make one request more than 2,
+which says that none was reported; 3 also warns that the region given is not
+the bucket's; 4 fails with "the request was not signed".
+
+| | 1: left out | 2: the bucket's | 3: another |
+|---|---|---|---|
+| Date and commit | not read yet | not read yet | not read yet |
+| Region reported | | | |
+| Bytes, SHA-256 equal to the file's | | | |
+| Requests, retries, connections | | | |
+
+| | 4: no keys |
+|---|---|
+| The error | not read yet |
+
+What it proves: S3 itself accepts the signatures of whole reads by ranges,
+several at once, with the keys of a user; the bucket is private, since the same
+requests without a signature are refused; and the region that S3 reports is
+followed, from no region and from a wrong one, at S3's own hosts. What it does
+not: temporary credentials, whose session token is signed too (the job `s3`
+reads with one from the other server; no read from S3 itself has), credentials
+that expire during a run, and requester-pays buckets.

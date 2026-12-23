@@ -1,0 +1,278 @@
+//! The XML in which S3 says why it refuses a request, read as a function of
+//! its bytes, which a server controls.
+//!
+//! The body holds much that must not be shown: with `SignatureDoesNotMatch`
+//! S3 sends back the canonical request, in which the session token is, and
+//! with `InvalidAccessKeyId` the key ID. Nothing of its text is therefore
+//! kept but what is known beforehand: a code of the list below, a region, a
+//! size.
+
+use super::region::Region;
+
+/// The most bytes read of the body of a refusal. S3's take one or two KB.
+pub const MAX_REFUSAL: usize = 64 << 10;
+
+/// The codes that a message may name: those of "Error responses", Amazon S3
+/// API Reference, that a GET of an object can meet, and `InvalidTokenId`,
+/// which MinIO and its fork send for `InvalidToken`. Any other is not kept.
+const CODES: [&str; 35] = [
+    "AccessDenied",
+    "AccountProblem",
+    "AllAccessDisabled",
+    "AuthorizationHeaderMalformed",
+    "ExpiredToken",
+    "InternalError",
+    "InvalidAccessKeyId",
+    "InvalidArgument",
+    "InvalidBucketName",
+    "InvalidObjectState",
+    "InvalidPayer",
+    "InvalidRange",
+    "InvalidRequest",
+    "InvalidSecurity",
+    "InvalidToken",
+    "InvalidTokenId",
+    "InvalidURI",
+    "KeyTooLongError",
+    "MethodNotAllowed",
+    "MissingSecurityHeader",
+    "NoSuchBucket",
+    "NoSuchKey",
+    "NoSuchVersion",
+    "NotImplemented",
+    "NotSignedUp",
+    "OperationAborted",
+    "PermanentRedirect",
+    "RequestTimeTooSkewed",
+    "RequestTimeout",
+    "ServiceUnavailable",
+    "SignatureDoesNotMatch",
+    "SlowDown",
+    "TemporaryRedirect",
+    "TokenRefreshRequired",
+    "UserSuspended",
+];
+
+/// What the body of a refusal says.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Refusal {
+    /// The code, when it is one that is known.
+    pub code: Option<&'static str>,
+    /// The region of the bucket, which S3 gives with
+    /// `AuthorizationHeaderMalformed`.
+    pub region: Option<Region>,
+    /// The size of the object, which S3 gives with `InvalidRange`.
+    pub size: Option<u64>,
+}
+
+/// Reads the body of a refusal: the elements `Code`, `Region` and
+/// `ActualObjectSize` that are children of the root `Error`, the first of
+/// each. Anything else is passed over; what is no such XML says nothing.
+///
+/// It uses the bytes and nothing else, reads at most [`MAX_REFUSAL`] of them,
+/// goes through them once, and allocates nothing but the name of a region.
+pub fn parse_refusal(bytes: &[u8]) -> Refusal {
+    let bytes = &bytes[..bytes.len().min(MAX_REFUSAL)];
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let mut refusal = Refusal::default();
+    let mut tags = Tags { rest: bytes };
+    match tags.next() {
+        Some((_, Tag::Open(b"Error"))) => {}
+        _ => return refusal,
+    }
+    // The child of the root that is open, and how deep in it the text is.
+    let mut child: Option<&[u8]> = None;
+    let mut depth = 0u32;
+    while let Some((text, tag)) = tags.next() {
+        match tag {
+            Tag::Open(name) => {
+                if depth == 0 {
+                    child = Some(name);
+                } else {
+                    // A child with children is none of those read.
+                    child = None;
+                }
+                depth += 1;
+            }
+            Tag::Close if depth == 0 => break,
+            Tag::Close => {
+                depth -= 1;
+                if depth == 0
+                    && let Some(name) = child.take()
+                {
+                    refusal.read(name, text);
+                }
+            }
+            Tag::Empty => {}
+        }
+    }
+    refusal
+}
+
+impl Refusal {
+    /// The text of a child of the root, the first of its name.
+    fn read(&mut self, name: &[u8], text: &[u8]) {
+        let Ok(text) = std::str::from_utf8(text) else {
+            return;
+        };
+        let text = text.trim();
+        match name {
+            b"Code" if self.code.is_none() => {
+                self.code = CODES.into_iter().find(|code| *code == text);
+            }
+            b"Region" if self.region.is_none() => self.region = Region::parse(text),
+            b"ActualObjectSize" if self.size.is_none() => {
+                self.size = text
+                    .bytes()
+                    .all(|b| b.is_ascii_digit())
+                    .then(|| text.parse().ok())
+                    .flatten();
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A tag of XML.
+enum Tag<'a> {
+    /// `<name ...>`.
+    Open(&'a [u8]),
+    /// `</name>`: which one is not checked.
+    Close,
+    /// `<name ... />`.
+    Empty,
+}
+
+/// The tags of a document, each with the text before it since the last one.
+/// Declarations and comments are passed over, with the text before them; a
+/// document type, which S3 never sends, ends the document.
+struct Tags<'a> {
+    rest: &'a [u8],
+}
+
+impl<'a> Tags<'a> {
+    fn next(&mut self) -> Option<(&'a [u8], Tag<'a>)> {
+        loop {
+            let at = self.rest.iter().position(|&b| b == b'<')?;
+            let (text, rest) = self.rest.split_at(at);
+            let passed_over: Option<&[u8]> = if rest.starts_with(b"<?") {
+                Some(b"?>")
+            } else if rest.starts_with(b"<!--") {
+                Some(b"-->")
+            } else if rest.starts_with(b"<!") {
+                return None;
+            } else {
+                None
+            };
+            if let Some(end) = passed_over {
+                let at = rest.windows(end.len()).position(|w| w == end)?;
+                self.rest = &rest[at + end.len()..];
+                continue;
+            }
+            let end = rest.iter().position(|&b| b == b'>')?;
+            let tag = &rest[1..end];
+            self.rest = &rest[end + 1..];
+            let tag = if tag.starts_with(b"/") {
+                Tag::Close
+            } else if tag.ends_with(b"/") {
+                Tag::Empty
+            } else {
+                let name = tag
+                    .iter()
+                    .position(u8::is_ascii_whitespace)
+                    .unwrap_or(tag.len());
+                Tag::Open(&tag[..name])
+            };
+            return Some((text, tag));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(text: &str) -> (Option<&'static str>, Option<String>, Option<u64>) {
+        let refusal = parse_refusal(text.as_bytes());
+        let region = refusal.region.map(|region| region.name().to_string());
+        (refusal.code, region, refusal.size)
+    }
+
+    /// The shape of "REST error responses", Amazon S3 API Reference.
+    #[test]
+    fn the_answers_of_s3_are_read() {
+        let head = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
+        assert_eq!(
+            read(&format!(
+                "{head}<Error>\n  <Code>NoSuchKey</Code>\n  <Message>The resource you requested \
+                 does not exist</Message>\n  <Resource>/mybucket/myfoto.jpg</Resource> \n  \
+                 <RequestId>4442587FB7D0A2F9</RequestId>\n</Error>"
+            )),
+            (Some("NoSuchKey"), None, None)
+        );
+        assert_eq!(
+            read(&format!(
+                "{head}<Error><Code>AuthorizationHeaderMalformed</Code><Message>m</Message>\
+                 <Region>eu-west-3</Region></Error>"
+            )),
+            (
+                Some("AuthorizationHeaderMalformed"),
+                Some("eu-west-3".to_string()),
+                None
+            )
+        );
+        assert_eq!(
+            read(
+                "<Error><Code>InvalidRange</Code><ActualObjectSize>100</ActualObjectSize></Error>"
+            ),
+            (Some("InvalidRange"), None, Some(100))
+        );
+    }
+
+    #[test]
+    fn only_the_children_of_the_root_count_and_the_first_of_each() {
+        let nothing = (None, None, None);
+        for (text, expected) in [
+            ("", nothing.clone()),
+            ("AccessDenied", nothing.clone()),
+            ("<Code>AccessDenied</Code>", nothing.clone()),
+            ("<html><Code>AccessDenied</Code></html>", nothing.clone()),
+            (
+                "<!DOCTYPE x><Error><Code>SlowDown</Code></Error>",
+                nothing.clone(),
+            ),
+            ("<Error/><Code>SlowDown</Code>", nothing.clone()),
+            ("<Error></Error><Code>SlowDown</Code>", nothing.clone()),
+            (
+                "<Error><a><Code>SlowDown</Code></a></Error>",
+                nothing.clone(),
+            ),
+            (
+                "<Error><Code><a/>SlowDown<b></b></Code></Error>",
+                nothing.clone(),
+            ),
+            (
+                "<Error><a><Code></Code>SlowDown</a></Error>",
+                nothing.clone(),
+            ),
+            ("<Error><Code>SlowDown", nothing.clone()),
+            ("<Error><Code>QZXJ</Code></Error>", nothing.clone()),
+            ("<Error><Region>a.b/</Region></Error>", nothing.clone()),
+            (
+                "<Error><ActualObjectSize>+5</ActualObjectSize></Error>",
+                nothing.clone(),
+            ),
+            (
+                "<Error><ActualObjectSize>99999999999999999999</ActualObjectSize></Error>",
+                nothing,
+            ),
+            (
+                "\u{feff} <!-- c --><Error xmlns=\"x\"><b/><Code> SlowDown </Code>\
+                 <Code>AccessDenied</Code></Error>",
+                (Some("SlowDown"), None, None),
+            ),
+        ] {
+            assert_eq!(read(text), expected, "{text}");
+        }
+    }
+}

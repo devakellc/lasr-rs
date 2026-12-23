@@ -16,6 +16,16 @@ remote = ["dep:ureq", "dep:webpki-root-certs"]
 
 [dependencies]
 lasr-core = { path = "../lasr-core" }
+# QR-12: the JSON of virtual point clouds (IO-46) and of the credential
+# endpoints of S3 (IO-19). `raw_value` lets a hostile
+# file be checked without building a tree of its values (EN-42);
+# `float_roundtrip` parses a number to the f64 it was written from, which the
+# default parser misses by an ulp now and then: bounds decide chunks.
+serde_json = { version = "1.0.157", features = ["float_roundtrip", "raw_value"] }
+# QR-12, IO-28: the LAZ codec, 0.14 or later. Without its feature `parallel`:
+# each chunk is decoded from its own bytes with the record decompressors of
+# laz, and the engine runs the chunks on its own pool (IO-29).
+laz = { version = "0.14.0", default-features = false }
 # QR-12: ureq pinned to its minor version, because connections are counted
 # through its `unversioned` transport API (IO-13); only its feature `rustls`,
 # whose crypto provider is the native code that D5 allows. Not `gzip`, which
@@ -25,16 +35,24 @@ ureq = { version = "~3.6", default-features = false, features = ["rustls"], opti
 # SSL_CERT_FILE and AWS_CA_BUNDLE are added (D20).
 webpki-root-certs = { version = "1.0.12", optional = true }
 
+# Reads a location with the credentials of its environment, for the read of a
+# private bucket by hand (plan, P1-6).
+[[example]]
+name = "read_source"
+required-features = ["remote"]
+
 [dev-dependencies]
 # The JSON of the golden files and of the manifests of the fixtures, read by
-# the conformance tests (tests/golden). On the list of QR-12 for lasr-io.
-# `float_roundtrip`: numbers are parsed to the f64 they were written from,
-# which the default parser misses by an ulp now and then.
+# the conformance tests (tests/golden).
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 # The HTTPS side of the test server (tests/test_server, VF-6). It is the rustls
 # that ureq already brings, with the crypto provider ureq uses; as a
 # development dependency it is built for the tests even without `remote`.
 rustls = { version = "0.23.49", default-features = false, features = ["std", "aws_lc_rs"] }
+
+# The facade that `ureq` logs through, to show that its log holds no key, token
+# or signature (src/s3/tests.rs). `ureq` brings it already.
+log = "0.4.35"
 
 [lints]
 workspace = true
