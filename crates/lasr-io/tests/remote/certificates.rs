@@ -2,7 +2,7 @@
 //! a private CA is reached with `SSL_CERT_FILE` and with `AWS_CA_BUNDLE`, and
 //! refused without either; a public server is reached without either.
 
-use lasr_io::{ByteSource, Failure};
+use lasr_io::{ByteSource, Environment, Failure, HttpClient, HttpSettings};
 
 use crate::test_server::TestServer;
 use crate::{ca_bundle, client, object, pattern, temp_file};
@@ -107,4 +107,18 @@ fn a_public_server_is_reached_without_bundle() {
             ept.length()
         );
     }
+}
+
+/// A bundle that has no end, or is far longer than any, is refused by its
+/// length, and not held.
+#[test]
+fn a_bundle_too_long_is_refused() {
+    let path = temp_file("long.pem", &vec![b'\n'; (16 << 20) + 1]);
+    let env = Environment::from_pairs([("SSL_CERT_FILE", path.as_str())]);
+    let error = HttpClient::new(&HttpSettings::default(), &env).unwrap_err();
+    let text = error.to_string();
+    assert!(
+        text.contains("SSL_CERT_FILE") && text.contains("longer than 16777216"),
+        "{text}"
+    );
 }

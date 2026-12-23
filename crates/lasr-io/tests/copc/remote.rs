@@ -293,7 +293,7 @@ fn a_page_that_cannot_be_read_fails_the_query() {
     // Cancelled, a run has no missing pages, but an end: below a root page
     // that was read, and that the scheduler has kept.
     let root = fresh.info().root_page();
-    fresh.las().source().read_metadata(Some(root)).unwrap();
+    fresh.las().source().read_metadata(root).unwrap();
     other.sources.cancel();
     let e = fresh.list_but_missing(&Query::default()).unwrap_err();
     assert!(matches!(e, Error::Cancelled { .. }), "{e}");
@@ -344,7 +344,7 @@ impl lasr_io::ByteSource for Unsized {
     fn read(&self, range: Range<u64>) -> Result<Vec<u8>, Error> {
         self.0.read(range)
     }
-    fn read_all(&self) -> Result<Vec<u8>, Error> {
-        self.0.read_all()
+    fn read_all(&self, most: u64) -> Result<Vec<u8>, Error> {
+        self.0.read_all(most)
     }
 }

@@ -26,14 +26,14 @@
 //!
 //! Bytes held for readers (IO-14). The point data received that a reader
 //! has not taken from its batch is held by the scheduler. While what is
-//! held, with the known sizes of the requests in flight, would pass
-//! `max_held_bytes`, no request of point data starts: the workers, which
-//! hold connections, are never blocked, and a reader that takes its results
-//! lets requests start again. A batch that holds nothing and has nothing in
-//! flight may still start one request, so that a reader that waits on one
-//! batch while another holds the bytes always goes on. Metadata is never
-//! held back. P2a-4 extends what is held to the bytes taken and not yet
-//! decoded.
+//! held, with what the requests in flight reserve ([`Sizes`]) and receive
+//! beyond it ([`Progress`]), would pass `max_held_bytes`, no request of
+//! point data starts: the workers, which hold connections, are never
+//! blocked, and a reader that takes its results lets requests start
+//! again. A batch that holds nothing and has nothing in flight may still
+//! start one request, so that a reader that waits on one batch while
+//! another holds the bytes always goes on. Metadata is never held back.
+//! P2a-4 extends what is held to the bytes taken and not yet decoded.
 //!
 //! Threads. Whenever something changes (a submission, the end of an
 //! attempt, the end of an interval, the end of a back-off), every job that
@@ -106,10 +106,10 @@ use self::core::{Core, Gate, Job as Queued, Outcome};
 use self::guard::{Guarded, Held};
 use self::merge::merge;
 use self::retry::Jitter;
-use crate::batch::ReadKind;
+use crate::batch::{Asked, ReadKind};
 use crate::counters::{HostCounts, IoCounts};
 use crate::error::{Error, Failure};
-use crate::http::{Answer, HttpClient, Observer, RequestOptions};
+use crate::http::{Answer, HttpClient, Observer, RequestOptions, learn};
 use crate::location::{Location, Url};
 use crate::s3::S3Object;
 use crate::settings::{HttpSettings, SchedulerSettings};
@@ -144,45 +144,39 @@ impl Object {
         }
     }
 
-    /// `range` clamped to the length, when it is known: nothing past the
-    /// end is asked for.
-    fn clamp(&self, range: Option<Range<u64>>) -> Option<Range<u64>> {
-        match (range, self.length.get()) {
-            (Some(range), Some(&length)) => Some(range.start.min(length)..range.end.min(length)),
-            (range, _) => range,
+    /// Learns the length an answer gives, or fails when the answer contradicts
+    /// the one learned before ([`learn`], IO-1).
+    fn learn(&self, answer: &Answer, range: &Option<Range<u64>>) -> Result<(), Error> {
+        learn(&self.url, &self.length, answer, range.clone())
+    }
+
+    /// What is asked of it, a range clamped to the length, when that is known:
+    /// nothing past the end is asked for.
+    fn clamp(&self, asked: Asked) -> Asked {
+        match (asked, self.length.get()) {
+            (Asked::Range(range), Some(&length)) => {
+                Asked::Range(range.start.min(length)..range.end.min(length))
+            }
+            (asked, _) => asked,
         }
     }
 
-    /// Learns the length an answer gives, or fails when it contradicts the
-    /// one learned before: the object changed while it was read (IO-1). An
-    /// answer to a range that gives no length contradicts it by fewer bytes
-    /// than the range has inside the object: a 206 that ends early, or a 416
-    /// of S3 that does not say the size (IO-15).
-    fn learn(&self, answer: &Answer, range: &Option<Range<u64>>) -> Result<(), Error> {
-        let fail = |cause: String| {
-            Err(Error::Request {
+    /// The bytes of a read that the metadata kept holds, unless they are a
+    /// whole object longer than this read takes.
+    fn check_whole(&self, bytes: Vec<u8>, asked: &Asked) -> Result<Vec<u8>, Error> {
+        match asked {
+            Asked::Whole { most } if bytes.len() as u64 > *most => Err(Error::Request {
                 url: Box::new(self.url.clone()),
-                range: range.clone(),
-                failure: Failure::Final,
-                cause: format!("the object changed while it was read: {cause}"),
-            })
-        };
-        if let Some(length) = answer.length {
-            let known = *self.length.get_or_init(|| length);
-            if known != length {
-                return fail(format!("it was {known} bytes long and is now {length}"));
-            }
-        } else if let (Some(&known), Some(range)) = (self.length.get(), range) {
-            let expected = range.end.min(known).saturating_sub(range.start);
-            let given = answer.bytes.len() as u64;
-            if given < expected {
-                return fail(format!(
-                    "it was {known} bytes long, and the server now gives {given} bytes of a \
-                     range that has {expected}"
-                ));
-            }
+                range: None,
+                failure: Failure::TooLong,
+                cause: format!(
+                    "the object is {} bytes long, more than the {most} bytes that are read of \
+                     it at most",
+                    bytes.len()
+                ),
+            }),
+            _ => Ok(bytes),
         }
-        Ok(())
     }
 }
 
@@ -239,19 +233,18 @@ impl Delivery {
     }
 }
 
-/// A request: the range asked of an object, or the whole object, and the
-/// reads it serves.
+/// A request: what is asked of an object, and the reads it serves.
 struct Job {
     object: Arc<Object>,
-    range: Option<Range<u64>>,
+    asked: Asked,
     parts: Vec<Part>,
     /// The bytes of bodies received for its host and kind (IO-13).
     received: Arc<AtomicU64>,
     /// The batch whose point data it fetches; none for metadata, which is
     /// never held back.
     batch: Option<Arc<BatchState>>,
-    /// The bytes reserved for it while it is in flight (IO-14): its size as
-    /// it was known when it started.
+    /// The bytes reserved for it while it is in flight (IO-14): its size, as
+    /// far as it was known when it started ([`Sizes`]).
     reserved: u64,
 }
 
@@ -263,22 +256,91 @@ impl Job {
             To::Cache(_) => true,
         })
     }
+}
 
-    /// The bytes it asks for: those of its range, or the length of a whole
-    /// object once an answer gave it, 0 until then.
-    fn size(&self) -> u64 {
-        match &self.range {
-            Some(range) => range.end - range.start,
-            None => self.object.length.get().copied().unwrap_or(0),
+/// What a request of point data reserves of the bytes that may be held
+/// (IO-14): the bytes of a range, or the length of a whole object once an
+/// answer gave it. Until then a whole object reserves twice the mean length of
+/// those received from its host, near what arrives, so that many small
+/// objects are still read at once; and nothing before any was received. Never
+/// more than the most it may have. What a request receives beyond its
+/// reservation counts as it arrives ([`Progress`]).
+///
+/// Before the first object arrives nothing better is known. To reserve a share
+/// of what may be held would hold requests back on a slow link, where the
+/// limit of requests in flight (IO-6) then sees no demand and does not grow.
+#[derive(Default)]
+struct Sizes {
+    /// Per host, the bytes and the number of the whole objects received.
+    received: HashMap<Arc<str>, (u64, u64)>,
+}
+
+impl Sizes {
+    fn of(&self, job: &Job) -> u64 {
+        let most = match &job.asked {
+            Asked::Range(range) => return range.end - range.start,
+            Asked::Whole { most } => *most,
+        };
+        let mean = || match self.received.get(&job.object.host) {
+            Some((bytes, objects)) => (bytes / objects).saturating_mul(2),
+            None => 0,
+        };
+        job.object
+            .length
+            .get()
+            .copied()
+            .unwrap_or_else(mean)
+            .min(most)
+    }
+
+    /// A whole object of this length was received from a host.
+    fn learn(&mut self, host: &Arc<str>, length: u64) {
+        let (bytes, objects) = self.received.entry(Arc::clone(host)).or_default();
+        *bytes = bytes.saturating_add(length);
+        *objects += 1;
+    }
+}
+
+/// The bytes that a request of point data in flight has received beyond what
+/// it reserved, counted as they arrive in those of all requests.
+struct Progress {
+    received: AtomicU64,
+    reserved: u64,
+    beyond: Arc<AtomicU64>,
+}
+
+impl Progress {
+    fn new(reserved: u64, beyond: &Arc<AtomicU64>) -> Self {
+        Self {
+            received: AtomicU64::new(0),
+            reserved,
+            beyond: Arc::clone(beyond),
         }
+    }
+
+    fn add(&self, bytes: u64) {
+        let before = self.received.fetch_add(bytes, Ordering::Relaxed);
+        let beyond = |received: u64| received.saturating_sub(self.reserved);
+        let more = beyond(before.saturating_add(bytes)) - beyond(before);
+        self.beyond.fetch_add(more, Ordering::Relaxed);
+    }
+}
+
+/// The attempt ended: what it received is held for its readers from now on,
+/// or dropped.
+impl Drop for Progress {
+    fn drop(&mut self) {
+        let received = *self.received.get_mut();
+        let beyond = received.saturating_sub(self.reserved);
+        self.beyond.fetch_sub(beyond, Ordering::Relaxed);
     }
 }
 
 /// One read that a request serves.
 struct Part {
-    /// The bytes of the read, inside those of the request; `None` for a
-    /// whole object.
-    range: Option<Range<u64>>,
+    /// What the read asks for: a range inside that of the request, or the
+    /// whole object as the request does.
+    asked: Asked,
     to: To,
 }
 
@@ -289,10 +351,10 @@ enum To {
     Cache(CacheKey),
 }
 
-/// The bytes of `range` in those of an answer that start at `start`, as far
+/// The bytes asked for in those of an answer that start at `start`, as far
 /// as the answer goes.
-fn slice(bytes: &[u8], start: u64, range: &Option<Range<u64>>) -> Vec<u8> {
-    let Some(range) = range else {
+fn slice(bytes: &[u8], start: u64, asked: &Asked) -> Vec<u8> {
+    let Asked::Range(range) = asked else {
         return bytes.to_vec();
     };
     let len = bytes.len() as u64;
@@ -301,11 +363,13 @@ fn slice(bytes: &[u8], start: u64, range: &Option<Range<u64>>) -> Vec<u8> {
     bytes.get(from..to).map(<[u8]>::to_vec).unwrap_or_default()
 }
 
-/// What metadata is cached by: the object and the bytes asked for.
+/// What metadata is asked for by, while it is on its way. A read of a whole
+/// object that takes more bytes than another does not wait for the request of
+/// that one, which may be refused what this one takes.
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct CacheKey {
     url: Url,
-    range: Option<Range<u64>>,
+    asked: Asked,
 }
 
 /// Metadata received, kept for the run (IO-11).
@@ -313,7 +377,22 @@ struct Cached {
     /// Where its bytes start in the object: 0 for a whole object.
     start: u64,
     whole: bool,
-    bytes: Arc<[u8]>,
+    bytes: Vec<u8>,
+}
+
+impl Cached {
+    /// Whether it holds every byte asked for: a whole object holds those of
+    /// any range, also of one past its end, which has none.
+    fn holds(&self, asked: &Asked) -> bool {
+        match asked {
+            Asked::Whole { .. } => self.whole,
+            Asked::Range(range) => {
+                self.whole
+                    || self.start <= range.start
+                        && range.end <= self.start + self.bytes.len() as u64
+            }
+        }
+    }
 }
 
 /// The metadata of the run: what was received, and what is on its way with
@@ -325,23 +404,11 @@ struct Cache {
 }
 
 impl Cache {
-    /// The bytes of `range` of `url`, or of the whole object, when metadata
-    /// received holds them all.
-    fn get(&self, url: &Url, range: &Option<Range<u64>>) -> Option<Vec<u8>> {
+    /// The bytes asked for of `url`, when metadata received holds them all.
+    fn get(&self, url: &Url, asked: &Asked) -> Option<Vec<u8>> {
         let entries = self.ready.get(url)?;
-        match range {
-            None => entries
-                .iter()
-                .find(|cached| cached.whole)
-                .map(|cached| cached.bytes.to_vec()),
-            Some(range) => entries
-                .iter()
-                .find(|cached| {
-                    cached.start <= range.start
-                        && range.end <= cached.start + cached.bytes.len() as u64
-                })
-                .map(|cached| slice(&cached.bytes, cached.start, &Some(range.clone()))),
-        }
+        let cached = entries.iter().find(|cached| cached.holds(asked))?;
+        Some(slice(&cached.bytes, cached.start, asked))
     }
 
     /// Makes `delivery` wait for the metadata of `key`. Returns whether a
@@ -359,16 +426,27 @@ impl Cache {
         }
     }
 
-    /// The metadata of `key` arrived: kept, and given to the reads that
-    /// wait for it.
-    fn resolve(&mut self, key: CacheKey, bytes: Vec<u8>) {
+    /// The metadata of `key` arrived: given to the reads that wait for it, a
+    /// copy each, and kept, not copied again. A whole object takes the place
+    /// of what was kept of it, and nothing is kept beside one.
+    fn resolve(&mut self, key: CacheKey, mut bytes: Vec<u8>) {
         for delivery in self.pending.remove(&key).unwrap_or_default() {
             delivery.send(Ok(bytes.clone()));
         }
-        self.ready.entry(key.url).or_default().push(Cached {
-            start: key.range.as_ref().map_or(0, |range| range.start),
-            whole: key.range.is_none(),
-            bytes: Arc::from(bytes),
+        let entries = self.ready.entry(key.url).or_default();
+        if entries.iter().any(|cached| cached.whole) {
+            return;
+        }
+        let range = key.asked.range();
+        if range.is_none() {
+            entries.clear();
+        }
+        // A body of unknown length leaves room behind it.
+        bytes.shrink_to_fit();
+        entries.push(Cached {
+            start: range.as_ref().map_or(0, |range| range.start),
+            whole: range.is_none(),
+            bytes,
         });
     }
 
@@ -397,6 +475,9 @@ struct Shared {
     /// Bytes of bodies received since the last event, for the rate of IO-6;
     /// counted without the lock of the state.
     arrived: AtomicU64,
+    /// The bytes that requests of point data in flight have received beyond
+    /// what they reserved (IO-14).
+    beyond: Arc<AtomicU64>,
     /// Makes the attempts of a URL whose path ends so panic: a fault for
     /// the tests of what a panic does (EN-43).
     #[cfg(test)]
@@ -428,10 +509,11 @@ struct State {
     /// The bytes of bodies received, per host and kind (IO-13), counted by
     /// the observers of the calls without the lock of the state.
     received: HashMap<(Arc<str>, ReadKind), Arc<AtomicU64>>,
-    /// Point data received that readers have not taken, and the known sizes
-    /// of the requests of point data in flight (IO-14).
+    /// Point data received that readers have not taken, and what the requests
+    /// of point data in flight reserve (IO-14).
     held: u64,
     reserved: u64,
+    sizes: Sizes,
     /// The batches that may wait, told when the run is cancelled.
     links: Vec<Weak<Link>>,
     cancelled: bool,
@@ -503,6 +585,7 @@ impl Scheduler {
                 received: HashMap::new(),
                 held: 0,
                 reserved: 0,
+                sizes: Sizes::default(),
                 links: Vec::new(),
                 cancelled: false,
                 panicked: None,
@@ -510,6 +593,7 @@ impl Scheduler {
             }),
             wake: Condvar::new(),
             arrived: AtomicU64::new(0),
+            beyond: Arc::default(),
             #[cfg(test)]
             panic_on: Mutex::new(None),
             #[cfg(test)]
@@ -541,26 +625,26 @@ impl Scheduler {
         // The parts of each object and kind, in the order given.
         let mut groups: Vec<Group> = Vec::new();
         let mut group_of: HashMap<(*const Object, ReadKind), usize> = HashMap::new();
-        for (index, object, range, kind) in reads {
+        for (index, object, asked, kind) in reads {
             let delivery = Delivery {
                 index,
                 link: Arc::clone(link),
             };
-            let range = object.clamp(range);
-            if range.as_ref().is_some_and(|range| range.end <= range.start) {
+            let asked = object.clamp(asked);
+            if matches!(&asked, Asked::Range(range) if range.end <= range.start) {
                 delivery.send(Ok(Vec::new()));
                 continue;
             }
             let to = match kind {
                 ReadKind::Points => To::Read(delivery),
                 ReadKind::Metadata => {
-                    if let Some(bytes) = state.cache.get(&object.url, &range) {
-                        delivery.send(Ok(bytes));
+                    if let Some(bytes) = state.cache.get(&object.url, &asked) {
+                        delivery.send(object.check_whole(bytes, &asked));
                         continue;
                     }
                     let key = CacheKey {
                         url: object.url.clone(),
-                        range: range.clone(),
+                        asked: asked.clone(),
                     };
                     if state.cache.wait(key.clone(), delivery) {
                         continue;
@@ -578,7 +662,7 @@ impl Scheduler {
                     });
                     groups.len() - 1
                 });
-            groups[group].parts.push((index, Part { range, to }));
+            groups[group].parts.push((index, Part { asked, to }));
         }
         let mut jobs: Vec<(usize, ReadKind, Job)> = Vec::new();
         for group in groups {
@@ -788,18 +872,29 @@ impl Group {
         received: &Arc<AtomicU64>,
         batch: Option<&Arc<BatchState>>,
     ) -> Vec<(usize, ReadKind, Job)> {
-        let (whole, ranged): (Vec<_>, Vec<_>) = self
-            .parts
-            .into_iter()
-            .partition(|(_, part)| part.range.is_none());
+        // One request for the reads of the whole object that take as many
+        // bytes at most.
+        let mut wholes: BTreeMap<u64, Vec<(usize, Part)>> = BTreeMap::new();
+        let mut ranged = Vec::new();
+        let mut ranges = Vec::new();
+        for (index, part) in self.parts {
+            match &part.asked {
+                Asked::Whole { most } => wholes.entry(*most).or_default().push((index, part)),
+                Asked::Range(range) => {
+                    ranges.push(range.clone());
+                    ranged.push((index, part));
+                }
+            }
+        }
         let mut jobs = Vec::new();
-        if let Some(first) = whole.first().map(|(index, _)| *index) {
+        for (most, whole) in wholes {
+            let first = whole.iter().map(|(index, _)| *index).min().unwrap_or(0);
             jobs.push((
                 first,
                 self.kind,
                 Job {
                     object: Arc::clone(&self.object),
-                    range: None,
+                    asked: Asked::Whole { most },
                     parts: whole.into_iter().map(|(_, part)| part).collect(),
                     received: Arc::clone(received),
                     batch: batch.cloned(),
@@ -807,10 +902,6 @@ impl Group {
                 },
             ));
         }
-        let ranges: Vec<Range<u64>> = ranged
-            .iter()
-            .filter_map(|(_, part)| part.range.clone())
-            .collect();
         let mut ranged: Vec<Option<(usize, Part)>> = ranged.into_iter().map(Some).collect();
         for merged in merge(&ranges, settings.merge_gap, settings.merge_max) {
             let parts: Vec<(usize, Part)> = merged
@@ -824,7 +915,7 @@ impl Group {
                 self.kind,
                 Job {
                     object: Arc::clone(&self.object),
-                    range: Some(merged.range),
+                    asked: Asked::Range(merged.range),
                     parts: parts.into_iter().map(|(_, part)| part).collect(),
                     received: Arc::clone(received),
                     batch: batch.cloned(),
@@ -845,10 +936,10 @@ impl State {
         }
     }
 
-    /// A job starts: its batch has one more request in flight, and its
-    /// known size is reserved.
+    /// A job starts: its batch has one more request in flight, and its size
+    /// is reserved, as far as it is known.
     fn started(&mut self, job: &mut Queued<Job>) {
-        let size = job.data.size();
+        let size = self.sizes.of(&job.data);
         if let Some(batch) = &job.data.batch {
             batch.in_flight.fetch_add(1, Ordering::Relaxed);
             self.reserved = self.reserved.saturating_add(size);
@@ -892,16 +983,18 @@ fn panic_message(payload: &(dyn Any + Send)) -> String {
 }
 
 /// What decides whether a job may start once the limit leaves room for it:
-/// the bytes held for readers and reserved by requests in flight (IO-14).
-struct GateView {
+/// the bytes held for readers, with those that requests in flight received
+/// beyond what they reserved, and the bytes reserved (IO-14).
+struct GateView<'a> {
+    sizes: &'a Sizes,
     held: u64,
     reserved: u64,
     max_held: u64,
 }
 
-impl GateView {
+impl GateView<'_> {
     /// Drop a job nobody waits for; start one of metadata; start one of
-    /// point data when its known size fits under `max_held` with what is
+    /// point data when what it reserves fits under `max_held` with what is
     /// held and reserved, or when its batch holds nothing and has nothing
     /// in flight; else hold it.
     fn gate(&self, job: &Job) -> Gate {
@@ -914,7 +1007,7 @@ impl GateView {
         let fits = self
             .held
             .saturating_add(self.reserved)
-            .saturating_add(job.size())
+            .saturating_add(self.sizes.of(job))
             <= self.max_held;
         let idle =
             batch.held.load(Ordering::Relaxed) == 0 && batch.in_flight.load(Ordering::Relaxed) == 0;
@@ -1029,12 +1122,20 @@ impl Shared {
         let now = self.clock.now();
         let max_held = self.settings.max_held_bytes;
         while let Some(mut job) = {
+            let State {
+                core,
+                sizes,
+                held,
+                reserved,
+                ..
+            } = &mut *state;
             let view = GateView {
-                held: state.held,
-                reserved: state.reserved,
+                sizes,
+                held: held.saturating_add(self.beyond.load(Ordering::Relaxed)),
+                reserved: *reserved,
                 max_held,
             };
-            state.core.start(now, |job| view.gate(job))
+            core.start(now, |job| view.gate(job))
         } {
             state.started(&mut job);
             state.handoff.push_back(job);
@@ -1147,7 +1248,7 @@ impl Shared {
             let message = panic_message(payload.as_ref());
             Err(Error::Request {
                 url: Box::new(job.data.object.url.clone()),
-                range: job.data.range.clone(),
+                range: job.data.asked.range(),
                 failure: Failure::Final,
                 cause: format!("internal error: the request panicked: {message}"),
             })
@@ -1171,6 +1272,8 @@ impl Shared {
             host: job.host(),
             kind: job.kind(),
             received: &job.data.received,
+            progress: (job.data.batch.as_ref())
+                .map(|_| Progress::new(job.data.reserved, &self.beyond)),
         };
         let data = &job.data;
         // The client reads the body to its end inside this call, on this
@@ -1180,26 +1283,26 @@ impl Shared {
         let answer = match &data.object.s3 {
             None => self.client.get_observed(
                 &data.object.url,
-                data.range.clone(),
+                &data.asked,
                 &RequestOptions::default(),
                 &observer,
             )?,
-            // Signed here, for each attempt and the range of the request,
-            // merged or not. It may wait for a credential endpoint, some
-            // seconds at most (IO-19).
-            Some(s3) => s3.attempt(data.range.clone(), |request| {
+            // Signed here, for each attempt and what the request asks for, a
+            // range merged or not. It may wait for a credential endpoint,
+            // some seconds at most (IO-19).
+            Some(s3) => s3.attempt(&data.asked, |request| {
                 let url = request.url().clone();
-                let range = request.range();
+                let asked = request.asked().clone();
                 let options = RequestOptions {
                     follow_redirects: false,
                     keep_refusals: true,
                     headers: request.into_headers(),
                     ..RequestOptions::default()
                 };
-                self.client.request(&url, range, &options, &observer)
+                self.client.request(&url, &asked, &options, &observer)
             })?,
         };
-        data.object.learn(&answer, &data.range)?;
+        data.object.learn(&answer, &data.asked.range())?;
         Ok(answer)
     }
 
@@ -1248,14 +1351,18 @@ impl Shared {
     /// The point data given to a batch is held until its reader takes it
     /// (IO-14); that of a batch dropped is not given.
     fn deliver(&self, state: &mut State, job: Job, answer: Answer) {
-        let start = job.range.as_ref().map_or(0, |range| range.start);
+        let start = job.asked.range().map_or(0, |range| range.start);
+        if job.batch.is_some() && job.asked.range().is_none() {
+            let length = answer.bytes.len() as u64;
+            state.sizes.learn(&job.object.host, length);
+        }
         let alone = job.parts.len() == 1;
         let mut bytes = Some(answer.bytes);
         for part in job.parts {
             let read = match bytes.take() {
-                Some(all) if alone && part.range == job.range => all,
+                Some(all) if alone && part.asked == job.asked => all,
                 Some(all) => {
-                    let read = slice(&all, start, &part.range);
+                    let read = slice(&all, start, &part.asked);
                     bytes = Some(all);
                     read
                 }
@@ -1282,7 +1389,7 @@ impl Shared {
     fn fail(&self, state: &mut State, job: Job, failure: Failure, cause: &str) {
         let error = || Error::Request {
             url: Box::new(job.object.url.clone()),
-            range: job.range.clone(),
+            range: job.asked.range(),
             failure,
             cause: cause.to_string(),
         };
@@ -1387,6 +1494,8 @@ struct Observing<'a> {
     host: &'a Arc<str>,
     kind: ReadKind,
     received: &'a AtomicU64,
+    /// For point data, which is held back (IO-14).
+    progress: Option<Progress>,
 }
 
 impl Observer for Observing<'_> {
@@ -1398,6 +1507,9 @@ impl Observer for Observing<'_> {
     fn received(&self, bytes: u64) {
         self.received.fetch_add(bytes, Ordering::Relaxed);
         self.shared.arrived.fetch_add(bytes, Ordering::Relaxed);
+        if let Some(progress) = &self.progress {
+            progress.add(bytes);
+        }
     }
 }
 
@@ -1431,9 +1543,10 @@ impl ScheduledObject {
     }
 
     /// One read, waited for.
-    fn one(&self, range: Option<Range<u64>>, kind: ReadKind) -> Result<Vec<u8>, Error> {
+    fn one(&self, asked: Asked, kind: ReadKind) -> Result<Vec<u8>, Error> {
+        let range = asked.range();
         let target = (Arc::clone(&self.scheduler), Arc::clone(&self.object));
-        let mut pending = Pending::start(vec![(0, target, range.clone(), kind)]);
+        let mut pending = Pending::start(vec![(0, target, asked, kind)]);
         match pending.next() {
             Some((_, result)) => result,
             None => Err(Error::Cancelled {
@@ -1454,15 +1567,19 @@ impl ByteSource for ScheduledObject {
     }
 
     fn read(&self, range: Range<u64>) -> Result<Vec<u8>, Error> {
-        self.one(Some(range), ReadKind::Points)
+        self.one(Asked::Range(range), ReadKind::Points)
     }
 
-    fn read_all(&self) -> Result<Vec<u8>, Error> {
-        self.one(None, ReadKind::Points)
+    fn read_all(&self, most: u64) -> Result<Vec<u8>, Error> {
+        self.one(Asked::Whole { most }, ReadKind::Points)
     }
 
-    fn read_metadata(&self, range: Option<Range<u64>>) -> Result<Vec<u8>, Error> {
-        self.one(range, ReadKind::Metadata)
+    fn read_metadata(&self, range: Range<u64>) -> Result<Vec<u8>, Error> {
+        self.one(Asked::Range(range), ReadKind::Metadata)
+    }
+
+    fn read_all_metadata(&self, most: u64) -> Result<Vec<u8>, Error> {
+        self.one(Asked::Whole { most }, ReadKind::Metadata)
     }
 }
 
@@ -1475,9 +1592,11 @@ impl fmt::Debug for ScheduledObject {
     }
 }
 
-/// A read handed to a scheduler: its index in its batch, its object, its
-/// range or `None` for the whole object, and its kind.
-type Read = (usize, Arc<Object>, Option<Range<u64>>, ReadKind);
+/// A read handed to a scheduler: its index in its batch, its object or its
+/// [`Target`], what it asks for, and its kind.
+pub(crate) type Handed<T> = (usize, T, Asked, ReadKind);
+
+type Read = Handed<Arc<Object>>;
 
 /// A source that a scheduler serves, as a batch hands its reads over.
 pub(crate) type Target = (Arc<Scheduler>, Arc<Object>);
@@ -1502,12 +1621,12 @@ pub(crate) struct Pending {
 
 impl Pending {
     /// Hands `reads` to the schedulers that serve them.
-    pub(crate) fn start(reads: Vec<(usize, Target, Option<Range<u64>>, ReadKind)>) -> Self {
+    pub(crate) fn start(reads: Vec<Handed<Target>>) -> Self {
         let (sender, receiver) = mpsc::channel();
         let mut waiting = BTreeMap::new();
         let mut groups: Vec<(Arc<Scheduler>, Arc<BatchState>)> = Vec::new();
         let mut reads_of: Vec<Vec<Read>> = Vec::new();
-        for (index, (scheduler, object), range, kind) in reads {
+        for (index, (scheduler, object), asked, kind) in reads {
             let group = match groups.iter().position(|(s, _)| Arc::ptr_eq(s, &scheduler)) {
                 Some(group) => group,
                 None => {
@@ -1516,8 +1635,8 @@ impl Pending {
                     groups.len() - 1
                 }
             };
-            waiting.insert(index, (object.url.clone(), range.clone(), group));
-            reads_of[group].push((index, object, range, kind));
+            waiting.insert(index, (object.url.clone(), asked.range(), group));
+            reads_of[group].push((index, object, asked, kind));
         }
         for ((scheduler, batch), reads) in groups.iter().zip(reads_of) {
             let link = Arc::new(Link {

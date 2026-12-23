@@ -1,0 +1,1 @@
+-keep_class 1 -keep_class 2

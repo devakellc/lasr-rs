@@ -107,8 +107,8 @@ impl ByteSource for Unsized {
     fn read(&self, range: std::ops::Range<u64>) -> Result<Vec<u8>, Error> {
         self.0.read(range)
     }
-    fn read_all(&self) -> Result<Vec<u8>, Error> {
-        self.0.read_all()
+    fn read_all(&self, most: u64) -> Result<Vec<u8>, Error> {
+        self.0.read_all(most)
     }
 }
 

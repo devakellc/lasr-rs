@@ -11,7 +11,7 @@ use std::time::Duration;
 use lasr_io::{ByteSource, Failure, HttpSettings};
 
 use crate::test_server::{Fault, TestServer};
-use crate::{ca_bundle, client_with, object, pattern, within};
+use crate::{MOST, ca_bundle, client_with, object, pattern, within};
 
 fn short(read: u64, connect: u64) -> HttpSettings {
     let mut settings = HttpSettings::default();
@@ -97,7 +97,7 @@ fn a_body_that_stops_times_out() {
     let tile = object(&client, &server.url("/tile.laz"));
     let error = tile.read(0..1000).unwrap_err();
     assert_eq!(error.failure(), Some(Failure::Timeout), "{error}");
-    let error = tile.read_all().unwrap_err();
+    let error = tile.read_all(MOST).unwrap_err();
     assert_eq!(error.failure(), Some(Failure::Timeout), "{error}");
 }
 

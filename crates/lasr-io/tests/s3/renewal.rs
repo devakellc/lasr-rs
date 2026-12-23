@@ -6,6 +6,7 @@ use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
+use lasr_io::Asked;
 use lasr_io::s3::{
     CredentialChain, LAST_MINUTE, Method, RENEW_BEFORE, RETRY_AFTER, S3Access, S3Request,
 };
@@ -207,7 +208,11 @@ fn a_request_says_which_credentials_signed_it() {
     let fakes = Fakes::new();
     numbered(&fakes, 3600);
     let access = S3Access::new(fakes.outside(&CONTAINER)).unwrap();
-    let get = || access.get("bucket", "key", Some(&(0..1)), None).unwrap();
+    let get = || {
+        access
+            .get("bucket", "key", &Asked::Range(0..1), None)
+            .unwrap()
+    };
     let (old, same) = (get(), get());
     fakes.at(3300);
     let new = get();
@@ -216,7 +221,7 @@ fn a_request_says_which_credentials_signed_it() {
     assert!(!Arc::ptr_eq(&signed(&old), &signed(&new)));
     let current = access.chain().credentials().unwrap().unwrap();
     assert!(Arc::ptr_eq(&signed(&new), &current));
-    assert_eq!(new.range(), Some(0..1));
+    assert_eq!(new.asked(), &Asked::Range(0..1));
 }
 
 /// The first look-up fails: it is made again after 30 s, so that a service

@@ -41,7 +41,7 @@ mod settings;
 mod source;
 mod warning;
 
-pub use batch::{Batch, BatchRead, ReadKind};
+pub use batch::{Asked, Batch, BatchRead, ReadKind};
 pub use catalog::{Catalog, CatalogSource, RecordHeader, SourceKind, SpatialIndex};
 pub use counters::{Counts, HostCounts, IoCounts};
 pub use env::Environment;
@@ -52,7 +52,7 @@ pub use location::{Location, Url};
 pub use memory::MemorySource;
 pub use settings::{HttpSettings, SchedulerSettings};
 pub use source::{ByteSource, ByteSources, LocalFile};
-pub use warning::{MAX_WARNINGS_PER_KIND, Warning, WarningKind};
+pub use warning::{AliasRenamed, MAX_LISTED_ALIASES, MAX_WARNINGS_PER_KIND, Warning, WarningKind};
 
 /// Version of lasr-rs. Every crate of the workspace has the same version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
