@@ -178,7 +178,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D131 | The margin around the cubes of EPT nodes | A full step (IO-40), which amends D92: half a step of the scale of the dataset for the rounding of its writer, and half a step of the scale the points are read into for that of the reader. The owner was told that without the second half up to 284 of 3,000 test queries lost points in silence when a dataset is read into the scale of another source; that in its own scale it matters only when the offsets of the tiles do not fit together, which was not seen in a real dataset; and that the cost is higher than said for D92, 0.7 to 8.7 % more tiles for queries built to hit the edges of tiles, and about 0.03 % for ordinary ones | User, 2026-12-22 |
 | D132 | Points of an EPT tile outside its cube | The rule of D86: a query of a region that left nodes out is an error, a read that left nothing out gives a warning (IO-40). The owner was told that with two tiles swapped, or wrong bounds, a query of a region misses points in silence (0 of 10 found in the tests of the review), as in lasR and PDAL; that the check costs no request and almost no time; and that it sees only the tiles that were read | User, 2026-12-22 |
 | D133 | How much of an EPT hierarchy is checked | All of it when the dataset is local, before the first query; of a remote one the pages that a query needs, its total being compared when all were read anyway (IO-39). The owner was told that comparing the total with the count of `ept.json` shows a tile that the hierarchy leaves out, but only once every page was read; that each page of a remote dataset is a request, 282 (1.2 MB) for a dataset of 2 billion points where a small query needs 9; that one unreadable page would then fail a query elsewhere; that lasR and PDAL never notice; and that a small query of a remote dataset can still miss such a tile in silence | User, 2026-12-22 |
-| D134 | Limits on the records of a file | The header with its variable-length records, the first 4 MiB of the file, beyond which the file is refused; the CRS and extra-bytes descriptors in extended records, 1 MiB together, beyond which they are skipped with a warning and the points are still read; at most 1,000 extended records, the rest not listed, with a warning (IO-33). The owner was told that a hostile file or server can use the sizes a header announces to fill memory, that up to 64 headers are read at once, that the reviewer measured about three times these sizes in memory for each file, and that 64 hostile headers should stay near 1 GB with these numbers and take about 6 GB with the wider ones first built, 16 MiB, 16 MiB and 10,000. Measured since, as built: 11 MB for one hostile header and 460 MB for 64 read at once, 690 MB if all 64 were at their greatest at the same moment; 13, 720 and 810 MB when the catalog also keeps the list of the records. The numbers given here before, 306 and 700 MB, were too low: a review measured 25 MB for one and 881 MB for 64, until the records were no longer copied. Answers OQ-92; its limit of a chunk table, 10,000,000 chunks, was not put to the owner and stands as built | User, 2026-12-22 |
+| D134 | Limits on the records of a file | The header with its variable-length records, the first 4 MiB of the file, beyond which the file is refused; the CRS and extra-bytes descriptors in extended records, 1 MiB together, beyond which they are skipped with a warning and the points are still read; at most 1,000 extended records, the rest not listed, with a warning (IO-33). The owner was told that a hostile file or server can use the sizes a header announces to fill memory, that up to 64 headers are read at once, that the reviewer measured about three times these sizes in memory for each file, and that 64 hostile headers should stay near 1 GB with these numbers and take about 6 GB with the wider ones first built, 16 MiB, 16 MiB and 10,000. Measured since, as built: 11 MB for one hostile header of 77,600 records and 460 MB for 64 read at once, 690 MB if all 64 were at their greatest at the same moment. The numbers given here before, 306 and 700 MB, were too low: a review measured 25 MB for one and 881 MB for 64, until the records were no longer copied. Nor are those the worst: a header of 21,483 extra-bytes descriptors takes 32 MB, 64 of them 1.2 to 1.4 GB, and 2.1 GB at the same moment (P1-9d), which is more than the owner was told; OQ-125 asks about it. IO-33 has the figures, those of a catalog that keeps the list of the records too. Answers OQ-92; its limit of a chunk table, 10,000,000 chunks, was not put to the owner and stands as built | User, 2026-12-22 |
 | D135 | The metadata kept for a run | At most 256 MiB, a setting (IO-11). Beyond it what was used longest ago is dropped, and fetched again if it is needed, so that a run never fails for it; a reader gives its raw bytes back once it has parsed them, as the catalog does (`forget_metadata`); an object of more than a quarter of the limit is used and not kept. Built with P2a-4, which owns what a run keeps in memory. The owner was told that nothing limits it today, that a server with many large index pages could fill the memory, and that the limit covers only what is kept: bytes arriving at the same moment can still reach about 2 GiB with a hostile server. The other options were no limit for now, and an error when the limit is passed. Answers OQ-93 with option (a) and two refinements of the reviewer | User, 2026-12-22 |
 | D136 | The coordinates that decide which chunk owns a point | Those the source gives, before they are converted to the scale of the chunk (DM-14, DM-16, DM-20 to DM-23), and the same for the cell of a raster (DM-29). Two chunks may have different first sources and so different scales; tested once converted, a point near their edge could have two owners or none | User, 2026-12-22, when the owner asked for an outside critique of the specification to be checked and applied, with what was found |
 | D137 | GPS times of two encodings in one written file | A file that keeps `gpstime` holds times of one encoding, GPS week time or adjusted standard GPS time: when its sources have both, it is refused before a point is read, with an error that names two of the files, one of each (IO-27). The critique of an outside reviewer had shown the mix. The owner was told that LAS files store GPS time as seconds within a week or as seconds since a fixed date, marked by one bit for the whole file; that lasR writes the mix without a word (V97), so that this is stricter; that the way out is one output file per source, or removing the GPS time attribute first; and that a folder with a single odd tile cannot be merged until the user decides what to do with it. The other options were a warning with the file written as in lasR, and a warning with the GPS time dropped | User, 2026-12-22 |
@@ -1931,19 +1931,36 @@ proxy; and URLs with their query string at the trace level of its logs
     count is used.
 
   The bytes of the records exist about twice while a header is read. Measured
-  on made-up objects, as the most that was allocated: 9 MB for one header with
-  4 MiB of variable-length records, 11 MB when they are 77,600 empty ones, with
-  or without 1 MiB of an extended WKT or of descriptors, 2 MB for 10,000,000
-  equal chunks and 1 MB for 1,000 extended records of 1 MiB each; and 460 MB
-  for 64 headers of the worst kind read at once, 690 MB if all 64 reached their
-  greatest at the same moment. A catalog that also keeps the list of the
-  records, as `lasr info` asks for, takes 13 MB for one such header and 720 MB
-  for 64, 810 MB at the same moment, and keeps 5.4 MB of each file. The CRS of
-  a file keeps the first of each kind of GeoTIFF key record, 200 kB at most.
-  The key directories after the first are compared with it one at a time and not
-  kept (DM-35), which left these figures as they were; the bytes of parameters
-  compared are at most 4 times those the file holds, and a file made to need
-  more is told as one whose directories disagree.
+  on made-up files, as the most that was allocated for one header:
+
+  - 9 MB with 4 MiB of variable-length records, GeoTIFF key directories among
+    them, and 10 or 11 MB when they are 59,900 small directories or 77,600
+    empty records, with or without 1 MiB of an extended WKT; 12 MB with the
+    extended WKT that costs the most to parse, and 14 MB with 1 MiB of extended
+    descriptors;
+  - 2 MB for 10,000,000 equal chunks, and 1 MB for 1,000 extended records of
+    1 MiB each;
+  - 32 MB, the most, with 21,483 extra-bytes descriptors in variable-length
+    records, in a file whose point records hold a byte for each. The catalog
+    keeps 13 MB of such a file, its schema.
+
+  64 headers read at once take 440 to 490 MB when each has 77,600 empty
+  records and a long WKT, and 690 MB if all reached their greatest at the same
+  moment; with the descriptors 1.2 to 1.4 GB, and 2.1 GB at the same moment,
+  more than D134 was decided on (OQ-125). A catalog that also keeps the list of
+  the records, as `lasr info` asks for, takes up to 17 MB for one header of
+  empty records, whose names fill their fields, and 950 MB for 64, 1.1 GB at
+  the same moment, and keeps 8.7 MB of each file for the list; with 1 MiB of
+  extended descriptors besides, 23 MB, 1.2 GB and 1.5 GB. Tests hold the
+  figures of one header, but for those of the chunks and of the 1,000 extended
+  records (`fuzz/tests/headers.rs`), and 64 of the first kind to 690 MB
+  (`crates/lasr-io/tests/header_memory.rs`).
+
+  The CRS of a file keeps the first of each kind of GeoTIFF key record, 200 kB
+  at most. The key directories after the first are compared with it one at a
+  time and not kept (DM-35), which left these figures as they were; the bytes
+  of parameters compared are at most 4 times those the file holds, and a file
+  made to need more is told as one whose directories disagree.
 - **IO-34.** The read units are the octree nodes. A node is selected when its
   cube touches the region asked for (a closed test) and its depth is at most
   the depth limit. Each node is one LAZ chunk with its own point count, decoded
@@ -4039,6 +4056,7 @@ they stay cheap:
 | OQ-103 | What a failure that lasts after all retries (a timeout, a lost connection, 503) means with `--allow-missing`. IO-17 lists the unit as missing; D145 says that missing is only what is absent or refused. Options: (a) the unit is missing, as built; (b) the run ends with the cause. Answered on 2026-12-23 (D149): (b) | Answered |
 | OQ-104 | `lasr info` over several sources when S3 refuses the credentials or the bucket of one. Options: (a) the others are reported and that one is named, as D104 says of an unreadable file; (b) it stops, as a run does (D145). Answered on 2026-12-23 (D150): (a) | Answered |
 | OQ-106 | Several GeoTIFF key directories in one LAS file that disagree. lasR takes the last and warns, PDAL takes the first (V165), and lasr-rs took the first without a word. Options: (a) the first, as PDAL, with a warning when the definitions disagree, recorded as a difference from lasR; (b) the last, as lasR; (c) such a file is refused. Recommendation: (a). Answered on 2026-12-23 (D155): (a) | Answered |
+| OQ-125 | Extra-bytes descriptors in variable-length records. D134 limits those in extended records to 1 MiB, 5,461 of them, and those in variable-length records only by the 4 MiB of the header, which hold 21,483. Each becomes an attribute with its name, its description and, when it is carried as opaque bytes, a copy of its descriptor. A header made so takes 32 MB, 64 read at once 1.2 to 1.4 GB measured and 2.1 GB at the same moment, where the owner was told near 1 GB; and the catalog keeps 13 MB of each such file for the run, 13 GB for 1,000 of them (computed). Real files have a handful. Options: (a) as built, with the figures corrected; (b) the limit of extended records for these too: descriptors beyond 1 MiB are not read, with a warning, and the bytes they describe are carried unread, so that such a header takes 15 MB and 64 of them 600 MB, 1 GB at the same moment, and about 4 MB is kept of each file (measured on a file with that many descriptors and 58,000 other records); (c) a file with more is refused. Recommendation: (b) | Before remote files that nobody vouches for are read |
 
 ## 15. References
 
@@ -5438,6 +5456,12 @@ The third part of P1-9 (2026-12-23) makes an EPT dataset the source of a run:
   stays the CRS, and a later one that disagrees is a warning (DM-35, IO-24,
   V165). D153 holds for full S3 locations, and one that is typed takes no `#`
   (D156, IO-2).
+
+P1-9d (2026-12-23) checks the memory of hostile headers in tests, where it was
+measured by hand. The figures for headers of empty records hold; those of a
+catalog that keeps the list of the records were of short names and are higher
+(IO-33). The worst header was not among those measured: one of extra-bytes
+descriptors takes 32 MB and not 11 (D134, OQ-125).
 
 An outside critique of draft 5 (2026-12-22), which the owner asked to have
 checked and applied, changed before any of it was built (D136, D138):
