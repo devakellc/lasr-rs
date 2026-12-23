@@ -23,7 +23,6 @@
 //! (`src/LASRcore/FileCollection.cpp` at `c16f7aa9`).
 
 mod header;
-mod json;
 pub mod vpc;
 
 use std::collections::{HashMap, HashSet};

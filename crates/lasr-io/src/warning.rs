@@ -232,6 +232,52 @@ pub enum WarningKind {
         /// The scale and offset they are read into, the same way.
         to: [[u64; 2]; 3],
     },
+    /// A read unit that a hierarchy lists could not be read and was left out,
+    /// as the caller allowed (IO-17): its points are not in what was read.
+    UnitSkipped {
+        /// The points the hierarchy counts in it; `None` for a hierarchy
+        /// page, whose points are not known.
+        points: Option<u64>,
+        /// Why it could not be read.
+        reason: String,
+    },
+    /// A member of an `ept.json` has a value without meaning, and is not used
+    /// (IO-37).
+    EptFieldIgnored {
+        /// The member.
+        field: &'static str,
+    },
+    /// The tiles that the hierarchy of an EPT dataset lists do not hold the
+    /// points that its `ept.json` counts: tiles may be missing from the
+    /// hierarchy, or the count is out of date (IO-39).
+    EptCountDiffers {
+        /// The points of the hierarchy.
+        listed: u64,
+        /// `points` of `ept.json`.
+        declared: u64,
+    },
+    /// Tiles of an EPT dataset hold points outside the cubes of their nodes.
+    /// Every point asked for was read, since no node was left out for its
+    /// place; a query that leaves some out is refused (IO-40).
+    PointsOutsideTiles {
+        /// The tiles found so far.
+        tiles: u64,
+    },
+    /// Tiles of an EPT dataset, of a coarser scale than its probe tile, hold
+    /// points that lie farther outside their cubes than nodes are chosen for:
+    /// a query of a region may miss some at its edge (IO-40).
+    CoarseTiles {
+        /// The tiles found so far.
+        tiles: u64,
+    },
+    /// A tile does not hold the points that the hierarchy of its dataset
+    /// counts in it: those it holds are read (IO-40).
+    TileCountDiffers {
+        /// The count of the hierarchy.
+        listed: u64,
+        /// The points the tile holds.
+        held: u64,
+    },
     /// The box of the header of a COPC file reaches beyond the cube of its
     /// octree along X or Y. A header that says too much and a writer that put
     /// the points beyond the cube in the nearest node lose nothing; a cube
@@ -381,7 +427,16 @@ pub enum WarningKind {
         /// The CRS of the file, in words.
         held: String,
     },
-    /// More warnings of one kind over the sources of a catalog than
+    /// The GPS times of a tile are of the other type than those of the probe
+    /// tile of its dataset, whose type stands for all: they are read as they
+    /// are (IO-40).
+    GpsTimeTypeDiffers {
+        /// Whether those of the tile are adjusted standard time, those of the
+        /// probe tile being seconds of the week; else the other way round.
+        adjusted: bool,
+    },
+    /// More warnings of one kind over the sources of a catalog, or the tiles
+    /// of a dataset, than
     /// [`MAX_WARNINGS_PER_KIND`]: how many more. The location of the warning
     /// is the first source whose warning is not given.
     OmittedInCatalog {
@@ -433,6 +488,13 @@ impl WarningKind {
             Self::ChunksBeyondCount { .. } => "ChunksBeyondCount",
             Self::PointDataUncounted { .. } => "PointDataUncounted",
             Self::CoordinatesRounded { .. } => "CoordinatesRounded",
+            Self::UnitSkipped { .. } => "UnitSkipped",
+            Self::EptFieldIgnored { .. } => "EptFieldIgnored",
+            Self::EptCountDiffers { .. } => "EptCountDiffers",
+            Self::PointsOutsideTiles { .. } => "PointsOutsideTiles",
+            Self::CoarseTiles { .. } => "CoarseTiles",
+            Self::TileCountDiffers { .. } => "TileCountDiffers",
+            Self::GpsTimeTypeDiffers { .. } => "GpsTimeTypeDiffers",
             Self::BoundsBeyondCube { .. } => "BoundsBeyondCube",
             Self::NodesBesideBounds { .. } => "NodesBesideBounds",
             Self::PointsOutsideNodes { .. } => "PointsOutsideNodes",
@@ -735,6 +797,41 @@ impl fmt::Display for Warning {
                 }
                 write!(f, "; each is rounded to the nearest, halves away from zero")
             }
+            WarningKind::UnitSkipped { points, reason } => {
+                match points {
+                    Some(points) => write!(f, "this tile, of {points} points, is left out")?,
+                    None => write!(f, "this hierarchy page and all it lists are left out")?,
+                }
+                write!(f, ": {reason}")
+            }
+            WarningKind::EptFieldIgnored { field } => {
+                write!(
+                    f,
+                    "the value of its member {field} is not one that lasr-rs can use, and is \
+                     passed over"
+                )
+            }
+            WarningKind::EptCountDiffers { listed, declared } => write!(
+                f,
+                "its hierarchy lists tiles of {listed} points in all, and ept.json counts \
+                 {declared}: tiles may be missing from the hierarchy, or the count is out of date"
+            ),
+            WarningKind::PointsOutsideTiles { tiles } => write!(
+                f,
+                "{tiles} of its tiles hold points outside the cubes of their nodes: they are \
+                 read, and a query of a part of the dataset is refused"
+            ),
+            WarningKind::CoarseTiles { tiles } => write!(
+                f,
+                "{tiles} of its tiles, of a coarser scale than the first, hold points farther \
+                 outside the cubes of their nodes than is allowed for: a query of a region may \
+                 miss some at its edge"
+            ),
+            WarningKind::TileCountDiffers { listed, held } => write!(
+                f,
+                "the hierarchy counts {listed} points in this tile, which holds {held}; {held} \
+                 are read"
+            ),
             WarningKind::BoundsBeyondCube { by } => write!(
                 f,
                 "the box of its header reaches {} beyond the cube of its COPC hierarchy: when the \
@@ -846,6 +943,17 @@ impl fmt::Display for Warning {
                 f64::from_bits(*declared),
                 f64::from_bits(*held)
             ),
+            WarningKind::GpsTimeTypeDiffers { adjusted } => {
+                let (own, others) = match adjusted {
+                    true => ("adjusted standard time", "seconds of the week"),
+                    false => ("seconds of the week", "adjusted standard time"),
+                };
+                write!(
+                    f,
+                    "the GPS times of this tile are {own}, those of the probe tile of its \
+                     dataset {others}; they are read as they are"
+                )
+            }
             WarningKind::OmittedInCatalog { kind, count } => write!(
                 f,
                 "{count} more warnings of the kind {kind}, on this source and others, are not \

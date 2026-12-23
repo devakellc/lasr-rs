@@ -179,6 +179,32 @@ pub enum Error {
         /// The number of point records of the file.
         count: u64,
     },
+    /// An `ept.json` or a hierarchy file of an EPT dataset that cannot be
+    /// read (IO-37 to IO-39).
+    InvalidEpt {
+        /// The file, as its location prints it (IO-4).
+        location: String,
+        /// What is wrong.
+        reason: String,
+    },
+    /// A tile of an EPT dataset whose points do not lie where the hierarchy
+    /// says, read for a query that left out other tiles on its word: points
+    /// of its region may be missing (IO-40). Not a unit that may be left out
+    /// (IO-17).
+    EptPlaces {
+        /// The tile, as its location prints it (IO-4).
+        location: String,
+        /// What was found.
+        reason: String,
+    },
+    /// An EPT dataset in a form that lasr-rs does not read (IO-37): tiles
+    /// that are not `laszip`, a hierarchy that is not `json`.
+    UnsupportedEpt {
+        /// The `ept.json`, as its location prints it (IO-4).
+        location: String,
+        /// What is not supported.
+        reason: String,
+    },
     /// A LAS or LAZ file that cannot be written as it is asked for (IO-25,
     /// IO-26, DM-38).
     LasNotWritten {
@@ -545,6 +571,11 @@ impl fmt::Display for Error {
                 "point records {}..{} asked of {location}, which holds {count}",
                 range.start, range.end
             ),
+            Self::InvalidEpt { location, reason }
+            | Self::EptPlaces { location, reason }
+            | Self::UnsupportedEpt { location, reason } => {
+                write!(f, "cannot read {location}: {reason}")
+            }
             Self::LasNotWritten { location, reason } => {
                 write!(f, "cannot write {location}: {reason}")
             }
