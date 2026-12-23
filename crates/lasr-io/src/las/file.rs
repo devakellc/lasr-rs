@@ -24,7 +24,8 @@ use super::laz::{
     self, Chunking, LASZIP_RECORD, LASZIP_USER, Laz, RecordFault, Table, TableFault, Unit,
 };
 use super::records::{
-    MAX_VLR_BYTES, geokeys_warning, parse_vlrs, read_evlrs, read_exact, vlrs_end,
+    EVLR_HEADER, MAX_EVLRS, MAX_VLR_BYTES, geokeys_warning, parse_vlrs, read_evlrs, read_exact,
+    vlrs_end,
 };
 use super::unpack;
 use crate::answer::{self, Asked};
@@ -141,18 +142,6 @@ struct Decoded<'s> {
 struct Listed {
     units: Vec<Unit>,
     warnings: Vec<Warning>,
-}
-
-impl Listed {
-    /// Of a file that was found to be cut short when it was opened, that it is
-    /// read without its chunk table is the same fact, which `told` holds.
-    fn tell_once(&mut self, told: &[Warning]) {
-        let cut = |w: &Warning| matches!(w.kind, WarningKind::LazCutShort { .. });
-        if told.iter().any(cut) {
-            self.warnings
-                .retain(|w| !matches!(w.kind, WarningKind::LazSequential { .. }));
-        }
-    }
 }
 
 /// What the chunk table of a LAZ file gives.
@@ -361,6 +350,7 @@ impl LasFile {
         // The extended records: listed from the bytes already read when the
         // first read brought the whole file (no request), else now only for
         // the extra-bytes descriptors that no variable-length record holds.
+        let records_cut = length.and_then(|l| records_cut_short(&header, &bytes, l));
         let extended = OnceLock::new();
         let whole = length.is_some_and(|l| l <= bytes.len() as u64);
         if whole && header.number_of_evlrs() > 0 {
@@ -412,12 +402,29 @@ impl LasFile {
         };
         let (point_count, record_length) =
             points(&header, length, &invalid, &mut warnings, &allows)?;
-        if point_count > 0
-            && let Some(laz) = &laz
-            && !crate::copc::has_info(&header, &vlrs)
-            && let Some(cut) = cut_short(points_at, laz, table_offset, length)
-        {
+        // A file cut in its points lacks its extended records too: one warning.
+        let points_cut = laz
+            .as_ref()
+            .filter(|_| point_count > 0)
+            .and_then(|laz| cut_short(points_at, laz, table_offset, length));
+        if let Some(cut) = points_cut {
             warnings.push(cut);
+        } else if let Some((index, start, length)) = records_cut {
+            // The hierarchy of a COPC file, without which its points are not
+            // found, is in an extended record.
+            let points_held = !crate::copc::has_info(&header, &vlrs)
+                && laz.as_ref().is_none_or(|laz| {
+                    let records = header.las14().map_or(0, |f| f.start_of_first_evlr());
+                    point_count == 0
+                        || points_are_held(points_at, laz, table_offset, records, length)
+                });
+            warnings.push(WarningKind::RecordsCutShort {
+                count: header.number_of_evlrs(),
+                index,
+                start,
+                length,
+                points_held,
+            });
         }
         let warnings = warnings.finish(&location);
         let units = OnceLock::new();
@@ -426,8 +433,7 @@ impl LasFile {
         {
             // It makes no request, so that an error is not the end of a run. A
             // failure is reported when they are asked for.
-            if let Ok(mut listed) = list(state, laz, &header, point_count, source.as_ref()) {
-                listed.tell_once(&warnings);
+            if let Ok(listed) = list(state, laz, &header, point_count, source.as_ref()) {
                 let _ = units.set(listed);
             }
         }
@@ -562,7 +568,7 @@ impl LasFile {
     /// the GPS time type, whether the return numbers are synthetic, the
     /// creation date, the GUID, the file source ID,
     /// and every record in file order, of the extended ones those listed:
-    /// at most [`MAX_EVLRS`](super::MAX_EVLRS), beyond which a file written
+    /// at most [`MAX_EVLRS`], beyond which a file written
     /// with them lacks the others, as a warning says (D134).
     ///
     /// # Errors
@@ -706,14 +712,13 @@ impl LasFile {
             self.table_offset,
             false,
         )?;
-        let mut listed = list(
+        let listed = list(
             &state,
             laz,
             &self.header,
             self.point_count,
             self.source.as_ref(),
         )?;
-        listed.tell_once(&self.warnings);
         Ok(self.units.get_or_init(|| listed))
     }
 
@@ -1086,6 +1091,48 @@ fn cut_short(
         table,
         length,
     })
+}
+
+/// Whether the points of a LAZ file are all there, as far as the offset of its
+/// chunk table shows it: the chunks end where the table starts. A cut within the
+/// table does no harm to chunks of a fixed size, which are then read one after
+/// the other (IO-29); others need it whole, as it is when the extended records,
+/// `records` being the start of the first, come after it and start in the file.
+fn points_are_held(points: u64, laz: &Laz, offset: Option<i64>, records: u64, length: u64) -> bool {
+    let Some(table) = offset.and_then(|t| u64::try_from(t).ok()) else {
+        return false;
+    };
+    let end = table.saturating_add(8);
+    table >= points + 8
+        && match laz.chunking() {
+            Chunking::Fixed(_) => end <= length,
+            Chunking::Variable => (end..=length).contains(&records),
+            Chunking::None => false,
+        }
+}
+
+/// The first extended record that the file, `length` bytes long, does not hold
+/// whole, and where it starts, when the header or the `bytes` that opening the
+/// file read show it (IO-24, D178): it would start so close to the end that its
+/// header does not fit, or its header is among the bytes and gives a payload
+/// that runs past the end. [`list_extended`] fails on such a file.
+fn records_cut_short(header: &LasHeader, bytes: &[u8], length: u64) -> Option<(u32, u64, u64)> {
+    let mut at = header.las14()?.start_of_first_evlr();
+    for index in 0..header.number_of_evlrs().min(MAX_EVLRS) {
+        let payload = at.saturating_add(EVLR_HEADER);
+        if payload > length {
+            return Some((index, at, length));
+        }
+        let size = usize::try_from(at)
+            .ok()
+            .and_then(|at| bytes.get(at..)?.get(20..28))?;
+        let end = payload.saturating_add(u64::from_le_bytes(size.try_into().ok()?));
+        if end > length {
+            return Some((index, at, length));
+        }
+        at = end;
+    }
+    None
 }
 
 /// The bytes of the chunk table of a LAZ file read at once, multiplied by 4

@@ -336,7 +336,10 @@ fn a_file_without_chunk_table_reads_with_a_warning() {
             assert_eq!(read_all(&f), expected, "{name} {what}");
             let found = match &warnings(&f)[..] {
                 [WarningKind::LazSequential { reason }] => reason.clone(),
-                [kind @ WarningKind::LazCutShort { .. }] => kind.name().to_owned(),
+                [
+                    kind @ WarningKind::LazCutShort { .. },
+                    WarningKind::LazSequential { .. },
+                ] => kind.name().to_owned(),
                 other => panic!("{name} {what}: {other:?}"),
             };
             assert!(found.contains(reason), "{name} {what}: {found}");

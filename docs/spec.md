@@ -217,7 +217,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D175 | The memory that hostile headers take as the program runs | The real figures are accepted: nothing changes in the program, and the specification gives what was measured and how (IO-33). The owner was told up to about 1.2 GB for 64 hostile files opened at once, up to 1.9 GB for `lasr info`, and up to 2.4 GB before D166, where about 590 MB had been told and about 1 GB accepted (D134), and that normal files do not come near this; told since that `lasr info` was measured at up to 2.0 GB, they kept the decision | User, 2026-12-23 |
 | D176 | An empty answer in place of an EPT tile or index page | It is retried first, like a server error (503), and ends the run only when it stays empty (IO-9, IO-17). The owner was told that a server may answer with success and send nothing, for example when a gateway is briefly in trouble, that this ended the run at the first empty answer, and that a file that really is empty costs a few extra requests. Built in P1-8c. Answers OQ-137 with option (b) | User, 2026-12-23 |
 | D177 | A cancel on Windows while a server hangs (OQ-121) | "Leave it for now." It stays as built and described in 5.2, and is looked at again before a program embeds lasr-rs on Windows. The owner was told that each request to a server that hangs can keep a thread and a connection for up to 30 s, for at most 64 requests, that reads have their error at once and that lasr-rs exits without waiting. Answers OQ-121 with option (a) | User, 2026-12-23 |
-| D178 | A LAZ file that is cut short, for example by a broken download | "Warn." `lasr info` and the start of a run warn that the file seems to be cut short, where what opening it brought shows it, without another request (IO-24). The owner was told that until then `lasr info` says nothing of it, that the error comes only when its points are read, so that nothing is lost silently, and that in most cases the damage can be noticed right away | User, 2026-12-23 |
+| D178 | A LAZ file that is cut short, for example by a broken download | "Warn." `lasr info` and the start of a run warn that the file seems to be cut short, where what opening it brought shows it, without another request (IO-24). The owner was told that until then `lasr info` says nothing of it, that the error comes only when its points are read, so that nothing is lost silently, and that in most cases the damage can be noticed right away. After the review the main session settled two points in the terms of this decision: a file cut in its extended records is warned of too, compressed or not, and so is a COPC file, whose reader refuses it later | User, 2026-12-23 |
 | D179 | Files merged into one, of which a later one holds what does not fit the fields of the first | Stop with an error. The merge ends before writing and names the file and the field: nothing is lost silently, but the user has to change the order of the files or leave one out (DM-9). D184 says which typed fields stored with another data type do fit. The owner was told that the first file decides which fields the merged file has, that points can also carry extra bytes that have no name, and that not everything fits when a later file has more of these per point than the first, or stores a field of the same name with another data type; and that this is not built yet | User, 2026-12-23 |
 | D184 | Typed extra attributes that a later one of several merged files stores with another type, scale or offset | Converted only where the headers show that no value can change, as `u8` into `u16` with the same scale and offset; otherwise the merge stops before writing and names the file and the field. DM-9 has the exact test. Built-in fields, such as the scan angle, are converted as before. This applies D179: there the owner chose to stop where not everything fits, and a conversion without loss is a case in which everything does. Before, DM-9 converted every typed field with rounding, `f32` 12.7 into `u16` as 13 without a word, and a value that did not fit could end the run after writing had begun | Main session, 2026-12-23, on the owner's delegation of that day |
 
@@ -1895,24 +1895,41 @@ proxy; and URLs with their query string at the trace level of its logs
   - the WKT that is the CRS of the file is longer than 100,000 bytes: it is
     kept as text and not parsed (D75). The warning comes when the extended
     records are listed, since no other record can hold such a WKT;
-  - a LAZ file with points seems to be cut short (D178): the offset of its
-    chunk table, in the first 8 bytes of the point data, leaves less than the
-    first 8 bytes of the table before the end of the file, or the file ends
-    within those of the offset. The warning says where the table should be and
-    how long the file is, and that reading the points may fail; the file is
-    read as without it. It is given when the file is opened, by a run and by
-    `lasr info`, from what that brought: nothing is read for it. So nothing is
-    said when the length of the file is not known, when the records put the
-    offset beyond the first 64 KiB (IO-33) and the file does not end before it,
-    or when the cut leaves the first 8 bytes of the table: then the warning of
+  - a file seems to be cut short, or what says where its last parts are is
+    damaged (D178). The file is read as without the warning, which is given
+    when the file is opened, by a run and by `lasr info`, from the bytes and
+    the length that this brought: nothing is read for it. It is one of two:
+    - a LAZ file with points, whose chunk table should start, by the offset in
+      the first 8 bytes of the point data, where less than the first 8 bytes of
+      the table are left before the end of the file, or which ends within those
+      of the offset. The warning says where the table should be and how long
+      the file is, and that reading the points may fail. That the points are
+      read as one sequential unit is told by the warning of IO-29 once the
+      units are listed;
+    - a file, compressed or not, that does not hold its extended records whole,
+      and does not have the first warning: one of them should start so near the
+      end or beyond it that its header does not fit, or its header is among the
+      bytes at hand and its payload runs past the end. The warning names the
+      first such record, says that the extended records cannot be read, and
+      whether the points can. They can when the file is not compressed, or has
+      its chunk table where it should be, whole when its chunks are of variable
+      size; not those of a COPC file, whose hierarchy is such a record. Where
+      the records are asked for, as by `lasr info` (D103) or for the CRS
+      (IO-33), the error of listing them comes in place of the warning.
+
+    So nothing is said when the length of the file is not known, as when the
+    server never gives it; when what shows the cut lies beyond the first 64 KiB
+    (IO-33), the offset of the chunk table or the header of an extended record,
+    and the file does not end before it; or when the cut leaves the first 8
+    bytes of the table and no extended record follows: then the warning of
     IO-29, or the error of the read, comes with the points. No cut makes an
     offset that is the start of the point data (IO-29), −1, or another before
-    the first chunk, and a file compressed without chunks has no table: they get
-    no such warning. Nor does a COPC file: one that is cut is refused by its
-    reader, and by `lasr info` when the cut takes an extended record. A file
-    that ends before its point data is an error, as below. For a tile of an EPT
-    dataset the warning comes when the tile is opened, among those of the
-    dataset; what a tile that cannot be read does is not changed (D15, D163).
+    the first chunk, and a file compressed without chunks has no table: they do
+    not get the first warning. A COPC file is told as any LAZ file is, and the
+    error of its reader comes later. A file that ends before its point data is
+    an error, as below. For a tile of an EPT dataset the warning comes when the
+    tile is opened, among those of the dataset; what a tile that cannot be read
+    does is not changed (D15, D163).
 
   The point data are the bytes from the offset to the point data to the
   extended records or the waveform data, when the header places these
@@ -2121,7 +2138,7 @@ proxy; and URLs with their query string at the trace level of its logs
   compressor, or that lies outside the file; another version; a table that lies
   or that the file cuts), or compressed without chunks, is read as one
   sequential unit, one chunk after the other, with a warning, as LASzip reads
-  it: that of IO-24 alone when the file was found to be cut short; a file of
+  it, also when that of IO-24 has said that the file seems cut short; a file of
   chunks of variable size without a usable table is an error, as in LASzip,
   since only the table gives their counts. The LASzip record must
   list the items LASzip writes for the point format and the record length
@@ -3924,17 +3941,19 @@ Options common to `run` and `plan`:
   one file reached twice. Whether a file that the command line names itself is
   one of the unreadable is asked in OQ-90; until then it ends the command.
 
-  A source that the catalog leaves out (IO-44) is not in either. The count,
-  the bounds and the CRS of a source of a VPC are those the VPC declares, the
-  rest comes from its file (IO-47). An edge of Z that is not a finite number,
-  which IO-44 does not refuse, is `null`. Bytes of a record or a WKT that are
-  not UTF-8 become U+FFFD, and so do those of a path in `location`, which then
-  does not name the file: a script that needs it reads the names itself. The
+  A source that the catalog leaves out (IO-44) is not in either. The count, the
+  bounds and the CRS of a source of a VPC are those the VPC declares, the rest
+  comes from its file (IO-47). An edge of Z that is not a finite number, which
+  IO-44 does not refuse, is `null`. Bytes of a record or a WKT that are not
+  UTF-8 become U+FFFD, and so do those of a path in `location`, which then does
+  not name the file: a script that needs it reads the names itself. The
   `length` of a record that is cut at the point data (IO-24) is what is read of
   it, not what its header gives. The chunk table of a LAZ file is not read, but
   when its counts disagree (IO-24), so what is wrong in it is not told. That a
-  LAZ file seems to be cut short is, on standard error as every warning, with
-  and without `--json`, where opening the file shows it (IO-24, D178).
+  file seems to be cut short is, on standard error as every warning, with and
+  without `--json`, where opening the file shows it (IO-24, D178); a file that
+  is refused, as one whose extended records are cut is (D103), has its error
+  alone.
 
   Without `--json` the same is printed as text, whose layout is not
   specified.
@@ -6123,10 +6142,15 @@ P1-5h: what a source learns without a request of its own (2026-12-23):
   of an object of another length is passed over also when it is longer than the
   read takes, where the read failed.
 
-P1-9e: a LAZ file that is cut short (2026-12-23):
+P1-9e: a file that is cut short (2026-12-23):
 
 - IO-24 has a warning for it (D178), where the reader said nothing before its
-  points were read, and says what does not show a cut. IO-29 does not repeat it,
-  and CL-4 says that `lasr info` tells it.
+  points were read, and says what does not show a cut. CL-4 says that `lasr
+  info` tells it.
+- The review found that IO-24 promised a warning or an error with the points
+  where none came: a file cut in its extended records was read by a run without
+  a word. It is warned of too, and so is a COPC file. The text names a damaged
+  offset beside a broken download, and IO-29 keeps its own warning, which says
+  that the points are read as one unit.
 - 5.2, IO-45 and OQ-121 say what a cancelled run keeps on Windows, for each
   request in flight (D177).

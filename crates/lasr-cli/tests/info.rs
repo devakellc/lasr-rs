@@ -1026,8 +1026,9 @@ fn a_laz_file_that_is_cut_short_is_told() {
         let table = i64::from_le_bytes(bytes[points..points + 8].try_into().unwrap()) as usize;
         bytes.truncate(table - 100);
         told = format!(
-            "warning: a.laz: it seems to be cut short, as by a broken download: its chunk table \
-             should be at byte {table}, and the file has {} bytes; reading its points may fail\n",
+            "warning: a.laz: it seems to be cut short, as by a broken download, or the offset of \
+             its chunk table is damaged: the table should be at byte {table}, and the file has {} \
+             bytes; reading its points may fail\n",
             table - 100
         );
     });
@@ -1041,4 +1042,19 @@ fn a_laz_file_that_is_cut_short_is_told() {
         let expected = String::from_utf8(sound.stdout).unwrap();
         assert_eq!(printed, expected.replace("sound.laz", "a.laz"));
     }
+}
+
+/// Of a COPC file that is cut, and so refused, the error is all that is told.
+#[test]
+fn a_copc_file_that_is_cut_short_is_told_once() {
+    let dir = Scratch::new();
+    dir.changed("synthetic/pdrf6/dataset.copc.laz", "a.copc.laz", |bytes| {
+        bytes.truncate(20_000);
+    });
+    let output = lasr(&dir.0, &["info", "a.copc.laz"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let told = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(told.lines().count(), 1, "{told}");
+    assert!(told.contains("the file ends at 20000"), "{told}");
 }

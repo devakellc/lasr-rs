@@ -1,5 +1,6 @@
-//! What a catalog says of a LAZ file that is cut short (IO-24, D178): one
-//! warning, on disk and behind a URL, alone, in a directory and in a VPC.
+//! What a catalog says of a file that is cut short (IO-24, D178): one warning, on
+//! disk and behind a URL, alone, in a directory and in a VPC, for a run, which
+//! asks for no records, as for `lasr info`.
 
 use lasr_io::las::{LasFile, Selection};
 use lasr_io::{ByteSources, Catalog, Error, Location, WarningKind};
@@ -77,8 +78,13 @@ fn a_file_on_disk() {
         let dir = Scratch::new();
         dir.write("a.laz", &data);
         let cut = dir.write("b.laz", &data[..length]);
-        let alone = build(Location::Local(cut.clone()), &sources).unwrap();
-        assert_eq!(kinds(&told(&alone)), expected, "{length}");
+        let input = [Location::Local(cut.clone())];
+        for alone in [
+            Catalog::build(&input, &sources),
+            Catalog::build_with_records(&input, &sources),
+        ] {
+            assert_eq!(kinds(&told(&alone.unwrap())), expected, "{length}");
+        }
         let both = build(Location::Local(dir.0.clone()), &sources).unwrap();
         assert_eq!(both.sources().len(), 2);
         assert_eq!(kinds(&told(&both)), expected, "{length}");
@@ -91,7 +97,10 @@ fn a_file_on_disk() {
         let f = LasFile::open(sources.open(&Location::Local(cut)).unwrap()).unwrap();
         let _ = f.read(0..f.point_count(), &f.select(&Selection::all()));
         if length < table + 8 {
-            assert_eq!(kinds(&f.warnings()), expected, "{length}");
+            let mut found = kinds(&f.warnings());
+            // That it is read as one unit, where there is one.
+            found.retain(|(_, kind)| !matches!(kind, WarningKind::LazSequential { .. }));
+            assert_eq!(found, expected, "{length}");
         }
     }
     // Cut before its points, it cannot be read, as before.
@@ -99,6 +108,54 @@ fn a_file_on_disk() {
     let cut = dir.write("a.laz", &data[..points - 1]);
     let error = build(Location::Local(cut), &sources).unwrap_err();
     assert!(error.to_string().contains("beyond the end"), "{error}");
+}
+
+/// A file cut in its extended records gives a run a warning, which reads its
+/// points; `lasr info`, which lists the records, is refused it, and so has the
+/// error alone (D103). COPC files end with such a record.
+#[test]
+fn a_file_cut_in_its_extended_records() {
+    let sources = sources();
+    for (name, extended, points_held) in [
+        (LAZ, true, true),
+        ("synthetic/pdrf6/dataset.las", true, true),
+        ("synthetic/pdrf6/dataset.copc.laz", false, false),
+    ] {
+        let mut data = std::fs::read(fixture(name)).unwrap();
+        if extended {
+            let start = data.len() as u64;
+            data[235..243].copy_from_slice(&start.to_le_bytes());
+            data[243..247].copy_from_slice(&1u32.to_le_bytes());
+            data.extend([0; 60]);
+        }
+        let start = u64::from_le_bytes(data[235..243].try_into().unwrap());
+        let dir = Scratch::new();
+        for length in [start, start + 59] {
+            let path = dir.write("a.laz", &data[..length as usize]);
+            let input = [Location::Local(path)];
+            let catalog = Catalog::build(&input, &sources).unwrap();
+            let kind = WarningKind::RecordsCutShort {
+                count: 1,
+                index: 0,
+                start,
+                length,
+                points_held,
+            };
+            let expected = [("a.laz".to_owned(), kind)];
+            assert_eq!(kinds(&told(&catalog)), expected, "{name} {length}");
+            let error = Catalog::build_with_records(&input, &sources).unwrap_err();
+            let text =
+                format!("record 0 would start at byte {start}, and the file ends at {length}");
+            assert!(error.to_string().contains(&text), "{name}: {error}");
+        }
+        let path = dir.write("a.laz", &data);
+        for catalog in [
+            Catalog::build(&[Location::Local(path.clone())], &sources),
+            Catalog::build_with_records(&[Location::Local(path)], &sources),
+        ] {
+            assert_eq!(kinds(&told(&catalog.unwrap())), [], "{name}");
+        }
+    }
 }
 
 /// Of many the first four are named and the others counted (IO-47).
@@ -165,6 +222,29 @@ fn a_file_behind_a_url() {
             assert_eq!(server.seen().len(), before + 4 + again, "{length}");
         }
     }
+    // Cut at its extended records, which start beyond the first read.
+    let mut records = large.clone();
+    records[235..243].copy_from_slice(&(large.len() as u64).to_le_bytes());
+    records[243..247].copy_from_slice(&1u32.to_le_bytes());
+    server.put("/v/r.laz", records);
+    let input = [Location::parse(&server.url("/v/r.laz")).unwrap()];
+    let before = server.seen().len();
+    let catalog = Catalog::build(&input, &sources()).unwrap();
+    let found = kinds(&told(&catalog));
+    assert!(
+        matches!(
+            &found[..],
+            [(
+                _,
+                WarningKind::RecordsCutShort {
+                    points_held: true,
+                    ..
+                }
+            )]
+        ),
+        "{found:?}"
+    );
+    assert_eq!(server.seen().len(), before + 1);
     // Without the length of the file nothing is said, nor asked for.
     server.faults(
         "/v/a.laz",

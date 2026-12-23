@@ -254,10 +254,11 @@ pub enum WarningKind {
         settings: Vec<&'static str>,
     },
     /// A LAZ file that seems to be cut short, as by a download that was broken
-    /// off: its chunk table, or the offset of it, lies at the end of the file or
-    /// beyond. It is seen when the file is opened, and stands for
-    /// [`LazSequential`](Self::LazSequential) once its units are listed (IO-24,
-    /// D178).
+    /// off, or whose offset of the chunk table is damaged: the table, or the
+    /// offset of it, lies at the end of the file or beyond. It is seen when the
+    /// file is opened (IO-24, D178); that the points are then read as one unit
+    /// is told by [`LazSequential`](Self::LazSequential) once the units are
+    /// listed.
     LazCutShort {
         /// Where the point data start.
         points: u64,
@@ -266,6 +267,24 @@ pub enum WarningKind {
         table: Option<u64>,
         /// The length of the file.
         length: u64,
+    },
+    /// A file, compressed or not, that seems to be cut short in or before its
+    /// extended records: one that its header counts is not all in the file. It
+    /// is seen when the file is opened, and says that these records cannot be
+    /// listed (IO-24, D178). Of a file with [`LazCutShort`](Self::LazCutShort)
+    /// it is not told besides.
+    RecordsCutShort {
+        /// The number of extended records in the header.
+        count: u32,
+        /// The first that is not whole, counted from 0.
+        index: u32,
+        /// Where it should start.
+        start: u64,
+        /// The length of the file.
+        length: u64,
+        /// Whether the points are not concerned, as far as opening the file
+        /// shows.
+        points_held: bool,
     },
     /// A LAZ file whose points are read as one sequential unit, one chunk
     /// after the other, as LASzip reads it: its chunk table cannot be used,
@@ -563,6 +582,7 @@ impl WarningKind {
             Self::WktNotParsed { .. } => "WktNotParsed",
             Self::S3SettingsPassedOver { .. } => "S3SettingsPassedOver",
             Self::LazCutShort { .. } => "LazCutShort",
+            Self::RecordsCutShort { .. } => "RecordsCutShort",
             Self::LazSequential { .. } => "LazSequential",
             Self::ChunksBeyondCount { .. } => "ChunksBeyondCount",
             Self::PointDataUncounted { .. } => "PointDataUncounted",
@@ -957,12 +977,16 @@ impl fmt::Display for Warning {
                 table,
                 length,
             } => {
-                write!(f, "it seems to be cut short, as by a broken download: ")?;
+                write!(f, "it seems to be cut short, as by a broken download")?;
                 match table {
-                    Some(table) => write!(f, "its chunk table should be at byte {table}")?,
+                    Some(table) => write!(
+                        f,
+                        ", or the offset of its chunk table is damaged: the table should be at \
+                         byte {table}"
+                    )?,
                     None => write!(
                         f,
-                        "its point data start at byte {points} with the 8 bytes that say where \
+                        ": its point data start at byte {points} with the 8 bytes that say where \
                          its chunk table is"
                     )?,
                 }
@@ -970,6 +994,26 @@ impl fmt::Display for Warning {
                     f,
                     ", and the file has {length} bytes; reading its points may fail"
                 )
+            }
+            WarningKind::RecordsCutShort {
+                count,
+                index,
+                start,
+                length,
+                points_held,
+            } => {
+                write!(
+                    f,
+                    "it seems to be cut short, as by a broken download, or what says where its \
+                     extended records are is damaged: the header counts {count} of them, record \
+                     {index} should start at byte {start}, and the file has {length} bytes; its \
+                     extended records cannot be read"
+                )?;
+                f.write_str(if *points_held {
+                    ", its points can"
+                } else {
+                    ", and reading its points may fail"
+                })
             }
             WarningKind::LazSequential { reason } => write!(
                 f,

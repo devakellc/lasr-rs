@@ -6,7 +6,7 @@
 //!   lasR's reading of the formats PDAL does not read;
 //! - `cases`: the corpus cases of the plan's P1-2 row at the level of the
 //!   reader, against their golden files and deviations;
-//! - `cut`: LAZ files that are cut short, and what is told of them (D178);
+//! - `cut`: files that are cut short, and what is told of them (D178);
 //! - `defects`: the tolerated and refused defects of IO-24 and LAS 1.5;
 //! - `descriptor_limit`: the most extra-bytes descriptors that are read, and
 //!   copies of files that hold more;
