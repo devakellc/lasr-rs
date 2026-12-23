@@ -1516,6 +1516,7 @@ fn reserved(sizes: &Sizes, rig: &Rig, length: Option<u64>, asked: Asked) -> u64 
         parts: Vec::new(),
         received: Arc::default(),
         batch: Some(Arc::default()),
+        left: Arc::default(),
         reserved: 0,
     })
 }

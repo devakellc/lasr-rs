@@ -279,7 +279,7 @@ fn only_units_are_never_empty() {
 /// The root page of this dataset names `count` pages below it, asked for
 /// together, at these paths.
 fn pages(served: &Served, count: usize) -> Vec<String> {
-    let keys: Vec<_> = (0..count).map(|x| format!("3-{x}-0-0")).collect();
+    let keys: Vec<_> = (0..count).map(|x| format!("5-{x}-0-0")).collect();
     let listed: String = keys.iter().map(|key| format!(r#","{key}":-1"#)).collect();
     let root = format!(r#"{{"0-0-0-0":31{listed}}}"#);
     served.rig.server.put("/ept-hierarchy/0-0-0-0.json", root);
@@ -289,7 +289,7 @@ fn pages(served: &Served, count: usize) -> Vec<String> {
 
 /// A page of [`pages`] that holds its own node.
 fn page(x: usize) -> String {
-    format!(r#"{{"3-{x}-0-0":7}}"#)
+    format!(r#"{{"5-{x}-0-0":7}}"#)
 }
 
 fn nodes(served: &Served, ept: &Arc<EptDataset>) -> mpsc::Receiver<Result<usize, Error>> {
@@ -313,8 +313,8 @@ fn let_go(served: &Served, count: usize) {
 
 /// Pages of one depth are asked for together. When something else comes for
 /// all of them, the query ends with the error of one, and none of the others is
-/// kept: once the server is well and nothing is in flight, the next query reads
-/// them all.
+/// kept: once the server is well, the next query reads them all, also when some
+/// of the old requests are still in flight.
 #[test]
 fn nothing_is_kept_of_pages_asked_for_together() {
     let http = HttpSettings {
@@ -341,10 +341,6 @@ fn nothing_is_kept_of_pages_asked_for_together() {
             assert!(error.to_string().contains(words), "{error}");
             assert!(!error.to_string().contains("S3CR3T"), "{error}");
         }
-        // A query would join what is in flight, and have the old answer.
-        wait_for("nothing in flight", || {
-            served.rig.scheduler.in_flight() == 0
-        });
         assert_eq!(served.rig.scheduler.metadata_waiting(), 0);
         for (x, path) in paths.iter().enumerate() {
             served.rig.server.put(path, page(x));
@@ -452,11 +448,10 @@ fn an_empty_answer_teaches_nobody_a_length() {
 }
 
 /// A query that ends at one page leaves the request of another in flight. The
-/// next query joins that request, as any read does (IO-11), and has its
-/// failure, though the server is well by then; once nothing is in flight, a
-/// query asks for every page itself.
+/// next query asks for that page itself (IO-11), and is not given the failure
+/// of the old request, which ends later.
 #[test]
-fn a_query_that_joins_a_request_has_its_failure() {
+fn a_query_after_one_that_ended_asks_for_every_page() {
     let http = HttpSettings {
         scheduler: SchedulerSettings {
             retries: 0,
@@ -484,23 +479,77 @@ fn a_query_that_joins_a_request_has_its_failure() {
     let error = within(&first).unwrap_err();
     assert!(error.to_string().contains(&paths[0]), "{error}");
 
-    let second = nodes(&served, &ept);
-    wait_for(
-        "the second query to ask for the first page and join",
-        || {
-            served.requests(&paths[0]) == 2
-                && served.rig.scheduler.metadata_waiting() >= 1
-                && served.rig.scheduler.in_flight() == 1
-        },
-    );
+    assert_eq!(served.rig.scheduler.in_flight(), 1);
+    assert_eq!(within(&nodes(&served, &ept)).unwrap(), 3);
+    assert_eq!(served.requests(&paths[1]), 2);
     let_go(&served, 2);
-    let error = within(&second).unwrap_err();
-    assert_eq!(error.failure(), Some(Failure::Empty), "{error}");
-    assert!(error.to_string().contains(&paths[1]), "{error}");
-    assert_eq!(served.requests(&paths[1]), 1);
-
     wait_for("nothing in flight", || {
         served.rig.scheduler.in_flight() == 0
     });
     assert_eq!(within(&nodes(&served, &ept)).unwrap(), 3);
+    assert_eq!(served.requests(&paths[1]), 2);
+}
+
+/// A foreign answer ends the query at once, though the server is silent about
+/// every other page: nothing waits for those, which only the end of the client
+/// ends here.
+#[test]
+fn a_foreign_answer_beside_pages_that_never_come() {
+    let served = Served::new(&HttpSettings {
+        read_timeout: Duration::from_secs(3600),
+        headers_timeout: Duration::from_secs(3600),
+        min_body_rate: 0,
+        ..HttpSettings::default()
+    });
+    let paths = pages(&served, 25);
+    let ept = Arc::new(within(&served.open()).unwrap());
+    served.rig.server.put(&paths[0], "<html/>");
+    for path in &paths[1..] {
+        served.rig.server.faults(path, [Fault::Stall]);
+    }
+    let error = within(&nodes(&served, &ept)).unwrap_err();
+    assert!(matches!(error, Error::NotTheFile { .. }), "{error:?}");
+    assert!(served.rig.scheduler.in_flight() >= 1);
+    assert_eq!(served.rig.scheduler.waiting(), 0);
+    assert_eq!(served.rig.scheduler.metadata_waiting(), 0);
+}
+
+/// Pages that arrived before the error that ends their query are not kept
+/// either, whatever the error is: the server that failed may have sent something
+/// else for them. Another dataset of the run asks for them again; the one that
+/// read them has their nodes.
+#[test]
+fn pages_that_came_before_an_error_are_asked_for_again() {
+    for (fault, words) in [
+        (Fault::Status(400), "400"),
+        (
+            Fault::Refuse {
+                status: 200,
+                headers: Vec::new(),
+                body: "<html/>".to_owned(),
+            },
+            "HTML",
+        ),
+    ] {
+        let served = Served::new(&HttpSettings::default());
+        let paths = pages(&served, 2);
+        let ept = Arc::new(within(&served.open()).unwrap());
+        let other = Arc::new(within(&served.open()).unwrap());
+        (0..2).for_each(|x| served.rig.server.put(&paths[x], page(x)));
+        let held = Fault::HoldThen(2, Box::new(fault));
+        served.rig.server.faults(&paths[1], [held]);
+        let query = nodes(&served, &ept);
+        wait_for("the first page to come, the second at the server", || {
+            served.requests(&paths[0]) == 1
+                && served.requests(&paths[1]) == 1
+                && served.rig.scheduler.in_flight() == 1
+        });
+        let_go(&served, 2);
+        let error = within(&query).unwrap_err();
+        assert!(error.to_string().contains(words), "{error}");
+        assert_eq!(within(&nodes(&served, &ept)).unwrap(), 3);
+        assert_eq!(served.requests(&paths[0]), 1);
+        assert_eq!(within(&nodes(&served, &other)).unwrap(), 3);
+        assert_eq!(served.requests(&paths[0]), 2);
+    }
 }

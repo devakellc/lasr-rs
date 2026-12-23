@@ -1153,11 +1153,15 @@ of tiles, 487 of the 1,592 tiles having more than one request
     request a new one; a header is 64 KiB, so that only a server that hangs or
     a very slow link makes the difference (D169).
 
-  A reader that comes while such a request is in flight joins it as any other:
-  the request is then retried, and kept, again, and the reader gets its bytes,
-  or the error that the server gives after the retries. One that comes after a
-  withdrawal has a request of its own. No reader gets an error because others
-  went. Dropping is no failure, and the limit does not follow from it (IO-6).
+  A reader that comes later has a request of its own, also while the old one is
+  in flight: it is told what the server says now, and is not given a failure
+  whose retries were made for others, a time-out that began before it came, or
+  something that the server sent before it was well again. What comes to the old
+  request goes to nobody: it takes the place of nothing kept, and teaches no
+  source a length. The price is one more request where a reader comes back
+  before the old one has ended, and a place under the limit for each of the two
+  until then. A request that has a reader left is joined as any other. No reader
+  gets an error because others went. Dropping is no failure, and the limit does not follow from it (IO-6).
   Point data whose batch was dropped is not sent either: its requests are
   dropped as their turn comes.
 
@@ -1439,15 +1443,14 @@ of tiles, 487 of the 1,592 tiles having more than one request
   of a page that ends the query, but for that of a hierarchy that is too large,
   of which no page is read again (D159). The query waits for none of them: those
   that arrived are forgotten, those not yet sent are withdrawn, and what those
-  in flight bring is not kept (IO-11). A read that comes while one of these is
-  in flight joins it, as any read does, and has what it ends with, also a
-  failure after the retries that were made for others. Such an answer ends the search for the probe
-  tile too, and the read of a tile that was read well before, or that was asked
-  for before another reader left it out. The root page is never left out, so
-  that there only the kind of the error changes. What stands in place of an
-  `ept.json` or of a `.vpc` file keeps the source or the catalog from being
-  opened, as before (IO-37, IO-46); for an `ept.json` that does not begin as a
-  JSON object the message says the same of what came.
+  in flight bring goes to nobody, so that the next query is not given it (IO-11).
+  Such an answer ends the search for the probe tile too, and the read of a tile
+  that was read well before, or that was asked for before another reader left it
+  out. The root page is never left out, so that there only the kind of the error
+  changes. What stands in place of an `ept.json` or of a `.vpc` file keeps the
+  source or the catalog from being opened, as before (IO-37, IO-46); for an
+  `ept.json` that does not begin as a JSON object the message says the same of
+  what came.
 
   A local file is what it holds: a tile or page of a local dataset that is
   none, an empty one too, is damaged and is the unit's, and a local file that
@@ -4916,6 +4919,10 @@ tile or page of an EPT dataset, and `--allow-missing` left it out. The changes:
   names no node (D171, OQ-135), an object without members but for the root page.
 - So does a remote LAS or LAZ file that is none at all (D172, OQ-136), which was
   an error of that file.
+- IO-11: a read no longer joins a request in flight whose last reader has gone,
+  as P1-5g had it, but asks for itself. The review found that the next query of
+  an EPT dataset was given what the server had sent for the query before it, and
+  a second catalog the time-out of a header that the first had left.
 
 P1-6d built what the owner decided on failures of the network and on signed
 links with `--allow-missing` (D149, D154). Until then a unit that could not be
