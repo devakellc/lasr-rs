@@ -1,0 +1,7 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/l_shape_window_chunks.tif"
+    ]
+  }
+]

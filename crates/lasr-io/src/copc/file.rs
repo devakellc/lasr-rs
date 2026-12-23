@@ -444,7 +444,8 @@ impl CopcFile {
 
     /// How far beyond the cubes of their nodes the points read with `selected`
     /// may lie, along X and Y, but for the rounding of `f64`: a stored step,
-    /// and what the conversion moves them by.
+    /// and what the conversion moves them by, a margin where points are tested
+    /// on the coordinates of the file (DM-23, D136).
     fn slack(&self, selected: &Selected) -> [f64; 2] {
         let own = self.las.schema().coordinates();
         let read = selected.schema().coordinates();

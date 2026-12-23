@@ -1,6 +1,7 @@
 //! Queries whose points are read into another scale (DM-14), which rounds them
 //! once more, over the edges of nodes and of regions: the nodes selected hold
-//! every point that lies in the region once converted (DM-23). And how far
+//! every point that lies in the region once converted, more than DM-23 asks for
+//! since points are tested on the coordinates of the file (D136). And how far
 //! from the cube of its node a point may lie before the reader says so.
 
 use lasr_core::attribute::Scaling;

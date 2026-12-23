@@ -14,19 +14,21 @@
 //! The library prints nothing: what was tolerated is in
 //! [`Catalog::warnings`] and [`Catalog::totals`].
 //!
-//! This is the first half of work package P1-9: sources of the local file
-//! system. An input that is remote, or an `ept.json`, is told apart and
-//! refused in one place, `Input::of` and `Catalog::build`, where the second
-//! half adds them.
+//! Files may be local or remote, and so may a `.vpc` file and those it lists:
+//! every location is opened by [`ByteSources`], which says what it cannot
+//! open. A remote directory cannot be listed and is refused, by `Input::of`.
+//! An `ept.json` is told apart and refused, by `Catalog::build`, where the
+//! third part of work package P1-9 adds it.
 //!
 //! What lasR does is read in `FileCollection`
 //! (`src/LASRcore/FileCollection.cpp` at `c16f7aa9`).
 
 mod header;
-mod json;
 pub mod vpc;
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -42,7 +44,7 @@ pub use header::{RecordHeader, SourceHeader, SourceKind, SpatialIndex};
 use crate::error::Error;
 use crate::las::{LasFile, PointFormat};
 use crate::location::Location;
-use crate::source::{ByteSource, ByteSources, LocalFile};
+use crate::source::{ByteSources, was_redirected};
 use crate::warning::{Gathered, Warning, WarningKind};
 
 /// The longest local `.vpc` file that is read, in bytes (D109): 750,000
@@ -57,6 +59,8 @@ pub struct Catalog {
     bounds: BoundingBox,
     point_count: u64,
     warnings: Mutex<Gathered>,
+    /// The VPC the catalog was read from, when a redirect answered it.
+    redirected: Option<String>,
     /// Whether the headers of the records of each file are kept.
     records: bool,
 }
@@ -104,10 +108,17 @@ impl Input {
                 return Err(unknown(location));
             }
         }
-        // A URL is printed without its query string.
         let name = match location {
             Location::Local(path) => path.file_name().unwrap_or_default().to_string_lossy(),
-            _ => location.to_string().into(),
+            // A URL is printed without its query string: what follows its
+            // host, or an S3 location's bucket.
+            _ => location
+                .to_string()
+                .splitn(4, '/')
+                .nth(3)
+                .unwrap_or_default()
+                .to_owned()
+                .into(),
         };
         let name = name.rsplit('/').next().unwrap_or_default();
         if name == "ept.json" {
@@ -124,9 +135,80 @@ impl Input {
 }
 
 fn unknown(location: &Location) -> Error {
-    Error::UnknownInput {
-        location: location.to_string(),
+    let remote = location.is_remote();
+    let location = location.to_string();
+    if remote {
+        Error::UnknownRemoteInput { location }
+    } else {
+        Error::UnknownInput { location }
     }
+}
+
+/// The error of a file that is not there, saying so when the VPC that lists
+/// it was redirected.
+fn beside(redirected: Option<&str>, error: Error) -> Error {
+    match redirected {
+        Some(vpc) if error.is_not_found() => Error::RedirectedVpc {
+            vpc: vpc.to_owned(),
+            error: Box::new(error),
+        },
+        _ => error,
+    }
+}
+
+/// An href as a reference to resolve against `base` (IO-41). Writers of VPC
+/// files put names into hrefs as they are, and those of remote files are then
+/// no URL: what a URL cannot hold in a name is percent-encoded, spaces and
+/// other characters than those of ASCII, a `%` that starts no code, and `#`,
+/// which would cut the name and ask for another file; in a name without
+/// scheme or host, `@` too, which a location given refuses (IO-2). A `%20`
+/// stays what it is in a URL, and `?` starts a query string (D107). What
+/// stands before the path of a full URL is no name and is left as written. An href
+/// beside a local VPC or one on S3 is a name, and is not changed.
+fn as_reference<'a>(base: &Location, href: &'a str) -> Cow<'a, str> {
+    let starts = |start: &str| {
+        href.get(..start.len())
+            .is_some_and(|s| s.eq_ignore_ascii_case(start))
+    };
+    let url = ["http://", "https://", "/vsicurl/"].into_iter().any(starts);
+    if !url && !matches!(base, Location::Http(_)) {
+        return Cow::Borrowed(href);
+    }
+    // The host, and the user information before it, are what they are: what
+    // follows them is a name. Without a path after the host there is none.
+    let host = match href.find("//") {
+        Some(at) if url || at == 0 => at + 2,
+        _ => 0,
+    };
+    let path = match href[host..].find(['/', '?', '#']) {
+        _ if host == 0 => 0,
+        Some(at) if href[host + at..].starts_with('/') => host + at,
+        _ => return Cow::Borrowed(href),
+    };
+    let relative = host == 0;
+    let bytes = &href.as_bytes()[path..];
+    let is_code = |at: usize| {
+        let digits = bytes.get(at + 1..at + 3);
+        digits.is_some_and(|d| d.iter().all(u8::is_ascii_hexdigit))
+    };
+    let mut text = String::with_capacity(href.len());
+    text.push_str(&href[..path]);
+    for (at, &byte) in bytes.iter().enumerate() {
+        let encode = match byte {
+            b'%' => !is_code(at),
+            b'#' | b' ' | b'"' | b'<' | b'>' | b'[' | b'\\' | b']' | b'^' | b'`' | b'{' | b'|'
+            | b'}' => true,
+            b'@' => relative,
+            _ => !byte.is_ascii(),
+        };
+        if encode {
+            // Writing to a string never fails.
+            let _ = write!(text, "%{byte:02X}");
+        } else {
+            text.push(char::from(byte));
+        }
+    }
+    Cow::Owned(text)
 }
 
 fn file_error(path: &Path, error: io::Error) -> Error {
@@ -153,7 +235,13 @@ impl Catalog {
     /// an `ept.json` with any other input; a source that cannot be read, whose
     /// error names it, or whose header declares bounds that are none; a
     /// `.vpc` file that is malformed; no source at all, or none with points.
-    /// Until the second half of P1-9, a remote input and an `ept.json`.
+    /// A remote directory. Until the third part of P1-9, an `ept.json`. Of
+    /// several files at fault, the first in catalog order, whatever the order
+    /// in which remote ones answer; [`Error::Cancelled`] when the run is
+    /// cancelled ([`ByteSources::cancel`]).
+    ///
+    /// Remote headers are waited for: a thread of the computation pool never
+    /// builds a catalog (EN-19).
     pub fn build(inputs: &[Location], sources: &ByteSources) -> Result<Self, Error> {
         Self::build_as(inputs, sources, false)
     }
@@ -185,16 +273,15 @@ impl Catalog {
                     .into(),
             });
         }
-        // The second half of P1-9 puts remote inputs and EPT sources here.
-        for (location, kind) in inputs.iter().zip(&kinds) {
-            if location.is_remote() || *kind == Input::Ept {
+        match (inputs, &kinds[..]) {
+            ([location], [Input::Vpc]) => return Self::from_vpc(location, sources, records),
+            // The third part of P1-9 puts EPT sources here.
+            ([location], [Input::Ept]) => {
                 return Err(Error::InputNotBuilt {
                     location: location.to_string(),
                 });
             }
-        }
-        if let ([Location::Local(path)], [Input::Vpc]) = (inputs, &kinds[..]) {
-            return Self::from_vpc(path, sources, records);
+            _ => {}
         }
         let mut files = Vec::new();
         // Those that a directory holds, whose names are no one's typing.
@@ -219,8 +306,17 @@ impl Catalog {
             error => error,
         };
         check_distinct(files.iter()).map_err(of_listed)?;
-        let headers = header::read_all(sources, &files.iter().collect::<Vec<_>>(), records)
-            .map_err(of_listed)?;
+        // Bounds that are none are the fault of a file, told in its turn.
+        let headers = header::read_all(
+            sources,
+            &files.iter().collect::<Vec<_>>(),
+            records,
+            &|index, header| match header.point_count {
+                0 => Ok(()),
+                _ => header.horizontal(&files[index]).map(drop),
+            },
+        )
+        .map_err(of_listed)?;
         let mut builder = Builder::default();
         for (location, header) in files.into_iter().zip(headers) {
             builder.push(location, header.point_count, |location| {
@@ -239,9 +335,24 @@ impl Catalog {
     }
 
     /// The catalog of a `.vpc` file (IO-46).
-    fn from_vpc(path: &Path, sources: &ByteSources, records: bool) -> Result<Self, Error> {
-        let bytes = LocalFile::open(path)?.read_all(MAX_VPC)?;
-        let base = Location::Local(path.to_path_buf());
+    fn from_vpc(base: &Location, sources: &ByteSources, records: bool) -> Result<Self, Error> {
+        let source = sources.open(base)?;
+        let most = if base.is_remote() {
+            sources.settings().max_vpc_bytes
+        } else {
+            MAX_VPC
+        };
+        let bytes = source.read_all_metadata(most).map_err(|error| {
+            if !base.is_remote() {
+                return error;
+            }
+            error.advising(
+                "raise the setting max_vpc_bytes, or download the file and give the local one",
+            )
+        })?;
+        // It is parsed once: not kept beside what is made of it (IO-11).
+        sources.forget_metadata(&source);
+        let redirected = was_redirected(&source).then(|| base.to_string());
         let invalid = |fault: vpc::VpcFault| Error::InvalidVpc {
             location: base.to_string(),
             feature: fault.feature,
@@ -249,7 +360,7 @@ impl Catalog {
         };
         let vpc = vpc::parse(&bytes).map_err(invalid)?;
         drop(bytes);
-        let declared = vpc.warnings(&base);
+        let declared = vpc.warnings(base);
         let mut items = Vec::with_capacity(vpc.items.len());
         for (number, item) in (1u64..).zip(vpc.items) {
             let fault = |reason| {
@@ -259,8 +370,18 @@ impl Catalog {
                 })
             };
             let location = base
-                .resolve(&item.href)
+                .resolve(&as_reference(base, &item.href))
                 .map_err(|e| fault(format!("its href cannot be used: {e}")))?;
+            // Whatever the spelling, and whatever the byte sources open: S3
+            // is asked with the credentials of the user (D106). The base is
+            // the location given, also when a redirect answered it.
+            if let (Location::Http(_), Location::S3 { .. }) = (base, &location) {
+                return Err(fault(format!(
+                    "its file is {location}; an S3 location, which is read with your own \
+                     credentials, is followed only from a virtual point cloud on this machine or \
+                     on S3: download this one first if you trust it"
+                )));
+            }
             let is_ept = match &location {
                 Location::Local(path) => path.ends_with("ept.json"),
                 remote => remote.to_string().ends_with("/ept.json"),
@@ -277,13 +398,25 @@ impl Catalog {
         // file is opened now. So is that of a feature that counts no point,
         // which may be stale (D72): the parser gives it no bounds.
         let incomplete = |item: &vpc::VpcItem| item.bounds.is_none() || item.point_count.is_none();
-        let missing: Vec<&Location> = items
-            .iter()
-            .filter(|(_, item)| incomplete(item))
-            .map(|(location, _)| location)
-            .collect();
-        let mut headers = header::read_all(sources, &missing, records)?.into_iter();
-        let mut builder = Builder::default();
+        let missing: Vec<&(Location, vpc::VpcItem)> =
+            items.iter().filter(|(_, item)| incomplete(item)).collect();
+        let locations: Vec<&Location> = missing.iter().map(|(location, _)| location).collect();
+        let mut headers =
+            header::read_all(
+                sources,
+                &locations,
+                records,
+                &|index, header| match missing[index].1.bounds {
+                    None if header.point_count > 0 => header.horizontal(locations[index]).map(drop),
+                    _ => Ok(()),
+                },
+            )
+            .map_err(|error| beside(redirected.as_deref(), error))?
+            .into_iter();
+        let mut builder = Builder {
+            redirected,
+            ..Builder::default()
+        };
         for warning in declared {
             builder.warnings.push(warning);
         }
@@ -355,11 +488,9 @@ impl Catalog {
             .filter(|s| s.header().is_none())
             .collect();
         let locations: Vec<&Location> = closed.iter().map(|s| &s.location).collect();
-        for (source, header) in
-            closed
-                .iter()
-                .zip(header::read_all(sources, &locations, self.records)?)
-        {
+        let headers = header::read_all(sources, &locations, self.records, &|_, _| Ok(()))
+            .map_err(|error| beside(self.redirected.as_deref(), error))?;
+        for (source, header) in closed.iter().zip(headers) {
             self.set(source, header);
         }
         Ok(())
@@ -746,6 +877,7 @@ struct Builder {
     warnings: Gathered,
     /// Whether a source was left out for holding no point.
     empty: bool,
+    redirected: Option<String>,
 }
 
 impl Builder {
@@ -806,6 +938,7 @@ impl Builder {
             bounds,
             point_count,
             warnings: Mutex::new(self.warnings),
+            redirected: self.redirected,
             records,
         })
     }

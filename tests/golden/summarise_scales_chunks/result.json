@@ -1,0 +1,48 @@
+[
+  {
+    "summary": {
+      "area": 214.60000000000264,
+      "crs": {
+        "epsg": 0,
+        "wkt": ""
+      },
+      "density": 0.26561043802422785,
+      "i_histogram": [
+        {
+          "bin": 0,
+          "count": 57
+        }
+      ],
+      "metrics": {
+        "count": [
+          14.0,
+          31.0,
+          12.0
+        ]
+      },
+      "npoints": 57,
+      "npoints_per_class": [
+        [
+          2,
+          57
+        ]
+      ],
+      "npoints_per_return": [
+        [
+          1,
+          57
+        ]
+      ],
+      "nsingle": 57,
+      "nsynthetic": 0,
+      "nwithheld": 0,
+      "pulse_density": 0.26561043802422785,
+      "z_histogram": [
+        {
+          "bin": 0,
+          "count": 57
+        }
+      ]
+    }
+  }
+]

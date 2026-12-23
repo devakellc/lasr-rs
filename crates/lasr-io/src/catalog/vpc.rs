@@ -18,7 +18,7 @@ use std::sync::Arc;
 use lasr_core::crs::{Crs, CrsInfo, CrsSource};
 use lasr_core::grid::BoundingBox;
 
-use super::json::Json;
+use crate::json::Json;
 use crate::location::Location;
 use crate::warning::{Collector, Warning, WarningKind};
 

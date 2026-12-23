@@ -11,13 +11,13 @@ use serde_json::value::RawValue;
 /// One JSON value of a text that serde_json found valid, without the
 /// whitespace around it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct Json<'a>(&'a str);
+pub(crate) struct Json<'a>(&'a str);
 
 impl<'a> Json<'a> {
     /// Checks a text and gives its value. A byte-order mark is passed over,
     /// as lasR's JSON parser passes over it. The error says where the text is
     /// wrong and quotes none of it (IO-4).
-    pub(super) fn parse(bytes: &'a [u8]) -> Result<Self, String> {
+    pub(crate) fn parse(bytes: &'a [u8]) -> Result<Self, String> {
         let text = std::str::from_utf8(bytes)
             .map_err(|e| format!("it is not UTF-8 text at byte {}", e.valid_up_to()))?;
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -26,13 +26,18 @@ impl<'a> Json<'a> {
             .map_err(|e| format!("it is not JSON: {e}"))
     }
 
+    /// The text of the value, as the file writes it.
+    pub(crate) fn raw(self) -> &'a str {
+        self.0
+    }
+
     /// Whether the value is `null`.
     fn is_null(self) -> bool {
         self.0 == "null"
     }
 
     /// The elements of an array; `None` when the value is not one.
-    pub(super) fn elements(self) -> Option<impl Iterator<Item = Json<'a>>> {
+    pub(crate) fn elements(self) -> Option<impl Iterator<Item = Json<'a>>> {
         let mut rest = self.0.strip_prefix('[')?;
         Some(std::iter::from_fn(move || next_value(&mut rest)))
     }
@@ -40,7 +45,7 @@ impl<'a> Json<'a> {
     /// The values of the members of an object that have these names, `None`
     /// for one that is absent or `null`. Of members of one name the last
     /// counts, as in lasR's parser. `None` when the value is not an object.
-    pub(super) fn members<const N: usize>(self, names: [&str; N]) -> Option<[Option<Self>; N]> {
+    pub(crate) fn members<const N: usize>(self, names: [&str; N]) -> Option<[Option<Self>; N]> {
         let mut found = [None; N];
         for (key, value) in self.all_members()? {
             for (name, slot) in names.iter().zip(&mut found) {
@@ -53,7 +58,7 @@ impl<'a> Json<'a> {
     }
 
     /// Every member of an object, its name as a JSON string.
-    pub(super) fn all_members(self) -> Option<impl Iterator<Item = (Json<'a>, Json<'a>)>> {
+    pub(crate) fn all_members(self) -> Option<impl Iterator<Item = (Json<'a>, Json<'a>)>> {
         let mut rest = self.0.strip_prefix('{')?;
         Some(std::iter::from_fn(move || {
             Some((next_value(&mut rest)?, next_value(&mut rest)?))
@@ -61,7 +66,7 @@ impl<'a> Json<'a> {
     }
 
     /// Whether the value is this string.
-    pub(super) fn is_text(self, text: &str) -> bool {
+    pub(crate) fn is_text(self, text: &str) -> bool {
         match self.0.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
             Some(raw) if !raw.contains('\\') => raw == text,
             Some(_) => self.text().is_some_and(|t| t == text),
@@ -70,29 +75,70 @@ impl<'a> Json<'a> {
     }
 
     /// The string the value is; `None` when it is not one.
-    pub(super) fn text(self) -> Option<String> {
+    pub(crate) fn text(self) -> Option<String> {
         serde_json::from_str(self.0).ok()
     }
 
     /// The boolean the value is.
-    pub(super) fn boolean(self) -> Option<bool> {
+    pub(crate) fn boolean(self) -> Option<bool> {
         serde_json::from_str(self.0).ok()
     }
 
     /// The number the value is, when an `f64` holds it.
-    pub(super) fn number(self) -> Option<f64> {
+    pub(crate) fn number(self) -> Option<f64> {
         serde_json::from_str(self.0).ok()
     }
 
-    /// The whole number from 0 the value is, also written `113.0` or `1e6`
-    /// up to 2^53, beyond which an `f64` no longer tells whole numbers apart.
-    pub(super) fn whole(self) -> Option<u64> {
-        serde_json::from_str(self.0).ok().or_else(|| {
-            self.number()
-                .filter(|n| n.fract() == 0.0 && (0.0..=9_007_199_254_740_992.0).contains(n))
-                // Exact: a whole number that both types hold.
-                .map(|n| n as u64)
-        })
+    /// The whole number from 0 to 2^64 − 1 the value is, however it is
+    /// written: `113`, `113.0` and `1.13e2` are one number. It is read from
+    /// the digits, since an `f64` rounds: a part that is not whole, however
+    /// small, is seen, and every number of the range is told from the next.
+    pub(crate) fn whole(self) -> Option<u64> {
+        let (negative, text) = match self.0.strip_prefix('-') {
+            Some(text) => (true, text),
+            None => (false, self.0),
+        };
+        // A valid JSON value that starts with a digit is a number.
+        if !text.starts_with(|c: char| c.is_ascii_digit()) {
+            return None;
+        }
+        let (mantissa, exponent) = text.split_once(['e', 'E']).unwrap_or((text, "0"));
+        let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+        let digits = || whole.bytes().chain(fraction.bytes());
+        let zeros = digits().rev().take_while(|&d| d == b'0').count();
+        // Without the zeros at its end the number is `value` × 10^`power`.
+        let mut value = 0u64;
+        for digit in digits().take(whole.len() + fraction.len() - zeros) {
+            value = value
+                .checked_mul(10)?
+                .checked_add(u64::from(digit - b'0'))?;
+        }
+        if value == 0 {
+            return Some(0);
+        }
+        let (down, exponent) = match exponent.strip_prefix('-') {
+            Some(exponent) => (true, exponent),
+            None => (false, exponent.strip_prefix('+').unwrap_or(exponent)),
+        };
+        // Saturated, an exponent is beyond any number of digits.
+        let exponent = exponent.bytes().fold(0i64, |e, d| {
+            e.saturating_mul(10).saturating_add(i64::from(d - b'0'))
+        });
+        let power = i64::try_from(zeros)
+            .ok()?
+            .checked_sub(i64::try_from(fraction.len()).ok()?)?
+            .saturating_add(if down { -exponent } else { exponent });
+        let power = u32::try_from(power).ok()?;
+        let value = value.checked_mul(10u64.checked_pow(power)?)?;
+        (!negative).then_some(value)
+    }
+
+    /// Whether the value is the number −1, however it is written, and no
+    /// other, however near.
+    pub(crate) fn is_minus_one(self) -> bool {
+        self.0
+            .strip_prefix('-')
+            .is_some_and(|rest| Self(rest).whole() == Some(1))
     }
 }
 
@@ -207,13 +253,78 @@ mod tests {
             ("113.0", Some(113)),
             ("1e6", Some(1_000_000)),
             ("9007199254740992.0", Some(1 << 53)),
-            ("1e17", None),
+            ("9007199254740993.0", Some((1 << 53) + 1)),
+            ("1e17", Some(100_000_000_000_000_000)),
+            ("1E+17", Some(100_000_000_000_000_000)),
+            ("1.13e2", Some(113)),
+            ("11300e-2", Some(113)),
+            ("0.00113e0005", Some(113)),
+            ("18446744073709551615.0", Some(u64::MAX)),
+            ("1.8446744073709551615e19", Some(u64::MAX)),
+            ("184467440737095516150e-1", Some(u64::MAX)),
+            ("18446744073709551616.0", None),
+            ("1.8446744073709551616e19", None),
+            ("1e19", Some(10_000_000_000_000_000_000)),
+            ("1e20", None),
+            ("2e19", None),
             ("1.5", None),
+            ("1.5e0", None),
+            ("1e-1", None),
+            ("12345.0000000000000001", None),
+            ("0.0", Some(0)),
+            ("-0", Some(0)),
+            ("-0.0e5", Some(0)),
+            ("0e99999999999999999999", Some(0)),
+            ("1e99999999999999999999", None),
+            ("1e-99999999999999999999", None),
+            ("-1.0", None),
+            ("[1]", None),
+            ("null", None),
             ("-1", None),
             ("\"1\"", None),
             ("true", None),
         ] {
             assert_eq!(json(text).whole(), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn minus_one() {
+        for text in ["-1", "-1.0", "-1e0", "-10e-1", "-0.1e1"] {
+            assert!(json(text).is_minus_one(), "{text}");
+        }
+        for text in [
+            "1",
+            "0",
+            "-0",
+            "-2",
+            "-1.0000000000000000001",
+            "-0.9999999999999999999",
+            "\"-1\"",
+            "null",
+        ] {
+            assert!(!json(text).is_minus_one(), "{text}");
+        }
+    }
+
+    /// Numbers of a million digits, in the exponent or before it, are read
+    /// in one pass.
+    #[test]
+    fn long_whole_numbers() {
+        let (zeros, nines) = ("0".repeat(1_000_000), "9".repeat(1_000_000));
+        for (text, expected) in [
+            (format!("7e{nines}"), None),
+            (format!("7e-{nines}"), None),
+            (format!("0e{nines}"), Some(0)),
+            (format!("7e{zeros}2"), Some(700)),
+            (format!("7.{zeros}"), Some(7)),
+            (format!("7.{zeros}1"), None),
+            (format!("7{zeros}e-1000000"), Some(7)),
+            (format!("7{zeros}e-1000001"), None),
+            (format!("0.{zeros}7e1000001"), Some(7)),
+            (nines.clone(), None),
+        ] {
+            assert_eq!(json(&text).whole(), expected, "{}", &text[..9]);
         }
     }
 

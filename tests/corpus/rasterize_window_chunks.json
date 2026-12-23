@@ -1,0 +1,52 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 10.0,
+      "files": [
+        "@TESTDATA@/synthetic/edges/window.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "9ffe8d13985e"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "9bc6c3f93cce"
+    },
+    {
+      "algoname": "rasterize",
+      "filter": [
+        ""
+      ],
+      "method": [
+        "z_mean"
+      ],
+      "output": "@OUT@/window_chunks.tif",
+      "res": 4.0,
+      "uid": "d912747185b1",
+      "window": 12.0
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 10.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

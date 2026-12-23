@@ -1,0 +1,48 @@
+{
+  "source": "window_chunks.tif",
+  "driver": "GTiff",
+  "compression": "ZSTD",
+  "width": 8,
+  "height": 2,
+  "bands": [
+    {
+      "name": "z_mean",
+      "data_type": "Float32",
+      "nodata": -9999.0,
+      "valid_cells": 16,
+      "min": 17.5,
+      "max": 705.1666870117188,
+      "sum": 4956.666679382324
+    }
+  ],
+  "origin": [
+    1000.0,
+    2008.0
+  ],
+  "resolution": [
+    4.0,
+    4.0
+  ],
+  "geotransform": [
+    1000.0,
+    4.0,
+    0.0,
+    2008.0,
+    0.0,
+    -4.0
+  ],
+  "extent": [
+    1000.0,
+    2000.0,
+    1032.0,
+    2008.0
+  ],
+  "crs": {
+    "wkt": "",
+    "epsg": null,
+    "horizontal_epsg": null,
+    "vertical_epsg": null
+  },
+  "cells": "window_chunks.tif.f32",
+  "cell_layout": "little-endian f32, band after band, rows from the north, columns from the west"
+}
