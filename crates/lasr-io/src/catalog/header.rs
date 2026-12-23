@@ -7,12 +7,12 @@
 //! same error, whatever the number of threads and the order in which the
 //! network answers.
 
+use std::collections::HashMap;
 use std::fs::Metadata;
 use std::io;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread;
 
@@ -26,8 +26,10 @@ use crate::ept::EptDataset;
 use crate::error::{Error, guarded};
 use crate::las::{LasFile, PointFormat};
 use crate::location::Location;
-use crate::source::{ByteSource, ByteSources, LocalFile, forget_metadata};
+use crate::source::{ByteSource, ByteSources, LocalFile, forget_metadata, got_no_answer};
 use crate::warning::Warning;
+
+use super::turns::{SILENT_FILES, Server, Told, Turns};
 
 /// What a source is (IO-47).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -214,9 +216,24 @@ fn headers_of(file: &LasFile) -> Result<Vec<RecordHeader>, Error> {
 /// The header of a file, or why there is none.
 pub(super) type Read = Result<SourceHeader, Error>;
 
-/// The headers of files, in the order of their locations, with the headers of
-/// their `records` when they are asked for. `accept` is asked about each, with
-/// its index, on the calling thread.
+/// How the headers of many files are read.
+#[derive(Clone, Copy)]
+pub(super) struct Reading<'a> {
+    /// Whether the headers of their records are read too.
+    pub(super) records: bool,
+    /// Whether an error ends the reading. Any other takes the place of the
+    /// header of its file.
+    pub(super) stops: fn(&Error) -> bool,
+    /// Whether a server that does not answer is given up (D168), which a
+    /// reading that ends with the first error has no use for.
+    pub(super) gives_up: bool,
+    /// A file that was read already, the VPC that lists these: its server is
+    /// one that gives files.
+    pub(super) read_before: Option<&'a Location>,
+}
+
+/// The headers of files, in the order of their locations. `accept` is asked
+/// about each, with its index, on the calling thread.
 ///
 /// Local files are read one after the other on the calling thread (IO-5).
 /// When there are remote ones, up to as many threads as the scheduler lets
@@ -228,11 +245,14 @@ pub(super) type Read = Result<SourceHeader, Error>;
 /// it is no thread of the computation pool (EN-19).
 ///
 /// The error of a file that cannot be read or is not accepted takes the place
-/// of its header, unless `stops` says of it that it ends the reading.
+/// of its header, unless it ends the reading. When this
+/// [gives up](Reading::gives_up) servers, a file that is not asked for because
+/// its server does not answer has [`Error::ServerSilent`] there; which these
+/// are, [`Turns`] says.
 ///
 /// # Errors
 ///
-/// That of the first location, in this order, whose error `stops`; it names
+/// That of the first location, in this order, whose error ends the reading; it names
 /// the file (IO-44). It is given as soon as every file
 /// before it was read: none after it is started once it is known, and none
 /// is waited for. The reads of those on their way end by themselves, or with
@@ -243,22 +263,52 @@ pub(super) type Read = Result<SourceHeader, Error>;
 pub(super) fn read_all(
     sources: &ByteSources,
     locations: &[&Location],
-    records: bool,
-    stops: fn(&Error) -> bool,
+    reading: Reading<'_>,
     accept: &dyn Fn(usize, &SourceHeader) -> Result<(), Error>,
 ) -> Result<Vec<Read>, Error> {
+    let Reading {
+        records,
+        stops,
+        gives_up,
+        read_before,
+    } = reading;
     let accepted = |index: usize, header: Read| -> Read {
         let header = header?;
         accept(index, &header)?;
         Ok(header)
     };
-    let one = |index: usize| {
-        let header = open(sources, locations[index]).and_then(|source| read(&source, records));
-        accepted(index, header)
+    let read_before = read_before.and_then(Server::of);
+    let turns_of = |files: &mut dyn Iterator<Item = usize>| {
+        let files: Vec<(usize, Server)> = files
+            .filter_map(|index| Some((index, Server::of(locations[index])?)))
+            .collect();
+        Turns::new(&files, read_before.as_ref(), gives_up)
     };
     let one_by_one = || {
-        let headers = (0..locations.len()).map(one);
-        headers.map(|header| or_stop(header, stops)).collect()
+        let turns = turns_of(&mut (0..locations.len()));
+        let one = |index: usize| {
+            let location = locations[index];
+            if !location.is_remote() {
+                return open(sources, location).and_then(|source| read(&source, records));
+            }
+            // Every file before it was settled, and with them what is given up.
+            if !turns.take_in_order(index) {
+                return Err(not_asked(location));
+            }
+            let source = match open(sources, location) {
+                Ok(source) => source,
+                Err(error) => {
+                    turns.settle(index, Told::Answered);
+                    return Err(error);
+                }
+            };
+            let header = read(&source, records);
+            turns.settle(index, told(&source, &header));
+            header
+        };
+        (0..locations.len())
+            .map(|index| or_stop(accepted(index, one(index)), stops))
+            .collect()
     };
     let remote = locations.iter().filter(|l| l.is_remote()).count();
     let threads = remote.min(sources.requests_at_once());
@@ -270,25 +320,26 @@ pub(super) fn read_all(
     // their turn, or thousands would be open at once.
     let mut results: Vec<Option<Read>> = Vec::new();
     results.resize_with(locations.len(), || None);
-    let turns = Arc::new(Turns::new());
-    let mut jobs = Vec::with_capacity(remote);
+    let mut jobs = HashMap::with_capacity(remote);
     for (index, location) in locations.iter().enumerate() {
         if !location.is_remote() {
             continue;
         }
         match open(sources, location) {
-            Ok(source) => jobs.push((index, source)),
+            Ok(source) => drop(jobs.insert(index, source)),
             Err(error) => {
                 let stop = stops(&error);
                 results[index] = Some(Err(error));
                 if stop {
-                    turns.fail(index);
                     break;
                 }
             }
         }
     }
-    let jobs: Arc<[(usize, Arc<dyn ByteSource>)]> = jobs.into();
+    let mut opened: Vec<usize> = jobs.keys().copied().collect();
+    opened.sort_unstable();
+    let turns = Arc::new(turns_of(&mut opened.into_iter()));
+    let jobs = Arc::new(jobs);
     let (sender, receiver) = mpsc::channel();
     let mut readers = 0;
     // The threads are not joined: what they borrow would keep this from
@@ -296,14 +347,21 @@ pub(super) fn read_all(
     for _ in 0..threads {
         let (jobs, turns, sender) = (Arc::clone(&jobs), Arc::clone(&turns), sender.clone());
         let work = move || {
-            while let Some((index, source)) = turns.take(&jobs) {
+            while let Some(index) = turns.take() {
+                let source = &jobs[&index];
                 let header = read(source, records);
                 if header.as_ref().is_err_and(stops) {
                     turns.fail(index);
                 }
-                // Nobody listens once an error was given.
-                if sender.send((index, header)).is_err() {
-                    return;
+                let given_up = turns.settle(index, told(source, &header));
+                let not_asked = given_up
+                    .into_iter()
+                    .map(|index| (index, Err(not_asked(jobs[&index].location()))));
+                for answer in std::iter::once((index, header)).chain(not_asked) {
+                    // Nobody listens once an error was given.
+                    if sender.send(answer).is_err() {
+                        return;
+                    }
                 }
             }
         };
@@ -321,12 +379,15 @@ pub(super) fn read_all(
     for index in 0..locations.len() {
         while results[index].is_none() {
             if !locations[index].is_remote() {
-                results[index] = Some(one(index));
+                let source = open(sources, locations[index]);
+                let header = source.and_then(|source| read(&source, records));
+                results[index] = Some(accepted(index, header));
                 break;
             }
-            // Every file up to the first known to have failed was taken by a
-            // thread, which sends what it read, or that it panicked.
-            let (read, header) = receiver.recv().expect("each file taken is answered");
+            // Every file up to the first known to have failed is taken by a
+            // thread, which sends what it read, or that it panicked; or it is
+            // given up by one, which says so.
+            let (read, header) = receiver.recv().expect("each file is answered");
             let header = accepted(read, header);
             if header.as_ref().is_err_and(stops) {
                 turns.fail(read);
@@ -336,6 +397,7 @@ pub(super) fn read_all(
         if let Some(header) = results[index].take() {
             let header = or_stop(header, stops);
             if header.is_err() {
+                // Also for the threads that wait for a server: they end.
                 turns.fail(index);
             }
             headers.push(header?);
@@ -352,33 +414,21 @@ fn or_stop(header: Read, stops: fn(&Error) -> bool) -> Result<Read, Error> {
     }
 }
 
-/// Whose turn it is to be read: the files are taken in their order, and none
-/// after one known to have failed with an error that ends the reading.
-struct Turns {
-    next: AtomicUsize,
-    /// The index of the first file known to have failed so.
-    failed: AtomicUsize,
+/// What a file that was asked for tells of its server.
+fn told(source: &Arc<dyn ByteSource>, header: &Read) -> Told {
+    match header {
+        Ok(_) => Told::Read,
+        Err(Error::Request { .. }) if got_no_answer(source) => Told::Silent,
+        Err(_) => Told::Answered,
+    }
 }
 
-impl Turns {
-    fn new() -> Self {
-        Self {
-            next: AtomicUsize::new(0),
-            failed: AtomicUsize::new(usize::MAX),
-        }
-    }
-
-    /// The next file of `jobs`, by its index, or `None` when there is none
-    /// left to read. A file taken before one that failed is always given:
-    /// its own error, if it has one, is the one to tell.
-    fn take<'a, T>(&self, jobs: &'a [(usize, T)]) -> Option<(usize, &'a T)> {
-        let (index, job) = jobs.get(self.next.fetch_add(1, Ordering::Relaxed))?;
-        (*index <= self.failed.load(Ordering::Relaxed)).then_some((*index, job))
-    }
-
-    /// The file at `index` failed, and with it the reading.
-    fn fail(&self, index: usize) {
-        self.failed.fetch_min(index, Ordering::Relaxed);
+/// The error of a file whose server was given up.
+fn not_asked(location: &Location) -> Error {
+    Error::ServerSilent {
+        location: Box::new(location.clone()),
+        server: Server::of(location).map_or_else(String::new, |server| server.name()),
+        files: SILENT_FILES,
     }
 }
 
@@ -504,25 +554,6 @@ fn has_lax(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A file before one that failed is given, though it is taken after the
-    /// failure is known: its error is the one to tell. Those after it are not.
-    #[test]
-    fn a_file_before_one_that_failed_is_still_read() {
-        let jobs: Vec<(usize, ())> = [3, 5, 6, 8, 9].map(|index| (index, ())).into();
-        let turns = Turns::new();
-        let take = || turns.take(&jobs).map(|(index, ())| index);
-        assert_eq!(take(), Some(3));
-        turns.fail(6);
-        assert_eq!(take(), Some(5));
-        // A later failure does not move the first one, an earlier one does.
-        turns.fail(9);
-        assert_eq!(take(), Some(6));
-        assert_eq!(take(), None);
-        turns.fail(4);
-        assert_eq!(turns.failed.load(Ordering::Relaxed), 4);
-        assert_eq!([take(), take(), take()], [None; 3]);
-    }
 
     /// Two devices may each have a file of one number: both count.
     #[cfg(all(unix, not(miri)))]

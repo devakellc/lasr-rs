@@ -32,10 +32,14 @@ Usage:
                                    that is followed
   lasr help                        print this text
 
-A source is a LAS or LAZ file, a directory of such files, one .vpc file, or
-the ept.json of one EPT dataset. Files may be given by an http, https or s3
-URL. Of several sources, those that cannot be read are named on standard error
-and the others are printed; the exit status is then 1.
+A source is a LAS or LAZ file, COPC included, or a directory of such files; or
+the only source is a .vpc file or the ept.json of an EPT dataset. All but a
+directory may be given by an http, https or s3 URL.
+
+A file or a directory that is missing or cannot be read is named on standard
+error and the others are printed; the exit status is then 1. When a server does
+not answer for 3 files in a row and gave none, its other files are named without
+being asked for.
 ";
 
 /// What the command line asks for.

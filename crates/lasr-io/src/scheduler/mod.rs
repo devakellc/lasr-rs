@@ -126,6 +126,8 @@ pub(crate) struct Object {
     host: Arc<str>,
     length: OnceLock<u64>,
     redirected: AtomicBool,
+    /// Whether the server answered nothing to the last attempt.
+    unanswered: AtomicBool,
 }
 
 impl Object {
@@ -140,12 +142,20 @@ impl Object {
             s3: None,
             length: OnceLock::new(),
             redirected: AtomicBool::new(false),
+            unanswered: AtomicBool::new(false),
         }
     }
 
     /// Whether an answer came after a redirect.
     pub(crate) fn was_redirected(&self) -> bool {
         self.redirected.load(Ordering::Relaxed)
+    }
+
+    /// Whether the last attempt of a request ended without any answer of the
+    /// server, a status or a redirect. It means something to a reader that is
+    /// alone with the object, once its read failed.
+    pub(crate) fn got_no_answer(&self) -> bool {
+        self.unanswered.load(Ordering::Relaxed)
     }
 
     fn of_s3(s3: S3Object) -> Self {
@@ -1253,6 +1263,9 @@ impl Shared {
     fn attempt_caught(&self, job: &Queued<Job>) -> Result<Answer, Error> {
         panic::catch_unwind(AssertUnwindSafe(|| self.attempt(job))).unwrap_or_else(|payload| {
             let message = panic_message(payload.as_ref());
+            // It says nothing of the server.
+            let object = &job.data.object;
+            object.unanswered.store(false, Ordering::Relaxed);
             Err(Error::Request {
                 url: Box::new(job.data.object.url.clone()),
                 range: job.data.asked.range(),
@@ -1278,12 +1291,14 @@ impl Shared {
             shared: self,
             host: job.host(),
             kind: job.kind(),
+            unanswered: &job.data.object.unanswered,
             received: &job.data.received,
             progress: (job.data.batch.as_ref())
                 .map(|_| Progress::new(job.data.reserved, &self.beyond)),
             flight: job.flight(),
         };
         let data = &job.data;
+        data.object.unanswered.store(true, Ordering::Relaxed);
         // The client reads the body to its end inside this call, on this
         // thread, and the meter that bounds the call in time (D33) is kept
         // for the thread: a body handed to another thread before it is
@@ -1500,6 +1515,8 @@ struct Observing<'a> {
     shared: &'a Shared,
     host: &'a Arc<str>,
     kind: ReadKind,
+    /// Of the object.
+    unanswered: &'a AtomicBool,
     received: &'a AtomicU64,
     /// For point data, which is held back (IO-14).
     progress: Option<Progress>,
@@ -1511,6 +1528,10 @@ impl Observer for Observing<'_> {
     fn sent(&self) {
         self.shared
             .locked(|state| state.core.sent(self.host, self.kind));
+    }
+
+    fn replied(&self) {
+        self.unanswered.store(false, Ordering::Relaxed);
     }
 
     fn received(&self, bytes: u64) {

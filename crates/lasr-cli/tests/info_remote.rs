@@ -2,8 +2,9 @@
 //! from the local test server over HTTP and as a store of S3: LAS, LAZ and
 //! COPC files, a VPC and an EPT dataset print what their golden files of
 //! `tests/golden/info` say, but for their locations, at the requests of IO-45;
-//! those that cannot be read hide no other (D104, D150, D164); and nothing
-//! that IO-4 hides reaches either stream. No test waits for a retry: every
+//! those that cannot be read hide no other (D104, D150, D164), and a
+//! server that does not answer is given up (D168); and nothing that IO-4 hides
+//! reaches either stream. No test waits for a retry: every
 //! failure here is final.
 
 #![cfg(feature = "remote")]
@@ -325,6 +326,48 @@ fn a_remote_dataset_that_cannot_be_read() {
         assert_eq!(ran.out.matches(&location).count(), 1, "{}", ran.out);
         assert!(ran.out.contains("\"sources\": [],"), "{}", ran.out);
     }
+}
+
+/// A server that is not trusted, whose failures no retry waits for, is asked for
+/// three files; the others are named in their places, saying that they were not
+/// asked for (D168), and those of this machine and of another server are
+/// printed.
+#[test]
+fn a_server_that_does_not_answer_is_given_up() {
+    let silent = TestServer::start_tls();
+    let server = TestServer::start();
+    serve(&server, LAS);
+    let url = |i: usize| {
+        let url = silent.url(&format!("/{i}.las?sig=QZXJ"));
+        url.replacen("https://", "https://user:QZXJ@", 1)
+    };
+    let urls: Vec<String> = (0..5).map(url).collect();
+    let good = signed(&server, LAS);
+    let mut sources: Vec<&str> = urls.iter().map(String::as_str).collect();
+    sources.insert(4, LAS);
+    sources.extend([good.as_str(), "--json"]);
+    let ran = info(&server, &sources, &[]);
+    assert_eq!(ran.status, Some(1));
+    assert_eq!(silent.connections(), 3);
+    let root = silent.url("");
+    let lines: Vec<&str> = ran.error.lines().collect();
+    assert_eq!(lines.len(), 5, "{}", ran.error);
+    for (i, line) in lines.iter().enumerate() {
+        if i < 3 {
+            assert!(
+                line.contains(&format!("{root}/{i}.las failed: TLS: ")),
+                "{line}"
+            );
+            continue;
+        }
+        let expected = format!(
+            "error: {root}/{i}.las was not asked for: {root} did not answer for 3 other files \
+             in a row"
+        );
+        assert_eq!(*line, expected);
+    }
+    assert!(ran.out.contains("\"point_count\": 100,"), "{}", ran.out);
+    assert_eq!(ran.out.matches("was not asked for").count(), 2);
 }
 
 /// S3 access that cannot be set up is of no file, so that its message names

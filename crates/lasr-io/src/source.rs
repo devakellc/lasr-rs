@@ -481,6 +481,19 @@ pub(crate) fn was_redirected(source: &Arc<dyn ByteSource>) -> bool {
     false
 }
 
+/// Whether the last attempt of a request to `source` got no answer of its
+/// server, or was not made: no connection, directly or through a proxy, no
+/// TLS, or no answer to the request. Any status is an answer, and a redirect.
+pub(crate) fn got_no_answer(source: &Arc<dyn ByteSource>) -> bool {
+    #[cfg(feature = "remote")]
+    if let Some((_, object)) = crate::scheduler::scheduled(source) {
+        return object.got_no_answer();
+    }
+    #[cfg(not(feature = "remote"))]
+    let _ = source;
+    false
+}
+
 impl fmt::Debug for ByteSources {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut debug = f.debug_struct("ByteSources");

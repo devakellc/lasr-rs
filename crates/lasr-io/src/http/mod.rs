@@ -183,6 +183,9 @@ impl Default for RequestOptions {
 pub(crate) trait Observer {
     /// A request is about to be sent: an attempt, or a redirect followed.
     fn sent(&self);
+    /// The server answered a request sent, whatever it said: with any status,
+    /// a redirect, or what is no HTTP.
+    fn replied(&self);
     /// `bytes` of a body were read: the object's, or an error page's or a
     /// redirect's read so that its connection is reused.
     fn received(&self, bytes: u64);
@@ -194,6 +197,7 @@ pub(crate) trait Observer {
 /// Observes nothing.
 impl Observer for () {
     fn sent(&self) {}
+    fn replied(&self) {}
     fn received(&self, _: u64) {}
     fn answered(&self) {}
 }
@@ -416,7 +420,13 @@ impl HttpClient {
             Some(proxy) => request.config().proxy(Some(proxy.clone())).build().call(),
             None => request.call(),
         }
-        .map_err(classify)?;
+        .map_err(|error| {
+            if !is_silence(&error) {
+                observer.replied();
+            }
+            classify(error)
+        })?;
+        observer.replied();
 
         call.body_starts();
         let status = response.status().as_u16();
@@ -868,6 +878,25 @@ fn classify(error: ureq::Error) -> (Failure, String) {
         }
         _ => (Failure::Final, "the HTTP client failed".into()),
     }
+}
+
+/// Whether an error of a request, met before the headers of an answer were
+/// read, says that the server gave none (D168): its name was not resolved, no
+/// connection was opened to it, by a proxy neither, TLS was not agreed on, or
+/// the time ended or the connection was lost before the headers were complete.
+/// Any other is of an answer, or of the client, and says nothing of the server.
+fn is_silence(error: &ureq::Error) -> bool {
+    use ureq::Error as E;
+    matches!(
+        error,
+        E::Timeout(_)
+            | E::Io(_)
+            | E::HostNotFound
+            | E::ConnectionFailed
+            | E::ConnectProxyFailed(_)
+            | E::Rustls(_)
+            | E::Tls(_)
+    )
 }
 
 /// A proxy that did not open its tunnel. `ureq` gives it only as text,

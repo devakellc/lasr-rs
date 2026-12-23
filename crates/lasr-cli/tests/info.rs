@@ -320,8 +320,7 @@ fn warnings_go_to_standard_error() {
 fn exit_statuses_and_streams_of_failures() {
     for (arguments, status, part) in [
         (&["info", "README.md"][..], 1, "README.md"),
-        // A directory perhaps, which is no one source.
-        (&["info", "lasr/Example.las", "no/such"], 1, "no/such"),
+        (&["info", "no/such", "README.md"], 1, "README.md"),
         (&["info", "no/such.vpc"], 1, "no/such.vpc"),
         (
             &["info", "synthetic/edges/tiles.vpc", "lasr/Example.las"],
@@ -343,6 +342,36 @@ fn exit_statuses_and_streams_of_failures() {
         assert_eq!(out, "", "{arguments:?}");
         assert!(error.starts_with("error: "), "{error}");
         assert!(error.contains(part), "{error}");
+    }
+}
+
+/// The help names every kind of source and every scheme that the messages of a
+/// source of another kind or scheme do, so that no list falls behind.
+#[test]
+fn the_help_names_every_kind_of_source() {
+    let (_, help, _) = run(&["help"]);
+    let help: Vec<&str> = help
+        .split(|c: char| !(c.is_alphanumeric() || c == '.'))
+        .collect();
+    for (source, start, count) in [
+        ("README.md", "an input is a ", 5),
+        ("gs://bucket/a.laz", "lasr-rs reads ", 3),
+    ] {
+        let (_, _, error) = run(&["info", source]);
+        let (_, list) = error.lines().next().unwrap().split_once(start).unwrap();
+        let passed_over = ["or", "and", "a", "an", "file", "locations"];
+        let names: Vec<&str> = list
+            .split([' ', ','])
+            .filter(|word| !word.is_empty() && !passed_over.contains(word))
+            .collect();
+        assert_eq!(names.len(), count, "{names:?}");
+        for name in names {
+            let is_named = |word: &&str| {
+                let word = word.trim_matches('.');
+                word.eq_ignore_ascii_case(name.trim_matches('.'))
+            };
+            assert!(help.iter().any(is_named), "{name}");
+        }
     }
 }
 
@@ -711,6 +740,29 @@ fn files_that_cannot_be_read_do_not_hide_the_others() {
         let places: Vec<_> = named.iter().map(|n| unreadable.find(n)).collect();
         assert!(places.is_sorted() && places[0].is_some(), "{unreadable}");
     }
+}
+
+/// Nor does a directory that is not there (D167): it is named, in the JSON
+/// too, as it was given.
+#[test]
+fn a_directory_that_is_not_there_does_not_hide_the_others() {
+    let sources = ["lasr/Example.las", "no/such/"];
+    let (status, out, error) = run(&[&["info"], &sources[..]].concat());
+    assert_eq!(status, Some(1));
+    assert!(
+        error.starts_with("error: cannot open no/such/: "),
+        "{error}"
+    );
+    assert_eq!(error.lines().count(), 1, "{error}");
+    assert!(out.starts_with("lasr/Example.las\n"), "{out}");
+    assert!(
+        out.contains("  sources      1\n  unreadable   1\n"),
+        "{out}"
+    );
+    let (status, out, _) = run(&[&["info", "--json"], &sources[..]].concat());
+    assert_eq!(status, Some(1));
+    let (_, unreadable) = out.split_once("\n  \"unreadable\": [\n").unwrap();
+    assert!(unreadable.contains("\"location\": \"no/such/\""), "{out}");
 }
 
 /// When no source is left, the JSON has the form that CL-4 gives.

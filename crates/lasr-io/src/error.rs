@@ -313,6 +313,18 @@ pub enum Error {
         /// The message of the panic, cut when it is long.
         message: String,
     },
+    /// A remote file that was not asked for, because its server had not
+    /// answered for as many files as give it up, and had given none: only a
+    /// catalog that goes on past files that cannot be read gives a server up
+    /// (D168). It says nothing of the file.
+    ServerSilent {
+        /// The file, boxed to keep the error small.
+        location: Box<Location>,
+        /// The server, as messages name it.
+        server: String,
+        /// The files in a row for which it did not answer.
+        files: usize,
+    },
     /// A remote read that did not complete because the run was cancelled
     /// (EN-43, EN-45). It says nothing of the object: see
     /// [`Error::ended_run`].
@@ -464,6 +476,7 @@ impl Error {
             Self::Cancelled { .. }
             | Self::SchedulerPanicked { .. }
             | Self::HeaderPanicked { .. }
+            | Self::ServerSilent { .. }
             | Self::S3Setup { .. }
             | Self::S3Unsupported { .. }
             | Self::NoNetwork { .. }
@@ -732,6 +745,15 @@ impl fmt::Display for Error {
             Self::HeaderPanicked { location, message } => write!(
                 f,
                 "{location} was not read: internal error: its reader panicked: {message}"
+            ),
+            Self::ServerSilent {
+                location,
+                server,
+                files,
+            } => write!(
+                f,
+                "{location} was not asked for: {server} did not answer for {files} other files \
+                 in a row"
             ),
             Self::Cancelled { url, range } => write!(
                 f,

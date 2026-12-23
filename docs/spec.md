@@ -201,6 +201,8 @@ a default that a later step must confirm with evidence; the step is named.
 | D155 | Several GeoTIFF key directories in one file | The first is the CRS, as PDAL reads it, and a warning says when a later one says something else (DM-35, IO-24). The owner was told that lasR takes the last and warns (V165), and that lasr-rs took the first without a word, so that it could report another CRS than lasR and not say so. Answers OQ-106 with option (a) | User, 2026-12-23 |
 | D156 | A `#` in an S3 location typed as an input | Refused, as before (IO-2): it may start a fragment pasted by mistake. The owner was told that a name which `lasr info` prints for a file of a VPC, such as `s3://bucket/a#1.las`, can then not be typed back as an input | User, 2026-12-23 |
 | D164 | A file that the command line of `lasr info` names itself and that is missing or cannot be read | It is treated like one of a directory or of a VPC (D104): the others are printed, this one is named, and the exit status is 1 (CL-4). The owner was told that `tiles/*.las` then behaves like the directory `tiles/`, and that a typing mistake no longer stops the command. Answers OQ-90 with option (a) | User, 2026-12-23 |
+| D167 | A directory that the command line of `lasr info` names and that is not there or cannot be listed | It is treated as a file is (D164): the rest is printed, the directory is named as unreadable, and the exit status is 1 (CL-4), so that no typing mistake stops the command. Answers OQ-127 with option (b) | User, 2026-12-23 |
+| D168 | `lasr info` over many files of a server that does not answer | Once 3 files in a row got no answer after all their retries, and none from that server was read, its other files are named as unreadable without being asked for (IO-45, CL-4). The owner was told 3 minutes for 1 file, 28 for 16, and by calculation about two days for a thousand. A run ends with the first such failure as before (D149). Answers OQ-128 with option (b) | User, 2026-12-23 |
 
 ## 2. Terms
 
@@ -2259,6 +2261,35 @@ proxy; and URLs with their query string at the trace level of its logs
     file of a VPC as the catalog is built, in one pass and with the same
     requests; the files after one at fault are read as any other, and only an
     error that ends the command ends the reading, as said above.
+  - `lasr info` gives up a server that does not answer (D168); a run ends with
+    the first such failure (D149). A file fails this way when its last attempt
+    (IO-9) brought no answer of the server: its name was not resolved, no
+    connection was opened, by a proxy neither, TLS was not agreed on, a
+    certificate that is not trusted among the reasons, or the time ended or the
+    connection was lost before the headers of an answer were complete. Any
+    status is an answer, also one that stays after the retries, and so are a
+    redirect, wherever it leads (OQ-129), an answer whose body is cut or comes
+    too slowly, and one that is no HTTP. A server is the scheme, the host and the
+    port of the URL; for S3 it is the endpoint, one for a run, whatever the
+    buckets.
+  - Files in a row are files of one server in catalog order, whatever stands
+    between them. After 3 that failed this way the others of the server are
+    not asked for, unless one of its files was read, or the VPC that lists them:
+    then it is never given up. So that this does not depend on which answer comes
+    first, only the first 3 files of a server are asked for, at once, until the
+    server answers for one of them; the files of other servers are read
+    meanwhile. For a server that never answers, the files that are not asked for
+    are thus always the same. One that answered without giving a file, with a
+    404 for example, is asked for the others at once; when 3 in a row then get
+    no answer, those that were asked for keep what becomes of them and are waited
+    for, since one that is read still shows that the server gives files. How many
+    these are, and only this, depends on the order of the answers.
+  - Measured on 2026-12-23 against a server that takes connections and never
+    answers: 399 s, 6.7 minutes, for 1,000 files, with the default settings. With
+    the times of IO-8 and IO-9 divided by 30, 16 files and 1,000 took the same
+    6.7 to 6.8 minutes, where 16 took 28 before. Asked for at once, 3 files still
+    take twice as long as 1, since the limit of IO-6 falls to one request at a
+    time.
   - What is held is the bytes of the headers being read, at most the ceiling
     of them, and what the catalog keeps of each (IO-47): 25 MB more resident
     for 4,000 files that sent 262 MB.
@@ -3471,7 +3502,15 @@ Options common to `run` and `plan`:
   A source that cannot be read, or that is not there, does not hide the others
   (D104, D164): a file of a directory or of a VPC, a file that the command line
   names itself, and an EPT dataset whose `ept.json`, or a page or a tile needed
-  to open it, cannot be read. The sources that
+  to open it, cannot be read. Nor does a directory that the command line names
+  and that is not there or cannot be listed (D167). A local input that is not
+  there, or cannot be looked at, is taken for one when its name does not say
+  that it is a `.las`, `.laz`, `.lax` or `.vpc` file or an `ept.json`: `tilse`,
+  and `gone.md` too. `unreadable` then names the directory as it was given, once,
+  since its files are not known; one whose listing fails half way is named so and
+  none of its files is printed, for those listed until then would pass for all
+  of it. A directory that is there and holds no LAS or LAZ file is no fault, and
+  nothing is said of it unless there is nothing else (IO-43). The sources that
   can be read are printed, each other one is named on standard error with its
   error, and the exit status is 1. The JSON object has a third member,
   `unreadable`, always there and empty when every source was read: one object
@@ -3491,15 +3530,16 @@ Options common to `run` and `plan`:
   though it would end a run (IO-17): a source whose credentials or bucket S3
   refuses is named and the others are reported (D150), and so are those that
   cannot be read because the access, a proxy or a certificate bundle is not set
-  up as it must be, or because a host does not answer. Each source is asked for
-  and named, whatever the others met: a refusal costs one request for each, a
-  host that does not answer the retries of IO-9 for each (OQ-128).
+  up as it must be, or because a server does not answer. Each source is asked for
+  and named, whatever the others met, and a refusal costs one request for each;
+  but once a server that gave no file has not answered for 3 files in a row, its
+  other files are named with a message that says that they were not asked for
+  (D168, IO-45).
 
   What concerns no single source still ends the command with nothing printed:
-  inputs that do not mix, one of an unknown kind (`README.md`), one that is not
-  there and is not by its name a `.las`, `.laz` or `.lax` file or an `ept.json`,
-  a directory that cannot be listed (OQ-127), a `.vpc` file that cannot be read
-  or parsed, one file reached twice; and an error that says that the run has
+  inputs that do not mix, one that is there and of an unknown kind (`README.md`),
+  a remote one whose name is of none, such as a directory (IO-43), a `.vpc` file
+  that is not there or cannot be read or parsed, one file reached twice; and an error that says that the run has
   ended, by a panic of the scheduler (D130), or that a reader of headers
   panicked (EN-43), a defect of lasr-rs that says nothing of the file.
 
@@ -4067,8 +4107,9 @@ they stay cheap:
 | OQ-103 | What a failure that lasts after all retries (a timeout, a lost connection, 503) means with `--allow-missing`. IO-17 lists the unit as missing; D145 says that missing is only what is absent or refused. Options: (a) the unit is missing, as built; (b) the run ends with the cause. Answered on 2026-12-23 (D149): (b) | Answered |
 | OQ-104 | `lasr info` over several sources when S3 refuses the credentials or the bucket of one. Options: (a) the others are reported and that one is named, as D104 says of an unreadable file; (b) it stops, as a run does (D145). Answered on 2026-12-23 (D150): (a) | Answered |
 | OQ-106 | Several GeoTIFF key directories in one LAS file that disagree. lasR takes the last and warns, PDAL takes the first (V165), and lasr-rs took the first without a word. Options: (a) the first, as PDAL, with a warning when the definitions disagree, recorded as a difference from lasR; (b) the last, as lasR; (c) such a file is refused. Recommendation: (a). Answered on 2026-12-23 (D155): (a) | Answered |
-| OQ-127 | `lasr info a.las tilse/`: an input that is not there and whose name does not say that it is one file or one dataset, a mistyped directory for example, or a directory that cannot be listed. D164 speaks of a file. Options: (a) it ends the command with nothing printed, as built: it stands for an unknown number of files, and `unreadable` lists sources; (b) it is named in `unreadable` too and the others are printed, with the exit status 1, so that no typing mistake stops the command. Recommendation: (b) | Any time; `lasr info` works as built until then |
-| OQ-128 | `lasr info` over many files of a host that does not answer. Each file is asked for with the timeouts and the retries of IO-8 and IO-9 and named, as D104 says, and nothing is printed before the last one. Measured on 2026-12-23 against a server that takes connections and never answers, with the times divided by 300: 3.2 minutes for 1 file and 28 for 16, since the limit of IO-6 falls to one request at a time, so that a thousand files would take about two days (calculated); on a host that refuses connections 200 files took 24 s. Options: (a) as built: every file has its chance, and the user interrupts; (b) once a few files of a host in a row failed after all their retries because it could not be reached or did not answer, and none of its files was read, its other files are not asked for and are named with a message that says so; (c) the command stops at the first such failure, as a run does (D149), and the others are not printed. Recommendation: (b), after 3 files | Any time; before `lasr info` is used on large remote catalogs |
+| OQ-127 | `lasr info a.las tilse/`: an input that is not there and whose name does not say that it is one file or one dataset, a mistyped directory for example, or a directory that cannot be listed. D164 speaks of a file. Options: (a) it ends the command with nothing printed, as built: it stands for an unknown number of files, and `unreadable` lists sources; (b) it is named in `unreadable` too and the others are printed, with the exit status 1, so that no typing mistake stops the command. Recommendation: (b) Answered on 2026-12-23 (D167): (b) | Answered |
+| OQ-128 | `lasr info` over many files of a host that does not answer. Each file is asked for with the timeouts and the retries of IO-8 and IO-9 and named, as D104 says, and nothing is printed before the last one. Measured on 2026-12-23 against a server that takes connections and never answers, with the times divided by 300: 3.2 minutes for 1 file and 28 for 16, since the limit of IO-6 falls to one request at a time, so that a thousand files would take about two days (calculated); on a host that refuses connections 200 files took 24 s. Options: (a) as built: every file has its chance, and the user interrupts; (b) once a few files of a host in a row failed after all their retries because it could not be reached or did not answer, and none of its files was read, its other files are not asked for and are named with a message that says so; (c) the command stops at the first such failure, as a run does (D149), and the others are not printed. Recommendation: (b), after 3 files Answered on 2026-12-23 (D168): (b) | Answered |
+| OQ-129 | `lasr info` over many files whose server redirects each request to another server that does not answer, as archives do that sign links to their storage. D168 speaks of a server that does not answer, and one that redirects does: each file is asked for with all its retries, so that a thousand could take about two days, as before D168 (calculated, from 28 minutes for 16 files). Options: (a) as built: a redirect is an answer, and the server is never given up for it; (b) a file whose redirect leads to a server that does not answer counts among the 3 in a row of the server that is named, so that the others are not asked for, though they might be redirected elsewhere. Recommendation: (b) | Any time; `lasr info` works as built until then |
 
 ## 15. References
 
@@ -5044,8 +5085,9 @@ D164:
   EN-43 says that it is no error of the file. On standard error a source is named
   before a message that does not hold its location, as that of S3 access.
 - S3 access that is refused or not set up, a network that is not and a host that
-  does not answer hide no other source. OQ-128 asks how long a host that does not
-  answer may keep the command, and OQ-127 about a directory that is mistyped.
+  does not answer hide no other source. D167 and D168, the answers to OQ-127 and
+  OQ-128, say the same of a directory, and give up a server that does not answer:
+  IO-45 says what that is, and CL-4 what is named.
 - `lasr info` opens the files of a VPC in one pass (IO-45), so that its warnings
   come in catalog order. It tells what S3 access passed over (D51, D98), which
   it did not.

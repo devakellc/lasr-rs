@@ -27,10 +27,12 @@
 //! (`src/LASRcore/FileCollection.cpp` at `c16f7aa9`).
 
 mod header;
+mod turns;
 pub mod vpc;
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -42,7 +44,7 @@ use lasr_core::crs::{Crs, CrsInfo, CrsKind, CrsSource};
 use lasr_core::grid::BoundingBox;
 use lasr_core::schema::Schema;
 
-use header::Read;
+use header::{Read, Reading};
 pub use header::{RecordHeader, SourceHeader, SourceKind, SpatialIndex};
 
 use crate::ept::{EptDataset, MissingUnits};
@@ -186,17 +188,24 @@ impl Input {
         Self::named(location)
     }
 
-    /// As [`of`](Self::of). Of a local input that is not there, that cannot be
-    /// looked at or that is no regular file, the name says what it was meant
-    /// to be when `goes_on` and that is one source: a file, for which a `.lax`
-    /// counts here, or a dataset (D164). What a directory or a VPC holds is
-    /// not known without it.
-    fn of_given(location: &Location, goes_on: bool) -> Result<Self, Error> {
-        Self::of(location).or_else(|error| match Self::named(location) {
-            Ok(Self::File | Self::Lax) if goes_on => Ok(Self::File),
-            Ok(Self::Ept) if goes_on => Ok(Self::Ept),
-            _ => Err(error),
-        })
+    /// As [`of`](Self::of), with the error of an input that is left out for
+    /// it. When this `goes_on`, a local input that is not there, that cannot be
+    /// looked at or that is no regular file is what its name says that it was
+    /// meant to be: a file, for which a `.lax` counts here, or a dataset
+    /// (D164). One that is not there or cannot be looked at, whose name does
+    /// not say what it is, is taken for a directory, and is left out (D167). A
+    /// VPC says what the catalog is, and ends it.
+    fn of_given(location: &Location, goes_on: bool) -> Result<(Self, Option<Error>), Error> {
+        let error = match Self::of(location) {
+            Err(error) if goes_on => error,
+            kind => return Ok((kind?, None)),
+        };
+        match (Self::named(location), error) {
+            (Ok(Self::File | Self::Lax), _) => Ok((Self::File, None)),
+            (Ok(Self::Ept), _) => Ok((Self::Ept, None)),
+            (Err(_), error @ Error::File { .. }) => Ok((Self::Directory, Some(error))),
+            (_, error) => Err(error),
+        }
     }
 
     /// What an input that is no directory is, by its name.
@@ -400,7 +409,13 @@ impl Catalog {
     /// cannot be read, for `lasr info` (D104, D164): a file of a directory or
     /// of a VPC, a file or an `ept.json` that is itself an input, whether it
     /// is not there, is no regular file, cannot be fetched or cannot be
-    /// decoded. The catalog holds the others.
+    /// decoded; and a directory that is not there or cannot be listed to its
+    /// end, for which an input that is not there is taken when its name does
+    /// not say what it is (D167). The catalog holds the others.
+    ///
+    /// A server that answers for none of three remote files in a row, and gave
+    /// none before, is given up: its other files are not asked for, and have
+    /// [`Error::ServerSilent`] (D168).
     ///
     /// The files of a VPC are all opened, as [`fill_all`](Self::fill_all)
     /// does, so that every source of the catalog is filled and one that
@@ -409,9 +424,8 @@ impl Catalog {
     /// # Errors
     ///
     /// What concerns no single source: those of [`build`](Self::build) for the
-    /// inputs, among them an input that is not there and is not by its name a
-    /// `.las`, `.laz` or `.lax` file or an `ept.json`, a directory that cannot
-    /// be listed and a VPC that cannot be read; a run that has ended
+    /// inputs, among them one that is there and of no known type, a remote
+    /// directory and a VPC that cannot be read; a run that has ended
     /// ([`Error::ended_run`]); and a reader that panicked
     /// ([`Error::HeaderPanicked`]).
     pub fn build_readable(
@@ -461,7 +475,13 @@ impl Catalog {
             .collect();
         let locations: Vec<&Location> = closed.iter().map(|s| &s.location).collect();
         // Every error stops: what is read is there.
-        let headers = header::read_all(sources, &locations, self.records, |_| true, &|_, _| Ok(()))
+        let reading = Reading {
+            records: self.records,
+            stops: |_| true,
+            gives_up: false,
+            read_before: None,
+        };
+        let headers = header::read_all(sources, &locations, reading, &|_, _| Ok(()))
             .and_then(|headers| headers.into_iter().collect::<Result<Vec<_>, _>>())
             .map_err(|error| beside(self.redirected.as_deref(), error))?;
         for (source, header) in closed.iter().zip(headers) {
@@ -804,12 +824,22 @@ fn same_crs(a: Option<&Crs>, b: Option<&Crs>) -> bool {
 
 /// The `.las` and `.laz` files of a directory, in any case of the extension,
 /// in the byte order of their names. A directory of such a name is passed
-/// over; a link to nothing is not, and fails when it is opened.
+/// over; a link to nothing is not, and fails when it is opened. A directory
+/// that cannot be listed to its end gives none: what came first would pass for
+/// all of it.
 fn list(directory: &Path) -> Result<Vec<PathBuf>, Error> {
-    let error = |error| file_error(directory, error);
+    let entries = std::fs::read_dir(directory).map_err(|error| file_error(directory, error))?;
+    of_entries(directory, entries.map(|entry| Ok(entry?.file_name())))
+}
+
+/// [`list`], of the names of the entries.
+fn of_entries(
+    directory: &Path,
+    entries: impl Iterator<Item = io::Result<OsString>>,
+) -> Result<Vec<PathBuf>, Error> {
     let mut names = Vec::new();
-    for entry in std::fs::read_dir(directory).map_err(error)? {
-        let name = entry.map_err(error)?.file_name();
+    for name in entries {
+        let name = name.map_err(|error| file_error(directory, error))?;
         let is_las = Path::new(&name)
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("las") || e.eq_ignore_ascii_case("laz"));
@@ -826,8 +856,11 @@ struct Files<'a> {
     locations: &'a [&'a Location],
     /// Whether the headers of their records are kept.
     records: bool,
-    /// Whether a file that cannot be read keeps its error in its place.
+    /// Whether a file that cannot be read keeps its error in its place, and
+    /// a server that does not answer is given up.
     goes_on: bool,
+    /// The VPC that lists them, which was read.
+    vpc: Option<&'a Location>,
 }
 
 impl Files<'_> {
@@ -851,12 +884,17 @@ impl Files<'_> {
             .filter(|&index| found[index].is_none() && wanted(index))
             .collect();
         let locations: Vec<&Location> = opened.iter().map(|&i| self.locations[i]).collect();
-        let stops = if self.goes_on {
-            ends_catalog
-        } else {
-            |_: &Error| true
+        let reading = Reading {
+            records: self.records,
+            stops: if self.goes_on {
+                ends_catalog
+            } else {
+                |_: &Error| true
+            },
+            gives_up: self.goes_on,
+            read_before: self.vpc,
         };
-        let headers = header::read_all(sources, &locations, self.records, stops, &|at, header| {
+        let headers = header::read_all(sources, &locations, reading, &|at, header| {
             accept(opened[at], header)
         })?;
         for (index, header) in opened.into_iter().zip(headers) {
@@ -919,10 +957,14 @@ impl Builder {
         options: CatalogOptions,
         goes_on: bool,
     ) -> Result<Self, Error> {
-        let kinds = inputs
-            .iter()
-            .map(|input| Input::of_given(input, goes_on))
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut kinds = Vec::with_capacity(inputs.len());
+        // The error of each input that is left out, before any is opened.
+        let mut errors = Vec::with_capacity(inputs.len());
+        for input in inputs {
+            let (kind, error) = Input::of_given(input, goes_on)?;
+            kinds.push(kind);
+            errors.push(error);
+        }
         let alone = |kind| kinds.contains(&kind) && inputs.len() > 1;
         if alone(Input::Vpc) || alone(Input::Ept) {
             return Err(Error::Catalog {
@@ -941,13 +983,22 @@ impl Builder {
             _ => {}
         }
         let mut files = Vec::new();
+        // The directories that are left out, each with the number of files
+        // that come before it.
+        let mut unlisted = Vec::new();
         // Those that a directory holds, whose names are no one's typing.
         let mut listed = HashSet::new();
         let mut beside_files = None;
-        for (location, kind) in inputs.iter().zip(&kinds) {
+        for ((location, kind), error) in inputs.iter().zip(&kinds).zip(errors) {
             match (kind, location) {
                 (Input::Directory, Location::Local(path)) => {
-                    let found = list(path)?;
+                    let found = match error.map_or_else(|| list(path), Err) {
+                        Err(error) if goes_on => {
+                            unlisted.push((files.len(), location.clone(), error));
+                            continue;
+                        }
+                        found => found?,
+                    };
                     let ept = path.join("ept.json");
                     if beside_files.is_none() && ept.is_file() {
                         beside_files = Some(ept);
@@ -972,6 +1023,7 @@ impl Builder {
             locations: &locations,
             records: options.records,
             goes_on,
+            vpc: None,
         };
         // Bounds that are none are the fault of a file, told in its turn.
         let accept = |index: usize, header: &SourceHeader| match header.point_count {
@@ -983,7 +1035,11 @@ impl Builder {
             ept: beside_files,
             ..Self::default()
         };
-        for (location, header) in files.into_iter().zip(headers) {
+        let mut unlisted = unlisted.into_iter().peekable();
+        for (index, (location, header)) in files.into_iter().zip(headers).enumerate() {
+            while let Some((_, directory, error)) = unlisted.next_if(|(at, ..)| *at == index) {
+                builder.leave_unread(directory, error);
+            }
             let header = match header {
                 Some(Ok(header)) => header,
                 Some(Err(error)) => {
@@ -1005,6 +1061,9 @@ impl Builder {
                     ept: None,
                 })
             })?;
+        }
+        for (_, directory, error) in unlisted {
+            builder.leave_unread(directory, error);
         }
         Ok(builder)
     }
@@ -1130,6 +1189,7 @@ impl Builder {
             locations: &locations,
             records,
             goes_on,
+            vpc: Some(base),
         };
         let accept = |index: usize, header: &SourceHeader| match items[index].1.bounds {
             None if header.point_count > Some(0) => header.horizontal(locations[index]).map(drop),
@@ -1281,5 +1341,28 @@ impl Builder {
             redirected: self.redirected,
             records,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A directory whose listing fails half way gives none of its files.
+    #[test]
+    fn a_directory_that_is_not_listed_to_its_end() {
+        let directory = Path::new("tiles");
+        let names = |fails: bool| {
+            let last = if fails {
+                Err(io::Error::other("the drive went away"))
+            } else {
+                Ok("a.LAZ".into())
+            };
+            [Ok("b.las".into()), last, Ok("c.txt".into())]
+        };
+        let error = of_entries(directory, names(true).into_iter()).unwrap_err();
+        assert_eq!(error.to_string(), "cannot open tiles: the drive went away");
+        let found = of_entries(directory, names(false).into_iter()).unwrap();
+        assert_eq!(found, [directory.join("a.LAZ"), directory.join("b.las")]);
     }
 }

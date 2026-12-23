@@ -1,5 +1,5 @@
 //! Catalogs that go on past the sources that cannot be read, for `lasr info`
-//! (D104, D164, D150): what is left out and with which error, in catalog
+//! (D104, D150, D164, D167, D168): what is left out and with which error, in catalog
 //! order, what the others add up to, and what still ends the catalog. The
 //! same inputs end [`Catalog::build`] with the first error.
 
@@ -157,10 +157,10 @@ fn what_concerns_no_single_source_ends_the_catalog() {
     }
     let cases: [(&[&str], &str); 11] = [
         (&["bad.las", "a.las", "README.md"], "README.md: an input is"),
-        // Not known to be one source: a directory, or a VPC.
-        (&["bad.las", "a.las", "gone"], "cannot open"),
-        (&["a.las", "gone.md"], "cannot open"),
-        (&["a.las", "gone.vpc"], "cannot open"),
+        // A directory that is not there hides none of these.
+        (&["gone", "README.md"], "README.md: an input is"),
+        (&["gone", "a.las", "a.las"], "is given twice"),
+        (&["gone", "a.las", "gone.vpc"], "cannot open"),
         (&["gone.vpc"], "cannot open"),
         (&["a.las", "gone/ept.json"], "only input"),
         (&["bad.las", "a.las", "a.las"], "is given twice"),
@@ -177,6 +177,60 @@ fn what_concerns_no_single_source_ends_the_catalog() {
         let inputs: Vec<Location> = names.iter().map(|n| Location::Local(path(n))).collect();
         let error = readable(&inputs, &sources()).unwrap_err().to_string();
         assert!(error.contains(part), "{names:?}: {error}");
+    }
+}
+
+/// Directories that are not there, for which every input is taken that is not
+/// there and whose name does not say what it is, are named in their places
+/// (D167); one that is there and holds no point cloud is no fault.
+#[test]
+fn directories_that_are_not_there() {
+    let dir = Scratch::new();
+    dir.copy(KEYS, "a.las");
+    dir.copy(KEYS, "tiles/b.las");
+    dir.write("tiles/c.las", "bad");
+    std::fs::create_dir(dir.0.join("none")).unwrap();
+    let local = |name: &str| Location::Local(dir.0.join(name));
+    let inputs = ["tilse", "a.las", "gone.md", "a.las/x", "tiles", "none", "e"].map(local);
+    let found = readable(&inputs, &sources()).unwrap();
+    assert_eq!(read(&found), ["a.las", "b.las"]);
+    let error = "cannot open";
+    let expected = ["tilse", "gone.md", "x"].map(|name| (name, error));
+    assert_unreadable(
+        &found,
+        &[&expected[..], &[("c.las", "not a LAS file"), ("e", error)]].concat(),
+    );
+    // Nothing else is given; and a run ends with it.
+    let found = readable(&inputs[..1], &sources()).unwrap();
+    assert!(found.catalog.is_none());
+    assert_unreadable(&found, &expected[..1]);
+    assert!(Catalog::build(&inputs[..1], &sources()).is_err());
+    let error = readable(&inputs[5..6], &sources()).unwrap_err().to_string();
+    assert!(error.contains("hold no LAS or LAZ file"), "{error}");
+}
+
+/// A directory that is there and that its user may not list.
+#[cfg(unix)]
+#[test]
+fn a_directory_that_cannot_be_listed() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Scratch::new();
+    let a = Location::Local(dir.copy(KEYS, "a.las"));
+    dir.copy(KEYS, "tiles/b.las");
+    let tiles = dir.0.join("tiles");
+    let allow = |mode| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(&tiles, mode).unwrap();
+    };
+    allow(0o300);
+    // The administrator may list it all the same.
+    let refused = std::fs::read_dir(&tiles).is_err();
+    let found = readable(&[Location::Local(tiles.clone()), a], &sources());
+    allow(0o700);
+    if refused {
+        let found = found.unwrap();
+        assert_eq!(read(&found), ["a.las"]);
+        assert_unreadable(&found, &[("tiles", "cannot open")]);
     }
 }
 
@@ -275,10 +329,10 @@ mod remote {
     use std::thread;
     use std::time::Duration;
 
-    use lasr_io::{Environment, HttpSettings};
+    use lasr_io::{Environment, Failure, HttpSettings};
 
     use super::super::remote::{asked, s3_sources};
-    use super::super::test_server::{Fault, TestServer};
+    use super::super::test_server::{CLOSED_PORT, Fault, TestServer};
     use super::*;
 
     fn quick(ceiling: usize) -> ByteSources {
@@ -395,7 +449,8 @@ mod remote {
     }
 
     /// A run that has ended ends the catalog: the files not read yet are not
-    /// named with its error. Here with every request in flight.
+    /// named with its error. Here with three requests in flight, the others held
+    /// back until one of them has its answer (D168).
     #[test]
     fn a_cancel_ends_the_catalog() {
         let server = Arc::new(TestServer::start());
@@ -405,7 +460,7 @@ mod remote {
         let sources = Arc::new(quick(64));
         let (seen, cancels) = (Arc::clone(&server), Arc::clone(&sources));
         let canceller = thread::spawn(move || {
-            while seen.seen().len() < 8 {
+            while seen.seen().len() < 3 {
                 thread::yield_now();
             }
             cancels.cancel();
@@ -413,6 +468,209 @@ mod remote {
         let error = readable(&inputs, &sources).unwrap_err();
         assert!(matches!(error, Error::Cancelled { .. }), "{error}");
         canceller.join().unwrap();
+    }
+
+    /// That the files of these numbers were not asked for, since their server
+    /// was given up, and that the others were.
+    fn assert_given_up(found: &Readable, expected: impl IntoIterator<Item = usize>) {
+        let is_given_up = |error: &Error| matches!(error, Error::ServerSilent { .. });
+        let mut given_up = Vec::new();
+        for source in &found.unreadable {
+            if is_given_up(&source.error) {
+                given_up.push(format!("{}", source.location));
+                let error = source.error.to_string();
+                assert!(error.contains("was not asked for: "), "{error}");
+                assert!(error.contains(&source.location.to_string()), "{error}");
+            }
+        }
+        let given_up: Vec<usize> = given_up
+            .iter()
+            .map(|l| l.rsplit('/').next().unwrap().trim_end_matches(".las"))
+            .map(|name| name.parse().unwrap())
+            .collect();
+        assert_eq!(given_up, expected.into_iter().collect::<Vec<_>>());
+    }
+
+    fn numbered(server: &TestServer, count: usize) -> Vec<Location> {
+        (0..count)
+            .map(|i| Location::parse(&server.url(&format!("/{i}.las?s=SECRET"))).unwrap())
+            .collect()
+    }
+
+    /// The attempts of a request that no answer is given for (IO-9).
+    const ATTEMPTS: usize = 6;
+
+    /// A server that answers nothing is asked for three files, with their
+    /// retries, whatever the number of requests in flight; its other files are
+    /// named and not asked for, and those of another server and of this
+    /// machine are read (D168). A run ends with the first.
+    #[test]
+    fn a_silent_server_is_given_up() {
+        for ceiling in [1, 2, 64] {
+            let (silent, good) = (TestServer::start(), TestServer::start());
+            silent.faults_any(vec![Fault::Drop; 200]);
+            let dir = Scratch::new();
+            let mut inputs = Vec::new();
+            for (i, location) in numbered(&silent, 20).into_iter().enumerate() {
+                inputs.push(location);
+                let name = format!("/good{i}.las");
+                good.put(&name, bytes(KEYS));
+                inputs.push(Location::parse(&good.url(&name)).unwrap());
+            }
+            inputs.push(Location::Local(dir.copy(KEYS, "a.las")));
+            let found = readable(&inputs, &quick(ceiling)).unwrap();
+            assert_eq!(read(&found).len(), 21, "{ceiling}");
+            assert_eq!(found.unreadable.len(), 20);
+            assert_given_up(&found, 3..20);
+            assert_eq!(silent.seen().len(), 3 * ATTEMPTS, "{ceiling}");
+            assert_eq!(good.seen().len(), 20);
+            for (_, error) in unreadable(&found) {
+                assert!(!error.contains("SECRET"), "{error}");
+            }
+            let error = Catalog::build(&inputs, &quick(ceiling)).unwrap_err();
+            assert_eq!(error.failure(), Some(Failure::ConnectionLost), "{error}");
+        }
+    }
+
+    /// What is no answer: no connection, a name that is not resolved, a proxy
+    /// that opens no tunnel, a certificate that is not trusted, and a server
+    /// that says nothing in time.
+    #[test]
+    fn what_no_answer_is() {
+        let tls = TestServer::start_tls();
+        let silent = TestServer::start_silent();
+        // Without retries: Windows takes its time to say that a connection is
+        // refused.
+        let once = |env: Environment, timeout: Duration| {
+            let mut settings = HttpSettings::default();
+            settings.scheduler.retries = 0;
+            settings.headers_timeout = timeout;
+            ByteSources::new(settings, env)
+        };
+        let long = Duration::from_secs(30);
+        let direct = || once(Environment::default(), long);
+        let impatient = once(Environment::default(), Duration::from_millis(20));
+        let refusing = TestServer::start();
+        refusing.faults_any(vec![Fault::Status(403); 200]);
+        let proxy = refusing.url("");
+        let by_proxy = once(
+            Environment::from_pairs([("https_proxy", proxy.as_str())]),
+            long,
+        );
+        for (root, sources, part) in [
+            (
+                format!("http://127.0.0.1:{CLOSED_PORT}"),
+                direct(),
+                "refused",
+            ),
+            ("http://no.invalid".into(), direct(), ""),
+            ("https://h.example".into(), by_proxy, "the proxy refused"),
+            (tls.url(""), direct(), "TLS: "),
+            (silent.url(""), impatient, "in time"),
+        ] {
+            let urls = (0..5).map(|i| Location::parse(&format!("{root}/{i}.las")).unwrap());
+            let found = readable(&urls.collect::<Vec<_>>(), &sources).unwrap();
+            assert_eq!(found.unreadable.len(), 5, "{root}");
+            assert_given_up(&found, 3..5);
+            let error = found.unreadable[0].error.to_string();
+            assert!(error.contains(part), "{error}");
+        }
+    }
+
+    /// A server that answers is asked for every file, whatever it says: an
+    /// error, also one that is worth a retry, half an answer, and a redirect to
+    /// a server that does not answer.
+    #[test]
+    fn a_server_that_answers_is_not_given_up() {
+        let nowhere = format!("http://127.0.0.1:{CLOSED_PORT}/x.las");
+        for fault in [
+            Fault::Status(403),
+            Fault::Status(503),
+            Fault::Truncate(100),
+            Fault::Redirect(302, nowhere),
+        ] {
+            let server = TestServer::start();
+            for i in 0..8 {
+                server.put(&format!("/{i}.las"), bytes(KEYS));
+            }
+            server.faults_any(vec![fault.clone(); 100]);
+            let mut settings = HttpSettings::default();
+            settings.scheduler.retries = 0;
+            let sources = ByteSources::new(settings, Environment::default());
+            let found = readable(&numbered(&server, 8), &sources).unwrap();
+            assert_eq!(found.unreadable.len(), 8, "{fault:?}");
+            assert_given_up(&found, []);
+            assert_eq!(server.seen().len(), 8, "{fault:?}");
+        }
+    }
+
+    /// One file read, among the first three or the VPC that lists them all,
+    /// and every other is asked for.
+    #[test]
+    fn a_server_that_gave_a_file_is_not_given_up() {
+        for ceiling in [1, 64] {
+            let server = TestServer::start();
+            server.put("/2.las", bytes(KEYS));
+            let locations = numbered(&server, 9);
+            for i in (0..9).filter(|&i| i != 2) {
+                server.faults(&format!("/{i}.las"), vec![Fault::Drop; 100]);
+            }
+            let found = readable(&locations, &quick(ceiling)).unwrap();
+            assert_eq!(read(&found).len(), 1);
+            assert_eq!(found.unreadable.len(), 8);
+            assert_given_up(&found, []);
+            assert_eq!(server.seen().len(), 1 + 8 * ATTEMPTS);
+
+            let features: Vec<Value> = (3..9)
+                .map(|i| feature(&format!("{i}.las"), json!({})))
+                .collect();
+            server.put("/a.vpc", collection(&features));
+            let before = server.seen().len();
+            let vpc = [Location::parse(&server.url("/a.vpc")).unwrap()];
+            let found = readable(&vpc, &quick(ceiling)).unwrap();
+            assert_given_up(&found, []);
+            assert_eq!(server.seen().len() - before, 1 + 6 * ATTEMPTS);
+        }
+    }
+
+    /// One after the other, the server answers for the first file and then for
+    /// none: three in a row, and the rest is not asked for.
+    #[test]
+    fn a_server_that_stops_answering_is_given_up() {
+        let server = TestServer::start();
+        for i in 1..9 {
+            server.faults(&format!("/{i}.las"), vec![Fault::Drop; 100]);
+        }
+        let found = readable(&numbered(&server, 9), &quick(1)).unwrap();
+        assert_eq!(found.unreadable.len(), 9);
+        assert_given_up(&found, 4..9);
+        assert_eq!(server.seen().len(), 1 + 3 * ATTEMPTS);
+    }
+
+    /// The S3 endpoint is one server, whatever the buckets.
+    #[test]
+    fn a_silent_s3_endpoint_is_given_up() {
+        let server = TestServer::start();
+        server.faults_any(vec![Fault::Drop; 100]);
+        let mut settings = HttpSettings::default();
+        settings.scheduler.backoff = Duration::from_millis(1);
+        let endpoint = server.url("");
+        let env = Environment::from_pairs([
+            ("AWS_ACCESS_KEY_ID", "ID"),
+            ("AWS_SECRET_ACCESS_KEY", "s"),
+            ("AWS_REGION", "us-east-1"),
+            ("AWS_ENDPOINT_URL", &endpoint),
+        ]);
+        let inputs: Vec<Location> = (0..6)
+            .map(|i| Location::parse(&format!("s3://bucket{i}/{i}.las")).unwrap())
+            .collect();
+        let found = readable(&inputs, &ByteSources::new(settings, env)).unwrap();
+        assert_given_up(&found, 3..6);
+        assert_eq!(server.seen().len(), 3 * ATTEMPTS);
+        let (_, error) = &unreadable(&found)[5];
+        let expected = "s3://bucket5/5.las was not asked for: the S3 endpoint did not answer for \
+                        3 other files in a row";
+        assert_eq!(error, expected);
     }
 
     /// The files of a VPC that says all of them are read at once with those of
