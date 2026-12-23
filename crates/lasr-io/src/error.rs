@@ -777,17 +777,28 @@ pub(crate) fn guarded<T>(
     })
 }
 
+/// What the reader of `panics-told.las` waits for before it panics; without
+/// it, it panics at once.
+#[cfg(test)]
+pub(crate) static TOLD: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>> =
+    std::sync::Mutex::new(None);
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Panics for the files of the tests of [`guarded`]: `panics.las`, the
-    /// tiles below a directory `panics-tile` and the `ept.json` in a directory
-    /// `panics-json`.
+    /// Panics for the files of the tests of [`guarded`]: `panics.las`,
+    /// `panics-told.las` once [`TOLD`] says so, the tiles below a directory
+    /// `panics-tile` and the `ept.json` in a directory `panics-json`.
     pub(super) fn trap(location: &Location) {
         let text = location.to_string();
         let within = |directory: &str, end: &str| text.contains(directory) && text.ends_with(end);
-        if text.ends_with("panics.las")
+        let told = text.ends_with("panics-told.las");
+        if told && let Some(receiver) = TOLD.lock().unwrap().take() {
+            let _ = receiver.recv();
+        }
+        if told
+            || text.ends_with("panics.las")
             || within("panics-tile", ".laz")
             || within("panics-json", "ept.json")
         {

@@ -4,6 +4,8 @@
 //! server and by the test's clock.
 
 use super::*;
+use crate::ept::{EptDataset, EptQuery, MissingUnits};
+use crate::error::TOLD;
 use crate::http::test_server::Seen;
 use crate::{ByteSources, Catalog};
 
@@ -50,6 +52,18 @@ fn end(rig: &Rig) {
         rig.server.grant(1 << 40, None);
         rig.scheduler.in_flight() == 0
     });
+}
+
+/// What a thread gives, every body being let go until it does.
+fn served<T>(rig: &Rig, given: &mpsc::Receiver<T>) -> T {
+    let result = OnceLock::new();
+    wait_for("what the thread gives", || {
+        rig.server.grant(1 << 40, None);
+        given
+            .try_recv()
+            .is_ok_and(|given| result.set(given).is_ok())
+    });
+    result.into_inner().unwrap()
 }
 
 /// Metadata that is queued when its batch is dropped is never requested, and
@@ -483,5 +497,153 @@ fn a_panic_while_reads_are_withdrawn() {
         wait_for("the workers to end", || {
             rig.scheduler.shared.lock().workers == 0
         });
+    }
+}
+
+/// Files of a catalog whose reader panics (EN-43) while others are read: the
+/// headers after it are given up as after any error, and the catalog ends with
+/// the panic, not as a run that was cancelled, once the file before it was
+/// read. After the error of a file before it, that one is given, and the panic
+/// changes nothing. Both times the threads end and the run goes on.
+#[test]
+fn a_reader_of_headers_that_panics_beside_reads_given_up() {
+    for before in [true, false] {
+        let rig = rig(20);
+        let mut inputs = files(&rig, 20, if before { usize::MAX } else { 0 });
+        inputs[1] = Location::parse(&rig.server.url("/panics-told.las")).unwrap();
+        for i in 2..20 {
+            rig.server.faults(&format!("/{i}.las"), [Fault::Stall]);
+        }
+        let (tell, told) = mpsc::channel();
+        *TOLD.lock().unwrap() = Some(told);
+        let sources = ByteSources::with_scheduler(Arc::clone(&rig.scheduler));
+        let catalog = background(move || Catalog::build(&inputs, &sources));
+        wait_for("the headers asked for", || {
+            rig.server.seen().len() == 19 && rig.server.waiting() == 1
+        });
+        assert_eq!(rig.scheduler.metadata_waiting(), 19);
+        if before {
+            tell.send(()).unwrap();
+            wait_for("the reads after it to be given up", || {
+                rig.scheduler.metadata_waiting() == 1
+            });
+            assert!(catalog.try_recv().is_err());
+            send(&rig);
+            let error = within(&catalog).unwrap_err();
+            assert!(matches!(&error, Error::HeaderPanicked { location, .. }
+                if location.to_string().ends_with("/panics-told.las")));
+            assert!(!error.ended_run());
+        } else {
+            send(&rig);
+            let error = within(&catalog).unwrap_err().to_string();
+            assert!(error.contains("/0.las"), "{error}");
+            assert_eq!(rig.scheduler.metadata_waiting(), 0);
+            tell.send(()).unwrap();
+        }
+        wait_for("the threads to end", || {
+            Arc::strong_count(&rig.scheduler) == 1
+        });
+        assert_eq!((rig.scheduler.in_flight(), cached(&rig).1), (18, 0));
+        rig.server.put("/next", pattern(10, 0));
+        let next = metadata(&rig, &["/next".to_string()]);
+        let read = served(&rig, &background(move || next.map(|(_, read)| read).next()));
+        assert_eq!(read.unwrap().unwrap(), pattern(10, 0));
+    }
+}
+
+/// The pages of an EPT dataset that a query asks for together (IO-37): once
+/// one of them is found damaged, those that are queued are not fetched. The
+/// dataset stays open, and the next query reads what the first did not.
+#[test]
+fn pages_after_a_damaged_one_are_withdrawn() {
+    let settings = SchedulerSettings {
+        initial_limit: 1,
+        ceiling: 1,
+        ..SchedulerSettings::default()
+    };
+    let rig = Rig::new(settings, Jitter::fixed([1.0]));
+    let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/data/synthetic/pdrf6/ept");
+    for name in ["ept.json", "ept-data/0-0-0-0.laz"] {
+        let bytes = std::fs::read(from.join(name)).unwrap();
+        rig.server.put(&format!("/{name}"), bytes);
+    }
+    let children = (0..8).map(|i| format!("1-{}-{}-{}", i >> 2, (i >> 1) & 1, i & 1));
+    let children: Vec<String> = children.collect();
+    let page = |key: &str| format!("/ept-hierarchy/{key}.json");
+    let listed = children.iter().map(|key| format!(", \"{key}\": -1"));
+    let root = format!("{{\"0-0-0-0\": 31{}}}", listed.collect::<String>());
+    rig.server.put(&page("0-0-0-0"), root);
+    for key in &children {
+        rig.server.put(&page(key), "no page");
+    }
+    let sources = ByteSources::with_scheduler(Arc::clone(&rig.scheduler));
+    let input = Location::parse(&rig.server.url("/ept.json")).unwrap();
+    let dataset = EptDataset::open(&sources, &input, MissingUnits::Fail).unwrap();
+    assert_eq!(rig.server.seen().len(), 3);
+
+    rig.server.limit_rate();
+    let query = background(move || {
+        let nodes = dataset.nodes(&sources, &EptQuery::default());
+        (nodes, dataset, sources)
+    });
+    wait_for("the first page", || rig.server.waiting() == 1);
+    assert_eq!(rig.scheduler.waiting(), 7);
+    send(&rig);
+    let (nodes, dataset, sources) = within(&query);
+    let error = nodes.unwrap_err();
+    assert!(matches!(error, Error::InvalidEpt { .. }), "{error}");
+    assert_eq!(rig.scheduler.waiting(), 0);
+    end(&rig);
+    // The one that took the place of the first at most.
+    let seen = rig.server.seen().len();
+    assert!((4..=5).contains(&seen), "{seen}");
+    assert_eq!(cached(&rig).0, 0);
+
+    // What arrived before is kept for the run (IO-11), damaged or not.
+    for key in &children {
+        rig.server.put(&page(key), format!("{{\"{key}\": 5}}"));
+        let source = sources
+            .open(&input.resolve(&page(key)[1..]).unwrap())
+            .unwrap();
+        sources.forget_metadata(&source);
+    }
+    let query = background(move || dataset.nodes(&sources, &EptQuery::default()));
+    assert_eq!(served(&rig, &query).unwrap().len(), 9);
+}
+
+/// An object of S3 and the same URL given as a URL are asked for apart
+/// (IO-11): the readers of one do not keep the request of the other, nor take
+/// it with them.
+#[test]
+fn an_object_of_s3_goes_without_its_url() {
+    for s3_goes in [true, false] {
+        let rig = rig(1);
+        let paths = rig.objects(2, 100);
+        let first = metadata(&rig, &paths[..1]);
+        wait_for("the first request", || rig.server.waiting() == 1);
+        let read = |of_s3: bool| {
+            let url = Url::parse(&rig.server.url(&paths[1])).unwrap();
+            let mut object = Object::new(url.clone());
+            object.name.of_s3 = of_s3;
+            let source = ScheduledObject {
+                scheduler: Arc::clone(&rig.scheduler),
+                location: Location::Http(url),
+                object: Arc::new(object),
+            };
+            Batch::new([BatchRead::whole(Arc::new(source), ReadKind::Metadata, MOST)])
+        };
+        let (goes, stays) = (read(s3_goes), read(!s3_goes));
+        assert_eq!((rig.scheduler.waiting(), cached(&rig).0), (2, 3));
+        drop(goes);
+        assert_eq!((rig.scheduler.waiting(), cached(&rig).0), (1, 2));
+        for batch in [first, stays] {
+            let read = served(
+                &rig,
+                &background(move || batch.map(|(_, read)| read).next()),
+            );
+            assert_eq!(read.unwrap().unwrap().len(), 100);
+        }
+        assert_eq!(rig.server.seen().len(), 2);
     }
 }
