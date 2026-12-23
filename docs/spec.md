@@ -178,7 +178,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D131 | The margin around the cubes of EPT nodes | A full step (IO-40), which amends D92: half a step of the scale of the dataset for the rounding of its writer, and half a step of the scale the points are read into for that of the reader. The owner was told that without the second half up to 284 of 3,000 test queries lost points in silence when a dataset is read into the scale of another source; that in its own scale it matters only when the offsets of the tiles do not fit together, which was not seen in a real dataset; and that the cost is higher than said for D92, 0.7 to 8.7 % more tiles for queries built to hit the edges of tiles, and about 0.03 % for ordinary ones | User, 2026-12-22 |
 | D132 | Points of an EPT tile outside its cube | The rule of D86: a query of a region that left nodes out is an error, a read that left nothing out gives a warning (IO-40). The owner was told that with two tiles swapped, or wrong bounds, a query of a region misses points in silence (0 of 10 found in the tests of the review), as in lasR and PDAL; that the check costs no request and almost no time; and that it sees only the tiles that were read | User, 2026-12-22 |
 | D133 | How much of an EPT hierarchy is checked | All of it when the dataset is local, before the first query; of a remote one the pages that a query needs, its total being compared when all were read anyway (IO-39). The owner was told that comparing the total with the count of `ept.json` shows a tile that the hierarchy leaves out, but only once every page was read; that each page of a remote dataset is a request, 282 (1.2 MB) for a dataset of 2 billion points where a small query needs 9; that one unreadable page would then fail a query elsewhere; that lasR and PDAL never notice; and that a small query of a remote dataset can still miss such a tile in silence | User, 2026-12-22 |
-| D134 | Limits on the records of a file | The header with its variable-length records, the first 4 MiB of the file, beyond which the file is refused; the CRS and extra-bytes descriptors in extended records, 1 MiB together, beyond which they are skipped with a warning and the points are still read; at most 1,000 extended records, the rest not listed, with a warning (IO-33). The owner was told that a hostile file or server can use the sizes a header announces to fill memory, that up to 64 headers are read at once, that the reviewer measured about three times these sizes in memory for each file, and that 64 hostile headers should stay near 1 GB with these numbers and take about 6 GB with the wider ones first built, 16 MiB, 16 MiB and 10,000. Measured since, as built: 11 MB for one hostile header and 460 MB for 64 read at once, 690 MB if all 64 were at their greatest at the same moment; 13, 720 and 810 MB when the catalog also keeps the list of the records. The numbers given here before, 306 and 700 MB, were too low: a review measured 25 MB for one and 881 MB for 64, until the records were no longer copied. Answers OQ-92; its limit of a chunk table, 10,000,000 chunks, was not put to the owner and stands as built | User, 2026-12-22 |
+| D134 | Limits on the records of a file | The header with its variable-length records, the first 4 MiB of the file, beyond which the file is refused; the CRS and extra-bytes descriptors in extended records, 1 MiB together, beyond which they are skipped with a warning and the points are still read; at most 1,000 extended records, the rest not listed, with a warning (IO-33). The owner was told that a hostile file or server can use the sizes a header announces to fill memory, that up to 64 headers are read at once, that the reviewer measured about three times these sizes in memory for each file, and that 64 hostile headers should stay near 1 GB with these numbers and take about 6 GB with the wider ones first built, 16 MiB, 16 MiB and 10,000. Measured since, as built: 11 MB for one hostile header of 77,600 records and 460 MB for 64 read at once, 690 MB if all 64 were at their greatest at the same moment. The numbers given here before, 306 and 700 MB, were too low: a review measured 25 MB for one and 881 MB for 64, until the records were no longer copied. Nor were those the worst: a header of 21,483 extra-bytes descriptors took 32 MB, 64 of them 1.2 to 1.4 GB (P1-9d), until D166 limited those in variable-length records too. These figures count what is allocated; as the program runs, more memory is resident, which the owner has accepted (D175). IO-33 has both, those of a catalog that keeps the list of the records too. Answers OQ-92; its limit of a chunk table, 10,000,000 chunks, was not put to the owner and stands as built | User, 2026-12-22 |
 | D135 | The metadata kept for a run | At most 256 MiB, a setting (IO-11). Beyond it what was used longest ago is dropped, and fetched again if it is needed, so that a run never fails for it; a reader gives its raw bytes back once it has parsed them, as the catalog does (`forget_metadata`); an object of more than a quarter of the limit is used and not kept. Built with P2a-4, which owns what a run keeps in memory. The owner was told that nothing limits it today, that a server with many large index pages could fill the memory, and that the limit covers only what is kept: bytes arriving at the same moment can still reach about 2 GiB with a hostile server. The other options were no limit for now, and an error when the limit is passed. Answers OQ-93 with option (a) and two refinements of the reviewer | User, 2026-12-22 |
 | D136 | The coordinates that decide which chunk owns a point | Those the source gives, before they are converted to the scale of the chunk (DM-14, DM-16, DM-20 to DM-23), and the same for the cell of a raster (DM-29). Two chunks may have different first sources and so different scales; tested once converted, a point near their edge could have two owners or none | User, 2026-12-22, when the owner asked for an outside critique of the specification to be checked and applied, with what was found |
 | D137 | GPS times of two encodings in one written file | A file that keeps `gpstime` holds times of one encoding, GPS week time or adjusted standard GPS time: when its sources have both, it is refused before a point is read, with an error that names two of the files, one of each (IO-27). The critique of an outside reviewer had shown the mix. The owner was told that LAS files store GPS time as seconds within a week or as seconds since a fixed date, marked by one bit for the whole file; that lasR writes the mix without a word (V97), so that this is stricter; that the way out is one output file per source, or removing the GPS time attribute first; and that a folder with a single odd tile cannot be merged until the user decides what to do with it. The other options were a warning with the file written as in lasR, and a warning with the GPS time dropped | User, 2026-12-22 |
@@ -210,6 +210,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D163 | A remote tile that is no LAS or LAZ file at all | The run ends, also with `--allow-missing`: such a tile is, for example, a sign-in page that a server sends with 200 once a session has expired. A tile that begins as LAS (`LASF`) and is damaged is still left out (IO-17). The owner was told that until then it counted as damaged and was left out. Built in P1-8c. Answers OQ-117 | User, 2026-12-23 |
 | D164 | A file that the command line of `lasr info` names itself and that is missing or cannot be read | It is treated like one of a directory or of a VPC (D104): the others are printed, this one is named, and the exit status is 1 (CL-4). The owner was told that `tiles/*.las` then behaves like the directory `tiles/`, and that a typing mistake no longer stops the command. Answers OQ-90 with option (a) | User, 2026-12-23 |
 | D165 | A remote EPT hierarchy page that is no index page at all | The run ends, also with `--allow-missing`, by the same rule as for tiles (D163): an answer that does not even start like an index page (JSON) ends the run, and a damaged index page is still left out (IO-17, IO-39). The owner was told that a sign-in page may come in place of an index page too, and that every tile listed below that page was then left out. Built in P1-8c. Answers OQ-118 with option (b) | User, 2026-12-23 |
+| D166 | Many extra-bytes descriptors in variable-length records | At most 1 MiB of descriptors is read of a file, the first 5,461, as of extended records (D134), with a warning beyond that; the bytes that the others describe are carried unread, and a copy keeps them and every descriptor (DM-3, IO-23, IO-33). The owner was told that a header that lists about 21,000 took 32 MB and 64 of them up to 1.4 GB, where about 1 GB had been accepted, and that with the limit one takes 15 MB and 64 about 590 MB. Measured since, as built: 17 MB for the worst header found, and as the program runs more than was told for 64 (D175, IO-33). Answers OQ-125 | User, 2026-12-23 |
 | D167 | A directory that the command line of `lasr info` names and that is not there or cannot be listed | It is treated as a file is (D164): the rest is printed, the directory is named as unreadable, and the exit status is 1 (CL-4), so that no typing mistake stops the command. Answers OQ-127 with option (b) | User, 2026-12-23 |
 | D168 | `lasr info` over many files of a server that does not answer | Once 3 files in a row got no answer after all their retries, and none from that server was read, its other files are named as unreadable without being asked for (IO-45, CL-4). The owner was told 3 minutes for 1 file, 28 for 16, and by calculation about two days for a thousand. A run ends with the first such failure as before (D149). Answers OQ-128 with option (b). D186 counts a server that is overloaded or failing too | User, 2026-12-23 |
 | D169 | A request of metadata in flight that nobody waits for any more | It ends by itself, as built (IO-11): healthy servers keep their connections. Whether its connection should be closed after some seconds is looked at again if real servers show that the wait matters. The owner was told that a server which never answers can hold a connection slot for 30 to 80 s. Answers OQ-120 with option (a) | User, 2026-12-23 |
@@ -217,9 +218,13 @@ a default that a later step must confirm with evidence; the step is named.
 | D171 | A remote EPT hierarchy page that is a message in JSON | The run ends, also with `--allow-missing`, when the answer is complete JSON and none of its entries looks like an entry of an index page; index pages that are cut or partly damaged are still left out (IO-17, IO-39). The owner was told that `{"error": "session expired"}` begins like an index page, and by D165 was left out as a damaged one, with everything listed below it. Built in P1-8c. Answers OQ-135 with option (b) | User, 2026-12-23 |
 | D172 | A remote LAS or LAZ file that is none at all, in the middle of a run | The run ends, also with `--keep-going`, as for EPT tiles (D163) and as when the server refuses access (401): a sign-in page may arrive in place of a file, and every later file may fail the same way (IO-17, EN-44). For `lasr info` it is one unreadable file (D104). Built in P1-8c, before `--keep-going` exists. Answers OQ-136 with option (b) | User, 2026-12-23 |
 | D173 | A header that makes a reader of lasr-rs panic, in `lasr info` | "Name it, print the rest. The file is listed as unreadable with 'internal error', the others are printed, and the exit status is 1." (EN-43, CL-4). A run ends with it as before (D149), and a panic of the scheduler ends the command (D130) | User, 2026-12-23 |
+| D174 | Files with extra-bytes descriptors that were not read (D166), merged into one | Keep the values, drop the names: the values of the unread fields stay in the merged file, but without names, and a warning says so (DM-9, IO-23). No value ever gets a wrong name. The owner was told that lasr-rs cannot tell whether the unread fields of such files match, and that as first built values of one file could end up under the field names of another | User, 2026-12-23 |
+| D175 | The memory that hostile headers take as the program runs | The real figures are accepted: nothing changes in the program, and the specification gives what was measured and how (IO-33). The owner was told up to about 1.2 GB for 64 hostile files opened at once, up to 1.9 GB for `lasr info`, and up to 2.4 GB before D166, where about 590 MB had been told and about 1 GB accepted (D134), and that normal files do not come near this; told since that `lasr info` was measured at up to 2.0 GB, they kept the decision | User, 2026-12-23 |
 | D176 | An empty answer in place of an EPT tile or index page | It is retried first, like a server error (503), and ends the run only when it stays empty (IO-9, IO-17). The owner was told that a server may answer with success and send nothing, for example when a gateway is briefly in trouble, that this ended the run at the first empty answer, and that a file that really is empty costs a few extra requests. Built in P1-8c. Answers OQ-137 with option (b) | User, 2026-12-23 |
+| D179 | Files merged into one, of which a later one holds what does not fit the fields of the first | Stop with an error. The merge ends before writing and names the file and the field: nothing is lost silently, but the user has to change the order of the files or leave one out (DM-9). D184 says which typed fields stored with another data type do fit. The owner was told that the first file decides which fields the merged file has, that points can also carry extra bytes that have no name, and that not everything fits when a later file has more of these per point than the first, or stores a field of the same name with another data type; and that this is not built yet | User, 2026-12-23 |
 | D180 | A virtual point cloud on a server that `lasr info` may give up | It is no file that its server gave (D168): only the files that it lists are, so that an archive that gives the VPC and then no file is given up after 3 in a row, also when it redirects them to a server that does not answer (D170, IO-45). The owner was told and may change it. The review had 400 files of such a VPC all asked for | Main session, 2026-12-23, on the owner's delegation of that day |
 | D181 | What a server is on S3, for D168 | Each bucket counts apart, not the endpoint for all of them (IO-45): a bucket that does not answer keeps no file of another from being read. When the endpoint is down, each bucket costs 3 files with their retries. The owner was told and may change it. The review had 5 files of a sound bucket left unasked after 5 of a silent one | Main session, 2026-12-23, on the owner's delegation of that day |
+| D184 | Typed extra attributes that a later one of several merged files stores with another type, scale or offset | Converted only where the headers show that no value can change, as `u8` into `u16` with the same scale and offset; otherwise the merge stops before writing and names the file and the field. DM-9 has the exact test. Built-in fields, such as the scan angle, are converted as before. This applies D179: there the owner chose to stop where not everything fits, and a conversion without loss is a case in which everything does. Before, DM-9 converted every typed field with rounding, `f32` 12.7 into `u16` as 13 without a word, and a value that did not fit could end the run after writing had begun | Main session, 2026-12-23, on the owner's delegation of that day |
 | D186 | `lasr info` over many files of a server that is overloaded or failing | A file whose request still fails after all the retries of IO-9 with 408, 429, 500, 502, 503 or 504 counts among the 3 in a row of D168, as one that gets no answer does. An answer that says something of the file, such as 404, 403 or 410, or a file that is damaged or none, still ends the row, and a server that has given a file is never given up. The message of the files that are not asked for says what happened (IO-45, CL-4). As built before, 1,000 files took about 35 minutes. Answers OQ-130 with option (b) | Main session, 2026-12-23, on the owner's delegation of that day |
 
 ## 2. Terms
@@ -329,7 +334,14 @@ type, a scale, an offset and a description. The value of an attribute is
   takes the name of its descriptor; bytes that no descriptor covers take the
   name `extrabytes_<k>`, `k` their first byte among the extra bytes, made
   unique with underscores: a generated name is none that a descriptor of the
-  file has, before or after, so that it never displaces an attribute. The first
+  file has, before or after, so that it never displaces an attribute. At most
+  the first 5,461 descriptors are read (IO-33, D166); the bytes that the others
+  describe are carried as those that no descriptor covers, in one attribute
+  from the first of them on, with one warning for the file that counts the
+  descriptors and names that attribute, or says that the records hold no byte
+  of them. An extended record of descriptors that is too long to be read
+  (IO-33) ends them too: what lies behind the bytes it describes is not known,
+  so the descriptors of later extended records are not used. The first
   attribute of a name is read; a later one of the same name, one without a
   name, and one named as any canonical attribute or flag of DM-2, whether the
   point format has it or not, are carried as opaque bytes with their descriptor
@@ -373,18 +385,64 @@ A point cloud holds the points of one chunk as one column per attribute.
 - **DM-9.** The schema of a chunk is the schema of its first source: its own
   source for a by-file chunk, else the first in catalog order. A source that
   lacks an attribute of that schema yields 0 for it. An attribute that only
-  other sources have is dropped, with one warning per attribute and run. An
-  attribute that another source stores with another type, scale or offset
-  (`ScanAngle` as `i8` degrees in formats 0 to 5 and as `i16` steps of 0.006
-  degree in 6 to 10) is converted to the storage of the chunk's schema when
-  it is decoded, rounded to the nearest value, halves away from zero, as
+  other sources have is dropped, with one warning per attribute and run. A
+  built-in attribute that another source stores with another type, scale or
+  offset (`ScanAngle` as `i8` degrees in formats 0 to 5 and as `i16` steps of
+  0.006 degree in 6 to 10) is converted to the storage of the chunk's schema
+  when it is decoded, rounded to the nearest value, halves away from zero, as
   IO-25 rounds a value written into a field; a value that does not fit is an
-  error that names the source, the attribute and the value. Attributes are
-  the same when they have the same name; an extra-bytes attribute with a
-  generated name (DM-3) is matched by the name that it has in its own file,
-  the first of that name with the first, and takes the name that the first
-  source gives it; one without a name of its own, and bytes that no
-  descriptor covers, by their place among the extra bytes (D125).
+  error that names the source, the attribute and the value. Attributes are the
+  same when they have the same name; an extra-bytes attribute with a generated
+  name (DM-3) is matched by the name that it has in its own file, the first of
+  that name with the first, and takes the name that the first source gives it;
+  one without a name of its own, and bytes that no descriptor covers, by their
+  place among the extra bytes (D125).
+
+  A typed extra-bytes attribute that another source stores with another type,
+  scale or offset is converted only where the headers show that no value can
+  change; otherwise it is an error that names the source and the attribute
+  (D184). No value can change when both of these hold:
+
+  - the scale and the offset are the same numbers, one that is not set being 1
+    and 0 (DM-3);
+  - every number of the type of the later source is one of the type of the
+    first: an unsigned integer into a wider integer, signed or not; a signed
+    integer into a wider signed one; `u8`, `i8`, `u16` or `i16` into `f32` or
+    `f64`; `u32` or `i32` into `f64`; `f32` into `f64`, where infinities stay
+    what they are and a NaN stays a NaN. Not so a signed integer into an
+    unsigned one, any type into a narrower one or another as wide, `u32` or
+    `i32` into `f32`, `u64` or `i64` into `f32` or `f64`, `f64` into `f32`, and
+    a floating-point type into an integer.
+
+  Then the number that is stored stays the same, and with it the value of DM-3.
+  Two sources of one type but of another scale or offset are therefore an
+  error, also where the numbers at hand would fit. The no-data values of the
+  descriptors are not compared and decide nothing: lasr-rs does not interpret
+  them (DM-3), a no-data value is converted as the number it is, which these
+  conversions keep, and a file written from several sources declares none for a
+  typed attribute (IO-23).
+
+  Opaque bytes have no value that could be converted. Each keeps its place in
+  its attribute, and what does not fit the first source is an error that names
+  the source and the attribute (D179): an opaque attribute with a descriptor
+  whose descriptor in the other source gives another type, whatever its width,
+  such as two `u32`, or two `u16`, for two `f32`, or the same type with another
+  scale or offset (OQ-126), or that has none there; an attribute that is typed
+  in one of the two sources and opaque in the other; more opaque bytes in an
+  attribute than the first source has; and bytes that no descriptor read covers
+  where the first source has none, which are not dropped as an attribute with a
+  name of its own is. Where the later source has fewer, zeros follow, but only
+  for bytes without a descriptor and for undocumented bytes (type 0), which
+  count as bytes without one.
+
+  The errors of extra bytes come before anything is written: the catalog has
+  the header of every source. Of an EPT dataset it has that of the probe tile
+  alone, and a tile that differs is refused when it is read (IO-40). Bytes
+  whose descriptors were not read (D166) are an attribute without a descriptor:
+  sources that differ only in those descriptors have one schema, and a file
+  written from several names none of these bytes (D174, IO-23). So with the
+  tiles of an EPT dataset, which are several files: that they have one schema
+  (IO-40) does not say that such descriptors agree.
 - **DM-10.** A stage that removes points marks them; the engine compacts the
   columns when the stage returns. Spatial indexes built on the cloud are
   invalidated by compaction, by sorting, and by any change of coordinates.
@@ -690,9 +748,10 @@ ymax' = round((ymax − r/2) / r) × r + r
   declared boxes, a run in several chunks gives the raster of a run in one
   chunk, but for this:
   - the values that a chunk converts to its first source: Z, rounded by up to
-    half a step (DM-14), other attributes stored in another type, or dropped
-    (DM-9), and the points that a condition near such a step passes or not
-    (DM-16). It holds for every metric, `z_min` and `z_max` among them;
+    half a step (DM-14), other built-in attributes stored in another type, and
+    attributes dropped (DM-9), and the points that a condition near such a step
+    passes or not (DM-16). It holds for every metric, `z_min` and `z_max` among
+    them;
   - what works by chunk: `head n` keeps points of each (FX-16), a chunk of a
     `noprocess` source writes nothing (DM-17), and with `independent_files`,
     for metrics that do not stream, cells near an edge miss the points of the
@@ -1747,10 +1806,29 @@ proxy; and URLs with their query string at the trace level of its logs
   for scales and 0 for offsets; no-data, minimum and maximum cleared with their
   option bits; every reserved byte 0. Opaque descriptors are copied (DM-3).
   Bytes that no descriptor covers come last in a record, after an attribute that
-  a stage added. A name or a description that the source gave in bytes that are
-  not UTF-8 is written back as those bytes. A name longer than the 32 bytes of
-  its field is cut to 31 at most, at a character, with a warning (D60, V90); a
-  longer description is cut. A typed attribute is always the first descriptor of
+  a stage added. When not all descriptors of a source were read (DM-3, D166),
+  or an extended record of them was too long to be, a copy whose extra bytes
+  are all there as they were keeps the extra-bytes records of the source to the
+  byte, where they are, and makes none. When a stage added or removed
+  attributes, and the bytes without descriptor are still among them, the
+  descriptors that were not read follow, unchanged, those that are written, as
+  their bytes follow; when the points have no such bytes, removed or never
+  there, those descriptors are left out, as others without bytes are (D39). An
+  extended record that was not read cannot follow others: it is then left out,
+  with a warning. An attribute that a stage adds under the name of a descriptor
+  that was not read is an error at plan time. In a file whose points come from
+  several sources the descriptors that were not read are always left out, those
+  in an extended record too, since only the first source is known to have them
+  (D174): the bytes stay where they are, without descriptor, and a warning
+  gives the number of the attributes whose bytes the points hold and the names
+  of the first 8. A copy that keeps the records of its source keeps their
+  minimum, maximum and no-data values too, also when a stage has changed the
+  values. When more than 5,461
+  attributes are written the warning of DM-3 is given for the written file. A
+  name or a description that the source gave in bytes that are not UTF-8 is
+  written back as those bytes. A name longer than the 32 bytes of its field is
+  cut to 31 at most, at a character, with a warning (D60, V90); a longer
+  description is cut. A typed attribute is always the first descriptor of
   its name: a reader gives the name to the first (D34) and lasR shows the values
   of the last (V67), so that a new attribute could be read with the bytes of
   another. Two attributes that would be written under one name, cut or not, are
@@ -1808,6 +1886,8 @@ proxy; and URLs with their query string at the trace level of its logs
     shorter than 235 bytes, read without a start of waveform data;
     extra-bytes records that are not a whole number of descriptors, whose
     bytes after their last whole one are ignored;
+  - the file holds more than 5,461 extra-bytes descriptors, of which the first
+    are read (DM-3, D166);
   - a point record length shorter than the point format needs, when the
     size of the point data is exactly the point count times the length the
     format needs: the field is taken to be wrong, and the records are read
@@ -1979,10 +2059,11 @@ proxy; and URLs with their query string at the trace level of its logs
 - **IO-27.** Bounds and point counts in a written header are computed from
   the points written. A merged file takes its scale, offset and schema from
   chunk 0, the first chunk of the plan, whatever the chunk that writes
-  first; points of later chunks are converted (DM-14), an attribute that
-  they store differently is converted to the field of the file with the
-  rounding of IO-25 (DM-9), and attributes that chunk 0 lacks are dropped
-  with a warning.
+  first; points of later chunks are converted (DM-14), a built-in attribute
+  that they store differently is converted to the field of the file with the
+  rounding of IO-25, an extra-bytes attribute only where no value can change,
+  and is otherwise an error before anything is written (DM-9, D179, D184), and
+  attributes that chunk 0 lacks are dropped with a warning.
 
   The GPS times of a file are of one encoding, which bit 0 of its global
   encoding names: GPS week time or adjusted standard GPS time. When a file
@@ -2132,7 +2213,7 @@ proxy; and URLs with their query string at the trace level of its logs
 
   What a header says of lengths and counts is a claim, and so is the length
   that a server gives to an object, or a sparse file to a hole. No read of
-  records asks for more than these limits, whatever they claim, for a local
+  records asks for, or makes, more than these limits, whatever they claim, for a local
   file as for a remote one (EN-42, D134):
   - The header and the variable-length records: the first 4 MiB of the file.
     Only what holds the records that the header counts is read, not what lies
@@ -2143,6 +2224,13 @@ proxy; and URLs with their query string at the trace level of its logs
     warning, so that the points are not lost for it: without its WKT the file
     has no CRS, not that of its keys, which may be another (DM-35); without
     its descriptors the extra bytes are carried unread (DM-3).
+  - The extra-bytes descriptors that are read: the first 5,461, which are
+    1 MiB, in the order of DM-3 (D166). This limit and the one before it are
+    two, not one for both kinds of records: descriptors of extended records
+    are read only when no variable-length record holds one. The records are
+    in memory whole; the limit is on what is made of them, an attribute with
+    its name, its description and perhaps its descriptor, up to 600 bytes
+    each. A descriptor that its record cuts is none and does not count.
   - The extended records listed: the first 1,000. More give a warning that
     says how many the header counts, that what the others hold, a CRS or
     descriptors perhaps, is not known, and that a file written from this one
@@ -2162,20 +2250,65 @@ proxy; and URLs with their query string at the trace level of its logs
     chunks takes 216 MB then, in place of 73.
 
   The bytes of the records exist about twice while a header is read. Measured
-  on made-up objects, as the most that was allocated: 9 MB for one header with
-  4 MiB of variable-length records, 11 MB when they are 77,600 empty ones, with
-  or without 1 MiB of an extended WKT or of descriptors, 2 MB for 10,000,000
-  equal chunks and 1 MB for 1,000 extended records of 1 MiB each; and 460 MB
-  for 64 headers of the worst kind read at once, 690 MB if all 64 reached their
-  greatest at the same moment. A catalog that also keeps the list of the
-  records, as `lasr info` asks for, takes 13 MB for one such header and 720 MB
-  for 64, 810 MB at the same moment, and keeps 5.4 MB of each file. The CRS of
-  a file keeps the first of each kind of GeoTIFF key record, 200 kB at most.
-  The key directories after the first are compared with it one at a time and not
-  kept (DM-35), which left these figures as they were; the bytes of values
-  compared are at most 4 times those of the key records of the file, a directory
-  that repeats the one before not being compared again, and a file made to need
-  more is told as one whose directories disagree.
+  on made-up files, as the most that was allocated for one header:
+
+  - 9 MB with 4 MiB of variable-length records, GeoTIFF key directories among
+    them, and 10 or 11 MB when they are 59,900 small directories or 77,600
+    empty records, with or without 1 MiB of an extended WKT; 12 MB with the
+    extended WKT that costs the most to parse, and 14 MB with 1 MiB of extended
+    descriptors;
+  - 2 MB for 10,000,000 equal chunks, and 1 MB for 1,000 extended records of
+    1 MiB each;
+  - 11 MB with 21,483 extra-bytes descriptors in variable-length records, of
+    which 5,461 are read, in a file whose point records hold a byte for each
+    (32 MB before D166); 15 MB with 5,461 of them, 57,000 other records and
+    1 MiB of an extended WKT; and 17 MB, the most that was found, with 77,600
+    empty records and the WKT that costs the most beside 4,942 extended
+    descriptors, 1 MiB together. The catalog keeps 3.5 to 4.6 MB of a file
+    with so many descriptors, most of it its schema.
+
+  A catalog that also keeps the list of the records, as `lasr info` asks for,
+  takes up to 17 MB for a header of empty records whose names fill their
+  fields, 21 MB with 5,461 descriptors besides, and 23 MB, the most, with 1 MiB
+  of extended ones, and keeps 8.7 MB of each file for the list. Tests hold these
+  figures, but for those of the chunks and of the 1,000 extended records
+  (`fuzz/tests/headers.rs`).
+
+  The process holds more than is allocated: the memory allocator of the system
+  keeps what was freed, in pieces that small blocks still use hold back. What
+  counts is therefore the memory resident as the program runs (D175). Measured
+  with 64 such files read over HTTP from this machine, answers delayed by
+  50 ms, in a release build on Linux with glibc and 36 processors, 6 or 8 runs
+  each, in MB; "at once" with 64 requests from the start, "adapting" with the
+  limit of IO-6, "list" at once with the list of the records kept, and the
+  whole of `lasr info`, which adapts too:
+
+  | Header | At once | Adapting | List | `lasr info` |
+  |---|---|---|---|---|
+  | 77,600 empty records, a long WKT | 583 to 814 | 432 to 470 | 904 to 1,007 | 1,337 to 1,383 |
+  | 5,461 descriptors, 57,000 records, a long WKT | 917 to 1,018 | 731 to 774 | 1,419 to 1,555 | 1,789 to 1,815 |
+  | 77,600 empty records, the costly WKT, 4,942 extended descriptors | 806 to 941 | 537 to 560 | 1,288 to 1,377 | 1,471 to 1,539 |
+  | The same, names filling their fields | 894 to 1,018 | 566 to 646 | 1,444 to 1,564 | 1,961 to 2,005 |
+  | 77,600 such records, 5,461 extended descriptors | 878 to 971 | 556 to 570 | 1,533 to 1,624 | 1,987 to 2,006 |
+  | 21,483 descriptors | 939 to 1,072 | 766 to 782 | 871 to 1,043 | 764 to 810 |
+  | The same before D166 | 2,339 to 2,444 | | 2,332 to 2,480 | |
+
+  A review measured up to 1,184 MB at once on the same machine: the figures
+  depend on the load. With `MALLOC_MMAP_THRESHOLD_=131072` in the environment
+  glibc gives freed blocks of 128 KiB and more back to the system, and 64
+  headers of empty records and a long WKT take 440 to 540 MB, near what is
+  allocated. `crates/lasr-io/tests/header_memory.rs` sets it, since the figures
+  then hardly depend on chance, and holds those 64 to 690 MB: it finds what the
+  program holds too long, and does not say what `lasr` takes. Allocated at once
+  for 64 are 435 to 543 MB for these, 590 to 680 MB for the second header of
+  the table, and with the list up to 1.2 GB.
+
+  The CRS of a file keeps the first of each kind of GeoTIFF key record, 200 kB
+  at most. The key directories after the first are compared with it one at a
+  time and not kept (DM-35), which left these figures as they were; the bytes of
+  values compared are at most 4 times those of the key records of the file, a
+  directory that repeats the one before not being compared again, and a file
+  made to need more is told as one whose directories disagree.
 - **IO-34.** The read units are the octree nodes. A node is selected when its
   cube touches the region asked for (a closed test) and its depth is at most
   the depth limit. Each node is one LAZ chunk with its own point count, decoded
@@ -2419,8 +2552,9 @@ proxy; and URLs with their query string at the trace level of its logs
   can be short without it, when the tile that holds the point is one left out.
   Nodes selected for one scale are not read into one that moves the points
   farther. A tile whose points do not have the attributes of the probe tile, by
-  name, order, storage and, but for the coordinates, scale, is refused as a unit
-  that cannot be read (D90, V125). A tile gives the points it holds; a warning
+  name, also that in the file (D125), order, storage, the type of opaque bytes
+  included, and, but for the coordinates, scale, is refused as a unit that
+  cannot be read (D90, V125). A tile gives the points it holds; a warning
   says when the hierarchy counts others, and one when its GPS times are of the
   other type than the probe tile's, which are read as they are. The reader
   holds, for each tile a caller works on, its bytes, those of the chunks being
@@ -4478,6 +4612,8 @@ they stay cheap:
 | OQ-118 | A remote EPT hierarchy page that is no JSON at all, with `--allow-missing`: the sign-in page of OQ-117 may come in place of a page as well as of a tile, and the page then leaves out every node below it. D163 speaks of tiles. Options: (a) the page is missing, as built (IO-39, D91); (b) the run ends when the page does not begin as a JSON object, and only one that does and makes no sense is left out. Answered on 2026-12-23 (D165): (b) | Answered |
 | OQ-120 | A request of metadata in flight that nobody waits for any more (IO-11), such as the headers of later files after the error of a catalog (IO-45), when the run goes on. Options: (a) it ends by itself, as built: it is not retried, but it holds its place under the limit until its answer is complete or its timeouts end it, 30 s with a server that never answers and 80 s at most before the body with the defaults; a read that comes meanwhile can wait as long when every place is taken, unless the limit rises; (b) its connection is closed: the place is free at once, but the next request opens a new connection, TCP and TLS, also where the answer was about to arrive, the server sees as many aborted requests as were in flight, and the client needs a way to end one request, where today it can only end all (EN-43); (c) its connection is closed when it has not ended after some seconds: that frees the places which a server that hangs holds and costs a healthy one nothing, with one more number to choose. Recommendation: (a), until `lasr info` or P2b-4 shows on a real host that the wait matters, and then (c). Answered on 2026-12-23 (D169): (a); P2b-4 looks at it again on real hosts | Answered |
 | OQ-121 | A cancel on Windows (5.2, EN-43): the shutdown of a socket wakes a thread blocked in a read on it on Linux and macOS, not on Windows, where the read ends when the server closes its side or at the idle timeout (IO-8). A server that hangs or went away therefore keeps a thread and a connection for up to 30 s after a run was cancelled; no reader waits for it, and the end of the program ends it. It matters to a program that goes on after a run, as one that embeds lasr-rs. Found by a test on Windows in the pull request of P1-5g, which held a body; the client has behaved so since P1-5. Options: (a) leave it, bounded by the idle timeout, as built and written in 5.2; (b) wait for bytes a second at a time and look between two waits whether the run was cancelled: no `unsafe`, but Microsoft's documentation calls the state of a socket indeterminate after a receive that timed out, so bytes could be lost; (c) cancel the read with `CancelIoEx`: right and at once, but it needs `unsafe` in `lasr-io`, which QR-15 forbids, and a transport of its own under `ureq`. Recommendation: (a), until something embeds lasr-rs on Windows, and then (c) | Before a program embeds lasr-rs on Windows |
+| OQ-125 | Extra-bytes descriptors in variable-length records. D134 limits those in extended records to 1 MiB, 5,461 of them, and those in variable-length records only by the 4 MiB of the header, which hold 21,483. Each becomes an attribute with its name, its description and, when it is carried as opaque bytes, a copy of its descriptor. A header made so takes 32 MB, 64 read at once 1.2 to 1.4 GB measured and 2.1 GB at the same moment, where the owner was told near 1 GB; and the catalog keeps 13 MB of each such file for the run, 13 GB for 1,000 of them (computed). Real files have a handful. Options: (a) as built, with the figures corrected; (b) the limit of extended records for these too: descriptors beyond 1 MiB are not read, with a warning, and the bytes they describe are carried unread, so that such a header takes 15 MB and 64 of them 600 MB, 1 GB at the same moment, and about 4 MB is kept of each file (measured on a file with that many descriptors and 58,000 other records); (c) a file with more is refused. Recommendation: (b) | Answered: (b) (D166) |
+| OQ-126 | An opaque extra-bytes attribute, such as a pair of `u16`, whose descriptors in two merged sources give the same type with another scale or offset, or of which only one has a descriptor, which can be when it has no name. D179 and D184 do not name it: the bytes fit, but a reader of the merged file would scale those of the later source by the descriptor of the first, and so read other values. Options: (a) an error before anything is written, as DM-9 says until this is answered; `check_schema` of `ept/tile.rs`, which passes such a tile of an EPT dataset today, would then compare them too; (b) the bytes are kept, with a warning. Recommendation: (a) | Open; before P2a-4 |
 | OQ-127 | `lasr info a.las tilse/`: an input that is not there and whose name does not say that it is one file or one dataset, a mistyped directory for example, or a directory that cannot be listed. D164 speaks of a file. Options: (a) it ends the command with nothing printed, as built: it stands for an unknown number of files, and `unreadable` lists sources; (b) it is named in `unreadable` too and the others are printed, with the exit status 1, so that no typing mistake stops the command. Recommendation: (b) Answered on 2026-12-23 (D167): (b) | Answered |
 | OQ-128 | `lasr info` over many files of a host that does not answer. Each file is asked for with the timeouts and the retries of IO-8 and IO-9 and named, as D104 says, and nothing is printed before the last one. Measured on 2026-12-23 against a server that takes connections and never answers, with the times divided by 300: 3.2 minutes for 1 file and 28 for 16, since the limit of IO-6 falls to one request at a time, so that a thousand files would take about two days (calculated); on a host that refuses connections 200 files took 24 s. Options: (a) as built: every file has its chance, and the user interrupts; (b) once a few files of a host in a row failed after all their retries because it could not be reached or did not answer, and none of its files was read, its other files are not asked for and are named with a message that says so; (c) the command stops at the first such failure, as a run does (D149), and the others are not printed. Recommendation: (b), after 3 files Answered on 2026-12-23 (D168): (b) | Answered |
 | OQ-129 | `lasr info` over many files whose server redirects each request to another server that does not answer, as archives do that sign links to their storage. D168 speaks of a server that does not answer, and one that redirects does: each file is asked for with all its retries, so that a thousand could take about two days, as before D168 (calculated, from 28 minutes for 16 files). Options: (a) as built: a redirect is an answer, and the server is never given up for it; (b) a file whose redirect leads to a server that does not answer counts among the 3 in a row of the server that is named, so that the others are not asked for, though they might be redirected elsewhere. Recommendation: (b) Answered on 2026-12-23 (D170): (b) | Answered |
@@ -6001,6 +6137,25 @@ The third part of P1-9 (2026-12-23) makes an EPT dataset the source of a run:
   stays the CRS, and a later one that disagrees is a warning (DM-35, IO-24,
   V165). D153 holds for full S3 locations, and one that is typed takes no `#`
   (D156, IO-2).
+
+P1-9d (2026-12-23) checks the memory of hostile headers in tests, where it was
+measured by hand. The figures for headers of empty records hold; those of a
+catalog that keeps the list of the records were of short names and are higher
+(IO-33). The worst header was not among those measured: one of extra-bytes
+descriptors took 32 MB and not 11. The owner answered OQ-125 (D166): the
+limit of 1 MiB for descriptors holds for variable-length records too, a copy
+keeps those that were not read (DM-3, IO-23), and the figures of IO-33 are lower
+again. Building it found that descriptors after an extended record too long to
+be read were taken for its own: they are no longer used. The review found that
+files merged into one gave the bytes of the second the names of the first,
+which a schema no longer tells apart: such names are dropped (D174, DM-9,
+IO-23). It found too that the figures of memory held only with a setting of
+glibc: IO-33 has those of the program as it runs, which the owner accepted
+(D175), and a header that takes more than those measured before.
+Its last pass changed DM-9 for sources whose extra bytes differ: a typed
+attribute is converted only where no value can change (D184), and opaque bytes
+of another type are refused whatever their width, where fewer of them would
+have been filled up with zeros and read as the type of the first source.
 
 An outside critique of draft 5 (2026-12-22), which the owner asked to have
 checked and applied, changed before any of it was built (D136, D138):

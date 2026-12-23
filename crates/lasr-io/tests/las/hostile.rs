@@ -378,7 +378,7 @@ fn fixtures_through_the_fuzz_targets() {
 /// linear in the number of descriptors, and the warnings are bounded.
 #[test]
 fn many_descriptors_the_records_do_not_hold() {
-    use lasr_io::las::MAX_ZERO_ATTRIBUTES;
+    use lasr_io::las::{MAX_DESCRIPTORS, MAX_ZERO_ATTRIBUTES};
     // LAS 1.2, format 0, no extra byte; 40 records of 341 descriptors of
     // f64, all unbacked, and 1,000 points.
     let src = bytes("synthetic/formats/las1.2_pdrf0.las");
@@ -416,9 +416,17 @@ fn many_descriptors_the_records_do_not_hold() {
         canonical + MAX_ZERO_ATTRIBUTES
     );
     let warnings = f.warnings();
-    let [w] = &warnings[..] else {
+    // The others were not read (D166).
+    let [w, not_read] = &warnings[..] else {
         panic!("{warnings:?}")
     };
+    assert_eq!(
+        not_read.kind,
+        WarningKind::ExtraBytesNotRead {
+            count: 40 * 341,
+            carried_as: None
+        }
+    );
     let WarningKind::ExtraBytesUnbacked {
         zero,
         dropped,
@@ -430,11 +438,15 @@ fn many_descriptors_the_records_do_not_hold() {
     };
     assert_eq!(zero.len(), MAX_ZERO_ATTRIBUTES);
     assert_eq!(dropped.len(), 8);
-    assert_eq!(*dropped_count, 40 * 341 - MAX_ZERO_ATTRIBUTES as u64);
+    assert_eq!(
+        *dropped_count,
+        (MAX_DESCRIPTORS - MAX_ZERO_ATTRIBUTES) as u64
+    );
     let cloud = f.read(0..1_000, &f.select(&Selection::all())).unwrap();
     assert_eq!(cloud.columns().len(), canonical + MAX_ZERO_ATTRIBUTES);
-    // Descriptors that are held, one byte each, in the tens of thousands:
-    // one column each, and the warnings of their taken names bounded.
+    // Descriptors that are held, one byte each, in the tens of thousands: one
+    // column for each that is read and one for the bytes of the others, and
+    // the warnings of their taken names bounded.
     let mut data = src[..227].to_vec();
     let mut payload = Vec::new();
     for _ in 0..20_000 {
@@ -462,19 +474,22 @@ fn many_descriptors_the_records_do_not_hold() {
         data.extend(vec![i as u8; 20_000]);
     }
     let f = open_bytes("held.las", data).unwrap();
-    assert_eq!(f.schema().attributes().len(), canonical + 20_000);
+    assert_eq!(
+        f.schema().attributes().len(),
+        canonical + MAX_DESCRIPTORS + 1
+    );
     let warnings = f.warnings();
-    assert_eq!(warnings.len(), lasr_io::MAX_WARNINGS_PER_KIND + 1);
+    assert_eq!(warnings.len(), lasr_io::MAX_WARNINGS_PER_KIND + 2);
     assert_eq!(
         warnings.last().unwrap().kind,
         WarningKind::Omitted {
             kind: "ExtraBytesRenamed",
-            count: 19_999 - lasr_io::MAX_WARNINGS_PER_KIND as u64
+            count: MAX_DESCRIPTORS as u64 - 1 - lasr_io::MAX_WARNINGS_PER_KIND as u64
         }
     );
     let selected = f.select(&Selection::all());
     for _ in 0..3 {
         let cloud = f.read(0..10, &selected).unwrap();
-        assert_eq!(cloud.columns().len(), canonical + 20_000);
+        assert_eq!(cloud.columns().len(), canonical + MAX_DESCRIPTORS + 1);
     }
 }

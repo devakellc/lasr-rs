@@ -11,7 +11,7 @@ nightly toolchain, both pinned there.
 | `src/` | The bodies, also run by the tests of the crates they fuzz; the memory budgets and the allocator that counts them |
 | `seeds/` | The seeds that no fixture gives, and the files that cost the most memory (`budget_*`), written by `seeds.py` |
 | `targets.py` | The targets, their seeds and their libFuzzer options |
-| `tests/` | The bodies over the fixtures and `seeds/` with the allocator that counts, on stable |
+| `tests/` | The bodies over the fixtures and `seeds/` with the allocator that counts, on stable; and what LAS files with hostile headers take, which `src/headers.rs` makes |
 
 `src/lib.rs` says how to add a target.
 
