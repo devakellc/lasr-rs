@@ -512,6 +512,10 @@ fn url_head(text: &str) -> (String, &str) {
     };
     let mut other = &before[..before.len() - scheme.len()];
     if other.contains(['@', ':']) || other.contains("%40") {
+        // What looks like a scheme may be the end of a password.
+        if !is_http(scheme) && !scheme.eq_ignore_ascii_case("s3") {
+            return (format!("{prefix}..."), after);
+        }
         other = "...";
     }
     (format!("{prefix}{other}{scheme}://"), after)
@@ -776,6 +780,9 @@ mod tests {
             ("u:secret/https://h/x", "...https://h/x"),
             ("secret%40h/https://h/x", "...https://h/x"),
             ("u@https://u:secret/x", "...https://u:.../x"),
+            // A password that holds a `://`, of a URL without its scheme.
+            ("u:secret://x@h/y", "...h/y"),
+            ("jane@secret://x@h/y", "...h/y"),
             ("(see https://u:secret/x", "(see https://u:.../x"),
             ("../vsicurl/a%40b.las", "../vsicurl/a%40b.las"),
             ("data/https://h/x?secret", "data/https://h/x"),

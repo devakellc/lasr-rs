@@ -919,21 +919,22 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   follows, when a `%40` stands there after the last `@`, or without one: it
   may stand for the `@` that ends a password. Text before the scheme, a
   quotation mark or a byte-order mark for one, changes none of this, and is
-  not printed itself when it holds a `:`, an `@` or a `%40`. No logger may
-  enable the trace level of `ureq`, at which it prints the URLs it requests
-  with their query string, and every byte it sends and receives, the
-  signatures and the credentials of section 5.3 included. A local path that a
-  user or a VPC gives and that is not there may be a URL that lost its scheme:
-  it is printed as a location that cannot be parsed is, and the message says
-  so when a part was left out. A file that is there is no URL, and is named
-  whole when it cannot be opened (IO-44): one that the user may not read, that
-  is not a regular file, or that a directory holds, a link to nothing among
-  them. A URL that is malformed twice over is not told from a name: without
-  its scheme and with a query string that starts with `&` or `%3F`, or with a
-  password and no `@`, it is printed. What stands for the port of a URL and is
-  not a number is not printed. What is printed on purpose is a `%40` in a
-  name, since files have such names (D107): in a local path or a relative name
-  without an `@`, and in the path of a valid URL, so that
+  not printed itself when it holds a `:`, an `@` or a `%40`; nor is a scheme
+  that follows such text and is not one of IO-2, since it may be the end of a
+  password. No logger may enable the trace level of `ureq`, at which it prints
+  the URLs it requests with their query string, and every byte it sends and
+  receives, the signatures and the credentials of section 5.3 included. A local
+  path that a user or a VPC gives and that is not there may be a URL that lost
+  its scheme: it is printed as a location that cannot be parsed is, and the
+  message says so when a part was left out. A file that is there is no URL, and
+  is named whole when it cannot be opened (IO-44): one that the user may not
+  read, that is not a regular file, or that a directory holds, a link to
+  nothing among them. A URL that is malformed twice over is not told from a
+  name: without its scheme and with a query string that starts with `&` or
+  `%3F`, or with a password and no `@`, it is printed. What stands for the port
+  of a URL and is not a number is not printed. What is printed on purpose is a
+  `%40` in a name, since files have such names (D107): in a local path or a
+  relative name without an `@`, and in the path of a valid URL, so that
   `https://u:12/SECRET%40host/x.las`, a URL of the host `u` and the port 12,
   shows its path.
 - **IO-5.** Local files are read with positional reads from the calling
