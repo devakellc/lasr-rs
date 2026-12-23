@@ -58,8 +58,10 @@ are not used.
 
 ### 1.3 Decisions taken
 
-"User" marks a decision the project owner made on 2026-12-11. "Proposed" marks
-a default that a later step must confirm with evidence; the step is named.
+"User" marks a decision the project owner made on 2026-12-11. "Main session, on
+the owner's delegation" marks one that the owner left to the session that
+coordinates the work. "Proposed" marks a default that a later step must confirm
+with evidence; the step is named.
 
 | ID | Topic | Choice | Source |
 |---|---|---|---|
@@ -224,6 +226,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D179 | Files merged into one, of which a later one holds what does not fit the fields of the first | Stop with an error. The merge ends before writing and names the file and the field: nothing is lost silently, but the user has to change the order of the files or leave one out (DM-9). D184 says which typed fields stored with another data type do fit. The owner was told that the first file decides which fields the merged file has, that points can also carry extra bytes that have no name, and that not everything fits when a later file has more of these per point than the first, or stores a field of the same name with another data type; and that this is not built yet | User, 2026-12-23 |
 | D180 | A virtual point cloud on a server that `lasr info` may give up | It is no file that its server gave (D168): only the files that it lists are, so that an archive that gives the VPC and then no file is given up after 3 in a row, also when it redirects them to a server that does not answer (D170, IO-45). The owner was told and may change it. The review had 400 files of such a VPC all asked for | Main session, 2026-12-23, on the owner's delegation of that day |
 | D181 | What a server is on S3, for D168 | Each bucket counts apart, not the endpoint for all of them (IO-45): a bucket that does not answer keeps no file of another from being read. When the endpoint is down, each bucket costs 3 files with their retries. The owner was told and may change it. The review had 5 files of a sound bucket left unasked after 5 of a silent one | Main session, 2026-12-23, on the owner's delegation of that day |
+| D182 | The numbers of threads that decide QR-1 and QR-2 on a machine with more than 16 logical CPUs | 1, 4, 8 and 16, those of the baselines. Others, such as one for each core and one for each logical CPU (18 and 36 on the machine of P1-11), are measured and reported beside them and not judged, and so is lasR with one CPU more than it has workers. `tools/bench/readers.py` gives its verdict so | Main session, 2026-12-23, on the owner's delegation of that day |
 | D184 | Typed extra attributes that a later one of several merged files stores with another type, scale or offset | Converted only where the headers show that no value can change, as `u8` into `u16` with the same scale and offset; otherwise the merge stops before writing and names the file and the field. DM-9 has the exact test. Built-in fields, such as the scan angle, are converted as before. This applies D179: there the owner chose to stop where not everything fits, and a conversion without loss is a case in which everything does. Before, DM-9 converted every typed field with rounding, `f32` 12.7 into `u16` as 13 without a word, and a value that did not fit could end the run after writing had begun | Main session, 2026-12-23, on the owner's delegation of that day |
 | D186 | `lasr info` over many files of a server that is overloaded or failing | A file whose request still fails after all the retries of IO-9 with 408, 429, 500, 502, 503 or 504 counts among the 3 in a row of D168, as one that gets no answer does. An answer that says something of the file, such as 404, 403 or 410, or a file that is damaged or none, still ends the row, and a server that has given a file is never given up. The message of the files that are not asked for says what happened (IO-45, CL-4). As built before, 1,000 files took about 35 minutes. Answers OQ-130 with option (b). D187 widens it | Main session, 2026-12-23, on the owner's delegation of that day |
 | D187 | `lasr info` over many files of a server that does not finish its answers, and any other failure that lasts | Every request for a file that still fails after all its retries counts among the 3 in a row of D168, whatever the reason, since it says nothing of the file: no answer, the statuses of D186, a lost connection, a body that stops or is cut. What is not retried still ends the row: 404, 403 and 410, a file that is damaged or none, a length that changed. The message says what happened, and does not call a server overloaded that stops in the middle of its answers (IO-45, CL-4). As built before, 1,000 files would have taken about 37 hours (calculated). Answers OQ-131 with option (b) | Main session, 2026-12-23, on the owner's delegation of that day |
@@ -4082,8 +4085,8 @@ were reviewed and kept: none of those that phase 0 measured (QR-1, QR-2,
 QR-4, QR-5) is out of reach; QR-3, QR-6 and QR-7 were not measured, and
 QR-1 still holds for the decoder at v0.23. Those that the decoder alone meets
 with a margin must still hold for the whole engine. All comparisons are with
-lasR on the same machine, same data, same threads. The data are pinned in
-the plan.
+lasR on the same machine, same data, same threads. QR-1 and QR-2 are decided at
+1, 4, 8 and 16 threads (D182). The data are pinned in the plan.
 
 Phase 0 measured lasR at `d106d8a4`, the reference of phase 0. lasR v0.23
 changed its read loops: the progress is updated, and an interrupt checked,
