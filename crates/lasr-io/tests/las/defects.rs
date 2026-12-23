@@ -1190,8 +1190,8 @@ fn key_directories_that_disagree_are_a_warning() {
     let shown = open_bytes("a.las", file.clone()).unwrap().warnings()[0].to_string();
     assert_eq!(
         shown,
-        "a.las: the file holds several GeoTIFF key directories that disagree: the first is used, \
-         EPSG:26917; a later one gives the same with other keys or values"
+        "a.las: the file holds several GeoTIFF key directories that disagree: the first is the \
+         CRS of the file, EPSG:26917; a later one gives the same with other keys or values"
     );
     check(file, Some(26917), &[expected]);
 }

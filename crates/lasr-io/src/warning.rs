@@ -740,7 +740,7 @@ impl fmt::Display for Warning {
                 write!(
                     f,
                     "the file holds several GeoTIFF key directories that disagree: the first is \
-                     used, {used}; a later one gives "
+                     the CRS of the file, {used}; a later one gives "
                 )?;
                 if used == other {
                     write!(f, "the same with other keys or values")
