@@ -757,8 +757,7 @@ What P1-5 part 2 leaves to the packages that build on it:
     run leaves no page or tile out and never makes another tile the probe tile
     (D93).
   - `lasr info`, which goes on past a source it cannot read (D104), does not ask
-    it but `Error::ended_run`, and whether a reader panicked (`ends_catalog`,
-    CL-4): a source whose credentials or bucket S3 refuses is named and the
+    it but `Error::ended_run` (CL-4): a source whose credentials or bucket S3 refuses is named and the
     others are reported, with the exit status of D104 (D150), and so is every
     other for which `concerns_run` is true. `Error::ended_run` is true for
     `Error::Cancelled` and `Error::SchedulerPanicked` (IO-17, D130);
