@@ -1014,14 +1014,126 @@ series; `p04-rates` of such a log has lasR rows only.
 
 ## P1-11: the readers, for QR-1 and QR-2
 
-**Not measured yet.** The harness is built and was tried on small files only,
-on a machine shared with other work; no figure of those trials is kept. The
-measurement of record is made with the commands below on a quiet machine, and
-its tables replace this paragraph.
+**Not measured yet.** The harness was tried on this section's machine, which
+other work kept busy for most of the time: on a small file, and for one round of
+the tile at 1 and 4 threads, to see that every part works. No figure of those
+trials is a result, and none is given but where it explains the method. The
+measurement of record is made with the commands below on the quiet machine, and
+its tables go under Results.
 
 P0-7 and P1-0 measured the decoder: `laz` driven by a program of phase 0 that
 unpacks into columns of its own. This section measures `lasr_io::las`, the
 reader the engine will use, on the same tile, beside lasR `v0.23`.
+
+### Machine
+
+Not the machine of phase 0, whose rates are therefore not compared with those
+of this section. QR-1 and QR-2 ask for ratios, and both sides of each are
+measured here, in the same rounds.
+
+| | P0-4, P0-7, P1-0 | P1-11 |
+|---|---|---|
+| Machine | A desktop | A virtual machine of AWS, `c5n.9xlarge` (KVM) |
+| CPU | Intel Core i9-14900K: 8 performance cores with 2 threads each, 7 of them online, and 16 efficiency cores | Intel Xeon Platinum 8124M, 3.0 GHz: 18 equal cores with 2 threads each, one socket, one NUMA node; logical CPUs N and N + 18 share a core |
+| Frequency | Up to 5.7 GHz, read from `intel_pstate` | No `cpufreq` in the machine: neither the governor nor the limits can be read or set. `/proc/cpuinfo` gives what each CPU ran at a moment ago; 3.4 GHz was seen with every core busy |
+| Memory | 64 GB | 92 GB, `/dev/shm` 47 GB |
+| System | Ubuntu 24.04.5, Linux 7.0.0-44-generic | Linux 7.0.0-1021-aws; transparent huge pages on `madvise`, as before |
+
+The CPUs are chosen by `tools/bench/readers.sh` from what the system says of its
+cores: one CPU of each core first, then the second ones, performance cores alone
+where there are two kinds. `PARTS=sets` prints them. On the i9-14900K that gives
+the sets of P0-4, which was checked on a copy of what its system said.
+
+| Threads | CPUs here | Cores | CPUs on the i9-14900K |
+|---|---|---|---|
+| 1 | 0 | 1 | 0 |
+| 4 | 0-3 | 4 | 0,2,6,8 |
+| 8 | 0-7 | 8 | 0-2,6,8,10,12,14 |
+| 16 | 0-15 | 16 | 0-3,6-15, 14 CPUs |
+| 18, a thread for each core | 0-17 | 18 | 7 threads there |
+| 36, a thread for each logical CPU | 0-35 | 18 | 14 threads there |
+
+**N threads are not the same for both.** The readers run N threads on N CPUs.
+lasR above one thread starts N workers that decode (`LAZblocks.cpp`), up to the
+number of CPUs it may use, and its main thread stores the points beside them:
+N + 1 threads on the N CPUs, at every number of threads above one. In the trial
+at 4 threads the main thread used 2.58 s of CPU in a load of 8.05 s and waited
+1.54 s for one. This is how P0-4 and P1-0 measured the baselines, and "the same
+threads" of QR-1, but it is to the advantage of lasr-rs: a user who does not pin
+lasR to N CPUs gets a faster lasR than these columns show. A row of table `qr1`
+says by how much: at 4, 8 and 16 threads each round runs lasR's `read` once more
+with its N workers on N + 1 CPUs, each on a core of its own. At 18 no core is
+left for that, and at 36 no CPU.
+
+**1, 4, 8 and 16 threads decide QR-1 and QR-2** (D182), the numbers of the
+baselines; 18 and 36 are reported and not judged, as is lasR on N + 1 CPUs. On
+the i9-14900K 16 threads had 14 CPUs, and lasR ran 14 workers; here every number
+of threads has as many CPUs.
+
+**What a virtual machine adds.** The hypervisor may run something else on a
+CPU: the system counts that as steal time. All 18 cores of the processor's
+socket are in this machine, so that no neighbour should share its cores; what
+the host and the other socket do cannot be seen from within, and a change of
+frequency only by its reading. The log therefore has a line `WATCH` for each
+series and, in the paired rounds, for each process, so that what disturbed one
+side alone is not spread over the round:
+
+- `steal_pct`: the steal time of the CPU used that lost most, in per cent;
+- `foreign_cpus`: how many CPUs of the whole machine were busy with what the
+  script did not start: the busy time of all, less the CPU time of its own
+  processes and containers. Those two are counted in different ways, so that it
+  is a little off, and can fall below 0;
+- `mhz`: the frequency of the CPUs used, read each second: median, lowest,
+  highest. It is given and not judged.
+
+**Rounds that do not count.** `readers.py` leaves a round out of a ratio,
+whatever the ratio is, when one of the two processes compared had more than
+0.5 % of steal, or more than 0.25 CPUs busy with others and 0.01 more for each
+thread, or as much below 0, which says that the count is wrong, or when its line
+`WATCH` is missing. For QR-2, whose rounds share one process, that leaves out
+the whole series. It gives how many rounds count, and no verdict when fewer than
+five of the seven do: that number of threads is then measured again. The limits
+were set before the measurement. A burst shorter than a process, which takes
+from some seconds to a minute, is averaged over it, and can pass; the range of
+the rounds shows it.
+
+### lasR and its container
+
+R, CMake and lasR are not installed on this machine. lasR and `las2las` run in
+the reference image, `lasr-rs-reference:c16f7aa9`
+(`tools/reference/Dockerfile`), which holds lasR `v0.23` (`c16f7aa913fd`) and
+LAStools (`c46290ec393c`), the commits of P1-0 and P0-4. The build of the image
+is taken as it is, since it is that of P0-4 and P1-0, which is what a user who
+installs lasR from source on Ubuntu gets:
+
+| | Native build of P0-4 and P1-0 | Image |
+|---|---|---|
+| System, R, compiler, GDAL | Ubuntu 24.04.5, R 4.3.3, GCC 13.3.0, GDAL 3.8.4 | The same |
+| Command | `R CMD INSTALL` | The same, with `--no-docs --no-multiarch --no-test-load`, which change nothing of the code |
+| Flags of every source file, LASlib and LASzip among them | Those of P0-4 | The same, from `/opt/lasr/R-install.log` (142 compilations, all alike), and one more `-fdebug-prefix-map`. The debug information of the library says `-O2 -mtune=generic -march=x86-64` for all |
+| Link | `-flto=auto`, of no effect since no object is compiled with `-flto` | The same |
+| LAStools, which only writes the reference records | `-O3`, no build type | CMake's `Release`, also `-O3` |
+
+What the container costs:
+
+- it has no limit of CPU or memory (`cpu.max` and `memory.max` are `max`), and
+  `taskset` in it gives lasR the CPUs of the readers;
+- the tile is the file of the host's `/dev/shm`, mounted: the same pages of
+  memory, with no layer of the container's file system between;
+- lasR is timed inside R, so that the start of the container is not. It takes
+  half a second between two runs, and about 0.1 s of CPU of Docker's daemons;
+- a system call passes the container's filter: 0.43 against 0.40 microseconds.
+  The filter turns no mitigation on (`Speculation_Store_Bypass` in
+  `/proc/self/status` is the same inside and outside).
+
+LAStools' `laszip -dry`, one program file run on the host and in the container
+in turn on 4 million points of the tile, took 1.83 and 1.82 s of CPU, and the
+first touch of a page of memory 2.06 and 2.08 microseconds: the lowest of nine
+rounds each, on the busy machine, where the medians say nothing. So the
+container costs lasR less than what can be told apart here.
+
+Not like for like: the readers use the C library of the host (glibc 2.43), and
+lasR that of Ubuntu 24.04 (2.39).
 
 ### What is timed
 
@@ -1046,16 +1158,21 @@ of the reference, the file that LAStools' `las2las` decompressed, whose records
 the harness takes apart itself, not with the reader it measures. Of a stream
 that is timed only the count is checked; after the last round each stream runs
 once more, untimed, and is summed. A reader that reads nothing is stopped by
-these checks at the start of the script.
+these checks at the start of the script. lasR's points are checked once in the
+run, untimed (`spikes/lasr/check.R`): the script stops when `summarise()` or a
+`callback()` gives another number of points than the reference holds, and the
+log has the points of each class and the sums of the coordinates, to be compared
+with those of P0-4 (see Correctness there).
 
-`tools/bench/readers.sh` measures, with the CPU sets, the untimed run and the
-seven rounds of P0-7, and lasR through the program of P0-4
+`tools/bench/readers.sh` measures, with the CPU sets above, the untimed run and
+the seven rounds of P0-7, and lasR through the program of P0-4
 (`spikes/lasr/decode.R`):
 
 - QR-1 from paired rounds, a process of the readers and one of lasR one after
-  the other, at 1, 4, 8, 14 and 16 threads; P1-0 paired one thread only. The
+  the other, at 1, 4, 8, 16, 18 and 36 threads; P1-0 paired one thread only. The
   target is held against `load`, which reads the file as lasR does; the
-  baselines of QR-1 are of the load from memory, whose ratio stands beside;
+  baselines of QR-1 are of the load from memory, whose ratio stands beside, and
+  so does that beside lasR with a CPU more than it has workers;
 - QR-2 from the rounds of the series, as P0-7 took it, for `load` and, beside,
   from memory as its baselines. It holds for point formats 6 and above, stored
   in layers: a chunk of formats 0 to 5 is decoded whole, and a trial on a file
@@ -1063,40 +1180,113 @@ seven rounds of P0-7, and lasR through the program of P0-4
 - the rates of every series;
 - an uncompressed file by sizes of batch, for EN-40 (plan, notes of phase 1).
 
-lasR asked for 16 threads runs 14 workers, one per performance CPU online, and
-warns, while the readers run the 16 they are asked for: the column 14 compares
-equals, and the column 16 is what a user who asks both for 16 gets.
-
 Not like for like with phase 0: each batch has columns of its own, where the
 program of phase 0 filled one set of columns for the file; `zc` keeps the four
 columns named, where phase 0 also kept the return numbers and the scanner
 channel; threads are started for each run, where phase 0 had a pool.
 
-### Commands
+### Before the run
 
-The tile of P0-4 on a memory file system, which takes 1.6 GB with the
-reference written beside it, then the run and its tables:
+The machine is quiet when nothing but the run keeps a CPU busy. Stop every
+agent, build, test and check of the reference image, and let the session that
+starts the run wait for its end without asking for its state. Then look:
 
 ```sh
-REF=$LASR_RS_DATA/ref
-mkdir -p /dev/shm/lasr-rs-bench
-LOG=/dev/shm/lasr-rs-bench/p1-11-readers.log
-cp $LASR_RS_DATA/benchmark/USGS_LPC_CA_NorthCoastRanges_B23_502378.laz \
-    /dev/shm/lasr-rs-bench/input.laz
-tools/bench/readers.sh /dev/shm/lasr-rs-bench/input.laz $REF/rlib-c16f7aa9 \
-    $REF/src/LAStools-c46290e/bin64 7 \
-    > $LOG 2>&1
-python3 tools/bench/readers.py $LOG
-mkdir -p tools/bench/results && cp $LOG tools/bench/results/
-rm -r /dev/shm/lasr-rs-bench
+sg docker -c 'docker ps'     # no container
+top -b -n 2 -d 5 | tail -n +8 | grep -A 12 '%CPU'  # nothing above a few %
+vmstat 5 4                   # from the second line: "id" 99 or 100, "st" 0
+cat /proc/loadavg            # the first figure falls below 0.5
+df -h /dev/shm               # 2 GB or more under "Avail"
+free -g                      # 10 or more under "available"
 ```
 
-The log is written outside the repository, so that it does not count as a
-change in what the log says of the tree. It is committed and the tables go into
-this section. The log gives, for each series, how busy the performance cores
-were in the second before it. `PARTS=decoder`, after a run that left the
-reference in place, pairs the readers with the decoder of phase 0, which tells
-what the reader costs above it.
+### Commands
+
+In the repository, on a commit without changes, all in one shell. The tile of
+P0-4 goes to a memory file system, where it takes 1.6 GB with the reference
+written beside it:
+
+```sh
+. ~/.cargo/env
+export LASR_RS_DATA=/home/ubuntu/lasr-rs/data
+export LASR_IMAGE=lasr-rs-reference:c16f7aa9
+cargo build --release -p lasr-io --example readers
+D=/dev/shm/lasr-rs-bench
+F=$D/input.laz
+mkdir -p $D
+cp $LASR_RS_DATA/benchmark/USGS_LPC_CA_NorthCoastRanges_B23_502378.laz $F
+```
+
+**1. One round at 18 and 36 threads**, about 4 minutes. The accounting of
+`foreign_cpus` was tried at up to 4 threads only, and this shows whether it
+holds where the script itself keeps every CPU busy:
+
+```sh
+PARTS="setup selftest paired" THREADS="18 36" sg docker -c \
+    "tools/bench/readers.sh $F /opt/lasr/rlib /usr/local/bin 1 \
+    > $D/first.log 2>&1"
+tail -n 1 $D/first.log
+python3 tools/bench/readers.py $D/first.log quiet
+```
+
+The last line must be `== done`, and the table must have no process disturbed:
+`foreign_cpus` between -0.43 and 0.43 at 18 threads and between -0.61 and 0.61
+at 36, on a machine that was seen to be quiet. When it is outside, the run of
+record does not start: either something is still running, or the count is wrong
+at many threads and its limits are to be looked at first. The ratios of this
+round are not looked at.
+
+**2. The run of record**, about 100 minutes, reckoned from the trial, 49 of them
+at one thread and 16 at 4: keep the machine free for two hours.
+
+```sh
+sg docker -c "nohup tools/bench/readers.sh $F /opt/lasr/rlib /usr/local/bin 7 \
+    > $D/p1-11-readers.log 2>&1" &
+```
+
+`== done` ends the log. Then the tables, `quiet` first:
+
+```sh
+python3 tools/bench/readers.py $D/p1-11-readers.log quiet
+python3 tools/bench/readers.py $D/p1-11-readers.log
+```
+
+**3. Only where too few rounds count**, that number of threads again, 16 in
+this example, with a log of its own. The variables stand before `sg`:
+
+```sh
+PARTS="setup selftest checks series paired" THREADS="16" sg docker -c \
+    "nohup tools/bench/readers.sh $F /opt/lasr/rlib /usr/local/bin 7 \
+    > $D/p1-11-readers-16.log 2>&1" &
+```
+
+**4. At the very end**, when no number of threads is left to measure again, all
+the logs of 2 and 3 go into the repository, and the files away:
+
+```sh
+mkdir -p tools/bench/results && cp $D/p1-11-readers*.log tools/bench/results/
+rm -r $D
+```
+
+The logs are written outside the repository, so that they do not count as a
+change in what they say of the tree. `PARTS=decoder`, while the reference is
+still in place, pairs the readers with the decoder of phase 0, which tells what
+the reader costs above it.
+
+With lasR and LAStools built on the machine, as on that of phase 0,
+`LASR_IMAGE` is left out and the two directories are those of P1-0:
+`$REF/rlib-c16f7aa9` and `$REF/src/LAStools-c46290e/bin64`.
+
+### Results
+
+| | |
+|---|---|
+| Date, commit, log | not measured yet |
+| Rounds that do not count, and why (table `quiet`) | not measured yet |
+| QR-1 (table `qr1`) | not measured yet |
+| QR-2 (table `qr2`) | not measured yet |
+| Rates (table `rates`) | not measured yet |
+| Sizes of batch, for EN-40 (table `batches`) | not measured yet |
 
 ## P0-6: the remote stack
 
@@ -2745,17 +2935,25 @@ What to have:
   there first when no region is given, and a bucket that is there has no other
   to report;
 - a file in it of some tens of MB, so that several requests are made at once,
-  and the same file on this machine;
+  and its SHA-256, taken where the file came from: `sha256sum FILE` on Linux,
+  `shasum -a 256 FILE` on macOS, `Get-FileHash FILE` in PowerShell. The console
+  of AWS uploads it from any computer; the AWS command line is not needed, and
+  is not on the machine that the commands were tried on;
 - a user of IAM whose policy allows `s3:GetObject` on that file and nothing
   else, with an access key of its own (`AKIA...`), deleted afterwards.
 
 The commands run in a shell that has nothing of yours: no `AWS_*` variable, a
 session token or an endpoint among them, and an empty home, so that
 `~/.aws/config` gives no region and no endpoint either. The keys are typed into
-it, and are neither in a command nor in the history. In a terminal of your own,
-in the repository:
+it, and are neither in a command nor in the history. The terminal is one of your
+own, on a remote machine an SSH session of your own, and not a shell of an
+agent or a command given through one: whatever is typed there is kept in its
+transcript. While that shell is open, any program of the same user of the
+machine can read its environment, agents among them: hence keys that reach one
+file, deleted at once afterwards. In the repository:
 
 ```sh
+. ~/.cargo/env
 cargo build --release -p lasr-io --example read_source
 env -i HOME="$(mktemp -d)" PATH="$PATH" TERM="$TERM" bash --noprofile --norc
 ```
@@ -2787,16 +2985,31 @@ AWS_REGION=$other $run $file           # 3: another region given
 unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
 export AWS_EC2_METADATA_DISABLED=true  # on a machine of AWS, its role
 AWS_REGION=$its $run $file             # 4: no keys
-sha256sum the-local-file
 exit
 ```
+
+Then delete the access key in the console of IAM.
 
 Behind a proxy, `HTTPS_PROXY` is set in that shell too. The program prints the
 location, the number of bytes, their SHA-256, the region that the bucket
 reported and the counters, and no key. What to expect: 1 and 3 say
 `region    eu-west-3, reported by the bucket` and make one request more than 2,
 which says that none was reported; 3 also warns that the region given is not
-the bucket's; 4 fails with "the request was not signed".
+the bucket's; 4 fails with "the request was not signed". The line `sha256` of 1,
+2 and 3 is that of the file.
+
+What may be passed on, for the table below: what the program printed, with the
+name of the bucket and the file taken out if they are private. What must not be
+pasted anywhere, a chat with an agent, an issue or a file of the repository
+among them: the secret key, the key ID, and the output of `env`, `export` or
+`set` in that shell.
+
+The steps were tried on 2026-12-23 on the machine of P1-11, itself one of AWS,
+in a terminal, with keys made up and `AWS_ENDPOINT_URL` set to a small server on
+the same machine that reports a region and refuses what is not signed: 1, 2 and
+4 gave what is said here, and the secret never showed. At an endpoint that is
+given, 3 is an error by D98; against S3 itself, without a signature, a public
+bucket read with another region gave the warning and the region it reported.
 
 | | 1: left out | 2: the bucket's | 3: another |
 |---|---|---|---|

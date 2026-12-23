@@ -58,8 +58,10 @@ are not used.
 
 ### 1.3 Decisions taken
 
-"User" marks a decision the project owner made on 2026-12-11. "Proposed" marks
-a default that a later step must confirm with evidence; the step is named.
+"User" marks a decision the project owner made on 2026-12-11. "Main session, on
+the owner's delegation" marks one that the owner left to the session that
+coordinates the work. "Proposed" marks a default that a later step must confirm
+with evidence; the step is named.
 
 | ID | Topic | Choice | Source |
 |---|---|---|---|
@@ -217,6 +219,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D175 | The memory that hostile headers take as the program runs | The real figures are accepted: nothing changes in the program, and the specification gives what was measured and how (IO-33). The owner was told up to about 1.2 GB for 64 hostile files opened at once, up to 1.9 GB for `lasr info`, and up to 2.4 GB before D166, where about 590 MB had been told and about 1 GB accepted (D134), and that normal files do not come near this; told since that `lasr info` was measured at up to 2.0 GB, they kept the decision | User, 2026-12-23 |
 | D176 | An empty answer in place of an EPT tile or index page | It is retried first, like a server error (503), and ends the run only when it stays empty (IO-9, IO-17). The owner was told that a server may answer with success and send nothing, for example when a gateway is briefly in trouble, that this ended the run at the first empty answer, and that a file that really is empty costs a few extra requests. Built in P1-8c. Answers OQ-137 with option (b) | User, 2026-12-23 |
 | D179 | Files merged into one, of which a later one holds what does not fit the fields of the first | Stop with an error. The merge ends before writing and names the file and the field: nothing is lost silently, but the user has to change the order of the files or leave one out (DM-9). D184 says which typed fields stored with another data type do fit. The owner was told that the first file decides which fields the merged file has, that points can also carry extra bytes that have no name, and that not everything fits when a later file has more of these per point than the first, or stores a field of the same name with another data type; and that this is not built yet | User, 2026-12-23 |
+| D182 | The numbers of threads that decide QR-1 and QR-2 on a machine with more than 16 logical CPUs | 1, 4, 8 and 16, those of the baselines. Others, such as one for each core and one for each logical CPU (18 and 36 on the machine of P1-11), are measured and reported beside them and not judged, and so is lasR with one CPU more than it has workers. `tools/bench/readers.py` gives its verdict so | Main session, 2026-12-23, on the owner's delegation of that day |
 | D184 | Typed extra attributes that a later one of several merged files stores with another type, scale or offset | Converted only where the headers show that no value can change, as `u8` into `u16` with the same scale and offset; otherwise the merge stops before writing and names the file and the field. DM-9 has the exact test. Built-in fields, such as the scan angle, are converted as before. This applies D179: there the owner chose to stop where not everything fits, and a conversion without loss is a case in which everything does. Before, DM-9 converted every typed field with rounding, `f32` 12.7 into `u16` as 13 without a word, and a value that did not fit could end the run after writing had begun | Main session, 2026-12-23, on the owner's delegation of that day |
 
 ## 2. Terms
@@ -3926,8 +3929,8 @@ were reviewed and kept: none of those that phase 0 measured (QR-1, QR-2,
 QR-4, QR-5) is out of reach; QR-3, QR-6 and QR-7 were not measured, and
 QR-1 still holds for the decoder at v0.23. Those that the decoder alone meets
 with a margin must still hold for the whole engine. All comparisons are with
-lasR on the same machine, same data, same threads. The data are pinned in
-the plan.
+lasR on the same machine, same data, same threads. QR-1 and QR-2 are decided at
+1, 4, 8 and 16 threads (D182). The data are pinned in the plan.
 
 Phase 0 measured lasR at `d106d8a4`, the reference of phase 0. lasR v0.23
 changed its read loops: the progress is updated, and an interrupt checked,
