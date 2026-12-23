@@ -203,3 +203,80 @@ fn a_whole_object_of_unknown_length_serves_no_range() {
     }
     assert_eq!(rig.server.seen().len(), 2, "what the range brought is kept");
 }
+
+/// A read that joined a request, whose source learned the length by another
+/// read while it waited: an answer of another length is an error for it, as one
+/// to a request of its own is, and right for the source that knew none (IO-1).
+#[test]
+fn a_length_learned_while_waiting_is_checked() {
+    let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
+    rig.server.put("/a", pattern(500, 0));
+    rig.server.faults("/a", [Fault::Hold(2)]);
+    rig.server.put("/go", "go");
+    rig.server.faults("/go", [Fault::Hold(2)]);
+    let [first, other] = [(); 2].map(|()| new_source(&rig, "/a", false));
+    let read = |source: &Arc<dyn ByteSource>| {
+        let source = Arc::clone(source);
+        Batch::new([BatchRead::range(source, 100..110, ReadKind::Metadata)])
+    };
+    let asked = read(&first);
+    wait_for("the request", || rig.server.seen().len() == 1);
+    let joined = read(&other);
+    assert_eq!(rig.scheduler.metadata_waiting(), 2);
+    assert_eq!(other.read_metadata(0..10).unwrap(), pattern(10, 0));
+    assert_eq!(other.length(), Some(500));
+
+    rig.server.put("/a", pattern(600, 1));
+    let_go(&rig);
+    let [asked, joined] = [asked, joined]
+        .map(|batch| within(&background(move || batch.map(|(_, r)| r).next())).unwrap());
+    assert_eq!(asked.unwrap(), pattern(600, 1)[100..110]);
+    assert_eq!(first.length(), Some(600));
+    let error = joined.unwrap_err().to_string();
+    let changed = "it was 500 bytes long and is now 600";
+    assert!(error.contains(changed), "{error}");
+}
+
+/// A whole object whose answer did not say its length, here one cut short,
+/// stays beside a range that says it, and gives way to a whole one that does.
+#[test]
+fn a_whole_object_of_unknown_length_gives_way() {
+    let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
+    rig.server.put("/a", pattern(500, 0));
+    rig.server.faults("/a", [Fault::Unframed(Some(100))]);
+    let whole = |source: &Arc<dyn ByteSource>| source.read_all_metadata(1000).unwrap();
+    let new = || new_source(&rig, "/a", false);
+    assert_eq!(whole(&new()), pattern(500, 0)[..100]);
+    let knows = new();
+    assert_eq!(knows.read_metadata(0..10).unwrap(), pattern(10, 0));
+    assert_eq!(knows.length(), Some(500));
+    // Nothing tells a source that knows no length.
+    assert_eq!(whole(&new()).len(), 100);
+    assert_eq!(rig.server.seen().len(), 2);
+
+    for source in [&knows, &knows, &new()] {
+        assert_eq!(whole(source), pattern(500, 0));
+        assert_eq!(rig.server.seen().len(), 3);
+    }
+}
+
+/// What is kept of an object of another length is passed over before it is
+/// found longer than the read takes: the source's own request answers.
+#[test]
+fn another_length_is_seen_before_one_too_long() {
+    let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
+    rig.server.put("/a", pattern(500, 0));
+    let old = new_source(&rig, "/a", false);
+    assert_eq!(old.read_metadata(0..10).unwrap(), pattern(10, 0));
+    rig.server.put("/a", pattern(600, 1));
+    let new = new_source(&rig, "/a", false);
+    assert_eq!(new.read_all_metadata(1000).unwrap(), pattern(600, 1));
+    // Kept now, and too long for this read of a source that knows no length.
+    let short = new_source(&rig, "/a", false).read_all_metadata(550);
+    assert!(short.is_err());
+    assert_eq!(rig.server.seen().len(), 2);
+    // The old object is there again.
+    rig.server.put("/a", pattern(500, 0));
+    assert_eq!(old.read_all_metadata(550).unwrap(), pattern(500, 0));
+    assert_eq!(rig.server.seen().len(), 3);
+}

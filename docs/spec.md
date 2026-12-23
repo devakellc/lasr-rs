@@ -1110,7 +1110,8 @@ of tiles, 487 of the 1,592 tiles having more than one request
   another number. An object of S3 and the same object given as a URL are two:
   the first is asked with signed requests, the second without, and neither is
   given what the other received. A whole object is kept once, and nothing beside
-  it, unless its answer did not say its length: then it serves no range. A read
+  it, unless its answer did not say its length: then it serves no range, and
+  gives way to a whole answer that says it, since it may be cut short. A read
   of N bytes holds 2 N at its peak, what is kept and the copy of the reader, one
   more for each other reader that waits, and leaves N (measured: 128 and 64 MiB
   for 64). What is kept is at most 256 MiB, a setting (D135): beyond it, what
@@ -5795,3 +5796,7 @@ P1-5h: what a source learns without a request of its own (2026-12-23):
   LAS file that was cut short for a whole one when another reader had asked for
   its header, or a catalog that failed had left it in flight. The rule was not
   written.
+- A whole object kept from an answer that did not say its length gives way to
+  one that says it: cut short, it was given to every later source. What is kept
+  of an object of another length is passed over also when it is longer than the
+  read takes, where the read failed.

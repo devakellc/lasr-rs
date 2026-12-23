@@ -490,13 +490,8 @@ impl Cache {
         let mut holding = entries.iter().filter(|cached| cached.holds(asked));
         holding.find_map(|cached| {
             let bytes = slice(&cached.bytes, cached.start, asked);
-            let given = bytes.len() as u64;
-            let bytes = match object.check_whole(bytes, asked) {
-                Ok(bytes) => bytes,
-                Err(error) => return Some(Err(error)),
-            };
-            let learned = object.learn(cached.told, given, asked.range());
-            learned.is_ok().then_some(Ok(bytes))
+            let learned = object.learn(cached.told, bytes.len() as u64, asked.range());
+            learned.is_ok().then(|| object.check_whole(bytes, asked))
         })
     }
 
@@ -545,7 +540,8 @@ impl Cache {
     /// copy each, whose objects learn what the answer said, and kept, not
     /// copied again. A whole object takes the place of what was kept of it, and
     /// nothing is kept beside one that serves its ranges, nor beside bytes that
-    /// say another length.
+    /// say another length. One whose answer did not say its length may have been
+    /// cut short: it gives way to one that says it.
     fn resolve(&mut self, key: CacheKey, mut bytes: Vec<u8>, told: Told) {
         let range = key.asked.range();
         for Waiter { delivery, object } in self.pending.remove(&key).unwrap_or_default() {
@@ -554,7 +550,10 @@ impl Cache {
         }
         let entries = self.ready.entry(key.name).or_default();
         if told.length.is_some() {
-            entries.retain(|c| c.told.length.is_none_or(|l| Some(l) == told.length));
+            entries.retain(|c| match c.told.length {
+                None => !(c.whole && range.is_none()),
+                length => length == told.length,
+            });
         }
         if entries.iter().any(|cached| cached.holds(&key.asked)) {
             return;
