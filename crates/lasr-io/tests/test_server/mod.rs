@@ -392,6 +392,11 @@ impl TestServer {
     /// [`TestServer::grant`] allows, as on a link whose rate the test sets:
     /// the headers go at once, then the body waits. Faults that write their
     /// own body are not limited.
+    ///
+    /// A body that waits does not look at its connection, so the server does
+    /// not close it when the client does. On Windows a client that is shut
+    /// down stays blocked on such a body until its read timeout: a test that
+    /// waits for the client's threads to end takes [`Fault::Stall`].
     pub fn limit_rate(&self) {
         self.shared.lock().rate_limited = true;
     }

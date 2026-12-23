@@ -210,6 +210,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D163 | A remote tile that is no LAS or LAZ file at all | The run ends, also with `--allow-missing`: such a tile is, for example, a sign-in page that a server sends with 200 once a session has expired. A tile that begins as LAS (`LASF`) and is damaged is still left out (IO-17). The owner was told that until then it counts as damaged and is left out. To be built in P1-8c. Answers OQ-117 | User, 2026-12-23 |
 | D165 | A remote EPT hierarchy page that is no index page at all | The run ends, also with `--allow-missing`, by the same rule as for tiles (D163): an answer that does not even start like an index page (JSON) ends the run, and a damaged index page is still left out (IO-17, IO-39). The owner was told that a sign-in page may come in place of an index page too, and that every tile listed below that page was then left out. To be built in P1-8c. Answers OQ-118 with option (b) | User, 2026-12-23 |
 | D166 | Many extra-bytes descriptors in variable-length records | At most 1 MiB of descriptors is read of a file, the first 5,461, as of extended records (D134), with a warning beyond that; the bytes that the others describe are carried unread, and a copy keeps them and every descriptor (DM-3, IO-23, IO-33). The owner was told that a header that lists about 21,000 took 32 MB and 64 of them up to 1.4 GB, where about 1 GB had been accepted, and that with the limit one takes 15 MB and 64 about 590 MB. Measured since, as built: 17 MB for the worst header found, and as the program runs more than was told for 64 (D175, IO-33). Answers OQ-125 | User, 2026-12-23 |
+| D169 | A request of metadata in flight that nobody waits for any more | It ends by itself, as built (IO-11): healthy servers keep their connections. Whether its connection should be closed after some seconds is looked at again if real servers show that the wait matters. The owner was told that a server which never answers can hold a connection slot for 30 to 80 s. Answers OQ-120 with option (a) | User, 2026-12-23 |
 | D174 | Files with extra-bytes descriptors that were not read (D166), merged into one | Keep the values, drop the names: the values of the unread fields stay in the merged file, but without names, and a warning says so (DM-9, IO-23). No value ever gets a wrong name. The owner was told that lasr-rs cannot tell whether the unread fields of such files match, and that as first built values of one file could end up under the field names of another | User, 2026-12-23 |
 | D175 | The memory that hostile headers take as the program runs | The real figures are accepted: nothing changes in the program, and the specification gives what was measured and how (IO-33). The owner was told up to about 1.2 GB for 64 hostile files opened at once, up to 1.9 GB for `lasr info`, and up to 2.4 GB before D166, where about 590 MB had been told and about 1 GB accepted (D134), and that normal files do not come near this | User, 2026-12-23 |
 
@@ -974,9 +975,9 @@ of tiles, 487 of the 1,592 tiles having more than one request
   request is a **proof** that the last raise did no harm when it started at the
   last raise that let requests start, or later (one that finds as many in
   flight as the new limit, after a fall, lets none start and asks for no new
-  proof), its headers came within half their timeout of IO-8, 15 s, its body
-  received 1.1 shares or more, and it ended with its bytes or has flowed for 1
-  s; a body that ended before its rate is known received enough.
+  proof, D148), its headers came within half their timeout of IO-8, 15 s, its
+  body received 1.1 shares or more, and it ended with its bytes or has flowed
+  for 1 s; a body that ended before its rate is known received enough.
 
   The limit moves in four ways, and in no other. The first three happen at the
   end of an interval in which requests waited:
@@ -1025,6 +1026,10 @@ of tiles, 487 of the 1,592 tiles having more than one request
   half of the timeout, the three intervals, and that a halving is by half, once
   in an interval.
 
+  A request that is withdrawn because nobody waits for it any more (IO-11) did
+  not end: it counts neither as an answer nor as a failure. One in flight by
+  then counts as any other when it ends.
+
   Each time something changes (a request queued or ended, an interval or a
   back-off over), every request that the limit lets start is started at once,
   in the order of need, which is the order in which the requests were queued.
@@ -1036,7 +1041,12 @@ of tiles, 487 of the 1,592 tiles having more than one request
   take more than 15 s gives no proof, and the limit stays where it is; one that
   gives each request less than a share, however many there are, is taken for a
   link that is full; and where small reads share a slow link with large ones
-  some bodies are cut and fetched again.
+  some bodies are cut and fetched again. A fourth case was found later, and
+  comes with D148: beside a server that refuses above a few requests at once,
+  large pieces draw more refusals, since the limit climbs back to the number
+  still in flight before a request sent after the refusals was answered (60
+  pieces of 8 MiB from a server that answers 503 above 8 requests: 110 s and 15
+  refusals, against 89.5 s and 10 before D148; measured, OQ-100).
 
   Phase 0 measured one host and one dataset: the rate was proportional to the
   number of connections up to 32 and grew 1.69 times from 32 to 64, without a
@@ -1091,11 +1101,13 @@ of tiles, 487 of the 1,592 tiles having more than one request
   (IO-1). The final error names the URL (IO-4), the byte range asked of the
   server, the attempts made and the last cause. A request that waits out its
   back-off holds no place under the limit of IO-6; once its wait is over it goes
-  before the requests queued after it. A credential endpoint that fails (IO-19)
-  is not retried here: it had attempts of its own, and its error is kept for 30
-  s, longer than the five waits together, so that a retry would meet it again.
-  Each read that needs the credentials ends with that error, and no request is
-  sent. The retry count, the first wait and the longest are settings; with the
+  before the requests queued after it. A request that no reader waits for any
+  more is not retried, and the wait of one of metadata for its retry ends when
+  its last reader goes (IO-11). A credential endpoint that fails (IO-19) is not
+  retried here: it had attempts of its own, and its error is kept for 30 s,
+  longer than the five waits together, so that a retry would meet it again. Each
+  read that needs the credentials ends with that error, and no request is sent.
+  The retry count, the first wait and the longest are settings; with the
   defaults no wait passes 4.8 s (retry 4, `u` = 1.5), and the bound of 20 s
   concerns other settings.
 - **IO-10.** Ranges of the same object are merged into one request when the
@@ -1117,18 +1129,51 @@ of tiles, 487 of the 1,592 tiles having more than one request
   another number. An object of S3 and the same object given as a URL are two:
   the first is asked with signed requests, the second without, and neither is
   given what the other received. A whole object is kept once, and nothing beside
-  it. A read of N bytes holds 2 N at its peak, what is kept and the copy of the
-  reader, one more for each other reader that waits, and leaves N (measured: 128
-  and 64 MiB for 64). What is kept is at most 256 MiB, a setting (D135): beyond
-  it, what was used longest ago is dropped, and fetched again if it is asked for
-  again, so that no run fails for it. An object of more than a quarter of the
-  limit is used and not kept. A reader gives its raw bytes back once it has
-  parsed them, and asks for nothing twice that it gave back: the catalog does
-  already, read by read, since the first 64 KiB of 10,000 files would hold 655
-  MB (D74). P2a-4 builds the rest and counts it in what EN-23 reserves; until
-  then what is kept has no limit, and is as many pages as a server lists. The
-  limit is one of what is kept, not of what arrives (IO-14). Point data is never
-  kept but by the cache of read units (IO-12).
+  it, unless its answer did not say its length: then it serves no range, and
+  gives way to a whole answer that says it, since it may be cut short. A read
+  of N bytes holds 2 N at its peak, what is kept and the copy of the reader, one
+  more for each other reader that waits, and leaves N (measured: 128 and 64 MiB
+  for 64). What is kept is at most 256 MiB, a setting (D135): beyond it, what
+  was used longest ago is dropped, and fetched again if it is asked for again,
+  so that no run fails for it. An object of more than a quarter of the limit is
+  used and not kept. A reader gives its raw bytes back once it has parsed them,
+  and asks for nothing twice that it gave back: the catalog does already, read
+  by read, since the first 64 KiB of 10,000 files would hold 655 MB (D74). P2a-4
+  builds the rest and counts it in what EN-23 reserves; until then what is kept
+  has no limit, and is as many pages as a server lists. The limit is one of what
+  is kept, not of what arrives (IO-14).
+
+  A source that joins the request of another, or is served from what is kept,
+  learns what the answer said of the object, as from an answer of its own: the
+  length, against which a file is checked (IO-1), and whether it was redirected.
+  A source that knows the length does not join the request of one that does not,
+  or that knows another; and what is kept of an object of another length does
+  not serve it, but is replaced by what its own request brings.
+
+  Metadata that nobody waits for any more is not fetched. A reader goes when it
+  drops its batch, and when another thread gives its read up, as the catalog
+  does (IO-45); the read then ends at once, for its own thread alone. When the
+  last reader of a request has gone, in the same step:
+  - a request that is queued, or waits for a retry, or was started and not yet
+    taken by a thread, is withdrawn: it is never sent, its wait ends (IO-13)
+    and its place, if it had one, is free. A request that serves several
+    ranges (IO-10) stays, whole, as long as one of them is waited for;
+  - one in flight goes on to its end, and holds its place under the limit until
+    then, within the bounds of IO-8 for one attempt: it is not retried, and what
+    it brings is dropped and not kept, since no reader is left to give it back.
+    To close its connection would free the place at once and cost the next
+    request a new one; a header is 64 KiB, so that only a server that hangs or
+    a very slow link makes the difference (D169).
+
+  A reader that comes while such a request is in flight joins it as any other:
+  the request is then retried, and kept, again, and the reader gets its bytes,
+  or the error that the server gives after the retries. One that comes after a
+  withdrawal has a request of its own. No reader gets an error because others
+  went. Dropping is no failure, and the limit does not follow from it (IO-6).
+  Point data whose batch was dropped is not sent either: its requests are
+  dropped as their turn comes.
+
+  Point data is never kept but by the cache of read units (IO-12).
 - **IO-12.** A read unit that several chunks need is fetched once: its bytes
   are kept until the last chunk that needs it, as the plan knows, has decoded
   it. The bytes so kept are limited (default 256 MiB); beyond the limit the
@@ -1418,8 +1463,13 @@ that says the run was cancelled, and the HTTP client closes every
 connection it holds: a request blocked on its connection, for bytes or to
 send them, in a TLS handshake or a proxy's tunnel, ends at once; one that
 resolves a name or opens a TCP connection ends within those timeouts of
-IO-8, 20 s with the defaults, and its result is dropped. Local files are
-not concerned (IO-5). A panic in an attempt, a defect, ends that request
+IO-8, 20 s with the defaults, and its result is dropped. On Windows, closing
+a connection does not wake a thread that waits for bytes on it: such a request
+ends when the server closes its side, as one does that reads the connection,
+and at the latest at the idle timeout of IO-8, 30 s with the default (OQ-121).
+The reads that wait for it have their error at once all the same, and the
+program does not wait for the thread when it ends. Local files are not
+concerned (IO-5). A panic in an attempt, a defect, ends that request
 with a final error that says so (EN-43): its place under the limit is
 given back, every read waiting for it gets the error, metadata included,
 and the scheduler goes on. A panic in the scheduler's own bookkeeping, which
@@ -2444,17 +2494,19 @@ proxy; and URLs with their query string at the trace level of its logs
     number of threads nor on the order of the answers. The error is that of
     the first file at fault in catalog order, given as soon as every file
     before it was read, since one of them could fail too: no file after it is
-    started once it is known, and none is waited for. Reads of later files on
-    their way end by themselves, within the bounds of IO-8 and IO-9, or at
-    once when the run is cancelled, as its first error does (EN-43); what
-    they bring is dropped. Cancelling the run ends the reading at once, and so
-    does a panic of the scheduler: the error is then that of the run (EN-43,
-    D130), not one of a file that cannot be read.
-    Until the scheduler can drop them, the reads that nobody waits for any
-    more keep their places when the run goes on after the error, the queued
-    ones too: of 200 files of which all but the first stalled, with timeouts
-    of 2 s, the error came after 0.1 s and the next file read through the same
-    sources after 115 s, 242 s with one retry.
+    started once it is known, and none is waited for. The reads of later files
+    are given up at that moment, also while a file before is still read:
+    requests that are queued are never sent, and those in flight end by
+    themselves without a retry, or at once when the run is cancelled, as its
+    first error does (EN-43); what they bring is dropped (IO-11). Cancelling the
+    run ends the reading at once, and so does a panic of the scheduler: the
+    error is then that of the run (EN-43, D130), not one of a file that cannot
+    be read.
+    So what reads through the same sources after the error waits for the
+    requests in flight at most: of 200 files of which all but the first never
+    answered, with timeouts of 2 s, the next file read through the same sources
+    came within 2.1 s, where it took 103 s while the queued requests kept their
+    places (`docs/benchmarks.md`).
   - What is held is the bytes of the headers being read, at most the ceiling
     of them, and what the catalog keeps of each (IO-47): 25 MB more resident
     for 4,000 files that sent 262 MB.
@@ -4268,6 +4320,8 @@ they stay cheap:
 | OQ-116 | A local file that cannot be read for a reason that may pass (no file descriptor left, a disk error, a network drive that went away) with `--allow-missing`. IO-17 took every local error for one of the file; the review of P1-6d used up the descriptors, and a local EPT dataset gave 31 points and listed 6 tiles as missing. Options: (a) the unit is missing, as built; (b) the run ends, as for remote data (D149), unless the file does not exist, may not be opened or is no regular file. Answered on 2026-12-23 (D162): (b) | Answered |
 | OQ-117 | A remote tile that arrives whole and is no LAS or LAZ file at all, such as a sign-in page sent with 200 once a session has expired, with `--allow-missing`. IO-17 takes it for a damaged tile. Options: (a) the tile is missing, as built; (b) the run ends, and only a tile that begins as LAS and is damaged is left out. Answered on 2026-12-23 (D163): (b) | Answered |
 | OQ-118 | A remote EPT hierarchy page that is no JSON at all, with `--allow-missing`: the sign-in page of OQ-117 may come in place of a page as well as of a tile, and the page then leaves out every node below it. D163 speaks of tiles. Options: (a) the page is missing, as built (IO-39, D91); (b) the run ends when the page does not begin as a JSON object, and only one that does and makes no sense is left out. Answered on 2026-12-23 (D165): (b) | Answered |
+| OQ-120 | A request of metadata in flight that nobody waits for any more (IO-11), such as the headers of later files after the error of a catalog (IO-45), when the run goes on. Options: (a) it ends by itself, as built: it is not retried, but it holds its place under the limit until its answer is complete or its timeouts end it, 30 s with a server that never answers and 80 s at most before the body with the defaults; a read that comes meanwhile can wait as long when every place is taken, unless the limit rises; (b) its connection is closed: the place is free at once, but the next request opens a new connection, TCP and TLS, also where the answer was about to arrive, the server sees as many aborted requests as were in flight, and the client needs a way to end one request, where today it can only end all (EN-43); (c) its connection is closed when it has not ended after some seconds: that frees the places which a server that hangs holds and costs a healthy one nothing, with one more number to choose. Recommendation: (a), until `lasr info` or P2b-4 shows on a real host that the wait matters, and then (c). Answered on 2026-12-23 (D169): (a); P2b-4 looks at it again on real hosts | Answered |
+| OQ-121 | A cancel on Windows (5.2, EN-43): the shutdown of a socket wakes a thread blocked in a read on it on Linux and macOS, not on Windows, where the read ends when the server closes its side or at the idle timeout (IO-8). A server that hangs or went away therefore keeps a thread and a connection for up to 30 s after a run was cancelled; no reader waits for it, and the end of the program ends it. It matters to a program that goes on after a run, as one that embeds lasr-rs. Found by a test on Windows in the pull request of P1-5g, which held a body; the client has behaved so since P1-5. Options: (a) leave it, bounded by the idle timeout, as built and written in 5.2; (b) wait for bytes a second at a time and look between two waits whether the run was cancelled: no `unsafe`, but Microsoft's documentation calls the state of a socket indeterminate after a receive that timed out, so bytes could be lost; (c) cancel the read with `CancelIoEx`: right and at once, but it needs `unsafe` in `lasr-io`, which QR-15 forbids, and a transport of its own under `ureq`. Recommendation: (a), until something embeds lasr-rs on Windows, and then (c) | Before a program embeds lasr-rs on Windows |
 | OQ-125 | Extra-bytes descriptors in variable-length records. D134 limits those in extended records to 1 MiB, 5,461 of them, and those in variable-length records only by the 4 MiB of the header, which hold 21,483. Each becomes an attribute with its name, its description and, when it is carried as opaque bytes, a copy of its descriptor. A header made so takes 32 MB, 64 read at once 1.2 to 1.4 GB measured and 2.1 GB at the same moment, where the owner was told near 1 GB; and the catalog keeps 13 MB of each such file for the run, 13 GB for 1,000 of them (computed). Real files have a handful. Options: (a) as built, with the figures corrected; (b) the limit of extended records for these too: descriptors beyond 1 MiB are not read, with a warning, and the bytes they describe are carried unread, so that such a header takes 15 MB and 64 of them 600 MB, 1 GB at the same moment, and about 4 MB is kept of each file (measured on a file with that many descriptors and 58,000 other records); (c) a file with more is refused. Recommendation: (b) | Answered: (b) (D166) |
 
 ## 15. References
@@ -5825,3 +5879,31 @@ The last pass of the review of D136 to D144 (2026-12-23) corrected the text:
   catalogs, and in 1,415 such a cell was written by no other chunk. DM-32 ranks
   the cells instead of leaving them out.
 - The chunks of `summarise_strays_chunks` hold 16 and 18 points, in this order.
+
+P1-5g lets the scheduler drop metadata that nobody waits for (2026-12-23):
+
+- IO-11 says when a request is withdrawn, what happens to one in flight, and
+  what a reader gets that comes meanwhile; IO-6 and IO-9 say that dropping is no
+  failure and that such a request is not retried. One in flight ends by itself
+  (D169, the answer of the owner to OQ-120).
+- IO-45: the catalog gives up the reads of the files after the one at fault as
+  soon as it knows it, where the queued ones kept their places before.
+  `docs/benchmarks.md` has the requests and the time that this saves.
+- From the review of the rule of the limit: IO-6 names D148 and the case in
+  which it costs time.
+- 5.2 says when a cancel ends a request on Windows, where a blocked read is not
+  woken by the shutdown of its socket: the text promised "at once" everywhere,
+  and the tests did not show it, since their server closes when the client
+  does. OQ-121 asks whether to change it.
+
+P1-5h: what a source learns without a request of its own (2026-12-23):
+
+- IO-11 says that a source which joins a request, or is served from what is
+  kept, learns the length of the object. It did not, so that a catalog took a
+  LAS file that was cut short for a whole one when another reader had asked for
+  its header, or a catalog that failed had left it in flight. The rule was not
+  written.
+- A whole object kept from an answer that did not say its length gives way to
+  one that says it: cut short, it was given to every later source. What is kept
+  of an object of another length is passed over also when it is longer than the
+  read takes, where the read failed.

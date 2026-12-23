@@ -936,4 +936,76 @@ mod tests {
             assert!(ledger.skipped().is_empty());
         }
     }
+
+    /// Pages that are still queued when one shows that the hierarchy is too
+    /// large (D159) are not fetched (IO-11). Later queries are refused for the
+    /// same reason, not as cancelled, and ask for nothing. At a limit of one
+    /// request at a time; the last read would come after those pages.
+    #[cfg(feature = "remote")]
+    #[test]
+    fn pages_queued_behind_a_refusal_are_not_fetched() {
+        use crate::http::test_server::TestServer;
+        use crate::{Environment, HttpSettings};
+
+        let server = TestServer::start();
+        server.serve_dir(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/data/synthetic/pdrf6/ept"
+        ));
+        let mut root = String::from("{\"0-0-0-0\": 31");
+        for i in 0..8 {
+            let key = format!("1-{}-{}-{}", i >> 2, (i >> 1) & 1, i & 1);
+            root += &format!(", \"{key}\": -1");
+            server.put(
+                &format!("/ept-hierarchy/{key}.json"),
+                format!("{{\"{key}\": 5}}"),
+            );
+        }
+        server.put("/ept-hierarchy/0-0-0-0.json", root + "}");
+        server.put("/next", "next");
+        let mut settings = HttpSettings::default();
+        settings.scheduler.initial_limit = 1;
+        settings.scheduler.ceiling = 1;
+        let sources = ByteSources::new(settings, Environment::default());
+        let location = Location::parse(&server.url("/ept.json")).unwrap();
+        let ept = EptDataset::open(&sources, &location, MissingUnits::Skip).unwrap();
+        let opened = server.seen().len();
+        lock(&ept.hierarchy).most = 9;
+        server.limit_rate();
+        let everything = EptQuery::default();
+        let error = std::thread::scope(|scope| {
+            let query = scope.spawn(|| ept.nodes(&sources, &everything).unwrap_err());
+            // The body of one page alone.
+            while server.waiting() == 0 && !query.is_finished() {
+                std::thread::yield_now();
+            }
+            server.grant(1 << 20, None);
+            query.join().unwrap()
+        });
+        assert!(matches!(error, Error::EptTooLarge { .. }), "{error}");
+        let top = EptQuery {
+            depth: Some(0),
+            ..EptQuery::default()
+        };
+        for query in [&everything, &top] {
+            let error = ept.nodes(&sources, query).unwrap_err();
+            assert!(matches!(error, Error::EptTooLarge { .. }), "{error}");
+        }
+        assert!(ept.skipped().is_empty());
+        std::thread::scope(|scope| {
+            let next = Location::parse(&server.url("/next")).unwrap();
+            let sources = &sources;
+            let next = scope.spawn(move || {
+                let next = sources.open(&next).unwrap();
+                assert_eq!(next.read_all_metadata(10).unwrap(), b"next");
+            });
+            while !next.is_finished() {
+                server.grant(1 << 20, None);
+                std::thread::yield_now();
+            }
+        });
+        // The page refused, and the one that took its place at most.
+        let pages = server.seen().len() - opened - 1;
+        assert!((1..=2).contains(&pages), "{pages}");
+    }
 }
