@@ -770,4 +770,68 @@ mod tests {
             assert_eq!((last.named.len() as u64, last.others), (3, others));
         }
     }
+
+    /// A page that is counted and not named lies beside a region as a named one
+    /// does: the nodes know that the query left something out (D86), and the
+    /// query is refused once a node is known to be misplaced.
+    #[test]
+    fn a_page_that_is_not_named_is_left_out_by_a_region() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/golden/copc/made/small.copc.laz"
+        );
+        let file = CopcFile::open(Arc::new(crate::LocalFile::open(path).unwrap())).unwrap();
+        let selected = file.las.select(&crate::las::Selection::all());
+        // The easternmost cube of depth 20, which no node of the file is as
+        // narrow as: the region ends before it, and touches every node.
+        let last = VoxelKey {
+            depth: 20,
+            x: (1 << 20) - 1,
+            y: 0,
+            z: 0,
+        };
+        let far = 1e9;
+        let east = file.info.reach(last, file.slack(&selected))[0].next_down();
+        let query = Query {
+            region: Some(Region::Rectangle(
+                BoundingBox::new(-far, -far, east, far).unwrap(),
+            )),
+            depth: None,
+        };
+        for (beside, left_out) in [(false, false), (true, true)] {
+            let (tree, mut missing) = file.read_pages(true).unwrap();
+            let (index, unlisted) = tree.into_index();
+            let first = (0..MAX_PAGES_NAMED as u32).map(|x| VoxelKey {
+                depth: 12,
+                x,
+                y: 0,
+                z: 0,
+            });
+            for key in first.chain(beside.then_some(last)) {
+                missing.insert(MissingPage {
+                    key,
+                    bytes: 0..32,
+                    error: Error::NoNetwork {
+                        location: String::new(),
+                    },
+                });
+            }
+            assert!(!missing.named.contains_key(&last));
+            let loaded = Loaded {
+                index,
+                missing,
+                unlisted,
+                beside: 0,
+            };
+            let (nodes, pages) = file.select(&loaded, &query, &selected).unwrap();
+            assert_eq!((pages.named.len(), pages.others), (MAX_PAGES_NAMED, 0));
+            assert!(!nodes.is_empty());
+            assert!(nodes.iter().all(|n| n.others_left_out == left_out));
+            let found = Outside { at: 691, points: 1 };
+            lock(&file.places).found_outside(VoxelKey::ROOT, found);
+            let known = file.select(&loaded, &query, &selected);
+            assert_eq!(known.is_err(), left_out);
+            *lock(&file.places) = Places::default();
+        }
+    }
 }
