@@ -730,14 +730,15 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   key directories (record 34735), the first is read, as in PDAL, in the order of
   the WKT records, with the first record of doubles (34736) and the first of
   text (34737); lasR reads the last (D155, V165). When these keys are the CRS of
-  the file, a warning says when a later directory disagrees (IO-24): when
-  it does not have the same keys with the same values. A value in the doubles or
-  in the text is what stands there, wherever that is, a citation included; the
-  second directory goes with the second record of doubles and of text, and so
-  on, or with the last when there are fewer. The order of the keys, the revision
-  and an entry that repeats a key say nothing, nor does a later directory
-  without a key or that cannot be read; what was left in the file (IO-33) is not
-  known to disagree. The CRS of an EPT source is, as in lasR: `srs.wkt`; else
+  the file, a warning says when a later directory disagrees (IO-24): when it
+  does not have the same keys with the same values. A value in the doubles, in
+  the text or after the entries of the directory itself is what stands there,
+  wherever that is, a citation included; the second directory goes with the
+  second record of doubles and of text, and so on, or with the last when there
+  are fewer. The order of the keys, the revision and an entry that repeats a key
+  say nothing, nor does a later directory without a key or that cannot be read;
+  what was left in the file (IO-33) is not known to disagree. The CRS of an EPT
+  source is, as in lasR: `srs.wkt`; else
   the code of `srs`, when the EPSG table gives it a WKT (DM-40; lasR has GDAL
   make one); else the CRS of the probe tile (IO-38); else the codes of `srs`. A
   missing or empty `srs` is accepted. V32 records that lasR's order was once a
@@ -1928,7 +1929,9 @@ proxy; and URLs with their query string at the trace level of its logs
     are listed for a read of the points. A table that is read only to choose
     between two point counts (IO-24) is counted, its entries kept up to 65,536
     chunks; one of more than 1 MiB is not read further for that, and the 64-bit
-    count is used.
+    count is used. That of the probe tile of an EPT dataset is expanded when the
+    catalog is built, for its warnings (IO-47): a tile of 66 MB made of 2,350,000
+    chunks takes 216 MB then, in place of 73.
 
   The bytes of the records exist about twice while a header is read. Measured
   on made-up objects, as the most that was allocated: 9 MB for one header with
@@ -1941,8 +1944,9 @@ proxy; and URLs with their query string at the trace level of its logs
   for 64, 810 MB at the same moment, and keeps 5.4 MB of each file. The CRS of
   a file keeps the first of each kind of GeoTIFF key record, 200 kB at most.
   The key directories after the first are compared with it one at a time and not
-  kept (DM-35), which left these figures as they were; the bytes of parameters
-  compared are at most 4 times those the file holds, and a file made to need
+  kept (DM-35), which left these figures as they were; the bytes of values
+  compared are at most 4 times those of the key records of the file, a directory
+  that repeats the one before not being compared again, and a file made to need
   more is told as one whose directories disagree.
 - **IO-34.** The read units are the octree nodes. A node is selected when its
   cube touches the region asked for (a closed test) and its depth is at most
@@ -2291,14 +2295,19 @@ proxy; and URLs with their query string at the trace level of its logs
     or a full S3 location, a `#` is part of the key, and a `?` is an error: it
     may start a signature pasted by mistake, so that the message names the `?`,
     shows nothing of what follows it, and says to list a signed URL as an
-    `https` URL or to rename the object (D153). Of a name that holds an `@` too
-    it shows nothing but the bucket: a user name and a password may stand before
-    it (IO-4). Beside a VPC read over HTTP, and in a full `http` or `https` URL
-    anywhere, it is a URL into which writers put names as they are, lasR's
-    `write_vpc` and PDAL's `wrench` among them: a space, a character beyond
-    ASCII, one that no path of a URL holds, brackets among them, a `%` that
-    starts no code and a `#` are percent-encoded, so that `tile#1.las` asks for
-    the file of that name and not for `tile`, and in a relative one an `@` too;
+    `https` URL or to rename the object (D153). An `@` in it may end a password,
+    and so may a `%40`: of a relative name with either the message shows nothing
+    but the bucket of the VPC, and a full location is shown as IO-4 says,
+    without what stands before the last `@`, and not at all when it holds a
+    `%40` or, without an `@`, does not start with the name of a bucket. A name
+    in which a `://` stands before any `?` is refused beside every VPC, as IO-2
+    refuses such a location. Beside a VPC read over HTTP, and in a full `http`
+    or `https` URL anywhere, it is a URL into which writers put names as they
+    are, lasR's `write_vpc` and PDAL's `wrench` among them: a space, a character
+    beyond ASCII, one that no path of a URL holds, brackets among them, a `%`
+    that starts no code and a `#` are percent-encoded, so that `tile#1.las` asks
+    for the file of that name and not for `tile`, and in a relative one an `@`
+    too;
     `%20` is a space, and a `?` starts a query string
     (D107). In a full URL only what follows the host is a name: user information
     is sent as it is written, and an IPv6 address keeps its brackets.
@@ -5432,8 +5441,8 @@ The third part of P1-9 (2026-12-23) makes an EPT dataset the source of a run:
   were read, and now with the catalog (IO-47); a panic while a dataset is opened
   names the `ept.json` or the tile (EN-43), and nothing is left out for a panic
   of a reader (EN-44); the error of a dataset without a probe tile says which
-  pages were left out (IO-38); and a refused name on S3 with an `@` is not shown
-  (IO-46).
+  pages were left out (IO-38); and what may be a password is not shown of a
+  refused name on S3 (IO-46).
 - The owner answered OQ-106 (D155): of several GeoTIFF key directories the first
   stays the CRS, and a later one that disagrees is a warning (DM-35, IO-24,
   V165). D153 holds for full S3 locations, and one that is typed takes no `#`
