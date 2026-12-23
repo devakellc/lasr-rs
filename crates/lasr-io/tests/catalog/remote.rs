@@ -222,9 +222,9 @@ fn the_error_is_that_of_the_first_file_at_fault() {
     type Faulty<'a> = &'a [(usize, &'a str)];
     let cases: [(Faulty, &str); 5] = [
         (&[(5, "missing"), (9, "not LAS")], "404"),
-        (&[(5, "not LAS"), (9, "missing")], "not a LAS file"),
+        (&[(5, "not LAS"), (9, "missing")], "no LAS or LAZ file"),
         (&[(4, "bounds"), (6, "missing")], "invalid bounding box"),
-        (&[(0, "not LAS"), (1, "bounds")], "not a LAS file"),
+        (&[(0, "not LAS"), (1, "bounds")], "no LAS or LAZ file"),
         (&[(199, "missing")], "404"),
     ];
     for ceiling in [1, 4, 64] {
@@ -581,6 +581,14 @@ fn the_error_of_a_header_says_whether_it_is_of_the_run() {
     server.put("/partial.vpc", listed(json!({"pc:count": null})));
     let at = |path: &str, query: &str| Location::parse(&(server.url(path) + query)).unwrap();
     let signed = "?X-Amz-Expires=60&X-Amz-Signature=QZXJ";
+    const SIGN_IN: &str = "<html>sign in</html>";
+    let long = SIGN_IN.repeat(70_000 / SIGN_IN.len());
+    let chunked = Fault::Refuse {
+        status: 200,
+        headers: Vec::new(),
+        body: SIGN_IN.into(),
+    };
+    let whole = |text: &str| Fault::RefuseCut(200, text.into(), text.len());
     for (fault, attempts, query, run) in [
         (Fault::Status(404), 1, "", false),
         (Fault::Status(403), 1, "", false),
@@ -591,6 +599,27 @@ fn the_error_of_a_header_says_whether_it_is_of_the_run() {
         (Fault::Status(503), 6, "", true),
         (Fault::Status(500), 6, "", true),
         (Fault::Drop, 6, "", true),
+        // A sign-in page with status 200, shorter than the range asked for, so
+        // that it is taken for the whole file, and nothing at all: no LAS
+        // file (D172). One that begins as a LAS file is damaged.
+        (whole(SIGN_IN), 1, signed, true),
+        (whole(""), 1, "", true),
+        (whole("LASF, and no more"), 1, signed, false),
+        // In any other framing it is no answer to a range, and the run ends
+        // too: in chunks, without a length, and longer than what was asked for.
+        (chunked, 1, signed, true),
+        (
+            Fault::RefuseCut(200, long.clone(), long.len()),
+            1,
+            signed,
+            true,
+        ),
+        (
+            Fault::Raw(format!("HTTP/1.1 200 OK\r\n\r\n{SIGN_IN}")),
+            1,
+            signed,
+            true,
+        ),
         (Fault::IgnoreRange, 1, "", true),
     ] {
         let told = |error: Error, redirected: bool| {
@@ -716,6 +745,27 @@ fn names_in_a_remote_vpc_are_those_of_its_files() {
     }
     let v6 = listed_without_opening("http://[::1]:9/a b[1].las");
     assert_eq!(v6, "http://[::1]:9/a%20b%5B1%5D.las");
+}
+
+/// Spaces around a URL in a VPC read over HTTP are no part of a name (IO-2):
+/// they are not encoded, before a full URL or after it.
+#[test]
+fn spaces_around_a_url_in_a_remote_vpc_are_ignored() {
+    let server = TestServer::start();
+    server.put("/w/a.las", bytes(KEYS));
+    let url = server.url("/w/a.las");
+    for href in [
+        format!(" {url}"),
+        format!("{url} "),
+        format!("  {url}\u{a0}"),
+    ] {
+        let listed = collection(&[feature(&href, json!({"pc:count": null}))]);
+        server.put("/v/a.vpc", listed);
+        let vpc = Location::parse(&server.url("/v/a.vpc")).unwrap();
+        let catalog = Catalog::build(&[vpc], &sources(1)).unwrap();
+        assert_eq!(catalog.sources()[0].location().to_string(), url);
+        assert_eq!(server.seen().last().unwrap().target, "/w/a.las");
+    }
 }
 
 /// The location of a file with this href in a VPC on disk, not opened.
@@ -888,6 +938,7 @@ fn a_hash_in_a_name_on_s3_and_a_question_mark() {
         ("u:SECRET?SECRET@other/b.las", "'s3://bucket/...'"),
         ("s3://u:SECRET?SECRET@other/b.las", "'s3://...'"),
         ("u:SECRET%40other/b.las?x", "'s3://bucket/...'"),
+        ("/vsis3/abc/SECRET%40other/b.las?x", "'/vsis3/...'"),
     ] {
         let error = build(&[name]).unwrap_err().to_string();
         assert!(error.contains(shown), "{name}: {error}");
@@ -935,6 +986,15 @@ fn no_message_shows_the_password_of_an_href() {
         "\"https://AKIA:abc/SECRET@other/b.las",
         "ftp://AKIA:abc/SECRET@other/b.las",
         "/vsigs/AKIA:abc/SECRET@other/b.las",
+        // With something before it, or without a scheme.
+        "\"https://SECRET%40other/b.las",
+        "\u{feff}https://SECRET%40other/b.las",
+        "\u{feff}/vsicurl/https://SECRET%40other/b.las",
+        "/vsicurl/SECRET%40other/b.las",
+        "https://SECRET%40other/b.las",
+        "\"https://AKIA:SECRET/b.las",
+        "https://jane@SECRET%40other/b.las",
+        "x: https://AKIA:SECRET/b.las",
     ];
     for base in ["local", "s3", "http"] {
         for href in hrefs {
@@ -955,7 +1015,9 @@ fn no_message_shows_the_password_of_an_href() {
                 shown.contains("href cannot be used"),
                 "{base}: {href}: {shown}"
             );
-            assert!(!shown.contains("SECRET"), "{base}: {href}: {shown}");
+            // A host is printed in lower case.
+            let hidden = !shown.to_uppercase().contains("SECRET");
+            assert!(hidden, "{base}: {href}: {shown}");
             let asked = server.seen().len() - before;
             assert_eq!(asked, usize::from(base != "local"), "{base}: {href}");
         }

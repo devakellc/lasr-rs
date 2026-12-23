@@ -313,6 +313,37 @@ fn a_node_that_cannot_be_read_gives_its_own_error() {
     assert_eq!((reads.len(), failed.len()), (3, 1));
 }
 
+/// Two nodes with each other's bytes end the run for a remote file as for a
+/// local one (D161), whatever the order.
+#[test]
+fn swapped_nodes_end_the_run_of_a_remote_file() {
+    let remote = Remote::serve(&made("damaged/nodes-swapped"), true);
+    super::damaged::swapped_nodes_end_the_run(|| remote.open());
+
+    // Once refused, no node is asked for: one that is gone meanwhile would be
+    // a missing unit.
+    let file = remote.open();
+    let nodes = file.list(&Query::default()).unwrap();
+    fetch(&file, &nodes, None);
+    let north = within(rectangle([400_000.0, 3_000_011.0, 400_020.0, 3_000_020.0]));
+    super::damaged::ends_the_run(&file.list(&north).unwrap_err());
+    remote.server.faults("/f.copc.laz", [Fault::Status(404)]);
+    let (selected, before) = (file.las().select(&Selection::all()), remote.counts());
+    super::damaged::ends_the_run(&file.read(&nodes[0], &selected).unwrap_err());
+    assert_eq!(remote.counts(), before);
+
+    // Nor one that the same file, opened once more, gave for a region: of this
+    // one only everything was read.
+    let remote = Remote::serve(&made("damaged/nodes-swapped"), true);
+    let sound = remote.open().list(&north).unwrap();
+    let file = remote.open();
+    fetch(&file, &file.list(&Query::default()).unwrap(), None);
+    remote.server.faults("/f.copc.laz", [Fault::Status(404)]);
+    let (selected, before) = (file.las().select(&Selection::all()), remote.counts());
+    super::damaged::ends_the_run(&file.read(&sound[0], &selected).unwrap_err());
+    assert_eq!(remote.counts(), before);
+}
+
 /// A length that the server does not give changes nothing but when a node
 /// beyond the end is seen: when it is read.
 #[test]
@@ -347,4 +378,47 @@ impl lasr_io::ByteSource for Unsized {
     fn read_all(&self, most: u64) -> Result<Vec<u8>, Error> {
         self.0.read_all(most)
     }
+}
+
+/// What a server sends in place of a COPC file, and is no LAS file, ends the
+/// run, as it does for any LAS file (D172); the same bytes in a local file, and
+/// a remote file that begins as one and is damaged, are errors of the file.
+#[test]
+fn what_is_no_file_at_all_ends_the_run_when_remote() {
+    const SIGN_IN: &str = "<html>S3CR3T</html>";
+    let served = TestServer::start();
+    let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+    let open = |location: &Location| {
+        let source = sources.open(location).unwrap();
+        CopcFile::open(source).unwrap_err()
+    };
+    let remote = Location::parse(&served.url("/a.copc.laz?sig=S3CR3T")).unwrap();
+    for (sent, run, words) in [
+        (SIGN_IN, true, "a page of HTML or XML, 19 bytes long"),
+        ("", true, "nothing, 0 bytes"),
+        ("LAS", true, "something else, 3 bytes long"),
+        ("LASF S3CR3T", false, "the file ends within its header"),
+    ] {
+        served.put("/a.copc.laz", sent);
+        let error = open(&remote);
+        assert_eq!(error.concerns_run(), run, "{error}");
+        assert_eq!(matches!(error, Error::NotTheFile { .. }), run, "{error:?}");
+        assert!(!error.ended_run());
+        let shown = format!("{error} {error:?}");
+        assert!(
+            shown.contains(words) && shown.contains("/a.copc.laz"),
+            "{shown}"
+        );
+        assert!(!shown.contains("S3CR3T"), "{shown}");
+    }
+    let path = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("lasr-io-copc-sign-in-{}.laz", std::process::id()));
+    std::fs::write(&path, SIGN_IN).unwrap();
+    let error = open(&Location::Local(path.clone()));
+    std::fs::remove_file(&path).unwrap();
+    assert!(!error.concerns_run(), "{error}");
+    assert!(
+        error.to_string().contains("this is not a LAS file"),
+        "{error}"
+    );
 }
