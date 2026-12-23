@@ -523,11 +523,16 @@ What P1-5 part 2 leaves to the packages that build on it:
   D145). `read_tiles` in `crates/lasr-io/tests/remote/scheduler.rs` shows it,
   and the hierarchy pages of a COPC file ask it
   (`CopcFile::nodes_but_missing`, P1-7).
-  - P1-8: `Policy::skip` of `crates/lasr-io/src/ept/mod.rs`, as of 2026-12-23
-    on its branch, skips every `Error::Request`. It has to return the error
-    when `concerns_run` is true, for a page and for a tile, and nothing may
-    stay listed as missing or be answered from later. Tests like those of
-    `crates/lasr-io/tests/s3/copc.rs` show it.
+  - P1-8: two places in `crates/lasr-io/src/ept/mod.rs`, as of 2026-12-23 on
+    its branch. `Policy::skip` skips every `Error::Request`; it has to return
+    the error when `concerns_run` is true, for a page and for a tile, and
+    nothing may stay listed as missing or be answered from later. `find_probe`
+    takes every lasting `Error::Request` (`is_lasting`) as a reason to try the
+    next tile, with `--allow-missing` or without; it has to end with the error
+    when `concerns_run` is true. Refused credentials would otherwise cost up to
+    16 requests and end as `Error::InvalidEpt`, and if they worked again in
+    between, another tile would become the probe tile, which D93 forbids.
+    Tests like those of `crates/lasr-io/tests/s3/copc.rs` show both.
   - `lasr info` that goes on past a source it cannot read (D104) asks
     `Error::ended_run`, since a wrong bucket is of one source of several. It is
     true for `Error::Cancelled` and `Error::SchedulerPanicked` (IO-17, D130);
