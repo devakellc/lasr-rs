@@ -4,7 +4,7 @@
 
 use lasr_io::WarningKind;
 use lasr_io::copc::{CopcFile, Query};
-use lasr_io::las::Selection;
+use lasr_io::las::{MAX_EVLRS, Selection};
 
 use super::laz_reads::{made, made_bytes, set_counts, set_table_offset, table_offset, warnings};
 use super::{bytes, golden, open_bytes, open_unsized, read_all};
@@ -326,6 +326,24 @@ fn a_file_cut_in_its_extended_records() {
             assert_eq!(read_all(&f), expected, "{what}");
             assert_eq!(records_cut(&warnings(&f)), seen, "{what}");
         }
+    }
+}
+
+/// The records beyond the first [`MAX_EVLRS`] are not looked at: a file cut in
+/// one of them has the warning that they are not listed, and no other.
+#[test]
+fn a_file_cut_in_a_record_that_is_not_listed() {
+    let count = MAX_EVLRS as usize + 2;
+    let (mut data, starts) = with_records("synthetic/formats/las1.4_pdrf6.las", &vec![0; count]);
+    data.truncate(starts[count - 1]);
+    let f = open_bytes("a.las", data).unwrap();
+    let expected = WarningKind::RecordsNotListed {
+        declared: MAX_EVLRS + 2,
+        listed: MAX_EVLRS,
+    };
+    for _ in 0..2 {
+        assert_eq!(warnings(&f), std::slice::from_ref(&expected));
+        assert_eq!(f.extended_records().unwrap().len(), MAX_EVLRS as usize);
     }
 }
 

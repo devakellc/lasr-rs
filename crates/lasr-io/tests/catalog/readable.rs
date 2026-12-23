@@ -305,6 +305,29 @@ fn directories_that_are_not_there() {
     assert!(error.contains("hold no LAS or LAZ file"), "{error}");
 }
 
+/// A local path that is a URL without its scheme shows neither its password nor
+/// its signature in any text made of it, `Debug` included (IO-4).
+#[test]
+fn a_url_without_its_scheme_is_shown_without_secrets() {
+    let text = "user:SECRET@h.example/a.las?sig=SECRET";
+    let location = Location::parse(text).unwrap();
+    assert!(matches!(&location, Location::Local(path) if path.as_os_str() == text));
+    assert_eq!(format!("{location:?}"), "Local(\"h.example/a.las\")");
+    let found = readable(&[location], &sources()).unwrap();
+    let source = &found.unreadable[0];
+    assert_eq!(source.name(), "h.example/a.las");
+    for shown in [
+        format!("{source:?}"),
+        format!("{source:#?}"),
+        format!("{found:?}"),
+        format!("{found:#?}"),
+        source.error.to_string(),
+    ] {
+        assert!(shown.contains("h.example/a.las"), "{shown}");
+        assert!(!shown.contains("SECRET"), "{shown}");
+    }
+}
+
 /// A directory that is there and that its user may not list.
 #[cfg(unix)]
 #[test]
@@ -1341,6 +1364,36 @@ mod remote {
         let expected = "s3://bucket/5.las was not asked for: s3://bucket did not answer for 3 \
                         other files in a row";
         assert_eq!(error, expected);
+    }
+
+    /// A refusal of S3 is an answer, also one of the credentials: each file is
+    /// asked for and named, however many there are (D150).
+    #[test]
+    fn a_refusal_of_the_credentials_gives_no_bucket_up() {
+        let codes = [
+            (403, "InvalidAccessKeyId"),
+            (400, "ExpiredToken"),
+            (403, "SignatureDoesNotMatch"),
+        ];
+        for (status, code) in codes {
+            for ceiling in [1, 64] {
+                let server = TestServer::start();
+                let refuse = Fault::Refuse {
+                    status,
+                    headers: Vec::new(),
+                    body: format!("<Error><Code>{code}</Code></Error>"),
+                };
+                server.faults_any(vec![refuse; 100]);
+                let inputs = [0, 1, 2, 3, 4, 5, 6, 7]
+                    .map(|i| Location::parse(&format!("s3://bucket/{i}.las")).unwrap());
+                let found = readable(&inputs, &quick_s3(&server, ceiling)).unwrap();
+                assert_eq!(found.unreadable.len(), 8);
+                for (_, error) in unreadable(&found) {
+                    assert!(error.contains(code), "{error}");
+                }
+                assert_eq!(server.seen().len(), 8, "{code}, {ceiling}");
+            }
+        }
     }
 
     /// The files of a VPC that says all of them are read at once with those of

@@ -1016,6 +1016,44 @@ pub(crate) static TOLD: std::sync::Mutex<Vec<(String, std::sync::mpsc::Receiver<
 mod tests {
     use super::*;
 
+    /// The texts stand before "for 3 other files in a row", with a comma after
+    /// the last of several and after the example.
+    #[test]
+    fn how_a_server_failed() {
+        let status = "answered with a status that says it is overloaded or failing, such as 503,";
+        for (silent, unfinished, overloaded, expected) in [
+            (true, false, false, "did not answer".to_owned()),
+            (false, true, false, "did not finish its answer".into()),
+            (false, false, true, status.into()),
+            (
+                true,
+                true,
+                false,
+                "did not answer, or did not finish its answer,".into(),
+            ),
+            (true, false, true, format!("did not answer, or {status}")),
+            (
+                false,
+                true,
+                true,
+                format!("did not finish its answer, or {status}"),
+            ),
+            (
+                true,
+                true,
+                true,
+                format!("did not answer, or did not finish its answer, or {status}"),
+            ),
+        ] {
+            let how = ServerFailures {
+                silent,
+                unfinished,
+                overloaded,
+            };
+            assert_eq!(how.to_string(), expected);
+        }
+    }
+
     /// Panics for the files of the tests of [`guarded`]: `panics.las`,
     /// `panics-told.las` once [`TOLD`] says so, the tiles below a directory
     /// `panics-tile` and the `ept.json` in a directory `panics-json`.

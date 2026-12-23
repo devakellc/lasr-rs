@@ -1006,12 +1006,14 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   message says so when a part was left out. A file that is there is no URL, and
   is named whole when it cannot be opened (IO-44): one that the user may not
   read, that is not a regular file, or that a directory holds, a link to
-  nothing among them. A URL that is malformed twice over is not told from a
-  name: without its scheme and with a query string that starts with `&` or
-  `%3F`, or with a password and no `@`, it is printed. What stands for the port
-  of a URL and is not a number is not printed. What is printed on purpose is a
-  `%40` in a name, since files have such names (D107): in a local path or a
-  relative name without an `@`, and in the path of a valid URL, so that
+  nothing among them. The `Debug` of a location, which does not know whether
+  the file is there, prints every local path as that of a file that is not. A
+  URL that is malformed twice over is not told from a name: without its scheme
+  and with a query string that starts with `&` or `%3F`, or with a password
+  and no `@`, it is printed. What stands for the port of a URL and is not a
+  number is not printed. What is printed on purpose is a `%40` in a name,
+  since files have such names (D107): in a local path or a relative name
+  without an `@`, and in the path of a valid URL, so that
   `https://u:12/SECRET%40host/x.las`, a URL of the host `u` and the port 12,
   shows its path.
 - **IO-5.** Local files are read with positional reads from the calling
