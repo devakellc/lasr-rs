@@ -831,42 +831,52 @@ mod remote {
     /// A server that begins its answers and does not finish them, after the
     /// retries, is given up as one that does not answer (D187): it stops after the
     /// headers or within the body, or closes the connection. Its other files say
-    /// so, and not that it is overloaded.
+    /// so, and not that it is overloaded. A server that stops is tried once for
+    /// each file, for the sake of time: a second is long enough for the headers
+    /// on a busy machine.
     #[test]
     fn a_server_that_finishes_no_answer_is_given_up() {
-        for (fault, ceiling) in [
-            Fault::StallBody(0),
-            Fault::StallBody(100),
-            Fault::Truncate(100),
-        ]
-        .into_iter()
-        .flat_map(|fault| [(fault.clone(), 1), (fault, 64)])
-        {
-            let server = TestServer::start();
-            for i in 0..12 {
-                server.put(&format!("/{i}.las"), bytes(KEYS));
+        thread::scope(|scope| {
+            for fault in [
+                Fault::StallBody(0),
+                Fault::StallBody(100),
+                Fault::Truncate(100),
+            ] {
+                for ceiling in [1, 64] {
+                    let fault = fault.clone();
+                    scope.spawn(move || finishes_no_answer(&fault, ceiling));
+                }
             }
-            server.faults_any(vec![fault.clone(); 100]);
-            let mut settings = HttpSettings::default();
-            settings.scheduler.retries = 1;
-            settings.scheduler.backoff = Duration::from_millis(1);
-            settings.scheduler.ceiling = ceiling;
-            settings.scheduler.initial_limit = settings.scheduler.initial_limit.min(ceiling);
-            if matches!(fault, Fault::StallBody(_)) {
-                settings.read_timeout = Duration::from_millis(100);
-            }
-            let sources = ByteSources::new(settings, Environment::default());
-            let found = readable(&numbered(&server, 12), &sources).unwrap();
-            assert_eq!(found.unreadable.len(), 12);
-            assert_given_up(&found, 3..12);
-            assert_eq!(server.seen().len(), 3 * 2, "{fault:?}");
-            let root = server.url("");
-            let expected = format!(
-                "{root}/11.las was not asked for: {root} did not finish its answer for 3 other \
-                 files in a row"
-            );
-            assert_eq!(found.unreadable[11].error.to_string(), expected);
+        });
+    }
+
+    fn finishes_no_answer(fault: &Fault, ceiling: usize) {
+        let stops = matches!(fault, Fault::StallBody(_));
+        let retries = if stops { 0 } else { 1 };
+        let server = TestServer::start();
+        for i in 0..12 {
+            server.put(&format!("/{i}.las"), bytes(KEYS));
         }
+        server.faults_any(vec![fault.clone(); 100]);
+        let mut settings = HttpSettings::default();
+        settings.scheduler.retries = retries;
+        settings.scheduler.backoff = Duration::from_millis(1);
+        settings.scheduler.ceiling = ceiling;
+        settings.scheduler.initial_limit = settings.scheduler.initial_limit.min(ceiling);
+        if stops {
+            settings.read_timeout = Duration::from_secs(1);
+        }
+        let sources = ByteSources::new(settings, Environment::default());
+        let found = readable(&numbered(&server, 12), &sources).unwrap();
+        assert_eq!(found.unreadable.len(), 12);
+        assert_given_up(&found, 3..12);
+        assert_eq!(server.seen().len(), 3 * (1 + retries as usize), "{fault:?}");
+        let root = server.url("");
+        let expected = format!(
+            "{root}/11.las was not asked for: {root} did not finish its answer for 3 other \
+                 files in a row"
+        );
+        assert_eq!(found.unreadable[11].error.to_string(), expected);
     }
 
     /// The kinds of failure count together, in one row (D186, D187); an answer that

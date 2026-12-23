@@ -545,12 +545,9 @@ fn a_panic_while_reads_are_withdrawn() {
 /// headers after it are given up as after any error, and the catalog ends with
 /// the panic, not as a run that was cancelled, once the file before it was
 /// read. After the error of a file before it, that one is given, and the panic
-/// changes nothing. Both times the threads end and the run goes on. Then the
-/// calling thread is held in a local file, while a remote one fails: the reads
-/// after that one are given up all the same.
+/// changes nothing. Both times the threads end and the run goes on.
 #[test]
 fn a_reader_of_headers_that_panics_beside_reads_given_up() {
-    held_in_a_local_file();
     for before in [true, false] {
         let rig = rig(20);
         let mut inputs = files(&rig, 20, if before { usize::MAX } else { 0 });
@@ -559,7 +556,7 @@ fn a_reader_of_headers_that_panics_beside_reads_given_up() {
             rig.server.faults(&format!("/{i}.las"), [Fault::Stall]);
         }
         let (tell, told) = mpsc::channel();
-        *TOLD.lock().unwrap() = Some(told);
+        TOLD.lock().unwrap().push((inputs[1].to_string(), told));
         let sources = ByteSources::with_scheduler(Arc::clone(&rig.scheduler));
         let catalog = background(move || Catalog::build(&inputs, &sources));
         wait_for("the headers asked for", || {
@@ -595,8 +592,11 @@ fn a_reader_of_headers_that_panics_beside_reads_given_up() {
     }
 }
 
-/// Of the test above, which has the one panic that waits to be told.
-fn held_in_a_local_file() {
+/// The calling thread is held in a local file, whose reader panics when it is
+/// told, while a remote one fails: the reads after that one are given up all the
+/// same.
+#[test]
+fn reads_are_given_up_while_a_local_file_is_read() {
     let rig = rig(20);
     let mut inputs = files(&rig, 20, 1);
     let dir = std::env::temp_dir().join(format!("lasr-held-{}", std::process::id()));
@@ -608,7 +608,7 @@ fn held_in_a_local_file() {
         rig.server.faults(&format!("/{i}.las"), [Fault::Stall]);
     }
     let (tell, told) = mpsc::channel();
-    *TOLD.lock().unwrap() = Some(told);
+    TOLD.lock().unwrap().push((inputs[0].to_string(), told));
     let sources = ByteSources::with_scheduler(Arc::clone(&rig.scheduler));
     let catalog = background(move || Catalog::build(&inputs, &sources));
     wait_for("the headers asked for", || {

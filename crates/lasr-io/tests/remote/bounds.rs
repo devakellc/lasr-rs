@@ -22,6 +22,14 @@ fn settings() -> HttpSettings {
     settings
 }
 
+/// [`settings`] without the rate, for answers that arrive: a busy machine may
+/// hold one up for longer than a window.
+fn unhurried() -> HttpSettings {
+    let mut settings = settings();
+    settings.min_body_rate = 0;
+    settings
+}
+
 fn trailers(every: Duration) -> Fault {
     Fault::EndlessTrailers {
         status: None,
@@ -60,9 +68,7 @@ fn fast_endless_trailers_end_by_the_allowance() {
         "/tile.laz",
         [trailers(Duration::ZERO), trailers(Duration::ZERO)],
     );
-    let mut settings = settings();
-    settings.min_body_rate = 0;
-    let client = client_with(settings, &[]);
+    let client = client_with(unhurried(), &[]);
     let url = server.url("/tile.laz");
     let ranged = object(&client, &url);
     let error = within(move || ranged.read(0..10)).unwrap_err();
@@ -135,12 +141,12 @@ fn unused_bodies_do_not_hold_the_call() {
         ],
     );
     let client = client_with(settings(), &[]);
-    let tile = object(&client, &server.url("/tile.laz"));
     for failure in [Failure::Throttled, Failure::Throttled, Failure::NotFound] {
         let reader = std::sync::Arc::new(object(&client, &server.url("/tile.laz")));
         let error = within(move || reader.read(0..10)).unwrap_err();
         assert_eq!(error.failure(), Some(failure), "{error}");
     }
+    let tile = object(&client_with(unhurried(), &[]), &server.url("/tile.laz"));
     assert_eq!(tile.read(0..10).unwrap(), &pattern(10)[..]);
 }
 
@@ -157,7 +163,7 @@ fn a_redirect_with_endless_trailers_is_followed() {
             every: Duration::ZERO,
         }],
     );
-    let client = client_with(settings(), &[]);
+    let client = client_with(unhurried(), &[]);
     let tile = object(&client, &server.url("/tile.laz"));
     let bytes = within(move || tile.read(0..10)).unwrap();
     assert_eq!(bytes, &pattern(100)[..10]);

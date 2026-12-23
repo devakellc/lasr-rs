@@ -1006,11 +1006,11 @@ pub(crate) fn guarded<T>(
     })
 }
 
-/// What the reader of `panics-told.las` waits for before it panics; without
-/// it, it panics at once.
+/// What the readers of files called `panics-told.las` wait for before they
+/// panic, by the location of each; one without it panics at once.
 #[cfg(test)]
-pub(crate) static TOLD: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>> =
-    std::sync::Mutex::new(None);
+pub(crate) static TOLD: std::sync::Mutex<Vec<(String, std::sync::mpsc::Receiver<()>)>> =
+    std::sync::Mutex::new(Vec::new());
 
 #[cfg(test)]
 mod tests {
@@ -1023,7 +1023,12 @@ mod tests {
         let text = location.to_string();
         let within = |directory: &str, end: &str| text.contains(directory) && text.ends_with(end);
         let told = text.ends_with("panics-told.las");
-        if told && let Some(receiver) = TOLD.lock().unwrap().take() {
+        let receiver = || {
+            let mut all = TOLD.lock().unwrap();
+            let at = all.iter().position(|(location, _)| *location == text)?;
+            Some(all.swap_remove(at).1)
+        };
+        if told && let Some(receiver) = receiver() {
             let _ = receiver.recv();
         }
         if told

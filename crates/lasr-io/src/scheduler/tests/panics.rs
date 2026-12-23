@@ -9,6 +9,7 @@ use super::super::limit::{Attempt, Limit, Rule};
 use super::*;
 use crate::catalog::{Catalog, CatalogOptions, Readable};
 use crate::ept::MissingUnits;
+use crate::error::TOLD;
 use crate::source::ByteSources;
 
 const MESSAGE: &str = "a panic of the rule";
@@ -398,13 +399,77 @@ fn a_catalog_that_reads_headers(build: fn(&[Location], &ByteSources) -> Result<(
     case.assert_ended(MESSAGE);
 }
 
-/// Panics of the threads that read headers (EN-43): a run ends with an error
-/// that says so, no file after those on their way is asked for, and the run is
-/// not cancelled. A catalog that goes on past the files that cannot be read
-/// names each and reads every other (D173), here with more panics than there
-/// are threads. So on the calling thread, which reads local files.
+/// A panic of a thread that reads headers (EN-43): the catalog ends with an
+/// error that says so, no file after those on their way is asked for, and the
+/// run is not cancelled.
+///
+/// Every thread has a file and a place under the limit. That of the last but
+/// one panics once all the others are asked for; the read of the last, which is
+/// never answered, is given up, which says that the panic is known; and only
+/// then are those before answered.
 #[test]
 fn of_a_reader_of_headers() {
+    let las = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/data/synthetic/formats/las1.2_pdrf1.las");
+    let las = std::fs::read(las).unwrap();
+    let threads = SchedulerSettings::default().ceiling;
+    let settings = SchedulerSettings {
+        initial_limit: threads,
+        ..SchedulerSettings::default()
+    };
+    let rig = Rig::new(settings, Jitter::fixed([1.0]));
+    let before = threads - 2;
+    let location = |i: usize| {
+        let path = if i == before {
+            "/panics-told.las".to_string()
+        } else {
+            format!("/{i}.las")
+        };
+        rig.server.put(&path, las.clone());
+        if i < before {
+            rig.server.faults(&path, [Fault::Hold(before + 1)]);
+        } else if i == before + 1 {
+            rig.server.faults(&path, [Fault::Stall]);
+        }
+        Location::parse(&rig.server.url(&path)).unwrap()
+    };
+    let inputs: Vec<Location> = (0..500).map(location).collect();
+    let sources = Arc::new(ByteSources::with_scheduler(Arc::clone(&rig.scheduler)));
+    let build = |inputs: &[Location]| {
+        let (sources, inputs) = (Arc::clone(&sources), inputs.to_vec());
+        background(move || Catalog::build(&inputs, &sources))
+    };
+    let (tell, told) = mpsc::channel();
+    TOLD.lock()
+        .unwrap()
+        .push((inputs[before].to_string(), told));
+    let catalog = build(&inputs);
+    wait_for("the other headers asked for", || {
+        rig.server.seen().len() == before + 1
+    });
+    tell.send(()).unwrap();
+    wait_for("the file after the panic to be given up", || {
+        rig.scheduler.metadata_waiting() == before
+    });
+    assert!(catalog.try_recv().is_err());
+    rig.server.put("/release", pattern(10, 0));
+    rig.server.faults("/release", [Fault::Hold(before + 1)]);
+    let release = rig.source("/release");
+    within(&background(move || release.read_all(MOST))).unwrap();
+    let error = within(&catalog).unwrap_err();
+    assert!(error.to_string().ends_with(READER), "{error}");
+    assert!(!error.ended_run() && !error.is_not_found());
+    // Those before, the one after, and the release.
+    assert_eq!(rig.server.seen().len(), before + 2);
+    within(&build(&inputs[..before])).unwrap();
+}
+
+/// Panics of the threads that read headers (EN-43) while a catalog goes on past
+/// the files that cannot be read: it names each and reads every other (D173),
+/// here with more panics than there are threads. So on the calling thread,
+/// which reads local files, and where a run ends with one.
+#[test]
+fn of_readers_of_headers_that_are_passed_over() {
     let las = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/data/synthetic/formats/las1.2_pdrf1.las");
     let las = std::fs::read(las).unwrap();
@@ -414,7 +479,7 @@ fn of_a_reader_of_headers() {
         ..SchedulerSettings::default()
     };
     let rig = Rig::new(settings, Jitter::fixed([1.0]));
-    let panics = |i: usize| i >= 20 && i.is_multiple_of(10);
+    let panics = |i: usize| i >= 20 && i.is_multiple_of(5);
     let names: Vec<String> = (0..500)
         .map(|i| match i {
             30 => "30-panics-with-its-name.las".to_string(),
@@ -422,24 +487,15 @@ fn of_a_reader_of_headers() {
             i => format!("{i}.las"),
         })
         .collect();
-    let location = |(i, name): (usize, &String)| {
+    let location = |name: &String| {
         let path = format!("/{name}");
         rig.server.put(&path, las.clone());
-        // What the threads have taken when the file panics is on its way.
-        if i > 20 {
-            rig.server
-                .faults(&path, [Fault::Delay(Duration::from_millis(20))]);
-        }
         Location::parse(&rig.server.url(&path)).unwrap()
     };
-    let inputs: Vec<Location> = names.iter().enumerate().map(location).collect();
+    let inputs: Vec<Location> = names.iter().map(location).collect();
     let sources = ByteSources::with_scheduler(Arc::clone(&rig.scheduler));
-    let error = Catalog::build(&inputs, &sources).unwrap_err();
-    assert!(error.to_string().ends_with(READER), "{error}");
-    assert!(!error.ended_run() && !error.is_not_found());
-    let asked = rig.server.seen().len();
-    assert!((20..100).contains(&asked), "{asked}");
-    Catalog::build(&inputs[..20], &sources).unwrap();
+    let threads = sources.requests_at_once();
+    assert!((0..500).filter(|&i| panics(i)).count() > threads);
 
     // The same files as a VPC lists them, and on this machine.
     let dir = std::env::temp_dir().join(format!("lasr-panics-{}", std::process::id()));
