@@ -187,6 +187,9 @@ pub(crate) trait Observer {
     /// or with what is no HTTP. A redirect is an answer until it is followed,
     /// which [`led_on`](Self::led_on) tells.
     fn replied(&self);
+    /// No connection could be opened for a reason of this machine, which says
+    /// nothing of the server.
+    fn not_sent(&self);
     /// A redirect is followed: what comes next is of the server it leads to.
     fn led_on(&self);
     /// `bytes` of a body were read: the object's, or an error page's or a
@@ -201,6 +204,7 @@ pub(crate) trait Observer {
 impl Observer for () {
     fn sent(&self) {}
     fn replied(&self) {}
+    fn not_sent(&self) {}
     fn led_on(&self) {}
     fn received(&self, _: u64) {}
     fn answered(&self) {}
@@ -438,7 +442,9 @@ impl HttpClient {
             None => request.call(),
         }
         .map_err(|error| {
-            if !is_silence(&error) {
+            if is_of_this_machine(&error) {
+                observer.not_sent();
+            } else if !is_silence(&error) {
                 observer.replied();
             }
             classify(error)
@@ -914,16 +920,11 @@ fn classify(error: ureq::Error) -> (Failure, String) {
 /// read, says that the server gave none (D168): its name was not resolved, no
 /// connection was opened to it, by a proxy neither, TLS was not agreed on, or
 /// the time ended or the connection was lost before the headers were complete.
-/// Any other is of an answer, or of the client, and says nothing of the server;
-/// nor does it that this machine has no descriptor left for a connection.
+/// Any other is of an answer, or of the client.
 fn is_silence(error: &ureq::Error) -> bool {
     use ureq::Error as E;
-    /// `ENFILE` and `EMFILE`; `WSAEMFILE`.
-    const NONE_LEFT: &[i32] = if cfg!(windows) { &[10024] } else { &[23, 24] };
     match error {
-        E::Io(error) => !error
-            .raw_os_error()
-            .is_some_and(|code| NONE_LEFT.contains(&code)),
+        E::Io(_) => !is_of_this_machine(error),
         E::Timeout(_)
         | E::HostNotFound
         | E::ConnectionFailed
@@ -932,6 +933,15 @@ fn is_silence(error: &ureq::Error) -> bool {
         | E::Tls(_) => true,
         _ => false,
     }
+}
+
+/// Whether this machine has no descriptor left for a connection, which says
+/// nothing of the server.
+fn is_of_this_machine(error: &ureq::Error) -> bool {
+    /// `ENFILE` and `EMFILE`; `WSAEMFILE`.
+    const NONE_LEFT: &[i32] = if cfg!(windows) { &[10024] } else { &[23, 24] };
+    matches!(error, ureq::Error::Io(error)
+        if error.raw_os_error().is_some_and(|code| NONE_LEFT.contains(&code)))
 }
 
 /// A proxy that did not open its tunnel. `ureq` gives it only as text,

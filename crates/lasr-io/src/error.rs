@@ -350,11 +350,10 @@ pub enum Error {
         /// The message of the panic, when it is a text of the code.
         message: String,
     },
-    /// A remote file that was not asked for, because its server had not
-    /// answered, or had answered that it is overloaded or failing, for as many
-    /// files as give it up, and had given none: only a catalog that goes on past
-    /// files that cannot be read gives a server up (D168, D186). It says nothing
-    /// of the file.
+    /// A remote file that was not asked for, because its server failed, in a
+    /// way that says nothing of the file, for as many files as give it up, and
+    /// had given none: only a catalog that goes on past files that cannot be
+    /// read gives a server up (D168, D186, D187). It says nothing of the file.
     ServerGivenUp {
         /// The file, boxed to keep the error small.
         location: Box<Location>,
@@ -363,7 +362,7 @@ pub enum Error {
         /// The files in a row for which it failed.
         files: usize,
         /// How it failed for them.
-        how: ServerFailure,
+        how: ServerFailures,
         /// Whether it redirected some of them to a server that failed so
         /// (D170).
         redirected: bool,
@@ -432,17 +431,41 @@ pub enum Failure {
 }
 
 /// How a server failed for the files for which it is given up
-/// ([`Error::ServerGivenUp`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// ([`Error::ServerGivenUp`]), each after the retries of its request: one of
+/// these for each, so that at least one is set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum ServerFailure {
-    /// It answered none of the requests, after their retries (D168).
-    Silent,
-    /// Its answers, after the retries, said that it is overloaded or failing:
-    /// one of the statuses that are retried (IO-9, D186).
-    Failing,
-    /// Some of the files met the one and some the other.
-    Both,
+pub struct ServerFailures {
+    /// It did not answer for one of them (D168).
+    pub silent: bool,
+    /// Its answer for one of them stopped, came too slowly or was cut (D187).
+    pub unfinished: bool,
+    /// Its answer for one of them said that it is overloaded or failing, by a
+    /// status that is retried (IO-9, D186).
+    pub overloaded: bool,
+}
+
+impl fmt::Display for ServerFailures {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let said = [
+            (self.silent, "did not answer"),
+            (self.unfinished, "did not finish its answer"),
+            (
+                self.overloaded,
+                "answered with a status that says it is overloaded or failing, such as 503",
+            ),
+        ];
+        let said: Vec<&str> = (said.iter())
+            .filter_map(|(is_so, text)| is_so.then_some(*text))
+            .collect();
+        f.write_str(&said.join(", or "))?;
+        // The last of several, and the example, end with a comma.
+        f.write_str(if said.len() > 1 || self.overloaded {
+            ","
+        } else {
+            ""
+        })
+    }
 }
 
 impl Failure {
@@ -908,17 +931,6 @@ impl fmt::Display for Error {
                     ", or a server that it redirects to,"
                 } else {
                     ""
-                };
-                let how = match how {
-                    ServerFailure::Silent => "did not answer",
-                    ServerFailure::Failing => {
-                        "answered with a status that says it is overloaded or failing, such as \
-                         503,"
-                    }
-                    ServerFailure::Both => {
-                        "did not answer, or answered with a status that says it is overloaded or \
-                         failing, such as 503,"
-                    }
                 };
                 write!(
                     f,

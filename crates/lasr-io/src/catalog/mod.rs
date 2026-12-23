@@ -400,9 +400,10 @@ impl Catalog {
     /// end, for which an input that is not there is taken when its name does
     /// not say what it is (D167). The catalog holds the others.
     ///
-    /// A server that answers for none of three remote files in a row, or only
-    /// that it is overloaded or failing (D186), and gave none before, is given
-    /// up: its other files are not asked for, and have
+    /// A server that fails for three remote files in a row, by no answer, one
+    /// that it does not finish, or one that says that it is overloaded or
+    /// failing (D186, D187), each after the retries, and gave none before, is
+    /// given up: its other files are not asked for, and have
     /// [`Error::ServerGivenUp`] (D168). So is one that redirects them to servers
     /// that fail so (D170). Point counts that add up to 2^64 or more are a
     /// warning ([`WarningKind::PointCountsTooLarge`]).

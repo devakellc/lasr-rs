@@ -554,19 +554,31 @@ pub(crate) fn was_redirected(source: &Arc<dyn ByteSource>) -> bool {
     false
 }
 
+/// How far the last request to a source came.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(feature = "remote"), allow(dead_code))]
+pub(crate) enum Reached {
+    /// It was not sent, for a reason that says nothing of a server: none was
+    /// asked for, this machine has no file descriptor left for a connection, or
+    /// lasr-rs panicked.
+    Nobody,
+    /// A server that did not answer: no connection, directly or through a proxy,
+    /// no TLS, or no headers of an answer.
+    NoAnswer,
+    /// A server that answered, whatever it said, if only in part. A redirect
+    /// that is followed is no answer: it leads to another request.
+    Answer,
+}
+
 /// What became of the last request to a source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LastRequest {
-    /// Whether a server answered it: any status is an answer, but a redirect that
-    /// is followed, which leads to another request. There is none without a
-    /// connection, directly or through a proxy, or without TLS.
-    pub(crate) answered: bool,
+    pub(crate) reached: Reached,
     /// Whether a redirect had led to it, and so to another server.
     pub(crate) led_on: bool,
 }
 
-/// The last request to `source`, which this reader alone reads. One that was
-/// not asked counts as answered.
+/// The last request to `source`, which this reader alone reads.
 pub(crate) fn last_request(source: &Arc<dyn ByteSource>) -> LastRequest {
     #[cfg(feature = "remote")]
     if let Some((_, object)) = crate::scheduler::scheduled(source) {
@@ -575,7 +587,7 @@ pub(crate) fn last_request(source: &Arc<dyn ByteSource>) -> LastRequest {
     #[cfg(not(feature = "remote"))]
     let _ = source;
     LastRequest {
-        answered: true,
+        reached: Reached::Nobody,
         led_on: false,
     }
 }

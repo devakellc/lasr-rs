@@ -445,7 +445,15 @@ fn read_in_a_process_without_descriptors() {
     }
     let found = readable(&inputs, &sources());
     let run = Catalog::build(&inputs[..1], &sources());
+    // Nor is a server given up for it, which is not asked.
+    #[cfg(feature = "remote")]
+    let elsewhere = remote::without_descriptors();
     drop(held);
+    #[cfg(feature = "remote")]
+    for source in elsewhere {
+        let error = source.error.to_string();
+        assert!(error.contains("os error 24"), "{error}");
+    }
     let found = found.unwrap();
     assert!(found.catalog.is_none());
     let names = ["a.las", "tiles", "gone", "c.las"].map(|name| (name, "cannot open"));
@@ -702,6 +710,16 @@ mod remote {
         }
     }
 
+    /// Files of a server when this machine has no descriptor for a connection.
+    #[cfg(unix)]
+    pub(super) fn without_descriptors() -> Vec<lasr_io::Unreadable> {
+        let urls = (0..6).map(|i| format!("http://127.0.0.1:{CLOSED_PORT}/{i}.las"));
+        let urls: Vec<Location> = urls.map(|url| Location::parse(&url).unwrap()).collect();
+        let found = readable(&urls, &quick(64)).unwrap();
+        assert_eq!(found.unreadable.len(), 6);
+        found.unreadable
+    }
+
     /// What is no answer: no connection, a name that is not resolved, a proxy
     /// that opens no tunnel, a certificate that is not trusted, and a server
     /// that says nothing in time.
@@ -747,8 +765,8 @@ mod remote {
         }
     }
 
-    /// A server that answers is asked for every file, whatever it says but
-    /// that it is overloaded: an error, half an answer, and a redirect that
+    /// A server that answers is asked for every file, when what it says is
+    /// not retried: a refusal, and a redirect that
     /// cannot be followed or that leads to a server that answers.
     #[test]
     fn a_server_that_answers_is_not_given_up() {
@@ -756,7 +774,7 @@ mod remote {
         for fault in [
             Fault::Status(403),
             Fault::Status(416),
-            Fault::Truncate(100),
+            Fault::Status(401),
             Fault::Redirect(302, "http://[".into()),
             Fault::Redirect(302, store.url("/gone.las")),
         ] {
@@ -810,7 +828,48 @@ mod remote {
         }
     }
 
-    /// Overload and silence count together, in one row (D186); an answer that
+    /// A server that begins its answers and does not finish them, after the
+    /// retries, is given up as one that does not answer (D187): it stops after the
+    /// headers or within the body, or closes the connection. Its other files say
+    /// so, and not that it is overloaded.
+    #[test]
+    fn a_server_that_finishes_no_answer_is_given_up() {
+        for (fault, ceiling) in [
+            Fault::StallBody(0),
+            Fault::StallBody(100),
+            Fault::Truncate(100),
+        ]
+        .into_iter()
+        .flat_map(|fault| [(fault.clone(), 1), (fault, 64)])
+        {
+            let server = TestServer::start();
+            for i in 0..12 {
+                server.put(&format!("/{i}.las"), bytes(KEYS));
+            }
+            server.faults_any(vec![fault.clone(); 100]);
+            let mut settings = HttpSettings::default();
+            settings.scheduler.retries = 1;
+            settings.scheduler.backoff = Duration::from_millis(1);
+            settings.scheduler.ceiling = ceiling;
+            settings.scheduler.initial_limit = settings.scheduler.initial_limit.min(ceiling);
+            if matches!(fault, Fault::StallBody(_)) {
+                settings.read_timeout = Duration::from_millis(100);
+            }
+            let sources = ByteSources::new(settings, Environment::default());
+            let found = readable(&numbered(&server, 12), &sources).unwrap();
+            assert_eq!(found.unreadable.len(), 12);
+            assert_given_up(&found, 3..12);
+            assert_eq!(server.seen().len(), 3 * 2, "{fault:?}");
+            let root = server.url("");
+            let expected = format!(
+                "{root}/11.las was not asked for: {root} did not finish its answer for 3 other \
+                 files in a row"
+            );
+            assert_eq!(found.unreadable[11].error.to_string(), expected);
+        }
+    }
+
+    /// The kinds of failure count together, in one row (D186, D187); an answer that
     /// says something of a file ends it, and a file that is read ends all rows.
     #[test]
     fn overload_silence_and_answers_in_a_row() {
@@ -827,6 +886,21 @@ mod remote {
             let error = found.unreadable[7].error.to_string();
             let how = "did not answer, or answered with a status that says it is overloaded or \
                        failing, such as 503, for 3 other files in a row";
+            assert!(error.ends_with(how), "{error}");
+
+            let server = TestServer::start();
+            let cut = || vec![Fault::Truncate(100); 10];
+            for (i, faults) in [cut(), busy(), silent()].into_iter().enumerate() {
+                server.put(&format!("/{i}.las"), bytes(KEYS));
+                server.faults(&format!("/{i}.las"), faults);
+            }
+            let found = readable(&numbered(&server, 8), &quick(ceiling)).unwrap();
+            assert_given_up(&found, 3..8);
+            assert_eq!(server.seen().len(), 3 * ATTEMPTS);
+            let error = found.unreadable[7].error.to_string();
+            let how = "did not answer, or did not finish its answer, or answered with a status \
+                       that says it is overloaded or failing, such as 503, for 3 other files in a \
+                       row";
             assert!(error.ends_with(how), "{error}");
 
             // 404, 410, 403 and a damaged file, each after two that say nothing.

@@ -41,8 +41,9 @@ directory may be given by an http, https or s3 URL.
 
 A file or a directory that is missing or cannot be read is named on standard
 error and the others are printed; the exit status is then 1. When a server, or
-one that it redirects to, does not answer or is overloaded for 3 files in a row
-and it gave none, its other files are named without being asked for.
+one that it redirects to, does not answer, does not finish its answers or is
+overloaded for 3 files in a row and it gave none, its other files are named
+without being asked for.
 ";
 
 /// What the command line asks for.

@@ -106,9 +106,7 @@ use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::sync::{Arc, Condvar, OnceLock, Weak};
-#[cfg(test)]
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError, Weak};
 use std::thread;
 use std::time::Instant;
 
@@ -125,7 +123,7 @@ use crate::http::{Answer, HttpClient, Observer, RequestOptions, learn};
 use crate::location::{Location, Url};
 use crate::s3::S3Object;
 use crate::settings::{HttpSettings, SchedulerSettings};
-use crate::source::{ByteSource, LastRequest};
+use crate::source::{ByteSource, LastRequest, Reached};
 
 /// A remote object: its URL, the host its requests are counted for, and its
 /// length once an answer gave it (IO-1). Shared by the reads of a source.
@@ -138,10 +136,8 @@ pub(crate) struct Object {
     host: Arc<str>,
     length: OnceLock<u64>,
     redirected: AtomicBool,
-    /// Whether the last request, a redirect followed among them, got no
-    /// answer, and whether a redirect had led to it.
-    unanswered: AtomicBool,
-    led_on: AtomicBool,
+    /// What became of the last request, a redirect followed among them.
+    last: Mutex<LastRequest>,
     /// Whether the whole of it cannot be 0 bytes: a tile or a hierarchy page
     /// of an EPT dataset. An answer without a byte is then retried (D176).
     never_empty: bool,
@@ -159,8 +155,10 @@ impl Object {
             s3: None,
             length: OnceLock::new(),
             redirected: AtomicBool::new(false),
-            unanswered: AtomicBool::new(false),
-            led_on: AtomicBool::new(false),
+            last: Mutex::new(LastRequest {
+                reached: Reached::Nobody,
+                led_on: false,
+            }),
             never_empty: false,
         }
     }
@@ -173,16 +171,23 @@ impl Object {
     /// What became of the last request. It means something to a reader that is
     /// alone with the object, once its read failed.
     pub(crate) fn last_request(&self) -> LastRequest {
-        LastRequest {
-            answered: !self.unanswered.load(Ordering::Relaxed),
-            led_on: self.led_on.load(Ordering::Relaxed),
-        }
+        *self.last.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// A request is about to be sent.
-    fn asked(&self) {
-        self.unanswered.store(true, Ordering::Relaxed);
-        self.led_on.store(false, Ordering::Relaxed);
+    fn reached(&self, reached: Reached) {
+        self.last
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .reached = reached;
+    }
+
+    /// A request is about to be sent, to the server that a redirect leads to
+    /// when it was `led_on`.
+    fn asked(&self, led_on: bool) {
+        *self.last.lock().unwrap_or_else(PoisonError::into_inner) = LastRequest {
+            reached: Reached::NoAnswer,
+            led_on,
+        };
     }
 
     fn of_s3(s3: S3Object) -> Self {
@@ -1486,8 +1491,7 @@ impl Shared {
         panic::catch_unwind(AssertUnwindSafe(|| self.attempt(job))).unwrap_or_else(|payload| {
             let message = literal_message(payload.as_ref());
             // It says nothing of the server.
-            let object = &job.data.object;
-            object.unanswered.store(false, Ordering::Relaxed);
+            job.data.object.reached(Reached::Nobody);
             Err(Error::Request {
                 url: Box::new(job.data.object.url.clone()),
                 range: job.data.asked.range(),
@@ -1500,7 +1504,7 @@ impl Shared {
     /// One attempt of `job`, on this thread.
     fn attempt(&self, job: &Queued<Job>) -> Result<Answer, Error> {
         let data = &job.data;
-        data.object.asked();
+        data.object.asked(false);
         #[cfg(test)]
         if let Some(path) = self
             .panic_on
@@ -1538,7 +1542,7 @@ impl Shared {
             Some(s3) => s3.attempt(&data.asked, |request| {
                 // A refusal that leads to another host, or to another
                 // signature, is no answer to what is asked next.
-                data.object.asked();
+                data.object.asked(false);
                 let url = request.url().clone();
                 let asked = request.asked().clone();
                 let options = RequestOptions {
@@ -1775,12 +1779,15 @@ impl Observer for Observing<'_> {
     }
 
     fn replied(&self) {
-        self.object.unanswered.store(false, Ordering::Relaxed);
+        self.object.reached(Reached::Answer);
+    }
+
+    fn not_sent(&self) {
+        self.object.reached(Reached::Nobody);
     }
 
     fn led_on(&self) {
-        self.object.asked();
-        self.object.led_on.store(true, Ordering::Relaxed);
+        self.object.asked(true);
     }
 
     fn received(&self, bytes: u64) {

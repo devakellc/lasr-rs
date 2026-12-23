@@ -268,6 +268,7 @@ impl Observer for Seen {
     }
 
     fn replied(&self) {}
+    fn not_sent(&self) {}
 
     fn led_on(&self) {}
 

@@ -1,17 +1,15 @@
 //! Which remote file of a catalog is read next, and which are not asked for
-//! because their server does not answer, or is overloaded or failing (D168,
-//! D170, D186).
+//! because their server fails for file after file (D168, D170, D186, D187).
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use crate::cutoff::Cutoff;
+use crate::error::ServerFailures;
 use crate::location::Location;
-use crate::source::LastRequest;
 
-/// The files of a server in a row for which it does not answer, or only that it
-/// is overloaded or failing, before it is given up, when it gave no file (D168,
-/// D186).
+/// The files of a server in a row for which it fails, in a way that says nothing
+/// of the file, before it is given up, when it gave no file (D168, D186, D187).
 pub(super) const SILENT_FILES: usize = 3;
 
 /// A server, as far as one that does not answer is given up: the scheme, the
@@ -67,19 +65,24 @@ pub(super) enum Told {
     Read,
     /// The server answered, whatever it said of the file, or was not asked.
     Answered,
-    /// After the retries no answer came, or one that says that the server is
-    /// overloaded or failing (D186), of the server or of one that it redirected
-    /// to, which counts as much (D170).
-    Failed(LastRequest),
+    /// The request still failed after its retries, in a way that says nothing of
+    /// the file: by the server, or by one that it redirected to, which counts as
+    /// much (D170).
+    Failed { how: How, led_on: bool },
+}
+
+/// How a server failed for a file ([`ServerFailures`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum How {
+    Silent,
+    Unfinished,
+    Overloaded,
 }
 
 /// How the files in a row failed for which a server is given up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Row {
-    /// One of them got no answer.
-    pub(super) silent: bool,
-    /// One of them got the answer that the server is overloaded or failing.
-    pub(super) failing: bool,
+    pub(super) how: ServerFailures,
     /// One of them was redirected to the server that failed.
     pub(super) led_on: bool,
 }
@@ -127,8 +130,8 @@ struct Asked {
     open: usize,
     /// It gave a file: it is never given up.
     gave: bool,
-    /// The last request of each file that failed ([`Told::Failed`]).
-    failed: HashMap<usize, LastRequest>,
+    /// How each file failed that did ([`Told::Failed`]).
+    failed: HashMap<usize, (How, bool)>,
     /// How those failed for which it was given up.
     row: Row,
 }
@@ -240,8 +243,8 @@ impl State {
         let asked = &mut self.servers[place];
         asked.open -= 1;
         asked.gave |= told == Told::Read;
-        if let Told::Failed(last) = told {
-            asked.failed.insert(nth, last);
+        if let Told::Failed { how, led_on } = told {
+            asked.failed.insert(nth, (how, led_on));
         }
         let freed = if asked.gave {
             asked.files.len()
@@ -265,10 +268,14 @@ impl State {
         let held = std::mem::take(&mut asked.held);
         if let Some(first) = held.first() {
             let (_, first) = self.places[first];
-            for last in (first - SILENT_FILES..first).filter_map(|nth| asked.failed.get(&nth)) {
-                asked.row.silent |= !last.answered;
-                asked.row.failing |= last.answered;
-                asked.row.led_on |= last.led_on;
+            let row = (first - SILENT_FILES..first).filter_map(|nth| asked.failed.get(&nth));
+            for (how, led_on) in row {
+                match how {
+                    How::Silent => asked.row.how.silent = true,
+                    How::Unfinished => asked.row.how.unfinished = true,
+                    How::Overloaded => asked.row.how.overloaded = true,
+                }
+                asked.row.led_on |= led_on;
             }
         }
         held.into_iter().collect()
@@ -279,10 +286,10 @@ impl State {
 mod tests {
     use super::*;
 
-    const SILENT: Told = Told::Failed(LastRequest {
-        answered: false,
+    const SILENT: Told = Told::Failed {
+        how: How::Silent,
         led_on: false,
-    });
+    };
 
     fn server(host: &str) -> Server {
         Server::Http {
@@ -373,7 +380,7 @@ mod tests {
             let given_up = turns.settle(4, then);
             let ready = Vec::from_iter(turns.lock().ready.clone());
             let (freed, named) = match then {
-                Told::Failed(_) => (5..5, 5..12),
+                Told::Failed { .. } => (5..5, 5..12),
                 Told::Answered => (5..8, 0..0),
                 Told::Read => (5..12, 0..0),
             };
@@ -385,20 +392,23 @@ mod tests {
     /// before an answer.
     #[test]
     fn what_is_told_of_the_row() {
-        let failed = |answered, led_on| Told::Failed(LastRequest { answered, led_on });
         let turns = turns("aaaaaaaaaa", true);
         assert_eq!(take(&turns, 3), [0, 1, 2]);
-        turns.settle(0, failed(true, true));
+        turns.settle(
+            0,
+            Told::Failed {
+                how: How::Overloaded,
+                led_on: true,
+            },
+        );
         turns.settle(1, Told::Answered);
         turns.settle(2, SILENT);
         assert_eq!(take(&turns, 2), [3, 4]);
         turns.settle(4, SILENT);
-        assert_eq!(turns.settle(3, failed(false, false)), [5, 6, 7, 8, 9]);
-        let silent = Row {
-            silent: true,
-            ..Row::default()
-        };
-        assert_eq!(turns.given_up_for(9), silent);
+        assert_eq!(turns.settle(3, SILENT), [5, 6, 7, 8, 9]);
+        let Row { how, led_on } = turns.given_up_for(9);
+        assert!(!led_on);
+        assert_eq!(how.to_string(), "did not answer");
     }
 
     /// Whichever of the files taken is known next, those that are asked for are

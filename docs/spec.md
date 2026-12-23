@@ -212,7 +212,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D165 | A remote EPT hierarchy page that is no index page at all | The run ends, also with `--allow-missing`, by the same rule as for tiles (D163): an answer that does not even start like an index page (JSON) ends the run, and a damaged index page is still left out (IO-17, IO-39). The owner was told that a sign-in page may come in place of an index page too, and that every tile listed below that page was then left out. Built in P1-8c. Answers OQ-118 with option (b) | User, 2026-12-23 |
 | D166 | Many extra-bytes descriptors in variable-length records | At most 1 MiB of descriptors is read of a file, the first 5,461, as of extended records (D134), with a warning beyond that; the bytes that the others describe are carried unread, and a copy keeps them and every descriptor (DM-3, IO-23, IO-33). The owner was told that a header that lists about 21,000 took 32 MB and 64 of them up to 1.4 GB, where about 1 GB had been accepted, and that with the limit one takes 15 MB and 64 about 590 MB. Measured since, as built: 17 MB for the worst header found, and as the program runs more than was told for 64 (D175, IO-33). Answers OQ-125 | User, 2026-12-23 |
 | D167 | A directory that the command line of `lasr info` names and that is not there or cannot be listed | It is treated as a file is (D164): the rest is printed, the directory is named as unreadable, and the exit status is 1 (CL-4), so that no typing mistake stops the command. Answers OQ-127 with option (b) | User, 2026-12-23 |
-| D168 | `lasr info` over many files of a server that does not answer | Once 3 files in a row got no answer after all their retries, and none from that server was read, its other files are named as unreadable without being asked for (IO-45, CL-4). The owner was told 3 minutes for 1 file, 28 for 16, and by calculation about two days for a thousand. A run ends with the first such failure as before (D149). Answers OQ-128 with option (b). D186 counts a server that is overloaded or failing too | User, 2026-12-23 |
+| D168 | `lasr info` over many files of a server that does not answer | Once 3 files in a row got no answer after all their retries, and none from that server was read, its other files are named as unreadable without being asked for (IO-45, CL-4). The owner was told 3 minutes for 1 file, 28 for 16, and by calculation about two days for a thousand. A run ends with the first such failure as before (D149). Answers OQ-128 with option (b). D186 and D187 count every failure that says nothing of the file | User, 2026-12-23 |
 | D169 | A request of metadata in flight that nobody waits for any more | It ends by itself, as built (IO-11): healthy servers keep their connections. Whether its connection should be closed after some seconds is looked at again if real servers show that the wait matters. The owner was told that a server which never answers can hold a connection slot for 30 to 80 s. Answers OQ-120 with option (a) | User, 2026-12-23 |
 | D170 | `lasr info` over many files that a server redirects to one that does not answer | Such a file counts among the 3 in a row of D168, for the server that is named: "Yes, count them. After 3 files in a row whose redirect leads to a silent server, the archive's other files are named as unreadable without being tried, even if some might have been redirected elsewhere." (IO-45). Answers OQ-129 with option (b) | User, 2026-12-23 |
 | D171 | A remote EPT hierarchy page that is a message in JSON | The run ends, also with `--allow-missing`, when the answer is complete JSON and none of its entries looks like an entry of an index page; index pages that are cut or partly damaged are still left out (IO-17, IO-39). The owner was told that `{"error": "session expired"}` begins like an index page, and by D165 was left out as a damaged one, with everything listed below it. Built in P1-8c. Answers OQ-135 with option (b) | User, 2026-12-23 |
@@ -225,7 +225,8 @@ a default that a later step must confirm with evidence; the step is named.
 | D180 | A virtual point cloud on a server that `lasr info` may give up | It is no file that its server gave (D168): only the files that it lists are, so that an archive that gives the VPC and then no file is given up after 3 in a row, also when it redirects them to a server that does not answer (D170, IO-45). The owner was told and may change it. The review had 400 files of such a VPC all asked for | Main session, 2026-12-23, on the owner's delegation of that day |
 | D181 | What a server is on S3, for D168 | Each bucket counts apart, not the endpoint for all of them (IO-45): a bucket that does not answer keeps no file of another from being read. When the endpoint is down, each bucket costs 3 files with their retries. The owner was told and may change it. The review had 5 files of a sound bucket left unasked after 5 of a silent one | Main session, 2026-12-23, on the owner's delegation of that day |
 | D184 | Typed extra attributes that a later one of several merged files stores with another type, scale or offset | Converted only where the headers show that no value can change, as `u8` into `u16` with the same scale and offset; otherwise the merge stops before writing and names the file and the field. DM-9 has the exact test. Built-in fields, such as the scan angle, are converted as before. This applies D179: there the owner chose to stop where not everything fits, and a conversion without loss is a case in which everything does. Before, DM-9 converted every typed field with rounding, `f32` 12.7 into `u16` as 13 without a word, and a value that did not fit could end the run after writing had begun | Main session, 2026-12-23, on the owner's delegation of that day |
-| D186 | `lasr info` over many files of a server that is overloaded or failing | A file whose request still fails after all the retries of IO-9 with 408, 429, 500, 502, 503 or 504 counts among the 3 in a row of D168, as one that gets no answer does. An answer that says something of the file, such as 404, 403 or 410, or a file that is damaged or none, still ends the row, and a server that has given a file is never given up. The message of the files that are not asked for says what happened (IO-45, CL-4). As built before, 1,000 files took about 35 minutes. Answers OQ-130 with option (b) | Main session, 2026-12-23, on the owner's delegation of that day |
+| D186 | `lasr info` over many files of a server that is overloaded or failing | A file whose request still fails after all the retries of IO-9 with 408, 429, 500, 502, 503 or 504 counts among the 3 in a row of D168, as one that gets no answer does. An answer that says something of the file, such as 404, 403 or 410, or a file that is damaged or none, still ends the row, and a server that has given a file is never given up. The message of the files that are not asked for says what happened (IO-45, CL-4). As built before, 1,000 files took about 35 minutes. Answers OQ-130 with option (b). D187 widens it | Main session, 2026-12-23, on the owner's delegation of that day |
+| D187 | `lasr info` over many files of a server that does not finish its answers, and any other failure that lasts | Every request for a file that still fails after all its retries counts among the 3 in a row of D168, whatever the reason, since it says nothing of the file: no answer, the statuses of D186, a lost connection, a body that stops or is cut. What is not retried still ends the row: 404, 403 and 410, a file that is damaged or none, a length that changed. The message says what happened, and does not call a server overloaded that stops in the middle of its answers (IO-45, CL-4). As built before, 1,000 files would have taken about 37 hours (calculated). Answers OQ-131 with option (b) | Main session, 2026-12-23, on the owner's delegation of that day |
 
 ## 2. Terms
 
@@ -2672,34 +2673,51 @@ proxy; and URLs with their query string at the trace level of its logs
     file of a VPC as the catalog is built, in one pass and with the same
     requests; the files after one at fault are read as any other, and only an
     error that ends the command ends the reading, as said above.
-  - `lasr info` gives up a server that does not answer (D168), or that answers
-    only that it is overloaded or failing (D186); a run ends with the first
-    such failure (D149). A file fails this way when the last request of its
-    last attempt (IO-9) brought no answer: the name of the server was not
-    resolved, no connection was opened, by a proxy neither, TLS was not agreed
-    on, a certificate that is not trusted among the reasons, or the time ended
-    or the connection was lost before the headers of an answer were complete.
-    So does one whose last attempt got a status that is retried, 408, 429, 500,
-    502, 503 or 504, or a code of S3 that is. Any other status is an answer
-    that ends the row, such as 404, 410 or 403, and so are an answer whose body
-    is cut or comes too slowly (OQ-131), one that is no LAS or LAZ file, a
-    sign-in page for example (D172), one that is no HTTP, and a redirect that
-    cannot be followed. One that is followed is not: what counts is the answer
-    of the server it leads to, for the server that the location names (D170).
-    So a redirect alone frees none of the files that wait, and files that fail
-    this way count together, silent or overloaded, redirected or not. When the
-    server that a redirect leads to is named by other sources too, those are
-    counted apart, from their own answers alone. An answer that ends a run,
-    such as a 403 for a signed link or a 416 within the file (IO-17), is one
-    all the same. That no file descriptor is left for a connection says nothing
-    of the server. A server is the scheme, the host and the port of the URL,
-    and on S3 the bucket (D181): each bucket of an endpoint that is down costs
-    its own 3 files. A file that is refused before anything is asked for, such
-    as one of a directory bucket of S3, is not counted at all. The message of a
-    file that was not asked for names its server, says of the 3 in a row
-    whether they got no answer, a status that says that the server is
-    overloaded or failing, or some the one and some the other, and says when a
-    server that it redirects to was one that failed.
+  - `lasr info` gives up a server that fails for file after file (D168); a run
+    ends with the first such failure (D149). A file counts for this when its
+    request still fails after all its retries (IO-9), whatever the reason,
+    since that says nothing of the file (D186, D187); what is not retried is an
+    answer, and ends the row. By the kinds of failure of IO-9 and IO-17, none
+    of which stops the command, as only an error does that says that the run
+    has ended (CL-4):
+    - No answer: it counts. The name of the server was not resolved, no
+      connection was opened, by a proxy neither, or the time ended or the
+      connection was lost before the headers of an answer were complete. It
+      counts too when TLS is not agreed on, a certificate that is not trusted
+      among the reasons, or a proxy refuses the tunnel, though neither is
+      retried: no server answered.
+    - An answer that is not finished: it counts. Its body stops, comes slower
+      than the least rate (IO-8) or is cut, that of a refusal too, or the
+      connection is lost within it.
+    - A server that is overloaded or failing: it counts. The status is 408,
+      429, 500, 502, 503 or 504, or S3 gives a code that is retried.
+    - An empty answer in place of what is never empty (D176) would count; it is
+      met only by the units of an EPT dataset, not by a file of `lasr info`.
+    - The object is not there (404, 410), is refused (403) or is too long, or
+      S3 refuses the access of the run: it ends the row.
+    - Any other failure, none of which is retried, ends the row: another
+      status, such as 400, 401, a 403 for a signed link or a 416 within the
+      file, also when it ends a run (IO-17); an answer that is no HTTP or
+      breaks the rules of IO-15; a redirect that cannot be followed; a length
+      that changed (IO-1); a panic in the request.
+    - What arrives whole and is no LAS or LAZ file, a sign-in page for example
+      (D172), or is damaged: it ends the row.
+    - That this machine has no file descriptor left for a connection says
+      nothing of the server, and ends the row, though it is retried. A file
+      that is refused before anything is asked for, such as one of a directory
+      bucket of S3, is not counted at all.
+  - A redirect that is followed is no answer: what counts is what comes of the
+    server it leads to, for the server that the location names (D170). So a
+    redirect alone frees none of the files that wait, and the failures count
+    together, whatever their kinds, redirected or not. When the server that a
+    redirect leads to is named by other sources too, those are counted apart,
+    from their own requests alone. A server is the scheme, the host and the
+    port of the URL, and on S3 the bucket (D181): each bucket of an endpoint
+    that is down costs its own 3 files. The message of a file that was not
+    asked for names its server, says for the 3 in a row whether it did not
+    answer, did not finish its answer or was overloaded or failing, or each of
+    these that happened, and says when a server that it redirects to was one
+    that failed.
   - Files in a row are files of one server in catalog order, whatever stands
     between them. After 3 that failed this way the others of the server are not
     asked for, unless one of its files was read: then it is never given up. The
@@ -2719,8 +2737,10 @@ proxy; and URLs with their query string at the trace level of its logs
     settings, whatever their number. A server that answers for one file and
     then no more, of 200, took 13.5 s with the times divided by 30, about 7
     minutes, where asking for all at once took 394 s, about 3.3 hours. One that
-    answers for a file now and then, never failing for 3 in a row, is not given
-    up, whatever the time.
+    sends headers and a little of each body and then nothing is given up after
+    the same 7 minutes, and one that cuts each body after 7.5 s, whatever the
+    number of files. One that answers for a file now and then, never failing
+    for 3 in a row, is not given up, whatever the time.
   - The question of D180 does not arise for an `ept.json`: it is the only
     input, and a VPC does not list one (D152).
   - Measured on 2026-12-23 against a server that takes connections and never
@@ -3990,10 +4010,10 @@ Options common to `run` and `plan`:
   cannot be read because the access, a proxy or a certificate bundle is not set
   up as it must be, or because a server does not answer. Each source is asked
   for and named, whatever the others met, and a refusal costs one request for
-  each; but once a server that gave no file has not answered for 3 files in a
-  row, or only that it is overloaded or failing, its other files are named with
-  a message that says that they were not asked for, and why (D168, D170, D186,
-  IO-45).
+  each; but once a server that gave no file has failed for 3 files in a row, by
+  no answer, one that it did not finish, or one that says that it is overloaded
+  or failing, its other files are named with a message that says that they were
+  not asked for, and why (D168, D170, D186, D187, IO-45).
 
   No other failure that ends a run ends the command, for what it leaves open is
   whether one source can be read, and that source is named: an answer that tells
@@ -4618,7 +4638,7 @@ they stay cheap:
 | OQ-128 | `lasr info` over many files of a host that does not answer. Each file is asked for with the timeouts and the retries of IO-8 and IO-9 and named, as D104 says, and nothing is printed before the last one. Measured on 2026-12-23 against a server that takes connections and never answers, with the times divided by 300: 3.2 minutes for 1 file and 28 for 16, since the limit of IO-6 falls to one request at a time, so that a thousand files would take about two days (calculated); on a host that refuses connections 200 files took 24 s. Options: (a) as built: every file has its chance, and the user interrupts; (b) once a few files of a host in a row failed after all their retries because it could not be reached or did not answer, and none of its files was read, its other files are not asked for and are named with a message that says so; (c) the command stops at the first such failure, as a run does (D149), and the others are not printed. Recommendation: (b), after 3 files Answered on 2026-12-23 (D168): (b) | Answered |
 | OQ-129 | `lasr info` over many files whose server redirects each request to another server that does not answer, as archives do that sign links to their storage. D168 speaks of a server that does not answer, and one that redirects does: each file is asked for with all its retries, so that a thousand could take about two days, as before D168 (calculated, from 28 minutes for 16 files). Options: (a) as built: a redirect is an answer, and the server is never given up for it; (b) a file whose redirect leads to a server that does not answer counts among the 3 in a row of the server that is named, so that the others are not asked for, though they might be redirected elsewhere. Recommendation: (b) Answered on 2026-12-23 (D170): (b) | Answered |
 | OQ-130 | `lasr info` over many files of a server that answers each request with a status that is tried again, such as 503. Such a server answers, so it is not given up (D168), and as it gives no file its files are asked for about 3 at a time (IO-45), each with its 5 retries: about 35 minutes for 1,000 files (calculated from 71 s with the waits divided by 30), where 64 at a time took about 2. Options: (a) as built: every file has its chance, and the user interrupts; (b) a file that ends this way counts among the 3 in a row, so that the server is given up after about 7 s and its other files are named without being asked for. Recommendation: (b). Answered on 2026-12-23 (D186): (b) | Answered |
-| OQ-131 | `lasr info` over many files of a server that sends the headers of each answer and then nothing, or too little, of its body. It answers, so by D168 and D186 it is not given up, and each file costs its 6 attempts, each up to the idle timeout of 30 s: 3 files took 13.5 s with the times divided by 30, 6.7 minutes, so that 1,000 would take about 37 hours (calculated). A body that is cut each time costs the retries alone, about 35 minutes for 1,000 files. Options: (a) as built: every file has its chance, and the user interrupts; (b) a file whose request still fails after all retries counts among the 3 in a row whatever the reason, so that the server is given up after 7 minutes at most. Recommendation: (b), since such a failure says nothing of the file either | Open |
+| OQ-131 | `lasr info` over many files of a server that sends the headers of each answer and then nothing, or too little, of its body. It answers, so by D168 and D186 it is not given up, and each file costs its 6 attempts, each up to the idle timeout of 30 s: 3 files took 13.5 s with the times divided by 30, 6.7 minutes, so that 1,000 would take about 37 hours (calculated). A body that is cut each time costs the retries alone, about 35 minutes for 1,000 files. Options: (a) as built: every file has its chance, and the user interrupts; (b) a file whose request still fails after all retries counts among the 3 in a row whatever the reason, so that the server is given up after 7 minutes at most. Recommendation: (b), since such a failure says nothing of the file either. Answered on 2026-12-23 (D187): (b) | Answered |
 | OQ-135 | A message in JSON sent with 200 in place of a remote EPT hierarchy page, such as `{"error": "session expired"}`, with `--allow-missing`. D165 ends the run for an answer that does not start like an index page, and this one does: it begins with `{`. Options: (a) the page is left out as damaged, with a warning, and every node below it, as first built; (b) the run also ends when the answer is a whole JSON object that has members and none of them is named like a node (`D-X-Y-Z`): no writer makes such a page, damaged or not, while one that is cut, or has one bad entry among good ones, is still left out. Answered on 2026-12-23 (D171): (b) | Answered |
 | OQ-136 | A sign-in page sent with 200 in place of a whole remote LAS or LAZ file, with `--keep-going`, when the file is opened after the catalog was built, as one that a VPC describes. One in chunks, without a length or longer than the first 64 KiB asked for is a server that ignores `Range` and ends the run (IO-15); a short one with a `Content-Length` was an error of that file. Nothing is left out in silence: the error names the file, its chunk is recorded as failed and the exit status is 1 (EN-44). But the run goes on, and each later chunk may fail so, while a 401 at the same place ends it (D149). Options: (a) the chunk fails, as first built: `Error::concerns_run` is false for a file that is no LAS file; (b) the run ends when a remote file does not begin with `LASF`, by the rule of D163. Answered on 2026-12-23 (D172): (b) | Answered |
 | OQ-137 | An empty answer with status 200 to a read of a whole tile or hierarchy page of an EPT dataset. It ended the run (D163, D165) at once, and a gateway in trouble may send one where another sends 503. Options: (a) as first built: one glitch of a gateway stops a long run, with its cause named; (b) it is retried as IO-9 retries a 503, and ends the run when it lasts, at the cost of a few requests for a file that really is empty. Answered on 2026-12-23 (D176): (b) | Answered |
@@ -5661,9 +5681,9 @@ D164:
 - The second look at it found that one answer released all files of a server
   that then went silent: IO-45 asks for about 3 at a time until one was read,
   which leaves nothing to the order of the answers. D180 and D181 say that a
-  VPC is no file that its server gave, and that S3 buckets count apart; D186,
-  the answer to OQ-130, that a server which is overloaded or failing is given up
-  as one that does not answer.
+  VPC is no file that its server gave, and that S3 buckets count apart. D186
+  and D187, the answers to OQ-130 and OQ-131, count every failure that lasts
+  after the retries, whatever the reason.
 - `lasr info` opens the files of a VPC in one pass (IO-45), so that its warnings
   come in catalog order. It tells what S3 access passed over (D51, D98), which
   it did not.
