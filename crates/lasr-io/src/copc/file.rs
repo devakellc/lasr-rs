@@ -65,6 +65,43 @@ enum Hierarchy {
     Known(Arc<Loaded>),
 }
 
+/// What the queries and the nodes decoded so far say of where the points are.
+/// One lock guards both, so that of two threads, one that leaves nodes out and
+/// one that finds points outside a node, the one that comes second is told.
+#[derive(Debug, Default)]
+struct Places {
+    /// The nodes that hold points outside their reach.
+    outside: BTreeMap<VoxelKey, Outside>,
+    /// Whether a query left out nodes or pages by their cubes.
+    asked_part: bool,
+}
+
+/// The points of a node that lie outside its reach.
+#[derive(Clone, Copy, Debug)]
+struct Outside {
+    /// The first byte of the node.
+    at: u64,
+    points: u64,
+}
+
+impl Places {
+    /// Notes that a node holds points outside its reach. Gives whether a query
+    /// left out nodes, whose answer may be short.
+    fn found_outside(&mut self, key: VoxelKey, found: Outside) -> bool {
+        // Read into a coarser scale, fewer of the same points are seen.
+        let known = self.outside.entry(key).or_insert(found);
+        known.points = known.points.max(found.points);
+        self.asked_part
+    }
+
+    /// Notes that a query left out nodes. Gives the first node known to hold
+    /// points outside its reach, for which the query may be short.
+    fn ask_part(&mut self) -> Option<(VoxelKey, Outside)> {
+        self.asked_part = true;
+        self.outside.first_key_value().map(|(k, o)| (*k, *o))
+    }
+}
+
 /// A COPC file: the LAZ file it is, its info record, and its hierarchy, which
 /// the first query loads whole and which is kept. Any number of threads use
 /// one file at once.
@@ -79,8 +116,8 @@ pub struct CopcFile {
     /// How far the box of the header reaches beyond the root cube, when it
     /// does by more than a stored step.
     beyond: Option<f64>,
-    /// The points found outside the reach of their nodes, by node.
-    misplaced: Mutex<BTreeMap<VoxelKey, u64>>,
+    /// Whether the hierarchy says where the points are, as far as is known.
+    places: Mutex<Places>,
 }
 
 /// The guard of a mutex, whose data a panic elsewhere cannot have left half
@@ -141,7 +178,7 @@ impl CopcFile {
             beyond,
             hierarchy: Mutex::default(),
             loading: Mutex::default(),
-            misplaced: Mutex::default(),
+            places: Mutex::default(),
         })
     }
 
@@ -184,10 +221,13 @@ impl CopcFile {
     /// and went on without it; [`Error::CopcTooLarge`];
     /// [`Error::CopcHierarchy`], for a hierarchy that contradicts itself or
     /// the file, or that does not hold the points the header counts, which
-    /// every later call refuses too.
+    /// every later call refuses too; the same error for a query that leaves
+    /// nodes out by their cubes, whether it needs any or none, once a node
+    /// that was decoded held points outside its cube
+    /// ([`decode`](Self::decode)).
     pub fn nodes(&self, query: &Query, selected: &Selected) -> Result<Vec<Node>, Error> {
         self.las.check(selected)?;
-        Ok(self.select(&*self.load(false)?, query, selected).0)
+        Ok(self.select(&*self.load(false)?, query, selected)?.0)
     }
 
     /// As [`nodes`](Self::nodes), without the nodes of the pages that cannot
@@ -214,7 +254,7 @@ impl CopcFile {
         selected: &Selected,
     ) -> Result<(Vec<Node>, Vec<Arc<MissingPage>>), Error> {
         self.las.check(selected)?;
-        Ok(self.select(&*self.load(true)?, query, selected))
+        self.select(&*self.load(true)?, query, selected)
     }
 
     /// The pages that could not be read, by key, and how many points of the
@@ -229,13 +269,14 @@ impl CopcFile {
         }
     }
 
-    /// The nodes and the missing pages that a query needs.
+    /// The nodes and the missing pages that a query needs. An error when it
+    /// leaves nodes out and one is known to hold points outside its cube.
     fn select(
         &self,
         loaded: &Loaded,
         query: &Query,
         selected: &Selected,
-    ) -> (Vec<Node>, Vec<Arc<MissingPage>>) {
+    ) -> Result<(Vec<Node>, Vec<Arc<MissingPage>>), Error> {
         let slack = self.slack(selected);
         let touched = |key: VoxelKey| {
             query
@@ -251,6 +292,18 @@ impl CopcFile {
                 .missing
                 .iter()
                 .any(|m| above(m.key) && !touched(m.key));
+        // Asked of the query and not of its nodes: it may leave out all.
+        if others_left_out && let Some((key, outside)) = lock(&self.places).ask_part() {
+            return Err(self.wrong(&Fault {
+                at: outside.at,
+                reason: format!(
+                    "the node {key} of its COPC hierarchy was read before, and holds points \
+                     outside its cube: the hierarchy does not say where the points are, and this \
+                     query of a region would miss some"
+                ),
+                too_large: false,
+            }));
+        }
         let nodes = found
             .iter()
             .map(|e| Node {
@@ -264,7 +317,7 @@ impl CopcFile {
             .collect();
         let missing = loaded.missing.iter();
         let missing = missing.filter(|m| above(m.key) && touched(m.key));
-        (nodes, missing.cloned().collect())
+        Ok((nodes, missing.cloned().collect()))
     }
 
     /// The hierarchy, loaded once. One that pages are missing from stays so
@@ -442,15 +495,18 @@ impl CopcFile {
     /// points counted, no more and no fewer, and ends where they end
     /// (IO-29). A point that lies outside the cube of its node, beyond what
     /// [`nodes`](Self::nodes) allows for, shows that the hierarchy does not
-    /// say where points are. When the query left out nodes or pages on its
-    /// word, that is an error; when it left out none, it is a warning.
+    /// say where points are. When a query of this file left out nodes or pages
+    /// on its word, that is an error, whichever query the node was selected
+    /// for, since the answer given may be short; when none did, it is a
+    /// warning, and a query that leaves some out later is the error
+    /// ([`nodes`](Self::nodes)).
     ///
     /// # Errors
     ///
     /// Those of [`LasFile::decode`], for a node whose bytes do not hold its
     /// points; [`Error::CopcHierarchy`] for a point outside the cube of its
-    /// node, when others were left out, which says that points of the region
-    /// may be in none of the nodes selected; a node selected for a region
+    /// node, when others were left out, which says that points of a region
+    /// may be in none of the nodes selected for it; a node selected for a region
     /// with a selection that moves the points less than `selected` does.
     pub fn decode(
         &self,
@@ -484,10 +540,13 @@ impl CopcFile {
             (0..2).any(|axis| p[axis] < reach[axis] || p[axis] > reach[axis + 2])
         };
         if let Some(first) = (0..cloud.len()).find(outside) {
-            if node.others_left_out {
+            let points = (first..cloud.len()).filter(outside).count() as u64;
+            let at = node.bytes.start;
+            let short = lock(&self.places).found_outside(node.key, Outside { at, points });
+            if short || node.others_left_out {
                 let ([x, y], cube) = (place(first), node.cube);
                 return Err(self.wrong(&Fault {
-                    at: node.bytes.start,
+                    at,
                     reason: format!(
                         "the point {} of the node {} of its COPC hierarchy, at X {x} and Y {y}, \
                          lies outside the cube of the node, X {} to {} and Y {} to {}: the \
@@ -503,8 +562,6 @@ impl CopcFile {
                     too_large: false,
                 }));
             }
-            let points = (first..cloud.len()).filter(outside).count() as u64;
-            lock(&self.misplaced).insert(node.key, points);
         }
         Ok(cloud)
     }
@@ -542,13 +599,13 @@ impl CopcFile {
                 },
             });
         }
-        let misplaced = lock(&self.misplaced);
-        if !misplaced.is_empty() {
+        let outside = &lock(&self.places).outside;
+        if !outside.is_empty() {
             warnings.push(Warning {
                 location: self.las.location().clone(),
                 kind: WarningKind::PointsOutsideNodes {
-                    points: misplaced.values().sum(),
-                    nodes: misplaced.len() as u64,
+                    points: outside.values().map(|o| o.points).sum(),
+                    nodes: outside.len() as u64,
                 },
             });
         }
@@ -559,6 +616,22 @@ impl CopcFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What was found of a node stands when a read into a coarser scale finds
+    /// less, and each order of the two facts is told.
+    #[test]
+    fn what_was_found_of_a_node_stands() {
+        let mut places = Places::default();
+        for points in [3, 1, 2] {
+            let found = Outside { at: 691, points };
+            assert!(!places.found_outside(VoxelKey::ROOT, found));
+        }
+        assert_eq!(places.outside[&VoxelKey::ROOT].points, 3);
+        assert_eq!(places.ask_part().unwrap().0, VoxelKey::ROOT);
+        let mut places = Places::default();
+        assert!(places.ask_part().is_none());
+        assert!(places.found_outside(VoxelKey::ROOT, Outside { at: 691, points: 1 }));
+    }
 
     /// An offset far from the points makes their coordinates coarse, and the
     /// slack has room for it: the coordinates computed there are off by more

@@ -548,12 +548,14 @@ What P1-7 leaves to the packages that build on it:
   record, or the first call of `nodes`, before any point is read: for a local
   file, warn with its text and plan the file as a LAZ file, by the units of
   `CopcFile::las`, every point tested, a depth limit refused; for a remote
-  file, fail with it. The same error can come from `decode`, when a node holds
-  points outside its cube (D86): chunks of a local file may then have been
-  made from the hierarchy already, and may be short, so the file has to be
-  read again as LAZ from its first chunk, or the run has to fail and say so:
-  P2a-3 settles which. It is never a missing unit, whatever `--allow-missing`
-  says.
+  file, fail with it. The same error can come later: from `decode`, when a node
+  holds points outside its cube (D86) and any query of the file left nodes out,
+  and from `nodes`, for a query that leaves some out once such a node is known.
+  The `CopcFile` remembers both, so the chunks of a run share one. Chunks of a
+  local file may then have been made from the hierarchy already, and may be
+  short, so the file has to be read again as LAZ from its first chunk, or the
+  run has to fail and say so: P2a-3 settles which. It is never a missing unit,
+  whatever `--allow-missing` says.
 - P2a-6. `lasr info` prints the points of each depth, from
   `nodes(&Query::default())`.
 - Phase 5, the COPC writer. The files of `tests/golden/copc` and the queries
