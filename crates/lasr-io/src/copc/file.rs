@@ -792,13 +792,19 @@ mod tests {
         };
         let far = 1e9;
         let east = file.info.reach(last, file.slack(&selected))[0].next_down();
-        let query = Query {
-            region: Some(Region::Rectangle(
-                BoundingBox::new(-far, -far, east, far).unwrap(),
-            )),
-            depth: None,
-        };
-        for (beside, left_out) in [(false, false), (true, true)] {
+        // One below the depth limit of a query is not needed, whatever its place.
+        for (beside, depth, left_out) in [
+            (false, None, false),
+            (true, None, true),
+            (true, Some(20), true),
+            (true, Some(19), false),
+        ] {
+            let query = Query {
+                region: Some(Region::Rectangle(
+                    BoundingBox::new(-far, -far, east, far).unwrap(),
+                )),
+                depth,
+            };
             let (tree, mut missing) = file.read_pages(true).unwrap();
             let (index, unlisted) = tree.into_index();
             let first = (0..MAX_PAGES_NAMED as u32).map(|x| VoxelKey {
