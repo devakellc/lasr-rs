@@ -284,6 +284,119 @@ fn the_search_for_the_probe_tile_ends_after_16_tiles() {
     }
 }
 
+/// A file of the synthetic dataset.
+fn fixture(name: &str) -> Vec<u8> {
+    std::fs::read(super::golden::path(SYNTHETIC).join(name)).unwrap()
+}
+
+/// The pages on the way to the probe tile: `read` of them hold no point, and
+/// `gone`, whose keys come first, are not there. The last one read, or the root
+/// page when there is none, lists the good tile.
+pub(super) fn many_pages(name: &str, read: usize, gone: usize) -> Copy {
+    let good = fixture("ept-data/2-1-0-1.laz");
+    let tile = r#""13-0-0-0":7"#;
+    let mut root = r#"{"0-0-0-0":0"#.to_owned();
+    for x in 0..gone {
+        root += &format!(r#","11-{x}-0-0":-1"#);
+    }
+    for x in 0..read {
+        root += &format!(r#","12-{x}-0-0":-1"#);
+    }
+    if read == 0 {
+        root += &format!(",{tile}");
+    }
+    let copy = Copy::made(
+        name,
+        &[("0-0-0-0", &format!("{root}}}"))],
+        &[("13-0-0-0", good.clone())],
+    );
+    for x in 0..read {
+        let mut page = format!(r#"{{"12-{x}-0-0":0"#);
+        if x + 1 == read {
+            // Below its own page.
+            let key = format!("13-{}-0-0", 2 * x);
+            page += &format!(r#","{key}":7"#);
+            copy.write(&format!("ept-data/{key}.laz"), good.clone());
+        }
+        copy.page(&format!("12-{x}-0-0"), &(page + "}"));
+    }
+    copy
+}
+
+/// The search for the probe tile reads 1,000 pages, the root page among them,
+/// and leaves out 16; it asks for none after them (D157), there or not. A tile
+/// that the pages before list is still tried, and pages left out do not count
+/// as read.
+#[test]
+fn the_search_for_the_probe_tile_ends_after_1000_pages() {
+    for (read, gone, opens) in [
+        (999, 0, true),
+        (1000, 0, false),
+        (999, 15, true),
+        (0, 16, true),
+        (0, 17, false),
+        (1, 15, true),
+        (1, 16, false),
+    ] {
+        let what = format!("{read} {gone}");
+        let copy = many_pages("probe-pages", read, gone);
+        let opened = EptDataset::open(&sources(), &copy.location(), MissingUnits::Skip);
+        if opens {
+            let ept = opened.unwrap_or_else(|error| panic!("{what}: {error}"));
+            assert_eq!(ept.probe().0.key().depth(), 13, "{what}");
+            assert_eq!(ept.skipped().count(), gone as u64, "{what}");
+            continue;
+        }
+        let error = opened.unwrap_err();
+        assert!(matches!(error, Error::InvalidEpt { .. }), "{error:?}");
+        assert!(!error.concerns_run(), "{error}");
+        let text = error.to_string();
+        assert!(text.contains("the dataset may be sound"), "{text}");
+        assert!(!text.contains("could not be opened"), "{text}");
+        if gone == 0 {
+            assert!(text.contains("found in 1000 pages"), "{text}");
+            assert!(!text.contains("left out"), "{text}");
+        } else {
+            assert!(text.contains("before 16 pages"), "{text}");
+            assert!(
+                text.contains("left out: 16, the first because: cannot open"),
+                "{text}"
+            );
+            assert!(text.contains("11-0-0-0.json"), "{text}");
+        }
+    }
+    // Without leave to skip, the first page that is not there ends it.
+    let copy = many_pages("probe-pages", 1, 17);
+    let error = EptDataset::open(&sources(), &copy.location(), MissingUnits::Fail).unwrap_err();
+    assert!(error.is_not_found(), "{error}");
+}
+
+/// Short of the limits, a search that found no tile to try says so, and which
+/// pages it could not look into.
+#[test]
+fn a_search_without_a_tile_names_the_pages_left_out() {
+    let root = r#"{"0-0-0-0":0,"11-0-0-0":-1,"11-1-0-0":-1}"#;
+    let copy = Copy::made("no-tile", &[("0-0-0-0", root)], &[]);
+    let error = EptDataset::open(&sources(), &copy.location(), MissingUnits::Skip).unwrap_err();
+    let text = error.to_string();
+    assert!(text.contains("list no tile with points; pages"), "{text}");
+    assert!(text.contains("left out: 2, the first because"), "{text}");
+    assert!(text.contains("11-0-0-0.json"), "{text}");
+}
+
+/// The limits are those of the search: a query reads any number of pages.
+#[test]
+fn a_query_reads_more_pages_than_the_search() {
+    let copy = many_pages("query-pages", 1100, 20);
+    let root = String::from_utf8(copy.bytes("ept-hierarchy/0-0-0-0.json")).unwrap();
+    copy.page("0-0-0-0", &root.replacen(":0", ":31", 1));
+    copy.write("ept-data/0-0-0-0.laz", fixture("ept-data/0-0-0-0.laz"));
+    let ept = EptDataset::open(&sources(), &copy.location(), MissingUnits::Skip).unwrap();
+    let nodes = ept.nodes(&sources(), &EptQuery::default()).unwrap();
+    assert_eq!(super::keys(&nodes), ["0-0-0-0", "13-2198-0-0"]);
+    assert_eq!(ept.skipped().count(), 20);
+}
+
 /// The longest tile that is read is a setting, for a local dataset too, the
 /// probe tile included.
 #[test]

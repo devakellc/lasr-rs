@@ -291,6 +291,21 @@ fn tiles_that_are_all_refused_end_the_opening() {
     assert_eq!(server.seen().len(), 18);
 }
 
+/// The page after the 1,000 that the search for the probe tile reads, and after
+/// the 16 that it leaves out, is not asked for (D157).
+#[test]
+fn no_page_is_asked_for_beyond_the_limits_of_the_search() {
+    for (read, gone, asked) in [(1005, 0, 1000), (3, 20, 1 + 16)] {
+        let copy = super::missing::many_pages("http-probe-pages", read, gone);
+        let server = serve(&copy);
+        let error = EptDataset::open(&quick(), &signed(&server), MissingUnits::Skip).unwrap_err();
+        assert!(error.to_string().contains("may be sound"), "{error}");
+        is_clean(&error.to_string());
+        // And the ept.json.
+        assert_eq!(server.seen().len(), asked + 1);
+    }
+}
+
 /// The west of the synthetic dataset, which the page of 1-1-0-0 is not in.
 fn west() -> EptQuery {
     let (x, y) = (500_000.0, 4_400_000.0);

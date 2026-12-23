@@ -195,6 +195,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D148 | When a raise of the limit of requests in flight asks for a new proof | Each raise needs a proof, as D81 says; a raise that lets no request start, because as many are in flight as the new limit after a fall, asks for no new one, so that the limit may rise step by step while requests under way are finishing (IO-6). The rule as first built asked for a new proof after each raise, which no request in flight could give. What the choice rests on, as the owner was told: after a stop of some seconds the rule as built is slow to speed up, 303 s against 125 s with the change for 400 pieces of 2 MB from a slow server that is silent for 6 s in every 20 s; one simulated case with short stops is slower with it, 217 s against 165 s; in 5,000 simulated workloads it lost no more reads than the version as built; the third option, to raise without a proof as the rule as compared did, lost reads in 5 against 2. Answers OQ-100, on the reviewer's recommendation | User, 2026-12-23 |
 | D149 | A failure of the network during a run with `--allow-missing` | A failure of the network or an overloaded server that lasts after all retries (IO-9) ends the run with its cause, for every remote source: "missing" is only data that is absent or that may not be read (IO-17). The owner was told that such a piece was listed as missing and the run went on without it, although the data probably exists, so that results could lack it; and that a run over one bad server now stops. The other option was to keep listing it. Built in P1-6d. Answers OQ-103 with option (b) | User, 2026-12-23 |
 | D150 | `lasr info` over several sources when S3 refuses one of them | The others are reported and the refused one is named, with the exit status of D104, as for a file that cannot be read. The owner was told that the alternative is to stop at the first error of access. Built with the second half of P1-11. Answers OQ-104 with option (a) | User, 2026-12-23 |
+| D157 | How many pages the search for the probe tile of an EPT dataset reads | Give up early: opening fails with a clear error once 1,000 pages were read, or 16 pages had to be left out, before a tile was found (IO-38). The owner was told that a normal dataset has a usable tile on the first page, and that without a limit a broken or hostile remote dataset could keep the opening busy for about 5 days (calculated at 50 ms a request, not run). The other options were no limit but that of D147, and to read the pages of one depth together. Answers OQ-110 with option (b) | User, 2026-12-23 |
 
 ## 2. Terms
 
@@ -2042,13 +2043,22 @@ proxy; and URLs with their query string at the trace level of its logs
   dataset fails with the cause of the first (D108, V139): since the first tile
   that serves ends the search, these are the first 16 tiles in the order above
   that the hierarchy counts points in. A tile that opens and holds no point is
-  one of them; a tile listed in two pages is one; pages do not count, whether
-  they are read or left out. A page of a
-  lower key than the first tile is read on the way, and is a unit as any other
-  (IO-17). The tile's bytes stay cached (IO-12). The `schema` of `ept.json` is
-  not used: its names vary between datasets and it omits the LAS flags,
-  which is why lasR does the same. lasR probes the first tile with points in
-  the key order of the hierarchy pages, breadth first (V60).
+  one of them; a tile listed in two pages is one; pages do not count among them.
+  A page of a lower key than the first tile is read on the way, one after the
+  other, and is a unit as any other (IO-17). They have limits of their own
+  (D157): once 1,000 pages were read, the root page included, or 16 were left
+  out, which `--allow-missing` alone does, the search asks for no other page.
+  When it needs one, opening the dataset fails, whatever may be missing, with an
+  error that names the limit, says that the dataset may be sound, and gives the
+  first page left out with its reason. A page left out is not one read; a tile
+  that the pages before list is still tried; an error of the run (IO-17) ends
+  the search at once and leaves out nothing; and what queries read later has
+  only the limit of IO-39. The error is one of the dataset, as when 16 tiles do
+  not serve, and not of the run: another source can still be read. The tile's
+  bytes stay cached (IO-12). The `schema` of `ept.json` is not used: its names
+  vary between datasets and it omits the LAS flags, which is why lasR does the
+  same. lasR probes the first tile with points in the key order of the hierarchy
+  pages, breadth first (V60).
 - **IO-39.** Every key of a loaded hierarchy file is a node. The reader does not
   assume that the parent of a node, or the root tile, exists. A count of 0 is
   skipped. A count of −1 points to another hierarchy file, loaded only when a
@@ -2201,7 +2211,10 @@ proxy; and URLs with their query string at the trace level of its logs
   finite or have a minimum above their maximum (D71, V104). The file system
   is asked whether the local files of a VPC are there and are regular files
   when the catalog is built (V105); one that is there and cannot be read is
-  found when it is opened (IO-47), and so is a remote one.
+  found when it is opened (IO-47), and so is a remote one. An EPT dataset is
+  empty only when its whole hierarchy was read: one whose search for the probe
+  tile meets a limit of pages, as with more than 1,000 pages and no tile, is
+  refused and not left out as empty (IO-38, D157).
 - **IO-45.** The headers of remote sources are read in parallel through the
   I/O scheduler, with the requests of IO-33, counted as metadata (IO-13):
   - Up to as many threads as the ceiling of IO-6 take the files in catalog
@@ -3985,7 +3998,7 @@ they stay cheap:
 | OQ-100 | A raise of the limit of IO-6 without a proof. D81 says that the limit is raised when a request started since the last raise has shown that it did no harm. The rule as compared in P1-5c did more, which nobody had noticed: after a fall more requests are in flight than the limit allows, and when they are fed their sum was higher than the limit and raised it without any proof. (a) Only a proof raises the limit, and each raise asks for a new one: as first built. It is slow after a link stopped for some seconds. The limit then falls to 1 or 2 with up to 64 bodies in flight; when they flow again it rises one step, all of them started before that raise, so that none is a proof, and nothing new starts until nearly all have ended. (b) As compared: the limit may also rise without a proof, to the number of requests in flight that are fed, up to half more. (c) Only a proof raises the limit, as D81 says, but a raise that lets no request start, because as many are in flight, asks for no new proof: nothing started that could give one. **Measured** by the reviewer, once each, 10 MB/s with nothing for 6 s of every 20 s, 400 bodies of 2 MB: 151.8 s with (a) and 111.9 s with (c) with headers at 0.28 s, 302.5 s and 124.9 s with headers at 1.5 s. **Simulated**, 5,000 drawn workloads: lost more reads than another of the three (a) 3, (b) 5, (c) 2; over twice the time of the best (a) 13, (b) 4, (c) 3; not ended in the time given (a) 34, (b) 31, (c) 33. Against (c): stops of 1.5 s in every 10 s, headers at 1.5 s, tiles of 250 KB, take 217 s against 165 s (simulated); and after a server refused requests, once the 5 s are over, one proof started before the refusals takes the limit back up to the number still in flight, one step in each interval, before any request sent since then has shown that the server serves again; no request starts by those steps, and the first that lets one start asks for a new proof afterwards. A second difference between the rule as compared and as built is kept in all three: the first carried proofs and counts of failures over from intervals in which no request waited, the second forgets them, as IO-6 says; that changed 189 of the 5,000 workloads, 3 slower by more than 1.25 times and 3 faster, and lost no read. Recommendation: (c), which keeps to D81 and cures what (a) costs. Answered on 2026-12-23 (D148): (c). Found after the answer: with a server that answers 503 above 8 requests at once, 60 objects of 8 MiB take 110 s with (c) and 89.5 s with (a), and draw 15 refusals against 10, measured | Answered |
 | OQ-103 | What a failure that lasts after all retries (a timeout, a lost connection, 503) means with `--allow-missing`. IO-17 lists the unit as missing; D145 says that missing is only what is absent or refused. Options: (a) the unit is missing, as built; (b) the run ends with the cause. Answered on 2026-12-23 (D149): (b) | Answered |
 | OQ-104 | `lasr info` over several sources when S3 refuses the credentials or the bucket of one. Options: (a) the others are reported and that one is named, as D104 says of an unreadable file; (b) it stops, as a run does (D145). Answered on 2026-12-23 (D150): (a) | Answered |
-| OQ-110 | How many pages the search for the probe tile of an EPT dataset may read. It ends after 16 tiles that do not serve (D108), and pages do not count (IO-38). They are read one after the other, so that a remote hierarchy whose pages lead to other pages and to no tile makes opening the dataset take as many requests in a row, up to the 8,388,608 nodes of D147; with `--allow-missing` pages that are not there do so too, about 5 days at 50 ms a request (computed, not run). No real dataset like this is known: the tile of the root or one of its children is nearly always there. Options: (a) as built: no limit but that of D147, and an interrupt ends it; (b) opening fails, with the first cause, once 16 pages had to be left out, or 1,000 were read, before a tile served; (c) the pages of one depth are read together, as a query reads them: faster, still without a limit, and with requests that the search may not need. Recommendation: (b): a dataset in this state is not one to go on with | Phase 2 (P2a-5, which builds `--allow-missing`) |
+| OQ-110 | How many pages the search for the probe tile of an EPT dataset may read. It ends after 16 tiles that do not serve (D108), and pages do not count (IO-38). They are read one after the other, so that a remote hierarchy whose pages lead to other pages and to no tile makes opening the dataset take as many requests in a row, up to the 8,388,608 nodes of D147; with `--allow-missing` pages that are not there do so too, about 5 days at 50 ms a request (computed, not run). No real dataset like this is known: the tile of the root or one of its children is nearly always there. Options: (a) as built: no limit but that of D147, and an interrupt ends it; (b) opening fails, with the first cause, once 16 pages had to be left out, or 1,000 were read, before a tile served; (c) the pages of one depth are read together, as a query reads them: faster, still without a limit, and with requests that the search may not need. Recommendation: (b): a dataset in this state is not one to go on with. Answered on 2026-12-23 (D157): (b) | Answered |
 
 ## 15. References
 
@@ -5257,8 +5270,9 @@ P1-8b (2026-12-23) built D147 and D145 for EPT:
   to try the next tile, up to 16, and the refusal of a page or a tile left it
   out. A point outside the cube of its node is an error of the run too
   (`Error::concerns_run`), since answers given before may be short (D132).
-- The search for the probe tile may read pages without a limit but that of
-  D147: OQ-110, new.
+- The search for the probe tile could read pages without a limit but that of
+  D147. OQ-110 asked, and the owner answered with 1,000 pages read and 16 left
+  out (D157): IO-38 and IO-44.
 
 The critique of an outside reviewer of draft 5 (2026-12-22) found that a
 merged file could hold GPS times of two encodings under one bit. The changes

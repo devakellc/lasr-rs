@@ -118,6 +118,23 @@ fn a_refusal_of_the_run_ends_the_search_for_the_probe_tile() {
     }
 }
 
+/// So it does among pages that are left out, and is not one of the 16 that may
+/// be (D157): it is the error, at the page before the last of them and at the
+/// last.
+#[test]
+fn a_refusal_of_the_run_is_no_page_left_out_by_the_search() {
+    for at in [15, 16] {
+        let server = serve();
+        let pages: Vec<_> = (1..=20).map(|x| format!("\"9-{x}-0-0\":-1")).collect();
+        server.put(ROOT_PAGE, format!("{{{}}}", pages.join(",")));
+        let sources = sources(&Fakes::new(), &server, &KEYS);
+        let page = format!("/bucket/d/ept-hierarchy/9-{at}-0-0.json");
+        server.faults(&page, [code(400, "ExpiredToken")]);
+        is_of_the_run(&open(&sources, MissingUnits::Skip).unwrap_err(), "renew");
+        assert_eq!(server.seen().len(), 2 + at);
+    }
+}
+
 /// What is of the object is a missing unit: 403 is what S3 says of a missing
 /// key when the caller may not list.
 #[test]

@@ -82,6 +82,14 @@ const PAGES_AT_ONCE: usize = 4096;
 /// refused, one request after another.
 pub const MAX_PROBES: u32 = 16;
 
+/// The most pages that the search for the probe tile reads, the root page
+/// included, and the most that it leaves out: when it needs another page then,
+/// the dataset is not opened (D157). Pages are read one after another here, and
+/// a hierarchy can name millions that lead to no tile.
+pub const MAX_PROBE_PAGES: u32 = 1000;
+/// See [`MAX_PROBE_PAGES`].
+pub const MAX_PROBE_PAGES_LEFT_OUT: u32 = 16;
+
 /// What becomes of a run when a unit that a hierarchy lists cannot be read:
 /// not fetched after the retries, not found, or not decoded (IO-17).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -147,17 +155,19 @@ impl EptDataset {
     /// a row did not serve: the first ones, by key, that the hierarchy counts
     /// points in, whatever pages lie between them, since the first that serves
     /// is the probe tile. A tile that opens and holds no point is one of them;
-    /// a tile listed in two pages is one tile. A failure that may pass, such as a server that does not
-    /// answer after the retries, is an error whatever `missing` says: which
-    /// tile gives the schema and the scales must not depend on it.
+    /// a tile listed in two pages is one tile. Nor does it ask for another page
+    /// once it read [`MAX_PROBE_PAGES`], or left out
+    /// [`MAX_PROBE_PAGES_LEFT_OUT`]. A failure that may pass, such as a server
+    /// that does not answer after the retries, is an error whatever `missing`
+    /// says: which tile gives the schema and the scales must not depend on it.
     ///
     /// # Errors
     ///
     /// An `ept.json` that cannot be read or is refused ([`EptInfo::parse`]);
     /// a root page that cannot be read, whatever `missing` says (IO-17);
     /// another page that lies on the way to the probe tile, unless it may be
-    /// missing; no tile with points that can be opened, or none among the
-    /// first [`MAX_PROBES`].
+    /// missing; no tile with points that can be opened, or none before the
+    /// search met one of its limits.
     pub fn open(
         sources: &ByteSources,
         location: &Location,
@@ -526,8 +536,23 @@ fn find_probe(
 ) -> Result<Probe, Error> {
     let mut search = hierarchy.search();
     let (mut tried, mut last, mut first_failure) = (0u32, None, None);
+    // The pages read, those left out, and the limit of them that was met.
+    let (mut pages, mut left_out, mut limit) = (0u32, 0u32, None);
     while let Some(step) = search.step() {
         match step {
+            Step::Page(_) if pages == MAX_PROBE_PAGES => {
+                limit = Some(format!(
+                    "in {pages} pages of its hierarchy, the most that the search reads"
+                ));
+                break;
+            }
+            Step::Page(_) if left_out == MAX_PROBE_PAGES_LEFT_OUT => {
+                limit = Some(format!(
+                    "before {left_out} pages of its hierarchy had to be left out, the most that \
+                     the search passes over"
+                ));
+                break;
+            }
             Step::Page(key) => {
                 let read = sources
                     .open(&policy.locate(EptUnit::Page, key)?)
@@ -537,12 +562,14 @@ fn find_probe(
                             .page(key, &bytes)
                             .map_err(|fault| policy.page_fault(key, fault))
                     });
-                if let Err(error) = read {
-                    if !is_lasting(&error) {
-                        return Err(error);
+                match read {
+                    Ok(()) => pages += 1,
+                    Err(error) if is_lasting(&error) => {
+                        ledger.skip(policy.skip(EptUnit::Page, key, None, error)?);
+                        search.leave_out(key);
+                        left_out += 1;
                     }
-                    ledger.skip(policy.skip(EptUnit::Page, key, None, error)?);
-                    search.leave_out(key);
+                    Err(error) => return Err(error),
                 }
             }
             // Listed in two pages, and tried.
@@ -579,20 +606,36 @@ fn find_probe(
             }
         }
     }
-    let why = match first_failure {
-        Some(error) => format!("; the first that could not be opened: {error}"),
-        None => String::new(),
-    };
-    let which = match tried {
-        MAX_PROBES => format!(
+    let gives = "gives the schema of its points";
+    let mut reason = match (limit, tried) {
+        (Some(limit), _) => {
+            format!("no tile that {gives} was found {limit}; the dataset may be sound")
+        }
+        (None, 0) => {
+            "the pages of its hierarchy that were read list no tile with points".to_owned()
+        }
+        (None, MAX_PROBES) => format!(
             "none of the first {tried} tiles that its hierarchy lists with points, after which \
-             the search ends,"
+             the search ends, {gives}"
         ),
-        _ => format!("none of the {tried} tiles that its hierarchy lists with points"),
+        (None, _) => {
+            format!("none of the {tried} tiles that its hierarchy lists with points {gives}")
+        }
     };
+    if let Some(error) = first_failure {
+        reason += &format!("; the first that could not be opened: {error}");
+    }
+    let skipped = ledger.skipped();
+    if let Some(first) = skipped.named.first() {
+        reason += &format!(
+            "; pages of it that were left out: {}, the first because: {}",
+            skipped.count(),
+            first.reason
+        );
+    }
     Err(Error::InvalidEpt {
         location: policy.location.to_string(),
-        reason: format!("{which} gives the schema of its points{why}"),
+        reason,
     })
 }
 
