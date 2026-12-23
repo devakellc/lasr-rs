@@ -356,7 +356,7 @@ fn the_body_of_a_refusal_is_read_to_a_limit() {
     let error = open(&sources, "s3://bucket/key")
         .read_all(MOST)
         .unwrap_err();
-    assert_eq!(error.failure(), Some(Failure::Final));
+    assert_eq!(error.failure(), Some(Failure::Refused));
     assert_eq!(sources.counts().total.points.bytes, 64 << 10);
 }
 
@@ -552,17 +552,26 @@ fn failures_of_s3_keep_their_kinds() {
     let signed = sources(&Fakes::new(), &server, &KEYS);
     for (fault, failure, requests) in [
         (code(404, "NoSuchKey"), Failure::NotFound, 1),
-        (code(403, "AccessDenied"), Failure::Final, 1),
+        (code(403, "AccessDenied"), Failure::Refused, 1),
         (code(404, "NoSuchBucket"), Failure::Access, 1),
         (code(503, "SlowDown"), Failure::Throttled, 6),
         (code(400, "RequestTimeout"), Failure::TransientStatus, 6),
+        (code(409, "OperationAborted"), Failure::TransientStatus, 6),
+        // Not counted as throttling answers, though their status is that of one
+        // (IO-13).
+        (code(503, "OperationAborted"), Failure::TransientStatus, 6),
+        (code(503, "RequestTimeout"), Failure::TransientStatus, 6),
     ] {
         let before = server.seen().len();
+        let throttled = signed.counts().total.points.throttled;
         server.faults("/bucket/key", std::iter::repeat_n(fault, requests));
         let error = open(&signed, "s3://bucket/key").read_all(MOST).unwrap_err();
         assert_eq!(error.failure(), Some(failure), "{error}");
         assert_eq!(error.is_not_found(), failure == Failure::NotFound);
         assert_eq!(server.seen().len() - before, requests, "{error}");
+        let throttled = signed.counts().total.points.throttled - throttled;
+        let expected = if failure == Failure::Throttled { 6 } else { 0 };
+        assert_eq!(throttled, expected, "{error}");
         let attempts = format!("({requests} attempt");
         assert!(error.to_string().contains(&attempts), "{error}");
     }

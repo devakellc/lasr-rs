@@ -416,7 +416,7 @@ fn failures_are_classified() {
         (Fault::Status(504), Failure::TransientStatus),
         (Fault::Status(404), Failure::NotFound),
         (Fault::Status(410), Failure::NotFound),
-        (Fault::Status(403), Failure::Final),
+        (Fault::Status(403), Failure::Refused),
         (Fault::Status(400), Failure::Final),
         (Fault::Drop, Failure::ConnectionLost),
         (Fault::Reset, Failure::ConnectionLost),
@@ -431,7 +431,10 @@ fn failures_are_classified() {
         assert_eq!(error.is_not_found(), failure == Failure::NotFound);
         assert_eq!(
             error.failure().unwrap().is_transient(),
-            !matches!(failure, Failure::NotFound | Failure::Final)
+            !matches!(
+                failure,
+                Failure::NotFound | Failure::Refused | Failure::Final
+            )
         );
         let message = error.to_string();
         assert!(message.contains("bytes 0-99"), "{message}");

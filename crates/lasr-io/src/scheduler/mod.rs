@@ -1339,10 +1339,7 @@ impl Shared {
                 Err(error @ (Error::S3Setup { .. } | Error::S3Unsupported { .. })),
             ) => self.fail_with(state, &data, &|| s3_error(&error)),
             (Outcome::Failed { data, attempts }, Err(error)) => {
-                let (failure, cause) = match error {
-                    Error::Request { failure, cause, .. } => (failure, cause),
-                    other => (Failure::Final, other.to_string()),
-                };
+                let (failure, cause) = failure_and_cause(error);
                 let attempts = match attempts {
                     1 => "1 attempt".to_string(),
                     n => format!("{n} attempts"),
@@ -1411,6 +1408,16 @@ impl Shared {
                 To::Cache(key) => state.cache.fail(key, error),
             }
         }
+    }
+}
+
+/// The kind of failure of a request that is over, and its cause. An attempt
+/// gives no other error than that of a request, but for those of S3 access,
+/// which are passed on as they are; any other would say nothing of the object.
+fn failure_and_cause(error: Error) -> (Failure, String) {
+    match error {
+        Error::Request { failure, cause, .. } => (failure, cause),
+        other => (Failure::Final, other.to_string()),
     }
 }
 

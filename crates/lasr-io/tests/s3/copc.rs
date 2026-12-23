@@ -101,24 +101,85 @@ fn a_refusal_of_the_run_leaves_no_page_out() {
     }
 }
 
-/// What is of the object, or passes and did not in time, is a missing page:
-/// 403 is what S3 says of a missing key when the caller may not list.
+/// What is of the object is a missing page: 403 is what S3 says of a missing
+/// key when the caller may not list.
 #[test]
 fn a_refusal_of_the_object_leaves_its_pages_out() {
-    for (fault, attempts) in [
-        (code(403, "AccessDenied"), 1),
-        (Fault::Status(403), 1),
-        (code(403, "InvalidObjectState"), 1),
-        (code(404, "NoSuchKey"), 1),
-        (code(404, "QZXJ"), 1),
-        (code(503, "SlowDown"), 6),
+    for fault in [
+        code(403, "AccessDenied"),
+        Fault::Status(403),
+        code(403, "InvalidObjectState"),
+        code(404, "NoSuchKey"),
+        code(404, "QZXJ"),
     ] {
         let server = serve();
         let file = open(&sources(&Fakes::new(), &server, &KEYS));
-        refuse_after_the_root_page(&server, &fault, attempts);
+        refuse_after_the_root_page(&server, &fault, 1);
         assert_eq!(query(&file).unwrap(), (NODES_OF_THE_ROOT_PAGE, 2));
         let (missing, _) = file.missing();
         assert!(missing.named.iter().all(|page| !page.error.concerns_run()));
+    }
+}
+
+/// Trouble of the server that lasts after the retries says nothing of the
+/// pages, and ends the query too (D149).
+#[test]
+fn a_server_in_trouble_leaves_no_page_out() {
+    for fault in [
+        code(503, "SlowDown"),
+        code(500, "InternalError"),
+        code(400, "RequestTimeout"),
+        code(409, "OperationAborted"),
+        // The status says that the code may not be the last word.
+        code(503, "NoSuchKey"),
+    ] {
+        let server = serve();
+        let file = open(&sources(&Fakes::new(), &server, &KEYS));
+        refuse_after_the_root_page(&server, &fault, 6);
+        let error = query(&file).unwrap_err();
+        assert!(error.concerns_run(), "{error}");
+        assert!(error.is_transient(), "{error}");
+        assert!(error.to_string().contains("(6 attempts)"), "{error}");
+        assert_eq!(query(&file).unwrap(), (NODES, 0), "after {error}");
+    }
+}
+
+/// A 416 to a range within the length that is known contradicts it, whatever it
+/// says of the size: the file changed or the server is wrong, and the pages may
+/// be there (IO-1, IO-17).
+#[test]
+fn a_range_refused_within_the_file_leaves_no_page_out() {
+    let sized = |size: u64| {
+        format!(
+            "<Error><Code>InvalidRange</Code><ActualObjectSize>{size}</ActualObjectSize></Error>"
+        )
+    };
+    let answer = |header: Option<&str>, body: String| Fault::Refuse {
+        status: 416,
+        headers: header
+            .map(|value| ("Content-Range".to_string(), value.to_string()))
+            .into_iter()
+            .collect(),
+        body,
+    };
+    for fault in [
+        Fault::Status(416),
+        answer(Some("bytes */99999999"), String::new()),
+        answer(Some("bytes */100"), String::new()),
+        code(416, "InvalidRange"),
+        answer(None, sized(99_999_999)),
+        answer(None, sized(100)),
+        code(416, "QZXJ"),
+        code(400, "InvalidRange"),
+    ] {
+        let server = serve();
+        let file = open(&sources(&Fakes::new(), &server, &KEYS));
+        refuse_after_the_root_page(&server, &fault, 1);
+        let error = query(&file).unwrap_err();
+        assert_eq!(error.failure(), Some(Failure::Final), "{fault:?}: {error}");
+        assert!(error.concerns_run(), "{error}");
+        assert_eq!(file.missing().0.count(), 0);
+        assert_eq!(query(&file).unwrap(), (NODES, 0), "after {error}");
     }
 }
 

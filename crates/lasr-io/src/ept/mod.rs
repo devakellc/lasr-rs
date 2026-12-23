@@ -92,8 +92,9 @@ pub const MAX_PROBE_PAGES: u32 = 1000;
 /// See [`MAX_PROBE_PAGES`].
 pub const MAX_PROBE_PAGES_LEFT_OUT: u32 = 16;
 
-/// What becomes of a run when a unit that a hierarchy lists cannot be read:
-/// not fetched after the retries, not found, or not decoded (IO-17).
+/// What becomes of a run when a unit that a hierarchy lists is missing: it is
+/// not there, may not be read, or is damaged (IO-17). Any other error ends the
+/// run in both cases ([`Error::concerns_run`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MissingUnits {
     /// It fails, with the error of the unit.
@@ -170,8 +171,9 @@ impl EptDataset {
     /// search met one of its limits, of tiles or of pages
     /// ([`Error::InvalidEpt`], D108, D157); [`Error::EptTooLarge`] when the
     /// pages on the way list more than [`MAX_NODES`] nodes (D147); and any error
-    /// of the run ([`Error::concerns_run`]): it was cancelled, or S3 refuses its
-    /// credentials (D145). None of them is a missing unit.
+    /// of the run ([`Error::concerns_run`]): it was cancelled, or the error
+    /// leaves open whether the data is there (IO-17, D145, D149, D162). None of
+    /// them is a missing unit.
     pub fn open(
         sources: &ByteSources,
         location: &Location,
@@ -325,7 +327,9 @@ impl EptDataset {
     /// A page that cannot be read, unless it may be missing. Errors of the run
     /// ([`Error::concerns_run`]), whatever may be missing:
     ///
-    /// - the run was cancelled, or S3 refuses its credentials (D145);
+    /// - the run was cancelled, or the error leaves open whether the data is
+    ///   there, such as that of a server that still fails after the retries
+    ///   (IO-17, D145, D149, D162);
     /// - [`Error::EptTooLarge`] when the pages list more than [`MAX_NODES`]
     ///   nodes. Every later call gives it too, whatever its query: one call at
     ///   a time reads the hierarchy, and no other answers meanwhile (D159);
@@ -597,26 +601,20 @@ fn advise(error: Error) -> Error {
     error.advising("the setting max_tile_bytes allows longer tiles")
 }
 
-/// Whether a unit that failed so would fail again: it is not there, or its
-/// bytes are not what they should be. Any other failure may pass, or is of the
-/// run (D145), which another unit would meet too.
+/// Whether a unit that failed so would fail again: it is not there, may not be
+/// read, or its bytes are not what they should be. Any other failure may pass,
+/// or is of the run (IO-17, D145, D149, D162), which another unit would meet
+/// too.
 fn is_lasting(error: &Error) -> bool {
-    use std::io::ErrorKind;
-    if error.concerns_run() {
-        return false;
-    }
-    match error {
-        Error::Request { failure, .. } => !failure.is_transient(),
-        Error::File { error, .. } => matches!(
-            error.kind(),
-            ErrorKind::NotFound
-                | ErrorKind::PermissionDenied
-                | ErrorKind::IsADirectory
-                | ErrorKind::FileTooLarge
-        ),
-        Error::InvalidLas { .. } | Error::UnsupportedLas { .. } | Error::InvalidEpt { .. } => true,
-        _ => false,
-    }
+    let of_a_unit = matches!(
+        error,
+        Error::Request { .. }
+            | Error::File { .. }
+            | Error::InvalidLas { .. }
+            | Error::UnsupportedLas { .. }
+            | Error::InvalidEpt { .. }
+    );
+    of_a_unit && !error.concerns_run()
 }
 
 /// Finds the probe tile, as [`EptDataset::open`] says; `None` when every page
@@ -772,8 +770,8 @@ mod tests {
     }
 
     /// The end of the run, by a cancel or by a panic of the scheduler, is no
-    /// fault of a unit: it is not left out, nor passed over in the search for
-    /// the probe tile.
+    /// fault of a unit, nor is any other error of the run (IO-17): the unit is
+    /// not left out, nor passed over in the search for the probe tile.
     #[test]
     fn a_run_that_ended_leaves_no_unit_out() {
         let location = Location::Local("d/ept.json".into());
@@ -783,6 +781,17 @@ mod tests {
         };
         let url = || Box::new(Url::parse("https://h.example/ept.json").unwrap());
         let key = EptKey::new(1, 0, 0, 0).unwrap();
+        let failed = |failure| Error::Request {
+            url: url(),
+            range: None,
+            failure,
+            cause: "refused".to_owned(),
+        };
+        let local = |kind: std::io::ErrorKind| Error::File {
+            path: "d/ept-data/1-0-0-0.laz".into(),
+            range: None,
+            error: kind.into(),
+        };
         for unit in [EptUnit::Page, EptUnit::Tile] {
             for ended in [
                 Error::Cancelled {
@@ -799,23 +808,30 @@ mod tests {
                 let error = policy.skip(unit, key, None, ended).unwrap_err();
                 assert!(error.ended_run(), "{error}");
             }
-            let refused = Error::Request {
-                url: url(),
-                range: None,
-                failure: Failure::Final,
-                cause: "refused".to_owned(),
-            };
-            assert!(is_lasting(&refused));
-            // S3 refuses the credentials: of every unit (D145).
-            let access = Error::Request {
-                url: url(),
-                range: None,
-                failure: Failure::Access,
-                cause: "expired".to_owned(),
-            };
-            assert!(!is_lasting(&access));
-            assert!(policy.skip(unit, key, None, access).is_err());
-            assert_eq!(policy.skip(unit, key, None, refused).unwrap().key, key);
+            // S3 refuses the credentials (D145), a server fails after the
+            // retries (D149), a signed link has expired (D154), no descriptor
+            // is left (D162): of every unit.
+            for of_the_run in [
+                failed(Failure::Access),
+                failed(Failure::Throttled),
+                failed(Failure::Timeout),
+                failed(Failure::Final),
+                local(std::io::ErrorKind::Other),
+            ] {
+                assert!(!is_lasting(&of_the_run), "{of_the_run}");
+                assert!(policy.skip(unit, key, None, of_the_run).is_err());
+            }
+            for of_the_unit in [
+                failed(Failure::Refused),
+                failed(Failure::NotFound),
+                failed(Failure::TooLong),
+                local(std::io::ErrorKind::NotFound),
+                local(std::io::ErrorKind::NotADirectory),
+            ] {
+                assert!(is_lasting(&of_the_unit), "{of_the_unit}");
+                let skipped = policy.skip(unit, key, None, of_the_unit).unwrap();
+                assert_eq!(skipped.key, key);
+            }
         }
     }
 

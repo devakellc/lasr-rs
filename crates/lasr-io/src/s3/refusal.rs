@@ -14,12 +14,16 @@ use super::region::Region;
 pub const MAX_REFUSAL: usize = 64 << 10;
 
 /// What a refusal is about, which decides whether a run that allows missing
-/// units may go on without what it asked for (IO-17, D145).
+/// units may go on without what it asked for (IO-17, D145, D149).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum About {
     /// The object asked for: it is not there, or S3 does not give it. Another
-    /// may be read. So are the refusals that pass and are retried.
+    /// may be read.
     Object,
+    /// The server at that moment: it is overloaded or in trouble, or the object
+    /// is being changed, or was, so that a range is no longer within it
+    /// (`InvalidRange`). The object may be there (D149).
+    Server,
     /// The access of the run: its credentials, their account, its clock, the
     /// bucket or how requests are made. Another object of the bucket is
     /// refused the same way.
@@ -41,13 +45,13 @@ pub(super) const CODES: [(&str, About); 35] = [
     ("AllAccessDisabled", About::Access),
     ("AuthorizationHeaderMalformed", About::Access),
     ("ExpiredToken", About::Access),
-    ("InternalError", About::Object),
+    ("InternalError", About::Server),
     ("InvalidAccessKeyId", About::Access),
     ("InvalidArgument", About::Access),
     ("InvalidBucketName", About::Access),
     ("InvalidObjectState", About::Object),
     ("InvalidPayer", About::Access),
-    ("InvalidRange", About::Object),
+    ("InvalidRange", About::Server),
     ("InvalidRequest", About::Access),
     ("InvalidSecurity", About::Access),
     ("InvalidToken", About::Access),
@@ -61,13 +65,13 @@ pub(super) const CODES: [(&str, About); 35] = [
     ("NoSuchVersion", About::Object),
     ("NotImplemented", About::Access),
     ("NotSignedUp", About::Access),
-    ("OperationAborted", About::Object),
+    ("OperationAborted", About::Server),
     ("PermanentRedirect", About::Access),
     ("RequestTimeTooSkewed", About::Access),
-    ("RequestTimeout", About::Object),
-    ("ServiceUnavailable", About::Object),
+    ("RequestTimeout", About::Server),
+    ("ServiceUnavailable", About::Server),
     ("SignatureDoesNotMatch", About::Access),
-    ("SlowDown", About::Object),
+    ("SlowDown", About::Server),
     ("TemporaryRedirect", About::Access),
     ("TokenRefreshRequired", About::Access),
     ("UserSuspended", About::Access),
@@ -172,22 +176,13 @@ pub fn parse_refusal(bytes: &[u8]) -> Refusal {
 }
 
 impl Refusal {
-    /// What a refusal with this status is about: what its code says, else the
-    /// status. Without a code that is known (an answer without a body, a
-    /// proxy, another store), the object is taken for missing only for what
-    /// says that it is not there, that the range is not, or that the server is
-    /// in trouble, and for a 403 whose body is `empty`; any other answer says
-    /// that the requests of the run are not taken. A 403 with a body gives a
-    /// reason that is not known, which may be the credentials.
+    /// What the refusal is about by its code, `None` without a code that is
+    /// known: an answer without a body, of a proxy or of another store, of
+    /// which the status and the body say it.
     #[cfg(feature = "remote")]
-    pub(super) fn about(&self, status: u16, empty: bool) -> About {
+    pub(super) fn about(&self) -> Option<About> {
         let known = CODES.iter().find(|(code, _)| self.code == Some(*code));
-        match (known, status) {
-            (Some((_, about)), _) => *about,
-            (None, 403) if empty => About::Object,
-            (None, 404 | 408 | 410 | 416 | 429 | 500 | 502 | 503 | 504) => About::Object,
-            (None, _) => About::Access,
-        }
+        known.map(|(_, about)| *about)
     }
 
     /// The text of a child of the root, the first of its name.
