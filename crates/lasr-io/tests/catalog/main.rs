@@ -3,6 +3,7 @@
 //!
 //! - `bcts`: the plan's P1-9 row, the `bcts` tiles as files, as a directory
 //!   and as `bcts.vpc`, against the golden files that record lasR;
+//! - `cut`: a file that is cut short (D178);
 //! - `ept`: an EPT dataset as the source of a run, against the golden files,
 //!   local and behind a URL;
 //! - `inputs`: what the inputs may be, their order, and what fails;
@@ -32,6 +33,7 @@ mod fuzz_vpc;
 mod test_server;
 
 mod bcts;
+mod cut;
 mod ept;
 mod hostile;
 mod inputs;

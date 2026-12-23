@@ -223,6 +223,8 @@ with evidence; the step is named.
 | D174 | Files with extra-bytes descriptors that were not read (D166), merged into one | Keep the values, drop the names: the values of the unread fields stay in the merged file, but without names, and a warning says so (DM-9, IO-23). No value ever gets a wrong name. The owner was told that lasr-rs cannot tell whether the unread fields of such files match, and that as first built values of one file could end up under the field names of another | User, 2026-12-23 |
 | D175 | The memory that hostile headers take as the program runs | The real figures are accepted: nothing changes in the program, and the specification gives what was measured and how (IO-33). The owner was told up to about 1.2 GB for 64 hostile files opened at once, up to 1.9 GB for `lasr info`, and up to 2.4 GB before D166, where about 590 MB had been told and about 1 GB accepted (D134), and that normal files do not come near this; told since that `lasr info` was measured at up to 2.0 GB, they kept the decision | User, 2026-12-23 |
 | D176 | An empty answer in place of an EPT tile or index page | It is retried first, like a server error (503), and ends the run only when it stays empty (IO-9, IO-17). The owner was told that a server may answer with success and send nothing, for example when a gateway is briefly in trouble, that this ended the run at the first empty answer, and that a file that really is empty costs a few extra requests. Built in P1-8c. Answers OQ-137 with option (b) | User, 2026-12-23 |
+| D177 | A cancel on Windows while a server hangs (OQ-121) | "Leave it for now." It stays as built and described in 5.2, and is looked at again before a program embeds lasr-rs on Windows. The owner was told that each request to a server that hangs can keep a thread and a connection for up to 30 s, for at most 64 requests, that reads have their error at once and that lasr-rs exits without waiting. Answers OQ-121 with option (a) | User, 2026-12-23 |
+| D178 | A LAZ file that is cut short, for example by a broken download | "Warn." `lasr info` and the start of a run warn that the file seems to be cut short, where what opening it brought shows it, without another request (IO-24). The owner was told that until then `lasr info` says nothing of it, that the error comes only when its points are read, so that nothing is lost silently, and that in most cases the damage can be noticed right away. After the review the main session settled two points in the terms of this decision: a file cut in its extended records is warned of too, compressed or not, and so is a COPC file, whose reader refuses it later | User, 2026-12-23 |
 | D179 | Files merged into one, of which a later one holds what does not fit the fields of the first | Stop with an error. The merge ends before writing and names the file and the field: nothing is lost silently, but the user has to change the order of the files or leave one out (DM-9). D184 says which typed fields stored with another data type do fit. The owner was told that the first file decides which fields the merged file has, that points can also carry extra bytes that have no name, and that not everything fits when a later file has more of these per point than the first, or stores a field of the same name with another data type; and that this is not built yet | User, 2026-12-23 |
 | D180 | A virtual point cloud on a server that `lasr info` may give up | It is no file that its server gave (D168): only the files that it lists are, so that an archive that gives the VPC and then no file is given up after 3 in a row, also when it redirects them to a server that does not answer (D170, IO-45). The owner was told and may change it. The review had 400 files of such a VPC all asked for | Main session, 2026-12-23, on the owner's delegation of that day |
 | D181 | What a server is on S3, for D168 | Each bucket counts apart, not the endpoint for all of them (IO-45): a bucket that does not answer keeps no file of another from being read. When the endpoint is down, each bucket costs 3 files with their retries. The owner was told and may change it. The review had 5 files of a sound bucket left unasked after 5 of a silent one | Main session, 2026-12-23, on the owner's delegation of that day |
@@ -1617,10 +1619,12 @@ that says the run was cancelled, and the HTTP client closes every
 connection it holds: a request blocked on its connection, for bytes or to
 send them, in a TLS handshake or a proxy's tunnel, ends at once; one that
 resolves a name or opens a TCP connection ends within those timeouts of
-IO-8, 20 s with the defaults, and its result is dropped. On Windows, closing
-a connection does not wake a thread that waits for bytes on it: such a request
+IO-8, 20 s with the defaults, and its result is dropped. On Windows, shutting
+a socket down does not wake a thread that waits for bytes on it: such a request
 ends when the server closes its side, as one does that reads the connection,
-and at the latest at the idle timeout of IO-8, 30 s with the default (OQ-121).
+and at the latest at the idle timeout of IO-8, 30 s with the default (D177).
+Until then each such request, at most as many as the ceiling of IO-6 lets be in
+flight, 64, keeps its thread, its connection and what it received of its body.
 The reads that wait for it have their error at once all the same, and the
 program does not wait for the thread when it ends. Local files are not
 concerned (IO-5). A panic in an attempt, a defect, ends that request
@@ -1901,7 +1905,42 @@ proxy; and URLs with their query string at the trace level of its logs
     reads them;
   - the WKT that is the CRS of the file is longer than 100,000 bytes: it is
     kept as text and not parsed (D75). The warning comes when the extended
-    records are listed, since no other record can hold such a WKT.
+    records are listed, since no other record can hold such a WKT;
+  - a file seems to be cut short, or what says where its last parts are is
+    damaged (D178). The file is read as without the warning, which is given
+    when the file is opened, by a run and by `lasr info`, from the bytes and
+    the length that this brought: nothing is read for it. It is one of two:
+    - a LAZ file with points, whose chunk table should start, by the offset in
+      the first 8 bytes of the point data, where less than the first 8 bytes of
+      the table are left before the end of the file, or which ends within those
+      of the offset. The warning says where the table should be and how long
+      the file is, and that reading the points may fail. That the points are
+      read as one sequential unit is told by the warning of IO-29 once the
+      units are listed;
+    - a file, compressed or not, that does not hold its extended records whole,
+      and does not have the first warning: one of them should start so near the
+      end or beyond it that its header does not fit, or its header is among the
+      bytes at hand and its payload runs past the end. The warning names the
+      first such record, says that the extended records cannot be read, and
+      whether the points can. They can when the file is not compressed, or has
+      its chunk table where it should be, whole when its chunks are of variable
+      size; not those of a COPC file, whose hierarchy is such a record. Where
+      the records are asked for, as by `lasr info` (D103) or for the CRS
+      (IO-33), the error of listing them comes in place of the warning.
+
+    So nothing is said when the length of the file is not known, as when the
+    server never gives it; when what shows the cut lies beyond the first 64 KiB
+    (IO-33), the offset of the chunk table or the header of an extended record,
+    and the file does not end before it; or when the cut leaves the first 8
+    bytes of the table and no extended record follows: then the warning of
+    IO-29, or the error of the read, comes with the points. No cut makes an
+    offset that is the start of the point data (IO-29), −1, or another before
+    the first chunk, and a file compressed without chunks has no table: they do
+    not get the first warning. A COPC file is told as any LAZ file is, and the
+    error of its reader comes later. A file that ends before its point data is
+    an error, as below. For a tile of an EPT dataset the warning comes when the
+    tile is opened, among those of the dataset; what a tile that cannot be read
+    does is not changed (D15, D163).
 
   The point data are the bytes from the offset to the point data to the
   extended records or the waveform data, when the header places these
@@ -2110,8 +2149,9 @@ proxy; and URLs with their query string at the trace level of its logs
   compressor, or that lies outside the file; another version; a table that lies
   or that the file cuts), or compressed without chunks, is read as one
   sequential unit, one chunk after the other, with a warning, as LASzip reads
-  it; a file of chunks of variable size without a usable table is an error, as
-  in LASzip, since only the table gives their counts. The LASzip record must
+  it, also when that of IO-24 has said that the file seems cut short; a file of
+  chunks of variable size without a usable table is an error, as in LASzip,
+  since only the table gives their counts. The LASzip record must
   list the items LASzip writes for the point format and the record length
   (`LASzip::setup` and `LASzip::check`), with the arithmetic coder, a
   compressor that fits them, and item versions that both LASzip and `laz`
@@ -2662,7 +2702,7 @@ proxy; and URLs with their query string at the trace level of its logs
     started once it is known, and none is waited for. The reads of later files
     are given up at that moment, also while a file before is still read:
     requests that are queued are never sent, and those in flight end by
-    themselves without a retry, or at once when the run is cancelled, as its
+    themselves without a retry, or as 5.2 says when the run is cancelled, as its
     first error does (EN-43); what they bring is dropped (IO-11). Cancelling the
     run ends the reading at once, and so does a panic of the scheduler: the
     error is then that of the run (EN-43, D130), not one of a file that cannot
@@ -4053,18 +4093,21 @@ Options common to `run` and `plan`:
   - an error that says that the run has ended, by a panic of the scheduler
     (D130).
 
-  A source that the catalog leaves out (IO-44) is not in either. The count,
-  the bounds and the CRS of a source of a VPC are those the VPC declares, the
-  rest comes from its file (IO-47). An edge of Z that is not a finite number,
-  which IO-44 does not refuse, is `null`. Bytes of a record or a WKT that are
-  not UTF-8 become U+FFFD, and so do those of a path in `location`, which then
-  does not name the file: a script that needs it reads the names itself. The
+  A source that the catalog leaves out (IO-44) is not in either. The count, the
+  bounds and the CRS of a source of a VPC are those the VPC declares, the rest
+  comes from its file (IO-47). An edge of Z that is not a finite number, which
+  IO-44 does not refuse, is `null`. Bytes of a record or a WKT that are not
+  UTF-8 become U+FFFD, and so do those of a path in `location`, which then does
+  not name the file: a script that needs it reads the names itself. The
   `length` of a record that is cut at the point data (IO-24) is what is read of
   it, not what its header gives. The chunk table of a LAZ file is not read, but
-  when its counts disagree (IO-24), so what is wrong in it is not told. Nor is a
-  count that is more than the file holds: that of a LAS file is refused when it
-  is opened (IO-24), that of a LAZ file when its units are listed, as a read of
-  its points does (IO-29).
+  when its counts disagree (IO-24), so what is wrong in it is not told. Nor is
+  a count that is more than the file holds: that of a LAS file is refused when
+  it is opened (IO-24), that of a LAZ file when its units are listed, as a read
+  of its points does (IO-29). That a file seems to be cut short is, on standard
+  error as every warning, with and without `--json`, where opening the file
+  shows it (IO-24, D178); a file that is refused, as one whose extended records
+  are cut is (D103), has its error alone.
 
   Without `--json` the same is printed as text for a person to read: each source
   after its name, then `catalog` with the number of sources, that of the
@@ -4634,7 +4677,7 @@ they stay cheap:
 | OQ-117 | A remote tile that arrives whole and is no LAS or LAZ file at all, such as a sign-in page sent with 200 once a session has expired, with `--allow-missing`. IO-17 takes it for a damaged tile. Options: (a) the tile is missing, as built; (b) the run ends, and only a tile that begins as LAS and is damaged is left out. Answered on 2026-12-23 (D163): (b) | Answered |
 | OQ-118 | A remote EPT hierarchy page that is no JSON at all, with `--allow-missing`: the sign-in page of OQ-117 may come in place of a page as well as of a tile, and the page then leaves out every node below it. D163 speaks of tiles. Options: (a) the page is missing, as built (IO-39, D91); (b) the run ends when the page does not begin as a JSON object, and only one that does and makes no sense is left out. Answered on 2026-12-23 (D165): (b) | Answered |
 | OQ-120 | A request of metadata in flight that nobody waits for any more (IO-11), such as the headers of later files after the error of a catalog (IO-45), when the run goes on. Options: (a) it ends by itself, as built: it is not retried, but it holds its place under the limit until its answer is complete or its timeouts end it, 30 s with a server that never answers and 80 s at most before the body with the defaults; a read that comes meanwhile can wait as long when every place is taken, unless the limit rises; (b) its connection is closed: the place is free at once, but the next request opens a new connection, TCP and TLS, also where the answer was about to arrive, the server sees as many aborted requests as were in flight, and the client needs a way to end one request, where today it can only end all (EN-43); (c) its connection is closed when it has not ended after some seconds: that frees the places which a server that hangs holds and costs a healthy one nothing, with one more number to choose. Recommendation: (a), until `lasr info` or P2b-4 shows on a real host that the wait matters, and then (c). Answered on 2026-12-23 (D169): (a); P2b-4 looks at it again on real hosts | Answered |
-| OQ-121 | A cancel on Windows (5.2, EN-43): the shutdown of a socket wakes a thread blocked in a read on it on Linux and macOS, not on Windows, where the read ends when the server closes its side or at the idle timeout (IO-8). A server that hangs or went away therefore keeps a thread and a connection for up to 30 s after a run was cancelled; no reader waits for it, and the end of the program ends it. It matters to a program that goes on after a run, as one that embeds lasr-rs. Found by a test on Windows in the pull request of P1-5g, which held a body; the client has behaved so since P1-5. Options: (a) leave it, bounded by the idle timeout, as built and written in 5.2; (b) wait for bytes a second at a time and look between two waits whether the run was cancelled: no `unsafe`, but Microsoft's documentation calls the state of a socket indeterminate after a receive that timed out, so bytes could be lost; (c) cancel the read with `CancelIoEx`: right and at once, but it needs `unsafe` in `lasr-io`, which QR-15 forbids, and a transport of its own under `ureq`. Recommendation: (a), until something embeds lasr-rs on Windows, and then (c) | Before a program embeds lasr-rs on Windows |
+| OQ-121 | A cancel on Windows (5.2, EN-43): the shutdown of a socket wakes a thread blocked in a read on it on Linux and macOS, not on Windows, where the read ends when the server closes its side or at the idle timeout (IO-8). A server that hangs or went away therefore keeps a thread and a connection for each request in flight, up to 64, with the part of each body received so far, for up to 30 s after a run was cancelled; no reader waits for them, and the end of the program ends them. It matters to a program that goes on after a run, as one that embeds lasr-rs. Found by a test on Windows in the pull request of P1-5g, which held a body; the client has behaved so since P1-5. Options: (a) leave it, bounded by the idle timeout, as built and written in 5.2; (b) wait for bytes a second at a time and look between two waits whether the run was cancelled: no `unsafe`, but Microsoft's documentation calls the state of a socket indeterminate after a receive that timed out, so bytes could be lost; (c) cancel the read with `CancelIoEx`: right and at once, but it needs `unsafe` in `lasr-io`, which QR-15 forbids, and a transport of its own under `ureq`. Recommendation: (a), until something embeds lasr-rs on Windows, and then (c). Answered on 2026-12-23 (D177): (a); looked at again before a program embeds lasr-rs on Windows | Answered |
 | OQ-125 | Extra-bytes descriptors in variable-length records. D134 limits those in extended records to 1 MiB, 5,461 of them, and those in variable-length records only by the 4 MiB of the header, which hold 21,483. Each becomes an attribute with its name, its description and, when it is carried as opaque bytes, a copy of its descriptor. A header made so takes 32 MB, 64 read at once 1.2 to 1.4 GB measured and 2.1 GB at the same moment, where the owner was told near 1 GB; and the catalog keeps 13 MB of each such file for the run, 13 GB for 1,000 of them (computed). Real files have a handful. Options: (a) as built, with the figures corrected; (b) the limit of extended records for these too: descriptors beyond 1 MiB are not read, with a warning, and the bytes they describe are carried unread, so that such a header takes 15 MB and 64 of them 600 MB, 1 GB at the same moment, and about 4 MB is kept of each file (measured on a file with that many descriptors and 58,000 other records); (c) a file with more is refused. Recommendation: (b) | Answered: (b) (D166) |
 | OQ-126 | An opaque extra-bytes attribute, such as a pair of `u16`, whose descriptors in two merged sources give the same type with another scale or offset, or of which only one has a descriptor, which can be when it has no name. D179 and D184 do not name it: the bytes fit, but a reader of the merged file would scale those of the later source by the descriptor of the first, and so read other values. Options: (a) an error before anything is written, as DM-9 says until this is answered; `check_schema` of `ept/tile.rs`, which passes such a tile of an EPT dataset today, would then compare them too; (b) the bytes are kept, with a warning. Recommendation: (a) | Open; before P2a-4 |
 | OQ-127 | `lasr info a.las tilse/`: an input that is not there and whose name does not say that it is one file or one dataset, a mistyped directory for example, or a directory that cannot be listed. D164 speaks of a file. Options: (a) it ends the command with nothing printed, as built: it stands for an unknown number of files, and `unreadable` lists sources; (b) it is named in `unreadable` too and the others are printed, with the exit status 1, so that no typing mistake stops the command. Recommendation: (b) Answered on 2026-12-23 (D167): (b) | Answered |
@@ -6273,7 +6316,7 @@ P1-5g lets the scheduler drop metadata that nobody waits for (2026-12-23):
 - 5.2 says when a cancel ends a request on Windows, where a blocked read is not
   woken by the shutdown of its socket: the text promised "at once" everywhere,
   and the tests did not show it, since their server closes when the client
-  does. OQ-121 asks whether to change it.
+  does. It stays so (D177, the answer of the owner to OQ-121).
 
 P1-5h: what a source learns without a request of its own (2026-12-23):
 
@@ -6286,3 +6329,16 @@ P1-5h: what a source learns without a request of its own (2026-12-23):
   one that says it: cut short, it was given to every later source. What is kept
   of an object of another length is passed over also when it is longer than the
   read takes, where the read failed.
+
+P1-9e: a file that is cut short (2026-12-23):
+
+- IO-24 has a warning for it (D178), where the reader said nothing before its
+  points were read, and says what does not show a cut. CL-4 says that `lasr
+  info` tells it.
+- The review found that IO-24 promised a warning or an error with the points
+  where none came: a file cut in its extended records was read by a run without
+  a word. It is warned of too, and so is a COPC file. The text names a damaged
+  offset beside a broken download, and IO-29 keeps its own warning, which says
+  that the points are read as one unit.
+- 5.2, IO-45 and OQ-121 say what a cancelled run keeps on Windows, for each
+  request in flight (D177).
