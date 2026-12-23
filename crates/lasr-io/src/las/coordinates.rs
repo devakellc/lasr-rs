@@ -26,6 +26,17 @@ fn tolerance(a: f64, b: f64, scale: f64) -> f64 {
     (4.0 * f64::EPSILON * (a.abs() + b.abs()) / scale.abs()).clamp(1e-6, 1e-2)
 }
 
+/// What converting a coordinate can add to it or take from it by rounding in
+/// `f64`, as a part of the largest number met.
+pub(crate) const ROUNDINGS: f64 = 8.0 * f64::EPSILON;
+
+/// The share of the offsets in what converting a coordinate from the scale
+/// and offset `from` to `to` can move it by rounding in `f64`: an offset far
+/// from the points makes it large.
+pub(crate) fn offsets_rounding(from: Scaling, to: Scaling) -> f64 {
+    ROUNDINGS * (from.offset().abs() + to.offset().abs())
+}
+
 /// How the stored coordinates of one axis of a source become those of a
 /// chunk.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -84,6 +95,44 @@ impl Conversion {
         !matches!(self, Self::Rescale { .. })
     }
 
+    /// The farthest a coordinate can move when it is converted to the scale
+    /// and offset `to`, those this conversion was made for: `None` when it
+    /// does not change at all, for the same ones; what the offsets lack of a
+    /// whole number of steps for a shift; half a step of `to` otherwise.
+    ///
+    /// A shift that is exact on the stored integers still moves the `f64`
+    /// coordinates, which two offsets round differently: fewer than eight
+    /// roundings, each of a number no larger than the offsets and the
+    /// coordinate together. The share of the offsets is in what this gives;
+    /// that of the coordinate is for the caller to add ([`ROUNDINGS`]).
+    ///
+    /// [`most_moved`](Self::most_moved), which the nodes of a COPC file use,
+    /// is another bound: always larger than 0 for a shift, by a part of a
+    /// step that would take cells here that LASlib does not, and 0 for no
+    /// change, which a cell tells from a move by rounding alone.
+    pub(crate) fn moves(self, to: Scaling) -> Option<f64> {
+        let (from, moved) = match self {
+            Self::Same => return None,
+            Self::Shift { steps, from } => {
+                let lack = from.offset() - to.offset() - steps as f64 * from.scale();
+                (from, lack.abs())
+            }
+            Self::Rescale { from, .. } => (from, to.scale().abs() / 2.0),
+        };
+        Some(moved + offsets_rounding(from, to))
+    }
+
+    /// The most a coordinate moves when it is converted, but for the rounding
+    /// of `f64`: half a step of the chunk when it is rounded, and the part of
+    /// a step that [`tolerance`] takes for none when it is shifted.
+    pub(crate) fn most_moved(self) -> f64 {
+        match self {
+            Self::Same => 0.0,
+            Self::Shift { from, .. } => 1e-2 * from.scale().abs(),
+            Self::Rescale { to, .. } => 0.5 * to.scale().abs(),
+        }
+    }
+
     /// Converts stored integers in place.
     pub(crate) fn apply(self, values: &mut [i32]) -> Result<(), OutOfRange> {
         match self {
@@ -121,6 +170,33 @@ mod tests {
             Conversion::Shift { steps, .. } => Some(steps),
             _ => None,
         }
+    }
+
+    /// No conversion moves a coordinate by more than it says: offsets that
+    /// are taken for whole steps apart though they are not quite, and scales
+    /// that round.
+    #[test]
+    fn no_coordinate_moves_farther_than_said() {
+        // 0.0078 of a step beside a whole number of steps, near 9 x 10^12,
+        // where the tolerance is close to that.
+        let shifted = (s(1.0, 9e12), s(1.0, 9e12 + 7.0078125));
+        for (from, to) in [
+            shifted,
+            (s(0.01, 500_000.0), s(0.25, 500_000.1)),
+            (s(0.01, 5.0), s(-0.7, 3.3)),
+        ] {
+            let c = Conversion::new(from, to);
+            let mut most: f64 = 0.0;
+            for i in -500..500 {
+                let mut v = [i];
+                c.apply(&mut v).unwrap();
+                most = most.max((to.coordinate(v[0]) - from.coordinate(i)).abs());
+            }
+            assert!(most > 0.7 * c.most_moved(), "{c:?} moves by {most}");
+            assert!(most <= c.most_moved() + 1e-9, "{c:?} moves by {most}");
+        }
+        assert!(steps(Conversion::new(shifted.0, shifted.1)).is_some());
+        assert_eq!(Conversion::Same.most_moved(), 0.0);
     }
 
     /// Offsets as decimals of real files, near eastings and northings of

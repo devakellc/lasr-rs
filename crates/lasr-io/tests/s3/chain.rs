@@ -11,7 +11,7 @@ use lasr_io::s3::{
 };
 use lasr_io::{Error, WarningKind};
 
-use super::{Fakes, error, id, instance, json, lock, ok, refused, status};
+use super::{Fakes, WHOLE, error, id, instance, json, lock, ok, refused, status};
 
 const KEYS: [(&str, &str); 2] = [("AWS_ACCESS_KEY_ID", "ENV"), ("AWS_SECRET_ACCESS_KEY", "s")];
 const HOME: (&str, &str) = ("HOME", "/home/user");
@@ -325,7 +325,7 @@ fn complete_keys_are_used_beside_what_is_not_supported() {
             let access = S3Access::new(fakes.outside(&[HOME])).unwrap();
             assert!(access.warnings().is_empty());
             for _ in 0..2 {
-                let request = access.get("bucket", "key", None, None).unwrap();
+                let request = access.get("bucket", "key", &WHOLE, None).unwrap();
                 assert_eq!(request.credentials().unwrap().access_key_id(), "FILE");
                 let warnings = access.warnings();
                 let [warning] = &warnings[..] else {
@@ -689,7 +689,7 @@ fn the_shared_files_are_read_once() {
     let access = S3Access::new(fakes.outside(&[HOME])).unwrap();
     assert_eq!(access.region().map(|region| region.name()), Some("first"));
     for _ in 0..3 {
-        let request = access.get("bucket", "key", None, None).unwrap();
+        let request = access.get("bucket", "key", &WHOLE, None).unwrap();
         assert_eq!(request.credentials().unwrap().access_key_id(), "FILE");
     }
     assert_eq!(
@@ -715,12 +715,69 @@ fn a_role_without_credentials_is_an_error() {
     assert_eq!(fakes.asked().len(), 3);
 }
 
+/// A variable that says where the metadata service is sets it up: nothing
+/// there that gives a token is an error with its two ways out, never unsigned
+/// requests (D96). The one that chooses between IPv4 and IPv6 does not.
+#[test]
+fn a_metadata_service_that_is_named_must_answer() {
+    const ENDPOINT: (&str, &str) = (
+        "AWS_EC2_METADATA_SERVICE_ENDPOINT",
+        "http://169.254.169.254",
+    );
+    let cases: [(Answer, bool); 5] = [
+        (|_| Err(refused()), true),
+        (|_| status(404), false),
+        (|_| status(503), true),
+        (|_| ok(""), false),
+        (|_| ok("no token\n"), false),
+    ];
+    for (answer, transient) in cases {
+        let fakes = Fakes::new();
+        fakes.answer(answer);
+        let chain = fakes.chain(&[ENDPOINT]);
+        let refused_now = chain.credentials().unwrap_err();
+        assert_eq!(refused_now.is_transient(), transient);
+        let message = refused_now.to_string();
+        for words in [
+            "the EC2 metadata service",
+            "AWS_EC2_METADATA_SERVICE_ENDPOINT",
+            "AWS_NO_SIGN_REQUEST=YES",
+            "AWS_EC2_METADATA_DISABLED=true",
+        ] {
+            assert!(message.contains(words), "{message}");
+        }
+        assert!(!message.contains("169.254"), "{message}");
+        // Without it, and with the mode alone, there is no such service.
+        const MODE: &str = "AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE";
+        for env in [&[][..], &[(MODE, "IPv4")], &[(MODE, "IPv6")]] {
+            assert_eq!(id(&fakes.chain(env)), None);
+        }
+        // Each way out, and a source that goes before it.
+        for way in [
+            &[("AWS_NO_SIGN_REQUEST", "YES")][..],
+            &[("AWS_EC2_METADATA_DISABLED", "true")],
+        ] {
+            assert_eq!(id(&fakes.chain(&[&[ENDPOINT], way].concat())), None);
+        }
+        assert!(id(&fakes.chain(&[ENDPOINT, KEYS[0], KEYS[1]])).is_some());
+        // It answers: its credentials, or no role, which is no error.
+        fakes.answer(|asked| instance(asked, &json("INSTANCE", None)));
+        fakes.at(30);
+        assert_eq!(id(&chain).as_deref(), Some("INSTANCE"));
+        fakes.answer(|asked| match asked.method {
+            Method::Put => ok("token"),
+            Method::Get => status(404),
+        });
+        assert_eq!(id(&fakes.chain(&[ENDPOINT])), None);
+    }
+}
+
 #[test]
 fn the_metadata_service_can_be_turned_off_or_moved() {
     let fakes = Fakes::new();
     let probed = |env: &[(&str, &str)]| {
         lock(&fakes.asked).clear();
-        assert_eq!(id(&fakes.chain(env)), None);
+        let _ = fakes.chain(env).credentials();
         fakes.asked().first().map(|asked| asked.url.clone())
     };
     let v4 = Some("http://169.254.169.254/latest/api/token".to_string());

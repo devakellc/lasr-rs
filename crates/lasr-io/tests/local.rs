@@ -5,7 +5,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
 
-use lasr_io::{ByteSource, ByteSources, Environment, Error, HttpSettings, LocalFile, Location};
+use lasr_io::{
+    Batch, BatchRead, ByteSource, ByteSources, Environment, Error, HttpSettings, LocalFile,
+    Location, ReadKind,
+};
+
+/// The most bytes that these tests read of a whole object.
+const MOST: u64 = 64 << 20;
 
 /// A file of `length` bytes, byte `i` being `i * 7 % 251`, in a directory of
 /// this test process: two runs of the tests at once do not share it.
@@ -45,7 +51,7 @@ fn reads_at_the_ends_of_a_file() {
     #[allow(clippy::reversed_empty_ranges)]
     let reversed = 600..500;
     assert!(file.read(reversed).unwrap().is_empty());
-    assert_eq!(file.read_all().unwrap(), bytes);
+    assert_eq!(file.read_all(MOST).unwrap(), bytes);
 }
 
 #[test]
@@ -54,7 +60,7 @@ fn an_empty_file() {
     let file = LocalFile::open(path).unwrap();
     assert_eq!(file.length(), Some(0));
     assert!(file.read(0..10).unwrap().is_empty());
-    assert!(file.read_all().unwrap().is_empty());
+    assert!(file.read_all(MOST).unwrap().is_empty());
 }
 
 /// Positional reads from several threads at once (IO-5): every thread reads
@@ -128,24 +134,6 @@ fn remote_locations_need_the_feature_remote() {
     }
 }
 
-/// S3 locations are parsed, and opening one is an error until signed
-/// requests are built (P1-6).
-#[cfg(feature = "remote")]
-#[test]
-fn s3_locations_are_not_built_yet() {
-    for text in ["s3://bucket/a/x.laz", "/vsis3/bucket/a/x.laz"] {
-        let location = Location::parse(text).unwrap();
-        let error = sources().open(&location).unwrap_err();
-        assert!(
-            matches!(error, Error::S3NotBuilt { .. }),
-            "{text}: {error:?}"
-        );
-        let message = error.to_string();
-        assert!(message.contains("s3://bucket/a/x.laz"), "{message}");
-        assert!(message.contains("S3 access is not built yet"), "{message}");
-    }
-}
-
 /// A run over local files never makes the HTTP client, so a certificate
 /// bundle that cannot be read does not stop it (IO-16 reads bundles for
 /// remote access only).
@@ -155,5 +143,41 @@ fn local_files_open_whatever_the_bundles() {
     let env = Environment::from_pairs([("SSL_CERT_FILE", "/no/such/bundle.pem")]);
     let sources = ByteSources::new(HttpSettings::default(), env);
     let file = sources.open(&Location::Local(path)).unwrap();
-    assert_eq!(file.read_all().unwrap(), bytes);
+    assert_eq!(file.read_all(MOST).unwrap(), bytes);
+}
+
+/// A local file of exactly the most is read whole, one of a byte more is
+/// refused before it is read, by its name, the most and its length.
+#[test]
+fn a_file_longer_than_the_most_is_refused() {
+    let (path, bytes) = pattern_file("most.bin", 1000);
+    let source = sources().open(&Location::Local(path)).unwrap();
+    assert_eq!(source.read_all(1000).unwrap(), bytes);
+    assert_eq!(source.read_all_metadata(1000).unwrap(), bytes);
+    for error in [source.read_all(999), source.read_all_metadata(999)] {
+        let text = error.unwrap_err().to_string();
+        for part in ["most.bin", "1000 bytes long", "more than the 999 bytes"] {
+            assert!(text.contains(part), "{text}");
+        }
+    }
+    assert_eq!(source.read(0..1000).unwrap(), bytes);
+    // In a batch, of either kind.
+    for kind in [ReadKind::Points, ReadKind::Metadata] {
+        let read = |most| {
+            let mut batch = Batch::new([BatchRead::whole(Arc::clone(&source), kind, most)]);
+            batch.next().unwrap().1
+        };
+        assert_eq!(read(1000).unwrap(), bytes);
+        let error = read(999).unwrap_err();
+        assert!(
+            error.is_too_long() && error.to_string().starts_with("cannot read "),
+            "{error}"
+        );
+        assert!(
+            error
+                .advising("raise it")
+                .to_string()
+                .ends_with("; raise it")
+        );
+    }
 }

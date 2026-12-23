@@ -46,20 +46,25 @@ pub trait ByteSource: Any + Send + Sync + fmt::Debug {
     /// nothing.
     fn read(&self, range: Range<u64>) -> Result<Vec<u8>, Error>;
 
-    /// The whole object, read in one request for a remote object, as an EPT
-    /// tile or a JSON file is (IO-40).
-    fn read_all(&self) -> Result<Vec<u8>, Error>;
+    /// The whole object, of at most `most` bytes, read in one request for a
+    /// remote object, as an EPT tile or a JSON file is (IO-40). How long it is
+    /// may not be known before it is read, and a server may send without end:
+    /// every caller says the most that it takes (EN-42), and a longer object
+    /// is an error that gives that number, not retried.
+    fn read_all(&self, most: u64) -> Result<Vec<u8>, Error>;
 
-    /// Small metadata: `range`, or the whole object when `None`, as `read`
-    /// and `read_all` read them (IO-11). A remote object keeps what it read
-    /// this way for the run, so that asking again for the same bytes, or
-    /// for bytes inside them, makes no request. The default reads as
-    /// `read` and `read_all` do, which is right for local files.
-    fn read_metadata(&self, range: Option<Range<u64>>) -> Result<Vec<u8>, Error> {
-        match range {
-            Some(range) => self.read(range),
-            None => self.read_all(),
-        }
+    /// Small metadata: the bytes of `range`, as `read` reads them (IO-11). A
+    /// remote object keeps what it read this way for the run, so that asking
+    /// again for the same bytes, or for bytes inside them, makes no request.
+    /// The default reads as `read` does, which is right for local files.
+    fn read_metadata(&self, range: Range<u64>) -> Result<Vec<u8>, Error> {
+        self.read(range)
+    }
+
+    /// Small metadata: the whole object, of at most `most` bytes, as
+    /// `read_all` reads it, and kept as `read_metadata` keeps it.
+    fn read_all_metadata(&self, most: u64) -> Result<Vec<u8>, Error> {
+        self.read_all(most)
     }
 }
 
@@ -115,6 +120,24 @@ impl LocalFile {
     }
 }
 
+/// That an object of `length` bytes, known before it is read, is not longer
+/// than the `most` its caller takes.
+pub(crate) fn check_length(path: &Path, length: u64, most: u64) -> Result<(), Error> {
+    if length <= most {
+        return Ok(());
+    }
+    Err(Error::File {
+        path: path.to_path_buf(),
+        range: Some(0..length),
+        error: io::Error::new(
+            io::ErrorKind::FileTooLarge,
+            format!(
+                "it is {length} bytes long, more than the {most} bytes that are read of it at most"
+            ),
+        ),
+    })
+}
+
 #[cfg(unix)]
 fn positional_read(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
     std::os::unix::fs::FileExt::read_at(file, buf, offset)
@@ -157,7 +180,8 @@ impl ByteSource for LocalFile {
         Ok(bytes)
     }
 
-    fn read_all(&self) -> Result<Vec<u8>, Error> {
+    fn read_all(&self, most: u64) -> Result<Vec<u8>, Error> {
+        check_length(&self.path, self.length, most)?;
         self.read(0..self.length)
     }
 }
@@ -177,14 +201,23 @@ impl fmt::Debug for LocalFile {
 /// when the first remote location is opened, so that a run over local files
 /// never reads the certificate bundles of IO-16 nor starts a thread.
 ///
+/// S3 locations go the same way, by requests signed with the credentials of the
+/// environment, or not signed when there are none (section 5.3). What S3
+/// access needs is made with the first S3 location, for the run: the region
+/// and the endpoint are read then, and the credentials with the first request.
+///
 /// Without the feature `remote`, a remote location is an error that says the
-/// build has no network access (AR-4). S3 locations are an error until
-/// signed requests are built (P1-6).
+/// build has no network access (AR-4).
 pub struct ByteSources {
-    #[cfg(feature = "remote")]
     settings: HttpSettings,
     #[cfg(feature = "remote")]
     env: Environment,
+    /// What S3 access takes from outside, and S3 access once an S3 location
+    /// was opened.
+    #[cfg(feature = "remote")]
+    outside: crate::s3::Outside,
+    #[cfg(feature = "remote")]
+    s3: std::sync::Mutex<Option<Arc<crate::s3::S3Store>>>,
     #[cfg(feature = "remote")]
     client: std::sync::Mutex<Option<Arc<crate::http::HttpClient>>>,
     #[cfg(feature = "remote")]
@@ -196,19 +229,46 @@ impl ByteSources {
     /// Byte sources whose remote objects are read with `settings`, and with
     /// the proxies and trusted certificates that `env` gives (IO-16).
     pub fn new(settings: HttpSettings, env: Environment) -> Self {
+        #[cfg(feature = "remote")]
+        return Self::with_outside(settings, crate::s3::Outside::system(env));
         #[cfg(not(feature = "remote"))]
-        let _ = (settings, env);
+        {
+            let _ = env;
+            Self {
+                settings,
+                cancelled: AtomicBool::new(false),
+            }
+        }
+    }
+
+    /// Byte sources whose environment is that of `outside`, and whose S3
+    /// access takes its files, its credential endpoints and its clock from
+    /// there.
+    #[cfg(feature = "remote")]
+    pub fn with_outside(settings: HttpSettings, outside: crate::s3::Outside) -> Self {
         Self {
-            #[cfg(feature = "remote")]
             settings,
-            #[cfg(feature = "remote")]
-            env,
-            #[cfg(feature = "remote")]
+            env: outside.env.clone(),
+            outside,
+            s3: std::sync::Mutex::new(None),
             client: std::sync::Mutex::new(None),
-            #[cfg(feature = "remote")]
             scheduler: std::sync::Mutex::new(None),
             cancelled: AtomicBool::new(false),
         }
+    }
+
+    /// Byte sources over a scheduler that a test made.
+    #[cfg(all(test, feature = "remote"))]
+    pub(crate) fn with_scheduler(scheduler: Arc<crate::scheduler::Scheduler>) -> Self {
+        let mut sources = Self::new(HttpSettings::default(), Environment::default());
+        sources.scheduler = std::sync::Mutex::new(Some(scheduler));
+        sources
+    }
+
+    /// The settings these sources were made with: a reader takes from them
+    /// the most bytes of a file that it reads whole (IO-15).
+    pub fn settings(&self) -> &HttpSettings {
+        &self.settings
     }
 
     /// Opens a location. Nothing is requested yet. Each open makes a new
@@ -224,9 +284,14 @@ impl ByteSources {
                 url.clone(),
             ))),
             #[cfg(feature = "remote")]
-            Location::S3 { .. } => Err(Error::S3NotBuilt {
-                location: location.to_string(),
-            }),
+            Location::S3 { bucket, key } => {
+                let object = self.s3()?.object(bucket, key)?;
+                Ok(Arc::new(crate::scheduler::ScheduledObject::of_s3(
+                    self.scheduler()?,
+                    location.clone(),
+                    object,
+                )))
+            }
             #[cfg(not(feature = "remote"))]
             Location::Http(_) | Location::S3 { .. } => Err(Error::NoNetwork {
                 location: location.to_string(),
@@ -249,6 +314,57 @@ impl ByteSources {
         let made = Arc::new(crate::http::HttpClient::new(&self.settings, &self.env)?);
         *client = Some(Arc::clone(&made));
         Ok(made)
+    }
+
+    /// The S3 access of these sources, made on first use: it reads the region
+    /// and the endpoint, and the shared files when the environment does not
+    /// give both. When that fails, the next call tries again.
+    #[cfg(feature = "remote")]
+    fn s3(&self) -> Result<Arc<crate::s3::S3Store>, Error> {
+        let mut s3 = self
+            .s3
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(s3) = s3.as_ref() {
+            return Ok(Arc::clone(s3));
+        }
+        let made = Arc::new(crate::s3::S3Store::new(self.outside.clone())?);
+        *s3 = Some(Arc::clone(&made));
+        Ok(made)
+    }
+
+    /// What was tolerated for the run as a whole and not for one source: the
+    /// settings of an AWS profile that S3 access passed over (D51), and each
+    /// bucket that is not in the region that is set (D98), known once S3
+    /// objects were read. Each warning is there once, whatever the number of
+    /// objects and of calls: the caller reports the list once, at the end.
+    pub fn warnings(&self) -> Vec<crate::warning::Warning> {
+        #[cfg(feature = "remote")]
+        if let Some(s3) = self
+            .s3
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+        {
+            return s3.warnings();
+        }
+        Vec::new()
+    }
+
+    /// The region that the bucket of `location` reported when it refused a
+    /// request signed for another one (IO-21): the requests for it are signed
+    /// for this region since. `None` when it reported none, for a location
+    /// that is not in S3, and for a name that is not written as those of AWS.
+    #[cfg(feature = "remote")]
+    pub fn reported_region(&self, location: &Location) -> Option<String> {
+        let Location::S3 { bucket, .. } = location else {
+            return None;
+        };
+        let s3 = self
+            .s3
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        s3.as_ref()?.region(bucket)?.shown()
     }
 
     /// The I/O scheduler of these sources, made on first use with the
@@ -276,11 +392,13 @@ impl ByteSources {
     /// Stops the remote I/O of the run, for good (EN-43, EN-45): no request
     /// starts any more, every read that waits, in a batch or alone, ends at
     /// once with [`Error::Cancelled`], and so does every later read of a
-    /// remote source. The requests in flight are interrupted: one that
-    /// waits on its connection, for bytes or to send them, a TLS handshake
-    /// or a proxy's tunnel included, ends at once; one that resolves a name
-    /// or opens a TCP connection ends within those timeouts (IO-8), and its
-    /// result is dropped. Local files are not concerned.
+    /// remote source; with [`Error::SchedulerPanicked`] instead when a panic
+    /// of the scheduler had cancelled the run before. The requests in flight
+    /// are interrupted: one that waits on its connection, for bytes or to
+    /// send them, a TLS handshake or a proxy's tunnel included, ends at once;
+    /// one that resolves a name or opens a TCP connection ends within those
+    /// timeouts (IO-8), and its result is dropped. Local files are not
+    /// concerned.
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
         #[cfg(feature = "remote")]

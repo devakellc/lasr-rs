@@ -28,7 +28,7 @@ mod json;
 pub mod vpc;
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -39,13 +39,18 @@ use lasr_core::crs::{Crs, CrsInfo, CrsKind, CrsSource};
 use lasr_core::grid::BoundingBox;
 use lasr_core::schema::Schema;
 
-pub use header::{SourceHeader, SourceKind, SpatialIndex};
+pub use header::{RecordHeader, SourceHeader, SourceKind, SpatialIndex};
 
 use crate::error::Error;
-use crate::las::LasFile;
+use crate::las::{LasFile, PointFormat};
 use crate::location::Location;
 use crate::source::{ByteSources, was_redirected};
 use crate::warning::{Gathered, Warning, WarningKind};
+
+/// The longest local `.vpc` file that is read, in bytes (D109): 750,000
+/// features like those of lasR's `bcts.vpc`, 2.8 KB each. That of a remote one
+/// is a setting, `HttpSettings::max_vpc_bytes`.
+const MAX_VPC: u64 = 2 << 30;
 
 /// The sources of a run, in catalog order (IO-43).
 #[derive(Debug)]
@@ -56,6 +61,8 @@ pub struct Catalog {
     warnings: Mutex<Gathered>,
     /// The VPC the catalog was read from, when a redirect answered it.
     redirected: Option<String>,
+    /// Whether the headers of the records of each file are kept.
+    records: bool,
 }
 
 /// One source of a catalog (IO-47). Its location, its horizontal bounds and
@@ -236,6 +243,24 @@ impl Catalog {
     /// Remote headers are waited for: a thread of the computation pool never
     /// builds a catalog (EN-19).
     pub fn build(inputs: &[Location], sources: &ByteSources) -> Result<Self, Error> {
+        Self::build_as(inputs, sources, false)
+    }
+
+    /// As [`build`](Self::build), keeping the headers of the records of each
+    /// file as well ([`CatalogSource::records`]), for `lasr info` (CL-4): a
+    /// file is opened once for everything that is told of it. The extended
+    /// records are then always listed, which can cost a request more than a
+    /// run makes (IO-33).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`build`](Self::build), and extended records that cannot be
+    /// listed.
+    pub fn build_with_records(inputs: &[Location], sources: &ByteSources) -> Result<Self, Error> {
+        Self::build_as(inputs, sources, true)
+    }
+
+    fn build_as(inputs: &[Location], sources: &ByteSources, records: bool) -> Result<Self, Error> {
         let kinds = inputs
             .iter()
             .map(Input::of)
@@ -249,7 +274,7 @@ impl Catalog {
             });
         }
         match (inputs, &kinds[..]) {
-            ([location], [Input::Vpc]) => return Self::from_vpc(location, sources),
+            ([location], [Input::Vpc]) => return Self::from_vpc(location, sources, records),
             // The third part of P1-9 puts EPT sources here.
             ([location], [Input::Ept]) => {
                 return Err(Error::InputNotBuilt {
@@ -259,25 +284,39 @@ impl Catalog {
             _ => {}
         }
         let mut files = Vec::new();
+        // Those that a directory holds, whose names are no one's typing.
+        let mut listed = HashSet::new();
         for (location, kind) in inputs.iter().zip(&kinds) {
             match (kind, location) {
                 (Input::Directory, Location::Local(path)) => {
-                    files.extend(list(path)?.into_iter().map(Location::Local));
+                    let found = list(path)?;
+                    listed.extend(found.iter().cloned());
+                    files.extend(found.into_iter().map(Location::Local));
                 }
                 (Input::File, _) => files.push(location.clone()),
                 _ => {}
             }
         }
-        check_distinct(files.iter())?;
+        let of_listed = |error| match error {
+            Error::File {
+                path,
+                range: None,
+                error,
+            } if listed.contains(&path) => Error::Listed { path, error },
+            error => error,
+        };
+        check_distinct(files.iter()).map_err(of_listed)?;
         // Bounds that are none are the fault of a file, told in its turn.
         let headers = header::read_all(
             sources,
             &files.iter().collect::<Vec<_>>(),
+            records,
             &|index, header| match header.point_count {
                 0 => Ok(()),
                 _ => header.horizontal(&files[index]).map(drop),
             },
-        )?;
+        )
+        .map_err(of_listed)?;
         let mut builder = Builder::default();
         for (location, header) in files.into_iter().zip(headers) {
             builder.push(location, header.point_count, |location| {
@@ -292,13 +331,25 @@ impl Catalog {
                 })
             })?;
         }
-        builder.finish()
+        builder.finish(records)
     }
 
     /// The catalog of a `.vpc` file (IO-46).
-    fn from_vpc(base: &Location, sources: &ByteSources) -> Result<Self, Error> {
+    fn from_vpc(base: &Location, sources: &ByteSources, records: bool) -> Result<Self, Error> {
         let source = sources.open(base)?;
-        let bytes = source.read_metadata(None)?;
+        let most = if base.is_remote() {
+            sources.settings().max_vpc_bytes
+        } else {
+            MAX_VPC
+        };
+        let bytes = source.read_all_metadata(most).map_err(|error| {
+            if !base.is_remote() {
+                return error;
+            }
+            error.advising(
+                "raise the setting max_vpc_bytes, or download the file and give the local one",
+            )
+        })?;
         // It is parsed once: not kept beside what is made of it (IO-11).
         sources.forget_metadata(&source);
         let redirected = was_redirected(&source).then(|| base.to_string());
@@ -350,16 +401,18 @@ impl Catalog {
         let missing: Vec<&(Location, vpc::VpcItem)> =
             items.iter().filter(|(_, item)| incomplete(item)).collect();
         let locations: Vec<&Location> = missing.iter().map(|(location, _)| location).collect();
-        let mut headers = header::read_all(sources, &locations, &|index, header| match missing
-            [index]
-            .1
-            .bounds
-        {
-            None if header.point_count > 0 => header.horizontal(locations[index]).map(drop),
-            _ => Ok(()),
-        })
-        .map_err(|error| beside(redirected.as_deref(), error))?
-        .into_iter();
+        let mut headers =
+            header::read_all(
+                sources,
+                &locations,
+                records,
+                &|index, header| match missing[index].1.bounds {
+                    None if header.point_count > 0 => header.horizontal(locations[index]).map(drop),
+                    _ => Ok(()),
+                },
+            )
+            .map_err(|error| beside(redirected.as_deref(), error))?
+            .into_iter();
         let mut builder = Builder {
             redirected,
             ..Builder::default()
@@ -395,7 +448,7 @@ impl Catalog {
                 })
             })?;
         }
-        builder.finish()
+        builder.finish(records)
     }
 
     /// The sources, in catalog order. There is at least one.
@@ -435,7 +488,7 @@ impl Catalog {
             .filter(|s| s.header().is_none())
             .collect();
         let locations: Vec<&Location> = closed.iter().map(|s| &s.location).collect();
-        let headers = header::read_all(sources, &locations, &|_, _| Ok(()))
+        let headers = header::read_all(sources, &locations, self.records, &|_, _| Ok(()))
             .map_err(|error| beside(self.redirected.as_deref(), error))?;
         for (source, header) in closed.iter().zip(headers) {
             self.set(source, header);
@@ -459,7 +512,7 @@ impl Catalog {
             });
         };
         if !source.is_filled() {
-            self.set(source, SourceHeader::of(file)?);
+            self.set(source, SourceHeader::of(file, self.records)?);
         }
         Ok(())
     }
@@ -573,6 +626,24 @@ impl CatalogSource {
     /// The spatial index found; `None` until the file is opened.
     pub fn index(&self) -> Option<SpatialIndex> {
         self.header().map(|h| h.index)
+    }
+
+    /// The version of LAS of the file; `None` until it is opened.
+    pub fn version(&self) -> Option<(u8, u8)> {
+        self.header().map(|h| h.version)
+    }
+
+    /// The point format of the file; `None` until it is opened.
+    pub fn point_format(&self) -> Option<PointFormat> {
+        self.header().map(|h| h.point_format)
+    }
+
+    /// The headers of the variable-length records of the file, then of the
+    /// extended ones, each in file order; `None` until it is opened, and in a
+    /// catalog that was not built with them
+    /// ([`Catalog::build_with_records`]).
+    pub fn records(&self) -> Option<&[RecordHeader]> {
+        self.header()?.records.as_deref()
     }
 
     /// The schema of the points; `None` until the file is opened.
@@ -824,7 +895,7 @@ impl Builder {
         Ok(())
     }
 
-    fn finish(self) -> Result<Catalog, Error> {
+    fn finish(self, records: bool) -> Result<Catalog, Error> {
         let error = |reason: &str| Error::Catalog {
             reason: reason.into(),
         };
@@ -859,6 +930,7 @@ impl Builder {
             point_count,
             warnings: Mutex::new(self.warnings),
             redirected: self.redirected,
+            records,
         })
     }
 }

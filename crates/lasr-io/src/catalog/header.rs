@@ -20,8 +20,9 @@ use lasr_core::crs::Crs;
 use lasr_core::grid::BoundingBox;
 use lasr_core::schema::Schema;
 
+use crate::copc::is_copc;
 use crate::error::Error;
-use crate::las::LasFile;
+use crate::las::{LasFile, PointFormat};
 use crate::location::Location;
 use crate::source::{ByteSource, ByteSources, LocalFile, forget_metadata};
 use crate::warning::Warning;
@@ -50,11 +51,52 @@ pub enum SpatialIndex {
     Copc,
 }
 
+impl SourceKind {
+    /// The name of the kind, as `lasr info` gives it (CL-4).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Las => "las",
+            Self::Laz => "laz",
+            Self::Copc => "copc",
+        }
+    }
+}
+
+impl SpatialIndex {
+    /// The name of the index, as `lasr info` gives it (CL-4).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Lax => "lax",
+            Self::Copc => "copc",
+        }
+    }
+}
+
+/// The header of a variable-length or extended record, without what it holds:
+/// what `lasr info` prints of it (CL-4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordHeader {
+    /// The user ID, up to its first NUL.
+    pub user_id: Vec<u8>,
+    /// The record ID.
+    pub record_id: u16,
+    /// The description, up to its first NUL.
+    pub description: Vec<u8>,
+    /// The length of the payload as it is read: of a record cut at the start
+    /// of the point data (IO-24), the bytes kept.
+    pub length: u64,
+}
+
 /// What a file says of itself, kept once the file is closed: a catalog of
 /// thousands of files holds none of them open.
 #[derive(Clone, Debug)]
 pub struct SourceHeader {
     pub(super) kind: SourceKind,
+    pub(super) version: (u8, u8),
+    pub(super) point_format: PointFormat,
+    /// Its records, when the catalog was asked for them.
+    pub(super) records: Option<Vec<RecordHeader>>,
     pub(super) bounds: [f64; 6],
     pub(super) point_count: u64,
     pub(super) schema: Arc<Schema>,
@@ -65,9 +107,25 @@ pub struct SourceHeader {
 
 impl SourceHeader {
     /// What the catalog keeps of an open file. Its CRS may cost the requests
-    /// of [`LasFile::crs`], and a local file is looked at for its `.lax`.
-    pub(super) fn of(file: &LasFile) -> Result<Self, Error> {
+    /// of [`LasFile::crs`], those of [`LasFile::extended_records`] when its
+    /// `records` are asked for, and a local file is looked at for its `.lax`.
+    pub(super) fn of(file: &LasFile, records: bool) -> Result<Self, Error> {
         let crs = file.crs()?.map(Arc::new);
+        let records = if records {
+            let extended = file.extended_records()?;
+            let all = file.records().iter().chain(extended);
+            Some(
+                all.map(|r| RecordHeader {
+                    user_id: r.user().to_vec(),
+                    record_id: r.record_id,
+                    description: r.description().to_vec(),
+                    length: r.payload.len(),
+                })
+                .collect(),
+            )
+        } else {
+            None
+        };
         let kind = if is_copc(file) {
             SourceKind::Copc
         } else if file.is_compressed() {
@@ -82,12 +140,15 @@ impl SourceHeader {
         };
         Ok(Self {
             kind,
+            version: file.header().version(),
+            point_format: file.header().point_format(),
+            records,
             bounds: file.header().bounds(),
             point_count: file.point_count(),
             schema: Arc::new(file.schema().clone()),
             crs,
             index,
-            // After the CRS, which may have listed the extended records.
+            // After the CRS and the records, which list the extended ones.
             warnings: file.warnings(),
         })
     }
@@ -108,8 +169,9 @@ impl SourceHeader {
     }
 }
 
-/// The headers of files, in the order of their locations. `accept` is asked
-/// about each, with its index, on the calling thread.
+/// The headers of files, in the order of their locations, with the headers of
+/// their `records` when they are asked for. `accept` is asked about each, with
+/// its index, on the calling thread.
 ///
 /// Local files are read one after the other on the calling thread (IO-5).
 /// When there are remote ones, up to as many threads as the scheduler lets
@@ -132,6 +194,7 @@ impl SourceHeader {
 pub(super) fn read_all(
     sources: &ByteSources,
     locations: &[&Location],
+    records: bool,
     accept: &dyn Fn(usize, &SourceHeader) -> Result<(), Error>,
 ) -> Result<Vec<SourceHeader>, Error> {
     let accepted = |index: usize, header: Result<SourceHeader, Error>| {
@@ -140,7 +203,7 @@ pub(super) fn read_all(
         Ok(header)
     };
     let one = |index: usize| {
-        let header = open(sources, locations[index]).and_then(|source| read(&source));
+        let header = open(sources, locations[index]).and_then(|source| read(&source, records));
         accepted(index, header)
     };
     let remote = locations.iter().filter(|l| l.is_remote()).count();
@@ -177,7 +240,7 @@ pub(super) fn read_all(
         let (jobs, turns, sender) = (Arc::clone(&jobs), Arc::clone(&turns), sender.clone());
         let work = move || {
             while let Some((index, source)) = turns.take(&jobs) {
-                let header = read(source);
+                let header = read(source, records);
                 if header.is_err() {
                     turns.fail(index);
                 }
@@ -265,8 +328,9 @@ fn open(sources: &ByteSources, location: &Location) -> Result<Arc<dyn ByteSource
 
 /// Reads the header of a file, keeps what the catalog needs, and lets go of
 /// the rest.
-fn read(source: &Arc<dyn ByteSource>) -> Result<SourceHeader, Error> {
-    LasFile::open(Arc::new(AsMetadata(Arc::clone(source)))).and_then(|file| SourceHeader::of(&file))
+fn read(source: &Arc<dyn ByteSource>, records: bool) -> Result<SourceHeader, Error> {
+    let file = LasFile::open(Arc::new(AsMetadata(Arc::clone(source))))?;
+    SourceHeader::of(&file, records)
 }
 
 /// A source whose every read is one of metadata (IO-13): the catalog reads no
@@ -289,13 +353,13 @@ impl ByteSource for AsMetadata {
     }
 
     fn read(&self, range: Range<u64>) -> Result<Vec<u8>, Error> {
-        let bytes = self.0.read_metadata(Some(range));
+        let bytes = self.0.read_metadata(range);
         forget_metadata(&self.0);
         bytes
     }
 
-    fn read_all(&self) -> Result<Vec<u8>, Error> {
-        let bytes = self.0.read_metadata(None);
+    fn read_all(&self, most: u64) -> Result<Vec<u8>, Error> {
+        let bytes = self.0.read_all_metadata(most);
         forget_metadata(&self.0);
         bytes
     }
@@ -358,16 +422,6 @@ pub(super) fn identity(location: &Location) -> Result<Identity<'_>, Error> {
         })?;
         Ok(Identity::Path(path))
     }
-}
-
-/// Whether a file is COPC (IO-32): its first variable-length record is the
-/// COPC info record, right after a LAS 1.4 header of 375 bytes.
-fn is_copc(file: &LasFile) -> bool {
-    let header = file.header();
-    header.version() == (1, 4)
-        && header.header_size() == 375
-        && file.is_compressed()
-        && file.records().first().is_some_and(|r| r.is("copc", 1))
 }
 
 /// Whether a LAX file lies beside a file, its extension replaced by `.lax` as

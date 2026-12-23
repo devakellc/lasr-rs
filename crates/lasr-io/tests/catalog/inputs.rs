@@ -592,14 +592,13 @@ fn what_is_refused_is_named() {
     }
     let error = build(&[fixture("synthetic/pdrf6/ept/ept.json")]).unwrap_err();
     assert!(matches!(error, Error::InputNotBuilt { .. }), "{error}");
-    for text in ["s3://bucket/a.copc.laz", "s3://bucket/a.vpc"] {
-        let error = refused(text);
-        let named = match &error {
-            Error::S3NotBuilt { location } => location,
-            Error::NoNetwork { location } if !lasr_io::REMOTE => location,
-            _ => panic!("{error}"),
-        };
-        assert_eq!(named, text);
+    if !lasr_io::REMOTE {
+        for text in ["s3://bucket/a.copc.laz", "s3://bucket/a.vpc"] {
+            match refused(text) {
+                Error::NoNetwork { location } => assert_eq!(location, text),
+                error => panic!("{error}"),
+            }
+        }
     }
     // Directories, one with a dot in its name, and files whose path does not
     // say what they are.
@@ -622,4 +621,18 @@ fn what_is_refused_is_named() {
         let error = refused("https://h.example/a.laz");
         assert!(matches!(error, Error::NoNetwork { .. }), "{error}");
     }
+}
+
+/// A `.vpc` file longer than any that is read is refused by its length,
+/// before it is read. (The file is sparse, which Windows does not make.)
+#[cfg(unix)]
+#[test]
+fn a_vpc_longer_than_any_is_refused() {
+    let dir = Scratch::new();
+    let path = dir.write("long.vpc", "{}");
+    let file = std::fs::File::options().write(true).open(&path).unwrap();
+    file.set_len((2 << 30) + 1).unwrap();
+    let text = refused(&[path]);
+    assert!(text.contains("long.vpc"), "{text}");
+    assert!(text.contains("more than the 2147483648 bytes"), "{text}");
 }

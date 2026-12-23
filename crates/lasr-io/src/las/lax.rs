@@ -19,7 +19,7 @@
 //!
 //! For a region that lasR asks for and an index that lasR or LAStools wrote,
 //! the intervals are those of LASlib (`tests/golden/lax`). They differ where
-//! LASlib would lose points (V85 and V86 of the specification):
+//! LASlib would lose points (V85 to V87 of the specification):
 //!
 //! - a region is closed: a cell whose west or south edge is the east or
 //!   north edge of the region is selected (LASlib leaves it out, and lasR
@@ -30,6 +30,8 @@
 //!   inwards, and then does not find them;
 //! - records are ordered by 64-bit numbers, where LASlib orders by their
 //!   lower 32 bits and drops intervals beyond record 2^32;
+//! - for points read into another scale, the cells that rounding can carry
+//!   a point from are selected ([`LasFile::candidates`], V87);
 //! - an index that is malformed, or that does not fit its file
 //!   ([`LaxIndex::check`], [`LasFile::read_candidates`]), is not used.
 //!
@@ -42,11 +44,15 @@ mod quadtree;
 use std::fmt;
 use std::io::ErrorKind;
 use std::ops::Range;
+use std::sync::Arc;
 
 use lasr_core::cloud::PointCloud;
+use lasr_core::schema::Schema;
 
 use self::quadtree::{Bounds, MAX_LEVELS, Place, Quadtree};
+use super::coordinates::{Conversion, ROUNDINGS};
 use super::file::{LasFile, Selected};
+use super::laz::Unit;
 use super::region::Region;
 use crate::error::Error;
 use crate::location::Location;
@@ -57,6 +63,10 @@ use crate::warning::{Warning, WarningKind};
 /// second is at most this far from the last record of the first: 999 records
 /// between them (`LASinterval`, whose default no reader changes).
 pub const THRESHOLD: u64 = 1000;
+
+/// The most records of an uncompressed file in one of the reads of
+/// [`LasFile::candidate_reads`]: the largest batch IO-29 aims at.
+pub const MAX_READ: u64 = 1_000_000;
 
 /// Why a `.lax` file cannot be used.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,6 +116,57 @@ pub struct Candidates {
     /// sorted, with the position of the cell in `bounds`.
     members: Vec<(u64, usize)>,
     bounds: Vec<Bounds>,
+    /// How far X and Y may have moved when the points are read, for the
+    /// cells to be all those the region can take points from; `None` when
+    /// they must not have changed at all.
+    moved: [Option<f64>; 2],
+}
+
+/// What to read at once of the records an index gave: those of one read unit
+/// of a file (IO-29), so that each unit is fetched and decoded once
+/// ([`LasFile::candidate_reads`]).
+#[derive(Clone, Debug)]
+pub struct CandidateRead {
+    /// The schema of the file it is for, to tell that file.
+    file: Arc<Schema>,
+    unit: Unit,
+    records: Vec<Range<u64>>,
+}
+
+impl PartialEq for CandidateRead {
+    /// The same records of the same unit of the same open file.
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.file, &other.file)
+            && self.unit == other.unit
+            && self.records == other.records
+    }
+}
+
+impl Eq for CandidateRead {}
+
+impl CandidateRead {
+    /// The unit that holds the records: a chunk of a LAZ file, the whole
+    /// file when it is read as one sequential unit, or the records themselves
+    /// of an uncompressed one.
+    pub fn unit(&self) -> &Unit {
+        &self.unit
+    }
+
+    /// The records, sorted and disjoint: those of the points that reading it
+    /// gives, one after the other.
+    pub fn records(&self) -> &[Range<u64>] {
+        &self.records
+    }
+
+    /// The number of records.
+    pub fn len(&self) -> u64 {
+        self.records.iter().map(|r| r.end - r.start).sum()
+    }
+
+    /// Whether it holds no record, which none that is given does.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 impl Candidates {
@@ -120,27 +181,37 @@ impl Candidates {
         self.intervals.iter().map(|r| r.end - r.start).sum()
     }
 
-    /// Whether the points of the records `range`, read into `cloud`, lie
-    /// where the index says: the first and the last record of each interval
-    /// of a cell are points of the cell. A coordinate may be one stored unit
-    /// off, for an index computed with other roundings.
-    ///
-    /// Returns the first record that does not, with its position.
-    fn misplaced(&self, range: Range<u64>, cloud: &PointCloud) -> Option<(u64, f64, f64)> {
+    /// The first record that does not lie where the index says, with its
+    /// position, among the points of `cloud`, those of the records `ranges`
+    /// one after the other: the first and the last record of each interval of
+    /// a cell are points of the cell, within `tolerance` along X and Y.
+    fn misplaced(
+        &self,
+        ranges: &[Range<u64>],
+        cloud: &PointCloud,
+        tolerance: [f64; 2],
+    ) -> Option<(u64, f64, f64)> {
         let [sx, sy, _] = cloud.schema().coordinates();
-        let (tx, ty) = (sx.scale().abs(), sy.scale().abs());
-        let from = self.members.partition_point(|m| m.0 < range.start);
-        self.members[from..]
-            .iter()
-            .take_while(|m| m.0 < range.end)
-            .find_map(|&(record, cell)| {
-                let i = usize::try_from(record - range.start).ok()?;
-                let x = sx.coordinate(*cloud.x().get(i)?);
-                let y = sy.coordinate(*cloud.y().get(i)?);
-                let [xmin, ymin, xmax, ymax] = self.bounds[cell];
-                let inside = xmin - tx <= x && x <= xmax + tx && ymin - ty <= y && y <= ymax + ty;
-                (!inside).then_some((record, x, y))
-            })
+        let [tx, ty] = tolerance;
+        // The points of the ranges before this one.
+        let mut before = 0;
+        ranges.iter().find_map(|range| {
+            let base = before;
+            before += range.end - range.start;
+            let from = self.members.partition_point(|m| m.0 < range.start);
+            self.members[from..]
+                .iter()
+                .take_while(|m| m.0 < range.end)
+                .find_map(|&(record, cell)| {
+                    let i = usize::try_from(base + record - range.start).ok()?;
+                    let x = sx.coordinate(*cloud.x().get(i)?);
+                    let y = sy.coordinate(*cloud.y().get(i)?);
+                    let [xmin, ymin, xmax, ymax] = self.bounds[cell];
+                    let inside =
+                        xmin - tx <= x && x <= xmax + tx && ymin - ty <= y && y <= ymax + ty;
+                    (!inside).then_some((record, x, y))
+                })
+        })
     }
 }
 
@@ -384,11 +455,27 @@ impl LaxIndex {
     /// and `intersect_circle`): the intervals of the cells it touches, joined
     /// when they are at most [`THRESHOLD`] apart. Those of a single cell are
     /// given as they are, joined only where they overlap.
+    ///
+    /// The region is tested on the coordinates that the file has. Points read
+    /// into another scale and offset are rounded into them first and can
+    /// enter the region so: [`LasFile::candidates`] takes that into account.
     pub fn candidates(&self, region: &Region) -> Candidates {
-        let mut touched: Vec<(usize, Bounds)> = Vec::new();
-        self.tree.touched(&self.places, region, &mut |cell, b| {
-            touched.push((cell, b));
+        self.within_reach(region, [None; 2])
+    }
+
+    /// The candidates of a region for points that move by at most `moved`
+    /// along X and Y before it is tested on them ([`Conversion::moves`]), and
+    /// by the rounding of coordinates as large as those of the region.
+    fn within_reach(&self, region: &Region, moved: [Option<f64>; 2]) -> Candidates {
+        let largest = region.largest();
+        let reach = [0, 1].map(|axis| {
+            moved[axis].map_or(0.0, |moved| moved + ROUNDINGS * (largest[axis] + moved))
         });
+        let mut touched: Vec<(usize, Bounds)> = Vec::new();
+        self.tree
+            .touched(&self.places, region, reach, &mut |cell, b| {
+                touched.push((cell, b));
+            });
         let of = |cell: usize| &self.intervals[self.cells[cell].intervals.clone()];
         let count = touched.iter().map(|t| of(t.0).len()).sum();
         let mut intervals: Vec<Interval> = Vec::with_capacity(count);
@@ -416,6 +503,7 @@ impl LaxIndex {
             intervals: joined,
             members,
             bounds,
+            moved,
         }
     }
 }
@@ -470,7 +558,7 @@ impl LasFile {
                 "it holds {length} bytes, and an index of {} points holds at most {most}",
                 self.point_count()
             )),
-            _ => source.read_all().map_err(|e| e.to_string()),
+            _ => source.read_all(most).map_err(|e| e.to_string()),
         }
     }
 
@@ -482,28 +570,163 @@ impl LasFile {
         Ok(index)
     }
 
-    /// The points of the records `range` that an index gave for a region:
-    /// one of its [`Candidates::intervals`] or a part of one, read as
-    /// [`read`](Self::read) reads it, once the points were found where the
-    /// index says. They are those of the region and others, which the caller
-    /// drops by their position (DM-23).
+    /// The records to read for a region with `selected`, so that every point
+    /// that lies in it or on its edge once read is among them: as
+    /// [`LaxIndex::candidates`] gives them when the coordinates keep the scale
+    /// and offset of the file, and otherwise those of the cells within half a
+    /// step of the scale they are read into (DM-14, DM-23), since rounding
+    /// carries a point into the region from there.
+    pub fn candidates(&self, index: &LaxIndex, region: &Region, selected: &Selected) -> Candidates {
+        index.within_reach(region, selected.moves())
+    }
+
+    /// The records an index gave, grouped in the reads that get them with
+    /// each unit of the file fetched and decoded once, in file order: one
+    /// read for each chunk of a LAZ file that holds some, one for the whole
+    /// of a file read as one sequential unit ([`Unit::is_sequential`]), and,
+    /// for an uncompressed file, one for each interval, cut every
+    /// [`MAX_READ`] records. They depend on the file and the records alone.
+    /// Any number of threads read them at once
+    /// ([`read_candidates`](Self::read_candidates)) with `selected`.
     ///
     /// # Errors
     ///
-    /// [`Error::IndexMismatch`] when a point does not lie where the index
-    /// says: the index was made for another file, or for this one before its
-    /// points were moved or put in another order. The records it gives may
-    /// then miss points of the region, those read before included; the file
-    /// is to be read without it. And the errors of [`read`](Self::read).
+    /// A selection prepared for another file, or one that moves the points
+    /// farther than the candidates were asked for
+    /// ([`candidates`](Self::candidates)): they may lack some that the
+    /// rounding carries into the region, and be none at all. Records beyond
+    /// those of the file; those of [`units`](Self::units).
+    pub fn candidate_reads(
+        &self,
+        candidates: &Candidates,
+        selected: &Selected,
+    ) -> Result<Vec<CandidateRead>, Error> {
+        self.check(selected)?;
+        self.check_moved(selected.moves(), candidates)?;
+        let intervals = candidates.intervals();
+        if let Some(last) = intervals.last()
+            && last.end > self.point_count()
+        {
+            return Err(Error::PointRange {
+                location: self.location().to_string(),
+                range: last.clone(),
+                count: self.point_count(),
+            });
+        }
+        let mut reads = Vec::new();
+        if intervals.is_empty() {
+            return Ok(reads);
+        }
+        let Some(units) = self.units()? else {
+            let start = u64::from(self.header().offset_to_point_data());
+            let length = u64::from(self.record_length());
+            for r in intervals {
+                let mut first = r.start;
+                while first < r.end {
+                    let end = r.end.min(first.saturating_add(MAX_READ));
+                    // Within the file, which was checked to hold them.
+                    let at = |record: u64| start.saturating_add(record.saturating_mul(length));
+                    let records = first..end;
+                    reads.push(CandidateRead {
+                        file: Arc::clone(self.token()),
+                        unit: Unit::chunk(records.clone(), at(first)..at(end)),
+                        records: vec![records],
+                    });
+                    first = end;
+                }
+            }
+            return Ok(reads);
+        };
+        for unit in units {
+            let own = unit.records();
+            let from = intervals.partition_point(|r| r.end <= own.start);
+            let to = intervals.partition_point(|r| r.start < own.end);
+            // An empty unit has none.
+            if from < to {
+                reads.push(CandidateRead {
+                    file: Arc::clone(self.token()),
+                    unit: unit.clone(),
+                    records: intervals[from..to]
+                        .iter()
+                        .map(|r| r.start.max(own.start)..r.end.min(own.end))
+                        .collect(),
+                });
+            }
+        }
+        Ok(reads)
+    }
+
+    /// The points of one of the reads of [`candidate_reads`](Self::candidate_reads),
+    /// once they were found where the index says
+    /// ([`check_candidates`](Self::check_candidates)): those of its
+    /// [`records`](CandidateRead::records), one range after the other. The
+    /// unit is fetched whole and decoded once, up to the last of them; what
+    /// the read holds is the bytes of the unit and the points it gives. They
+    /// are the points of the region and others, which the caller drops by
+    /// their position (DM-23).
+    ///
+    /// # Errors
+    ///
+    /// A read of another file. Those of [`check_candidates`](Self::check_candidates) and
+    /// [`read`](Self::read).
     pub fn read_candidates(
         &self,
-        range: Range<u64>,
+        read: &CandidateRead,
         candidates: &Candidates,
         selected: &Selected,
     ) -> Result<PointCloud, Error> {
-        let cloud = self.read(range.clone(), selected)?;
-        match candidates.misplaced(range, &cloud) {
-            None => Ok(cloud),
+        if !Arc::ptr_eq(&read.file, self.token()) {
+            return Err(self.invalid(None, "the read was made for another file".into()));
+        }
+        let cloud = match &read.records[..] {
+            [range] if !self.is_compressed() => self.read(range.clone(), selected)?,
+            ranges => self.read_ranges(&read.unit, ranges, selected)?,
+        };
+        self.check_candidates(&read.records, &cloud, candidates)?;
+        Ok(cloud)
+    }
+
+    /// Checks that points of this file lie where the index that gave
+    /// `candidates` says: `cloud` holds those of the records `records`, one
+    /// range after the other, however they were read, those of a unit
+    /// decoded by [`decode`](Self::decode) among others. The records need
+    /// not be candidates: those that are not are not looked at.
+    ///
+    /// The first and the last record of each interval of a cell are points
+    /// of the cell, within one stored unit of the file, for an index that was
+    /// made with other roundings, and what reading them into another scale
+    /// moved them by.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::IndexMismatch`] when a point does not lie there: the index
+    /// was made for another file, or for this one before its points were
+    /// moved or put in another order. The records it gives may then miss
+    /// points of the region, those read before included; the file is to be
+    /// read without it. A cloud of another number of points than `records`,
+    /// or read into a scale and offset that move its points farther than the
+    /// candidates were asked for ([`candidates`](Self::candidates)), which
+    /// may lack some that the rounding carries into the region.
+    pub fn check_candidates(
+        &self,
+        records: &[Range<u64>],
+        cloud: &PointCloud,
+        candidates: &Candidates,
+    ) -> Result<(), Error> {
+        let count = records
+            .iter()
+            .fold(0u64, |n, r| n.saturating_add(r.end.saturating_sub(r.start)));
+        if count != cloud.len() as u64 {
+            let reason = format!("{} points were given for {count} records", cloud.len());
+            return Err(self.invalid(None, reason));
+        }
+        let (own, to) = (self.schema().coordinates(), cloud.schema().coordinates());
+        let moved = [0, 1].map(|axis| Conversion::new(own[axis], to[axis]).moves(to[axis]));
+        self.check_moved(moved, candidates)?;
+        let tolerance =
+            [0, 1].map(|axis| own[axis].scale().abs() + moved[axis].unwrap_or_default());
+        match candidates.misplaced(records, cloud, tolerance) {
+            None => Ok(()),
             Some((record, x, y)) => Err(Error::IndexMismatch {
                 location: self.location().to_string(),
                 record,
@@ -511,5 +734,58 @@ impl LasFile {
                 y,
             }),
         }
+    }
+
+    /// That points moved by at most `moved` along X and Y are no farther from
+    /// where the file has them than the candidates allow for.
+    fn check_moved(&self, moved: [Option<f64>; 2], candidates: &Candidates) -> Result<(), Error> {
+        // `None`, no change at all, is less than any move, one of 0 included.
+        if (0..2).all(|axis| moved[axis] <= candidates.moved[axis]) {
+            return Ok(());
+        }
+        Err(self.invalid(
+            None,
+            "its records were selected for a region of points read into another scale and \
+             offset, and points that rounding carries into the region may not be among them"
+                .into(),
+        ))
+    }
+}
+
+#[cfg(all(test, not(miri)))]
+mod tests {
+    use std::io::Write;
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use super::*;
+
+    /// A `.lax` file that grows between the look at its length and the read
+    /// of its bytes, past what an index can be: the bytes it had when it was
+    /// opened are read, never more than the maximum, and none is an error of
+    /// the run.
+    #[test]
+    fn an_index_that_grows_while_it_is_read() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/lasr");
+        let file = LocalFile::open(data.join("Example.las")).unwrap();
+        let file = LasFile::open(Arc::new(file)).unwrap();
+        let most = file.point_count() as usize * 32 + 64;
+        let path = std::env::temp_dir().join(format!("lasr-grows-{}.lax", std::process::id()));
+        for length in [100, most, most + 1] {
+            std::fs::write(&path, vec![7; length]).unwrap();
+            let source = LocalFile::open(&path).unwrap();
+            let mut end = std::fs::File::options().append(true).open(&path).unwrap();
+            end.write_all(&vec![8; 2 * most]).unwrap();
+            let read = file.index_bytes(&source);
+            if length <= most {
+                assert_eq!(read, Ok(vec![7; length]));
+                // No index, which is a warning.
+                assert!(file.fitting_index(&vec![7; length]).is_err());
+            } else {
+                let reason = read.unwrap_err();
+                assert!(reason.starts_with("it holds 1025 bytes, and"), "{reason}");
+            }
+        }
+        std::fs::remove_file(&path).unwrap();
     }
 }

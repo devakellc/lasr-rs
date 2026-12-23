@@ -653,6 +653,7 @@ fn an_s3_location_in_a_vpc_read_over_http_is_refused() {
     let server = TestServer::start();
     let dir = Scratch::new();
     server.put("/a.las", bytes(KEYS));
+    server.put("/bucket/a.las", bytes(KEYS));
     for href in [
         "s3://bucket/a.las",
         "S3://bucket/a.las",
@@ -676,16 +677,14 @@ fn an_s3_location_in_a_vpc_read_over_http_is_refused() {
             let seen = &server.seen()[before..];
             assert!(seen.iter().all(|s| s.path() != "/a.las"), "{href}");
         }
-        // On disk, listed; opened by the byte sources, which refuse it until
-        // P1-6 (`Error::S3NotBuilt`).
-        let listed = collection(&[feature(href, json!({}))]);
-        let sources = sources(64);
-        let vpc = dir.write("a.vpc", listed);
-        let catalog = Catalog::build(&[Location::Local(vpc)], &sources).unwrap();
+        // On disk, it is followed, with the credentials of the user.
+        let listed = collection(&[feature(href, json!({"pc:count": null}))]);
+        let before = server.seen().len();
+        let vpc = [Location::Local(dir.write("a.vpc", listed))];
+        let catalog = Catalog::build(&vpc, &s3_sources(&server)).unwrap();
         let shown = catalog.sources()[0].location().to_string();
         assert_eq!(shown, "s3://bucket/a.las");
-        let error = catalog.fill_all(&sources).unwrap_err();
-        assert!(matches!(error, Error::S3NotBuilt { .. }), "{error}");
+        assert_eq!(asked(&server, before), [("/bucket/a.las".into(), true)]);
     }
     // S3 over HTTPS is a URL like any other, asked without credentials.
     let url = "https://bucket.s3.amazonaws.com/a.las";
@@ -697,22 +696,93 @@ fn an_s3_location_in_a_vpc_read_over_http_is_refused() {
     );
 }
 
-/// A VPC without end is an error that names it and the most that is read of
-/// one (OQ-89), not a process without memory. Ignored until the byte sources
-/// take a maximum for a whole object (`p1-5e-whole-object-maximum`): without
-/// it, this takes all the memory there is.
+/// Sources whose S3 endpoint is `server`, with keys in the environment.
+fn s3_sources(server: &TestServer) -> ByteSources {
+    let endpoint = server.url("");
+    let env = Environment::from_pairs([
+        ("AWS_ACCESS_KEY_ID", "ID"),
+        ("AWS_SECRET_ACCESS_KEY", "s"),
+        ("AWS_REGION", "us-east-1"),
+        ("AWS_ENDPOINT_URL", &endpoint),
+    ]);
+    ByteSources::new(HttpSettings::default(), env)
+}
+
+/// What was asked of `server` after its first `before` requests, sorted, and
+/// whether each request was signed.
+fn asked(server: &TestServer, before: usize) -> Vec<(String, bool)> {
+    let seen = server.seen();
+    let signed =
+        |s: &super::test_server::Seen| (s.path().into(), s.header("authorization").is_some());
+    let mut asked: Vec<(String, bool)> = seen[before..].iter().map(signed).collect();
+    asked.sort();
+    asked
+}
+
+/// A VPC read from S3 (D106): its relative names are objects beside it, it may
+/// name objects of other buckets, all asked with signed requests, and a URL in
+/// it is asked without.
 #[test]
-#[ignore = "waits for the maximum of a whole object, and fills the memory without it"]
+fn a_vpc_on_s3_names_s3_locations() {
+    let server = TestServer::start();
+    for path in ["/bucket/v/b%201.las", "/other/a.las", "/plain/c.las"] {
+        server.put(path, bytes(KEYS));
+    }
+    let open = |href: &str| feature(href, json!({"pc:count": null}));
+    let plain = server.url("/plain/c.las");
+    let listed = [open("b 1.las"), open("s3://other/a.las"), open(&plain)];
+    server.put("/bucket/v/a.vpc", collection(&listed));
+    let vpc = [Location::parse("s3://bucket/v/a.vpc").unwrap()];
+    let catalog = Catalog::build(&vpc, &s3_sources(&server)).unwrap();
+    let found: Vec<String> = (catalog.sources().iter())
+        .map(|s| s.location().to_string())
+        .collect();
+    assert_eq!(found, ["s3://bucket/v/b 1.las", "s3://other/a.las", &plain]);
+    let expected = [
+        ("/bucket/v/a.vpc", true),
+        ("/bucket/v/b%201.las", true),
+        ("/other/a.las", true),
+        ("/plain/c.las", false),
+    ];
+    assert_eq!(asked(&server, 0), expected.map(|(p, s)| (p.to_string(), s)));
+}
+
+/// A VPC without end, or longer than the setting allows, is an error that
+/// names it, the most that is read and what to do (IO-15, D109), and one that
+/// is just as long as that is read. A local one has a maximum of its own.
+#[test]
 fn a_vpc_without_end_is_refused() {
     let server = Arc::new(TestServer::start());
-    server.put("/a.vpc", "{\"type\":\"FeatureCollection\",\"features\":[");
-    server.faults("/a.vpc", vec![Fault::Endless; 6]);
-    let vpc = [Location::parse(&server.url("/a.vpc")).unwrap()];
-    let error = within(move || Catalog::build(&vpc, &sources(64)).unwrap_err().to_string());
-    assert!(
-        error.contains("/a.vpc") && error.contains("maximum"),
-        "{error}"
+    let listed = collection(&[feature("a.las", json!({}))]);
+    let length = listed.len() as u64;
+    let dir = Scratch::new();
+    let local = [Location::Local(dir.write("a.vpc", listed.clone()))];
+    dir.copy(KEYS, "a.las");
+    server.put("/a.vpc", listed);
+    server.put(
+        "/endless.vpc",
+        "{\"type\":\"FeatureCollection\",\"features\":[",
     );
+    server.faults("/endless.vpc", vec![Fault::Endless; 6]);
+    let sources = |most| {
+        let mut settings = HttpSettings::default();
+        settings.max_vpc_bytes = most;
+        ByteSources::new(settings, Environment::default())
+    };
+    let vpc = |path: &str| [Location::parse(&server.url(path)).unwrap()];
+    assert!(Catalog::build(&vpc("/a.vpc"), &sources(length)).is_ok());
+    assert!(Catalog::build(&local, &sources(1)).is_ok());
+    for (path, most) in [("/a.vpc", length - 1), ("/endless.vpc", 1 << 20)] {
+        let (vpc, sources) = (vpc(path), sources(most));
+        let before = server.seen().len();
+        let error = within(move || Catalog::build(&vpc, &sources).unwrap_err());
+        assert!(error.is_too_long(), "{error}");
+        let error = error.to_string();
+        for part in [path, &most.to_string(), "max_vpc_bytes", "download"] {
+            assert!(error.contains(part), "{part}: {error}");
+        }
+        assert_eq!(server.seen().len() - before, 1, "not retried");
+    }
 }
 
 /// Errors of a remote VPC: missing, malformed, a file of it missing. They name
@@ -797,7 +867,10 @@ fn the_bytes_of_headers_are_let_go() {
     // As they were read: the VPC whole, the file from its start.
     let read = |path: &str, range: Option<std::ops::Range<u64>>| {
         let source = sources.open(&location(path)).unwrap();
-        source.read_metadata(range).unwrap()
+        match range {
+            Some(range) => source.read_metadata(range).unwrap(),
+            None => source.read_all_metadata(1 << 20).unwrap(),
+        }
     };
     assert_eq!(read("/a.vpc", None), vpc.as_bytes());
     assert_eq!(read("/a.las", Some(0..100)), bytes(KEYS)[..100]);

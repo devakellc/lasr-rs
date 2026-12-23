@@ -31,14 +31,13 @@ impl<R: Read> Read for Delivering<'_, R> {
     }
 }
 
-/// Reads a body to its end, or to `limit` bytes: no other limit on its size
-/// (IO-15). `expected` only sizes the buffer.
+/// Reads a body to its end, or to `limit` bytes (IO-15). `expected` only sizes the buffer.
 pub(crate) fn read(
     call: &Call,
     limits: &Limits,
     observer: &dyn Observer,
     body: ureq::Body,
-    limit: Option<u64>,
+    limit: u64,
     expected: u64,
 ) -> Result<Vec<u8>, (Failure, String)> {
     let reserved = usize::try_from(expected.min(MAX_RESERVED)).unwrap_or(0);
@@ -48,11 +47,7 @@ pub(crate) fn read(
         call,
         observer,
     };
-    let read = match limit {
-        Some(limit) => (&mut reader).take(limit).read_to_end(&mut bytes),
-        None => reader.read_to_end(&mut bytes),
-    };
-    match read {
+    match (&mut reader).take(limit).read_to_end(&mut bytes) {
         Ok(_) => Ok(bytes),
         Err(error) => Err(match call.tripped() {
             Some(tripped) => describe(tripped, limits),
@@ -74,7 +69,7 @@ pub(crate) fn drain(
     limit: u64,
 ) {
     if content_length.is_some_and(|length| length <= limit) {
-        let _ = read(call, limits, observer, body, Some(limit), 0);
+        let _ = read(call, limits, observer, body, limit, 0);
     }
 }
 

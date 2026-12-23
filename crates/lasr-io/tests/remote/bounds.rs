@@ -10,7 +10,7 @@ use std::time::Duration;
 use lasr_io::{ByteSource, Failure, HttpSettings};
 
 use crate::test_server::{Fault, TestServer};
-use crate::{ca_bundle, client_with, object, pattern, within};
+use crate::{MOST, ca_bundle, client_with, object, pattern, within};
 
 /// A minimum rate of 4 KiB/s over windows of 200 ms, and a read timeout of
 /// 10 s, so that the rate, never the read timeout, ends a slow answer.
@@ -72,7 +72,7 @@ fn fast_endless_trailers_end_by_the_allowance() {
     assert!(message.contains("more than the 1048576 bytes"), "{message}");
     // The whole object, the same way.
     let whole = object(&client, &url);
-    let error = within(move || whole.read_all()).unwrap_err();
+    let error = within(move || whole.read_all(MOST)).unwrap_err();
     assert_eq!(error.failure(), Some(Failure::Final), "{error}");
     assert!(
         error.to_string().contains("beyond its body of 1000 bytes"),
@@ -90,7 +90,7 @@ fn a_trickled_tls_record_ends_by_the_minimum_rate() {
     server.faults("/tile.laz", [Fault::TrickleWire(Duration::from_millis(1))]);
     let client = client_with(settings(), &[("SSL_CERT_FILE", ca_bundle())]);
     let tile = object(&client, &server.url("/tile.laz"));
-    let error = within(move || tile.read_all()).unwrap_err();
+    let error = within(move || tile.read_all(MOST)).unwrap_err();
     assert_eq!(error.failure(), Some(Failure::Timeout), "{error}");
     assert!(error.to_string().contains("came slower than"), "{error}");
 }
@@ -109,7 +109,7 @@ fn trickled_chunk_framing_ends_by_the_minimum_rate() {
     );
     let client = client_with(settings(), &[]);
     let tile = object(&client, &server.url("/tile.laz"));
-    let error = within(move || tile.read_all()).unwrap_err();
+    let error = within(move || tile.read_all(MOST)).unwrap_err();
     assert_eq!(error.failure(), Some(Failure::Timeout), "{error}");
 }
 

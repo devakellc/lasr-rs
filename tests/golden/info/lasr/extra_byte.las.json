@@ -1,0 +1,86 @@
+{
+  "catalog": {
+    "bounds": [
+      286299.189,
+      580699.582,
+      20.124,
+      286318.741,
+      580701.586,
+      41.419
+    ],
+    "crs": {
+      "horizontal_epsg": null,
+      "linear_unit": {
+        "factor": 1.0,
+        "name": "metre"
+      },
+      "vertical_epsg": null,
+      "wkt": ""
+    },
+    "point_count": 62,
+    "sources": 1
+  },
+  "sources": [
+    {
+      "bounds": [
+        286299.189,
+        580699.582,
+        20.124,
+        286318.741,
+        580701.586,
+        41.419
+      ],
+      "crs": {
+        "horizontal_epsg": null,
+        "linear_unit": {
+          "factor": 1.0,
+          "name": "metre"
+        },
+        "vertical_epsg": null,
+        "wkt": ""
+      },
+      "index": "none",
+      "kind": "las",
+      "location": "lasr/extra_byte.las",
+      "offset": [
+        286553.0,
+        578790.0,
+        39.0
+      ],
+      "point_count": 62,
+      "point_format": 1,
+      "records": [
+        {
+          "description": "GeoKeyDirectoryTag (mandatory)",
+          "length": 208,
+          "record_id": 34735,
+          "user_id": "LASF_Projection"
+        },
+        {
+          "description": "GeoDoubleParamsTag (optional)",
+          "length": 64,
+          "record_id": 34736,
+          "user_id": "LASF_Projection"
+        },
+        {
+          "description": "GeoASCIIParamsTag (optional)",
+          "length": 18,
+          "record_id": 34737,
+          "user_id": "LASF_Projection"
+        },
+        {
+          "description": "RIEGL Extra Bytes",
+          "length": 384,
+          "record_id": 4,
+          "user_id": "LASF_Spec"
+        }
+      ],
+      "scale": [
+        0.001,
+        0.001,
+        0.001
+      ],
+      "version": "1.2"
+    }
+  ]
+}

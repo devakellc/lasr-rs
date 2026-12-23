@@ -136,7 +136,10 @@ GitHub Actions on `devakellc/lasr-rs`.
   arm64 without the `remote` feature; `cargo deny`. The build for Linux
   arm64 with `remote`, whose TLS crypto provider is native code, is checked
   at each release (P2b-4, QR-9).
-- Nightly or on request: the interoperability job in its image; Miri on the
+- On request, by the workflow `nightly.yml`: it has no schedule yet, so that
+  nothing runs by itself whatever its name says, and where this plan or the
+  specification says that a job is nightly, it is one of this workflow. The
+  interoperability job in its image; the reads from an S3 server; Miri on the
   `cast` module of `lasr-core`; short runs of every fuzz target, with the
   nightly toolchain: each target of `fuzz/Cargo.toml` in a job of its own,
   for 300 s or as long as asked, on a pinned nightly and `cargo-fuzz`, from
@@ -203,16 +206,18 @@ counts that match lasR and PDAL. `lasr info` works.
 | P1-2 | LAS reader: headers 1.0 to 1.4, records, extra bytes, point formats 0 to 10 into columns, tolerance cases | IO-22 to IO-24, DM-3, DM-4 | Every synthetic fixture gives the counts, bounds and per-attribute sums PDAL gives, or those lasR gives for formats 4, 5, 9 and 10, which PDAL does not read; the lasR fixtures give those of the reference. `malformed_extrabytes.las` reads with a warning. `extra_byte_datatype0.las` and `extra_byte_deprecated.las` give an `Amplitude` of 42.5 and keep their 4 opaque bytes per record (DM-3). LAS 1.5 files, LAS and LAZ, made from the synthetic format 6 dataset by the pinned LAStools (`las2las64 -set_version 1.5`), and optionally the ASPRS sample file, are refused with the message of IO-22; P1-2 adds them to the outputs of the fixture generator, with their checksums, and adds `las2las` to the LAStools targets that the reference image builds (it builds `laszip` and `lasinfo` only), so that the image can remake them. A LAZ file whose legacy and 64-bit point counts disagree, which P1-2 adds to the generator, reads with the count its chunk table allows (IO-24). A fuzz target for headers and records ran one hour with no finding Corpus cases: `summarise_formats`, `formats_write_las`, `extrabytes_all_types`, `extrabytes_datatype0`, `extrabytes_deprecated`, the `defect_*` and `crs_*` cases, with the deviations they name (V22, V27, V28, V29, V41, V62, V64, V66): the WKT record is the first that holds something before its first NUL, ordinary before extended, before the key records (DM-35, D30, D32), as `Crs::from_las_records` of P1-1 reads it. `Record` holds its payload: P1-2 decides how IO-23 reads the payload of an extended record only when a writer needs it (P1-1). `Header::records` holds every record of the source in file order, the CRS records included. Delivered in two pull requests. Part 1, the reader of uncompressed LAS files (`lasr_io::las`), meets: every synthetic fixture and every LAS fixture of lasR gives the count, the bounds and the per-attribute sums and digests that PDAL gives (`tests/golden/inputs`, a new step of the reference tooling, `run.sh inputs`, in the nightly job), PDAL reading formats 4, 5, 9 and 10 through a copy relabelled 1, 3, 6 and 8 as DM-4 reads them, and those lasR gives for every format (`formats_write_las`, under V15 and V29); the defect files that IO-24 counts otherwise than PDAL or that PDAL refuses are compared with what PDAL reads from a copy holding the counts IO-24 chooses; `malformed_extrabytes.las` reads with a warning; `extra_byte_datatype0.las` and `extra_byte_deprecated.las` give an `Amplitude` of 42.5 and keep their 4 opaque bytes per record; LAS 1.5 is refused with the message of IO-22, on a header made in the test; the corpus cases, at the level of the reader, with the deviations they name, which now include V15 for the `crs_*` cases and V28 and V29 where they were missing; `Record` holds a payload that is read or left in the source (`Payload::Unread`), and the header fields a writer needs hold every record in file order. A deterministic loop of 16,000 mutations, truncations at every offset and extreme header fields stand in for the fuzz target. The first review round (2026-12-22) built the owner's D34 to D38 (V67 to V71), bounded what a file can make a read allocate (16 attributes read as 0 at most, IO-24) and the warnings of a file, cut each extra-bytes record into its own descriptors, read extended records from a source whose length is not known, and compares every header field with what PDAL reports. Part 2 meets the rest: the LAS 1.5 files that LAStools writes and `las2las` in the image, the LAZ file whose counts disagree (with the chunk table that P1-3 reads, through `PointCounts::resolve`), and the fuzz target with its nightly job. Part 2 (2026-12-22) meets: the image builds `las2las` and remakes the synthetic fixtures (`run.sh fixtures`), and every reference step gives on it the golden files it gave, but for the SHA-256 of the `Dockerfile` that `tests/golden/manifest.json` records; `las15/pdrf6.las` and `las15/pdrf6.laz`, the format 6 dataset through `las2las -set_version 1.5`, with a header of 393 bytes and in the LAZ file the item `POINT14` of version 4, which PDAL and lasR read whole (V20, `summarise_las15`), are refused with the message of IO-22, which names the file, also in their corpus case at the level of the reader; `defects/counts_legacy_smaller.laz` and `counts_legacy_larger.laz`, the two LAS count files compressed by `laszip` in 10 chunks of 10 points so that only 100 fits the chunk table (in one chunk of 50,000 both counts would), with what PDAL (100, 60) and lasR (60, 100) read from them (`defect_counts_legacy_*_laz`), open with a warning, and reading them with the count of their chunk table is P1-3's; the fuzz targets `las_open` and `las_read` (`fuzz/`, cargo-fuzz and libFuzzer), whose bodies the tests of `lasr-io` run on stable over the mutations of `hostile.rs` and every LAS and LAZ fixture, and the nightly job that runs each for 300 s, or as long as asked (`fuzz_seconds`). No ASPRS sample file of LAS 1.5 was found. An hour of each target on GitHub (2026-12-22, run 51000494115) had no finding, but its review showed that the job could see neither memory out of proportion to a small input nor anything past the first 64 KiB of a file. The fix round (2026-12-22) gives each call of the reader a budget of memory that an allocator counts (QR-8, D45), inputs up to 256 KiB, and seeds past 64 KiB and at the edge of the budgets (`fuzz/seeds.py`); the defects the review planted now fail both targets, or the one that makes the call. The hour is to be run again on it |
 | P1-2c | A bound on the WKT that is parsed, and the fuzz target of the CRS | DM-36, IO-24, QR-8 | A WKT of more than 100,000 bytes, GDAL's limit, wherever it is read, is kept as text and not parsed, with a warning (D75): the limit is in the CRS module (`crs::MAX_PARSED_WKT`), which every WKT passes, and `Crs::unparsed_wkt` tells a reader when to give the warning `WktNotParsed`, as the LAS reader and the catalog of P1-9 do. The fixture `crs/wkt_evlr_long.las` and the case `crs_wkt_evlr_long` show what lasR does with one (V53, V110). The target `crs` reads arbitrary bytes as a WKT, as GeoTIFF keys and as codes, within budgets of its own; its body runs in the tests of `lasr-core` on stable, over the WKT strings of `tests/data/wkt` and mutations of them. The budget of the CRS in the targets of the LAS reader falls from 100 times the input to 72 times its first 100,000 bytes and 8 times the rest, and without the limit the targets `crs` and `las_open` fail on their seeds. A fuzz run starts from what the last run on `main` found, as well as from the seeds (OQ-55) |
 | P1-3 | LAZ reader: chunk table, parallel decoding, attribute selection, scale and offset conversion, files without chunk table | IO-28 to IO-30, DM-14 | `Example.laz` equals `Example.las` point for point. The `bcts` tiles match the reference. Selected decoding equals full decoding on the selected attributes. A file without chunk table reads, with a warning. A fuzz target for chunk tables exists. Built on the branch `p1-3-laz-reader`, `laz` 0.14.0 without its feature `parallel`: the read units of a LAZ file are the chunks of its table (`LasFile::units`), decoded from their own bytes (`LasFile::read`, or `LasFile::decode` from bytes the caller holds) into the columns of the LAS reader's unpacking, coordinates into the scale and offset of a chunk (`LasFile::select_scaled`, DM-14). A new step of the reference tooling, `run.sh laz`, in the nightly job, makes LAZ files with `laszip` and PDAL from the synthetic LAS fixtures and records what `laszip` decompresses from them and from every LAZ fixture (`tests/golden/laz`): the reader gives that for all 111 and for the 29 LAZ files lasR wrote, every point format in every LAS version, fixed and variable chunks, a last chunk full and one not, fewer points than a chunk, none, extra bytes, wave packets, both encoders; files whose records `laszip` gives back equal their LAS twins; `Example.laz` equals `Example.las` point for point; the `bcts` tiles give what `laszip` decompresses and what lasR's `summarise` counts (`summarise_bcts`), in a test that needs the data directory; a selection gives the values of the LAS twin on its attributes, for formats 6 to 10 and every attribute alone; files without a usable chunk table read with a warning, as LASzip reads them. A deterministic loop of 1,800 mutations, truncations at every offset and tables, records and chunks that lie go through the body of the fuzz target on stable. The first review round (2026-12-22) built the owner's D41 to D44 (V73, V74): the item versions that are read are those that files of LASzip's own encoder show (`laszip-items` of `run.sh laz`, written by `tools/reference/laz_items.cpp`), extra bytes of version 1 are refused; what a read holds follows its range and not a count, a record length or the place of the range in its unit (`tests/laz_memory.rs`, by the peak resident memory of the process); a unit that counts more than 4,096 points a byte is refused; a file that counts no point and holds some gives a warning; the tolerance of DM-14 grows with the offsets; each rule at the edge of what is accepted has a test that fails without it (`laz_limits.rs`). After the second pass of the review, D47 and D48 (V75 to V77): the wave packets that the encoder of `laz` labels version 2 are read, shown by files it wrote (`tests/data/laz-crate`), and points with more than 4,096 extra bytes are refused. With part 2 of P1-2 merged (2026-12-22): the fuzz target `laz_read` (`fuzz/src/laz.rs`) lists the units of a file and reads and decodes points of them, each call within the budget of memory that QR-8 gives, made of the points asked for, the input and the models of the decoder, from seeds that reach past the 64 KiB of the first read of a chunk table and past 65,536 points in a chunk; the block sized from a count, the records kept before a range and the limit of D48, put back one at a time, each fail it, and it found an allocation sized from the count of items of the LASzip record. The two LAZ files whose counts disagree read the 100 points of their LAS twins, against what PDAL counts, and their corpus cases compare lasR's `summarise` (V27) |
-| P1-4 | LAS and LAZ writer | IO-25 to IO-27, IO-31, DM-15 | Read, write, read gives the same points, and the same records except those IO-23 rebuilds or drops, for every fixture. The writer is tested at its own level: for each corpus case below it is given the schema, the CRS and the options that the case's stages produce, and the format, version, header and records it writes are compared with the golden file under the case's deviations, D16 to D19 deciding the fields that were open. The boundary cases of IO-25 pass: version 1 with RGB (format 1, a warning), version 2 with NIR (format 3, a warning), an explicit version below 4 with a record that must be extended (an error), `pdrf` 4 (an error), scan angles of ±90 and ±91 degrees in format 1 and of ±30,000 and ±30,001 steps in format 6 (the first written, the second an error), a WKT CRS in format 1 (LAS 1.4 with the WKT bit), and the same with version 2 (GeoTIFF keys for a WKT whose code the EPSG table knows, a refusal for one without code). lasR and PDAL read our LAZ with variable-size chunks for formats 1, 3, 6 and 7, or the fallback of IO-31 is adopted and recorded. Output bytes are the same with 1 and 8 threads Corpus cases, at the level of the writer: `formats_write_las`, `formats_write_laz`, `remove_rgb`, `add_rgb`, `keep_attributes`, `write_las_version_pdrf` (V31), `remove_attribute_flag` (V47), `write_las_version_only` (V48), `add_attribute_types`, `set_crs_epsg` (V30), `crs_wkt_and_geotiff` and `crs_wkt_and_geotiff_pdrf6` (V52), `crs_wkt_empty_and_geotiff` (V64: the empty WKT record is not written), `crs_wkt_evlr_and_geotiff` (V66: the WKT of the extended record is written, not the keys), `extrabytes_all_types_write`, `extrabytes_datatype0_write` and `extrabytes_deprecated_write` (V43, D26: the opaque bytes lasR drops). The pipeline runs of these cases, the refusals of DM-38 and the merged files of IO-27 belong to P2a-7 |
+| P1-4 | LAS and LAZ writer | IO-25 to IO-27, IO-31, DM-15 | Read, write, read gives the same points, and the same records except those IO-23 rebuilds or drops, for every fixture. The writer is tested at its own level: for each corpus case below it is given the schema, the CRS and the options that the case's stages produce, and the format, version, header and records it writes are compared with the golden file under the case's deviations, D16 to D19 deciding the fields that were open. The boundary cases of IO-25 pass: version 1 with RGB (format 1, a warning), version 2 with NIR (format 3, a warning), an explicit version below 4 with a record that must be extended (an error), `pdrf` 4 (an error), scan angles of ±90 and ±91 degrees in format 1 and of ±30,000 and ±30,001 steps in format 6 (the first written, the second an error), a WKT CRS in format 1 (LAS 1.4 with the WKT bit), and the same with version 2 (GeoTIFF keys for a WKT whose code the EPSG table knows, a refusal for one without code). lasR and PDAL read our LAZ with variable-size chunks for formats 1, 3, 6 and 7, or the fallback of IO-31 is adopted and recorded. Output bytes are the same with 1 and 8 threads Corpus cases, at the level of the writer: `formats_write_las`, `formats_write_laz`, `remove_rgb`, `add_rgb`, `keep_attributes`, `write_las_version_pdrf` (V31), `remove_attribute_flag` (V47), `write_las_version_only` (V48), `add_attribute_types`, `set_crs_epsg` (V30), `crs_wkt_and_geotiff` and `crs_wkt_and_geotiff_pdrf6` (V52), `crs_wkt_empty_and_geotiff` (V64: the empty WKT record is not written), `crs_wkt_evlr_and_geotiff` (V66: the WKT of the extended record is written, not the keys), `extrabytes_all_types_write`, `extrabytes_datatype0_write` and `extrabytes_deprecated_write` (V43, D26: the opaque bytes lasR drops). The pipeline runs of these cases, the refusals of DM-38 and the merged files of IO-27 belong to P2a-7. Done 2026-12-22, uncompressed and LAZ, at the level of the writer: all of the above holds. lasR, PDAL and `laszip` read variable-size chunks in every format that is written, so that the fallback of IO-31 is not needed (`tests/golden/written`, step `written` of the reference tooling). V90 to V96, D60 to D68 and OQ-85 to OQ-88 came of it. Left to later packages: see the notes after the table |
 | P1-5 | Byte sources and I/O scheduler: local, HTTP, limits, connections, timeouts, retries, merging, caches, counters, proxies, trusted roots, missing units | IO-1 to IO-11, IO-13, IO-15 to IO-17, VF-6 | Against the fault-injecting server: when it throttles, the limit follows IO-6 (halved once in an interval, then held for 5 s; raised by half while requests wait, the raise kept when the bytes of the next interval rose by 10 %, D40) and the read completes; a stalled connection times out; retries wait as IO-9 says; ranges merge as specified; counters are exact, connections opened included; no message contains a query string; a missing unit fails or is skipped as asked. Proxies follow IO-16 for each variable, case and scheme, and never serve the credential endpoints. A server whose certificate comes from a private CA is reached with `SSL_CERT_FILE` and with `AWS_CA_BUNDLE`, and refused without either; a public server is reached without either. IO-6 and IO-10 are built with the values of the specification as settings (OQ-6). Delivered in two pull requests. Part 1, pull request 10: locations, byte sources, the HTTP client with its settings, proxies and trusted roots, and the test server (IO-1 to IO-5, IO-7, IO-8 with D33, IO-15, IO-16, the connections opened of IO-13, VF-6). It meets: a stalled connection times out, and so do headers and a body that come too slowly (D33); counters are exact for the connections opened; no message contains a query string; proxies follow IO-16 for each variable, case and scheme; a server whose certificate comes from a private CA is reached with `SSL_CERT_FILE` and with `AWS_CA_BUNDLE`, and refused without either; a public server is reached without either, in a test that needs the network and is ignored by default. "Never serve the credential endpoints" waits for P1-6, which uses the requests without proxy that part 1 offers and tests. Part 2, the I/O scheduler (branch `p1-5b-io-scheduler`; IO-6, IO-7 with the pool at the ceiling, IO-9 to IO-11, IO-13, IO-17), meets the rest, against the test server, which now limits its rate as a test grants bytes, on a clock that only the test moves and with the jitter it gives: when the server throttles, the limit halves (18 to 9), stays there while the bytes grow by 20 % a second, grows by half 5 s after the halving (14, then 21, the retry starting first) and the read completes (`throttling_halves_the_limit_and_holds_it_for_five_seconds`); it is raised by half while each raise brings 10 % more bytes, and goes back from 41 to 27 for five intervals when a link of 28,000 bytes a second is full (`the_limit_grows_by_half_while_raises_pay`; at 1: `the_limit_at_one`); after a wave of eight throttling answers it falls to 4, once, and is at the ceiling 12 s later, where 64 requests and no more reach the server (`a_wave_of_throttling_answers_is_recovered_from`); twelve bursts of 40 reads leave it at 8 to 12 (`bursts_do_not_ratchet_the_limit`); on a slow link it is capped at what the link serves at twice the minimum rate, also at the ceiling with every place taken (`a_slow_link_caps_the_limit`, `a_stalled_link_caps_the_limit_at_the_ceiling`); retries wait 0.2 s × 2^k × u, a read succeeding on its sixth attempt and one failing after it with the URL, range, attempts and cause in its error (`retries_wait_as_io9_says`), and every transient and final kind of failure goes through them (`every_kind_of_failure_through_the_retries`); ranges merge at the gap and size limits and not one byte past them, out of order, overlapping, repeated and across the end of the object (`ranges_merge_at_the_limits_of_io10` and the tests of `merge`); counters are exact against what two servers saw, connections opened included, for 192 reads of 24 callers with faults mixed in (`many_callers_with_faults_end_with_exact_counters`), and time waiting to the virtual second; a missing unit fails or is skipped as asked (`a_missing_unit_fails_or_is_skipped_as_asked`); IO-6 and IO-10 are built with the values of the specification as settings (`SchedulerSettings`). Also tested: the cache of metadata (IO-11), cancelling with reads waiting and in flight (EN-43), a panic in an attempt (EN-43), requests held back while the bytes not taken by readers pass a setting (the mechanism of IO-14), and, in a simulation of the link and on the scheduler, the rule first specified for IO-6 against four others (OQ-37), of which the owner chose E (D40), now the rule of the scheduler: that it takes every case through the limits of the candidate compared is a test (`the_rule_built_is_the_one_compared`). On Windows the tests of the scheduler first waited 120 s each for a test server that could not stop while a client kept a connection open (a fault of the tests, fixed in review round one); then one test took more than a minute, idle workers waking each other without end and keeping the lock from those at work (a fault of the scheduler, fixed in round two, `idle_workers_sleep_while_nothing_happens`). Part 2 adds no parser of external data, so it owes no fuzz target (QR-8) |
 | P1-5c | The rule of the limit of requests in flight, settled (OQ-38, D49): directly after P1-5, in a pull request of its own | IO-6 | Rule E, the rule built, and the rule first specified (A) are compared with F (a cap only from intervals through which a body flowed), G (a cap only when those bodies received less than their share) and a simpler rule without probing, F and G also with a raise judged only once requests started after it could have answered, and with fixed limits as the reference. Each is run on the real scheduler, at the product's defaults, against the test server, and in the simulation: the 15 cases of OQ-37; many reads of 375 bytes; headers at 0.28 s, 1.5 s and 3 s; batches handed over at 20 phases of an interval, and bursts; one slow and one stalled body among small reads; slow links whose rate varies at random; throttling. The table says of each figure whether it was measured or simulated, how often it was run, and what fails or is cut. The owner decides with it; the rule chosen is then built, IO-6 rewritten, the decision recorded and OQ-38 answered. Until then nothing reads remote catalogs or remote data in earnest |
 | P1-5d | Why a test of the scheduler hung about once in sixty runs under load | VF-6 | The cause is shown by a trace and by forcing its order, and a test fails every time without the fix. It was the test server, not the scheduler: a body stayed among those that wait for a grant until the server's thread ran again after the last write, so that a test took it for the body of the next request, whose grant was lost; `Rig::settle` could let the clock move too early for the same reason, which made the waiting time of IO-13 look wrong in another test. A body now stops waiting when its last bytes are granted |
-| P1-6 | S3: request signing and credential chain | IO-18 to IO-21 | Signature examples kept in the repository pass, including a GET with a range; SHA-256 and HMAC pass their published vectors. The chain is tested with fake endpoints: the metadata probe gives up within 1.5 s, unsupported setups are named; the defaults of `AWS_HTTPS` and `AWS_VIRTUAL_HOSTING` are tested. The interoperability job reads from MinIO. One manual read of a private bucket is recorded, with static keys made for the test; failing that, the MinIO read stands in and the gap is recorded. Delivered in two pull requests. Part 1, signing and the credential chain (`lasr_io::s3`), meets: the four examples of the S3 documentation, a GET with a range among them, and five cases of the test suite AWS publishes with `aws-c-auth`, two with a session token, give their canonical request or its digest and their signature; what the HTTP client sends is verified by the test server as S3 verifies it; SHA-256 passes the examples of FIPS 180-2 and two vectors of NIST's validation program, HMAC the seven cases of RFC 4231. Each source of the chain is tested on fake files, endpoints and clock, and the client of the endpoints against the test server, whose proxy variables it never follows (IO-16): the probe of a service that never answers, or stops at its second request, gives up within 1.5 s; unsupported setups are named; temporary credentials are renewed before they expire; the defaults of `AWS_HTTPS` and `AWS_VIRTUAL_HOSTING` are tested; no key, token or signature is in a message, a `Debug` or `ureq`'s log at its debug level, and no message shows what a variable, a file or an endpoint holds. The fuzz targets `s3_shared_file` and `s3_credentials` run in the nightly job, with a budget of memory for every call (QR-8). The owner settled what a source that does not work, a profile with keys and other settings, an endpoint in a profile and the name of a bucket at a custom endpoint do (D50 to D53). Part 2 meets the rest: S3 locations opened as byte sources, the region a bucket reports, credentials that expire in flight, the MinIO read in the interoperability job, and the manual read of a private bucket |
-| P1-7 | COPC reader | IO-32 to IO-36 | The format 6 dataset read as COPC equals its LAS twin as a multiset. A bounded query fetches only the nodes that touch it, checked with the counters. The depth limit works on a COPC file of at least three depths, added with this package because the one PDAL made has two. A fuzz target for the hierarchy exists Corpus cases: `summarise_copc`, `summarise_copc_chunks`, `reader_copc_depth` (lasR reads the 2,914 points of the root node at depth 0), `write_las_copc_query` (the 384 points of the disc) |
+| P1-5e | A maximum for every object that is read whole | IO-15, EN-42 | No whole object is read without a maximum that its reader states (`ByteSource::read_all`, `read_all_metadata`, `BatchRead::whole`, `HttpClient::get_whole`). Against the test server: an object of exactly the maximum is read and one of a byte more refused, with a `Content-Length`, in chunks and unframed; a body without end and a false `Content-Length` cost no more than the maximum and one byte; one request, no retry, and exact counters (IO-13); the same for local files. Two files are read whole so far: a local `.vpc` (2 GiB at most) and a `.lax` (what an index of the points of its file can take, IO-48). The numbers are the owner's (D109), those of a tile and of a remote `.vpc` settings that the EPT reader (P1-8) and the catalog (P1-9) take from `ByteSources::settings`. A whole read of metadata holds two copies and keeps one (`tests/whole_memory.rs`). Left to P2a-4: the bound of the metadata kept (D135) |
+| P1-5f | What a panic in the scheduler's own bookkeeping does | EN-43 | It cancels the run, and every read that waits or comes later ends with an internal error that gives the panic's message (D130); the error is of its own kind, which readers that skip units and an engine that keeps going do not pass over (`Error::ended_run`, IO-17, EN-44). The compiler refuses a change of the state outside the guard. Tests that do not depend on timing make the rule of the limit or the clock panic at the end of an attempt (before, during and after it is counted), when a worker takes a job or looks for one, when reads are handed over, taken and dropped, the last also while the reader unwinds, at a cancel, as the client is shut down and in the `Drop` of the scheduler: nothing hangs, the process goes on, the workers end and the counters can be read. The scheduler's `Debug` shows its state when the lock is only poisoned. An empty body takes no grant at the test server |
+| P1-6 | S3: request signing and credential chain | IO-18 to IO-21 | Signature examples kept in the repository pass, including a GET with a range; SHA-256 and HMAC pass their published vectors. The chain is tested with fake endpoints: the metadata probe gives up within 1.5 s, unsupported setups are named; the defaults of `AWS_HTTPS` and `AWS_VIRTUAL_HOSTING` are tested. The interoperability job reads from MinIO, now from its maintained fork (D97). One manual read of a private bucket is recorded, with static keys made for the test; failing that, the read of that server stands in and the gap is recorded. Delivered in two pull requests. Part 1, signing and the credential chain (`lasr_io::s3`), meets: the four examples of the S3 documentation, a GET with a range among them, and five cases of the test suite AWS publishes with `aws-c-auth`, two with a session token, give their canonical request or its digest and their signature; what the HTTP client sends is verified by the test server as S3 verifies it; SHA-256 passes the examples of FIPS 180-2 and two vectors of NIST's validation program, HMAC the seven cases of RFC 4231. Each source of the chain is tested on fake files, endpoints and clock, and the client of the endpoints against the test server, whose proxy variables it never follows (IO-16): the probe of a service that never answers, or stops at its second request, gives up within 1.5 s; unsupported setups are named; temporary credentials are renewed before they expire; the defaults of `AWS_HTTPS` and `AWS_VIRTUAL_HOSTING` are tested; no key, token or signature is in a message, a `Debug` or `ureq`'s log at its debug level, and no message shows what a variable, a file or an endpoint holds. The fuzz targets `s3_shared_file` and `s3_credentials` run in the nightly job, with a budget of memory for every call (QR-8). The owner settled what a source that does not work, a profile with keys and other settings, an endpoint in a profile and the name of a bucket at a custom endpoint do (D50 to D53). Part 2 opens S3 locations as byte sources through the I/O scheduler and meets: each attempt is signed when it is made, for the range it asks for, merged or not; the region that a bucket reports is followed and kept; credentials that S3 refuses while requests are in flight are renewed by one request to their endpoint and every read completes; a credential endpoint that fails ends the reads without retries; refusals are named, the clock among them; no message shows what S3 sends back; the fuzz target `s3_refusal` runs in the nightly job. The interoperability job `s3` of `nightly.yml`, beside the one that runs lasR, reads from Silo, the maintained fork of MinIO, which publishes no image any more (D97): the fixtures of a bucket that the AWS command line filled, with the bucket in the path and in the host name, the region given and learned, and checks that the server refuses a wrong secret, an unknown key, a session token that is none, no signature and a clock an hour off, and takes temporary credentials (`crates/lasr-io/tests/s3_store.rs`). The read of a private bucket by hand is the owner's, with `cargo run --release -p lasr-io --example read_source`; `docs/benchmarks.md`, section P1-6, says how and records it |
+| P1-7 | COPC reader | IO-32 to IO-36 | The format 6 dataset read as COPC equals its LAS twin as a multiset. A bounded query fetches only the nodes that touch it, checked with the counters. The depth limit works on a COPC file of at least three depths, added with this package because the one PDAL made has two. A fuzz target for the hierarchy exists Corpus cases: `summarise_copc`, `summarise_copc_chunks`, `reader_copc_depth` (lasR reads the 2,914 points of the root node at depth 0), `write_las_copc_query` (the 384 points of the disc). Built on the branch `p1-7-copc-reader` (`lasr_io::copc`), it meets: the dataset equals its LAS twin as a multiset of whole points in the files of PDAL, of lasR's writer and of this repository, and so do files of formats 7 and 8; a new step of the reference tooling, `run.sh copc`, in the nightly job, makes COPC files, one of five depths with pages below pages and an empty node among them, and records what lasR and PDAL read of them under more than a hundred queries (`tests/golden/copc`), which the reader gives but where the tools lose points (V114), and every query gives what the whole file, decoded and tested, gives; a corner of the file of five depths takes, on the test server, one request for the first 64 KiB, three for the whole hierarchy, which the first query of a file reads and checks (4,928 bytes, D83), and four for its 7 nodes of 149 (2,296 bytes), and nothing else, by the counters and by what the server saw; the depth limit gives lasR's counts at each depth; the fuzz target `copc_read` (`fuzz/src/copc.rs`); and the four corpus cases with `summarise_copc_buffer`, at the level of the reader: counts, classes, returns and the CRS of `summarise`, the count and largest Z of each chunk, and the points of `write_las` in its order. Left: the areas, densities, histograms and written files of these cases, which are the engine's (P2a), and what a damaged hierarchy means for a local and a remote file (D84, P2a-3). After the first review (2026-12-22): nodes are selected for the scale that their points are read into (DM-23), and D83 to D86 are built |
 | P1-8 | EPT reader | IO-37 to IO-42 | `ept-test-multi` gives its 73,403 points: lasR's `summarise` counts 73,396, leaving the 7 points outside `boundsConforming` as buffer points, and its `write_las` writes 73,403 (V28, `summarise_ept`, `write_las_ept_whole`). On the synthetic EPT, depth 1 reads the nodes of pages reached through −1: 155 points, where lasR reads 102 (V33, `reader_ept_depth`). The conforming fixture equals its LAS twin and PDAL's count. Schema, point format, scale and offset come from the probe tile, chosen as IO-38 says (D21, V60); the CRS follows DM-35 (`srs.wkt` of the synthetic EPT). On a copy of the synthetic EPT (`tests/data/synthetic/pdrf6/ept`, whose root page points to `1-1-0-0` with −1), read locally and through the local test server: a missing tile and a missing page `1-1-0-0` fail the run, and with the option to allow missing units they are skipped and listed in the report, the tile with its point count and the page with its key and a null count; a missing root page fails the run, with the option or without it (IO-17). A query string on the `ept.json` URL reaches every request. Fuzz targets for `ept.json` and hierarchy files exist |
 | P1-9 | Catalog: files, directories, EPT, VPC reading, parallel headers, order, checks | IO-43 to IO-47, DM-39 | The `bcts` folder and `bcts.vpc` give the same bounds and counts, the same index flags where both sides have them (`bcts.vpc` has no `index:indexed`), and the same CRS codes: 3005 and the vertical 5713 (lasR reports EPSG 3005 alone for the files, V22, and the VPC's compound WKT with code 0: `summarise_bcts`, `summarise_bcts_vpc`, `summarise_bcts_directory`). Order follows IO-43. A file with zero points is left out with a warning. A thousand simulated remote files whose records fit in 64 KiB are catalogued with one request each, within the concurrency limit. A fuzz target for VPC exists. Delivered in three pull requests. The first half, sources of the local file system (`lasr_io::catalog`), meets: `bcts.vpc` against `summarise_bcts_vpc` (count, area of the boxes, WKT, codes 3005 and 5713), in a test that opens no tile; the `bcts` files, directory and VPC against each other and the golden files (bounds equal in X and Y, counts, index LAX once the VPC's files are opened, codes 3005 and 5713), in a test ignored by default that needs the data directory; the order of IO-43; mixed inputs, zero points, unreadable sources and one file reached twice (D70 to D73); the warnings of DM-39 and of a VPC that its files contradict; the VPC parser, a function of bytes, with its fuzz target `vpc_parse`, and tests on files cut at every byte, 60,000 mutations and texts made to cost memory. The second part (branch `p1-9b-catalog-remote`) meets, against the test server: headers read in parallel through the I/O scheduler (`headers_are_read_in_parallel`), the same catalog and the same error whatever the limit and the order of the answers, cancelling, a thousand remote files with one request each on at most 64 connections (`a_thousand_files_take_one_request_each`), remote files and VPC files, what each costs in requests, and 4,000 files whose headers are not held in memory. The third part, EPT, waits for P1-8. Reading remote catalogs in earnest (IO-45) waits for P1-5c: many small reads are what the rule of the limit is slowest at (OQ-38; measured in `docs/benchmarks.md`) |
-| P1-10 | LAX reader | IO-48 | For the `bcts` and benchmark tiles the intervals selected for a set of boxes equal those LASlib selects, computed in the image; a bounded read decodes only those intervals. A fuzz target exists. Delivered in two halves. The first, the reader (`lasr_io::las::LaxIndex`), meets: for 793 regions of 13 files, the four `bcts` tiles and the four benchmark tiles among them, boxes, buffer strips and circles grown as lasR grows them, the intervals equal those LASlib selects, in its order (`tests/golden/lax`, a new step of the reference tooling, `run.sh lax`, in the nightly job without the benchmark tiles); lasR writes the indexes of the benchmark tiles in that step, and they are committed (352 KB), so that the comparison is a tier 1 test. The read of an uncompressed file through an index (`LasFile::lax_index`, `LaxIndex::candidates`, `LasFile::read_candidates`) reads the bytes of the selected records and no other, and gives the points of the whole file filtered by position, on 6,000 regions of 150 files made at random, on `Example.las`, on a file whose header box is stale and, in the data directory, on `Megaplot.las`, `MixedConifer.las` and `Topography.las`, with the counts LASlib gives. An index that is damaged or does not fit its file is not used, with a warning (D55, V86). Truncations at every offset, fields that lie and 20,000 mutations are tests, and one bounds the address space that an index makes its reader reserve. The fuzz target `lax` parses, checks and asks an index, with budgets of memory of its own (QR-8). A LAZ file reads through its index too, a chunk decoded again for each interval it holds. The second half groups the intervals by the units of P1-3 |
-| P1-11 | `lasr info`, `lasr version` and a reader-level benchmark harness | CL-3, CL-4, QR-1, QR-2 | `lasr info --json` gives the fields of CL-4 for every fixture; its golden files are this project's own, reviewed when committed, and their counts, bounds, scales and offsets agree with `pdal info` in the image. `lasr version` prints what CL-3 says. QR-1 and QR-2 are measured with the harness and recorded |
+| P1-10 | LAX reader | IO-48 | For the `bcts` and benchmark tiles the intervals selected for a set of boxes equal those LASlib selects, computed in the image; a bounded read decodes only those intervals. A fuzz target exists. Delivered in two halves. The first, the reader (`lasr_io::las::LaxIndex`), meets: for 793 regions of 13 files, the four `bcts` tiles and the four benchmark tiles among them, boxes, buffer strips and circles grown as lasR grows them, the intervals equal those LASlib selects, in its order (`tests/golden/lax`, a new step of the reference tooling, `run.sh lax`, in the nightly job without the benchmark tiles); lasR writes the indexes of the benchmark tiles in that step, and they are committed (352 KB), so that the comparison is a tier 1 test. The read of an uncompressed file through an index (`LasFile::lax_index`, `LaxIndex::candidates`, `LasFile::read_candidates`) reads the bytes of the selected records and no other, and gives the points of the whole file filtered by position, on 6,000 regions of 150 files made at random, on `Example.las`, on a file whose header box is stale and, in the data directory, on `Megaplot.las`, `MixedConifer.las` and `Topography.las`, with the counts LASlib gives. An index that is damaged or does not fit its file is not used, with a warning (D55, V86). Truncations at every offset, fields that lie and 20,000 mutations are tests, and one bounds the address space that an index makes its reader reserve. The fuzz target `lax` parses, checks and asks an index, with budgets of memory of its own (QR-8). The second half reads LAZ files with each chunk fetched and decoded once: `LasFile::candidate_reads` groups the intervals of a query by the units of P1-3, one read for each, and `LasFile::read_candidates` gives its points. On LAZ files of every point format, of the encoders of laszip and PDAL, in fixed, variable and no chunks, a query reads the bytes of each chunk that holds a candidate once and no other, and gives the points of the whole file filtered by position; so do the `bcts` tiles, with the counts LASlib gives, in the data directory. Read into another scale (DM-14), 6,400 regions of 160 files give the points of the whole file read into that scale and filtered (DM-23, V87) |
+| P1-11 | `lasr info`, `lasr version` and a reader-level benchmark harness | CL-3, CL-4, QR-1, QR-2 | `lasr info --json` gives the fields of CL-4 for every fixture; its golden files are this project's own, reviewed when committed, and their counts, bounds, scales and offsets agree with `pdal info` in the image. `lasr version` prints what CL-3 says. QR-1 and QR-2 are measured with the harness and recorded. Delivered in two pull requests. The first half (branch `p1-11a-info`) meets: `lasr version`, whose commit is that of the golden files (`version_names_the_program_and_the_reference`); `lasr info`, with and without `--json`, for LAS, LAZ and COPC files, directories and VPC files, with the exit statuses of CL-1 and the streams of CL-2 (D101, D102), each file opened once; a golden file for each of the 86 fixtures of `tests/data` that can be opened, for two directories, and for the nine sources of the data directory (`tests/golden/info`), and a test that names the seven that are refused, each with the reason and a part of its message, and fails on a file of `tests/data` that is in no list (`every_fixture_has_a_golden_file_or_a_reason`); `run.sh info`, in the nightly job, in which the kind, version, point format, count, bounds, scales, offsets, records, EPSG codes and unit name of the files of these golden files agree with `pdal info`, bounds to the 10 digits PDAL prints and to the bit with the header, read apart; the harness, `crates/lasr-io/examples/readers`, whose modes, threads, batches and checks a test runs on small fixtures (`tests/readers_harness.rs`), and `tools/bench/readers.sh`, which runs it beside lasR as P1-0 did, tried on small files only. A VPC whose hrefs are URLs is read already, each file with one request (`the_remote_files_of_a_vpc_are_read_once`). The second half meets the rest: EPT sources, remote inputs and headers read in parallel, the report on the readable sources beside those that cannot be read (D104), and the recorded figures of QR-1 and QR-2 |
 
 Open questions that block phase 1 packages:
 
@@ -227,55 +232,77 @@ What P1-5 part 1 leaves to the packages that build on it:
   (D40) keeps the limit at what the link serves above the minimum rate, and
   the reads complete, where the rule first specified let the retries run
   out when the rate of the link varied (OQ-37).
-- P1-6, S3. Against an S3 base, a reference `//other/x` becomes the key
-  `other/x` of the same bucket, and a key that starts with `/` cannot be
-  written as a location (IO-41). The PUT that the token of the EC2 metadata
-  service (IMDSv2) needs is part of the client of the credential endpoints
-  (part 1 of P1-6). An answer carries no headers, and IO-21 needs
-  `x-amz-bucket-region`. The bodies of error answers are drained when short,
-  never kept, and S3's error codes are lost with them. S3 answers 403 for a
-  missing key when the caller may not list the bucket, which IO-17 must settle.
-  Requests without proxy, without redirect and with headers computed for each
-  attempt exist (`RequestOptions` of `lasr-io`, crate-private).
+- P1-6, S3, built what this list asked of it. What stays: against an S3 base,
+  a reference `//other/x` becomes the key `other/x` of the same bucket, and a
+  key that starts with `/` cannot be written as a location (IO-41).
 - P2a-4. Its tests include the test server, `crates/lasr-io/tests/test_server`,
   with `#[path]`, and take `rustls` as a development dependency.
 
-What P1-6 part 1 leaves to its part 2:
+What P1-4 leaves to the packages that build on it:
 
-- `S3Access::new(Outside::system(env))`, once for a run, when the first S3
-  location is opened; then `S3Access::get(bucket, key, range, reported)` for
-  each attempt of a request, retries included, whose URL and headers go to
-  the client with `RequestOptions { follow_redirects: false, headers, .. }`.
-  The range is signed: the client is asked for `S3Request::range()`, and
-  ranges that the scheduler merges are signed merged. `get` may block for
-  several seconds on a credential endpoint, at most 8, so it is called from
-  the I/O threads.
-- `Error::is_transient` says whether a failure may pass, that of a credential
-  endpoint included. The chain gives the same error for 30 s, longer than
-  the five retries of IO-9 wait together, so a retry before that brings
-  nothing: the scheduler has to wait for it or fail the read.
-- The region a bucket reports. S3 answers a request signed for another region
-  with 301, 307 or 400 and `x-amz-bucket-region`; an `Answer` and the errors
-  of the client carry no header yet. `Region::parse` checks the value, which
-  becomes part of a host name, and `get` takes it for the bucket. A region
-  that the environment gives goes before it (IO-21): whether a report that
-  contradicts it should win, as in GDAL (V81), is to be settled there.
-- Credentials that expire in flight, or that S3 refuses (`ExpiredToken`):
-  the chain renews by the clock alone and has no way yet to be told that
-  credentials were refused. `S3Request::credentials` says which ones signed a
-  request: only when the chain still has those are they to be dropped, since
-  another thread may have renewed them. The code is in the body of the
-  answer, which the client does not keep.
-- S3 answers 403 `RequestTimeTooSkewed` when the clock of the machine is off
-  by more than 15 minutes, which deserves words of its own.
-- `S3Access::warnings` gives what the look-up of credentials passed over
-  (D51), once a request was made: the run reports it once, not per object.
-- The credential endpoints have a client of their own (`EndpointClient`),
-  outside the scheduler and the counters of IO-13: one deadline for a whole
-  request, no proxy, at most three attempts.
-- The owner's answer to OQ-65, a metadata service that a variable names and
-  that gives no token.
-- Error `S3NotBuilt` goes away.
+- P2a-7, `write_las`. `LasPlan::new` makes every refusal that needs no point
+  (DM-38 included) and holds the warnings; the engine calls it at plan time
+  with the schema of chunk 0, whether a source has format 6 or more, whether
+  the points come from one source (D16), and the source that the header was
+  read from, which holds the payloads of extended records that were not read
+  (`Payload::Unread`): they are read when the file is finished, never on a
+  thread of the computation pool (EN-19). `LasPlan::encode` runs on any
+  thread, and `LasWriter` takes the runs in order (EN-30). `encode` writes
+  every point it is given: leaving out buffer points (IO-53) and points that
+  a filter drops is the engine's business, and so is converting the points of
+  later chunks to the schema of the file (IO-27): a cloud of another schema
+  is an error. Each piece is its own chunks, so small pieces compress badly:
+  the engine gathers them.
+- P2a-7, D61. When no version is asked for and the format is 0 to 5, the plan
+  picks LAS 1.4 if the file may receive more than 4,294,967,295 points: the
+  sum of the counts of the catalog of the sources it may receive points of,
+  an upper bound, filters not counted, is enough. `LasContent` gets that
+  number; until then only the error of `LasWriter::write` stops such a file.
+- P2a-7, lost points. Each cloud has its place in the file (`Piece`: the index
+  of its chunk, and of its batch in it), given to `LasPlan::encode`, and
+  `LasWriter::finish` takes the number of points the file was to receive.
+  The engine sums that number where the clouds are made, not where they are
+  written: a chunk that never reached the writer is noticed by it alone.
+- P2a-7, an attribute that comes back. When a source gives a name twice and a
+  stage removes the first attribute of it, the second, carried as opaque bytes
+  with its descriptor, is read under that name in the written file (IO-23).
+  The plan warns of it: an opaque attribute whose descriptor is of type 1 to
+  10, has a name that no typed attribute of the schema has, and is carried
+  under another name. The writer cannot tell this from a source that is
+  copied: the engine knows what was removed.
+- P2a-4, memory. A thread that compresses a run of a LAZ file holds little
+  more than its records (1.4 MB for format 1) in an ordinary file, but up to
+  145 MiB with the 4,096 extra bytes of D48 in format 6 and four scanner
+  channels, and 22 MiB in format 1 (measured; the bound is that of a run,
+  16 MiB of records, their compressed bytes and the models of each extra byte
+  and channel). The planner of memory counts it for each thread, from the
+  extra bytes of the schema; `crates/lasr-io/tests/writer_memory.rs` measures
+  the most.
+- P2a-5. The writer writes to an empty `Write + Seek`, refuses one that holds
+  bytes, and leaves names, temporary files and their removal to the engine. An
+  unfinished file counts no point.
+- P5, COPC. The chunks and the chunk table are those a COPC file needs; the
+  plan drops the COPC records of a source.
+
+What P1-6 leaves to the packages that build on it:
+
+- P1-9, second half, P1-7 and P1-8. An S3 location opens with
+  `ByteSources::open` as any other, and its reads are batched, merged, cached
+  and counted alike; `Location::resolve` gives the files of a dataset in a
+  bucket. The first S3 location of a run reads the region and the endpoint,
+  and may fail for the run as a whole (`Error::S3Setup`,
+  `Error::S3Unsupported`); credentials are looked up with the first read, on a
+  thread of the scheduler. Nothing lists a bucket: a directory in S3 is not an
+  input.
+- P2a-5. `ByteSources::warnings` gives what holds for the run and not for one
+  source, the settings of an AWS profile passed over (D51) and the buckets
+  that are not in the region that is set (D98), once reads were made: the run
+  reports the list once, at its end. A cancelled run ends its reads at once,
+  while a thread that waits for a credential endpoint ends within 8 s.
+- Tests that need S3 give `ByteSources::with_outside` files, endpoints and a
+  clock of their own, as `crates/lasr-io/tests/s3` does: with
+  `ByteSources::new` the shared files are those of the home directory in the
+  environment that is given.
 
 What the first two parts of P1-9 leave:
 
@@ -287,12 +314,6 @@ What the first two parts of P1-9 leave:
   `SourceHeader::of` and `Catalog::fill` take a `LasFile`, so an EPT source
   needs its own way in, with everything filled when it is made. An `ept.json`
   listed by a VPC stays refused (IO-46).
-- P1-6, S3. The catalog opens every location with `ByteSources::open` and
-  knows no scheme: once that opens `s3://`, S3 files and VPC files are read
-  with no change; the tests `what_is_refused_is_named` and
-  `an_s3_location_in_a_vpc_read_over_http_is_refused` then say otherwise of
-  `Error::S3NotBuilt`, and one is owed that a VPC read from S3 may name
-  `s3://` files (D106).
 - The limits of records of IO-33 (D134) are three constants of
   `las/records.rs` and two of `las/laz.rs`. They do not cover point data: a
   chunk whose length a table claims is asked for whole, up to 4 GiB, and a
@@ -301,11 +322,10 @@ What the first two parts of P1-9 leave:
   count the units too: a table of 3.3 KB can list 10,000,000 (269 MB).
 - Reads that nobody waits for: after the error of a catalog the queued
   headers of later files are still asked for (IO-45). Dropping them needs a
-  change of the scheduler, to be agreed on first; `lasr info`, which goes on
-  after a file that fails, is the first to need it.
-- The maximum of a whole object (branch `p1-5e-whole-object-maximum`): a VPC
-  without end takes all memory until `Catalog::from_vpc` gives one (OQ-89);
-  the test `a_vpc_without_end_is_refused` waits for it, ignored.
+  change of the scheduler, a package of its own (P1-5g); `lasr info`, which
+  goes on after a file that fails, is the first to need it.
+- The JSON view of `catalog/json.rs`: the EPT reader (P1-8) has one of its own,
+  with the same exact counts. The third part makes one module of both.
 - P1-5c. The rule of the limit is slow on remote headers that bring few
   bytes, or late: `docs/benchmarks.md` has the cases, and `cargo test
   --release -p lasr-io --test catalog_remote -- --ignored --nocapture` runs
@@ -321,8 +341,6 @@ What the first two parts of P1-9 leave:
   counted as point data; the catalog reads through a source that turns those
   into reads of metadata (`AsMetadata` of `catalog/header.rs`), which goes
   when `LasFile` does so itself.
-- P1-7. `is_copc` of the same module applies the test of IO-32 to the first
-  record; the COPC reader may take it over.
 - P1-10. A `.lax` file counts as an index when it starts with `LASX`; whether
   it can be read whole is known only to the LAX reader.
 - P1-11 and the planner. A source of a VPC knows its kind, schema, scale and
@@ -332,15 +350,45 @@ What the first two parts of P1-9 leave:
   what it leaves out and the warning of DM-39, is asked for once, at the end.
   The planner answers OQ-53, which box stands.
 
+What the first half of P1-11 leaves:
+
+- Its second half. EPT sources: `SourceInfo::of` in
+  `crates/lasr-engine/src/info.rs` takes a `LasFile`, and `version` is absent
+  for EPT (CL-4); the two `ept.json` of `tests/data` are in the list `REFUSED`
+  of `crates/lasr-cli/tests/info.rs` and leave it with their golden files,
+  which `run.sh info` compares with lasR's counts for `ept-test-multi`, since
+  PDAL does not read it (2.3).
+- Its second half, remote sources. Everything `lasr info` prints comes from
+  `Catalog::build_with_records` and `Catalog::fill_all`, which open each file
+  once in `read_all`: since the second part of P1-9 remote inputs are taken and
+  their headers read in parallel (IO-45). What is owed are the tests of what
+  `lasr info` prints of them; an EPT source gives the records of its probe
+  tile.
+- Its second half, D104: one file that cannot be read must not hide the others
+  (CL-4 gives the form, the member `unreadable`). It needs from the catalog a
+  way to build that goes on past a source that cannot be read and gives each
+  with its error, in catalog order: `read_all` returning a result per location
+  in the place of the first error, `Builder` leaving those sources out, and the
+  same for a missing local file, which `check_distinct` refuses before any is
+  opened, and for `fill_all`. A run keeps `Catalog::build`, which stops at the
+  first. `read_all` is what the second half of P1-9 rewrites, so D104 comes
+  after it. The test `one_unreadable_file_hides_the_others_until_d104_is_built`
+  pins what is built today, and is changed with it. OQ-90, whether a file that
+  the command line names is treated so too, is to be answered before. An error
+  for which `Error::ended_run` is true stops it (P1-5f, below).
+- Its second half, the record of QR-1 and QR-2: the commands are in section
+  P1-11 of `docs/benchmarks.md`. The harness measures the size of a batch of
+  an uncompressed file too, for EN-40.
+- Every package that adds a file to `tests/data`: a source needs its golden
+  file of `lasr info` (`LASR_RS_BLESS=1 cargo test -p lasr-cli --test info`,
+  then `run.sh info`), another file its line in `NOT_SOURCES` of that test.
+- P2a-8. `lasr-cli` has its parser, its exit statuses and the escaping of what
+  it prints (`printable`); `run` and `plan` are refused there today. An
+  interrupt ends `lasr info` by the signal, which a shell shows as 130; the
+  handler of EN-45 comes with the `platform` module.
+
 What P1-3 leaves to the packages that build on it:
 
-- P1-4, the writer of variable-size chunks. A unit (`las::Unit`) is a chunk
-  of records and bytes; `Unit::chunk` makes one from a count and a byte
-  range, which a writer can read back through `LasFile::decode` to check a
-  chunk it wrote. The LASzip record of a source is among its records, and
-  is rebuilt (IO-23). The reader accepts the items LASzip writes for a
-  format and record length only, in its order, so a writer must write
-  them so.
 - P1-7 and P1-8. A COPC node decodes with `LasFile::decode` and
   `Unit::chunk(0..count, offset..offset + size)`, the count and the bytes
   of its hierarchy entry; a layered chunk that stores another count is
@@ -352,7 +400,7 @@ What P1-3 leaves to the packages that build on it:
   DM-14, one per source.
 - P1-10. `LasFile::read` of an interval decodes the chunks that hold it
   from their first point; many intervals within one chunk decode it many
-  times, so LAX intervals should be grouped by unit.
+  times, so LAX intervals are grouped by unit (`LasFile::candidate_reads`).
 - The engine. `LasFile::units` lists the units from the chunk table alone,
   for batches made the same on every machine (EN-40); any number of
   threads read one file at once, each read decoding on its own thread.
@@ -374,6 +422,8 @@ What P1-3 leaves to the packages that build on it:
   building its models for each: 100,000 chunks of one point took 13.7 s
   in the review, 2.9 s in `laszip`, and 0.07 s as two chunks. It matters
   for the small nodes of a COPC file.
+  P1-7 measured about 0.19 ms a node, whatever it holds (appendix C of the
+  specification): in a COPC file of a real tile, next to nothing.
 - P2a-3, estimates of LAZ sources. Besides the records and columns of a
   batch, each thread that decodes a chunk holds the models of its
   decompressor, whatever the selection: the estimate should count about
@@ -386,6 +436,46 @@ What P1-3 leaves to the packages that build on it:
   for the load of phase 0 on a quiet machine (one run of five rounds on a
   shared machine, not a recorded benchmark); P1-11 measures it.
 
+What P1-7 leaves to the packages that build on it:
+
+- P1-9. `copc::is_copc` is the test of IO-32, which the catalog uses.
+- P1-8. The keys of an octree (`copc::VoxelKey`, ordered as D21 orders them)
+  and the closed test of a node against a region serve EPT as well. An EPT
+  node needs the slack of IO-34 for the same reasons, and the rule of DM-23:
+  the scale of the chunk, not of the dataset, says how far a point can move.
+- P2a-3, whole files. The planner chooses files by their declared box, which
+  the rule of DM-23 concerns as well: a point on the edge of the box can be
+  rounded into a chunk that the box does not touch.
+- P2a-3. `CopcFile::nodes` gives, for the selection that will read them and
+  for the region of a chunk grown by its buffer, the nodes with their points,
+  bytes and cubes (EN-13, EN-14), in the order of the file. The first call
+  loads the whole hierarchy (D83): on a coordinator thread (EN-19), and the
+  plan reports its cost, 32 bytes a node; later calls read nothing, take no
+  lock while they search, and any thread can make them. `CopcFile::batch`
+  fetches the nodes and `CopcFile::decode` decodes one, whose points are not
+  tested against the region (DM-23). A node is decoded whole, so its count
+  bounds what it holds. `nodes_but_missing` and `missing` are for
+  `--allow-missing` (IO-36). A depth limit on a file that is not COPC has no
+  nodes to limit: the planner refuses it.
+- P2a-3, damaged hierarchies (D84). `Error::CopcHierarchy`, and no other
+  error, says that the hierarchy of a file is damaged. `Error::CopcTooLarge`
+  says that it takes more than 256 MiB and may be sound (D87): treat the file
+  in the same way, with its text. From `CopcFile::new`, for a damaged info
+  record, or the first call of `nodes`, before any point is read: for a local
+  file, warn with its text and plan the file as a LAZ file, by the units of
+  `CopcFile::las`, every point tested, a depth limit refused; for a remote
+  file, fail with it. The same error can come from `decode`, when a node holds
+  points outside its cube (D86): chunks of a local file may then have been
+  made from the hierarchy already, and may be short, so the file has to be
+  read again as LAZ from its first chunk, or the run has to fail and say so:
+  P2a-3 settles which. It is never a missing unit, whatever `--allow-missing`
+  says.
+- P2a-6. `lasr info` prints the points of each depth, from
+  `nodes(&Query::default())`.
+- Phase 5, the COPC writer. The files of `tests/golden/copc` and the queries
+  on them can test what it writes; IO-65 should ask that a point lies in the
+  cube of its node after it is rounded.
+
 What P1-5 part 2 leaves to the packages that build on it:
 
 - Readers. `ByteSource::read` and `read_all` read point data;
@@ -396,12 +486,6 @@ What P1-5 part 2 leaves to the packages that build on it:
   headers with `read`, counted as point data, until it uses
   `read_metadata`. A batch reads local files on the thread that asks it,
   and waits for remote ones: coordinator threads only (EN-19).
-- P1-6, S3. Signed requests go through the scheduler: the headers of an
-  attempt are computed where it is made (`Shared::attempt`), the object of
-  a read gaining what signs it; redirects are not followed for them. The
-  probe of the credential endpoints (IO-19: one attempt, 1 s, no proxy)
-  does not fit the scheduler's retries: P1-6 calls the client directly,
-  outside the counters of IO-13, or says otherwise.
 - P2a-4. The read-ahead of IO-14 has its mechanism: the scheduler holds back
   requests of point data while what readers have not taken from their batches
   passes `SchedulerSettings::max_held_bytes` (512 MiB), the gate of
@@ -409,33 +493,62 @@ What P1-5 part 2 leaves to the packages that build on it:
   decoded, and orders jobs by chunk, today by submission. The cache of read
   units (IO-12) counts a unit it fetches again with
   `ByteSources::fetched_again`. Answers are copied out of merged requests into
-  their own buffers. The cache of metadata has no bound for EN-23. The bound
-  does not cover the first read of a whole object, as EPT tiles are read: its
-  length is not known, it reserves nothing, and such reads can pass the bound
-  by the limit of requests in flight times the size of a tile (measured: 64
-  MiB under a bound of 2 MiB); P2a-4 reserves an estimate or counts the
-  overshoot in the budget. And while the gate is shut, `Core::start` looks at
-  every request queued, at each event and under the lock: 0.05 ms for 10,000
-  queued, 0.41 ms for 50,000, 1.4 ms for 100,000 (measured), so that a run of
-  100,000 tiles with a slow reader would spend a minute or more there
-  (extrapolated); the order by chunk that P2a-4 brings must not scan the
+  their own buffers. The cache of metadata gets its bound here
+  (D135, IO-11): 256 MiB, a setting, the longest unused dropped first and
+  fetched again when asked for, nothing of more than a quarter of it kept, and
+  counted for EN-23. The readers of EPT and COPC then give the raw bytes of a
+  page back once it is parsed, as the catalog does with `forget_metadata`, and
+  ask for nothing twice that they gave back. A whole
+  object of unknown length, as EPT tiles are first, reserves twice the mean of
+  those received from its host, and what arrives beyond a reservation counts
+  (P1-5e); those that start before anything arrived can still pass the bound, by
+  the limit of requests in flight times the maximum of a tile at most, which
+  P2a-4 counts in the budget. A real bound on what arrives: when what is held
+  and what arrived pass the setting, abort the newest requests and queue them
+  again; the mean stays, for which requests start. And while the gate is shut,
+  `Core::start` looks at every request queued, at each event and under the lock:
+  0.05 ms for 10,000 queued, 0.41 ms for 50,000, 1.4 ms for 100,000 (measured),
+  so that a run of 100,000 tiles with a slow reader would spend a minute or more
+  there (extrapolated); the order by chunk that P2a-4 brings must not scan the
   queue.
 - P2a-5. The run report prints `ByteSources::counts()`; a failed or
   interrupted run calls `ByteSources::cancel()`, after which a request
   that resolves a name or opens a TCP connection still ends within those
   timeouts (20 s with the defaults), on a thread of the scheduler.
+- P1-8 and P1-9. Every read of a whole object states the most bytes it takes
+  (P1-5e, IO-15): the EPT reader for `ept.json`, a page and a tile, with the
+  numbers of D109; the catalog does for a remote `.vpc`.
 - P1-5c, then every package that reads remote data in earnest: P1-9 for the
   headers of a remote catalog (IO-45), the remote parts of P1-7 and P1-8,
   P2a-4 and its replay, and the remote benchmarks. The rule of IO-6 takes the
   limit to 1 in ordinary use (OQ-38; measured, 550 s instead of 9 s for 2,000
   small reads). It is merged so (D49) and settled in P1-5c; these wait for it.
   Tests against the local server do not.
-- P1-5c. A panic is caught in an attempt only. One in the rule of the limit,
-  or elsewhere in what a worker does with the state between attempts, ends
-  the worker while it still counts as idle, so that no other is started for
-  the requests that follow, and reads wait without end (P1-5d, with a rule
-  made to panic; none is known in the product). Until that is decided, a rule
-  must not panic for any setting or time.
+- P1-5c. A rule of the limit that panics cancels the run, with the panic's
+  message as the error of every read that waits or comes later (D130, P1-5f).
+  The text of such a panic therefore reaches the user, cut at 300 characters
+  and otherwise as it is: it must hold no URL and nothing else that IO-4
+  keeps out of messages. Whatever changes the state of the scheduler, on a
+  worker or on a caller's thread, goes through `Shared::guarded` or
+  `Shared::locked`: the lock gives the state to read only
+  (`scheduler/guard.rs`), so that the compiler refuses any other way.
+  `scheduler/tests/panics.rs` makes the rule or the clock panic wherever the
+  bookkeeping calls them; the counts of a request sent and of a unit fetched
+  again call neither, and share the guard.
+- P1-7, P1-8 and P2a-4, the engine's `--keep-going` (P2a-5), and the second
+  half of P1-11. A reader that skips units that cannot be read, an engine that
+  goes on after a failed chunk, and `lasr info` that goes on past a source it
+  cannot read (D104) first ask `Error::ended_run`: true for
+  `Error::Cancelled` and `Error::SchedulerPanicked`, which are of no unit, no
+  chunk and no file and end the run (IO-17, EN-44, D130); else `lasr info`
+  would list every file not yet read as unreadable. `read_tiles` in
+  `crates/lasr-io/tests/remote/scheduler.rs` shows it.
+- When the system refuses a new thread while every worker is busy, nobody
+  watches the clock until one of them ends its attempt: a retry or the end of
+  an interval waits until then, as long as the shortest attempt lasts (from
+  reading, P1-5d). No panic is involved, so the guard of D130 does not cover
+  it. A worker kept from taking a job while it is the only one that could
+  watch would; it is not built.
 - P2b-4. D40 chose the rule of IO-6 on a simulation, so its constants wait for
   a real second host, with OQ-6: the margin of the cap
   (`rate_margin_percent`), the pause after a probe that brought nothing
@@ -450,27 +563,34 @@ What P1-5 part 2 leaves to the packages that build on it:
   no read failed (simulated). Whether that asks for a limit per host is for
   the owner, on what the second host shows.
 
-What the first half of P1-10 leaves to the packages that build on it:
+What P1-10 leaves to the packages that build on it:
 
-- The second half of P1-10. `LasFile::read_candidates` calls
-  `LasFile::read`, so it reads LAZ files since P1-3, with the points that
-  decoding the whole file gives (`Example.laz` and the `bcts` tiles); but one
-  call per interval decodes a chunk again, from its first point, for each
-  interval it holds: 1.5 to 1.9 times the points that decoding each chunk
-  once would on the `bcts` tiles (IO-48), and the whole file each time when
-  it is one sequential unit. The intervals of `Candidates::intervals` are
-  sorted and disjoint: they are to be cut and grouped by the units of the
-  file (`LasFile::units`), each unit decoded once (`LasFile::decode`). Points
-  decoded so need a public way to be checked against the index, which is
-  private now (`Candidates::misplaced`).
 - P2a-3, the planner. It asks each local source for its index once
-  (`LasFile::lax_index`), grows the region by the buffer, reads the parts of
-  the intervals it wants on the threads it wants, and drops by position the
-  points it did not ask for (DM-23). Several queries on one file may select
-  the same records (IO-50). An index that is not used costs a warning and a
-  whole read (D55). OQ-44 says what one found wrong during a read does to
-  the run, and to the chunks that finished through it before. lasR ignores
-  the `.lax` file of a COPC file, whose hierarchy it uses.
+  (`LasFile::lax_index`), prepares the selection of a chunk with the scale of
+  the chunk (`LasFile::select_scaled`), and asks for the candidates of the
+  region grown by the buffer with that selection (`LasFile::candidates`),
+  not `LaxIndex::candidates`, which knows the scale of the file only. The
+  reads of `LasFile::candidate_reads` run on any thread, in any order, and
+  the points that were not asked for are dropped by position (DM-23). When
+  several queries select the same chunk (IO-50), it is decoded once with
+  `LasFile::decode` and checked for each with `LasFile::check_candidates`.
+  An index that is not used costs a warning and a whole read (D55). OQ-44
+  says what one found wrong during a read does to the run, and to the chunks
+  that finished through it before. lasR ignores the `.lax` file of a COPC
+  file, whose hierarchy it uses.
+- P2a-4, the sequential cursor of D44. A file without a usable chunk table is
+  one read for a query, which holds its compressed points and all its
+  candidates (IO-48): the cursor should take the ranges of
+  `CandidateRead::records` and give them in batches, checked with
+  `LasFile::check_candidates` as they come.
+- Every reader that selects units. `las::Region` serves the LAX index and the
+  COPC reader with a test for each: a cell has its west and south edges only
+  and is tested half-open, as LASlib selects (IO-48, V85); a node is closed
+  (IO-34). How far reading moves a point (DM-23) is bounded for each in its own
+  way too: a cell grows by nothing when the coordinates do not change, so that
+  LASlib's intervals are given to the record, and by what the offsets lack of
+  whole steps for a shift, where a node always grows by a stored step and more;
+  only the rounding of the offsets is computed in one place.
 - P1-9, the catalog, says that a source has an index when a `.lax` file
   that starts as one lies beside it (IO-47). Whether it can be used is the
   answer of `LasFile::lax_index`, which reads the whole of it, 200 KB for 60
@@ -498,18 +618,6 @@ What P1-2 leaves to the packages that build on it:
   applies the limit of D75; the reader gives the warning `WktNotParsed` when
   `Crs::unparsed_wkt` says so, as the LAS reader and the catalog do, and
   refuses nothing for the length of a WKT.
-- P1-4, the writer. A WKT whose text and NUL take more than 65,535 bytes goes
-  into an extended record (IO-26), one of exactly 65,535 bytes included: the
-  case `crs_wkt_evlr_long` is compared then.
-- P1-4, the writer. An extended record whose payload was not read holds
-  where it is (`Payload::Unread`): an offset and a length in the source the
-  header was read from, and no reference to that source. The `Header` of a
-  cloud is that of one source, the first of its chunk (DM-9, IO-27), so the
-  engine must carry that source beside the header, and the writer read the
-  payloads from it. An attribute of opaque bytes holds its descriptor
-  (`Attribute::descriptor`), none for the bytes that no descriptor covers,
-  which come last in a record; the extra-bytes record of the source is among
-  the records passed through, and is rebuilt (IO-23).
 - P1-7 and P1-8. COPC files and EPT tiles open through `LasFile::open`, a
   tile fetched whole as a `MemorySource`. The 64 KiB read when a file is
   opened is a constant (`las::HEADER_READ`), which IO-33 makes a setting.
@@ -549,7 +657,7 @@ do not depend on the thread count and memory stays within the budget.
 | ID | Work | Covers | Done when |
 |---|---|---|---|
 | P2a-1 | Pipeline model, JSON reader, result JSON, typed constructors | EN-1 to EN-9 | The corpus parses. Each unsupported stage gives its message. The result JSON equals the driver's for `summarise` and writers. A fuzz target for pipeline JSON exists |
-| P2a-2 | Conditions, reader flags, `head n`, metrics | FX-1 to FX-12, FX-16, DM-5, DM-6 | Table tests cover every operator, alias, absolute value, swapped bounds, and every flag of FX-7 to FX-9 with its outcome. Metrics match the reference. Fuzz targets for filter and metric strings exist Corpus cases: `filter_operators`, the `flag_*` cases, `reader_flag_on_stage` (an error here, V9), `reader_keep_every_nth_query` (V42), `summarise_all_metrics` (V26, V44), `summarise_extrabytes_conditions` (V46), `summarise_extrabytes_metrics`, `summarise_metrics_one_point` (FX-12), the `reader_head*` cases (FX-16, D24; `reader_head_ept` and `reader_head_on_stage` with V61). OQ-36, extra-bytes attributes named as an alias, is answered before the aliases are built |
+| P2a-2 | Conditions, reader flags, `head n`, metrics | FX-1 to FX-12, FX-16, DM-5, DM-6 | Table tests cover every operator, alias, absolute value, swapped bounds, and every flag of FX-7 to FX-9 with its outcome. Metrics match the reference. Fuzz targets for filter and metric strings exist. Corpus cases, at the level of points: the fixture's points are read with the readers that exist and the condition, flag or metric is applied to them: `filter_operators`, the `flag_*` cases, `reader_flag_on_stage` (an error here, V9), `reader_keep_every_nth_query` (V42), `summarise_all_metrics` (V26, V44), `summarise_extrabytes_conditions` (V46), `summarise_extrabytes_metrics`, `summarise_metrics_one_point` (FX-12), the `reader_head*` cases (FX-16, D24; `reader_head_ept` and `reader_head_on_stage` with V61). OQ-36, extra-bytes attributes named as an alias, is answered before the aliases are built. Done 2026-12-22: the cases above and seven new ones, which put every operator, function and several flags on fixtures of the repository, give lasR's counts, histograms and metrics exactly, but for the fields that V15, V26, V29, V42, V44, V46, V153 and V154 name, which are checked against the specification; the cases of V9 and V61 and those of V150 and V151 are refused with a message that names the text. `reader_head_ept` is met on the tiles read as LAZ files in key order, 100 points; P2a-6 runs it on the EPT source. The review and the owner's answers (D121 to D127) are built, but for what D122 and D125 leave to P2a-4 and P2a-3 |
 | P2a-3 | Planner: chunks and their order, names and ownership; buffers; read plans; the automatic split; estimates; attribute pruning; partial reads of plain files | EN-10 to EN-16, DM-9, DM-12, DM-17 to DM-25, IO-49 to IO-51 | The limit of DM-12 is checked where a cloud is assembled: `PointCloud::new` and `PointCloud::from_columns` of P1-1 do not check it. The partition invariant holds for every mode and source kind, including tiles that share an edge and points outside declared bounds. Chunk order and names equal lasR's on the corpus. The split follows EN-12, including the cases where it is skipped. Decoded estimates are exact for octree sources; kept estimates are within 10 % for chunks above one million points. A hundred queries on one plain tile decode it once Corpus cases: `summarise_grid_chunks`, `summarise_copc_chunks`, `summarise_ept_chunks`, `summarise_edges_tiles`, `summarise_edges_vpc`, `summarise_overlapping_files`, `reader_circles` and `reader_circles_covering` (DM-19, D23), `query_circle_two_tiles`, `query_rectangle_two_tiles`, `hw_reader_circles_and_rectangles` (V45), `processing_noprocess`, `summarise_ept_buffer`, `summarise_copc_buffer` |
 | P2a-4 | Scheduler and memory: the pool, coordinators, admission, loaded and streaming modes, read-ahead, the shared cache of read units, the `platform` module. Tested with a test stage and a test sink | EN-18 to EN-28, IO-12, IO-14, AR-5, DM-10, QR-4 | Before its tests, the package records the replay of the remote benchmark query of 2.3 (`ept.json`, the 9 hierarchy files and the tile bodies of the query, about 391 MB, in `LASR_RS_DATA` with checksums in `tools/data/manifest.json`). Served by the local test server, the query split into 4, 16 and 64 chunks fetches every tile once at the default limit of IO-12 and meets QR-4; with a small limit (16 MiB) tiles are dropped and fetched again, and the counter of IO-13 equals the number of fetches beyond the first. A run with remote reads and an ordered output completes on a pool of one thread. A LAZ file without a usable chunk table is streamed through a sequential cursor (D44): in batches, it gives the points of the file with its table, in one pass, its bytes fetched once and the memory of one batch, asserted on the requests and the peak. A panic in a job is reported as an error. Float reductions are equal with 1 and 8 threads. On the benchmark tiles with a budget of 4 GiB the peak meets QR-7. The limit of a control group is honoured on Linux |
 | P2a-5 | Stage contract, sinks and reducers, output files, errors, skipped chunks, progress and report | EN-29 to EN-31, EN-34 to EN-49 | Name collisions and outputs equal to inputs fail before reading. Files appear under their final name only when complete, on the three platforms. A cancelled run leaves the committed per-chunk files and nothing else. `--keep-going` records the failed chunk and exits with 1. `stop_if` gives the same result in both modes. The report holds the fields of EN-49 and no query string Corpus cases: `stop_if_*` (V18) but `stop_if_streaming_rasterize`, which P2b-2 runs, `write_las_per_chunk_empty` (no file for an empty chunk), `write_las_buffer_only_chunk` (V35), `summarise_metrics_buffer_only` and `summarise_metrics_emptied_chunk` (ST-3, EN-46, D25), `processing_log_files` (EN-48) |
@@ -559,6 +667,80 @@ do not depend on the thread count and memory stays within the budget.
 
 **Exit.** The partition and determinism invariants of VF-4 pass. `summarise`
 and `write_las` pass conformance from every source kind.
+
+What P2a-2 leaves to the packages that build on it. Its code is in `lasr-algo`,
+since filters and metrics are functions of text, a schema and columns (AR-2)
+that the stages of phase 2a and the rasters of phase 2b share; the table of
+aliases is in `lasr-core`, since the reader of extra bytes in `lasr-io` needs
+it too (D120).
+
+- P2a-1, the pipeline model. It carries the `filter` and the `metrics` of a
+  stage as text. Once both branches are on `main`, parsing a pipeline calls
+  `ReaderFilter::parse(&texts)` for the reader,
+  `StageFilter::parse(&texts)` for every other stage, which refuses flags and
+  `head n` (V9, V61), and `MetricSet::parse(&names)` for the metrics of
+  `summarise`, and later of `rasterize`. Each takes the strings of the JSON as
+  they are, a lone string as a list of one, and gives an error of one line that
+  names the text, to which the caller adds the stage. The results of a stage
+  are under the names that the pipeline gives, not under `Metric::to_string`.
+  A metric that is not a number is written `null`, as lasR writes it (FX-12).
+- P2a-3, the planner. `attributes()` of the three gives the names to select in
+  a read, X, Y and Z among them when they are used; `ReaderFilter::depth()` is
+  the limit of IO-35, which lasR refuses for a file that is not COPC. A filter
+  is tested on the values of the chunk's schema, so an attribute that DM-9
+  converts is converted first, as in lasR for conditions; for flags LASlib
+  tests the value of the file, which differs only for scan angles converted
+  to whole degrees. Attributes with generated names in several sources are
+  matched by the name in the file (D125, DM-9), which
+  `Attribute::name_in_file()` gives for typed and for opaque attributes alike.
+  Two of one file can have the same, since the second of a name and the second
+  of an alias are both kept (D34, D127): the first is matched with the first.
+  It is empty for a descriptor without name, and the generated name itself for
+  bytes that no descriptor covers, which are opaque and have no
+  `descriptor()`: these two are matched by their place, the number after
+  `extrabytes_` in the generated name. The numbers are compared, not the
+  names: a name ends in underscores in a file where another attribute has
+  it. `ReaderFilter::needs_record_numbers()` says that each batch must
+  hold consecutive records, not points picked from them, and come with the
+  number of its first, also in a partial read (IO-49 to IO-51), and
+  `needs_reading_order()` that the units of a chunk go through `head n` in the
+  order of FX-16.
+- P2a-4, reading. `ReaderFilter::evaluate(&batch, first)` takes consecutive
+  records and the number of the first, counted from 0: in the file for LAS and
+  LAZ, in the unit for a COPC node or an EPT tile, each of which starts at 0
+  again (D122), so that a unit of fewer than N points keeps none and the result
+  does not depend on the other units. lasR counts along the stream of a COPC
+  file, 30 points for `-keep_every_nth 100` on `pdrf6/dataset.copc.laz` where
+  the nodes give 29, and ignores the flag on an EPT source. P2a-4 tests it on
+  the format 6 dataset as COPC and as EPT, whole and through a query.
+  `ReaderFilter::start_head()` gives each chunk its count, and `Head::take` is
+  called on its batches in the reading order of FX-16, on the points that also
+  lie in the chunk or its buffer, by one thread at a time; `Head::is_done` says
+  that reading can stop. The order of the sources and of the read units, and
+  the buffer points of other files, are tested there: `reader_head_tiles`
+  passes here because each of its files has 100 points of its own. A
+  `MetricSet` holds the values of one attribute at a time, 8 bytes a point, 16
+  with `median`, `pNN` or `mode`, beside the columns: an estimate of a chunk
+  with metrics counts them.
+- P2a-5, warnings and compaction. `unread(&schema)` of the three gives the
+  attributes that read as 0, and `UnreadOnce`, one for a run, says which of
+  them are told of for the first time (DM-6). Filters and metrics test the
+  points that a stage removed, and buffer points, as any other: the caller
+  drops them from the mask.
+- P2a-6, the stages. `StageFilter::evaluate` gives the mask of a stage, and
+  `MetricSet::evaluate` the metrics of a chunk, `None` where ST-3 writes
+  `null`. The parts of an engine that `crates/lasr-engine/tests/points` holds
+  for its cases go when the stages run them. `add_attribute` refuses a name
+  that is an alias (`lasr_core::canonical_of_alias`), as lasR does, so that no
+  schema holds one (DM-5).
+- P2a-7, writing. The writer gives an extra-bytes attribute the name of
+  `Attribute::name_in_file()`, which differs from its name for one named as an
+  alias (DM-3, D120), and refuses a second attribute of that name that no
+  reader found so. A stage that copies an attribute must not copy that name
+  with it.
+- P2b-3, `rasterize`. A `Sample` keeps its memory from one cell to the next and
+  takes values one by one or from a mask; `max`, `min` and `count` that stream
+  (FX-13) are not built here.
 
 ## 7. Phase 2b: rasters and first release
 
@@ -694,7 +876,7 @@ exits.
 | DM-37 | P2a-6 |
 | DM-38 | P2a-7 |
 | DM-39 | P1-9 |
-| IO-1 to IO-11, IO-13, IO-15 to IO-17 | P1-5 |
+| IO-1 to IO-11, IO-13, IO-15 to IO-17 | P1-5 (the maximum of IO-15: P1-5e) |
 | IO-12, IO-14 | P2a-4 |
 | QR-4 | P2a-4 |
 | IO-18 to IO-21 | P1-6 |
@@ -753,7 +935,7 @@ exits.
 | A chunk does not fit in memory | QR-7 fails; out-of-memory on large tiles | Admission control; the automatic split; the `chunk` option; a clear warning |
 | A pool thread blocks | A run hangs with few threads | EN-19; the one-thread test of P2a-4 |
 | Benchmarks are not comparable | Numbers move between runs | The machine has performance and efficiency cores: fix the thread set (QR-6); keep the data on an internal disk |
-| Private buckets cannot be tested | The only credentials at hand use single sign-on | Static keys or MinIO for tests; OQ-11 for the rest |
+| Private buckets cannot be tested | The only credentials at hand use single sign-on | Static keys or a fork of MinIO (D97) for tests; OQ-11 for the rest |
 | The triangulation is hard to get right | P3-0 finds `spade` unsuitable and the port large | Decide in P3-0 with a prototype of PTD on both, and the reproducer of QR-13 |
 | Little review capacity | Pull requests wait | Small work packages with tests as the acceptance; part 5a beside phase 3 only when a second reviewer exists |
 

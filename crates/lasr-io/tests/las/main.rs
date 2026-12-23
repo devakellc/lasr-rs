@@ -59,6 +59,10 @@ mod laz_reads;
 mod partial;
 #[cfg(feature = "remote")]
 mod record_limits;
+mod writer;
+mod writer_files;
+mod writer_random;
+mod writer_rules;
 
 use std::sync::Arc;
 
@@ -107,8 +111,8 @@ impl ByteSource for Unsized {
     fn read(&self, range: std::ops::Range<u64>) -> Result<Vec<u8>, Error> {
         self.0.read(range)
     }
-    fn read_all(&self) -> Result<Vec<u8>, Error> {
-        self.0.read_all()
+    fn read_all(&self, most: u64) -> Result<Vec<u8>, Error> {
+        self.0.read_all(most)
     }
 }
 

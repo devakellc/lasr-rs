@@ -492,6 +492,17 @@
             "example_extrabytes.las#header:number_of_vlrs",
             "example_extrabytes.las#header:offset_to_point_data"
           ]
+        },
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "example_extrabytes.las#header:version",
+            "example_extrabytes.las#header:header_size",
+            "example_extrabytes.las#header:offset_to_point_data"
+          ]
         }
       ],
       "files": [
@@ -517,6 +528,17 @@
             "example_height.las#header:number_of_vlrs",
             "example_height.las#header:offset_to_point_data"
           ]
+        },
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "example_height.las#header:version",
+            "example_height.las#header:header_size",
+            "example_height.las#header:offset_to_point_data"
+          ]
         }
       ],
       "files": [
@@ -540,6 +562,17 @@
             "example_types.las#records",
             "example_types.las#header:global_encoding",
             "example_types.las#header:number_of_vlrs",
+            "example_types.las#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "example_types.las#header:version",
+            "example_types.las#header:header_size",
             "example_types.las#header:offset_to_point_data"
           ]
         }
@@ -620,10 +653,11 @@
           "ids": [
             "V29"
           ],
-          "touches": "ReturnNumber of 28 points and NumberOfReturns of 55 points",
+          "touches": "ReturnNumber of 28 points and NumberOfReturns of 55 points, and the counts of points by return",
           "fields": [
             "pdrf7_rgb.las#attribute:ReturnNumber",
             "pdrf7_rgb.las#attribute:NumberOfReturns",
+            "pdrf7_rgb.las#header:points_by_return",
             "pdrf7_rgb.las#points"
           ]
         },
@@ -645,6 +679,15 @@
           "fields": [
             "pdrf7_rgb.las#header:guid",
             "pdrf7_rgb.las#header:file_source_id"
+          ]
+        },
+        {
+          "ids": [
+            "V95"
+          ],
+          "touches": "bit 4 of the global encoding, which lasR leaves out of a file of formats 6 to 8 without a CRS",
+          "fields": [
+            "pdrf7_rgb.las#header:global_encoding"
           ]
         }
       ],
@@ -1803,7 +1846,19 @@
     "defect_malformed_extrabytes": {
       "description": "summarise and write_las on lasR's malformed_extrabytes.las.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "malformed_copy.las#header:version",
+            "malformed_copy.las#header:header_size",
+            "malformed_copy.las#header:offset_to_point_data"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "malformed_copy.las.json",
@@ -1896,6 +1951,15 @@
           "fields": [
             "all_types.las#attribute:PointSourceID"
           ]
+        },
+        {
+          "ids": [
+            "V95"
+          ],
+          "touches": "bit 4 of the global encoding, which lasR leaves out of a file of formats 6 to 8 without a CRS",
+          "fields": [
+            "all_types.las#header:global_encoding"
+          ]
         }
       ],
       "files": [
@@ -1930,6 +1994,17 @@
             "datatype0.las#records",
             "datatype0.las#points",
             "datatype0.las#extra_bytes"
+          ]
+        },
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "datatype0.las#header:version",
+            "datatype0.las#header:header_size",
+            "datatype0.las#header:offset_to_point_data"
           ]
         }
       ],
@@ -1966,6 +2041,17 @@
             "deprecated.las#points",
             "deprecated.las#extra_bytes"
           ]
+        },
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "deprecated.las#header:version",
+            "deprecated.las#header:header_size",
+            "deprecated.las#header:offset_to_point_data"
+          ]
         }
       ],
       "files": [
@@ -1990,6 +2076,41 @@
       "description": "One summarise per operator of the conditions, on Topography.las: !=, >=, <= and < at a value that 19 points hold, %in%, %out%, %between% at its bounds and with swapped bounds, %outside%, two conditions, aliases.",
       "handwritten": false,
       "deviations": [],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "filter_operators_synthetic": {
+      "description": "One summarise per operator of the conditions on the synthetic format 6 dataset, which is in the repository: every operator at a value that points hold, swapped bounds, absolute values, aliases, a scaled attribute, a flag, an attribute that is not there, and values that are infinite.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "filter_text_after_number": {
+      "description": "Conditions of which lasR reads a part, on the synthetic format 6 dataset: two conditions joined by \"&\", in both orders of the operators, a unit, ranges written as in mathematics, and an operator written the wrong way round.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V151"
+          ],
+          "touches": "lasr-rs refuses the first six conditions, and gives the last",
+          "fields": [
+            "/0/summary",
+            "/1/summary",
+            "/2/summary",
+            "/3/summary",
+            "/4/summary",
+            "/5/summary"
+          ]
+        }
+      ],
       "files": [
         "result.json"
       ],
@@ -2076,6 +2197,35 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "flag_every_nth_after_class": {
+      "description": "-keep_class 2 then -keep_every_nth 5 on the synthetic format 6 dataset.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V153"
+          ],
+          "touches": "the points kept",
+          "fields": [
+            "/0/summary/npoints",
+            "/0/summary/nsingle",
+            "/0/summary/nwithheld",
+            "/0/summary/nsynthetic",
+            "/0/summary/npoints_per_return",
+            "/0/summary/npoints_per_class",
+            "/0/summary/z_histogram",
+            "/0/summary/i_histogram",
+            "/0/summary/density",
+            "/0/summary/pulse_density"
+          ]
+        }
+      ],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "flag_keep_class": {
       "description": "The reader flag -keep_class 2 on Topography.las, then summarise.",
       "handwritten": false,
@@ -2146,6 +2296,16 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "flag_keep_scan_angle_bound": {
+      "description": "-keep_scan_angle with an upper bound that five points of the synthetic format 6 dataset hold: 0.738 degree, 123 steps of 0.006 degree.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "flag_keep_single": {
       "description": "The reader flag -keep_single on Topography.las, then summarise.",
       "handwritten": false,
@@ -2166,6 +2326,16 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "flag_several": {
+      "description": "A reader with several LASlib flags in two filter strings around a condition, on the synthetic format 6 dataset.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "formats_write_las": {
       "description": "write_las of the 25 synthetic files of every LAS version and point format, each file alone, one LAS file each.",
       "handwritten": false,
@@ -2174,22 +2344,27 @@
           "ids": [
             "V29"
           ],
-          "touches": "ReturnNumber and NumberOfReturns above 7 of the files of formats 6 to 10",
+          "touches": "ReturnNumber and NumberOfReturns above 7, and the counts of points by return of the files of formats 6 to 10",
           "fields": [
             "las1.4_pdrf10.las#attribute:ReturnNumber",
             "las1.4_pdrf10.las#attribute:NumberOfReturns",
+            "las1.4_pdrf10.las#header:points_by_return",
             "las1.4_pdrf10.las#points",
             "las1.4_pdrf6.las#attribute:ReturnNumber",
             "las1.4_pdrf6.las#attribute:NumberOfReturns",
+            "las1.4_pdrf6.las#header:points_by_return",
             "las1.4_pdrf6.las#points",
             "las1.4_pdrf7.las#attribute:ReturnNumber",
             "las1.4_pdrf7.las#attribute:NumberOfReturns",
+            "las1.4_pdrf7.las#header:points_by_return",
             "las1.4_pdrf7.las#points",
             "las1.4_pdrf8.las#attribute:ReturnNumber",
             "las1.4_pdrf8.las#attribute:NumberOfReturns",
+            "las1.4_pdrf8.las#header:points_by_return",
             "las1.4_pdrf8.las#points",
             "las1.4_pdrf9.las#attribute:ReturnNumber",
             "las1.4_pdrf9.las#attribute:NumberOfReturns",
+            "las1.4_pdrf9.las#header:points_by_return",
             "las1.4_pdrf9.las#points"
           ]
         },
@@ -2308,6 +2483,19 @@
             "las1.4_pdrf9.las#header:guid",
             "las1.4_pdrf9.las#header:file_source_id"
           ]
+        },
+        {
+          "ids": [
+            "V95"
+          ],
+          "touches": "bit 4 of the global encoding, which lasR leaves out of a file of formats 6 to 8 without a CRS",
+          "fields": [
+            "las1.4_pdrf6.las#header:global_encoding",
+            "las1.4_pdrf7.las#header:global_encoding",
+            "las1.4_pdrf8.las#header:global_encoding",
+            "las1.4_pdrf9.las#header:global_encoding",
+            "las1.4_pdrf10.las#header:global_encoding"
+          ]
         }
       ],
       "files": [
@@ -2374,22 +2562,27 @@
           "ids": [
             "V29"
           ],
-          "touches": "ReturnNumber and NumberOfReturns above 7 of the files of formats 6 to 10",
+          "touches": "ReturnNumber and NumberOfReturns above 7, and the counts of points by return of the files of formats 6 to 10",
           "fields": [
             "las1.4_pdrf10.laz#attribute:ReturnNumber",
             "las1.4_pdrf10.laz#attribute:NumberOfReturns",
+            "las1.4_pdrf10.laz#header:points_by_return",
             "las1.4_pdrf10.laz#points",
             "las1.4_pdrf6.laz#attribute:ReturnNumber",
             "las1.4_pdrf6.laz#attribute:NumberOfReturns",
+            "las1.4_pdrf6.laz#header:points_by_return",
             "las1.4_pdrf6.laz#points",
             "las1.4_pdrf7.laz#attribute:ReturnNumber",
             "las1.4_pdrf7.laz#attribute:NumberOfReturns",
+            "las1.4_pdrf7.laz#header:points_by_return",
             "las1.4_pdrf7.laz#points",
             "las1.4_pdrf8.laz#attribute:ReturnNumber",
             "las1.4_pdrf8.laz#attribute:NumberOfReturns",
+            "las1.4_pdrf8.laz#header:points_by_return",
             "las1.4_pdrf8.laz#points",
             "las1.4_pdrf9.laz#attribute:ReturnNumber",
             "las1.4_pdrf9.laz#attribute:NumberOfReturns",
+            "las1.4_pdrf9.laz#header:points_by_return",
             "las1.4_pdrf9.laz#points"
           ]
         },
@@ -2507,6 +2700,19 @@
             "las1.4_pdrf8.laz#header:file_source_id",
             "las1.4_pdrf9.laz#header:guid",
             "las1.4_pdrf9.laz#header:file_source_id"
+          ]
+        },
+        {
+          "ids": [
+            "V95"
+          ],
+          "touches": "bit 4 of the global encoding, which lasR leaves out of a file of formats 6 to 8 without a CRS",
+          "fields": [
+            "las1.4_pdrf6.laz#header:global_encoding",
+            "las1.4_pdrf7.laz#header:global_encoding",
+            "las1.4_pdrf8.laz#header:global_encoding",
+            "las1.4_pdrf9.laz#header:global_encoding",
+            "las1.4_pdrf10.laz#header:global_encoding"
           ]
         }
       ],
@@ -15834,10 +16040,11 @@
           "ids": [
             "V29"
           ],
-          "touches": "ReturnNumber and NumberOfReturns above 7",
+          "touches": "ReturnNumber and NumberOfReturns above 7, and the counts of points by return",
           "fields": [
             "pdrf7_no_rgb.las#attribute:ReturnNumber",
             "pdrf7_no_rgb.las#attribute:NumberOfReturns",
+            "pdrf7_no_rgb.las#header:points_by_return",
             "pdrf7_no_rgb.las#points"
           ]
         },
@@ -15859,6 +16066,15 @@
           "fields": [
             "pdrf7_no_rgb.las#header:guid",
             "pdrf7_no_rgb.las#header:file_source_id"
+          ]
+        },
+        {
+          "ids": [
+            "V95"
+          ],
+          "touches": "bit 4 of the global encoding, which lasR leaves out of a file of formats 6 to 8 without a CRS",
+          "fields": [
+            "pdrf7_no_rgb.las#header:global_encoding"
           ]
         }
       ],
@@ -16421,7 +16637,7 @@
           "ids": [
             "V46"
           ],
-          "touches": "the summaries of t7_raw and t7_scaled, 7 and 0 points in lasR, which reads the unsigned 64-bit values as signed, 50 and 50 by DM-3",
+          "touches": "the summaries of t7_raw and t7_scaled, 7 and 0 points in lasR, which reads unsigned values above 2^63 as 0, 50 and 50 by DM-3",
           "fields": [
             "/12/summary/npoints",
             "/12/summary/nsingle",
@@ -16443,6 +16659,24 @@
             "/13/summary/i_histogram",
             "/13/summary/density",
             "/13/summary/pulse_density"
+          ]
+        },
+        {
+          "ids": [
+            "V154"
+          ],
+          "touches": "the summary of t8_raw, 49 points in lasR, 50 by DM-3",
+          "fields": [
+            "/14/summary/npoints",
+            "/14/summary/nsingle",
+            "/14/summary/nwithheld",
+            "/14/summary/nsynthetic",
+            "/14/summary/npoints_per_return",
+            "/14/summary/npoints_per_class",
+            "/14/summary/z_histogram",
+            "/14/summary/i_histogram",
+            "/14/summary/density",
+            "/14/summary/pulse_density"
           ]
         },
         {
@@ -16681,10 +16915,74 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "summarise_metrics_name_tail": {
+      "description": "summarise with metrics whose name goes on after the number of the function.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V150"
+          ],
+          "touches": "lasr-rs refuses the first two names, and reads the third as the maximum of an attribute named z_p99",
+          "fields": [
+            "/0/summary/metrics"
+          ]
+        }
+      ],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "summarise_metrics_one_point": {
       "description": "summarise with metrics on three circles of the synthetic format 6 dataset: one that holds exactly one point, one inside the file that holds none, one that holds 124.",
       "handwritten": false,
       "deviations": [],
+      "files": [
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "summarise_metrics_synthetic": {
+      "description": "summarise with every metric function on three circles of the synthetic format 6 dataset, which is in the repository: on Z, on other attributes, with aliases and with an absolute value.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V26"
+          ],
+          "touches": "z_mode, i_mode and u_mode where values tie",
+          "fields": [
+            "/0/summary/metrics/z_mode",
+            "/0/summary/metrics/i_mode",
+            "/0/summary/metrics/u_mode"
+          ]
+        },
+        {
+          "ids": [
+            "V44"
+          ],
+          "touches": "z_skew, z_kurt and i_skew, which a test compares with the moments computed in 64 bits",
+          "fields": [
+            "/0/summary/metrics/z_skew",
+            "/0/summary/metrics/z_kurt",
+            "/0/summary/metrics/i_skew"
+          ]
+        },
+        {
+          "ids": [
+            "V15"
+          ],
+          "touches": "the last bits of the metrics of the scan angle, which lasR holds in 32 bits",
+          "fields": [
+            "/0/summary/metrics/a_mean",
+            "/0/summary/metrics/|a|_mean",
+            "/0/summary/metrics/|ScanAngle|_max"
+          ]
+        }
+      ],
       "files": [
         "result.json"
       ],
@@ -16948,6 +17246,17 @@
       "description": "write_las of extra_byte.las: extra-bytes attributes are carried.",
       "handwritten": false,
       "deviations": [
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "extra_byte_copy.las#header:version",
+            "extra_byte_copy.las#header:header_size",
+            "extra_byte_copy.las#header:offset_to_point_data"
+          ]
+        },
         {
           "ids": [
             "V41"

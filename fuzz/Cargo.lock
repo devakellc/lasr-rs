@@ -78,6 +78,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "lasr-algo"
+version = "0.0.0"
+dependencies = [
+ "lasr-core",
+]
+
+[[package]]
 name = "lasr-core"
 version = "0.0.0"
 dependencies = [
@@ -88,6 +95,7 @@ dependencies = [
 name = "lasr-fuzz"
 version = "0.0.0"
 dependencies = [
+ "lasr-algo",
  "lasr-core",
  "lasr-io",
  "libfuzzer-sys",

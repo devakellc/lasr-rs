@@ -1,0 +1,1 @@
+-drop_z_below 1

@@ -1,0 +1,62 @@
+{
+  "catalog": {
+    "bounds": [
+      339002.88899999997,
+      5248000.001,
+      973.145,
+      339015.11600000004,
+      5248001.244,
+      978.345
+    ],
+    "crs": {
+      "horizontal_epsg": null,
+      "linear_unit": null,
+      "vertical_epsg": null,
+      "wkt": ""
+    },
+    "point_count": 30,
+    "sources": 1
+  },
+  "sources": [
+    {
+      "bounds": [
+        339002.88899999997,
+        5248000.001,
+        973.145,
+        339015.11600000004,
+        5248001.244,
+        978.345
+      ],
+      "crs": {
+        "horizontal_epsg": null,
+        "linear_unit": null,
+        "vertical_epsg": null,
+        "wkt": ""
+      },
+      "index": "none",
+      "kind": "las",
+      "location": "lasr/nocrs.las",
+      "offset": [
+        600000.0,
+        6500000.0,
+        -0.0
+      ],
+      "point_count": 30,
+      "point_format": 1,
+      "records": [
+        {
+          "description": "tile without buffer ",
+          "length": 28,
+          "record_id": 10,
+          "user_id": "LAStools"
+        }
+      ],
+      "scale": [
+        0.001,
+        0.001,
+        0.001
+      ],
+      "version": "1.0"
+    }
+  ]
+}

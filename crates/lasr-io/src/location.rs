@@ -404,7 +404,12 @@ impl fmt::Debug for Url {
 /// and may hold `/`, `?` and `#`; a query string starts at the first `?` or
 /// `#`, and may hold `@`. When an `@` follows a `?` or a `#`, nothing after
 /// the scheme can be told apart, and nothing after it is printed. A scheme
-/// is printed only when it has the characters of one.
+/// is printed only when it has the characters of one. After a scheme, what
+/// stands for the port and is not a number is not printed either: it may be a
+/// password whose `@` is missing.
+///
+/// A local path that cannot be opened is printed so too: it may be a URL
+/// without its scheme.
 pub(crate) fn redact(text: &str) -> String {
     // The scheme is printed only when it has the characters of one, after
     // a `/vsicurl/` if there is one: the first `://` may be in a query.
@@ -423,6 +428,18 @@ pub(crate) fn redact(text: &str) -> String {
         (None, _) => rest,
     };
     let rest = rest.split(['?', '#']).next().unwrap_or_default();
+    if !head.is_empty() {
+        let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+        // An IPv6 address has colons of its own, in brackets.
+        let host = authority.find(']').map_or(0, |at| at + 1);
+        if let Some(at) = authority[host..].find(':')
+            && !authority[host + at + 1..]
+                .bytes()
+                .all(|b| b.is_ascii_digit())
+        {
+            return format!("{head}{}:...{path}", &authority[..host + at]);
+        }
+    }
     format!("{head}{rest}")
 }
 
