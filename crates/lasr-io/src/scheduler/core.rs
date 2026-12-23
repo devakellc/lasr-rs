@@ -36,6 +36,8 @@ pub(crate) struct Job<J> {
     since: Instant,
     /// Its attempt in flight.
     flight: Option<Arc<Flight>>,
+    /// Nobody waits for it any more: the attempt in flight is its last.
+    given_up: bool,
 }
 
 /// An attempt in flight: what the rule of the limit looks at (IO-6). The
@@ -88,6 +90,12 @@ impl<J> Job<J> {
         self.kind
     }
 
+    /// Nobody waits for it any more: whatever its attempt in flight ends
+    /// with, none follows.
+    pub(crate) fn give_up(&mut self) {
+        self.given_up = true;
+    }
+
     /// Its attempt, while it is in flight.
     pub(crate) fn flight(&self) -> Option<&Arc<Flight>> {
         self.flight.as_ref()
@@ -113,7 +121,8 @@ pub(crate) enum Outcome<J> {
     /// The request succeeded.
     Done(J),
     /// The request failed for good: a final failure, a transient one after
-    /// the last retry, or any failure once the scheduler is cancelled.
+    /// the last retry, or any failure once nobody waits for it or the
+    /// scheduler is cancelled.
     Failed {
         data: J,
         /// The attempts made.
@@ -198,6 +207,7 @@ impl<J> Core<J> {
                 attempts: 0,
                 since: now,
                 flight: None,
+                given_up: false,
             },
         );
     }
@@ -321,7 +331,8 @@ impl<J> Core<J> {
 
     /// The attempt of `job` ended at `now`, which the rule of the limit is
     /// told (IO-6). A transient failure is retried while retries are left
-    /// (IO-9), after a wait whose jitter `jitter` draws, and only then.
+    /// (IO-9) and somebody waits for it, after a wait whose jitter `jitter`
+    /// draws, and only then.
     pub(crate) fn finished(
         &mut self,
         now: Instant,
@@ -341,7 +352,8 @@ impl<J> Core<J> {
             self.counts(&job.host, job.kind).throttled += 1;
         }
         let retried = job.attempts - 1;
-        if self.cancelled || !failure.is_transient() || retried >= self.retries {
+        let ends = self.cancelled || job.given_up;
+        if ends || !failure.is_transient() || retried >= self.retries {
             return Outcome::Failed {
                 attempts: job.attempts,
                 data: job.data,
@@ -359,6 +371,22 @@ impl<J> Core<J> {
         Outcome::Retry(wait)
     }
 
+    /// Removes the requests that wait at `now`, queued or for a retry, and
+    /// that nobody waits for any more, as `unwanted` says, and returns their
+    /// data, their wait counted. The rule of the limit is not told: that they
+    /// waited stays true of the interval, and no request ended.
+    pub(crate) fn withdraw(
+        &mut self,
+        now: Instant,
+        mut unwanted: impl FnMut(&J) -> bool,
+    ) -> Vec<J> {
+        let queued = self.ready.extract_if(.., |_, job| unwanted(&job.data));
+        let mut jobs: Vec<Job<J>> = queued.map(|(_, job)| job).collect();
+        let waiting = (self.backoff_queue).extract_if(.., |_, job| unwanted(&job.data));
+        jobs.extend(waiting.map(|(_, job)| job));
+        self.waited_until(now, jobs)
+    }
+
     /// Stops the scheduler for good at `now`: no request starts or is
     /// retried any more. Returns the data of the requests that were waiting,
     /// their wait counted.
@@ -372,7 +400,12 @@ impl<J> Core<J> {
     pub(crate) fn take_waiting(&mut self, now: Instant) -> Vec<J> {
         let ready = std::mem::take(&mut self.ready).into_values();
         let waiting = std::mem::take(&mut self.backoff_queue).into_values();
-        let jobs: Vec<Job<J>> = ready.chain(waiting).collect();
+        let jobs = ready.chain(waiting).collect();
+        self.waited_until(now, jobs)
+    }
+
+    /// The data of jobs that no longer wait at `now`, their wait counted.
+    fn waited_until(&mut self, now: Instant, jobs: Vec<Job<J>>) -> Vec<J> {
         jobs.into_iter()
             .map(|job| {
                 self.counts(&job.host, job.kind).waiting +=

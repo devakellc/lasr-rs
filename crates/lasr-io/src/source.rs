@@ -12,7 +12,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::batch::Asked;
+#[cfg(feature = "remote")]
+use crate::batch::ReadKind;
 use crate::counters::IoCounts;
+use crate::cutoff::Cutoff;
 use crate::env::Environment;
 use crate::error::Error;
 use crate::location::Location;
@@ -493,6 +497,29 @@ pub(crate) fn forget_metadata(source: &Arc<dyn ByteSource>) {
     }
     #[cfg(not(feature = "remote"))]
     let _ = source;
+}
+
+/// Reads metadata of `source` for the reader at `place` of `cutoff`, which
+/// gives the read up when it is no longer needed: it then ends with
+/// [`Error::Cancelled`]. Only a scheduler gives up a read: any other source
+/// reads to its end.
+pub(crate) fn read_metadata_until(
+    source: &Arc<dyn ByteSource>,
+    asked: Asked,
+    cutoff: &Cutoff,
+    place: usize,
+) -> Result<Vec<u8>, Error> {
+    #[cfg(feature = "remote")]
+    if let Some(target) = crate::scheduler::scheduled(source) {
+        let turn = Some((cutoff, place));
+        return crate::scheduler::read_one(target, asked, ReadKind::Metadata, turn);
+    }
+    #[cfg(not(feature = "remote"))]
+    let _ = (cutoff, place);
+    match asked {
+        Asked::Range(range) => source.read_metadata(range),
+        Asked::Whole { most } => source.read_all_metadata(most),
+    }
 }
 
 /// Whether an answer to `source` came after a redirect.

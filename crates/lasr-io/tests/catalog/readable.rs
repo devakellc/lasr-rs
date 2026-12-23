@@ -825,6 +825,33 @@ mod remote {
         assert_given_up(&found, []);
     }
 
+    /// A file cut short that a VPC lists is refused each time it is read in a
+    /// run, also when its first bytes are kept for another reader and it makes
+    /// no request of its own (IO-1, IO-11); the other is read.
+    #[test]
+    fn a_file_cut_short_is_refused_each_time() {
+        let server = TestServer::start();
+        let bytes = bytes("synthetic/pdrf6/dataset.las");
+        server.put("/v/cut.las", bytes[..bytes.len() - 1000].to_vec());
+        server.put("/v/whole.las", bytes);
+        let features = ["cut.las", "whole.las"].map(|name| feature(name, json!({})));
+        server.put("/v/a.vpc", collection(&features));
+        let vpc = [Location::parse(&server.url("/v/a.vpc")).unwrap()];
+        let cut = Location::parse(&server.url("/v/cut.las")).unwrap();
+        for kept in [false, true] {
+            let sources = quick(64);
+            if kept {
+                let other = sources.open(&cut).unwrap();
+                other.read_metadata(0..64 << 10).unwrap();
+            }
+            for _ in 0..2 {
+                let found = readable(&vpc, &sources).unwrap();
+                assert_eq!(read(&found), ["whole.las"], "{kept}");
+                assert_unreadable(&found, &[("cut.las", "the file holds")]);
+            }
+        }
+    }
+
     /// The same location twice: a URL is compared before it is asked for, so
     /// that it ends the catalog whether it is there or not; a local file that is
     /// not there is no file, and is named as often as it is given.

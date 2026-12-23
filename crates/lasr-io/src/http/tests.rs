@@ -394,3 +394,39 @@ fn an_error_that_is_no_answer() {
         assert!(!is_silence(&error), "{error}");
     }
 }
+
+/// A server that holds a body and does not close when the client is shut
+/// down keeps the request no longer than the read timeout, also on Windows,
+/// where the shutdown alone does not wake the read.
+#[test]
+fn shutdown_ends_a_request_whose_server_does_not_close() {
+    let server = TestServer::start();
+    server.put("/tile.laz", vec![7; 100]);
+    server.limit_rate();
+    let settings = HttpSettings {
+        read_timeout: Duration::from_secs(5),
+        ..HttpSettings::default()
+    };
+    let client = Arc::new(HttpClient::new(&settings, &Environment::default()).unwrap());
+    let url = Url::parse(&server.url("/tile.laz")).unwrap();
+    let (sender, receiver) = mpsc::channel();
+    {
+        let client = Arc::clone(&client);
+        thread::spawn(move || {
+            let _ = sender.send(client.get(&url, 0..10));
+        });
+    }
+    // The headers are sent, and the body waits for a grant.
+    while server.waiting() == 0 {
+        thread::yield_now();
+    }
+    client.shutdown();
+    let error = receiver
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the request did not end within a minute of the shutdown")
+        .unwrap_err();
+    assert!(
+        error.failure().is_some_and(Failure::is_transient),
+        "{error}"
+    );
+}

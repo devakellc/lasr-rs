@@ -4,6 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
+use crate::cutoff::Cutoff;
 use crate::location::Location;
 use crate::source::Silence;
 
@@ -80,6 +81,9 @@ pub(super) enum Told {
 /// may still be read.
 #[derive(Debug)]
 pub(super) struct Turns {
+    /// The files that still matter: those up to the first known to have
+    /// failed with an error that ends the reading.
+    pub(super) needed: Cutoff,
     state: Mutex<State>,
     /// A file may be ready, or none will be any more.
     changed: Condvar,
@@ -89,9 +93,6 @@ pub(super) struct Turns {
 struct State {
     /// The files that may be taken, by their index in the catalog.
     ready: BTreeSet<usize>,
-    /// The index of the first file known to have failed with an error that
-    /// ends the reading.
-    failed: usize,
     servers: Vec<Asked>,
     /// The server of each file, by its place in `servers`, and the place of
     /// the file among those of the server.
@@ -124,7 +125,6 @@ impl Turns {
     pub(super) fn new(files: &[(usize, Server)], gave: Option<&Server>, give_up: bool) -> Self {
         let mut state = State {
             ready: BTreeSet::new(),
-            failed: usize::MAX,
             servers: Vec::new(),
             places: HashMap::with_capacity(files.len()),
         };
@@ -148,6 +148,7 @@ impl Turns {
             asked.told.push(None);
         }
         Self {
+            needed: Cutoff::new(),
             state: Mutex::new(state),
             changed: Condvar::new(),
         }
@@ -164,12 +165,12 @@ impl Turns {
     pub(super) fn take(&self) -> Option<usize> {
         let mut state = self.lock();
         loop {
-            let failed = state.failed;
-            if let Some(&index) = state.ready.first().filter(|&&index| index <= failed) {
+            let needed = |index: &&usize| self.needed.needs(**index);
+            if let Some(&index) = state.ready.first().filter(needed) {
                 state.start(index);
                 return Some(index);
             }
-            let held = |asked: &Asked| asked.held.first().is_some_and(|&index| index <= failed);
+            let held = |asked: &Asked| asked.held.first().filter(needed).is_some();
             if !state.servers.iter().any(held) {
                 return None;
             }
@@ -208,11 +209,12 @@ impl Turns {
         state.servers[place].led_on
     }
 
-    /// The file at `index` failed, and with it the reading.
+    /// The file at `index` failed, and with it the reading: the reads of those
+    /// after it are given up.
     pub(super) fn fail(&self, index: usize) {
-        let mut state = self.lock();
-        state.failed = state.failed.min(index);
-        drop(state);
+        self.needed.end_at(index + 1);
+        // Whoever looked before that waits by now, and is woken.
+        drop(self.lock());
         self.changed.notify_all();
     }
 }
@@ -306,7 +308,7 @@ mod tests {
         assert_eq!(turns.take(), Some(6));
         assert_eq!(turns.take(), None);
         turns.fail(4);
-        assert_eq!(turns.lock().failed, 4);
+        assert!(turns.needed.needs(4) && !turns.needed.needs(5));
         assert_eq!([turns.take(), turns.take(), turns.take()], [None; 3]);
     }
 

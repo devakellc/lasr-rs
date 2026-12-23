@@ -21,12 +21,15 @@ use lasr_core::crs::Crs;
 use lasr_core::grid::BoundingBox;
 use lasr_core::schema::Schema;
 
+use crate::batch::Asked;
 use crate::copc::is_copc;
 use crate::ept::EptDataset;
 use crate::error::{Error, guarded};
 use crate::las::{LasFile, PointFormat};
 use crate::location::Location;
-use crate::source::{ByteSource, ByteSources, LocalFile, forget_metadata, silence};
+use crate::source::{
+    ByteSource, ByteSources, LocalFile, forget_metadata, read_metadata_until, silence,
+};
 use crate::warning::Warning;
 
 use super::turns::{SILENT_FILES, Server, Told, Turns};
@@ -255,10 +258,11 @@ pub(super) struct Reading<'a> {
 /// That of the first location, in this order, whose error ends the reading; it names
 /// the file (IO-44). It is given as soon as every file
 /// before it was read: none after it is started once it is known, and none
-/// is waited for. The reads of those on their way end by themselves, or with
-/// the run when it is cancelled (EN-43), and what they bring is dropped. When
-/// the run is cancelled, [`Error::Cancelled`] at once, unless a file before
-/// the first that was cancelled had failed. A reader that panics gives
+/// is waited for. The reads of those are given up: a request that is queued
+/// never starts, and one in flight ends by itself, or with the run when it is
+/// cancelled (EN-43), and what it brings is dropped (IO-11). When the run is
+/// cancelled, [`Error::Cancelled`] at once, unless a file before the first
+/// that was cancelled had failed. A reader that panics gives
 /// [`Error::HeaderPanicked`], in the turn of its file.
 pub(super) fn read_all(
     sources: &ByteSources,
@@ -349,7 +353,7 @@ pub(super) fn read_all(
         let work = move || {
             while let Some(index) = turns.take() {
                 let source = &jobs[&index];
-                let header = read(source, records);
+                let header = read_in_turn(source, records, (&turns, index));
                 if header.as_ref().is_err_and(stops) {
                     turns.fail(index);
                 }
@@ -447,8 +451,27 @@ fn open(sources: &ByteSources, location: &Location) -> Result<Arc<dyn ByteSource
 /// Reads the header of a file, keeps what the catalog needs, and lets go of
 /// the rest. A panic is an error that names the file ([`guarded`]).
 fn read(source: &Arc<dyn ByteSource>, records: bool) -> Result<SourceHeader, Error> {
+    read_in_turn(
+        source,
+        records,
+        (&Arc::new(Turns::new(&[], None, false)), 0),
+    )
+}
+
+/// [`read`], for the file at this index of `turns`: given up, with
+/// [`Error::Cancelled`], once a file
+/// before it failed with an error that ends the reading.
+fn read_in_turn(
+    source: &Arc<dyn ByteSource>,
+    records: bool,
+    (turns, index): (&Arc<Turns>, usize),
+) -> Result<SourceHeader, Error> {
     guarded(source.location(), || {
-        let file = LasFile::open(Arc::new(AsMetadata(Arc::clone(source))))?;
+        let file = LasFile::open(Arc::new(AsMetadata {
+            source: Arc::clone(source),
+            turns: Arc::clone(turns),
+            index,
+        }))?;
         SourceHeader::of(&file, records)
     })
 }
@@ -461,27 +484,35 @@ fn read(source: &Arc<dyn ByteSource>, records: bool) -> Result<SourceHeader, Err
 /// until a file is read, the windows of its extended records, up to
 /// [`MAX_EVLRS`](crate::las::MAX_EVLRS) of 64 KiB.
 #[derive(Debug)]
-struct AsMetadata(Arc<dyn ByteSource>);
+struct AsMetadata {
+    source: Arc<dyn ByteSource>,
+    turns: Arc<Turns>,
+    index: usize,
+}
+
+impl AsMetadata {
+    fn read_asked(&self, asked: Asked) -> Result<Vec<u8>, Error> {
+        let bytes = read_metadata_until(&self.source, asked, &self.turns.needed, self.index);
+        forget_metadata(&self.source);
+        bytes
+    }
+}
 
 impl ByteSource for AsMetadata {
     fn location(&self) -> &Location {
-        self.0.location()
+        self.source.location()
     }
 
     fn length(&self) -> Option<u64> {
-        self.0.length()
+        self.source.length()
     }
 
     fn read(&self, range: Range<u64>) -> Result<Vec<u8>, Error> {
-        let bytes = self.0.read_metadata(range);
-        forget_metadata(&self.0);
-        bytes
+        self.read_asked(Asked::Range(range))
     }
 
     fn read_all(&self, most: u64) -> Result<Vec<u8>, Error> {
-        let bytes = self.0.read_all_metadata(most);
-        forget_metadata(&self.0);
-        bytes
+        self.read_asked(Asked::Whole { most })
     }
 }
 
