@@ -118,9 +118,9 @@ fn check(source: &Arc<dyn ByteSource>, data: &[u8]) {
         .unwrap_or_else(|e| panic!("{name}: {e}"));
     assert_eq!(first, &data[..data.len().min(70_000)], "{name}");
     assert_eq!(source.length(), Some(length), "{name}");
-    assert_eq!(source.read_all().unwrap(), data, "{name}");
+    assert_eq!(source.read_all(1 << 30).unwrap(), data, "{name}");
     assert_eq!(
-        source.read_metadata(Some(0..10.min(length))).unwrap(),
+        source.read_metadata(0..10.min(length)).unwrap(),
         &data[..data.len().min(10)]
     );
     // Ranges near each other and far apart, merged and not.

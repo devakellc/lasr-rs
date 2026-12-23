@@ -9,6 +9,7 @@
 //! certificate, as webpki reads it, and one that has not is an error that
 //! names the bundle.
 
+use std::io::Read;
 use std::path::PathBuf;
 
 use ureq::tls::{Certificate, PemItem, RootCerts};
@@ -18,6 +19,10 @@ use crate::error::Error;
 
 /// The variables that name a bundle, each read when it is set.
 const BUNDLES: [&str; 2] = ["SSL_CERT_FILE", "AWS_CA_BUNDLE"];
+
+/// The longest bundle that is read, in bytes: some 40 times the public roots
+/// that systems install, a few hundred KB (EN-42).
+const MAX_BUNDLE: u64 = 16 << 20;
 
 /// The roots to trust, and how many of them come from the bundles. A bundle
 /// that cannot be read, is not PEM, holds no certificate or holds a
@@ -38,7 +43,13 @@ pub(crate) fn trusted_roots(env: &Environment) -> Result<(RootCerts, usize), Err
             path: path.clone(),
             reason,
         };
-        let pem = std::fs::read(&path).map_err(|e| error(e.to_string()))?;
+        let mut pem = Vec::new();
+        std::fs::File::open(&path)
+            .and_then(|file| file.take(MAX_BUNDLE + 1).read_to_end(&mut pem))
+            .map_err(|e| error(e.to_string()))?;
+        if pem.len() as u64 > MAX_BUNDLE {
+            return Err(error(format!("it is longer than {MAX_BUNDLE} bytes")));
+        }
         let mut found = 0;
         for item in ureq::tls::parse_pem(&pem) {
             match item {

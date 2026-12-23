@@ -9,7 +9,7 @@ use std::thread;
 use lasr_io::{ByteSource, ByteSources, Environment, Error, Failure, HttpSettings, Location};
 
 use crate::test_server::{CLOSED_PORT, Fault, TestServer};
-use crate::{client, object, pattern, within};
+use crate::{MOST, client, object, pattern, within};
 
 /// The length is learned from the first ranged answer, never from a request
 /// of its own (IO-1).
@@ -64,7 +64,7 @@ fn a_whole_object_is_one_request_without_range() {
     server.put("/ept-data/0-0-0-0.laz", bytes.clone());
     let client = client(&[]);
     let tile = object(&client, &server.url("/ept-data/0-0-0-0.laz"));
-    assert_eq!(tile.read_all().unwrap(), bytes);
+    assert_eq!(tile.read_all(MOST).unwrap(), bytes);
     assert_eq!(tile.length(), Some(5000));
     let seen = server.seen();
     assert_eq!(seen.len(), 1);
@@ -90,7 +90,7 @@ fn a_server_that_ignores_range() {
     assert_eq!(tile.read(0..65536).unwrap(), bytes);
     assert_eq!(tile.length(), Some(1000));
     // A request for the whole object asks for no range.
-    assert_eq!(tile.read_all().unwrap(), bytes);
+    assert_eq!(tile.read_all(MOST).unwrap(), bytes);
 }
 
 /// Redirects are followed for plain URLs, and the range is asked of the new
@@ -120,10 +120,10 @@ fn redirects_are_followed_for_plain_urls() {
     server.put("/a/b/ept.json", b"[]".to_vec());
     server.faults("/a/b/ept.json", [Fault::Redirect(302, "../c.json".into())]);
     let ept = object(&client, &server.url("/a/b/ept.json?v=1"));
-    assert_eq!(ept.read_all().unwrap(), b"{}");
+    assert_eq!(ept.read_all(MOST).unwrap(), b"{}");
     server.faults("/a/b/ept.json", [Fault::Redirect(302, "?v=2".into())]);
     let ept = object(&client, &server.url("/a/b/ept.json?v=1"));
-    assert_eq!(ept.read_all().unwrap(), b"[]");
+    assert_eq!(ept.read_all(MOST).unwrap(), b"[]");
     let targets: Vec<_> = server
         .seen()
         .into_iter()
@@ -148,7 +148,7 @@ fn redirects_are_followed_for_plain_urls() {
     );
     server.faults("/signed.laz", [Fault::Redirect(302, target)]);
     let signed = object(&client, &server.url("/signed.laz"));
-    assert_eq!(signed.read_all().unwrap(), pattern(10));
+    assert_eq!(signed.read_all(MOST).unwrap(), pattern(10));
     let last = server.seen().pop().unwrap();
     assert_eq!(last.target, "/u@v/x.laz?GoogleAccessId=sa@proj&Signature=s");
     assert!(lasr_io::Url::parse(&server.url("/u@v/x.laz")).is_err());
@@ -173,7 +173,7 @@ fn answers_larger_than_the_default_body_limit() {
     server.put("/big.laz", bytes.clone());
     let client = client(&[]);
     let big = object(&client, &server.url("/big.laz"));
-    assert_eq!(big.read_all().unwrap().len(), bytes.len());
+    assert_eq!(big.read_all(MOST).unwrap().len(), bytes.len());
     let range = 1..(12 << 20) as u64;
     assert!(big.read(range).unwrap() == bytes[1..]);
 }
@@ -198,7 +198,7 @@ fn an_encoded_answer_is_refused() {
     let client = client(&[]);
     let hierarchy = object(&client, &server.url("/hierarchy.json"));
     for encoding in ["gzip", "br"] {
-        let error = hierarchy.read_all().unwrap_err();
+        let error = hierarchy.read_all(MOST).unwrap_err();
         assert_eq!(error.failure(), Some(Failure::Final), "{error}");
         assert!(
             error
@@ -207,7 +207,7 @@ fn an_encoded_answer_is_refused() {
             "{error}"
         );
     }
-    assert_eq!(hierarchy.read_all().unwrap(), bytes);
+    assert_eq!(hierarchy.read_all(MOST).unwrap(), bytes);
     assert_eq!(hierarchy.read(0..4).unwrap(), &bytes[..4]);
     for seen in server.seen() {
         assert_eq!(seen.header("accept-encoding"), Some("identity"));
@@ -231,7 +231,7 @@ fn an_encoded_answer_is_refused() {
         "encoded with br",
         "transfer coding gzip",
     ] {
-        let error = hierarchy.read_all().unwrap_err();
+        let error = hierarchy.read_all(MOST).unwrap_err();
         assert_eq!(error.failure(), Some(Failure::Final), "{error}");
         assert!(error.to_string().contains(coding), "{coding}: {error}");
     }
@@ -315,13 +315,13 @@ fn an_unframed_whole_object_gives_no_length() {
     );
     let client = client(&[]);
     let cut = object(&client, &server.url("/ept.json"));
-    assert_eq!(cut.read_all().unwrap(), &bytes[..500]);
+    assert_eq!(cut.read_all(MOST).unwrap(), &bytes[..500]);
     assert_eq!(cut.length(), None);
     let whole = object(&client, &server.url("/ept.json"));
-    assert_eq!(whole.read_all().unwrap(), bytes);
+    assert_eq!(whole.read_all(MOST).unwrap(), bytes);
     assert_eq!(whole.length(), None);
     let chunked = object(&client, &server.url("/ept.json"));
-    assert_eq!(chunked.read_all().unwrap(), bytes);
+    assert_eq!(chunked.read_all(MOST).unwrap(), bytes);
     assert_eq!(chunked.length(), Some(1000));
 }
 
@@ -349,7 +349,7 @@ fn an_object_that_changes_while_it_is_read() {
     server.put("/tile.laz", pattern(500));
     let error = tile.read(0..10).unwrap_err();
     assert!(error.to_string().contains("is now 500"), "{error}");
-    let error = tile.read_all().unwrap_err();
+    let error = tile.read_all(MOST).unwrap_err();
     assert!(error.to_string().contains("is now 500"), "{error}");
     assert_eq!(tile.length(), Some(1000));
 }
@@ -379,15 +379,15 @@ fn the_query_string_is_sent_with_every_request() {
     server.put("/data/ept-data/0-0-0-0.laz", pattern(100));
     let sources = ByteSources::new(HttpSettings::default(), Environment::default());
     let ept = Location::parse(&server.url("/data/ept.json?sig=abc&t=1")).unwrap();
-    sources.open(&ept).unwrap().read_all().unwrap();
+    sources.open(&ept).unwrap().read_all(MOST).unwrap();
     let hierarchy = ept.resolve("ept-hierarchy/0-0-0-0.json").unwrap();
     let hierarchy = sources.open(&hierarchy).unwrap();
-    hierarchy.read_all().unwrap();
+    hierarchy.read_all(MOST).unwrap();
     let tile = sources
         .open(&ept.resolve("ept-data/0-0-0-0.laz").unwrap())
         .unwrap();
     tile.read(0..10).unwrap();
-    tile.read_all().unwrap();
+    tile.read_all(MOST).unwrap();
     let targets: Vec<_> = server.seen().into_iter().map(|s| s.target).collect();
     assert_eq!(
         targets,
@@ -439,7 +439,7 @@ fn failures_are_classified() {
     }
     // A missing object.
     let missing = object(&client, &server.url("/missing.laz"))
-        .read_all()
+        .read_all(MOST)
         .unwrap_err();
     assert!(missing.is_not_found(), "{missing}");
     assert!(missing.to_string().contains("404 Not Found"), "{missing}");
@@ -559,8 +559,8 @@ fn byte_sources_open_urls_with_one_client() {
     let b = sources
         .open(&Location::parse(&server.url("/b.laz")).unwrap())
         .unwrap();
-    assert_eq!(a.read_all().unwrap().len(), 10);
-    assert_eq!(b.read_all().unwrap().len(), 20);
+    assert_eq!(a.read_all(MOST).unwrap().len(), 10);
+    assert_eq!(b.read_all(MOST).unwrap().len(), 20);
     assert_eq!(server.connections(), 1);
     let client = sources.http_client().unwrap();
     assert_eq!(client.connections_opened().values().sum::<u64>(), 1);

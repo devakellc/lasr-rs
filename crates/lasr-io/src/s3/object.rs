@@ -16,6 +16,7 @@ use super::access::{S3Access, S3Request};
 use super::outside::Outside;
 use super::refusal::{Refusal, parse_refusal};
 use super::region::Region;
+use crate::batch::Asked;
 use crate::error::{Error, Failure};
 use crate::http::{Answer, Refused, Reply};
 use crate::location::{Location, Url};
@@ -121,23 +122,21 @@ impl S3Object {
         &self.url
     }
 
-    /// One attempt to read `range`, or the whole object. `send` makes one
-    /// request with the client, keeping its refusals and following no
-    /// redirect.
+    /// One attempt to read what is asked, a range or the whole object. `send`
+    /// makes one request with the client, keeping its refusals and following
+    /// no redirect.
     pub(crate) fn attempt(
         &self,
-        range: Option<Range<u64>>,
+        asked: &Asked,
         mut send: impl FnMut(S3Request) -> Result<Reply, Error>,
     ) -> Result<Answer, Error> {
         let mut turns = Turns::default();
         loop {
             let reported = self.store.region(&self.bucket);
-            let request = self.store.access.get(
-                &self.bucket,
-                &self.key,
-                range.as_ref(),
-                reported.as_ref(),
-            )?;
+            let request =
+                self.store
+                    .access
+                    .get(&self.bucket, &self.key, asked, reported.as_ref())?;
             let signed_by = request.credentials().cloned();
             let signed_for = request.region().to_string();
             // Messages name the object by its first host; a request sent to
@@ -167,7 +166,7 @@ impl S3Object {
             let next = self.after(
                 &refused,
                 &said,
-                range.as_ref(),
+                asked.range().as_ref(),
                 &signed_for,
                 signed_by.as_ref(),
                 &mut turns,
@@ -176,7 +175,7 @@ impl S3Object {
                 Next::Again => {}
                 Next::Answer(answer) => return Ok(answer),
                 Next::Fail(failure, cause) => {
-                    return Err(self.failed(range, failure, cause + &elsewhere));
+                    return Err(self.failed(asked.range(), failure, cause + &elsewhere));
                 }
             }
         }
@@ -381,7 +380,7 @@ mod tests {
         let mut replies = replies.into_iter();
         let mut sent = Vec::new();
         let object = store.object("bucket", "a/b.laz").unwrap();
-        let result = object.attempt(Some(0..1), |request| {
+        let result = object.attempt(&Asked::Range(0..1), |request| {
             let id = request
                 .credentials()
                 .map(|by| by.access_key_id().to_string())
@@ -476,7 +475,7 @@ mod tests {
         );
         // The same for a request that gets no answer.
         let object = first.object("bucket", "key").unwrap();
-        let lost = object.attempt(None, |request| {
+        let lost = object.attempt(&Asked::Whole { most: 1000 }, |request| {
             Err(Error::Request {
                 url: Box::new(request.url().clone()),
                 range: None,
@@ -588,7 +587,7 @@ mod tests {
         assert!(text.contains("gives the region eu-west-1"), "{text}");
         // Another bucket is asked for in the region that is given.
         let other = west.object("other", "key").unwrap();
-        let read = other.attempt(None, |request| {
+        let read = other.attempt(&Asked::Whole { most: 1000 }, |request| {
             assert_eq!(request.region(), "eu-west-1");
             Ok(answer())
         });
@@ -696,7 +695,7 @@ mod tests {
         let container = store(&CONTAINER, &clock);
         let object = container.object("bucket", "key").unwrap();
         let mut sent = 0;
-        let read = object.attempt(None, |_| {
+        let read = object.attempt(&Asked::Whole { most: 1000 }, |_| {
             sent += 1;
             assert!(sent < 5, "an attempt without end");
             *clock.lock().unwrap() += 60;
@@ -805,7 +804,7 @@ mod tests {
             (99..200, 100, false),
             (0..5, 0, true),
         ] {
-            let read = object.attempt(Some(range), |_| Ok(refuse(416, None, &body(size))));
+            let read = object.attempt(&Asked::Range(range), |_| Ok(refuse(416, None, &body(size))));
             assert_eq!(
                 read.ok().map(|a| (a.bytes, a.length)),
                 expected.then(|| (Vec::new(), Some(size)))
@@ -818,10 +817,10 @@ mod tests {
     fn a_range_past_the_end_without_the_size() {
         let signed = store(&KEYS, &Arc::default());
         let object = signed.object("bucket", "key").unwrap();
-        let read = object.attempt(Some(5..9), |_| Ok(code(416, "InvalidRange")));
+        let read = object.attempt(&Asked::Range(5..9), |_| Ok(code(416, "InvalidRange")));
         let read = read.unwrap();
         assert!(read.bytes.is_empty() && read.length.is_none());
-        let read = object.attempt(Some(5..9), |_| Ok(refuse(416, None, "")));
+        let read = object.attempt(&Asked::Range(5..9), |_| Ok(refuse(416, None, "")));
         assert_eq!(read.unwrap_err().failure(), Some(Failure::Final));
     }
 

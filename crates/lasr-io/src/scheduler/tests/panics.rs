@@ -170,7 +170,7 @@ impl Case {
     /// serves, on this thread.
     fn batch(&self, path: &str, kind: ReadKind) -> Batch {
         let source = self.rig.source(path);
-        Batch::new([0, 1].map(|_| BatchRead::whole(Arc::clone(&source), kind)))
+        Batch::new([0, 1].map(|_| BatchRead::whole(Arc::clone(&source), kind, MOST)))
     }
 
     /// [`Case::batch`], whose reads another thread waits for.
@@ -223,7 +223,7 @@ impl Case {
                 let source = rig.source(path);
                 let read = background(move || match kind {
                     ReadKind::Points => source.read(0..10),
-                    ReadKind::Metadata => source.read_metadata(None),
+                    ReadKind::Metadata => source.read_all_metadata(MOST),
                 });
                 assert_internal(&within(&read).unwrap_err(), message);
             }
@@ -372,7 +372,8 @@ fn when_bytes_are_taken() {
     case.rig.server.put("/other", pattern(100, 0));
     case.rig.server.faults("/other", [Fault::Stall]);
     let mut batch = Batch::new(
-        ["/taken", "/other"].map(|path| BatchRead::whole(case.rig.source(path), ReadKind::Points)),
+        ["/taken", "/other"]
+            .map(|path| BatchRead::whole(case.rig.source(path), ReadKind::Points, MOST)),
     );
     wait_for("the bytes to be held", || case.rig.scheduler.held() == 100);
     case.asleep(3, 4);
@@ -502,7 +503,7 @@ fn in_one_of_two_schedulers_of_a_batch() {
         let cases = [Case::with_reads(), Case::with_reads()];
         let batch = Batch::new(cases.iter().map(|case| {
             case.rig.server.faults("/shared", [Fault::Stall]);
-            BatchRead::whole(case.rig.source("/shared"), ReadKind::Points)
+            BatchRead::whole(case.rig.source("/shared"), ReadKind::Points, MOST)
         }));
         let shared = &cases[panicking].rig.scheduler.shared;
         assert_eq!(shared.locked(|_| -> u8 { panic!("{MESSAGE}") }), None);

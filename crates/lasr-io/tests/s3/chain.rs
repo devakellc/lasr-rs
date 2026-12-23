@@ -11,7 +11,7 @@ use lasr_io::s3::{
 };
 use lasr_io::{Error, WarningKind};
 
-use super::{Fakes, error, id, instance, json, lock, ok, refused, status};
+use super::{Fakes, WHOLE, error, id, instance, json, lock, ok, refused, status};
 
 const KEYS: [(&str, &str); 2] = [("AWS_ACCESS_KEY_ID", "ENV"), ("AWS_SECRET_ACCESS_KEY", "s")];
 const HOME: (&str, &str) = ("HOME", "/home/user");
@@ -325,7 +325,7 @@ fn complete_keys_are_used_beside_what_is_not_supported() {
             let access = S3Access::new(fakes.outside(&[HOME])).unwrap();
             assert!(access.warnings().is_empty());
             for _ in 0..2 {
-                let request = access.get("bucket", "key", None, None).unwrap();
+                let request = access.get("bucket", "key", &WHOLE, None).unwrap();
                 assert_eq!(request.credentials().unwrap().access_key_id(), "FILE");
                 let warnings = access.warnings();
                 let [warning] = &warnings[..] else {
@@ -689,7 +689,7 @@ fn the_shared_files_are_read_once() {
     let access = S3Access::new(fakes.outside(&[HOME])).unwrap();
     assert_eq!(access.region().map(|region| region.name()), Some("first"));
     for _ in 0..3 {
-        let request = access.get("bucket", "key", None, None).unwrap();
+        let request = access.get("bucket", "key", &WHOLE, None).unwrap();
         assert_eq!(request.credentials().unwrap().access_key_id(), "FILE");
     }
     assert_eq!(

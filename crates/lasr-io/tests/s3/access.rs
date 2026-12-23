@@ -2,10 +2,10 @@
 //! a request that depend on them. That what is signed is what the client
 //! sends is tested in the crate, `src/s3/tests.rs`.
 
-use lasr_io::Error;
 use lasr_io::s3::{Region, S3Access};
+use lasr_io::{Asked, Error};
 
-use super::{Fakes, lock};
+use super::{Fakes, WHOLE, lock};
 
 const KEYS: [(&str, &str); 3] = [
     ("AWS_ACCESS_KEY_ID", "AKID"),
@@ -22,7 +22,7 @@ fn requested(env: &[(&str, &str)], bucket: &str, reported: Option<&str>) -> (Str
     let reported = reported.map(|region| Region::parse(region).unwrap());
     let request = access(env)
         .unwrap()
-        .get(bucket, "dir/a b.laz", None, reported.as_ref())
+        .get(bucket, "dir/a b.laz", &WHOLE, reported.as_ref())
         .unwrap();
     let (_, authorization) = request
         .headers()
@@ -283,7 +283,7 @@ fn the_profile_may_name_an_endpoint() {
         fakes.file("/home/user/.aws/config", config);
         let access = S3Access::new(fakes.outside(&[&KEYS, env].concat()));
         access.map(|access| {
-            let request = access.get("bucket", "k", None, None).unwrap();
+            let request = access.get("bucket", "k", &WHOLE, None).unwrap();
             request.url().to_string()
         })
     };
@@ -404,7 +404,7 @@ fn a_variable_that_names_s3_itself_goes_before_the_profile() {
         ] {
             fakes.file(config, text);
             let access = S3Access::new(fakes.outside(&env)).unwrap();
-            let request = access.get("bucket", "k", None, None).unwrap();
+            let request = access.get("bucket", "k", &WHOLE, None).unwrap();
             assert_eq!(request.url().to_string(), expected, "{variable}={value}");
         }
         // The region of the profile is read without its endpoint.
@@ -414,7 +414,7 @@ fn a_variable_that_names_s3_itself_goes_before_the_profile() {
         );
         let env = [&KEYS[..], &[(variable, value)]].concat();
         let access = S3Access::new(fakes.outside(&env)).unwrap();
-        let request = access.get("bucket", "k", None, None).unwrap();
+        let request = access.get("bucket", "k", &WHOLE, None).unwrap();
         assert_eq!(request.url().to_string(), expected, "{variable}={value}");
     }
 }
@@ -433,7 +433,7 @@ fn the_variable_that_ignores_endpoints_goes_before_the_profile() {
         fakes.file("/home/user/.aws/config", &profile);
         let env = [&[("HOME", "/home/user")], env].concat();
         let access = S3Access::new(fakes.outside(&env)).unwrap();
-        let request = access.get("bucket", "k", None, None).unwrap();
+        let request = access.get("bucket", "k", &WHOLE, None).unwrap();
         assert_eq!(request.credentials().unwrap().access_key_id(), "STORE");
         request.url().to_string()
     };
@@ -515,7 +515,7 @@ fn keys_of_the_environment_alone_do_not_hide_the_shared_files() {
         lock(&fakes.read).clear();
         for env in [[REGION, ENDPOINT], [REGION, IGNORE]] {
             let access = open(&env).unwrap();
-            let request = access.get("bucket", "key", None, None).unwrap();
+            let request = access.get("bucket", "key", &WHOLE, None).unwrap();
             assert_eq!(request.credentials().unwrap().access_key_id(), "AKID");
         }
         assert!(lock(&fakes.read).is_empty());
@@ -534,7 +534,7 @@ fn endpoints_of_other_kinds_are_refused() {
         "EU-ISOE-WEST-1",
     ] {
         let env = [("AWS_REGION", region)];
-        let refused = access(&env).unwrap().get("bucket", "key", None, None);
+        let refused = access(&env).unwrap().get("bucket", "key", &WHOLE, None);
         let refused = refused.unwrap_err();
         assert!(
             matches!(refused, Error::S3Unsupported { .. }),
@@ -546,7 +546,7 @@ fn endpoints_of_other_kinds_are_refused() {
         let access_of_none = access(&[]).unwrap();
         assert!(
             access_of_none
-                .get("bucket", "key", None, Some(&reported))
+                .get("bucket", "key", &WHOLE, Some(&reported))
                 .is_err()
         );
         assert_eq!(
@@ -599,7 +599,7 @@ fn unsigned_requests_go_to_the_endpoint_of_the_profile() {
     );
     let open = |env: &[(&str, &str)]| S3Access::new(fakes.outside(&[&KEYS[..], env].concat()));
     let access = open(&[unsigned]).unwrap();
-    let request = access.get("bucket", "key", None, None).unwrap();
+    let request = access.get("bucket", "key", &WHOLE, None).unwrap();
     assert_eq!(request.url().to_string(), "http://own/bucket/key");
     assert!(request.headers().is_empty() && request.credentials().is_none());
     // A file that cannot be read may name one: an error until the variables
@@ -618,7 +618,7 @@ fn unsigned_requests_go_to_the_endpoint_of_the_profile() {
 #[test]
 fn the_requester_pays_when_the_environment_says_so() {
     let payer = |env: &[(&str, &str)]| {
-        let request = access(env).unwrap().get("bucket", "key", None, None);
+        let request = access(env).unwrap().get("bucket", "key", &WHOLE, None);
         let request = request.unwrap();
         let headers = request.headers().iter();
         let signed = headers
@@ -644,11 +644,11 @@ fn a_bucket_or_key_that_is_none_is_refused() {
         ("", "key"),
         ("bucket", ""),
     ] {
-        let error = access.get(bucket, key, None, None).unwrap_err();
+        let error = access.get(bucket, key, &WHOLE, None).unwrap_err();
         assert!(matches!(error, Error::InvalidLocation { .. }), "{error}");
     }
     let error = access
-        .get("b--usw2-az1--x-s3", "key", None, None)
+        .get("b--usw2-az1--x-s3", "key", &WHOLE, None)
         .unwrap_err();
     assert!(error.to_string().contains("directory bucket"), "{error}");
 }
@@ -659,10 +659,10 @@ fn a_bucket_or_key_that_is_none_is_refused() {
 fn odd_ranges_are_signed_as_the_client_sends_them() {
     let access = access(&[]).unwrap();
     let signed = |range: std::ops::Range<u64>| {
-        let request = access.get("bucket", "key", Some(&range), None).unwrap();
+        let asked = Asked::Range(range);
+        let request = access.get("bucket", "key", &asked, None).unwrap();
         // The range to ask for is the one signed.
-        let asked = (range.end > range.start).then_some(range);
-        assert_eq!(request.range(), asked);
+        assert_eq!(request.asked(), &asked);
         let (_, authorization) = request.headers().last().unwrap().clone();
         authorization.contains("host;range;")
     };
