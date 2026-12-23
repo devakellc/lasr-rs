@@ -121,6 +121,8 @@ fn the_probe_tile_gives_the_format_the_scale_and_the_records() {
     assert_eq!(source.records(), tile.records());
     assert!(!source.records().unwrap().is_empty());
     assert_eq!(source.schema(), tile.schema());
+    assert_eq!(source.gps_encoding(), tile.gps_encoding());
+    assert!(source.gps_encoding().is_some());
     // A file has no dataset, and a catalog built without records none.
     assert!(tile.ept().is_none());
     let without = Catalog::build(&input, &sources()).unwrap();

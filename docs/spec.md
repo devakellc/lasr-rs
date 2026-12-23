@@ -171,6 +171,10 @@ a default that a later step must confirm with evidence; the step is named.
 | D133 | How much of an EPT hierarchy is checked | All of it when the dataset is local, before the first query; of a remote one the pages that a query needs, its total being compared when all were read anyway (IO-39). The owner was told that comparing the total with the count of `ept.json` shows a tile that the hierarchy leaves out, but only once every page was read; that each page of a remote dataset is a request, 282 (1.2 MB) for a dataset of 2 billion points where a small query needs 9; that one unreadable page would then fail a query elsewhere; that lasR and PDAL never notice; and that a small query of a remote dataset can still miss such a tile in silence | User, 2026-12-22 |
 | D134 | Limits on the records of a file | The header with its variable-length records, the first 4 MiB of the file, beyond which the file is refused; the CRS and extra-bytes descriptors in extended records, 1 MiB together, beyond which they are skipped with a warning and the points are still read; at most 1,000 extended records, the rest not listed, with a warning (IO-33). The owner was told that a hostile file or server can use the sizes a header announces to fill memory, that up to 64 headers are read at once, that the reviewer measured about three times these sizes in memory for each file, and that 64 hostile headers should stay near 1 GB with these numbers and take about 6 GB with the wider ones first built, 16 MiB, 16 MiB and 10,000. Measured since, as built: 11 MB for one hostile header and 306 MB for 64 read at once, 700 MB if all 64 were at their greatest at the same moment. Answers OQ-92; its limit of a chunk table, 10,000,000 chunks, was not put to the owner and stands as built | User, 2026-12-22 |
 | D135 | The metadata kept for a run | At most 256 MiB, a setting (IO-11). Beyond it what was used longest ago is dropped, and fetched again if it is needed, so that a run never fails for it; a reader gives its raw bytes back once it has parsed them, as the catalog does (`forget_metadata`); an object of more than a quarter of the limit is used and not kept. Built with P2a-4, which owns what a run keeps in memory. The owner was told that nothing limits it today, that a server with many large index pages could fill the memory, and that the limit covers only what is kept: bytes arriving at the same moment can still reach about 2 GiB with a hostile server. The other options were no limit for now, and an error when the limit is passed. Answers OQ-93 with option (a) and two refinements of the reviewer | User, 2026-12-22 |
+| D137 | GPS times of two encodings in one written file | A file that keeps `gpstime` holds times of one encoding, GPS week time or adjusted standard GPS time: when its sources have both, it is refused before a point is read, with an error that names two of the files, one of each (IO-27). The critique of an outside reviewer had shown the mix. The owner was told that LAS files store GPS time as seconds within a week or as seconds since a fixed date, marked by one bit for the whole file; that lasR writes the mix without a word (V97), so that this is stricter; that the way out is one output file per source, or removing the GPS time attribute first; and that a folder with a single odd tile cannot be merged until the user decides what to do with it. The other options were a warning with the file written as in lasR, and a warning with the GPS time dropped | User, 2026-12-22 |
+| D139 | Sources whose GPS times are all 0 | They count as their header says, so that such a file beside sources of the other encoding is refused as any other is (D137, IO-27). The owner was told that many files have a field for the time that holds only zeros, that such a file is refused beside tiles of the other kind because only reading all its points would show it, and that the user removes the attribute or writes one file per source. The other options were to refuse only when a real time turns up, possibly after hours, and to read those files once in advance. Answers OQ-96 with option (a) | User, 2026-12-23 |
+| D140 | Sources whose header gives the wrong GPS time encoding | The header decides, and `write_las` gets an option, built in P2a-7, that states which encoding the times are of, for users who know that their headers are wrong (IO-27). The owner was told that `pdal translate` marks files as week time by default although the times are the other kind, that the error says how many files are of each kind, and that LAStools can correct a header. The other options were no option, and a warning in place of the refusal. Answers OQ-97 with options (a) and (b) | User, 2026-12-23 |
+| D141 | Written attributes that PDAL takes for its own | When a file is written with an extra-bytes attribute that PDAL takes for one of its own dimensions, such as `z` or `class`, one warning per run names the attribute and says that PDAL will show its values as heights or classes (IO-23). The attribute keeps its name (D120, D127). The owner was told that lasR and lasr-rs read such files rightly, that the source has the same problem, and that the summary of `pdal info` still shows the right range. The other options were to say nothing, and to write the attribute under another name. Built with the stage `write_las` in P2a-7 | User, 2026-12-23 |
 
 ## 2. Terms
 
@@ -315,10 +319,11 @@ A point cloud holds the points of one chunk as one column per attribute.
 - **DM-7.** All columns have the same length. `X`, `Y`, `Z` are always present.
 - **DM-8.** A point cloud carries, beside its columns: the coordinate scale
   and offset (4.3), the CRS metadata (4.7), a `buffered` bit per point, and
-  the header fields needed to write the points back (GPS time type, whether
-  the return numbers are synthetic, creation date, project identifier (GUID)
-  and file source ID, which D16 writes back for a by-file chunk, and the
-  records that are passed through, IO-23).
+  the header fields needed to write the points back (GPS time type and whether
+  its points have GPS times, whether the return numbers are synthetic,
+  creation date, project identifier (GUID) and file source ID, which D16
+  writes back for a by-file chunk, and the records that are passed through,
+  IO-23).
 - **DM-9.** The schema of a chunk is the schema of its first source: its own
   source for a by-file chunk, else the first in catalog order. A source that
   lacks an attribute of that schema yields 0 for it. An attribute that only
@@ -1313,7 +1318,10 @@ proxy; and URLs with their query string at the trace level of its logs
   second (lasR writes one that holds 0): the plan gives a warning that says so
   (P2a-7). A name that is empty or holds a NUL, which ends it, is an error at
   plan time too. More than the 341 descriptors that one record holds go into
-  several, one after the other (V91).
+  several, one after the other (V91). An attribute that PDAL takes for one of
+  its own dimensions, such as `z` or `class`, keeps its name, and one warning
+  per run names it and says that PDAL will show its values in the place of
+  the dimension's (D141).
 - **IO-24.** The header reader tolerates the defects below; each produces a
   warning that names the file:
   - the legacy and the 64-bit point counts disagree: the count that matches
@@ -1505,16 +1513,17 @@ proxy; and URLs with their query string at the trace level of its logs
   file, never in an older version (D18; lasR sets it in LAS 1.2 files too,
   V51), and in every file of formats 6 to 8, with or without a CRS, since
   these hold a CRS in no other form (D65, V95). Bit 0, the GPS time type, is
-  that of the first source in every version, 1.0 and 1.1 included (D67); bit
-  3, synthetic return numbers, is kept in LAS 1.2 to 1.4 when all points come
-  from one source (D68, V96), as the source has it, whatever a stage did to
-  the return numbers: a stage that edits them does not set it, as in lasR, and
-  once `ReturnNumber` is removed it means nothing; the others are 0. lasR
-  writes a WKT record whenever it has a WKT: the source's, or the WKT 2 that
-  GDAL makes from an EPSG code (GeoTIFF keys, `set_crs` by code, EPT `srs`);
-  it writes none for user-defined keys or no CRS (V25, V30). It never writes
-  GeoTIFF keys of its own, and copies the source's whatever the format, also
-  after `set_crs` (V31, V37, V52).
+  that of the sources that have GPS times (IO-27), in every version, 1.0 and
+  1.1 included (D67), and of the first source when none has; bit 3, synthetic
+  return numbers, is kept in LAS 1.2 to 1.4 when all points come from one
+  source (D68, V96), as the source has it, whatever a stage did to the return
+  numbers: a stage that edits them does not set it, as in lasR, and once
+  `ReturnNumber` is removed it means nothing; the others are 0. lasR writes a
+  WKT record whenever it has a WKT: the source's, or the WKT 2 that GDAL makes
+  from an EPSG code (GeoTIFF keys, `set_crs` by code, EPT `srs`); it writes
+  none for user-defined keys or no CRS (V25, V30). It never writes GeoTIFF
+  keys of its own, and copies the source's whatever the format, also after
+  `set_crs` (V31, V37, V52).
 - **IO-27.** Bounds and point counts in a written header are computed from
   the points written. A merged file takes its scale, offset and schema from
   chunk 0, the first chunk of the plan, whatever the chunk that writes
@@ -1522,6 +1531,25 @@ proxy; and URLs with their query string at the trace level of its logs
   they store differently is converted to the field of the file with the
   rounding of IO-25 (DM-9), and attributes that chunk 0 lacks are dropped
   with a warning.
+
+  The GPS times of a file are of one encoding, which bit 0 of its global
+  encoding names: GPS week time or adjusted standard GPS time. When a file
+  keeps `gpstime` and the sources whose points it receives have both, it is
+  refused before a point is read, with an error that says how many sources
+  have each, names the first of each, and says what to do: leave out those of
+  one kind, write one file per source, remove `gpstime`, or correct a header
+  that is wrong (`las2las -set_global_encoding_gps_bit 1` sets the bit;
+  `-adjusted_to_week`, and `-week_to_adjusted <week>` with the number of the
+  week, convert the times too, the first only when the header says adjusted,
+  so that a wrong header is corrected before) (D137;
+  lasR writes the mix, V97). The encoding of a source is what its header says,
+  also when its times are all 0 (D139). For headers that are wrong, an option
+  of `write_las` states the encoding of the times instead (D140, P2a-7). A
+  source whose point format has no GPS time has none, whatever its bit says:
+  its times read as 0 (DM-9), and the bit is that of the sources that have
+  times. Times are not converted: the week that would make a week time
+  absolute is in no header, and could come as an option; the other way the
+  week would be lost.
 
 ### 5.5 LAZ
 
@@ -3421,6 +3449,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V94 | More points than the 32-bit count of a version below LAS 1.4 holds are written, with a warning ("too many points in LAS 1.2 file. limit is 4294967295"), under a count of 4,294,967,295, and the run succeeds (run in the reference image: 4,294,967,296 points of format 0, read from a LAS 1.4 file and written without `version`; no corpus case) | An error when the point is written, which asks for `version` 4 (IO-25); the plan is to pick LAS 1.4 when the catalog shows that the count can pass the limit (D61) | No file whose header miscounts its points |
 | V95 | Bit 4 of the global encoding is 0 in a file of formats 6 to 8 without a CRS (`formats_write_las`, `formats_write_laz`, `remove_rgb`, `add_rgb_existing`, `extrabytes_all_types_write`); PDAL 2.9 warns, "Global encoding WKT flag not set for point format 6 - 10" | 1 in every file of these formats (IO-26, D65) | As the LAS specification says |
 | V96 | Bit 3 of the global encoding of a source, synthetic return numbers, is dropped (run in the reference image on a copy of `version_1.4.las` of `tests/golden/written` with the bit set; no corpus case) | Kept in a file whose points all come from that source (IO-26, D68) | The source said it of these points |
+| V97 | Sources of GPS week time and of adjusted standard GPS time are written into one file without a word, every time as it is, under the bit of the first source (`write_las_gps_week_first`, `write_las_gps_adjusted_first`). PDAL 2.9 (`pdal merge`, and `filters.merge` with `forward=all`) writes the mix too, with the bit 0 in both orders. `las2las -merged` warns: with the week time first it reduces the adjusted times to seconds of a week, with the other first it writes the week times unchanged under the bit of the adjusted. `lasinfo` warns "range violates GPS week time" of the files whose bit is 0 (run in the reference image) | Refused before reading, unless the file does not keep `gpstime` (IO-27, D137) | No reader can tell the times of the two apart |
 | V100 | A feature of a VPC whose `pc:count` is 0 stays in the catalog: its box counts in the box of the catalog, and its points are read when the file has some (run in the reference image on `edges/tiles.vpc` with the count of one tile, then of both, set to 0: 234 points each time, as without the change) | Its file is opened when the catalog is built: left out with a warning when the header counts 0 too, else read with the count and the box of the header, with a warning (IO-44, D72) | An empty tile, whose box may be all zeros, does not stretch the catalog, and no point is lost to a stale count |
 | V101 | A VPC is refused when its `stac_version` is not `1.0.0`, when `pc:count` is absent or when `pc:count`, `proj:wkt2` or `proj:epsg` is `null` ("type must be number, but is null"); a `pc:count` of -1 is read as 2^64 - 1; the file of a feature is its first asset by name, an overview named `a_overview` before `data`, which it then opens (run in the reference image on variants of `edges/tiles.vpc`) | STAC 1.x is read, `null` is an absent value, a missing `pc:count` is read from the header of the file, a negative one is an error, and the asset is the one named `data` or with that role (IO-46, IO-47) | STAC writes `null` for a CRS without code, and names the data asset |
 | V102 | A `proj:wkt2` of whitespace is the CRS, without code, also beside a `proj:epsg`; without `proj:bbox` the CRS of a feature is that of its file, whatever the VPC declares; `proj:code` is not read; a `proj:epsg` that says otherwise than the WKT, a WKT that cannot be read, and a file whose CRS or count is not that of the VPC are passed over silently (run in the reference image) | A blank `proj:wkt2` gives way to the codes, `proj:code` among them; the CRS a VPC declares stands; warnings say when forms, or the VPC and the file, disagree (IO-46, IO-47, DM-35, D70) | A blank text declares nothing (D30); a source of a VPC has the CRS the VPC declares, and a wrong one is not silent |
@@ -3555,6 +3584,8 @@ they stay cheap:
 | OQ-90 | `lasr info a.las b.las mistyped.las`: a file given one by one that is missing or cannot be read. D104 was decided for a file of a directory or of a VPC. Options: (a) the same for a file that the command line names: the others are printed, this one is listed as unreadable, exit status 1; a long list of files made by a shell (`tiles/*.las`) then behaves as the directory does, and a mistyped name among several no longer stops the command; (b) it ends the command with nothing printed, as built: a mistake in the command line is seen at once, but `tiles/*.las` with one damaged file hides all the others. The implementer proposed (a), and the reviewer would choose it | P1-11, second half, when D104 is built |
 | OQ-92 | The most that is read of the records of a file. A header of a few hundred bytes can claim 4 GiB of variable-length records, an extended record of 2^64 bytes or 2^32 of them, and a chunk table 2^32 chunks in a few bytes; a server can claim any length for the object, and a sparse local file has one. The check against the length of the file then holds nothing: a review saw a header with a WKT of 2^40 bytes make the reader ask for them all, and stopped it at 1.5 GiB. A catalog reads up to 64 headers at once. Options, each with what real files need and what the limit protects: (a) header and variable-length records: 16 MiB from the start of the file, as first built, or 4 MiB: a few kilobytes in real files; 4 MiB hold 64 records of the greatest length, or 21,800 descriptors; an error beyond; (b) payloads of a CRS and of extra-bytes descriptors in extended records: 16 MiB together, or 1 MiB: a WKT takes a few kilobytes and is not parsed beyond 100,000 bytes (D75), and 1 MiB holds 5,461 descriptors, where one for each of the 65,535 bytes a record can have takes 12.6 MB; beyond, the record is left in the file with a warning, and the points are read; (c) extended records: 10,000 and an error beyond, or 1,000 and a warning: a handful in real files; protects from a list, and from requests, without end; (d) chunk table, 10,000,000 chunks: 500 billion points in chunks of 50,000; 160 MB decoded, which the catalog does not keep (IO-33); beyond, the table is not used, which reads a file of fixed chunks from its start and refuses one of variable chunks. The first proposal was wrong on its cost: bytes exist up to three times while a header is read, so that a hostile header of 16 MiB held 50 MB, one with an extended payload of 16 MiB too 100 MB, and 64 of them 6.4 GB, not 1 GiB; and the windows of 10,000 records far apart, 657 MB, and the entries of a table of 3.3 KB, 269 MB, were not counted at all. With the lower numbers, and what is kept of metadata moved and not copied (IO-11), a hostile header holds at most 11 MB, and 64 read at once were measured at 306 MB, 700 MB if all were at their greatest together. The alternative of no limit for local files would leave sparse ones. Recommendation: the lower numbers, 4 MiB, 1 MiB, 1,000 and 10,000,000. Answered on 2026-12-22 (D134): the lower numbers for (a) to (c); (d), not asked, stays as built | Answered |
 | OQ-93 | A bound of the metadata kept for the run (IO-11). It is kept without limit, and what is kept is what servers list and callers open: the pages of an EPT or a COPC hierarchy, as many as the hierarchy names, of 32 MiB each at most (D109; measured in the review: 32 pages of 16 MiB leave 546 MiB), and the first 64 KiB of each remote file of a catalog, 625 MiB for 10,000 files. Metadata on its way is not bounded either, since IO-14 never holds it back: as much as the limit of IO-6 times the maximum of the files asked for (measured in the review: 64 objects without end, of 16 MiB at most, held 1,050 MiB with `max_held_bytes` at 32 MiB). The options below bound what is kept, not what arrives. The 280 pages of the dataset of the remote benchmark hold 1.2 MB. Options: (a) at most 256 MiB, a setting, as for the read units of IO-12: beyond it, what was used longest ago is dropped, and fetched again if it is asked for again, so that no run fails and a run of many files costs requests; a page that a reader has parsed is not asked for again; (b) the same number, beyond which a run fails; (c) no bound, the memory being accounted for by P2a-4. Recommendation: (a) Answered on 2026-12-22 (D135): (a), with two refinements of the reviewer: a reader gives its raw bytes back once it has parsed them, and an object of more than a quarter of the limit is not kept | Answered |
+| OQ-96 | A source whose GPS times are all 0, beside sources of the other encoding (D137). Many files of point format 1 hold no time but 0. (a) It counts, as its header says: nothing but reading all its points shows that they are 0, the refusal has to come before that, and 0 is a time in both encodings (midnight of a Sunday; 14 September 2011). The user removes `gpstime` or writes one file per source. (b) A file is refused only when a chunk with a time other than 0 is met, late, after hours of work. (c) The catalog reads such sources first. P1-4b built (a) and recommends it . Answered on 2026-12-23 (D139): (a) | Answered |
+| OQ-97 | A source whose header gives the wrong encoding: bit 0 unset over adjusted times, which `lasinfo` warns of. This is common: `pdal translate` of a file of adjusted times writes the bit 0 by default and leaves the times as they are, and keeps the bit only with `global_encoding=1` or `forward=all` (run in the reference image on `gps/adjusted.las`), so that tiles that went through PDAL often have the wrong bit. Merged with a source whose header is right, D137 refuses a file whose times would all be adjusted. (a) The header decides, as built: the times are known only once they are read, and week times cannot be told from adjusted ones when they are small. The error says how many sources have each and that a header may be wrong; `las2las -set_global_encoding_gps_bit 1` corrects one. (b) Besides, an option of `write_las` that says which encoding the times have. (c) A warning in place of the refusal. The author and the reviewer recommend (a) now and (b) in P2a-7 . Answered on 2026-12-23 (D140): (a) now, with (b) in P2a-7 | Answered |
 | OQ-99 | An `ept.json` whose `points` is 0 while its hierarchy lists tiles with points. IO-44 leaves a source of zero points out; for a VPC the owner chose to open the file before believing a count of 0 (D72). lasR does not read `points` at all, and reads such a dataset. Options: (a) as built in P1-9: the dataset is opened, `points` is passed over with a warning, and the count is not known (D95); a dataset is left out only when its whole hierarchy lists no point and `ept.json` counts none; (b) left out with a warning on the word of `ept.json`, which costs one request in place of three and may lose every point. Recommendation: (a), the rule of D72 | Open |
 | OQ-101 | An `ept.json` listed by a VPC. IO-46 refuses it. lasR takes it for a LAS file and fails when it reads the first chunk, or at the start without `proj:bbox`; PDAL 2.9 reads it, through `readers.stac` (all 3,002 points of the synthetic dataset; both run in the reference image). Options: (a) refused, as built: a run reads one EPT source, given alone (IO-37), as in lasR; (b) accepted when it is the only feature; (c) accepted among files, which would make a run read several datasets, each opened when the catalog is built, in the scale of the first source. No VPC that lists one was found. Recommendation: (a) for version 1 | Open |
 
@@ -4705,6 +4736,22 @@ sends without end. The changes:
 - The second look at P1-5e corrected the worst case in IO-14, which a server
   can reach from the start, and measured what the reservation costs large
   tiles.
+
+The critique of an outside reviewer of draft 5 (2026-12-22) found that a
+merged file could hold GPS times of two encodings under one bit. The changes
+of P1-4b:
+
+- IO-27 refuses such a file (D137), and V97 records what lasR, `las2las` and
+  PDAL do with two such files, `gps/week.las` and `gps/adjusted.las`.
+- DM-8 says whether the points of a source have GPS times, without which the
+  type says nothing.
+- OQ-96 and OQ-97 ask about sources whose times are all 0 or whose header is
+  wrong.
+
+The owner answered on 2026-12-23: OQ-96 with (a) (D139), OQ-97 with (a) now
+and (b) in P2a-7 (D140), and that a written attribute that PDAL takes for a
+dimension of its own gets a warning (D141, IO-23). Which names those are was
+run in the reference image and stands in the plan's notes for P2a-7.
 
 P1-8, the EPT reader, was compared with lasR and PDAL in the reference image
 on the fixtures and on some 25 copies of the synthetic dataset with one thing

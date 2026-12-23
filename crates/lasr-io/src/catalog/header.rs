@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread;
 
+use lasr_core::cloud::GpsTimeType;
 use lasr_core::crs::Crs;
 use lasr_core::grid::BoundingBox;
 use lasr_core::schema::Schema;
@@ -103,6 +104,8 @@ pub struct SourceHeader {
     /// `None` for an EPT dataset.
     pub(super) version: Option<(u8, u8)>,
     pub(super) point_format: PointFormat,
+    /// The encoding of its GPS times, none when its point format has none.
+    pub(super) gps_encoding: Option<GpsTimeType>,
     /// Its records, when the catalog was asked for them.
     pub(super) records: Option<Vec<RecordHeader>>,
     pub(super) bounds: [f64; 6],
@@ -137,6 +140,7 @@ impl SourceHeader {
             kind,
             version: Some(file.header().version()),
             point_format: file.header().point_format(),
+            gps_encoding: gps_encoding(file),
             records,
             bounds: file.header().bounds(),
             point_count: Some(file.point_count()),
@@ -159,6 +163,7 @@ impl SourceHeader {
             kind: SourceKind::Ept,
             version: None,
             point_format: probe.header().point_format(),
+            gps_encoding: gps_encoding(probe),
             records: records.then(|| headers_of(probe)).transpose()?,
             bounds: dataset.info().bounds(),
             point_count: dataset.info().point_count().filter(|&n| n > 0),
@@ -183,6 +188,13 @@ impl SourceHeader {
             reason: format!("its header declares an {e}"),
         })
     }
+}
+
+/// The encoding of the GPS times of a file, none when its points have none.
+fn gps_encoding(file: &LasFile) -> Option<GpsTimeType> {
+    let header = file.header();
+    let given = header.point_format().has_gps_time();
+    given.then(|| header.gps_time_type())
 }
 
 /// The headers of the records of a file, the extended ones last.
