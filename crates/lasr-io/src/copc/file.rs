@@ -204,7 +204,8 @@ impl CopcFile {
     ///
     /// # Errors
     ///
-    /// The root page cannot be read; the run was cancelled; and those of
+    /// The root page cannot be read; the run has ended ([`Error::ended_run`]),
+    /// after which nothing is kept; and those of
     /// [`nodes`](Self::nodes) but for the other pages.
     pub fn nodes_but_missing(
         &self,
@@ -371,11 +372,7 @@ impl CopcFile {
                     Ok(bytes) => {
                         read.insert(key, bytes);
                     }
-                    Err(error)
-                        if allow_missing
-                            && key != VoxelKey::ROOT
-                            && !matches!(error, Error::Cancelled { .. }) =>
-                    {
+                    Err(error) if allow_missing && key != VoxelKey::ROOT && !error.ended_run() => {
                         let bytes = range;
                         missing.insert(key, Arc::new(MissingPage { key, bytes, error }));
                     }
