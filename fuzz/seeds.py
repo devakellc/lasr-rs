@@ -51,6 +51,16 @@ does not find from those in a run of minutes, or at all.
   which the decoder makes its models; `budget_laz_units.laz` has the most
   chunks for its size.
 
+  `ept/` holds those of the EPT reader. In `pages.json` the pages of a dataset
+  follow one another, `;` between them, as the target reads them; no page of
+  the fixtures points to more than one. `nodes.json` is long enough for a tree
+  of its values to fail the budget. `budget_nodes.json`, `budget_pages.json`
+  and `budget_only_pages.json` list the most nodes, pages or both for their
+  size;
+  `budget_text.json` and `budget_info_wkt.json` hold the WKT that costs the
+  most to decode and to parse. In `info_schema_64k.json` most of the text is
+  values that the reader passes over: a tree of them fails its budget.
+
   `copc_*.laz` and `budget_copc_*.laz` are for the target of the COPC
   reader. `copc_pages_31_deep.laz` has a page at every depth a key can have,
   each reached from the one above it, as deep as a hierarchy can be.
@@ -86,6 +96,7 @@ of two synthetic fixtures, byte by byte, and the chunk tables with the
 arithmetic coder of LASzip (`Encoder`).
 """
 
+import json
 import random
 import struct
 import sys
@@ -506,6 +517,49 @@ def laz_seeds() -> dict:
     }
 
 
+def ept_seeds() -> dict:
+    # Keys of one digit a number, the shortest there are, then longer ones.
+    keys = sorted(("%d-%d-%d-%d" % (d, x, y, z) for d in range(10)
+                   for x in range(min(12, 2 ** d))
+                   for y in range(min(12, 2 ** d))
+                   for z in range(min(12, 2 ** d))), key=len)
+    page = {
+        # Pages below pages, two that lead to one, and a node in two of them.
+        "pages": [{"0-0-0-0": 5, "1-0-0-0": -1, "1-1-1-1": -1, "2-1-1-1": 9},
+                  {"1-0-0-0": 7, "2-0-0-0": -1, "2-1-1-1": 8},
+                  {"1-1-1-1": 0, "2-3-3-3": 3},
+                  {"2-0-0-0": 1e3, "31-0-0-536870911": 1}],
+        # Long enough for a tree of it to fail the budget.
+        "nodes": [dict.fromkeys(keys[:1500], 1)],
+        # One more than a size at which the set of nodes grows.
+        "budget_nodes": [dict.fromkeys(keys[:7169], 1)],
+        "budget_pages": [{k: 1 if i % 2 else -1
+                          for i, k in enumerate(keys[1:7171], 1)}],
+        "budget_only_pages": [dict.fromkeys(keys[1:7170], -1)],
+    }
+    made = {f"ept/{name}.json": b";".join(
+        json.dumps(p, separators=(",", ":")).encode() for p in pages)
+        for name, pages in page.items()}
+    least = {"dataType": "laszip", "bounds": [0, 0, 0, 1, 1, 1]}
+
+    def info(more: dict) -> bytes:
+        return json.dumps(least | more, separators=(",", ":")).encode()
+    return made | {
+        "ept/info_codes.json": info({
+            "boundsConforming": [0.1, 0.2, 0.3, 0.5, 0.5, 0.5], "points": 1e3,
+            "srs": {"authority": "EPSG", "horizontal": 26917,
+                    "vertical": "5703", "wkt": ""}}),
+        # A text whose every character is escaped, just past a size at which
+        # the text it is decoded into grows.
+        "ept/budget_text.json": info({
+            "srs": {"wkt": "\"" * ((32 << 10) + 1)}}),
+        "ept/budget_info_wkt.json": info({
+            "srs": {"wkt": "A[" + "1," * 16384 + "1]"}}),
+        # Values that are not read: a tree of them would hold 32 bytes for 2.
+        "ept/info_schema_64k.json": info({"schema": [1] * (32 << 10)}),
+    }
+
+
 def seeds() -> dict:
     las12, las14 = "las1.2_pdrf0.las", "las1.4_pdrf6.las"
     amplitude = descriptor(b"Amplitude", 3)
@@ -558,6 +612,7 @@ def seeds() -> dict:
         "budget_wkt.las": las(
             las12, [vlr(PROJECTION, 2112, values_wkt(16385))], 1),
         **laz_seeds(),
+        **ept_seeds(),
         **copc_seeds(),
     }
 
@@ -717,15 +772,133 @@ def filter_seeds() -> dict:
              for i, t in enumerate(conditions)}
     made |= {f"filter_flag_{i:02}.txt": [t] for i, t in enumerate(flags)}
     made |= {f"filter_refused_{i:02}.txt": [t] for i, t in enumerate(refused)}
+    made |= {f"metric_name_{i:02}.txt": [t] for i, t in enumerate(metrics)}
     made |= {f"metric_refused_{i:02}.txt": [t] for i, t in enumerate(names)}
     return {n: "\n".join(t).encode() for n, t in made.items()}
+
+
+# Every stage and every key that the reader of pipelines knows, a query of each
+# kind, and one key that it does not know.
+PIPELINE = b"""\
+{"_comment": "made for the fuzz targets",
+"processing": {"ncores": [2, 3], "strategy": "nested", "progress": false,
+ "verbose": true, "buffer": 5.0, "chunk": 0, "independent_files": false,
+ "progress_file": "p", "log_file": "l", "profile_file": "t"},
+"pipeline": [
+{"algoname": "build_catalog", "files": ["a.las", "s3://bucket/b.laz"],
+ "buffer": 5.0, "chunk": 0.0, "noprocess": [false, true], "type": "files",
+ "independent_files": false, "filter": [], "output": "", "uid": "c"},
+{"algoname": "stop_if", "condition": "outside_bbox", "xmin": 0, "ymin": 1,
+ "xmax": 2, "ymax": 3, "uid": "stage-3"},
+{"algoname": "stop_if", "condition": "chunk_id_below", "index": 2},
+{"algoname": "reader", "xcenter": [1.5, 2], "ycenter": [3, 4],
+ "radius": [5, 6], "xmin": 7, "ymin": 8, "xmax": 9, "ymax": 1e1,
+ "filter": ["-keep_first", "Z > 1", ""], "output": "", "uid": "r"},
+{"algoname": "info", "unknown": [{"a": null}]},
+{"algoname": "summarise", "zwbin": 1.5, "iwbin": 25, "metrics": ["z_max",
+ "count"], "filter": "Classification == 2"},
+{"algoname": "filter", "filter": ["Z %between% 1 2"]},
+{"algoname": "edit_attribute", "attribute": "Classification", "value": 2.5},
+{"algoname": "add_attribute", "data_type": "double", "name": "A\\u00e9",
+ "description": "d", "scale": 0.01, "offset": -5},
+{"algoname": "remove_attribute", "name": "A"},
+{"algoname": "remove_attributes", "names": ["B", "C"]},
+{"algoname": "keep_attributes", "keep": ["Intensity"]},
+{"algoname": "add_rgb"}, {"algoname": "remove_rgb"},
+{"algoname": "set_crs", "epsg": 26917, "wkt": "PROJCS[\\"x\\"]"},
+{"algoname": "nothing", "read": true, "stream": true, "loop": false},
+{"algoname": "rasterize", "res": 1, "window": 3.0, "method": ["max", "z_mean"],
+ "default_value": -1, "output": "*.tif"},
+{"algoname": "write_las", "output": "{XMIN}.laz", "keep_buffer": true,
+ "version": 4, "pdrf": 7.0}]}
+"""
+
+
+def pipeline_seeds() -> dict:
+    head = b'{"processing":{"files":["a"]},"pipeline":[{"algoname":"reader"'
+    end = b"}]}"
+    room = WINDOW - len(head) - len(end) - 40
+    plain = [bytes([c]) for c in range(0x21, 0x7f) if c not in b'"\\|']
+    tight = plain + [a + b for a in plain for b in plain]
+    return {
+        "every_key.pipeline": PIPELINE,
+        # The types of attributes, and a name that is made and taken twice.
+        "types.pipeline": head + b"}" + b"".join(
+            b',{"algoname":"add_attribute","data_type":"%s","name":"%s",'
+            b'"description":"","uid":"stage-1%s"}' % (kind, kind, b"_" * i)
+            for i, kind in enumerate((b"uchar", b"char", b"ushort", b"short",
+                                      b"uint", b"int", b"uint64", b"int64",
+                                      b"float", b"double"))) + b"]}",
+        "threads.pipeline": head.replace(
+            b"{", b'{"processing":{"ncores":[0,2],"strategy":"nested"},',
+            1).replace(b'"processing":{"files":["a"]},', b"", 1).replace(
+                b'"nested"', b'"nested","files":["a"]') + end,
+        # Values that lasR wraps, or skips.
+        "refused_version.pipeline": (
+            head + b'},{"algoname":"write_las","output":"a","version":260}'
+            + b"]}"),
+        # A filter on a stage that would ignore it.
+        "refused_filter.pipeline": (
+            head + b'},{"algoname":"add_rgb","filter":"Z > 1"}' + b"]}"),
+        "refused_null.pipeline": head + b',"filter":["Z > 1",null]' + end,
+        # The shortest stage, one more than a power of two.
+        "budget_stages.pipeline": (head + b"}" + b',{"algoname":"info"}' * 2048
+                                   + b"]}"),
+        # A list of the shortest conditions, one more than a power of two, at
+        # which a list that grows would go over the budget.
+        "budget_texts.pipeline": (head + b',"filter":["e>1"'
+                                  + b',"e>1"' * 8192 + b"]" + end),
+        # The same of metrics, whose attributes are all different: names of one
+        # or two characters, any that JSON writes as they are but the bar.
+        "budget_metric_list.pipeline": (
+            head + b'},{"algoname":"summarise","metrics":["sd"'
+            + b"".join(b',"%s_sd"' % n for n in tight[:8192]) + b"]" + end),
+        # One flag with a long list of numbers.
+        "budget_flag_list.pipeline": (
+            head + b',"filter":"-keep_point_source' + b" 1" * (room // 2 - 20)
+            + b'"' + end),
+        # Names whose characters are all shown as escapes, in an error and in a
+        # warning.
+        "refused_escapes.pipeline": (
+            head + b'},{"algoname":"add_attribute","name":"a","description":"",'
+            + b'"data_type":"%s"}]}' % ("\u202e" * 61).encode()),
+        "escapes.pipeline": (
+            head + b',"%s":0' % ("\u202e" * 61).encode() + end),
+        # Metrics of attributes that are all different, each with its group.
+        "budget_metrics.pipeline": (
+            head + b'},{"algoname":"summarise","metrics":["sd"'
+            + b"".join(b',"%s_sd"' % name(i).encode() for i in range(513))
+            + b"]" + end),
+        # Texts of one letter, for which there must be no room.
+        "refused_texts.pipeline": (head + b',"filter":["a>1"'
+                                   + b',"a"' * (room // 4) + b"]" + end),
+        "refused_flag.pipeline": (
+            head + b'},{"algoname":"summarise","filter":"-keep_first"}]}'),
+        "budget_files.pipeline": head.replace(
+            b'["a"]', b'["a"' + b',"a"' * 8192 + b"]") + end,
+        # The shortest numbers of queries.
+        "budget_queries.pipeline": head + b"".join(
+            b',"%s":[%s]' % (key, b",".join([value] * 8193))
+            for key, value in ((b"xcenter", b"0"), (b"ycenter", b"0"),
+                               (b"radius", b"1"))) + end,
+        # Elements of 2 bytes, wrong ones, where the reader wants a file and a
+        # stage, which take 104 each.
+        "refused_files.pipeline": head.replace(
+            b'["a"]', b'["a"' + b",0" * 16384 + b"]") + end,
+        "refused_stages.pipeline": head + b"}" + b",{}" * 16384 + b"]}",
+        # Keys that the stage does not have, each a node of its map.
+        "budget_keys.pipeline": head + fill(
+            room, lambda i: b',"%x":0' % i) + end,
+    }
 
 
 def main() -> int:
     if sys.argv[1:] not in ([], ["--check"]):
         sys.exit(__doc__)
-    made = seeds() | indexes() | s3_seeds() | filter_seeds()
+    made = (seeds() | indexes() | s3_seeds() | filter_seeds()
+            | pipeline_seeds())
     if not sys.argv[1:]:
+        (SEEDS / "ept").mkdir(parents=True, exist_ok=True)
         (SEEDS / "crs").mkdir(parents=True, exist_ok=True)
         for name, data in made.items():
             (SEEDS / name).write_bytes(data)

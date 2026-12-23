@@ -1,0 +1,54 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 20.0,
+      "files": [
+        "@TESTDATA@/synthetic/edges/l_shape/se.las",
+        "@TESTDATA@/synthetic/edges/l_shape/ne.las",
+        "@TESTDATA@/synthetic/edges/l_shape/nw.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "af5de13f266c"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "6ea98b057019"
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        ""
+      ],
+      "iwbin": 50.0,
+      "metrics": [
+        "count"
+      ],
+      "output": "",
+      "uid": "9c850e42657b",
+      "zwbin": 2.0
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 20.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

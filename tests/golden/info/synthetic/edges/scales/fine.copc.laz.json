@@ -1,0 +1,74 @@
+{
+  "catalog": {
+    "bounds": [
+      1000.5,
+      2002.0,
+      1.0,
+      1029.5,
+      2008.5,
+      1.0
+    ],
+    "crs": {
+      "horizontal_epsg": null,
+      "linear_unit": null,
+      "vertical_epsg": null,
+      "wkt": ""
+    },
+    "point_count": 39,
+    "sources": 1
+  },
+  "sources": [
+    {
+      "bounds": [
+        1000.5,
+        2002.0,
+        1.0,
+        1029.5,
+        2008.5,
+        1.0
+      ],
+      "crs": {
+        "horizontal_epsg": null,
+        "linear_unit": null,
+        "vertical_epsg": null,
+        "wkt": ""
+      },
+      "index": "copc",
+      "kind": "copc",
+      "location": "synthetic/edges/scales/fine.copc.laz",
+      "offset": [
+        1000.0,
+        2000.0,
+        0.0
+      ],
+      "point_count": 39,
+      "point_format": 6,
+      "records": [
+        {
+          "description": "COPC info VLR",
+          "length": 160,
+          "record_id": 1,
+          "user_id": "copc"
+        },
+        {
+          "description": "lazperf variant",
+          "length": 40,
+          "record_id": 22204,
+          "user_id": "laszip encoded"
+        },
+        {
+          "description": "EPT Hierarchy",
+          "length": 32,
+          "record_id": 1000,
+          "user_id": "copc"
+        }
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "version": "1.4"
+    }
+  ]
+}

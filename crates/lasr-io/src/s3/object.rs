@@ -213,11 +213,19 @@ impl S3Object {
             return Next::Answer(Answer {
                 bytes: Vec::new(),
                 length: said.size,
+                redirected: false,
             });
         }
         let mut answered = format!("S3 answered {}", refused.status_text());
+        let empty = refused.body.trim_ascii().is_empty();
         if let Some(code) = said.code {
             answered.push_str(&format!(" ({code})"));
+        } else if let Some(code) = &said.unknown
+            && let Some(code) = code.shown(signed_by.map(|by| &**by))
+        {
+            answered.push_str(&format!(" ({code}, a code that lasr-rs does not know)"));
+        } else if !empty {
+            answered.push_str(" (for a reason that lasr-rs does not know)");
         }
         let fail = |failure, why: &str| Next::Fail(failure, format!("{answered}{why}"));
         // Where the user finds them, never what is there (IO-19).
@@ -313,15 +321,20 @@ impl S3Object {
                 ": a redirect, which names no region and is not followed",
             ),
             _ => {
-                // Without a code the status says it: absent, refused, trouble
-                // that passed too late, or else that the requests of the run
-                // are not taken.
+                // Without a known code the status says it: absent, refused,
+                // trouble that passed too late, or else that the requests of
+                // the run are not taken. A 403 with a body gives a reason
+                // that is not known, which may be the credentials.
                 let failure = match (said.about(), refused.failure()) {
                     (Some(About::Access), _) | (None, Failure::Final) => Failure::Access,
+                    (None, Failure::Refused) if refused.status == 403 && !empty => Failure::Access,
+                    // The status and the code disagree: it is asked again, as
+                    // for the status alone, and nothing is taken for missing.
+                    (_, failure) if failure.is_transient() => failure,
                     (Some(About::Object), Failure::NotFound) => Failure::NotFound,
                     (Some(About::Object), _) => Failure::Refused,
-                    (Some(About::Server), failure) if !failure.is_transient() => Failure::Final,
-                    (Some(About::Server) | None, failure) => failure,
+                    (Some(About::Server), _) => Failure::Final,
+                    (None, failure) => failure,
                 };
                 let unsigned = signed_by.is_none() && matches!(refused.status, 401 | 403);
                 fail(
@@ -416,6 +429,7 @@ mod tests {
         Reply::Answer(Answer {
             bytes: b"x".to_vec(),
             length: Some(1),
+            redirected: false,
         })
     }
 
@@ -836,55 +850,181 @@ mod tests {
         assert!(read.unwrap_err().contains("the request was not signed"));
     }
 
-    /// Whether a refusal is of the run is what the table of codes says, also
-    /// for the codes that have words of their own; without a known code the
-    /// status says it (IO-17, D145, D149).
+    /// What each code is about, written out here as the table of the
+    /// specification does: whether it ends the run, and of which kind the
+    /// failure is, which says whether it is asked for again. Without a known
+    /// code the status says it, and whether a 403 has a body (IO-17, D145,
+    /// D149).
     #[test]
     fn what_a_refusal_is_about_is_marked() {
-        let ends = |env: &[(&str, &str)], reply| {
+        let of_the_object = [
+            "AccessDenied",
+            "InvalidObjectState",
+            "InvalidRange",
+            "InvalidURI",
+            "KeyTooLongError",
+            "NoSuchKey",
+            "NoSuchVersion",
+        ];
+        let of_the_server = [
+            "InternalError",
+            "OperationAborted",
+            "RequestTimeout",
+            "ServiceUnavailable",
+            "SlowDown",
+        ];
+        let of_the_access = [
+            "AccountProblem",
+            "AllAccessDisabled",
+            "AuthorizationHeaderMalformed",
+            "ExpiredToken",
+            "InvalidAccessKeyId",
+            "InvalidArgument",
+            "InvalidBucketName",
+            "InvalidPayer",
+            "InvalidRequest",
+            "InvalidSecurity",
+            "InvalidToken",
+            "InvalidTokenId",
+            "MethodNotAllowed",
+            "MissingSecurityHeader",
+            "NoSuchBucket",
+            "NotImplemented",
+            "NotSignedUp",
+            "PermanentRedirect",
+            "RequestTimeTooSkewed",
+            "SignatureDoesNotMatch",
+            "TemporaryRedirect",
+            "TokenRefreshRequired",
+            "UserSuspended",
+        ];
+        // The table itself, whose entry decides nothing for a code that has
+        // words of its own.
+        let table = |about: About| {
+            let listed = CODES.iter().filter(move |(_, listed)| *listed == about);
+            listed.map(|(code, _)| *code).collect::<Vec<_>>()
+        };
+        assert_eq!(table(About::Object), of_the_object);
+        assert_eq!(table(About::Server), of_the_server);
+        assert_eq!(table(About::Access), of_the_access);
+
+        // The kind, once it is checked that it says what the error says.
+        let failure = |env: &[(&str, &str)], reply| {
             let store = store(env, &Arc::default());
             let object = store.object("bucket", "key").unwrap();
             let mut replies = vec![reply];
             let read = object.attempt(&Asked::Range(0..1), |_| Ok(replies.pop().unwrap()));
             let error = read.unwrap_err();
-            (error.concerns_run(), error.failure().unwrap())
+            let failure = error.failure().unwrap();
+            let unit = matches!(failure, Failure::NotFound | Failure::Refused);
+            assert_eq!(error.concerns_run(), !unit, "{error}");
+            failure
         };
         let unsigned = [("AWS_NO_SIGN_REQUEST", "YES")];
-        for (name, about) in CODES {
-            for status in [400, 403, 404, 500] {
-                for env in [&KEYS[..], &unsigned] {
-                    let (run, failure) = ends(env, code(status, name));
-                    assert_eq!(run, about != About::Object, "{status} {name}");
-                    let access = failure == Failure::Access;
-                    assert_eq!(access, about == About::Access, "{status} {name}");
+        for env in [&KEYS[..], &unsigned] {
+            for status in [400, 403, 404, 500, 503] {
+                // What the status alone says, when it says to ask again.
+                let again = match status {
+                    500 => Some(Failure::TransientStatus),
+                    503 => Some(Failure::Throttled),
+                    _ => None,
+                };
+                for name in of_the_object {
+                    let absent = if status == 404 {
+                        Failure::NotFound
+                    } else {
+                        Failure::Refused
+                    };
+                    let expected = again.unwrap_or(absent);
+                    let given = failure(env, code(status, name));
+                    assert_eq!(given, expected, "{status} {name}");
+                }
+                for name in of_the_server {
+                    let expected = match name {
+                        "RequestTimeout" => Failure::TransientStatus,
+                        _ => again.unwrap_or(Failure::Final),
+                    };
+                    let given = failure(env, code(status, name));
+                    assert_eq!(given, expected, "{status} {name}");
+                }
+                for name in of_the_access {
+                    let given = failure(env, code(status, name));
+                    assert_eq!(given, Failure::Access, "{status} {name}");
                 }
             }
         }
-        for (status, failure) in [
-            (301, Failure::Access),
-            (400, Failure::Access),
-            (401, Failure::Access),
-            (403, Failure::Refused),
-            (404, Failure::NotFound),
-            (405, Failure::Access),
-            (407, Failure::Access),
-            (408, Failure::TransientStatus),
-            (409, Failure::Access),
-            (410, Failure::NotFound),
-            (416, Failure::Refused),
-            (429, Failure::Throttled),
-            (500, Failure::TransientStatus),
-            (501, Failure::Access),
-            (502, Failure::TransientStatus),
-            (503, Failure::Throttled),
-            (504, Failure::TransientStatus),
-            (505, Failure::Access),
+        for (status, empty, unknown) in [
+            (301, Failure::Access, Failure::Access),
+            (400, Failure::Access, Failure::Access),
+            (401, Failure::Access, Failure::Access),
+            (403, Failure::Refused, Failure::Access),
+            (404, Failure::NotFound, Failure::NotFound),
+            (405, Failure::Access, Failure::Access),
+            (407, Failure::Access, Failure::Access),
+            (408, Failure::TransientStatus, Failure::TransientStatus),
+            (409, Failure::Access, Failure::Access),
+            (410, Failure::NotFound, Failure::NotFound),
+            (416, Failure::Refused, Failure::Refused),
+            (429, Failure::Throttled, Failure::Throttled),
+            (500, Failure::TransientStatus, Failure::TransientStatus),
+            (501, Failure::Access, Failure::Access),
+            (502, Failure::TransientStatus, Failure::TransientStatus),
+            (503, Failure::Throttled, Failure::Throttled),
+            (504, Failure::TransientStatus, Failure::TransientStatus),
+            (505, Failure::Access, Failure::Access),
         ] {
-            let run = !matches!(failure, Failure::NotFound | Failure::Refused);
-            for reply in [refuse(status, None, ""), code(status, "Unknown")] {
-                assert_eq!(ends(&KEYS, reply), (run, failure), "{status}");
+            for body in ["", " \r\n"] {
+                let given = failure(&KEYS, refuse(status, None, body));
+                assert_eq!(given, empty, "{status}");
+            }
+            for body in [
+                "<Error><Code>SecurityTokenExpired</Code></Error>",
+                r#"{"code":"InvalidAccessKeyId"}"#,
+                "<html><body>Forbidden</body></html>",
+            ] {
+                let given = failure(&KEYS, refuse(status, None, body));
+                assert_eq!(given, unknown, "{status}");
             }
         }
+    }
+
+    /// A code that is not known is shown, unless it is a piece of what signed
+    /// the request, or what the server sent has not the form of a code.
+    #[test]
+    fn an_unknown_code_is_shown_but_no_secret() {
+        let env = [
+            ("AWS_ACCESS_KEY_ID", "Identifier"),
+            ("AWS_SECRET_ACCESS_KEY", "Secret/Key"),
+            ("AWS_SESSION_TOKEN", "Some.Token.Text"),
+        ];
+        let said = |env: &[(&str, &str)], reply| {
+            attempt(&store(env, &Arc::default()), vec![reply])
+                .1
+                .unwrap_err()
+        };
+        let shown = said(&env, code(403, "SecurityTokenExpired"));
+        assert!(
+            shown.contains("(SecurityTokenExpired, a code that lasr-rs does not know)"),
+            "{shown}"
+        );
+        for secret in [
+            "Identifier",
+            "MyIdentifierIsKnown",
+            "Secret",
+            "Token.Text",
+            "Some.Token.Text",
+            "QZXJQZXJ",
+            "Line\nbreak",
+        ] {
+            let shown = said(&env, code(403, secret));
+            assert!(
+                shown.contains("(for a reason that lasr-rs does not know)")
+                    && !shown.contains(secret),
+                "{shown}"
+            );
+        }
+        let empty = said(&env, refuse(403, None, ""));
+        assert!(!empty.contains("does not know"), "{empty}");
     }
 
     /// S3 gives the size of an object in the body of a 416: a range that

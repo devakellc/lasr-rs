@@ -4,8 +4,9 @@
 //! The body holds much that must not be shown: with `SignatureDoesNotMatch`
 //! S3 sends back the canonical request, in which the session token is, and
 //! with `InvalidAccessKeyId` the key ID. Nothing of its text is therefore
-//! kept but what is known beforehand: a code of the list below, a region, a
-//! size.
+//! kept but what is known beforehand, a code of the list below, a region, a
+//! size, and a code that is not known, when it has the form of one and is no
+//! piece of what signed the request ([`UnknownCode`]).
 
 use super::region::Region;
 
@@ -31,7 +32,7 @@ pub(super) enum About {
 /// The codes that a message may name, and what each is about: those of
 /// "Error", Amazon S3 API Reference, that a GET of an object can meet;
 /// `UserSuspended`, which other stores send; and `InvalidTokenId`, which MinIO
-/// and its fork send for `InvalidToken`. Any other is not kept.
+/// and its fork send for `InvalidToken`. Any other is an [`UnknownCode`].
 ///
 /// `AccessDenied` is what S3 says of a key that is not there to a caller who
 /// may not list the bucket. `InvalidRequest` and `InvalidArgument` say several
@@ -85,6 +86,47 @@ pub struct Refusal {
     pub region: Option<Region>,
     /// The size of the object, which S3 gives with `InvalidRange`.
     pub size: Option<u64>,
+    /// The code, when it is not one that is known.
+    pub(super) unknown: Option<UnknownCode>,
+}
+
+/// A code of another store, or a new one of S3, that has the form of one:
+/// letters, with dots between words, the first of them large and one at least
+/// small, 64 at most, such as `SecurityTokenExpired` or
+/// `KMS.DisabledException`. Key IDs, secret keys and session tokens do not
+/// have it, but for rare ones: it is shown only when compared with those of
+/// the request.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct UnknownCode(String);
+
+impl UnknownCode {
+    fn parse(text: &str) -> Option<Self> {
+        let form = text.len() <= 64
+            && text.starts_with(|c: char| c.is_ascii_uppercase())
+            && text.bytes().any(|b| b.is_ascii_lowercase())
+            && text.bytes().all(|b| b.is_ascii_alphabetic() || b == b'.');
+        form.then(|| Self(text.to_string()))
+    }
+
+    /// The code for a message, unless it is a piece of what signed the
+    /// request, or holds one.
+    #[cfg(feature = "remote")]
+    pub(super) fn shown(&self, signed_by: Option<&super::Credentials>) -> Option<&str> {
+        let secrets = signed_by.into_iter().flat_map(|by| {
+            let keys = [by.access_key_id(), by.secret_access_key()];
+            keys.into_iter().chain(by.session_token())
+        });
+        let mut secrets = secrets.filter(|secret| !secret.is_empty());
+        let found = secrets.any(|secret| secret.contains(&self.0) || self.0.contains(secret));
+        (!found).then_some(&self.0)
+    }
+}
+
+/// Without the text, which was not compared with the secrets of the request.
+impl std::fmt::Debug for UnknownCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("UnknownCode(..)")
+    }
 }
 
 /// Reads the body of a refusal: the elements `Code`, `Region` and
@@ -92,7 +134,8 @@ pub struct Refusal {
 /// each. Anything else is passed over; what is no such XML says nothing.
 ///
 /// It uses the bytes and nothing else, reads at most [`MAX_REFUSAL`] of them,
-/// goes through them once, and allocates nothing but the name of a region.
+/// goes through them once, and allocates nothing but the name of a region and an
+/// unknown code.
 pub fn parse_refusal(bytes: &[u8]) -> Refusal {
     let bytes = &bytes[..bytes.len().min(MAX_REFUSAL)];
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
@@ -132,8 +175,9 @@ pub fn parse_refusal(bytes: &[u8]) -> Refusal {
 }
 
 impl Refusal {
-    /// What the refusal is about, `None` without a code that is known: an
-    /// answer without a body, of a proxy or of another store.
+    /// What the refusal is about by its code, `None` without a code that is
+    /// known: an answer without a body, of a proxy or of another store, of
+    /// which the status and the body say it.
     #[cfg(feature = "remote")]
     pub(super) fn about(&self) -> Option<About> {
         let known = CODES.iter().find(|(code, _)| self.code == Some(*code));
@@ -147,11 +191,14 @@ impl Refusal {
         };
         let text = text.trim();
         match name {
-            b"Code" if self.code.is_none() => {
+            b"Code" if self.code.is_none() && self.unknown.is_none() => {
                 self.code = CODES
                     .iter()
                     .map(|(code, _)| *code)
                     .find(|code| *code == text);
+                if self.code.is_none() {
+                    self.unknown = UnknownCode::parse(text);
+                }
             }
             b"Region" if self.region.is_none() => self.region = Region::parse(text),
             b"ActualObjectSize" if self.size.is_none() => {
@@ -260,6 +307,40 @@ mod tests {
             ),
             (Some("InvalidRange"), None, Some(100))
         );
+    }
+
+    /// An unknown code is kept when it has the form of one, and `Debug` does not
+    /// show it.
+    #[test]
+    fn an_unknown_code_has_the_form_of_one() {
+        let kept = |code: &str| {
+            let body = format!("<Error><Code>{code}</Code></Error>");
+            let refusal = parse_refusal(body.as_bytes());
+            assert!(refusal.code.is_none(), "{code}");
+            assert!(code.is_empty() || !format!("{refusal:?}").contains(code));
+            refusal.unknown.map(|code| code.0)
+        };
+        let longest = format!("A{}", "b".repeat(63));
+        for code in ["SecurityTokenExpired", "KMS.DisabledException", &longest] {
+            assert_eq!(kept(code).as_deref(), Some(code));
+        }
+        let too_long = format!("{longest}b");
+        for code in [
+            "",
+            "AKIAIOSFODNN",
+            "Bearer x",
+            "Http://host",
+            "A1b",
+            "a.b",
+            "Line\nbreak",
+            "\u{202e}Code",
+            &too_long,
+        ] {
+            assert_eq!(kept(code), None, "{code}");
+        }
+        // The first code counts, known or not.
+        let two = b"<Error><Code>Unknown</Code><Code>SlowDown</Code></Error>";
+        assert!(parse_refusal(two).code.is_none());
     }
 
     #[test]

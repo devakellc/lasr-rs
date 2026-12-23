@@ -8,7 +8,8 @@
 //! `crates/lasr-io/tests/s3/hostile.rs`; for virtual point clouds,
 //! `crates/lasr-io/tests/catalog/hostile.rs`; for the CRS,
 //! `crates/lasr-core/tests/crs_hostile.rs`; for filters and metrics,
-//! `crates/lasr-algo/tests/hostile.rs`).
+//! `crates/lasr-algo/tests/hostile.rs`; for the JSON of
+//! pipelines, `crates/lasr-engine/tests/pipeline/hostile.rs`).
 //!
 //! A module of bodies uses only the public interface of the crates it
 //! fuzzes and, of this package, the module `budget`, which those tests
@@ -29,10 +30,12 @@
 pub mod budget;
 pub mod copc;
 pub mod crs;
+pub mod ept;
 pub mod filter;
 pub mod las;
 pub mod lax;
 pub mod laz;
 pub mod meter;
+pub mod pipeline;
 pub mod s3;
 pub mod vpc;

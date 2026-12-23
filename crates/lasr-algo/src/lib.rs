@@ -21,7 +21,7 @@ pub mod metric;
 mod number;
 pub mod operand;
 
-pub use error::Error;
+pub use error::{Error, acts, quote};
 pub use filter::{Condition, Head, ReaderFilter, StageFilter};
 pub use mask::Mask;
 pub use metric::{Function, Metric, MetricSet, Sample};

@@ -68,6 +68,11 @@ fn a_refusal_of_the_run_leaves_no_page_out() {
         (code(403, "AllAccessDisabled"), "(AllAccessDisabled)"),
         (code(404, "NoSuchBucket"), "no bucket of this name"),
         (code(301, "PermanentRedirect"), "a redirect"),
+        (
+            code(403, "SecurityTokenExpired"),
+            "(SecurityTokenExpired, a code that",
+        ),
+        (code(403, "QZXJ"), "(for a reason that"),
         (code(401, "QZXJ"), "401 Unauthorized"),
         (code(400, "QZXJ"), "400 Bad Request"),
     ] {
@@ -96,12 +101,13 @@ fn a_refusal_of_the_run_leaves_no_page_out() {
     }
 }
 
-/// What is of the object is a missing page: 403 is what S3 says of a missing key when the caller may not list.
+/// What is of the object is a missing page: 403 is what S3 says of a missing
+/// key when the caller may not list.
 #[test]
 fn a_refusal_of_the_object_leaves_its_pages_out() {
     for fault in [
         code(403, "AccessDenied"),
-        code(403, "QZXJ"),
+        Fault::Status(403),
         code(403, "InvalidObjectState"),
         code(404, "NoSuchKey"),
         code(404, "QZXJ"),
@@ -119,19 +125,62 @@ fn a_refusal_of_the_object_leaves_its_pages_out() {
 /// pages, and ends the query too (D149).
 #[test]
 fn a_server_in_trouble_leaves_no_page_out() {
-    for (fault, attempts) in [
-        (code(503, "SlowDown"), 6),
-        (code(500, "InternalError"), 6),
-        (code(400, "RequestTimeout"), 6),
-        (code(409, "OperationAborted"), 1),
+    for fault in [
+        code(503, "SlowDown"),
+        code(500, "InternalError"),
+        code(400, "RequestTimeout"),
+        // The status says that the code may not be the last word.
+        code(503, "NoSuchKey"),
     ] {
         let server = serve();
         let file = open(&sources(&Fakes::new(), &server, &KEYS));
-        refuse_after_the_root_page(&server, &fault, attempts);
+        refuse_after_the_root_page(&server, &fault, 6);
         let error = query(&file).unwrap_err();
         assert!(error.concerns_run(), "{error}");
-        assert_ne!(error.failure(), Some(Failure::Access), "{error}");
+        assert!(error.is_transient(), "{error}");
+        assert!(error.to_string().contains("(6 attempts)"), "{error}");
         assert_eq!(query(&file).unwrap(), (NODES, 0), "after {error}");
+    }
+}
+
+/// A refusal whose body is lost on the way says nothing yet: it is asked for
+/// again, and nothing is missing. What the second answer says then holds, also
+/// that the credentials have expired, which are renewed.
+#[test]
+fn a_refusal_that_is_cut_is_asked_for_again() {
+    for (status, name) in [
+        (403, "InvalidAccessKeyId"),
+        (403, "RequestTimeTooSkewed"),
+        (404, "NoSuchBucket"),
+        (400, "ExpiredToken"),
+    ] {
+        let body = format!("<Error><Code>{name}</Code><Message>m</Message></Error>");
+        for sent in [0, 20, body.len() - 1] {
+            let server = serve();
+            let fakes = Fakes::new();
+            let given = AtomicUsize::new(0);
+            fakes.answer(move |_| {
+                let id = format!("ID{}", given.fetch_add(1, Ordering::SeqCst));
+                ok(json(&id, Some(3600)))
+            });
+            let file = open(&sources(&fakes, &server, &[CONTAINER]));
+            let cut = Fault::RefuseCut(status, body.clone(), sent);
+            refuse_after_the_root_page(&server, &cut, 1);
+            assert_eq!(query(&file).unwrap(), (NODES, 0), "{name} cut at {sent}");
+
+            let file = open(&sources(&fakes, &server, &[CONTAINER]));
+            let asked = fakes.asked().len();
+            server.faults(PATH, [Fault::Pass, cut, code(status, name)]);
+            let read = query(&file);
+            if name == "ExpiredToken" {
+                assert_eq!(read.unwrap(), (NODES, 0));
+                assert_eq!(fakes.asked().len(), asked + 1);
+            } else {
+                let error = read.unwrap_err();
+                assert!(error.to_string().contains(name), "{error}");
+                assert_eq!(error.failure(), Some(Failure::Access));
+            }
+        }
     }
 }
 

@@ -231,6 +231,8 @@ struct Seen {
     sent: AtomicU64,
     received: AtomicU64,
     reads: AtomicU64,
+    /// The bytes received when the headers of the object came.
+    answered: Mutex<Vec<u64>>,
 }
 
 impl Observer for Seen {
@@ -241,6 +243,11 @@ impl Observer for Seen {
     fn received(&self, bytes: u64) {
         self.received.fetch_add(bytes, Ordering::SeqCst);
         self.reads.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn answered(&self) {
+        let received = self.received.load(Ordering::SeqCst);
+        self.answered.lock().unwrap().push(received);
     }
 }
 
@@ -266,6 +273,9 @@ fn the_observer_sees_each_request_and_each_byte() {
     // The body came in more than one read: the bytes were told as they
     // arrived, not once at the end.
     assert!(seen.reads.load(Ordering::SeqCst) > 1);
+    // The headers of the object came once, before its body: not those of the
+    // redirect.
+    assert_eq!(*seen.answered.lock().unwrap(), [0]);
 
     // A failed request is a request sent; an error page is bytes received.
     server.put("/page", b"x".to_vec());
@@ -277,6 +287,7 @@ fn the_observer_sees_each_request_and_each_byte() {
         .unwrap_err();
     assert_eq!(error.failure(), Some(Failure::Throttled));
     assert_eq!(seen.sent.load(Ordering::SeqCst), 1);
+    assert!(seen.answered.lock().unwrap().is_empty());
 }
 
 /// Shutting the client down interrupts a request blocked on a read at once,

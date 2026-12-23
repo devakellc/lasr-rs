@@ -41,6 +41,7 @@ pub use format::PointFormat;
 pub use header::{Las14Fields, LasHeader, PointCounts, ResolvedCount};
 pub use lax::{CandidateRead, Candidates, LaxFault, LaxIndex, MAX_READ, THRESHOLD};
 pub use laz::Unit;
+pub use records::{MAX_EVLR_BYTES, MAX_EVLRS, MAX_VLR_BYTES};
 pub use region::Region;
 pub use writer::{
     LasContent, LasOptions, LasPlan, LasWriter, Piece, RUN_POINTS, Run, TimedSource, Written,
