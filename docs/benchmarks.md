@@ -2895,7 +2895,7 @@ requests are counted until none comes for 8 s, without that of the last file.
   raised at the end of the interval in which the headers had waited for places,
   and it took one of the new ones. When every place is taken and the limit does
   not rise, it waits for the first request in flight to end, 30 s with the
-  default timeouts (OQ-120).
+  default timeouts, which the owner accepted (D169).
 
 ```sh
 cargo test --release -p lasr-io --test catalog_remote -- --ignored \
