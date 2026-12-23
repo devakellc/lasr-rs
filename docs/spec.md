@@ -198,6 +198,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D157 | How many pages the search for the probe tile of an EPT dataset reads | Give up early: opening fails with a clear error once 1,000 pages were read, or 16 pages had to be left out, before a tile was found (IO-38). The owner was told that a normal dataset has a usable tile on the first page, and that without a limit a broken or hostile remote dataset could keep the opening busy for about 5 days (calculated at 50 ms a request, not run). The other options were no limit but that of D147, and to read the pages of one depth together. Answers OQ-110 with option (b) | User, 2026-12-23 |
 | D159 | An EPT hierarchy found to be too large in the middle of a run | The run ends, also with `--keep-going`: the dataset is refused for good, and `Error::concerns_run` is true for that error (IO-39, EN-44). The owner was told that such a dataset cannot be read completely whatever happens next, and that otherwise the parts finished before stay in the output, how many of them can differ from run to run. The other option was to fail that part alone. Answers OQ-111 with option (a) | User, 2026-12-23 |
 | D160 | The list of the missing tiles of an EPT dataset | As that of its pages (D147): the first 1,000 by key are named, and the others counted, with the sum of the points that the hierarchy gives for them (IO-17). The owner was told that a hostile file that names 1 million absent tiles used about 1.2 GB of memory. The other option was to name every tile. Answers OQ-112 with option (a) | User, 2026-12-23 |
+| D161 | Points of a COPC node outside its cube, and the run | They end the run, as those of an EPT tile do (D132), also with `--keep-going`, when a query left nodes out (D86): an error of its own kind, for which `Error::concerns_run` is true, apart from the damage for which a local file is read as plain LAZ (D84). The owner was told that chunks done before may lack points; that as built only the part that finds it fails, so that short parts would stay in the output; and that it is built as a separate small change before `--keep-going` exists: P1-7d. The other option was to leave it as built. Answers OQ-113 with option (a) | User, 2026-12-23 |
 
 ## 2. Terms
 
@@ -1975,7 +1976,9 @@ proxy; and URLs with their query string at the trace level of its logs
   node is known to hold such a point, a query that leaves nodes out is that
   error, though it reads other nodes or none; and once a query left nodes out,
   a node found so is one, whichever query it is read for, since the answer
-  given before may be short.
+  given before may be short. It then ends the run (EN-44, D161), and needs a
+  kind of its own for that, apart from the damage above; as built, it still
+  shares that kind (P1-7d).
 
   What these checks cannot see is a cube in the info record that is not the
   cube of the nodes. It makes a query miss the points of the nodes that it
@@ -2970,7 +2973,10 @@ pub trait StreamingStage: Stage {
   that of an EPT dataset whose hierarchy is too large (IO-39, D159), which
   cannot be read whole whatever comes next. A COPC file that is too large (D87)
   is an error of that file: its hierarchy is read whole before any of its
-  points, so that no chunk was made from it, and each query finds the same.
+  points, so that no chunk was made from it, and each query finds the same. A
+  point of a COPC file outside the cube of its node, when a query left nodes out
+  (IO-34), ends the run as that of an EPT dataset does (D161); until P1-7d is
+  built, `Error::concerns_run` is false for it.
   `Error::concerns_run` is true for all of them.
 - **EN-45.** An interrupt signal cancels the run the same way as an error.
 - **EN-46.** When a chunk has no point left after a stage, the remaining
@@ -4025,6 +4031,7 @@ they stay cheap:
 | OQ-110 | How many pages the search for the probe tile of an EPT dataset may read. It ends after 16 tiles that do not serve (D108), and pages do not count (IO-38). They are read one after the other, so that a remote hierarchy whose pages lead to other pages and to no tile makes opening the dataset take as many requests in a row, up to the 8,388,608 nodes of D147; with `--allow-missing` pages that are not there do so too, about 5 days at 50 ms a request (computed, not run). No real dataset like this is known: the tile of the root or one of its children is nearly always there. Options: (a) as built: no limit but that of D147, and an interrupt ends it; (b) opening fails, with the first cause, once 16 pages had to be left out, or 1,000 were read, before a tile served; (c) the pages of one depth are read together, as a query reads them: faster, still without a limit, and with requests that the search may not need. Recommendation: (b): a dataset in this state is not one to go on with. Answered on 2026-12-23 (D157): (b) | Answered |
 | OQ-111 | What a hierarchy of an EPT dataset that is found to be too large (D147) means for the run. Of a remote dataset the pages are read as the chunks need them, so that it can be found after some chunks were made. Options: (a) the run ends, also with `--keep-going`; (b) the chunk fails, and with `--keep-going` the others run. Answered on 2026-12-23 (D159): (a) | Answered |
 | OQ-112 | Whether the list of missing tiles of an EPT dataset has a bound as that of its pages has (D147). A page of 32 MiB can name a million tiles that are not there, and the list with their locations and reasons took some 0.6 GB, 1.1 GB at the peak. Options: (a) the first 1,000 named, the others counted with their points; (b) every tile named. Answered on 2026-12-23 (D160): (a) | Answered |
+| OQ-113 | What a point of a COPC file outside the cube of its node means for the run, once a query left nodes out (D86). For EPT it ends the run (D132), also with `--keep-going`; for COPC it is `Error::CopcHierarchy`, an error of one file. Options: (a) it ends the run, as for EPT; (b) the chunk fails, and chunks done before that may be short stay in the output. Answered on 2026-12-23 (D161): (a), built in P1-7d | Answered |
 
 ## 15. References
 
@@ -5305,6 +5312,8 @@ P1-8b (2026-12-23) built D147 and D145 for EPT:
   the run (D159): IO-39 and EN-44.
 - The missing tiles are named up to 1,000 and counted, as the pages are (D160):
   IO-17.
+- A point of a COPC file outside its node is to end the run too (D161): IO-34
+  and EN-44 say so, and P1-7d builds it.
 
 The critique of an outside reviewer of draft 5 (2026-12-22) found that a
 merged file could hold GPS times of two encodings under one bit. The changes
