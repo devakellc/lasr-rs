@@ -115,17 +115,27 @@ pub(super) fn disagreement<'a>(
             .map(|r| r.payload.bytes())
     };
     // Values that do not overlap take no more to compare than the records
-    // hold; a file made so that they do is not worth the time.
+    // hold, when each directory has parameters of its own or repeats the one
+    // before; a file made to need far more is not worth the time.
     let held = |id: u16| of(id).flatten().map(|b| b.len() as u64).sum::<u64>();
-    let mut left = 4 * (held(GEO_DOUBLE_PARAMS) + held(GEO_ASCII_PARAMS));
+    let kinds = [GEOKEY_DIRECTORY, GEO_DOUBLE_PARAMS, GEO_ASCII_PARAMS];
+    let mut left = 4 * kinds.map(held).iter().sum::<u64>();
     let (mut doubles, mut ascii) = (of(GEO_DOUBLE_PARAMS), of(GEO_ASCII_PARAMS));
     // The parameters of a directory have its number among their kind, or are
     // the last of their kind when there are fewer.
     let (mut its_doubles, mut its_ascii) = (Some(&[][..]), Some(&[][..]));
+    let mut before = None;
     let mut definitions = of(GEOKEY_DIRECTORY).map(|directory| {
-        its_doubles = doubles.next().unwrap_or(its_doubles);
-        its_ascii = ascii.next().unwrap_or(its_ascii);
-        directory.map(|bytes| Definition::new(bytes, its_doubles, its_ascii))
+        let (own_doubles, own_ascii) = (doubles.next(), ascii.next());
+        its_doubles = own_doubles.unwrap_or(its_doubles);
+        its_ascii = own_ascii.unwrap_or(its_ascii);
+        // The one before again, with the same parameters: it says the same,
+        // and is not compared again.
+        let again = own_doubles.is_none() && own_ascii.is_none() && directory == before;
+        before = directory;
+        directory
+            .filter(|_| !again)
+            .map(|bytes| Definition::new(bytes, its_doubles, its_ascii))
     });
     // A first directory that was not read is not known to differ.
     let first = definitions.next()??;
@@ -140,15 +150,17 @@ pub(super) fn disagreement<'a>(
 /// were not read.
 struct Definition<'a> {
     /// Its keys, by their numbers, each once: its first entry, the one that is
-    /// read. None when it cannot be parsed.
+    /// read. Without any when it cannot be parsed.
     directory: GeoKeyDirectory,
+    /// The record itself, which can hold values after its entries.
+    shorts: &'a [u8],
     doubles: Option<&'a [u8]>,
     ascii: Option<&'a [u8]>,
 }
 
 impl<'a> Definition<'a> {
-    fn new(directory: &[u8], doubles: Option<&'a [u8]>, ascii: Option<&'a [u8]>) -> Self {
-        let mut directory = GeoKeyDirectory::parse(directory).unwrap_or(GeoKeyDirectory {
+    fn new(shorts: &'a [u8], doubles: Option<&'a [u8]>, ascii: Option<&'a [u8]>) -> Self {
+        let mut directory = GeoKeyDirectory::parse(shorts).unwrap_or(GeoKeyDirectory {
             declared: 0,
             keys: Vec::new(),
         });
@@ -156,6 +168,7 @@ impl<'a> Definition<'a> {
         directory.keys.dedup_by_key(|k| k.id);
         Self {
             directory,
+            shorts,
             doubles,
             ascii,
         }
@@ -173,6 +186,11 @@ impl<'a> Definition<'a> {
                 }
                 match a.location {
                     0 => a.value == b.value,
+                    GEOKEY_DIRECTORY => same(
+                        Some(values(self.shorts, a, 2)),
+                        Some(values(other.shorts, b, 2)),
+                        left,
+                    ),
                     GEO_DOUBLE_PARAMS => same(
                         self.doubles.map(|d| values(d, a, 8)),
                         other.doubles.map(|d| values(d, b, 8)),
@@ -378,6 +396,20 @@ mod tests {
         let odd = |value| records(&[[1026, 7, 1, value]], &[], "");
         assert_eq!(differ(&[&odd(1), &odd(1)]), None);
         assert!(differ(&[&odd(1), &odd(2)]).is_some());
+        // The same numbers, in the entry and as a place in the text.
+        let short = records(&[[1026, 0, 1, 0]], &[], "ab");
+        let text = records(&[[1026, GEO_ASCII_PARAMS, 1, 0]], &[], "ab");
+        assert!(differ(&[&short, &text]).is_some());
+        // Values in the directory itself, after its entries: words 8 and 9.
+        let within = |values: [u16; 2]| {
+            let mut found = records(&[[1026, GEOKEY_DIRECTORY, 2, 8]], &[], "");
+            if let Payload::Bytes(bytes) = &mut found[0].payload {
+                bytes.extend(values.iter().flat_map(|v| v.to_le_bytes()));
+            }
+            found
+        };
+        assert_eq!(differ(&[&within([1, 2]), &within([1, 2])]), None);
+        assert!(differ(&[&within([1, 2]), &within([1, 3])]).is_some());
         // A directory without parameters of its own refers to the last ones,
         // and the order of the kinds does not matter.
         assert_eq!(differ(&[&a, &a[..1]]), None);
@@ -408,7 +440,23 @@ mod tests {
         let a = records(&keys, &[], &"a".repeat(65_535));
         assert!(differ(&[&a, &a]).is_some());
         assert_eq!(differ(&[&a, &a[..1]]), None);
-        let one = records(&keys[..1], &[], &"a".repeat(65_535));
+        // Up to 4 times what the records hold: 8 times one of two texts.
+        let of = |n: usize| records(&keys[..n], &[], &"a".repeat(65_535));
+        assert_eq!(differ(&[&of(8), &of(8)]), None);
+        assert!(differ(&[&of(9), &of(9)]).is_some());
+        // The same directory again and again, with the last of two texts,
+        // which are the same or differ where no key refers to.
+        let keys = [[1026, GEO_ASCII_PARAMS, 2_000, 0]];
+        for end in ["a", "b"] {
+            let text = |end: &str| "a".repeat(2_000) + end;
+            let first = records(&keys, &[], &text("a"));
+            let mut many = records(&keys, &[], &text(end));
+            many.extend(vec![first[0].clone(); 40]);
+            assert_eq!(differ(&[&first, &many]), None);
+            many.extend(records(&[[1026, 0, 1, 7]], &[], ""));
+            assert!(differ(&[&first, &many]).is_some());
+        }
+        let one = of(1);
         assert_eq!(differ(&[&one; 40].map(|r| &r[..])), None);
     }
 }
