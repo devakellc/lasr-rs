@@ -395,6 +395,10 @@ pub enum WarningKind {
     },
     /// A source of zero points, left out of the catalog (IO-44).
     NoPoints,
+    /// The point counts of the sources, up to this one in catalog order, add up
+    /// to 2^64 or more: a header or a VPC that is wrong. Their sum is not given
+    /// (CL-4); a run refuses such a catalog instead.
+    PointCountsTooLarge,
     /// Sources whose CRS is not that of the first source, which is used
     /// (DM-39). The location of the warning is the first of them.
     MixedCrs {
@@ -541,6 +545,7 @@ impl WarningKind {
             Self::LongWkt { .. } => "LongWkt",
             Self::Omitted { .. } => "Omitted",
             Self::NoPoints => "NoPoints",
+            Self::PointCountsTooLarge => "PointCountsTooLarge",
             Self::MixedCrs { .. } => "MixedCrs",
             Self::VpcCrsConflict { .. } => "VpcCrsConflict",
             Self::VpcWktInvalid { .. } => "VpcWktInvalid",
@@ -982,6 +987,11 @@ impl fmt::Display for Warning {
                     "the source holds zero points and is left out of the catalog"
                 )
             }
+            WarningKind::PointCountsTooLarge => write!(
+                f,
+                "with this source the point counts add up to 2^64 or more, which no files hold: \
+                 their sum is not given"
+            ),
             WarningKind::MixedCrs { first, count } => write!(
                 f,
                 "the CRS is not that of the first source, {first}, which is used; {count} \

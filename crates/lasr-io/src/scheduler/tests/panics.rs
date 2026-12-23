@@ -398,9 +398,11 @@ fn a_catalog_that_reads_headers(build: fn(&[Location], &ByteSources) -> Result<(
     case.assert_ended(MESSAGE);
 }
 
-/// A panic of a thread that reads headers (EN-43): the catalog ends with an
-/// error that says so, no file after those on their way is asked for, and the
-/// run is not cancelled. So on the calling thread, which reads local files.
+/// Panics of the threads that read headers (EN-43): a run ends with an error
+/// that says so, no file after those on their way is asked for, and the run is
+/// not cancelled. A catalog that goes on past the files that cannot be read
+/// names each and reads every other (D173), here with more panics than there
+/// are threads. So on the calling thread, which reads local files.
 #[test]
 fn of_a_reader_of_headers() {
     let las = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -412,11 +414,16 @@ fn of_a_reader_of_headers() {
         ..SchedulerSettings::default()
     };
     let rig = Rig::new(settings, Jitter::fixed([1.0]));
-    let location = |i: usize| {
-        let path = match i {
-            20 => "/panics.las".to_string(),
-            _ => format!("/{i}.las"),
-        };
+    let panics = |i: usize| i >= 20 && i.is_multiple_of(10);
+    let names: Vec<String> = (0..500)
+        .map(|i| match i {
+            30 => "30-panics-with-its-name.las".to_string(),
+            i if panics(i) => format!("{i}-panics.las"),
+            i => format!("{i}.las"),
+        })
+        .collect();
+    let location = |(i, name): (usize, &String)| {
+        let path = format!("/{name}");
         rig.server.put(&path, las.clone());
         // What the threads have taken when the file panics is on its way.
         if i > 20 {
@@ -425,37 +432,87 @@ fn of_a_reader_of_headers() {
         }
         Location::parse(&rig.server.url(&path)).unwrap()
     };
-    let inputs: Vec<Location> = (0..500).map(location).collect();
+    let inputs: Vec<Location> = names.iter().enumerate().map(location).collect();
     let sources = ByteSources::with_scheduler(Arc::clone(&rig.scheduler));
     let error = Catalog::build(&inputs, &sources).unwrap_err();
-    let expected = "panics.las was not read: internal error: its reader panicked: a panic of \
-                    the header reader";
-    assert!(error.to_string().ends_with(expected), "{error}");
+    assert!(error.to_string().ends_with(READER), "{error}");
     assert!(!error.ended_run() && !error.is_not_found());
     let asked = rig.server.seen().len();
     assert!((20..100).contains(&asked), "{asked}");
     Catalog::build(&inputs[..20], &sources).unwrap();
-    // Going on past the files that cannot be read (D104), it is no such file.
-    let before = rig.server.seen().len();
-    let error = build_readable(&inputs, &sources).unwrap_err();
-    assert!(error.to_string().ends_with(expected), "{error}");
-    let asked = rig.server.seen().len() - before;
-    assert!((20..100).contains(&asked), "{asked}");
 
+    // The same files as a VPC lists them, and on this machine.
     let dir = std::env::temp_dir().join(format!("lasr-panics-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let local = dir.join("panics.las");
-    std::fs::write(&local, &las).unwrap();
-    let local = [Location::Local(local)];
-    let errors = [
-        Catalog::build(&local, &sources).unwrap_err(),
-        build_readable(&local, &sources).unwrap_err(),
-    ];
-    std::fs::remove_dir_all(&dir).unwrap();
-    for error in errors {
-        assert!(matches!(error, Error::HeaderPanicked { .. }), "{error}");
+    let features: Vec<String> = names
+        .iter()
+        .map(|name| {
+            std::fs::write(dir.join(name), &las).unwrap();
+            format!(
+                r#"{{"type": "Feature", "stac_version": "1.0.0", "properties": {{}},
+                "assets": {{"data": {{"href": "{name}"}}}}}}"#
+            )
+        })
+        .collect();
+    let vpc = format!(
+        r#"{{"type": "FeatureCollection", "features": [{}]}}"#,
+        features.join(",")
+    );
+    rig.server.put("/a.vpc", vpc.clone());
+    std::fs::write(dir.join("a.vpc"), vpc).unwrap();
+    let local = |name: &str| Location::Local(dir.join(name));
+    let remote_vpc = [Location::parse(&rig.server.url("/a.vpc")).unwrap()];
+    let locals: Vec<Location> = names.iter().map(|name| local(name)).collect();
+    for inputs in [&inputs[..], &remote_vpc, &locals, &[local("a.vpc")]] {
+        let found = build_readable(inputs, &sources).unwrap();
+        let (bad, good): (Vec<usize>, Vec<usize>) = (0..500).partition(|&i| panics(i));
+        let read = found.catalog.unwrap();
+        assert_eq!(read.sources().len(), good.len());
+        for (source, i) in read.sources().iter().zip(good) {
+            let end = format!("/{}", names[i]);
+            assert!(
+                source
+                    .location()
+                    .to_string()
+                    .replace('\\', "/")
+                    .ends_with(&end)
+            );
+        }
+        assert_eq!(found.unreadable.len(), bad.len());
+        for (source, i) in found.unreadable.iter().zip(bad) {
+            let error = source.error.to_string();
+            assert!(
+                matches!(source.error, Error::HeaderPanicked { .. }),
+                "{error}"
+            );
+            assert!(
+                error.contains(&names[i]) && !error.contains("SECRET"),
+                "{error}"
+            );
+            let hidden =
+                error.ends_with("a message that is not shown, as it may hold a part of a location");
+            assert!(
+                if i == 30 {
+                    hidden
+                } else {
+                    error.ends_with(READER)
+                },
+                "{error}"
+            );
+        }
     }
+    // Alone; and a run ends with it, here too.
+    let alone = [local(&names[20])];
+    let found = build_readable(&alone, &sources).unwrap();
+    assert!(found.catalog.is_none() && found.unreadable.len() == 1);
+    let error = Catalog::build(&alone, &sources).unwrap_err();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(matches!(error, Error::HeaderPanicked { .. }), "{error}");
 }
+
+/// The end of the message of a reader that panicked.
+const READER: &str = "was not read: internal error, a defect of lasr-rs to be reported: its reader \
+                      panicked: a panic of the header reader";
 
 /// A panic while an EPT dataset is opened for the catalog (EN-43): the error
 /// names the probe tile, or the `ept.json` for anything else, also when units
@@ -498,19 +555,18 @@ fn of_the_opening_of_a_dataset() {
                 };
                 let input = std::slice::from_ref(&location);
                 let built = Catalog::build_with(input, &sources, options);
-                let past = Catalog::build_readable(input, &sources, options);
-                assert_eq!(
-                    past.err().map(|e| e.to_string()),
-                    built.as_ref().err().map(|e| e.to_string())
-                );
+                // Going on past it, the dataset is the source that is named.
+                let past = Catalog::build_readable(input, &sources, options).unwrap();
+                assert_eq!(past.catalog.is_some(), built.is_ok());
+                let errors = past.unreadable.iter().map(|u| u.error.to_string());
+                let error = built.as_ref().err().map(|e| e.to_string());
+                assert_eq!(errors.collect::<Vec<_>>(), Vec::from_iter(error));
+                assert!(past.unreadable.iter().all(|u| u.location == location));
                 match (built, named) {
                     (Ok(_), None) => {}
                     (Err(error @ Error::HeaderPanicked { .. }), Some(name)) => {
                         let expected = location.resolve(name).unwrap().to_string();
-                        let expected = format!(
-                            "{expected} was not read: internal error: its reader panicked: a \
-                             panic of the header reader"
-                        );
+                        let expected = format!("{expected} {READER}");
                         assert_eq!(error.to_string(), expected);
                     }
                     (built, _) => panic!("{location}: {built:?}"),

@@ -321,19 +321,6 @@ fn as_reference<'a>(base: &Location, href: &'a str) -> Cow<'a, str> {
     Cow::Owned(text)
 }
 
-/// Whether an error met while the header of a source is read ends the catalog
-/// also when it [goes on](Catalog::build_readable) past sources that cannot be
-/// read: the run has ended, and every file not read yet would be named with
-/// its error (D130); or the reader panicked, a defect that says nothing of the
-/// file (EN-43). No other error does, though a run may end with it
-/// ([`Error::concerns_run`]): S3 access that is refused or not set up, a network
-/// that does not work, an answer that leaves open whether the file is there, no
-/// file descriptor left, a dataset that is too large. Another source may be
-/// read all the same (D150, CL-4).
-fn ends_catalog(error: &Error) -> bool {
-    error.ended_run() || matches!(error, Error::HeaderPanicked { .. })
-}
-
 fn file_error(path: &Path, error: io::Error) -> Error {
     Error::File {
         path: path.to_path_buf(),
@@ -405,7 +392,7 @@ impl Catalog {
         sources: &ByteSources,
         options: CatalogOptions,
     ) -> Result<Self, Error> {
-        Builder::of(inputs, sources, options, false)?.finish(options.records)
+        Builder::of(inputs, sources, options, false)?.finish(options.records, false)
     }
 
     /// As [`build_with`](Self::build_with), going on past each source that
@@ -418,7 +405,9 @@ impl Catalog {
     ///
     /// A server that answers for none of three remote files in a row, and gave
     /// none before, is given up: its other files are not asked for, and have
-    /// [`Error::ServerSilent`] (D168).
+    /// [`Error::ServerSilent`] (D168). So is one that redirects them to servers
+    /// that do not answer (D170). Point counts that add up to 2^64 or more are a
+    /// warning ([`WarningKind::PointCountsTooLarge`]).
     ///
     /// The files of a VPC are all opened, as [`fill_all`](Self::fill_all)
     /// does, so that every source of the catalog is filled and one that
@@ -428,9 +417,13 @@ impl Catalog {
     ///
     /// What concerns no single source: those of [`build`](Self::build) for the
     /// inputs, among them one that is there and of no known type, a remote
-    /// directory and a VPC that cannot be read; a run that has ended
-    /// ([`Error::ended_run`]); and a reader that panicked
-    /// ([`Error::HeaderPanicked`]).
+    /// directory and a VPC that cannot be read; and a run that has ended
+    /// ([`Error::ended_run`]), with which every file not read yet would else be
+    /// named (D130). No other error is one, though a run may end with it
+    /// ([`Error::concerns_run`]): S3 access that is refused or not set up, a
+    /// network that does not work, no file descriptor left, a dataset that is
+    /// too large, a reader that panicked (D173). Another source may be read all
+    /// the same (D150, CL-4).
     pub fn build_readable(
         inputs: &[Location],
         sources: &ByteSources,
@@ -450,7 +443,8 @@ impl Catalog {
     }
 
     /// The sum of the point counts of the sources; `None` when that of one is
-    /// not known ([`CatalogSource::point_count`]).
+    /// not known ([`CatalogSource::point_count`]), or, in a catalog that
+    /// [went on](Self::build_readable), when it is 2^64 or more.
     pub fn point_count(&self) -> Option<u64> {
         self.point_count
     }
@@ -874,8 +868,8 @@ impl Files<'_> {
     /// # Errors
     ///
     /// Those of [`distinct`](Self::distinct); then that of the first file that
-    /// cannot be read, or, when this goes on, that ends the catalog
-    /// ([`ends_catalog`]).
+    /// cannot be read, or, when this goes on, that says that the run has ended
+    /// ([`Error::ended_run`]).
     fn open(
         &self,
         sources: &ByteSources,
@@ -890,7 +884,7 @@ impl Files<'_> {
         let reading = Reading {
             records: self.records,
             stops: if self.goes_on {
-                ends_catalog
+                Error::ended_run
             } else {
                 |_: &Error| true
             },
@@ -1092,7 +1086,7 @@ impl Builder {
                 .transpose()
         });
         let opened = match opened {
-            Err(error) if goes_on && !ends_catalog(&error) => {
+            Err(error) if goes_on && !error.ended_run() => {
                 builder.leave_unread(location.clone(), error);
                 return Ok(builder);
             }
@@ -1292,13 +1286,16 @@ impl Builder {
             });
         }
         Ok(Readable {
-            catalog: Some(self.finish(records)?),
+            catalog: Some(self.finish(records, true)?),
             unreadable,
             gathered: Gathered::default(),
         })
     }
 
-    fn finish(self, records: bool) -> Result<Catalog, Error> {
+    /// The catalog of the sources. Point counts whose sum is too large are an
+    /// error, or, when this `goes_on`, a sum that is not known, with a warning:
+    /// one wrong header would else hide every other source (D104).
+    fn finish(mut self, records: bool, goes_on: bool) -> Result<Catalog, Error> {
         let error = |reason: &str| Error::Catalog {
             reason: reason.into(),
         };
@@ -1318,9 +1315,21 @@ impl Builder {
             });
             point_count = match point_count.zip(source.point_count) {
                 None => None,
-                Some((sum, more)) => Some(sum.checked_add(more).ok_or_else(|| {
-                    error("the point counts of the sources add up to 2^64 or more")
-                })?),
+                Some((sum, more)) => match sum.checked_add(more) {
+                    None if goes_on => {
+                        self.warnings.push(Warning {
+                            location: source.location.clone(),
+                            kind: WarningKind::PointCountsTooLarge,
+                        });
+                        None
+                    }
+                    None => {
+                        return Err(error(
+                            "the point counts of the sources add up to 2^64 or more",
+                        ));
+                    }
+                    sum => sum,
+                },
             };
         }
         let bounds = bounds.ok_or_else(|| {
@@ -1394,12 +1403,16 @@ mod tests {
                 reason: text(),
             },
         ]);
+        named.push(Error::HeaderPanicked {
+            location: Box::new(Location::Local("a.las".into())),
+            message: text(),
+        });
         for error in named {
             assert!(error.concerns_run(), "{error}");
-            assert!(!ends_catalog(&error), "{error}");
+            assert!(!error.ended_run(), "{error}");
         }
         for failure in [Failure::NotFound, Failure::Refused, Failure::TooLong] {
-            assert!(!ends_catalog(&request(failure)), "{failure:?}");
+            assert!(!request(failure).ended_run(), "{failure:?}");
         }
         let (range, message) = (None, text());
         for error in [
@@ -1412,12 +1425,8 @@ mod tests {
                 range,
                 message,
             },
-            Error::HeaderPanicked {
-                location: Box::new(Location::Local("a.las".into())),
-                message: text(),
-            },
         ] {
-            assert!(error.concerns_run() && ends_catalog(&error), "{error}");
+            assert!(error.concerns_run() && error.ended_run(), "{error}");
         }
     }
 

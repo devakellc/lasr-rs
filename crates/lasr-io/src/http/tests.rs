@@ -269,6 +269,8 @@ impl Observer for Seen {
 
     fn replied(&self) {}
 
+    fn led_on(&self) {}
+
     fn received(&self, bytes: u64) {
         self.received.fetch_add(bytes, Ordering::SeqCst);
         self.reads.fetch_add(1, Ordering::SeqCst);

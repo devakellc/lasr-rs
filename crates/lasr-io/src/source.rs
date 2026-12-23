@@ -506,17 +506,28 @@ pub(crate) fn was_redirected(source: &Arc<dyn ByteSource>) -> bool {
     false
 }
 
-/// Whether the last attempt of a request to `source` got no answer of its
-/// server, or was not made: no connection, directly or through a proxy, no
-/// TLS, or no answer to the request. Any status is an answer, and a redirect.
-pub(crate) fn got_no_answer(source: &Arc<dyn ByteSource>) -> bool {
+/// The server that gave no answer to a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(feature = "remote"), allow(dead_code))]
+pub(crate) enum Silence {
+    /// That of the location.
+    Here,
+    /// One that a redirect led to.
+    Elsewhere,
+}
+
+/// The server that gave no answer to the last request to `source`, if it gave
+/// none, or was not asked: no connection, directly or through a proxy, no TLS,
+/// or no answer to the request. Any status is an answer, but a redirect that is
+/// followed, which leads to another request.
+pub(crate) fn silence(source: &Arc<dyn ByteSource>) -> Option<Silence> {
     #[cfg(feature = "remote")]
     if let Some((_, object)) = crate::scheduler::scheduled(source) {
-        return object.got_no_answer();
+        return object.silence();
     }
     #[cfg(not(feature = "remote"))]
     let _ = source;
-    false
+    None
 }
 
 impl fmt::Debug for ByteSources {

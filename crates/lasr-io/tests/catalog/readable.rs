@@ -1,5 +1,5 @@
 //! Catalogs that go on past the sources that cannot be read, for `lasr info`
-//! (D104, D150, D164, D167, D168): what is left out and with which error, in catalog
+//! (D104, D150, D164, D167, D168, D170): what is left out and with which error, in catalog
 //! order, what the others add up to, and what still ends the catalog. The
 //! same inputs end [`Catalog::build`] with the first error.
 
@@ -120,6 +120,74 @@ fn files_and_directories() {
     // A run ends with the first.
     let error = Catalog::build(&inputs[..2], &sources()).unwrap_err();
     assert!(error.to_string().contains("not a LAS file"), "{error}");
+}
+
+/// Whose bounds are none is said with the name of its file, though a file
+/// before it is not there and has no header.
+#[test]
+fn bounds_that_are_none_after_a_missing_file() {
+    let dir = Scratch::new();
+    dir.copy(KEYS, "g1.las");
+    dir.write("box.las", inside_out());
+    let names = ["gone.las", "g1.las", "box.las"];
+    let features = names.map(|name| feature(name, json!({"proj:bbox": null})));
+    let vpc = dir.write("a.vpc", collection(&features));
+    let files = names.map(|name| Location::Local(dir.0.join(name)));
+    for inputs in [&files[..], &[Location::Local(vpc)]] {
+        let found = readable(inputs, &sources()).unwrap();
+        assert_eq!(read(&found), ["g1.las"]);
+        let expected = [("gone.las", "gone.las"), ("box.las", "box.las")];
+        assert_unreadable(&found, &expected);
+        let error = found.unreadable[1].error.to_string();
+        assert!(error.contains("invalid bounding box"), "{error}");
+    }
+}
+
+/// A LAZ file whose header counts more points than any file holds is opened,
+/// since its chunk table is not read, and hides no other source: the sum is not
+/// known, with a warning (D104). So it is with what a VPC counts. A run ends.
+#[test]
+fn point_counts_that_add_up_to_too_much() {
+    let dir = Scratch::new();
+    let mut laz = bytes("synthetic/pdrf6/dataset.laz");
+    laz[247..255].copy_from_slice(&u64::MAX.to_le_bytes());
+    dir.write("huge.laz", laz);
+    dir.copy(KEYS, "a.las");
+    dir.copy(KEYS, "b.las");
+    let half = json!({"pc:count": 1_u64 << 63});
+    let vpc = ["a.las", "gone.las", "b.las"].map(|name| feature(name, half.clone()));
+    let vpc = [Location::Local(dir.write("a.vpc", collection(&vpc)))];
+    let files =
+        ["huge.laz", "a.las", "gone.las", "b.las"].map(|name| Location::Local(dir.0.join(name)));
+    let cases: [(&[Location], &[&str], &str); 2] = [
+        (&files, &["huge.laz", "a.las", "b.las"], "a.las"),
+        (&vpc, &["a.las", "b.las"], "b.las"),
+    ];
+    for (inputs, names, at) in cases {
+        let found = readable(inputs, &sources()).unwrap();
+        assert_eq!(read(&found), names);
+        assert_unreadable(&found, &[("gone.las", "cannot open")]);
+        let mut warned = kinds(&found.warnings());
+        warned.retain(|(_, kind)| *kind == WarningKind::PointCountsTooLarge);
+        assert_eq!(warned, [(at.into(), WarningKind::PointCountsTooLarge)]);
+        assert_eq!(found.catalog.unwrap().point_count(), None);
+    }
+    // Alone its count is given, and it is the most a sum may be.
+    let alone = readable(&files[..1], &sources()).unwrap();
+    assert_eq!(alone.catalog.unwrap().point_count(), Some(u64::MAX));
+    let error = Catalog::build(&files[..2], &sources()).unwrap_err();
+    assert!(error.to_string().contains("2^64 or more"), "{error}");
+}
+
+/// A run too names a file that a directory holds whole, whatever its name,
+/// where one that is typed loses what may be a signature (IO-4, IO-44).
+#[cfg(unix)]
+#[test]
+fn a_run_names_a_listed_file_whole() {
+    let dir = Scratch::new();
+    std::os::unix::fs::symlink("gone", dir.0.join("tile#7?.las")).unwrap();
+    let error = Catalog::build(&[Location::Local(dir.0.clone())], &sources()).unwrap_err();
+    assert!(error.to_string().contains("tile#7?.las: "), "{error}");
 }
 
 /// When no source is left there is no catalog; without any that is unreadable
@@ -635,17 +703,18 @@ mod remote {
     }
 
     /// A server that answers is asked for every file, whatever it says: an
-    /// error, also one that is worth a retry, half an answer, and a redirect to
-    /// a server that does not answer.
+    /// error, also one that is worth a retry, half an answer, and a redirect that
+    /// cannot be followed or that leads to a server that answers.
     #[test]
     fn a_server_that_answers_is_not_given_up() {
-        let nowhere = format!("http://127.0.0.1:{CLOSED_PORT}/x.las");
+        let store = TestServer::start();
         for fault in [
             Fault::Status(403),
             Fault::Status(416),
             Fault::Status(503),
             Fault::Truncate(100),
-            Fault::Redirect(302, nowhere),
+            Fault::Redirect(302, "http://[".into()),
+            Fault::Redirect(302, store.url("/gone.las")),
         ] {
             let server = TestServer::start();
             for i in 0..8 {
@@ -660,6 +729,106 @@ mod remote {
             assert_given_up(&found, []);
             assert_eq!(server.seen().len(), 8, "{fault:?}");
         }
+    }
+
+    /// An archive that redirects its files to a server that does not answer is
+    /// given up as one that does not (D170), however far the redirects go: a
+    /// redirect frees none of the files that wait. The files of that server that
+    /// are inputs themselves are counted apart.
+    #[test]
+    fn a_redirect_to_a_silent_server_counts() {
+        for (ceiling, hops) in [(1, 1), (64, 1), (64, 2)] {
+            let (archive, store) = (TestServer::start(), TestServer::start());
+            store.faults_any(vec![Fault::Drop; 300]);
+            for i in 0..12 {
+                let name = format!("/{i}.las");
+                let mut to = store.url(&format!("{name}?s=SECRET"));
+                if hops == 2 {
+                    let through = format!("/moved{name}");
+                    archive.faults(&through, vec![Fault::Redirect(302, to); 10]);
+                    to = through;
+                }
+                archive.faults(&name, vec![Fault::Redirect(302, to); 10]);
+            }
+            let mut inputs = numbered(&archive, 12);
+            inputs.extend(numbered(&store, 5));
+            let found = readable(&inputs, &quick(ceiling)).unwrap();
+            assert_eq!(found.unreadable.len(), 17);
+            assert_given_up(&found, (3..12).chain(3..5));
+            assert_eq!(archive.seen().len(), 3 * ATTEMPTS * hops, "{ceiling}");
+            assert_eq!(store.seen().len(), 2 * 3 * ATTEMPTS, "{ceiling}");
+            let (from, to) = (archive.url(""), store.url(""));
+            let last = |i: usize| found.unreadable[i].error.to_string();
+            let expected = format!(
+                "{from}/11.las was not asked for: {from}, or a server that it redirects to, did \
+                 not answer for 3 other files in a row"
+            );
+            assert_eq!(last(11), expected);
+            let expected = format!(
+                "{to}/4.las was not asked for: {to} did not answer for 3 other files in a row"
+            );
+            assert_eq!(last(16), expected);
+            let shown = unreadable(&found);
+            assert!(shown.iter().all(|(_, error)| !error.contains("SECRET")));
+        }
+    }
+
+    /// Some files are elsewhere: one that is read, or that is refused where
+    /// the redirect leads, frees the others and breaks the row (D170); the
+    /// silence of the archive itself and that of a redirect count together.
+    #[test]
+    fn a_redirect_in_a_row() {
+        let (archive, store) = (TestServer::start(), TestServer::start());
+        let away = |path: &str| {
+            let to = Fault::Redirect(302, store.url(path));
+            archive.faults(path, vec![to; 10]);
+        };
+        let silent = |path: &str| {
+            away(path);
+            store.faults(path, vec![Fault::Drop; 10]);
+        };
+        // 2 is not there; 3 to 5 make a row, 4 without a redirect.
+        for path in ["/0.las", "/1.las", "/3.las", "/5.las"] {
+            silent(path);
+        }
+        away("/2.las");
+        archive.faults("/4.las", vec![Fault::Drop; 10]);
+        let found = readable(&numbered(&archive, 9), &quick(1)).unwrap();
+        assert_eq!(found.unreadable.len(), 9);
+        assert_given_up(&found, 6..9);
+        // One that is read shows that the archive gives files.
+        let (archive, store) = (TestServer::start(), TestServer::start());
+        store.put("/0.las", bytes(KEYS));
+        store.faults_any(vec![Fault::Pass]);
+        for i in 0..9 {
+            let name = format!("/{i}.las");
+            archive.faults(&name, vec![Fault::Redirect(302, store.url(&name)); 10]);
+            if i > 0 {
+                store.faults(&name, vec![Fault::Drop; 10]);
+            }
+        }
+        let found = readable(&numbered(&archive, 9), &quick(1)).unwrap();
+        assert_eq!(read(&found).len(), 1);
+        assert_given_up(&found, []);
+    }
+
+    /// The same location twice: a URL is compared before it is asked for, so
+    /// that it ends the catalog whether it is there or not; a local file that is
+    /// not there is no file, and is named as often as it is given.
+    #[test]
+    fn what_is_not_there_twice() {
+        let server = TestServer::start();
+        let dir = Scratch::new();
+        let good = Location::Local(dir.copy(KEYS, "a.las"));
+        let gone = Location::Local(dir.0.join("gone.las"));
+        let found = readable(&[gone.clone(), gone, good.clone()], &sources()).unwrap();
+        assert_eq!(read(&found), ["a.las"]);
+        let error = "cannot open";
+        assert_unreadable(&found, &[("gone.las", error), ("gone.las", error)]);
+        let gone = Location::parse(&server.url("/gone.las")).unwrap();
+        let error = readable(&[gone.clone(), gone, good], &sources()).unwrap_err();
+        assert!(matches!(error, Error::SameFile { .. }), "{error}");
+        assert!(server.seen().is_empty());
     }
 
     /// What is no HTTP is an answer too, and so is a refusal that ends a run.

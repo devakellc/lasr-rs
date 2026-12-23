@@ -907,7 +907,7 @@ fn a_panic_in_an_attempt_fails_its_request_and_nothing_else() {
         let message = error.to_string();
         assert!(message.contains("internal error"), "{message}");
         assert!(
-            message.contains("a panic injected for /boom.json"),
+            message.contains("the request panicked: a message that is not shown"),
             "{message}"
         );
         assert!(message.contains("(1 attempt)"), "{message}");

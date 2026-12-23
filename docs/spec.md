@@ -212,6 +212,8 @@ a default that a later step must confirm with evidence; the step is named.
 | D165 | A remote EPT hierarchy page that is no index page at all | The run ends, also with `--allow-missing`, by the same rule as for tiles (D163): an answer that does not even start like an index page (JSON) ends the run, and a damaged index page is still left out (IO-17, IO-39). The owner was told that a sign-in page may come in place of an index page too, and that every tile listed below that page was then left out. To be built in P1-8c. Answers OQ-118 with option (b) | User, 2026-12-23 |
 | D167 | A directory that the command line of `lasr info` names and that is not there or cannot be listed | It is treated as a file is (D164): the rest is printed, the directory is named as unreadable, and the exit status is 1 (CL-4), so that no typing mistake stops the command. Answers OQ-127 with option (b) | User, 2026-12-23 |
 | D168 | `lasr info` over many files of a server that does not answer | Once 3 files in a row got no answer after all their retries, and none from that server was read, its other files are named as unreadable without being asked for (IO-45, CL-4). The owner was told 3 minutes for 1 file, 28 for 16, and by calculation about two days for a thousand. A run ends with the first such failure as before (D149). Answers OQ-128 with option (b) | User, 2026-12-23 |
+| D170 | `lasr info` over many files that a server redirects to one that does not answer | Such a file counts among the 3 in a row of D168, for the server that is named: "Yes, count them. After 3 files in a row whose redirect leads to a silent server, the archive's other files are named as unreadable without being tried, even if some might have been redirected elsewhere." (IO-45). Answers OQ-129 with option (b) | User, 2026-12-23 |
+| D173 | A header that makes a reader of lasr-rs panic, in `lasr info` | "Name it, print the rest. The file is listed as unreadable with 'internal error', the others are printed, and the exit status is 1." (EN-43, CL-4). A run ends with it as before (D149), and a panic of the scheduler ends the command (D130) | User, 2026-12-23 |
 
 ## 2. Terms
 
@@ -2372,19 +2374,25 @@ proxy; and URLs with their query string at the trace level of its logs
     requests; the files after one at fault are read as any other, and only an
     error that ends the command ends the reading, as said above.
   - `lasr info` gives up a server that does not answer (D168); a run ends with
-    the first such failure (D149). A file fails this way when its last attempt
-    (IO-9) brought no answer of the server: its name was not resolved, no
-    connection was opened, by a proxy neither, TLS was not agreed on, a
-    certificate that is not trusted among the reasons, or the time ended or the
-    connection was lost before the headers of an answer were complete. Any
-    status is an answer, also one that stays after the retries, and so are a
-    redirect, wherever it leads (OQ-129), an answer whose body is cut or comes
-    too slowly, and one that is no HTTP. An answer that ends a run, such as a 403
-    for a signed link or a 416 within the file (IO-17), is one all the same. That
-    no file descriptor is left for a connection says nothing of the server. A
-    server is the scheme, the host and the
-    port of the URL; for S3 it is the endpoint, one for a run, whatever the
-    buckets.
+    the first such failure (D149). A file fails this way when the last request
+    of its last attempt (IO-9) brought no answer: the name of the server was
+    not resolved, no connection was opened, by a proxy neither, TLS was not
+    agreed on, a certificate that is not trusted among the reasons, or the time
+    ended or the connection was lost before the headers of an answer were
+    complete. Any status is an answer, also one that stays after the retries,
+    and so are an answer whose body is cut or comes too slowly, one that is no
+    HTTP, and a redirect that cannot be followed. One that is followed is not:
+    what counts is the answer of the server it leads to, for the server that
+    the location names (D170). So a redirect alone frees none of the files that
+    wait, and silent files count together, redirected or not. When the server
+    that a redirect leads to is named by other sources too, those are counted
+    apart, from their own answers alone. An answer that ends a run, such as a
+    403 for a signed link or a 416 within the file (IO-17), is one all the
+    same. That no file descriptor is left for a connection says nothing of the
+    server. A server is the scheme, the host and the port of the URL; for S3 it
+    is the endpoint, one for a run, whatever the buckets. The message of a file
+    that was not asked for names its server, and says when some of the silence
+    was that of a server it redirects to.
   - Files in a row are files of one server in catalog order, whatever stands
     between them. After 3 that failed this way the others of the server are
     not asked for, unless one of its files was read, or the VPC that lists them:
@@ -3121,10 +3129,18 @@ pub trait StreamingStage: Stage {
   context. A panic in a job is reported as an internal error with its location;
   one of a thread that reads headers for the catalog, or that opens an EPT
   dataset, names the file that was read: the `ept.json`, or the tile when it
-  came while a probe tile was opened. The catalog ends with it, and it is not
+  came while a probe tile was opened. The message says that it is a defect of
+  lasr-rs to be reported. The catalog of a run ends with it, and it is not
   taken for an error of that file, for which something could be left out
-  (EN-44). One in the bookkeeping of the I/O scheduler cancels the run, and its
-  message is the error of every remote read not yet given (D130, 5.2).
+  (EN-44); `lasr info` names the source and prints the others (D173, CL-4). The
+  thread goes on with the next file. The text of such a panic, and of one in an
+  attempt of a request (5.2), is repeated only when it is a literal of the
+  code: one made as the program ran may hold a part of a location that no
+  message shows (IO-4). The program prints on standard error the place of each
+  panic in the code, once for each place, without its text, and what called it
+  when `RUST_BACKTRACE` asks. One in the bookkeeping of the I/O scheduler
+  cancels the run, and its message is the error of every remote read not yet
+  given (D130, 5.2).
 - **EN-44.** With the option to keep going, a chunk that fails is reported on
   standard error and recorded in the run report (EN-49), as an object with
   its `index`, `name` and `error`, in chunk order; the other chunks run, and
@@ -3624,8 +3640,9 @@ Options common to `run` and `plan`:
 
   A source that cannot be read, or that is not there, does not hide the others
   (D104, D164): a file of a directory or of a VPC, a file that the command line
-  names itself, and an EPT dataset whose `ept.json`, or a page or a tile needed
-  to open it, cannot be read. Nor does a directory that the command line names
+  names itself, and an EPT dataset that cannot be opened, whatever of it is at
+  fault: its `ept.json`, a page, a tile, or a limit of its hierarchy (D147,
+  D157). Nor does a directory that the command line names
   and that is not there or cannot be listed (D167). A local input that is not
   there, or cannot be looked at, is taken for one when its name does not say
   that it is a `.las`, `.laz`, `.lax` or `.vpc` file or an `ept.json`: `tilse`,
@@ -3650,14 +3667,14 @@ Options common to `run` and `plan`:
   CRS; inputs that are all read and hold no point stay an error (IO-43).
 
   What is wrong with S3 access or the network does not end the command either,
-  though it would end a run (IO-17): a source whose credentials or bucket S3
+  though it ends a run (D145, D149): a source whose credentials or bucket S3
   refuses is named and the others are reported (D150), and so are those that
   cannot be read because the access, a proxy or a certificate bundle is not set
   up as it must be, or because a server does not answer. Each source is asked for
   and named, whatever the others met, and a refusal costs one request for each;
-  but once a server that gave no file has not answered for 3 files in a row, its
-  other files are named with a message that says that they were not asked for
-  (D168, IO-45).
+  but once a server that gave no file has not answered for 3 files in a row,
+  its other files are named with a message that says that they were not asked
+  for (D168, D170, IO-45).
 
   No other failure that ends a run ends the command, for what it leaves open is
   whether one source can be read, and that source is named: an answer that tells
@@ -3667,15 +3684,31 @@ Options common to `run` and `plan`:
   a disk that fails, a file that changed while it was read. The next source is
   read as if nothing had been, so that an error of the machine that lasts names
   every local source, each with its cause; the exit status 1 says that the result
-  is not whole, and the command may be run again.
+  is not whole, and the command may be run again. Nor does a header that makes
+  a reader of lasr-rs panic, a defect that says nothing of the file: the source
+  is named with an internal error (D173, EN-43).
+
+  A point count that no file can hold, which the header of a LAZ file may give
+  (below) and a VPC too, hides no source either. When the counts add up to 2^64
+  or more, `point_count` of `catalog` is null, the text says that it is not
+  known, and a warning names the source with which the sum passed it; a run
+  refuses such a catalog.
 
   What concerns no single source still ends the command with nothing printed:
-  inputs that do not mix, one that is there and of an unknown kind (`README.md`),
-  a remote one whose name is of none, such as a directory (IO-43), a `.vpc` file
-  that is not there or cannot be read or parsed, one file reached twice; and an
-  error that says that the run has ended, by a panic of the scheduler (D130), or
-  that a reader of headers panicked (EN-43), a defect of lasr-rs that says
-  nothing of the file.
+  - inputs that do not mix, or one that is there and of an unknown kind
+    (`README.md`);
+  - a URL whose path does not end as that of a source does, such as that of a
+    directory, which cannot be listed (IO-43). A URL typed without its scheme is
+    a local name, and is named as a source that is not there;
+  - a `.vpc` file that is not there or cannot be read or parsed;
+  - inputs without any LAS or LAZ file, such as an empty directory alone or a
+    VPC without features, or whose files were all read and hold no point;
+  - one file reached twice (IO-43). A URL is compared before it is asked for, so
+    that the same one given twice ends the command whether it is there or not. A
+    local file that is not there is no file yet: it is named as often as it is
+    given;
+  - an error that says that the run has ended, by a panic of the scheduler
+    (D130).
 
   A source that the catalog leaves out (IO-44) is not in either. The count,
   the bounds and the CRS of a source of a VPC are those the VPC declares, the
@@ -3685,10 +3718,17 @@ Options common to `run` and `plan`:
   does not name the file: a script that needs it reads the names itself. The
   `length` of a record that is cut at the point data (IO-24) is what is read of
   it, not what its header gives. The chunk table of a LAZ file is not read, but
-  when its counts disagree (IO-24), so what is wrong in it is not told.
+  when its counts disagree (IO-24), so what is wrong in it is not told. Nor is a
+  count that is more than the file holds: that of a LAS file is refused when it
+  is opened (IO-24), that of a LAZ file when its units are listed, as a read of
+  its points does (IO-29).
 
-  Without `--json` the same is printed as text, whose layout is not
-  specified.
+  Without `--json` the same is printed as text for a person to read: each source
+  after its name, then `catalog` with the number of sources, that of the
+  unreadable ones when there are any, and the totals. A point count that is null
+  in the JSON is `not known`, and bounds, a code, a unit or a WKT that are not
+  there are `none`. A script takes the JSON: the layout of the text is not
+  specified and may change.
 
 ## 10. Quality requirements
 
@@ -4252,7 +4292,7 @@ they stay cheap:
 | OQ-118 | A remote EPT hierarchy page that is no JSON at all, with `--allow-missing`: the sign-in page of OQ-117 may come in place of a page as well as of a tile, and the page then leaves out every node below it. D163 speaks of tiles. Options: (a) the page is missing, as built (IO-39, D91); (b) the run ends when the page does not begin as a JSON object, and only one that does and makes no sense is left out. Answered on 2026-12-23 (D165): (b) | Answered |
 | OQ-127 | `lasr info a.las tilse/`: an input that is not there and whose name does not say that it is one file or one dataset, a mistyped directory for example, or a directory that cannot be listed. D164 speaks of a file. Options: (a) it ends the command with nothing printed, as built: it stands for an unknown number of files, and `unreadable` lists sources; (b) it is named in `unreadable` too and the others are printed, with the exit status 1, so that no typing mistake stops the command. Recommendation: (b) Answered on 2026-12-23 (D167): (b) | Answered |
 | OQ-128 | `lasr info` over many files of a host that does not answer. Each file is asked for with the timeouts and the retries of IO-8 and IO-9 and named, as D104 says, and nothing is printed before the last one. Measured on 2026-12-23 against a server that takes connections and never answers, with the times divided by 300: 3.2 minutes for 1 file and 28 for 16, since the limit of IO-6 falls to one request at a time, so that a thousand files would take about two days (calculated); on a host that refuses connections 200 files took 24 s. Options: (a) as built: every file has its chance, and the user interrupts; (b) once a few files of a host in a row failed after all their retries because it could not be reached or did not answer, and none of its files was read, its other files are not asked for and are named with a message that says so; (c) the command stops at the first such failure, as a run does (D149), and the others are not printed. Recommendation: (b), after 3 files Answered on 2026-12-23 (D168): (b) | Answered |
-| OQ-129 | `lasr info` over many files whose server redirects each request to another server that does not answer, as archives do that sign links to their storage. D168 speaks of a server that does not answer, and one that redirects does: each file is asked for with all its retries, so that a thousand could take about two days, as before D168 (calculated, from 28 minutes for 16 files). Options: (a) as built: a redirect is an answer, and the server is never given up for it; (b) a file whose redirect leads to a server that does not answer counts among the 3 in a row of the server that is named, so that the others are not asked for, though they might be redirected elsewhere. Recommendation: (b) | Any time; `lasr info` works as built until then |
+| OQ-129 | `lasr info` over many files whose server redirects each request to another server that does not answer, as archives do that sign links to their storage. D168 speaks of a server that does not answer, and one that redirects does: each file is asked for with all its retries, so that a thousand could take about two days, as before D168 (calculated, from 28 minutes for 16 files). Options: (a) as built: a redirect is an answer, and the server is never given up for it; (b) a file whose redirect leads to a server that does not answer counts among the 3 in a row of the server that is named, so that the others are not asked for, though they might be redirected elsewhere. Recommendation: (b) Answered on 2026-12-23 (D170): (b) | Answered |
 
 ## 15. References
 
@@ -5257,13 +5297,17 @@ The second half of P1-11 (2026-12-23) builds D104, D150 and the answer to OQ-90,
 D164:
 
 - CL-4 says which sources are named as unreadable, an EPT dataset among them,
-  and what still ends the command: a panic of a reader of headers too, since
-  EN-43 says that it is no error of the file. On standard error a source is named
+  and what still ends the command. On standard error a source is named
   before a message that does not hold its location, as that of S3 access.
 - S3 access that is refused or not set up, a network that is not and a host that
   does not answer hide no other source. D167 and D168, the answers to OQ-127 and
   OQ-128, say the same of a directory, and give up a server that does not answer:
   IO-45 says what that is, and CL-4 what is named.
+- The review found that one LAZ header with a count of 2^64 - 1 hid every other
+  source: CL-4 gives a sum that is too large as null, and lists what ends the
+  command whole. D170, the answer to OQ-129, counts a redirect to a server that
+  does not answer, and D173 names a source whose header makes a reader panic.
+  EN-43 says what is told of a panic: its text could show what IO-4 hides.
 - `lasr info` opens the files of a VPC in one pass (IO-45), so that its warnings
   come in catalog order. It tells what S3 access passed over (D51, D98), which
   it did not.

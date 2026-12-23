@@ -108,12 +108,12 @@ use self::merge::merge;
 use self::retry::Jitter;
 use crate::batch::{Asked, ReadKind};
 use crate::counters::{HostCounts, IoCounts};
-use crate::error::{Error, Failure, panic_message};
+use crate::error::{Error, Failure, literal_message, panic_message};
 use crate::http::{Answer, HttpClient, Observer, RequestOptions, learn};
 use crate::location::{Location, Url};
 use crate::s3::S3Object;
 use crate::settings::{HttpSettings, SchedulerSettings};
-use crate::source::ByteSource;
+use crate::source::{ByteSource, Silence};
 
 /// A remote object: its URL, the host its requests are counted for, and its
 /// length once an answer gave it (IO-1). Shared by the reads of a source.
@@ -126,8 +126,10 @@ pub(crate) struct Object {
     host: Arc<str>,
     length: OnceLock<u64>,
     redirected: AtomicBool,
-    /// Whether the server answered nothing to the last attempt.
+    /// Whether the last request, a redirect followed among them, got no
+    /// answer, and whether a redirect had led to it.
     unanswered: AtomicBool,
+    led_on: AtomicBool,
 }
 
 impl Object {
@@ -143,6 +145,7 @@ impl Object {
             length: OnceLock::new(),
             redirected: AtomicBool::new(false),
             unanswered: AtomicBool::new(false),
+            led_on: AtomicBool::new(false),
         }
     }
 
@@ -151,11 +154,22 @@ impl Object {
         self.redirected.load(Ordering::Relaxed)
     }
 
-    /// Whether the last attempt of a request ended without any answer of the
-    /// server, a status or a redirect. It means something to a reader that is
-    /// alone with the object, once its read failed.
-    pub(crate) fn got_no_answer(&self) -> bool {
-        self.unanswered.load(Ordering::Relaxed)
+    /// The server that gave no answer to the last request, if it gave none. It
+    /// means something to a reader that is alone with the object, once its read
+    /// failed.
+    pub(crate) fn silence(&self) -> Option<Silence> {
+        let of = if self.led_on.load(Ordering::Relaxed) {
+            Silence::Elsewhere
+        } else {
+            Silence::Here
+        };
+        self.unanswered.load(Ordering::Relaxed).then_some(of)
+    }
+
+    /// A request is about to be sent.
+    fn asked(&self) {
+        self.unanswered.store(true, Ordering::Relaxed);
+        self.led_on.store(false, Ordering::Relaxed);
     }
 
     fn of_s3(s3: S3Object) -> Self {
@@ -1258,11 +1272,11 @@ impl Shared {
     /// lasr-rs, ends the request with a final error that says so (EN-43):
     /// the thread goes on, the place under the limit is given back, and
     /// every read waiting for the request, metadata included, gets the
-    /// error. The location of the panic goes to standard error with its
-    /// message, as the panic hook prints it.
+    /// error. The place of the panic is what the panic hook prints; its message
+    /// is given when it can hold nothing of the URL ([`literal_message`]).
     fn attempt_caught(&self, job: &Queued<Job>) -> Result<Answer, Error> {
         panic::catch_unwind(AssertUnwindSafe(|| self.attempt(job))).unwrap_or_else(|payload| {
-            let message = panic_message(payload.as_ref());
+            let message = literal_message(payload.as_ref());
             // It says nothing of the server.
             let object = &job.data.object;
             object.unanswered.store(false, Ordering::Relaxed);
@@ -1291,14 +1305,14 @@ impl Shared {
             shared: self,
             host: job.host(),
             kind: job.kind(),
-            unanswered: &job.data.object.unanswered,
+            object: &job.data.object,
             received: &job.data.received,
             progress: (job.data.batch.as_ref())
                 .map(|_| Progress::new(job.data.reserved, &self.beyond)),
             flight: job.flight(),
         };
         let data = &job.data;
-        data.object.unanswered.store(true, Ordering::Relaxed);
+        data.object.asked();
         // The client reads the body to its end inside this call, on this
         // thread, and the meter that bounds the call in time (D33) is kept
         // for the thread: a body handed to another thread before it is
@@ -1314,6 +1328,9 @@ impl Shared {
             // range merged or not. It may wait for a credential endpoint,
             // some seconds at most (IO-19).
             Some(s3) => s3.attempt(&data.asked, |request| {
+                // A refusal that leads to another host, or to another
+                // signature, is no answer to what is asked next.
+                data.object.asked();
                 let url = request.url().clone();
                 let asked = request.asked().clone();
                 let options = RequestOptions {
@@ -1522,8 +1539,7 @@ struct Observing<'a> {
     shared: &'a Shared,
     host: &'a Arc<str>,
     kind: ReadKind,
-    /// Of the object.
-    unanswered: &'a AtomicBool,
+    object: &'a Object,
     received: &'a AtomicU64,
     /// For point data, which is held back (IO-14).
     progress: Option<Progress>,
@@ -1538,7 +1554,12 @@ impl Observer for Observing<'_> {
     }
 
     fn replied(&self) {
-        self.unanswered.store(false, Ordering::Relaxed);
+        self.object.unanswered.store(false, Ordering::Relaxed);
+    }
+
+    fn led_on(&self) {
+        self.object.asked();
+        self.object.led_on.store(true, Ordering::Relaxed);
     }
 
     fn received(&self, bytes: u64) {

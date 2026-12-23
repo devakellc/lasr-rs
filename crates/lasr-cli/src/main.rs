@@ -16,10 +16,13 @@
 
 #![forbid(unsafe_code)]
 
+use std::backtrace::{Backtrace, BacktraceStatus};
 use std::ffi::OsString;
 use std::io::{self, Write};
+use std::panic::{self, PanicHookInfo};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::{Mutex, PoisonError};
 
 use lasr_engine::{ByteSources, Environment, HttpSettings, Info, Location, printable};
 use lexopt::{Arg, Parser, ValueExt};
@@ -37,9 +40,9 @@ the only source is a .vpc file or the ept.json of an EPT dataset. All but a
 directory may be given by an http, https or s3 URL.
 
 A file or a directory that is missing or cannot be read is named on standard
-error and the others are printed; the exit status is then 1. When a server does
-not answer for 3 files in a row and gave none, its other files are named without
-being asked for.
+error and the others are printed; the exit status is then 1. When a server, or
+one that it redirects to, does not answer for 3 files in a row and it gave none,
+its other files are named without being asked for.
 ";
 
 /// What the command line asks for.
@@ -64,6 +67,7 @@ enum Failure {
 }
 
 fn main() -> ExitCode {
+    panic::set_hook(Box::new(tell_panic));
     let failure = match parse(std::env::args_os().skip(1)).and_then(run) {
         Ok(()) => return ExitCode::SUCCESS,
         Err(failure) => failure,
@@ -80,6 +84,30 @@ fn main() -> ExitCode {
         }
         Failure::Incomplete | Failure::Closed => ExitCode::from(1),
     }
+}
+
+/// Tells of a panic, a defect of lasr-rs, on standard error: its place in the
+/// code, once for each place, and what called it when `RUST_BACKTRACE` asks.
+/// An error names the file it came with (EN-43) after that. The hook of the
+/// standard library would print the message, which may repeat a part of a
+/// location that no message shows (IO-4), and act on the terminal.
+fn tell_panic(info: &PanicHookInfo<'_>) {
+    static TOLD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let place = info
+        .location()
+        .map_or_else(|| "an unknown place".into(), ToString::to_string);
+    let mut told = TOLD.lock().unwrap_or_else(PoisonError::into_inner);
+    if told.contains(&place) {
+        return;
+    }
+    say(&format!(
+        "internal error: a panic at {place}, a defect of lasr-rs to be reported"
+    ));
+    let trace = Backtrace::capture();
+    if trace.status() == BacktraceStatus::Captured {
+        trace.to_string().lines().for_each(say);
+    }
+    told.push(place);
 }
 
 /// Prints a line on standard error, with nothing in it that acts on the
@@ -279,6 +307,39 @@ mod tests {
     #[test]
     fn remote_feature_matches_lasr_engine() {
         assert_eq!(lasr_engine::REMOTE, cfg!(feature = "remote"));
+    }
+
+    /// What the test below runs in a process of its own.
+    #[test]
+    #[ignore = "it is run by another test, in a process of its own"]
+    fn panics_in_threads() {
+        panic::set_hook(Box::new(tell_panic));
+        for i in 0..3 {
+            let thread = std::thread::spawn(move || panic!("thread {i} at ?sig=SECRET"));
+            assert!(thread.join().is_err());
+        }
+        assert!(std::thread::spawn(|| panic!("another")).join().is_err());
+    }
+
+    /// A panic is told by its place alone, once for each.
+    #[test]
+    fn a_panic_is_told_without_its_message() {
+        for backtrace in ["0", "1"] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::panics_in_threads", "--ignored"])
+                .arg("--nocapture")
+                .env("RUST_BACKTRACE", backtrace)
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            let error = String::from_utf8(output.stderr).unwrap();
+            assert!(!error.contains("SECRET"), "{error}");
+            let start = "internal error: a panic at ";
+            let told: Vec<&str> = error.lines().filter(|l| l.starts_with(start)).collect();
+            assert_eq!(told.len(), 2, "{error}");
+            assert!(told.iter().all(|line| line.contains("main.rs:")), "{error}");
+            assert_eq!(error.lines().count() > 2, backtrace == "1", "{error}");
+        }
     }
 
     #[test]

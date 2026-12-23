@@ -26,7 +26,7 @@ use crate::ept::EptDataset;
 use crate::error::{Error, guarded};
 use crate::las::{LasFile, PointFormat};
 use crate::location::Location;
-use crate::source::{ByteSource, ByteSources, LocalFile, forget_metadata, got_no_answer};
+use crate::source::{ByteSource, ByteSources, LocalFile, forget_metadata, silence};
 use crate::warning::Warning;
 
 use super::turns::{SILENT_FILES, Server, Told, Turns};
@@ -293,7 +293,7 @@ pub(super) fn read_all(
             }
             // Every file before it was settled, and with them what is given up.
             if !turns.take_in_order(index) {
-                return Err(not_asked(location));
+                return Err(not_asked(location, &turns, index));
             }
             let source = match open(sources, location) {
                 Ok(source) => source,
@@ -354,9 +354,12 @@ pub(super) fn read_all(
                     turns.fail(index);
                 }
                 let given_up = turns.settle(index, told(source, &header));
-                let not_asked = given_up
-                    .into_iter()
-                    .map(|index| (index, Err(not_asked(jobs[&index].location()))));
+                let not_asked = given_up.into_iter().map(|index| {
+                    (
+                        index,
+                        Err(not_asked(jobs[&index].location(), &turns, index)),
+                    )
+                });
                 for answer in std::iter::once((index, header)).chain(not_asked) {
                     // Nobody listens once an error was given.
                     if sender.send(answer).is_err() {
@@ -418,17 +421,18 @@ fn or_stop(header: Read, stops: fn(&Error) -> bool) -> Result<Read, Error> {
 fn told(source: &Arc<dyn ByteSource>, header: &Read) -> Told {
     match header {
         Ok(_) => Told::Read,
-        Err(Error::Request { .. }) if got_no_answer(source) => Told::Silent,
+        Err(Error::Request { .. }) => silence(source).map_or(Told::Answered, Told::Silent),
         Err(_) => Told::Answered,
     }
 }
 
 /// The error of a file whose server was given up.
-fn not_asked(location: &Location) -> Error {
+fn not_asked(location: &Location, turns: &Turns, index: usize) -> Error {
     Error::ServerSilent {
         location: Box::new(location.clone()),
         server: Server::of(location).map_or_else(String::new, |server| server.name()),
         files: SILENT_FILES,
+        redirected: turns.is_led_on(index),
     }
 }
 

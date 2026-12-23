@@ -1,10 +1,11 @@
 //! Which remote file of a catalog is read next, and which are not asked for
-//! because their server does not answer (D168).
+//! because their server does not answer (D168, D170).
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use crate::location::Location;
+use crate::source::Silence;
 
 /// The files of a server in a row that get no answer before it is given up,
 /// when it gave no file (D168).
@@ -60,8 +61,9 @@ pub(super) enum Told {
     Read,
     /// The server answered, whatever it said, or was not asked.
     Answered,
-    /// No answer of the server came, after the retries.
-    Silent,
+    /// No answer came after the retries, of the server or of one that it
+    /// redirected to, which counts as much (D170).
+    Silent(Silence),
 }
 
 /// Whose turn it is to be read. The files are taken in their order, and none
@@ -111,6 +113,8 @@ struct Asked {
     gave: bool,
     /// As many files in a row as give it up got no answer.
     silent: bool,
+    /// A file of it got none of a server that it redirected to.
+    led_on: bool,
 }
 
 impl Turns {
@@ -196,6 +200,14 @@ impl Turns {
         given_up
     }
 
+    /// Whether the server of the file at `index` redirected files to one that
+    /// did not answer.
+    pub(super) fn is_led_on(&self, index: usize) -> bool {
+        let state = self.lock();
+        let (place, _) = state.places[&index];
+        state.servers[place].led_on
+    }
+
     /// The file at `index` failed, and with it the reading.
     pub(super) fn fail(&self, index: usize) {
         let mut state = self.lock();
@@ -219,6 +231,7 @@ impl State {
         asked.told[nth] = Some(told);
         asked.gave |= told == Told::Read;
         asked.silent |= asked.is_silent_around(nth);
+        asked.led_on |= told == Told::Silent(Silence::Elsewhere);
         if asked.gave || (told == Told::Answered && !asked.silent) {
             self.ready.append(&mut asked.held);
             return Vec::new();
@@ -244,7 +257,7 @@ impl Asked {
     /// Whether as many files in a row as give a server up, this one among
     /// them, got no answer.
     fn is_silent_around(&self, nth: usize) -> bool {
-        let silent = |told: &&Option<Told>| **told == Some(Told::Silent);
+        let silent = |told: &&Option<Told>| matches!(told, Some(Told::Silent(_)));
         let (before, after) = self.told.split_at(nth);
         let before = before.iter().rev().take_while(silent).count();
         // The file itself is the first of these.
@@ -305,9 +318,9 @@ mod tests {
             let turns = turns("aaaabab", true);
             assert_eq!(take(&turns, 4), [0, 1, 2, 4]);
             for index in (0..3).filter(|&index| index != last) {
-                assert!(turns.settle(index, Told::Silent).is_empty());
+                assert!(turns.settle(index, Told::Silent(Silence::Here)).is_empty());
             }
-            assert_eq!(turns.settle(last, Told::Silent), [3, 5]);
+            assert_eq!(turns.settle(last, Told::Silent(Silence::Here)), [3, 5]);
             assert_eq!(turns.take(), Some(6));
             assert_eq!(turns.take(), None);
         }
@@ -324,13 +337,13 @@ mod tests {
                 let told = if index == read {
                     Told::Read
                 } else {
-                    Told::Silent
+                    Told::Silent(Silence::Here)
                 };
                 assert!(turns.settle(index, told).is_empty());
             }
             assert_eq!(take(&turns, 5), [3, 4, 5, 6, 7]);
             for index in 3..8 {
-                assert!(turns.settle(index, Told::Silent).is_empty());
+                assert!(turns.settle(index, Told::Silent(Silence::Here)).is_empty());
             }
         }
         let files = [0, 1, 2, 3].map(|index| (index, server("a")));
@@ -346,17 +359,17 @@ mod tests {
     /// before are waited for, and one that is read frees the others.
     #[test]
     fn a_server_that_stops_answering() {
-        for then in [Told::Silent, Told::Answered, Told::Read] {
+        for then in [Told::Silent(Silence::Here), Told::Answered, Told::Read] {
             let turns = turns("aaaaaaaa", true);
             assert_eq!(take(&turns, 3), [0, 1, 2]);
             assert!(turns.settle(1, Told::Answered).is_empty());
             assert_eq!(take(&turns, 3), [3, 4, 5]);
             // Not in a row, then in a row.
             for index in [0, 2, 3] {
-                assert!(turns.settle(index, Told::Silent).is_empty());
+                assert!(turns.settle(index, Told::Silent(Silence::Here)).is_empty());
             }
             assert_eq!(turns.lock().ready.len(), 2);
-            assert!(turns.settle(4, Told::Silent).is_empty());
+            assert!(turns.settle(4, Told::Silent(Silence::Here)).is_empty());
             assert_eq!(turns.lock().ready.len(), 0);
             let given_up = turns.settle(5, then);
             if then == Told::Read {
@@ -394,7 +407,7 @@ mod tests {
     fn a_run_holds_no_file_back() {
         let turns = turns("aaaaaa", false);
         assert_eq!(take(&turns, 6), [0, 1, 2, 3, 4, 5]);
-        assert!((0..6).all(|index| turns.settle(index, Told::Silent).is_empty()));
+        assert!((0..6).all(|index| turns.settle(index, Told::Silent(Silence::Here)).is_empty()));
     }
 
     /// The scheme, the host in any case and the port, given or not; S3 is one.

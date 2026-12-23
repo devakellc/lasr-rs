@@ -315,12 +315,13 @@ pub enum Error {
     },
     /// The reader of the header of a file for a catalog, or of what opens an
     /// EPT dataset, panicked, a defect of lasr-rs. It names the file and says
-    /// nothing of it: nothing is left out for it ([`Error::concerns_run`]). The
-    /// catalog ends with it, and the I/O of the run is not cancelled (EN-43).
+    /// nothing of it: nothing is left out for it ([`Error::concerns_run`]). A
+    /// run ends with it, though its I/O is not cancelled (EN-43); a catalog that
+    /// goes on past files that cannot be read goes on past this one (D173).
     HeaderPanicked {
         /// The file whose header was read, boxed to keep the error small.
         location: Box<Location>,
-        /// The message of the panic, cut when it is long.
+        /// The message of the panic, when it is a text of the code.
         message: String,
     },
     /// A remote file that was not asked for, because its server had not
@@ -334,6 +335,9 @@ pub enum Error {
         server: String,
         /// The files in a row for which it did not answer.
         files: usize,
+        /// Whether it redirected some of them to a server that did not
+        /// (D170).
+        redirected: bool,
     },
     /// A remote read that did not complete because the run was cancelled
     /// (EN-43, EN-45). It says nothing of the object: see
@@ -828,17 +832,26 @@ impl fmt::Display for Error {
             ),
             Self::HeaderPanicked { location, message } => write!(
                 f,
-                "{location} was not read: internal error: its reader panicked: {message}"
+                "{location} was not read: internal error, a defect of lasr-rs to be reported: \
+                 its reader panicked: {message}"
             ),
             Self::ServerSilent {
                 location,
                 server,
                 files,
-            } => write!(
-                f,
-                "{location} was not asked for: {server} did not answer for {files} other files \
-                 in a row"
-            ),
+                redirected,
+            } => {
+                let or = if *redirected {
+                    ", or a server that it redirects to,"
+                } else {
+                    ""
+                };
+                write!(
+                    f,
+                    "{location} was not asked for: {server}{or} did not answer for {files} other \
+                     files in a row"
+                )
+            }
             Self::Cancelled { url, range } => write!(
                 f,
                 "the read of {} of {url} was stopped: the run was cancelled",
@@ -867,10 +880,21 @@ pub(crate) fn panic_message(payload: &(dyn Any + Send)) -> String {
     }
 }
 
+/// The message of a panic when it is a literal of the code, which a payload of
+/// `&'static str` is. One that was made as it ran may repeat a part of a
+/// location, with what locations hide (IO-4), a query string or a password, in
+/// any form: it is not given, and the place that the panic hook prints finds the
+/// defect.
+pub(crate) fn literal_message(payload: &(dyn Any + Send)) -> String {
+    if payload.is::<String>() {
+        return "a message that is not shown, as it may hold a part of a location".into();
+    }
+    panic_message(payload)
+}
+
 /// Reads the header of a file for a catalog, the `ept.json` of a dataset and
 /// its probe tile among them. A panic, a defect of lasr-rs, is an error that
-/// names the file at `location`: it ends the reading of the others, and its
-/// caller goes on (EN-43).
+/// names the file at `location`, and the thread goes on (EN-43).
 pub(crate) fn guarded<T>(
     location: &Location,
     read: impl FnOnce() -> Result<T, Error>,
@@ -883,7 +907,7 @@ pub(crate) fn guarded<T>(
     panic::catch_unwind(AssertUnwindSafe(read)).unwrap_or_else(|payload| {
         Err(Error::HeaderPanicked {
             location: Box::new(location.clone()),
-            message: panic_message(payload.as_ref()),
+            message: literal_message(payload.as_ref()),
         })
     })
 }
@@ -903,6 +927,9 @@ mod tests {
             || within("panics-json", "ept.json")
         {
             panic!("a panic of the header reader");
+        }
+        if text.ends_with("panics-with-its-name.las") {
+            panic!("a panic at {location:?}?sig=SECRET");
         }
     }
 

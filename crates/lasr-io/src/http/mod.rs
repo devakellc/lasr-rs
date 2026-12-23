@@ -184,8 +184,11 @@ pub(crate) trait Observer {
     /// A request is about to be sent: an attempt, or a redirect followed.
     fn sent(&self);
     /// The server answered a request sent, whatever it said: with any status,
-    /// a redirect, or what is no HTTP.
+    /// or with what is no HTTP. A redirect that is followed is told by
+    /// [`led_on`](Self::led_on) instead.
     fn replied(&self);
+    /// A redirect is followed: what comes next is of the server it leads to.
+    fn led_on(&self);
     /// `bytes` of a body were read: the object's, or an error page's or a
     /// redirect's read so that its connection is reused.
     fn received(&self, bytes: u64);
@@ -198,6 +201,7 @@ pub(crate) trait Observer {
 impl Observer for () {
     fn sent(&self) {}
     fn replied(&self) {}
+    fn led_on(&self) {}
     fn received(&self, _: u64) {}
     fn answered(&self) {}
 }
@@ -368,6 +372,8 @@ impl HttpClient {
                 }
                 Ok(Outcome::Refused(refused)) => return Ok(Reply::Refused(refused)),
                 Ok(Outcome::Redirect(status, location)) => {
+                    // Until it is followed: one that cannot be is an answer.
+                    observer.replied();
                     let status = status_text(status);
                     if !options.follow_redirects {
                         let cause = format!("the server redirected the request ({status})");
@@ -385,6 +391,7 @@ impl HttpClient {
                         let cause = format!("a redirect ({status}) to an invalid URL");
                         fail(Failure::Final, after(cause))
                     })?;
+                    observer.led_on();
                     headers = &[];
                     hops += 1;
                 }

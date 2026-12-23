@@ -742,6 +742,46 @@ fn files_that_cannot_be_read_do_not_hide_the_others() {
     }
 }
 
+/// Nor does a file whose header counts more points than any holds, which would
+/// make their sum too large: the sum is not given, and a warning says why.
+#[test]
+fn a_point_count_that_is_too_large_does_not_hide_the_others() {
+    let dir = Scratch::new();
+    dir.changed("synthetic/pdrf6/dataset.laz", "huge.laz", |bytes| {
+        bytes[247..255].copy_from_slice(&u64::MAX.to_le_bytes());
+    });
+    dir.changed("synthetic/pdrf6/dataset.laz", "a.laz", |_| {});
+    let sources = ["huge.laz", "a.laz", "gone.las"];
+    for json in [&[][..], &["--json"]] {
+        let output = lasr(&dir.0, &[&["info"], &sources[..], json].concat());
+        let out = String::from_utf8(output.stdout).unwrap();
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let lines: Vec<&str> = error.lines().collect();
+        assert_eq!(lines.len(), 2, "{error}");
+        let warning = "warning: a.laz: with this source the point counts add up to 2^64 or more";
+        assert!(lines.iter().any(|l| l.starts_with(warning)), "{error}");
+        assert!(lines.iter().any(|l| l.contains("gone.las")), "{error}");
+        if json.is_empty() {
+            assert!(
+                out.contains("\n  points       18446744073709551615\n"),
+                "{out}"
+            );
+            let total = "\n  sources      2\n  unreadable   1\n  points       not known\n";
+            assert!(out.contains(total), "{out}");
+        } else {
+            assert!(
+                out.contains("\"point_count\": 18446744073709551615,"),
+                "{out}"
+            );
+            assert!(
+                out.contains("    \"point_count\": null,\n    \"sources\": 2\n"),
+                "{out}"
+            );
+        }
+    }
+}
+
 /// Nor does a directory that is not there (D167): it is named, in the JSON
 /// too, as it was given.
 #[test]
@@ -765,9 +805,23 @@ fn a_directory_that_is_not_there_does_not_hide_the_others() {
     assert!(unreadable.contains("\"location\": \"no/such/\""), "{out}");
 }
 
-/// When no source is left, the JSON has the form that CL-4 gives.
+/// When no source is left, the JSON has the form that CL-4 gives, and the text
+/// says the same.
 #[test]
 fn a_source_that_cannot_be_read_alone() {
+    let (status, out, _) = run(&["info", "no/such.las"]);
+    assert_eq!(status, Some(1));
+    let expected = "catalog
+  sources      0
+  unreadable   1
+  points       0
+  bounds       none
+  epsg         none
+  vertical     none
+  unit         none
+  wkt          none
+";
+    assert_eq!(out, expected);
     let (status, out, error) = run(&["info", "--json", "no/such.las"]);
     assert_eq!(status, Some(1));
     let message = error
