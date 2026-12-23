@@ -110,6 +110,119 @@ fn a_directory_is_not_a_file() {
     );
 }
 
+/// What is of the file itself, on the system that runs the test (D162): it is
+/// not there, its name cannot be one, a part of its path is a file, or it is
+/// no regular file. None of them ends a run that allows missing units.
+#[test]
+fn what_is_no_file_does_not_end_the_run() {
+    let (path, _) = pattern_file("a-file.bin", 10);
+    let dir = path.parent().unwrap().to_path_buf();
+    let long = "n".repeat(5000);
+    let mut paths = vec![
+        dir.join("absent.bin"),
+        dir.join(long),
+        dir.join("a\0b"),
+        path.join("below"),
+        dir.clone(),
+    ];
+    if cfg!(unix) {
+        paths.push("/dev/null".into());
+    }
+    #[cfg(unix)]
+    let _socket = {
+        // The name of a socket is short: 104 bytes on macOS.
+        let path = std::env::temp_dir().join(format!("lasr-{}.sock", std::process::id()));
+        let socket = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        paths.push(path);
+        socket
+    };
+    for path in &paths {
+        let error = LocalFile::open(path).unwrap_err();
+        assert!(!error.concerns_run(), "{error:?}");
+    }
+    #[cfg(unix)]
+    std::fs::remove_file(paths.last().unwrap()).unwrap();
+}
+
+/// A file that may not be opened is of the file too.
+#[cfg(unix)]
+#[test]
+fn a_file_that_may_not_be_opened_does_not_end_the_run() {
+    use std::os::unix::fs::PermissionsExt;
+    let (path, _) = pattern_file("closed.bin", 10);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0)).unwrap();
+    // Whoever may read everything, such as root, opens it.
+    if let Err(error) = LocalFile::open(&path) {
+        assert!(!error.concerns_run(), "{error:?}");
+    }
+}
+
+/// A file that is cut while it is read gives an error of the run and no short
+/// bytes: it is there, and is not the file that was opened (IO-1, D162).
+#[test]
+fn a_file_that_shrinks_ends_the_run() {
+    let (path, bytes) = pattern_file("shrinks.bin", 1000);
+    let file = LocalFile::open(&path).unwrap();
+    let writer = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    writer.set_len(400).unwrap();
+    assert_eq!(file.read(100..400).unwrap(), &bytes[100..400]);
+    for read in [
+        file.read(300..500),
+        file.read(600..700),
+        file.read_all(MOST),
+    ] {
+        let error = read.unwrap_err();
+        assert!(error.concerns_run(), "{error}");
+        assert!(
+            error.to_string().contains("changed while it was read"),
+            "{error}"
+        );
+    }
+    assert!(file.read(1000..1100).unwrap().is_empty());
+}
+
+/// With no file descriptor left a file that is there cannot be opened: that is
+/// of the run, and one that is absent is still absent. This test starts its
+/// own program again with few descriptors, to run the ignored test below.
+#[cfg(unix)]
+#[test]
+fn no_descriptor_left_ends_the_run() {
+    let mut child = std::process::Command::new("sh");
+    child.args(["-c", "ulimit -n 64 && exec \"$0\" \"$@\""]);
+    child.arg(std::env::current_exe().unwrap());
+    child.args(["--ignored", "--exact", "--nocapture", "--test-threads=1"]);
+    child.arg("open_in_a_process_without_descriptors");
+    child.env("LASR_TEST_FEW_DESCRIPTORS", "1");
+    let output = child.output().unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{output:?}");
+    assert!(text.contains("found none left"), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "run by no_descriptor_left_ends_the_run"]
+fn open_in_a_process_without_descriptors() {
+    // Nothing to use up when the ignored tests are run by hand.
+    if std::env::var_os("LASR_TEST_FEW_DESCRIPTORS").is_none() {
+        return;
+    }
+    let (path, bytes) = pattern_file("descriptors.bin", 10);
+    let open = |path: PathBuf| sources().open(&Location::Local(path));
+    let mut held = Vec::new();
+    while let Ok(file) = std::fs::File::open(&path) {
+        held.push(file);
+        assert!(held.len() < 100, "the limit is not kept");
+    }
+    let there = open(path.clone()).unwrap_err();
+    let absent = open(path.with_extension("absent")).unwrap_err();
+    drop(held);
+    assert!(there.concerns_run(), "{there}");
+    assert!(absent.is_not_found() && !absent.concerns_run(), "{absent}");
+    assert_eq!(open(path).unwrap().read_all(MOST).unwrap(), bytes);
+    println!("found none left: {there}");
+}
+
 /// Without the feature `remote`, a remote location is an error that says
 /// the build has no network access (AR-4).
 #[cfg(not(feature = "remote"))]

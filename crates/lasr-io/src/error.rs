@@ -475,7 +475,10 @@ impl Error {
     /// that the object is absent, may not be read or is longer than its reader
     /// takes: a timeout, a lost connection, an overloaded server, all after the
     /// retries, TLS, an answer that breaks HTTP, S3 refusing the credentials
-    /// (D145, D149). A reader that skips units that cannot be read (IO-17), and
+    /// (D145, D149). A local file is judged as an object is (D162): one that is
+    /// not there, may not be opened, is no regular file or is too long is of
+    /// what was read, and every other error, such as no descriptor left or a
+    /// disk that fails, of the run. A reader that skips units that cannot be read (IO-17), and
     /// an engine that keeps going after a failed chunk (EN-44), ask this first
     /// and stop with the error, whatever a run allows.
     ///
@@ -492,11 +495,11 @@ impl Error {
             | Self::EptPlaces { .. } => true,
             Self::Request { failure, .. } => !failure.is_of_the_object(),
             Self::RedirectedVpc { error, .. } => error.concerns_run(),
+            Self::File { range, error, .. } => !is_of_the_file(error, range.is_none()),
+            Self::Listed { error, .. } => !is_of_the_file(error, true),
             Self::InvalidLocation { .. }
             | Self::UnsupportedPrefix { .. }
             | Self::UnsupportedScheme { .. }
-            | Self::File { .. }
-            | Self::Listed { .. }
             | Self::InvalidLas { .. }
             | Self::UnsupportedLas { .. }
             | Self::CopcHierarchy { .. }
@@ -761,9 +764,113 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// Whether an error of the system, met when a local file was opened or later
+/// when it was read, says something of the file: that it is not there, may not
+/// be opened, is no regular file, has a name that the system does not take, or
+/// is longer than its reader takes. Any other may pass, or is of the machine:
+/// no descriptor or memory left, a disk that fails, a network mount that went
+/// away, a file that changed while it was read (IO-17, D162). A kind that the
+/// standard library does not name is among them.
+fn is_of_the_file(error: &io::Error, opening: bool) -> bool {
+    use io::ErrorKind as K;
+    /// What Windows says of a share or a drive that is away, some of which the
+    /// standard library takes for a file that is not found, and of a file that
+    /// another program holds: `ERROR_INVALID_DRIVE`,
+    /// `ERROR_SHARING_VIOLATION`, `ERROR_LOCK_VIOLATION`, `ERROR_BAD_NETPATH`,
+    /// `ERROR_NETWORK_ACCESS_DENIED` and `ERROR_BAD_NET_NAME`.
+    const MAY_PASS: [i32; 6] = [15, 32, 33, 53, 65, 67];
+    if cfg!(windows)
+        && error
+            .raw_os_error()
+            .is_some_and(|code| MAY_PASS.contains(&code))
+    {
+        return false;
+    }
+    match error.kind() {
+        // Of lasr-rs itself (IO-15), before anything is read.
+        K::FileTooLarge => true,
+        // A name with a zero byte is `InvalidInput`, and so is what lasr-rs
+        // says of a thing that is no regular file.
+        K::NotFound
+        | K::PermissionDenied
+        | K::IsADirectory
+        | K::NotADirectory
+        | K::InvalidFilename
+        | K::InvalidInput => opening,
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Errors of a local file, by kind and by the numbers of the system
+    /// (D162): the same kind may be of the file when it is opened, and of the
+    /// run when it is read.
+    #[test]
+    fn a_local_error_is_of_the_file_or_of_the_run() {
+        use io::ErrorKind as K;
+        let both = |error: fn() -> io::Error| {
+            let path = PathBuf::from("a.las");
+            let [open, read] = [None, Some(0..9)].map(|range| Error::File {
+                path: path.clone(),
+                range,
+                error: error(),
+            });
+            let listed = Error::Listed {
+                path,
+                error: error(),
+            };
+            assert_eq!(listed.concerns_run(), open.concerns_run(), "{listed}");
+            assert!(!open.ended_run() && !read.ended_run());
+            (open.concerns_run(), read.concerns_run())
+        };
+        let of_the_file = (false, true);
+        let of_the_run = (true, true);
+        assert_eq!(both(|| K::FileTooLarge.into()), (false, false));
+        assert_eq!(both(|| K::NotFound.into()), of_the_file);
+        assert_eq!(both(|| K::PermissionDenied.into()), of_the_file);
+        assert_eq!(both(|| K::IsADirectory.into()), of_the_file);
+        assert_eq!(both(|| K::NotADirectory.into()), of_the_file);
+        assert_eq!(both(|| K::InvalidFilename.into()), of_the_file);
+        assert_eq!(both(|| K::InvalidInput.into()), of_the_file);
+        assert_eq!(both(|| K::OutOfMemory.into()), of_the_run);
+        assert_eq!(both(|| K::TimedOut.into()), of_the_run);
+        assert_eq!(both(|| K::StaleNetworkFileHandle.into()), of_the_run);
+        assert_eq!(both(|| K::UnexpectedEof.into()), of_the_run);
+        assert_eq!(both(|| K::ResourceBusy.into()), of_the_run);
+        assert_eq!(both(|| K::Interrupted.into()), of_the_run);
+        assert_eq!(both(|| K::Other.into()), of_the_run);
+        assert_eq!(both(|| io::Error::other("x")), of_the_run);
+        #[cfg(unix)]
+        {
+            // ENOENT, EACCES, ENOTDIR, then EIO, ENFILE, EMFILE: the numbers of
+            // Linux and of macOS.
+            assert_eq!(both(|| io::Error::from_raw_os_error(2)), of_the_file);
+            assert_eq!(both(|| io::Error::from_raw_os_error(13)), of_the_file);
+            assert_eq!(both(|| io::Error::from_raw_os_error(20)), of_the_file);
+            assert_eq!(both(|| io::Error::from_raw_os_error(5)), of_the_run);
+            assert_eq!(both(|| io::Error::from_raw_os_error(23)), of_the_run);
+            assert_eq!(both(|| io::Error::from_raw_os_error(24)), of_the_run);
+        }
+        #[cfg(windows)]
+        {
+            // A file and a path that are not found, access denied; then no
+            // handle left, no such drive, a device that is not ready, a file in
+            // use, a network path, a share and a connection that are gone.
+            assert_eq!(both(|| io::Error::from_raw_os_error(2)), of_the_file);
+            assert_eq!(both(|| io::Error::from_raw_os_error(3)), of_the_file);
+            assert_eq!(both(|| io::Error::from_raw_os_error(5)), of_the_file);
+            assert_eq!(both(|| io::Error::from_raw_os_error(4)), of_the_run);
+            assert_eq!(both(|| io::Error::from_raw_os_error(15)), of_the_run);
+            assert_eq!(both(|| io::Error::from_raw_os_error(21)), of_the_run);
+            assert_eq!(both(|| io::Error::from_raw_os_error(32)), of_the_run);
+            assert_eq!(both(|| io::Error::from_raw_os_error(53)), of_the_run);
+            assert_eq!(both(|| io::Error::from_raw_os_error(64)), of_the_run);
+            assert_eq!(both(|| io::Error::from_raw_os_error(67)), of_the_run);
+        }
+    }
 
     #[test]
     fn transient_failures_are_those_of_io9() {

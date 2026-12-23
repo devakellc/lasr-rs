@@ -9,7 +9,7 @@ use std::sync::{Arc, Barrier};
 use lasr_core::attribute::Scaling;
 use lasr_io::copc::{CopcFile, Query, Region, is_copc};
 use lasr_io::las::{LasFile, Selection};
-use lasr_io::{ByteSource, Error, Location, MemorySource, Url, WarningKind};
+use lasr_io::{ByteSource, Error, Failure, Location, MemorySource, Url, WarningKind};
 use serde_json::Value;
 
 use super::{
@@ -458,17 +458,17 @@ fn counts_that_the_bytes_do_not_bear_out_are_refused() {
     assert_eq!(keys(&nodes)[..2], ["0-0-0-0", "1-0-0-1"]);
 }
 
-/// Makes the error of a read of a run that has ended.
+/// Makes the error of a read that ends the run.
 type Ended = fn(Box<Url>, Range<u64>) -> Error;
 
 /// A local source, slow enough that threads which ask at once wait for each
 /// other, that counts its reads of metadata and fails those that start at one
-/// byte, as a file does or as a run that has ended.
+/// byte, as a page that may not be read does or with an error of the run.
 #[derive(Debug)]
 struct Watched {
     memory: MemorySource,
     fails_at: Option<u64>,
-    /// The error of a run that has ended, when the read fails with one.
+    /// The error of the run, when the read fails with one.
     ended: Option<Ended>,
     /// The length it says it has, when not its own.
     says: Option<u64>,
@@ -496,10 +496,11 @@ impl ByteSource for Watched {
                 let url = Url::parse("https://h.example/made.copc.laz").unwrap();
                 return Err(ended(Box::new(url), range));
             }
-            return Err(Error::File {
-                path: "made.copc.laz".into(),
+            return Err(Error::Request {
+                url: Box::new(Url::parse("https://h.example/made.copc.laz").unwrap()),
                 range: Some(range),
-                error: std::io::ErrorKind::UnexpectedEof.into(),
+                failure: Failure::Refused,
+                cause: "a trap".into(),
             });
         }
         self.memory.read(range)
@@ -584,8 +585,9 @@ fn a_missing_page_beside_the_region_is_left_out_as_nodes_are() {
 }
 
 /// A page that is not read because the run has ended, by a cancel or by a
-/// panic of the scheduler, is not a missing one (IO-17): the query ends with
-/// that error, and nothing is kept, so that a later one reads the page again.
+/// panic of the scheduler, or because a local file cannot be read any more
+/// (D162), is not a missing one (IO-17): the query ends with that error, and
+/// nothing is kept, so that a later one reads the page again.
 #[test]
 fn a_run_that_has_ended_has_no_missing_pages() {
     let cancelled: Ended = |url, range| Error::Cancelled {
@@ -597,7 +599,12 @@ fn a_run_that_has_ended_has_no_missing_pages() {
         range: Some(range),
         message: "a trap".into(),
     };
-    for ended in [cancelled, panicked] {
+    let failed: Ended = |_, range| Error::File {
+        path: "made.copc.laz".into(),
+        range: Some(range),
+        error: std::io::Error::other("the disk failed"),
+    };
+    for ended in [cancelled, panicked, failed] {
         let (source, file) = watched(bytes(&made("small")), Some(5806), Some(ended));
         let url = Url::parse("https://h.example/made.copc.laz").unwrap();
         let expected = ended(Box::new(url), 0..1);

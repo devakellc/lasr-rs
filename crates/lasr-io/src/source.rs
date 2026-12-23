@@ -81,6 +81,12 @@ pub struct LocalFile {
 impl LocalFile {
     /// Opens a file. Its length is that of the file when it is opened: bytes
     /// added later are not read.
+    ///
+    /// # Errors
+    ///
+    /// A file that cannot be opened, and what is no regular file, which is
+    /// asked before it is opened: opening a named pipe would wait for ever, and
+    /// a socket gives an error that does not say what it is.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
         let path = path.as_ref().to_path_buf();
         let error = |error| Error::File {
@@ -88,14 +94,21 @@ impl LocalFile {
             range: None,
             error,
         };
-        let file = File::open(&path).map_err(error)?;
-        let metadata = file.metadata().map_err(error)?;
-        if metadata.is_dir() {
+        let kind = std::fs::metadata(&path).map_err(error)?;
+        if kind.is_dir() {
             return Err(error(io::Error::new(
                 io::ErrorKind::IsADirectory,
                 "a directory is not a file",
             )));
         }
+        if !kind.is_file() {
+            return Err(error(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "it is not a regular file",
+            )));
+        }
+        let file = File::open(&path).map_err(error)?;
+        let metadata = file.metadata().map_err(error)?;
         Ok(Self {
             location: Location::Local(path.clone()),
             path,
@@ -175,8 +188,18 @@ impl ByteSource for LocalFile {
         })?;
         let mut bytes = vec![0; size];
         let filled = self.read_at(&mut bytes, start).map_err(error)?;
-        // The file shrank since it was opened.
-        bytes.truncate(filled);
+        if filled < size {
+            // It shrank since it was opened, as a remote object may (IO-1).
+            return Err(error(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                format!(
+                    "the file changed while it was read: it was {} bytes long and now ends at \
+                     byte {}",
+                    self.length,
+                    start + filled as u64
+                ),
+            )));
+        }
         Ok(bytes)
     }
 
