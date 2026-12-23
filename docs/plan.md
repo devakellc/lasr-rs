@@ -553,8 +553,8 @@ What P1-7 leaves to the packages that build on it:
   The `CopcFile` remembers both, so the chunks of a run share one. Chunks of a
   local file may then have been made from the hierarchy already, and may be
   short, so the file has to be read again as LAZ from its first chunk, or the
-  run has to fail and say so: P2a-3 settles which. It is never a missing unit, whatever `--allow-missing`
-  says.
+  run has to fail and say so: P2a-3 settles which. It is never a missing unit,
+  whatever `--allow-missing` says.
 - P2a-6. `lasr info` prints the points of each depth, from
   `nodes(&Query::default())`.
 - Phase 5, the COPC writer. The files of `tests/golden/copc` and the queries
