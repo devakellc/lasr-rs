@@ -227,7 +227,7 @@ counts that match lasR and PDAL. `lasr info` works.
 | P1-9d | Tests of the memory that a hostile header takes | IO-33, DM-3, IO-23, QR-8 | The figures of IO-33 for one header fail a test when they grow by 2 to 6 %, or fall by a tenth, with the list of the records kept and not: 77,600 empty records, alone, with a long WKT, with one that costs the most to parse and with descriptors; 59,900 small key directories, 63 full ones, and values that overlap; 21,483 descriptors, and as many as are read with 57,000 other records, or beside the WKT that costs the most. They are counted by the allocator of the fuzz package, since `lasr-io` allows no `unsafe` (`fuzz/tests/headers.rs`, on Linux in CI). 64 headers read at once over HTTP stay under 690 MB resident, and one under 14 MB, in a process of its own with a setting of glibc that `lasr` runs without (IO-33) (`crates/lasr-io/tests/header_memory.rs`, Linux with glibc only). Each file is made in the tests (`fuzz/src/headers.rs`). With the copy of the records that was there before put back, both tests fail in every one of 30 runs on one CPU, and without it none does, nor under load. Building it found a header that took three times what IO-33 said, of extra-bytes descriptors: the first 5,461 are now read (D166). `crates/lasr-io/tests/las/descriptor_limit.rs` tests the last that is read and the first that is not, in records of several lengths, one that is cut, and copies: to the byte when nothing changed, with the descriptors that were not read behind the others when a stage changed the attributes; `lasr info` gives the warning once in both forms; two files that differ only in descriptors that were not read are merged without a wrong name (D174). `crates/lasr-io/src/las/writer/names.rs` does the same to 20,000 random files with a limit of 5 descriptors: no byte is written under the name or type of another, and no name is lost without a warning. Built on the branch `p1-9d-header-memory` |
 | P1-9e | A warning for a file that is cut short | IO-24, IO-29, CL-4 | Opening a LAZ file whose chunk table should lie at its end or beyond gives one warning, `LazCutShort`, and opening a file, compressed or not, that does not hold its extended records whole gives `RecordsCutShort` (D178), from the bytes and the length that opening it brought: in the catalog of a run, with and without records asked for, in `lasr info`, and for the tiles of an EPT dataset. Tests cut LASzip's files, point by point, layered and of variable chunks, from the start of the points to the end, and compare what is read; files with three extended records are cut at every byte of them, and the warning comes exactly where listing them fails, as far as the first read shows it. The catalog tells a cut file alone, in a directory and in a VPC, on disk and over HTTP, its header asked for, joined and kept, with the requests of a sound file; of 20 cut files four are named and the others counted. A COPC file is told wherever it is cut, and its reader refuses it; `lasr info`, which refuses it, gives the error alone. What is no sign of a cut gives none (an interrupted compressor, an offset of −1, no points, no chunks, a length that is not known), and no fixture does. Each fails when its rule is broken |
 | P1-10 | LAX reader | IO-48 | For the `bcts` and benchmark tiles the intervals selected for a set of boxes equal those LASlib selects, computed in the image; a bounded read decodes only those intervals. A fuzz target exists. Delivered in two halves. The first, the reader (`lasr_io::las::LaxIndex`), meets: for 793 regions of 13 files, the four `bcts` tiles and the four benchmark tiles among them, boxes, buffer strips and circles grown as lasR grows them, the intervals equal those LASlib selects, in its order (`tests/golden/lax`, a new step of the reference tooling, `run.sh lax`, in the nightly job without the benchmark tiles); lasR writes the indexes of the benchmark tiles in that step, and they are committed (352 KB), so that the comparison is a tier 1 test. The read of an uncompressed file through an index (`LasFile::lax_index`, `LaxIndex::candidates`, `LasFile::read_candidates`) reads the bytes of the selected records and no other, and gives the points of the whole file filtered by position, on 6,000 regions of 150 files made at random, on `Example.las`, on a file whose header box is stale and, in the data directory, on `Megaplot.las`, `MixedConifer.las` and `Topography.las`, with the counts LASlib gives. An index that is damaged or does not fit its file is not used, with a warning (D55, V86). Truncations at every offset, fields that lie and 20,000 mutations are tests, and one bounds the address space that an index makes its reader reserve. The fuzz target `lax` parses, checks and asks an index, with budgets of memory of its own (QR-8). The second half reads LAZ files with each chunk fetched and decoded once: `LasFile::candidate_reads` groups the intervals of a query by the units of P1-3, one read for each, and `LasFile::read_candidates` gives its points. On LAZ files of every point format, of the encoders of laszip and PDAL, in fixed, variable and no chunks, a query reads the bytes of each chunk that holds a candidate once and no other, and gives the points of the whole file filtered by position; so do the `bcts` tiles, with the counts LASlib gives, in the data directory. Read into another scale (DM-14), 6,400 regions of 160 files give the points of the whole file read into that scale and filtered (DM-23, V87) |
-| P1-11 | `lasr info`, `lasr version` and a reader-level benchmark harness | CL-3, CL-4, QR-1, QR-2 | `lasr info --json` gives the fields of CL-4 for every fixture; its golden files are this project's own, reviewed when committed, and their counts, bounds, scales and offsets agree with `pdal info` in the image. `lasr version` prints what CL-3 says. QR-1 and QR-2 are measured with the harness and recorded. Delivered in two pull requests. The first half (branch `p1-11a-info`) meets: `lasr version`, whose commit is that of the golden files (`version_names_the_program_and_the_reference`); `lasr info`, with and without `--json`, for LAS, LAZ and COPC files, directories and VPC files, with the exit statuses of CL-1 and the streams of CL-2 (D101, D102), each file opened once; a golden file for each of the 86 fixtures of `tests/data` that can be opened, for two directories, and for the nine sources of the data directory (`tests/golden/info`), and a test that names the seven that are refused, each with the reason and a part of its message, and fails on a file of `tests/data` that is in no list (`every_fixture_has_a_golden_file_or_a_reason`); `run.sh info`, in the nightly job, in which the kind, version, point format, count, bounds, scales, offsets, records, EPSG codes and unit name of the files of these golden files agree with `pdal info`, bounds to the 10 digits PDAL prints and to the bit with the header, read apart; the harness, `crates/lasr-io/examples/readers`, whose modes, threads, batches and checks a test runs on small fixtures (`tests/readers_harness.rs`), and `tools/bench/readers.sh`, which runs it beside lasR as P1-0 did, tried on small files only. A VPC whose hrefs are URLs is read already, each file with one request (`the_remote_files_of_a_vpc_are_read_once`). The second half meets the rest: EPT sources, remote inputs and headers read in parallel, the report on the readable sources beside those that cannot be read (D104), and the recorded figures of QR-1 and QR-2 |
+| P1-11 | `lasr info`, `lasr version` and a reader-level benchmark harness | CL-3, CL-4, QR-1, QR-2 | `lasr info --json` gives the fields of CL-4 for every fixture; its golden files are this project's own, reviewed when committed, and their counts, bounds, scales and offsets agree with `pdal info` in the image. `lasr version` prints what CL-3 says. QR-1 and QR-2 are measured with the harness and recorded. Delivered in two pull requests. The first half (branch `p1-11a-info`) meets: `lasr version`, whose commit is that of the golden files (`version_names_the_program_and_the_reference`); `lasr info`, with and without `--json`, for LAS, LAZ and COPC files, directories and VPC files, with the exit statuses of CL-1 and the streams of CL-2 (D101, D102), each file opened once; a golden file for each of the 86 fixtures of `tests/data` that can be opened, for two directories, and for the nine sources of the data directory (`tests/golden/info`), and a test that names the seven that are refused, each with the reason and a part of its message, and fails on a file of `tests/data` that is in no list (`every_fixture_has_a_golden_file_or_a_reason`); `run.sh info`, in the nightly job, in which the kind, version, point format, count, bounds, scales, offsets, records, EPSG codes and unit name of the files of these golden files agree with `pdal info`, bounds to the 10 digits PDAL prints and to the bit with the header, read apart; the harness, `crates/lasr-io/examples/readers`, whose modes, threads, batches and checks a test runs on small fixtures (`tests/readers_harness.rs`), and `tools/bench/readers.sh`, which runs it beside lasR as P1-0 did, tried on small files only. A VPC whose hrefs are URLs is read already, each file with one request (`the_remote_files_of_a_vpc_are_read_once`). The second half (branch `p1-11b-info-remote`) meets: LAS, LAZ and COPC files, a VPC and an EPT dataset over HTTP and on S3, which give in JSON and in text what they give on disk, with one request for each file read (`every_kind_of_source_gives_what_it_gives_on_disk`); the report on the readable sources beside those that cannot be read, in the form of CL-4 (D104, D150, D164), beside a header that makes a reader panic (D173), beside a directory that is not there or cannot be listed (D167), and beside a server that does not answer, which is given up after 3 files, as is one that redirects to such a server (D168, D170; `crates/lasr-cli/tests/info_remote.rs`, `info.rs`, and `catalog/readable.rs` of lasr-io); and that no query string, credential or hidden name reaches either stream. The recorded figures of QR-1 and QR-2 remain: they need a quiet machine |
 
 Open questions that block phase 1 packages:
 
@@ -480,10 +480,14 @@ What P1-9 leaves:
   longer need, takes a place of a `Cutoff` (`crates/lasr-io/src/cutoff.rs`), as
   the catalog's do; one that hands over a `Batch` drops it. An error that a
   caller goes past must not end the `Cutoff`: the files after it are still
-  needed. A read given up ends with `Error::Cancelled`, for which
-  `Error::concerns_run` is true: a reader that skips missing units (IO-17) must
-  drop it, or it would end a run that goes on. A request in flight ends by
-  itself (D169); P2b-4 looks at that again.
+  needed, as those of `lasr info` are (`Catalog::build_readable`). It needs no
+  `Cutoff` for a server that it gives up either: the files that it names
+  without asking were never handed to the scheduler, and those that were are
+  waited for, since one that is read shows that the server gives files (IO-45).
+  A read given up ends with `Error::Cancelled`, for which `Error::concerns_run`
+  is true: a reader that skips missing units (IO-17) must drop it, or it would
+  end a run that goes on. A request in flight ends by itself (D169); P2b-4
+  looks at that again.
 - P1-5c. The rule of the limit is slow on remote headers that bring few
   bytes, or late: `docs/benchmarks.md` has the cases, and `cargo test
   --release -p lasr-io --test catalog_remote -- --ignored --nocapture` runs
@@ -508,30 +512,26 @@ What P1-9 leaves:
   what it leaves out and the warning of DM-39, is asked for once, at the end.
   The planner answers OQ-53, which box stands.
 
-What the first half of P1-11 leaves:
+What P1-11 leaves:
 
-- Its second half, remote sources. Everything `lasr info` prints comes from
-  `Catalog::build_with_records` and `Catalog::fill_all`, which open each file
-  once in `read_all`: since the second part of P1-9 remote inputs are taken and
-  their headers read in parallel (IO-45). What is owed are the tests of what
-  `lasr info` prints of them, an EPT dataset included, whose local form P1-9
-  built (its third part).
-- Its second half, D104: one file that cannot be read must not hide the others
-  (CL-4 gives the form, the member `unreadable`). It needs from the catalog a
-  way to build that goes on past a source that cannot be read and gives each
-  with its error, in catalog order: `read_all` returning a result per location
-  in the place of the first error, `Builder` leaving those sources out, and the
-  same for a missing local file, which `check_distinct` refuses before any is
-  opened, and for `fill_all`. A run keeps `Catalog::build`, which stops at the
-  first. `read_all` is what the second half of P1-9 rewrites, so D104 comes
-  after it. The test `one_unreadable_file_hides_the_others_until_d104_is_built`
-  pins what is built today, and is changed with it. OQ-90, whether a file that
-  the command line names is treated so too, is to be answered before. An error
-  for which `Error::ended_run` is true stops it (P1-5f, below).
-- Its second half, the record of QR-1 and QR-2: the commands are in section
-  P1-11 of `docs/benchmarks.md`, for the virtual machine of 2026-12-23, with
-  lasR in the reference image; they need that machine to themselves. 1, 4, 8 and
-  16 threads decide (D182). The harness measures the size of a batch of an
+- `Catalog::build_readable` goes on past a source that cannot be read, for
+  `lasr info`, and stops only with a run that has ended (`Error::ended_run`); a
+  run keeps `Catalog::build_with`, which stops at the first error. A panic of a
+  reader of headers is an error of its file for the first (D173).
+- P2a-5. The hook of `crates/lasr-cli/src/main.rs` prints the place of a panic
+  and not its text (EN-43). `lasr run`, whose jobs catch panics (EN-20), needs
+  `literal_message` (`crates/lasr-io/src/error.rs`) for the text of its errors.
+- A server that fails for file after file is given up by `lasr info` alone
+  (D168, D186, D187): `Turns` (`crates/lasr-io/src/catalog/turns.rs`) says
+  which file is read next, for a run too, where no file is held back. What
+  counts is said by `told` (`crates/lasr-io/src/catalog/header.rs`), which
+  names every kind of `Failure`, so that a new one is decided there and in
+  IO-45. The `Cutoff` that it holds ends at the first file whose error ends the
+  reading (`Turns::fail`, P1-5g).
+- The record of QR-1 and QR-2, the rest of the package: the commands are in
+  section P1-11 of `docs/benchmarks.md`, for the virtual machine of 2026-12-23,
+  with lasR in the reference image; they need that machine to themselves. 1, 4,
+  8 and 16 threads decide (D182). The harness measures the size of a batch of an
   uncompressed file too, for EN-40.
 - Every package that adds a file to `tests/data`: a source needs its golden
   file of `lasr info` (`LASR_RS_BLESS=1 cargo test -p lasr-cli --test info`,
@@ -803,10 +803,11 @@ What P1-5 part 2 leaves to the packages that build on it:
     ask it (P1-8b, `crates/lasr-io/tests/s3/ept.rs`), so that an error of the
     run leaves no page or tile out and never makes another tile the probe tile
     (D93).
-  - `lasr info` that goes on past a source it cannot read (D104) asks
-    `Error::ended_run`: a source whose credentials or bucket S3 refuses is
-    named and the others are reported, with the exit status of D104 (D150). It is
-    true for `Error::Cancelled` and `Error::SchedulerPanicked` (IO-17, D130);
+  - `lasr info`, which goes on past a source it cannot read (D104), does not ask
+    it but `Error::ended_run` (CL-4): a source whose credentials or bucket S3 refuses is named and the
+    others are reported, with the exit status of D104 (D150), and so is every
+    other for which `concerns_run` is true. `Error::ended_run` is true for
+    `Error::Cancelled` and `Error::SchedulerPanicked` (IO-17, D130);
     else every file not yet read would be listed as unreadable.
   - P2a-5: `--keep-going` asks `Error::concerns_run`, so that S3 access that
     does not work stops the run (D145), as do a failure of the network that

@@ -554,6 +554,44 @@ pub(crate) fn was_redirected(source: &Arc<dyn ByteSource>) -> bool {
     false
 }
 
+/// How far the last request to a source came.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(feature = "remote"), allow(dead_code))]
+pub(crate) enum Reached {
+    /// It was not sent, for a reason that says nothing of a server: none was
+    /// asked for, this machine has no file descriptor left for a connection, or
+    /// lasr-rs panicked.
+    Nobody,
+    /// A server that did not answer: no connection, directly or through a proxy,
+    /// no TLS, or no headers of an answer.
+    NoAnswer,
+    /// A server that answered, whatever it said, if only in part. A redirect
+    /// that is followed is no answer: it leads to another request.
+    Answer,
+}
+
+/// What became of the last request to a source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LastRequest {
+    pub(crate) reached: Reached,
+    /// Whether a redirect had led to it, and so to another server.
+    pub(crate) led_on: bool,
+}
+
+/// The last request to `source`, which this reader alone reads.
+pub(crate) fn last_request(source: &Arc<dyn ByteSource>) -> LastRequest {
+    #[cfg(feature = "remote")]
+    if let Some((_, object)) = crate::scheduler::scheduled(source) {
+        return object.last_request();
+    }
+    #[cfg(not(feature = "remote"))]
+    let _ = source;
+    LastRequest {
+        reached: Reached::Nobody,
+        led_on: false,
+    }
+}
+
 impl fmt::Debug for ByteSources {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut debug = f.debug_struct("ByteSources");

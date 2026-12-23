@@ -7,6 +7,7 @@
 //! - `ept`: an EPT dataset as the source of a run, against the golden files,
 //!   local and behind a URL;
 //! - `inputs`: what the inputs may be, their order, and what fails;
+//! - `readable`: catalogs that go on past the sources that cannot be read;
 //! - `remote`: files and VPC files behind URLs, from the local test server:
 //!   what they cost in requests, and that the catalog and its errors are the
 //!   same whatever the order of the answers;
@@ -36,6 +37,7 @@ mod cut;
 mod ept;
 mod hostile;
 mod inputs;
+mod readable;
 #[cfg(feature = "remote")]
 mod remote;
 mod vpc;

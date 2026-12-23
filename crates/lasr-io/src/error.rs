@@ -12,13 +12,12 @@ use std::fmt;
 use std::io;
 use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::location::{Location, Url, redact};
 
 /// An error of lasr-io. Each message names the location, the byte range and
 /// the cause, never a query string or a credential (IO-4).
-#[derive(Debug)]
 #[non_exhaustive]
 pub enum Error {
     /// A location that cannot be parsed (IO-2): an empty string, a URL
@@ -342,13 +341,31 @@ pub enum Error {
     },
     /// The reader of the header of a file for a catalog, or of what opens an
     /// EPT dataset, panicked, a defect of lasr-rs. It names the file and says
-    /// nothing of it: nothing is left out for it ([`Error::concerns_run`]). The
-    /// catalog ends with it, and the I/O of the run is not cancelled (EN-43).
+    /// nothing of it: nothing is left out for it ([`Error::concerns_run`]). A
+    /// run ends with it, though its I/O is not cancelled (EN-43); a catalog that
+    /// goes on past files that cannot be read goes on past this one (D173).
     HeaderPanicked {
         /// The file whose header was read, boxed to keep the error small.
         location: Box<Location>,
-        /// The message of the panic, cut when it is long.
+        /// The message of the panic, when it is a text of the code.
         message: String,
+    },
+    /// A remote file that was not asked for, because its server failed, in a
+    /// way that says nothing of the file, for as many files as give it up, and
+    /// had given none: only a catalog that goes on past files that cannot be
+    /// read gives a server up (D168, D186, D187). It says nothing of the file.
+    ServerGivenUp {
+        /// The file, boxed to keep the error small.
+        location: Box<Location>,
+        /// The server, as messages name it.
+        server: String,
+        /// The files in a row for which it failed.
+        files: usize,
+        /// How it failed for them.
+        how: ServerFailures,
+        /// Whether it redirected some of them to a server that failed so
+        /// (D170).
+        redirected: bool,
     },
     /// A remote read that did not complete because the run was cancelled
     /// (EN-43, EN-45). It says nothing of the object: see
@@ -411,6 +428,44 @@ pub enum Failure {
     /// body, an object whose length changed while it was read, a panic in the
     /// attempt, which is a defect of lasr-rs.
     Final,
+}
+
+/// How a server failed for the files for which it is given up
+/// ([`Error::ServerGivenUp`]), each after the retries of its request: one of
+/// these for each, so that at least one is set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ServerFailures {
+    /// It did not answer for one of them (D168).
+    pub silent: bool,
+    /// Its answer for one of them stopped, came too slowly or was cut (D187).
+    pub unfinished: bool,
+    /// Its answer for one of them said that it is overloaded or failing, by a
+    /// status that is retried (IO-9, D186).
+    pub overloaded: bool,
+}
+
+impl fmt::Display for ServerFailures {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let said = [
+            (self.silent, "did not answer"),
+            (self.unfinished, "did not finish its answer"),
+            (
+                self.overloaded,
+                "answered with a status that says it is overloaded or failing, such as 503",
+            ),
+        ];
+        let said: Vec<&str> = (said.iter())
+            .filter_map(|(is_so, text)| is_so.then_some(*text))
+            .collect();
+        f.write_str(&said.join(", or "))?;
+        // The last of several, and the example, end with a comma.
+        f.write_str(if said.len() > 1 || self.overloaded {
+            ","
+        } else {
+            ""
+        })
+    }
 }
 
 impl Failure {
@@ -587,6 +642,7 @@ impl Error {
             Self::Cancelled { .. }
             | Self::SchedulerPanicked { .. }
             | Self::HeaderPanicked { .. }
+            | Self::ServerGivenUp { .. }
             | Self::S3Setup { .. }
             | Self::S3Unsupported { .. }
             | Self::NoNetwork { .. }
@@ -637,6 +693,22 @@ impl Error {
     }
 }
 
+/// The name of a local file that cannot be opened, as messages show it. What a
+/// user typed, or a VPC names, may be a URL that lost its scheme, whose
+/// signature or password must not be shown (IO-4). A path at which there is
+/// something is none: it is not allowed, or is refused by the catalog, whose
+/// error has a text of its own, for not being a regular file.
+pub(crate) fn shown_path(path: &Path, error: &io::Error) -> String {
+    let whole = path.to_string_lossy();
+    let is_there = error.kind() == io::ErrorKind::PermissionDenied
+        || (error.kind() == io::ErrorKind::InvalidInput && error.get_ref().is_some());
+    if is_there {
+        whole.into_owned()
+    } else {
+        redact(&whole)
+    }
+}
+
 /// Bytes of a request or a read, inclusive as in HTTP: `bytes 0-99`.
 struct Bytes<'a>(&'a Option<Range<u64>>);
 
@@ -684,19 +756,8 @@ impl fmt::Display for Error {
                 range: None,
                 error,
             } => {
-                // What a user typed, or a VPC names, may be a URL that lost its
-                // scheme, whose signature or password must not be shown
-                // (IO-4). A path at which there is something is none: it is
-                // not allowed, or is refused by the catalog, whose error has a
-                // text of its own, for not being a regular file.
                 let whole = path.to_string_lossy();
-                let is_there = error.kind() == io::ErrorKind::PermissionDenied
-                    || (error.kind() == io::ErrorKind::InvalidInput && error.get_ref().is_some());
-                let shown = if is_there {
-                    whole.to_string()
-                } else {
-                    redact(&whole)
-                };
+                let shown = shown_path(path, error);
                 write!(f, "cannot open {shown}: {error}")?;
                 if shown != whole {
                     write!(
@@ -856,14 +917,41 @@ impl fmt::Display for Error {
             ),
             Self::HeaderPanicked { location, message } => write!(
                 f,
-                "{location} was not read: internal error: its reader panicked: {message}"
+                "{location} was not read: internal error, a defect of lasr-rs to be reported: \
+                 its reader panicked: {message}"
             ),
+            Self::ServerGivenUp {
+                location,
+                server,
+                files,
+                how,
+                redirected,
+            } => {
+                let or = if *redirected {
+                    ", or a server that it redirects to,"
+                } else {
+                    ""
+                };
+                write!(
+                    f,
+                    "{location} was not asked for: {server}{or} {how} for {files} other files in \
+                     a row"
+                )
+            }
             Self::Cancelled { url, range } => write!(
                 f,
                 "the read of {} of {url} was stopped: the run was cancelled",
                 Bytes(range)
             ),
         }
+    }
+}
+
+/// The message, so that no form of an error shows what the message hides: a path
+/// may be a URL that lost its scheme, with its password (IO-4).
+impl fmt::Debug for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Error({self})")
     }
 }
 
@@ -886,10 +974,21 @@ pub(crate) fn panic_message(payload: &(dyn Any + Send)) -> String {
     }
 }
 
+/// The message of a panic when it is a literal of the code, which a payload of
+/// `&'static str` is. One that was made as it ran may repeat a part of a
+/// location, with what locations hide (IO-4), a query string or a password, in
+/// any form: it is not given, and the place that the panic hook prints finds the
+/// defect.
+pub(crate) fn literal_message(payload: &(dyn Any + Send)) -> String {
+    if payload.is::<String>() {
+        return "a message that is not shown, as it may hold a part of a location".into();
+    }
+    panic_message(payload)
+}
+
 /// Reads the header of a file for a catalog, the `ept.json` of a dataset and
 /// its probe tile among them. A panic, a defect of lasr-rs, is an error that
-/// names the file at `location`: it ends the reading of the others, and its
-/// caller goes on (EN-43).
+/// names the file at `location`, and the thread goes on (EN-43).
 pub(crate) fn guarded<T>(
     location: &Location,
     read: impl FnOnce() -> Result<T, Error>,
@@ -902,7 +1001,7 @@ pub(crate) fn guarded<T>(
     panic::catch_unwind(AssertUnwindSafe(read)).unwrap_or_else(|payload| {
         Err(Error::HeaderPanicked {
             location: Box::new(location.clone()),
-            message: panic_message(payload.as_ref()),
+            message: literal_message(payload.as_ref()),
         })
     })
 }
@@ -933,6 +1032,49 @@ mod tests {
             || within("panics-json", "ept.json")
         {
             panic!("a panic of the header reader");
+        }
+        if text.ends_with("panics-with-its-name.las") {
+            panic!("a panic at {location:?}?sig=SECRET");
+        }
+    }
+
+    /// Neither form of an error shows what a path that may be a URL without its
+    /// scheme holds before its `@` or after its `?` (IO-4), alone or in another
+    /// error; the others that hold a path say in both forms the same.
+    #[test]
+    fn no_form_shows_what_a_path_may_hide() {
+        let gone = || io::Error::from(io::ErrorKind::NotFound);
+        let file = |path: &str, range| Error::File {
+            path: path.into(),
+            range,
+            error: gone(),
+        };
+        let secret = "user:SECRET@h.example/a.las?sig=SECRET";
+        let listed = Error::RedirectedVpc {
+            vpc: "http://h.example/a.vpc".into(),
+            error: Box::new(file(secret, None)),
+        };
+        for error in [file(secret, None), listed] {
+            for text in [
+                error.to_string(),
+                format!("{error:?}"),
+                format!("{error:#?}"),
+            ] {
+                assert!(text.contains("h.example/a.las"), "{text}");
+                assert!(!text.contains("SECRET"), "{text}");
+            }
+        }
+        let bundle = Error::Bundle {
+            variable: "CURL_CA_BUNDLE",
+            path: "ca.pem".into(),
+            reason: "it is empty".into(),
+        };
+        let listed = Error::Listed {
+            path: "a.las".into(),
+            error: gone(),
+        };
+        for error in [bundle, listed, file("a.las", Some(0..9))] {
+            assert_eq!(format!("{error:?}"), format!("Error({error})"));
         }
     }
 

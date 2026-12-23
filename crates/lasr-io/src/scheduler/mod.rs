@@ -107,9 +107,7 @@ use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::sync::{Arc, Condvar, OnceLock, Weak};
-#[cfg(test)]
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError, Weak};
 use std::thread;
 use std::time::Instant;
 
@@ -121,12 +119,12 @@ use self::retry::Jitter;
 use crate::batch::{Asked, ReadKind};
 use crate::counters::{HostCounts, IoCounts};
 use crate::cutoff::Cutoff;
-use crate::error::{Error, Failure, panic_message};
+use crate::error::{Error, Failure, literal_message, panic_message};
 use crate::http::{Answer, HttpClient, Observer, RequestOptions, learn};
 use crate::location::{Location, Url};
 use crate::s3::S3Object;
 use crate::settings::{HttpSettings, SchedulerSettings};
-use crate::source::ByteSource;
+use crate::source::{ByteSource, LastRequest, Reached};
 
 /// A remote object: its URL, the host its requests are counted for, and its
 /// length once an answer gave it (IO-1). Shared by the reads of a source.
@@ -139,6 +137,8 @@ pub(crate) struct Object {
     host: Arc<str>,
     length: OnceLock<u64>,
     redirected: AtomicBool,
+    /// What became of the last request, a redirect followed among them.
+    last: Mutex<LastRequest>,
     /// Whether the whole of it cannot be 0 bytes: a tile or a hierarchy page
     /// of an EPT dataset. An answer without a byte is then retried (D176).
     never_empty: bool,
@@ -156,6 +156,10 @@ impl Object {
             s3: None,
             length: OnceLock::new(),
             redirected: AtomicBool::new(false),
+            last: Mutex::new(LastRequest {
+                reached: Reached::Nobody,
+                led_on: false,
+            }),
             never_empty: false,
         }
     }
@@ -163,6 +167,28 @@ impl Object {
     /// Whether an answer came after a redirect.
     pub(crate) fn was_redirected(&self) -> bool {
         self.redirected.load(Ordering::Relaxed)
+    }
+
+    /// What became of the last request. It means something to a reader that is
+    /// alone with the object, once its read failed.
+    pub(crate) fn last_request(&self) -> LastRequest {
+        *self.last.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn reached(&self, reached: Reached) {
+        self.last
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .reached = reached;
+    }
+
+    /// A request is about to be sent, to the server that a redirect leads to
+    /// when it was `led_on`.
+    fn asked(&self, led_on: bool) {
+        *self.last.lock().unwrap_or_else(PoisonError::into_inner) = LastRequest {
+            reached: Reached::NoAnswer,
+            led_on,
+        };
     }
 
     fn of_s3(s3: S3Object) -> Self {
@@ -1460,11 +1486,13 @@ impl Shared {
     /// lasr-rs, ends the request with a final error that says so (EN-43):
     /// the thread goes on, the place under the limit is given back, and
     /// every read waiting for the request, metadata included, gets the
-    /// error. The location of the panic goes to standard error with its
-    /// message, as the panic hook prints it.
+    /// error. The place of the panic is what the panic hook prints; its message
+    /// is given when it can hold nothing of the URL ([`literal_message`]).
     fn attempt_caught(&self, job: &Queued<Job>) -> Result<Answer, Error> {
         panic::catch_unwind(AssertUnwindSafe(|| self.attempt(job))).unwrap_or_else(|payload| {
-            let message = panic_message(payload.as_ref());
+            let message = literal_message(payload.as_ref());
+            // It says nothing of the server.
+            job.data.object.reached(Reached::Nobody);
             Err(Error::Request {
                 url: Box::new(job.data.object.url.clone()),
                 range: job.data.asked.range(),
@@ -1476,6 +1504,8 @@ impl Shared {
 
     /// One attempt of `job`, on this thread.
     fn attempt(&self, job: &Queued<Job>) -> Result<Answer, Error> {
+        let data = &job.data;
+        data.object.asked(false);
         #[cfg(test)]
         if let Some(path) = self
             .panic_on
@@ -1490,12 +1520,12 @@ impl Shared {
             shared: self,
             host: job.host(),
             kind: job.kind(),
+            object: &job.data.object,
             received: &job.data.received,
             progress: (job.data.batch.as_ref())
                 .map(|_| Progress::new(job.data.reserved, &self.beyond)),
             flight: job.flight(),
         };
-        let data = &job.data;
         // The client reads the body to its end inside this call, on this
         // thread, and the meter that bounds the call in time (D33) is kept
         // for the thread: a body handed to another thread before it is
@@ -1511,6 +1541,9 @@ impl Shared {
             // range merged or not. It may wait for a credential endpoint,
             // some seconds at most (IO-19).
             Some(s3) => s3.attempt(&data.asked, |request| {
+                // A refusal that leads to another host, or to another
+                // signature, is no answer to what is asked next.
+                data.object.asked(false);
                 let url = request.url().clone();
                 let asked = request.asked().clone();
                 let options = RequestOptions {
@@ -1732,6 +1765,7 @@ struct Observing<'a> {
     shared: &'a Shared,
     host: &'a Arc<str>,
     kind: ReadKind,
+    object: &'a Object,
     received: &'a AtomicU64,
     /// For point data, which is held back (IO-14).
     progress: Option<Progress>,
@@ -1743,6 +1777,18 @@ impl Observer for Observing<'_> {
     fn sent(&self) {
         self.shared
             .locked(|state| state.core.sent(self.host, self.kind));
+    }
+
+    fn replied(&self) {
+        self.object.reached(Reached::Answer);
+    }
+
+    fn not_sent(&self) {
+        self.object.reached(Reached::Nobody);
+    }
+
+    fn led_on(&self) {
+        self.object.asked(true);
     }
 
     fn received(&self, bytes: u64) {
