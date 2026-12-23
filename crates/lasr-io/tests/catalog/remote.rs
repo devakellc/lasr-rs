@@ -769,6 +769,17 @@ fn a_hash_in_a_name_on_s3_and_a_question_mark() {
         assert!(!error.contains("SECRET"), "{error}");
         assert_eq!(server.seen().len() - before, 1, "the VPC alone");
     }
+    // An @ may end a password: nothing of the name is shown (IO-4).
+    for (name, shown) in [
+        ("u:SECRET@other/b.las?x", "'s3://bucket/...'"),
+        ("/u:SECRET@other/b.las?x", "'s3://bucket/...'"),
+        ("u:SECRET?SECRET@other/b.las", "'s3://bucket/...'"),
+        ("s3://u:SECRET?SECRET@other/b.las", "'s3://...'"),
+    ] {
+        let error = build(&[name]).unwrap_err().to_string();
+        assert!(error.contains(shown), "{name}: {error}");
+        assert!(!error.contains("SECRET"), "{error}");
+    }
 }
 
 /// One object listed as an object of S3 and by its URL, read at the same time:

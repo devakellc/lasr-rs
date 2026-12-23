@@ -118,7 +118,8 @@ impl Location {
     /// A reference to an object of S3, a full location or one resolved from
     /// one, is a name: a `#` is part of its key. A `?` is refused, since it may
     /// start a signature pasted by mistake; what follows it is not shown
-    /// (D153).
+    /// (D153), nor is anything of a name that holds an `@`, which may end a
+    /// password.
     pub fn resolve(&self, reference: &str) -> Result<Self, Error> {
         let reference = reference.trim();
         if reference.is_empty() {
@@ -156,8 +157,14 @@ impl Location {
                     key: path.trim_start_matches('/').to_string(),
                 };
                 if question {
+                    // An @ may end a password, which may hold a '?' (IO-4).
+                    let location = if reference.contains('@') {
+                        format!("s3://{bucket}/...")
+                    } else {
+                        resolved.to_string()
+                    };
                     return Err(Error::InvalidLocation {
-                        location: resolved.to_string(),
+                        location,
                         reason: QUESTION_MARK,
                     });
                 }
