@@ -33,6 +33,28 @@ pub struct SkippedUnit {
     pub reason: String,
 }
 
+/// The most pages left out that are kept with their location and reason
+/// (D147): a hierarchy can name millions that are not there.
+pub const MAX_PAGES_NAMED: usize = 1000;
+
+/// The units of a dataset that were left out so far (IO-17).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SkippedUnits {
+    /// Every tile, and the first [`MAX_PAGES_NAMED`] pages, each once, in the
+    /// order of their keys.
+    pub named: Vec<SkippedUnit>,
+    /// How many pages were left out beside those: a report that does not give
+    /// this number says too little.
+    pub other_pages: u64,
+}
+
+impl SkippedUnits {
+    /// How many units were left out.
+    pub fn count(&self) -> u64 {
+        self.named.len() as u64 + self.other_pages
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Ledger {
     warnings: Gathered,
@@ -40,7 +62,11 @@ pub(super) struct Ledger {
     rounded: bool,
     /// The tiles whose warnings were taken.
     examined: HashSet<EptKey>,
-    skipped: BTreeMap<(EptKey, EptUnit), SkippedUnit>,
+    skipped_tiles: BTreeMap<EptKey, SkippedUnit>,
+    /// Those of the lowest keys, whatever the order they came in, and how many
+    /// others there are.
+    skipped_pages: BTreeMap<EptKey, SkippedUnit>,
+    other_pages: u64,
     /// The tiles that hold points outside their cubes, and whether they lie
     /// farther out than their own scale explains.
     outside: BTreeMap<EptKey, bool>,
@@ -112,9 +138,10 @@ impl Ledger {
         warnings
     }
 
-    /// Lists a unit left out, once, with a warning.
+    /// Lists a unit left out, with a warning: a tile once, whatever reads it;
+    /// a page is given once, since the hierarchy asks for none again.
     pub(super) fn skip(&mut self, unit: SkippedUnit) {
-        if self.is_skipped(unit.key, unit.unit) {
+        if unit.unit == EptUnit::Tile && self.is_skipped(unit.key) {
             return;
         }
         self.warn(Warning {
@@ -124,16 +151,37 @@ impl Ledger {
                 reason: unit.reason.clone(),
             },
         });
-        self.skipped.insert((unit.key, unit.unit), unit);
+        match unit.unit {
+            EptUnit::Tile => {
+                self.skipped_tiles.insert(unit.key, unit);
+            }
+            EptUnit::Page => {
+                self.skipped_pages.insert(unit.key, unit);
+                if self.skipped_pages.len() > MAX_PAGES_NAMED {
+                    self.skipped_pages.pop_last();
+                    self.other_pages += 1;
+                }
+            }
+        }
     }
 
-    pub(super) fn is_skipped(&self, key: EptKey, unit: EptUnit) -> bool {
-        self.skipped.contains_key(&(key, unit))
+    /// Whether a tile was left out.
+    pub(super) fn is_skipped(&self, tile: EptKey) -> bool {
+        self.skipped_tiles.contains_key(&tile)
     }
 
-    /// The units left out, in the order of their keys.
-    pub(super) fn skipped(&self) -> Vec<SkippedUnit> {
-        self.skipped.values().cloned().collect()
+    /// The units left out.
+    pub(super) fn skipped(&self) -> SkippedUnits {
+        let units = self
+            .skipped_pages
+            .values()
+            .chain(self.skipped_tiles.values());
+        let mut named: Vec<_> = units.cloned().collect();
+        named.sort_by_key(|unit| (unit.key, unit.unit));
+        SkippedUnits {
+            named,
+            other_pages: self.other_pages,
+        }
     }
 
     /// Counts the size of a tile that was opened.
@@ -189,6 +237,43 @@ mod tests {
         // 2 and 6 are as near: the shallower.
         assert_eq!(ledger.estimate(&node(4, 10)), Some(170));
         assert_eq!(ledger.estimate(&node(2, u64::MAX)), Some(u64::MAX));
+    }
+
+    /// The pages of the lowest keys are named, in whatever order they come,
+    /// and the others counted, in the list and in the warnings.
+    #[test]
+    fn pages_left_out_are_named_up_to_a_number() {
+        let unit = |unit, x| SkippedUnit {
+            location: Location::Local("page".into()),
+            unit,
+            key: EptKey::new(11, x, 0, 0).unwrap(),
+            points: None,
+            reason: "gone".into(),
+        };
+        let most = MAX_PAGES_NAMED as u32;
+        for (pages, others) in [(most, 0), (most + 7, 7)] {
+            let mut ledger = Ledger::default();
+            for x in (0..pages).rev() {
+                ledger.skip(unit(EptUnit::Page, x));
+            }
+            // Tiles are all named, and do not count among the pages.
+            for x in [0, pages, 0] {
+                ledger.skip(unit(EptUnit::Tile, x));
+            }
+            let skipped = ledger.skipped();
+            assert_eq!(skipped.other_pages, others);
+            assert_eq!(skipped.count(), u64::from(pages) + 2);
+            let named = skipped.named.iter().map(|u| (u.key.place()[0], u.unit));
+            let mut expected: Vec<_> = (0..most).map(|x| (x, EptUnit::Page)).collect();
+            expected.insert(1, (0, EptUnit::Tile));
+            expected.push((pages, EptUnit::Tile));
+            assert_eq!(named.collect::<Vec<_>>(), expected);
+            let warnings = ledger.warnings(&Location::Local("ept.json".into()));
+            let WarningKind::OmittedInCatalog { count, .. } = warnings.last().unwrap().kind else {
+                panic!("{warnings:?}");
+            };
+            assert_eq!(warnings.len() as u64 - 1 + count, skipped.count());
+        }
     }
 
     /// What was found of a tile stands when less is found later, by a read of

@@ -172,7 +172,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D141 | Written attributes that PDAL takes for its own | When a file is written with an extra-bytes attribute that PDAL takes for one of its own dimensions, such as `z` or `class`, one warning per run names the attribute and says that PDAL will show its values as heights or classes (IO-23). The attribute keeps its name (D120, D127). The owner was told that lasR and lasr-rs read such files rightly, that the source has the same problem, and that the summary of `pdal info` still shows the right range. The other options were to say nothing, and to write the attribute under another name. Built with the stage `write_las` in P2a-7 | User, 2026-12-23 |
 | D145 | S3 access that stops working during a run with `--allow-missing` | The run ends with the cause, for every remote format: "missing" covers only data that is really absent or refused (IO-17, IO-20). The owner was told that, as built, a part of the index of a COPC file that could not be read because temporary credentials had expired and could not be renewed would be listed as missing, and the run would go on without it. The other option was to list those parts as missing, with the cause. Follows D50 | User, 2026-12-23 |
 | D146 | EPT tiles of a coarser scale than the probe tile | An exception to D132: they give a warning, not an error, which says that a query of a region may miss points at its edge (IO-40). The owner was told that points within half a coarse step of the edge of a region can be missed; that in one made-up dataset 14 to 42 of 3,000 queries were short; that an error would refuse thousands of queries that are complete, and in two of the reviewer's three lossy datasets would catch none of the incomplete ones; and that no real dataset like this is known. The other option was an error. The warning is not certain to come: it appears only when a tile that is read shows it, and in two of the reviewer's sets 3 and 4 of 3,000 queries were short without it (found after the answer) | User, 2026-12-23 |
-| D147 | The largest EPT hierarchy that is read, and the list of its missing pages | 8.4 million nodes over all pages, as D87 for COPC: a larger hierarchy is refused with an error that says so. When units may be missing and more than 1,000 pages are, the report names the first 1,000 and counts the rest. The owner was told that a page is limited to 32 MiB but nothing limits all of them together; that a hostile hierarchy can name millions of pages that do not exist, 2 million taking 6.4 s and 2.3 GB for the list alone in the reviewer's test; that the numbers were proposed and not measured; and that a real dataset of 2 billion points has 282 pages and 1.2 MB of hierarchy. Not built with P1-8: its follow-up, P1-8b, builds it | User, 2026-12-23 |
+| D147 | The largest EPT hierarchy that is read, and the list of its missing pages | 8.4 million nodes over all pages, as D87 for COPC: a larger hierarchy is refused with an error that says so. When units may be missing and more than 1,000 pages are, the report names the first 1,000 and counts the rest. The owner was told that a page is limited to 32 MiB but nothing limits all of them together; that a hostile hierarchy can name millions of pages that do not exist, 2 million taking 6.4 s and 2.3 GB for the list alone in the reviewer's test; that the numbers were proposed and not measured; and that a real dataset of 2 billion points has 282 pages and 1.2 MB of hierarchy. Built in P1-8b, for COPC's missing pages too, whose number D87 bounds only at 4.2 million | User, 2026-12-23 |
 
 ## 2. Terms
 
@@ -1095,6 +1095,11 @@ of tiles, 487 of the 1,592 tiles having more than one request
   gave; a missing hierarchy page other than the root with its key and a null
   point count, since its parent holds only −1 for it. A missing root page is
   always an error. lasR always warns and continues (section 12, V14; D15).
+  Of the pages of one dataset or file the first 1,000 by key are named, and the
+  number of the others is given beside them (D147): a hierarchy can name
+  millions that are not there. The list and the count come together
+  (`SkippedUnits`, `MissingPages`), so that no report takes the one for the
+  whole. A tile or a node is always named.
   S3 answers 403 for a missing key when the caller may not list the bucket:
   the unit cannot be read, whichever it is, and the same rule holds.
   Only an error of the unit makes it missing. One of the access of the run ends
@@ -1848,7 +1853,13 @@ proxy; and URLs with their query string at the trace level of its logs
   need not list the root. Pages thus lead to deeper nodes only, and a query
   takes at most 32 rounds of requests for them. Each page is read once, whatever
   points to it; and a node listed in several pages is one node, with the largest
-  of its counts (V121).
+  of its counts (V121). The pages of a dataset may list 8,388,608 nodes
+  together, those without points and those that lead to a page included, as a
+  COPC file may have (D87, D147). The page that passes it is refused before it
+  is kept, and with it the dataset, by an error that says that it is too large
+  and may be sound; it is no missing unit, whatever is allowed. At that size a
+  local hierarchy took 5.4 s and 1.3 GB at the peak, of which 0.3 GB stay (one
+  run, release build). Pages are asked for 4,096 at a time.
 - **IO-40.** The read units are the tiles `ept-data/D-X-Y-Z.laz`. A tile is a
   complete LAZ file, fetched whole in one request. Its header gives its own
   scale and offset; points are converted to those of the chunk (DM-14; lasR does
@@ -1859,47 +1870,49 @@ proxy; and URLs with their query string at the trace level of its logs
   included, the cubes grown by half a step of the scale of the dataset, since a
   writer that finds the node of a point before it rounds the coordinates may
   leave the point that far outside its cube (D92), and by half a step of the
-  scale the points are read into, that of the dataset or of the chunk (DM-14):
-  the caller says which when it selects the nodes (D131). The cubes are without
-  end on the sides of the root cube, beyond which a point is in the nearest
-  node. The rule has two exceptions. Where a tile has a coarser scale than the
-  probe tile and its writer rounds so, a point at the edge of a region can still
-  be missed, since the scale of a tile is not known before it is read. And a
-  tile that does not hold the points of its node is not seen by a query that
-  leaves it out. What can be seen is looked for in every tile that is read
-  (D132): a point farther outside its cube than half a step of the scale of its
-  own tile and half a step of the scale it is read into, or than nodes are
-  chosen for, is an error when the query left out nodes by their cubes, with or
-  without `--allow-missing`, since points of its region may be missing, and a
-  warning when it left none out. This is asked of all the queries of a dataset
-  in a run, in whatever order they and the reads come: once a tile is known to
-  hold such a point, a query that leaves nodes out is that error, though it
-  reads other tiles or none; and once a query left nodes out, a tile found so is
-  one, whichever query it is read for, since the answer given before may be
-  short. Between what nodes are chosen for and what the coarser scale of its
-  tile explains, it is a warning, which says that points at the edge of a region
-  may be missed (D146). It comes only when a tile that is read shows it: a query
-  can be short without it, when the tile that holds the point is one left out.
-  Nodes selected for one scale are not read into one that moves the points
-  farther. A tile whose points do not have the attributes of the probe tile, by
-  name, order, storage and, but for the coordinates, scale, is refused as a unit
-  that cannot be read (D90, V125). A tile gives the points it holds; a warning
-  says when the hierarchy counts others, and one when its GPS times are of the
-  other type than the probe tile's, which are read as they are. The reader
-  holds, for each tile a caller works on, its bytes, those of the chunks being
-  decoded once more, and the points asked for. The tiles of a remote dataset
-  that are asked for together are all handed to the scheduler; those that
-  arrived and were not taken wait within the bound of IO-14, which the first
-  reads of whole objects can pass by the requests in flight: at most 512 MiB and
-  the limit of IO-6 times the size of a tile, with the defaults. The hierarchy
-  takes 32 bytes a node, and for a remote dataset its text too, which IO-11
-  keeps, some 20 bytes a node; and up to four times what it keeps while it is
-  read and listed: 122 MB at the peak for a local dataset of 1,049,089 nodes, of
-  which 32 MB stay (measured in the review). So that a server that sends without
-  end does not fill the memory (EN-42), a file longer than 16 MiB for an
-  `ept.json`, 32 MiB for a page or 64 MiB for a tile is not read, whatever its
-  answer announces (IO-15, V138, D109); that of a tile is a setting
-  (`max_tile_bytes`), for local datasets too, which the error names.
+  scale the points are read into (D131). The engine reads them into that of the
+  dataset, tests the region there and converts them to the scale of the chunk
+  afterwards (D136); for a caller that reads straight into another scale, the
+  nodes are selected for that one. The cubes are without end on the sides of the
+  root cube, beyond which a point is in the nearest node. The rule has two
+  exceptions. Where a tile has a coarser scale than the probe tile and its
+  writer rounds so, a point at the edge of a region can still be missed, since
+  the scale of a tile is not known before it is read. And a tile that does not
+  hold the points of its node is not seen by a query that leaves it out. What
+  can be seen is looked for in every tile that is read (D132): a point farther
+  outside its cube than half a step of the scale of its own tile and half a step
+  of the scale it is read into, or than nodes are chosen for, is an error when
+  the query left out nodes by their cubes, with or without `--allow-missing`,
+  since points of its region may be missing, and a warning when it left none
+  out. This is asked of all the queries of a dataset in a run, in whatever order
+  they and the reads come: once a tile is known to hold such a point, a query
+  that leaves nodes out is that error, though it reads other tiles or none; and
+  once a query left nodes out, a tile found so is one, whichever query it is
+  read for, since the answer given before may be short. Between what nodes are
+  chosen for and what the coarser scale of its tile explains, it is a warning,
+  which says that points at the edge of a region may be missed (D146). It comes
+  only when a tile that is read shows it: a query can be short without it, when
+  the tile that holds the point is one left out. Nodes selected for one scale
+  are not read into one that moves the points farther. A tile whose points do
+  not have the attributes of the probe tile, by name, order, storage and, but
+  for the coordinates, scale, is refused as a unit that cannot be read (D90,
+  V125). A tile gives the points it holds; a warning says when the hierarchy
+  counts others, and one when its GPS times are of the other type than the probe
+  tile's, which are read as they are. The reader holds, for each tile a caller
+  works on, its bytes, those of the chunks being decoded once more, and the
+  points asked for. The tiles of a remote dataset that are asked for together
+  are all handed to the scheduler; those that arrived and were not taken wait
+  within the bound of IO-14, which the first reads of whole objects can pass by
+  the requests in flight: at most 512 MiB and the limit of IO-6 times the size
+  of a tile, with the defaults. The hierarchy takes 32 bytes a node, and for a
+  remote dataset its text too, which IO-11 keeps, some 20 bytes a node; and up
+  to four times what it keeps while it is read and listed: 122 MB at the peak
+  for a local dataset of 1,049,089 nodes, of which 32 MB stay (measured in the
+  review). So that a server that sends without end does not fill the memory
+  (EN-42), a file longer than 16 MiB for an `ept.json`, 32 MiB for a page or 64
+  MiB for a tile is not read, whatever its answer announces (IO-15, V138, D109);
+  that of a tile is a setting (`max_tile_bytes`), for local datasets too, which
+  the error names.
 - **IO-41.** The locations of hierarchy files and tiles are derived from the
   location of `ept.json`, and those of the files of a virtual point cloud
   from the location of the `.vpc` file and its hrefs (IO-46), by one rule
@@ -4737,6 +4750,18 @@ answered:
 - The owner answered on 2026-12-23 that tiles coarser than the probe tile keep
   their warning (D146), and that the whole hierarchy and the list of missing
   pages get a maximum (D147), which P1-8b builds.
+
+P1-8b (2026-12-23) built D147 and D145 for EPT:
+
+- IO-39 has a maximum for the nodes of all pages together, and IO-17 names 1,000
+  missing pages and counts the rest, for COPC too. A local dataset that names
+  8,388,591 pages that do not exist took 37 s and 1.1 GB with
+  `--allow-missing`, where 2 million took 2.3 GB before.
+- An error of the run (IO-17, D145) ends a query of an EPT dataset and the
+  search for its probe tile. As built before, refused credentials were a reason
+  to try the next tile, up to 16, and the refusal of a page or a tile left it
+  out. A point outside the cube of its node is an error of the run too
+  (`Error::concerns_run`), since answers given before may be short (D132).
 
 The critique of an outside reviewer of draft 5 (2026-12-22) found that a
 merged file could hold GPS times of two encodings under one bit. The changes

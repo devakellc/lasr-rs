@@ -11,6 +11,37 @@ use lasr_core::grid::BoundingBox;
 
 use crate::json::Json;
 
+/// The most nodes that the pages of a dataset may list, all together, those
+/// that hold no points and those that lead to a page included: as many as a
+/// COPC file may have, a dataset of 80 thousand million points at 10,000 a
+/// node (D147). More is most likely a hostile hierarchy, which could fill the
+/// memory page by page.
+pub const MAX_NODES: usize = 8 << 20;
+
+/// Why the bytes of a page are not taken.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PageFault {
+    /// They are no page.
+    Invalid(String),
+    /// The pages list more than [`MAX_NODES`] nodes with this one. It says so
+    /// of the dataset, whose page may be sound.
+    TooLarge(String),
+}
+
+impl fmt::Display for PageFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Invalid(reason) | Self::TooLarge(reason) => f.write_str(reason),
+        }
+    }
+}
+
+impl From<String> for PageFault {
+    fn from(reason: String) -> Self {
+        Self::Invalid(reason)
+    }
+}
+
 /// The key of a node of the octree, `D-X-Y-Z`: its depth and its place among
 /// the 2^D cubes along each axis. Keys are ordered by depth, then X, Y and Z,
 /// the order in which the tiles of a chunk are read (FX-16).
@@ -203,14 +234,24 @@ impl Page {
     /// that does not reach that node does not read it; and, but for the root
     /// page, it says how many points its node holds, which the page that leads
     /// to it does not. The error quotes nothing of the file but a key.
-    fn parse(key: EptKey, bytes: &[u8]) -> Result<Self, String> {
+    ///
+    /// `known` nodes are listed by other pages, and `most` may be by all.
+    fn parse(key: EptKey, bytes: &[u8], known: usize, most: usize) -> Result<Self, PageFault> {
         let json = Json::parse(bytes)?;
         let members = || {
             json.all_members()
                 .ok_or_else(|| "it is not a JSON object".to_owned())
         };
         // Counted first: a list that grows holds three times its entries.
-        let mut entries = Vec::with_capacity(members()?.count());
+        let count = members()?.count();
+        if count > most.saturating_sub(known) {
+            return Err(PageFault::TooLarge(format!(
+                "its hierarchy is too large: the pages read so far list {} nodes, and at most \
+                 {most} are read; the dataset may be sound",
+                known + count
+            )));
+        }
+        let mut entries = Vec::with_capacity(count);
         for (number, (name, value)) in (1u64..).zip(members()?) {
             let node = name
                 .raw()
@@ -225,38 +266,39 @@ impl Page {
                     )
                 })?;
             if !key.holds(node) {
-                return Err(format!(
+                return Err(PageFault::Invalid(format!(
                     "it lists node {node}, which is not below its own node {key}: a query that \
                      reaches the one need not reach the other"
-                ));
+                )));
             }
             let listed = match value.whole() {
                 Some(points) => Listed::Points(points),
                 None if value.is_minus_one() => Listed::Page,
                 None => {
-                    return Err(format!(
+                    return Err(PageFault::Invalid(format!(
                         "the point count of node {node} is neither a whole number nor -1"
-                    ));
+                    )));
                 }
             };
             if listed == Listed::Page && node == key {
-                return Err(format!(
+                return Err(PageFault::Invalid(format!(
                     "it sends the reader of node {node} to itself: the point count of the node \
                      is not known"
-                ));
+                )));
             }
             entries.push((node, listed));
         }
         entries.sort_unstable_by_key(|(node, _)| *node);
         if let Some(pair) = entries.windows(2).find(|pair| pair[0].0 == pair[1].0) {
-            return Err(format!("it lists node {} more than once", pair[0].0));
+            let reason = format!("it lists node {} more than once", pair[0].0);
+            return Err(reason.into());
         }
         // The lowest key it may list is its own.
         if key != EptKey::ROOT && entries.first().is_none_or(|(node, _)| *node != key) {
-            return Err(format!(
+            return Err(PageFault::Invalid(format!(
                 "it does not say how many points its own node {key} holds, and the page that \
                  leads to it left that to it"
-            ));
+            )));
         }
         Ok(Self(entries))
     }
@@ -270,8 +312,12 @@ pub struct EptHierarchy {
     /// Tells its nodes from those of another.
     id: u32,
     cube: [f64; 6],
-    /// `None` for a page that could not be read and is left out.
-    pages: HashMap<EptKey, Option<Page>>,
+    pages: HashMap<EptKey, Page>,
+    /// The pages that could not be read and are left out.
+    gone: HashSet<EptKey>,
+    /// The nodes that the pages list, and the most that they may.
+    listed: usize,
+    most: usize,
     /// Whether every page listed is known, read or left out.
     whole: bool,
     /// The number of pages known when that was last asked.
@@ -287,6 +333,9 @@ impl EptHierarchy {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             cube,
             pages: HashMap::new(),
+            gone: HashSet::new(),
+            listed: 0,
+            most: MAX_NODES,
             whole: false,
             looked: 0,
         }
@@ -294,7 +343,12 @@ impl EptHierarchy {
 
     /// The number of pages read, those left out included.
     pub fn pages(&self) -> usize {
-        self.pages.len()
+        self.pages.len() + self.gone.len()
+    }
+
+    /// Whether the page of `key` was read or left out.
+    fn is_known(&self, key: EptKey) -> bool {
+        self.pages.contains_key(&key) || self.gone.contains(&key)
     }
 
     /// Whether every page that a page lists is known, as of the last
@@ -306,16 +360,16 @@ impl EptHierarchy {
     /// The points of all its nodes, each counted once: given once, when every
     /// page listed has been read, and never when one was left out (D133).
     pub(super) fn total(&mut self) -> Option<u64> {
-        if self.whole || self.looked == self.pages.len() {
+        if self.whole || self.looked == self.pages() {
             return None;
         }
-        self.looked = self.pages.len();
-        let mut listed = self.pages.values().flatten().flat_map(|page| &page.0);
-        if !listed.all(|(node, l)| *l != Listed::Page || self.pages.contains_key(node)) {
+        self.looked = self.pages();
+        let mut listed = self.pages.values().flat_map(|page| &page.0);
+        if !listed.all(|(node, l)| *l != Listed::Page || self.is_known(*node)) {
             return None;
         }
         self.whole = true;
-        if self.pages.values().any(Option::is_none) {
+        if !self.gone.is_empty() {
             return None;
         }
         let walk = self.walk(EptQuery::default());
@@ -345,9 +399,10 @@ impl EptHierarchy {
     }
 
     /// Reads and keeps the page of `key`.
-    fn insert(&mut self, key: EptKey, bytes: &[u8]) -> Result<(), String> {
-        let page = Page::parse(key, bytes)?;
-        self.pages.insert(key, Some(page));
+    fn insert(&mut self, key: EptKey, bytes: &[u8]) -> Result<(), PageFault> {
+        let page = Page::parse(key, bytes, self.listed, self.most)?;
+        self.listed += page.0.len();
+        self.pages.insert(key, page);
         Ok(())
     }
 
@@ -393,8 +448,8 @@ impl EptWalk<'_> {
     ///
     /// # Errors
     ///
-    /// Why the bytes are no page. Nothing of it is taken then.
-    pub fn page(&mut self, key: EptKey, bytes: &[u8]) -> Result<(), String> {
+    /// Why the bytes are no page, or one too many. Nothing of it is taken then.
+    pub fn page(&mut self, key: EptKey, bytes: &[u8]) -> Result<(), PageFault> {
         self.hierarchy.insert(key, bytes)?;
         self.visit(key);
         Ok(())
@@ -403,7 +458,7 @@ impl EptWalk<'_> {
     /// Leaves out a page that cannot be read (IO-17), here and in every later
     /// walk of the hierarchy.
     pub fn leave_out(&mut self, key: EptKey) {
-        self.hierarchy.pages.insert(key, None);
+        self.hierarchy.gone.insert(key);
     }
 
     /// Whether the query left out nodes, or pages, by their cubes so far.
@@ -435,8 +490,8 @@ impl EptWalk<'_> {
         let mut pages = vec![key];
         while let Some(key) = pages.pop() {
             let page = match self.hierarchy.pages.get(&key) {
-                Some(Some(page)) => page,
-                Some(None) => continue,
+                Some(page) => page,
+                None if self.hierarchy.gone.contains(&key) => continue,
                 None => {
                     self.wanted.push(key);
                     continue;
@@ -471,7 +526,7 @@ impl EptWalk<'_> {
                     }
                     Listed::Page => {
                         if self.reached.insert(node) {
-                            if self.hierarchy.pages.contains_key(&node) {
+                            if self.hierarchy.is_known(node) {
                                 pages.push(node);
                             } else {
                                 self.wanted.push(node);
@@ -517,13 +572,13 @@ impl Search<'_> {
                 }));
             }
             match self.hierarchy.pages.get(&key) {
+                None if self.hierarchy.gone.contains(&key) => {}
                 None => {
                     // Asked for again once it is read or left out.
                     self.next.push(Reverse((key, None)));
                     return Some(Step::Page(key));
                 }
-                Some(None) => {}
-                Some(Some(page)) => {
+                Some(page) => {
                     for &(node, listed) in &page.0 {
                         match listed {
                             Listed::Points(0) => {}
@@ -544,12 +599,48 @@ impl Search<'_> {
     }
 
     /// Gives the bytes of the page a step asked for.
-    pub(super) fn page(&mut self, key: EptKey, bytes: &[u8]) -> Result<(), String> {
+    pub(super) fn page(&mut self, key: EptKey, bytes: &[u8]) -> Result<(), PageFault> {
         self.hierarchy.insert(key, bytes)
     }
 
     /// Leaves out the page a step asked for.
     pub(super) fn leave_out(&mut self, key: EptKey) {
-        self.hierarchy.pages.insert(key, None);
+        self.hierarchy.gone.insert(key);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The nodes of all the pages count, each page as it is read: the one that
+    /// passes the maximum is refused before anything of it is kept.
+    #[test]
+    fn the_nodes_of_all_pages_have_a_maximum() {
+        for (most, taken) in [(6, 3), (5, 2), (3, 1), (2, 0)] {
+            let mut hierarchy = EptHierarchy::new([0.0, 0.0, 0.0, 8.0, 8.0, 8.0]);
+            assert_eq!(hierarchy.most, 8_388_608);
+            hierarchy.most = most;
+            let pages: [(&str, &[u8]); 3] = [
+                // Those without points and those of pages too.
+                ("0-0-0-0", br#"{"0-0-0-0":0,"1-0-0-0":-1,"1-1-0-0":-1}"#),
+                ("1-0-0-0", br#"{"1-0-0-0":4,"2-0-0-0":0}"#),
+                ("1-1-0-0", br#"{"1-1-0-0":4}"#),
+            ];
+            let mut walk = hierarchy.walk(EptQuery::default());
+            let mut found = 0;
+            for (key, bytes) in pages {
+                match walk.page(EptKey::parse(key).unwrap(), bytes) {
+                    Ok(()) => found += 1,
+                    Err(PageFault::TooLarge(reason)) => {
+                        assert!(reason.contains(&format!("at most {most} are")), "{reason}");
+                        break;
+                    }
+                    Err(other) => panic!("{other:?}"),
+                }
+            }
+            assert_eq!(found, taken, "{most}");
+            assert_eq!(hierarchy.pages(), taken);
+        }
     }
 }

@@ -197,6 +197,15 @@ pub enum Error {
         /// What was found.
         reason: String,
     },
+    /// An EPT dataset whose hierarchy lists more nodes than are read (IO-39,
+    /// D147). It may be sound. It is the dataset that cannot be read, not one
+    /// of its pages, so that no unit is left out for it.
+    EptTooLarge {
+        /// The `ept.json`, as its location prints it (IO-4).
+        location: String,
+        /// Its size, and what is read at most.
+        reason: String,
+    },
     /// An EPT dataset in a form that lasr-rs does not read (IO-37): tiles
     /// that are not `laszip`, a hierarchy that is not `json`.
     UnsupportedEpt {
@@ -430,7 +439,8 @@ impl Error {
     /// without anybody knowing whether it is there: the run has ended
     /// ([`ended_run`](Self::ended_run)); the network or S3 cannot be used as
     /// the run is set up; S3 refuses its credentials, its clock or its bucket
-    /// ([`Failure::Access`]). A reader that skips units that cannot be read
+    /// ([`Failure::Access`]). So is one that says that answers given before may
+    /// be short ([`EptPlaces`](Self::EptPlaces), D132). A reader that skips units that cannot be read
     /// (IO-17), and an engine that keeps going after a failed chunk (EN-44),
     /// ask this first and stop with the error, whatever a run allows (D145).
     ///
@@ -456,6 +466,7 @@ impl Error {
             | Self::CopcHierarchy { .. }
             | Self::CopcTooLarge { .. }
             | Self::InvalidEpt { .. }
+            | Self::EptTooLarge { .. }
             | Self::UnsupportedEpt { .. }
             | Self::Coordinate { .. }
             | Self::PointRange { .. }
@@ -623,6 +634,7 @@ impl fmt::Display for Error {
             ),
             Self::InvalidEpt { location, reason }
             | Self::EptPlaces { location, reason }
+            | Self::EptTooLarge { location, reason }
             | Self::UnsupportedEpt { location, reason } => {
                 write!(f, "cannot read {location}: {reason}")
             }

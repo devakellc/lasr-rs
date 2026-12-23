@@ -394,8 +394,8 @@ fn a_missing_page_beside_the_region_is_left_out_as_nodes_are() {
         depth: Some(1),
     };
     let (nodes, missing) = file.list_but_missing(&query).unwrap();
-    assert!(missing.is_empty(), "the query needs no missing page");
-    assert_eq!(file.missing().0.len(), 1);
+    assert!(missing.count() == 0, "the query needs no missing page");
+    assert_eq!(file.missing().0.count(), 1);
     let selected = file.las().select(&Selection::all());
     let refused = |e: &Error| matches!(e, Error::CopcHierarchy { .. });
     let errors = nodes.iter().filter_map(|n| file.read(n, &selected).err());
@@ -403,7 +403,7 @@ fn a_missing_page_beside_the_region_is_left_out_as_nodes_are() {
     // With the page's place in the region, nothing is left out: a warning.
     let query = down_to(1);
     let (nodes, missing) = file.list_but_missing(&query).unwrap();
-    assert_eq!(missing.len(), 1);
+    assert_eq!(missing.count(), 1);
     assert!(nodes.iter().all(|n| file.read(n, &selected).is_ok()));
 }
 
@@ -430,7 +430,7 @@ fn a_run_that_has_ended_has_no_missing_pages() {
         for reads in [2, 4] {
             let e = file.list_but_missing(&Query::default()).unwrap_err();
             assert!(same(&e), "{e}");
-            assert_eq!(file.missing().0.len(), 0);
+            assert_eq!(file.missing().0.count(), 0);
             assert_eq!(source.reads.load(Ordering::SeqCst), reads);
         }
         // Not the error of a file whose earlier queries went on without a page.

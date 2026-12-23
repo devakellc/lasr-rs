@@ -44,7 +44,7 @@ pub(super) fn one_unit_missing(
     let strict = EptDataset::open(sources, location, MissingUnits::Fail).unwrap();
     let error = read(&strict, sources, &EptQuery::default()).unwrap_err();
     assert!(error.to_string().contains(name), "{error}");
-    assert!(strict.skipped().is_empty() && of_skipped(&strict).is_empty());
+    assert!(strict.skipped().count() == 0 && of_skipped(&strict).is_empty());
 
     let ept = EptDataset::open(sources, location, MissingUnits::Skip).unwrap();
     for _ in 0..2 {
@@ -55,7 +55,7 @@ pub(super) fn one_unit_missing(
             .collect();
         assert_eq!(rows(&clouds), others(without));
     }
-    let skipped = ept.skipped();
+    let skipped = ept.skipped().named;
     assert_eq!(skipped.len(), 1, "{skipped:?}");
     assert_eq!(skipped[0].unit, unit);
     assert_eq!(skipped[0].points, points);
@@ -195,12 +195,12 @@ fn a_page_missing_on_the_way_to_the_probe_tile() {
     assert!(error.to_string().contains("1-1-0-0.json"), "{error}");
     let ept = EptDataset::open(&sources(), &copy.location(), MissingUnits::Skip).unwrap();
     assert_eq!(ept.probe().0.key(), key("2-1-0-0"));
-    assert_eq!(ept.skipped().len(), 1);
+    assert_eq!(ept.skipped().count(), 1);
     assert_eq!(
         read_all(&ept).iter().map(PointCloud::len).sum::<usize>(),
         639
     );
-    assert_eq!(ept.skipped().len(), 1);
+    assert_eq!(ept.skipped().count(), 1);
 }
 
 /// The search for the probe tile ends after 16 tiles that do not serve
@@ -322,9 +322,14 @@ fn every_unit_left_out_is_listed() {
     let ept = EptDataset::open(&sources(), &copy.location(), MissingUnits::Skip).unwrap();
     assert_eq!(ept.probe().0.key(), key("1-1-0-0"));
     assert_eq!(rows(&read_all(&ept)), others(&gone));
-    let listed: Vec<String> = ept.skipped().iter().map(|u| u.key.to_string()).collect();
+    let listed: Vec<String> = ept
+        .skipped()
+        .named
+        .iter()
+        .map(|u| u.key.to_string())
+        .collect();
     assert_eq!(listed, gone);
-    let points: u64 = ept.skipped().iter().filter_map(|u| u.points).sum();
+    let points: u64 = ept.skipped().named.iter().filter_map(|u| u.points).sum();
     assert_eq!(points, 31 + 71 + 639 + 7 + 847 + 53 + 706);
     let warnings = ept.warnings();
     assert_eq!(warnings.len(), 5, "{warnings:?}");
@@ -351,6 +356,6 @@ fn a_tile_that_two_chunks_ask_for_at_once_is_listed_once() {
         let opened = tiles.filter_map(|tile| tile.unwrap().open().unwrap());
         assert_eq!(opened.count(), 9);
     }
-    assert_eq!(ept.skipped().len(), 1);
+    assert_eq!(ept.skipped().count(), 1);
     assert_eq!(of_skipped(&ept).len(), 1);
 }

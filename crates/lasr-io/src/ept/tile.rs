@@ -52,7 +52,7 @@ impl<'d> EptTiles<'d> {
             nodes
                 .iter()
                 .copied()
-                .filter(|n| n.key != probe && !ledger.is_skipped(n.key, EptUnit::Tile))
+                .filter(|n| n.key != probe && !ledger.is_skipped(n.key))
                 .collect()
         };
         let policy = dataset.policy();
