@@ -66,7 +66,9 @@ fn tiles_in_the_place_of_others_are_seen() {
         let error = read(&ept, &sources(), &query).unwrap_err();
         assert!(matches!(error, Error::EptPlaces { .. }), "{error}");
         assert!(error.to_string().contains("2-1-0-0.laz"), "{error}");
-        assert!(ept.skipped().is_empty());
+        // An engine that goes on after a failed chunk stops here.
+        assert!(error.concerns_run() && !error.ended_run(), "{error}");
+        assert!(ept.skipped().count() == 0);
         // What a depth limit leaves out is not asked for.
         let shallow = EptQuery {
             depth: Some(1),

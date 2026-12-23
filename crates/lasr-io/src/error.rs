@@ -199,6 +199,16 @@ pub enum Error {
         /// What was found.
         reason: String,
     },
+    /// An EPT dataset whose hierarchy lists more nodes than are read (IO-39,
+    /// D147). It may be sound. It is the dataset that cannot be read, not one
+    /// of its pages, so that no unit is left out for it, and the run ends
+    /// (D159): of a remote dataset it can be found after some chunks were made.
+    EptTooLarge {
+        /// The `ept.json`, as its location prints it (IO-4).
+        location: String,
+        /// Its size, and what is read at most.
+        reason: String,
+    },
     /// An EPT dataset in a form that lasr-rs does not read (IO-37): tiles
     /// that are not `laszip`, a hierarchy that is not `json`.
     UnsupportedEpt {
@@ -329,7 +339,8 @@ pub enum Error {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Failure {
-    /// A throttling answer, 429 or 503.
+    /// A throttling answer, 429 or 503, but for a 503 with one of the two codes
+    /// of S3 that are a [`TransientStatus`](Self::TransientStatus).
     Throttled,
     /// A timeout of IO-8: name resolution, connection, an idle read or
     /// write, headers that did not arrive in time, or an answer whose bytes
@@ -343,10 +354,16 @@ pub enum Failure {
     /// proxy could not open the tunnel (500, 502, 503 or 504) or closed the
     /// connection without answering.
     ConnectFailed,
-    /// Another transient status: 408, 500, 502 or 504.
+    /// Another transient status: 408, 500, 502 or 504, and any with which S3
+    /// gives the code `RequestTimeout` or `OperationAborted`.
     TransientStatus,
     /// The object does not exist: 404 or 410 (IO-17).
     NotFound,
+    /// The object is not given to whoever asks: 403 for a link without a query
+    /// string (D154), and what S3 says of an object that is archived or whose
+    /// name cannot be one (IO-17). S3 answers 403 for a key that is not there,
+    /// too.
+    Refused,
     /// The object is longer than the most bytes that its reader takes of a
     /// whole object (IO-15).
     TooLong,
@@ -354,8 +371,10 @@ pub enum Failure {
     /// credentials, their account, the clock of this machine, the bucket or
     /// how requests are made ([`Error::concerns_run`], IO-17).
     Access,
-    /// Any other failure: another status, a TLS or certificate error, a
-    /// proxy that refuses the tunnel (4xx), an answer that breaks HTTP or
+    /// Any other failure: another status, 400 and 401 among them, 403 for a
+    /// link with a query string (D154), 416 for a range that is not shown to
+    /// be past the end of the object, a TLS or certificate error, a proxy
+    /// that refuses the tunnel (4xx), an answer that breaks HTTP or
     /// the rules of IO-15, among them one that sends too much beyond its
     /// body, an object whose length changed while it was read, a panic in the
     /// attempt, which is a defect of lasr-rs.
@@ -364,7 +383,8 @@ pub enum Failure {
 
 impl Failure {
     /// Whether IO-9 retries a request that failed this way: connection
-    /// errors, timeouts, and the statuses 408, 429, 500, 502, 503 and 504.
+    /// errors, timeouts, the statuses 408, 429, 500, 502, 503 and 504, and the
+    /// codes `RequestTimeout` and `OperationAborted` of S3 with any status.
     pub fn is_transient(self) -> bool {
         matches!(
             self,
@@ -374,6 +394,59 @@ impl Failure {
                 | Self::ConnectFailed
                 | Self::TransientStatus
         )
+    }
+
+    /// Whether the failure says something of the object: that it is absent,
+    /// may not be read or is too long. Any other leaves open whether it is
+    /// there ([`Error::concerns_run`], IO-17, D149).
+    fn is_of_the_object(self) -> bool {
+        match self {
+            Self::NotFound | Self::Refused | Self::TooLong => true,
+            Self::Throttled
+            | Self::Timeout
+            | Self::ConnectionLost
+            | Self::ConnectFailed
+            | Self::TransientStatus
+            | Self::Access
+            | Self::Final => false,
+        }
+    }
+}
+
+/// Whether an error of the system, met when a local file was opened or later
+/// when it was read, says something of the file: that it is not there, may not
+/// be opened, is no regular file, has a name that the system does not take, or
+/// is longer than its reader takes. Any other may pass, or is of the machine:
+/// no descriptor or memory left, a disk that fails, a network mount that went
+/// away, a file that changed while it was read (IO-17, D162). A kind that the
+/// standard library does not name is among them.
+fn is_of_the_file(error: &io::Error, opening: bool) -> bool {
+    use io::ErrorKind as K;
+    /// What Windows says of a share or a drive that is away, some of which the
+    /// standard library takes for a file that is not found, and of a file that
+    /// another program holds: `ERROR_INVALID_DRIVE`,
+    /// `ERROR_SHARING_VIOLATION`, `ERROR_LOCK_VIOLATION`, `ERROR_BAD_NETPATH`,
+    /// `ERROR_NETWORK_ACCESS_DENIED` and `ERROR_BAD_NET_NAME`.
+    const MAY_PASS: [i32; 6] = [15, 32, 33, 53, 65, 67];
+    if cfg!(windows)
+        && error
+            .raw_os_error()
+            .is_some_and(|code| MAY_PASS.contains(&code))
+    {
+        return false;
+    }
+    match error.kind() {
+        // Of lasr-rs itself (IO-15), before anything is read.
+        K::FileTooLarge => true,
+        // A name with a zero byte is `InvalidInput`, and so is what lasr-rs
+        // says of a thing that is no regular file.
+        K::NotFound
+        | K::PermissionDenied
+        | K::IsADirectory
+        | K::NotADirectory
+        | K::InvalidFilename
+        | K::InvalidInput => opening,
+        _ => false,
     }
 }
 
@@ -448,15 +521,24 @@ impl Error {
         )
     }
 
-    /// Whether the error is of the run and not of what was read, so that
-    /// another tile, page or node would fail with it too, or be left out
-    /// without anybody knowing whether it is there: the run has ended
-    /// ([`ended_run`](Self::ended_run)); the network or S3 cannot be used as
-    /// the run is set up; S3 refuses its credentials, its clock or its bucket
-    /// ([`Failure::Access`]); or a reader of headers panicked, a defect of
-    /// lasr-rs ([`Error::HeaderPanicked`]). A reader that skips units that cannot be read
-    /// (IO-17), and an engine that keeps going after a failed chunk (EN-44),
-    /// ask this first and stop with the error, whatever a run allows (D145).
+    /// Whether the error is of the run and not of what was read: the data may
+    /// be there, and a run that left it out would lack it without need. The
+    /// run has ended ([`ended_run`](Self::ended_run)); the network or S3 cannot
+    /// be used as the run is set up; or a request failed for any reason but
+    /// that the object is absent, may not be read or is longer than its reader
+    /// takes: a timeout, a lost connection, an overloaded server, all after the
+    /// retries, TLS, an answer that breaks HTTP, S3 refusing the credentials
+    /// (D145, D149). A local file is judged as an object is (D162): one that is
+    /// not there, may not be opened, is no regular file or is too long is of
+    /// what was read, and every other error, such as no descriptor left or a
+    /// disk that fails, of the run. So are a panic of a reader of headers, a
+    /// defect of lasr-rs ([`HeaderPanicked`](Self::HeaderPanicked)), and an
+    /// error that says that answers given before may be short
+    /// ([`EptPlaces`](Self::EptPlaces), D132), or that a dataset cannot be read
+    /// whole, whatever comes next ([`EptTooLarge`](Self::EptTooLarge), D159). A
+    /// reader that skips units that cannot be read (IO-17), and an engine that
+    /// keeps going after a failed chunk (EN-44), ask this first and stop with
+    /// the error, whatever a run allows.
     ///
     /// Every kind of error is named here, so that a new one is decided.
     pub fn concerns_run(&self) -> bool {
@@ -469,14 +551,15 @@ impl Error {
             | Self::NoNetwork { .. }
             | Self::Bundle { .. }
             | Self::Proxy { .. }
-            | Self::EptPlaces { .. } => true,
-            Self::Request { failure, .. } => *failure == Failure::Access,
+            | Self::EptPlaces { .. }
+            | Self::EptTooLarge { .. } => true,
+            Self::Request { failure, .. } => !failure.is_of_the_object(),
             Self::RedirectedVpc { error, .. } => error.concerns_run(),
+            Self::File { range, error, .. } => !is_of_the_file(error, range.is_none()),
+            Self::Listed { error, .. } => !is_of_the_file(error, true),
             Self::InvalidLocation { .. }
             | Self::UnsupportedPrefix { .. }
             | Self::UnsupportedScheme { .. }
-            | Self::File { .. }
-            | Self::Listed { .. }
             | Self::InvalidLas { .. }
             | Self::UnsupportedLas { .. }
             | Self::CopcHierarchy { .. }
@@ -650,6 +733,7 @@ impl fmt::Display for Error {
             ),
             Self::InvalidEpt { location, reason }
             | Self::EptPlaces { location, reason }
+            | Self::EptTooLarge { location, reason }
             | Self::UnsupportedEpt { location, reason } => {
                 write!(f, "cannot read {location}: {reason}")
             }
@@ -809,12 +893,131 @@ mod tests {
         }
         for failure in [
             Failure::NotFound,
+            Failure::Refused,
             Failure::TooLong,
             Failure::Access,
             Failure::Final,
         ] {
             assert!(!failure.is_transient(), "{failure:?}");
         }
+    }
+
+    /// Errors of a local file, by kind and by the numbers of the system
+    /// (D162): the same kind may be of the file when it is opened, and of the
+    /// run when it is read.
+    #[test]
+    fn a_local_error_is_of_the_file_or_of_the_run() {
+        use io::ErrorKind as K;
+        let both = |error: fn() -> io::Error| {
+            let path = PathBuf::from("a.las");
+            let [open, read] = [None, Some(0..9)].map(|range| Error::File {
+                path: path.clone(),
+                range,
+                error: error(),
+            });
+            let listed = Error::Listed {
+                path,
+                error: error(),
+            };
+            assert_eq!(listed.concerns_run(), open.concerns_run(), "{listed}");
+            assert!(!open.ended_run() && !read.ended_run());
+            (open.concerns_run(), read.concerns_run())
+        };
+        let of_the_file = (false, true);
+        let of_the_run = (true, true);
+        assert_eq!(both(|| K::FileTooLarge.into()), (false, false));
+        assert_eq!(both(|| K::NotFound.into()), of_the_file);
+        assert_eq!(both(|| K::PermissionDenied.into()), of_the_file);
+        assert_eq!(both(|| K::IsADirectory.into()), of_the_file);
+        assert_eq!(both(|| K::NotADirectory.into()), of_the_file);
+        assert_eq!(both(|| K::InvalidFilename.into()), of_the_file);
+        assert_eq!(both(|| K::InvalidInput.into()), of_the_file);
+        assert_eq!(both(|| K::OutOfMemory.into()), of_the_run);
+        assert_eq!(both(|| K::TimedOut.into()), of_the_run);
+        assert_eq!(both(|| K::StaleNetworkFileHandle.into()), of_the_run);
+        assert_eq!(both(|| K::UnexpectedEof.into()), of_the_run);
+        assert_eq!(both(|| K::ResourceBusy.into()), of_the_run);
+        assert_eq!(both(|| K::NotConnected.into()), of_the_run);
+        assert_eq!(both(|| K::HostUnreachable.into()), of_the_run);
+        assert_eq!(both(|| K::NetworkDown.into()), of_the_run);
+        assert_eq!(both(|| K::Interrupted.into()), of_the_run);
+        assert_eq!(both(|| K::Other.into()), of_the_run);
+        assert_eq!(both(|| io::Error::other("x")), of_the_run);
+        #[cfg(unix)]
+        {
+            // ENOENT, EACCES, ENOTDIR, then EIO, ENFILE, EMFILE: the numbers of
+            // Linux and of macOS.
+            assert_eq!(both(|| io::Error::from_raw_os_error(2)), of_the_file);
+            assert_eq!(both(|| io::Error::from_raw_os_error(13)), of_the_file);
+            assert_eq!(both(|| io::Error::from_raw_os_error(20)), of_the_file);
+            assert_eq!(both(|| io::Error::from_raw_os_error(5)), of_the_run);
+            assert_eq!(both(|| io::Error::from_raw_os_error(23)), of_the_run);
+            assert_eq!(both(|| io::Error::from_raw_os_error(24)), of_the_run);
+        }
+        #[cfg(windows)]
+        {
+            // A file and a path that are not found, access denied; then no
+            // handle left, no such drive, a device that is not ready, a file in
+            // use, a network path, a share and a connection that are gone.
+            assert_eq!(both(|| io::Error::from_raw_os_error(2)), of_the_file);
+            assert_eq!(both(|| io::Error::from_raw_os_error(3)), of_the_file);
+            assert_eq!(both(|| io::Error::from_raw_os_error(5)), of_the_file);
+            assert_eq!(both(|| io::Error::from_raw_os_error(4)), of_the_run);
+            assert_eq!(both(|| io::Error::from_raw_os_error(15)), of_the_run);
+            assert_eq!(both(|| io::Error::from_raw_os_error(21)), of_the_run);
+            assert_eq!(both(|| io::Error::from_raw_os_error(32)), of_the_run);
+            assert_eq!(both(|| io::Error::from_raw_os_error(53)), of_the_run);
+            assert_eq!(both(|| io::Error::from_raw_os_error(64)), of_the_run);
+            assert_eq!(both(|| io::Error::from_raw_os_error(67)), of_the_run);
+        }
+    }
+
+    /// Each kind of failure of a request is of the object or of the run, as
+    /// the table of IO-17 says (D145, D149), and so are the errors that say
+    /// that the run has ended (D130).
+    #[test]
+    fn each_failure_is_of_the_object_or_of_the_run() {
+        let url = || Box::new(Url::parse("http://host/a").unwrap());
+        for (failure, run) in [
+            (Failure::NotFound, false),
+            (Failure::Refused, false),
+            (Failure::TooLong, false),
+            (Failure::Throttled, true),
+            (Failure::Timeout, true),
+            (Failure::ConnectionLost, true),
+            (Failure::ConnectFailed, true),
+            (Failure::TransientStatus, true),
+            (Failure::Access, true),
+            (Failure::Final, true),
+        ] {
+            let error = Error::Request {
+                url: url(),
+                range: None,
+                failure,
+                cause: "x".into(),
+            };
+            assert_eq!(error.concerns_run(), run, "{failure:?}");
+            assert!(!error.ended_run(), "{failure:?}");
+        }
+        for error in [
+            Error::Cancelled {
+                url: url(),
+                range: None,
+            },
+            Error::SchedulerPanicked {
+                url: url(),
+                range: None,
+                message: "x".into(),
+            },
+        ] {
+            assert!(error.concerns_run() && error.ended_run(), "{error:?}");
+        }
+        let damaged = Error::InvalidLas {
+            location: "x".into(),
+            offset: None,
+            reason: "x".into(),
+        };
+        assert!(!damaged.concerns_run());
     }
 
     /// An error of how the run is set up is of no unit (IO-17, D145).
@@ -845,6 +1048,10 @@ mod tests {
                 location: text(),
                 reason: text(),
             },
+            Error::EptTooLarge {
+                location: text(),
+                reason: text(),
+            },
             Error::HeaderPanicked {
                 location: Box::new(Location::Local("x".into())),
                 message: text(),
@@ -862,6 +1069,13 @@ mod tests {
             error: io::ErrorKind::NotFound.into(),
         };
         assert!(!missing.concerns_run());
+        // The hierarchy of a COPC file is read whole before any of its points:
+        // no chunk was made of it when this is found (D87).
+        let copc = Error::CopcTooLarge {
+            location: text(),
+            reason: text(),
+        };
+        assert!(!copc.concerns_run());
         let redirected = Error::RedirectedVpc {
             vpc: text(),
             error: Box::new(missing),

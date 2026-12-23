@@ -1,7 +1,7 @@
 //! A COPC file opened on a byte source, the nodes a query needs, and their
 //! points (IO-33 to IO-36).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -41,12 +41,64 @@ pub struct MissingPage {
     pub error: Error,
 }
 
+/// The most missing pages of a file that are kept with their error (D147): a
+/// hierarchy can name millions that a server does not give.
+pub const MAX_PAGES_NAMED: usize = 1000;
+
+/// The pages of a hierarchy that could not be read, all or those that a query
+/// needs.
+#[derive(Clone, Debug, Default)]
+pub struct MissingPages {
+    /// Those among the first [`MAX_PAGES_NAMED`] of the file, by key.
+    pub named: Vec<Arc<MissingPage>>,
+    /// How many there are beside those: a report that does not give this
+    /// number says too little.
+    pub others: u64,
+}
+
+impl MissingPages {
+    /// How many pages are missing.
+    pub fn count(&self) -> u64 {
+        self.named.len() as u64 + self.others
+    }
+}
+
+/// The missing pages while the hierarchy is read, and of a file.
+#[derive(Debug, Default)]
+struct Missing {
+    /// All of them.
+    keys: BTreeSet<VoxelKey>,
+    /// The first of them, whatever the order they came in.
+    named: BTreeMap<VoxelKey, Arc<MissingPage>>,
+}
+
+impl Missing {
+    fn insert(&mut self, page: MissingPage) {
+        self.keys.insert(page.key);
+        self.named.insert(page.key, Arc::new(page));
+        if self.named.len() > MAX_PAGES_NAMED {
+            self.named.pop_last();
+        }
+    }
+
+    /// Those whose key `needed` holds for.
+    fn select(&self, needed: impl Fn(VoxelKey) -> bool) -> MissingPages {
+        let named = self.named.values().filter(|page| needed(page.key));
+        let named: Vec<_> = named.cloned().collect();
+        let all = self.keys.iter().filter(|key| needed(**key)).count();
+        MissingPages {
+            others: (all - named.len()) as u64,
+            named,
+        }
+    }
+}
+
 /// The hierarchy of a file, loaded.
 #[derive(Debug)]
 struct Loaded {
     index: Index,
-    /// The pages that could not be read, by key.
-    missing: Vec<Arc<MissingPage>>,
+    /// The pages that could not be read.
+    missing: Missing,
     /// The points of the header that no page read lists.
     unlisted: u64,
     /// The nodes whose cubes lie beside the box of the header.
@@ -245,27 +297,27 @@ impl CopcFile {
     /// # Errors
     ///
     /// The root page cannot be read; the error of another is of the run
-    /// ([`Error::concerns_run`]: it has ended, or S3 refuses its credentials),
-    /// after which nothing is kept; and those of
+    /// ([`Error::concerns_run`]: it has ended, or whether the page is there is
+    /// not known), after which nothing is kept; and those of
     /// [`nodes`](Self::nodes) but for the other pages.
     pub fn nodes_but_missing(
         &self,
         query: &Query,
         selected: &Selected,
-    ) -> Result<(Vec<Node>, Vec<Arc<MissingPage>>), Error> {
+    ) -> Result<(Vec<Node>, MissingPages), Error> {
         self.las.check(selected)?;
         self.select(&*self.load(true)?, query, selected)
     }
 
-    /// The pages that could not be read, by key, and how many points of the
+    /// The pages that could not be read, and how many points of the
     /// header are in no page that was: those of the nodes the missing pages
     /// list, and of any that the others leave out. Nothing before
     /// [`nodes_but_missing`](Self::nodes_but_missing) loaded the hierarchy, nor
     /// when it is whole.
-    pub fn missing(&self) -> (Vec<Arc<MissingPage>>, u64) {
+    pub fn missing(&self) -> (MissingPages, u64) {
         match &*lock(&self.hierarchy) {
-            Hierarchy::Known(loaded) => (loaded.missing.clone(), loaded.unlisted),
-            _ => (Vec::new(), 0),
+            Hierarchy::Known(loaded) => (loaded.missing.select(|_| true), loaded.unlisted),
+            _ => (MissingPages::default(), 0),
         }
     }
 
@@ -276,7 +328,7 @@ impl CopcFile {
         loaded: &Loaded,
         query: &Query,
         selected: &Selected,
-    ) -> Result<(Vec<Node>, Vec<Arc<MissingPage>>), Error> {
+    ) -> Result<(Vec<Node>, MissingPages), Error> {
         let slack = self.slack(selected);
         let touched = |key: VoxelKey| {
             query
@@ -290,8 +342,9 @@ impl CopcFile {
         let others_left_out = left_out
             || loaded
                 .missing
+                .keys
                 .iter()
-                .any(|m| above(m.key) && !touched(m.key));
+                .any(|&key| above(key) && !touched(key));
         // Asked of the query and not of its nodes: it may leave out all.
         if others_left_out && let Some((key, outside)) = lock(&self.places).ask_part() {
             return Err(self.wrong(&Fault {
@@ -315,9 +368,8 @@ impl CopcFile {
                 others_left_out,
             })
             .collect();
-        let missing = loaded.missing.iter();
-        let missing = missing.filter(|m| above(m.key) && touched(m.key));
-        Ok((nodes, missing.cloned().collect()))
+        let missing = loaded.missing.select(|key| above(key) && touched(key));
+        Ok((nodes, missing))
     }
 
     /// The hierarchy, loaded once. One that pages are missing from stays so
@@ -325,7 +377,7 @@ impl CopcFile {
     /// it.
     fn load(&self, allow_missing: bool) -> Result<Arc<Loaded>, Error> {
         let known = || match &*lock(&self.hierarchy) {
-            Hierarchy::Known(loaded) => Some(match loaded.missing.first() {
+            Hierarchy::Known(loaded) => Some(match loaded.missing.named.values().next() {
                 Some(page) if !allow_missing => Err(self.gone_on_without(page)),
                 _ => Ok(Arc::clone(loaded)),
             }),
@@ -390,7 +442,7 @@ impl CopcFile {
     /// Reads the pages of the hierarchy, those of one depth at once, and the
     /// pages that could not be read, when that is allowed. Stops at a fault,
     /// which the tree holds.
-    fn read_pages(&self, allow_missing: bool) -> Result<(Tree, Vec<Arc<MissingPage>>), Error> {
+    fn read_pages(&self, allow_missing: bool) -> Result<(Tree, Missing), Error> {
         let mut tree = Tree::new(
             self.info.root_page(),
             Limits {
@@ -399,13 +451,13 @@ impl CopcFile {
                 points: self.las.point_count(),
             },
         );
-        let mut missing: BTreeMap<VoxelKey, Arc<MissingPage>> = BTreeMap::new();
+        let mut missing = Missing::default();
         // Each turn reads the pages that the last one named: a pointer leads
         // below its own page, so there are at most as many turns as depths.
         while tree.fault().is_none() {
             let pages: Vec<(VoxelKey, Range<u64>)> = tree
                 .pending()
-                .filter(|(key, _)| !missing.contains_key(key))
+                .filter(|(key, _)| !missing.keys.contains(key))
                 .collect();
             if pages.is_empty() {
                 break;
@@ -430,7 +482,7 @@ impl CopcFile {
                         if allow_missing && key != VoxelKey::ROOT && !error.concerns_run() =>
                     {
                         let bytes = range;
-                        missing.insert(key, Arc::new(MissingPage { key, bytes, error }));
+                        missing.insert(MissingPage { key, bytes, error });
                     }
                     Err(error) => return Err(error),
                 }
@@ -439,7 +491,7 @@ impl CopcFile {
                 tree.load(key, &bytes);
             }
         }
-        Ok((tree, missing.into_values().collect()))
+        Ok((tree, missing))
     }
 
     /// How far beyond the cubes of their nodes the points read with `selected`
@@ -685,6 +737,107 @@ mod tests {
             };
             let nodes = file.nodes(&query, &selected).unwrap();
             assert_eq!(nodes.iter().any(|n| n.key == node), touched, "{x} {y}");
+        }
+    }
+
+    /// The pages of the lowest keys are named, in whatever order they come;
+    /// a query is told of every one that it needs.
+    #[test]
+    fn missing_pages_are_named_up_to_a_number() {
+        let key = |x| VoxelKey {
+            depth: 12,
+            x,
+            y: 0,
+            z: 0,
+        };
+        let most = MAX_PAGES_NAMED as u32;
+        for (pages, others) in [(most, 0), (most + 7, 7)] {
+            let mut missing = Missing::default();
+            for x in (0..pages).rev() {
+                missing.insert(MissingPage {
+                    key: key(x),
+                    bytes: 0..32,
+                    error: Error::NoNetwork {
+                        location: String::new(),
+                    },
+                });
+            }
+            let all = missing.select(|_| true);
+            assert_eq!((all.others, all.count()), (others, u64::from(pages)));
+            let named: Vec<_> = all.named.iter().map(|page| page.key).collect();
+            assert_eq!(named, (0..most).map(key).collect::<Vec<_>>());
+            let last = missing.select(|k| k.x + 3 >= most);
+            assert_eq!((last.named.len() as u64, last.others), (3, others));
+        }
+    }
+
+    /// A page that is counted and not named lies beside a region as a named one
+    /// does: the nodes know that the query left something out (D86), and the
+    /// query is refused once a node is known to be misplaced.
+    #[test]
+    fn a_page_that_is_not_named_is_left_out_by_a_region() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/golden/copc/made/small.copc.laz"
+        );
+        let file = CopcFile::open(Arc::new(crate::LocalFile::open(path).unwrap())).unwrap();
+        let selected = file.las.select(&crate::las::Selection::all());
+        // The easternmost cube of depth 20, which no node of the file is as
+        // narrow as: the region ends before it, and touches every node.
+        let last = VoxelKey {
+            depth: 20,
+            x: (1 << 20) - 1,
+            y: 0,
+            z: 0,
+        };
+        let far = 1e9;
+        let east = file.info.reach(last, file.slack(&selected))[0].next_down();
+        // One below the depth limit of a query is not needed, whatever its place.
+        for (beside, depth, left_out) in [
+            (false, None, false),
+            (true, None, true),
+            (true, Some(20), true),
+            (true, Some(19), false),
+        ] {
+            let query = Query {
+                region: Some(Region::Rectangle(
+                    BoundingBox::new(-far, -far, east, far).unwrap(),
+                )),
+                depth,
+            };
+            let (tree, mut missing) = file.read_pages(true).unwrap();
+            let (index, unlisted) = tree.into_index();
+            let first = (0..MAX_PAGES_NAMED as u32).map(|x| VoxelKey {
+                depth: 12,
+                x,
+                y: 0,
+                z: 0,
+            });
+            for key in first.chain(beside.then_some(last)) {
+                missing.insert(MissingPage {
+                    key,
+                    bytes: 0..32,
+                    error: Error::NoNetwork {
+                        location: String::new(),
+                    },
+                });
+            }
+            assert!(!missing.named.contains_key(&last));
+            let loaded = Loaded {
+                index,
+                missing,
+                unlisted,
+                beside: 0,
+            };
+            let (nodes, pages) = file.select(&loaded, &query, &selected).unwrap();
+            assert_eq!((pages.named.len(), pages.others), (MAX_PAGES_NAMED, 0));
+            assert!(!nodes.is_empty());
+            assert!(nodes.iter().all(|n| n.others_left_out == left_out));
+            let found = Outside { at: 691, points: 1 };
+            lock(&file.places).found_outside(VoxelKey::ROOT, found);
+            let known = file.select(&loaded, &query, &selected);
+            assert_eq!(known.is_err(), left_out);
+            *lock(&file.places) = Places::default();
         }
     }
 }

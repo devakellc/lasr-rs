@@ -309,8 +309,10 @@ impl S3Object {
                     from()
                 ),
             ),
-            // A connection that S3 found idle, with the status 400.
-            Some("RequestTimeout") => fail(Failure::TransientStatus, ""),
+            // Asked for again whatever the status (IO-9): a connection that S3
+            // found idle, with 400, and an operation on the object that was
+            // under way, with 409.
+            Some("RequestTimeout" | "OperationAborted") => fail(Failure::TransientStatus, ""),
             // Not a missing unit of a data set (IO-17): nothing of it is there.
             Some("NoSuchBucket") => fail(
                 Failure::Access,
@@ -321,9 +323,22 @@ impl S3Object {
                 ": a redirect, which names no region and is not followed",
             ),
             _ => {
-                let failure = match said.about(refused.status, empty) {
-                    About::Object => refused.failure(),
-                    About::Access => Failure::Access,
+                // Without a known code the status says it: absent, refused,
+                // trouble that passed too late, or else that the requests of
+                // the run are not taken. A 403 with a body gives a reason
+                // that is not known, which may be the credentials.
+                let failure = match (said.about(), refused.failure()) {
+                    // The end of the object was looked for above.
+                    (None, failure) if refused.status == 416 => failure,
+                    (Some(About::Access), _) | (None, Failure::Final) => Failure::Access,
+                    (None, Failure::Refused) if refused.status == 403 && !empty => Failure::Access,
+                    // The status and the code disagree: it is asked again, as
+                    // for the status alone, and nothing is taken for missing.
+                    (_, failure) if failure.is_transient() => failure,
+                    (Some(About::Object), Failure::NotFound) => Failure::NotFound,
+                    (Some(About::Object), _) => Failure::Refused,
+                    (Some(About::Server), _) => Failure::Final,
+                    (None, failure) => failure,
                 };
                 let unsigned = signed_by.is_none() && matches!(refused.status, 401 | 403);
                 fail(
@@ -788,7 +803,7 @@ mod tests {
         for (reply, failure, words) in [
             (
                 code(403, "AccessDenied"),
-                "Final",
+                "Refused",
                 "403 Forbidden (AccessDenied)",
             ),
             (
@@ -839,26 +854,30 @@ mod tests {
         assert!(read.unwrap_err().contains("the request was not signed"));
     }
 
-    /// Whether each code is of the object or of the run, written out here as
-    /// the table of the specification does; without a known code the status
-    /// says it, and whether a 403 has a body (IO-17, D145).
+    /// What each code is about, written out here as the table of the
+    /// specification does: whether it ends the run, and of which kind the
+    /// failure is, which says whether it is asked for again. Without a known
+    /// code the status says it, and whether a 403 has a body (IO-17, D145,
+    /// D149).
     #[test]
     fn what_a_refusal_is_about_is_marked() {
         let of_the_object = [
             "AccessDenied",
-            "InternalError",
             "InvalidObjectState",
-            "InvalidRange",
             "InvalidURI",
             "KeyTooLongError",
             "NoSuchKey",
             "NoSuchVersion",
+        ];
+        let of_the_server = [
+            "InternalError",
+            "InvalidRange",
             "OperationAborted",
             "RequestTimeout",
             "ServiceUnavailable",
             "SlowDown",
         ];
-        let of_the_run = [
+        let of_the_access = [
             "AccountProblem",
             "AllAccessDisabled",
             "AuthorizationHeaderMalformed",
@@ -890,51 +909,85 @@ mod tests {
             listed.map(|(code, _)| *code).collect::<Vec<_>>()
         };
         assert_eq!(table(About::Object), of_the_object);
-        assert_eq!(table(About::Access), of_the_run);
+        assert_eq!(table(About::Server), of_the_server);
+        assert_eq!(table(About::Access), of_the_access);
 
-        let ends = |env: &[(&str, &str)], reply| {
-            let (_, read) = attempt(&store(env, &Arc::default()), vec![reply]);
-            read.unwrap_err().starts_with("Some(Access)")
+        // The kind, once it is checked that it says what the error says.
+        let failure = |env: &[(&str, &str)], reply| {
+            let store = store(env, &Arc::default());
+            let object = store.object("bucket", "key").unwrap();
+            let mut replies = vec![reply];
+            let read = object.attempt(&Asked::Range(0..1), |_| Ok(replies.pop().unwrap()));
+            let error = read.unwrap_err();
+            let failure = error.failure().unwrap();
+            let unit = matches!(failure, Failure::NotFound | Failure::Refused);
+            assert_eq!(error.concerns_run(), !unit, "{error}");
+            failure
         };
         let unsigned = [("AWS_NO_SIGN_REQUEST", "YES")];
-        for (codes, run) in [(&of_the_object[..], false), (&of_the_run[..], true)] {
-            for name in codes {
-                for status in [400, 403, 404, 500] {
-                    for env in [&KEYS[..], &unsigned] {
-                        assert_eq!(ends(env, code(status, name)), run, "{status} {name}");
-                    }
+        for env in [&KEYS[..], &unsigned] {
+            for status in [400, 403, 404, 500, 503] {
+                // What the status alone says, when it says to ask again.
+                let again = match status {
+                    500 => Some(Failure::TransientStatus),
+                    503 => Some(Failure::Throttled),
+                    _ => None,
+                };
+                for name in of_the_object {
+                    let absent = if status == 404 {
+                        Failure::NotFound
+                    } else {
+                        Failure::Refused
+                    };
+                    let expected = again.unwrap_or(absent);
+                    let given = failure(env, code(status, name));
+                    assert_eq!(given, expected, "{status} {name}");
+                }
+                for name in of_the_server {
+                    let expected = match name {
+                        "OperationAborted" | "RequestTimeout" => Failure::TransientStatus,
+                        _ => again.unwrap_or(Failure::Final),
+                    };
+                    let given = failure(env, code(status, name));
+                    assert_eq!(given, expected, "{status} {name}");
+                }
+                for name in of_the_access {
+                    let given = failure(env, code(status, name));
+                    assert_eq!(given, Failure::Access, "{status} {name}");
                 }
             }
         }
         for (status, empty, unknown) in [
-            (301, true, true),
-            (400, true, true),
-            (401, true, true),
-            (403, false, true),
-            (404, false, false),
-            (405, true, true),
-            (407, true, true),
-            (408, false, false),
-            (409, true, true),
-            (410, false, false),
-            (416, false, false),
-            (429, false, false),
-            (500, false, false),
-            (501, true, true),
-            (502, false, false),
-            (503, false, false),
-            (504, false, false),
-            (505, true, true),
+            (301, Failure::Access, Failure::Access),
+            (400, Failure::Access, Failure::Access),
+            (401, Failure::Access, Failure::Access),
+            (403, Failure::Refused, Failure::Access),
+            (404, Failure::NotFound, Failure::NotFound),
+            (405, Failure::Access, Failure::Access),
+            (407, Failure::Access, Failure::Access),
+            (408, Failure::TransientStatus, Failure::TransientStatus),
+            (409, Failure::Access, Failure::Access),
+            (410, Failure::NotFound, Failure::NotFound),
+            (416, Failure::Final, Failure::Final),
+            (429, Failure::Throttled, Failure::Throttled),
+            (500, Failure::TransientStatus, Failure::TransientStatus),
+            (501, Failure::Access, Failure::Access),
+            (502, Failure::TransientStatus, Failure::TransientStatus),
+            (503, Failure::Throttled, Failure::Throttled),
+            (504, Failure::TransientStatus, Failure::TransientStatus),
+            (505, Failure::Access, Failure::Access),
         ] {
             for body in ["", " \r\n"] {
-                assert_eq!(ends(&KEYS, refuse(status, None, body)), empty, "{status}");
+                let given = failure(&KEYS, refuse(status, None, body));
+                assert_eq!(given, empty, "{status}");
             }
             for body in [
                 "<Error><Code>SecurityTokenExpired</Code></Error>",
                 r#"{"code":"InvalidAccessKeyId"}"#,
                 "<html><body>Forbidden</body></html>",
             ] {
-                assert_eq!(ends(&KEYS, refuse(status, None, body)), unknown, "{status}");
+                let given = failure(&KEYS, refuse(status, None, body));
+                assert_eq!(given, unknown, "{status}");
             }
         }
     }
@@ -995,6 +1048,11 @@ mod tests {
             (0..5, 0, true),
         ] {
             let read = object.attempt(&Asked::Range(range), |_| Ok(refuse(416, None, &body(size))));
+            // Within the size, the range is there: the error is of the run.
+            if let Err(error) = &read {
+                assert_eq!(error.failure(), Some(Failure::Final), "{error}");
+                assert!(error.concerns_run(), "{error}");
+            }
             assert_eq!(
                 read.ok().map(|a| (a.bytes, a.length)),
                 expected.then(|| (Vec::new(), Some(size)))

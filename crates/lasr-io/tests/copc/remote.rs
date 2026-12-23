@@ -246,7 +246,7 @@ fn a_page_that_cannot_be_read_fails_the_query() {
     gone(1);
     let e = file.list(&down_to(1)).unwrap_err();
     assert!(e.is_not_found(), "{e}");
-    assert_eq!(file.missing().0.len(), 0);
+    assert_eq!(file.missing().0.count(), 0);
 
     // Of another run, which has kept no page (IO-11).
     let remote = Remote::serve(&made("pages"), true);
@@ -256,20 +256,20 @@ fn a_page_that_cannot_be_read_fails_the_query() {
         .faults("/f.copc.laz", [Fault::Pass, Fault::Status(404)]);
     let (nodes, missing) = file.list_but_missing(&Query::default()).unwrap();
     // One request was to bring both pages.
-    let names: Vec<_> = missing.iter().map(|m| m.key).collect();
+    let names: Vec<_> = missing.named.iter().map(|m| m.key).collect();
     assert_eq!(names, [key(1, 1, 0, 0), key(2, 1, 1, 0)]);
-    assert!(missing.iter().all(|m| m.error.is_not_found()));
+    assert!(missing.named.iter().all(|m| m.error.is_not_found()));
     let below = |n: &Node| names.iter().any(|k| n.key().is_within(*k));
     assert!(nodes.len() > 1 && !nodes.iter().any(below));
     let held: u64 = nodes.iter().map(Node::point_count).sum();
     let (all, unlisted) = file.missing();
-    assert_eq!((all.len(), unlisted), (2, 3002 - held));
+    assert_eq!((all.count(), unlisted), (2, 3002 - held));
     // The west below Y 4400016 needs neither page.
     let west = within(rectangle([500_016.0, 4_400_000.0, 500_031.0, 4_400_015.0]));
     let (some, none) = file.list_but_missing(&west).unwrap();
-    assert!(!some.is_empty() && none.is_empty());
+    assert!(!some.is_empty() && none.count() == 0);
     let (_, one) = file.list_but_missing(&down_to(1)).unwrap();
-    assert_eq!(one.len(), 1);
+    assert_eq!(one.count(), 1);
     // The fault is over: the same answer to who allows it, and no request.
     let asked = remote.counts().metadata.requests;
     assert_eq!(file.list_but_missing(&Query::default()).unwrap().0, nodes);
@@ -281,7 +281,7 @@ fn a_page_that_cannot_be_read_fails_the_query() {
         assert!(e.contains("the page of the node 1-1-0-0"), "{e}");
         assert!(e.contains("answered without it"), "{e}");
     }
-    assert_eq!(file.missing().0.len(), 2);
+    assert_eq!(file.missing().0.count(), 2);
     assert_eq!(file.list_but_missing(&Query::default()).unwrap().0, nodes);
     assert_eq!(remote.counts().metadata.requests, asked);
 

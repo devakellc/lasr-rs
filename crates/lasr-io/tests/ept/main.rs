@@ -9,6 +9,7 @@
 //!   tile; the CRS;
 //! - `missing`: pages and tiles that are not there or cannot be read, with
 //!   and without leave to skip them (IO-17), read locally;
+//! - `descriptors`: a local dataset without a file descriptor left (D162);
 //! - `places`: points outside the cubes of their nodes, and tiles that the
 //!   hierarchy leaves out;
 //! - `remote`: the same over HTTP, from the local test server, with the
@@ -33,6 +34,8 @@ mod fuzz_ept;
 mod test_server;
 
 mod cases;
+#[cfg(unix)]
+mod descriptors;
 mod hostile;
 mod missing;
 mod places;
