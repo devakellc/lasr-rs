@@ -7,7 +7,7 @@
 //!
 //! One test, `a_public_server_is_reached_without_bundle`, needs the network
 //! and is ignored by default: `cargo test -p lasr-io --test remote --
-//! --ignored` runs it.
+//! --ignored` runs it, and so does the job `public-server` of `nightly.yml`.
 
 #![cfg(feature = "remote")]
 

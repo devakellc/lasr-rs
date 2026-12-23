@@ -277,6 +277,10 @@ fn laz_files_equal_their_las_twin() {
         compared += 1;
     }
     assert!(compared >= 75, "{compared} files compared");
+    // The dataset that is there as COPC and EPT too (VF-4).
+    let [laz, las] = ["laz", "las"].map(|end| open(&format!("synthetic/pdrf6/dataset.{end}")));
+    assert_eq!(laz.schema(), las.schema());
+    assert_eq!(read_all(&laz), read_all(&las));
 }
 
 /// The plan: `Example.laz` equals `Example.las` point for point, and so do

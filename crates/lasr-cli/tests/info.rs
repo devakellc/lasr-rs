@@ -139,6 +139,11 @@ fn compare(data: &Path, golden: &Path, sources: &[&str]) -> Vec<String> {
             faults.push(format!("{source}: {error}"));
             continue;
         }
+        // No fixture is cut short (D178).
+        let error = String::from_utf8_lossy(&output.stderr);
+        if error.contains("cut short") {
+            faults.push(format!("{source}: {error}"));
+        }
         // Windows joins the files of a directory and of a VPC with `\`.
         let printed = if cfg!(windows) {
             printed.replace("\\\\", "/")
@@ -188,7 +193,9 @@ fn every_fixture_has_a_golden_file_or_a_reason() {
     faults.extend(compare(&data, &golden, &sources));
     for (path, reason, part) in REFUSED {
         let (status, out, error) = run(&["info", "--json", path]);
-        if status != Some(1) || !out.is_empty() || !error.contains(part) {
+        // Named in the JSON too, which holds no source then (D104).
+        let named = out.contains("\"sources\": [],\n  \"unreadable\": [\n") && out.contains(part);
+        if status != Some(1) || !named || !error.contains(part) {
             faults.push(format!("{path} ({reason}): status {status:?}, {error}"));
         }
         if !all.contains(*path) {
@@ -317,8 +324,9 @@ fn warnings_go_to_standard_error() {
 #[test]
 fn exit_statuses_and_streams_of_failures() {
     for (arguments, status, part) in [
-        (&["info", "no/such.las"][..], 1, "no/such.las"),
-        (&["info", "README.md"], 1, "README.md"),
+        (&["info", "README.md"][..], 1, "README.md"),
+        (&["info", "no/such", "README.md"], 1, "README.md"),
+        (&["info", "no/such.vpc"], 1, "no/such.vpc"),
         (
             &["info", "synthetic/edges/tiles.vpc", "lasr/Example.las"],
             1,
@@ -328,12 +336,6 @@ fn exit_statuses_and_streams_of_failures() {
             &["info", "lasr/Example.las", "./lasr/Example.las"],
             1,
             "Example.las",
-        ),
-        // One bad source: nothing is printed of the good one.
-        (
-            &["info", "lasr/Example.las", "synthetic/las15/pdrf6.las"],
-            1,
-            "1.5",
         ),
         (&["info"], 2, "at least one source"),
         (&["info", "gs://bucket/a.laz"], 2, "gs"),
@@ -345,6 +347,36 @@ fn exit_statuses_and_streams_of_failures() {
         assert_eq!(out, "", "{arguments:?}");
         assert!(error.starts_with("error: "), "{error}");
         assert!(error.contains(part), "{error}");
+    }
+}
+
+/// The help names every kind of source and every scheme that the messages of a
+/// source of another kind or scheme do, so that no list falls behind.
+#[test]
+fn the_help_names_every_kind_of_source() {
+    let (_, help, _) = run(&["help"]);
+    let help: Vec<&str> = help
+        .split(|c: char| !(c.is_alphanumeric() || c == '.'))
+        .collect();
+    for (source, start, count) in [
+        ("README.md", "an input is a ", 5),
+        ("gs://bucket/a.laz", "lasr-rs reads ", 3),
+    ] {
+        let (_, _, error) = run(&["info", source]);
+        let (_, list) = error.lines().next().unwrap().split_once(start).unwrap();
+        let passed_over = ["or", "and", "a", "an", "file", "locations"];
+        let names: Vec<&str> = list
+            .split([' ', ','])
+            .filter(|word| !word.is_empty() && !passed_over.contains(word))
+            .collect();
+        assert_eq!(names.len(), count, "{names:?}");
+        for name in names {
+            let is_named = |word: &&str| {
+                let word = word.trim_matches('.');
+                word.eq_ignore_ascii_case(name.trim_matches('.'))
+            };
+            assert!(help.iter().any(is_named), "{name}");
+        }
     }
 }
 
@@ -664,27 +696,198 @@ fn warnings_of_many_files_are_bounded() {
     assert_eq!(error.lines().count(), 5, "{error}");
 }
 
-/// One file that cannot be read ends the command, and nothing is said of the
-/// others. The owner decided otherwise (D104): the second half of P1-11 prints
-/// the readable sources, names every other on standard error and in the JSON,
-/// and keeps the exit status 1. This test is then to be changed.
+/// Files that cannot be read do not hide the others (D104): those of a
+/// directory, and those that the command line names, a mistyped one among them
+/// (D164). Each is named on standard error and in the JSON, in the order of the
+/// sources, the totals are of the others, and the exit status is 1.
 #[test]
-fn one_unreadable_file_hides_the_others_until_d104_is_built() {
+fn files_that_cannot_be_read_do_not_hide_the_others() {
     let dir = Scratch::new();
     dir.changed("synthetic/crs/none.las", "a.las", |_| {});
+    dir.changed("synthetic/crs/none.las", "d.las", |_| {});
     for bad in ["b.las", "c.las"] {
         dir.changed("synthetic/crs/none.las", bad, |bytes| bytes.truncate(100));
     }
-    for arguments in [&["info", "."][..], &["info", "--json", "."]] {
-        let output = lasr(&dir.0, arguments);
+    for (sources, gone) in [
+        (&["."][..], false),
+        (&["a.las", "b.las", "c.las", "gone.las", "d.las"], true),
+    ] {
+        let output = lasr(&dir.0, &[&["info"], sources].concat());
+        let text = String::from_utf8(output.stdout).unwrap();
         let error = String::from_utf8(output.stderr).unwrap();
         assert_eq!(output.status.code(), Some(1));
-        assert!(output.stdout.is_empty());
-        assert!(
-            error.contains("b.las") && !error.contains("c.las"),
-            "{error}"
+        let named = ["b.las", "c.las", "gone.las"];
+        let named = &named[..2 + usize::from(gone)];
+        assert_eq!(error.lines().count(), named.len(), "{error}");
+        for (line, name) in error.lines().zip(named) {
+            assert!(line.starts_with("error: cannot "), "{line}");
+            assert_eq!(line.matches(name).count(), 1, "{line}");
+        }
+        assert_eq!(text.matches("a.las\n").count(), 1, "{text}");
+        assert_eq!(text.matches("d.las\n").count(), 1, "{text}");
+        let total = format!(
+            "\ncatalog\n  sources      2\n  unreadable   {}\n  points       100\n",
+            named.len()
         );
+        assert!(text.contains(&total), "{text}");
+        let output = lasr(&dir.0, &[&["info", "--json"], sources].concat());
+        let json = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(String::from_utf8(output.stderr).unwrap(), error);
+        assert!(json.contains("\"point_count\": 100,"), "{json}");
+        assert!(json.contains("\"sources\": 2\n"), "{json}");
+        let (_, unreadable) = json.split_once("\n  \"unreadable\": [\n").unwrap();
+        assert_eq!(
+            unreadable.matches("\"error\": \"cannot ").count(),
+            named.len()
+        );
+        assert_eq!(unreadable.matches("\"location\": \"").count(), named.len());
+        let places: Vec<_> = named.iter().map(|n| unreadable.find(n)).collect();
+        assert!(places.is_sorted() && places[0].is_some(), "{unreadable}");
     }
+}
+
+/// Nor does a file whose header counts more points than any holds, which would
+/// make their sum too large: the sum is not given, and a warning says why.
+#[test]
+fn a_point_count_that_is_too_large_does_not_hide_the_others() {
+    let dir = Scratch::new();
+    dir.changed("synthetic/pdrf6/dataset.laz", "huge.laz", |bytes| {
+        bytes[247..255].copy_from_slice(&u64::MAX.to_le_bytes());
+    });
+    dir.changed("synthetic/pdrf6/dataset.laz", "a.laz", |_| {});
+    let sources = ["huge.laz", "a.laz", "gone.las"];
+    for json in [&[][..], &["--json"]] {
+        let output = lasr(&dir.0, &[&["info"], &sources[..], json].concat());
+        let out = String::from_utf8(output.stdout).unwrap();
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let lines: Vec<&str> = error.lines().collect();
+        assert_eq!(lines.len(), 2, "{error}");
+        let warning = "warning: a.laz: with this source the point counts add up to 2^64 or more";
+        assert!(lines.iter().any(|l| l.starts_with(warning)), "{error}");
+        assert!(lines.iter().any(|l| l.contains("gone.las")), "{error}");
+        if json.is_empty() {
+            assert!(
+                out.contains("\n  points       18446744073709551615\n"),
+                "{out}"
+            );
+            let total = "\n  sources      2\n  unreadable   1\n  points       not known\n";
+            assert!(out.contains(total), "{out}");
+        } else {
+            assert!(
+                out.contains("\"point_count\": 18446744073709551615,"),
+                "{out}"
+            );
+            assert!(
+                out.contains("    \"point_count\": null,\n    \"sources\": 2\n"),
+                "{out}"
+            );
+        }
+    }
+}
+
+/// Nor does a directory that is not there (D167): it is named, in the JSON
+/// too, as it was given.
+#[test]
+fn a_directory_that_is_not_there_does_not_hide_the_others() {
+    let sources = ["lasr/Example.las", "no/such/"];
+    let (status, out, error) = run(&[&["info"], &sources[..]].concat());
+    assert_eq!(status, Some(1));
+    assert!(
+        error.starts_with("error: cannot open no/such/: "),
+        "{error}"
+    );
+    assert_eq!(error.lines().count(), 1, "{error}");
+    assert!(out.starts_with("lasr/Example.las\n"), "{out}");
+    assert!(
+        out.contains("  sources      1\n  unreadable   1\n"),
+        "{out}"
+    );
+    let (status, out, _) = run(&[&["info", "--json"], &sources[..]].concat());
+    assert_eq!(status, Some(1));
+    let (_, unreadable) = out.split_once("\n  \"unreadable\": [\n").unwrap();
+    assert!(unreadable.contains("\"location\": \"no/such/\""), "{out}");
+}
+
+/// When no source is left, the JSON has the form that CL-4 gives, and the text
+/// says the same.
+#[test]
+fn a_source_that_cannot_be_read_alone() {
+    let (status, out, _) = run(&["info", "no/such.las"]);
+    assert_eq!(status, Some(1));
+    let expected = "catalog
+  sources      0
+  unreadable   1
+  points       0
+  bounds       none
+  epsg         none
+  vertical     none
+  unit         none
+  wkt          none
+";
+    assert_eq!(out, expected);
+    let (status, out, error) = run(&["info", "--json", "no/such.las"]);
+    assert_eq!(status, Some(1));
+    let message = error
+        .strip_prefix("error: ")
+        .and_then(|e| e.strip_suffix('\n'))
+        .unwrap();
+    assert!(message.starts_with("cannot open no/such.las: "), "{error}");
+    let expected = format!(
+        r#"{{
+  "catalog": {{
+    "bounds": null,
+    "crs": {{
+      "horizontal_epsg": null,
+      "linear_unit": null,
+      "vertical_epsg": null,
+      "wkt": ""
+    }},
+    "point_count": 0,
+    "sources": 0
+  }},
+  "sources": [],
+  "unreadable": [
+    {{
+      "error": "{message}",
+      "location": "no/such.las"
+    }}
+  ]
+}}
+"#
+    );
+    assert_eq!(out, expected);
+}
+
+/// The name of a source that cannot be read is shown as the message shows it,
+/// in the JSON too (CL-4): without what could be a signature when it is not
+/// there, and with nothing that acts on the terminal. Such a name may be typed
+/// on every platform, whatever its file system allows.
+#[test]
+fn the_name_of_an_unreadable_source_is_shown_as_its_message_shows_it() {
+    let source = "no/a\u{9b}\u{202e}b.las";
+    let secret = "h.example/b.las?sig=SECRET";
+    for json in [&[][..], &["--json"]] {
+        let (status, out, error) =
+            run(&[&["info", source, "u:SECRET@h.example/a.las"], json].concat());
+        assert_eq!(status, Some(1));
+        let shown = format!("{out}{error}");
+        assert!(!shown.contains(['\u{9b}', '\u{202e}']), "{shown}");
+        assert!(!shown.contains("SECRET"), "{shown}");
+        assert!(error.contains(r"no/a\u{9b}\u{202e}b.las"), "{error}");
+        assert_eq!(error.lines().count(), 2, "{error}");
+        let named = r#""location": "no/a\u009b\u202eb.las""#;
+        assert_eq!(out.contains(named), !json.is_empty(), "{out}");
+    }
+    // As the href of a VPC, which takes no name that acts.
+    let dir = Scratch::new();
+    dir.vpc("a.vpc", secret, "");
+    let output = lasr(&dir.0, &["info", "--json", "a.vpc"]);
+    let shown = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(!shown.contains("SECRET"), "{shown}");
+    assert_eq!(shown.matches("b.las").count(), 3, "{shown}");
 }
 
 /// The records are part of what is printed: extended records that the header
@@ -702,7 +905,7 @@ fn extended_records_that_are_not_there_are_an_error() {
     let output = lasr(&dir.0, &["info", "a.las"]);
     let error = String::from_utf8(output.stderr).unwrap();
     assert_eq!(output.status.code(), Some(1), "{error}");
-    assert!(output.stdout.is_empty());
+    assert!(output.stdout.starts_with(b"catalog\n  sources      0\n"));
     assert!(
         error.contains("a.las") && error.contains("the header counts 1 extended records"),
         "{error}"
@@ -938,6 +1141,48 @@ fn the_warnings_of_the_probe_tile_are_told() {
     }
 }
 
+/// A dataset in whose first 1,000 pages no tile is found (D157) is named by its
+/// `ept.json`, once, in the JSON as on standard error.
+#[test]
+fn a_dataset_whose_search_met_a_limit_is_named() {
+    let dir = Scratch::new();
+    dir.changed("synthetic/pdrf6/ept/ept.json", "ept.json", |_| {});
+    fs::create_dir(dir.0.join("ept-hierarchy")).unwrap();
+    let page = |key: &str, text: &str| {
+        fs::write(dir.0.join(format!("ept-hierarchy/{key}.json")), text).unwrap();
+    };
+    let mut root = r#"{"0-0-0-0":0"#.to_owned();
+    for x in 0..1000 {
+        let key = format!("12-{x}-0-0");
+        root += &format!(r#","{key}":-1"#);
+        page(&key, &format!(r#"{{"{key}":0}}"#));
+    }
+    page("0-0-0-0", &(root + "}"));
+    for json in [false, true] {
+        let arguments = ["info", "ept.json", "--json"];
+        let output = lasr(&dir.0, &arguments[..2 + usize::from(json)]);
+        assert_eq!(output.status.code(), Some(1));
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            error.starts_with("error: cannot read ept.json: "),
+            "{error}"
+        );
+        assert!(error.contains("in 1000 pages of its hierarchy"), "{error}");
+        assert_eq!(error.lines().count(), 1, "{error}");
+        assert_eq!(error.matches("ept.json").count(), 1, "{error}");
+        let out = String::from_utf8(output.stdout).unwrap();
+        if json {
+            assert!(out.contains("\"location\": \"ept.json\""), "{out}");
+            assert!(out.contains("\"error\": \"cannot read ept.json: "), "{out}");
+        } else {
+            assert!(
+                out.contains("  sources      0\n  unreadable   1\n"),
+                "{out}"
+            );
+        }
+    }
+}
+
 /// Of the extra-bytes descriptors of a file the first 1 MiB are read (D166):
 /// `lasr info` says so once, in both forms, and names the file.
 #[test]
@@ -1006,4 +1251,52 @@ fn key_directories_that_disagree_are_told() {
         "warning: a.las: the file holds several GeoTIFF key directories that disagree: the first \
          is the CRS of the file, EPSG:26917; a later one gives EPSG:32617\n"
     );
+}
+
+/// A LAZ file that is cut short is told on standard error, once, with and
+/// without `--json`, and is printed as before (D178).
+#[test]
+fn a_laz_file_that_is_cut_short_is_told() {
+    let dir = Scratch::new();
+    let laz = "synthetic/pdrf6/dataset.laz";
+    dir.changed(laz, "sound.laz", |_| {});
+    let mut told = String::new();
+    dir.changed(laz, "a.laz", |bytes| {
+        let points = u32::from_le_bytes(bytes[96..100].try_into().unwrap()) as usize;
+        let table = i64::from_le_bytes(bytes[points..points + 8].try_into().unwrap()) as usize;
+        bytes.truncate(table - 100);
+        told = format!(
+            "warning: a.laz: it seems to be cut short, as by a broken download, or the offset of \
+             its chunk table is damaged: the table should be at byte {table}, and the file has {} \
+             bytes; reading its points may fail\n",
+            table - 100
+        );
+    });
+    for form in [&["info"][..], &["info", "--json"]] {
+        let of = |file: &str| lasr(&dir.0, &[form, &[file]].concat());
+        let (cut, sound) = (of("a.laz"), of("sound.laz"));
+        assert_eq!(cut.status.code(), Some(0));
+        assert_eq!(String::from_utf8(cut.stderr).unwrap(), told);
+        assert!(sound.stderr.is_empty());
+        let printed = String::from_utf8(cut.stdout).unwrap();
+        let expected = String::from_utf8(sound.stdout).unwrap();
+        assert_eq!(printed, expected.replace("sound.laz", "a.laz"));
+    }
+}
+
+/// Of a COPC file that is cut, and so refused, the error is all that is told.
+#[test]
+fn a_copc_file_that_is_cut_short_is_told_once() {
+    let dir = Scratch::new();
+    dir.changed("synthetic/pdrf6/dataset.copc.laz", "a.copc.laz", |bytes| {
+        bytes.truncate(20_000);
+    });
+    let output = lasr(&dir.0, &["info", "a.copc.laz"]);
+    assert_eq!(output.status.code(), Some(1));
+    let printed = String::from_utf8(output.stdout).unwrap();
+    let named = "catalog\n  sources      0\n  unreadable   1\n";
+    assert!(printed.starts_with(named), "{printed}");
+    let told = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(told.lines().count(), 1, "{told}");
+    assert!(told.contains("the file ends at 20000"), "{told}");
 }
