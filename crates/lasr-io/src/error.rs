@@ -133,18 +133,32 @@ pub enum Error {
         /// What is not supported.
         reason: String,
     },
-    /// A COPC file whose hierarchy contradicts itself, the file or the points
-    /// it leads to (IO-34): it does not say where the points are, so that how
-    /// many a query would miss, and which, cannot be told. It concerns the
-    /// file and not one node: it is never a missing unit, whatever a run
-    /// allows (IO-17). A local file is read as the LAZ file it is instead, with
-    /// a warning, a remote one refused (D84): the planner tells by this kind.
+    /// A COPC file whose hierarchy contradicts itself or the file (IO-34): how
+    /// many points a query would miss, and which, cannot be told. It is found
+    /// before any point is read. It concerns the file and not one node: it is
+    /// never a missing unit, whatever a run allows (IO-17). A local file is read
+    /// as the LAZ file it is instead, with a warning, a remote one refused
+    /// (D84): the planner tells by this kind.
     CopcHierarchy {
         /// The file, as its location prints it (IO-4).
         location: String,
         /// The byte of the file where the fault was found.
         offset: u64,
         /// What was found and what was expected.
+        reason: String,
+    },
+    /// A COPC file of which a node holds points that do not lie where the
+    /// hierarchy says, once a query left out other nodes on its word: points of
+    /// its region may be missing (IO-34, D86). What was read before may be short
+    /// too, so that the run ends ([`concerns_run`](Self::concerns_run), D161),
+    /// for a local file as for a remote one, and no node is left out for it
+    /// (IO-17). Also a node read with a selection that moves the points farther
+    /// than the one it was selected for, for the same reason: nodes with points
+    /// of the region may have been left out.
+    CopcPlaces {
+        /// The file, as its location prints it (IO-4).
+        location: String,
+        /// The node, and what was found.
         reason: String,
     },
     /// A COPC file whose hierarchy takes more bytes than are read (IO-34, D87).
@@ -546,26 +560,26 @@ impl Error {
 
     /// Whether the error is of the run and not of what was read: the data may
     /// be there, and a run that left it out would lack it without need. The
-    /// run has ended ([`ended_run`](Self::ended_run)); the network or S3
-    /// cannot be used as the run is set up; or a request failed for any reason
-    /// but that the object is absent, may not be read or is longer than its
-    /// reader takes: a timeout, a lost connection, an overloaded server, all
-    /// after the retries, TLS, an answer that breaks HTTP, S3 refusing the
-    /// credentials (D145, D149). So is a success that brings something else
-    /// than the LAS or LAZ file, the tile or the hierarchy page asked for
-    /// ([`NotTheFile`](Self::NotTheFile), D163, D165, D171, D172). A local
-    /// file is judged as an object is (D162): one that is not there, may not
-    /// be opened, is no regular file or is too long is of what was read,
-    /// whatever it holds too, and every other error, such as no descriptor
-    /// left or a disk that fails, of the run. So are a panic of a reader of
-    /// headers, a defect of lasr-rs
-    /// ([`HeaderPanicked`](Self::HeaderPanicked)), and an error that says that
-    /// answers given before may be short ([`EptPlaces`](Self::EptPlaces),
-    /// D132), or that a dataset cannot be read whole, whatever comes next
-    /// ([`EptTooLarge`](Self::EptTooLarge), D159). A reader that skips units
-    /// that cannot be read (IO-17), and an engine that keeps going after a
-    /// failed chunk (EN-44), ask this first and stop with the error, whatever
-    /// a run allows.
+    /// run has ended ([`ended_run`](Self::ended_run)); the network or S3 cannot
+    /// be used as the run is set up; or a request failed for any reason but
+    /// that the object is absent, may not be read or is longer than its reader
+    /// takes: a timeout, a lost connection, an overloaded server, all after the
+    /// retries, TLS, an answer that breaks HTTP, S3 refusing the credentials
+    /// (D145, D149). So is a success that brings something else than the LAS or
+    /// LAZ file, the tile or the hierarchy page asked for
+    /// ([`NotTheFile`](Self::NotTheFile), D163, D165, D171, D172). A local file
+    /// is judged as an object is (D162): one that is not there, may not be
+    /// opened, is no regular file or is too long is of what was read, whatever
+    /// it holds too, and every other error, such as no descriptor left or a
+    /// disk that fails, of the run. So are a panic of a reader of headers, a
+    /// defect of lasr-rs ([`HeaderPanicked`](Self::HeaderPanicked)), and an
+    /// error that says that answers given before may be short
+    /// ([`EptPlaces`](Self::EptPlaces), D132, and
+    /// [`CopcPlaces`](Self::CopcPlaces), D161), or that a dataset cannot be
+    /// read whole, whatever comes next ([`EptTooLarge`](Self::EptTooLarge),
+    /// D159). A reader that skips units that cannot be read (IO-17), and an
+    /// engine that keeps going after a failed chunk (EN-44), ask this first and
+    /// stop with the error, whatever a run allows.
     ///
     /// Every kind of error is named here, so that a new one is decided.
     pub fn concerns_run(&self) -> bool {
@@ -578,6 +592,7 @@ impl Error {
             | Self::NoNetwork { .. }
             | Self::Bundle { .. }
             | Self::Proxy { .. }
+            | Self::CopcPlaces { .. }
             | Self::EptPlaces { .. }
             | Self::EptTooLarge { .. }
             | Self::NotTheFile { .. } => true,
@@ -735,7 +750,9 @@ impl fmt::Display for Error {
                 offset,
                 reason,
             } => write!(f, "cannot read {location}: at byte {offset}, {reason}"),
-            Self::UnsupportedLas { location, reason } | Self::CopcTooLarge { location, reason } => {
+            Self::UnsupportedLas { location, reason }
+            | Self::CopcPlaces { location, reason }
+            | Self::CopcTooLarge { location, reason } => {
                 write!(f, "cannot read {location}: {reason}")
             }
             Self::Coordinate {
@@ -1090,6 +1107,10 @@ mod tests {
                 location: text(),
                 reason: text(),
             },
+            Error::CopcPlaces {
+                location: text(),
+                reason: text(),
+            },
             Error::EptTooLarge {
                 location: text(),
                 reason: text(),
@@ -1116,12 +1137,20 @@ mod tests {
         };
         assert!(!missing.concerns_run());
         // The hierarchy of a COPC file is read whole before any of its points:
-        // no chunk was made of it when this is found (D87).
-        let copc = Error::CopcTooLarge {
-            location: text(),
-            reason: text(),
-        };
-        assert!(!copc.concerns_run());
+        // no chunk was made of it when one of these is found (D84, D87).
+        for copc in [
+            Error::CopcTooLarge {
+                location: text(),
+                reason: text(),
+            },
+            Error::CopcHierarchy {
+                location: text(),
+                offset: 0,
+                reason: text(),
+            },
+        ] {
+            assert!(!copc.concerns_run(), "{copc:?}");
+        }
         let redirected = Error::RedirectedVpc {
             vpc: text(),
             error: Box::new(missing),

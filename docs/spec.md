@@ -897,14 +897,17 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   there, and so a signed URL whose query string holds an `@`, as those of
   Google's version 2 signing do, is given with `%40`. This rule holds for
   the locations and proxy variables a user gives; the `Location` of a
-  redirect, which a server sends, is read by RFC 3986 alone (IO-15). The
-  bucket of an S3 location follows S3's rules for names: 3 to 63 lower-case
-  letters, digits, dots and hyphens, beginning and ending with a letter or a
-  digit, which leaves no room for user information. An S3 location that a user
-  gives takes no query string and no fragment: a `?` or a `#` makes it invalid,
-  its message redacted and saying that a signed URL is an `https` URL, so that a
-  key that holds `?` or `#` cannot be named (D156). In a VPC a `#` can (D153,
-  IO-46), so that a name printed for a file of a VPC may not be one to type.
+  redirect, which a server sends, is read by RFC 3986 alone (IO-15). A host
+  that holds a `%40` makes any URL invalid, a redirect's too: no host has such
+  a name, and what stands there may be user information, whose `@` is written
+  as it is. The bucket of an S3 location follows S3's rules for names: 3 to 63
+  lower-case letters, digits, dots and hyphens, beginning and ending with a
+  letter or a digit, which leaves no room for user information. An S3 location
+  that a user gives takes no query string and no fragment: a `?` or a `#`
+  makes it invalid, its message redacted and saying that a signed URL is an
+  `https` URL, so that a key that holds `?` or `#` cannot be named (D156). In
+  a VPC a `#` can (D153, IO-46), so that a name printed for a file of a VPC
+  may not be one to type.
 - **IO-3.** The query string of a URL is sent with every request for that URL
   and for the URLs derived from it (IO-41), which is how signed URLs work.
 - **IO-4.** Query strings and credentials MUST NOT appear in errors, logs,
@@ -915,19 +918,29 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   a server sends, is printed as RFC 3986 reads it. A location that cannot be
   parsed is printed without any character that could be user information
   (everything up to its last `@`) or a query string (everything from its first
-  `?` or `#`), and with its scheme only when that has the characters of one. No
-  logger may enable the trace level of `ureq`, at which it prints the URLs it
-  requests with their query string, and every byte it sends and receives, the
-  signatures and the credentials of section 5.3 included. A local path that
-  a user or a VPC gives and that is not there may be a URL that lost its scheme:
-  it is printed as a location that cannot be parsed is, and the message says so
-  when a part was left out. A file that is there is no URL, and is named whole
-  when it cannot be opened (IO-44): one that the user may not read, that is not
-  a regular file, or that a directory holds, a link to nothing among them. A URL
-  that is malformed twice over is not told from a name: without its scheme and
-  with a query string that starts with `&` or `%3F`, or with a password and no
-  `@`, it is printed. What stands for the port of a URL and is not a number is not
-  printed.
+  `?` or `#`), and with its scheme only when that has the characters of one.
+  Nothing is printed after the scheme, or after a `/vsicurl/` that no scheme
+  follows, when a `%40` stands there after the last `@`, or without one: it
+  may stand for the `@` that ends a password. Text before the scheme, a
+  quotation mark or a byte-order mark for one, changes none of this, and is
+  not printed itself when it holds a `:`, an `@` or a `%40`; nor is a scheme
+  that follows such text and is not one of IO-2, since it may be the end of a
+  password. No logger may enable the trace level of `ureq`, at which it prints
+  the URLs it requests with their query string, and every byte it sends and
+  receives, the signatures and the credentials of section 5.3 included. A local
+  path that a user or a VPC gives and that is not there may be a URL that lost
+  its scheme: it is printed as a location that cannot be parsed is, and the
+  message says so when a part was left out. A file that is there is no URL, and
+  is named whole when it cannot be opened (IO-44): one that the user may not
+  read, that is not a regular file, or that a directory holds, a link to
+  nothing among them. A URL that is malformed twice over is not told from a
+  name: without its scheme and with a query string that starts with `&` or
+  `%3F`, or with a password and no `@`, it is printed. What stands for the port
+  of a URL and is not a number is not printed. What is printed on purpose is a
+  `%40` in a name, since files have such names (D107): in a local path or a
+  relative name without an `@`, and in the path of a valid URL, so that
+  `https://u:12/SECRET%40host/x.las`, a URL of the host `u` and the port 12,
+  shows its path.
 - **IO-5.** Local files are read with positional reads from the calling
   thread. They do not go through the I/O scheduler. What is no regular file is
   refused before it is opened: a named pipe would never answer.
@@ -1381,6 +1394,7 @@ of tiles, 487 of the 1,592 tiles having more than one request
   | 416, unless it shows that the range starts at or after the end, which gives no bytes (IO-15): nothing is asked for past the length that is known, so that the object changed (IO-1) or the server is wrong and the data is there; when no length is known, nothing tells whether it is | the run |
   | An object longer than its reader takes (IO-15, D109) | the unit |
   | A tile, page or node that arrives and is damaged or cut in the store itself: it does not decode, or holds other points than its hierarchy counts | the unit; what a damaged COPC hierarchy means is D84 |
+  | A node of a COPC file, or a tile of an EPT dataset, with points outside the cube of its node, once a query left out others by their cubes (IO-34, IO-40; D132, D161) | the run |
   | A remote tile that does not begin as a LAS file (`LASF`), such as a sign-in page sent with 200 (D163) | the run |
   | A remote EPT hierarchy page that does not begin as a JSON object, such as the same sign-in page (D165) | the run |
   | A remote EPT hierarchy page that is a whole JSON object none of whose members is named like a node, such as `{"error": "session expired"}` (D171) | the run |
@@ -2198,16 +2212,20 @@ proxy; and URLs with their query string at the trace level of its logs
   in the review, an optimised build with debug checks), and of a remote file
   the raw pages are also kept for the run (IO-11). A point decoded outside the
   cube of its node, as taken above, shows that the hierarchy does not say where
-  the points are: it is an error of the same kind when the query left out nodes
-  by their cubes, since it may have missed points, and a warning when it left
-  none out, with a region or without (V116, D86). This is asked of all the
-  queries of a file in a run, in whatever order they and the reads come: once a
-  node is known to hold such a point, a query that leaves nodes out is that
-  error, though it reads other nodes or none; and once a query left nodes out,
-  a node found so is one, whichever query it is read for, since the answer
-  given before may be short. It then ends the run (EN-44, D161), and needs a
-  kind of its own for that, apart from the damage above; as built, it still
-  shares that kind (P1-7d).
+  the points are: it is an error when the query left out nodes by their cubes,
+  since it may have missed points, and a warning when it left none out, with a
+  region or without (V116, D86). This is asked of all the queries of a file in a
+  run, in whatever order they and the reads come: once a node is known to hold
+  such a point, a query that leaves nodes out is that error, though it reads
+  other nodes or none; and once a query left nodes out, a node found so is one,
+  whichever query it is read for, since the answer given before may be short.
+  From then on every query of the file and every node still to be read is that
+  error, those with nothing wrong too. It ends the run, for a local file as for
+  a remote one, and never leaves a node out as a missing unit (EN-44, D161): it
+  is of a kind of its own (`Error::CopcPlaces`), apart from the damage above, for
+  which a local file is read as the LAZ file it is. A node read with a selection
+  that moves the points farther than the one it was selected for is refused with
+  the same kind, as a tile of an EPT dataset is.
 
   What these checks cannot see is a cube in the info record that is not the
   cube of the nodes. It makes a query miss the points of the nodes that it
@@ -2252,8 +2270,9 @@ proxy; and URLs with their query string at the trace level of its logs
   theirs together. A node that is absent or may not be read, or whose bytes do
   not decode to the points it counts, is a missing unit too, reported with its
   key and count; one whose error is of the run (IO-17) ends it. A fault of
-  the hierarchy, a point outside its node among them, is not: which points are
-  missing cannot be told, so it is never skipped, whatever is allowed.
+  the hierarchy is not, nor is a point outside its node, which ends the run once
+  a query left nodes out (IO-34): which points are missing cannot be told, so
+  neither is ever skipped, whatever is allowed.
 
 ### 5.7 EPT, reading
 
@@ -2561,10 +2580,9 @@ proxy; and URLs with their query string at the trace level of its logs
     beyond ASCII, one that no path of a URL holds, brackets among them, a `%`
     that starts no code and a `#` are percent-encoded, so that `tile#1.las` asks
     for the file of that name and not for `tile`, and in a relative one an `@`
-    too;
-    `%20` is a space, and a `?` starts a query string
-    (D107). In a full URL only what follows the host is a name: user information
-    is sent as it is written, and an IPv6 address keeps its brackets.
+    too; `%20` is a space, and a `?` starts a query string (D107). In a full URL
+    only what follows the host is a name: user information is sent as it is
+    written, and an IPv6 address keeps its brackets.
   - An S3 location, in any spelling, is refused in a VPC read over HTTP or
     HTTPS, redirected or not, before any file is asked for (D106): it would
     be requested with the credentials of the user. An `https` URL of S3
@@ -3248,16 +3266,15 @@ pub trait StreamingStage: Stage {
   descriptor left (D145, D149, D162), or an answer that is no tile or page of an
   EPT dataset (D163, D165, D171) or no LAS or LAZ file (D172) at all; a panic
   while a header is read (EN-43), a defect of lasr-rs that says nothing of the
-  file; that of an EPT dataset whose tiles do not hold the points of their
-  nodes (IO-40, D132), since chunks done before may be short; and that of an
-  EPT dataset whose hierarchy is too large (IO-39, D159), which cannot be read
-  whole whatever comes next. `Error::concerns_run` is true for all of them. A
-  COPC file that is too large (D87) is an error of that file: its hierarchy is
-  read whole before any of its points, so that no chunk was made from it, and
-  each query finds the same. A point of a COPC file outside the cube of its
-  node, when a query left nodes out (IO-34), ends the run as that of an EPT
-  dataset does (D161); until P1-7d is built, `Error::concerns_run` is false for
-  it.
+  file; that of an EPT dataset whose tiles do not hold the points of their nodes
+  (IO-40, D132), and that of a COPC file of which a node holds points outside
+  its cube, once a query left nodes out (IO-34, D161), since chunks done before
+  may be short; and that of an EPT dataset whose hierarchy is too large (IO-39,
+  D159), which cannot be read whole whatever comes next. `Error::concerns_run`
+  is true for all of them. A COPC file that is too large (D87) is an error of
+  that file: its hierarchy is read whole before any of its points, so that no
+  chunk was made from it, and each query finds the same. So is one whose
+  hierarchy is damaged (D84).
 - **EN-45.** An interrupt signal cancels the run the same way as an error.
 - **EN-46.** When a chunk has no point left after a stage, the remaining
   stages are skipped for that chunk, as in lasR; `summarise` with metrics
@@ -5662,13 +5679,20 @@ P1-8b (2026-12-23) built D147 and D145 for EPT:
   the run (D159): IO-39 and EN-44.
 - The missing tiles are named up to 1,000 and counted, as the pages are (D160):
   IO-17.
-- A point of a COPC file outside its node is to end the run too (D161): IO-34
-  and EN-44 say so, and P1-7d builds it.
+- A point of a COPC file outside its node ends the run too (D161): IO-34 and
+  EN-44 say so, and P1-7d built it.
 - The second pass of the review found that a tile listed as left out could still
   be given, to a chunk that had asked for it before, and the probe tile to any:
   IO-17 says that nobody gets it from then on. IO-39 no longer reads as if its
   figures were the worst case. Merged with the catalog of EPT datasets, a search
   that ends at a limit of pages shows no empty dataset (IO-44).
+
+P1-7d (2026-12-23) built D161. A point of a COPC file outside the cube of its
+node, once a query left nodes out, is an error of a kind of its own that ends the
+run. IO-34 now says that the file is refused from then on, whatever is asked of
+it: as first built, a query that left nothing out was still answered, and a sound
+node still read. The message is the same in every order of the reads and the
+queries, and says that what was read for a region before may lack points.
 
 The critique of an outside reviewer of draft 5 (2026-12-22) found that a
 merged file could hold GPS times of two encodings under one bit. The changes
