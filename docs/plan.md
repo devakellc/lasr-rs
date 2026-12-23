@@ -548,14 +548,14 @@ leaves to the packages that build it:
   integers it gets, keeps the points of the region, and then converts them
   (DM-14), with `Conversion` made public in `lasr-io`. The test stays in one
   place for all kinds of source (DM-23), a unit decoded once serves chunks of
-  other scales, and the half step of IO-34 and IO-48 becomes 0 by itself. For
-  the first million points of a benchmark tile the test took 0.6 ms and the
-  conversion of all of them 7.7 ms, beside 250 ms of decoding with every
-  attribute and 161 with Z and the classification (one thread, release, a
-  shared machine, not a benchmark): 3 to 5 %, about what converting while
-  decoding costs. Sources of the chunk's scale are not converted. A test in the
-  reader was the other way: it gives every reader the half-open rules, and a
-  unit is then decoded for one region only.
+  other scales, and the half step of IO-34 and IO-48 becomes 0 by itself; that
+  of IO-40 stays. For the first million points of a benchmark tile the test took
+  0.6 ms and the conversion of all of them 7.7 ms, beside 250 ms of decoding
+  with every attribute and 161 with Z and the classification (one thread,
+  release, a shared machine, not a benchmark): 3 to 5 %, about what converting
+  while decoding costs. Sources of the chunk's scale are not converted. A test
+  in the reader was the other way: it gives every reader the half-open rules,
+  and a unit is then decoded for one region only.
 - P2a-3, outer edges (DM-23). `CopcFile::nodes` and `LasFile::candidates` take
   a rectangle or a disc: the planner gives the outer sides of a chunk
   coordinates beyond any point. Points in a square that was left out are
@@ -565,9 +565,12 @@ leaves to the packages that build it:
   columns, 8 bytes a point, only when a stage makes cells and only for sources
   whose numbers differ from the chunk's; the planner counts them (EN-13). A
   chunk of one scale and offset, the usual case, keeps nothing.
-- The half step of the chunk's scale by which COPC, LAX and EPT widen what they
+- The half step of the chunk's scale by which COPC and LAX widen what they
   select could go. It costs nothing when units are decoded into the scale of
-  their source: a later package may remove it, with its tests.
+  their source: a later package may remove it, with its tests. EPT keeps both of
+  its halves (IO-40, D131), since its tiles are read into the scale of the
+  dataset, which moves the points of a tile of another scale. What could go
+  there is `nodes_scaled` and `select_scaled`.
 - P2b-1 and P2b-3, D142. The need of a run is known before its chunks: it is
   `2h + res` when a merged raster has a window and the reader has no query, else
   `h + res`. On the `bcts` tiles by file the review kept 3.6 % more points than
@@ -595,8 +598,9 @@ What P1-7 leaves to the packages that build on it:
 - P1-9. `copc::is_copc` is the test of IO-32, which the catalog uses.
 - P1-8. The keys of an octree (`copc::VoxelKey`, ordered as D21 orders them)
   and the closed test of a node against a region serve EPT as well. An EPT
-  node needs the slack of IO-34 for the same reasons; the part for the scale of
-  the chunk is a margin since D136.
+  node needs a slack of its own (IO-40): half a step for the writer and half a
+  step for reading into the scale of the dataset. Only something added for the
+  scale of a chunk would be a margin (D136).
 - P2a-3, whole files. The planner chooses files by their declared box, closed,
   and needs no margin for the scale of the chunk since D136.
 - P2a-3. `CopcFile::nodes` gives, for the selection that will read them and
@@ -732,10 +736,10 @@ What P1-5 part 2 leaves to the packages that build on it:
 - P1-7, P1-8 and P2a-4, the engine's `--keep-going` (P2a-5), and the second
   half of P1-11. A reader that skips units that cannot be read and an engine
   that goes on after a failed chunk first ask `Error::concerns_run`: true for
-  a run that has ended and for S3 access that does not work (IO-17, EN-44,
-  D145). `read_tiles` in `crates/lasr-io/tests/remote/scheduler.rs` shows it,
-  and the hierarchy pages of a COPC file ask it
-  (`CopcFile::nodes_but_missing`, P1-7).
+  a run that has ended, for S3 access that does not work (IO-17, EN-44, D145)
+  and for `Error::EptPlaces` (D132). `read_tiles` in
+  `crates/lasr-io/tests/remote/scheduler.rs` shows it, and the hierarchy pages
+  of a COPC file ask it (`CopcFile::nodes_but_missing`, P1-7).
   - P1-8: `Policy::skip` and `find_probe` in `crates/lasr-io/src/ept/mod.rs`
     ask it (P1-8b, `crates/lasr-io/tests/s3/ept.rs`), so that a refusal of the
     run leaves no page or tile out and never makes another tile the probe tile
