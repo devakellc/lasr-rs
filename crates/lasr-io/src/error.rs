@@ -132,18 +132,32 @@ pub enum Error {
         /// What is not supported.
         reason: String,
     },
-    /// A COPC file whose hierarchy contradicts itself, the file or the points
-    /// it leads to (IO-34): it does not say where the points are, so that how
-    /// many a query would miss, and which, cannot be told. It concerns the
-    /// file and not one node: it is never a missing unit, whatever a run
-    /// allows (IO-17). A local file is read as the LAZ file it is instead, with
-    /// a warning, a remote one refused (D84): the planner tells by this kind.
+    /// A COPC file whose hierarchy contradicts itself or the file (IO-34): how
+    /// many points a query would miss, and which, cannot be told. It is found
+    /// before any point is read. It concerns the file and not one node: it is
+    /// never a missing unit, whatever a run allows (IO-17). A local file is read
+    /// as the LAZ file it is instead, with a warning, a remote one refused
+    /// (D84): the planner tells by this kind.
     CopcHierarchy {
         /// The file, as its location prints it (IO-4).
         location: String,
         /// The byte of the file where the fault was found.
         offset: u64,
         /// What was found and what was expected.
+        reason: String,
+    },
+    /// A COPC file of which a node holds points that do not lie where the
+    /// hierarchy says, once a query left out other nodes on its word: points of
+    /// its region may be missing (IO-34, D86). What was read before may be short
+    /// too, so that the run ends ([`concerns_run`](Self::concerns_run), D161),
+    /// for a local file as for a remote one, and no node is left out for it
+    /// (IO-17). Also a node read with a selection that moves the points farther
+    /// than the one it was selected for, for the same reason: nodes with points
+    /// of the region may have been left out.
+    CopcPlaces {
+        /// The file, as its location prints it (IO-4).
+        location: String,
+        /// The node, and what was found.
         reason: String,
     },
     /// A COPC file whose hierarchy takes more bytes than are read (IO-34, D87).
@@ -206,6 +220,19 @@ pub enum Error {
         /// The `ept.json`, as its location prints it (IO-4).
         location: String,
         /// Its size, and what is read at most.
+        reason: String,
+    },
+    /// What a server sent, with success, in place of a LAS or LAZ file, of a
+    /// tile or of a hierarchy page of an EPT dataset, and that is none at all:
+    /// a sign-in page once a session has expired, for one, or nothing. It
+    /// leaves open whether the data is there, so that no unit is left out for
+    /// it and the run ends (IO-17, D163, D165, D171, D172). It has not ended
+    /// when this is given ([`Error::ended_run`]): `lasr info` names the file
+    /// and goes on. A file of this machine never gives it.
+    NotTheFile {
+        /// The file, as its location prints it (IO-4).
+        location: String,
+        /// What came, without any of it, and what that may mean.
         reason: String,
     },
     /// An EPT dataset in a form that lasr-rs does not read (IO-37): tiles
@@ -374,6 +401,9 @@ pub enum Failure {
     /// Another transient status: 408, 500, 502 or 504, and any with which S3
     /// gives the code `RequestTimeout` or `OperationAborted`.
     TransientStatus,
+    /// An answer of status 200 with no byte, in place of an object that is
+    /// never empty: a tile or a hierarchy page of an EPT dataset (D176).
+    Empty,
     /// The object does not exist: 404 or 410 (IO-17).
     NotFound,
     /// The object is not given to whoever asks: 403 for a link without a query
@@ -401,7 +431,8 @@ pub enum Failure {
 impl Failure {
     /// Whether IO-9 retries a request that failed this way: connection
     /// errors, timeouts, the statuses 408, 429, 500, 502, 503 and 504, and the
-    /// codes `RequestTimeout` and `OperationAborted` of S3 with any status.
+    /// codes `RequestTimeout` and `OperationAborted` of S3 with any status, and
+    /// an empty answer in place of what is never empty (D176).
     pub fn is_transient(self) -> bool {
         matches!(
             self,
@@ -410,6 +441,7 @@ impl Failure {
                 | Self::ConnectionLost
                 | Self::ConnectFailed
                 | Self::TransientStatus
+                | Self::Empty
         )
     }
 
@@ -424,6 +456,7 @@ impl Failure {
             | Self::ConnectionLost
             | Self::ConnectFailed
             | Self::TransientStatus
+            | Self::Empty
             | Self::Access
             | Self::Final => false,
         }
@@ -547,17 +580,21 @@ impl Error {
     /// that the object is absent, may not be read or is longer than its reader
     /// takes: a timeout, a lost connection, an overloaded server, all after the
     /// retries, TLS, an answer that breaks HTTP, S3 refusing the credentials
-    /// (D145, D149). A local file is judged as an object is (D162): one that is
-    /// not there, may not be opened, is no regular file or is too long is of
-    /// what was read, and every other error, such as no descriptor left or a
+    /// (D145, D149). So is a success that brings something else than the LAS or
+    /// LAZ file, the tile or the hierarchy page asked for
+    /// ([`NotTheFile`](Self::NotTheFile), D163, D165, D171, D172). A local file
+    /// is judged as an object is (D162): one that is not there, may not be
+    /// opened, is no regular file or is too long is of what was read, whatever
+    /// it holds too, and every other error, such as no descriptor left or a
     /// disk that fails, of the run. So are a panic of a reader of headers, a
     /// defect of lasr-rs ([`HeaderPanicked`](Self::HeaderPanicked)), and an
     /// error that says that answers given before may be short
-    /// ([`EptPlaces`](Self::EptPlaces), D132), or that a dataset cannot be read
-    /// whole, whatever comes next ([`EptTooLarge`](Self::EptTooLarge), D159). A
-    /// reader that skips units that cannot be read (IO-17), and an engine that
-    /// keeps going after a failed chunk (EN-44), ask this first and stop with
-    /// the error, whatever a run allows.
+    /// ([`EptPlaces`](Self::EptPlaces), D132, and
+    /// [`CopcPlaces`](Self::CopcPlaces), D161), or that a dataset cannot be
+    /// read whole, whatever comes next ([`EptTooLarge`](Self::EptTooLarge),
+    /// D159). A reader that skips units that cannot be read (IO-17), and an
+    /// engine that keeps going after a failed chunk (EN-44), ask this first and
+    /// stop with the error, whatever a run allows.
     ///
     /// Every kind of error is named here, so that a new one is decided.
     pub fn concerns_run(&self) -> bool {
@@ -571,8 +608,10 @@ impl Error {
             | Self::NoNetwork { .. }
             | Self::Bundle { .. }
             | Self::Proxy { .. }
+            | Self::CopcPlaces { .. }
             | Self::EptPlaces { .. }
-            | Self::EptTooLarge { .. } => true,
+            | Self::EptTooLarge { .. }
+            | Self::NotTheFile { .. } => true,
             Self::Request { failure, .. } => !failure.is_of_the_object(),
             Self::RedirectedVpc { error, .. } => error.concerns_run(),
             Self::File { range, error, .. } => !is_of_the_file(error, range.is_none()),
@@ -732,7 +771,9 @@ impl fmt::Display for Error {
                 offset,
                 reason,
             } => write!(f, "cannot read {location}: at byte {offset}, {reason}"),
-            Self::UnsupportedLas { location, reason } | Self::CopcTooLarge { location, reason } => {
+            Self::UnsupportedLas { location, reason }
+            | Self::CopcPlaces { location, reason }
+            | Self::CopcTooLarge { location, reason } => {
                 write!(f, "cannot read {location}: {reason}")
             }
             Self::Coordinate {
@@ -759,6 +800,7 @@ impl fmt::Display for Error {
             Self::InvalidEpt { location, reason }
             | Self::EptPlaces { location, reason }
             | Self::EptTooLarge { location, reason }
+            | Self::NotTheFile { location, reason }
             | Self::UnsupportedEpt { location, reason } => {
                 write!(f, "cannot read {location}: {reason}")
             }
@@ -1003,6 +1045,7 @@ mod tests {
             Failure::ConnectionLost,
             Failure::ConnectFailed,
             Failure::TransientStatus,
+            Failure::Empty,
         ];
         for failure in transient {
             assert!(failure.is_transient(), "{failure:?}");
@@ -1103,6 +1146,7 @@ mod tests {
             (Failure::ConnectionLost, true),
             (Failure::ConnectFailed, true),
             (Failure::TransientStatus, true),
+            (Failure::Empty, true),
             (Failure::Access, true),
             (Failure::Final, true),
         ] {
@@ -1164,7 +1208,15 @@ mod tests {
                 location: text(),
                 reason: text(),
             },
+            Error::CopcPlaces {
+                location: text(),
+                reason: text(),
+            },
             Error::EptTooLarge {
+                location: text(),
+                reason: text(),
+            },
+            Error::NotTheFile {
                 location: text(),
                 reason: text(),
             },
@@ -1186,12 +1238,20 @@ mod tests {
         };
         assert!(!missing.concerns_run());
         // The hierarchy of a COPC file is read whole before any of its points:
-        // no chunk was made of it when this is found (D87).
-        let copc = Error::CopcTooLarge {
-            location: text(),
-            reason: text(),
-        };
-        assert!(!copc.concerns_run());
+        // no chunk was made of it when one of these is found (D84, D87).
+        for copc in [
+            Error::CopcTooLarge {
+                location: text(),
+                reason: text(),
+            },
+            Error::CopcHierarchy {
+                location: text(),
+                offset: 0,
+                reason: text(),
+            },
+        ] {
+            assert!(!copc.concerns_run(), "{copc:?}");
+        }
         let redirected = Error::RedirectedVpc {
             vpc: text(),
             error: Box::new(missing),

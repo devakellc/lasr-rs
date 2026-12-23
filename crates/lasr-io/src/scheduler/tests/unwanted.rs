@@ -154,7 +154,7 @@ fn a_request_in_flight_ends_and_is_not_kept() {
     let next = metadata(&rig, &paths[1..]);
     rig.settle();
     assert_eq!((rig.scheduler.in_flight(), rig.scheduler.waiting()), (1, 1));
-    assert_eq!(cached(&rig), (2, 0));
+    assert_eq!(cached(&rig), (1, 0));
     send(&rig);
     wait_for("the next request", || {
         rig.server.seen().len() == 2 && rig.server.waiting() == 1
@@ -174,7 +174,8 @@ fn a_request_in_flight_ends_and_is_not_kept() {
 
 /// One in flight that fails when nobody waits for it any more is not
 /// retried; the rule of the limit is told, as of any answer (IO-6). With a
-/// read that joined it meanwhile it is retried, and that read gets its bytes.
+/// read that joined it before its first reader went it is retried, and that
+/// read gets its bytes.
 #[test]
 fn a_failure_is_retried_for_a_reader_that_waits() {
     for joined in [false, true] {
@@ -185,8 +186,8 @@ fn a_failure_is_retried_for_a_reader_that_waits() {
         rig.server.faults(&paths[1], [Fault::Hold(2)]);
         let batch = metadata(&rig, &paths[..1]);
         wait_for("the request", || rig.server.seen().len() == 1);
-        drop(batch);
         let late = joined.then(|| metadata(&rig, &paths[..1]));
+        drop(batch);
         assert_eq!((rig.scheduler.in_flight(), rig.scheduler.waiting()), (1, 0));
         // The second request lets the answer to the first go.
         let _other = metadata(&rig, &paths[1..]);
@@ -625,10 +626,17 @@ fn held_in_a_local_file() {
 }
 
 /// The pages of an EPT dataset that a query asks for together (IO-37): once
-/// one of them is found damaged, those that are queued are not fetched. The
-/// dataset stays open, and the next query reads what the first did not.
+/// one of them is found damaged, or is no page at all (D165), those that are
+/// queued are not fetched. The dataset stays open, and the next query reads what
+/// the first did not.
 #[test]
 fn pages_after_a_damaged_one_are_withdrawn() {
+    for sent in ["{", "no page"] {
+        pages_after_one_at_fault_are_withdrawn(sent);
+    }
+}
+
+fn pages_after_one_at_fault_are_withdrawn(sent: &str) {
     let settings = SchedulerSettings {
         initial_limit: 1,
         ceiling: 1,
@@ -648,7 +656,7 @@ fn pages_after_a_damaged_one_are_withdrawn() {
     let root = format!("{{\"0-0-0-0\": 31{}}}", listed.collect::<String>());
     rig.server.put(&page("0-0-0-0"), root);
     for key in &children {
-        rig.server.put(&page(key), "no page");
+        rig.server.put(&page(key), sent);
     }
     let sources = ByteSources::with_scheduler(Arc::clone(&rig.scheduler));
     let input = Location::parse(&rig.server.url("/ept.json")).unwrap();
@@ -665,7 +673,11 @@ fn pages_after_a_damaged_one_are_withdrawn() {
     send(&rig);
     let (nodes, dataset, sources) = within(&query);
     let error = nodes.unwrap_err();
-    assert!(matches!(error, Error::InvalidEpt { .. }), "{error}");
+    if sent == "{" {
+        assert!(matches!(error, Error::InvalidEpt { .. }), "{error}");
+    } else {
+        assert!(matches!(error, Error::NotTheFile { .. }), "{error}");
+    }
     assert_eq!(rig.scheduler.waiting(), 0);
     end(&rig);
     // The one that took the place of the first at most.
@@ -801,8 +813,8 @@ fn a_cutoff_forgets_the_reads_that_ended() {
 
 /// A request in flight that nobody waits for any more and that fails for good
 /// ends nothing and is told to nobody: the next read asks again. A reader that
-/// joined it gets its error, which says as ever whether it is of the object or
-/// of the run (D149).
+/// joined it before the first went gets its error, which says as ever whether
+/// it is of the object or of the run (D149).
 #[test]
 fn a_failure_goes_to_who_joined_and_to_no_other() {
     for (status, failure, of_the_run) in [
@@ -823,8 +835,8 @@ fn a_failure_goes_to_who_joined_and_to_no_other() {
             rig.server.faults(&paths[1], [Fault::Hold(2)]);
             let batch = metadata(&rig, &paths[..1]);
             wait_for("the request", || rig.server.seen().len() == 1);
-            drop(batch);
             let late = joined.then(|| metadata(&rig, &paths[..1]));
+            drop(batch);
             // The second request lets the answer to the first go.
             let other = metadata(&rig, &paths[1..]);
             let other = background(move || other.map(|(_, read)| read).next());
@@ -844,4 +856,171 @@ fn a_failure_goes_to_who_joined_and_to_no_other() {
             assert_eq!(within(&again).unwrap().unwrap(), pattern(100, 0));
         }
     }
+}
+
+/// A read that comes when the last reader of a request in flight has gone has a
+/// request of its own, though the old one is still there: it gets what the
+/// server says now. What comes to the old one, before that or after it, an
+/// object, another one or a failure, goes to nobody: it is not kept, takes the
+/// place of nothing, teaches the source no length, and is not retried. Each holds
+/// a place under the limit until it ends.
+#[test]
+fn a_read_after_the_last_reader_went_asks_for_itself() {
+    for (old, limit) in [
+        (Fault::Pass, 8),
+        (Fault::Chunked(Some(40)), 8),
+        (Fault::Status(404), 8),
+        (Fault::Status(400), 8),
+        (Fault::Status(503), 4),
+    ] {
+        for old_first in [true, false] {
+            let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
+            rig.server.put("/a", pattern(100, 0));
+            let held = |count, fault: &Fault| Fault::HoldThen(count, Box::new(fault.clone()));
+            rig.server
+                .faults("/a", [held(2, &old), held(3, &Fault::Pass)]);
+            let source = rig.source("/a");
+            let read = || {
+                Batch::new([BatchRead::whole(
+                    Arc::clone(&source),
+                    ReadKind::Metadata,
+                    MOST,
+                )])
+            };
+            let first = read();
+            wait_for("the first request", || rig.server.seen().len() == 1);
+            drop(first);
+            assert_eq!((rig.scheduler.in_flight(), cached(&rig)), (1, (0, 0)));
+            let second = read();
+            let third = read();
+            wait_for("the second request", || rig.server.seen().len() == 2);
+            assert_eq!((rig.scheduler.in_flight(), cached(&rig)), (2, (1, 0)));
+            assert_eq!(rig.scheduler.metadata_waiting(), 2);
+            let ended = |left: usize| {
+                wait_for("a request to end", || rig.scheduler.in_flight() == left);
+            };
+            if old_first {
+                release(&rig, 2);
+                ended(1);
+                assert_eq!(cached(&rig), (1, 0), "{old:?}");
+                assert_eq!(source.length(), None, "{old:?}");
+                release(&rig, 3);
+            } else {
+                release(&rig, 3);
+                ended(1);
+                assert_eq!(cached(&rig), (0, 1), "{old:?}");
+                release(&rig, 2);
+            }
+            ended(0);
+            for batch in [second, third] {
+                let read = background(move || batch.map(|(_, read)| read).next());
+                assert_eq!(within(&read).unwrap().unwrap(), pattern(100, 0), "{old:?}");
+            }
+            assert_eq!(cached(&rig), (0, 1), "{old:?}");
+            assert_eq!(source.length(), Some(100), "{old:?}");
+            // It is kept, and the old one is not retried.
+            rig.clock.advance(SECOND);
+            let batch = read();
+            let again = background(move || batch.map(|(_, read)| read).next());
+            assert_eq!(within(&again).unwrap().unwrap(), pattern(100, 0));
+            let asked = rig.server.seen();
+            assert_eq!(asked.iter().filter(|seen| seen.path() == "/a").count(), 2);
+            assert_eq!(rig.scheduler.counts().total.metadata.retries, 0);
+            assert_eq!(rig.scheduler.limit(), limit, "{old:?}");
+        }
+    }
+}
+
+/// A cancel while a request that was left and that of the read that came after
+/// are both in flight: the read is told once, and nothing stays behind.
+#[test]
+fn a_run_that_ends_beside_a_request_that_was_left() {
+    let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
+    rig.server.put("/a", pattern(100, 0));
+    rig.server.faults("/a", [Fault::Stall, Fault::Stall]);
+    let paths = ["/a".to_string()];
+    let first = metadata(&rig, &paths);
+    wait_for("the first request", || rig.server.seen().len() == 1);
+    drop(first);
+    let second = metadata(&rig, &paths);
+    wait_for("the second request", || rig.server.seen().len() == 2);
+    rig.scheduler.cancel();
+    let reads: Vec<_> = within(&background(move || second.collect()));
+    assert!(matches!(reads[..], [(0, Err(Error::Cancelled { .. }))]));
+    wait_for("nothing in flight", || rig.scheduler.in_flight() == 0);
+    assert_eq!(cached(&rig), (0, 0));
+}
+
+/// The header of a file that is in flight when a catalog fails at the file
+/// before it (IO-45): another catalog of the same run asks for it itself, and is
+/// not given the end of the request that was left.
+#[test]
+fn a_catalog_after_one_that_failed_asks_for_its_headers() {
+    let settings = SchedulerSettings {
+        retries: 0,
+        ..SchedulerSettings::default()
+    };
+    let rig = Rig::new(settings, Jitter::fixed([1.0]));
+    let inputs = files(&rig, 2, usize::MAX);
+    let refusal = Fault::HoldThen(3, Box::new(Fault::Status(404)));
+    let failure = Fault::HoldThen(2, Box::new(Fault::Status(503)));
+    rig.server.faults("/0.las", [refusal]);
+    rig.server.faults("/1.las", [failure]);
+    let sources = Arc::new(ByteSources::with_scheduler(Arc::clone(&rig.scheduler)));
+    let build = || {
+        let (inputs, sources) = (inputs.clone(), Arc::clone(&sources));
+        background(move || Catalog::build(&inputs, &sources).map(|_| ()))
+    };
+    let first = build();
+    wait_for("both headers asked for", || rig.server.seen().len() == 2);
+    release(&rig, 3);
+    let error = within(&first).unwrap_err();
+    assert!(error.to_string().contains("/0.las"), "{error}");
+    assert_eq!(rig.scheduler.in_flight(), 1);
+    // The old request is held still, and ends after the second catalog.
+    within(&build()).unwrap();
+    assert_eq!(rig.scheduler.in_flight(), 1);
+    release(&rig, 2);
+}
+
+/// Lets the answers held for `count` requests go, one of which waits.
+fn release(rig: &Rig, count: usize) {
+    let others: Vec<_> = (1..count).map(|i| format!("/go/{count}/{i}")).collect();
+    for path in &others {
+        rig.server.put(path, "x");
+        rig.server.faults(path, [Fault::Hold(count)]);
+    }
+    assert!(within(&rig.read_all(&others)).iter().all(Result::is_ok));
+}
+
+/// So with the pages of a COPC hierarchy that are asked for together: after the
+/// failure of one, the next query asks for the others itself.
+#[test]
+fn a_query_of_copc_pages_after_one_that_failed() {
+    let settings = SchedulerSettings {
+        retries: 0,
+        // Each page in a request of its own.
+        merge_max: 1,
+        ..SchedulerSettings::default()
+    };
+    let rig = Rig::new(settings, Jitter::fixed([1.0]));
+    let file = copc_after_its_root_page(&rig);
+    let before = rig.server.seen().len();
+    let held = |count| Fault::HoldThen(count, Box::new(Fault::Status(503)));
+    rig.server.faults("/f.copc.laz", [held(3), held(2)]);
+    let query = || {
+        let file = Arc::clone(&file);
+        background(move || nodes_and_missing(&file))
+    };
+    let first = query();
+    wait_for("both pages asked for", || {
+        rig.server.seen().len() == before + 2
+    });
+    release(&rig, 3);
+    let error = within(&first).unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::Throttled), "{error}");
+    assert_eq!(rig.scheduler.in_flight(), 1);
+    assert_eq!(within(&query()).unwrap(), (149, 0));
+    assert_eq!(rig.scheduler.in_flight(), 1);
+    release(&rig, 2);
 }

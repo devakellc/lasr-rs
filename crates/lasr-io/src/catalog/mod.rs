@@ -268,18 +268,15 @@ fn beside(redirected: Option<&str>, error: Error) -> Error {
 /// stands before the path of a full URL is no name and is left as written. An
 /// href beside a local VPC or one on S3 is a name, and is not changed, nor is
 /// an S3 location or another that holds a `://`, all of them refused beside a
-/// remote VPC: a message must find the `@` of a password in it (IO-4).
+/// remote VPC: a message must find the `@` of a password in it (IO-4). Spaces
+/// around an href, which are no part of a name, are gone when a VPC is parsed.
 fn as_reference<'a>(base: &Location, href: &'a str) -> Cow<'a, str> {
-    // Spaces are part of a name, and are ignored around a location (IO-2).
-    let trimmed = href.trim();
     let starts = |start: &str| {
-        trimmed
-            .get(..start.len())
+        href.get(..start.len())
             .is_some_and(|s| s.eq_ignore_ascii_case(start))
     };
     let url = ["http://", "https://", "/vsicurl/"].into_iter().any(starts);
-    let location = url || holds_scheme(trimmed) || trimmed.starts_with("/vsis3/");
-    let href = if location { trimmed } else { href };
+    let location = url || holds_scheme(href) || href.starts_with("/vsis3/");
     if !url && (location || !matches!(base, Location::Http(_))) {
         return Cow::Borrowed(href);
     }

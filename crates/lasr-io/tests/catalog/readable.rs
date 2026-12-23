@@ -542,7 +542,7 @@ mod remote {
                 &found,
                 &[
                     ("3.las", "404"),
-                    ("7.las", "not a LAS file"),
+                    ("7.las", "what came is no LAS or LAZ file"),
                     ("gone.las", "cannot open"),
                     ("20.las", "invalid bounding box"),
                     ("40.las", "503"),

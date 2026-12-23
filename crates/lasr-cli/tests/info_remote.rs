@@ -222,7 +222,7 @@ fn remote_files_that_cannot_be_read_hide_no_other() {
     let host = server.url("");
     let location = |name: &str| format!("{host}/{name}");
     let expected = [
-        (location("not.las"), "not a LAS file"),
+        (location("not.las"), "what came is no LAS or LAZ file"),
         (location("gone.las"), "404"),
         ("no/such.las".into(), "cannot open"),
         ("s3://closed/a.las".into(), "NoSuchBucket"),

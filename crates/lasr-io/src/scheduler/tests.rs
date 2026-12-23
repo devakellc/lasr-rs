@@ -12,6 +12,7 @@
 //! at the server for the test turn them off, so that only the test's clock
 //! counts.
 
+mod empty;
 mod joined;
 mod panics;
 mod unwanted;
@@ -1515,6 +1516,7 @@ fn reserved(sizes: &Sizes, rig: &Rig, length: Option<u64>, asked: Asked) -> u64 
         parts: Vec::new(),
         received: Arc::default(),
         batch: Some(Arc::default()),
+        left: Arc::default(),
         reserved: 0,
     })
 }

@@ -14,6 +14,8 @@
 //!   hierarchy leaves out;
 //! - `remote`: the same over HTTP, from the local test server, with the
 //!   requests that a dataset costs and the query string of its URL;
+//! - `answers`: what each answer of a server means for a page, a tile and the
+//!   probe tile: a unit that is left out, or the end of the run (IO-17);
 //! - `hostile`: pages that point to each other, counts that lie, and
 //!   mutations through the bodies of the fuzz targets (`fuzz/src/ept.rs`).
 
@@ -33,6 +35,8 @@ mod fuzz_ept;
 #[path = "../test_server/mod.rs"]
 mod test_server;
 
+#[cfg(feature = "remote")]
+mod answers;
 mod cases;
 #[cfg(unix)]
 mod descriptors;

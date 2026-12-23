@@ -24,6 +24,7 @@
 
 #![forbid(unsafe_code)]
 
+mod answer;
 mod batch;
 pub mod catalog;
 pub mod copc;
