@@ -245,8 +245,8 @@ impl CopcFile {
     /// # Errors
     ///
     /// The root page cannot be read; the error of another is of the run
-    /// ([`Error::concerns_run`]: it has ended, or S3 refuses its credentials),
-    /// after which nothing is kept; and those of
+    /// ([`Error::concerns_run`]: it has ended, or whether the page is there is
+    /// not known), after which nothing is kept; and those of
     /// [`nodes`](Self::nodes) but for the other pages.
     pub fn nodes_but_missing(
         &self,

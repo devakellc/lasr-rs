@@ -384,13 +384,10 @@ impl LasFile {
         if let (Some(laz), Some(state)) = (&laz, &table)
             && !matches!(state, TableState::Counted(_))
         {
-            match list(state, laz, &header, point_count, source.as_ref()) {
-                Ok(listed) => {
-                    let _ = units.set(listed);
-                }
-                Err(error) if error.concerns_run() => return Err(error),
-                // A failure is reported when they are asked for.
-                Err(_) => {}
+            // It makes no request, so that an error is not the end of a run. A
+            // failure is reported when they are asked for.
+            if let Ok(listed) = list(state, laz, &header, point_count, source.as_ref()) {
+                let _ = units.set(listed);
             }
         }
         Ok(Self {
