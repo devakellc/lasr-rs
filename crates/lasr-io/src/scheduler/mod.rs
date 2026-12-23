@@ -1156,12 +1156,13 @@ impl Shared {
         }
         state.cancelled = true;
         state.panicked = panicked;
-        state.cache.pending.clear();
+        // Told first: a link may be held by the reads of metadata alone.
         for link in std::mem::take(&mut state.links) {
             if let Some(link) = link.upgrade() {
                 let _ = link.sender.send(Message::Cancelled);
             }
         }
+        state.cache.pending.clear();
         let now = self.clock.now();
         drop(state.core.cancel(now));
         state.release_handoff();
@@ -1928,7 +1929,8 @@ impl Pending {
 /// reads that have not started.
 impl Drop for Pending {
     fn drop(&mut self) {
-        let left = !self.waiting.is_empty();
+        // A run that ended took the reads of the others with it.
+        let left = self.cancelled || !self.waiting.is_empty();
         for (scheduler, batch) in &self.groups {
             scheduler.abandon(batch, left);
         }

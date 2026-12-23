@@ -647,3 +647,128 @@ fn an_object_of_s3_goes_without_its_url() {
         assert_eq!(rig.server.seen().len(), 2);
     }
 }
+
+/// One of two requests started that no worker has taken yet is taken back: the
+/// other stays handed out and brings its bytes, and the rule of the limit is
+/// told of no failure (IO-6).
+#[test]
+fn one_of_two_that_no_worker_took_is_withdrawn() {
+    let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
+    let paths = rig.objects(2, 100);
+    let link = || {
+        let (sender, receiver) = mpsc::channel();
+        let batch = Arc::default();
+        (Arc::new(Link { sender, batch }), receiver)
+    };
+    let ((goes, _gone), (stays, told)) = (link(), link());
+    let read = |i: usize| {
+        let object = scheduled(&rig.source(&paths[i])).unwrap().1;
+        vec![(0, object, Asked::Whole { most: MOST }, ReadKind::Metadata)]
+    };
+    let (first, second) = (read(0), read(1));
+    let shared = &rig.scheduler.shared;
+    let seen = shared.locked(|state| {
+        rig.scheduler.queue(state, first, &goes);
+        rig.scheduler.queue(state, second, &stays);
+        let before = state.handoff.len();
+        goes.batch.abandoned.store(true, Ordering::Relaxed);
+        shared.leave(state);
+        let core = &state.core;
+        (before, state.handoff.len(), core.in_flight(), core.limit())
+    });
+    assert_eq!(seen, Some((2, 1, 1, 8)));
+    drop(stays);
+    let read = told.recv_timeout(Duration::from_secs(60)).unwrap();
+    assert!(matches!(read, Message::Read(0, Ok(bytes), 0) if bytes == pattern(100, 1)));
+    assert_eq!(rig.server.seen().len(), 1);
+}
+
+/// A batch over two runs, one of which is cancelled: its reads end at once,
+/// though the other run has not answered, also when they are of metadata alone,
+/// and when it is dropped the other run fetches nothing for it.
+#[test]
+fn a_batch_over_two_runs_of_which_one_is_cancelled() {
+    for kind in [ReadKind::Points, ReadKind::Metadata] {
+        let (a, b) = (rig(1), rig(1));
+        let (of_a, of_b) = (a.objects(1, 100), b.objects(3, 100));
+        let first = metadata(&b, &of_b[..1]);
+        wait_for("the first request", || b.server.waiting() == 1);
+        let both = Batch::new([
+            BatchRead::whole(a.source(&of_a[0]), kind, MOST),
+            BatchRead::whole(b.source(&of_b[1]), ReadKind::Metadata, MOST),
+            BatchRead::whole(b.source(&of_b[2]), ReadKind::Metadata, MOST),
+        ]);
+        assert_eq!((b.scheduler.waiting(), cached(&b).0), (2, 3));
+        a.scheduler.cancel();
+        let reads = within(&background(move || both.collect::<Vec<_>>()));
+        assert_eq!(reads.len(), 3);
+        for (_, read) in reads {
+            assert!(matches!(read, Err(Error::Cancelled { .. })));
+        }
+        assert_eq!((b.scheduler.waiting(), cached(&b).0), (0, 1));
+        let read = served(&b, &background(move || first.map(|(_, read)| read).next()));
+        assert_eq!(read.unwrap().unwrap(), pattern(100, 0));
+        assert_eq!(b.server.seen().len(), 1);
+    }
+}
+
+/// A [`Cutoff`] keeps nothing of the reads that ended: a catalog of many
+/// files makes as many.
+#[test]
+fn a_cutoff_forgets_the_reads_that_ended() {
+    let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
+    let cutoff = Cutoff::new();
+    for (i, path) in rig.objects(20, 100).iter().enumerate() {
+        let target = scheduled(&rig.source(path)).unwrap();
+        let whole = Asked::Whole { most: MOST };
+        read_one(target, whole, ReadKind::Metadata, Some((&cutoff, i))).unwrap();
+        assert!(cutoff.kept() <= 1, "{}", cutoff.kept());
+    }
+}
+
+/// A request in flight that nobody waits for any more and that fails for good
+/// ends nothing and is told to nobody: the next read asks again. A reader that
+/// joined it gets its error, which says as ever whether it is of the object or
+/// of the run (D149).
+#[test]
+fn a_failure_goes_to_who_joined_and_to_no_other() {
+    for (status, failure, of_the_run) in [
+        (404, Failure::NotFound, false),
+        (403, Failure::Refused, false),
+        (400, Failure::Final, true),
+        (503, Failure::Throttled, true),
+    ] {
+        for joined in [false, true] {
+            let settings = SchedulerSettings {
+                retries: 0,
+                ..SchedulerSettings::default()
+            };
+            let rig = Rig::new(settings, Jitter::fixed([1.0]));
+            let paths = rig.objects(2, 100);
+            let fails = Fault::HoldThen(2, Box::new(Fault::Status(status)));
+            rig.server.faults(&paths[0], [fails]);
+            rig.server.faults(&paths[1], [Fault::Hold(2)]);
+            let batch = metadata(&rig, &paths[..1]);
+            wait_for("the request", || rig.server.seen().len() == 1);
+            drop(batch);
+            let late = joined.then(|| metadata(&rig, &paths[..1]));
+            // The second request lets the answer to the first go.
+            let other = metadata(&rig, &paths[1..]);
+            let other = background(move || other.map(|(_, read)| read).next());
+            assert!(within(&other).unwrap().is_ok());
+            wait_for("the answer", || rig.scheduler.in_flight() == 0);
+            if let Some(late) = late {
+                let late = background(move || late.map(|(_, read)| read).next());
+                let error = within(&late).unwrap().unwrap_err();
+                assert_eq!(error.failure(), Some(failure), "{error}");
+                assert_eq!(error.concerns_run(), of_the_run, "{error}");
+                assert!(!error.ended_run());
+            }
+            assert_eq!(cached(&rig), (0, 1));
+            assert_eq!(rig.server.seen().len(), 2);
+            let again = metadata(&rig, &paths[..1]);
+            let again = background(move || again.map(|(_, read)| read).next());
+            assert_eq!(within(&again).unwrap().unwrap(), pattern(100, 0));
+        }
+    }
+}

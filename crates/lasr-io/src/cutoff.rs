@@ -66,6 +66,12 @@ impl Cutoff {
         true
     }
 
+    /// The reads kept that may still wait.
+    #[cfg(all(test, feature = "remote"))]
+    pub(crate) fn kept(&self) -> usize {
+        self.lock().waiting.len()
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }

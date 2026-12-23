@@ -325,7 +325,9 @@ pub enum Error {
     },
     /// A remote read that did not complete because the run was cancelled
     /// (EN-43, EN-45). It says nothing of the object: see
-    /// [`Error::ended_run`].
+    /// [`Error::ended_run`]. Inside this crate it also ends a read that another
+    /// thread gave up while the run goes on (`Cutoff`, IO-11): whoever gave it
+    /// up has another error to tell, and no caller of the crate sees this one.
     Cancelled {
         /// The URL being read, boxed to keep the error small.
         url: Box<Url>,
@@ -511,7 +513,9 @@ impl Error {
 
     /// Whether the run has ended, by a cancel or by a panic of the I/O
     /// scheduler: the read was stopped, and every later remote read ends so
-    /// too. Such an error says nothing of what was read. Readers that skip
+    /// too. Such an error says nothing of what was read. It holds for a read
+    /// given up through a `Cutoff` too ([`Error::Cancelled`]), whose run goes
+    /// on: its thread drops it and must not end the run by it. Readers that skip
     /// units ask [`concerns_run`](Self::concerns_run), which holds for these
     /// and for more.
     pub fn ended_run(&self) -> bool {

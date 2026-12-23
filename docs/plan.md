@@ -441,7 +441,10 @@ What P1-9 leaves:
   longer need, takes a place of a `Cutoff` (`crates/lasr-io/src/cutoff.rs`), as
   the catalog's do; one that hands over a `Batch` drops it. An error that a
   caller goes past must not end the `Cutoff`: the files after it are still
-  needed. A request in flight ends by itself (D169); P2b-4 looks at that again.
+  needed. A read given up ends with `Error::Cancelled`, for which
+  `Error::concerns_run` is true: a reader that skips missing units (IO-17) must
+  drop it, or it would end a run that goes on. A request in flight ends by
+  itself (D169); P2b-4 looks at that again.
 - P1-5c. The rule of the limit is slow on remote headers that bring few
   bytes, or late: `docs/benchmarks.md` has the cases, and `cargo test
   --release -p lasr-io --test catalog_remote -- --ignored --nocapture` runs
