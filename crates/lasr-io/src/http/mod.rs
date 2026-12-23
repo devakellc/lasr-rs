@@ -184,8 +184,8 @@ pub(crate) trait Observer {
     /// A request is about to be sent: an attempt, or a redirect followed.
     fn sent(&self);
     /// The server answered a request sent, whatever it said: with any status,
-    /// or with what is no HTTP. A redirect that is followed is told by
-    /// [`led_on`](Self::led_on) instead.
+    /// or with what is no HTTP. A redirect is an answer until it is followed,
+    /// which [`led_on`](Self::led_on) tells.
     fn replied(&self);
     /// A redirect is followed: what comes next is of the server it leads to.
     fn led_on(&self);
@@ -372,8 +372,6 @@ impl HttpClient {
                 }
                 Ok(Outcome::Refused(refused)) => return Ok(Reply::Refused(refused)),
                 Ok(Outcome::Redirect(status, location)) => {
-                    // Until it is followed: one that cannot be is an answer.
-                    observer.replied();
                     let status = status_text(status);
                     if !options.follow_redirects {
                         let cause = format!("the server redirected the request ({status})");

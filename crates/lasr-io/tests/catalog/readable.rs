@@ -796,6 +796,19 @@ mod remote {
         let found = readable(&numbered(&archive, 9), &quick(1)).unwrap();
         assert_eq!(found.unreadable.len(), 9);
         assert_given_up(&found, 6..9);
+        // What the last attempt met is what is said: here the archive itself.
+        let archive = TestServer::start();
+        for i in 0..4 {
+            let name = format!("/{i}.las");
+            let mut faults = vec![Fault::Redirect(302, store.url("/0.las"))];
+            faults.extend(vec![Fault::Drop; 10]);
+            archive.faults(&name, faults);
+        }
+        store.faults("/0.las", vec![Fault::Drop; 10]);
+        let found = readable(&numbered(&archive, 4), &quick(1)).unwrap();
+        assert_given_up(&found, 3..4);
+        let error = found.unreadable[3].error.to_string();
+        assert!(!error.contains("redirects"), "{error}");
         // One that is read shows that the archive gives files.
         let (archive, store) = (TestServer::start(), TestServer::start());
         store.put("/0.las", bytes(KEYS));
@@ -899,26 +912,49 @@ mod remote {
         assert_eq!(server.seen().len(), 1 + 3 * ATTEMPTS);
     }
 
-    /// The S3 endpoint is one server, whatever the buckets.
+    /// The S3 endpoint is one server, whatever the buckets. A refusal that makes
+    /// lasr-rs ask again, for the region that it names, is no answer when the
+    /// request after it gets none, as a redirect is not.
     #[test]
     fn a_silent_s3_endpoint_is_given_up() {
+        for refuses in [false, true] {
+            silent_s3_endpoint(refuses);
+        }
+    }
+
+    fn silent_s3_endpoint(refuses: bool) {
         let server = TestServer::start();
+        if refuses {
+            for i in 0..6 {
+                let other = Fault::Refuse {
+                    status: 400,
+                    headers: vec![("x-amz-bucket-region".into(), "eu-west-3".into())],
+                    body: String::new(),
+                };
+                server.faults(&format!("/bucket{i}/{i}.las"), [other, Fault::Drop]);
+            }
+        }
         server.faults_any(vec![Fault::Drop; 100]);
         let mut settings = HttpSettings::default();
         settings.scheduler.backoff = Duration::from_millis(1);
+        if refuses {
+            settings.scheduler.retries = 0;
+        }
         let endpoint = server.url("");
         let env = Environment::from_pairs([
             ("AWS_ACCESS_KEY_ID", "ID"),
             ("AWS_SECRET_ACCESS_KEY", "s"),
-            ("AWS_REGION", "us-east-1"),
             ("AWS_ENDPOINT_URL", &endpoint),
+            // A region that is given stands, whatever a bucket says.
+            ("AWS_REGION", if refuses { "" } else { "us-east-1" }),
         ]);
         let inputs: Vec<Location> = (0..6)
             .map(|i| Location::parse(&format!("s3://bucket{i}/{i}.las")).unwrap())
             .collect();
         let found = readable(&inputs, &ByteSources::new(settings, env)).unwrap();
         assert_given_up(&found, 3..6);
-        assert_eq!(server.seen().len(), 3 * ATTEMPTS);
+        let requests = if refuses { 2 } else { ATTEMPTS };
+        assert_eq!(server.seen().len(), 3 * requests);
         let (_, error) = &unreadable(&found)[5];
         let expected = "s3://bucket5/5.las was not asked for: the S3 endpoint did not answer for \
                         3 other files in a row";

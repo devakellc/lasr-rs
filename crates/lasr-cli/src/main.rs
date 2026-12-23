@@ -313,7 +313,8 @@ mod tests {
     #[test]
     #[ignore = "it is run by another test, in a process of its own"]
     fn panics_in_threads() {
-        panic::set_hook(Box::new(tell_panic));
+        // The arguments are those of the tests, which are no command.
+        let _ = main();
         for i in 0..3 {
             let thread = std::thread::spawn(move || panic!("thread {i} at ?sig=SECRET"));
             assert!(thread.join().is_err());
@@ -338,7 +339,7 @@ mod tests {
             let told: Vec<&str> = error.lines().filter(|l| l.starts_with(start)).collect();
             assert_eq!(told.len(), 2, "{error}");
             assert!(told.iter().all(|line| line.contains("main.rs:")), "{error}");
-            assert_eq!(error.lines().count() > 2, backtrace == "1", "{error}");
+            assert_eq!(error.contains("\n   0: "), backtrace == "1", "{error}");
         }
     }
 
