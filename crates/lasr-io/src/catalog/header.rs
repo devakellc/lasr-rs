@@ -24,7 +24,8 @@ use lasr_core::schema::Schema;
 use crate::batch::Asked;
 use crate::copc::is_copc;
 use crate::cutoff::Cutoff;
-use crate::error::Error;
+use crate::ept::EptDataset;
+use crate::error::{Error, guarded};
 use crate::las::{LasFile, PointFormat};
 use crate::location::Location;
 use crate::source::{ByteSource, ByteSources, LocalFile, forget_metadata, read_metadata_until};
@@ -40,6 +41,8 @@ pub enum SourceKind {
     Laz,
     /// A COPC file (IO-32).
     Copc,
+    /// An EPT dataset (IO-37).
+    Ept,
 }
 
 /// The spatial index of a source (IO-47).
@@ -52,6 +55,8 @@ pub enum SpatialIndex {
     Lax,
     /// The octree of a COPC file.
     Copc,
+    /// The octree of an EPT dataset.
+    Ept,
 }
 
 impl SourceKind {
@@ -61,6 +66,7 @@ impl SourceKind {
             Self::Las => "las",
             Self::Laz => "laz",
             Self::Copc => "copc",
+            Self::Ept => "ept",
         }
     }
 }
@@ -72,6 +78,7 @@ impl SpatialIndex {
             Self::None => "none",
             Self::Lax => "lax",
             Self::Copc => "copc",
+            Self::Ept => "ept",
         }
     }
 }
@@ -96,14 +103,16 @@ pub struct RecordHeader {
 #[derive(Clone, Debug)]
 pub struct SourceHeader {
     pub(super) kind: SourceKind,
-    pub(super) version: (u8, u8),
+    /// `None` for an EPT dataset.
+    pub(super) version: Option<(u8, u8)>,
     pub(super) point_format: PointFormat,
     /// The encoding of its GPS times, none when its point format has none.
     pub(super) gps_encoding: Option<GpsTimeType>,
     /// Its records, when the catalog was asked for them.
     pub(super) records: Option<Vec<RecordHeader>>,
     pub(super) bounds: [f64; 6],
-    pub(super) point_count: u64,
+    /// `None` for an EPT dataset that does not say (D95).
+    pub(super) point_count: Option<u64>,
     pub(super) schema: Arc<Schema>,
     pub(super) crs: Option<Arc<Crs>>,
     pub(super) index: SpatialIndex,
@@ -116,21 +125,7 @@ impl SourceHeader {
     /// `records` are asked for, and a local file is looked at for its `.lax`.
     pub(super) fn of(file: &LasFile, records: bool) -> Result<Self, Error> {
         let crs = file.crs()?.map(Arc::new);
-        let records = if records {
-            let extended = file.extended_records()?;
-            let all = file.records().iter().chain(extended);
-            Some(
-                all.map(|r| RecordHeader {
-                    user_id: r.user().to_vec(),
-                    record_id: r.record_id,
-                    description: r.description().to_vec(),
-                    length: r.payload.len(),
-                })
-                .collect(),
-            )
-        } else {
-            None
-        };
+        let records = records.then(|| headers_of(file)).transpose()?;
         let kind = if is_copc(file) {
             SourceKind::Copc
         } else if file.is_compressed() {
@@ -145,21 +140,39 @@ impl SourceHeader {
         };
         Ok(Self {
             kind,
-            version: file.header().version(),
+            version: Some(file.header().version()),
             point_format: file.header().point_format(),
-            gps_encoding: file
-                .header()
-                .point_format()
-                .has_gps_time()
-                .then(|| file.header().gps_time_type()),
+            gps_encoding: gps_encoding(file),
             records,
             bounds: file.header().bounds(),
-            point_count: file.point_count(),
+            point_count: Some(file.point_count()),
             schema: Arc::new(file.schema().clone()),
             crs,
             index,
             // After the CRS and the records, which list the extended ones.
             warnings: file.warnings(),
+        })
+    }
+
+    /// What the catalog keeps of an EPT dataset (IO-38, IO-42): the bounds and
+    /// the point count of its `ept.json`, a count of 0 being none, since a
+    /// tile with points was opened (D151); the point format, the schema and
+    /// the `records` of its probe tile. Its warnings stay with the dataset,
+    /// which gives them.
+    pub(super) fn of_ept(dataset: &EptDataset, records: bool) -> Result<Self, Error> {
+        let (_, probe) = dataset.probe();
+        Ok(Self {
+            kind: SourceKind::Ept,
+            version: None,
+            point_format: probe.header().point_format(),
+            gps_encoding: gps_encoding(probe),
+            records: records.then(|| headers_of(probe)).transpose()?,
+            bounds: dataset.info().bounds(),
+            point_count: dataset.info().point_count().filter(|&n| n > 0),
+            schema: Arc::new(dataset.schema().clone()),
+            crs: dataset.crs().cloned().map(Arc::new),
+            index: SpatialIndex::Ept,
+            warnings: Vec::new(),
         })
     }
 
@@ -177,6 +190,27 @@ impl SourceHeader {
             reason: format!("its header declares an {e}"),
         })
     }
+}
+
+/// The encoding of the GPS times of a file, none when its points have none.
+fn gps_encoding(file: &LasFile) -> Option<GpsTimeType> {
+    let header = file.header();
+    let given = header.point_format().has_gps_time();
+    given.then(|| header.gps_time_type())
+}
+
+/// The headers of the records of a file, the extended ones last.
+fn headers_of(file: &LasFile) -> Result<Vec<RecordHeader>, Error> {
+    let extended = file.extended_records()?;
+    let all = file.records().iter().chain(extended);
+    Ok(all
+        .map(|r| RecordHeader {
+            user_id: r.user().to_vec(),
+            record_id: r.record_id,
+            description: r.description().to_vec(),
+            length: r.payload.len(),
+        })
+        .collect())
 }
 
 /// The headers of files, in the order of their locations, with the headers of
@@ -201,7 +235,8 @@ impl SourceHeader {
 /// never starts, and one in flight ends by itself, or with the run when it is
 /// cancelled (EN-43), and what it brings is dropped (IO-11). When the run is
 /// cancelled, [`Error::Cancelled`] at once, unless a file before the first
-/// that was cancelled had failed.
+/// that was cancelled had failed. A reader that panics gives
+/// [`Error::HeaderPanicked`], in the turn of its file.
 pub(super) fn read_all(
     sources: &ByteSources,
     locations: &[&Location],
@@ -279,8 +314,8 @@ pub(super) fn read_all(
                 break;
             }
             // Every file up to the first known to have failed was taken by a
-            // thread, which sends what it read unless it panicked (EN-43).
-            let (read, header) = receiver.recv().expect("a thread reading headers panicked");
+            // thread, which sends what it read, or that it panicked.
+            let (read, header) = receiver.recv().expect("each file taken is answered");
             let header = accepted(read, header);
             if header.is_err() {
                 turns.fail(read);
@@ -340,7 +375,7 @@ fn open(sources: &ByteSources, location: &Location) -> Result<Arc<dyn ByteSource
 }
 
 /// Reads the header of a file, keeps what the catalog needs, and lets go of
-/// the rest.
+/// the rest. A panic is an error that names the file ([`guarded`]).
 fn read(source: &Arc<dyn ByteSource>, records: bool) -> Result<SourceHeader, Error> {
     read_in_turn(source, records, (&Arc::new(Turns::new()), 0))
 }
@@ -352,12 +387,14 @@ fn read_in_turn(
     records: bool,
     (turns, index): (&Arc<Turns>, usize),
 ) -> Result<SourceHeader, Error> {
-    let file = LasFile::open(Arc::new(AsMetadata {
-        source: Arc::clone(source),
-        turns: Arc::clone(turns),
-        index,
-    }))?;
-    SourceHeader::of(&file, records)
+    guarded(source.location(), || {
+        let file = LasFile::open(Arc::new(AsMetadata {
+            source: Arc::clone(source),
+            turns: Arc::clone(turns),
+            index,
+        }))?;
+        SourceHeader::of(&file, records)
+    })
 }
 
 /// A source whose every read is one of metadata (IO-13): the catalog reads no

@@ -119,7 +119,7 @@ use self::retry::Jitter;
 use crate::batch::{Asked, ReadKind};
 use crate::counters::{HostCounts, IoCounts};
 use crate::cutoff::Cutoff;
-use crate::error::{Error, Failure};
+use crate::error::{Error, Failure, panic_message};
 use crate::http::{Answer, HttpClient, Observer, RequestOptions, learn};
 use crate::location::{Location, Url};
 use crate::s3::S3Object;
@@ -130,6 +130,7 @@ use crate::source::ByteSource;
 /// length once an answer gave it (IO-1). Shared by the reads of a source.
 pub(crate) struct Object {
     url: Url,
+    name: CacheName,
     /// What signs its requests, for an object of S3.
     s3: Option<S3Object>,
     /// `host:port`, as the counters name hosts.
@@ -142,6 +143,10 @@ impl Object {
     fn new(url: Url) -> Self {
         Self {
             host: Arc::from(format!("{}:{}", url.host(), url.port())),
+            name: CacheName {
+                url: url.clone(),
+                of_s3: false,
+            },
             url,
             s3: None,
             length: OnceLock::new(),
@@ -155,11 +160,10 @@ impl Object {
     }
 
     fn of_s3(s3: S3Object) -> Self {
-        let url = s3.url().clone();
-        Self {
-            s3: Some(s3),
-            ..Self::new(url)
-        }
+        let mut object = Self::new(s3.url().clone());
+        object.name.of_s3 = true;
+        object.s3 = Some(s3);
+        object
     }
 
     /// Learns the length an answer gives, or fails when the answer contradicts
@@ -390,12 +394,21 @@ fn slice(bytes: &[u8], start: u64, asked: &Asked) -> Vec<u8> {
     bytes.get(from..to).map(<[u8]>::to_vec).unwrap_or_default()
 }
 
+/// An object as the metadata of the run names it. One of S3 and the same URL
+/// given as a URL are two: the first is asked with signed requests, the second
+/// without, and neither may get the answer of the other (IO-4).
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct CacheName {
+    url: Url,
+    of_s3: bool,
+}
+
 /// What metadata is asked for by, while it is on its way. A read of a whole
 /// object that takes more bytes than another does not wait for the request of
 /// that one, which may be refused what this one takes.
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct CacheKey {
-    url: Url,
+    name: CacheName,
     asked: Asked,
 }
 
@@ -426,7 +439,7 @@ impl Cached {
 /// the reads that wait for it.
 #[derive(Default)]
 struct Cache {
-    ready: HashMap<Url, Vec<Cached>>,
+    ready: HashMap<CacheName, Vec<Cached>>,
     /// The metadata that requests are to bring, each from the submission of
     /// its request to the end of that, with the reads that wait for it. The
     /// reads may all have gone while the request is in flight, or serves
@@ -435,9 +448,9 @@ struct Cache {
 }
 
 impl Cache {
-    /// The bytes asked for of `url`, when metadata received holds them all.
-    fn get(&self, url: &Url, asked: &Asked) -> Option<Vec<u8>> {
-        let entries = self.ready.get(url)?;
+    /// The bytes asked for of `name`, when metadata received holds them all.
+    fn get(&self, name: &CacheName, asked: &Asked) -> Option<Vec<u8>> {
+        let entries = self.ready.get(name)?;
         let cached = entries.iter().find(|cached| cached.holds(asked))?;
         Some(slice(&cached.bytes, cached.start, asked))
     }
@@ -490,7 +503,7 @@ impl Cache {
         for delivery in self.pending.remove(&key).unwrap_or_default() {
             delivery.send(Ok(bytes.clone()));
         }
-        let entries = self.ready.entry(key.url).or_default();
+        let entries = self.ready.entry(key.name).or_default();
         if entries.iter().any(|cached| cached.whole) {
             return;
         }
@@ -701,12 +714,12 @@ impl Scheduler {
             let to = match kind {
                 ReadKind::Points => To::Read(delivery),
                 ReadKind::Metadata => {
-                    if let Some(bytes) = state.cache.get(&object.url, &asked) {
+                    if let Some(bytes) = state.cache.get(&object.name, &asked) {
                         delivery.send(object.check_whole(bytes, &asked));
                         continue;
                     }
                     let key = CacheKey {
-                        url: object.url.clone(),
+                        name: object.name.clone(),
                         asked: asked.clone(),
                     };
                     if state.cache.wait(key.clone(), delivery) {
@@ -806,11 +819,11 @@ impl Scheduler {
             .locked(|state| state.core.refetched(&object.host, ReadKind::Points));
     }
 
-    /// Drops the metadata received of `object`, by its URL (IO-11). What is
+    /// Drops the metadata received of `object`, by its name (IO-11). What is
     /// on its way still reaches the reads that wait for it.
     pub(crate) fn forget(&self, object: &Object) {
         self.shared
-            .locked(|state| state.cache.ready.remove(&object.url));
+            .locked(|state| state.cache.ready.remove(&object.name));
     }
 
     /// A reader took `bytes` of point data of `batch`: they are no longer
@@ -1054,23 +1067,6 @@ impl State {
             batch.in_flight.fetch_sub(1, Ordering::Relaxed);
             self.reserved = self.reserved.saturating_sub(job.data.reserved);
         }
-    }
-}
-
-/// The most characters of a panic's message that an error repeats: each read
-/// that waits gets a copy.
-const MAX_PANIC_MESSAGE: usize = 300;
-
-/// The message of a panic, from its payload, cut at [`MAX_PANIC_MESSAGE`].
-fn panic_message(payload: &(dyn Any + Send)) -> String {
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("no message");
-    match message.char_indices().nth(MAX_PANIC_MESSAGE) {
-        Some((end, _)) => format!("{}…", &message[..end]),
-        None => message.to_string(),
     }
 }
 

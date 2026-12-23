@@ -1587,7 +1587,10 @@ fn objects_received_say_what_the_next_reserve() {
 #[test]
 fn nothing_is_kept_beside_a_whole_object() {
     let mut cache = Cache::default();
-    let url = Url::parse("http://host/a").unwrap();
+    let name = CacheName {
+        url: Url::parse("http://host/a").unwrap(),
+        of_s3: false,
+    };
     for asked in [
         Asked::Range(0..10),
         Asked::Whole { most: 1000 },
@@ -1600,15 +1603,15 @@ fn nothing_is_kept_beside_a_whole_object() {
             Asked::Whole { .. } => vec![2; 100],
         });
         let key = CacheKey {
-            url: url.clone(),
+            name: name.clone(),
             asked,
         };
         cache.resolve(key, bytes);
-        let kept = &cache.ready[&url];
+        let kept = &cache.ready[&name];
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].bytes.capacity(), kept[0].bytes.len());
     }
-    assert!(cache.ready[&url][0].whole);
+    assert!(cache.ready[&name][0].whole);
 }
 
 /// Metadata is never held back, and holds no point data back (IO-14): what

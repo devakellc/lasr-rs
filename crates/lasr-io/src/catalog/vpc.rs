@@ -147,7 +147,10 @@ fn item<'a>(
         })
         .ok_or("it has no 'properties'")?;
     let point_count = count
-        .map(|c| c.whole().ok_or("its 'pc:count' is not a whole number"))
+        .map(|c| {
+            c.whole()
+                .ok_or("its 'pc:count' is not a whole number from 0 to 2^64 - 1")
+        })
         .transpose()?;
     let indexed = indexed
         .map(|i| i.boolean().ok_or("its 'index:indexed' is not a boolean"))
