@@ -103,7 +103,8 @@ pub enum WarningKind {
         merged: bool,
         /// The names of the first of the descriptors that are not written.
         names: Vec<String>,
-        /// How many they are, but those of `record`.
+        /// How many they are, but those of `record` and those that describe
+        /// no byte of the points.
         count: u64,
         /// Whether an extended record too long to be read is among them, whose
         /// names are not known.

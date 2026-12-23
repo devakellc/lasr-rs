@@ -301,17 +301,19 @@ fn check(seed: u64, met: &mut Met) {
     let lost: Vec<String> = truth
         .iter()
         .skip(if single { truth.len() } else { MOST })
+        .filter(|(_, r)| !r.is_empty() && r.end <= held)
         .map(|(t, _)| text(&t[4..36]))
         .collect();
     let expected = WarningKind::ExtraBytesNotWritten {
         merged: !single,
         count: lost.len() as u64,
-        names: lost.into_iter().take(8).collect(),
+        names: lost.iter().take(8).cloned().collect(),
         record: unread,
     };
     let of_kind = |k: &&WarningKind| matches!(k, WarningKind::ExtraBytesNotWritten { .. });
     let told: Vec<_> = told.iter().filter(of_kind).collect();
-    let expected: Vec<_> = not_written.then_some(&expected).into_iter().collect();
+    let has_lost = not_written && (unread || !lost.is_empty());
+    let expected: Vec<_> = has_lost.then_some(&expected).into_iter().collect();
     assert_eq!(told, expected, "{seed}");
     met.not_written += usize::from(not_written && single);
     met.merged += usize::from(not_written && !single);

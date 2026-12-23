@@ -72,10 +72,16 @@ fn hostile_headers_stay_within_their_limits() {
     let mut child = std::process::Command::new(std::env::current_exe().unwrap());
     child.args(["--ignored", "--exact", "--nocapture", "measure_headers"]);
     child.env(MEASURES, "1");
-    child.env("MALLOC_MMAP_THRESHOLD_", (128 << 10).to_string());
-    // Settings of glibc in whose place its defaults are measured, such as
-    // `glibc.malloc.hugetlb`, which makes blocks take whole huge pages.
+    // Other settings of glibc change what is measured, such as
+    // `MALLOC_TOP_PAD_`, or `glibc.malloc.hugetlb`, which makes blocks take
+    // whole huge pages.
     child.env_remove("GLIBC_TUNABLES");
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("MALLOC_") {
+            child.env_remove(name);
+        }
+    }
+    child.env("MALLOC_MMAP_THRESHOLD_", (128 << 10).to_string());
     let output = child.output().unwrap();
     let text = String::from_utf8_lossy(&output.stdout);
     println!("{text}");

@@ -212,7 +212,8 @@ a default that a later step must confirm with evidence; the step is named.
 | D166 | Many extra-bytes descriptors in variable-length records | At most 1 MiB of descriptors is read of a file, the first 5,461, as of extended records (D134), with a warning beyond that; the bytes that the others describe are carried unread, and a copy keeps them and every descriptor (DM-3, IO-23, IO-33). The owner was told that a header that lists about 21,000 took 32 MB and 64 of them up to 1.4 GB, where about 1 GB had been accepted, and that with the limit one takes 15 MB and 64 about 590 MB. Measured since, as built: 17 MB for the worst header found, and as the program runs more than was told for 64 (D175, IO-33). Answers OQ-125 | User, 2026-12-23 |
 | D169 | A request of metadata in flight that nobody waits for any more | It ends by itself, as built (IO-11): healthy servers keep their connections. Whether its connection should be closed after some seconds is looked at again if real servers show that the wait matters. The owner was told that a server which never answers can hold a connection slot for 30 to 80 s. Answers OQ-120 with option (a) | User, 2026-12-23 |
 | D174 | Files with extra-bytes descriptors that were not read (D166), merged into one | Keep the values, drop the names: the values of the unread fields stay in the merged file, but without names, and a warning says so (DM-9, IO-23). No value ever gets a wrong name. The owner was told that lasr-rs cannot tell whether the unread fields of such files match, and that as first built values of one file could end up under the field names of another | User, 2026-12-23 |
-| D175 | The memory that hostile headers take as the program runs | The real figures are accepted: nothing changes in the program, and the specification gives what was measured and how (IO-33). The owner was told up to about 1.2 GB for 64 hostile files opened at once, up to 1.9 GB for `lasr info`, and up to 2.4 GB before D166, where about 590 MB had been told and about 1 GB accepted (D134), and that normal files do not come near this | User, 2026-12-23 |
+| D175 | The memory that hostile headers take as the program runs | The real figures are accepted: nothing changes in the program, and the specification gives what was measured and how (IO-33). The owner was told up to about 1.2 GB for 64 hostile files opened at once, up to 1.9 GB for `lasr info`, and up to 2.4 GB before D166, where about 590 MB had been told and about 1 GB accepted (D134), and that normal files do not come near this; told since that `lasr info` was measured at up to 2.0 GB, they kept the decision | User, 2026-12-23 |
+| D179 | Files merged into one, of which a later one holds what does not fit the fields of the first | Stop with an error. The merge ends before writing and names the file and the field: nothing is lost silently, but the user has to change the order of the files or leave one out (DM-9). The owner was told that the first file decides which fields the merged file has, that points can also carry extra bytes that have no name, and that not everything fits when a later file has more of these per point than the first, or stores a field of the same name with another data type; and that this is not built yet | User, 2026-12-23 |
 
 ## 2. Terms
 
@@ -384,15 +385,21 @@ A point cloud holds the points of one chunk as one column per attribute.
   the first of that name with the first, and takes the name that the first
   source gives it; one without a name of its own, and bytes that no
   descriptor covers, by their place among the extra bytes (D125). Opaque
-  bytes have no value that could be converted: of two sources that hold a
-  different number of them in one attribute, each byte keeps its place. Those
-  of a source with fewer are followed by zeros, and one with more is an error
-  that names the source and the attribute, as a value that does not fit.
-  Bytes whose descriptors were not read (D166) are such an attribute: sources
-  that differ only in those descriptors have one schema, and a file written
-  from several names none of these bytes (D174, IO-23). So with the tiles of
-  an EPT dataset, which are several files: that they have one schema (IO-40)
-  does not say that such descriptors agree.
+  bytes have no value that could be converted. Each keeps its place in its
+  attribute, those of a source with fewer being followed by zeros, and what
+  does not fit the first source is an error that names the source and the
+  attribute (D179): more opaque bytes in an attribute than the first source
+  has; bytes that no descriptor read covers where the first source has none,
+  which are not dropped as an attribute with a name of its own is; and an
+  opaque attribute of the same name and width whose descriptor gives another
+  type, such as two `u32` for two `f32`. The error comes before anything is
+  written: the catalog has the header of every source. Of an EPT dataset it has
+  that of the probe tile alone, and a tile that differs is refused when it is
+  read (IO-40). Bytes whose descriptors were not read (D166) are such an
+  attribute: sources that differ only in those descriptors have one schema, and
+  a file written from several names none of these bytes (D174, IO-23). So with
+  the tiles of an EPT dataset, which are several files: that they have one
+  schema (IO-40) does not say that such descriptors agree.
 - **DM-10.** A stage that removes points marks them; the engine compacts the
   columns when the stage returns. Spatial indexes built on the cloud are
   invalidated by compaction, by sorting, and by any change of coordinates.
@@ -1670,7 +1677,8 @@ proxy; and URLs with their query string at the trace level of its logs
   several sources the descriptors that were not read are always left out, those
   in an extended record too, since only the first source is known to have them
   (D174): the bytes stay where they are, without descriptor, and a warning
-  gives the number of the attributes and the names of the first 8. A copy that
+  gives the number of the attributes whose bytes the points hold and the names
+  of the first 8. A copy that
   keeps the records of its source keeps their minimum, maximum and no-data
   values too, also when a stage has changed the values. When more than 5,461
   attributes are written the warning of DM-3 is given for the written file. A
@@ -2148,7 +2156,7 @@ proxy; and URLs with their query string at the trace level of its logs
   allocated. `crates/lasr-io/tests/header_memory.rs` sets it, since the figures
   then hardly depend on chance, and holds those 64 to 690 MB: it finds what the
   program holds too long, and does not say what `lasr` takes. Allocated at once
-  for 64 are 470 to 480 MB for these, 590 to 680 MB for the second header of
+  for 64 are 435 to 543 MB for these, 590 to 680 MB for the second header of
   the table, and with the list up to 1.2 GB.
 
   The CRS of a file keeps the first of each kind of GeoTIFF key record, 200 kB
@@ -2392,8 +2400,9 @@ proxy; and URLs with their query string at the trace level of its logs
   can be short without it, when the tile that holds the point is one left out.
   Nodes selected for one scale are not read into one that moves the points
   farther. A tile whose points do not have the attributes of the probe tile, by
-  name, order, storage and, but for the coordinates, scale, is refused as a unit
-  that cannot be read (D90, V125). A tile gives the points it holds; a warning
+  name, also that in the file (D125), order, storage, the type of opaque bytes
+  included, and, but for the coordinates, scale, is refused as a unit that
+  cannot be read (D90, V125). A tile gives the points it holds; a warning
   says when the hierarchy counts others, and one when its GPS times are of the
   other type than the probe tile's, which are read as they are. The reader
   holds, for each tile a caller works on, its bytes, those of the chunks being

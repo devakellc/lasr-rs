@@ -351,7 +351,8 @@ pub(super) fn extra(
         && matches!(bare, [bytes] if is_bare_from(bytes, at));
     let mut others = Vec::new();
     if has_rest && !single_source {
-        warnings.push(not_written(true, rest, found.unread));
+        let end = at + bare.iter().map(|b| b.storage().size()).sum::<usize>();
+        warnings.extend(not_written(true, held(rest, at, end), found.unread));
     } else if has_rest {
         let of_bytes = read.iter().filter(|d| extra_bytes_size(d) > 0);
         if of_bytes.clone().count() == described.len()
@@ -360,7 +361,7 @@ pub(super) fn extra(
             return Ok(Extra::Source);
         }
         if found.unread {
-            warnings.push(not_written(false, std::iter::empty(), true));
+            warnings.extend(not_written(false, std::iter::empty(), true));
         }
         others.extend(rest);
     }
@@ -406,13 +407,27 @@ pub(super) fn extra(
     Ok(Extra::Made(records.map(extra_record).collect()))
 }
 
+/// Those of the descriptors, which describe the extra bytes from byte `at`,
+/// that describe any byte, all of them before byte `end`.
+fn held<'a>(
+    descriptors: impl Iterator<Item = &'a [u8; EXTRA_BYTES_DESCRIPTOR]>,
+    mut at: usize,
+    end: usize,
+) -> impl Iterator<Item = &'a [u8; EXTRA_BYTES_DESCRIPTOR]> {
+    descriptors.filter(move |d| {
+        let size = extra_bytes_size(d);
+        at += size;
+        size > 0 && at <= end
+    })
+}
+
 /// The warning that these descriptors are not written, and when `record`, nor
-/// an extended record of them that was not read.
+/// an extended record of them that was not read; none when there is neither.
 fn not_written<'a>(
     merged: bool,
     descriptors: impl Iterator<Item = &'a [u8; EXTRA_BYTES_DESCRIPTOR]>,
     record: bool,
-) -> WarningKind {
+) -> Option<WarningKind> {
     let (mut names, mut count) = (Vec::new(), 0);
     for d in descriptors {
         if names.len() < LISTED {
@@ -420,12 +435,12 @@ fn not_written<'a>(
         }
         count += 1;
     }
-    WarningKind::ExtraBytesNotWritten {
+    (count > 0 || record).then_some(WarningKind::ExtraBytesNotWritten {
         merged,
         names,
         count,
         record,
-    }
+    })
 }
 
 /// An extra-bytes record of these descriptors.

@@ -450,8 +450,15 @@ What P1-9 leaves:
   there: their schemas are equal, and `check_schema` of `ept/tile.rs` compares
   schemas. When another source than the first has such descriptors, its own
   warning, `ExtraBytesNotRead`, says that a merged file keeps the bytes alone.
-- P2a-4, opaque bytes of several sources (DM-9). What reads a source into the
-  schema of a chunk puts fewer opaque bytes in front of zeros and refuses more.
+- P2a-4, opaque bytes of several sources (DM-9, D179). What reads a source into
+  the schema of a chunk puts fewer opaque bytes in front of zeros. What does
+  not fit is refused before anything is written, from the headers of the
+  catalog, with the source and the attribute: more opaque bytes than the first
+  source has, bytes without descriptor where it has none, and an opaque
+  attribute of another type in its descriptor, though its storage is the same.
+  `check_schema` of `ept/tile.rs` compares that type and the names in the
+  files; it does not compare the scale and the offset that a descriptor of
+  opaque bytes gives.
 - P2a-7, values that a stage changed. A copy that keeps the extra-bytes records
   of its source (D166), or an opaque descriptor (D26), keeps the minimum, the
   maximum and the no-data value of the source, which IO-23 clears for every
