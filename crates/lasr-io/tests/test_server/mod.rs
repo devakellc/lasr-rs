@@ -128,6 +128,9 @@ pub enum Fault {
     /// many bytes: the body, cut or followed by zeros, of which no more than
     /// 100 MiB are sent.
     ContentLength(u64),
+    /// Answer a range plainly, but give the object this length in
+    /// `Content-Range`: a server that lies.
+    Total(u64),
     /// Send neither `Content-Length` nor chunks, so that the body ends when
     /// the connection closes: after this many bytes, or the whole body.
     Unframed(Option<usize>),
@@ -935,7 +938,10 @@ fn answer(
             }
             extra.push((
                 "Content-Range".to_string(),
-                format!("bytes {first}-{last}/{length}"),
+                match &fault {
+                    Some(Fault::Total(total)) => format!("bytes {first}-{last}/{total}"),
+                    _ => format!("bytes {first}-{last}/{length}"),
+                },
             ));
             (206, &object[first as usize..=last as usize])
         }

@@ -437,7 +437,7 @@ fn many_descriptors_the_records_do_not_hold() {
     // one column each, and the warnings of their taken names bounded.
     let mut data = src[..227].to_vec();
     let mut payload = Vec::new();
-    for _ in 0..30_000 {
+    for _ in 0..20_000 {
         let mut d = [0u8; 192];
         d[2] = 1;
         d[4..8].copy_from_slice(b"same");
@@ -455,26 +455,26 @@ fn many_descriptors_the_records_do_not_hold() {
     let at = data.len() as u32;
     data[96..100].copy_from_slice(&at.to_le_bytes());
     data[100..104].copy_from_slice(&records.to_le_bytes());
-    data[105..107].copy_from_slice(&(20u16 + 30_000).to_le_bytes());
+    data[105..107].copy_from_slice(&(20u16 + 20_000).to_le_bytes());
     data[107..111].copy_from_slice(&10u32.to_le_bytes());
     for i in 0..10 {
         data.extend(&src[227 + 20 * i..227 + 20 * (i + 1)]);
-        data.extend(vec![i as u8; 30_000]);
+        data.extend(vec![i as u8; 20_000]);
     }
     let f = open_bytes("held.las", data).unwrap();
-    assert_eq!(f.schema().attributes().len(), canonical + 30_000);
+    assert_eq!(f.schema().attributes().len(), canonical + 20_000);
     let warnings = f.warnings();
     assert_eq!(warnings.len(), lasr_io::MAX_WARNINGS_PER_KIND + 1);
     assert_eq!(
         warnings.last().unwrap().kind,
         WarningKind::Omitted {
             kind: "ExtraBytesRenamed",
-            count: 29_999 - lasr_io::MAX_WARNINGS_PER_KIND as u64
+            count: 19_999 - lasr_io::MAX_WARNINGS_PER_KIND as u64
         }
     );
     let selected = f.select(&Selection::all());
     for _ in 0..3 {
         let cloud = f.read(0..10, &selected).unwrap();
-        assert_eq!(cloud.columns().len(), canonical + 30_000);
+        assert_eq!(cloud.columns().len(), canonical + 20_000);
     }
 }

@@ -43,7 +43,14 @@ fn a_range_over_the_end_is_as_long_as_the_object() {
     let object = Object::new(Url::parse("http://host/key").unwrap());
     let learn = |length, bytes: usize, range| {
         let bytes = vec![0; bytes];
-        object.learn(&Answer { bytes, length }, &Some(range))
+        object.learn(
+            &Answer {
+                bytes,
+                length,
+                redirected: false,
+            },
+            &Some(range),
+        )
     };
     assert!(learn(None, 0, 900..1500).is_ok(), "no length is known");
     assert!(learn(Some(1000), 10, 0..10).is_ok());

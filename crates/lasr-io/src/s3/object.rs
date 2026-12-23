@@ -213,6 +213,7 @@ impl S3Object {
             return Next::Answer(Answer {
                 bytes: Vec::new(),
                 length: said.size,
+                redirected: false,
             });
         }
         let mut answered = format!("S3 answered {}", refused.status_text());
@@ -368,6 +369,7 @@ mod tests {
         Reply::Answer(Answer {
             bytes: b"x".to_vec(),
             length: Some(1),
+            redirected: false,
         })
     }
 

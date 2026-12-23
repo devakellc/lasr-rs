@@ -15,8 +15,9 @@
 //! (`HttpClient`, IO-7, IO-8, IO-15, IO-16); and the LAS and LAZ reader of
 //! sections 5.4 and 5.5 ([`las`], IO-22 to IO-24, IO-28 to IO-30), whose
 //! tolerances come back to the caller as [`Warning`]s, with the `.lax` index
-//! of IO-48; the COPC reader of section 5.6 ([`copc`], IO-32 to IO-36); and
-//! the catalog of the sources of a run ([`catalog`], IO-43 to IO-47), for
+//! of IO-48; the COPC reader of section 5.6 ([`copc`], IO-32 to IO-36); the
+//! reader of EPT datasets of section 5.7 ([`ept`], IO-37 to IO-42); and the
+//! catalog of the sources of a run ([`catalog`], IO-43 to IO-47), for
 //! local files, directories and virtual point clouds. What S3 needs of
 //! section 5.3 before its objects can be opened is in [`s3`] (IO-18 to
 //! IO-21): signed requests, credentials, regions and endpoints.
@@ -28,9 +29,11 @@ pub mod catalog;
 pub mod copc;
 mod counters;
 mod env;
+pub mod ept;
 mod error;
 #[cfg(feature = "remote")]
 mod http;
+mod json;
 pub mod las;
 mod location;
 mod memory;

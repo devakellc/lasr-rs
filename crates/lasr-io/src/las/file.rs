@@ -11,7 +11,7 @@ use ::laz::DecompressionSelection;
 use lasr_core::attribute::Scaling;
 use lasr_core::cloud::{Header, PointCloud};
 use lasr_core::column::Column;
-use lasr_core::crs::{Crs, CrsSource, MAX_PARSED_WKT, las_wkt};
+use lasr_core::crs::{Crs, CrsSource, LASF_PROJECTION, MAX_PARSED_WKT, WKT_RECORD, las_wkt};
 use lasr_core::flags::Flag;
 use lasr_core::record::Record;
 use lasr_core::schema::Schema;
@@ -23,7 +23,10 @@ use super::header::{HeaderFault, LasHeader};
 use super::laz::{
     self, Chunking, LASZIP_RECORD, LASZIP_USER, Laz, RecordFault, Table, TableFault, Unit,
 };
-use super::records::{EXTRA_BYTES, LASF_SPEC, geokeys_warning, parse_vlrs, read_evlrs, read_exact};
+use super::records::{
+    EXTRA_BYTES, LASF_SPEC, MAX_VLR_BYTES, geokeys_warning, parse_vlrs, read_evlrs, read_exact,
+    vlrs_end,
+};
 use super::unpack;
 use crate::error::Error;
 use crate::location::Location;
@@ -145,6 +148,10 @@ struct Listed {
 enum TableState {
     /// The table.
     Usable(Table),
+    /// What a usable table counts, when it was read only to decide between
+    /// two point counts and is too long to be kept; nothing when it is too
+    /// long to be read for that.
+    Counted(Option<laz::Sums>),
     /// No usable table, and why.
     Unusable(String),
     /// A file compressed without chunks (compressor 1).
@@ -264,13 +271,36 @@ impl LasFile {
                     ),
                 ));
             }
-            let rest = read_exact(
-                source.as_ref(),
-                bytes.len() as u64..points_at,
-                &invalid,
-                "the variable-length records",
-            )?;
-            bytes.extend(rest);
+            // The offset is a claim, up to 4 GiB: only what holds the
+            // records counted is read, if the first read did not bring it.
+            let end = |bytes: &[u8]| {
+                vlrs_end(
+                    bytes,
+                    header.header_size(),
+                    header.offset_to_point_data(),
+                    header.number_of_vlrs(),
+                )
+            };
+            if end(&bytes).is_none() {
+                let rest = read_exact(
+                    source.as_ref(),
+                    bytes.len() as u64..points_at.min(MAX_VLR_BYTES),
+                    &invalid,
+                    "the variable-length records",
+                )?;
+                bytes.extend(rest);
+                if end(&bytes).is_none() {
+                    return Err(invalid(
+                        Some(100),
+                        format!(
+                            "its {} variable-length records lie before the point data at \
+                             {points_at} and do not end in the first {MAX_VLR_BYTES} bytes, the \
+                             most that are read for them",
+                            header.number_of_vlrs()
+                        ),
+                    ));
+                }
+            }
         }
         let vlrs = parse_vlrs(
             &bytes,
@@ -332,21 +362,36 @@ impl LasFile {
             .extended
             .is_some_and(|e| counts.legacy != 0 && u64::from(counts.legacy) != e);
         let table = match &laz {
-            Some(laz) if disagree => Some(read_table(source.as_ref(), &header, laz, table_offset)?),
+            Some(laz) if disagree => Some(read_table(
+                source.as_ref(),
+                &header,
+                laz,
+                table_offset,
+                true,
+            )?),
             _ => None,
         };
         let allows = |count: u64| match (&laz, &table) {
-            (Some(laz), Some(TableState::Usable(t))) => t.allows(laz.chunking(), count),
+            (Some(laz), Some(TableState::Usable(t))) => t.sums().allows(laz.chunking(), count),
+            (Some(laz), Some(TableState::Counted(Some(sums)))) => {
+                sums.allows(laz.chunking(), count)
+            }
             _ => false,
         };
         let (point_count, record_length) =
             points(&header, length, &invalid, &mut warnings, &allows)?;
         let units = OnceLock::new();
         if let (Some(laz), Some(state)) = (&laz, &table)
-            && let Ok(listed) = list(state, laz, &header, point_count, source.as_ref())
+            && !matches!(state, TableState::Counted(_))
         {
-            // A failure is reported when they are asked for.
-            let _ = units.set(listed);
+            match list(state, laz, &header, point_count, source.as_ref()) {
+                Ok(listed) => {
+                    let _ = units.set(listed);
+                }
+                Err(error) if error.ended_run() => return Err(error),
+                // A failure is reported when they are asked for.
+                Err(_) => {}
+            }
         }
         Ok(Self {
             source,
@@ -443,7 +488,8 @@ impl LasFile {
     }
 
     /// The CRS of the file (DM-35): its first WKT record that holds
-    /// something, ordinary records before extended ones, else its GeoTIFF
+    /// something, ordinary records before extended ones, none when that is an
+    /// extended one too long to be read (D134), else its GeoTIFF
     /// key records. The extended records are listed only when no ordinary
     /// record holds a WKT and the file has some.
     ///
@@ -459,8 +505,18 @@ impl LasFile {
         {
             return Ok(ordinary);
         }
+        let extended = self.extended_records()?;
+        // The first WKT is the CRS (DM-35): one too long to be read leaves
+        // the file without, and not with that of its keys, another perhaps.
+        let first = extended
+            .iter()
+            .filter(|r| r.is(LASF_PROJECTION, WKT_RECORD))
+            .find(|r| r.payload.bytes().is_none() || las_wkt(std::iter::once(*r)).is_some());
+        if first.is_some_and(|r| r.payload.bytes().is_none()) {
+            return Ok(None);
+        }
         let mut records = self.vlrs.clone();
-        records.extend_from_slice(self.extended_records()?);
+        records.extend_from_slice(extended);
         Ok(Crs::from_las_records(&records))
     }
 
@@ -603,7 +659,13 @@ impl LasFile {
             return Ok(listed);
         }
         // Of a file that counts no point too: its chunks may hold some.
-        let state = read_table(self.source.as_ref(), &self.header, laz, self.table_offset)?;
+        let state = read_table(
+            self.source.as_ref(),
+            &self.header,
+            laz,
+            self.table_offset,
+            false,
+        )?;
         let listed = list(
             &state,
             laz,
@@ -959,12 +1021,15 @@ const TABLE_READ: u64 = 64 << 10;
 /// (`LASreadPoint::read_chunk_table`): its offset in the first 8 bytes of
 /// the point data, or −1 for the last 8 bytes of the file. A table that
 /// cannot be used is not an error here: a file of fixed-size chunks is then
-/// read one chunk after the other.
+/// read one chunk after the other. With `decide` it is read only to choose
+/// between two point counts (IO-24): a long table is then counted and not
+/// kept, and one that takes more than [`laz::DECISION_BYTES`] decides nothing.
 fn read_table(
     source: &dyn ByteSource,
     header: &LasHeader,
     laz: &Laz,
     hint: Option<i64>,
+    decide: bool,
 ) -> Result<TableState, Error> {
     if laz.chunking() == Chunking::None {
         return Ok(TableState::NoChunks);
@@ -1021,12 +1086,29 @@ fn read_table(
     let mut window = TABLE_READ;
     loop {
         let bytes = source.read(start..start.saturating_add(window))?;
-        match laz::decode_table(&bytes, variable, laz.record_size() as u64, start - chunks) {
-            Ok(entries) => {
+        let (min_bytes, region) = (laz.record_size() as u64, start - chunks);
+        let decoded = if decide {
+            laz::count_table(&bytes, variable, min_bytes, region)
+                .map(|(sums, entries)| entries.ok_or(sums))
+        } else {
+            laz::decode_table(&bytes, variable, min_bytes, region).map(Ok)
+        };
+        match decoded {
+            Ok(Ok(entries)) => {
                 return Ok(TableState::Usable(Table {
                     start: chunks,
                     entries,
                 }));
+            }
+            Ok(Err(sums)) => return Ok(TableState::Counted(Some(sums))),
+            Err(TableFault::Short) if decide && window >= laz::DECISION_BYTES => {
+                return Ok(TableState::Counted(None));
+            }
+            Err(TableFault::Short) if window >= laz::MAX_TABLE_BYTES => {
+                return unusable(format!(
+                    "its chunk table, at {start}, is longer than the {window} bytes that are \
+                     read of one"
+                ));
             }
             Err(TableFault::Short) if bytes.len() as u64 == window => {
                 window = window.saturating_mul(4);
@@ -1083,6 +1165,10 @@ fn list(
                     "{reason}; its chunks are of variable size, whose counts only the table gives"
                 ),
             ));
+        }
+        // A table that was only counted is not listed.
+        TableState::Counted(_) => {
+            return Err(invalid(None, "its chunk table was not kept".into()));
         }
         TableState::Unusable(_) | TableState::NoChunks => {
             let (start, reason) = match state {
@@ -1162,13 +1248,14 @@ fn list_extended(
         offset,
         reason,
     };
+    let mut warnings = Collector::default();
     let records = read_evlrs(
         source,
         fields.start_of_first_evlr(),
         fields.number_of_evlrs(),
         &invalid,
+        &mut warnings,
     )?;
-    let mut warnings = Collector::default();
     for w in records.iter().filter_map(geokeys_warning) {
         warnings.push(w);
     }

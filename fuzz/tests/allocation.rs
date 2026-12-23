@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lasr_fuzz::budget::{Budget, Meter};
-use lasr_fuzz::{copc, crs, filter, las, lax, laz, meter, pipeline, s3, vpc};
+use lasr_fuzz::{copc, crs, ept, filter, las, lax, laz, meter, pipeline, s3, vpc};
 
 /// The meter counts what every thread allocates: one test at a time.
 fn alone() -> MutexGuard<'static, ()> {
@@ -36,6 +36,27 @@ fn files(dir: &str) -> Vec<PathBuf> {
     }
     found.sort();
     found
+}
+
+/// Whether a file is an `ept.json` or a hierarchy file, or a seed of theirs.
+fn is_ept(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "json")
+        && path
+            .components()
+            .any(|c| c.as_os_str() == "ept" || c.as_os_str() == "ept-test-multi")
+}
+
+/// Prints a path when the test fails over it. Printing each would make an output
+/// that the harness holds, in a block of 64 KiB by now, and may free while
+/// another test counts what is held.
+struct Shown<'p>(&'p Path);
+
+impl Drop for Shown<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            println!("{}", self.0.display());
+        }
+    }
 }
 
 #[test]
@@ -79,9 +100,16 @@ fn the_seeds_stay_within_the_budgets() {
         // The other JSON files are not answers of a credential endpoint.
         let of_s3 = has(&["aws", "json", "xml"]) && path.iter().any(|p| p == "seeds");
         let of_crs = has(&["wkt", "keys"]);
-        // Shown when a body fails.
-        println!("{}", path.display());
+        let _shown = Shown(&path);
         let data = std::fs::read(&path).expect("a seed");
+        if any || is_ept(&path) {
+            let info = ept::info(&data, meter::peak);
+            let pages = ept::hierarchy(&data, meter::peak);
+            assert!(any || info != pages, "one of the two");
+        }
+        if is_ept(&path) {
+            continue;
+        }
         if any || has(&["vpc"]) {
             vpc::parse(&data, meter::peak);
         }

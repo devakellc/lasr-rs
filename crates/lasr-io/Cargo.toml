@@ -16,8 +16,8 @@ remote = ["dep:ureq", "dep:webpki-root-certs"]
 
 [dependencies]
 lasr-core = { path = "../lasr-core" }
-# QR-12: the JSON of virtual point clouds (IO-46) and of the credential
-# endpoints of S3 (IO-19). `raw_value` lets a hostile
+# QR-12: the JSON of virtual point clouds (IO-46), of the credential endpoints
+# of S3 (IO-19) and of EPT datasets (IO-37 to IO-39). `raw_value` lets a hostile
 # file be checked without building a tree of its values (EN-42);
 # `float_roundtrip` parses a number to the f64 it was written from, which the
 # default parser misses by an ulp now and then: bounds decide chunks.
