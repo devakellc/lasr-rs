@@ -304,10 +304,9 @@ pub enum Error {
         message: String,
     },
     /// The reader of the header of a file for a catalog, or of what opens an
-    /// EPT dataset, panicked, a defect of lasr-rs. It ends the reading as an
-    /// error of that file does, and the run is not cancelled (EN-43): it is of
-    /// the file and not of the run ([`Error::concerns_run`]). No dataset leaves
-    /// a tile out for it.
+    /// EPT dataset, panicked, a defect of lasr-rs. It names the file and says
+    /// nothing of it: nothing is left out for it ([`Error::concerns_run`]). The
+    /// catalog ends with it, and the I/O of the run is not cancelled (EN-43).
     HeaderPanicked {
         /// The file whose header was read, boxed to keep the error small.
         location: Box<Location>,
@@ -454,7 +453,8 @@ impl Error {
     /// without anybody knowing whether it is there: the run has ended
     /// ([`ended_run`](Self::ended_run)); the network or S3 cannot be used as
     /// the run is set up; S3 refuses its credentials, its clock or its bucket
-    /// ([`Failure::Access`]). A reader that skips units that cannot be read
+    /// ([`Failure::Access`]); or a reader of headers panicked, a defect of
+    /// lasr-rs ([`Error::HeaderPanicked`]). A reader that skips units that cannot be read
     /// (IO-17), and an engine that keeps going after a failed chunk (EN-44),
     /// ask this first and stop with the error, whatever a run allows (D145).
     ///
@@ -463,6 +463,7 @@ impl Error {
         match self {
             Self::Cancelled { .. }
             | Self::SchedulerPanicked { .. }
+            | Self::HeaderPanicked { .. }
             | Self::S3Setup { .. }
             | Self::S3Unsupported { .. }
             | Self::NoNetwork { .. }
@@ -492,7 +493,6 @@ impl Error {
             | Self::SameFile { .. }
             | Self::UnknownInput { .. }
             | Self::UnknownRemoteInput { .. }
-            | Self::HeaderPanicked { .. }
             | Self::InvalidVpc { .. } => false,
         }
     }
@@ -757,9 +757,9 @@ pub(crate) fn panic_message(payload: &(dyn Any + Send)) -> String {
 }
 
 /// Reads the header of a file for a catalog, the `ept.json` of a dataset and
-/// its probe tile among them. A panic, a defect of lasr-rs, is an error of the
-/// file at `location`: it ends the reading of the others, and its caller goes
-/// on (EN-43).
+/// its probe tile among them. A panic, a defect of lasr-rs, is an error that
+/// names the file at `location`: it ends the reading of the others, and its
+/// caller goes on (EN-43).
 pub(crate) fn guarded<T>(
     location: &Location,
     read: impl FnOnce() -> Result<T, Error>,
@@ -845,6 +845,10 @@ mod tests {
                 location: text(),
                 reason: text(),
             },
+            Error::HeaderPanicked {
+                location: Box::new(Location::Local("x".into())),
+                message: text(),
+            },
             Error::RedirectedVpc {
                 vpc: text(),
                 error: Box::new(Error::NoNetwork { location: text() }),
@@ -852,12 +856,6 @@ mod tests {
         ] {
             assert!(error.concerns_run() && !error.ended_run(), "{error:?}");
         }
-        // A panic of the reader of one file is of that file (EN-43).
-        let panicked = Error::HeaderPanicked {
-            location: Box::new(Location::Local("x".into())),
-            message: text(),
-        };
-        assert!(!panicked.concerns_run() && !panicked.ended_run());
         let missing = Error::File {
             path: "x".into(),
             range: None,

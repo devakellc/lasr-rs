@@ -232,8 +232,8 @@ fn headers_of(file: &LasFile) -> Result<Vec<RecordHeader>, Error> {
 /// is waited for. The reads of those on their way end by themselves, or with
 /// the run when it is cancelled (EN-43), and what they bring is dropped. When
 /// the run is cancelled, [`Error::Cancelled`] at once, unless a file before
-/// the first that was cancelled had failed. A reader that panics is a file
-/// that fails, with [`Error::HeaderPanicked`].
+/// the first that was cancelled had failed. A reader that panics gives
+/// [`Error::HeaderPanicked`], in the turn of its file.
 pub(super) fn read_all(
     sources: &ByteSources,
     locations: &[&Location],
@@ -370,7 +370,7 @@ fn open(sources: &ByteSources, location: &Location) -> Result<Arc<dyn ByteSource
 }
 
 /// Reads the header of a file, keeps what the catalog needs, and lets go of
-/// the rest. A panic is an error as that of any file ([`guarded`]).
+/// the rest. A panic is an error that names the file ([`guarded`]).
 fn read(source: &Arc<dyn ByteSource>, records: bool) -> Result<SourceHeader, Error> {
     guarded(source.location(), || {
         let file = LasFile::open(Arc::new(AsMetadata(Arc::clone(source))))?;
