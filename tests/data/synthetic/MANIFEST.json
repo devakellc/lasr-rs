@@ -1734,6 +1734,300 @@
       "sha256": "920b73fbc35ca7f8ed5c3f4771a2d1315d9d55a742743abe4db6782235ba0fc0",
       "size": 4735
     },
+    "edges/l_shape/ne.las": {
+      "bounds": [
+        1021.0,
+        2020.0,
+        0.0,
+        1038.5,
+        2038.0,
+        96.0
+      ],
+      "crs": null,
+      "las_version": "1.2",
+      "made_by": "generator",
+      "offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 65,
+        "bounds": [
+          1021,
+          2020,
+          0,
+          1038.5,
+          2038,
+          96
+        ],
+        "crs": null
+      },
+      "point_count": 65,
+      "point_format": 1,
+      "purpose": "One of three tiles of 20 m that leave the fourth corner of their common box empty, with the south edge of nw, y = 2020, on a 5 m cell line, and points on it that no neighbour lies beyond; nw also has a point on the corner that the tiles share",
+      "requirements": [
+        "DM-21",
+        "DM-29",
+        "DM-30",
+        "DM-32",
+        "FX-15",
+        "VF-4",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "073cbf27010526c8636be868b5db12cfe78c94313fe58d958eeea3a764d003a2",
+      "size": 2047
+    },
+    "edges/l_shape/nw.las": {
+      "bounds": [
+        1000.5,
+        2020.0,
+        0.0,
+        1020.0,
+        2038.0,
+        96.0
+      ],
+      "crs": null,
+      "las_version": "1.2",
+      "made_by": "generator",
+      "offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 67,
+        "bounds": [
+          1000.5,
+          2020,
+          0,
+          1020,
+          2038,
+          96
+        ],
+        "crs": null
+      },
+      "point_count": 67,
+      "point_format": 1,
+      "purpose": "One of three tiles of 20 m that leave the fourth corner of their common box empty, with the south edge of nw, y = 2020, on a 5 m cell line, and points on it that no neighbour lies beyond; nw also has a point on the corner that the tiles share",
+      "requirements": [
+        "DM-21",
+        "DM-29",
+        "DM-30",
+        "DM-32",
+        "FX-15",
+        "VF-4",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "194da458d3f52cf79fe6c521b6a0958938340bad644387681188f0767f00aa7a",
+      "size": 2103
+    },
+    "edges/l_shape/se.las": {
+      "bounds": [
+        1020.5,
+        2000.5,
+        0.0,
+        1038.0,
+        2018.0,
+        63.0
+      ],
+      "crs": null,
+      "las_version": "1.2",
+      "made_by": "generator",
+      "offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 64,
+        "bounds": [
+          1020.5,
+          2000.5,
+          0,
+          1038,
+          2018,
+          63
+        ],
+        "crs": null
+      },
+      "point_count": 64,
+      "point_format": 1,
+      "purpose": "One of three tiles of 20 m that leave the fourth corner of their common box empty, with the south edge of nw, y = 2020, on a 5 m cell line, and points on it that no neighbour lies beyond; nw also has a point on the corner that the tiles share",
+      "requirements": [
+        "DM-21",
+        "DM-29",
+        "DM-30",
+        "DM-32",
+        "FX-15",
+        "VF-4",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "0498b65d77b209e87bac33ec9cfdc2d306c2e77181b057543c3d67ffaa8da033",
+      "size": 2019
+    },
+    "edges/l_shape_negative/ne.las": {
+      "bounds": [
+        -2038.0,
+        -1019.0,
+        0.0,
+        -2020.0,
+        -1001.5,
+        96.0
+      ],
+      "crs": null,
+      "las_version": "1.2",
+      "made_by": "generator",
+      "offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 65,
+        "bounds": [
+          -2038,
+          -1019,
+          0,
+          -2020,
+          -1001.5,
+          96
+        ],
+        "crs": null
+      },
+      "point_count": 65,
+      "point_format": 1,
+      "purpose": "One of three tiles of 20 m that leave the fourth corner of their common box empty, with the east edge of nw, x = -2020, on a 5 m cell line, and points on it that no neighbour lies beyond; nw also has a point on the corner that the tiles share",
+      "requirements": [
+        "DM-21",
+        "DM-29",
+        "DM-30",
+        "DM-32",
+        "FX-15",
+        "VF-4",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "b08dbf3d9a6cda26f0a142277b43e9b61296288e6036720b7842464bff27e91f",
+      "size": 2047
+    },
+    "edges/l_shape_negative/nw.las": {
+      "bounds": [
+        -2038.0,
+        -1039.5,
+        0.0,
+        -2020.0,
+        -1020.0,
+        96.0
+      ],
+      "crs": null,
+      "las_version": "1.2",
+      "made_by": "generator",
+      "offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 67,
+        "bounds": [
+          -2038,
+          -1039.5,
+          0,
+          -2020,
+          -1020,
+          96
+        ],
+        "crs": null
+      },
+      "point_count": 67,
+      "point_format": 1,
+      "purpose": "One of three tiles of 20 m that leave the fourth corner of their common box empty, with the east edge of nw, x = -2020, on a 5 m cell line, and points on it that no neighbour lies beyond; nw also has a point on the corner that the tiles share",
+      "requirements": [
+        "DM-21",
+        "DM-29",
+        "DM-30",
+        "DM-32",
+        "FX-15",
+        "VF-4",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "0ba1349ed3fd103af5f7d9eaef9645f72025f210e71eb455a2e96043b43b21e1",
+      "size": 2103
+    },
+    "edges/l_shape_negative/se.las": {
+      "bounds": [
+        -2018.0,
+        -1019.5,
+        0.0,
+        -2000.5,
+        -1002.0,
+        63.0
+      ],
+      "crs": null,
+      "las_version": "1.2",
+      "made_by": "generator",
+      "offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 64,
+        "bounds": [
+          -2018,
+          -1019.5,
+          0,
+          -2000.5,
+          -1002,
+          63
+        ],
+        "crs": null
+      },
+      "point_count": 64,
+      "point_format": 1,
+      "purpose": "One of three tiles of 20 m that leave the fourth corner of their common box empty, with the east edge of nw, x = -2020, on a 5 m cell line, and points on it that no neighbour lies beyond; nw also has a point on the corner that the tiles share",
+      "requirements": [
+        "DM-21",
+        "DM-29",
+        "DM-30",
+        "DM-32",
+        "FX-15",
+        "VF-4",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "e790a32eda658874c4320df029cdc9632f88b4f0ef8847c49431e6f6ecd158c1",
+      "size": 2019
+    },
     "edges/negative.las": {
       "bounds": [
         -49.0,
@@ -1790,6 +2084,386 @@
       ],
       "sha256": "fa6fe4f504ec07c6c36eb7b735389ddc7930a184ca37dd52062be290bfb188b8",
       "size": 4735
+    },
+    "edges/scales/coarse.las": {
+      "bounds": [
+        1011.1,
+        2001.1,
+        1.0,
+        1018.6,
+        2001.1,
+        1.0
+      ],
+      "crs": null,
+      "las_version": "1.2",
+      "made_by": "generator",
+      "offset": [
+        1000.1,
+        2000.1,
+        0.0
+      ],
+      "pdal": {
+        "count": 16,
+        "bounds": [
+          1011.1,
+          2001.1,
+          1,
+          1018.6,
+          2001.1,
+          1
+        ],
+        "crs": null
+      },
+      "point_count": 16,
+      "point_format": 1,
+      "purpose": "One of two files that overlap and have other scales and offsets, for the edges at X = 1010 and 1020 of chunks of 10 m: steps of 0.25, inside the chunk between the two edges. First in the catalog, it gives that chunk its scale",
+      "requirements": [
+        "DM-14",
+        "DM-21",
+        "DM-23",
+        "DM-29",
+        "VF-4",
+        "VF-7"
+      ],
+      "scale": [
+        0.25,
+        0.25,
+        0.01
+      ],
+      "sha256": "13a0e14b847d15ac7efa08de5d58f9471ad43945bf219b669d97215e5e44a452",
+      "size": 675
+    },
+    "edges/scales/coarse_y.las": {
+      "bounds": [
+        1001.1,
+        2011.1,
+        1.0,
+        1001.1,
+        2018.6,
+        1.0
+      ],
+      "crs": null,
+      "las_version": "1.2",
+      "made_by": "generator",
+      "offset": [
+        1000.1,
+        2000.1,
+        0.0
+      ],
+      "pdal": {
+        "count": 16,
+        "bounds": [
+          1001.1,
+          2011.1,
+          1,
+          1001.1,
+          2018.6,
+          1
+        ],
+        "crs": null
+      },
+      "point_count": 16,
+      "point_format": 1,
+      "purpose": "One of two files that overlap and have other scales and offsets, for the edges at Y = 2010 and 2020 of chunks of 10 m: steps of 0.25, inside the chunk between the two edges. First in the catalog, it gives that chunk its scale",
+      "requirements": [
+        "DM-14",
+        "DM-21",
+        "DM-23",
+        "DM-29",
+        "VF-4",
+        "VF-7"
+      ],
+      "scale": [
+        0.25,
+        0.25,
+        0.01
+      ],
+      "sha256": "8b20790176c215f5f0fd222ae107fc8ee979507a7e19fe11fd3bbfe92eb3c41e",
+      "size": 675
+    },
+    "edges/scales/fine.copc.laz": {
+      "bounds": [
+        1000.5,
+        2002.0,
+        1.0,
+        1029.5,
+        2008.5,
+        1.0
+      ],
+      "copc_hierarchy": {
+        "0-0-0-0": 39
+      },
+      "crs": null,
+      "las_version": "1.4",
+      "made_by": "pdal",
+      "offset": [
+        1000.0,
+        2000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 39,
+        "bounds": [
+          1000.5,
+          2002,
+          1,
+          1029.5,
+          2008.5,
+          1
+        ],
+        "crs": null
+      },
+      "point_count": 39,
+      "point_format": 6,
+      "purpose": "One of two files that overlap and have other scales and offsets, for the edges at X = 1010 and 1020 of chunks of 10 m: the points of fine.las as COPC, made by PDAL (writers.copc, fixed seed, one thread), so in point format 6",
+      "records": [
+        "copc 1",
+        "laszip encoded 22204",
+        "copc 1000"
+      ],
+      "requirements": [
+        "DM-14",
+        "DM-21",
+        "DM-23",
+        "DM-29",
+        "VF-4",
+        "VF-7",
+        "IO-34"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "588b08b131f9777595e955e723b7adf9858ffc12605699b04a485be7ea1cc18a",
+      "size": 1297,
+      "source_sha256": "af94b262c85f9ded5a2a15dab9170443c4ecd578be25992ea7099dfa567e3dd8"
+    },
+    "edges/scales/fine.las": {
+      "bounds": [
+        1000.5,
+        2002.0,
+        1.0,
+        1029.5,
+        2008.5,
+        1.0
+      ],
+      "crs": null,
+      "las_version": "1.2",
+      "made_by": "generator",
+      "offset": [
+        1000.0,
+        2000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 39,
+        "bounds": [
+          1000.5,
+          2002,
+          1,
+          1029.5,
+          2008.5,
+          1
+        ],
+        "crs": null
+      },
+      "point_count": 39,
+      "point_format": 1,
+      "purpose": "One of two files that overlap and have other scales and offsets, for the edges at X = 1010 and 1020 of chunks of 10 m: steps of 0.01. Read into the steps of coarse.las, two points below the first edge and one below the second round over it; two lie on the edges. UserData holds the role of each point, GpsTime its index",
+      "requirements": [
+        "DM-14",
+        "DM-21",
+        "DM-23",
+        "DM-29",
+        "VF-4",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "af94b262c85f9ded5a2a15dab9170443c4ecd578be25992ea7099dfa567e3dd8",
+      "size": 1319,
+      "user_data_legend": {
+        "0": "interior",
+        "1": "below the edge X = 1010, and at 1010.10 in the steps of the coarse file",
+        "2": "below the edge X = 1020, and at 1020.10 in the steps of the coarse file",
+        "3": "near an edge, and on its side in the steps of both files",
+        "4": "on the edge X = 1010 or 1020"
+      }
+    },
+    "edges/scales/fine_y.las": {
+      "bounds": [
+        1002.0,
+        2000.5,
+        1.0,
+        1008.5,
+        2029.5,
+        1.0
+      ],
+      "crs": null,
+      "las_version": "1.2",
+      "made_by": "generator",
+      "offset": [
+        1000.0,
+        2000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 39,
+        "bounds": [
+          1002,
+          2000.5,
+          1,
+          1008.5,
+          2029.5,
+          1
+        ],
+        "crs": null
+      },
+      "point_count": 39,
+      "point_format": 1,
+      "purpose": "One of two files that overlap and have other scales and offsets, for the edges at Y = 2010 and 2020 of chunks of 10 m: steps of 0.01. Read into the steps of coarse_y.las, two points below the first edge and one below the second round over it; two lie on the edges. UserData holds the role of each point, GpsTime its index",
+      "requirements": [
+        "DM-14",
+        "DM-21",
+        "DM-23",
+        "DM-29",
+        "VF-4",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "0f12b50b69b8f20ae573066cd906d01b54a6d562ec0f3643490af45353b011e0",
+      "size": 1319,
+      "user_data_legend": {
+        "0": "interior",
+        "1": "below the edge Y = 2010, and at 2010.10 in the steps of the coarse file",
+        "2": "below the edge Y = 2020, and at 2020.10 in the steps of the coarse file",
+        "3": "near an edge, and on its side in the steps of both files",
+        "4": "on the edge Y = 2010 or 2020"
+      }
+    },
+    "edges/strays/far.las": {
+      "bounds": [
+        1030.5,
+        2020.5,
+        0.0,
+        1038.0,
+        2028.0,
+        15.0
+      ],
+      "crs": null,
+      "las_version": "1.2",
+      "made_by": "generator",
+      "offset": [
+        1000.0,
+        2000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 16,
+        "bounds": [
+          1030.5,
+          2020.5,
+          0,
+          1038,
+          2028,
+          15
+        ],
+        "crs": null
+      },
+      "point_count": 16,
+      "point_format": 1,
+      "purpose": "One of two files far apart, for chunks of 10 m: 16 points in its box",
+      "requirements": [
+        "DM-18",
+        "DM-21",
+        "DM-23",
+        "DM-24",
+        "VF-4",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "64d5ff18db7015038964717cd709e49ec781e373e32b68d7f98415f4d6602983",
+      "size": 675,
+      "user_data_legend": {
+        "0": "inside the header box",
+        "1": "beyond an outer edge of the catalog: owned by the chunk of the file",
+        "2": "in a square that no header box touches: no owner",
+        "3": "in the square of far.las, whose chunk does not read this file: no owner"
+      }
+    },
+    "edges/strays/near.las": {
+      "bounds": [
+        995.0,
+        1997.0,
+        0.0,
+        1035.0,
+        2025.0,
+        19.0
+      ],
+      "crs": null,
+      "header_bounds": [
+        1000.5,
+        2000.5,
+        0.0,
+        1008.0,
+        2008.0,
+        15.0
+      ],
+      "las_version": "1.2",
+      "made_by": "generator",
+      "offset": [
+        1000.0,
+        2000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 20,
+        "bounds": [
+          995,
+          1997,
+          0,
+          1035,
+          2025,
+          19
+        ],
+        "crs": null
+      },
+      "point_count": 20,
+      "point_format": 1,
+      "purpose": "One of two files far apart, for chunks of 10 m: 16 points in its header box and four outside it, two beyond the outer edges of the catalog, one in a square that no box touches and one in the square of the other file. UserData holds the role",
+      "requirements": [
+        "DM-18",
+        "DM-21",
+        "DM-23",
+        "DM-24",
+        "VF-4",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "e76ef25b5969266c449bd054f9ed10019ad930a20983a52470089fd37b9551f6",
+      "size": 787,
+      "user_data_legend": {
+        "0": "inside the header box",
+        "1": "beyond an outer edge of the catalog: owned by the chunk of the file",
+        "2": "in a square that no header box touches: no owner",
+        "3": "in the square of far.las, whose chunk does not read this file: no owner"
+      }
     },
     "edges/tiles.vpc": {
       "format": "vpc",
@@ -1941,6 +2615,53 @@
         "4": "on an outer edge of the pair of tiles",
         "5": "on the shared edge and an outer edge (corner)"
       }
+    },
+    "edges/window.las": {
+      "bounds": [
+        1000.5,
+        2000.5,
+        0.0,
+        1029.5,
+        2007.5,
+        841.0
+      ],
+      "crs": null,
+      "las_version": "1.2",
+      "made_by": "generator",
+      "offset": [
+        1000.0,
+        2000.0,
+        0.0
+      ],
+      "pdal": {
+        "count": 240,
+        "bounds": [
+          1000.5,
+          2000.5,
+          0,
+          1029.5,
+          2007.5,
+          841
+        ],
+        "crs": null
+      },
+      "point_count": 240,
+      "point_format": 1,
+      "purpose": "A lattice of 1 m, X from 1000.5 to 1029.5, whose Z grows with the square of X, for a raster of 4 m with a window of 12 m in chunks of 10 m: the edge X = 1010 lies within a cell, the edge 1020 on a cell line",
+      "requirements": [
+        "FX-15",
+        "DM-30",
+        "DM-32",
+        "VF-4",
+        "VF-7"
+      ],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "sha256": "9876d30bc3512063d48ac9bc852ff0b8b3a9a7113d95ac1e0efaa53bfecfeab1",
+      "size": 6947
     },
     "extrabytes/all_types.las": {
       "bounds": [

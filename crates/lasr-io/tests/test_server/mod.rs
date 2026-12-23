@@ -78,6 +78,9 @@ pub enum Fault {
         /// The body.
         body: String,
     },
+    /// Answer with this status and this body, announced whole, of which this
+    /// many bytes are sent; then close the connection.
+    RefuseCut(u16, String, usize),
     /// Wait this long, then answer plainly.
     Delay(Duration),
     /// Wait until this many requests with a `Hold` of the same count wait,
@@ -128,6 +131,9 @@ pub enum Fault {
     /// many bytes: the body, cut or followed by zeros, of which no more than
     /// 100 MiB are sent.
     ContentLength(u64),
+    /// Answer a range plainly, but give the object this length in
+    /// `Content-Range`: a server that lies.
+    Total(u64),
     /// Send neither `Content-Length` nor chunks, so that the body ends when
     /// the connection closes: after this many bytes, or the whole body.
     Unframed(Option<usize>),
@@ -977,6 +983,12 @@ fn answer(
                 .and_then(|()| stream.flush())
                 .is_ok();
         }
+        Some(Fault::RefuseCut(status, body, sent)) => {
+            let _ = write_head(stream, *status, &[], Some(body.len() as u64))
+                .and_then(|()| stream.write_all(&body.as_bytes()[..*sent]))
+                .and_then(|()| stream.flush());
+            return false;
+        }
         Some(Fault::Delay(delay)) => thread::sleep(*delay),
         Some(Fault::Hold(count)) => {
             if !shared.hold(*count) {
@@ -1023,7 +1035,10 @@ fn answer(
             }
             extra.push((
                 "Content-Range".to_string(),
-                format!("bytes {first}-{last}/{length}"),
+                match &fault {
+                    Some(Fault::Total(total)) => format!("bytes {first}-{last}/{total}"),
+                    _ => format!("bytes {first}-{last}/{length}"),
+                },
             ));
             (206, &object[first as usize..=last as usize])
         }

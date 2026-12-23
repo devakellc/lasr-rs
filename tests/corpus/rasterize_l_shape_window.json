@@ -1,0 +1,54 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/synthetic/edges/l_shape/se.las",
+        "@TESTDATA@/synthetic/edges/l_shape/ne.las",
+        "@TESTDATA@/synthetic/edges/l_shape/nw.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "4f8526514466"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "1001298d92bb"
+    },
+    {
+      "algoname": "rasterize",
+      "filter": [
+        ""
+      ],
+      "method": [
+        "z_mean"
+      ],
+      "output": "@OUT@/l_shape_window.tif",
+      "res": 5.0,
+      "uid": "90f8022a8c09",
+      "window": 15.0
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

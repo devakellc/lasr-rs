@@ -2,15 +2,19 @@
 //! headers.
 //!
 //! [`read_all`] is where the headers of a catalog are read, and the only
-//! place: today one after the other on the calling thread. The second half of
-//! work package P1-9 reads them in parallel through the I/O scheduler
-//! (IO-45) by changing this function alone; its callers rely on the order of
-//! its answers and on nothing about when a file is opened.
+//! place: those of remote files in parallel, through the I/O scheduler of the
+//! run (IO-45). Its callers get the same answers in the same order, and the
+//! same error, whatever the number of threads and the order in which the
+//! network answers.
 
 use std::fs::Metadata;
 use std::io;
+use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::thread;
 
 use lasr_core::cloud::GpsTimeType;
 use lasr_core::crs::Crs;
@@ -21,7 +25,7 @@ use crate::copc::is_copc;
 use crate::error::Error;
 use crate::las::{LasFile, PointFormat};
 use crate::location::Location;
-use crate::source::{ByteSource, ByteSources, LocalFile};
+use crate::source::{ByteSource, ByteSources, LocalFile, forget_metadata};
 use crate::warning::Warning;
 
 /// What a source is (IO-47).
@@ -174,26 +178,199 @@ impl SourceHeader {
 }
 
 /// The headers of files, in the order of their locations, with the headers of
-/// their `records` when they are asked for.
+/// their `records` when they are asked for. `accept` is asked about each, with
+/// its index, on the calling thread.
+///
+/// Local files are read one after the other on the calling thread (IO-5).
+/// When there are remote ones, up to as many threads as the scheduler lets
+/// requests be in flight take them in their order, each opening one after the
+/// other: so a header that needs a second request (IO-33) keeps no other
+/// waiting, the scheduler alone decides how many requests go at once (IO-6),
+/// and the bytes of at most that many headers are held, whatever the number
+/// of files. These threads wait for the network, and so does the calling one:
+/// it is no thread of the computation pool (EN-19).
 ///
 /// # Errors
 ///
-/// That of the first location, in this order, whose file cannot be read; it
-/// names the file (IO-44).
+/// That of the first location, in this order, whose file cannot be read or is
+/// not accepted; it names the file (IO-44). It is given as soon as every file
+/// before it was read: none after it is started once it is known, and none
+/// is waited for. The reads of those on their way end by themselves, or with
+/// the run when it is cancelled (EN-43), and what they bring is dropped. When
+/// the run is cancelled, [`Error::Cancelled`] at once, unless a file before
+/// the first that was cancelled had failed.
 pub(super) fn read_all(
     sources: &ByteSources,
     locations: &[&Location],
     records: bool,
+    accept: &dyn Fn(usize, &SourceHeader) -> Result<(), Error>,
 ) -> Result<Vec<SourceHeader>, Error> {
-    locations
-        .iter()
-        .map(|location| {
-            if let Location::Local(path) = location {
-                regular(path)?;
+    let accepted = |index: usize, header: Result<SourceHeader, Error>| {
+        let header = header?;
+        accept(index, &header)?;
+        Ok(header)
+    };
+    let one = |index: usize| {
+        let header = open(sources, locations[index]).and_then(|source| read(&source, records));
+        accepted(index, header)
+    };
+    let remote = locations.iter().filter(|l| l.is_remote()).count();
+    let threads = remote.min(sources.requests_at_once());
+    if threads <= 1 {
+        return (0..locations.len()).map(one).collect();
+    }
+
+    // Opening a remote file asks for nothing yet; local ones are opened in
+    // their turn, or thousands would be open at once.
+    let mut results: Vec<Option<Result<SourceHeader, Error>>> = Vec::new();
+    results.resize_with(locations.len(), || None);
+    let turns = Arc::new(Turns::new());
+    let mut jobs = Vec::with_capacity(remote);
+    for (index, location) in locations.iter().enumerate() {
+        if !location.is_remote() {
+            continue;
+        }
+        match open(sources, location) {
+            Ok(source) => jobs.push((index, source)),
+            Err(error) => {
+                turns.fail(index);
+                results[index] = Some(Err(error));
+                break;
             }
-            SourceHeader::of(&LasFile::open(sources.open(location)?)?, records)
-        })
-        .collect()
+        }
+    }
+    let jobs: Arc<[(usize, Arc<dyn ByteSource>)]> = jobs.into();
+    let (sender, receiver) = mpsc::channel();
+    let mut readers = 0;
+    // The threads are not joined: what they borrow would keep this from
+    // returning while a file that no longer matters answers late.
+    for _ in 0..threads {
+        let (jobs, turns, sender) = (Arc::clone(&jobs), Arc::clone(&turns), sender.clone());
+        let work = move || {
+            while let Some((index, source)) = turns.take(&jobs) {
+                let header = read(source, records);
+                if header.is_err() {
+                    turns.fail(index);
+                }
+                // Nobody listens once an error was given.
+                if sender.send((index, header)).is_err() {
+                    return;
+                }
+            }
+        };
+        let spawned = thread::Builder::new()
+            .name("lasr-headers".into())
+            .spawn(work);
+        readers += usize::from(spawned.is_ok());
+    }
+    drop(sender);
+    if readers == 0 {
+        // The system refuses threads: one after the other.
+        return (0..locations.len()).map(one).collect();
+    }
+    let mut headers = Vec::with_capacity(locations.len());
+    for index in 0..locations.len() {
+        while results[index].is_none() {
+            if !locations[index].is_remote() {
+                results[index] = Some(one(index));
+                break;
+            }
+            // Every file up to the first known to have failed was taken by a
+            // thread, which sends what it read unless it panicked (EN-43).
+            let (read, header) = receiver.recv().expect("a thread reading headers panicked");
+            let header = accepted(read, header);
+            if header.is_err() {
+                turns.fail(read);
+            }
+            results[read] = Some(header);
+        }
+        match results[index].take() {
+            Some(Ok(header)) => headers.push(header),
+            Some(Err(error)) => {
+                turns.fail(index);
+                return Err(error);
+            }
+            None => {}
+        }
+    }
+    Ok(headers)
+}
+
+/// Whose turn it is to be read: the files are taken in their order, and none
+/// after one known to have failed.
+struct Turns {
+    next: AtomicUsize,
+    /// The index of the first file known to have failed.
+    failed: AtomicUsize,
+}
+
+impl Turns {
+    fn new() -> Self {
+        Self {
+            next: AtomicUsize::new(0),
+            failed: AtomicUsize::new(usize::MAX),
+        }
+    }
+
+    /// The next file of `jobs`, by its index, or `None` when there is none
+    /// left to read. A file taken before one that failed is always given:
+    /// its own error, if it has one, is the one to tell.
+    fn take<'a, T>(&self, jobs: &'a [(usize, T)]) -> Option<(usize, &'a T)> {
+        let (index, job) = jobs.get(self.next.fetch_add(1, Ordering::Relaxed))?;
+        (*index <= self.failed.load(Ordering::Relaxed)).then_some((*index, job))
+    }
+
+    /// The file at `index` failed.
+    fn fail(&self, index: usize) {
+        self.failed.fetch_min(index, Ordering::Relaxed);
+    }
+}
+
+/// Opens a location as a source of bytes.
+fn open(sources: &ByteSources, location: &Location) -> Result<Arc<dyn ByteSource>, Error> {
+    if let Location::Local(path) = location {
+        regular(path)?;
+    }
+    sources.open(location)
+}
+
+/// Reads the header of a file, keeps what the catalog needs, and lets go of
+/// the rest.
+fn read(source: &Arc<dyn ByteSource>, records: bool) -> Result<SourceHeader, Error> {
+    let file = LasFile::open(Arc::new(AsMetadata(Arc::clone(source))))?;
+    SourceHeader::of(&file, records)
+}
+
+/// A source whose every read is one of metadata (IO-13): the catalog reads no
+/// point, and [`LasFile`] reads through the calls that count as point data.
+///
+/// The scheduler keeps nothing of what it reads (IO-11, D74). Kept for the
+/// run, the first 64 KiB of each of 10,000 files would hold 655 MB; and kept
+/// until a file is read, the windows of its extended records, up to
+/// [`MAX_EVLRS`](crate::las::MAX_EVLRS) of 64 KiB.
+#[derive(Debug)]
+struct AsMetadata(Arc<dyn ByteSource>);
+
+impl ByteSource for AsMetadata {
+    fn location(&self) -> &Location {
+        self.0.location()
+    }
+
+    fn length(&self) -> Option<u64> {
+        self.0.length()
+    }
+
+    fn read(&self, range: Range<u64>) -> Result<Vec<u8>, Error> {
+        let bytes = self.0.read_metadata(range);
+        forget_metadata(&self.0);
+        bytes
+    }
+
+    fn read_all(&self, most: u64) -> Result<Vec<u8>, Error> {
+        let bytes = self.0.read_all_metadata(most);
+        forget_metadata(&self.0);
+        bytes
+    }
 }
 
 /// Refuses what is not a regular file: opening a named pipe that the files of
@@ -266,14 +443,34 @@ fn has_lax(path: &Path) -> bool {
             .is_ok_and(|start| start == b"LASX")
 }
 
-#[cfg(all(test, unix, not(miri)))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::MetadataExt;
+
+    /// A file before one that failed is given, though it is taken after the
+    /// failure is known: its error is the one to tell. Those after it are not.
+    #[test]
+    fn a_file_before_one_that_failed_is_still_read() {
+        let jobs: Vec<(usize, ())> = [3, 5, 6, 8, 9].map(|index| (index, ())).into();
+        let turns = Turns::new();
+        let take = || turns.take(&jobs).map(|(index, ())| index);
+        assert_eq!(take(), Some(3));
+        turns.fail(6);
+        assert_eq!(take(), Some(5));
+        // A later failure does not move the first one, an earlier one does.
+        turns.fail(9);
+        assert_eq!(take(), Some(6));
+        assert_eq!(take(), None);
+        turns.fail(4);
+        assert_eq!(turns.failed.load(Ordering::Relaxed), 4);
+        assert_eq!([take(), take(), take()], [None; 3]);
+    }
 
     /// Two devices may each have a file of one number: both count.
+    #[cfg(all(unix, not(miri)))]
     #[test]
     fn a_file_is_its_device_and_its_number() {
+        use std::os::unix::fs::MetadataExt;
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
         let metadata = std::fs::metadata(&path).unwrap();
         assert_ne!(metadata.dev(), 0);

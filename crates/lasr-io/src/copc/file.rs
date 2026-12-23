@@ -244,7 +244,8 @@ impl CopcFile {
     ///
     /// # Errors
     ///
-    /// The root page cannot be read; the run has ended ([`Error::ended_run`]),
+    /// The root page cannot be read; the error of another is of the run
+    /// ([`Error::concerns_run`]: it has ended, or S3 refuses its credentials),
     /// after which nothing is kept; and those of
     /// [`nodes`](Self::nodes) but for the other pages.
     pub fn nodes_but_missing(
@@ -425,7 +426,9 @@ impl CopcFile {
                     Ok(bytes) => {
                         read.insert(key, bytes);
                     }
-                    Err(error) if allow_missing && key != VoxelKey::ROOT && !error.ended_run() => {
+                    Err(error)
+                        if allow_missing && key != VoxelKey::ROOT && !error.concerns_run() =>
+                    {
                         let bytes = range;
                         missing.insert(key, Arc::new(MissingPage { key, bytes, error }));
                     }
@@ -441,7 +444,8 @@ impl CopcFile {
 
     /// How far beyond the cubes of their nodes the points read with `selected`
     /// may lie, along X and Y, but for the rounding of `f64`: a stored step,
-    /// and what the conversion moves them by.
+    /// and what the conversion moves them by, a margin where points are tested
+    /// on the coordinates of the file (DM-23, D136).
     fn slack(&self, selected: &Selected) -> [f64; 2] {
         let own = self.las.schema().coordinates();
         let read = selected.schema().coordinates();

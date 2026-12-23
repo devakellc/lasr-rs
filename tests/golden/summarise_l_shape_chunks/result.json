@@ -1,0 +1,241 @@
+[
+  {
+    "summary": {
+      "area": 1425.0,
+      "crs": {
+        "epsg": 0,
+        "wkt": ""
+      },
+      "density": 0.14175438596491227,
+      "i_histogram": [
+        {
+          "bin": 0,
+          "count": 202
+        }
+      ],
+      "metrics": {
+        "count": [
+          67.0,
+          67.0,
+          2.0,
+          66.0
+        ]
+      },
+      "npoints": 202,
+      "npoints_per_class": [
+        [
+          2,
+          202
+        ]
+      ],
+      "npoints_per_return": [
+        [
+          1,
+          202
+        ]
+      ],
+      "nsingle": 202,
+      "nsynthetic": 0,
+      "nwithheld": 0,
+      "pulse_density": 0.14175438596491227,
+      "z_histogram": [
+        {
+          "bin": 0,
+          "count": 10
+        },
+        {
+          "bin": 1,
+          "count": 4
+        },
+        {
+          "bin": 2,
+          "count": 4
+        },
+        {
+          "bin": 3,
+          "count": 4
+        },
+        {
+          "bin": 4,
+          "count": 4
+        },
+        {
+          "bin": 5,
+          "count": 4
+        },
+        {
+          "bin": 6,
+          "count": 4
+        },
+        {
+          "bin": 7,
+          "count": 4
+        },
+        {
+          "bin": 8,
+          "count": 4
+        },
+        {
+          "bin": 9,
+          "count": 4
+        },
+        {
+          "bin": 10,
+          "count": 4
+        },
+        {
+          "bin": 11,
+          "count": 4
+        },
+        {
+          "bin": 12,
+          "count": 4
+        },
+        {
+          "bin": 13,
+          "count": 4
+        },
+        {
+          "bin": 14,
+          "count": 4
+        },
+        {
+          "bin": 15,
+          "count": 5
+        },
+        {
+          "bin": 16,
+          "count": 4
+        },
+        {
+          "bin": 17,
+          "count": 4
+        },
+        {
+          "bin": 18,
+          "count": 4
+        },
+        {
+          "bin": 19,
+          "count": 4
+        },
+        {
+          "bin": 20,
+          "count": 4
+        },
+        {
+          "bin": 21,
+          "count": 4
+        },
+        {
+          "bin": 22,
+          "count": 4
+        },
+        {
+          "bin": 23,
+          "count": 4
+        },
+        {
+          "bin": 24,
+          "count": 4
+        },
+        {
+          "bin": 25,
+          "count": 4
+        },
+        {
+          "bin": 26,
+          "count": 4
+        },
+        {
+          "bin": 27,
+          "count": 4
+        },
+        {
+          "bin": 28,
+          "count": 4
+        },
+        {
+          "bin": 29,
+          "count": 4
+        },
+        {
+          "bin": 30,
+          "count": 4
+        },
+        {
+          "bin": 31,
+          "count": 4
+        },
+        {
+          "bin": 32,
+          "count": 4
+        },
+        {
+          "bin": 33,
+          "count": 4
+        },
+        {
+          "bin": 34,
+          "count": 4
+        },
+        {
+          "bin": 35,
+          "count": 4
+        },
+        {
+          "bin": 36,
+          "count": 4
+        },
+        {
+          "bin": 37,
+          "count": 4
+        },
+        {
+          "bin": 38,
+          "count": 4
+        },
+        {
+          "bin": 39,
+          "count": 4
+        },
+        {
+          "bin": 40,
+          "count": 4
+        },
+        {
+          "bin": 41,
+          "count": 4
+        },
+        {
+          "bin": 42,
+          "count": 4
+        },
+        {
+          "bin": 43,
+          "count": 4
+        },
+        {
+          "bin": 44,
+          "count": 4
+        },
+        {
+          "bin": 45,
+          "count": 4
+        },
+        {
+          "bin": 46,
+          "count": 4
+        },
+        {
+          "bin": 47,
+          "count": 4
+        },
+        {
+          "bin": 48,
+          "count": 3
+        }
+      ]
+    }
+  }
+]

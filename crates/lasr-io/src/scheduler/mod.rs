@@ -124,6 +124,7 @@ pub(crate) struct Object {
     /// `host:port`, as the counters name hosts.
     host: Arc<str>,
     length: OnceLock<u64>,
+    redirected: AtomicBool,
 }
 
 impl Object {
@@ -133,7 +134,13 @@ impl Object {
             url,
             s3: None,
             length: OnceLock::new(),
+            redirected: AtomicBool::new(false),
         }
+    }
+
+    /// Whether an answer came after a redirect.
+    pub(crate) fn was_redirected(&self) -> bool {
+        self.redirected.load(Ordering::Relaxed)
     }
 
     fn of_s3(s3: S3Object) -> Self {
@@ -147,6 +154,9 @@ impl Object {
     /// Learns the length an answer gives, or fails when the answer contradicts
     /// the one learned before ([`learn`], IO-1).
     fn learn(&self, answer: &Answer, range: &Option<Range<u64>>) -> Result<(), Error> {
+        if answer.redirected {
+            self.redirected.store(true, Ordering::Relaxed);
+        }
         learn(&self.url, &self.length, answer, range.clone())
     }
 
@@ -741,6 +751,13 @@ impl Scheduler {
     pub(crate) fn refetched(&self, object: &Object) {
         self.shared
             .locked(|state| state.core.refetched(&object.host, ReadKind::Points));
+    }
+
+    /// Drops the metadata received of `object`, by its URL (IO-11). What is
+    /// on its way still reaches the reads that wait for it.
+    pub(crate) fn forget(&self, object: &Object) {
+        self.shared
+            .locked(|state| state.cache.ready.remove(&object.url));
     }
 
     /// A reader took `bytes` of point data of `batch`: they are no longer

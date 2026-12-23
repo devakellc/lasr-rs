@@ -4,6 +4,9 @@
 //! - `bcts`: the plan's P1-9 row, the `bcts` tiles as files, as a directory
 //!   and as `bcts.vpc`, against the golden files that record lasR;
 //! - `inputs`: what the inputs may be, their order, and what fails;
+//! - `remote`: files and VPC files behind URLs, from the local test server:
+//!   what they cost in requests, and that the catalog and its errors are the
+//!   same whatever the order of the answers;
 //! - `vpc`: what a VPC supplies, and what is filled from its files;
 //! - `hostile`: VPC files that lie, are cut, mutated or made to cost memory.
 
@@ -21,9 +24,15 @@ mod budget;
 #[path = "../../../../fuzz/src/vpc.rs"]
 mod fuzz_vpc;
 
+#[cfg(feature = "remote")]
+#[path = "../test_server/mod.rs"]
+mod test_server;
+
 mod bcts;
 mod hostile;
 mod inputs;
+#[cfg(feature = "remote")]
+mod remote;
 mod vpc;
 
 use std::path::{Path, PathBuf};

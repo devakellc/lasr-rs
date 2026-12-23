@@ -2814,3 +2814,56 @@ followed, from no region and from a wrong one, at S3's own hosts. What it does
 not: temporary credentials, whose session token is signed too (the job `s3`
 reads with one from the other server; no read from S3 itself has), credentials
 that expire during a run, and requester-pays buckets.
+
+## P1-9: headers of remote catalogs under the rule of IO-6
+
+What a catalog of remote files takes (IO-45), a case for the choice of the
+rule of the limit of requests in flight (OQ-38, P1-5c). Measured on
+2026-12-22, 15:34 to 16:03 UTC, the two runs of 64 KiB answers after 0.28 s a
+few minutes before, on the machine of P0-4, shared with other jobs (load
+average 12 to 5). That matters little: the time is that of waiting for
+answers.
+
+The files come from the local test server, over HTTP, which waits before it
+sends the headers of each answer. Each file is asked for once, its first
+64 KiB: files of 1, 100 and 4,000 points of 20 bytes, so that the answers
+bring 247 bytes, 2,227 bytes and 64 KiB. The scheduler and its settings are
+the product's, with rule E (D40), or with a limit fixed at 64 for reference
+(`initial_limit` 64, `interval` 0). The requests in flight and the limit were
+read every 20 ms. One run each, release build.
+
+| Files | Bytes received of each | Wait before the answer | Limit | Time | In flight, mean | Limit over the run |
+|---|---|---|---|---|---|---|
+| 3,000 | 247 | 0.28 s | 64, fixed | 13.3 s | 63.8 | 64 |
+| 3,000 | 247 | 0.28 s | the rule | 832.8 s | 1.0 | 8, then 1 to the end |
+| 3,000 | 2,227 | 0.28 s | 64, fixed | 13.2 s | 63.8 | 64 |
+| 3,000 | 2,227 | 0.28 s | the rule | 16.6 s | 50.6 | 8, 12, 18, 27, 41, 62, 64 |
+| 3,000 | 65,536 | 0.28 s | 64, fixed | 13.2 s | 63.7 | 64 |
+| 3,000 | 65,536 | 0.28 s | the rule | 16.6 s | 50.6 | 8, 12, 18, 27, 41, 62, 64 |
+| 300 | 247 | 1.5 s | 64, fixed | 7.5 s | 60.0 | 64 |
+| 300 | 247 | 1.5 s | the rule | 439.7 s | 1.0 | 8, then 1 to the end |
+| 300 | 65,536 | 1.5 s | 64, fixed | 7.5 s | 59.9 | 64 |
+| 300 | 65,536 | 1.5 s | the rule | 373.5 s | 1.2 | 8, then 1 and 2 by turns |
+
+What it says:
+
+- Ordinary tiles, longer than 64 KiB, are catalogued under the rule in 1.26
+  times the time of a fixed 64 when the server answers within a third of an
+  interval: the growth from 8 is what it costs. So are small files of a few
+  kilobytes.
+- A server that takes longer than an interval of 1 s to answer brings the
+  limit to 1 whatever the size of the answers: 50 to 59 times the time of a
+  fixed 64, also for ordinary tiles. This is the case that a new rule must improve
+  first, since a catalog of real files meets it.
+- Files of one point are a limit case: no real tile is so small, but a header
+  asked for alone, as other readers may ask, is.
+- Not measured: a real host, HTTPS, a link whose rate limits the answers, more
+  than one run.
+
+```sh
+cargo test --release -p lasr-io --test catalog_remote -- --ignored \
+    --nocapture headers_under_the_rule_of_the_limit
+```
+
+`LASR_CASES=2,4` runs the cases of 64 KiB alone, counted from 0 (7 minutes);
+all take 29 minutes with rule E.

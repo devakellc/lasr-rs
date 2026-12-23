@@ -61,7 +61,10 @@ fn each_fixture_gives_what_its_manifest_says() {
         let b = source.bounds();
         let [zmin, zmax] = source.z().unwrap();
         let bounds = [b.xmin(), b.ymin(), zmin, b.xmax(), b.ymax(), zmax];
-        assert_eq!(serde_json::json!(bounds), entry["bounds"], "{name}");
+        // The box of the header, which the manifest names apart when points lie
+        // outside it (`edges/strays/near.las`).
+        let declared = entry.get("header_bounds").unwrap_or(&entry["bounds"]);
+        assert_eq!(&serde_json::json!(bounds), declared, "{name}");
         assert_eq!(catalog.bounds(), b);
         let scaling = source.scaling().unwrap();
         assert_eq!(
@@ -573,24 +576,54 @@ fn a_source_is_filled_only_by_its_own_file() {
     assert_eq!(w.schema().unwrap().as_ref(), west.schema());
 }
 
-/// Until the second half of P1-9.
+/// What is still refused: an `ept.json`, until the third part of P1-9, local
+/// or remote; an S3 location, by the byte sources and not by the catalog; and
+/// a remote input that is told to be no file by its path, whatever the scheme.
 #[test]
-fn remote_inputs_and_ept_are_told_apart_and_refused() {
-    for text in [
-        "https://h.example/a.laz?sig=secret",
-        "https://h.example/ept/ept.json?sig=secret",
-        "https://h.example/a.vpc",
-        "s3://bucket/a.copc.laz",
-    ] {
+fn what_is_refused_is_named() {
+    let refused = |text: &str| {
         let error = Catalog::build(&[Location::parse(text).unwrap()], &sources()).unwrap_err();
-        assert!(matches!(error, Error::InputNotBuilt { .. }), "{error}");
         assert!(!error.to_string().contains("secret"), "{error}");
+        error
+    };
+    for text in [
+        "https://h.example/ept/ept.json?sig=secret",
+        "s3://bucket/ept/ept.json",
+    ] {
+        let error = refused(text);
+        assert!(matches!(error, Error::InputNotBuilt { .. }), "{error}");
     }
     let error = build(&[fixture("synthetic/pdrf6/ept/ept.json")]).unwrap_err();
     assert!(matches!(error, Error::InputNotBuilt { .. }), "{error}");
-    let page = Location::parse("https://h.example/index.html?f=a.laz").unwrap();
-    let error = Catalog::build(&[page], &sources()).unwrap_err();
-    assert!(matches!(error, Error::UnknownInput { .. }), "{error}");
+    if !lasr_io::REMOTE {
+        for text in ["s3://bucket/a.copc.laz", "s3://bucket/a.vpc"] {
+            match refused(text) {
+                Error::NoNetwork { location } => assert_eq!(location, text),
+                error => panic!("{error}"),
+            }
+        }
+    }
+    // Directories, one with a dot in its name, and files whose path does not
+    // say what they are.
+    for text in [
+        "https://h.example/tiles/?sig=secret",
+        "https://h.example/v1.0",
+        "https://h.example",
+        "s3://bucket/tiles/",
+        "https://h.example/get?file=secret.las",
+        "https://h.example/a%2Elas",
+        "https://h.example/index.html",
+    ] {
+        let error = refused(text);
+        assert!(matches!(error, Error::UnknownRemoteInput { .. }), "{error}");
+        for part in ["its path does not end in .las", "it cannot be listed"] {
+            assert!(error.to_string().contains(part), "{error}");
+        }
+    }
+    if !lasr_io::REMOTE {
+        let error = refused("https://h.example/a.laz");
+        assert!(matches!(error, Error::NoNetwork { .. }), "{error}");
+    }
 }
 
 /// The encoding of the GPS times of each file, none for one whose point

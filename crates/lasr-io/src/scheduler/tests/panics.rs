@@ -7,6 +7,8 @@
 
 use super::super::limit::{Attempt, Limit, Rule};
 use super::*;
+use crate::catalog::Catalog;
+use crate::source::ByteSources;
 
 const MESSAGE: &str = "a panic of the rule";
 
@@ -364,6 +366,25 @@ fn when_reads_are_handed_over() {
             .push(background(move || batch.map(|(_, read)| read).collect()));
         case.assert_ended(MESSAGE);
     }
+}
+
+/// Headers on their way for a catalog (IO-45): it ends with the error of the
+/// run, not as one whose file cannot be read.
+#[test]
+fn when_a_catalog_reads_headers() {
+    let case = Case::with_reads();
+    case.rig.server.faults("/a.las", [Fault::Stall]);
+    case.rig.server.faults("/b.las", [Fault::Stall]);
+    let inputs =
+        ["/a.las", "/b.las"].map(|path| Location::parse(&case.rig.server.url(path)).unwrap());
+    let sources = ByteSources::with_scheduler(Arc::clone(&case.rig.scheduler));
+    let catalog = background(move || Catalog::build(&inputs, &sources));
+    // The limit leaves room for one of the two.
+    case.asleep(3, 3);
+    case.arm(CALLER);
+    drop(case.batch("/submitted", ReadKind::Points));
+    assert_internal(&within(&catalog).unwrap_err(), MESSAGE);
+    case.assert_ended(MESSAGE);
 }
 
 /// The thread that takes point data, `Scheduler::release`: the read it took

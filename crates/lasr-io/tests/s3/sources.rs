@@ -15,7 +15,7 @@ use lasr_io::{
 };
 
 use super::test_server::{Fault, Seen, TestServer};
-use super::{Fakes, MOST, json, lock, ok, refused, status};
+use super::{Fakes, MOST, instance, json, lock, ok, refused, status};
 
 pub(super) const KEYS: [(&str, &str); 2] =
     [("AWS_ACCESS_KEY_ID", "ENV"), ("AWS_SECRET_ACCESS_KEY", "s")];
@@ -50,7 +50,7 @@ fn signed_by(seen: &Seen) -> Option<&str> {
     rest.split('/').next()
 }
 
-fn code(status: u16, code: &str) -> Fault {
+pub(super) fn code(status: u16, code: &str) -> Fault {
     Fault::Refuse {
         status,
         headers: Vec::new(),
@@ -543,8 +543,8 @@ fn a_setup_that_cannot_be_used_is_an_error() {
     assert_eq!(server.seen().len(), 1);
 }
 
-/// Failures keep the kinds that IO-9 and IO-17 go by, and a missing key is a
-/// missing unit, a refused one is not.
+/// Failures keep the kinds that IO-9 and IO-17 go by, and only a missing key
+/// is said not to be found.
 #[test]
 fn failures_of_s3_keep_their_kinds() {
     let server = TestServer::start();
@@ -552,7 +552,7 @@ fn failures_of_s3_keep_their_kinds() {
     for (fault, failure, requests) in [
         (code(404, "NoSuchKey"), Failure::NotFound, 1),
         (code(403, "AccessDenied"), Failure::Final, 1),
-        (code(404, "NoSuchBucket"), Failure::Final, 1),
+        (code(404, "NoSuchBucket"), Failure::Access, 1),
         (code(503, "SlowDown"), Failure::Throttled, 6),
         (code(400, "RequestTimeout"), Failure::TransientStatus, 6),
     ] {
@@ -564,6 +564,52 @@ fn failures_of_s3_keep_their_kinds() {
         assert_eq!(server.seen().len() - before, requests, "{error}");
         let attempts = format!("({requests} attempt");
         assert!(error.to_string().contains(&attempts), "{error}");
+    }
+}
+
+/// A refusal of the credentials says in which of the shared files they are,
+/// and neither the path, nor the profile, nor the keys.
+#[test]
+fn a_refusal_names_the_file_of_the_keys() {
+    let server = TestServer::start();
+    for (file, section) in [("credentials", ""), ("config", "profile ")] {
+        let fakes = Fakes::new();
+        fakes.file(
+            &format!("/home/user/.aws/{file}"),
+            &format!("[{section}qzxj]\naws_access_key_id=QZXJ\naws_secret_access_key=QZXJ\n"),
+        );
+        let signed = sources(&fakes, &server, &[HOME, ("AWS_PROFILE", "qzxj")]);
+        server.faults("/bucket/key", [code(403, "InvalidAccessKeyId")]);
+        let error = open(&signed, "s3://bucket/key").read_all(MOST).unwrap_err();
+        let said = error.to_string();
+        let named = format!("(from the AWS profile in ~/.aws/{file})");
+        assert!(said.contains(&named), "{said}");
+        let shown = format!("{said} {error:?}").to_lowercase();
+        assert!(
+            !shown.contains("qzxj") && !shown.contains("/home"),
+            "{said}"
+        );
+    }
+}
+
+/// A refusal of the credentials says which endpoint gave them.
+#[test]
+fn a_refusal_names_the_endpoint_of_the_keys() {
+    let server = TestServer::start();
+    let metadata = ("AWS_EC2_METADATA_DISABLED", "false");
+    for (env, named) in [
+        (CONTAINER, "(from the container credential endpoint)"),
+        (metadata, "(from the EC2 metadata service)"),
+    ] {
+        let fakes = Fakes::new();
+        fakes.answer(move |asked| match env == metadata {
+            true => instance(asked, &json("ID", Some(3600))),
+            false => ok(json("ID", Some(3600))),
+        });
+        let signed = sources(&fakes, &server, &[env]);
+        server.faults("/bucket/key", [code(403, "InvalidAccessKeyId")]);
+        let error = open(&signed, "s3://bucket/key").read_all(MOST).unwrap_err();
+        assert!(error.to_string().contains(named), "{error}");
     }
 }
 

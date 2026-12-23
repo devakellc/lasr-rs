@@ -179,6 +179,32 @@ pub enum Error {
         /// The number of point records of the file.
         count: u64,
     },
+    /// An `ept.json` or a hierarchy file of an EPT dataset that cannot be
+    /// read (IO-37 to IO-39).
+    InvalidEpt {
+        /// The file, as its location prints it (IO-4).
+        location: String,
+        /// What is wrong.
+        reason: String,
+    },
+    /// A tile of an EPT dataset whose points do not lie where the hierarchy
+    /// says, read for a query that left out other tiles on its word: points
+    /// of its region may be missing (IO-40). Not a unit that may be left out
+    /// (IO-17).
+    EptPlaces {
+        /// The tile, as its location prints it (IO-4).
+        location: String,
+        /// What was found.
+        reason: String,
+    },
+    /// An EPT dataset in a form that lasr-rs does not read (IO-37): tiles
+    /// that are not `laszip`, a hierarchy that is not `json`.
+    UnsupportedEpt {
+        /// The `ept.json`, as its location prints it (IO-4).
+        location: String,
+        /// What is not supported.
+        reason: String,
+    },
     /// A LAS or LAZ file that cannot be written as it is asked for (IO-25,
     /// IO-26, DM-38).
     LasNotWritten {
@@ -239,8 +265,24 @@ pub enum Error {
         /// The input, as its location prints it (IO-4).
         location: String,
     },
-    /// An input that the catalog does not take yet: a remote one or an
-    /// `ept.json`, which come with the second half of work package P1-9.
+    /// A remote input whose name, the end of its path as it is written, is
+    /// not that of a file of a known type: a directory's, for one, which
+    /// cannot be listed (IO-43).
+    UnknownRemoteInput {
+        /// The input, as its location prints it (IO-4).
+        location: String,
+    },
+    /// A file that a remote VPC lists is not there, and the VPC was
+    /// redirected: its hrefs resolve against the URL given, not the one that
+    /// answered (IO-41, D105).
+    RedirectedVpc {
+        /// The VPC, as its location prints it (IO-4).
+        vpc: String,
+        /// The error of the file.
+        error: Box<Error>,
+    },
+    /// An input that the catalog does not take yet: an `ept.json`, which
+    /// comes with the third part of work package P1-9.
     InputNotBuilt {
         /// The input, as its location prints it (IO-4).
         location: String,
@@ -302,6 +344,10 @@ pub enum Failure {
     /// The object is longer than the most bytes that its reader takes of a
     /// whole object (IO-15).
     TooLong,
+    /// S3 refused the access of the run and not the object asked for: the
+    /// credentials, their account, the clock of this machine, the bucket or
+    /// how requests are made ([`Error::concerns_run`], IO-17).
+    Access,
     /// Any other failure: another status, a TLS or certificate error, a
     /// proxy that refuses the tunnel (4xx), an answer that breaks HTTP or
     /// the rules of IO-15, among them one that sends too much beyond its
@@ -330,6 +376,7 @@ impl Error {
     pub fn failure(&self) -> Option<Failure> {
         match self {
             Self::Request { failure, .. } => Some(*failure),
+            Self::RedirectedVpc { error, .. } => error.failure(),
             _ => None,
         }
     }
@@ -385,9 +432,9 @@ impl Error {
 
     /// Whether the run has ended, by a cancel or by a panic of the I/O
     /// scheduler: the read was stopped, and every later remote read ends so
-    /// too. Such an error says nothing of what was read. A reader that skips
-    /// units that cannot be read (IO-17), and an engine that keeps going
-    /// after a failed chunk (EN-44), ask this first and stop.
+    /// too. Such an error says nothing of what was read. Readers that skip
+    /// units ask [`concerns_run`](Self::concerns_run), which holds for these
+    /// and for more.
     pub fn ended_run(&self) -> bool {
         matches!(
             self,
@@ -395,11 +442,60 @@ impl Error {
         )
     }
 
+    /// Whether the error is of the run and not of what was read, so that
+    /// another tile, page or node would fail with it too, or be left out
+    /// without anybody knowing whether it is there: the run has ended
+    /// ([`ended_run`](Self::ended_run)); the network or S3 cannot be used as
+    /// the run is set up; S3 refuses its credentials, its clock or its bucket
+    /// ([`Failure::Access`]). A reader that skips units that cannot be read
+    /// (IO-17), and an engine that keeps going after a failed chunk (EN-44),
+    /// ask this first and stop with the error, whatever a run allows (D145).
+    ///
+    /// Every kind of error is named here, so that a new one is decided.
+    pub fn concerns_run(&self) -> bool {
+        match self {
+            Self::Cancelled { .. }
+            | Self::SchedulerPanicked { .. }
+            | Self::S3Setup { .. }
+            | Self::S3Unsupported { .. }
+            | Self::NoNetwork { .. }
+            | Self::Bundle { .. }
+            | Self::Proxy { .. }
+            | Self::EptPlaces { .. } => true,
+            Self::Request { failure, .. } => *failure == Failure::Access,
+            Self::RedirectedVpc { error, .. } => error.concerns_run(),
+            Self::InvalidLocation { .. }
+            | Self::UnsupportedPrefix { .. }
+            | Self::UnsupportedScheme { .. }
+            | Self::File { .. }
+            | Self::Listed { .. }
+            | Self::InvalidLas { .. }
+            | Self::UnsupportedLas { .. }
+            | Self::CopcHierarchy { .. }
+            | Self::CopcTooLarge { .. }
+            | Self::InvalidEpt { .. }
+            | Self::UnsupportedEpt { .. }
+            | Self::Coordinate { .. }
+            | Self::PointRange { .. }
+            | Self::LasNotWritten { .. }
+            | Self::PointValue { .. }
+            | Self::Output { .. }
+            | Self::IndexMismatch { .. }
+            | Self::Catalog { .. }
+            | Self::SameFile { .. }
+            | Self::UnknownInput { .. }
+            | Self::UnknownRemoteInput { .. }
+            | Self::InputNotBuilt { .. }
+            | Self::InvalidVpc { .. } => false,
+        }
+    }
+
     /// Whether the error says that the object or the file does not exist,
     /// remote or local (IO-17).
     pub fn is_not_found(&self) -> bool {
         match self {
             Self::Request { failure, .. } => *failure == Failure::NotFound,
+            Self::RedirectedVpc { error, .. } => error.is_not_found(),
             Self::File { error, .. } | Self::Listed { error, .. } => {
                 error.kind() == io::ErrorKind::NotFound
             }
@@ -545,6 +641,11 @@ impl fmt::Display for Error {
                 "point records {}..{} asked of {location}, which holds {count}",
                 range.start, range.end
             ),
+            Self::InvalidEpt { location, reason }
+            | Self::EptPlaces { location, reason }
+            | Self::UnsupportedEpt { location, reason } => {
+                write!(f, "cannot read {location}: {reason}")
+            }
             Self::LasNotWritten { location, reason } => {
                 write!(f, "cannot write {location}: {reason}")
             }
@@ -587,8 +688,19 @@ impl fmt::Display for Error {
             ),
             Self::InputNotBuilt { location } => write!(
                 f,
-                "cannot read {location}: remote inputs and EPT datasets are not built yet in \
-                 this version of lasr-rs"
+                "cannot read {location}: EPT datasets are not built yet in this version of \
+                 lasr-rs"
+            ),
+            Self::UnknownRemoteInput { location } => write!(
+                f,
+                "cannot read {location}: its path does not end in .las, .laz or .vpc, by which a \
+                 remote file is told, whatever its query string; if it is a directory, it cannot \
+                 be listed: give its files, or a .vpc file that lists them"
+            ),
+            Self::RedirectedVpc { vpc, error } => write!(
+                f,
+                "{error}; {vpc}, which lists it, was redirected, and what it lists is looked for \
+                 beside the URL given, not beside the one that answered"
             ),
             Self::InvalidVpc {
                 location,
@@ -637,9 +749,62 @@ mod tests {
         for failure in transient {
             assert!(failure.is_transient(), "{failure:?}");
         }
-        for failure in [Failure::NotFound, Failure::TooLong, Failure::Final] {
+        for failure in [
+            Failure::NotFound,
+            Failure::TooLong,
+            Failure::Access,
+            Failure::Final,
+        ] {
             assert!(!failure.is_transient(), "{failure:?}");
         }
+    }
+
+    /// An error of how the run is set up is of no unit (IO-17, D145).
+    #[test]
+    fn what_no_unit_is_at_fault_for_concerns_the_run() {
+        let text = || "x".to_string();
+        for error in [
+            Error::S3Setup {
+                place: text(),
+                reason: text(),
+                transient: true,
+            },
+            Error::S3Unsupported {
+                setup: text(),
+                instead: "x",
+            },
+            Error::NoNetwork { location: text() },
+            Error::Bundle {
+                variable: "SSL_CERT_FILE",
+                path: "x".into(),
+                reason: text(),
+            },
+            Error::Proxy {
+                variable: "HTTPS_PROXY",
+                reason: "x",
+            },
+            Error::EptPlaces {
+                location: text(),
+                reason: text(),
+            },
+            Error::RedirectedVpc {
+                vpc: text(),
+                error: Box::new(Error::NoNetwork { location: text() }),
+            },
+        ] {
+            assert!(error.concerns_run() && !error.ended_run(), "{error:?}");
+        }
+        let missing = Error::File {
+            path: "x".into(),
+            range: None,
+            error: io::ErrorKind::NotFound.into(),
+        };
+        assert!(!missing.concerns_run());
+        let redirected = Error::RedirectedVpc {
+            vpc: text(),
+            error: Box::new(missing),
+        };
+        assert!(!redirected.concerns_run());
     }
 
     #[test]

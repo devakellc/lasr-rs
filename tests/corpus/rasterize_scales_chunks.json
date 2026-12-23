@@ -1,0 +1,53 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 10.0,
+      "files": [
+        "@TESTDATA@/synthetic/edges/scales/coarse.las",
+        "@TESTDATA@/synthetic/edges/scales/fine.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "541cd2045c13"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "8b9a8a3b8471"
+    },
+    {
+      "algoname": "rasterize",
+      "filter": [
+        ""
+      ],
+      "method": [
+        "count"
+      ],
+      "output": "@OUT@/scales_count.tif",
+      "res": 2.0,
+      "uid": "6ee9676def65",
+      "window": 2.0
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 10.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}
