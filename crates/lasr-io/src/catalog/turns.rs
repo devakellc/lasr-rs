@@ -97,6 +97,9 @@ struct State {
     /// The server of each file, by its place in `servers`, and the place of
     /// the file among those of the server.
     places: HashMap<usize, (usize, usize)>,
+    /// The threads that began to wait for a file.
+    #[cfg(test)]
+    waits: usize,
 }
 
 /// The files of one server.
@@ -127,6 +130,8 @@ impl Turns {
             ready: BTreeSet::new(),
             servers: Vec::new(),
             places: HashMap::with_capacity(files.len()),
+            #[cfg(test)]
+            waits: 0,
         };
         let mut known: HashMap<&Server, usize> = HashMap::new();
         for (index, server) in files {
@@ -173,6 +178,10 @@ impl Turns {
             let held = |asked: &Asked| asked.held.first().filter(needed).is_some();
             if !state.servers.iter().any(held) {
                 return None;
+            }
+            #[cfg(test)]
+            {
+                state.waits += 1;
             }
             state = self
                 .changed
@@ -393,6 +402,9 @@ mod tests {
             take(&turns, 3);
             let next = std::thread::scope(|scope| {
                 let waits = scope.spawn(|| turns.take());
+                while turns.lock().waits == 0 {
+                    std::thread::yield_now();
+                }
                 if answered {
                     turns.settle(2, Told::Answered);
                 } else {
