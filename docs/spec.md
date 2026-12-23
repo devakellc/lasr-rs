@@ -1435,8 +1435,13 @@ that says the run was cancelled, and the HTTP client closes every
 connection it holds: a request blocked on its connection, for bytes or to
 send them, in a TLS handshake or a proxy's tunnel, ends at once; one that
 resolves a name or opens a TCP connection ends within those timeouts of
-IO-8, 20 s with the defaults, and its result is dropped. Local files are
-not concerned (IO-5). A panic in an attempt, a defect, ends that request
+IO-8, 20 s with the defaults, and its result is dropped. On Windows, closing
+a connection does not wake a thread that waits for bytes on it: such a request
+ends when the server closes its side, as one does that reads the connection,
+and at the latest at the idle timeout of IO-8, 30 s with the default (OQ-121).
+The reads that wait for it have their error at once all the same, and the
+program does not wait for the thread when it ends. Local files are not
+concerned (IO-5). A panic in an attempt, a defect, ends that request
 with a final error that says so (EN-43): its place under the limit is
 given back, every read waiting for it gets the error, metadata included,
 and the scheduler goes on. A panic in the scheduler's own bookkeeping, which
@@ -4216,6 +4221,7 @@ they stay cheap:
 | OQ-117 | A remote tile that arrives whole and is no LAS or LAZ file at all, such as a sign-in page sent with 200 once a session has expired, with `--allow-missing`. IO-17 takes it for a damaged tile. Options: (a) the tile is missing, as built; (b) the run ends, and only a tile that begins as LAS and is damaged is left out. Answered on 2026-12-23 (D163): (b) | Answered |
 | OQ-118 | A remote EPT hierarchy page that is no JSON at all, with `--allow-missing`: the sign-in page of OQ-117 may come in place of a page as well as of a tile, and the page then leaves out every node below it. D163 speaks of tiles. Options: (a) the page is missing, as built (IO-39, D91); (b) the run ends when the page does not begin as a JSON object, and only one that does and makes no sense is left out. Answered on 2026-12-23 (D165): (b) | Answered |
 | OQ-120 | A request of metadata in flight that nobody waits for any more (IO-11), such as the headers of later files after the error of a catalog (IO-45), when the run goes on. Options: (a) it ends by itself, as built: it is not retried, but it holds its place under the limit until its answer is complete or its timeouts end it, 30 s with a server that never answers and 80 s at most before the body with the defaults; a read that comes meanwhile can wait as long when every place is taken, unless the limit rises; (b) its connection is closed: the place is free at once, but the next request opens a new connection, TCP and TLS, also where the answer was about to arrive, the server sees as many aborted requests as were in flight, and the client needs a way to end one request, where today it can only end all (EN-43); (c) its connection is closed when it has not ended after some seconds: that frees the places which a server that hangs holds and costs a healthy one nothing, with one more number to choose. Recommendation: (a), until `lasr info` or P2b-4 shows on a real host that the wait matters, and then (c). Answered on 2026-12-23 (D169): (a); P2b-4 looks at it again on real hosts | Answered |
+| OQ-121 | A cancel on Windows (5.2, EN-43): the shutdown of a socket wakes a thread blocked in a read on it on Linux and macOS, not on Windows, where the read ends when the server closes its side or at the idle timeout (IO-8). A server that hangs or went away therefore keeps a thread and a connection for up to 30 s after a run was cancelled; no reader waits for it, and the end of the program ends it. It matters to a program that goes on after a run, as one that embeds lasr-rs. Found by a test on Windows in the pull request of P1-5g, which held a body; the client has behaved so since P1-5. Options: (a) leave it, bounded by the idle timeout, as built and written in 5.2; (b) wait for bytes a second at a time and look between two waits whether the run was cancelled: no `unsafe`, but Microsoft's documentation calls the state of a socket indeterminate after a receive that timed out, so bytes could be lost; (c) cancel the read with `CancelIoEx`: right and at once, but it needs `unsafe` in `lasr-io`, which QR-15 forbids, and a transport of its own under `ureq`. Recommendation: (a), until something embeds lasr-rs on Windows, and then (c) | Before a program embeds lasr-rs on Windows |
 
 ## 15. References
 
@@ -5769,3 +5775,7 @@ P1-5g lets the scheduler drop metadata that nobody waits for (2026-12-23):
   `docs/benchmarks.md` has the requests and the time that this saves.
 - From the review of the rule of the limit: IO-6 names D148 and the case in
   which it costs time.
+- 5.2 says when a cancel ends a request on Windows, where a blocked read is not
+  woken by the shutdown of its socket: the text promised "at once" everywhere,
+  and the tests did not show it, since their server closes when the client
+  does. OQ-121 asks whether to change it.
