@@ -461,13 +461,18 @@ fn a_cancel_after_reads_were_given_up() {
 
 /// A panic while reads are withdrawn cancels the run with its message
 /// (D130), and the thread that dropped or gave up the reads goes on.
+///
+/// The request in flight stalls at a server that closes when its client
+/// does, not one that waits for a grant: on Windows that is what wakes the
+/// worker ([`HttpClient::shutdown`]).
 #[test]
 fn a_panic_while_reads_are_withdrawn() {
     for given_up in [false, true] {
         let rig = rig(1);
         let paths = rig.objects(3, 100);
+        rig.server.faults(&paths[0], [Fault::Stall]);
         let first = metadata(&rig, &paths[..1]);
-        rig.settle();
+        wait_for("the request at the server", || rig.server.seen().len() == 1);
         let panics = || rig.clock.panics.store(true, Ordering::Relaxed);
         if given_up {
             let cutoff = Arc::new(Cutoff::new());
