@@ -212,7 +212,8 @@ fn a_real_store_is_read() {
     let nowhere = store.sources(&base, none).open(&nowhere).unwrap();
     let nowhere = nowhere.read(0..1).unwrap_err();
     assert!(nowhere.to_string().contains("NoSuchBucket"), "{nowhere}");
-    assert!(!nowhere.is_not_found(), "{nowhere}");
+    assert!(nowhere.concerns_run(), "{nowhere}");
+    assert!(!missing.concerns_run(), "{missing}");
     // At a store that is not AWS, the region that is given holds (D98): the
     // error names the one that the server reports.
     let elsewhere = format!("the bucket is in the region {}", store.region);
@@ -255,7 +256,12 @@ fn a_real_store_is_read() {
         ),
     ] {
         let error = fails(sources, key);
-        assert_eq!(error.failure(), Some(Failure::Final), "{what}: {error}");
+        // Without a signature the store answers AccessDenied, as for a key that
+        // is not there: that is of the object (IO-17).
+        let run = what != "no signature";
+        let failure = if run { Failure::Access } else { Failure::Final };
+        assert_eq!(error.failure(), Some(failure), "{what}: {error}");
+        assert_eq!(error.concerns_run(), run, "{what}: {error}");
         let message = error.to_string();
         assert!(message.contains(words), "{what}: {message}");
         for secret in [&store.secret, &store.key, temp_key, temp_secret, temp_token] {

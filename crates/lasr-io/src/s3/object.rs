@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use super::access::{S3Access, S3Request};
 use super::outside::Outside;
-use super::refusal::{Refusal, parse_refusal};
+use super::refusal::{About, Refusal, parse_refusal};
 use super::region::Region;
 use crate::batch::Asked;
 use crate::error::{Error, Failure};
@@ -220,6 +220,11 @@ impl S3Object {
             answered.push_str(&format!(" ({code})"));
         }
         let fail = |failure, why: &str| Next::Fail(failure, format!("{answered}{why}"));
+        // Where the user finds them, never what is there (IO-19).
+        let from = || match self.store.access.chain().source() {
+            Some(source) => format!(" (from {source})"),
+            None => String::new(),
+        };
 
         if matches!(refused.status, 301 | 302 | 303 | 307 | 308 | 400) {
             let reported = refused
@@ -237,7 +242,7 @@ impl S3Object {
                         |name| format!("the region {name}"),
                     );
                     return fail(
-                        Failure::Final,
+                        Failure::Access,
                         &format!(
                             ": the bucket is in {name}, and AWS_REGION, AWS_DEFAULT_REGION or \
                              the AWS profile names another one"
@@ -246,7 +251,7 @@ impl S3Object {
                 }
                 if turns.region {
                     return fail(
-                        Failure::Final,
+                        Failure::Access,
                         ": the bucket reports one region after the other",
                     );
                 }
@@ -264,28 +269,64 @@ impl S3Object {
                     return Next::Again;
                 }
                 fail(
-                    Failure::Final,
-                    ": the credentials have expired or were withdrawn, and their source gives \
-                     no others",
+                    Failure::Access,
+                    &format!(
+                        ": the credentials{} have expired or were withdrawn, and their source \
+                         gives no others: renew them and run again",
+                        from()
+                    ),
                 )
             }
             Some("RequestTimeTooSkewed") => fail(
-                Failure::Final,
+                Failure::Access,
                 ": the clock of this machine is off by more than 15 minutes, so that S3 refuses \
-                 its signatures",
+                 its signatures: set it right and run again",
+            ),
+            Some("InvalidAccessKeyId" | "InvalidSecurity") => fail(
+                Failure::Access,
+                &format!(": the store does not know the credentials{}", from()),
+            ),
+            Some("SignatureDoesNotMatch") => fail(
+                Failure::Access,
+                &format!(
+                    ": the secret key of the credentials{} is probably not that of their access \
+                     key",
+                    from()
+                ),
+            ),
+            Some("AccountProblem" | "NotSignedUp" | "UserSuspended") => fail(
+                Failure::Access,
+                &format!(
+                    ": the store does not serve the account of the credentials{}",
+                    from()
+                ),
             ),
             // A connection that S3 found idle, with the status 400.
             Some("RequestTimeout") => fail(Failure::TransientStatus, ""),
             // Not a missing unit of a data set (IO-17): nothing of it is there.
-            Some("NoSuchBucket") => fail(Failure::Final, ""),
+            Some("NoSuchBucket") => fail(
+                Failure::Access,
+                ": the store has no bucket of this name: correct the location, or the endpoint",
+            ),
             _ if matches!(refused.status, 300..=399) => fail(
-                Failure::Final,
+                Failure::Access,
                 ": a redirect, which names no region and is not followed",
             ),
-            _ if signed_by.is_none() && matches!(refused.status, 401 | 403) => {
-                fail(refused.failure(), ": the request was not signed")
+            _ => {
+                let failure = match said.about(refused.status) {
+                    About::Object => refused.failure(),
+                    About::Access => Failure::Access,
+                };
+                let unsigned = signed_by.is_none() && matches!(refused.status, 401 | 403);
+                fail(
+                    failure,
+                    if unsigned {
+                        ": the request was not signed"
+                    } else {
+                        ""
+                    },
+                )
             }
-            _ => fail(refused.failure(), ""),
         }
     }
 }
@@ -302,6 +343,7 @@ mod tests {
     use std::path::Path;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+    use super::super::refusal::CODES;
     use super::super::{
         EndpointAnswer, EndpointFailure, EndpointRequest, Endpoints, Files, Outside,
     };
@@ -625,7 +667,7 @@ mod tests {
         let (sent, read) = attempt(&custom, vec![refuse(400, Some("us-west-2"), "")]);
         assert_eq!(sent, [at("store", "eu-west-1", "ENV")]);
         let error = read.unwrap_err();
-        assert!(error.starts_with("Some(Final)"), "{error}");
+        assert!(error.starts_with("Some(Access)"), "{error}");
         assert!(
             error.contains("the bucket is in the region us-west-2"),
             "{error}"
@@ -683,7 +725,7 @@ mod tests {
             let fixed = store(&KEYS, &Arc::default());
             let (sent, read) = attempt(&fixed, vec![code(400, expired)]);
             assert_eq!(sent.len(), 1);
-            assert!(read.unwrap_err().starts_with("Some(Final)"));
+            assert!(read.unwrap_err().starts_with("Some(Access)"));
         }
     }
 
@@ -701,7 +743,7 @@ mod tests {
             *clock.lock().unwrap() += 60;
             Ok(code(400, "ExpiredToken"))
         });
-        assert_eq!(read.unwrap_err().failure(), Some(Failure::Final));
+        assert_eq!(read.unwrap_err().failure(), Some(Failure::Access));
         assert_eq!(sent, 2);
     }
 
@@ -742,12 +784,12 @@ mod tests {
             ),
             (
                 code(403, "SignatureDoesNotMatch"),
-                "Final",
-                "(SignatureDoesNotMatch)",
+                "Access",
+                "(SignatureDoesNotMatch): the secret key of the credentials (from the environment)",
             ),
             (
                 code(403, "RequestTimeTooSkewed"),
-                "Final",
+                "Access",
                 "the clock of this machine is off by more than 15 minutes",
             ),
             (
@@ -755,7 +797,7 @@ mod tests {
                 "NotFound",
                 "404 Not Found (NoSuchKey)",
             ),
-            (code(404, "NoSuchBucket"), "Final", "(NoSuchBucket)"),
+            (code(404, "NoSuchBucket"), "Access", "(NoSuchBucket)"),
             (
                 refuse(404, None, ""),
                 "NotFound",
@@ -772,7 +814,7 @@ mod tests {
                 "TransientStatus",
                 "(RequestTimeout)",
             ),
-            (code(400, "QZXJ"), "Final", "S3 answered 400 Bad Request"),
+            (code(400, "QZXJ"), "Access", "S3 answered 400 Bad Request"),
         ] {
             let (_, read) = attempt(&signed, vec![reply]);
             let error = read.unwrap_err();
@@ -786,6 +828,49 @@ mod tests {
         let unsigned = store(&[("AWS_NO_SIGN_REQUEST", "YES")], &Arc::default());
         let (_, read) = attempt(&unsigned, vec![code(403, "AccessDenied")]);
         assert!(read.unwrap_err().contains("the request was not signed"));
+    }
+
+    /// Whether a refusal is of the run is what the table of codes says, also
+    /// for the codes that have words of their own; without a known code the
+    /// status says it (IO-17, D145).
+    #[test]
+    fn what_a_refusal_is_about_is_marked() {
+        let kind = |env: &[(&str, &str)], reply| {
+            let (_, read) = attempt(&store(env, &Arc::default()), vec![reply]);
+            read.unwrap_err().starts_with("Some(Access)")
+        };
+        let unsigned = [("AWS_NO_SIGN_REQUEST", "YES")];
+        for (name, about) in CODES {
+            for status in [400, 403, 404, 500] {
+                let run = about == About::Access;
+                assert_eq!(kind(&KEYS, code(status, name)), run, "{status} {name}");
+                assert_eq!(kind(&unsigned, code(status, name)), run, "{status} {name}");
+            }
+        }
+        for (status, run) in [
+            (301, true),
+            (400, true),
+            (401, true),
+            (403, false),
+            (404, false),
+            (405, true),
+            (407, true),
+            (408, false),
+            (409, true),
+            (410, false),
+            (416, false),
+            (429, false),
+            (500, false),
+            (501, true),
+            (502, false),
+            (503, false),
+            (504, false),
+            (505, true),
+        ] {
+            for reply in [refuse(status, None, ""), code(status, "Unknown")] {
+                assert_eq!(kind(&KEYS, reply), run, "{status}");
+            }
+        }
     }
 
     /// S3 gives the size of an object in the body of a 416: a range that

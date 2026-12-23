@@ -21,6 +21,7 @@ mod fuzz_s3;
 
 mod access;
 mod chain;
+mod copc;
 mod endpoints;
 mod example;
 mod hostile;

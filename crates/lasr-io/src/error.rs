@@ -302,6 +302,10 @@ pub enum Failure {
     /// The object is longer than the most bytes that its reader takes of a
     /// whole object (IO-15).
     TooLong,
+    /// S3 refused the access of the run and not the object asked for: the
+    /// credentials, their account, the clock of this machine, the bucket or
+    /// how requests are made ([`Error::concerns_run`], IO-17).
+    Access,
     /// Any other failure: another status, a TLS or certificate error, a
     /// proxy that refuses the tunnel (4xx), an answer that breaks HTTP or
     /// the rules of IO-15, among them one that sends too much beyond its
@@ -385,14 +389,57 @@ impl Error {
 
     /// Whether the run has ended, by a cancel or by a panic of the I/O
     /// scheduler: the read was stopped, and every later remote read ends so
-    /// too. Such an error says nothing of what was read. A reader that skips
-    /// units that cannot be read (IO-17), and an engine that keeps going
-    /// after a failed chunk (EN-44), ask this first and stop.
+    /// too. Such an error says nothing of what was read. Readers that skip
+    /// units ask [`concerns_run`](Self::concerns_run), which holds for these
+    /// and for more.
     pub fn ended_run(&self) -> bool {
         matches!(
             self,
             Self::Cancelled { .. } | Self::SchedulerPanicked { .. }
         )
+    }
+
+    /// Whether the error is of the run and not of what was read, so that
+    /// another tile, page or node would fail with it too, or be left out
+    /// without anybody knowing whether it is there: the run has ended
+    /// ([`ended_run`](Self::ended_run)); the network or S3 cannot be used as
+    /// the run is set up; S3 refuses its credentials, its clock or its bucket
+    /// ([`Failure::Access`]). A reader that skips units that cannot be read
+    /// (IO-17), and an engine that keeps going after a failed chunk (EN-44),
+    /// ask this first and stop with the error, whatever a run allows (D145).
+    ///
+    /// Every kind of error is named here, so that a new one is decided.
+    pub fn concerns_run(&self) -> bool {
+        match self {
+            Self::Cancelled { .. }
+            | Self::SchedulerPanicked { .. }
+            | Self::S3Setup { .. }
+            | Self::S3Unsupported { .. }
+            | Self::NoNetwork { .. }
+            | Self::Bundle { .. }
+            | Self::Proxy { .. } => true,
+            Self::Request { failure, .. } => *failure == Failure::Access,
+            Self::InvalidLocation { .. }
+            | Self::UnsupportedPrefix { .. }
+            | Self::UnsupportedScheme { .. }
+            | Self::File { .. }
+            | Self::Listed { .. }
+            | Self::InvalidLas { .. }
+            | Self::UnsupportedLas { .. }
+            | Self::CopcHierarchy { .. }
+            | Self::CopcTooLarge { .. }
+            | Self::Coordinate { .. }
+            | Self::PointRange { .. }
+            | Self::LasNotWritten { .. }
+            | Self::PointValue { .. }
+            | Self::Output { .. }
+            | Self::IndexMismatch { .. }
+            | Self::Catalog { .. }
+            | Self::SameFile { .. }
+            | Self::UnknownInput { .. }
+            | Self::InputNotBuilt { .. }
+            | Self::InvalidVpc { .. } => false,
+        }
     }
 
     /// Whether the error says that the object or the file does not exist,
@@ -637,7 +684,12 @@ mod tests {
         for failure in transient {
             assert!(failure.is_transient(), "{failure:?}");
         }
-        for failure in [Failure::NotFound, Failure::TooLong, Failure::Final] {
+        for failure in [
+            Failure::NotFound,
+            Failure::TooLong,
+            Failure::Access,
+            Failure::Final,
+        ] {
             assert!(!failure.is_transient(), "{failure:?}");
         }
     }

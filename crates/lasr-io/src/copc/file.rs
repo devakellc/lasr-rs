@@ -204,7 +204,8 @@ impl CopcFile {
     ///
     /// # Errors
     ///
-    /// The root page cannot be read; the run has ended ([`Error::ended_run`]),
+    /// The root page cannot be read; the error of another is of the run
+    /// ([`Error::concerns_run`]: it has ended, or S3 refuses its credentials),
     /// after which nothing is kept; and those of
     /// [`nodes`](Self::nodes) but for the other pages.
     pub fn nodes_but_missing(
@@ -372,7 +373,9 @@ impl CopcFile {
                     Ok(bytes) => {
                         read.insert(key, bytes);
                     }
-                    Err(error) if allow_missing && key != VoxelKey::ROOT && !error.ended_run() => {
+                    Err(error)
+                        if allow_missing && key != VoxelKey::ROOT && !error.concerns_run() =>
+                    {
                         let bytes = range;
                         missing.insert(key, Arc::new(MissingPage { key, bytes, error }));
                     }
