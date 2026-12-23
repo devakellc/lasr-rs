@@ -216,7 +216,8 @@ a default that a later step must confirm with evidence; the step is named.
 | D174 | Files with extra-bytes descriptors that were not read (D166), merged into one | Keep the values, drop the names: the values of the unread fields stay in the merged file, but without names, and a warning says so (DM-9, IO-23). No value ever gets a wrong name. The owner was told that lasr-rs cannot tell whether the unread fields of such files match, and that as first built values of one file could end up under the field names of another | User, 2026-12-23 |
 | D175 | The memory that hostile headers take as the program runs | The real figures are accepted: nothing changes in the program, and the specification gives what was measured and how (IO-33). The owner was told up to about 1.2 GB for 64 hostile files opened at once, up to 1.9 GB for `lasr info`, and up to 2.4 GB before D166, where about 590 MB had been told and about 1 GB accepted (D134), and that normal files do not come near this; told since that `lasr info` was measured at up to 2.0 GB, they kept the decision | User, 2026-12-23 |
 | D176 | An empty answer in place of an EPT tile or index page | It is retried first, like a server error (503), and ends the run only when it stays empty (IO-9, IO-17). The owner was told that a server may answer with success and send nothing, for example when a gateway is briefly in trouble, that this ended the run at the first empty answer, and that a file that really is empty costs a few extra requests. Built in P1-8c. Answers OQ-137 with option (b) | User, 2026-12-23 |
-| D179 | Files merged into one, of which a later one holds what does not fit the fields of the first | Stop with an error. The merge ends before writing and names the file and the field: nothing is lost silently, but the user has to change the order of the files or leave one out (DM-9). The owner was told that the first file decides which fields the merged file has, that points can also carry extra bytes that have no name, and that not everything fits when a later file has more of these per point than the first, or stores a field of the same name with another data type; and that this is not built yet | User, 2026-12-23 |
+| D179 | Files merged into one, of which a later one holds what does not fit the fields of the first | Stop with an error. The merge ends before writing and names the file and the field: nothing is lost silently, but the user has to change the order of the files or leave one out (DM-9). D184 says which typed fields stored with another data type do fit. The owner was told that the first file decides which fields the merged file has, that points can also carry extra bytes that have no name, and that not everything fits when a later file has more of these per point than the first, or stores a field of the same name with another data type; and that this is not built yet | User, 2026-12-23 |
+| D184 | Typed extra attributes that a later one of several merged files stores with another type, scale or offset | Converted only where the headers show that no value can change, as `u8` into `u16` with the same scale and offset; otherwise the merge stops before writing and names the file and the field. DM-9 has the exact test. Built-in fields, such as the scan angle, are converted as before. This applies D179: there the owner chose to stop where not everything fits, and a conversion without loss is a case in which everything does. Before, DM-9 converted every typed field with rounding, `f32` 12.7 into `u16` as 13 without a word, and a value that did not fit could end the run after writing had begun | Main session, 2026-12-23, on the owner's delegation of that day |
 
 ## 2. Terms
 
@@ -376,33 +377,64 @@ A point cloud holds the points of one chunk as one column per attribute.
 - **DM-9.** The schema of a chunk is the schema of its first source: its own
   source for a by-file chunk, else the first in catalog order. A source that
   lacks an attribute of that schema yields 0 for it. An attribute that only
-  other sources have is dropped, with one warning per attribute and run. An
-  attribute that another source stores with another type, scale or offset
-  (`ScanAngle` as `i8` degrees in formats 0 to 5 and as `i16` steps of 0.006
-  degree in 6 to 10) is converted to the storage of the chunk's schema when
-  it is decoded, rounded to the nearest value, halves away from zero, as
+  other sources have is dropped, with one warning per attribute and run. A
+  built-in attribute that another source stores with another type, scale or
+  offset (`ScanAngle` as `i8` degrees in formats 0 to 5 and as `i16` steps of
+  0.006 degree in 6 to 10) is converted to the storage of the chunk's schema
+  when it is decoded, rounded to the nearest value, halves away from zero, as
   IO-25 rounds a value written into a field; a value that does not fit is an
-  error that names the source, the attribute and the value. Attributes are
-  the same when they have the same name; an extra-bytes attribute with a
-  generated name (DM-3) is matched by the name that it has in its own file,
-  the first of that name with the first, and takes the name that the first
-  source gives it; one without a name of its own, and bytes that no
-  descriptor covers, by their place among the extra bytes (D125). Opaque
-  bytes have no value that could be converted. Each keeps its place in its
-  attribute, those of a source with fewer being followed by zeros, and what
-  does not fit the first source is an error that names the source and the
-  attribute (D179): more opaque bytes in an attribute than the first source
-  has; bytes that no descriptor read covers where the first source has none,
-  which are not dropped as an attribute with a name of its own is; and an
-  opaque attribute of the same name and width whose descriptor gives another
-  type, such as two `u32` for two `f32`. The error comes before anything is
-  written: the catalog has the header of every source. Of an EPT dataset it has
-  that of the probe tile alone, and a tile that differs is refused when it is
-  read (IO-40). Bytes whose descriptors were not read (D166) are such an
-  attribute: sources that differ only in those descriptors have one schema, and
-  a file written from several names none of these bytes (D174, IO-23). So with
-  the tiles of an EPT dataset, which are several files: that they have one
-  schema (IO-40) does not say that such descriptors agree.
+  error that names the source, the attribute and the value. Attributes are the
+  same when they have the same name; an extra-bytes attribute with a generated
+  name (DM-3) is matched by the name that it has in its own file, the first of
+  that name with the first, and takes the name that the first source gives it;
+  one without a name of its own, and bytes that no descriptor covers, by their
+  place among the extra bytes (D125).
+
+  A typed extra-bytes attribute that another source stores with another type,
+  scale or offset is converted only where the headers show that no value can
+  change; otherwise it is an error that names the source and the attribute
+  (D184). No value can change when both of these hold:
+
+  - the scale and the offset are the same numbers, one that is not set being 1
+    and 0 (DM-3);
+  - every number of the type of the later source is one of the type of the
+    first: an unsigned integer into a wider integer, signed or not; a signed
+    integer into a wider signed one; `u8`, `i8`, `u16` or `i16` into `f32` or
+    `f64`; `u32` or `i32` into `f64`; `f32` into `f64`, where infinities stay
+    what they are and a NaN stays a NaN. Not so a signed integer into an
+    unsigned one, any type into a narrower one or another as wide, `u32` or
+    `i32` into `f32`, `u64` or `i64` into `f32` or `f64`, `f64` into `f32`, and
+    a floating-point type into an integer.
+
+  Then the number that is stored stays the same, and with it the value of DM-3.
+  Two sources of one type but of another scale or offset are therefore an
+  error, also where the numbers at hand would fit. The no-data values of the
+  descriptors are not compared and decide nothing: lasr-rs does not interpret
+  them (DM-3), a no-data value is converted as the number it is, which these
+  conversions keep, and a file written from several sources declares none for a
+  typed attribute (IO-23).
+
+  Opaque bytes have no value that could be converted. Each keeps its place in
+  its attribute, and what does not fit the first source is an error that names
+  the source and the attribute (D179): an opaque attribute with a descriptor
+  whose descriptor in the other source gives another type, whatever its width,
+  such as two `u32`, or two `u16`, for two `f32`, or the same type with another
+  scale or offset (OQ-126), or that has none there; an attribute that is typed
+  in one of the two sources and opaque in the other; more opaque bytes in an
+  attribute than the first source has; and bytes that no descriptor read covers
+  where the first source has none, which are not dropped as an attribute with a
+  name of its own is. Where the later source has fewer, zeros follow, but only
+  for bytes without a descriptor and for undocumented bytes (type 0), which
+  count as bytes without one.
+
+  The errors of extra bytes come before anything is written: the catalog has
+  the header of every source. Of an EPT dataset it has that of the probe tile
+  alone, and a tile that differs is refused when it is read (IO-40). Bytes
+  whose descriptors were not read (D166) are an attribute without a descriptor:
+  sources that differ only in those descriptors have one schema, and a file
+  written from several names none of these bytes (D174, IO-23). So with the
+  tiles of an EPT dataset, which are several files: that they have one schema
+  (IO-40) does not say that such descriptors agree.
 - **DM-10.** A stage that removes points marks them; the engine compacts the
   columns when the stage returns. Spatial indexes built on the cloud are
   invalidated by compaction, by sorting, and by any change of coordinates.
@@ -708,9 +740,10 @@ ymax' = round((ymax − r/2) / r) × r + r
   declared boxes, a run in several chunks gives the raster of a run in one
   chunk, but for this:
   - the values that a chunk converts to its first source: Z, rounded by up to
-    half a step (DM-14), other attributes stored in another type, or dropped
-    (DM-9), and the points that a condition near such a step passes or not
-    (DM-16). It holds for every metric, `z_min` and `z_max` among them;
+    half a step (DM-14), other built-in attributes stored in another type, and
+    attributes dropped (DM-9), and the points that a condition near such a step
+    passes or not (DM-16). It holds for every metric, `z_min` and `z_max` among
+    them;
   - what works by chunk: `head n` keeps points of each (FX-16), a chunk of a
     `noprocess` source writes nothing (DM-17), and with `independent_files`,
     for metrics that do not stream, cells near an edge miss the points of the
@@ -1781,9 +1814,9 @@ proxy; and URLs with their query string at the trace level of its logs
   in an extended record too, since only the first source is known to have them
   (D174): the bytes stay where they are, without descriptor, and a warning
   gives the number of the attributes whose bytes the points hold and the names
-  of the first 8. A copy that
-  keeps the records of its source keeps their minimum, maximum and no-data
-  values too, also when a stage has changed the values. When more than 5,461
+  of the first 8. A copy that keeps the records of its source keeps their
+  minimum, maximum and no-data values too, also when a stage has changed the
+  values. When more than 5,461
   attributes are written the warning of DM-3 is given for the written file. A
   name or a description that the source gave in bytes that are not UTF-8 is
   written back as those bytes. A name longer than the 32 bytes of its field is
@@ -2019,10 +2052,11 @@ proxy; and URLs with their query string at the trace level of its logs
 - **IO-27.** Bounds and point counts in a written header are computed from
   the points written. A merged file takes its scale, offset and schema from
   chunk 0, the first chunk of the plan, whatever the chunk that writes
-  first; points of later chunks are converted (DM-14), an attribute that
-  they store differently is converted to the field of the file with the
-  rounding of IO-25 (DM-9), and attributes that chunk 0 lacks are dropped
-  with a warning.
+  first; points of later chunks are converted (DM-14), a built-in attribute
+  that they store differently is converted to the field of the file with the
+  rounding of IO-25, an extra-bytes attribute only where no value can change,
+  and is otherwise an error before anything is written (DM-9, D179, D184), and
+  attributes that chunk 0 lacks are dropped with a warning.
 
   The GPS times of a file are of one encoding, which bit 0 of its global
   encoding names: GPS week time or adjusted standard GPS time. When a file
@@ -4443,6 +4477,7 @@ they stay cheap:
 | OQ-120 | A request of metadata in flight that nobody waits for any more (IO-11), such as the headers of later files after the error of a catalog (IO-45), when the run goes on. Options: (a) it ends by itself, as built: it is not retried, but it holds its place under the limit until its answer is complete or its timeouts end it, 30 s with a server that never answers and 80 s at most before the body with the defaults; a read that comes meanwhile can wait as long when every place is taken, unless the limit rises; (b) its connection is closed: the place is free at once, but the next request opens a new connection, TCP and TLS, also where the answer was about to arrive, the server sees as many aborted requests as were in flight, and the client needs a way to end one request, where today it can only end all (EN-43); (c) its connection is closed when it has not ended after some seconds: that frees the places which a server that hangs holds and costs a healthy one nothing, with one more number to choose. Recommendation: (a), until `lasr info` or P2b-4 shows on a real host that the wait matters, and then (c). Answered on 2026-12-23 (D169): (a); P2b-4 looks at it again on real hosts | Answered |
 | OQ-121 | A cancel on Windows (5.2, EN-43): the shutdown of a socket wakes a thread blocked in a read on it on Linux and macOS, not on Windows, where the read ends when the server closes its side or at the idle timeout (IO-8). A server that hangs or went away therefore keeps a thread and a connection for up to 30 s after a run was cancelled; no reader waits for it, and the end of the program ends it. It matters to a program that goes on after a run, as one that embeds lasr-rs. Found by a test on Windows in the pull request of P1-5g, which held a body; the client has behaved so since P1-5. Options: (a) leave it, bounded by the idle timeout, as built and written in 5.2; (b) wait for bytes a second at a time and look between two waits whether the run was cancelled: no `unsafe`, but Microsoft's documentation calls the state of a socket indeterminate after a receive that timed out, so bytes could be lost; (c) cancel the read with `CancelIoEx`: right and at once, but it needs `unsafe` in `lasr-io`, which QR-15 forbids, and a transport of its own under `ureq`. Recommendation: (a), until something embeds lasr-rs on Windows, and then (c) | Before a program embeds lasr-rs on Windows |
 | OQ-125 | Extra-bytes descriptors in variable-length records. D134 limits those in extended records to 1 MiB, 5,461 of them, and those in variable-length records only by the 4 MiB of the header, which hold 21,483. Each becomes an attribute with its name, its description and, when it is carried as opaque bytes, a copy of its descriptor. A header made so takes 32 MB, 64 read at once 1.2 to 1.4 GB measured and 2.1 GB at the same moment, where the owner was told near 1 GB; and the catalog keeps 13 MB of each such file for the run, 13 GB for 1,000 of them (computed). Real files have a handful. Options: (a) as built, with the figures corrected; (b) the limit of extended records for these too: descriptors beyond 1 MiB are not read, with a warning, and the bytes they describe are carried unread, so that such a header takes 15 MB and 64 of them 600 MB, 1 GB at the same moment, and about 4 MB is kept of each file (measured on a file with that many descriptors and 58,000 other records); (c) a file with more is refused. Recommendation: (b) | Answered: (b) (D166) |
+| OQ-126 | An opaque extra-bytes attribute, such as a pair of `u16`, whose descriptors in two merged sources give the same type with another scale or offset, or of which only one has a descriptor, which can be when it has no name. D179 and D184 do not name it: the bytes fit, but a reader of the merged file would scale those of the later source by the descriptor of the first, and so read other values. Options: (a) an error before anything is written, as DM-9 says until this is answered; `check_schema` of `ept/tile.rs`, which passes such a tile of an EPT dataset today, would then compare them too; (b) the bytes are kept, with a warning. Recommendation: (a) | Open; before P2a-4 |
 | OQ-135 | A message in JSON sent with 200 in place of a remote EPT hierarchy page, such as `{"error": "session expired"}`, with `--allow-missing`. D165 ends the run for an answer that does not start like an index page, and this one does: it begins with `{`. Options: (a) the page is left out as damaged, with a warning, and every node below it, as first built; (b) the run also ends when the answer is a whole JSON object that has members and none of them is named like a node (`D-X-Y-Z`): no writer makes such a page, damaged or not, while one that is cut, or has one bad entry among good ones, is still left out. Answered on 2026-12-23 (D171): (b) | Answered |
 | OQ-136 | A sign-in page sent with 200 in place of a whole remote LAS or LAZ file, with `--keep-going`, when the file is opened after the catalog was built, as one that a VPC describes. One in chunks, without a length or longer than the first 64 KiB asked for is a server that ignores `Range` and ends the run (IO-15); a short one with a `Content-Length` was an error of that file. Nothing is left out in silence: the error names the file, its chunk is recorded as failed and the exit status is 1 (EN-44). But the run goes on, and each later chunk may fail so, while a 401 at the same place ends it (D149). Options: (a) the chunk fails, as first built: `Error::concerns_run` is false for a file that is no LAS file; (b) the run ends when a remote file does not begin with `LASF`, by the rule of D163. Answered on 2026-12-23 (D172): (b) | Answered |
 | OQ-137 | An empty answer with status 200 to a read of a whole tile or hierarchy page of an EPT dataset. It ended the run (D163, D165) at once, and a gateway in trouble may send one where another sends 503. Options: (a) as first built: one glitch of a gateway stops a long run, with its cause named; (b) it is retried as IO-9 retries a 503, and ends the run when it lasts, at the cost of a few requests for a file that really is empty. Answered on 2026-12-23 (D176): (b) | Answered |
@@ -5951,6 +5986,10 @@ which a schema no longer tells apart: such names are dropped (D174, DM-9,
 IO-23). It found too that the figures of memory held only with a setting of
 glibc: IO-33 has those of the program as it runs, which the owner accepted
 (D175), and a header that takes more than those measured before.
+Its last pass changed DM-9 for sources whose extra bytes differ: a typed
+attribute is converted only where no value can change (D184), and opaque bytes
+of another type are refused whatever their width, where fewer of them would
+have been filled up with zeros and read as the type of the first source.
 
 An outside critique of draft 5 (2026-12-22), which the owner asked to have
 checked and applied, changed before any of it was built (D136, D138):
