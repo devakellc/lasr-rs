@@ -643,7 +643,7 @@ mod remote {
     /// That the files of these numbers were not asked for, since their server
     /// was given up, and that the others were.
     fn assert_given_up(found: &Readable, expected: impl IntoIterator<Item = usize>) {
-        let is_given_up = |error: &Error| matches!(error, Error::ServerSilent { .. });
+        let is_given_up = |error: &Error| matches!(error, Error::ServerGivenUp { .. });
         let mut given_up = Vec::new();
         for source in &found.unreadable {
             if is_given_up(&source.error) {
@@ -747,8 +747,8 @@ mod remote {
         }
     }
 
-    /// A server that answers is asked for every file, whatever it says: an
-    /// error, also one that is worth a retry, half an answer, and a redirect that
+    /// A server that answers is asked for every file, whatever it says but
+    /// that it is overloaded: an error, half an answer, and a redirect that
     /// cannot be followed or that leads to a server that answers.
     #[test]
     fn a_server_that_answers_is_not_given_up() {
@@ -756,7 +756,6 @@ mod remote {
         for fault in [
             Fault::Status(403),
             Fault::Status(416),
-            Fault::Status(503),
             Fault::Truncate(100),
             Fault::Redirect(302, "http://[".into()),
             Fault::Redirect(302, store.url("/gone.las")),
@@ -773,6 +772,92 @@ mod remote {
             assert_eq!(found.unreadable.len(), 8, "{fault:?}");
             assert_given_up(&found, []);
             assert_eq!(server.seen().len(), 8, "{fault:?}");
+        }
+    }
+
+    /// A server that is overloaded or failing for three files in a row, after the
+    /// retries, is given up as one that does not answer (D186), and so is one
+    /// that redirects to such a server. Its other files say what happened.
+    #[test]
+    fn a_failing_server_is_given_up() {
+        for (status, ceiling) in [408, 429, 500, 502, 503, 504]
+            .into_iter()
+            .flat_map(|status| [(status, 1), (status, 64)])
+        {
+            let (server, archive) = (TestServer::start(), TestServer::start());
+            server.faults_any(vec![Fault::Status(status); 100]);
+            for i in 0..12 {
+                let to = Fault::Redirect(302, server.url(&format!("/{i}.las")));
+                archive.faults(&format!("/{i}.las"), vec![to; 10]);
+            }
+            let inputs = [numbered(&server, 12), numbered(&archive, 12)].concat();
+            let found = readable(&inputs, &quick(ceiling)).unwrap();
+            assert_eq!(found.unreadable.len(), 24);
+            assert_given_up(&found, (3..12).chain(3..12));
+            assert_eq!(archive.seen().len(), 3 * ATTEMPTS, "{status}");
+            assert_eq!(server.seen().len(), 2 * 3 * ATTEMPTS, "{status}");
+            let error = found.unreadable[2].error.to_string();
+            assert!(error.contains(&status.to_string()), "{error}");
+            let how = "answered with a status that says it is overloaded or failing, such as 503, \
+                       for 3 other files in a row";
+            let (from, to) = (archive.url(""), server.url(""));
+            let expected = format!("{to}/11.las was not asked for: {to} {how}");
+            assert_eq!(found.unreadable[11].error.to_string(), expected);
+            let expected = format!(
+                "{from}/11.las was not asked for: {from}, or a server that it redirects to, {how}"
+            );
+            assert_eq!(found.unreadable[23].error.to_string(), expected);
+        }
+    }
+
+    /// Overload and silence count together, in one row (D186); an answer that
+    /// says something of a file ends it, and a file that is read ends all rows.
+    #[test]
+    fn overload_silence_and_answers_in_a_row() {
+        let busy = || vec![Fault::Status(503); 10];
+        let silent = || vec![Fault::Drop; 10];
+        for ceiling in [1, 64] {
+            let server = TestServer::start();
+            for (i, faults) in [busy(), silent(), busy()].into_iter().enumerate() {
+                server.faults(&format!("/{i}.las"), faults);
+            }
+            let found = readable(&numbered(&server, 8), &quick(ceiling)).unwrap();
+            assert_given_up(&found, 3..8);
+            assert_eq!(server.seen().len(), 3 * ATTEMPTS);
+            let error = found.unreadable[7].error.to_string();
+            let how = "did not answer, or answered with a status that says it is overloaded or \
+                       failing, such as 503, for 3 other files in a row";
+            assert!(error.ends_with(how), "{error}");
+
+            // 404, 410, 403 and a damaged file, each after two that say nothing.
+            let server = TestServer::start();
+            for i in 0..20 {
+                let faults = match i {
+                    2 => vec![Fault::Status(404)],
+                    5 => vec![Fault::Status(410)],
+                    8 => vec![Fault::Status(403)],
+                    11 => {
+                        server.put("/11.las", "LASF, cut short");
+                        continue;
+                    }
+                    _ if i % 2 == 0 => silent(),
+                    _ => busy(),
+                };
+                server.faults(&format!("/{i}.las"), faults);
+            }
+            let found = readable(&numbered(&server, 20), &quick(ceiling)).unwrap();
+            assert_given_up(&found, 15..20);
+            assert_eq!(server.seen().len(), 4 + 11 * ATTEMPTS);
+
+            let server = TestServer::start();
+            server.put("/2.las", bytes(KEYS));
+            for i in (0..12).filter(|&i| i != 2) {
+                server.faults(&format!("/{i}.las"), busy());
+            }
+            let found = readable(&numbered(&server, 12), &quick(ceiling)).unwrap();
+            assert_eq!(read(&found).len(), 1);
+            assert_given_up(&found, []);
+            assert_eq!(server.seen().len(), 1 + 11 * ATTEMPTS);
         }
     }
 

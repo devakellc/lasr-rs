@@ -351,17 +351,20 @@ pub enum Error {
         message: String,
     },
     /// A remote file that was not asked for, because its server had not
-    /// answered for as many files as give it up, and had given none: only a
-    /// catalog that goes on past files that cannot be read gives a server up
-    /// (D168). It says nothing of the file.
-    ServerSilent {
+    /// answered, or had answered that it is overloaded or failing, for as many
+    /// files as give it up, and had given none: only a catalog that goes on past
+    /// files that cannot be read gives a server up (D168, D186). It says nothing
+    /// of the file.
+    ServerGivenUp {
         /// The file, boxed to keep the error small.
         location: Box<Location>,
         /// The server, as messages name it.
         server: String,
-        /// The files in a row for which it did not answer.
+        /// The files in a row for which it failed.
         files: usize,
-        /// Whether it redirected some of them to a server that did not
+        /// How it failed for them.
+        how: ServerFailure,
+        /// Whether it redirected some of them to a server that failed so
         /// (D170).
         redirected: bool,
     },
@@ -426,6 +429,20 @@ pub enum Failure {
     /// body, an object whose length changed while it was read, a panic in the
     /// attempt, which is a defect of lasr-rs.
     Final,
+}
+
+/// How a server failed for the files for which it is given up
+/// ([`Error::ServerGivenUp`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ServerFailure {
+    /// It answered none of the requests, after their retries (D168).
+    Silent,
+    /// Its answers, after the retries, said that it is overloaded or failing:
+    /// one of the statuses that are retried (IO-9, D186).
+    Failing,
+    /// Some of the files met the one and some the other.
+    Both,
 }
 
 impl Failure {
@@ -602,7 +619,7 @@ impl Error {
             Self::Cancelled { .. }
             | Self::SchedulerPanicked { .. }
             | Self::HeaderPanicked { .. }
-            | Self::ServerSilent { .. }
+            | Self::ServerGivenUp { .. }
             | Self::S3Setup { .. }
             | Self::S3Unsupported { .. }
             | Self::NoNetwork { .. }
@@ -880,10 +897,11 @@ impl fmt::Display for Error {
                 "{location} was not read: internal error, a defect of lasr-rs to be reported: \
                  its reader panicked: {message}"
             ),
-            Self::ServerSilent {
+            Self::ServerGivenUp {
                 location,
                 server,
                 files,
+                how,
                 redirected,
             } => {
                 let or = if *redirected {
@@ -891,10 +909,21 @@ impl fmt::Display for Error {
                 } else {
                     ""
                 };
+                let how = match how {
+                    ServerFailure::Silent => "did not answer",
+                    ServerFailure::Failing => {
+                        "answered with a status that says it is overloaded or failing, such as \
+                         503,"
+                    }
+                    ServerFailure::Both => {
+                        "did not answer, or answered with a status that says it is overloaded or \
+                         failing, such as 503,"
+                    }
+                };
                 write!(
                     f,
-                    "{location} was not asked for: {server}{or} did not answer for {files} other \
-                     files in a row"
+                    "{location} was not asked for: {server}{or} {how} for {files} other files in \
+                     a row"
                 )
             }
             Self::Cancelled { url, range } => write!(

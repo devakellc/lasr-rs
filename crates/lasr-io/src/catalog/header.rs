@@ -24,11 +24,11 @@ use lasr_core::schema::Schema;
 use crate::batch::Asked;
 use crate::copc::is_copc;
 use crate::ept::EptDataset;
-use crate::error::{Error, guarded};
+use crate::error::{Error, Failure, ServerFailure, guarded};
 use crate::las::{LasFile, PointFormat};
 use crate::location::Location;
 use crate::source::{
-    ByteSource, ByteSources, LocalFile, forget_metadata, read_metadata_until, silence,
+    ByteSource, ByteSources, LocalFile, forget_metadata, last_request, read_metadata_until,
 };
 use crate::warning::Warning;
 
@@ -227,7 +227,7 @@ pub(super) struct Reading {
     /// Whether an error ends the reading. Any other takes the place of the
     /// header of its file.
     pub(super) stops: fn(&Error) -> bool,
-    /// Whether a server that does not answer is given up (D168), which a
+    /// Whether a server that fails for file after file is given up (D168), which a
     /// reading that ends with the first error has no use for.
     pub(super) gives_up: bool,
 }
@@ -247,7 +247,7 @@ pub(super) struct Reading {
 /// The error of a file that cannot be read or is not accepted takes the place
 /// of its header, unless it ends the reading. When this
 /// [gives up](Reading::gives_up) servers, a file that is not asked for because
-/// its server does not answer has [`Error::ServerSilent`] there; which these
+/// its server does not answer, or is overloaded, has [`Error::ServerGivenUp`] there; which these
 /// are, [`Turns`] says.
 ///
 /// # Errors
@@ -408,20 +408,34 @@ fn or_stop(header: Read, stops: fn(&Error) -> bool) -> Result<Read, Error> {
 
 /// What a file that was asked for tells of its server.
 fn told(source: &Arc<dyn ByteSource>, header: &Read) -> Told {
-    match header {
-        Ok(_) => Told::Read,
-        Err(Error::Request { .. }) => silence(source).map_or(Told::Answered, Told::Silent),
-        Err(_) => Told::Answered,
+    let Err(error) = header else {
+        return Told::Read;
+    };
+    let last = last_request(source);
+    match error {
+        Error::Request {
+            // The statuses that are retried (IO-9).
+            failure: Failure::Throttled | Failure::TransientStatus,
+            ..
+        } => Told::Failed(last),
+        Error::Request { .. } if !last.answered => Told::Failed(last),
+        _ => Told::Answered,
     }
 }
 
 /// The error of a file whose server was given up.
 fn not_asked(location: &Location, turns: &Turns, index: usize) -> Error {
-    Error::ServerSilent {
+    let row = turns.given_up_for(index);
+    Error::ServerGivenUp {
         location: Box::new(location.clone()),
         server: Server::of(location).map_or_else(String::new, |server| server.name()),
         files: SILENT_FILES,
-        redirected: turns.is_led_on(index),
+        how: match (row.silent, row.failing) {
+            (true, true) => ServerFailure::Both,
+            (false, true) => ServerFailure::Failing,
+            (_, false) => ServerFailure::Silent,
+        },
+        redirected: row.led_on,
     }
 }
 

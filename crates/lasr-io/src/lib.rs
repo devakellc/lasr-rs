@@ -53,7 +53,7 @@ pub use catalog::{
 };
 pub use counters::{Counts, HostCounts, IoCounts};
 pub use env::Environment;
-pub use error::{Error, Failure};
+pub use error::{Error, Failure, ServerFailure};
 #[cfg(feature = "remote")]
 pub use http::{Answer, EndpointClient, HttpClient, HttpObject};
 pub use location::{Location, Url};

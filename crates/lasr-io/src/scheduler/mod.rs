@@ -125,7 +125,7 @@ use crate::http::{Answer, HttpClient, Observer, RequestOptions, learn};
 use crate::location::{Location, Url};
 use crate::s3::S3Object;
 use crate::settings::{HttpSettings, SchedulerSettings};
-use crate::source::{ByteSource, Silence};
+use crate::source::{ByteSource, LastRequest};
 
 /// A remote object: its URL, the host its requests are counted for, and its
 /// length once an answer gave it (IO-1). Shared by the reads of a source.
@@ -170,16 +170,13 @@ impl Object {
         self.redirected.load(Ordering::Relaxed)
     }
 
-    /// The server that gave no answer to the last request, if it gave none. It
-    /// means something to a reader that is alone with the object, once its read
-    /// failed.
-    pub(crate) fn silence(&self) -> Option<Silence> {
-        let of = if self.led_on.load(Ordering::Relaxed) {
-            Silence::Elsewhere
-        } else {
-            Silence::Here
-        };
-        self.unanswered.load(Ordering::Relaxed).then_some(of)
+    /// What became of the last request. It means something to a reader that is
+    /// alone with the object, once its read failed.
+    pub(crate) fn last_request(&self) -> LastRequest {
+        LastRequest {
+            answered: !self.unanswered.load(Ordering::Relaxed),
+            led_on: self.led_on.load(Ordering::Relaxed),
+        }
     }
 
     /// A request is about to be sent.

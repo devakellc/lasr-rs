@@ -400,10 +400,11 @@ impl Catalog {
     /// end, for which an input that is not there is taken when its name does
     /// not say what it is (D167). The catalog holds the others.
     ///
-    /// A server that answers for none of three remote files in a row, and gave
-    /// none before, is given up: its other files are not asked for, and have
-    /// [`Error::ServerSilent`] (D168). So is one that redirects them to servers
-    /// that do not answer (D170). Point counts that add up to 2^64 or more are a
+    /// A server that answers for none of three remote files in a row, or only
+    /// that it is overloaded or failing (D186), and gave none before, is given
+    /// up: its other files are not asked for, and have
+    /// [`Error::ServerGivenUp`] (D168). So is one that redirects them to servers
+    /// that fail so (D170). Point counts that add up to 2^64 or more are a
     /// warning ([`WarningKind::PointCountsTooLarge`]).
     ///
     /// The files of a VPC are all opened, as [`fill_all`](Self::fill_all)

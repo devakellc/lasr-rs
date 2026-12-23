@@ -554,28 +554,30 @@ pub(crate) fn was_redirected(source: &Arc<dyn ByteSource>) -> bool {
     false
 }
 
-/// The server that gave no answer to a request.
+/// What became of the last request to a source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(feature = "remote"), allow(dead_code))]
-pub(crate) enum Silence {
-    /// That of the location.
-    Here,
-    /// One that a redirect led to.
-    Elsewhere,
+pub(crate) struct LastRequest {
+    /// Whether a server answered it: any status is an answer, but a redirect that
+    /// is followed, which leads to another request. There is none without a
+    /// connection, directly or through a proxy, or without TLS.
+    pub(crate) answered: bool,
+    /// Whether a redirect had led to it, and so to another server.
+    pub(crate) led_on: bool,
 }
 
-/// The server that gave no answer to the last request to `source`, if it gave
-/// none, or was not asked: no connection, directly or through a proxy, no TLS,
-/// or no answer to the request. Any status is an answer, but a redirect that is
-/// followed, which leads to another request.
-pub(crate) fn silence(source: &Arc<dyn ByteSource>) -> Option<Silence> {
+/// The last request to `source`, which this reader alone reads. One that was
+/// not asked counts as answered.
+pub(crate) fn last_request(source: &Arc<dyn ByteSource>) -> LastRequest {
     #[cfg(feature = "remote")]
     if let Some((_, object)) = crate::scheduler::scheduled(source) {
-        return object.silence();
+        return object.last_request();
     }
     #[cfg(not(feature = "remote"))]
     let _ = source;
-    None
+    LastRequest {
+        answered: true,
+        led_on: false,
+    }
 }
 
 impl fmt::Debug for ByteSources {
