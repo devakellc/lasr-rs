@@ -187,8 +187,11 @@ a default that a later step must confirm with evidence; the step is named.
 | D142 | The cells that only a window reaches | With a window larger than the cell, a chunk also writes the cells within `h` of its core box, with a buffer of `2h + res` (DM-30, FX-15), so that the raster does not depend on how the run is cut. The owner was told that such cells hold no point and only the window reaches them; that lasR leaves them empty in a chunked run, about 435 of 52,112 cells on the `bcts` tiles at 2 m with a window of 6 m; that in the author's model of 700 layouts the raster was then always that of a run in one piece, which the reviewer was checking, having preferred lasR's way before the model existed; that nothing changes when the window equals the cell; that it costs 3.6 % extra points in place of 2.4 %, and up to 15.0 % in place of 8.9 % for a window of 25 m on cells of 5 m; and that it is one more difference from lasR (V162). Queries keep to the cells of their own region. Answers OQ-95 with option (b) | User, 2026-12-22 |
 | D143 | The cells at the rim of a circle query | As lasR: the disc grown by the need is read, and a cell at the rim can miss points (FX-15, DM-32). The owner was told that whole cells would read 5 to 24 % more area. Answers OQ-94 with option (a) | User, 2026-12-22 |
 | D144 | Points outside the declared box of their file, in rasters of metrics that do not stream | They may be missing from the raster, and the report counts them (DM-24). The other options were an error, and reading every file once beforehand to correct its box. Answers OQ-98 with option (a) | User, 2026-12-22 |
+| D145 | S3 access that stops working during a run with `--allow-missing` | The run ends with the cause, for every remote format: "missing" covers only data that is really absent or refused (IO-17, IO-20). The owner was told that, as built, a part of the index of a COPC file that could not be read because temporary credentials had expired and could not be renewed would be listed as missing, and the run would go on without it. The other option was to list those parts as missing, with the cause. Follows D50 | User, 2026-12-23 |
 | D146 | EPT tiles of a coarser scale than the probe tile | An exception to D132: they give a warning, not an error, which says that a query of a region may miss points at its edge (IO-40). The owner was told that points within half a coarse step of the edge of a region can be missed; that in one made-up dataset 14 to 42 of 3,000 queries were short; that an error would refuse thousands of queries that are complete, and in two of the reviewer's three lossy datasets would catch none of the incomplete ones; and that no real dataset like this is known. The other option was an error. The warning is not certain to come: it appears only when a tile that is read shows it, and in two of the reviewer's sets 3 and 4 of 3,000 queries were short without it (found after the answer) | User, 2026-12-23 |
 | D147 | The largest EPT hierarchy that is read, and the list of its missing pages | 8.4 million nodes over all pages, as D87 for COPC: a larger hierarchy is refused with an error that says so. When units may be missing and more than 1,000 pages are, the report names the first 1,000 and counts the rest. The owner was told that a page is limited to 32 MiB but nothing limits all of them together; that a hostile hierarchy can name millions of pages that do not exist, 2 million taking 6.4 s and 2.3 GB for the list alone in the reviewer's test; that the numbers were proposed and not measured; and that a real dataset of 2 billion points has 282 pages and 1.2 MB of hierarchy. Not built with P1-8: its follow-up, P1-8b, builds it | User, 2026-12-23 |
+| D149 | A failure of the network during a run with `--allow-missing` | A failure of the network or an overloaded server that lasts after all retries (IO-9) ends the run with its cause, for every remote source: "missing" is only data that is absent or that may not be read (IO-17). The owner was told that such a piece was listed as missing and the run went on without it, although the data probably exists, so that results could lack it; and that a run over one bad server now stops. The other option was to keep listing it. Built in P1-6d. Answers OQ-103 with option (b) | User, 2026-12-23 |
+| D150 | `lasr info` over several sources when S3 refuses one of them | The others are reported and the refused one is named, with the exit status of D104, as for a file that cannot be read. The owner was told that the alternative is to stop at the first error of access. Built with the second half of P1-11. Answers OQ-104 with option (a) | User, 2026-12-23 |
 
 ## 2. Terms
 
@@ -1234,14 +1237,52 @@ of tiles, 487 of the 1,592 tiles having more than one request
   point count, since its parent holds only −1 for it. A missing root page is
   always an error. lasR always warns and continues (section 12, V14; D15).
   S3 answers 403 for a missing key when the caller may not list the bucket:
-  the unit cannot be read, whichever it is, and the same rule holds. A bucket
-  that does not exist (`NoSuchBucket`) is a wrong location, not a missing
-  unit.
+  the unit cannot be read, whichever it is, and the same rule holds.
+  Only an error of the unit makes it missing. One of the access of the run ends
+  the run with its cause, with `--allow-missing` as without, because every
+  other unit would fail so too, or be left out although it is there (D145): S3
+  access that is set up and does not work, or that version 1 does not support
+  (IO-19, IO-20), and a refusal of S3 for the credentials, their account, the
+  clock, the bucket or the way requests are made. The code of the refusal tells
+  them apart (the table below); a bucket that does not exist (`NoSuchBucket`)
+  is a wrong location, not a missing unit. `Error::concerns_run` says it for
+  every error, and each reader that skips units asks it.
   The scheduler gives each read of a batch its own bytes or its own error,
   after the retries, and goes on with the others; the reader decides, and
   cancels the run when the unit fails it. An error that says that the run has
   ended, by a cancel or by a panic of the scheduler (D130), is of no unit:
   it is never skipped nor listed as missing, and the reader stops with it.
+
+  What S3 refuses, by the codes of its API reference ("Error") that a GET of an
+  object can meet, `UserSuspended`, which other stores send, and
+  `InvalidTokenId`, which MinIO and its fork send for `InvalidToken`:
+
+  | About | Codes |
+  | --- | --- |
+  | The object: a missing unit | `AccessDenied`, `InvalidObjectState` (archived), `InvalidRange`, `InvalidURI`, `KeyTooLongError`, `NoSuchKey`, `NoSuchVersion`; after the retries of IO-9 `InternalError`, `RequestTimeout`, `ServiceUnavailable`, `SlowDown`; and `OperationAborted` |
+  | The credentials: the run ends | `ExpiredToken`, `InvalidAccessKeyId`, `InvalidSecurity`, `InvalidToken`, `InvalidTokenId`, `MissingSecurityHeader`, `SignatureDoesNotMatch`, `TokenRefreshRequired` |
+  | Their account: the run ends | `AccountProblem`, `AllAccessDisabled`, `InvalidPayer`, `NotSignedUp`, `UserSuspended` |
+  | The clock: the run ends | `RequestTimeTooSkewed` |
+  | The bucket or its region: the run ends | `AuthorizationHeaderMalformed`, `InvalidBucketName`, `NoSuchBucket`, `PermanentRedirect`, `TemporaryRedirect` |
+  | How requests are made: the run ends | `InvalidArgument`, `InvalidRequest`, `MethodNotAllowed`, `NotImplemented` |
+
+  Those of the region end the run only when IO-21 finds no region to follow,
+  and those of expired credentials when IO-19 finds no others. Without a code,
+  or with one that is not in the table (an answer without a body, a proxy,
+  another store), the status and the body decide:
+
+  | Answer without a known code | About |
+  | --- | --- |
+  | 403 without a body | The object: a missing unit |
+  | 403 with a body: another store gives a reason that lasr-rs does not know, such as `SecurityTokenExpired`, which may be the credentials | The access: the run ends |
+  | 404, 410, 416; after the retries 408, 429, 500, 502, 503, 504 | The object: a missing unit |
+  | Any other status, 400 and 401 among them | The access: the run ends |
+
+  The message shows a code that is not in the table when it has the form of
+  one, letters and dots, 64 at most, and is no piece of what signed the
+  request; else it says that the reason is not known. A body that is lost on
+  the way says nothing: the request failed as with any lost body, and is
+  retried (IO-9).
 
 When a run is cancelled (EN-43, EN-45), no request starts or is retried any
 more, every read that waits for the scheduler ends at once with an error
@@ -1373,7 +1414,8 @@ proxy; and URLs with their query string at the trace level of its logs
   two files holds both for the profile, and one key alone in a file is an error
   (D50). The variables are refused before the shared files are read, where the
   AWS SDKs would use them; `AWS_ROLE_ARN` alone, which does nothing for them,
-  only when nothing else gives credentials.
+  only when nothing else gives credentials. Such an error, and any other of
+  S3 access, ends the run also with `--allow-missing` (IO-17, D145).
 - **IO-21.** The region is `AWS_REGION`, else `AWS_DEFAULT_REGION`, else the
   region of the profile, else the one the bucket reports when it refuses a
   request with 301, 307 or 400 (`x-amz-bucket-region`, else `Region` in the
@@ -1928,20 +1970,23 @@ proxy; and URLs with their query string at the trace level of its logs
   and kept for the run; the plan and the counters show what it cost.
 
   With `--allow-missing` a page other than the root page that cannot be read is
-  a missing unit of IO-17, and the nodes below its node are left out. That is
-  settled when the hierarchy is loaded, for the whole run: each page is asked
-  for once, with its retries, and one that could be read later stays missing,
-  so that every chunk is answered from the same nodes. A query that allows no
-  missing page is then an error on that file. Pages that one request was to
-  bring are missing together. Every check of IO-34 is made but the last: the
-  points cannot be added up to those of the header, so that a node which a page
-  that was read leaves out cannot be told from those of the missing pages. The
-  report gives the pages with their keys, and the number of points of the
-  header that no page read lists, which is theirs together. A node that cannot
-  be fetched, or whose bytes do not decode to the points it counts, is a
-  missing unit too, reported with its key and count. A fault of the hierarchy,
-  a point outside its node among them, is not: which points are missing cannot
-  be told, so it is never skipped, whatever is allowed.
+  a missing unit of IO-17, and the nodes below its node are left out. When the
+  error is of the run and not of the page (D145), the query fails with it and
+  nothing of the hierarchy is kept, so that no later query is answered without
+  the pages. What is missing is settled when the hierarchy is loaded, for the
+  whole run: each page is asked for once, with its retries, and one that could
+  be read later stays missing, so that every chunk is answered from the same
+  nodes. A query that allows no missing page is then an error on that file.
+  Pages that one request was to bring are missing together. Every check of
+  IO-34 is made but the last: the points cannot be added up to those of the
+  header, so that a node which a page that was read leaves out cannot be told
+  from those of the missing pages. The report gives the pages with their keys,
+  and the number of points of the header that no page read lists, which is
+  theirs together. A node that cannot be fetched, or whose bytes do not decode
+  to the points it counts, is a missing unit too, reported with its key and
+  count. A fault of the hierarchy, a point outside its node among them, is not:
+  which points are missing cannot be told, so it is never skipped, whatever is
+  allowed.
 
 ### 5.7 EPT, reading
 
@@ -2850,7 +2895,8 @@ pub trait StreamingStage: Stage {
   stage's would break them. An error that says that the run has ended, by a
   cancel or by a panic of the scheduler (IO-17, D130), is not that of a
   chunk: the run stops with it, as EN-43 says, since every later remote read
-  would fail with it too.
+  would fail with it too. The same holds for an error of the access of the run
+  (IO-17, D145), and `Error::concerns_run` is true for both.
 - **EN-45.** An interrupt signal cancels the run the same way as an error.
 - **EN-46.** When a chunk has no point left after a stage, the remaining
   stages are skipped for that chunk, as in lasR; `summarise` with metrics
@@ -3898,6 +3944,8 @@ they stay cheap:
 | OQ-96 | A source whose GPS times are all 0, beside sources of the other encoding (D137). Many files of point format 1 hold no time but 0. (a) It counts, as its header says: nothing but reading all its points shows that they are 0, the refusal has to come before that, and 0 is a time in both encodings (midnight of a Sunday; 14 September 2011). The user removes `gpstime` or writes one file per source. (b) A file is refused only when a chunk with a time other than 0 is met, late, after hours of work. (c) The catalog reads such sources first. P1-4b built (a) and recommends it . Answered on 2026-12-23 (D139): (a) | Answered |
 | OQ-97 | A source whose header gives the wrong encoding: bit 0 unset over adjusted times, which `lasinfo` warns of. This is common: `pdal translate` of a file of adjusted times writes the bit 0 by default and leaves the times as they are, and keeps the bit only with `global_encoding=1` or `forward=all` (run in the reference image on `gps/adjusted.las`), so that tiles that went through PDAL often have the wrong bit. Merged with a source whose header is right, D137 refuses a file whose times would all be adjusted. (a) The header decides, as built: the times are known only once they are read, and week times cannot be told from adjusted ones when they are small. The error says how many sources have each and that a header may be wrong; `las2las -set_global_encoding_gps_bit 1` corrects one. (b) Besides, an option of `write_las` that says which encoding the times have. (c) A warning in place of the refusal. The author and the reviewer recommend (a) now and (b) in P2a-7 . Answered on 2026-12-23 (D140): (a) now, with (b) in P2a-7 | Answered |
 | OQ-98 | Points outside the declared box of their file (a stale header, DM-24) in a merged raster of metrics that do not stream. The metrics that stream take every core point inside the raster, whose grid comes from the declared boxes (DM-27); a point beyond it is in none, but where its window reaches the grid (FX-15). For the others a chunk writes the cells of its core region (DM-30), found from declared boxes before any point is read, and such a point can lie in a cell that no chunk writes. Options: (a) it may be missing from the raster, and the report counts the points outside their boxes, which is what is written; (b) such a point is an error when a metric does not stream: no silent difference, but a run fails on a header that is a little wrong; (c) the boxes are corrected from the data before planning: right, but every file is read twice. The implementer recommends (a), and the reviewer of D136 takes it too: lasR drops these points everywhere (V28), and the report says so. Answered on 2026-12-22 (D144): (a) | Answered |
+| OQ-103 | What a failure that lasts after all retries (a timeout, a lost connection, 503) means with `--allow-missing`. IO-17 lists the unit as missing; D145 says that missing is only what is absent or refused. Options: (a) the unit is missing, as built; (b) the run ends with the cause. Answered on 2026-12-23 (D149): (b) | Answered |
+| OQ-104 | `lasr info` over several sources when S3 refuses the credentials or the bucket of one. Options: (a) the others are reported and that one is named, as D104 says of an unreadable file; (b) it stops, as a run does (D145). Answered on 2026-12-23 (D150): (a) | Answered |
 
 ## 15. References
 
@@ -4473,6 +4521,30 @@ making a rule of the limit panic (D130). The changes:
   It is now an error of its own kind, and IO-17 and EN-44 say that neither
   option passes over one that ended the run, a cancel included. This follows
   from D130, by which the run is cancelled.
+
+P1-6c built what the owner decided on S3 access that stops working during a
+run with `--allow-missing` (D145). The review of P1-5e had found that the pages
+of a COPC file were then listed as missing for good, also after the access
+worked again. The changes:
+
+- IO-17 says which errors are of the unit and which of the run, with a table of
+  the codes of S3 and what decides without one; IO-20, IO-36 and EN-44 follow.
+- The common case is keys in the environment that expire: S3 answers
+  `ExpiredToken`, which is an error of the request like any other. The object
+  that read the code therefore marks it, by a kind of failure of its own
+  (`Failure::Access`), which the scheduler passes on.
+- `InvalidRequest` and `InvalidArgument` say several things, some of them of
+  one object, such as one encrypted with a key of its owner. They end the run,
+  which loses no data in silence.
+- The messages of a refusal say where the credentials come from: the
+  environment, which of the shared files, or which endpoint.
+- The review found two ways left to take a refusal of the credentials for a
+  missing unit. A refusal whose body was cut was judged by its status, so that
+  `InvalidAccessKeyId` left out pages and `ExpiredToken` asked for no new
+  credentials: a lost body is now a failure that is retried. And a 403 with a
+  code of another store was a missing unit: it ends the run.
+- The owner answered both questions of the package: OQ-103 (D149) and OQ-104
+  (D150).
 
 P1-2 part 2 added the LAS 1.5 files of LAStools, the LAZ files whose
 counts disagree and the fuzz targets of the LAS reader. The changes:

@@ -78,6 +78,9 @@ pub enum Fault {
         /// The body.
         body: String,
     },
+    /// Answer with this status and this body, announced whole, of which this
+    /// many bytes are sent; then close the connection.
+    RefuseCut(u16, String, usize),
     /// Wait this long, then answer plainly.
     Delay(Duration),
     /// Wait until this many requests with a `Hold` of the same count wait,
@@ -891,6 +894,12 @@ fn answer(
                 .and_then(|()| stream.write_all(b"0\r\n\r\n"))
                 .and_then(|()| stream.flush())
                 .is_ok();
+        }
+        Some(Fault::RefuseCut(status, body, sent)) => {
+            let _ = write_head(stream, *status, &[], Some(body.len() as u64))
+                .and_then(|()| stream.write_all(&body.as_bytes()[..*sent]))
+                .and_then(|()| stream.flush());
+            return false;
         }
         Some(Fault::Delay(delay)) => thread::sleep(*delay),
         Some(Fault::Hold(count)) => {

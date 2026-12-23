@@ -107,8 +107,8 @@ struct State {
 enum Found {
     /// Nothing: requests are not signed.
     Nothing,
-    /// Credentials that stay for the run.
-    Fixed(Arc<Credentials>),
+    /// Credentials that stay for the run, and where they were found.
+    Fixed(String, Arc<Credentials>),
     /// Credentials of an endpoint, which gives new ones.
     Renewed(Source, Arc<Credentials>),
 }
@@ -254,6 +254,18 @@ impl CredentialChain {
         }
     }
 
+    /// Where the credentials at hand come from, for a message: a file, the
+    /// environment or an endpoint, never what one of them holds. `None` when
+    /// there are none.
+    pub(super) fn source(&self) -> Option<String> {
+        match self.state().found.as_ref()? {
+            Found::Nothing => None,
+            Found::Fixed(place, _) => Some(place.clone()),
+            Found::Renewed(Source::Container(_), _) => Some(CONTAINER.to_string()),
+            Found::Renewed(Source::Metadata(_), _) => Some(METADATA.to_string()),
+        }
+    }
+
     /// The profile of the shared files, read on first use: the one
     /// `AWS_PROFILE` names, else `AWS_DEFAULT_PROFILE`, else `default`. A
     /// profile that is named and is in neither file is an error; without
@@ -299,15 +311,16 @@ impl CredentialChain {
             return Ok(Found::Nothing);
         }
         if let Some(credentials) = of_environment(env)? {
-            return Ok(Found::Fixed(Arc::new(credentials)));
+            let place = "the environment".to_string();
+            return Ok(Found::Fixed(place, Arc::new(credentials)));
         }
         if is_set(env, "AWS_WEB_IDENTITY_TOKEN_FILE") {
             return Err(web_identity("AWS_ROLE_ARN and AWS_WEB_IDENTITY_TOKEN_FILE"));
         }
-        if let Some((credentials, warning)) = of_profile(&*self.profile()?)? {
+        if let Some((place, credentials, warning)) = of_profile(&*self.profile()?)? {
             *self.warnings.lock().unwrap_or_else(PoisonError::into_inner) =
                 warning.into_iter().collect();
-            return Ok(Found::Fixed(Arc::new(credentials)));
+            return Ok(Found::Fixed(place, Arc::new(credentials)));
         }
         if let Some(url) = container_url(env)? {
             let source = Source::Container(url);
@@ -531,7 +544,7 @@ impl Found {
     fn credentials(&self) -> Option<Arc<Credentials>> {
         match self {
             Self::Nothing => None,
-            Self::Fixed(credentials) | Self::Renewed(_, credentials) => {
+            Self::Fixed(_, credentials) | Self::Renewed(_, credentials) => {
                 Some(Arc::clone(credentials))
             }
         }
@@ -779,7 +792,7 @@ fn shared_file(env: &Environment, variable: &str, name: &str) -> Option<(PathBuf
 /// Keys are complete when one file holds both: the credentials file first,
 /// then the config file, never a key or the token of one with those of the
 /// other. One key alone in a file is an error, whatever else there is (D50).
-fn of_profile(profile: &Profile) -> Result<Option<(Credentials, Option<Warning>)>, Fault> {
+fn of_profile(profile: &Profile) -> Result<Option<(String, Credentials, Option<Warning>)>, Fault> {
     let refuse = |setting: &str| {
         Fault::unsupported(format!("an AWS profile that sets {setting}"), GIVE_KEYS)
     };
@@ -835,7 +848,7 @@ fn of_profile(profile: &Profile) -> Result<Option<(Credentials, Option<Warning>)
             location: Location::Local(PathBuf::from(file)),
             kind: WarningKind::S3SettingsPassedOver { settings: others },
         });
-        return Ok(Some((credentials, warning)));
+        return Ok(Some((place(), credentials, warning)));
     }
     match others.first() {
         Some(setting) => Err(refuse(setting)),
