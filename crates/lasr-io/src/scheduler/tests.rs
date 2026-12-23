@@ -1278,10 +1278,10 @@ fn copc_after_its_root_page(rig: &Rig) -> Arc<CopcFile> {
 }
 
 /// How many nodes a query that allows missing pages gives, and the pages.
-fn nodes_and_missing(file: &CopcFile) -> Result<(usize, usize), Error> {
+fn nodes_and_missing(file: &CopcFile) -> Result<(usize, u64), Error> {
     let selected = file.las().select(&Selection::all());
     file.nodes_but_missing(&Query::default(), &selected)
-        .map(|(nodes, missing)| (nodes.len(), missing.len()))
+        .map(|(nodes, missing)| (nodes.len(), missing.count()))
 }
 
 /// A reader that skips units does not skip those whose request panicked: the
@@ -1308,7 +1308,7 @@ fn a_panic_in_a_request_leaves_no_page_out() {
     let error = query(&file).unwrap_err();
     assert!(error.to_string().contains("panicked"), "{error}");
     assert!(error.concerns_run() && !error.ended_run(), "{error}");
-    assert_eq!(file.missing().0.len(), 0);
+    assert_eq!(file.missing().0.count(), 0);
     panic_on(None);
     assert_eq!(query(&file).unwrap(), (149, 0));
 }
@@ -1336,7 +1336,7 @@ fn a_thread_that_cannot_be_started_leaves_no_page_out() {
     let error = within(&query).unwrap_err();
     assert!(error.to_string().contains("no more threads"), "{error}");
     assert!(error.concerns_run() && !error.ended_run(), "{error}");
-    assert_eq!(file.missing().0.len(), 0);
+    assert_eq!(file.missing().0.count(), 0);
     rig.grant(1 << 20, None);
     assert!(within(&first).iter().all(Result::is_ok));
 }
@@ -1666,7 +1666,10 @@ fn objects_received_say_what_the_next_reserve() {
 #[test]
 fn nothing_is_kept_beside_a_whole_object() {
     let mut cache = Cache::default();
-    let url = Url::parse("http://host/a").unwrap();
+    let name = CacheName {
+        url: Url::parse("http://host/a").unwrap(),
+        of_s3: false,
+    };
     for asked in [
         Asked::Range(0..10),
         Asked::Whole { most: 1000 },
@@ -1679,15 +1682,15 @@ fn nothing_is_kept_beside_a_whole_object() {
             Asked::Whole { .. } => vec![2; 100],
         });
         let key = CacheKey {
-            url: url.clone(),
+            name: name.clone(),
             asked,
         };
         cache.resolve(key, bytes);
-        let kept = &cache.ready[&url];
+        let kept = &cache.ready[&name];
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].bytes.capacity(), kept[0].bytes.len());
     }
-    assert!(cache.ready[&url][0].whole);
+    assert!(cache.ready[&name][0].whole);
 }
 
 /// Metadata is never held back, and holds no point data back (IO-14): what

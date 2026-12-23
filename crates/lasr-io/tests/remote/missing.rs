@@ -49,10 +49,10 @@ fn serve_as(query: &str, read_timeout: Duration, env: Environment) -> (TestServe
 }
 
 /// How many nodes a query that allows missing pages gives, and the pages.
-fn query(file: &CopcFile) -> Result<(usize, usize), Error> {
+fn query(file: &CopcFile) -> Result<(usize, u64), Error> {
     let selected = file.las().select(&Selection::all());
     file.nodes_but_missing(&Query::default(), &selected)
-        .map(|(nodes, missing)| (nodes.len(), missing.len()))
+        .map(|(nodes, missing)| (nodes.len(), missing.count()))
 }
 
 /// The root page is read, then the one request of both other pages fails in
@@ -150,7 +150,7 @@ fn what_leaves_open_whether_a_page_is_there_ends_the_run() {
         assert!(error.concerns_run() && !error.ended_run(), "{error}");
         let said = format!("({attempts} attempt");
         assert!(error.to_string().contains(&said), "{fault:?}: {error}");
-        assert_eq!(file.missing().0.len(), 0, "{fault:?}");
+        assert_eq!(file.missing().0.count(), 0, "{fault:?}");
         assert_eq!(query(&file).unwrap(), (NODES, 0), "{fault:?}");
     }
 }
@@ -193,7 +193,7 @@ fn a_page_that_is_absent_or_refused_is_missing() {
         for _ in 0..2 {
             assert_eq!(query(&file).unwrap(), (NODES_OF_THE_ROOT_PAGE, 2));
         }
-        for page in file.missing().0 {
+        for page in file.missing().0.named {
             assert_eq!(page.error.failure(), Some(failure), "{}", page.error);
             assert!(!page.error.concerns_run(), "{}", page.error);
         }
@@ -218,7 +218,7 @@ fn ended_by_the_link(file: &CopcFile, status: u16) {
     for part in ["X-Amz", "3600", "QZXJ", "?"] {
         assert!(!shown.contains(part), "{shown}");
     }
-    assert_eq!(file.missing().0.len(), 0);
+    assert_eq!(file.missing().0.count(), 0);
     assert_eq!(query(file).unwrap(), (NODES, 0), "after {said}");
 }
 
@@ -238,7 +238,7 @@ fn a_signed_link_that_expires_ends_the_run() {
         let (server, file) = signed();
         fail_after_the_root_page(&server, &Fault::Status(status), 1);
         assert_eq!(query(&file).unwrap(), (NODES_OF_THE_ROOT_PAGE, 2));
-        for page in file.missing().0 {
+        for page in file.missing().0.named {
             let said = page.error.to_string();
             assert!(!said.contains("expired"), "{said}");
         }
@@ -282,7 +282,7 @@ fn an_empty_query_string_is_no_signature() {
             (NODES_OF_THE_ROOT_PAGE, 2),
             "{given}"
         );
-        for page in file.missing().0 {
+        for page in file.missing().0.named {
             let said = page.error.to_string();
             assert!(!said.contains("expired"), "{said}");
         }
@@ -355,5 +355,5 @@ fn a_run_that_is_cancelled_has_no_missing_page() {
     sources.cancel();
     let error = query(&file).unwrap_err();
     assert!(error.ended_run() && error.concerns_run(), "{error}");
-    assert_eq!(file.missing().0.len(), 0);
+    assert_eq!(file.missing().0.count(), 0);
 }

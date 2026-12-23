@@ -95,9 +95,10 @@ pub(crate) fn parse_vlrs(
 ) -> Vec<Record> {
     let end = offset_to_point_data as usize;
     let mut at = usize::from(header_size);
-    // The count comes from the file: the records are made as they are read,
-    // never allocated by it.
-    let mut records = Vec::new();
+    // The count comes from the file: room is made for as many records as these
+    // bytes can hold at most, so that a list of 77,000 is not copied to grow.
+    let room = (bytes.len() / VLR_HEADER).min(declared as usize);
+    let mut records = Vec::with_capacity(room);
     for index in 0..declared {
         if end - at < VLR_HEADER {
             warnings.push(WarningKind::MissingRecords {

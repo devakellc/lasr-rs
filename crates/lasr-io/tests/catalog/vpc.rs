@@ -78,7 +78,7 @@ fn the_edge_tiles_as_a_vpc_and_as_files() {
     let vpc = build(&[fixture("synthetic/edges/tiles.vpc")]).unwrap();
     // The order of the features, not of the names.
     assert_eq!(names(&vpc), ["west.las", "east.las"]);
-    assert_eq!(vpc.point_count(), 225);
+    assert_eq!(vpc.point_count(), Some(225));
     // lasR's area is that of the declared boxes.
     let golden = Manifest::load().case("summarise_edges_vpc").result();
     let b = vpc.bounds();
@@ -142,7 +142,7 @@ fn versions_of_stac_and_of_its_extensions() {
     ] {
         let mut f = feature("a.laz", json!({}));
         f["stac_extensions"] = extensions;
-        assert_eq!(catalog(&[f]).point_count(), 10);
+        assert_eq!(catalog(&[f]).point_count(), Some(10));
     }
 }
 
@@ -156,7 +156,7 @@ fn a_malformed_datetime_is_ignored() {
         Value::Null,
     ] {
         let f = feature("a.laz", json!({"datetime": datetime}));
-        assert_eq!(catalog(&[f]).point_count(), 10);
+        assert_eq!(catalog(&[f]).point_count(), Some(10));
     }
 }
 
@@ -170,14 +170,22 @@ fn counts_are_64_bit_numbers() {
         (json!(531_662.0), 531_662),
     ] {
         let c = catalog(&[feature("a.laz", json!({"pc:count": count}))]);
-        assert_eq!(c.sources()[0].point_count(), expected);
+        assert_eq!(c.sources()[0].point_count(), Some(expected));
     }
     // lasR reads -1 as 2^64 - 1.
-    for count in [json!(-1), json!(1.5), json!("10"), json!([10]), json!(true)] {
+    let beyond: Value = serde_json::from_str("18446744073709551616").unwrap();
+    for count in [
+        json!(-1),
+        json!(1.5),
+        json!("10"),
+        json!([10]),
+        json!(true),
+        beyond,
+    ] {
         let f = feature("a.laz", json!({"pc:count": count}));
         let message = malformed(collection(&[f]).to_string());
         assert!(
-            message.contains("'pc:count' is not a whole number"),
+            message.contains("'pc:count' is not a whole number from 0 to 2^64 - 1"),
             "{message}"
         );
     }
@@ -517,7 +525,7 @@ fn a_stale_vpc_is_told() {
     let changes = json!({"pc:count": 49, "proj:epsg": 3005, "index:indexed": true,
                          "proj:bbox": [0, 0, 100, 100]});
     let c = opened("geotiff_projected", changes);
-    assert_eq!(c.point_count(), 49);
+    assert_eq!(c.point_count(), Some(49));
     assert_eq!(c.crs().unwrap().info().code, Some(3005));
     assert_eq!(c.bounds().xmax(), 100.0);
     let names: Vec<_> = c.warnings().iter().map(|w| w.kind.name()).collect();
@@ -822,7 +830,7 @@ fn a_feature_without_box_or_count_has_its_file_opened() {
         json!({"pc:count": null, "proj:bbox": BOX}),
     ])])
     .unwrap();
-    assert_eq!(c.sources()[1].point_count(), 50);
+    assert_eq!(c.sources()[1].point_count(), Some(50));
     assert_eq!(c.sources()[1].bounds().xmax(), BOX[3]);
     assert_eq!(told(&c), []);
     let vpc = vpc([json!({"pc:count": null}), json!({})]);
@@ -870,7 +878,7 @@ fn a_feature_that_counts_no_point_has_its_file_opened() {
 
         let c = build("a.las", &bbox).unwrap();
         assert_eq!(names(&c), ["a.las", "b.las"]);
-        assert_eq!(c.point_count(), 50 + 10);
+        assert_eq!(c.point_count(), Some(50 + 10));
         let b = c.sources()[0].bounds();
         assert_eq!((b.xmin(), b.ymax()), (BOX[0], BOX[4]));
         assert_eq!(c.sources()[0].z(), Some([BOX[2], BOX[5]]));
@@ -1146,7 +1154,7 @@ fn files_that_are_no_vpc() {
     // A byte-order mark, as lasR; an extension in capitals, which it refuses.
     dir.write("a.laz", "");
     let marked = dir.write("B.VPC", format!("\u{feff}{good}"));
-    assert_eq!(build(&[marked]).unwrap().point_count(), 10);
+    assert_eq!(build(&[marked]).unwrap().point_count(), Some(10));
 }
 
 /// D75: a WKT longer than those that are parsed is kept

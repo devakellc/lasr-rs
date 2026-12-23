@@ -40,10 +40,10 @@ fn open(sources: &Arc<ByteSources>) -> CopcFile {
 }
 
 /// How many nodes a query that allows missing pages gives, and the pages.
-fn query(file: &CopcFile) -> Result<(usize, usize), Error> {
+fn query(file: &CopcFile) -> Result<(usize, u64), Error> {
     let selected = file.las().select(&Selection::all());
     file.nodes_but_missing(&Query::default(), &selected)
-        .map(|(nodes, missing)| (nodes.len(), missing.len()))
+        .map(|(nodes, missing)| (nodes.len(), missing.count()))
 }
 
 /// The request after the one of the root page, which brings both other pages,
@@ -95,7 +95,7 @@ fn a_refusal_of_the_run_leaves_no_page_out() {
         assert!(said.contains(words), "{said}");
         assert!(said.contains("f.copc.laz"), "{said}");
         assert!(!format!("{error:?} {said}").contains("QZXJ"), "{said}");
-        assert_eq!(file.missing().0.len(), 0);
+        assert_eq!(file.missing().0.count(), 0);
 
         assert_eq!(query(&file).unwrap(), (NODES, 0), "after {said}");
     }
@@ -117,7 +117,7 @@ fn a_refusal_of_the_object_leaves_its_pages_out() {
         refuse_after_the_root_page(&server, &fault, 1);
         assert_eq!(query(&file).unwrap(), (NODES_OF_THE_ROOT_PAGE, 2));
         let (missing, _) = file.missing();
-        assert!(missing.iter().all(|page| !page.error.concerns_run()));
+        assert!(missing.named.iter().all(|page| !page.error.concerns_run()));
     }
 }
 
@@ -178,7 +178,7 @@ fn a_range_refused_within_the_file_leaves_no_page_out() {
         let error = query(&file).unwrap_err();
         assert_eq!(error.failure(), Some(Failure::Final), "{fault:?}: {error}");
         assert!(error.concerns_run(), "{error}");
-        assert_eq!(file.missing().0.len(), 0);
+        assert_eq!(file.missing().0.count(), 0);
         assert_eq!(query(&file).unwrap(), (NODES, 0), "after {error}");
     }
 }

@@ -63,7 +63,7 @@ impl Drop for Shown<'_> {
 fn the_seeds_stay_within_the_budgets() {
     let _alone = alone();
     let made = files("fuzz/seeds");
-    assert!(made.len() >= 175, "{made:?}");
+    assert!(made.len() >= 184, "{made:?}");
     let (mut points, mut indexes) = (0, 0);
     let (mut seen, mut seen_copc, mut seen_s3) = (0, 0, 0);
     let (mut seen_crs, mut seen_text) = (0, 0);
@@ -72,7 +72,7 @@ fn the_seeds_stay_within_the_budgets() {
         .filter(|p| p.extension().is_some_and(|e| e == "json"));
     let mut pipelines = 0;
     for path in corpus {
-        println!("{}", path.display());
+        let _shown = Shown(&path);
         let data = std::fs::read(&path).expect("a pipeline");
         let name = path.file_stem().expect("a name").to_string_lossy();
         let read = pipeline::read(&data, meter::peak);

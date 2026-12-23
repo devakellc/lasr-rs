@@ -568,8 +568,8 @@ fn a_missing_page_beside_the_region_is_left_out_as_nodes_are() {
         depth: Some(1),
     };
     let (nodes, missing) = file.list_but_missing(&query).unwrap();
-    assert!(missing.is_empty(), "the query needs no missing page");
-    assert_eq!(file.missing().0.len(), 1);
+    assert!(missing.count() == 0, "the query needs no missing page");
+    assert_eq!(file.missing().0.count(), 1);
     let selected = file.las().select(&Selection::all());
     let refused = |e: &Error| matches!(e, Error::CopcHierarchy { .. });
     let errors = nodes.iter().filter_map(|n| file.read(n, &selected).err());
@@ -580,8 +580,102 @@ fn a_missing_page_beside_the_region_is_left_out_as_nodes_are() {
     let selected = file.las().select(&Selection::all());
     let query = down_to(1);
     let (nodes, missing) = file.list_but_missing(&query).unwrap();
-    assert_eq!(missing.len(), 1);
+    assert_eq!(missing.count(), 1);
     assert!(nodes.iter().all(|n| file.read(n, &selected).is_ok()));
+}
+
+/// `small` with a root page that leads to `count` more pages, of nodes at depth
+/// 20 along its south edge, all missing beyond the end of what can be read.
+#[derive(Debug)]
+struct Holes {
+    memory: MemorySource,
+    /// Where the first missing page starts.
+    from: u64,
+    reads: AtomicUsize,
+}
+
+impl Holes {
+    fn open(count: u32) -> (Arc<Self>, CopcFile) {
+        let mut data = bytes(&made("small"));
+        // The place and the size of the root page, in the info record.
+        let at = 375 + 54 + 40;
+        let word = |at: usize| u64::from_le_bytes(data[at..at + 8].try_into().unwrap()) as usize;
+        let (offset, size) = (word(at), word(at + 8));
+        let mut root = data[offset..offset + size].to_vec();
+        let start = data.len();
+        let from = (start + size) as u64 + 32 * u64::from(count);
+        for i in 0..count {
+            // From the highest key down.
+            let x = (1 << 20) - 1 - i as i32;
+            root.extend([20, x, 0, 0].iter().flat_map(|v: &i32| v.to_le_bytes()));
+            root.extend((from + 32 * u64::from(i)).to_le_bytes());
+            root.extend([32i32, -1].iter().flat_map(|v| v.to_le_bytes()));
+        }
+        data[at..at + 8].copy_from_slice(&(start as u64).to_le_bytes());
+        data[at + 8..at + 16].copy_from_slice(&(root.len() as u64).to_le_bytes());
+        data.extend(root);
+        data.resize(data.len() + 32 * count as usize, 0);
+        let source = Arc::new(Self {
+            memory: MemorySource::new(Location::Local("made.copc.laz".into()), data),
+            from,
+            reads: AtomicUsize::new(0),
+        });
+        let file = CopcFile::open(Arc::clone(&source) as Arc<dyn ByteSource>).unwrap();
+        (source, file)
+    }
+}
+
+impl ByteSource for Holes {
+    fn location(&self) -> &Location {
+        self.memory.location()
+    }
+    fn length(&self) -> Option<u64> {
+        self.memory.length()
+    }
+    fn read(&self, range: Range<u64>) -> Result<Vec<u8>, Error> {
+        self.memory.read(range)
+    }
+    fn read_all(&self, most: u64) -> Result<Vec<u8>, Error> {
+        self.memory.read_all(most)
+    }
+    fn read_metadata(&self, range: Range<u64>) -> Result<Vec<u8>, Error> {
+        let before = self.reads.fetch_add(1, Ordering::SeqCst);
+        // Rather than for ever.
+        assert!(before < 5000, "missing pages are asked for again");
+        if range.start < self.from {
+            return self.memory.read(range);
+        }
+        Err(Error::Request {
+            url: Box::new(Url::parse("https://h.example/made.copc.laz").unwrap()),
+            range: Some(range),
+            failure: Failure::Refused,
+            cause: "a trap".into(),
+        })
+    }
+}
+
+/// Each missing page is asked for once for the file, also those that are
+/// counted and not named.
+#[test]
+fn more_missing_pages_than_are_named_are_asked_for_once() {
+    for (count, named) in [(1000, 1000), (1001, 1000), (3000, 1000)] {
+        let (source, file) = Holes::open(count);
+        let opened = source.reads.load(Ordering::SeqCst);
+        for _ in 0..2 {
+            let (nodes, missing) = file.list_but_missing(&Query::default()).unwrap();
+            assert!(!nodes.is_empty());
+            assert_eq!(missing.count(), u64::from(count));
+            assert_eq!(missing.named.len(), named);
+        }
+        // Every page, the root page and the one that `small` has below it.
+        let asked = source.reads.load(Ordering::SeqCst) - opened;
+        assert_eq!(asked, count as usize + 2);
+        // Those below a depth limit are not missed.
+        let (_, missing) = file.list_but_missing(&down_to(2)).unwrap();
+        assert_eq!(missing.count(), 0);
+        let asked = source.reads.load(Ordering::SeqCst) - opened;
+        assert_eq!(asked, count as usize + 2);
+    }
 }
 
 /// A page that is not read because the run has ended, by a cancel or by a
@@ -613,7 +707,7 @@ fn a_run_that_has_ended_has_no_missing_pages() {
         for reads in [2, 4] {
             let e = file.list_but_missing(&Query::default()).unwrap_err();
             assert!(same(&e), "{e}");
-            assert_eq!(file.missing().0.len(), 0);
+            assert_eq!(file.missing().0.count(), 0);
             assert_eq!(source.reads.load(Ordering::SeqCst), reads);
         }
         // Not the error of a file whose earlier queries went on without a page.

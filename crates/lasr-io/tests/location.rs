@@ -442,6 +442,9 @@ fn s3_locations_name_a_bucket_and_take_no_query() {
         "s3://127.0.0.1/?X-Amz-Signature=SECRET",
         "s3://bucket/key?X-Amz-Signature=SECRET",
         "s3://bucket/key#SECRET",
+        // Also a name that a VPC may list (D156).
+        "s3://bucket/a#1.las",
+        "/vsis3/bucket/a#1.las",
         "/vsis3/https:us er:SECRET@h.example:/ept.json?sig=SECRET",
     ] {
         let error = Location::parse(text).unwrap_err();

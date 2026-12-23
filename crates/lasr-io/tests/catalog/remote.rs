@@ -10,8 +10,8 @@ use std::thread;
 use std::time::Duration;
 
 use lasr_io::{
-    ByteSources, Catalog, Environment, Error, HttpSettings, Location, SourceKind, SpatialIndex,
-    WarningKind,
+    ByteSource, ByteSources, Catalog, Environment, Error, HttpSettings, Location, SourceKind,
+    SpatialIndex, WarningKind,
 };
 use serde_json::{Value, json};
 
@@ -140,7 +140,7 @@ fn headers_are_read_in_parallel() {
 /// Everything a catalog says, as text.
 fn everything(catalog: &Catalog) -> String {
     format!(
-        "{:#?}\n{:?}\n{}\n{:#?}",
+        "{:#?}\n{:?}\n{:?}\n{:#?}",
         catalog.sources(),
         catalog.bounds(),
         catalog.point_count(),
@@ -489,7 +489,7 @@ fn what_a_vpc_costs_in_requests() {
     let path = dir.write("a.vpc", collection(&features));
     let sources = sources(64);
     let catalog = Catalog::build(&[Location::Local(path)], &sources).unwrap();
-    assert_eq!(catalog.point_count(), 50 * n);
+    assert_eq!(catalog.point_count(), Some(50 * n));
     assert_eq!(requests(&sources), (0, 0));
     assert_eq!(sources.counts().total.connections, 0);
 }
@@ -779,7 +779,7 @@ fn an_s3_location_in_a_vpc_read_over_http_is_refused() {
 }
 
 /// Sources whose S3 endpoint is `server`, with keys in the environment.
-fn s3_sources(server: &TestServer) -> ByteSources {
+pub(super) fn s3_sources(server: &TestServer) -> ByteSources {
     let endpoint = server.url("");
     let env = Environment::from_pairs([
         ("AWS_ACCESS_KEY_ID", "ID"),
@@ -792,13 +792,210 @@ fn s3_sources(server: &TestServer) -> ByteSources {
 
 /// What was asked of `server` after its first `before` requests, sorted, and
 /// whether each request was signed.
-fn asked(server: &TestServer, before: usize) -> Vec<(String, bool)> {
+pub(super) fn asked(server: &TestServer, before: usize) -> Vec<(String, bool)> {
     let seen = server.seen();
     let signed =
         |s: &super::test_server::Seen| (s.path().into(), s.header("authorization").is_some());
     let mut asked: Vec<(String, bool)> = seen[before..].iter().map(signed).collect();
     asked.sort();
     asked
+}
+
+/// Names with a `#` or a `?` of objects of S3 in a VPC (D153), relative and
+/// full: the first is part of the key, the second is refused, and what follows
+/// it, a signature perhaps, is not shown.
+#[test]
+fn a_hash_in_a_name_on_s3_and_a_question_mark() {
+    let server = TestServer::start();
+    let open = |href: &str| feature(href, json!({"pc:count": null}));
+    let vpc = [Location::parse("s3://bucket/v/a.vpc").unwrap()];
+    let build = |hrefs: &[&str]| {
+        let listed: Vec<Value> = hrefs.iter().map(|href| open(href)).collect();
+        server.put("/bucket/v/a.vpc", collection(&listed));
+        Catalog::build(&vpc, &s3_sources(&server))
+    };
+    for path in [
+        "/bucket/v/a%231.las",
+        "/other/b%232.las",
+        "/other/c%233.las",
+    ] {
+        server.put(path, bytes(KEYS));
+    }
+    let names = ["a#1.las", "s3://other/b#2.las", "/vsis3/other/c#3.las"];
+    let catalog = build(&names).unwrap();
+    let found: Vec<String> = (catalog.sources().iter())
+        .map(|s| s.location().to_string())
+        .collect();
+    let expected = ["bucket/v/a#1.las", "other/b#2.las", "other/c#3.las"];
+    assert_eq!(found, expected.map(|key| format!("s3://{key}")));
+
+    for (name, shown) in [
+        ("b.las?X-Amz-Signature=SECRET", "s3://bucket/v/b.las"),
+        ("../c#1.las?SECRET", "s3://bucket/c#1.las"),
+        ("s3://other/b.las?SECRET", "s3://other/b.las"),
+        ("S3://other/b.las?SECRET#1", "S3://other/b.las"),
+        ("/vsis3/other/b.las?SECRET", "/vsis3/other/b.las"),
+    ] {
+        let before = server.seen().len();
+        let error = build(&["a#1.las", name]).unwrap_err().to_string();
+        for part in [
+            "feature 2",
+            shown,
+            "a '?'",
+            "signature",
+            "https URL",
+            "rename",
+        ] {
+            assert!(error.contains(part), "{name}: {part}: {error}");
+        }
+        assert!(!error.contains("SECRET"), "{error}");
+        assert_eq!(server.seen().len() - before, 1, "the VPC alone");
+    }
+    // An @ may end a password: nothing of the name is shown (IO-4).
+    for (name, shown) in [
+        ("u:SECRET@other/b.las?x", "'s3://bucket/...'"),
+        ("/u:SECRET@other/b.las?x", "'s3://bucket/...'"),
+        ("u:SECRET?SECRET@other/b.las", "'s3://bucket/...'"),
+        ("s3://u:SECRET?SECRET@other/b.las", "'s3://...'"),
+        ("u:SECRET%40other/b.las?x", "'s3://bucket/...'"),
+    ] {
+        let error = build(&[name]).unwrap_err().to_string();
+        assert!(error.contains(shown), "{name}: {error}");
+        assert!(!error.contains("SECRET"), "{error}");
+    }
+}
+
+/// No message shows a password that stands before the `@` of an href, or before
+/// a `%40`, whatever the spelling and wherever the VPC is (IO-4, IO-46): beside
+/// one read over HTTP the `@` of a name is written `%40` (D107), and that of a
+/// location is not.
+#[test]
+fn no_message_shows_the_password_of_an_href() {
+    let server = TestServer::start();
+    let dir = Scratch::new();
+    let local = dir.0.join("a.vpc");
+    let hrefs = [
+        // Locations of S3, with and without what D153 refuses.
+        "/vsis3/AKIA:abc/SECRET@other/b.las?x",
+        "s3://AKIA:abc/SECRET@other/b.las?x",
+        "s3://SECRET@other/b.las?x",
+        "S3://AKIA:abc/SECRET@other/b.las?x",
+        "s3://AKIA:abc/SECRET@other/b.las",
+        "/vsis3/AKIA:abc/SECRET@other/b.las",
+        "s3://AKIA:abc/SECRET#SECRET@other/b.las?x",
+        "s3://AKIA:abc/SECRET?SECRET@other/b.las",
+        " s3://AKIA:abc/SECRET@other/b.las?x",
+        "s3:/AKIA:abc/SECRET@other/b.las?x",
+        // The @ is written %40, or is not there.
+        "/vsis3/AKIA:abc/SECRET%40other/b.las?x",
+        "s3://AKIA:abc/SECRET%40other/b.las?x",
+        "s3://SECRET%40other/b.las?x",
+        "s3://abc/SECRET%40other/b.las?x",
+        "/vsis3/AKIA:abc/SECRET?x",
+        "s3://AKIA:abc/SECRET?x",
+        // URLs, and what is nearly one.
+        "https://AKIA:abc/SECRET@other/b.las",
+        "https://AKIA:abc/SECRET@other/b.las?x",
+        "https://AKIA:abc/SECRET%40other/b.las",
+        " https://AKIA:abc/SECRET@other/b.las",
+        "https:/AKIA:SECRET@other/b.las",
+        "/vsicurl/https://AKIA:abc/SECRET@other/b.las",
+        "/vsicurl/s3://AKIA:abc/SECRET@other/b.las",
+        "/vsicurl/AKIA:abc/SECRET@other/b.las",
+        "\"https://AKIA:abc/SECRET@other/b.las",
+        "ftp://AKIA:abc/SECRET@other/b.las",
+        "/vsigs/AKIA:abc/SECRET@other/b.las",
+    ];
+    for base in ["local", "s3", "http"] {
+        for href in hrefs {
+            let vpc = collection(&[feature(href, json!({"pc:count": null}))]);
+            let location = match base {
+                "local" => {
+                    std::fs::write(&local, &vpc).unwrap();
+                    Location::Local(local.clone())
+                }
+                "s3" => Location::parse("s3://bucket/v/a.vpc").unwrap(),
+                _ => Location::parse(&server.url("/bucket/v/a.vpc")).unwrap(),
+            };
+            server.put("/bucket/v/a.vpc", vpc);
+            let before = server.seen().len();
+            let error = Catalog::build(&[location], &s3_sources(&server)).unwrap_err();
+            let shown = format!("{error} {error:?}");
+            assert!(
+                shown.contains("href cannot be used"),
+                "{base}: {href}: {shown}"
+            );
+            assert!(!shown.contains("SECRET"), "{base}: {href}: {shown}");
+            let asked = server.seen().len() - before;
+            assert_eq!(asked, usize::from(base != "local"), "{base}: {href}");
+        }
+    }
+}
+
+/// The message that refuses a location of S3 beside a VPC read over HTTP
+/// (D106) names it as it is written.
+#[test]
+fn a_refused_location_of_s3_is_named_as_written() {
+    let server = TestServer::start();
+    let vpc = [Location::parse(&server.url("/a.vpc")).unwrap()];
+    for start in ["s3://", "/vsis3/"] {
+        let href = format!("{start}bucket/a b#1.las");
+        server.put("/a.vpc", collection(&[feature(&href, json!({}))]));
+        let error = Catalog::build(&vpc, &s3_sources(&server)).unwrap_err();
+        let error = error.to_string();
+        assert!(error.contains("file is s3://bucket/a b#1.las;"), "{error}");
+    }
+}
+
+/// One object listed as an object of S3 and by its URL, read at the same time:
+/// each answer is that of its own request, signed for the first and not for the
+/// second (IO-4), which a private bucket refuses.
+#[test]
+fn a_signed_answer_is_not_given_to_an_unsigned_read() {
+    for url_first in [true, false] {
+        let server = TestServer::start();
+        server.put("/other/x.las", bytes(KEYS));
+        // Both reads wait at once.
+        let late = || Fault::Delay(Duration::from_millis(200));
+        server.faults("/other/x.las", [late(), late()]);
+        let open = |href: &str| feature(href, json!({"pc:count": null}));
+        let mut listed = [open(&server.url("/other/x.las")), open("s3://other/x.las")];
+        if !url_first {
+            listed.reverse();
+        }
+        server.put("/bucket/v/a.vpc", collection(&listed));
+        let vpc = [Location::parse("s3://bucket/v/a.vpc").unwrap()];
+        let catalog = Catalog::build(&vpc, &s3_sources(&server)).unwrap();
+        assert_eq!(catalog.sources().len(), 2);
+        let expected = [
+            ("/other/x.las".into(), false),
+            ("/other/x.las".into(), true),
+        ];
+        assert_eq!(asked(&server, 1), expected);
+    }
+}
+
+/// What is let go of for an object of S3 is its own answer, and not that of
+/// its URL (IO-11): the first is asked for again, the second is not.
+#[test]
+fn the_metadata_of_an_object_of_s3_is_let_go() {
+    let server = TestServer::start();
+    server.put("/other/x.las", bytes(KEYS));
+    let sources = s3_sources(&server);
+    let [s3, url] = ["s3://other/x.las", &server.url("/other/x.las")]
+        .map(|text| sources.open(&Location::parse(text).unwrap()).unwrap());
+    let read = |source: &Arc<dyn ByteSource>| source.read_metadata(0..100).unwrap();
+    for _ in 0..2 {
+        assert_eq!(read(&s3), read(&url));
+    }
+    assert_eq!(server.seen().len(), 2);
+    sources.forget_metadata(&s3);
+    read(&url);
+    assert_eq!(server.seen().len(), 2);
+    read(&s3);
+    assert_eq!(server.seen().len(), 3);
+    let signed = asked(&server, 2);
+    assert_eq!(signed, [("/other/x.las".to_owned(), true)]);
 }
 
 /// A VPC read from S3 (D106): its relative names are objects beside it, it may

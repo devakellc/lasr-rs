@@ -7,12 +7,14 @@
 //! retries (IO-9) and the adaptive limit (IO-6) treat differently, and tells
 //! a missing object apart (IO-17).
 
+use std::any::Any;
 use std::fmt;
 use std::io;
 use std::ops::Range;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 
-use crate::location::{Url, redact};
+use crate::location::{Location, Url, redact};
 
 /// An error of lasr-io. Each message names the location, the byte range and
 /// the cause, never a query string or a credential (IO-4).
@@ -197,6 +199,16 @@ pub enum Error {
         /// What was found.
         reason: String,
     },
+    /// An EPT dataset whose hierarchy lists more nodes than are read (IO-39,
+    /// D147). It may be sound. It is the dataset that cannot be read, not one
+    /// of its pages, so that no unit is left out for it, and the run ends
+    /// (D159): of a remote dataset it can be found after some chunks were made.
+    EptTooLarge {
+        /// The `ept.json`, as its location prints it (IO-4).
+        location: String,
+        /// Its size, and what is read at most.
+        reason: String,
+    },
     /// An EPT dataset in a form that lasr-rs does not read (IO-37): tiles
     /// that are not `laszip`, a hierarchy that is not `json`.
     UnsupportedEpt {
@@ -281,12 +293,6 @@ pub enum Error {
         /// The error of the file.
         error: Box<Error>,
     },
-    /// An input that the catalog does not take yet: an `ept.json`, which
-    /// comes with the third part of work package P1-9.
-    InputNotBuilt {
-        /// The input, as its location prints it (IO-4).
-        location: String,
-    },
     /// A `.vpc` file that cannot be read (IO-46).
     InvalidVpc {
         /// The file, as its location prints it (IO-4).
@@ -304,6 +310,16 @@ pub enum Error {
         url: Box<Url>,
         /// The bytes asked for, or `None` for the whole object.
         range: Option<Range<u64>>,
+        /// The message of the panic, cut when it is long.
+        message: String,
+    },
+    /// The reader of the header of a file for a catalog, or of what opens an
+    /// EPT dataset, panicked, a defect of lasr-rs. It names the file and says
+    /// nothing of it: nothing is left out for it ([`Error::concerns_run`]). The
+    /// catalog ends with it, and the I/O of the run is not cancelled (EN-43).
+    HeaderPanicked {
+        /// The file whose header was read, boxed to keep the error small.
+        location: Box<Location>,
         /// The message of the panic, cut when it is long.
         message: String,
     },
@@ -515,21 +531,28 @@ impl Error {
     /// (D145, D149). A local file is judged as an object is (D162): one that is
     /// not there, may not be opened, is no regular file or is too long is of
     /// what was read, and every other error, such as no descriptor left or a
-    /// disk that fails, of the run. A reader that skips units that cannot be
-    /// read (IO-17), and an engine that keeps going after a failed chunk
-    /// (EN-44), ask this first and stop with the error, whatever a run allows.
+    /// disk that fails, of the run. So are a panic of a reader of headers, a
+    /// defect of lasr-rs ([`HeaderPanicked`](Self::HeaderPanicked)), and an
+    /// error that says that answers given before may be short
+    /// ([`EptPlaces`](Self::EptPlaces), D132), or that a dataset cannot be read
+    /// whole, whatever comes next ([`EptTooLarge`](Self::EptTooLarge), D159). A
+    /// reader that skips units that cannot be read (IO-17), and an engine that
+    /// keeps going after a failed chunk (EN-44), ask this first and stop with
+    /// the error, whatever a run allows.
     ///
     /// Every kind of error is named here, so that a new one is decided.
     pub fn concerns_run(&self) -> bool {
         match self {
             Self::Cancelled { .. }
             | Self::SchedulerPanicked { .. }
+            | Self::HeaderPanicked { .. }
             | Self::S3Setup { .. }
             | Self::S3Unsupported { .. }
             | Self::NoNetwork { .. }
             | Self::Bundle { .. }
             | Self::Proxy { .. }
-            | Self::EptPlaces { .. } => true,
+            | Self::EptPlaces { .. }
+            | Self::EptTooLarge { .. } => true,
             Self::Request { failure, .. } => !failure.is_of_the_object(),
             Self::RedirectedVpc { error, .. } => error.concerns_run(),
             Self::File { range, error, .. } => !is_of_the_file(error, range.is_none()),
@@ -553,7 +576,6 @@ impl Error {
             | Self::SameFile { .. }
             | Self::UnknownInput { .. }
             | Self::UnknownRemoteInput { .. }
-            | Self::InputNotBuilt { .. }
             | Self::InvalidVpc { .. } => false,
         }
     }
@@ -711,6 +733,7 @@ impl fmt::Display for Error {
             ),
             Self::InvalidEpt { location, reason }
             | Self::EptPlaces { location, reason }
+            | Self::EptTooLarge { location, reason }
             | Self::UnsupportedEpt { location, reason } => {
                 write!(f, "cannot read {location}: {reason}")
             }
@@ -754,15 +777,10 @@ impl fmt::Display for Error {
                 "cannot read {location}: an input is a .las, .laz or .vpc file, a directory or \
                  an ept.json"
             ),
-            Self::InputNotBuilt { location } => write!(
-                f,
-                "cannot read {location}: EPT datasets are not built yet in this version of \
-                 lasr-rs"
-            ),
             Self::UnknownRemoteInput { location } => write!(
                 f,
-                "cannot read {location}: its path does not end in .las, .laz or .vpc, by which a \
-                 remote file is told, whatever its query string; if it is a directory, it cannot \
+                "cannot read {location}: its path does not end in .las, .laz, .vpc or /ept.json, by \
+                 which a remote input is told, whatever its query string; if it is a directory, it cannot \
                  be listed: give its files, or a .vpc file that lists them"
             ),
             Self::RedirectedVpc { vpc, error } => write!(
@@ -790,6 +808,10 @@ impl fmt::Display for Error {
                  panicked, which cancelled the run: {message}",
                 Bytes(range)
             ),
+            Self::HeaderPanicked { location, message } => write!(
+                f,
+                "{location} was not read: internal error: its reader panicked: {message}"
+            ),
             Self::Cancelled { url, range } => write!(
                 f,
                 "the read of {} of {url} was stopped: the run was cancelled",
@@ -801,9 +823,61 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// The most characters of a panic's message that an error repeats: each read
+/// that waits gets a copy.
+const MAX_PANIC_MESSAGE: usize = 300;
+
+/// The message of a panic, from its payload, cut at [`MAX_PANIC_MESSAGE`].
+pub(crate) fn panic_message(payload: &(dyn Any + Send)) -> String {
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("no message");
+    match message.char_indices().nth(MAX_PANIC_MESSAGE) {
+        Some((end, _)) => format!("{}…", &message[..end]),
+        None => message.to_string(),
+    }
+}
+
+/// Reads the header of a file for a catalog, the `ept.json` of a dataset and
+/// its probe tile among them. A panic, a defect of lasr-rs, is an error that
+/// names the file at `location`: it ends the reading of the others, and its
+/// caller goes on (EN-43).
+pub(crate) fn guarded<T>(
+    location: &Location,
+    read: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    let read = || {
+        #[cfg(test)]
+        tests::trap(location);
+        read()
+    };
+    panic::catch_unwind(AssertUnwindSafe(read)).unwrap_or_else(|payload| {
+        Err(Error::HeaderPanicked {
+            location: Box::new(location.clone()),
+            message: panic_message(payload.as_ref()),
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Panics for the files of the tests of [`guarded`]: `panics.las`, the
+    /// tiles below a directory `panics-tile` and the `ept.json` in a directory
+    /// `panics-json`.
+    pub(super) fn trap(location: &Location) {
+        let text = location.to_string();
+        let within = |directory: &str, end: &str| text.contains(directory) && text.ends_with(end);
+        if text.ends_with("panics.las")
+            || within("panics-tile", ".laz")
+            || within("panics-json", "ept.json")
+        {
+            panic!("a panic of the header reader");
+        }
+    }
 
     #[test]
     fn transient_failures_are_those_of_io9() {
@@ -971,6 +1045,14 @@ mod tests {
                 location: text(),
                 reason: text(),
             },
+            Error::EptTooLarge {
+                location: text(),
+                reason: text(),
+            },
+            Error::HeaderPanicked {
+                location: Box::new(Location::Local("x".into())),
+                message: text(),
+            },
             Error::RedirectedVpc {
                 vpc: text(),
                 error: Box::new(Error::NoNetwork { location: text() }),
@@ -984,6 +1066,13 @@ mod tests {
             error: io::ErrorKind::NotFound.into(),
         };
         assert!(!missing.concerns_run());
+        // The hierarchy of a COPC file is read whole before any of its points:
+        // no chunk was made of it when this is found (D87).
+        let copc = Error::CopcTooLarge {
+            location: text(),
+            reason: text(),
+        };
+        assert!(!copc.concerns_run());
         let redirected = Error::RedirectedVpc {
             vpc: text(),
             error: Box::new(missing),
