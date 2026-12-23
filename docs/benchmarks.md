@@ -1014,10 +1014,10 @@ series; `p04-rates` of such a log has lasR rows only.
 
 ## P1-11: the readers, for QR-1 and QR-2
 
-**Not measured yet.** The harness was tried on this section's machine while
-other work kept it busy: on a small file, and for one round of the tile at 1
-and 4 threads, to see that every part works. No figure of those trials is a
-result, and none is given. The measurement of record is made with the commands
+**Not measured yet.** The harness was tried on this section's machine, which
+other work kept busy for most of the time: on a small file, and for one round of
+the tile at 1 and 4 threads, to see that every part works. No figure of those
+trials is a result, and none is given. The measurement of record is made with the commands
 below on the quiet machine, and its tables go under Results.
 
 P0-7 and P1-0 measured the decoder: `laz` driven by a program of phase 0 that
@@ -1075,8 +1075,8 @@ series and each paired round:
 with more than 0.5 % of steal, or with more than 0.25 CPUs busy with others and
 0.01 more for each thread, whatever its ratio; for QR-2, whose rounds share one
 process, the whole series. It gives how many rounds count, and no verdict when
-fewer than 70 % of them do: that number of threads is then measured again. The
-limits were set before the measurement. A burst shorter than a round is
+fewer than five of the seven do: that number of threads is then measured again.
+The limits were set before the measurement. A burst shorter than a round is
 averaged over it, and can pass; the range of the rounds shows it.
 
 ### lasR and its container

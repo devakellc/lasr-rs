@@ -24,7 +24,7 @@ A ratio is the median of those of the rounds, then the lowest and highest.
 
 A round of QR-1 or of the decoder, and a series of QR-2, that was disturbed
 does not count (`disturbed`): the tables give the rounds that count and those
-there were, and no verdict on a target when fewer than MAJORITY of them count.
+there were, and no verdict on a target when fewer than LEAST of them count.
 The rates and the batches are of whole series, and name those that were
 disturbed with a star. With --all-rounds everything counts, for a trial, and no
 target is judged. A log without lines WATCH has no round to leave out.
@@ -39,11 +39,12 @@ from statistics import median
 # time of the CPU that lost most to the hypervisor; FOREIGN in CPUs, busy with
 # what the script did not start, and FOREIGN_PER_THREAD more for each thread,
 # since the busy time of the machine and that of the processes are counted in
-# two ways. Set before anything was measured with them.
+# two ways. LEAST is the fewest rounds that give a verdict, of the seven of a
+# measurement of record. Set before anything was measured with them.
 STEAL = 0.5
 FOREIGN = 0.25
 FOREIGN_PER_THREAD = 0.01
-MAJORITY = 0.7
+LEAST = 5
 
 FIELD = re.compile(r"(\w+)=(\[[^\]]*\]|\S+)")
 
@@ -143,7 +144,7 @@ def ratio_rows(label: str, ratios: dict, target, every: bool) -> list:
             met = ""
         elif every:
             met = "not judged"
-        elif len(values) < MAJORITY * len(measured):
+        elif len(values) < LEAST:
             met = "too few rounds"
         else:
             met = "yes" if median(values) >= target else "no"
