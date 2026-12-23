@@ -1,7 +1,8 @@
 //! Remote access against the local test server (VF-6): requests and their
 //! answers (IO-1, IO-3, IO-4, IO-15), connections (IO-7, IO-13), timeouts
 //! (IO-8), proxies and trusted certificates (IO-16), and the I/O scheduler
-//! through the public interface (IO-6, IO-9 to IO-11, IO-13, IO-17). The
+//! through the public interface (IO-6, IO-9 to IO-11, IO-13, IO-17), and the
+//! most bytes that are read of a whole object (`whole`, EN-42). The
 //! tests assert on requests, bytes and connections, never on wall time.
 //!
 //! One test, `a_public_server_is_reached_without_bundle`, needs the network
@@ -20,6 +21,7 @@ mod proxies;
 mod requests;
 mod scheduler;
 mod timeouts;
+mod whole;
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, mpsc};
@@ -27,6 +29,9 @@ use std::thread;
 use std::time::Duration;
 
 use lasr_io::{Environment, HttpClient, HttpObject, HttpSettings, Url};
+
+/// The most bytes that these tests read of a whole object.
+const MOST: u64 = 64 << 20;
 
 /// A client with the default settings and the variables `env`.
 fn client(env: &[(&str, &str)]) -> Arc<HttpClient> {

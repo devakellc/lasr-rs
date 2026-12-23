@@ -16,7 +16,7 @@ use lasr_io::{
 };
 
 use crate::test_server::{Fault, TestServer};
-use crate::{host_key, pattern, within, within_or};
+use crate::{MOST, host_key, pattern, within, within_or};
 
 /// Byte sources whose retries wait a millisecond or so.
 fn sources(settings: HttpSettings) -> Arc<ByteSources> {
@@ -151,7 +151,7 @@ fn many_callers_with_faults_end_with_exact_counters() {
                     let read = if kind == 0 {
                         source.read(0..size)
                     } else {
-                        source.read_metadata(Some(0..size))
+                        source.read_metadata(0..size)
                     };
                     reading.lock().unwrap().remove(&url);
                     returned
@@ -326,7 +326,7 @@ fn a_missing_unit_fails_or_is_skipped_as_asked() {
         let batch = Batch::new(
             tiles
                 .iter()
-                .map(|tile| BatchRead::whole(Arc::clone(tile), ReadKind::Points)),
+                .map(|tile| BatchRead::whole(Arc::clone(tile), ReadKind::Points, MOST)),
         );
         let mut read = BTreeMap::new();
         let mut skipped = BTreeMap::new();
@@ -372,7 +372,7 @@ fn a_missing_unit_fails_or_is_skipped_as_asked() {
     let error = read_tiles(&strict, &server, false).unwrap_err();
     assert!(error.is_not_found(), "{error}");
     server.put("/ept-data/later.laz", pattern(10));
-    let after = open(&strict, &server.url("/ept-data/later.laz")).read_all();
+    let after = open(&strict, &server.url("/ept-data/later.laz")).read_all(MOST);
     assert!(matches!(after, Err(Error::Cancelled { .. })), "{after:?}");
     assert!(
         server
@@ -437,7 +437,7 @@ fn cancelling_the_sources_ends_a_stalled_read() {
     assert_eq!(counts.hosts[&host_key(&server)].connections, 1);
     // A local file is still read.
     let path = crate::temp_file("cancelled.bin", b"local");
-    assert_eq!(open(&sources, &path).read_all().unwrap(), b"local");
+    assert_eq!(open(&sources, &path).read_all(MOST).unwrap(), b"local");
 }
 
 /// A run over local files opens no scheduler: its counters are empty.
@@ -448,7 +448,7 @@ fn local_files_count_nothing() {
     let file = open(&sources, &path);
     let batch = Batch::new([
         BatchRead::range(Arc::clone(&file), 2..4, ReadKind::Points),
-        BatchRead::whole(file, ReadKind::Metadata),
+        BatchRead::whole(file, ReadKind::Metadata, MOST),
     ]);
     assert_eq!(batch.count(), 2);
     assert_eq!(sources.counts(), lasr_io::IoCounts::default());
@@ -476,7 +476,7 @@ fn the_limit_grows_at_the_end_of_an_interval_without_another_event() {
         .map(|i| {
             let path = format!("/t/{i}");
             server.put(&path, pattern(10_000));
-            BatchRead::whole(open(&sources, &server.url(&path)), ReadKind::Points)
+            BatchRead::whole(open(&sources, &server.url(&path)), ReadKind::Points, MOST)
         })
         .collect();
     let batch = Batch::new(reads);

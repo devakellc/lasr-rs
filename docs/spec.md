@@ -145,6 +145,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D102 | Stream of the text of `lasr info` and `lasr version` | Standard output, so that `lasr info x \| less` works; the first sentence of CL-2, by which only JSON went there, is reworded. Answers OQ-70 with option (a) | User, 2026-12-22 |
 | D103 | A file whose header counts extended records that it does not hold | An error of `lasr info`, exit status 1, with nothing printed of the file. The owner was told of the alternative, to print what could be listed with a warning, from which a script could not tell that the list is short. Answers OQ-71 with option (a) | User, 2026-12-22 |
 | D104 | One file of several that `lasr info` cannot read | The readable sources are printed, every unreadable one is named on standard error, and the exit status is 1; with `--json` the object also lists what could not be read, so that a script that ignores the status still sees it (CL-4). The owner was told that a run fails on the first bad file, as `info` did when built, that one bad file then hides the report on thousands of good ones, and that this needs the catalog to go on past a failure: it is built in the second half of P1-11 | User, 2026-12-22 |
+| D109 | The longest file of each kind that is read whole | `ept.json` 16 MiB, where real ones hold 1 to 3 KB; a page of an EPT hierarchy 32 MiB, about 1.5 million tiles; an EPT tile 64 MiB, a setting, where the largest of 77 seen holds 0.4 MB; a remote `.vpc` 512 MiB, a setting, about 190,000 tiles like those of `bcts`; a local `.vpc` 2 GiB (IO-15, V138). The owner was told that lasR has no maximum; that a server that sends without end filled the memory of the machine in two reviews; that up to 64 tiles can arrive at once; that parsing a VPC of very small entries takes 4.7 times the size of the file in memory; that a file over the limit gives an error that names the limit; and that very large remote catalogs then need the setting raised. This is the set of the reviewer; the author's, 512 MiB for a tile, 128 MiB for a page, 1 GiB and 4 GiB for a remote and a local `.vpc`, was the other. Answers OQ-89 with an option of its own | User, 2026-12-22 |
 | D110 | Start of phase 2a | Work packages P2a-1 (the pipeline model and its JSON) and P2a-2 (conditions, reader flags and metrics) start before phase 1 has exited, because they need nothing that phase 1 still has open; the rest of phase 2a waits for the exit of phase 1 (plan, section 6). The lasR pin stays at `v0.23`, `c16f7aa9`: checked for this phase start, upstream has three commits past it, `8a9e03a3`, `c2440bfa` ("Fix #381") and `8ae28eb2`, which touch only `src/LASRstages/callback.cpp`, `callback.h` and tests, the stage of R and Python code that lasr-rs does not have | User, 2026-12-22 |
 | D111 | A stage object used twice | Accepted, and run as in lasR: two stages may have one `uid`, and each gives its own element of the result, in pipeline order (EN-2, EN-9). It is an error only when a stage refers to a `uid` that two stages have, which phase 3a checks with the connections. The owner was told that lasR's R package writes both stages with one `uid` and runs them (`summarise_twice`: 30 points, then 12), that EN-2 made it an error, and that no stage of phase 2 refers to another; the other options were a warning each time and the error | User, 2026-12-22 |
 | D112 | A `filter` or an `output` on a stage that uses neither | A condition in the `filter` is an error before anything is read; an `output` is passed over with a warning (EN-8, V144). The owner was told that lasR ignores the filter without a word, so that the stage changes every point, and lists an output file that it never wrote; that the author would warn in both cases and the reviewer would stop on the filter; and that no builder of lasR writes either. Answers OQ-79 | User, 2026-12-22 |
@@ -161,6 +162,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D126 | The bounds of `-keep_scan_angle` | Compared as lasR does, in 32 bits, which can miss points exactly on a bound (FX-7, `flag_keep_scan_angle_bound`). Answers OQ-84 with option (a) | User, 2026-12-22 |
 | D127 | Two extra-bytes attributes of one alias | Both keep their values under generated names, where D34 makes the second of a name opaque: two named `z`, or two named as aliases of one built-in attribute, such as `i` and `intensity` (DM-3). The example put to the owner was "such as `z` and `Z`", which was wrong: `Z` is a canonical name, and stays under D34. Goes beyond D120 | User, 2026-12-22 |
 | D130 | A panic in the I/O scheduler's own bookkeeping | It cancels the run, with the cause: every read that waits or comes later ends with an internal error that carries the panic's message, and nothing hangs (EN-43, 5.2). The owner was told that a request that panics is already handled; that if the bookkeeping itself panicked, the worker would die while still counted as idle, a read of metadata would hang for ever, and another read would be told wrongly that the run was cancelled; that no such panic is known today, but the rule for the limit of requests is about to be replaced (P1-5c) and that code runs there; and that the specification did not say what should happen. The other options were to catch the panic and go on with bookkeeping that may be half updated, and to leave it | User, 2026-12-22 |
+| D135 | The metadata kept for a run | At most 256 MiB, a setting (IO-11). Beyond it what was used longest ago is dropped, and fetched again if it is needed, so that a run never fails for it; a reader gives its raw bytes back once it has parsed them, as the catalog does (`forget_metadata`); an object of more than a quarter of the limit is used and not kept. Built with P2a-4, which owns what a run keeps in memory. The owner was told that nothing limits it today, that a server with many large index pages could fill the memory, and that the limit covers only what is kept: bytes arriving at the same moment can still reach about 2 GiB with a hostile server. The other options were no limit for now, and an error when the limit is passed. Answers OQ-93 with option (a) and two refinements of the reviewer | User, 2026-12-22 |
 
 ## 2. Terms
 
@@ -683,15 +685,17 @@ Version 1 carries the CRS and never transforms coordinates (D4).
 
 ### 5.1 Byte sources and URLs
 
-- **IO-1.** All readers work on a byte source: an object that answers "read
-  this range". Its length is learned from the first ranged answer
-  (`Content-Range`), never from a separate request. A later answer that gives
-  another length is a final error: the object changed while it was read. So is
-  an answer to a range that gives no length, and fewer bytes than the range has
-  within the length that is known: no range comes back short in silence. An
-  answer whose end only the end of the connection marks gives no length
-  (IO-15). Local files, HTTP objects and S3 objects are byte sources. Readers
-  never assume a file system.
+- **IO-1.** All readers work on a byte source: an object that answers "read this
+  range". Its length is learned from the first ranged answer (`Content-Range`),
+  never from a separate request. A later answer that gives another length is a
+  final error: the object changed while it was read. So is an answer to a range
+  that gives no length, and fewer bytes than the range has within the length
+  that is known. A whole object whose answer gives no length is held against the
+  known one too: more bytes are the same error, and fewer a connection that
+  ended early, which IO-9 retries (IO-15). So once the length of an object is
+  known, no read comes back short in silence. An answer whose end only the end
+  of the connection marks gives no length (IO-15). Local files, HTTP objects and
+  S3 objects are byte sources. Readers never assume a file system.
 - **IO-2.** Accepted locations: a local path; `http://` and `https://` URLs;
   `s3://bucket/key`. For compatibility with lasR pipelines, the prefixes
   `/vsicurl/` and `/vsis3/` are accepted and mapped to the two forms above.
@@ -882,11 +886,22 @@ of tiles, 487 of the 1,592 tiles having more than one request
   settings.
 - **IO-11.** Small metadata (headers, COPC hierarchy pages, `ept.json`, EPT
   hierarchy files) is cached in memory for the run. A reader says which
-  reads are metadata; what they read is kept, without limit, so that a
+  reads are metadata; what they read is kept, so that a
   read of bytes inside what was kept makes no request, and a read of the
-  same bytes as a request on its way waits for that request. Point data is
-  never kept but by the cache of read units (IO-12). The cache has no
-  bound for EN-23 to reserve: P2a-4 accounts for it.
+  same bytes as a request on its way waits for that request; a read of a whole
+  object waits for one that takes as many bytes at most (IO-15), and has a
+  request of its own beside one that takes another number. A whole object is
+  kept once, and nothing beside it. A read of N bytes holds 2 N at its peak,
+  what is kept and the copy of the reader, one more for each other reader that
+  waits, and leaves N (measured: 128 and 64 MiB for 64). What is kept is at
+  most 256 MiB, a setting (D135): beyond it, what was used longest ago is
+  dropped, and fetched again if it is asked for again, so that no run fails for
+  it. An object of more than a quarter of the limit is used and not kept. A
+  reader gives its raw bytes back once it has parsed them, and asks for nothing
+  twice that it gave back. P2a-4 builds this and counts it in what EN-23
+  reserves; until then what is kept has no limit, and is as many pages as a
+  server lists. The limit is one of what is kept, not of what arrives (IO-14).
+  Point data is never kept but by the cache of read units (IO-12).
 - **IO-12.** A read unit that several chunks need is fetched once: its bytes
   are kept until the last chunk that needs it, as the plan knows, has decoded
   it. The bytes so kept are limited (default 256 MiB); beyond the limit the
@@ -927,22 +942,36 @@ of tiles, 487 of the 1,592 tiles having more than one request
   `unversioned` transport API of `ureq`, which its semver promise does not
   cover; QR-12 therefore pins `ureq` to one minor version.
 - **IO-14.** The scheduler fetches the read units of the next chunks ahead of
-  time. The bytes waiting to be decoded are limited (default 512 MiB); when
-  the limit is reached no request is issued until decoding catches up. P1-5
-  builds the mechanism: the point data received that readers have not taken
-  from their batch counts, with the known sizes of the requests in flight,
-  against a setting of 512 MiB by default; a request of point data that would
-  pass it is not issued, the workers, which hold connections, never being
-  blocked, except one at a time for a batch that holds nothing and has nothing
-  in flight, so that no reader waits for ever on the bytes of another;
-  metadata is never held back. A known size is that of a range, or the length
-  of a whole object that an earlier answer gave. The first read of a whole
-  object, as every EPT tile is read (IO-40), counts only once it is received,
-  so such reads are not bounded by the setting: they can pass it by the bytes
-  of the requests in flight, at most the limit of IO-6 times the size of a
-  tile (measured: 64 MiB held under a bound of 2 MiB, for tiles of 1 MiB at a
-  limit of 64). P2a-4 closes this, with an estimate of the size of a tile, or
-  takes it into the budget (EN-22); it also counts the bytes until they are
+  time. The bytes waiting to be decoded are limited (default 512 MiB); when the
+  limit is reached no request is issued until decoding catches up. P1-5 builds
+  the mechanism: the point data received that readers have not taken from their
+  batch counts, with what the requests in flight reserve, against a setting of
+  512 MiB by default; a request of point data that would pass it is not issued,
+  the workers, which hold connections, never being blocked, except one at a time
+  for a batch that holds nothing and has nothing in flight, so that no reader
+  waits for ever on the bytes of another; metadata is never held back, by the
+  limit of IO-11 either: with a hostile server up to about 2 GiB of it can
+  arrive at the same moment (D135). A request reserves the length of its range,
+  or that of a whole object once an answer gave it, never more than is read of
+  the object at most (IO-15), so that a length a server claims falsely holds
+  nothing back. A whole object of unknown length, as every EPT tile is at first
+  (IO-40), reserves twice the mean length of the whole objects received from its
+  host, which leaves small tiles read as many at once as the limit allows, and
+  nothing before the first was received; what a request receives beyond its
+  reservation counts as it arrives, so that no other starts once bodies without
+  end fill the setting. To reserve the maximum from the start would let 8 tiles
+  of 64 MiB in flight, whatever their real size; to hold requests back before
+  anything arrived would hide from the rule of IO-6 that requests wait. Twice
+  the mean uses about half of the setting, so that fewer than 64 requests are in
+  flight once the tiles of a host average more than 4 MiB, with the defaults
+  (measured in the review: 200 tiles of 8 MiB in 4.4 s, where 2.8 s without it).
+  The requests that started before their bytes showed what they are can still
+  pass the setting: at most by the limit of IO-6 times the maximum of an object,
+  64 tiles of 64 MiB, or 4 GiB, with the defaults, beside the bytes already held
+  for readers. A hostile server reaches that from the start, when it lets its
+  bodies drip until the limit has grown to its ceiling and then sends them
+  without end (run in the review at smaller settings: 283 MiB under 32). P2a-4
+  takes this into the budget (EN-22); it also counts the bytes until they are
   decoded, and orders the requests by chunk.
 - **IO-15.** Requests ask for no content encoding: they send
   `Accept-Encoding: identity`, and an answer with any value of any
@@ -986,8 +1015,6 @@ of tiles, 487 of the 1,592 tiles having more than one request
   chunks of 16 bytes) and TLS records of fewer than about 88 bytes (TLS 1.3)
   or 116 bytes (TLS 1.2). Such answers are honest but rare; the allowance is
   a setting for them.
-  Answers of any size are accepted: the HTTP client's default body limit
-  does not apply.
   When S3 refuses a request, up to 64 KiB of the body are read, chunked as S3
   sends it, to learn why: the code, the region of the bucket, the size of the
   object. A message names the code when it is one of a list that lasr-rs knows,
@@ -997,6 +1024,32 @@ of tiles, 487 of the 1,592 tiles having more than one request
   when the body holds it. When the body does not, it is taken only while no
   length is known, or for a range that starts at or after the length; for any
   other it is the final error of IO-1.
+
+  The body of a range is as long as the range at most. How long a whole
+  object is may not be known before it is read, and a server may send without
+  end: whoever reads one whole, remote or local, says the most bytes that it
+  takes. A longer object is a final error, which names the object and that
+  number and is not retried: before its body when its `Content-Length`
+  announces more, else once that many bytes and one more arrived; a local file
+  before it is read. The bytes read until then are counted (IO-13). Reads of
+  one object that take different numbers are requests of their own (IO-10), and
+  metadata that is kept is refused to a read that takes less than it holds
+  (IO-11). Once the length of an object is known, a whole read whose end only
+  the end of the connection marks is held against it: a shorter body is a lost
+  connection (IO-9), a longer one an object that changed (IO-1). An HTTP/1.0
+  answer 200 or 206 in chunks, which that version does not have, is a final
+  error; any other status keeps its meaning.
+
+  Each kind of file that is read whole has its number (D109): 16 MiB for an
+  `ept.json`; 32 MiB for a page of its hierarchy; 64 MiB for a tile, a setting
+  (`max_tile_bytes`); 512 MiB for a remote `.vpc` file, a setting
+  (`max_vpc_bytes`), and 2 GiB for a local one; and for a `.lax` file, which is
+  local, what an index of as many points as its file holds can take, 32 bytes a
+  point and 64 (IO-48): a longer one is not used, with a warning. The error
+  names the setting where there is one, and for a remote `.vpc` says that the
+  file can be downloaded. The certificate bundles of IO-16 are read up to
+  16 MiB. The HTTP client's own default body limit, one number for every
+  answer, does not apply.
 - **IO-16.** Proxies come from the environment: `HTTPS_PROXY` for `https`
   URLs, `HTTP_PROXY` for `http` URLs, and `ALL_PROXY` for both when the
   variable of the scheme is absent. Lower-case names (`https_proxy`,
@@ -2392,7 +2445,11 @@ pub trait StreamingStage: Stage {
 - **EN-42.** No input can make the process crash or hang. Malformed data is an
   error with context: stage, chunk, source, byte range. No allocation is
   sized from a field of an input without a bound derived from the size of
-  that input.
+  that input, and no object is read whole without a maximum
+  (IO-15). A range is as long as its reader asks for. One gap is left: the
+  length of the variable-length and extended records of a remote LAS file is
+  what the server says, and nothing bounds the ranges they are read with; the
+  second part of P1-9, which opens remote headers, closes it.
 - **EN-43.** The first error cancels the run: no new request is issued and
   running chunks stop at their next check. The error is reported once, with
   its context. A panic in a job is reported as an internal error with its
@@ -3268,6 +3325,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V115 | A COPC hierarchy whose counts do not add up to the header's, or with a page out of the record that holds it, is dropped with a warning: the file is read as an ordinary LAZ file, its queries by testing every point, and a depth limit is an error ("queries with a depth limit are restrited to COPC files"; `tests/golden/copc/damaged/node-left-out.json`). A rectangle that needs only the page which lacks a node of 2 points gives its 15 points; PDAL 2.9, which adds nothing up, gives 14 (`node-left-out-of-a-page.json`) | A local file is read the same way, with a warning, once the planner is built (P2a-3); a remote file is an error that names the damage (IO-34, D84). The reader gives that error for both | Nobody downloads a whole remote file unasked |
 | V116 | A COPC node that holds the points of another place is not seen: with the places of two nodes exchanged, a rectangle gives 40 of 47 points without a word, in PDAL 2.9 too (`tests/golden/copc/damaged/nodes-swapped.json`) | An error when a node holds a point outside its cube and the query left out others, a warning when it left none out (IO-34, D86; `damaged.rs`, `nodes_with_the_points_of_others_are_seen`) | No silent holes; what is not decoded cannot be checked |
 | V117 | A LAZ file whose COPC info record is not its first variable-length record is read by its hierarchy, depth limits included (`tests/golden/copc/damaged/info-second.json`): without a word when the LASzip record alone is before it, which LASlib takes out of its list first, and with a warning ("COPC VLR info should be the first vlr") when another is, such as a WKT (both run in the reference image). PDAL 2.9 refuses the file | A LAZ file like any other (IO-32) | The COPC specification places the record; every point is read, and a depth limit is refused as on any LAZ file |
+| V138 | A file that is read whole, a `.vpc`, an `ept.json`, a hierarchy page or a tile of an EPT dataset, is read whatever its length (read in lasR's code: `EPTio::read_file_contents` reads until the server ends) | Each kind of file has a maximum (IO-15, D109) | EN-42: a server that sends without end fills the memory |
 | V140 | Forms of a pipeline document that no builder of lasR writes are passed over or changed without a word: text after the document is not read; a number with a fraction is truncated where an integer is asked for (`version` 2.9 writes LAS 1.2), one beyond the type wraps (`epsg` 4294970245 is 2949, `version` 260 is 4, `pdrf` 256 is 0, an `index` of 4294967298 is 2), and `true` is 1; `version` -1 and 255 stand for none; an entry of `filter` that is not a string is skipped; an unknown `strategy` runs on one thread; a `chunk` under 0 is none; an unknown `data_type` is an attribute without type, and aborts the process when a file is written; `keep_attributes` with `names` removes the attributes it names; of `name`, `names` and `keep` given together one is read; a negative `epsg` beside a WKT gives way to it (run in the reference image) | Errors that name the key (EN-50, D116) | A mistake in a document written by hand is found before anything is read |
 | V141 | A reader whose lists of queries are empty, or `null`, reads the whole catalog (`reader_circles` with no centre: the 30 points of `Example.las`), and so does one that has `ycenter` or `ymin` without `xcenter` or `xmin`; empty lists of one kind beside a query of the other are passed over; lists of different lengths are read beyond the shorter ones (one million `xcenter` with one `ycenter` made 5 chunks) (run in the reference image) | Errors that name the lists (EN-50, D113) | A selection that came out empty does not process, and write, everything |
 | V142 | `set_crs` with neither a code above 0 nor a WKT, a negative code included, removes the CRS of the source (`epsg` 0 and an empty WKT for 26917, run in the reference image) | An error (EN-50, DM-37, D114) | A code or a WKT that got lost does not lose the CRS |
@@ -3381,7 +3439,9 @@ they stay cheap:
 | OQ-86 | The slots of an extra-bytes descriptor that are not used: the second and third scale and offset, and the first when its option bit is clear. LAS 1.4 R15 says 0 (read by the review); IO-23 writes 1 for scales and 0 for offsets, as lasR. Run in the reference image: lasR writes 1, whatever the source has; `las2las` writes 1 for an attribute that it adds and keeps the slots of a source as they are, zeros included; PDAL writes 0 in every slot. All read a file of either form alike: `lasinfo` without a warning, PDAL with the same values, lasR with the same bytes. Options: (a) 1, as lasR and LAStools. (b) 0, as the standard and PDAL. Recommendation: (a): nothing reads the slots, a reader that ignored the option bits would multiply by 1 and not by 0, and the record stays lasR's to the byte (`add_attribute_types`). Answered on 2026-12-22 (D66): (a) | Answered |
 | OQ-87 | Bit 0 of the global encoding, the GPS time type, in LAS 1.0 and 1.1 files, where the field is reserved: it came with LAS 1.2. The writer sets it when the source has it and `version` 0 or 1 is asked for. Run in the reference image: lasR and `las2las -set_version` set it too. PDAL's writer, which does not write 1.0, sets it in 1.1 only when it is told to (`global_encoding=1`) or with `forward=all` from a source of LAS 1.2 or 1.4; by default, and from a source of LAS 1.1 whatever it is told to forward, it writes 0 (the review). `lasinfo` reads it in both versions, and warns "range violates GPS week time" when it is 0 beside adjusted times; PDAL does not show the field below LAS 1.2; lasR reads either. Options: (a) set it, as lasR and LAStools do. (b) Write 0, as the standard has it, the meaning of the times then being lost, with a warning. (c) Refuse adjusted times in these versions. Recommendation: (a): the versions are written only when asked for, and the bit is the only thing that tells the times apart. Answered on 2026-12-22 (D67): (a) | Answered |
 | OQ-88 | Bit 3 of the global encoding, "the return numbers were made synthetically", of a source is not kept: `Header` (DM-8) holds the GPS time type alone. Run in the reference image on a copy of `version_1.4.las` with the bit set: lasR drops it too, `las2las` and `laszip` keep it, and PDAL keeps it with `forward=all` and drops it by default; `lasinfo` and PDAL show it without a word. Options: (a) as built and as lasR: 0. (b) Keep it for a file whose points all come from one source, as D16 keeps its GUID, in a version of 1.2 or more, 0 otherwise; `Header` gets a field. (c) Set it when any source has it. Recommendation: (b): the source said it of its points, and they are the same. Answered on 2026-12-22 (D68): (b), with V96 | Answered |
+| OQ-89 | The most bytes of each kind of file that is read whole (IO-15). Without one, an `ept.json` that a server sent without end took 1.5 GB in 0.4 s and went on, and a remote `.vpc` the same until the process was killed (run in two reviews). Proposed: 16 MiB for `ept.json`: the ones seen hold 1 to 3 KB, and this leaves room for a schema of thousands of attributes and any WKT that is parsed (D75). 128 MiB for a hierarchy page: some 6 million nodes, where the largest page seen holds 488, enough for a writer that makes one page of a dataset of 3 · 10¹¹ points at 50,000 a node. 512 MiB for a tile: the largest of 77 seen holds 0.4 MB. 1 GiB for a remote `.vpc`: a feature like those of lasR's `bcts.vpc` takes 2.8 KB, so 200,000 make a file of 567 MB, and 1 GiB holds 370,000. A local `.vpc` file has 4 GiB, built: its length is known, and no server can make it grow. What a longer file means: an `ept.json` or a `.vpc` stops the run; a page or a tile is a unit that cannot be read (IO-17). What the user is told: the file, its length when it is known, and the most; for a `.vpc`, where real catalogs can come near the number, also to download the file, which is then read as a local one, or to raise the setting. Options: (a) these numbers, that of a remote `.vpc` being a setting (`HttpSettings`) and the others fixed, since a file so much longer than any seen is damaged or hostile; (b) every number a setting; (c) one number for all, a setting. Recommendation: (a) The review proposed less, for what it measured: up to 64 objects arrive at once, so the maximum of a tile counts 64 times (IO-14), that of a page as often as a server lists one (OQ-93), and parsing a `.vpc` of the smallest features takes 4.7 times its length. Answered on 2026-12-22 (D109): the numbers of the review | Answered |
 | OQ-90 | `lasr info a.las b.las mistyped.las`: a file given one by one that is missing or cannot be read. D104 was decided for a file of a directory or of a VPC. Options: (a) the same for a file that the command line names: the others are printed, this one is listed as unreadable, exit status 1; a long list of files made by a shell (`tiles/*.las`) then behaves as the directory does, and a mistyped name among several no longer stops the command; (b) it ends the command with nothing printed, as built: a mistake in the command line is seen at once, but `tiles/*.las` with one damaged file hides all the others. The implementer proposed (a), and the reviewer would choose it | P1-11, second half, when D104 is built |
+| OQ-93 | A bound of the metadata kept for the run (IO-11). It is kept without limit, and what is kept is what servers list and callers open: the pages of an EPT or a COPC hierarchy, as many as the hierarchy names, of 32 MiB each at most (D109; measured in the review: 32 pages of 16 MiB leave 546 MiB), and the first 64 KiB of each remote file of a catalog, 625 MiB for 10,000 files. Metadata on its way is not bounded either, since IO-14 never holds it back: as much as the limit of IO-6 times the maximum of the files asked for (measured in the review: 64 objects without end, of 16 MiB at most, held 1,050 MiB with `max_held_bytes` at 32 MiB). The options below bound what is kept, not what arrives. The 280 pages of the dataset of the remote benchmark hold 1.2 MB. Options: (a) at most 256 MiB, a setting, as for the read units of IO-12: beyond it, what was used longest ago is dropped, and fetched again if it is asked for again, so that no run fails and a run of many files costs requests; a page that a reader has parsed is not asked for again; (b) the same number, beyond which a run fails; (c) no bound, the memory being accounted for by P2a-4. Recommendation: (a) Answered on 2026-12-22 (D135): (a), with two refinements of the reviewer: a reader gives its raw bytes back once it has parsed them, and an object of more than a quarter of the limit is not kept | Answered |
 
 ## 15. References
 
@@ -4502,6 +4562,34 @@ the owner passed on, and the writer of P1-4, changed:
   an extra-bytes attribute named `z` or `class` for its own dimension Z or
   Classification and shows its values there, in the source as in the copy
   (`tests/golden/written/alias.las`).
+
+P1-5e gave every read of a whole object a maximum, after the reviews of the EPT
+reader and of the remote catalog had each filled the memory from a server that
+sends without end. The changes:
+
+- IO-15 said that answers of any size are accepted. It says now that whoever
+  reads a whole object says the most bytes that it takes, and what becomes of
+  a longer one; EN-42 names the rule.
+- A read cannot leave the number out: what is asked of an object is a range or
+  the whole object with its maximum, one type (`Asked`) from the reader to the
+  HTTP client, so that the compiler finds a read without one.
+- Two kinds of file of a run are read whole so far, both local: a `.vpc`, and a
+  `.lax`, whose maximum IO-48 had already, and which passes it on. The
+  certificate bundles, read when the first remote location is opened, have one
+  too.
+- The owner chose the numbers (D109); V138 records that lasR has none.
+- The review (2026-12-22) measured what a maximum an object leaves open. IO-11
+  gives what a whole read of metadata holds, which was 3 N at its peak, and a
+  copy kept for each maximum asked; it now moves the bytes it keeps. D135 bounds
+  their sum, from P2a-4 on. IO-14 reserves for a whole object of unknown length
+  what the mean of those received suggests, and counts what arrives beyond it; a
+  length that a server claims beyond the maximum no longer holds other reads
+  back (measured in the review: 40 reads for 3.28 s where 0.30 s was due).
+- IO-15 also refuses chunks in an HTTP/1.0 answer, whose framing was taken for
+  the object, and tells a cut body when the length of the object is known.
+- The second look at P1-5e corrected the worst case in IO-14, which a server
+  can reach from the start, and measured what the reservation costs large
+  tiles.
 
 P2a-1, the pipeline model, its JSON and the result JSON (2026-12-22), started
 phase 2a (D110). It was built against lasR's parser, its builders and the

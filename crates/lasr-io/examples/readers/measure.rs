@@ -328,6 +328,10 @@ pub struct Times {
     pub free: f64,
 }
 
+/// The longest file that is measured from memory, in bytes: the caller names
+/// it, and has the room for it.
+const MAX_IN_MEMORY: u64 = 64 << 30;
+
 /// A file to measure.
 pub struct Subject {
     location: Location,
@@ -340,7 +344,7 @@ impl Subject {
     pub fn new(path: &Path, in_memory: bool) -> Result<Self, Error> {
         let location = Location::Local(path.to_path_buf());
         let memory = if in_memory {
-            let bytes = LocalFile::open(path)?.read_all()?;
+            let bytes = LocalFile::open(path)?.read_all(MAX_IN_MEMORY)?;
             let source = MemorySource::new(location.clone(), bytes);
             Some(LasFile::open(Arc::new(source))?)
         } else {

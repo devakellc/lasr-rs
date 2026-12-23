@@ -299,6 +299,9 @@ pub enum Failure {
     TransientStatus,
     /// The object does not exist: 404 or 410 (IO-17).
     NotFound,
+    /// The object is longer than the most bytes that its reader takes of a
+    /// whole object (IO-15).
+    TooLong,
     /// Any other failure: another status, a TLS or certificate error, a
     /// proxy that refuses the tunnel (4xx), an answer that breaks HTTP or
     /// the rules of IO-15, among them one that sends too much beyond its
@@ -338,6 +341,45 @@ impl Error {
             Self::Request { failure, .. } => failure.is_transient(),
             Self::S3Setup { transient, .. } => *transient,
             _ => false,
+        }
+    }
+
+    /// Whether the error says that an object or a file is longer than the most
+    /// bytes that its reader takes (IO-15).
+    pub fn is_too_long(&self) -> bool {
+        match self {
+            Self::Request { failure, .. } => *failure == Failure::TooLong,
+            Self::File { error, .. } => error.kind() == io::ErrorKind::FileTooLarge,
+            _ => false,
+        }
+    }
+
+    /// The error of an object or a file that is too long, with what its user
+    /// can do about it, such as the setting to raise, after its message. Any
+    /// other error as it is.
+    #[must_use]
+    pub fn advising(self, advice: &str) -> Self {
+        if !self.is_too_long() {
+            return self;
+        }
+        match self {
+            Self::Request {
+                url,
+                range,
+                failure,
+                cause,
+            } => Self::Request {
+                url,
+                range,
+                failure,
+                cause: format!("{cause}; {advice}"),
+            },
+            Self::File { path, range, error } => Self::File {
+                path,
+                range,
+                error: io::Error::new(error.kind(), format!("{error}; {advice}")),
+            },
+            other => other,
         }
     }
 
@@ -595,7 +637,7 @@ mod tests {
         for failure in transient {
             assert!(failure.is_transient(), "{failure:?}");
         }
-        for failure in [Failure::NotFound, Failure::Final] {
+        for failure in [Failure::NotFound, Failure::TooLong, Failure::Final] {
             assert!(!failure.is_transient(), "{failure:?}");
         }
     }
