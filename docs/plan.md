@@ -276,7 +276,14 @@ What P1-4 leaves to the packages that build on it:
   header with that encoding (`Header::has_gps_times`); and when a stage sets
   the time of every point, without a condition, no time of a source is left:
   no source is named to the plan, the clouds and its header say that there
-  are none, and sources of both encodings are not refused.
+  are none, and sources of both encodings are not refused. The bit is then
+  that of the first source, so that it depends on the order of the files,
+  unless the option of `write_las` (D140) says otherwise. From that stage on,
+  not before it, the clouds carry the changed header: a `write_las` before the
+  stage fails in the middle of the run otherwise. A source that is given an
+  encoding this way is named in `timed_sources` too: otherwise a file of that
+  source alone, with a name that holds `*`, is refused in the middle of the
+  run (run by the reviewer of P1-4b).
 - P2a-7, the option of D140. Proposed: the key `gps_time_type` of `write_las`,
   with the values `"week"` and `"adjusted"`, absent by default; any other value
   is an error at plan time. lasR has no such key. It states the encoding of the

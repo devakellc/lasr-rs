@@ -652,7 +652,7 @@ fn gps_times_of_two_encodings_are_refused() {
         for options in [LAS, LAZ, version(4), pdrf(6)] {
             let e = merged(&files, &all).refusal(&options);
             let counts = format!(
-                "of 2 sources with GPS times, 1 have {} ({}) and 1 {} ({})",
+                "Sources with {}: 1 ({}); with {}: 1 ({}). ",
                 kinds[0], names[0], kinds[1], names[1]
             );
             for part in [
@@ -674,11 +674,21 @@ fn gps_times_of_two_encodings_are_refused() {
         ] {
             let e = merged(&many, &all).refusal(&LAS);
             let counts = format!(
-                "of 4 sources with GPS times, 3 have {} (the first {}) and 1 {} ({})",
+                "Sources with {}: 3 (the first {}); with {}: 1 ({}). ",
                 kinds[0], names[0], kinds[1], names[1]
             );
             assert!(e.contains(&counts), "{e}");
         }
+        // One of the first kind and two of the second, which have other names.
+        let kind = if kinds[1] == w { "week" } else { "adjusted" };
+        let bytes = super::bytes(&format!("synthetic/gps/{kind}.las"));
+        let last = open_bytes("last.las", bytes).unwrap();
+        let e = merged(&[files[0], files[1], &last], &all).refusal(&LAS);
+        let counts = format!(
+            "Sources with {}: 1 ({}); with {}: 2 (the first {}). ",
+            kinds[0], names[0], kinds[1], names[1]
+        );
+        assert!(e.contains(&counts), "{e}");
 
         let without = Selection::of(["Intensity", "ReturnNumber"]);
         // In a format that has the field too: its times are then 0.

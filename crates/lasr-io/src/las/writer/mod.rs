@@ -304,16 +304,15 @@ impl LasPlan {
             let like = all.iter().filter(|s| s.encoding == first.encoding).count();
             return Err(format!(
                 "its points would have GPS times of two encodings, which one file cannot tell \
-                 apart: of {} sources with GPS times, {like} have {} ({}{}) and {} {} ({}{}). \
+                 apart. Sources with {}: {like} ({}{}); with {}: {} ({}{}). \
                  Leave out those of one kind, write one file per source, with a name that holds \
                  '*', remove the attribute gpstime, or correct the header of a file that gives \
                  the wrong encoding",
-                all.len(),
                 first.encoding,
                 if like > 1 { "the first " } else { "" },
                 first.location,
-                all.len() - like,
                 other.encoding,
+                all.len() - like,
                 if all.len() - like > 1 {
                     "the first "
                 } else {

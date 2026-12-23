@@ -1469,8 +1469,10 @@ proxy; and URLs with their query string at the trace level of its logs
   refused before a point is read, with an error that says how many sources
   have each, names the first of each, and says what to do: leave out those of
   one kind, write one file per source, remove `gpstime`, or correct a header
-  that is wrong (`las2las -set_global_encoding_gps_bit` sets the bit,
-  `-adjusted_to_week` and `-week_to_adjusted` convert the times too) (D137;
+  that is wrong (`las2las -set_global_encoding_gps_bit 1` sets the bit;
+  `-adjusted_to_week`, and `-week_to_adjusted <week>` with the number of the
+  week, convert the times too, the first only when the header says adjusted,
+  so that a wrong header is corrected before) (D137;
   lasR writes the mix, V97). The encoding of a source is what its header says,
   also when its times are all 0 (D139). For headers that are wrong, an option
   of `write_las` states the encoding of the times instead (D140, P2a-7). A
