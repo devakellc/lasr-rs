@@ -2565,7 +2565,9 @@ The gain is above: with 3 refusals in 1,000 by chance, 39 to 42 s instead of
 - **A server that shuts out clients that ignore refusals.** At 100 requests a
   second allowed, and a minute without service after more than 30 refusals in
   10 s, H-4w\* loses 931 to 991 of 5,000 small reads and G'w\* 474 to 877,
-  H-4w and G'w none (the reviewer's model).
+  H-4w and G'w none (the reviewer's model). Measured later by the reviewer
+  on the scheduler, once each, both lose there: 364 of 5,000 with the rule as
+  built, 340 with the same rule and the halving of H-4w.
 - **Failures that have nothing to do with load.** A read that always gets a
   500 fails six times, so that 1 % of broken objects looks like some 6 % of
   failures. With 30 broken objects among 3,000 small reads, H-4w\* takes 125 s
@@ -2700,7 +2702,11 @@ as test code. "–": not run. No read failed in a run that ended.
 
 The rule as built raises the limit on a proof only (OQ-100), which the rule
 compared above did not keep to after a halving. In the simulation that changes
-no named workload by more than 6 %, and 1,500 drawn ones as OQ-100 says. The
+no named workload by more than 6 %, and drawn ones as OQ-100 says. It differs
+in a second point: the rule compared carried proofs and counts of failures over
+from intervals in which no request waited, the rule as built forgets them. Of
+5,000 drawn workloads that changed 189 in the review's simulation, 3 of them
+slower by more than 1.25 times and 3 faster, and no read was lost by it. The
 rule is slower than E in two rows: small reads that share a slow link with
 tiles, where 16 attempts are cut and fetched again, and a server that answers
 500 above 20 requests at once, where E has three times as many attempts fail.

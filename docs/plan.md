@@ -654,6 +654,11 @@ What P1-5 part 2 leaves to the packages that build on it:
   or a connection refused once a read, not once an attempt: 38 s in its model
   for small reads with broken objects among them, which it cures, but 25 drawn
   workloads instead of 11.
+- P2b-4, a third, from the review of the rule as built: at least two failures
+  before the limit is halved or a raise taken back. In a small run a single
+  refusal among fewer than 20 answers halves it: 300 tiles with 8 refusals took
+  24.8 s, measured, about 4 s at a fixed 64. It helped in some small runs in the
+  simulation, and is not built.
 - P2b-4 too: one limit serves every host. A host at 16 KiB/s with 20 tiles
   beside a fast one with 2,000 had 15 bodies cut, with every rule tried, and
   no read failed (simulated). Whether that asks for a limit per host is for
