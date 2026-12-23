@@ -388,7 +388,7 @@ pub(super) fn many_pages(name: &str, read: usize, gone: usize) -> Copy {
 /// as read.
 #[test]
 fn the_search_for_the_probe_tile_ends_after_1000_pages() {
-    for (read, gone, opens) in [
+    for ((read, gone, opens), between) in [
         (999, 0, true),
         (1000, 0, false),
         (999, 15, true),
@@ -396,9 +396,19 @@ fn the_search_for_the_probe_tile_ends_after_1000_pages() {
         (0, 17, false),
         (1, 15, true),
         (1, 16, false),
-    ] {
-        let what = format!("{read} {gone}");
+    ]
+    .into_iter()
+    .flat_map(|case| [(case, false), (case, true)])
+    {
+        let what = format!("{read} {gone} {between}");
         let copy = many_pages("probe-pages", read, gone);
+        if between {
+            // Two tiles that are not there, between the pages: the counts of
+            // pages go on after them.
+            let page = String::from_utf8(copy.bytes("ept-hierarchy/0-0-0-0.json")).unwrap();
+            let page = page.replacen('{', r#"{"11-8-1-0":7,"12-500-1-0":7,"#, 1);
+            copy.page("0-0-0-0", &page);
+        }
         let opened = EptDataset::open(&sources(), &copy.location(), MissingUnits::Skip);
         if opens {
             let ept = opened.unwrap_or_else(|error| panic!("{what}: {error}"));
@@ -411,7 +421,7 @@ fn the_search_for_the_probe_tile_ends_after_1000_pages() {
         assert!(!error.concerns_run(), "{error}");
         let text = error.to_string();
         assert!(text.contains("the dataset may be sound"), "{text}");
-        assert!(!text.contains("could not be opened"), "{text}");
+        assert_eq!(text.contains("could not be opened"), between, "{text}");
         if gone == 0 {
             assert!(text.contains("found in 1000 pages"), "{text}");
             assert!(!text.contains("left out"), "{text}");
@@ -546,6 +556,48 @@ fn every_unit_left_out_is_listed() {
             count: 3
         }
     );
+}
+
+/// A tile that is left out is given to nobody afterwards, whoever asked for it
+/// before (IO-17): one that can be read again later, and the probe tile, which
+/// is in memory. A chunk that was given it earlier keeps it.
+#[test]
+fn a_tile_left_out_is_not_given_later() {
+    let copy = Copy::new("given-later", SYNTHETIC);
+    let ept = EptDataset::open(&sources(), &copy.location(), MissingUnits::Skip).unwrap();
+    let sources = sources();
+    let nodes = ept.nodes(&sources, &EptQuery::default()).unwrap();
+    let of = |name| *nodes.iter().find(|n| n.key() == key(name)).unwrap();
+
+    let node = of("2-1-0-0");
+    let path = "ept-data/2-1-0-0.laz";
+    let bytes = copy.bytes(path);
+    let ask = || ept.tiles(&sources, &[node]).unwrap();
+    let (mut earlier, first, second) = (ask(), ask(), ask());
+    let given = earlier.next().unwrap().unwrap();
+    copy.remove(path);
+    assert_eq!(first.count(), 0);
+    assert!(ept.is_left_out(&node));
+    copy.write(path, bytes);
+    assert_eq!(second.count(), 0);
+    assert_eq!(ask().count(), 0);
+    let given = given.open().unwrap().unwrap();
+    assert_eq!(given.point_count(), node.points());
+
+    let probe = ept.probe().0;
+    let ask = || ept.tiles(&sources, &[probe]).unwrap();
+    let (mut first, second) = (ask(), ask());
+    let tile = first.next().unwrap().unwrap().open().unwrap().unwrap();
+    let error = Error::InvalidLas {
+        location: "tile".to_owned(),
+        offset: None,
+        reason: "damaged".to_owned(),
+    };
+    tile.leave_out(error).unwrap();
+    assert!(ept.is_left_out(&probe));
+    assert_eq!(second.count(), 0);
+    assert_eq!(ask().count(), 0);
+    assert_eq!(ept.skipped().count(), 2);
 }
 
 /// Two chunks that asked for one bad tile before either opened it: it is

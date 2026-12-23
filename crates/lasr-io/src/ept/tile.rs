@@ -21,7 +21,9 @@ use crate::source::ByteSources;
 use crate::warning::{Warning, WarningKind};
 
 /// The tiles of some nodes, as they arrive: not in the order of the nodes
-/// when the dataset is remote. A tile that is left out (IO-17) is not given.
+/// when the dataset is remote. A tile that is left out (IO-17) is not given,
+/// also when it was asked for before and arrived since: what is listed as
+/// missing is missing for whoever comes to it later.
 ///
 /// All the reads of a remote dataset are handed to the I/O scheduler at once.
 /// Beside the tiles taken, this holds those that arrived and wait. Once they
@@ -79,7 +81,10 @@ impl<'d> Iterator for EptTiles<'d> {
     type Item = Result<FetchedTile<'d>, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if let Some(node) = self.held.take() {
+        let left_out = |key| lock(&self.dataset.ledger).is_skipped(key);
+        if let Some(node) = self.held.take()
+            && !left_out(node.key)
+        {
             return Some(Ok(FetchedTile {
                 dataset: self.dataset,
                 node,
@@ -92,6 +97,7 @@ impl<'d> Iterator for EptTiles<'d> {
                 continue;
             };
             match read {
+                Ok(_) if left_out(node.key) => {}
                 Ok(bytes) => {
                     return Some(Ok(FetchedTile {
                         dataset: self.dataset,

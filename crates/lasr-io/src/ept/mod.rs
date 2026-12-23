@@ -420,7 +420,7 @@ impl EptDataset {
 
     /// Fetches the tiles of nodes that [`nodes`](Self::nodes) gave, each
     /// whole and in one request (IO-40), but for the probe tile, which is in
-    /// memory, and the tiles found missing before. The reads of a remote
+    /// memory, and the tiles left out before. The reads of a remote
     /// dataset all start now.
     ///
     /// # Errors
@@ -480,9 +480,10 @@ impl EptDataset {
     }
 
     /// Whether the tile of a node was left out, named in
-    /// [`skipped`](Self::skipped) or only counted there: what was read for the
-    /// node's query then lacks its points. [`tiles`](Self::tiles) gives no such
-    /// tile.
+    /// [`skipped`](Self::skipped) or only counted there. [`EptTiles`] gives no
+    /// such tile from then on, the probe tile included, so that what is read
+    /// for the node's query lacks its points; a chunk that was given the tile
+    /// before keeps it.
     pub fn is_left_out(&self, node: &EptNode) -> bool {
         lock(&self.ledger).is_skipped(node.key)
     }

@@ -1286,9 +1286,11 @@ of tiles, 487 of the 1,592 tiles having more than one request
   millions that are not there. So with the tiles of an EPT dataset, for whose
   others the sum of their points is given too (D160). The list and the counts
   come together (`SkippedUnits`, `MissingPages`), so that no report takes the
-  one for the whole. A tile counts once, however many chunks need it, and is
-  asked for no more once it was left out: for that the key of each is kept, and
-  whoever reads its node can ask whether it was left out, named or not
+  one for the whole. A tile counts once, however many chunks need it. Once it
+  was left out it is asked for no more and given to nobody, the probe tile
+  included, which is in memory, and a tile that was asked for before and arrives
+  later; a chunk that was given it before keeps it. For that the key of each is
+  kept, and whoever reads its node can ask whether it was left out, named or not
   (`EptDataset::is_left_out`). A million absent tiles took 57 MB so, where the
   whole list took 618 MB (one run each, release build).
   S3 answers 403 for a missing key when the caller may not list the bucket:
