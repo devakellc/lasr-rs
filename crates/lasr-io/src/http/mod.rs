@@ -651,11 +651,14 @@ impl HttpClient {
     /// Shuts the client down for good, interrupting its requests: every
     /// connection it holds is closed, idle or in use, so that a request
     /// blocked on a read or a write, a TLS handshake or a proxy's tunnel
-    /// among them, fails at once; later requests fail at once too. Name
-    /// resolution and a TCP connect in progress are not interrupted: they
-    /// end within their timeouts (IO-8). This is `ureq`'s `Agent::shutdown`,
-    /// which reaches the sockets that its TCP connector registers, below
-    /// the meter and TLS.
+    /// among them, fails at once; later requests fail at once too. On
+    /// Windows the shutdown of a socket does not wake a read blocked on it:
+    /// that read fails once the server closes its side, as one does that
+    /// reads the connection, and at the latest at the read timeout (IO-8).
+    /// Name resolution and a TCP connect in progress are not interrupted:
+    /// they end within their timeouts (IO-8). This is `ureq`'s
+    /// `Agent::shutdown`, which reaches the sockets that its TCP connector
+    /// registers, below the meter and TLS.
     pub fn shutdown(&self) {
         self.agent.clone().shutdown();
     }

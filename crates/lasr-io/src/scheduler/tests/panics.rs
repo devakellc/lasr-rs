@@ -667,7 +667,7 @@ fn when_the_client_is_shut_down() {
                 struct Reads(Arc<Scheduler>);
                 impl Drop for Reads {
                     fn drop(&mut self) {
-                        self.0.abandon(&BatchState::default());
+                        self.0.abandon(&BatchState::default(), true);
                     }
                 }
                 let _reads = Reads(scheduler);

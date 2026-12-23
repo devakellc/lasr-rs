@@ -325,7 +325,9 @@ pub enum Error {
     },
     /// A remote read that did not complete because the run was cancelled
     /// (EN-43, EN-45). It says nothing of the object: see
-    /// [`Error::ended_run`].
+    /// [`Error::ended_run`]. Inside this crate it also ends a read that another
+    /// thread gave up while the run goes on (`Cutoff`, IO-11): whoever gave it
+    /// up has another error to tell, and no caller of the crate sees this one.
     Cancelled {
         /// The URL being read, boxed to keep the error small.
         url: Box<Url>,
@@ -511,7 +513,9 @@ impl Error {
 
     /// Whether the run has ended, by a cancel or by a panic of the I/O
     /// scheduler: the read was stopped, and every later remote read ends so
-    /// too. Such an error says nothing of what was read. Readers that skip
+    /// too. Such an error says nothing of what was read. It holds for a read
+    /// given up through a `Cutoff` too ([`Error::Cancelled`]), whose run goes
+    /// on: its thread drops it and must not end the run by it. Readers that skip
     /// units ask [`concerns_run`](Self::concerns_run), which holds for these
     /// and for more.
     pub fn ended_run(&self) -> bool {
@@ -861,17 +865,28 @@ pub(crate) fn guarded<T>(
     })
 }
 
+/// What the reader of `panics-told.las` waits for before it panics; without
+/// it, it panics at once.
+#[cfg(test)]
+pub(crate) static TOLD: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>> =
+    std::sync::Mutex::new(None);
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Panics for the files of the tests of [`guarded`]: `panics.las`, the
-    /// tiles below a directory `panics-tile` and the `ept.json` in a directory
-    /// `panics-json`.
+    /// Panics for the files of the tests of [`guarded`]: `panics.las`,
+    /// `panics-told.las` once [`TOLD`] says so, the tiles below a directory
+    /// `panics-tile` and the `ept.json` in a directory `panics-json`.
     pub(super) fn trap(location: &Location) {
         let text = location.to_string();
         let within = |directory: &str, end: &str| text.contains(directory) && text.ends_with(end);
-        if text.ends_with("panics.las")
+        let told = text.ends_with("panics-told.las");
+        if told && let Some(receiver) = TOLD.lock().unwrap().take() {
+            let _ = receiver.recv();
+        }
+        if told
+            || text.ends_with("panics.las")
             || within("panics-tile", ".laz")
             || within("panics-json", "ept.json")
         {

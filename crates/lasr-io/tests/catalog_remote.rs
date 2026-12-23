@@ -205,3 +205,62 @@ fn headers_under_the_rule_of_the_limit() {
         }
     }
 }
+
+/// What a catalog that fails leaves behind in a run that goes on (IO-45): the
+/// first of 200 files is no LAS file; the requests that reach the server after
+/// the error, and how long the next file read through the same sources takes.
+/// Prints a table and asserts nothing. Minutes long without the rule of IO-11
+/// for what nobody waits for, seconds with it:
+/// `cargo test --release -p lasr-io --test catalog_remote -- --ignored
+/// --nocapture what_follows_an_error`.
+#[test]
+#[ignore = "a measurement, which asserts nothing"]
+fn what_follows_an_error() {
+    let seconds = Duration::from_secs;
+    let late = |ms| Fault::Delay(Duration::from_millis(ms));
+    let cases = [
+        ("answer after 0.1 s", late(100), seconds(30), 5),
+        ("answer after 1.5 s", late(1_500), seconds(30), 5),
+        ("503", Fault::Status(503), seconds(30), 5),
+        ("stall, no retry", Fault::Stall, seconds(2), 0),
+        ("stall, one retry", Fault::Stall, seconds(2), 1),
+        ("stall, five retries", Fault::Stall, seconds(2), 5),
+    ];
+    println!("| The other files | Requests before the error | After it | The next file, s |");
+    println!("|---|---|---|---|");
+    for (name, fault, timeout, retries) in cases {
+        for _ in 0..3 {
+            let server = TestServer::start();
+            server.put("/tile.las", las(1));
+            server.put("/bad.las", "no LAS file");
+            server.faults("/tile.las", vec![fault.clone(); 2_000]);
+            server.put("/next.las", las(1));
+            let mut settings = HttpSettings::default();
+            settings.headers_timeout = timeout;
+            settings.read_timeout = timeout;
+            settings.scheduler.retries = retries;
+            let sources = ByteSources::new(settings, Environment::default());
+            let at = |path: &str| Location::parse(&server.url(path)).unwrap();
+            let mut inputs = files(&server, 200);
+            inputs[0] = at("/bad.las");
+            Catalog::build(&inputs, &sources).unwrap_err();
+            let before = server.seen().len();
+            let started = Instant::now();
+            Catalog::build(&[at("/next.las")], &sources).unwrap();
+            let took = started.elapsed().as_secs_f64();
+            // Until nothing more comes: what waits for a retry does so for
+            // less than 7 s.
+            let mut seen = server.seen().len();
+            let mut since = Instant::now();
+            while since.elapsed() < seconds(8) {
+                thread::sleep(Duration::from_millis(50));
+                if server.seen().len() != seen {
+                    (seen, since) = (server.seen().len(), Instant::now());
+                }
+            }
+            // Without the next file.
+            println!("| {name} | {before} | {} | {took:.2} |", seen - before - 1);
+            sources.cancel();
+        }
+    }
+}
