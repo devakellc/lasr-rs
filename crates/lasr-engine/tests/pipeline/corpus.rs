@@ -1,0 +1,432 @@
+//! Every pipeline of the corpus (`tests/corpus`).
+
+use std::num::NonZeroUsize;
+
+use lasr_engine::pipeline::{
+    CatalogOptions, Document, Operation, Options, Pipeline, Query, Stage, StopCondition, stages,
+};
+use lasr_io::Location;
+use serde_json::Value;
+
+use super::{cases, fuzz_pipeline, load, path, read};
+
+/// The messages of the cases that are refused, in their order.
+const REFUSED: [(&str, &str); 5] = [
+    (
+        "filter_text_after_number",
+        "stage 3, 'summarise': `filter`: the filter 'Z > 205 & Z < 210' is not a condition: '205 & Z < 210' is not a decimal number; give several conditions as several filters",
+    ),
+    (
+        "processing_independent_files_query",
+        "stage 2, 'reader': `independent_files` cannot be combined with queries",
+    ),
+    (
+        "reader_flag_on_stage",
+        "stage 3, 'summarise': `filter`: '-keep_first' is a flag of the reader: another stage takes conditions, such as 'ReturnNumber == 1'",
+    ),
+    (
+        "reader_head_on_stage",
+        "stage 3, 'summarise': `filter`: 'head 10' is a filter of the reader: another stage takes conditions only",
+    ),
+    (
+        "summarise_metrics_name_tail",
+        "stage 3, 'summarise': `metrics`: invalid metric 'z_p99_junk': 'junk' is none of max, min, mean, median, sd, cv, sum, count, mode, skew, kurt, p and above, the last two followed by a number",
+    ),
+];
+
+#[test]
+fn every_pipeline_is_read_without_a_warning() {
+    let mut refused = Vec::new();
+    for (name, file) in cases() {
+        match read(&load(&file)) {
+            Ok(document) => assert_eq!(document.warnings, [], "{name}"),
+            Err(error) => {
+                refused.push((name, error.to_string()));
+            }
+        }
+    }
+    let expected = REFUSED.map(|(name, message)| (name.to_owned(), message.to_owned()));
+    assert_eq!(refused, expected);
+    assert_eq!(REFUSED.map(|(name, _)| name), fuzz_pipeline::REFUSED);
+}
+
+fn texts(value: &Value) -> Vec<&str> {
+    let texts = value.as_array().map(Vec::as_slice).unwrap_or_default();
+    texts
+        .iter()
+        .map(|t| t.as_str().expect("a string"))
+        .collect()
+}
+
+fn numbers(value: &Value) -> Vec<f64> {
+    let numbers = value.as_array().map(Vec::as_slice).unwrap_or_default();
+    numbers.iter().map(number).collect()
+}
+
+fn number(value: &Value) -> f64 {
+    value.as_f64().expect("a number")
+}
+
+fn string(value: &Value) -> &str {
+    value.as_str().expect("a string")
+}
+
+fn boolean(value: &Value) -> bool {
+    value.as_bool().expect("a boolean")
+}
+
+/// The stage that a constructor makes from the arguments that lasR's was
+/// given, taken from the JSON it wrote. A key that is not asked for here is
+/// a failure.
+fn construct(json: &Value) -> Stage {
+    let mut keys: Vec<&str> = json
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let mut take = |key: &str| {
+        keys.retain(|k| *k != key);
+        &json[key]
+    };
+    let name = string(take("algoname"));
+    let uid = string(take("uid"));
+    let filter = texts(take("filter"));
+    let output = string(take("output"));
+    let made = match name {
+        "reader" if json.get("xcenter").is_some() => {
+            let [x, y, r] = ["xcenter", "ycenter", "radius"].map(|k| numbers(take(k)));
+            stages::reader_circles(&x, &y, &r, &filter, None)
+        }
+        "reader" if json.get("xmin").is_some() => {
+            let [a, b, c, d] = ["xmin", "ymin", "xmax", "ymax"].map(|k| numbers(take(k)));
+            stages::reader_rectangles(&a, &b, &c, &d, &filter, None)
+        }
+        "reader" => stages::reader_coverage(&filter, None),
+        "info" => stages::info(),
+        "summarise" => {
+            let [z, i] = ["zwbin", "iwbin"].map(|k| number(take(k)));
+            stages::summarise(z, i, &texts(take("metrics")), &filter)
+        }
+        "filter" => stages::delete_points(&filter),
+        "edit_attribute" => {
+            stages::edit_attribute(&filter, string(take("attribute")), number(take("value")))
+        }
+        "add_attribute" => {
+            let [t, n, d] = ["data_type", "name", "description"].map(|k| string(take(k)));
+            stages::add_attribute(t, n, d, number(take("scale")), number(take("offset")))
+        }
+        "remove_attribute" => stages::remove_attribute(string(take("name"))),
+        "remove_attributes" if json.get("keep").is_some() => {
+            stages::keep_attributes(&texts(take("keep")))
+        }
+        "remove_attributes" => stages::remove_attributes(&texts(take("names"))),
+        "add_rgb" => stages::add_rgb(),
+        "remove_rgb" => stages::remove_rgb(),
+        "set_crs" => match (number(take("epsg")), string(take("wkt"))) {
+            (0.0, wkt) => stages::set_crs_wkt(wkt),
+            (epsg, "") => stages::set_crs_epsg(epsg as u32),
+            both => panic!("{both:?}"),
+        },
+        "stop_if" if json["condition"] == "outside_bbox" => {
+            take("condition");
+            let [a, b, c, d] = ["xmin", "ymin", "xmax", "ymax"].map(|k| number(take(k)));
+            stages::stop_if_outside(a, b, c, d)
+        }
+        "stop_if" => {
+            assert_eq!(take("condition"), "chunk_id_below");
+            stages::stop_if_chunk_id_below(take("index").as_i64().unwrap().try_into().unwrap())
+        }
+        "nothing" => {
+            let [r, s, l] = ["read", "stream", "loop"].map(|k| boolean(take(k)));
+            stages::nothing(r, s, l)
+        }
+        "rasterize" => {
+            let [res, window] = ["res", "window"].map(|k| number(take(k)));
+            let default = take("default_value").as_f64().map(|v| v as f32);
+            stages::rasterize(
+                res,
+                window,
+                &texts(take("method")),
+                &filter,
+                output,
+                default,
+            )
+        }
+        "write_las" => {
+            let [version, pdrf] =
+                ["version", "pdrf"].map(|k| take(k).as_u64().map(|v| u8::try_from(v).unwrap()));
+            stages::write_las(output, &filter, boolean(take("keep_buffer")), version, pdrf)
+        }
+        other => panic!("{other}"),
+    };
+    assert_eq!(keys, [""; 0], "{name}");
+    made.unwrap_or_else(|e| panic!("{e}")).with_uid(uid)
+}
+
+/// The constructors take the arguments of lasR's (EN-3), and what they make is
+/// what the reader reads in the JSON that lasR's wrote of them: every value of
+/// every stage of the corpus is where it belongs.
+#[test]
+fn constructors_make_what_the_reader_reads() {
+    let mut seen = std::collections::BTreeSet::new();
+    for (name, file) in cases() {
+        // Those written by hand leave out keys that lasR always writes.
+        if name.starts_with("hw_") || fuzz_pipeline::REFUSED.contains(&&*name) {
+            continue;
+        }
+        println!("{name}");
+        let json = load(&file);
+        let (catalog, elements) = json["pipeline"].as_array().unwrap().split_first().unwrap();
+        assert_eq!(catalog["algoname"], "build_catalog");
+        let processing = &json["processing"];
+        let locations = texts(&catalog["files"]);
+        let ncores = numbers(&processing["ncores"]);
+        let ncores = match string(&processing["strategy"]) {
+            "nested" => ncores[0] * ncores[1],
+            "sequential" => 1.0,
+            _ => ncores[0],
+        };
+        let file = |key: &str| Some(string(&processing[key])).filter(|f| !f.is_empty());
+        let noprocess = catalog["noprocess"].as_array();
+        let made = Pipeline::new(
+            CatalogOptions {
+                files: locations
+                    .iter()
+                    .map(|l| Location::parse(l).unwrap())
+                    .collect(),
+                buffer: number(&catalog["buffer"]),
+                chunk: number(&catalog["chunk"]),
+                noprocess: noprocess.map(|n| n.iter().map(boolean).collect()),
+                independent_files: boolean(&catalog["independent_files"]),
+            },
+            Options {
+                ncores: NonZeroUsize::new(ncores as usize),
+                progress: boolean(&processing["progress"]),
+                verbose: boolean(&processing["verbose"]),
+                progress_file: file("progress_file").map(Into::into),
+                log_file: file("log_file").map(Into::into),
+                profile_file: file("profile_file").map(Into::into),
+            },
+            elements.iter().map(construct).collect(),
+        );
+        let (found, made) = (read(&json).unwrap().pipeline, made.unwrap());
+        assert_eq!(found.catalog(), made.catalog(), "{name}");
+        assert_eq!(found.options(), made.options(), "{name}");
+        assert_eq!(found.stages(), made.stages(), "{name}");
+        // The place of the first stage, 2 here and 1 there, is not compared.
+        assert_eq!(found, made, "{name}");
+        assert_ne!(found.stage_name(0), made.stage_name(0), "{name}");
+        seen.extend(elements.iter().map(|e| string(&e["algoname"]).to_owned()));
+    }
+    // Every stage of phase 2 but the names that lasR's builders never write.
+    assert_eq!(seen.len(), 15, "{seen:?}");
+}
+
+/// The stages of a pipeline written by hand.
+fn handwritten(name: &str) -> Document {
+    let file = path(&format!("tests/corpus/handwritten/{name}.json"));
+    read(&load(&file)).unwrap()
+}
+
+/// A key that is absent takes the default of lasR's `set_parameters` (EN-4).
+#[test]
+fn absent_keys_take_the_defaults_of_lasr() {
+    let last = |name: &str| handwritten(name).pipeline.stages().last().unwrap().clone();
+    let summarise = stages::summarise(2.0, 50.0, &[], &[]).unwrap();
+    let uid = |stage: Stage| stage.with_uid("stage-3");
+
+    let minimal = handwritten("hw_minimal_keys").pipeline;
+    let files = vec![Location::parse("@TESTDATA@/lasr/Example.las").unwrap()];
+    assert_eq!(*minimal.catalog(), CatalogOptions::new(files));
+    assert_eq!(*minimal.options(), Options::default());
+    assert_eq!(minimal.options().ncores, NonZeroUsize::new(1));
+    assert!(minimal.options().progress);
+    let reader = stages::reader_coverage(&[], None).unwrap();
+    assert_eq!(
+        minimal.stages(),
+        [reader.with_uid("stage-1"), summarise.with_uid("stage-2")]
+    );
+    for alias in ["hw_reader_las_alias", "hw_build_catalog_type"] {
+        let stages = handwritten(alias).pipeline.stages().to_vec();
+        let same = |(a, b): (&Stage, &Stage)| a.operation() == b.operation();
+        assert!(stages.iter().zip(minimal.stages()).all(same) && stages.len() == 2);
+    }
+
+    let raster = "@OUT@/topo_defaults.tif";
+    let raster = stages::rasterize(5.0, 5.0, &["max", "z_mean"], &[], raster, None);
+    assert_eq!(last("hw_defaults_rasterize"), uid(raster.unwrap()));
+    let las = stages::write_las("@OUT@/example_defaults.las", &[], false, None, None);
+    assert_eq!(last("hw_defaults_write_las"), uid(las.unwrap()));
+
+    let second = |name: &str| handwritten(name).pipeline.stages()[1].clone();
+    let edit = stages::edit_attribute(&["Z > 820"], "Classification", 0.0);
+    assert_eq!(second("hw_edit_attribute_defaults"), uid(edit.unwrap()));
+    let keep = stages::keep_attributes(&["Intensity"]);
+    assert_eq!(second("hw_keep_attributes_algoname"), uid(keep.unwrap()));
+    let crs = stages::set_crs_epsg(2949);
+    assert_eq!(second("hw_set_crs_epsg_only"), uid(crs.unwrap()));
+    let string = stages::summarise(2.0, 50.0, &[], &["Classification == 2"]);
+    assert_eq!(second("hw_filter_as_string"), uid(string.unwrap()));
+    // lasR's constructor refuses it, and its parser does not.
+    let every = second("hw_delete_points_no_condition");
+    assert_eq!(*every.operation(), Operation::DeletePoints);
+    assert!(every.filter().is_empty());
+    assert!(stages::delete_points(&[]).is_err());
+
+    let both = handwritten("hw_reader_circles_and_rectangles").pipeline;
+    let Operation::Reader(queries) = both.stages()[0].operation() else {
+        panic!()
+    };
+    let kinds: Vec<bool> = queries
+        .iter()
+        .map(|q| matches!(q, Query::Circle { .. }))
+        .collect();
+    assert_eq!(kinds, [true, true, false, false]);
+}
+
+/// What the constructors take that the JSON of lasR does not show.
+#[test]
+fn constructors_check_their_arguments() {
+    let reader = stages::reader_circles(&[1.0, 2.0], &[3.0, 4.0], &[5.0], &["Z > 1"], Some(3));
+    let reader = reader.unwrap();
+    let circle = |x, y| Query::Circle { x, y, radius: 5.0 };
+    assert_eq!(
+        *reader.operation(),
+        Operation::Reader(vec![circle(1.0, 3.0), circle(2.0, 4.0)])
+    );
+    assert_eq!(reader.filter().texts(), ["Z > 1", "-depth 3"]);
+    assert_eq!(reader.uid(), None);
+    let stop = stages::stop_if_chunk_id_below(3).unwrap();
+    assert_eq!(
+        *stop.operation(),
+        Operation::StopIf(StopCondition::ChunkIdBelow(3))
+    );
+
+    let nan = f64::NAN;
+    for (made, expected) in [
+        (
+            stages::reader_circles(&[], &[], &[1.0], &[], None),
+            "no query",
+        ),
+        (
+            stages::reader_circles(&[1.0], &[], &[1.0], &[], None),
+            "differ in length",
+        ),
+        (
+            stages::reader_circles(&[1.0], &[1.0], &[], &[], None),
+            "neither one radius",
+        ),
+        (
+            stages::reader_circles(&[1.0], &[1.0], &[0.0], &[], None),
+            "radius of circle 1",
+        ),
+        (
+            stages::reader_circles(&[nan], &[1.0], &[1.0], &[], None),
+            "centre of circle 1",
+        ),
+        (
+            stages::reader_rectangles(&[], &[], &[], &[], &[], None),
+            "no query",
+        ),
+        (
+            stages::reader_rectangles(&[0.0], &[], &[], &[], &[], None),
+            "differ in length",
+        ),
+        (
+            stages::reader_rectangles(&[2.0], &[0.0], &[1.0], &[1.0], &[], None),
+            "'reader'",
+        ),
+        (stages::stop_if_outside(2.0, 0.0, 1.0, 1.0), "'stop_if'"),
+        (
+            stages::add_attribute("i32", "A", "", 1.0, 0.0),
+            "`data_type` must be",
+        ),
+        (stages::add_attribute("int", "", "", 1.0, 0.0), "`name`"),
+        (
+            stages::add_attribute("int", "A", "", 0.0, 0.0),
+            "`scale` must be",
+        ),
+        (
+            stages::edit_attribute(&[], "Z", 1.0),
+            "editing the coordinates",
+        ),
+        (stages::edit_attribute(&[], "Intensity", nan), "`value`"),
+        (stages::edit_attribute(&[], "", 1.0), "`attribute`"),
+        (stages::remove_attribute("y"), "removing the coordinates"),
+        (
+            stages::remove_attributes(&["Intensity", "X"]),
+            "removing the coordinates",
+        ),
+        (stages::set_crs_epsg(0), "it gives no CRS"),
+        (stages::set_crs_wkt(""), "it gives no CRS"),
+        (stages::summarise(0.0, 50.0, &[], &[]), "`zwbin`"),
+        (stages::summarise(2.0, -1.0, &[], &[]), "`iwbin`"),
+        (
+            stages::rasterize(0.0, 1.0, &["max"], &[], "", None),
+            "`res`",
+        ),
+        (
+            stages::rasterize(nan, 1.0, &["max"], &[], "", None),
+            "`res`",
+        ),
+        (
+            stages::rasterize(1.0, nan, &["max"], &[], "", None),
+            "`window`",
+        ),
+        (stages::rasterize(1.0, 1.0, &[], &[], "", None), "`method`"),
+        (stages::write_las("", &[], false, None, None), "`output`"),
+        (
+            stages::write_las("a.copc.laz", &[], false, None, None),
+            "phase 5",
+        ),
+        (
+            stages::write_las("a.las", &[], false, Some(5), None),
+            "`version` must be",
+        ),
+        (
+            stages::write_las("a.las", &[], false, None, Some(11)),
+            "`pdrf` must be",
+        ),
+    ] {
+        let message = made.expect_err(expected).to_string();
+        assert!(message.contains(expected), "{message}, not {expected}");
+    }
+}
+
+/// The versions of LAS that hold a point format (IO-25).
+#[test]
+fn versions_and_formats_agree() {
+    let oldest = [0, 0, 2, 2, 3, 3, 4, 4, 4, 4, 4];
+    for (pdrf, oldest) in (0..).zip(oldest) {
+        for version in 0..=4 {
+            let made = stages::write_las("a.las", &[], false, Some(version), Some(pdrf));
+            assert_eq!(made.is_ok(), version >= oldest, "{pdrf} in 1.{version}");
+        }
+        assert!(stages::write_las("a.las", &[], false, None, Some(pdrf)).is_ok());
+    }
+}
+
+/// What [`Pipeline::new`] checks, which no document can hold.
+#[test]
+fn pipelines_check_their_numbers() {
+    let file = || vec![Location::parse("a.las").unwrap()];
+    for bad in [f64::INFINITY, f64::NAN, -1.0] {
+        for (key, buffer, chunk) in [("buffer", bad, 0.0), ("chunk", 0.0, bad)] {
+            let mut catalog = CatalogOptions::new(file());
+            (catalog.buffer, catalog.chunk) = (buffer, chunk);
+            let reader = stages::reader_coverage(&[], None).unwrap();
+            let made = Pipeline::new(catalog, Options::default(), vec![reader]);
+            let expected = format!("invalid pipeline: `{key}` must be a number from 0");
+            assert_eq!(made.unwrap_err().to_string(), expected);
+        }
+    }
+    for name in ["x", "X", "y", "Y", "z", "Z"] {
+        assert!(stages::remove_attribute(name).is_err(), "{name}");
+        assert!(stages::edit_attribute(&[], name, 1.0).is_err(), "{name}");
+    }
+    // Keeping the coordinates is no mistake: they are kept anyway (ST-6).
+    let keep = stages::keep_attributes(&["X", "Intensity"]).unwrap();
+    let kept = Operation::KeepAttributes(vec!["X".into(), "Intensity".into()]);
+    assert_eq!(*keep.operation(), kept);
+}

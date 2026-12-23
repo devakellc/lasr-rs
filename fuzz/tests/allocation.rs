@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lasr_fuzz::budget::{Budget, Meter};
-use lasr_fuzz::{copc, crs, filter, las, lax, laz, meter, s3, vpc};
+use lasr_fuzz::{copc, crs, filter, las, lax, laz, meter, pipeline, s3, vpc};
 
 /// The meter counts what every thread allocates: one test at a time.
 fn alone() -> MutexGuard<'static, ()> {
@@ -42,10 +42,26 @@ fn files(dir: &str) -> Vec<PathBuf> {
 fn the_seeds_stay_within_the_budgets() {
     let _alone = alone();
     let made = files("fuzz/seeds");
-    assert!(made.len() >= 54, "{made:?}");
+    assert!(made.len() >= 175, "{made:?}");
     let (mut points, mut indexes) = (0, 0);
     let (mut seen, mut seen_copc, mut seen_s3) = (0, 0, 0);
     let (mut seen_crs, mut seen_text) = (0, 0);
+    let corpus = files("tests/corpus")
+        .into_iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "json"));
+    let mut pipelines = 0;
+    for path in corpus {
+        println!("{}", path.display());
+        let data = std::fs::read(&path).expect("a pipeline");
+        let name = path.file_stem().expect("a name").to_string_lossy();
+        let read = pipeline::read(&data, meter::peak);
+        // `cells/` holds no pipeline, nor does the index.
+        let in_cells = path.parent().is_some_and(|dir| dir.ends_with("cells"));
+        let refused = in_cells || name == "index" || pipeline::REFUSED.contains(&&*name);
+        assert_eq!(read, !refused, "{name}");
+        pipelines += usize::from(read);
+    }
+    assert!(pipelines > 150, "{pipelines} pipelines of the corpus");
     for path in made
         .into_iter()
         .chain(files("tests/data"))
@@ -68,6 +84,12 @@ fn the_seeds_stay_within_the_budgets() {
         let data = std::fs::read(&path).expect("a seed");
         if any || has(&["vpc"]) {
             vpc::parse(&data, meter::peak);
+        }
+        let is_pipeline = has(&["pipeline"]);
+        if any || is_pipeline {
+            let read = pipeline::read(&data, meter::peak);
+            let refused = path.to_string_lossy().contains("refused");
+            assert!(read != refused || !is_pipeline, "{}", path.display());
         }
         if any || has(&["lax"]) {
             assert!(lax::index(&data, meter::peak) || any);
@@ -145,7 +167,7 @@ fn the_seeds_stay_within_the_budgets() {
     assert!(seen_copc >= 18, "{seen_copc} COPC files");
     assert_eq!(seen_s3, 15, "seeds of S3 access");
     assert!(seen_crs >= 47, "{seen_crs} seeds of the CRS");
-    assert_eq!(seen_text, 78, "seeds of filters and metrics");
+    assert_eq!(seen_text, 101, "seeds of filters and metrics");
 }
 
 /// The most bytes held at once while `work` runs.
