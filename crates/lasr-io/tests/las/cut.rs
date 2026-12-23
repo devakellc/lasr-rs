@@ -344,6 +344,39 @@ fn a_file_cut_in_its_extended_records() {
     }
 }
 
+/// A cut in the payload of a record is told by the header of the record, however
+/// far the payload goes; of one whose header lies beyond the first 64 KiB nothing
+/// is said, but by the error of listing the records.
+#[test]
+fn a_file_cut_far_within_an_extended_record() {
+    const READ: usize = 64 << 10;
+    let name = "synthetic/pdrf6/dataset.laz";
+    let expected = read_all(&open_bytes(name, bytes(name)).unwrap());
+    // Which record is cut, in its payload, and whether that is told.
+    for (payloads, record, told) in [
+        (&[300_000][..], 0, true),
+        (&[40, 300_000], 1, true),
+        (&[70_000, 300_000], 1, false),
+    ] {
+        let (data, starts) = with_records(name, payloads);
+        let start = starts[record];
+        assert_eq!(start + 60 <= READ, told);
+        for length in [start + 60, start + 200_000, data.len() - 1] {
+            let what = format!("{payloads:?} cut at {length}");
+            let f = open_bytes(name, data[..length].to_vec()).unwrap();
+            let seen = told.then_some((record as u32, start as u64, length as u64, true));
+            assert_eq!(records_cut(&warnings(&f)), seen, "{what}");
+            assert_eq!(read_all(&f), expected, "{what}");
+            assert_eq!(records_cut(&warnings(&f)), seen, "{what}");
+            let error = f.extended_records().unwrap_err().to_string();
+            assert!(
+                error.contains(&format!("record {record} ")),
+                "{what}: {error}"
+            );
+        }
+    }
+}
+
 /// The records beyond the first [`MAX_EVLRS`] are not looked at: a file cut in
 /// one of them has the warning that they are not listed, and no other.
 #[test]

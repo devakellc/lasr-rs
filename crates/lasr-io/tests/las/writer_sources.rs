@@ -4,7 +4,9 @@
 //! the format keeps, and the same records but those IO-23 rebuilds or drops.
 //! The points come to the writer as in a run, a cloud for each node or tile.
 
+use std::fs;
 use std::io::Cursor;
+use std::path::Path;
 use std::sync::Arc;
 
 use lasr_core::cloud::{Header, PointCloud};
@@ -122,10 +124,13 @@ impl Source<'_> {
                 Some((crs.info().clone(), crs.wkt().map(<[u8]>::to_vec)))
             };
             assert_eq!(of(&written.crs().unwrap()), of(&self.crs), "{what}");
-            // The records.
+            // The records, and none of COPC, which the filter leaves out of
+            // both sides.
             let wkt = self.crs.is_some();
+            let records = all_records(&written);
+            assert!(records.iter().all(|r| r.user() != b"copc"), "{what}");
             assert_eq!(
-                passed_through(&all_records(&written), wkt),
+                passed_through(&records, wkt),
                 passed_through(&all_records(self.file), wkt),
                 "{what}"
             );
@@ -133,10 +138,16 @@ impl Source<'_> {
     }
 }
 
+/// Makes the first record of `user` one of somebody else, which is passed on.
+fn a_foreign_record(bytes: &mut [u8], user: &[u8]) {
+    let at = bytes.windows(user.len()).position(|w| w == user).unwrap();
+    bytes[at..at + 16].copy_from_slice(b"somebody else's\0");
+}
+
 /// A COPC file with a GUID, a file source ID and synthetic return numbers,
 /// which the files of the tests lack, and changed by `change` before that.
 fn a_copc_file(name: &str, change: impl Fn(&mut Vec<u8>)) {
-    let mut bytes = std::fs::read(golden::path(name)).unwrap();
+    let mut bytes = fs::read(golden::path(name)).unwrap();
     change(&mut bytes);
     bytes[4..6].copy_from_slice(&77u16.to_le_bytes());
     bytes[6] |= 0b1000;
@@ -185,49 +196,73 @@ fn copc_files_written_and_read_again() {
     // None of them holds a record that is passed on: here the WKT is one of
     // somebody else.
     a_copc_file(dataset, |bytes| {
-        let user = b"LASF_Projection\0";
-        let at = bytes.windows(16).position(|w| w == user).unwrap();
-        bytes[at..at + 16].copy_from_slice(b"somebody else's\0");
+        a_foreign_record(bytes, b"LASF_Projection\0");
         let source = MemorySource::new(Location::Local("a.laz".into()), bytes.clone());
         let file = LasFile::open(Arc::new(source)).unwrap();
         assert_eq!(passed_through(&all_records(&file), false).len(), 1);
     });
 }
 
+/// An EPT dataset, of which `passed` records of the probe tile are passed on.
+fn an_ept_dataset(name: &str, directory: &Path, passed: usize) {
+    let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+    let location = Location::Local(directory.join("ept.json"));
+    let ept = EptDataset::open(&sources, &location, MissingUnits::Fail).unwrap();
+    let nodes = ept.nodes(&sources, &EptQuery::default()).unwrap();
+    let mut tiles: Vec<_> = ept
+        .tiles(&sources, &nodes)
+        .unwrap()
+        .map(|fetched| {
+            let tile = fetched.unwrap().open().unwrap().unwrap();
+            let cloud = tile.read_whole(&Selection::all()).unwrap().unwrap();
+            (tile.node().key(), cloud)
+        })
+        .collect();
+    tiles.sort_by_key(|(key, _)| *key);
+    assert!(tiles.len() > 1, "{name}");
+    let clouds: Vec<_> = tiles.into_iter().map(|(_, cloud)| cloud).collect();
+    let count: usize = clouds.iter().map(PointCloud::len).sum();
+    assert_eq!(Some(count as u64), ept.info().point_count(), "{name}");
+    let probe = ept.probe().1;
+    let records = passed_through(&all_records(probe), ept.crs().is_some());
+    assert_eq!(records.len(), passed, "{name}");
+    Source {
+        name,
+        clouds,
+        schema: ept.schema(),
+        crs: ept.crs().cloned(),
+        header: ept.cloud_header().unwrap(),
+        file: probe,
+        single: false,
+    }
+    .is_the_same_written_and_read_again();
+}
+
 /// EPT datasets, whose CRS `ept.json` gives and whose tiles make one file.
 #[test]
 fn ept_datasets_written_and_read_again() {
-    let sources = ByteSources::new(HttpSettings::default(), Environment::default());
-    for name in [
-        "tests/data/synthetic/pdrf6/ept",
-        "tests/data/lasr/ept-test-multi",
-    ] {
-        let location = Location::Local(golden::path(name).join("ept.json"));
-        let ept = EptDataset::open(&sources, &location, MissingUnits::Fail).unwrap();
-        let nodes = ept.nodes(&sources, &EptQuery::default()).unwrap();
-        let mut tiles: Vec<_> = ept
-            .tiles(&sources, &nodes)
-            .unwrap()
-            .map(|fetched| {
-                let tile = fetched.unwrap().open().unwrap().unwrap();
-                let cloud = tile.read_whole(&Selection::all()).unwrap().unwrap();
-                (tile.node().key(), cloud)
-            })
-            .collect();
-        tiles.sort_by_key(|(key, _)| *key);
-        assert!(tiles.len() > 1, "{name}");
-        let clouds: Vec<_> = tiles.into_iter().map(|(_, cloud)| cloud).collect();
-        let count: usize = clouds.iter().map(PointCloud::len).sum();
-        assert_eq!(Some(count as u64), ept.info().point_count(), "{name}");
-        Source {
-            name,
-            clouds,
-            schema: ept.schema(),
-            crs: ept.crs().cloned(),
-            header: ept.cloud_header().unwrap(),
-            file: ept.probe().1,
-            single: false,
-        }
-        .is_the_same_written_and_read_again();
+    let dataset = "tests/data/synthetic/pdrf6/ept";
+    for name in [dataset, "tests/data/lasr/ept-test-multi"] {
+        an_ept_dataset(name, &golden::path(name), 0);
     }
+    // No tile of them holds a record that is passed on: here the probe tile,
+    // and no other, has one of somebody else.
+    let copy = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("lasr-io-written-ept-{}", std::process::id()));
+    for part in ["", "ept-data", "ept-hierarchy"] {
+        fs::create_dir_all(copy.join(part)).unwrap();
+        for entry in fs::read_dir(golden::path(dataset).join(part)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_file() {
+                let to = copy.join(part).join(path.file_name().unwrap());
+                fs::write(to, fs::read(&path).unwrap()).unwrap();
+            }
+        }
+    }
+    let probe = copy.join("ept-data/0-0-0-0.laz");
+    let mut bytes = fs::read(&probe).unwrap();
+    a_foreign_record(&mut bytes, b"liblas\0");
+    fs::write(&probe, bytes).unwrap();
+    an_ept_dataset("a foreign record", &copy, 1);
+    let _ = fs::remove_dir_all(&copy);
 }
