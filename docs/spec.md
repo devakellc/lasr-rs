@@ -182,6 +182,8 @@ a default that a later step must confirm with evidence; the step is named.
 | D139 | Sources whose GPS times are all 0 | They count as their header says, so that such a file beside sources of the other encoding is refused as any other is (D137, IO-27). The owner was told that many files have a field for the time that holds only zeros, that such a file is refused beside tiles of the other kind because only reading all its points would show it, and that the user removes the attribute or writes one file per source. The other options were to refuse only when a real time turns up, possibly after hours, and to read those files once in advance. Answers OQ-96 with option (a) | User, 2026-12-23 |
 | D140 | Sources whose header gives the wrong GPS time encoding | The header decides, and `write_las` gets an option, built in P2a-7, that states which encoding the times are of, for users who know that their headers are wrong (IO-27). The owner was told that `pdal translate` marks files as week time by default although the times are the other kind, that the error says how many files are of each kind, and that LAStools can correct a header. The other options were no option, and a warning in place of the refusal. Answers OQ-97 with options (a) and (b) | User, 2026-12-23 |
 | D141 | Written attributes that PDAL takes for its own | When a file is written with an extra-bytes attribute that PDAL takes for one of its own dimensions, such as `z` or `class`, one warning per run names the attribute and says that PDAL will show its values as heights or classes (IO-23). The attribute keeps its name (D120, D127). The owner was told that lasR and lasr-rs read such files rightly, that the source has the same problem, and that the summary of `pdal info` still shows the right range. The other options were to say nothing, and to write the attribute under another name. Built with the stage `write_las` in P2a-7 | User, 2026-12-23 |
+| D146 | EPT tiles of a coarser scale than the probe tile | An exception to D132: they give a warning, not an error, which says that a query of a region may miss points at its edge (IO-40). The owner was told that points within half a coarse step of the edge of a region can be missed; that in one made-up dataset 14 to 42 of 3,000 queries were short; that an error would refuse thousands of queries that are complete, and in two of the reviewer's three lossy datasets would catch none of the incomplete ones; and that no real dataset like this is known. The other option was an error. The warning is not certain to come: it appears only when a tile that is read shows it, and in two of the reviewer's sets 3 and 4 of 3,000 queries were short without it (found after the answer) | User, 2026-12-23 |
+| D147 | The largest EPT hierarchy that is read, and the list of its missing pages | 8.4 million nodes over all pages, as D87 for COPC: a larger hierarchy is refused with an error that says so. When units may be missing and more than 1,000 pages are, the report names the first 1,000 and counts the rest. The owner was told that a page is limited to 32 MiB but nothing limits all of them together; that a hostile hierarchy can name millions of pages that do not exist, 2 million taking 6.4 s and 2.3 GB for the list alone in the reviewer's test; that the numbers were proposed and not measured; and that a real dataset of 2 billion points has 282 pages and 1.2 MB of hierarchy. Not built with P1-8: its follow-up, P1-8b, builds it | User, 2026-12-23 |
 | D151 | An `ept.json` that counts 0 points while its tiles hold some | It is opened, with a warning, and its count is not known (IO-44). Answers OQ-99 with option (a) | User, 2026-12-23 |
 | D152 | An `ept.json` listed by a VPC | Refused in version 1 (IO-46). The owner was told that lasR fails on it too and that PDAL reads it. Answers OQ-101 with option (a) | User, 2026-12-23 |
 | D153 | `#` and `?` in the names of a VPC on S3 | A `#` is part of the name; a `?` is refused with a message that names the character, because it may be a pasted signature, of which nothing is shown (IO-46). Answers OQ-102 with option (b), for relative names. Built for full `s3://` and `/vsis3/` locations in any VPC by the same reading: a VPC lists names of objects, whatever their form | User, 2026-12-23; full locations: implementer |
@@ -1881,42 +1883,51 @@ proxy; and URLs with their query string at the trace level of its logs
   not, V124). The nodes selected for a region must include every node that holds
   a point which lies in the region once converted: the region is tested on the
   points as they are read (DM-23), and rounding may have moved a point out of
-  the cube of its node. So nodes are selected with the closed test of IO-34, the
-  cubes grown by half a step of the scale of the dataset, since a writer that
-  finds the node of a point before it rounds the coordinates may leave the point
-  that far outside its cube (D92), and by half a step of the scale the points
-  are read into, that of the dataset or of the chunk (DM-14): the caller says
-  which when it selects the nodes (D131). The cubes are without end on the sides
-  of the root cube, beyond which a point is in the nearest node. The rule has
-  two exceptions. Where a tile has a coarser scale than the probe tile and its
-  writer rounds so, a point at the edge of a region can still be missed, since
-  the scale of a tile is not known before it is read. And a tile that does not
-  hold the points of its node is not seen by a query that leaves it out. What
-  can be seen is looked for in every tile that is read (D132): a point farther
-  outside its cube than half a step of the scale of its own tile and half a step
-  of the scale it is read into, or than nodes are chosen for, is an error when
-  the query left out nodes by their cubes, with or without `--allow-missing`,
-  since points of its region may be missing, and a warning when it left none
-  out. Between what nodes are chosen for and what the coarser scale of its tile
-  explains, it is a warning. Nodes selected for one scale are not read into one
-  that moves the points farther. A tile whose points do not have the attributes
-  of the probe tile, by name, order, storage and, but for the coordinates,
-  scale, is refused as a unit that cannot be read (D90, V125). A tile gives the
-  points it holds; a warning says when the hierarchy counts others, and one when
-  its GPS times are of the other type than the probe tile's, which are read as
-  they are. The reader holds, for each tile a caller works on, its bytes, those
-  of the chunks being decoded once more, and the points asked for. The tiles of
-  a remote dataset that are asked for together are all handed to the scheduler;
-  those that arrived and were not taken wait within the bound of IO-14, which
-  the first reads of whole objects can pass by the requests in flight: at most
-  512 MiB and the limit of IO-6 times the size of a tile, with the defaults. The
-  hierarchy takes 32 bytes a node, and for a remote dataset its text too, which
-  IO-11 keeps, some 20 bytes a node; up to twice that while a page is read. So
-  that a server that sends without end does not fill the memory (EN-42), a file
-  longer than 16 MiB for an `ept.json`, 32 MiB for a page or 64 MiB for a tile
-  is not read, whatever its answer announces (IO-15, V138, D109); that of a tile
-  is a setting (`max_tile_bytes`), for local datasets too, which the error
-  names.
+  the cube of its node. So nodes are selected by their cubes in X and Y, edges
+  included, the cubes grown by half a step of the scale of the dataset, since a
+  writer that finds the node of a point before it rounds the coordinates may
+  leave the point that far outside its cube (D92), and by half a step of the
+  scale the points are read into, that of the dataset or of the chunk (DM-14):
+  the caller says which when it selects the nodes (D131). The cubes are without
+  end on the sides of the root cube, beyond which a point is in the nearest
+  node. The rule has two exceptions. Where a tile has a coarser scale than the
+  probe tile and its writer rounds so, a point at the edge of a region can still
+  be missed, since the scale of a tile is not known before it is read. And a
+  tile that does not hold the points of its node is not seen by a query that
+  leaves it out. What can be seen is looked for in every tile that is read
+  (D132): a point farther outside its cube than half a step of the scale of its
+  own tile and half a step of the scale it is read into, or than nodes are
+  chosen for, is an error when the query left out nodes by their cubes, with or
+  without `--allow-missing`, since points of its region may be missing, and a
+  warning when it left none out. This is asked of all the queries of a dataset
+  in a run, in whatever order they and the reads come: once a tile is known to
+  hold such a point, a query that leaves nodes out is that error, though it
+  reads other tiles or none; and once a query left nodes out, a tile found so is
+  one, whichever query it is read for, since the answer given before may be
+  short. Between what nodes are chosen for and what the coarser scale of its
+  tile explains, it is a warning, which says that points at the edge of a region
+  may be missed (D146). It comes only when a tile that is read shows it: a query
+  can be short without it, when the tile that holds the point is one left out.
+  Nodes selected for one scale are not read into one that moves the points
+  farther. A tile whose points do not have the attributes of the probe tile, by
+  name, order, storage and, but for the coordinates, scale, is refused as a unit
+  that cannot be read (D90, V125). A tile gives the points it holds; a warning
+  says when the hierarchy counts others, and one when its GPS times are of the
+  other type than the probe tile's, which are read as they are. The reader
+  holds, for each tile a caller works on, its bytes, those of the chunks being
+  decoded once more, and the points asked for. The tiles of a remote dataset
+  that are asked for together are all handed to the scheduler; those that
+  arrived and were not taken wait within the bound of IO-14, which the first
+  reads of whole objects can pass by the requests in flight: at most 512 MiB and
+  the limit of IO-6 times the size of a tile, with the defaults. The hierarchy
+  takes 32 bytes a node, and for a remote dataset its text too, which IO-11
+  keeps, some 20 bytes a node; and up to four times what it keeps while it is
+  read and listed: 122 MB at the peak for a local dataset of 1,049,089 nodes, of
+  which 32 MB stay (measured in the review). So that a server that sends without
+  end does not fill the memory (EN-42), a file longer than 16 MiB for an
+  `ept.json`, 32 MiB for a page or 64 MiB for a tile is not read, whatever its
+  answer announces (IO-15, V138, D109); that of a tile is a setting
+  (`max_tile_bytes`), for local datasets too, which the error names.
 - **IO-41.** The locations of hierarchy files and tiles are derived from the
   location of `ept.json`, and those of the files of a virtual point cloud
   from the location of the `.vpc` file and its hrefs (IO-46), by one rule
@@ -2513,12 +2524,13 @@ Before reading any point the planner decides what to read and how.
   decoding; and kept, the count of each unit times the share of its XY
   footprint inside the region. For a plain file read partly, kept is the
   file's count times the area share, times 1.5.
-- **EN-14.** Planning of an EPT source is incremental: the hierarchy is
-  loaded for the region of the chunks about to run, pruned by that region
-  grown by the buffer (IO-39). A run over a whole dataset, and any automatic
-  split, needs the whole hierarchy of the region before the first chunk. The
-  hierarchy of a COPC file is loaded whole before its first chunk, whatever
-  the region (IO-34, D83). The plan reports these costs.
+- **EN-14.** Planning of a remote EPT source is incremental: the hierarchy is
+  loaded for the region of the chunks about to run, pruned by that region grown
+  by the buffer (IO-39). A run over a whole dataset, and any automatic split,
+  needs the whole hierarchy of the region before the first chunk. The hierarchy
+  of a local EPT dataset is loaded whole before its first chunk, whatever the
+  region (IO-39, D133). The hierarchy of a COPC file is loaded whole before its
+  first chunk, whatever the region (IO-34, D83). The plan reports these costs.
 - **EN-15.** The buffer of a run is the largest of the user's value and the
   needs of the stages that cannot stream, as in lasR (`Engine::need_buffer`).
   A stage states its need from its parameters. With `independent_files` the
@@ -4874,22 +4886,6 @@ sends without end. The changes:
   can reach from the start, and measured what the reservation costs large
   tiles.
 
-The critique of an outside reviewer of draft 5 (2026-12-22) found that a
-merged file could hold GPS times of two encodings under one bit. The changes
-of P1-4b:
-
-- IO-27 refuses such a file (D137), and V97 records what lasR, `las2las` and
-  PDAL do with two such files, `gps/week.las` and `gps/adjusted.las`.
-- DM-8 says whether the points of a source have GPS times, without which the
-  type says nothing.
-- OQ-96 and OQ-97 ask about sources whose times are all 0 or whose header is
-  wrong.
-
-The owner answered on 2026-12-23: OQ-96 with (a) (D139), OQ-97 with (a) now
-and (b) in P2a-7 (D140), and that a written attribute that PDAL takes for a
-dimension of its own gets a warning (D141, IO-23). Which names those are was
-run in the reference image and stands in the plan's notes for P2a-7.
-
 P1-8, the EPT reader, was compared with lasR and PDAL in the reference image
 on the fixtures and on some 25 copies of the synthetic dataset with one thing
 changed, and with PDAL on 77 tiles of a public dataset written by Entwine
@@ -4936,6 +4932,87 @@ The review of P1-8 (2026-12-22) and the owner's answers changed:
   its total. The cubes are open on the sides of the root cube, as those of COPC.
 - QR-8: a page may hold 8 `n` where it had 16 `n`, under which a tree of its
   values passed; the sets of a walk no longer grow a step at a time.
+
+The third pass (2026-12-23) found that a dataset known to be misplaced still
+answered:
+
+- IO-40 looks at all the queries of a dataset together. As built before, a read
+  of everything warned that the points were not where the hierarchy says, and
+  the region asked next gave 0 of its 10 points without an error, since only the
+  tiles it read were looked at; and a tile opened for a query that left nothing
+  out, then kept for one that did, was checked for the first. The other order is
+  an error too: a region answered first, then a read of everything that finds
+  the tile. What a run of several chunks gives no longer depends on which of
+  them comes first.
+- A node serves the dataset that gave it and cannot be changed; EN-14 loads
+  only the hierarchy of a remote dataset by the region (D133).
+- The owner answered on 2026-12-23 that tiles coarser than the probe tile keep
+  their warning (D146), and that the whole hierarchy and the list of missing
+  pages get a maximum (D147), which P1-8b builds.
+
+The critique of an outside reviewer of draft 5 (2026-12-22) found that a
+merged file could hold GPS times of two encodings under one bit. The changes
+of P1-4b:
+
+- IO-27 refuses such a file (D137), and V97 records what lasR, `las2las` and
+  PDAL do with two such files, `gps/week.las` and `gps/adjusted.las`.
+- DM-8 says whether the points of a source have GPS times, without which the
+  type says nothing.
+- OQ-96 and OQ-97 ask about sources whose times are all 0 or whose header is
+  wrong.
+
+The owner answered on 2026-12-23: OQ-96 with (a) (D139), OQ-97 with (a) now
+and (b) in P2a-7 (D140), and that a written attribute that PDAL takes for a
+dimension of its own gets a warning (D141, IO-23). Which names those are was
+run in the reference image and stands in the plan's notes for P2a-7.
+
+P2a-1, the pipeline model, its JSON and the result JSON (2026-12-22), started
+phase 2a (D110). It was built against lasR's parser, its builders and the
+`set_parameters` of each stage, and some 80 documents that lasR's builders do
+not write were run in the reference image. The changes:
+
+- EN-2 says what a generated identifier is, EN-3 what the constructors are,
+  EN-8 what the messages say, and EN-50, new, what of a document written by
+  hand is read and which values are refused.
+- EN-9 says that a stage that wrote no file has no element, and how the text
+  is laid out; FX-12 how numbers under 1e-4 and from 1e16 on are written, and
+  which of two shortest forms equally near. The text written from the values
+  of each golden result is that golden file byte for byte, the
+  densities computed again from the counts and the area; the numbers equal
+  Python's `repr`, which the driver writes, on 199,776 random `f64`.
+- V140 to V148 list where the reader and the result differ from lasR's, and
+  OQ-75 to OQ-79 asked the owner about them.
+- The independent review (2026-12-22) found that lasR's builders do write
+  some of the values that were said to be written by hand only. OQ-75 now
+  tells the two kinds apart, each made in R and run in the reference image,
+  and `ncores` 0 is every thread available, as in lasR (EN-6). EN-50 says
+  which lists must be arrays and names every value that is refused, and
+  V147 and V148 are new. The owner answered on the same day: a stage object
+  may be used twice (D111, EN-2), a filter that a stage would ignore is an
+  error (D112), and OQ-75 to OQ-78 are settled (D113 to D116).
+- QR-8 gives the bounds of memory of the fuzz target `pipeline_read`. The
+  most measured, on documents of 4 KB to 256 KiB made to cost the most, in
+  times the input: 26.2, a list of files whose names have one letter, 4 bytes
+  of text for a location of 104 bytes; 11.0, stages of 20 bytes; 10.7,
+  circles; 10.3, keys that nothing reads, each a node of a map; 8.0, empty
+  texts of a filter. The elements of a list are counted before room is made
+  for them: a list that grows took 32. A run of the target on the
+  development machine found that the count took in elements that are no file,
+  2 bytes of text for 104: it stops at the first that is wrong
+  (`fuzz/seeds/refused_files.pipeline`).
+- The parsers of filters and metrics (P2a-2) are behind the pipeline. The most
+  measured, in times the document: conditions 17.8, `e>1` many times; 22.2
+  when all but the first are wrong; a flag with a long list, `-keep_point_source
+  1 1 1 ...`, 25.0; metrics 29.1, those of 513 attributes that are all
+  different. The parsers make room for their lists at once: with lists that
+  grew, conditions took 38 and metrics 33.4. Two seeds of 8,193 elements, one
+  more than a power of two, go over the budget then.
+- The second pass of the review found that a name was cut to 60 characters
+  before its escapes were made, up to 10 characters each, so that a message
+  could take 600. Names are cut by one function now, that of filters and
+  metrics, which counts the escapes, and EN-8 gives the limit of a message.
+  The longest of a test that puts long texts in the place of every key and
+  text is 347 characters.
 
 The second part of work package P1-9 (2026-12-22) reads remote catalogs:
 
@@ -5004,51 +5081,3 @@ The third part of P1-9 (2026-12-23) makes an EPT dataset the source of a run:
   the warning now say. The files of a remote VPC share its query string.
 - The owner answered OQ-99, OQ-101 and OQ-102 (D151 to D153): a `#` in the
   name of an object of S3 in a VPC is part of the name.
-
-P2a-1, the pipeline model, its JSON and the result JSON (2026-12-22), started
-phase 2a (D110). It was built against lasR's parser, its builders and the
-`set_parameters` of each stage, and some 80 documents that lasR's builders do
-not write were run in the reference image. The changes:
-
-- EN-2 says what a generated identifier is, EN-3 what the constructors are,
-  EN-8 what the messages say, and EN-50, new, what of a document written by
-  hand is read and which values are refused.
-- EN-9 says that a stage that wrote no file has no element, and how the text
-  is laid out; FX-12 how numbers under 1e-4 and from 1e16 on are written, and
-  which of two shortest forms equally near. The text written from the values
-  of each golden result is that golden file byte for byte, the
-  densities computed again from the counts and the area; the numbers equal
-  Python's `repr`, which the driver writes, on 199,776 random `f64`.
-- V140 to V148 list where the reader and the result differ from lasR's, and
-  OQ-75 to OQ-79 asked the owner about them.
-- The independent review (2026-12-22) found that lasR's builders do write
-  some of the values that were said to be written by hand only. OQ-75 now
-  tells the two kinds apart, each made in R and run in the reference image,
-  and `ncores` 0 is every thread available, as in lasR (EN-6). EN-50 says
-  which lists must be arrays and names every value that is refused, and
-  V147 and V148 are new. The owner answered on the same day: a stage object
-  may be used twice (D111, EN-2), a filter that a stage would ignore is an
-  error (D112), and OQ-75 to OQ-78 are settled (D113 to D116).
-- QR-8 gives the bounds of memory of the fuzz target `pipeline_read`. The
-  most measured, on documents of 4 KB to 256 KiB made to cost the most, in
-  times the input: 26.2, a list of files whose names have one letter, 4 bytes
-  of text for a location of 104 bytes; 11.0, stages of 20 bytes; 10.7,
-  circles; 10.3, keys that nothing reads, each a node of a map; 8.0, empty
-  texts of a filter. The elements of a list are counted before room is made
-  for them: a list that grows took 32. A run of the target on the
-  development machine found that the count took in elements that are no file,
-  2 bytes of text for 104: it stops at the first that is wrong
-  (`fuzz/seeds/refused_files.pipeline`).
-- The parsers of filters and metrics (P2a-2) are behind the pipeline. The most
-  measured, in times the document: conditions 17.8, `e>1` many times; 22.2
-  when all but the first are wrong; a flag with a long list, `-keep_point_source
-  1 1 1 ...`, 25.0; metrics 29.1, those of 513 attributes that are all
-  different. The parsers make room for their lists at once: with lists that
-  grew, conditions took 38 and metrics 33.4. Two seeds of 8,193 elements, one
-  more than a power of two, go over the budget then.
-- The second pass of the review found that a name was cut to 60 characters
-  before its escapes were made, up to 10 characters each, so that a message
-  could take 600. Names are cut by one function now, that of filters and
-  metrics, which counts the escapes, and EN-8 gives the limit of a message.
-  The longest of a test that puts long texts in the place of every key and
-  text is 347 characters.

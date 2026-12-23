@@ -9,7 +9,7 @@ use lasr_io::{ByteSources, Environment, Error, HttpSettings, Location};
 
 use super::missing::{BELOW, one_unit_missing, others};
 use super::test_server::{Fault, TestServer};
-use super::{Copy, SYNTHETIC, dataset, golden, key, open, read, rows};
+use super::{Copy, SYNTHETIC, golden, key, read, rows};
 
 /// What a signed URL carries, which no message may show (IO-4).
 const QUERY: &str = "X-Sig=S3CR3Tabc%2Fdef&token=T0K3N";
@@ -198,7 +198,7 @@ fn a_server_that_fails_does_not_choose_the_probe_tile() {
     server.faults("/ept-data/0-0-0-0.laz", [Fault::Status(403)]);
     let sources = quick();
     let ept = EptDataset::open(&sources, &location, MissingUnits::Skip).unwrap();
-    assert_eq!(ept.probe().0.key, key("1-0-0-0"));
+    assert_eq!(ept.probe().0.key(), key("1-0-0-0"));
     server.faults("/ept-data/2-1-1-0.laz", down());
     server.faults("/ept-hierarchy/1-1-0-0.json", down());
     let clouds = read(&ept, &sources, &EptQuery::default()).unwrap();
@@ -286,6 +286,16 @@ fn tiles_that_are_all_refused_end_the_opening() {
     assert_eq!(server.seen().len(), 18);
 }
 
+/// The west of the synthetic dataset, which the page of 1-1-0-0 is not in.
+fn west() -> EptQuery {
+    let (x, y) = (500_000.0, 4_400_000.0);
+    let region = lasr_core::grid::BoundingBox::new(x, y, x + 31.0, y + 64.0);
+    EptQuery {
+        region: Some(region.unwrap()),
+        depth: None,
+    }
+}
+
 /// No query string and no user information in anything a dataset prints, its
 /// debugging output included (IO-4).
 #[test]
@@ -318,7 +328,7 @@ fn nothing_printed_shows_the_query_string() {
     let strict = EptDataset::open(&sources, &location, MissingUnits::Fail).unwrap();
     let error = strict.nodes(&sources, &EptQuery::default()).unwrap_err();
     shown.push(format!("{error} {error:?}"));
-    for node in &nodes {
+    for node in &strict.nodes(&sources, &west()).unwrap() {
         for fetched in strict.tiles(&sources, &[*node]).unwrap() {
             if let Err(error) = fetched.and_then(|f| f.open().map(|_| ())) {
                 shown.push(format!("{error} {error:?}"));
@@ -346,23 +356,11 @@ fn a_cancelled_run_leaves_nothing_out() {
     server.serve_dir(golden::path(SYNTHETIC));
     let sources = quick();
     let ept = EptDataset::open(&sources, &signed(&server), MissingUnits::Skip).unwrap();
-    let nodes = ept
-        .nodes(
-            &sources,
-            &EptQuery {
-                region: None,
-                depth: Some(0),
-            },
-        )
-        .unwrap();
-    assert_eq!(nodes.len(), 1);
+    let nodes = ept.nodes(&sources, &west()).unwrap();
     sources.cancel();
     let error = ept.nodes(&sources, &EptQuery::default()).unwrap_err();
     assert!(matches!(error, Error::Cancelled { .. }), "{error}");
-    let local = open(&dataset(SYNTHETIC));
-    let nodes = local.nodes(&quick(), &EptQuery::default()).unwrap();
-    let node = nodes[3];
-    assert_eq!(node.key, key("2-1-0-0"));
+    let node = *nodes.iter().find(|n| n.key() == key("2-1-0-0")).unwrap();
     let tile = ept.tiles(&sources, &[node]).unwrap().next().unwrap();
     assert!(matches!(tile, Err(Error::Cancelled { .. })), "{tile:?}");
     assert!(ept.skipped().is_empty());

@@ -44,6 +44,8 @@ pub(super) struct Ledger {
     /// The tiles that hold points outside their cubes, and whether they lie
     /// farther out than their own scale explains.
     outside: BTreeMap<EptKey, bool>,
+    /// Whether a query left out nodes by their cubes.
+    asked_part: bool,
     /// Per depth, the points and the bytes of the tiles opened.
     sizes: BTreeMap<u32, (u128, u128)>,
 }
@@ -68,9 +70,23 @@ impl Ledger {
     }
 
     /// Notes that a tile holds points outside its cube, `misplaced` when its
-    /// scale does not explain them.
-    pub(super) fn found_outside(&mut self, key: EptKey, misplaced: bool) {
+    /// scale does not explain them. Gives whether that is an error: a query
+    /// left out nodes, whose answer may be short.
+    pub(super) fn found_outside(&mut self, key: EptKey, misplaced: bool) -> bool {
         *self.outside.entry(key).or_default() |= misplaced;
+        misplaced && self.asked_part
+    }
+
+    /// Notes that a query left out nodes by their cubes. Gives the first tile
+    /// known to be misplaced, for which that is an error. One lock guards this
+    /// and [`found_outside`](Self::found_outside): of two threads, the one
+    /// that comes second is told.
+    pub(super) fn ask_part(&mut self) -> Option<EptKey> {
+        self.asked_part = true;
+        let mut outside = self.outside.iter();
+        outside
+            .find(|(_, misplaced)| **misplaced)
+            .map(|(key, _)| *key)
     }
 
     /// The warnings kept, in the order they came.
@@ -155,6 +171,7 @@ mod tests {
         EptNode {
             key: EptKey::new(depth, 0, 0, 0).unwrap(),
             points,
+            of: 0,
             slack: None,
         }
     }
@@ -176,6 +193,31 @@ mod tests {
         // 2 and 6 are as near: the shallower.
         assert_eq!(ledger.estimate(&node(4, 10)), Some(170));
         assert_eq!(ledger.estimate(&node(2, u64::MAX)), Some(u64::MAX));
+    }
+
+    /// What was found of a tile stands when less is found later, by a read of
+    /// other points of it.
+    #[test]
+    fn a_misplaced_tile_stays_so() {
+        let [a, b] = [1, 2].map(|depth| node(depth, 1).key);
+        for order in [[true, false], [false, true]] {
+            let mut ledger = Ledger::default();
+            assert!(!ledger.found_outside(a, false));
+            assert_eq!(ledger.ask_part(), None);
+            for misplaced in order {
+                assert_eq!(ledger.found_outside(b, misplaced), misplaced);
+            }
+            assert_eq!(ledger.ask_part(), Some(b));
+            let warnings = ledger.totals(&Location::Local("ept.json".into()));
+            let kinds: Vec<_> = warnings.into_iter().map(|w| w.kind).collect();
+            assert_eq!(
+                kinds,
+                [
+                    WarningKind::PointsOutsideTiles { tiles: 1 },
+                    WarningKind::CoarseTiles { tiles: 1 },
+                ]
+            );
+        }
     }
 
     #[test]

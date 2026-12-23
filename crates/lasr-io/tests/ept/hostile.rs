@@ -26,8 +26,8 @@ fn a_node_listed_in_two_pages_is_read_once() {
     let nodes = ept.nodes(&sources(), &EptQuery::default()).unwrap();
     assert_eq!(nodes.len(), 10);
     // The larger count.
-    let node = nodes.iter().find(|n| n.key == key("2-2-0-0")).unwrap();
-    assert_eq!(node.points, 706);
+    let node = nodes.iter().find(|n| n.key() == key("2-2-0-0")).unwrap();
+    assert_eq!(node.points(), 706);
 }
 
 /// Walks a hierarchy whose pages are given by `page`; returns the pages
@@ -183,7 +183,7 @@ fn counts_of_a_page_are_read_exactly() {
         let page = format!(r#"{{"0-0-0-0":1,"1-0-0-0":{count}}}"#);
         walk.page(EptKey::ROOT, page.as_bytes())?;
         let pages = walk.wanted().len();
-        Ok::<_, String>((pages, walk.finish().get(1).map(|node| node.points)))
+        Ok::<_, String>((pages, walk.finish().get(1).map(|node| node.points())))
     };
     assert_eq!(given("9007199254740993.0"), Ok((0, Some((1 << 53) + 1))));
     assert_eq!(given("-1.0"), Ok((1, None)));

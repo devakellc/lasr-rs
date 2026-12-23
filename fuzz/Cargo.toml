@@ -50,9 +50,9 @@ lasr-algo = { path = "../crates/lasr-algo" }
 # the TLS stack would only slow the instrumented build.
 lasr-io = { path = "../crates/lasr-io", default-features = false }
 lasr-engine = { path = "../crates/lasr-engine", default-features = false }
-# What the parsers of VPC files, of EPT and of pipelines read is compared with
-# a tree of the same JSON, which they do not make (src/vpc.rs, src/ept.rs,
-# src/pipeline.rs); lasr-io and lasr-engine have the same crate.
+# What the parsers of VPC files, of EPT datasets and of pipelines read is
+# compared with a tree of the same JSON, which they do not make (src/vpc.rs,
+# src/ept.rs, src/pipeline.rs); lasr-io and lasr-engine have the same crate.
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 
 [lints.rust]

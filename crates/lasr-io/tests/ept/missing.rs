@@ -13,7 +13,7 @@ pub(super) fn others(without: &[&str]) -> Vec<super::Row> {
     let kept: Vec<PointCloud> = read(&ept, &sources(), &EptQuery::default())
         .unwrap()
         .into_iter()
-        .filter(|(node, _)| !without.contains(&node.key.to_string().as_str()))
+        .filter(|(node, _)| !without.contains(&node.key().to_string().as_str()))
         .map(|(_, cloud)| cloud)
         .collect();
     rows(&kept)
@@ -194,7 +194,7 @@ fn a_page_missing_on_the_way_to_the_probe_tile() {
     let error = EptDataset::open(&sources(), &copy.location(), MissingUnits::Fail).unwrap_err();
     assert!(error.to_string().contains("1-1-0-0.json"), "{error}");
     let ept = EptDataset::open(&sources(), &copy.location(), MissingUnits::Skip).unwrap();
-    assert_eq!(ept.probe().0.key, key("2-1-0-0"));
+    assert_eq!(ept.probe().0.key(), key("2-1-0-0"));
     assert_eq!(ept.skipped().len(), 1);
     assert_eq!(
         read_all(&ept).iter().map(PointCloud::len).sum::<usize>(),
@@ -238,7 +238,7 @@ fn the_search_for_the_probe_tile_ends_after_16_tiles() {
             match opened {
                 Ok(ept) => {
                     assert!(opens, "{bad}");
-                    assert_eq!(ept.probe().0.key, key(&tile(bad)));
+                    assert_eq!(ept.probe().0.key(), key(&tile(bad)));
                 }
                 Err(error) => {
                     assert!(!opens, "{bad}: {error}");
@@ -275,9 +275,38 @@ fn the_longest_tile_is_a_setting() {
     let text = error.to_string();
     assert!(text.contains("2-1-1-0.laz"), "{text}");
     assert!(text.contains("max_tile_bytes"), "{text}");
+    // One that is too long is passed over in the search for the probe tile.
+    let copy = Copy::new("setting-probe", SYNTHETIC);
+    let mut long = copy.bytes("ept-data/0-0-0-0.laz");
+    long.resize(tile as usize + 1, 0);
+    copy.write("ept-data/0-0-0-0.laz", long);
+    let ept = EptDataset::open(&longest(tile), &copy.location(), MissingUnits::Fail).unwrap();
+    assert_eq!(ept.probe().0.key(), key("1-0-0-0"));
     let sources = longest(10);
     let error = EptDataset::open(&sources, &copy.location(), MissingUnits::Skip).unwrap_err();
     assert!(error.to_string().contains("max_tile_bytes"), "{error}");
+}
+
+/// A page that is too long is not read in the search for the probe tile
+/// either; and a tile that two pages list is one of the tiles tried.
+#[test]
+fn the_search_for_the_probe_tile_has_the_bounds_of_a_read() {
+    let copy = Copy::made(
+        "search",
+        &[
+            ("0-0-0-0", r#"{"1-0-0-0":-1,"2-0-0-0":5}"#),
+            ("1-0-0-0", r#"{"1-0-0-0":5,"2-0-0-0":5}"#),
+        ],
+        &[],
+    );
+    let open = || EptDataset::open(&sources(), &copy.location(), MissingUnits::Fail).unwrap_err();
+    let text = open().to_string();
+    assert!(text.contains("none of the 2 tiles"), "{text}");
+    // A hole, which takes no room on the disk.
+    let page = std::fs::File::create(copy.path().join("ept-hierarchy/1-0-0-0.json")).unwrap();
+    page.set_len(lasr_io::ept::MAX_PAGE + 1).unwrap();
+    let error = open();
+    assert!(error.is_too_long(), "{error}");
 }
 
 /// Every unit left out is listed, however many; the warnings are bounded.
@@ -291,7 +320,7 @@ fn every_unit_left_out_is_listed() {
         copy.remove(&format!("ept-data/{tile}.laz"));
     }
     let ept = EptDataset::open(&sources(), &copy.location(), MissingUnits::Skip).unwrap();
-    assert_eq!(ept.probe().0.key, key("1-1-0-0"));
+    assert_eq!(ept.probe().0.key(), key("1-1-0-0"));
     assert_eq!(rows(&read_all(&ept)), others(&gone));
     let listed: Vec<String> = ept.skipped().iter().map(|u| u.key.to_string()).collect();
     assert_eq!(listed, gone);

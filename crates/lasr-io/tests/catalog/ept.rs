@@ -115,7 +115,7 @@ fn the_probe_tile_gives_the_format_the_scale_and_the_records() {
     assert_eq!(source.version(), None);
     assert!(source.is_filled() && source.is_crs_known());
     let (node, _) = source.ept().unwrap().probe();
-    let tile = fixture(MULTI).join(format!("ept-data/{}.laz", node.key));
+    let tile = fixture(MULTI).join(format!("ept-data/{}.laz", node.key()));
     let tile = Catalog::build_with_records(&[Location::Local(tile)], &sources()).unwrap();
     let tile = only(&tile);
     assert_eq!(source.records(), tile.records());
