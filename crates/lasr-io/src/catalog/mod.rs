@@ -9,7 +9,8 @@
 //! without `proj:bbox` too); the file system is asked whether the local ones
 //! are there. What else a VPC leaves out is filled when a source is first
 //! opened ([`Catalog::fill`]), or for all of them when a stage needs it before
-//! ([`Catalog::fill_all`]).
+//! ([`Catalog::fill_all`]). A run ends with the first source that cannot be
+//! read; [`Catalog::build_readable`] goes on past it, for `lasr info`.
 //!
 //! The library prints nothing: what was tolerated is in
 //! [`Catalog::warnings`] and [`Catalog::totals`].
@@ -41,10 +42,11 @@ use lasr_core::crs::{Crs, CrsInfo, CrsKind, CrsSource};
 use lasr_core::grid::BoundingBox;
 use lasr_core::schema::Schema;
 
+use header::Read;
 pub use header::{RecordHeader, SourceHeader, SourceKind, SpatialIndex};
 
 use crate::ept::{EptDataset, MissingUnits};
-use crate::error::{Error, guarded};
+use crate::error::{Error, guarded, shown_path};
 use crate::las::{LasFile, PointFormat};
 use crate::location::Location;
 use crate::source::{ByteSources, was_redirected};
@@ -100,6 +102,61 @@ pub struct CatalogSource {
     ept: Option<Box<EptDataset>>,
 }
 
+/// A catalog that was built past the sources that cannot be read
+/// ([`Catalog::build_readable`]).
+#[derive(Debug)]
+pub struct Readable {
+    /// The catalog of the sources that were read; `None` when none is left,
+    /// each being unreadable or, beside an unreadable one, without points.
+    pub catalog: Option<Catalog>,
+    /// The sources that could not be read, in catalog order.
+    pub unreadable: Vec<Unreadable>,
+    /// What was tolerated when there is no catalog to say it.
+    gathered: Gathered,
+}
+
+impl Readable {
+    /// What was tolerated: [`Catalog::warnings`], then [`Catalog::totals`].
+    pub fn warnings(&self) -> Vec<Warning> {
+        let Some(catalog) = &self.catalog else {
+            let kept = self.gathered.kept().iter().cloned();
+            return kept.chain(self.gathered.omitted()).collect();
+        };
+        let mut warnings = catalog.warnings();
+        warnings.extend(catalog.totals());
+        warnings
+    }
+}
+
+/// A source that could not be read (D104).
+#[derive(Debug)]
+pub struct Unreadable {
+    /// Where it is, or should be.
+    pub location: Location,
+    /// Why it could not be read. The message may name another file, a tile of
+    /// a dataset, or none, when S3 access could not be set up.
+    pub error: Error,
+}
+
+impl Unreadable {
+    /// The location as the message shows it (IO-4): that of a local file that
+    /// is not there may be a URL that lost its scheme, and is given without
+    /// what could be a signature or a password.
+    pub fn name(&self) -> String {
+        match (&self.location, &self.error) {
+            (
+                Location::Local(location),
+                Error::File {
+                    path,
+                    range: None,
+                    error,
+                },
+            ) if path == location => shown_path(path, error),
+            (location, _) => location.to_string(),
+        }
+    }
+}
+
 /// What an input is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Input {
@@ -126,6 +183,24 @@ impl Input {
                 return Err(unknown(location));
             }
         }
+        Self::named(location)
+    }
+
+    /// As [`of`](Self::of). Of a local input that is not there, that cannot be
+    /// looked at or that is no regular file, the name says what it was meant
+    /// to be when `goes_on` and that is one source: a file, for which a `.lax`
+    /// counts here, or a dataset (D164). What a directory or a VPC holds is
+    /// not known without it.
+    fn of_given(location: &Location, goes_on: bool) -> Result<Self, Error> {
+        Self::of(location).or_else(|error| match Self::named(location) {
+            Ok(Self::File | Self::Lax) if goes_on => Ok(Self::File),
+            Ok(Self::Ept) if goes_on => Ok(Self::Ept),
+            _ => Err(error),
+        })
+    }
+
+    /// What an input that is no directory is, by its name.
+    fn named(location: &Location) -> Result<Self, Error> {
         let name = match location {
             Location::Local(path) => path.file_name().unwrap_or_default().to_string_lossy(),
             // A URL is printed without its query string: what follows its
@@ -229,6 +304,16 @@ fn as_reference<'a>(base: &Location, href: &'a str) -> Cow<'a, str> {
     Cow::Owned(text)
 }
 
+/// Whether an error met while the header of a source is read ends the catalog
+/// also when it [goes on](Catalog::build_readable) past sources that cannot be
+/// read: the run has ended, and every file not read yet would be named with
+/// its error (D130); or the reader panicked, a defect that says nothing of the
+/// file (EN-43). S3 access that is refused or not set up, or a network that
+/// does not work, does not: another source may be read without them (D150).
+fn ends_catalog(error: &Error) -> bool {
+    error.ended_run() || matches!(error, Error::HeaderPanicked { .. })
+}
+
 fn file_error(path: &Path, error: io::Error) -> Error {
     Error::File {
         path: path.to_path_buf(),
@@ -271,7 +356,7 @@ impl Catalog {
     }
 
     /// As [`build`](Self::build), keeping the headers of the records of each
-    /// file as well ([`CatalogSource::records`]), for `lasr info` (CL-4): a
+    /// file as well ([`CatalogSource::records`]), as `lasr info` does (CL-4): a
     /// file is opened once for everything that is told of it. The extended
     /// records are then always listed, which can cost a request more than a
     /// run makes (IO-33).
@@ -300,238 +385,33 @@ impl Catalog {
         sources: &ByteSources,
         options: CatalogOptions,
     ) -> Result<Self, Error> {
-        let records = options.records;
-        let kinds = inputs
-            .iter()
-            .map(Input::of)
-            .collect::<Result<Vec<_>, _>>()?;
-        let alone = |kind| kinds.contains(&kind) && inputs.len() > 1;
-        if alone(Input::Vpc) || alone(Input::Ept) {
-            return Err(Error::Catalog {
-                reason: "a .vpc file or an ept.json is the only input of a run: it cannot be \
-                         mixed with files, directories or another one"
-                    .into(),
-            });
-        }
-        match (inputs, &kinds[..]) {
-            ([location], [Input::Vpc]) => return Self::from_vpc(location, sources, records),
-            ([location], [Input::Ept]) => return Self::from_ept(location, sources, options),
-            _ => {}
-        }
-        let mut files = Vec::new();
-        // Those that a directory holds, whose names are no one's typing.
-        let mut listed = HashSet::new();
-        let mut beside_files = None;
-        for (location, kind) in inputs.iter().zip(&kinds) {
-            match (kind, location) {
-                (Input::Directory, Location::Local(path)) => {
-                    let found = list(path)?;
-                    let ept = path.join("ept.json");
-                    if beside_files.is_none() && ept.is_file() {
-                        beside_files = Some(ept);
-                    }
-                    listed.extend(found.iter().cloned());
-                    files.extend(found.into_iter().map(Location::Local));
-                }
-                (Input::File, _) => files.push(location.clone()),
-                _ => {}
-            }
-        }
-        let of_listed = |error| match error {
-            Error::File {
-                path,
-                range: None,
-                error,
-            } if listed.contains(&path) => Error::Listed { path, error },
-            error => error,
-        };
-        check_distinct(files.iter()).map_err(of_listed)?;
-        // Bounds that are none are the fault of a file, told in its turn.
-        let headers = header::read_all(
-            sources,
-            &files.iter().collect::<Vec<_>>(),
-            records,
-            &|index, header| match header.point_count {
-                Some(0) => Ok(()),
-                _ => header.horizontal(&files[index]).map(drop),
-            },
-        )
-        .map_err(of_listed)?;
-        let mut builder = Builder {
-            ept: beside_files,
-            ..Builder::default()
-        };
-        for (location, header) in files.into_iter().zip(headers) {
-            builder.push(location, header.point_count, |location| {
-                Ok(CatalogSource {
-                    bounds: header.horizontal(&location)?,
-                    location,
-                    point_count: header.point_count,
-                    declared_z: None,
-                    declared_crs: None,
-                    declared_index: None,
-                    header: OnceLock::from(header),
-                    ept: None,
-                })
-            })?;
-        }
-        builder.finish(records)
+        Builder::of(inputs, sources, options, false)?.finish(options.records)
     }
 
-    /// The catalog of an EPT dataset (IO-37): one source, with everything
-    /// known. Its bounds are those of IO-42, which hold no more than numbers
-    /// in order once `ept.json` was read. A panic is an error that names the
-    /// tile or the `ept.json` (EN-43).
-    fn from_ept(
-        location: &Location,
+    /// As [`build_with`](Self::build_with), going on past each source that
+    /// cannot be read, for `lasr info` (D104, D164): a file of a directory or
+    /// of a VPC, a file or an `ept.json` that is itself an input, whether it
+    /// is not there, is no regular file, cannot be fetched or cannot be
+    /// decoded. The catalog holds the others.
+    ///
+    /// The files of a VPC are all opened, as [`fill_all`](Self::fill_all)
+    /// does, so that every source of the catalog is filled and one that
+    /// cannot be opened is in neither its bounds nor its count.
+    ///
+    /// # Errors
+    ///
+    /// What concerns no single source: those of [`build`](Self::build) for the
+    /// inputs, among them an input that is not there and is not by its name a
+    /// `.las`, `.laz` or `.lax` file or an `ept.json`, a directory that cannot
+    /// be listed and a VPC that cannot be read; a run that has ended
+    /// ([`Error::ended_run`]); and a reader that panicked
+    /// ([`Error::HeaderPanicked`]).
+    pub fn build_readable(
+        inputs: &[Location],
         sources: &ByteSources,
         options: CatalogOptions,
-    ) -> Result<Self, Error> {
-        let mut builder = Builder::default();
-        let opened = guarded(location, || {
-            let dataset = EptDataset::open_unless_empty(sources, location, options.missing)?;
-            dataset
-                .map(|dataset| Ok((SourceHeader::of_ept(&dataset, options.records)?, dataset)))
-                .transpose()
-        })?;
-        match opened {
-            None => builder.leave_out(location.clone()),
-            Some((header, dataset)) => {
-                builder.push(location.clone(), header.point_count, |location| {
-                    Ok(CatalogSource {
-                        bounds: header.horizontal(&location)?,
-                        location,
-                        point_count: header.point_count,
-                        declared_z: None,
-                        declared_crs: None,
-                        declared_index: None,
-                        header: OnceLock::from(header),
-                        ept: Some(Box::new(dataset)),
-                    })
-                })?;
-            }
-        }
-        builder.finish(options.records)
-    }
-
-    /// The catalog of a `.vpc` file (IO-46).
-    fn from_vpc(base: &Location, sources: &ByteSources, records: bool) -> Result<Self, Error> {
-        let source = sources.open(base)?;
-        let most = if base.is_remote() {
-            sources.settings().max_vpc_bytes
-        } else {
-            MAX_VPC
-        };
-        let bytes = source.read_all_metadata(most).map_err(|error| {
-            if !base.is_remote() {
-                return error;
-            }
-            error.advising(
-                "raise the setting max_vpc_bytes, or download the file and give the local one",
-            )
-        })?;
-        // It is parsed once: not kept beside what is made of it (IO-11).
-        sources.forget_metadata(&source);
-        let redirected = was_redirected(&source).then(|| base.to_string());
-        let invalid = |fault: vpc::VpcFault| Error::InvalidVpc {
-            location: base.to_string(),
-            feature: fault.feature,
-            reason: fault.reason,
-        };
-        let vpc = vpc::parse(&bytes).map_err(invalid)?;
-        drop(bytes);
-        let declared = vpc.warnings(base);
-        let mut items = Vec::with_capacity(vpc.items.len());
-        for (number, item) in (1u64..).zip(vpc.items) {
-            let fault = |reason| {
-                invalid(vpc::VpcFault {
-                    feature: Some(number),
-                    reason,
-                })
-            };
-            let location = base
-                .resolve(&as_reference(base, &item.href))
-                .map_err(|e| fault(format!("its href cannot be used: {e}")))?;
-            // Whatever the spelling, and whatever the byte sources open: S3
-            // is asked with the credentials of the user (D106). The base is
-            // the location given, also when a redirect answered it.
-            if let (Location::Http(_), Location::S3 { .. }) = (base, &location) {
-                return Err(fault(format!(
-                    "its file is {location}; an S3 location, which is read with your own \
-                     credentials, is followed only from a virtual point cloud on this machine or \
-                     on S3: download this one first if you trust it"
-                )));
-            }
-            let is_ept = match &location {
-                Location::Local(path) => path.ends_with("ept.json"),
-                remote => remote.to_string().ends_with("/ept.json"),
-            };
-            if is_ept {
-                return Err(fault(
-                    "its file is an ept.json; a virtual point cloud lists LAS and LAZ files".into(),
-                ));
-            }
-            items.push((location, item));
-        }
-        check_distinct(items.iter().map(|(location, _)| location))?;
-        // Without its bounds or its count a source cannot be planned: its
-        // file is opened now. So is that of a feature that counts no point,
-        // which may be stale (D72): the parser gives it no bounds.
-        let incomplete = |item: &vpc::VpcItem| item.bounds.is_none() || item.point_count.is_none();
-        let missing: Vec<&(Location, vpc::VpcItem)> =
-            items.iter().filter(|(_, item)| incomplete(item)).collect();
-        let locations: Vec<&Location> = missing.iter().map(|(location, _)| location).collect();
-        let mut headers =
-            header::read_all(
-                sources,
-                &locations,
-                records,
-                &|index, header| match missing[index].1.bounds {
-                    None if header.point_count > Some(0) => {
-                        header.horizontal(locations[index]).map(drop)
-                    }
-                    _ => Ok(()),
-                },
-            )
-            .map_err(|error| beside(redirected.as_deref(), error))?
-            .into_iter();
-        let mut builder = Builder {
-            redirected,
-            ..Builder::default()
-        };
-        for warning in declared {
-            builder.warnings.push(warning);
-        }
-        for (location, item) in items {
-            let header = incomplete(&item).then(|| headers.next()).flatten();
-            let held = header.as_ref().and_then(|h| h.point_count).unwrap_or(0);
-            let count = Some(item.point_count.filter(|&n| n > 0).unwrap_or(held));
-            if item.point_count == Some(0) && held > 0 {
-                builder.warnings.push(Warning {
-                    location: location.clone(),
-                    kind: WarningKind::VpcCountDiffers { declared: 0, held },
-                });
-            }
-            builder.push(location, count, |location| {
-                let bounds = match (item.bounds, &header) {
-                    (Some(bounds), _) => bounds,
-                    (None, Some(header)) => header.horizontal(&location)?,
-                    // Not reached: the file was opened for its bounds.
-                    (None, None) => return Err(unknown(&location)),
-                };
-                Ok(CatalogSource {
-                    location,
-                    bounds,
-                    point_count: count,
-                    declared_z: item.z,
-                    declared_crs: item.crs,
-                    declared_index: item.indexed,
-                    header: header.map(OnceLock::from).unwrap_or_default(),
-                    ept: None,
-                })
-            })?;
-        }
-        builder.finish(records)
+    ) -> Result<Readable, Error> {
+        Builder::of(inputs, sources, options, true)?.finish_readable(options.records)
     }
 
     /// The sources, in catalog order. There is at least one.
@@ -572,7 +452,9 @@ impl Catalog {
             .filter(|s| s.header().is_none())
             .collect();
         let locations: Vec<&Location> = closed.iter().map(|s| &s.location).collect();
-        let headers = header::read_all(sources, &locations, self.records, &|_, _| Ok(()))
+        // Every error stops: what is read is there.
+        let headers = header::read_all(sources, &locations, self.records, |_| true, &|_, _| Ok(()))
+            .and_then(|headers| headers.into_iter().collect::<Result<Vec<_>, _>>())
             .map_err(|error| beside(self.redirected.as_deref(), error))?;
         for (source, header) in closed.iter().zip(headers) {
             self.set(source, header);
@@ -931,24 +813,79 @@ fn list(directory: &Path) -> Result<Vec<PathBuf>, Error> {
     Ok(names.into_iter().map(|n| directory.join(n)).collect())
 }
 
-/// Refuses two sources that are one file (D73), asking the file system about
-/// the local ones and opening none.
-///
-/// # Errors
-///
-/// The first file, in this order, that does not exist, is not a regular file
-/// or is one before it.
-fn check_distinct<'a>(locations: impl Iterator<Item = &'a Location>) -> Result<(), Error> {
-    let mut files = HashMap::new();
-    for location in locations {
-        if let Some(first) = files.insert(header::identity(location)?, location) {
-            return Err(Error::SameFile {
-                first: first.to_string(),
-                second: location.to_string(),
-            });
+/// The files of a catalog, in its order.
+struct Files<'a> {
+    locations: &'a [&'a Location],
+    /// Whether the headers of their records are kept.
+    records: bool,
+    /// Whether a file that cannot be read keeps its error in its place.
+    goes_on: bool,
+}
+
+impl Files<'_> {
+    /// Checks that they are distinct, then reads the headers of those that are
+    /// `wanted`, by their index: for each file its header, its error, or
+    /// `None` when nothing is wrong with it and it is not wanted.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`distinct`](Self::distinct); then that of the first file that
+    /// cannot be read, or, when this goes on, that ends the catalog
+    /// ([`ends_catalog`]).
+    fn open(
+        &self,
+        sources: &ByteSources,
+        wanted: &dyn Fn(usize) -> bool,
+        accept: &dyn Fn(usize, &SourceHeader) -> Result<(), Error>,
+    ) -> Result<Vec<Option<Read>>, Error> {
+        let mut found = self.distinct()?;
+        let opened: Vec<usize> = (0..found.len())
+            .filter(|&index| found[index].is_none() && wanted(index))
+            .collect();
+        let locations: Vec<&Location> = opened.iter().map(|&i| self.locations[i]).collect();
+        let stops = if self.goes_on {
+            ends_catalog
+        } else {
+            |_: &Error| true
+        };
+        let headers = header::read_all(sources, &locations, self.records, stops, &|at, header| {
+            accept(opened[at], header)
+        })?;
+        for (index, header) in opened.into_iter().zip(headers) {
+            found[index] = Some(header);
         }
+        Ok(found)
     }
-    Ok(())
+
+    /// Refuses two sources that are one file (D73), asking the file system
+    /// about the local ones and opening none. When this goes on, a file that
+    /// does not exist or is not a regular file has its error in its place.
+    ///
+    /// # Errors
+    ///
+    /// The first file, in this order, that is one before it, or, unless this
+    /// goes on, that does not exist or is not a regular file.
+    fn distinct(&self) -> Result<Vec<Option<Read>>, Error> {
+        let mut files = HashMap::new();
+        let mut found = Vec::with_capacity(self.locations.len());
+        for &location in self.locations {
+            let identity = match header::identity(location) {
+                Err(error) if self.goes_on => {
+                    found.push(Some(Err(error)));
+                    continue;
+                }
+                identity => identity?,
+            };
+            if let Some(first) = files.insert(identity, location) {
+                return Err(Error::SameFile {
+                    first: first.to_string(),
+                    second: location.to_string(),
+                });
+            }
+            found.push(None);
+        }
+        Ok(found)
+    }
 }
 
 /// Gathers the sources of a catalog in their order.
@@ -961,9 +898,285 @@ struct Builder {
     redirected: Option<String>,
     /// An `ept.json` in a directory given, which is passed over.
     ept: Option<PathBuf>,
+    /// The sources that could not be read, when the catalog goes on past them.
+    unreadable: Vec<Unreadable>,
 }
 
 impl Builder {
+    /// The sources of the inputs of a run; `goes_on` past those that cannot
+    /// be read.
+    fn of(
+        inputs: &[Location],
+        sources: &ByteSources,
+        options: CatalogOptions,
+        goes_on: bool,
+    ) -> Result<Self, Error> {
+        let kinds = inputs
+            .iter()
+            .map(|input| Input::of_given(input, goes_on))
+            .collect::<Result<Vec<_>, _>>()?;
+        let alone = |kind| kinds.contains(&kind) && inputs.len() > 1;
+        if alone(Input::Vpc) || alone(Input::Ept) {
+            return Err(Error::Catalog {
+                reason: "a .vpc file or an ept.json is the only input of a run: it cannot be \
+                         mixed with files, directories or another one"
+                    .into(),
+            });
+        }
+        match (inputs, &kinds[..]) {
+            ([location], [Input::Vpc]) => {
+                return Self::from_vpc(location, sources, options.records, goes_on);
+            }
+            ([location], [Input::Ept]) => {
+                return Self::from_ept(location, sources, options, goes_on);
+            }
+            _ => {}
+        }
+        let mut files = Vec::new();
+        // Those that a directory holds, whose names are no one's typing.
+        let mut listed = HashSet::new();
+        let mut beside_files = None;
+        for (location, kind) in inputs.iter().zip(&kinds) {
+            match (kind, location) {
+                (Input::Directory, Location::Local(path)) => {
+                    let found = list(path)?;
+                    let ept = path.join("ept.json");
+                    if beside_files.is_none() && ept.is_file() {
+                        beside_files = Some(ept);
+                    }
+                    listed.extend(found.iter().cloned());
+                    files.extend(found.into_iter().map(Location::Local));
+                }
+                (Input::File, _) => files.push(location.clone()),
+                _ => {}
+            }
+        }
+        let of_listed = |error| match error {
+            Error::File {
+                path,
+                range: None,
+                error,
+            } if listed.contains(&path) => Error::Listed { path, error },
+            error => error,
+        };
+        let locations: Vec<&Location> = files.iter().collect();
+        let read = Files {
+            locations: &locations,
+            records: options.records,
+            goes_on,
+        };
+        // Bounds that are none are the fault of a file, told in its turn.
+        let accept = |index: usize, header: &SourceHeader| match header.point_count {
+            Some(0) => Ok(()),
+            _ => header.horizontal(locations[index]).map(drop),
+        };
+        let headers = read.open(sources, &|_| true, &accept).map_err(of_listed)?;
+        let mut builder = Self {
+            ept: beside_files,
+            ..Self::default()
+        };
+        for (location, header) in files.into_iter().zip(headers) {
+            let header = match header {
+                Some(Ok(header)) => header,
+                Some(Err(error)) => {
+                    builder.leave_unread(location, of_listed(error));
+                    continue;
+                }
+                // Not reached: every file is opened.
+                None => continue,
+            };
+            builder.push(location, header.point_count, |location| {
+                Ok(CatalogSource {
+                    bounds: header.horizontal(&location)?,
+                    location,
+                    point_count: header.point_count,
+                    declared_z: None,
+                    declared_crs: None,
+                    declared_index: None,
+                    header: OnceLock::from(header),
+                    ept: None,
+                })
+            })?;
+        }
+        Ok(builder)
+    }
+
+    /// The catalog of an EPT dataset (IO-37): one source, with everything
+    /// known. Its bounds are those of IO-42, which hold no more than numbers
+    /// in order once `ept.json` was read. A panic is an error that names the
+    /// tile or the `ept.json` (EN-43).
+    fn from_ept(
+        location: &Location,
+        sources: &ByteSources,
+        options: CatalogOptions,
+        goes_on: bool,
+    ) -> Result<Self, Error> {
+        let mut builder = Self::default();
+        let opened = guarded(location, || {
+            if let Location::Local(path) = location {
+                header::regular(path)?;
+            }
+            let dataset = EptDataset::open_unless_empty(sources, location, options.missing)?;
+            dataset
+                .map(|dataset| Ok((SourceHeader::of_ept(&dataset, options.records)?, dataset)))
+                .transpose()
+        });
+        let opened = match opened {
+            Err(error) if goes_on && !ends_catalog(&error) => {
+                builder.leave_unread(location.clone(), error);
+                return Ok(builder);
+            }
+            opened => opened?,
+        };
+        match opened {
+            None => builder.leave_out(location.clone()),
+            Some((header, dataset)) => {
+                builder.push(location.clone(), header.point_count, |location| {
+                    Ok(CatalogSource {
+                        bounds: header.horizontal(&location)?,
+                        location,
+                        point_count: header.point_count,
+                        declared_z: None,
+                        declared_crs: None,
+                        declared_index: None,
+                        header: OnceLock::from(header),
+                        ept: Some(Box::new(dataset)),
+                    })
+                })?;
+            }
+        }
+        Ok(builder)
+    }
+
+    /// The catalog of a `.vpc` file (IO-46).
+    fn from_vpc(
+        base: &Location,
+        sources: &ByteSources,
+        records: bool,
+        goes_on: bool,
+    ) -> Result<Self, Error> {
+        let source = sources.open(base)?;
+        let most = if base.is_remote() {
+            sources.settings().max_vpc_bytes
+        } else {
+            MAX_VPC
+        };
+        let bytes = source.read_all_metadata(most).map_err(|error| {
+            if !base.is_remote() {
+                return error;
+            }
+            error.advising(
+                "raise the setting max_vpc_bytes, or download the file and give the local one",
+            )
+        })?;
+        // It is parsed once: not kept beside what is made of it (IO-11).
+        sources.forget_metadata(&source);
+        let redirected = was_redirected(&source).then(|| base.to_string());
+        let invalid = |fault: vpc::VpcFault| Error::InvalidVpc {
+            location: base.to_string(),
+            feature: fault.feature,
+            reason: fault.reason,
+        };
+        let vpc = vpc::parse(&bytes).map_err(invalid)?;
+        drop(bytes);
+        let declared = vpc.warnings(base);
+        let mut items = Vec::with_capacity(vpc.items.len());
+        for (number, item) in (1u64..).zip(vpc.items) {
+            let fault = |reason| {
+                invalid(vpc::VpcFault {
+                    feature: Some(number),
+                    reason,
+                })
+            };
+            let location = base
+                .resolve(&as_reference(base, &item.href))
+                .map_err(|e| fault(format!("its href cannot be used: {e}")))?;
+            // Whatever the spelling, and whatever the byte sources open: S3
+            // is asked with the credentials of the user (D106). The base is
+            // the location given, also when a redirect answered it.
+            if let (Location::Http(_), Location::S3 { .. }) = (base, &location) {
+                return Err(fault(format!(
+                    "its file is {location}; an S3 location, which is read with your own \
+                     credentials, is followed only from a virtual point cloud on this machine or \
+                     on S3: download this one first if you trust it"
+                )));
+            }
+            let is_ept = match &location {
+                Location::Local(path) => path.ends_with("ept.json"),
+                remote => remote.to_string().ends_with("/ept.json"),
+            };
+            if is_ept {
+                return Err(fault(
+                    "its file is an ept.json; a virtual point cloud lists LAS and LAZ files".into(),
+                ));
+            }
+            items.push((location, item));
+        }
+        // Without its bounds or its count a source cannot be planned: its
+        // file is opened now. So is that of a feature that counts no point,
+        // which may be stale (D72): the parser gives it no bounds. All are
+        // when one that cannot be read is to be left out.
+        let incomplete = |item: &vpc::VpcItem| item.bounds.is_none() || item.point_count.is_none();
+        let locations: Vec<&Location> = items.iter().map(|(location, _)| location).collect();
+        let read = Files {
+            locations: &locations,
+            records,
+            goes_on,
+        };
+        let accept = |index: usize, header: &SourceHeader| match items[index].1.bounds {
+            None if header.point_count > Some(0) => header.horizontal(locations[index]).map(drop),
+            _ => Ok(()),
+        };
+        let wanted = |index: usize| goes_on || incomplete(&items[index].1);
+        let headers = read
+            .open(sources, &wanted, &accept)
+            .map_err(|error| beside(redirected.as_deref(), error))?;
+        let mut builder = Self {
+            redirected,
+            ..Self::default()
+        };
+        for warning in declared {
+            builder.warnings.push(warning);
+        }
+        for ((location, item), header) in items.into_iter().zip(headers) {
+            let header = match header.transpose() {
+                Ok(header) => header,
+                Err(error) => {
+                    let error = beside(builder.redirected.as_deref(), error);
+                    builder.leave_unread(location, error);
+                    continue;
+                }
+            };
+            let held = header.as_ref().and_then(|h| h.point_count).unwrap_or(0);
+            let count = Some(item.point_count.filter(|&n| n > 0).unwrap_or(held));
+            if item.point_count == Some(0) && held > 0 {
+                builder.warnings.push(Warning {
+                    location: location.clone(),
+                    kind: WarningKind::VpcCountDiffers { declared: 0, held },
+                });
+            }
+            builder.push(location, count, |location| {
+                let bounds = match (item.bounds, &header) {
+                    (Some(bounds), _) => bounds,
+                    (None, Some(header)) => header.horizontal(&location)?,
+                    // Not reached: the file was opened for its bounds.
+                    (None, None) => return Err(unknown(&location)),
+                };
+                Ok(CatalogSource {
+                    location,
+                    bounds,
+                    point_count: count,
+                    declared_z: item.z,
+                    declared_crs: item.crs,
+                    declared_index: item.indexed,
+                    header: header.map(OnceLock::from).unwrap_or_default(),
+                    ept: None,
+                })
+            })?;
+        }
+        Ok(builder)
+    }
+
     /// Adds the source that `make` gives, or leaves it out with a warning
     /// when it holds no point: its bounds are then not looked at, since those
     /// of an empty file mean nothing.
@@ -990,6 +1203,28 @@ impl Builder {
             location,
             kind: WarningKind::NoPoints,
         });
+    }
+
+    /// Leaves out a source that cannot be read, with its error (D104).
+    fn leave_unread(&mut self, location: Location, error: Error) {
+        self.unreadable.push(Unreadable { location, error });
+    }
+
+    /// The catalog of what could be read, beside what could not.
+    fn finish_readable(mut self, records: bool) -> Result<Readable, Error> {
+        let unreadable = std::mem::take(&mut self.unreadable);
+        if self.sources.is_empty() && !unreadable.is_empty() {
+            return Ok(Readable {
+                catalog: None,
+                unreadable,
+                gathered: self.warnings,
+            });
+        }
+        Ok(Readable {
+            catalog: Some(self.finish(records)?),
+            unreadable,
+            gathered: Gathered::default(),
+        })
     }
 
     fn finish(self, records: bool) -> Result<Catalog, Error> {

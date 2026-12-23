@@ -45,7 +45,10 @@ mod source;
 mod warning;
 
 pub use batch::{Asked, Batch, BatchRead, ReadKind};
-pub use catalog::{Catalog, CatalogOptions, CatalogSource, RecordHeader, SourceKind, SpatialIndex};
+pub use catalog::{
+    Catalog, CatalogOptions, CatalogSource, Readable, RecordHeader, SourceKind, SpatialIndex,
+    Unreadable,
+};
 pub use counters::{Counts, HostCounts, IoCounts};
 pub use env::Environment;
 pub use error::{Error, Failure};

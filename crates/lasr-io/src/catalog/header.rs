@@ -211,6 +211,9 @@ fn headers_of(file: &LasFile) -> Result<Vec<RecordHeader>, Error> {
         .collect())
 }
 
+/// The header of a file, or why there is none.
+pub(super) type Read = Result<SourceHeader, Error>;
+
 /// The headers of files, in the order of their locations, with the headers of
 /// their `records` when they are asked for. `accept` is asked about each, with
 /// its index, on the calling thread.
@@ -224,10 +227,13 @@ fn headers_of(file: &LasFile) -> Result<Vec<RecordHeader>, Error> {
 /// of files. These threads wait for the network, and so does the calling one:
 /// it is no thread of the computation pool (EN-19).
 ///
+/// The error of a file that cannot be read or is not accepted takes the place
+/// of its header, unless `stops` says of it that it ends the reading.
+///
 /// # Errors
 ///
-/// That of the first location, in this order, whose file cannot be read or is
-/// not accepted; it names the file (IO-44). It is given as soon as every file
+/// That of the first location, in this order, whose error `stops`; it names
+/// the file (IO-44). It is given as soon as every file
 /// before it was read: none after it is started once it is known, and none
 /// is waited for. The reads of those on their way end by themselves, or with
 /// the run when it is cancelled (EN-43), and what they bring is dropped. When
@@ -238,9 +244,10 @@ pub(super) fn read_all(
     sources: &ByteSources,
     locations: &[&Location],
     records: bool,
+    stops: fn(&Error) -> bool,
     accept: &dyn Fn(usize, &SourceHeader) -> Result<(), Error>,
-) -> Result<Vec<SourceHeader>, Error> {
-    let accepted = |index: usize, header: Result<SourceHeader, Error>| {
+) -> Result<Vec<Read>, Error> {
+    let accepted = |index: usize, header: Read| -> Read {
         let header = header?;
         accept(index, &header)?;
         Ok(header)
@@ -249,15 +256,19 @@ pub(super) fn read_all(
         let header = open(sources, locations[index]).and_then(|source| read(&source, records));
         accepted(index, header)
     };
+    let one_by_one = || {
+        let headers = (0..locations.len()).map(one);
+        headers.map(|header| or_stop(header, stops)).collect()
+    };
     let remote = locations.iter().filter(|l| l.is_remote()).count();
     let threads = remote.min(sources.requests_at_once());
     if threads <= 1 {
-        return (0..locations.len()).map(one).collect();
+        return one_by_one();
     }
 
     // Opening a remote file asks for nothing yet; local ones are opened in
     // their turn, or thousands would be open at once.
-    let mut results: Vec<Option<Result<SourceHeader, Error>>> = Vec::new();
+    let mut results: Vec<Option<Read>> = Vec::new();
     results.resize_with(locations.len(), || None);
     let turns = Arc::new(Turns::new());
     let mut jobs = Vec::with_capacity(remote);
@@ -268,9 +279,12 @@ pub(super) fn read_all(
         match open(sources, location) {
             Ok(source) => jobs.push((index, source)),
             Err(error) => {
-                turns.fail(index);
+                let stop = stops(&error);
                 results[index] = Some(Err(error));
-                break;
+                if stop {
+                    turns.fail(index);
+                    break;
+                }
             }
         }
     }
@@ -284,7 +298,7 @@ pub(super) fn read_all(
         let work = move || {
             while let Some((index, source)) = turns.take(&jobs) {
                 let header = read(source, records);
-                if header.is_err() {
+                if header.as_ref().is_err_and(stops) {
                     turns.fail(index);
                 }
                 // Nobody listens once an error was given.
@@ -301,7 +315,7 @@ pub(super) fn read_all(
     drop(sender);
     if readers == 0 {
         // The system refuses threads: one after the other.
-        return (0..locations.len()).map(one).collect();
+        return one_by_one();
     }
     let mut headers = Vec::with_capacity(locations.len());
     for index in 0..locations.len() {
@@ -314,28 +328,35 @@ pub(super) fn read_all(
             // thread, which sends what it read, or that it panicked.
             let (read, header) = receiver.recv().expect("each file taken is answered");
             let header = accepted(read, header);
-            if header.is_err() {
+            if header.as_ref().is_err_and(stops) {
                 turns.fail(read);
             }
             results[read] = Some(header);
         }
-        match results[index].take() {
-            Some(Ok(header)) => headers.push(header),
-            Some(Err(error)) => {
+        if let Some(header) = results[index].take() {
+            let header = or_stop(header, stops);
+            if header.is_err() {
                 turns.fail(index);
-                return Err(error);
             }
-            None => {}
+            headers.push(header?);
         }
     }
     Ok(headers)
 }
 
+/// What was read, or the error that ends the reading of the others.
+fn or_stop(header: Read, stops: fn(&Error) -> bool) -> Result<Read, Error> {
+    match header {
+        Err(error) if stops(&error) => Err(error),
+        header => Ok(header),
+    }
+}
+
 /// Whose turn it is to be read: the files are taken in their order, and none
-/// after one known to have failed.
+/// after one known to have failed with an error that ends the reading.
 struct Turns {
     next: AtomicUsize,
-    /// The index of the first file known to have failed.
+    /// The index of the first file known to have failed so.
     failed: AtomicUsize,
 }
 
@@ -355,7 +376,7 @@ impl Turns {
         (*index <= self.failed.load(Ordering::Relaxed)).then_some((*index, job))
     }
 
-    /// The file at `index` failed.
+    /// The file at `index` failed, and with it the reading.
     fn fail(&self, index: usize) {
         self.failed.fetch_min(index, Ordering::Relaxed);
     }
@@ -412,7 +433,7 @@ impl ByteSource for AsMetadata {
 
 /// Refuses what is not a regular file: opening a named pipe that the files of
 /// a VPC may name would wait for ever (EN-42).
-fn regular(path: &Path) -> Result<Metadata, Error> {
+pub(super) fn regular(path: &Path) -> Result<Metadata, Error> {
     let error = |error| Error::File {
         path: path.to_path_buf(),
         range: None,

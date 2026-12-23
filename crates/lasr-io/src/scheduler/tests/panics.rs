@@ -7,7 +7,7 @@
 
 use super::super::limit::{Attempt, Limit, Rule};
 use super::*;
-use crate::catalog::{Catalog, CatalogOptions};
+use crate::catalog::{Catalog, CatalogOptions, Readable};
 use crate::ept::MissingUnits;
 use crate::source::ByteSources;
 
@@ -370,16 +370,26 @@ fn when_reads_are_handed_over() {
 }
 
 /// Headers on their way for a catalog (IO-45): it ends with the error of the
-/// run, not as one whose file cannot be read.
+/// run, not as one whose file cannot be read. So does one that goes on past
+/// such files (D104).
 #[test]
 fn when_a_catalog_reads_headers() {
+    a_catalog_that_reads_headers(|inputs, sources| Catalog::build(inputs, sources).map(drop));
+    a_catalog_that_reads_headers(|inputs, sources| build_readable(inputs, sources).map(drop));
+}
+
+fn build_readable(inputs: &[Location], sources: &ByteSources) -> Result<Readable, Error> {
+    Catalog::build_readable(inputs, sources, CatalogOptions::default())
+}
+
+fn a_catalog_that_reads_headers(build: fn(&[Location], &ByteSources) -> Result<(), Error>) {
     let case = Case::with_reads();
     case.rig.server.faults("/a.las", [Fault::Stall]);
     case.rig.server.faults("/b.las", [Fault::Stall]);
     let inputs =
         ["/a.las", "/b.las"].map(|path| Location::parse(&case.rig.server.url(path)).unwrap());
     let sources = ByteSources::with_scheduler(Arc::clone(&case.rig.scheduler));
-    let catalog = background(move || Catalog::build(&inputs, &sources));
+    let catalog = background(move || build(&inputs, &sources));
     // The limit leaves room for one of the two.
     case.asleep(3, 3);
     case.arm(CALLER);
@@ -425,14 +435,26 @@ fn of_a_reader_of_headers() {
     let asked = rig.server.seen().len();
     assert!((20..100).contains(&asked), "{asked}");
     Catalog::build(&inputs[..20], &sources).unwrap();
+    // Going on past the files that cannot be read (D104), it is no such file.
+    let before = rig.server.seen().len();
+    let error = build_readable(&inputs, &sources).unwrap_err();
+    assert!(error.to_string().ends_with(expected), "{error}");
+    let asked = rig.server.seen().len() - before;
+    assert!((20..100).contains(&asked), "{asked}");
 
     let dir = std::env::temp_dir().join(format!("lasr-panics-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let local = dir.join("panics.las");
     std::fs::write(&local, &las).unwrap();
-    let error = Catalog::build(&[Location::Local(local)], &sources).unwrap_err();
+    let local = [Location::Local(local)];
+    let errors = [
+        Catalog::build(&local, &sources).unwrap_err(),
+        build_readable(&local, &sources).unwrap_err(),
+    ];
     std::fs::remove_dir_all(&dir).unwrap();
-    assert!(matches!(error, Error::HeaderPanicked { .. }), "{error}");
+    for error in errors {
+        assert!(matches!(error, Error::HeaderPanicked { .. }), "{error}");
+    }
 }
 
 /// A panic while an EPT dataset is opened for the catalog (EN-43): the error
@@ -474,7 +496,13 @@ fn of_the_opening_of_a_dataset() {
                     missing,
                     ..CatalogOptions::default()
                 };
-                let built = Catalog::build_with(std::slice::from_ref(&location), &sources, options);
+                let input = std::slice::from_ref(&location);
+                let built = Catalog::build_with(input, &sources, options);
+                let past = Catalog::build_readable(input, &sources, options);
+                assert_eq!(
+                    past.err().map(|e| e.to_string()),
+                    built.as_ref().err().map(|e| e.to_string())
+                );
                 match (built, named) {
                     (Ok(_), None) => {}
                     (Err(error @ Error::HeaderPanicked { .. }), Some(name)) => {

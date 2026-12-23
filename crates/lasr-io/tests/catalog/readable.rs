@@ -1,0 +1,444 @@
+//! Catalogs that go on past the sources that cannot be read, for `lasr info`
+//! (D104, D164, D150): what is left out and with which error, in catalog
+//! order, what the others add up to, and what still ends the catalog. The
+//! same inputs end [`Catalog::build`] with the first error.
+
+use lasr_io::{
+    ByteSources, Catalog, CatalogOptions, CatalogSource, Error, Location, Readable, WarningKind,
+};
+use serde_json::{Value, json};
+
+use super::{Scratch, fixture, kinds, names, sources};
+
+const KEYS: &str = "synthetic/crs/geotiff_projected.las";
+
+fn bytes(relative: &str) -> Vec<u8> {
+    std::fs::read(fixture(relative)).unwrap()
+}
+
+fn readable(inputs: &[Location], sources: &ByteSources) -> Result<Readable, Error> {
+    let options = CatalogOptions {
+        records: true,
+        ..CatalogOptions::default()
+    };
+    Catalog::build_readable(inputs, sources, options)
+}
+
+/// The end of the name of each source that was not read, and its error.
+fn unreadable(found: &Readable) -> Vec<(String, String)> {
+    let end = |name: String| name.rsplit(['/', '\\']).next().unwrap().to_owned();
+    found
+        .unreadable
+        .iter()
+        .map(|u| (end(u.name()), u.error.to_string()))
+        .collect()
+}
+
+/// That these sources were not read, in this order, each with an error that
+/// holds this part.
+fn assert_unreadable(found: &Readable, expected: &[(&str, &str)]) {
+    let given = unreadable(found);
+    assert_eq!(given.len(), expected.len(), "{given:?}");
+    for ((name, error), (expected, part)) in given.iter().zip(expected) {
+        assert_eq!(name, expected, "{given:?}");
+        assert!(error.contains(part), "{name}: {part}: {error}");
+    }
+}
+
+/// The names of the sources that were read; every one is filled.
+fn read(found: &Readable) -> Vec<String> {
+    let Some(catalog) = &found.catalog else {
+        return Vec::new();
+    };
+    assert!(catalog.sources().iter().all(CatalogSource::is_filled));
+    names(catalog)
+}
+
+/// A file whose header gives bounds that are none, farther out than any other.
+fn inside_out() -> Vec<u8> {
+    let mut data = bytes(KEYS);
+    data[179..187].copy_from_slice(&(-1e9f64).to_le_bytes());
+    data
+}
+
+/// A file without points.
+fn empty() -> Vec<u8> {
+    let mut data = bytes("synthetic/formats/las1.2_pdrf1.las");
+    let start = u32::from_le_bytes(data[96..100].try_into().unwrap()) as usize;
+    data.truncate(start);
+    data[107..131].fill(0);
+    data
+}
+
+fn feature(href: &str, changes: Value) -> Value {
+    let mut properties = json!({"pc:count": 50, "proj:epsg": 26917, "proj:bbox":
+        [499_991.08, 4_399_990.91, -41.25, 500_009.39, 4_400_009.64, 196.32]});
+    for (key, value) in changes.as_object().unwrap() {
+        properties[key] = value.clone();
+    }
+    json!({"type": "Feature", "stac_version": "1.0.0", "properties": properties,
+           "assets": {"data": {"href": href}}})
+}
+
+fn collection(features: &[Value]) -> String {
+    json!({"type": "FeatureCollection", "features": features}).to_string()
+}
+
+/// Files that are named, those of a directory, and those that are missing,
+/// each in its place; the bounds, the count and the CRS are of the others.
+#[test]
+fn files_and_directories() {
+    let dir = Scratch::new();
+    let first = dir.write("0.las", "not a LAS file");
+    let a = dir.copy(KEYS, "tiles/a.las");
+    dir.write("tiles/b.las", inside_out());
+    dir.write("tiles/c.las", empty());
+    let d = dir.copy(KEYS, "tiles/d.laz");
+    let gone = dir.0.join("gone.LAZ");
+    let index = dir.0.join("gone.lax");
+    let inputs = [first, dir.0.join("tiles"), gone, index].map(Location::Local);
+    let found = readable(&inputs, &sources()).unwrap();
+    assert_eq!(read(&found), ["a.las", "d.laz"]);
+    assert_unreadable(
+        &found,
+        &[
+            ("0.las", "not a LAS file"),
+            ("b.las", "invalid bounding box"),
+            ("gone.LAZ", "cannot open"),
+            ("gone.lax", "cannot open"),
+        ],
+    );
+    assert_eq!(
+        kinds(&found.warnings()),
+        [("c.las".into(), WarningKind::NoPoints)]
+    );
+    let catalog = found.catalog.as_ref().unwrap();
+    let alone = super::build(&[a, d]).unwrap();
+    assert_eq!(catalog.bounds(), alone.bounds());
+    assert_eq!(catalog.point_count(), alone.point_count());
+    assert_eq!(catalog.crs(), alone.crs());
+    // A run ends with the first.
+    let error = Catalog::build(&inputs[..2], &sources()).unwrap_err();
+    assert!(error.to_string().contains("not a LAS file"), "{error}");
+}
+
+/// When no source is left there is no catalog; without any that is unreadable
+/// this stays an error (IO-43).
+#[test]
+fn no_source_is_left() {
+    let dir = Scratch::new();
+    let empty = Location::Local(dir.write("empty.las", empty()));
+    let bad = Location::Local(dir.write("bad.las", "bad"));
+    let found = readable(&[empty.clone(), bad], &sources()).unwrap();
+    assert!(found.catalog.is_none());
+    assert_unreadable(&found, &[("bad.las", "not a LAS file")]);
+    assert_eq!(
+        kinds(&found.warnings()),
+        [("empty.las".into(), WarningKind::NoPoints)]
+    );
+    let error = readable(&[empty], &sources()).unwrap_err().to_string();
+    assert!(error.contains("every source holds zero points"), "{error}");
+    let error = readable(&[Location::Local(dir.0.join("tiles.las"))], &sources());
+    assert_eq!(unreadable(&error.unwrap()).len(), 1);
+}
+
+/// What concerns no single source ends the catalog, a file that cannot be read
+/// beside it or not.
+#[test]
+fn what_concerns_no_single_source_ends_the_catalog() {
+    let dir = Scratch::new();
+    dir.copy(KEYS, "a.las");
+    dir.write("bad.las", "bad");
+    dir.write("README.md", "text");
+    dir.write("bad.vpc", "{\"type\":");
+    for (name, second) in [("twice.vpc", "./a.las"), ("nested.vpc", "ept.json")] {
+        let features = ["bad.las", "a.las", second].map(|href| feature(href, json!({})));
+        dir.write(name, collection(&features));
+    }
+    let cases: [(&[&str], &str); 11] = [
+        (&["bad.las", "a.las", "README.md"], "README.md: an input is"),
+        // Not known to be one source: a directory, or a VPC.
+        (&["bad.las", "a.las", "gone"], "cannot open"),
+        (&["a.las", "gone.md"], "cannot open"),
+        (&["a.las", "gone.vpc"], "cannot open"),
+        (&["gone.vpc"], "cannot open"),
+        (&["a.las", "gone/ept.json"], "only input"),
+        (&["bad.las", "a.las", "a.las"], "is given twice"),
+        (&["bad.las", "a.las", "."], "given twice"),
+        (&["bad.vpc"], "not JSON"),
+        (&["twice.vpc"], "given twice"),
+        (&["nested.vpc"], "feature 3"),
+    ];
+    for (names, part) in cases {
+        let path = |name: &&str| match *name {
+            "." => dir.0.clone(),
+            name => dir.0.join(name),
+        };
+        let inputs: Vec<Location> = names.iter().map(|n| Location::Local(path(n))).collect();
+        let error = readable(&inputs, &sources()).unwrap_err().to_string();
+        assert!(error.contains(part), "{names:?}: {error}");
+    }
+}
+
+/// Every file of a VPC is opened, whatever the VPC says of it: one that cannot
+/// be read takes its box and its count with it. The warnings, of a VPC that is
+/// stale, come in catalog order.
+#[test]
+fn the_files_of_a_vpc() {
+    let dir = Scratch::new();
+    for name in ["a.las", "d.las", "f.las"] {
+        dir.copy(KEYS, name);
+    }
+    dir.write("b.las", "bad");
+    dir.write("e.las", inside_out());
+    dir.write("g.las", empty());
+    let far = json!({"proj:bbox": [0, 0, 1, 1], "pc:count": 1000});
+    let features = [
+        feature("a.las", json!({"pc:count": 49})),
+        feature("b.las", far.clone()),
+        feature("c.las", far),
+        feature("d.las", json!({"proj:bbox": null, "pc:count": 48})),
+        feature("e.las", json!({"proj:bbox": null})),
+        feature("f.las", json!({"pc:count": 0})),
+        feature("g.las", json!({"pc:count": 0})),
+        feature("h.las", json!({"pc:count": null})),
+    ];
+    let vpc = [Location::Local(dir.write("a.vpc", collection(&features)))];
+    let found = readable(&vpc, &sources()).unwrap();
+    assert_eq!(read(&found), ["a.las", "d.las", "f.las"]);
+    assert_unreadable(
+        &found,
+        &[
+            ("b.las", "not a LAS file"),
+            ("c.las", "cannot open"),
+            ("e.las", "invalid bounding box"),
+            ("h.las", "cannot open"),
+        ],
+    );
+    let warned: Vec<String> = kinds(&found.warnings()).into_iter().map(|w| w.0).collect();
+    assert_eq!(warned, ["a.las", "d.las", "f.las", "g.las"]);
+    let catalog = found.catalog.unwrap();
+    assert_eq!(catalog.point_count(), Some(49 + 48 + 50));
+    assert!(catalog.bounds().xmin() > 400_000.0);
+}
+
+/// A dataset is one source: whatever cannot be read of it, it is named.
+#[test]
+fn a_dataset() {
+    let dir = Scratch::new();
+    let ept = "synthetic/pdrf6/ept";
+    let input = [Location::Local(dir.0.join("ept.json"))];
+    assert_unreadable(
+        &readable(&input, &sources()).unwrap(),
+        &[("ept.json", "cannot open")],
+    );
+    dir.copy(&format!("{ept}/ept.json"), "ept.json");
+    assert_unreadable(
+        &readable(&input, &sources()).unwrap(),
+        &[("ept.json", "0-0-0-0.json")],
+    );
+    let page = "ept-hierarchy/0-0-0-0.json";
+    dir.copy(&format!("{ept}/{page}"), page);
+    dir.write("ept-data/0-0-0-0.laz", "bad");
+    let found = readable(&input, &sources()).unwrap();
+    assert_eq!(unreadable(&found).len(), 1);
+    dir.copy(
+        &format!("{ept}/ept-data/0-0-0-0.laz"),
+        "ept-data/0-0-0-0.laz",
+    );
+    let found = readable(&input, &sources()).unwrap();
+    assert_eq!(read(&found), ["ept.json"]);
+    assert!(found.unreadable.is_empty());
+}
+
+/// What is no regular file is never opened, which for a pipe would wait for
+/// ever: it is named, as one that a directory holds is.
+#[cfg(unix)]
+#[test]
+fn what_is_no_regular_file_is_not_opened() {
+    let null = std::path::Path::new("/dev/null");
+    let dir = Scratch::new();
+    std::fs::create_dir_all(dir.0.join("d")).unwrap();
+    for name in ["a.las", "ept.json", "d/b.las"] {
+        std::os::unix::fs::symlink(null, dir.0.join(name)).unwrap();
+    }
+    for (input, name) in [("a.las", "a.las"), ("ept.json", "ept.json"), ("d", "b.las")] {
+        let input = [Location::Local(dir.0.join(input))];
+        let found = readable(&input, &sources()).unwrap();
+        assert_unreadable(&found, &[(name, "it is not a regular file")]);
+    }
+}
+
+#[cfg(feature = "remote")]
+mod remote {
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::Duration;
+
+    use lasr_io::{Environment, HttpSettings};
+
+    use super::super::remote::{asked, s3_sources};
+    use super::super::test_server::{Fault, TestServer};
+    use super::*;
+
+    fn quick(ceiling: usize) -> ByteSources {
+        let mut settings = HttpSettings::default();
+        settings.scheduler.backoff = Duration::from_millis(1);
+        settings.scheduler.ceiling = ceiling;
+        settings.scheduler.initial_limit = settings.scheduler.initial_limit.min(ceiling);
+        ByteSources::new(settings, Environment::default())
+    }
+
+    /// Remote files at fault, each in its own way, among good ones and a local
+    /// one: all are asked for, each good one once, and the outcome is the same
+    /// for any number of requests in flight.
+    #[test]
+    fn every_file_is_asked_for() {
+        let dir = Scratch::new();
+        let local = Location::Local(dir.0.join("gone.las"));
+        for ceiling in [1, 4, 64] {
+            let server = TestServer::start();
+            let paths: Vec<String> = (0..60).map(|i| format!("/{i}.las")).collect();
+            for (i, path) in paths.iter().enumerate() {
+                match i {
+                    3 => {}
+                    7 => server.put(path, "not a LAS file"),
+                    20 => server.put(path, inside_out()),
+                    _ => server.put(path, bytes(KEYS)),
+                }
+            }
+            server.faults("/3.las", [Fault::Delay(Duration::from_millis(30))]);
+            server.faults("/40.las", vec![Fault::Status(503); 6]);
+            server.faults("/41.las", [Fault::Status(403)]);
+            let url = |path: &String| Location::parse(&server.url(&format!("{path}?s=SECRET")));
+            let mut inputs: Vec<Location> = paths.iter().map(|p| url(p).unwrap()).collect();
+            inputs.insert(10, local.clone());
+            let found = readable(&inputs, &quick(ceiling)).unwrap();
+            assert_unreadable(
+                &found,
+                &[
+                    ("3.las", "404"),
+                    ("7.las", "not a LAS file"),
+                    ("gone.las", "cannot open"),
+                    ("20.las", "invalid bounding box"),
+                    ("40.las", "503"),
+                    ("41.las", "403"),
+                ],
+            );
+            for (name, error) in unreadable(&found) {
+                assert!(!name.contains("SECRET") && !error.contains("SECRET"));
+            }
+            let expected: Vec<String> = (0..60)
+                .filter(|i| ![3, 7, 20, 40, 41].contains(i))
+                .map(|i| format!("{i}.las"))
+                .collect();
+            assert_eq!(read(&found), expected, "{ceiling}");
+            assert_eq!(server.seen().len(), 60 + 5, "{ceiling}");
+        }
+    }
+
+    /// A VPC on disk of objects of two buckets, of which one is refused, and
+    /// access that is not set up: each source is named, and the others are
+    /// read (D150). A run ends with the first.
+    #[test]
+    fn s3_that_refuses_hides_no_other_source() {
+        let server = TestServer::start();
+        let dir = Scratch::new();
+        server.put("/good/1.las", bytes(KEYS));
+        let names = ["s3://bad/0.las", "s3://good/1.las", "s3://bad/2.las"];
+        dir.copy(KEYS, "local.las");
+        let mut features = names.map(|name| feature(name, json!({}))).to_vec();
+        features.push(feature("local.las", json!({})));
+        let vpc = [Location::Local(dir.write("a.vpc", collection(&features)))];
+        for code in ["NoSuchBucket", "InvalidAccessKeyId", "ExpiredToken"] {
+            let refuse = Fault::Refuse {
+                status: 403,
+                headers: Vec::new(),
+                body: format!("<Error><Code>{code}</Code></Error>"),
+            };
+            for path in ["/bad/0.las", "/bad/2.las"] {
+                server.faults(path, [refuse.clone()]);
+            }
+            let before = server.seen().len();
+            let found = readable(&vpc, &s3_sources(&server)).unwrap();
+            assert_eq!(read(&found), ["1.las", "local.las"], "{code}");
+            assert_unreadable(&found, &[("0.las", code), ("2.las", code)]);
+            assert!(found.unreadable.iter().all(|u| u.error.concerns_run()));
+            assert_eq!(asked(&server, before).len(), 3, "each is asked for once");
+        }
+        // A setup that version 1 does not support: nothing is asked for.
+        let before = server.seen().len();
+        let env = Environment::from_pairs([
+            ("AWS_REGION", "us-east-1"),
+            ("AWS_WEB_IDENTITY_TOKEN_FILE", "/token"),
+            ("AWS_ROLE_ARN", "arn"),
+        ]);
+        let unset = ByteSources::new(HttpSettings::default(), env);
+        let found = readable(&vpc, &unset).unwrap();
+        assert_eq!(read(&found), ["local.las"]);
+        assert_eq!(unreadable(&found).len(), 3);
+        assert_eq!(server.seen().len(), before);
+    }
+
+    /// A proxy that cannot be used, as every remote source meets it, hides no
+    /// local one.
+    #[test]
+    fn a_network_that_is_not_set_up_hides_no_local_source() {
+        let dir = Scratch::new();
+        let local = Location::Local(dir.copy(KEYS, "a.las"));
+        let remote = |i: u32| Location::parse(&format!("http://h.example/{i}.las")).unwrap();
+        let env = Environment::from_pairs([("http_proxy", "ftp://SECRET")]);
+        let sources = ByteSources::new(HttpSettings::default(), env);
+        let found = readable(&[remote(0), local, remote(1)], &sources).unwrap();
+        assert_eq!(read(&found), ["a.las"]);
+        assert_unreadable(&found, &[("0.las", "proxy"), ("1.las", "proxy")]);
+    }
+
+    /// A run that has ended ends the catalog: the files not read yet are not
+    /// named with its error. Here with every request in flight.
+    #[test]
+    fn a_cancel_ends_the_catalog() {
+        let server = Arc::new(TestServer::start());
+        server.faults_any(vec![Fault::Stall; 40]);
+        let url = |i: u32| Location::parse(&server.url(&format!("/{i}.las"))).unwrap();
+        let inputs: Vec<Location> = (0..40).map(url).collect();
+        let sources = Arc::new(quick(64));
+        let (seen, cancels) = (Arc::clone(&server), Arc::clone(&sources));
+        let canceller = thread::spawn(move || {
+            while seen.seen().len() < 8 {
+                thread::yield_now();
+            }
+            cancels.cancel();
+        });
+        let error = readable(&inputs, &sources).unwrap_err();
+        assert!(matches!(error, Error::Cancelled { .. }), "{error}");
+        canceller.join().unwrap();
+    }
+
+    /// The files of a VPC that says all of them are read at once with those of
+    /// which it says too little, each with one request; that a redirect
+    /// answered for the VPC is said of a file that is not there.
+    #[test]
+    fn a_remote_vpc() {
+        let server = TestServer::start();
+        server.put("/0.las", bytes(KEYS));
+        server.put("/2.las", bytes(KEYS));
+        let features = [
+            feature("0.las", json!({})),
+            feature("1.las", json!({})),
+            feature("2.las", json!({"pc:count": null})),
+            feature("3.las", json!({"pc:count": null})),
+        ];
+        server.put("/moved.vpc", collection(&features));
+        server.faults("/a.vpc", [Fault::Redirect(302, "/moved.vpc".into())]);
+        let vpc = [Location::parse(&server.url("/a.vpc")).unwrap()];
+        let found = readable(&vpc, &quick(64)).unwrap();
+        assert_eq!(read(&found), ["0.las", "2.las"]);
+        let part = "a.vpc, which lists it, was redirected";
+        assert_unreadable(&found, &[("1.las", part), ("3.las", part)]);
+        assert_eq!(server.seen().len(), 2 + 4);
+        // The VPC itself is no source.
+        let gone = [Location::parse(&server.url("/gone.vpc")).unwrap()];
+        assert!(readable(&gone, &quick(64)).unwrap_err().is_not_found());
+    }
+}

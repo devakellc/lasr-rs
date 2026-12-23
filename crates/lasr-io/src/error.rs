@@ -12,7 +12,7 @@ use std::fmt;
 use std::io;
 use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::location::{Location, Url, redact};
 
@@ -511,6 +511,22 @@ impl Error {
     }
 }
 
+/// The name of a local file that cannot be opened, as messages show it. What a
+/// user typed, or a VPC names, may be a URL that lost its scheme, whose
+/// signature or password must not be shown (IO-4). A path at which there is
+/// something is none: it is not allowed, or is refused by the catalog, whose
+/// error has a text of its own, for not being a regular file.
+pub(crate) fn shown_path(path: &Path, error: &io::Error) -> String {
+    let whole = path.to_string_lossy();
+    let is_there = error.kind() == io::ErrorKind::PermissionDenied
+        || (error.kind() == io::ErrorKind::InvalidInput && error.get_ref().is_some());
+    if is_there {
+        whole.into_owned()
+    } else {
+        redact(&whole)
+    }
+}
+
 /// Bytes of a request or a read, inclusive as in HTTP: `bytes 0-99`.
 struct Bytes<'a>(&'a Option<Range<u64>>);
 
@@ -558,19 +574,8 @@ impl fmt::Display for Error {
                 range: None,
                 error,
             } => {
-                // What a user typed, or a VPC names, may be a URL that lost its
-                // scheme, whose signature or password must not be shown
-                // (IO-4). A path at which there is something is none: it is
-                // not allowed, or is refused by the catalog, whose error has a
-                // text of its own, for not being a regular file.
                 let whole = path.to_string_lossy();
-                let is_there = error.kind() == io::ErrorKind::PermissionDenied
-                    || (error.kind() == io::ErrorKind::InvalidInput && error.get_ref().is_some());
-                let shown = if is_there {
-                    whole.to_string()
-                } else {
-                    redact(&whole)
-                };
+                let shown = shown_path(path, error);
                 write!(f, "cannot open {shown}: {error}")?;
                 if shown != whole {
                     write!(

@@ -188,7 +188,9 @@ fn every_fixture_has_a_golden_file_or_a_reason() {
     faults.extend(compare(&data, &golden, &sources));
     for (path, reason, part) in REFUSED {
         let (status, out, error) = run(&["info", "--json", path]);
-        if status != Some(1) || !out.is_empty() || !error.contains(part) {
+        // Named in the JSON too, which holds no source then (D104).
+        let named = out.contains("\"sources\": [],\n  \"unreadable\": [\n") && out.contains(part);
+        if status != Some(1) || !named || !error.contains(part) {
             faults.push(format!("{path} ({reason}): status {status:?}, {error}"));
         }
         if !all.contains(*path) {
@@ -317,8 +319,10 @@ fn warnings_go_to_standard_error() {
 #[test]
 fn exit_statuses_and_streams_of_failures() {
     for (arguments, status, part) in [
-        (&["info", "no/such.las"][..], 1, "no/such.las"),
-        (&["info", "README.md"], 1, "README.md"),
+        (&["info", "README.md"][..], 1, "README.md"),
+        // A directory perhaps, which is no one source.
+        (&["info", "lasr/Example.las", "no/such"], 1, "no/such"),
+        (&["info", "no/such.vpc"], 1, "no/such.vpc"),
         (
             &["info", "synthetic/edges/tiles.vpc", "lasr/Example.las"],
             1,
@@ -328,12 +332,6 @@ fn exit_statuses_and_streams_of_failures() {
             &["info", "lasr/Example.las", "./lasr/Example.las"],
             1,
             "Example.las",
-        ),
-        // One bad source: nothing is printed of the good one.
-        (
-            &["info", "lasr/Example.las", "synthetic/las15/pdrf6.las"],
-            1,
-            "1.5",
         ),
         (&["info"], 2, "at least one source"),
         (&["info", "gs://bucket/a.laz"], 2, "gs"),
@@ -664,27 +662,121 @@ fn warnings_of_many_files_are_bounded() {
     assert_eq!(error.lines().count(), 5, "{error}");
 }
 
-/// One file that cannot be read ends the command, and nothing is said of the
-/// others. The owner decided otherwise (D104): the second half of P1-11 prints
-/// the readable sources, names every other on standard error and in the JSON,
-/// and keeps the exit status 1. This test is then to be changed.
+/// Files that cannot be read do not hide the others (D104): those of a
+/// directory, and those that the command line names, a mistyped one among them
+/// (D164). Each is named on standard error and in the JSON, in the order of the
+/// sources, the totals are of the others, and the exit status is 1.
 #[test]
-fn one_unreadable_file_hides_the_others_until_d104_is_built() {
+fn files_that_cannot_be_read_do_not_hide_the_others() {
     let dir = Scratch::new();
     dir.changed("synthetic/crs/none.las", "a.las", |_| {});
+    dir.changed("synthetic/crs/none.las", "d.las", |_| {});
     for bad in ["b.las", "c.las"] {
         dir.changed("synthetic/crs/none.las", bad, |bytes| bytes.truncate(100));
     }
-    for arguments in [&["info", "."][..], &["info", "--json", "."]] {
-        let output = lasr(&dir.0, arguments);
+    for (sources, gone) in [
+        (&["."][..], false),
+        (&["a.las", "b.las", "c.las", "gone.las", "d.las"], true),
+    ] {
+        let output = lasr(&dir.0, &[&["info"], sources].concat());
+        let text = String::from_utf8(output.stdout).unwrap();
         let error = String::from_utf8(output.stderr).unwrap();
         assert_eq!(output.status.code(), Some(1));
-        assert!(output.stdout.is_empty());
-        assert!(
-            error.contains("b.las") && !error.contains("c.las"),
-            "{error}"
+        let named = ["b.las", "c.las", "gone.las"];
+        let named = &named[..2 + usize::from(gone)];
+        assert_eq!(error.lines().count(), named.len(), "{error}");
+        for (line, name) in error.lines().zip(named) {
+            assert!(line.starts_with("error: cannot "), "{line}");
+            assert_eq!(line.matches(name).count(), 1, "{line}");
+        }
+        assert_eq!(text.matches("a.las\n").count(), 1, "{text}");
+        assert_eq!(text.matches("d.las\n").count(), 1, "{text}");
+        let total = format!(
+            "\ncatalog\n  sources      2\n  unreadable   {}\n  points       100\n",
+            named.len()
         );
+        assert!(text.contains(&total), "{text}");
+        let output = lasr(&dir.0, &[&["info", "--json"], sources].concat());
+        let json = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(String::from_utf8(output.stderr).unwrap(), error);
+        assert!(json.contains("\"point_count\": 100,"), "{json}");
+        assert!(json.contains("\"sources\": 2\n"), "{json}");
+        let (_, unreadable) = json.split_once("\n  \"unreadable\": [\n").unwrap();
+        assert_eq!(
+            unreadable.matches("\"error\": \"cannot ").count(),
+            named.len()
+        );
+        assert_eq!(unreadable.matches("\"location\": \"").count(), named.len());
+        let places: Vec<_> = named.iter().map(|n| unreadable.find(n)).collect();
+        assert!(places.is_sorted() && places[0].is_some(), "{unreadable}");
     }
+}
+
+/// When no source is left, the JSON has the form that CL-4 gives.
+#[test]
+fn a_source_that_cannot_be_read_alone() {
+    let (status, out, error) = run(&["info", "--json", "no/such.las"]);
+    assert_eq!(status, Some(1));
+    let message = error
+        .strip_prefix("error: ")
+        .and_then(|e| e.strip_suffix('\n'))
+        .unwrap();
+    assert!(message.starts_with("cannot open no/such.las: "), "{error}");
+    let expected = format!(
+        r#"{{
+  "catalog": {{
+    "bounds": null,
+    "crs": {{
+      "horizontal_epsg": null,
+      "linear_unit": null,
+      "vertical_epsg": null,
+      "wkt": ""
+    }},
+    "point_count": 0,
+    "sources": 0
+  }},
+  "sources": [],
+  "unreadable": [
+    {{
+      "error": "{message}",
+      "location": "no/such.las"
+    }}
+  ]
+}}
+"#
+    );
+    assert_eq!(out, expected);
+}
+
+/// The name of a source that cannot be read is shown as the message shows it,
+/// in the JSON too (CL-4): without what could be a signature when it is not
+/// there, and with nothing that acts on the terminal. Such a name may be typed
+/// on every platform, whatever its file system allows.
+#[test]
+fn the_name_of_an_unreadable_source_is_shown_as_its_message_shows_it() {
+    let source = "no/a\u{9b}\u{202e}b.las";
+    let secret = "h.example/b.las?sig=SECRET";
+    for json in [&[][..], &["--json"]] {
+        let (status, out, error) =
+            run(&[&["info", source, "u:SECRET@h.example/a.las"], json].concat());
+        assert_eq!(status, Some(1));
+        let shown = format!("{out}{error}");
+        assert!(!shown.contains(['\u{9b}', '\u{202e}']), "{shown}");
+        assert!(!shown.contains("SECRET"), "{shown}");
+        assert!(error.contains(r"no/a\u{9b}\u{202e}b.las"), "{error}");
+        assert_eq!(error.lines().count(), 2, "{error}");
+        let named = r#""location": "no/a\u009b\u202eb.las""#;
+        assert_eq!(out.contains(named), !json.is_empty(), "{out}");
+    }
+    // As the href of a VPC, which takes no name that acts.
+    let dir = Scratch::new();
+    dir.vpc("a.vpc", secret, "");
+    let output = lasr(&dir.0, &["info", "--json", "a.vpc"]);
+    let shown = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(!shown.contains("SECRET"), "{shown}");
+    assert_eq!(shown.matches("b.las").count(), 3, "{shown}");
 }
 
 /// The records are part of what is printed: extended records that the header
@@ -702,7 +794,7 @@ fn extended_records_that_are_not_there_are_an_error() {
     let output = lasr(&dir.0, &["info", "a.las"]);
     let error = String::from_utf8(output.stderr).unwrap();
     assert_eq!(output.status.code(), Some(1), "{error}");
-    assert!(output.stdout.is_empty());
+    assert!(output.stdout.starts_with(b"catalog\n  sources      0\n"));
     assert!(
         error.contains("a.las") && error.contains("the header counts 1 extended records"),
         "{error}"

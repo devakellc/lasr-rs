@@ -32,7 +32,10 @@ Usage:
                                    that is followed
   lasr help                        print this text
 
-A source is a LAS or LAZ file, a directory of such files, or one .vpc file.
+A source is a LAS or LAZ file, a directory of such files, one .vpc file, or
+the ept.json of one EPT dataset. Files may be given by an http, https or s3
+URL. Of several sources, those that cannot be read are named on standard error
+and the others are printed; the exit status is then 1.
 ";
 
 /// What the command line asks for.
@@ -49,6 +52,9 @@ enum Failure {
     Usage(String),
     /// The command failed: exit status 1.
     Failed(String),
+    /// The result was printed, without the sources that could not be read, each
+    /// of which was named: exit status 1.
+    Incomplete,
     /// Standard output was closed by who read it: exit status 1, nothing said.
     Closed,
 }
@@ -68,7 +74,7 @@ fn main() -> ExitCode {
             say(&format!("error: {message}"));
             ExitCode::from(1)
         }
-        Failure::Closed => ExitCode::from(1),
+        Failure::Incomplete | Failure::Closed => ExitCode::from(1),
     }
 }
 
@@ -203,10 +209,17 @@ fn run(command: Command) -> Result<(), Failure> {
             for warning in info.warnings() {
                 say(&format!("warning: {warning}"));
             }
+            for unreadable in info.unreadable() {
+                say(&format!("error: {unreadable}"));
+            }
             if json {
-                print(&(info.to_json() + "\n"))
+                print(&(info.to_json() + "\n"))?;
             } else {
-                print(&info.to_string())
+                print(&info.to_string())?;
+            }
+            match info.unreadable().len() {
+                0 => Ok(()),
+                _ => Err(Failure::Incomplete),
             }
         }
     }
@@ -243,7 +256,9 @@ mod tests {
     fn parsed(arguments: &[&str]) -> Result<Command, String> {
         parse(arguments.iter().map(OsString::from)).map_err(|failure| match failure {
             Failure::Usage(message) => message,
-            Failure::Failed(_) | Failure::Closed => panic!("not a usage error"),
+            Failure::Failed(_) | Failure::Incomplete | Failure::Closed => {
+                panic!("not a usage error")
+            }
         })
     }
 

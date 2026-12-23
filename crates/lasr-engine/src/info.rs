@@ -5,31 +5,44 @@
 //! JSON is written here and in lasr-io only (QR-12).
 //!
 //! Everything comes from the catalog ([`Catalog`], IO-43 to IO-47), which is
-//! built with the records of its files ([`Catalog::build_with_records`]) and
-//! opens each file once: what is told of a source is told of one file, though
-//! another may take its place meanwhile, and a remote one costs its requests
-//! once. No point is read.
+//! built with the records of its files, past those that cannot be read
+//! ([`Catalog::build_readable`]), and opens each file once: what is told of a
+//! source is told of one file, though another may take its place meanwhile, and
+//! a remote one costs its requests once. No point is read.
 
 use std::fmt;
 
 use lasr_core::attribute::Scaling;
 use lasr_core::crs::Crs;
-use lasr_io::{ByteSources, Catalog, CatalogSource, Error, Location, Warning};
+use lasr_io::{
+    ByteSources, Catalog, CatalogOptions, CatalogSource, Error, Location, Unreadable, Warning,
+};
 use serde_json::{Value, json};
 
 use crate::printable;
 use crate::printable::printable_json;
 
-/// The headers of the sources of a catalog, and the catalog (CL-4).
+/// The headers of the sources of a catalog, the catalog, and the sources that
+/// could not be read (CL-4).
 /// [`to_json`](Self::to_json) gives them as JSON, `Display` as text.
 #[derive(Clone, Debug)]
 pub struct Info {
     sources: Vec<SourceInfo>,
+    unreadable: Vec<UnreadableText>,
     /// `None` when an EPT dataset does not say.
     point_count: Option<u64>,
-    bounds: [f64; 6],
+    /// `None` when no source is left.
+    bounds: Option<[f64; 6]>,
     crs: CrsText,
     warnings: Vec<Warning>,
+}
+
+/// A source that could not be read, in the form of CL-4.
+#[derive(Clone, Debug)]
+struct UnreadableText {
+    /// As the message shows it (IO-4).
+    location: String,
+    error: String,
 }
 
 /// One source, as CL-4 lists it.
@@ -72,55 +85,85 @@ struct RecordText {
 
 impl Info {
     /// Builds the catalog of the inputs, with the header and the records of
-    /// each of its sources.
+    /// each of its sources. One that cannot be read does not hide the others
+    /// (D104, D164): it is in [`unreadable`](Self::unreadable).
     ///
     /// # Errors
     ///
-    /// Those of [`Catalog::build_with_records`] and [`Catalog::fill_all`]: the
-    /// first source that cannot be read ends it, which D104 changes in the
-    /// second half of P1-11.
+    /// Those of [`Catalog::build_readable`]: what concerns no single source.
     pub fn read(inputs: &[Location], sources: &ByteSources) -> Result<Self, Error> {
-        let catalog = Catalog::build_with_records(inputs, sources)?;
-        catalog.fill_all(sources)?;
-        let infos: Vec<SourceInfo> = catalog.sources().iter().map(SourceInfo::of).collect();
-        let mut warnings = catalog.warnings();
-        warnings.extend(catalog.totals());
-        let horizontal = catalog.bounds();
+        let options = CatalogOptions {
+            records: true,
+            ..CatalogOptions::default()
+        };
+        let readable = Catalog::build_readable(inputs, sources, options)?;
+        let mut warnings = readable.warnings();
+        // Those of S3 access, which are of no source (D51, D98).
+        warnings.extend(sources.warnings());
+        let catalog = readable.catalog.as_ref();
+        let infos: Vec<SourceInfo> = catalog
+            .map(Catalog::sources)
+            .unwrap_or_default()
+            .iter()
+            .map(SourceInfo::of)
+            .collect();
         // `f64::min` and `max` pass over an edge that is not a number.
         let z = |edge: usize, pick: fn(f64, f64) -> f64| {
             infos.iter().map(|i| i.bounds[edge]).fold(f64::NAN, pick)
         };
         Ok(Self {
-            point_count: catalog.point_count(),
-            bounds: [
-                horizontal.xmin(),
-                horizontal.ymin(),
-                z(2, f64::min),
-                horizontal.xmax(),
-                horizontal.ymax(),
-                z(5, f64::max),
-            ],
-            crs: CrsText::of(catalog.crs()),
+            point_count: catalog.map_or(Some(0), Catalog::point_count),
+            bounds: catalog.map(Catalog::bounds).map(|horizontal| {
+                [
+                    horizontal.xmin(),
+                    horizontal.ymin(),
+                    z(2, f64::min),
+                    horizontal.xmax(),
+                    horizontal.ymax(),
+                    z(5, f64::max),
+                ]
+            }),
+            crs: CrsText::of(catalog.and_then(Catalog::crs)),
             sources: infos,
+            unreadable: readable.unreadable.iter().map(UnreadableText::of).collect(),
             warnings,
         })
     }
 
+    /// What to say of each source that could not be read, in catalog order:
+    /// its error, after its name when the error does not hold it.
+    pub fn unreadable(&self) -> impl ExactSizeIterator<Item = String> {
+        self.unreadable.iter().map(|source| {
+            if source.error.contains(&source.location) {
+                source.error.clone()
+            } else {
+                format!("{}: {}", source.location, source.error)
+            }
+        })
+    }
+
     /// What was tolerated in the sources, in the order it was found, then what
-    /// is counted over all of them.
+    /// is counted over all of them, then what concerns S3 access.
     pub fn warnings(&self) -> &[Warning] {
         &self.warnings
     }
 
     /// The JSON object of CL-4, indented by two spaces, without a line end
     /// after it. Characters that act on a terminal are escaped, as JSON lets any
-    /// be. The members of an object are in the order of their names. An
+    /// be. The members of an object are in the order of their names. Without a
+    /// source the bounds are `null`. An
     /// edge of the bounds that is not a finite number, which only Z can be, is
     /// `null`: JSON has no such number.
     pub fn to_json(&self) -> String {
         let sources: Vec<Value> = self.sources.iter().map(SourceInfo::to_json).collect();
+        let unreadable: Vec<Value> = self
+            .unreadable
+            .iter()
+            .map(|u| json!({ "location": u.location, "error": u.error }))
+            .collect();
         let object = json!({
             "sources": sources,
+            "unreadable": unreadable,
             "catalog": {
                 "sources": self.sources.len(),
                 "point_count": self.point_count,
@@ -129,6 +172,15 @@ impl Info {
             },
         });
         printable_json(format!("{object:#}"))
+    }
+}
+
+impl UnreadableText {
+    fn of(source: &Unreadable) -> Self {
+        Self {
+            location: source.name(),
+            error: source.error.to_string(),
+        }
     }
 }
 
@@ -247,8 +299,15 @@ impl fmt::Display for Info {
         }
         writeln!(f, "catalog")?;
         writeln!(f, "  sources      {}", self.sources.len())?;
+        // The totals are without them.
+        if !self.unreadable.is_empty() {
+            writeln!(f, "  unreadable   {}", self.unreadable.len())?;
+        }
         write_count(f, self.point_count)?;
-        write_bounds(f, &self.bounds)?;
+        match &self.bounds {
+            Some(bounds) => write_bounds(f, bounds)?,
+            None => writeln!(f, "  bounds       none")?,
+        }
         write!(f, "{}", self.crs)
     }
 }
