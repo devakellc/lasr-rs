@@ -1,0 +1,55 @@
+{
+  "catalog": {
+    "bounds": [
+      1010.0,
+      2000.0,
+      10.0,
+      1017.0,
+      2007.0,
+      10.07
+    ],
+    "crs": {
+      "horizontal_epsg": null,
+      "linear_unit": null,
+      "vertical_epsg": null,
+      "wkt": ""
+    },
+    "point_count": 8,
+    "sources": 1
+  },
+  "sources": [
+    {
+      "bounds": [
+        1010.0,
+        2000.0,
+        10.0,
+        1017.0,
+        2007.0,
+        10.07
+      ],
+      "crs": {
+        "horizontal_epsg": null,
+        "linear_unit": null,
+        "vertical_epsg": null,
+        "wkt": ""
+      },
+      "index": "none",
+      "kind": "las",
+      "location": "synthetic/gps/adjusted.las",
+      "offset": [
+        1000.0,
+        2000.0,
+        0.0
+      ],
+      "point_count": 8,
+      "point_format": 1,
+      "records": [],
+      "scale": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "version": "1.2"
+    }
+  ]
+}
