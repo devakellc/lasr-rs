@@ -1,0 +1,53 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 10.0,
+      "files": [
+        "@TESTDATA@/synthetic/edges/scales/coarse_y.las",
+        "@TESTDATA@/synthetic/edges/scales/fine_y.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "45d8e910e800"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "b4e5b7ee1568"
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        ""
+      ],
+      "iwbin": 50.0,
+      "metrics": [
+        "count"
+      ],
+      "output": "",
+      "uid": "e550c74bdddc",
+      "zwbin": 2.0
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 10.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}
