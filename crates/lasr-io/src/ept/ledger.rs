@@ -53,6 +53,11 @@ impl SkippedUnits {
     pub fn count(&self) -> u64 {
         self.named.len() as u64 + self.other_pages
     }
+
+    /// Whether none was.
+    pub fn is_empty(&self) -> bool {
+        self.count() == 0
+    }
 }
 
 #[derive(Debug, Default)]
@@ -240,7 +245,7 @@ mod tests {
     }
 
     /// The pages of the lowest keys are named, in whatever order they come,
-    /// and the others counted, in the list and in the warnings.
+    /// and the others counted.
     #[test]
     fn pages_left_out_are_named_up_to_a_number() {
         let unit = |unit, x| SkippedUnit {
@@ -268,11 +273,6 @@ mod tests {
             expected.insert(1, (0, EptUnit::Tile));
             expected.push((pages, EptUnit::Tile));
             assert_eq!(named.collect::<Vec<_>>(), expected);
-            let warnings = ledger.warnings(&Location::Local("ept.json".into()));
-            let WarningKind::OmittedInCatalog { count, .. } = warnings.last().unwrap().kind else {
-                panic!("{warnings:?}");
-            };
-            assert_eq!(warnings.len() as u64 - 1 + count, skipped.count());
         }
     }
 

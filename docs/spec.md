@@ -2007,7 +2007,7 @@ proxy; and URLs with their query string at the trace level of its logs
   Pages that one request was to bring are missing together. Every check of
   IO-34 is made but the last: the points cannot be added up to those of the
   header, so that a node which a page that was read leaves out cannot be told
-  from those of the missing pages. The report gives the pages with their keys,
+  from those of the missing pages. The report gives the pages as IO-17 says,
   and the number of points of the header that no page read lists, which is
   theirs together. A node that cannot be fetched, or whose bytes do not decode
   to the points it counts, is a missing unit too, reported with its key and
@@ -2077,9 +2077,12 @@ proxy; and URLs with their query string at the trace level of its logs
   together, those without points and those that lead to a page included, as a
   COPC file may have (D87, D147). The page that passes it is refused before it
   is kept, and with it the dataset, by an error that says that it is too large
-  and may be sound; it is no missing unit, whatever is allowed. At that size a
-  local hierarchy took 5.4 s and 1.3 GB at the peak, of which 0.3 GB stay (one
-  run, release build). Pages are asked for 4,096 at a time.
+  and may be sound; it is no missing unit, whatever is allowed. A page that
+  cannot be read does not count, in whatever order the pages arrive. At that
+  size a local hierarchy took 5.4 s and 1.3 GB at the peak, of which 0.3 GB stay
+  (one run, release build), and one read over HTTP from the same machine 7.4 s
+  and 1.3 GB, of which 0.4 GB stay with its text (one run, another machine).
+  Pages are asked for 4,096 at a time.
 - **IO-40.** The read units are the tiles `ept-data/D-X-Y-Z.laz`. A tile is a
   complete LAZ file, fetched whole in one request. Its header gives its own
   scale and offset; points are converted to those of the dataset when the two
@@ -2929,7 +2932,9 @@ pub trait StreamingStage: Stage {
   cancel or by a panic of the scheduler (IO-17, D130), is not that of a
   chunk: the run stops with it, as EN-43 says, since every later remote read
   would fail with it too. The same holds for an error of the access of the run
-  (IO-17, D145), and `Error::concerns_run` is true for both.
+  (IO-17, D145), and for that of an EPT dataset whose tiles do not hold the
+  points of their nodes (IO-40, D132), since chunks done before may be short.
+  `Error::concerns_run` is true for all of them.
 - **EN-45.** An interrupt signal cancels the run the same way as an error.
 - **EN-46.** When a chunk has no point left after a stage, the remaining
   stages are skipped for that chunk, as in lasR; `summarise` with metrics
@@ -3980,6 +3985,7 @@ they stay cheap:
 | OQ-100 | A raise of the limit of IO-6 without a proof. D81 says that the limit is raised when a request started since the last raise has shown that it did no harm. The rule as compared in P1-5c did more, which nobody had noticed: after a fall more requests are in flight than the limit allows, and when they are fed their sum was higher than the limit and raised it without any proof. (a) Only a proof raises the limit, and each raise asks for a new one: as first built. It is slow after a link stopped for some seconds. The limit then falls to 1 or 2 with up to 64 bodies in flight; when they flow again it rises one step, all of them started before that raise, so that none is a proof, and nothing new starts until nearly all have ended. (b) As compared: the limit may also rise without a proof, to the number of requests in flight that are fed, up to half more. (c) Only a proof raises the limit, as D81 says, but a raise that lets no request start, because as many are in flight, asks for no new proof: nothing started that could give one. **Measured** by the reviewer, once each, 10 MB/s with nothing for 6 s of every 20 s, 400 bodies of 2 MB: 151.8 s with (a) and 111.9 s with (c) with headers at 0.28 s, 302.5 s and 124.9 s with headers at 1.5 s. **Simulated**, 5,000 drawn workloads: lost more reads than another of the three (a) 3, (b) 5, (c) 2; over twice the time of the best (a) 13, (b) 4, (c) 3; not ended in the time given (a) 34, (b) 31, (c) 33. Against (c): stops of 1.5 s in every 10 s, headers at 1.5 s, tiles of 250 KB, take 217 s against 165 s (simulated); and after a server refused requests, once the 5 s are over, one proof started before the refusals takes the limit back up to the number still in flight, one step in each interval, before any request sent since then has shown that the server serves again; no request starts by those steps, and the first that lets one start asks for a new proof afterwards. A second difference between the rule as compared and as built is kept in all three: the first carried proofs and counts of failures over from intervals in which no request waited, the second forgets them, as IO-6 says; that changed 189 of the 5,000 workloads, 3 slower by more than 1.25 times and 3 faster, and lost no read. Recommendation: (c), which keeps to D81 and cures what (a) costs. Answered on 2026-12-23 (D148): (c). Found after the answer: with a server that answers 503 above 8 requests at once, 60 objects of 8 MiB take 110 s with (c) and 89.5 s with (a), and draw 15 refusals against 10, measured | Answered |
 | OQ-103 | What a failure that lasts after all retries (a timeout, a lost connection, 503) means with `--allow-missing`. IO-17 lists the unit as missing; D145 says that missing is only what is absent or refused. Options: (a) the unit is missing, as built; (b) the run ends with the cause. Answered on 2026-12-23 (D149): (b) | Answered |
 | OQ-104 | `lasr info` over several sources when S3 refuses the credentials or the bucket of one. Options: (a) the others are reported and that one is named, as D104 says of an unreadable file; (b) it stops, as a run does (D145). Answered on 2026-12-23 (D150): (a) | Answered |
+| OQ-110 | How many pages the search for the probe tile of an EPT dataset may read. It ends after 16 tiles that do not serve (D108), and pages do not count (IO-38). They are read one after the other, so that a remote hierarchy whose pages lead to other pages and to no tile makes opening the dataset take as many requests in a row, up to the 8,388,608 nodes of D147; with `--allow-missing` pages that are not there do so too, about 5 days at 50 ms a request (computed, not run). No real dataset like this is known: the tile of the root or one of its children is nearly always there. Options: (a) as built: no limit but that of D147, and an interrupt ends it; (b) opening fails, with the first cause, once 16 pages had to be left out, or 1,000 were read, before a tile served; (c) the pages of one depth are read together, as a query reads them: faster, still without a limit, and with requests that the search may not need. Recommendation: (b): a dataset in this state is not one to go on with | Phase 2 (P2a-5, which builds `--allow-missing`) |
 
 ## 15. References
 
@@ -5243,12 +5249,16 @@ P1-8b (2026-12-23) built D147 and D145 for EPT:
 - IO-39 has a maximum for the nodes of all pages together, and IO-17 names 1,000
   missing pages and counts the rest, for COPC too. A local dataset that names
   8,388,591 pages that do not exist took 37 s and 1.1 GB with
-  `--allow-missing`, where 2 million took 2.3 GB before.
+  `--allow-missing`, where 2 million took 2.3 GB before. Whether a hierarchy is
+  too large does not depend on the order in which its pages arrive: one that
+  cannot be read does not count.
 - An error of the run (IO-17, D145) ends a query of an EPT dataset and the
   search for its probe tile. As built before, refused credentials were a reason
   to try the next tile, up to 16, and the refusal of a page or a tile left it
   out. A point outside the cube of its node is an error of the run too
   (`Error::concerns_run`), since answers given before may be short (D132).
+- The search for the probe tile may read pages without a limit but that of
+  D147: OQ-110, new.
 
 The critique of an outside reviewer of draft 5 (2026-12-22) found that a
 merged file could hold GPS times of two encodings under one bit. The changes

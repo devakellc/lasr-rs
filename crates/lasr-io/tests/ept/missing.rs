@@ -44,7 +44,7 @@ pub(super) fn one_unit_missing(
     let strict = EptDataset::open(sources, location, MissingUnits::Fail).unwrap();
     let error = read(&strict, sources, &EptQuery::default()).unwrap_err();
     assert!(error.to_string().contains(name), "{error}");
-    assert!(strict.skipped().count() == 0 && of_skipped(&strict).is_empty());
+    assert!(strict.skipped().is_empty() && of_skipped(&strict).is_empty());
 
     let ept = EptDataset::open(sources, location, MissingUnits::Skip).unwrap();
     for _ in 0..2 {
@@ -108,7 +108,8 @@ fn a_missing_page_fails_or_is_listed_without_count() {
 }
 
 /// More pages that are not there than are named, and than are asked for at
-/// once (4,096, and a local hierarchy is walked twice): each is left out, and the list says how many there are.
+/// once (4,096, and a local hierarchy is walked twice): each is left out, and
+/// the list and the warnings say how many there are.
 #[test]
 fn more_missing_pages_than_are_named_are_counted() {
     let copy = Copy::new("many-pages", SYNTHETIC);
@@ -128,6 +129,14 @@ fn more_missing_pages_than_are_named_are_counted() {
         assert_eq!((skipped.count(), skipped.other_pages), (9000, 8000));
         assert_eq!(skipped.named.len(), 1000);
         assert_eq!(skipped.named[999].key, key("14-999-0-0"));
+        assert_eq!(of_skipped(&ept).len(), 4);
+        assert_eq!(
+            ept.warnings().last().unwrap().kind,
+            WarningKind::OmittedInCatalog {
+                kind: "UnitSkipped",
+                count: 8996
+            }
+        );
     }
 }
 

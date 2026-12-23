@@ -368,5 +368,5 @@ fn a_cancelled_run_leaves_nothing_out() {
     let node = *nodes.iter().find(|n| n.key() == key("2-1-0-0")).unwrap();
     let tile = ept.tiles(&sources, &[node]).unwrap().next().unwrap();
     assert!(matches!(tile, Err(Error::Cancelled { .. })), "{tile:?}");
-    assert!(ept.skipped().count() == 0);
+    assert!(ept.skipped().is_empty());
 }

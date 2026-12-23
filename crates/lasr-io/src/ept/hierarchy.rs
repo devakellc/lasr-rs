@@ -243,15 +243,7 @@ impl Page {
                 .ok_or_else(|| "it is not a JSON object".to_owned())
         };
         // Counted first: a list that grows holds three times its entries.
-        let count = members()?.count();
-        if count > most.saturating_sub(known) {
-            return Err(PageFault::TooLarge(format!(
-                "its hierarchy is too large: the pages read so far list {} nodes, and at most \
-                 {most} are read; the dataset may be sound",
-                known + count
-            )));
-        }
-        let mut entries = Vec::with_capacity(count);
+        let mut entries = Vec::with_capacity(members()?.count());
         for (number, (name, value)) in (1u64..).zip(members()?) {
             let node = name
                 .raw()
@@ -300,6 +292,15 @@ impl Page {
                  leads to it left that to it"
             )));
         }
+        // Asked last, of a page that is one: whether a dataset is too large
+        // then does not depend on the order in which its pages arrive.
+        if entries.len() > most.saturating_sub(known) {
+            return Err(PageFault::TooLarge(format!(
+                "its hierarchy is too large: the pages read so far list {} nodes, and at most \
+                 {most} are read; the dataset may be sound",
+                known + entries.len()
+            )));
+        }
         Ok(Self(entries))
     }
 }
@@ -315,9 +316,10 @@ pub struct EptHierarchy {
     pages: HashMap<EptKey, Page>,
     /// The pages that could not be read and are left out.
     gone: HashSet<EptKey>,
-    /// The nodes that the pages list, and the most that they may.
-    listed: usize,
-    most: usize,
+    /// The nodes that the pages list, and the most that they may, which only
+    /// tests change.
+    pub(super) listed: usize,
+    pub(super) most: usize,
     /// Whether every page listed is known, read or left out.
     whole: bool,
     /// The number of pages known when that was last asked.
@@ -641,6 +643,28 @@ mod tests {
             }
             assert_eq!(found, taken, "{most}");
             assert_eq!(hierarchy.pages(), taken);
+        }
+    }
+
+    /// A page that is none does not count, in whatever order it comes: which
+    /// arrives first from a server does not decide whether a dataset is read.
+    #[test]
+    fn a_page_that_is_none_does_not_make_a_hierarchy_too_large() {
+        let good = ("1-0-0-0", &br#"{"1-0-0-0":4,"2-0-0-0":4}"#[..], true);
+        let bad = ("1-1-0-0", &br#"{"1-1-0-0":4,"2-0-0-0":4}"#[..], false);
+        for order in [[good, bad], [bad, good]] {
+            let mut hierarchy = EptHierarchy::new([0.0, 0.0, 0.0, 8.0, 8.0, 8.0]);
+            hierarchy.most = 4;
+            let mut walk = hierarchy.walk(EptQuery::default());
+            let root = br#"{"1-0-0-0":-1,"1-1-0-0":-1}"#;
+            walk.page(EptKey::ROOT, root).unwrap();
+            for (key, bytes, taken) in order {
+                match walk.page(EptKey::parse(key).unwrap(), bytes) {
+                    Ok(()) => assert!(taken),
+                    Err(PageFault::Invalid(_)) => assert!(!taken),
+                    Err(other) => panic!("{other:?}"),
+                }
+            }
         }
     }
 }

@@ -619,6 +619,8 @@ mod tests {
         let error = policy.skip(EptUnit::Page, key, None, error).unwrap_err();
         assert!(matches!(error, Error::EptTooLarge { .. }), "{error}");
         assert!(error.to_string().contains("d/ept.json"), "{error}");
+        // Nor is it of the run: chunks done before are whole.
+        assert!(!error.concerns_run());
         let error = policy.page_fault(key, PageFault::Invalid("bad".to_owned()));
         assert!(is_lasting(&error));
         policy.skip(EptUnit::Page, key, None, error).unwrap();
@@ -669,6 +671,74 @@ mod tests {
             assert!(!is_lasting(&access));
             assert!(policy.skip(unit, key, None, access).is_err());
             assert_eq!(policy.skip(unit, key, None, refused).unwrap().key, key);
+        }
+    }
+
+    /// The maximum of the hierarchy (D147) over HTTP, with a maximum near what
+    /// the synthetic dataset has: a hierarchy of 8,388,609 nodes is 160 MB of
+    /// text at least. A query that reads the page that passes it fails, whatever
+    /// may be missing, each time and with nothing listed; one that does not
+    /// reach that page is answered. So with the search for the probe tile.
+    #[cfg(feature = "remote")]
+    #[test]
+    fn a_remote_hierarchy_that_is_too_large_is_refused() {
+        use lasr_core::grid::BoundingBox;
+
+        use crate::http::test_server::TestServer;
+        use crate::{Environment, HttpSettings};
+
+        const PAGE: &str = "/ept-hierarchy/1-1-0-0.json";
+        let server = TestServer::start();
+        server.serve_dir(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/data/synthetic/pdrf6/ept"
+        ));
+        let location = Location::parse(&server.url("/ept.json?sig=S3CR3T")).unwrap();
+        let is_too_large = |error: Error, listed: usize, most: usize| {
+            assert!(matches!(error, Error::EptTooLarge { .. }), "{error}");
+            let text = error.to_string();
+            assert!(text.contains("/ept.json: its hierarchy is"), "{text}");
+            assert!(text.contains(&format!(" {listed} nodes")), "{text}");
+            assert!(text.contains(&format!("at most {most} are")), "{text}");
+            assert!(!text.contains("S3CR3T"), "{text}");
+        };
+        let everything = EptQuery::default();
+        for missing in [MissingUnits::Fail, MissingUnits::Skip] {
+            let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+            let open = || EptDataset::open(&sources, &location, missing).unwrap();
+            let ept = open();
+            let root = lock(&ept.hierarchy).listed;
+            let all = root + 4;
+            // Of the west of the dataset, which the other page is not in.
+            let (x, y) = (500_000.0, 4_400_000.0);
+            let west = EptQuery {
+                region: Some(BoundingBox::new(x, y, x + 31.0, y + 64.0).unwrap()),
+                depth: None,
+            };
+            lock(&ept.hierarchy).most = all - 1;
+            for _ in 0..2 {
+                let error = ept.nodes(&sources, &everything).unwrap_err();
+                is_too_large(error, all, all - 1);
+                assert!(ept.skipped().is_empty() && ept.warnings().is_empty());
+                assert!(!ept.nodes(&sources, &west).unwrap().is_empty());
+            }
+            let asked = server.seen().iter().filter(|s| s.path() == PAGE).count();
+            assert_eq!(asked, 1 + usize::from(missing == MissingUnits::Skip));
+            let ept = open();
+            lock(&ept.hierarchy).most = all;
+            assert_eq!(ept.nodes(&sources, &everything).unwrap().len(), 10);
+
+            // The root page itself is too large for the search.
+            let policy = Policy {
+                location: &location,
+                missing,
+            };
+            let mut hierarchy = EptHierarchy::new(ept.info().cube());
+            hierarchy.most = root - 1;
+            let mut ledger = Ledger::default();
+            let error = find_probe(&sources, &policy, &mut hierarchy, &mut ledger).unwrap_err();
+            is_too_large(error, root, root - 1);
+            assert!(ledger.skipped().is_empty());
         }
     }
 }
