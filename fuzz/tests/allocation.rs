@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lasr_fuzz::budget::{Budget, Meter};
-use lasr_fuzz::{copc, crs, las, lax, laz, meter, s3, vpc};
+use lasr_fuzz::{copc, crs, filter, las, lax, laz, meter, s3, vpc};
 
 /// The meter counts what every thread allocates: one test at a time.
 fn alone() -> MutexGuard<'static, ()> {
@@ -44,7 +44,8 @@ fn the_seeds_stay_within_the_budgets() {
     let made = files("fuzz/seeds");
     assert!(made.len() >= 54, "{made:?}");
     let (mut points, mut indexes) = (0, 0);
-    let (mut seen, mut seen_copc, mut seen_s3, mut seen_crs) = (0, 0, 0, 0);
+    let (mut seen, mut seen_copc, mut seen_s3) = (0, 0, 0);
+    let (mut seen_crs, mut seen_text) = (0, 0);
     for path in made
         .into_iter()
         .chain(files("tests/data"))
@@ -91,6 +92,18 @@ fn the_seeds_stay_within_the_budgets() {
             crs::read(&data, meter::peak);
             seen_crs += usize::from(of_crs);
         }
+        // The other text files are golden files.
+        let of_text = has(&["txt"]) && path.iter().any(|p| p == "seeds");
+        if any || of_text {
+            let filters = filter::filter(&data, meter::peak);
+            let metrics = filter::metrics(&data, meter::peak);
+            if of_text {
+                let is_metric = name.contains("metric");
+                let read = if is_metric { metrics } else { filters };
+                assert_eq!(read, !name.contains("refused"), "{name}");
+                seen_text += 1;
+            }
+        }
         if any || has(&["las", "laz"]) {
             las::open(&data, meter::peak);
             las::read(&data, meter::peak);
@@ -132,6 +145,7 @@ fn the_seeds_stay_within_the_budgets() {
     assert!(seen_copc >= 18, "{seen_copc} COPC files");
     assert_eq!(seen_s3, 15, "seeds of S3 access");
     assert!(seen_crs >= 47, "{seen_crs} seeds of the CRS");
+    assert_eq!(seen_text, 78, "seeds of filters and metrics");
 }
 
 /// The most bytes held at once while `work` runs.

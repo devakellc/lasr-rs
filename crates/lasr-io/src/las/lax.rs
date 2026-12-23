@@ -558,7 +558,7 @@ impl LasFile {
                 "it holds {length} bytes, and an index of {} points holds at most {most}",
                 self.point_count()
             )),
-            _ => source.read_all().map_err(|e| e.to_string()),
+            _ => source.read_all(most).map_err(|e| e.to_string()),
         }
     }
 
@@ -750,5 +750,43 @@ impl LasFile {
              offset, and points that rounding carries into the region may not be among them"
                 .into(),
         ))
+    }
+}
+
+#[cfg(all(test, not(miri)))]
+mod tests {
+    use std::io::Write;
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use super::*;
+
+    /// A `.lax` file that grows between the look at its length and the read
+    /// of its bytes, past what an index can be: the bytes it had when it was
+    /// opened are read, never more than the maximum, and none is an error of
+    /// the run.
+    #[test]
+    fn an_index_that_grows_while_it_is_read() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/lasr");
+        let file = LocalFile::open(data.join("Example.las")).unwrap();
+        let file = LasFile::open(Arc::new(file)).unwrap();
+        let most = file.point_count() as usize * 32 + 64;
+        let path = std::env::temp_dir().join(format!("lasr-grows-{}.lax", std::process::id()));
+        for length in [100, most, most + 1] {
+            std::fs::write(&path, vec![7; length]).unwrap();
+            let source = LocalFile::open(&path).unwrap();
+            let mut end = std::fs::File::options().append(true).open(&path).unwrap();
+            end.write_all(&vec![8; 2 * most]).unwrap();
+            let read = file.index_bytes(&source);
+            if length <= most {
+                assert_eq!(read, Ok(vec![7; length]));
+                // No index, which is a warning.
+                assert!(file.fitting_index(&vec![7; length]).is_err());
+            } else {
+                let reason = read.unwrap_err();
+                assert!(reason.starts_with("it holds 1025 bytes, and"), "{reason}");
+            }
+        }
+        std::fs::remove_file(&path).unwrap();
     }
 }

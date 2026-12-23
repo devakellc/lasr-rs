@@ -308,13 +308,12 @@ impl ByteSource for Watched {
     fn read(&self, range: Range<u64>) -> Result<Vec<u8>, Error> {
         self.memory.read(range)
     }
-    fn read_all(&self) -> Result<Vec<u8>, Error> {
-        self.memory.read_all()
+    fn read_all(&self, most: u64) -> Result<Vec<u8>, Error> {
+        self.memory.read_all(most)
     }
-    fn read_metadata(&self, range: Option<Range<u64>>) -> Result<Vec<u8>, Error> {
+    fn read_metadata(&self, range: Range<u64>) -> Result<Vec<u8>, Error> {
         self.reads.fetch_add(1, Ordering::SeqCst);
         std::thread::sleep(std::time::Duration::from_millis(20));
-        let range = range.unwrap();
         if self.fails_at == Some(range.start) && self.cancelled {
             return Err(Error::Cancelled {
                 url: Box::new(Url::parse("https://h.example/made.copc.laz").unwrap()),

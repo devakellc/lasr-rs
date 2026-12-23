@@ -33,8 +33,8 @@ impl ByteSource for Counting {
         self.reads.lock().unwrap().push(range.clone());
         self.inner.read(range)
     }
-    fn read_all(&self) -> Result<Vec<u8>, Error> {
-        self.inner.read_all()
+    fn read_all(&self, most: u64) -> Result<Vec<u8>, Error> {
+        self.inner.read_all(most)
     }
 }
 

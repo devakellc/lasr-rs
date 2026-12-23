@@ -118,7 +118,10 @@ pub(super) fn reopen(data: Vec<u8>) -> LasFile {
     let copied = |k: &WarningKind| {
         matches!(
             k,
-            WarningKind::GeoKeysTruncated { .. } | WarningKind::WktNotParsed { .. }
+            WarningKind::GeoKeysTruncated { .. }
+                | WarningKind::WktNotParsed { .. }
+                // An attribute written under its own name (D120).
+                | WarningKind::ExtraBytesAliases { .. }
         )
     };
     assert!(kinds.iter().all(copied), "{kinds:?}");

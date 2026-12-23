@@ -40,6 +40,11 @@ use lasr_io::s3::{
     Files, Method, Outside,
 };
 
+/// The most bytes that these tests read of a whole object.
+const MOST: u64 = 64 << 20;
+/// A whole object, as these tests ask for one.
+const WHOLE: lasr_io::Asked = lasr_io::Asked::Whole { most: MOST };
+
 /// A request that a fake endpoint received.
 #[derive(Clone, Debug)]
 struct Asked {

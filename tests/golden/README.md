@@ -8,7 +8,7 @@ run of the corpus in the reference image; see
 They are a faithful record of lasR, never adjusted to the specification. Do
 not edit them by hand.
 
-They take about 4.3 MB: 197 cases, of which 1.8 MB of raster cells, most of
+They take about 4.7 MB: 204 cases, of which 1.8 MB of raster cells, most of
 it the 1 m raster of the `bcts` tiles; `inputs/` takes 0.3 MB more and
 `written/` 1.5 MB.
 
@@ -74,6 +74,8 @@ holds `laszip` (header, records and points, as in a summary), `lasinfo` (its
 warnings), `pdal` (as in `inputs/`, with the codes of the CRS and
 `extra_dimensions`, the extra bytes PDAL shows by itself) and `lasr` (the
 points of a file lasR wrote from it, and the `epsg` of `summarise`).
+`alias.las` has an extra-bytes attribute named `z`, which PDAL takes for its
+dimension Z: its `pdal` holds the values of that attribute there.
 
 In every file the output directory of the run is written `@OUT@`, the
 placeholder of the corpus.

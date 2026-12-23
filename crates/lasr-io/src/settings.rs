@@ -51,6 +51,15 @@ pub struct HttpSettings {
     /// fewer than about 24 bytes and TLS records of fewer than about 88
     /// bytes cost more and are refused, which a larger value allows.
     pub answer_overhead: u64,
+    /// The longest remote `.vpc` file that is read, in bytes (IO-15, D109).
+    /// Default 512 MiB, some 190,000 files. Parsing one can take 4.7 times
+    /// its length in memory. A longer catalog is read with a larger value, or
+    /// downloaded: a local file may have 2 GiB.
+    pub max_vpc_bytes: u64,
+    /// The longest tile of an EPT dataset that is read, local or remote, in
+    /// bytes (IO-15, D109). Default 64 MiB. As many tiles can arrive at once
+    /// as requests may be in flight, each held whole.
+    pub max_tile_bytes: u64,
     /// The I/O scheduler: the limit of requests in flight, retries and
     /// merged ranges (IO-6, IO-9, IO-10). Its ceiling also sizes the pool of
     /// idle connections (IO-7).
@@ -67,6 +76,8 @@ impl Default for HttpSettings {
             min_body_rate: 1024,
             body_rate_window: Duration::from_secs(60),
             answer_overhead: 1 << 20,
+            max_vpc_bytes: 512 << 20,
+            max_tile_bytes: 64 << 20,
             scheduler: SchedulerSettings::default(),
         }
     }
@@ -153,11 +164,11 @@ pub struct SchedulerSettings {
     /// The bytes of point data received that the scheduler holds for
     /// readers that have not taken them from their batch, past which no
     /// request of point data starts (IO-14): requests in flight are not
-    /// stopped, and their known sizes count, those of ranges, and of whole
-    /// objects whose length an earlier answer gave. The first read of a
-    /// whole object, an EPT tile, counts only once it is received: such
-    /// reads can pass this by the bytes of the requests in flight. Default 512 MiB, the limit of
-    /// IO-14. A batch that holds nothing and has nothing in flight may
+    /// stopped, and what they reserve counts, the length of a range or of a
+    /// whole object where it is known, else what the objects received from
+    /// the host suggest, and what they receive beyond it as it arrives. Those
+    /// that started before anything arrived can pass this, by the most bytes
+    /// of an object each. Default 512 MiB. A batch that holds nothing and has nothing in flight may
     /// still start one request, so that no reader waits for ever; metadata
     /// is never held back. The cache of read units of P2a-4 counts bytes
     /// until they are decoded.
