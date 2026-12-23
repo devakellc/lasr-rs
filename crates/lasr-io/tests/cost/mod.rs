@@ -8,21 +8,36 @@ use std::time::{Duration, Instant};
 const TIMES: usize = 16;
 
 /// Above this, reading was not linear: a linear pass gives about 1, and a
-/// quadratic one [`TIMES`].
+/// quadratic one [`TIMES`]. Of a text that takes both, a quadratic part shows
+/// when it takes more than 4 times as long as the linear part of the long text.
 const MOST: f64 = 4.0;
 
-/// How often a pair is timed at least, and for how long, before it counts as
-/// read in linear time, and before it counts as too slow: what else the machine
-/// does may stop one side of a measurement, the more easily the shorter it is,
-/// but not every time.
-const ENOUGH: (usize, Duration) = (1, Duration::from_millis(100));
-const PATIENCE: (usize, Duration) = (10, Duration::from_secs(2));
+/// Below this, one pair is enough to call it linear: a pass above [`MOST`]
+/// would need its short side held up for longer than it takes.
+const SURELY: f64 = 2.0;
+
+/// How often a pair is timed before a measurement between the two counts: what
+/// else the machine does may stop one side, but not every time.
+const FEW: usize = 3;
+
+/// For how long the shortest texts are timed: the shorter one is, the more
+/// easily the whole of it falls in or out of a stop.
+const SETTLED: Duration = Duration::from_millis(100);
+
+/// How often a pair is timed, and for how long, before it counts as too slow.
+/// When pairs take long, [`FEW`] of them are enough after [`LONG`].
+const ATTEMPTS: usize = 10;
+const PATIENCE: Duration = Duration::from_secs(2);
+const LONG: Duration = Duration::from_secs(20);
 
 /// Reads `long` once and `short`, a text of the same form and about
 /// 1/[`TIMES`] of its length, as often as makes the same number of bytes.
 /// Returns by how much the first takes longer for each byte, when that is
 /// more than reading in linear time explains. Both sides take about as long,
-/// so that a machine that is slow, or shared, slows them alike.
+/// so that a machine that is slow, or shared, slows them alike. Every other
+/// pair starts with the long text: a busy machine stops a program every few
+/// milliseconds, and in step with the pairs it would stop the same side each
+/// time.
 fn beyond_linear(short: &str, long: &str, read: impl Fn(&str)) -> Option<f64> {
     let repeats = long.len().div_ceil(short.len());
     assert!((TIMES / 2..=2 * TIMES).contains(&repeats), "{repeats}");
@@ -36,14 +51,22 @@ fn beyond_linear(short: &str, long: &str, read: impl Fn(&str)) -> Option<f64> {
     // busier during all of the other, the pair in the middle tells.
     let (mut of_short, mut of_long) = (f64::INFINITY, f64::INFINITY);
     let mut pairs = Vec::new();
-    let timed =
-        |count: usize, least: (usize, Duration)| count >= least.0 && started.elapsed() >= least.1;
-    while !timed(pairs.len(), PATIENCE) {
-        let pair = (time(short, repeats), time(long, 1));
+    loop {
+        let pair = if pairs.len().is_multiple_of(2) {
+            (time(short, repeats), time(long, 1))
+        } else {
+            let of_long = time(long, 1);
+            (time(short, repeats), of_long)
+        };
         (of_short, of_long) = (of_short.min(pair.0), of_long.min(pair.1));
         pairs.push(pair.1 / pair.0);
-        if of_long / of_short < MOST && timed(pairs.len(), ENOUGH) {
+        let (count, passed) = (pairs.len(), started.elapsed());
+        let most = if count < FEW { SURELY } else { MOST };
+        if of_long / of_short < most && passed >= SETTLED {
             return None;
+        }
+        if count >= ATTEMPTS && passed >= PATIENCE || count >= FEW && passed >= LONG {
+            break;
         }
     }
     pairs.sort_by(f64::total_cmp);
@@ -73,14 +96,32 @@ pub fn assert_linear<const N: usize>(
     }
 }
 
-/// The measurement tells a quadratic pass from a linear one.
+/// The measurement tells a quadratic pass from a linear one. The texts are
+/// short, so that many pairs are timed.
 #[test]
 fn a_quadratic_pass_is_told() {
-    let [short, long] = [1 << 8, TIMES << 8].map(|n| "a".repeat(n));
+    let [short, long] = [1 << 5, TIMES << 5].map(|n| "a".repeat(n));
     // Byte by byte, so that the length tells and not the number of calls.
     let scan = |text: &str| assert!(text.bytes().all(|b| std::hint::black_box(b) == b'a'));
     assert_eq!(beyond_linear(&short, &long, scan), None);
     let quadratic = |text: &str| (0..text.len()).for_each(|end| scan(&text[..end]));
     let beyond = beyond_linear(&short, &long, quadratic);
     assert!(beyond.is_some_and(|times| times > 8.0), "{beyond:?}");
+}
+
+/// A machine that stops the program in step with the pairs, here once for
+/// every two times the bytes of the long text, makes no pass quadratic.
+#[test]
+fn stops_in_step_with_the_pairs_are_no_cost() {
+    let [short, long] = [1 << 5, TIMES << 5].map(|n| "a".repeat(n));
+    let passed = std::cell::Cell::new(long.len() / 2);
+    let read = |text: &str| {
+        assert!(text.bytes().all(|b| std::hint::black_box(b) == b'a'));
+        let (before, period) = (passed.get(), 2 * long.len());
+        passed.set(before + text.len());
+        if before / period < passed.get() / period {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    assert_eq!(beyond_linear(&short, &long, read), None);
 }
