@@ -17,6 +17,7 @@ bin = [
     { name = "lax", path = "fuzz_targets/lax.rs", test = false, doc = false, bench = false },
     { name = "laz_read", path = "fuzz_targets/laz_read.rs", test = false, doc = false, bench = false },
     { name = "metric_parse", path = "fuzz_targets/metric_parse.rs", test = false, doc = false, bench = false },
+    { name = "pipeline_read", path = "fuzz_targets/pipeline_read.rs", test = false, doc = false, bench = false },
     { name = "s3_credentials", path = "fuzz_targets/s3_credentials.rs", test = false, doc = false, bench = false },
     { name = "s3_refusal", path = "fuzz_targets/s3_refusal.rs", test = false, doc = false, bench = false },
     { name = "s3_shared_file", path = "fuzz_targets/s3_shared_file.rs", test = false, doc = false, bench = false },
@@ -46,8 +47,10 @@ lasr-algo = { path = "../crates/lasr-algo" }
 # Without `remote`: the targets read bytes in memory, and the native code of
 # the TLS stack would only slow the instrumented build.
 lasr-io = { path = "../crates/lasr-io", default-features = false }
-# What the VPC parser reads is compared with a tree of the same JSON, which
-# the parser does not make (src/vpc.rs); lasr-io has the same crate.
+lasr-engine = { path = "../crates/lasr-engine", default-features = false }
+# What the parsers of VPC files and of pipelines read is compared with a tree
+# of the same JSON, which they do not make (src/vpc.rs, src/pipeline.rs);
+# lasr-io and lasr-engine have the same crate.
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 
 [lints.rust]

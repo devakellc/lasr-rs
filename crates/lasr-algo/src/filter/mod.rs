@@ -49,6 +49,14 @@ fn kind(text: &str) -> Kind<'_> {
     }
 }
 
+/// Room for the conditions of these texts, each at most one: a list that
+/// grows holds three times its size.
+fn room<S: AsRef<str>>(texts: &[S]) -> Vec<Condition> {
+    let conditions = texts.iter().map(|text| kind(text.as_ref()));
+    let count = conditions.filter(|kind| matches!(kind, Kind::Condition(_)));
+    Vec::with_capacity(count.count())
+}
+
 /// `head n`, n above 0.
 fn head(text: &str) -> Result<NonZeroU64, Error> {
     let mut words = text.split_ascii_whitespace().skip(1);
@@ -76,7 +84,7 @@ impl StageFilter {
     /// Those of [`Condition::parse`]; flags and `head n`, which only the
     /// reader takes and which lasR ignores elsewhere (FX-5, FX-16; V9, V61).
     pub fn parse<S: AsRef<str>>(texts: &[S]) -> Result<Self, Error> {
-        let mut conditions = Vec::new();
+        let mut conditions = room(texts);
         for text in texts {
             match kind(text.as_ref()) {
                 Kind::Empty => {}
@@ -153,7 +161,10 @@ impl ReaderFilter {
     /// whole number above 0 (FX-16); `head n` or `-depth` given twice, of
     /// which lasR takes the last (V151, D124).
     pub fn parse<S: AsRef<str>>(texts: &[S]) -> Result<Self, Error> {
-        let mut filter = Self::default();
+        let mut filter = Self {
+            conditions: room(texts),
+            ..Self::default()
+        };
         for text in texts {
             match kind(text.as_ref()) {
                 Kind::Empty => {}
