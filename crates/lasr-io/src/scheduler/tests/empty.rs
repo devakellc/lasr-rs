@@ -275,3 +275,232 @@ fn only_units_are_never_empty() {
     assert_eq!(served.rig.scheduler.counts().total.points.retries, 0);
     assert_eq!(served.rig.scheduler.limit(), 8);
 }
+
+/// The root page of this dataset names `count` pages below it, asked for
+/// together, at these paths.
+fn pages(served: &Served, count: usize) -> Vec<String> {
+    let keys: Vec<_> = (0..count).map(|x| format!("3-{x}-0-0")).collect();
+    let listed: String = keys.iter().map(|key| format!(r#","{key}":-1"#)).collect();
+    let root = format!(r#"{{"0-0-0-0":31{listed}}}"#);
+    served.rig.server.put("/ept-hierarchy/0-0-0-0.json", root);
+    let path = |key| format!("/ept-hierarchy/{key}.json");
+    keys.into_iter().map(path).collect()
+}
+
+/// A page of [`pages`] that holds its own node.
+fn page(x: usize) -> String {
+    format!(r#"{{"3-{x}-0-0":7}}"#)
+}
+
+fn nodes(served: &Served, ept: &Arc<EptDataset>) -> mpsc::Receiver<Result<usize, Error>> {
+    let (sources, ept) = (Arc::clone(&served.sources), Arc::clone(ept));
+    background(move || {
+        let nodes = ept.nodes(&sources, &EptQuery::default())?;
+        Ok(nodes.len())
+    })
+}
+
+/// Lets the answers held for `count` requests go, one of which waits.
+fn let_go(served: &Served, count: usize) {
+    let others: Vec<_> = (1..count).map(|i| format!("/go/{count}/{i}")).collect();
+    for path in &others {
+        served.rig.server.put(path, "x");
+        served.rig.server.faults(path, [Fault::Hold(count)]);
+    }
+    let read = within(&served.rig.read_all(&others));
+    assert!(read.iter().all(Result::is_ok));
+}
+
+/// Pages of one depth are asked for together. When something else comes for
+/// all of them, the query ends with the error of one, and none of the others is
+/// kept: once the server is well and nothing is in flight, the next query reads
+/// them all.
+#[test]
+fn nothing_is_kept_of_pages_asked_for_together() {
+    let http = HttpSettings {
+        scheduler: SchedulerSettings {
+            backoff: Duration::ZERO,
+            ..SchedulerSettings::default()
+        },
+        ..HttpSettings::default()
+    };
+    for (sent, words) in [
+        ("<html>S3CR3T</html>", "HTML or XML"),
+        ("", "stayed empty, 0 bytes"),
+        (r#"{"error":"S3CR3T"}"#, "names none"),
+    ] {
+        let served = Served::new(&http);
+        let paths = pages(&served, 8);
+        let ept = Arc::new(within(&served.open()).unwrap());
+        paths
+            .iter()
+            .for_each(|path| served.rig.server.put(path, sent));
+        for _ in 0..2 {
+            let error = within(&nodes(&served, &ept)).unwrap_err();
+            assert!(error.concerns_run(), "{error:?}");
+            assert!(error.to_string().contains(words), "{error}");
+            assert!(!error.to_string().contains("S3CR3T"), "{error}");
+        }
+        // A query would join what is in flight, and have the old answer.
+        wait_for("nothing in flight", || {
+            served.rig.scheduler.in_flight() == 0
+        });
+        assert_eq!(served.rig.scheduler.metadata_waiting(), 0);
+        for (x, path) in paths.iter().enumerate() {
+            served.rig.server.put(path, page(x));
+        }
+        assert_eq!(within(&nodes(&served, &ept)).unwrap(), 9);
+        assert!(ept.skipped().is_empty());
+    }
+}
+
+/// The query ends at the first answer that is no page, while the answer for
+/// another page is still held: that one is not kept when it comes.
+#[test]
+fn a_query_ends_at_the_first_answer_that_is_no_page() {
+    let served = Served::new(&HttpSettings::default());
+    let paths = pages(&served, 2);
+    let ept = Arc::new(within(&served.open()).unwrap());
+    let server = &served.rig.server;
+    paths.iter().for_each(|path| server.put(path, "<html/>"));
+    server.faults(&paths[0], [Fault::Hold(3)]);
+    server.faults(&paths[1], [Fault::Hold(2)]);
+    let query = nodes(&served, &ept);
+    wait_for("both pages at the server", || {
+        served.requests(&paths[0]) == 1 && served.requests(&paths[1]) == 1
+    });
+    let_go(&served, 3);
+    let error = within(&query).unwrap_err();
+    assert!(matches!(error, Error::NotTheFile { .. }), "{error:?}");
+    assert!(error.to_string().contains(&paths[0]), "{error}");
+    assert_eq!(served.rig.scheduler.in_flight(), 1);
+    let_go(&served, 2);
+    wait_for("nothing in flight", || {
+        served.rig.scheduler.in_flight() == 0
+    });
+    (0..2).for_each(|x| server.put(&paths[x], page(x)));
+    assert_eq!(within(&nodes(&served, &ept)).unwrap(), 3);
+    assert_eq!(served.requests(&paths[1]), 2);
+}
+
+/// An empty page whose reader is gone is not asked for again (IO-11): neither
+/// when the reader goes while the retry waits, nor when it goes before the
+/// answer comes. The next reader has a request of its own.
+#[test]
+fn an_empty_page_that_nobody_waits_for_is_not_retried() {
+    for in_flight in [false, true] {
+        let served = Served::new(&HttpSettings::default());
+        let rig = &served.rig;
+        let empty = Fault::ContentLength(0);
+        let fault = if in_flight {
+            Fault::HoldThen(2, Box::new(empty))
+        } else {
+            empty
+        };
+        rig.server.faults(PAGE, [fault]);
+        let batch = Batch::new([page_read(&served)]);
+        if in_flight {
+            wait_for("the request at the server", || served.requests(PAGE) == 1);
+            drop(batch);
+            let_go(&served, 2);
+        } else {
+            wait_for("the retry waiting", || rig.scheduler.deadlines().len() == 1);
+            drop(batch);
+        }
+        wait_for("nothing in flight", || rig.scheduler.in_flight() == 0);
+        assert_eq!(rig.scheduler.waiting(), 0);
+        assert_eq!(rig.scheduler.metadata_waiting(), 0);
+        rig.clock.advance(SECOND);
+        assert_eq!(rig.scheduler.in_flight(), 0);
+        assert_eq!(served.requests(PAGE), 1);
+        assert_eq!(rig.scheduler.counts().total.metadata.retries, 0);
+        let mut batch = Batch::new([page_read(&served)]);
+        let read = background(move || batch.next());
+        assert!(!within(&read).unwrap().1.unwrap().is_empty());
+        assert_eq!(served.requests(PAGE), 2);
+    }
+}
+
+/// A read of [`PAGE`] as a query reads it, from a source of its own.
+fn page_read(served: &Served) -> BatchRead {
+    let location = Location::parse(&served.rig.server.url(PAGE)).unwrap();
+    let source = served.sources.open_unit(&location).unwrap();
+    BatchRead::whole(source, ReadKind::Metadata, MOST)
+}
+
+/// A source that joins the request of another learns from its answer (IO-1),
+/// and from an empty one nothing: no length after it, and that of the page
+/// after the retry.
+#[test]
+fn an_empty_answer_teaches_nobody_a_length() {
+    let served = Served::new(&HttpSettings::default());
+    let rig = &served.rig;
+    rig.server.faults(PAGE, [Fault::ContentLength(0)]);
+    let reads = [page_read(&served), page_read(&served)];
+    let sources = reads.each_ref().map(|read| Arc::clone(&read.source));
+    let batches = reads.map(|read| Batch::new([read]));
+    wait_for("the retry waiting", || rig.scheduler.deadlines().len() == 1);
+    assert_eq!(rig.scheduler.metadata_waiting(), 2);
+    assert_eq!(sources.each_ref().map(|s| s.length()), [None, None]);
+    rig.clock.advance(Duration::from_millis(200));
+    for (mut batch, source) in batches.into_iter().zip(&sources) {
+        let read = background(move || batch.next());
+        let bytes = within(&read).unwrap().1.unwrap();
+        assert_eq!(source.length(), Some(bytes.len() as u64));
+    }
+    assert_eq!(served.requests(PAGE), 2);
+}
+
+/// A query that ends at one page leaves the request of another in flight. The
+/// next query joins that request, as any read does (IO-11), and has its
+/// failure, though the server is well by then; once nothing is in flight, a
+/// query asks for every page itself.
+#[test]
+fn a_query_that_joins_a_request_has_its_failure() {
+    let http = HttpSettings {
+        scheduler: SchedulerSettings {
+            retries: 0,
+            ..SchedulerSettings::default()
+        },
+        ..HttpSettings::default()
+    };
+    let served = Served::new(&http);
+    let paths = pages(&served, 2);
+    let ept = Arc::new(within(&served.open()).unwrap());
+    let server = &served.rig.server;
+    let held = Fault::HoldThen(2, Box::new(Fault::ContentLength(0)));
+    server.faults(&paths[1], [held]);
+    server.faults(
+        &paths[0],
+        [Fault::HoldThen(3, Box::new(Fault::ContentLength(0)))],
+    );
+    // The first page is answered once the second is at the server.
+    let first = nodes(&served, &ept);
+    wait_for("both pages at the server", || {
+        served.requests(&paths[0]) == 1 && served.requests(&paths[1]) == 1
+    });
+    (0..2).for_each(|x| server.put(&paths[x], page(x)));
+    let_go(&served, 3);
+    let error = within(&first).unwrap_err();
+    assert!(error.to_string().contains(&paths[0]), "{error}");
+
+    let second = nodes(&served, &ept);
+    wait_for(
+        "the second query to ask for the first page and join",
+        || {
+            served.requests(&paths[0]) == 2
+                && served.rig.scheduler.metadata_waiting() >= 1
+                && served.rig.scheduler.in_flight() == 1
+        },
+    );
+    let_go(&served, 2);
+    let error = within(&second).unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::Empty), "{error}");
+    assert!(error.to_string().contains(&paths[1]), "{error}");
+    assert_eq!(served.requests(&paths[1]), 1);
+
+    wait_for("nothing in flight", || {
+        served.rig.scheduler.in_flight() == 0
+    });
+    assert_eq!(within(&nodes(&served, &ept)).unwrap(), 3);
+}

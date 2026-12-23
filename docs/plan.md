@@ -796,15 +796,13 @@ What P1-5 part 2 leaves to the packages that build on it:
     - D176: an empty answer for a page, a tile and the probe tile is retried
       after the waits of IO-9, on the test clock: once empty, the read goes on;
       empty to the end, it ends the run. So for two readers at once, and a cancel
-      ends the wait. When this and P1-5g are both merged, test there that the
-      retry of an empty page that nobody waits for any more is not made: it takes
-      the same way through `Core::finished` as that of a 503.
+      ends the wait. An empty page that nobody waits for any more is not retried
+      (IO-11).
     - Pages of one depth for which something else came leave nothing in the
-      cache: `forget_pages` in `crates/lasr-io/src/ept/mod.rs` waits for the rest
-      of the batch. Once P1-5g is merged, by which a request that nobody waits
-      for keeps nothing (IO-11), it need not wait: to drop the batch and forget
-      the pages is enough, and holds after every other error too, after which
-      a page that arrives later is still kept until then.
+      cache: `forget_pages` in `crates/lasr-io/src/ept/mod.rs` drops the batch
+      and forgets the pages, and waits for none (IO-11). A test that makes a
+      server well after such an error first waits until nothing is in flight:
+      the next query would join what is, and have its failure.
 - When the system refuses a new thread while every worker is busy, nobody
   watches the clock until one of them ends its attempt: a retry or the end of
   an interval waits until then, as long as the shortest attempt lasts (from

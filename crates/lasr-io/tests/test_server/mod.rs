@@ -238,10 +238,10 @@ struct State {
     sockets: HashMap<usize, Vec<TcpStream>>,
     /// The thread of each connection, by its index.
     handlers: Vec<(usize, JoinHandle<()>)>,
-    /// Requests held by [`Fault::Hold`], per count, and the number of
-    /// releases so far.
+    /// Requests held by [`Fault::Hold`], and the number of releases so far,
+    /// both per count.
     holding: HashMap<usize, usize>,
-    releases: u64,
+    releases: HashMap<usize, u64>,
     /// Whether bodies wait for grants ([`TestServer::limit_rate`]).
     rate_limited: bool,
     /// The connections whose body waits for a grant, in the order accepted,
@@ -731,12 +731,12 @@ impl Shared {
         *held += 1;
         if *held >= count {
             *held = 0;
-            state.releases += 1;
+            *state.releases.entry(count).or_default() += 1;
             self.held.notify_all();
             return true;
         }
-        let release = state.releases;
-        while state.releases == release && !self.stopping() {
+        let release = state.releases.get(&count).copied();
+        while state.releases.get(&count).copied() == release && !self.stopping() {
             state = self
                 .held
                 .wait(state)

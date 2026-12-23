@@ -557,10 +557,17 @@ fn a_reader_of_headers_that_panics_beside_reads_given_up() {
 }
 
 /// The pages of an EPT dataset that a query asks for together (IO-37): once
-/// one of them is found damaged, those that are queued are not fetched. The
-/// dataset stays open, and the next query reads what the first did not.
+/// one of them is found damaged, or is no page at all (D165), those that are
+/// queued are not fetched. The dataset stays open, and the next query reads what
+/// the first did not.
 #[test]
 fn pages_after_a_damaged_one_are_withdrawn() {
+    for sent in ["{", "no page"] {
+        pages_after_one_at_fault_are_withdrawn(sent);
+    }
+}
+
+fn pages_after_one_at_fault_are_withdrawn(sent: &str) {
     let settings = SchedulerSettings {
         initial_limit: 1,
         ceiling: 1,
@@ -580,7 +587,7 @@ fn pages_after_a_damaged_one_are_withdrawn() {
     let root = format!("{{\"0-0-0-0\": 31{}}}", listed.collect::<String>());
     rig.server.put(&page("0-0-0-0"), root);
     for key in &children {
-        rig.server.put(&page(key), "no page");
+        rig.server.put(&page(key), sent);
     }
     let sources = ByteSources::with_scheduler(Arc::clone(&rig.scheduler));
     let input = Location::parse(&rig.server.url("/ept.json")).unwrap();
@@ -597,7 +604,11 @@ fn pages_after_a_damaged_one_are_withdrawn() {
     send(&rig);
     let (nodes, dataset, sources) = within(&query);
     let error = nodes.unwrap_err();
-    assert!(matches!(error, Error::InvalidEpt { .. }), "{error}");
+    if sent == "{" {
+        assert!(matches!(error, Error::InvalidEpt { .. }), "{error}");
+    } else {
+        assert!(matches!(error, Error::NotTheFile { .. }), "{error}");
+    }
     assert_eq!(rig.scheduler.waiting(), 0);
     end(&rig);
     // The one that took the place of the first at most.

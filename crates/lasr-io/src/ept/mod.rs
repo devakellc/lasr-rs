@@ -690,10 +690,9 @@ impl Policy<'_> {
 /// Lets go of the pages `wanted` that were asked for together, when `error` of
 /// one ends the query: a server that sent something else for one may have sent
 /// it for the others, and what the I/O scheduler keeps would be given to a
-/// later query as if it came then. Those still on their way are waited for
-/// when `error` is such an answer, or they would be kept once they arrive. After
-/// any other error, such as that of a server that does not answer, they are
-/// not: they could take as long as all their retries.
+/// later query as if it came then. Nothing is waited for: once `reads` is
+/// dropped, those not yet sent are withdrawn, and what those in flight bring is
+/// not kept (IO-11).
 fn forget_pages(
     sources: &ByteSources,
     policy: &Policy<'_>,
@@ -705,11 +704,7 @@ fn forget_pages(
     if !policy.location.is_remote() || matches!(error, Error::EptTooLarge { .. }) {
         return Ok(());
     }
-    if matches!(error, Error::NotTheFile { .. }) {
-        reads.for_each(drop);
-    } else {
-        drop(reads);
-    }
+    drop(reads);
     for &key in wanted {
         let page = policy.locate(EptUnit::Page, key)?;
         sources.forget_metadata(&sources.open(&page)?);

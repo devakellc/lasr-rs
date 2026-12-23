@@ -1435,11 +1435,13 @@ of tiles, 487 of the 1,592 tiles having more than one request
   neither names nor values: so for an error of S3 in XML sent with 200, whose
   code is not read. The answer is not kept, so that a page is asked for again
   when it is read again, and nor are the other pages of its depth that were
-  asked for with it: the query waits for those on their way before it ends,
-  since the same may come for them. After any other error, of a server that
-  does not answer, say, it does not wait, and lets go of those that arrived by
-  then; one that arrives later is kept until P1-5g is merged, which keeps
-  nothing that nobody waits for. Such an answer ends the search for the probe
+  asked for with it, since the same may come for them. So it is after any error
+  of a page that ends the query, but for that of a hierarchy that is too large,
+  of which no page is read again (D159). The query waits for none of them: those
+  that arrived are forgotten, those not yet sent are withdrawn, and what those
+  in flight bring is not kept (IO-11). A read that comes while one of these is
+  in flight joins it, as any read does, and has what it ends with, also a
+  failure after the retries that were made for others. Such an answer ends the search for the probe
   tile too, and the read of a tile that was read well before, or that was asked
   for before another reader left it out. The root page is never left out, so
   that there only the kind of the error changes. What stands in place of an
