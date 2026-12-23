@@ -170,7 +170,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D139 | Sources whose GPS times are all 0 | They count as their header says, so that such a file beside sources of the other encoding is refused as any other is (D137, IO-27). The owner was told that many files have a field for the time that holds only zeros, that such a file is refused beside tiles of the other kind because only reading all its points would show it, and that the user removes the attribute or writes one file per source. The other options were to refuse only when a real time turns up, possibly after hours, and to read those files once in advance. Answers OQ-96 with option (a) | User, 2026-12-23 |
 | D140 | Sources whose header gives the wrong GPS time encoding | The header decides, and `write_las` gets an option, built in P2a-7, that states which encoding the times are of, for users who know that their headers are wrong (IO-27). The owner was told that `pdal translate` marks files as week time by default although the times are the other kind, that the error says how many files are of each kind, and that LAStools can correct a header. The other options were no option, and a warning in place of the refusal. Answers OQ-97 with options (a) and (b) | User, 2026-12-23 |
 | D141 | Written attributes that PDAL takes for its own | When a file is written with an extra-bytes attribute that PDAL takes for one of its own dimensions, such as `z` or `class`, one warning per run names the attribute and says that PDAL will show its values as heights or classes (IO-23). The attribute keeps its name (D120, D127). The owner was told that lasR and lasr-rs read such files rightly, that the source has the same problem, and that the summary of `pdal info` still shows the right range. The other options were to say nothing, and to write the attribute under another name. Built with the stage `write_las` in P2a-7 | User, 2026-12-23 |
-| D146 | EPT tiles of a coarser scale than the probe tile | An exception to D132: they give a warning, not an error, which says that a query of a region may miss points at its edge (IO-40). The owner was told that points within half a coarse step of the edge of a region can be missed; that in one made-up dataset 14 to 42 of 3,000 queries were short; that an error would refuse thousands of queries that are complete, and in two of the reviewer's three lossy datasets would catch none of the incomplete ones; and that no real dataset like this is known. The other option was an error | User, 2026-12-23 |
+| D146 | EPT tiles of a coarser scale than the probe tile | An exception to D132: they give a warning, not an error, which says that a query of a region may miss points at its edge (IO-40). The owner was told that points within half a coarse step of the edge of a region can be missed; that in one made-up dataset 14 to 42 of 3,000 queries were short; that an error would refuse thousands of queries that are complete, and in two of the reviewer's three lossy datasets would catch none of the incomplete ones; and that no real dataset like this is known. The other option was an error. The warning is not certain to come: it appears only when a tile that is read shows it, and in two of the reviewer's sets 3 and 4 of 3,000 queries were short without it (found after the answer) | User, 2026-12-23 |
 | D147 | The largest EPT hierarchy that is read, and the list of its missing pages | 8.4 million nodes over all pages, as D87 for COPC: a larger hierarchy is refused with an error that says so. When units may be missing and more than 1,000 pages are, the report names the first 1,000 and counts the rest. The owner was told that a page is limited to 32 MiB but nothing limits all of them together; that a hostile hierarchy can name millions of pages that do not exist, 2 million taking 6.4 s and 2.3 GB for the list alone in the reviewer's test; that the numbers were proposed and not measured; and that a real dataset of 2 billion points has 282 pages and 1.2 MB of hierarchy. Not built with P1-8: its follow-up, P1-8b, builds it | User, 2026-12-23 |
 
 ## 2. Terms
@@ -1846,23 +1846,25 @@ proxy; and URLs with their query string at the trace level of its logs
   one, whichever query it is read for, since the answer given before may be
   short. Between what nodes are chosen for and what the coarser scale of its
   tile explains, it is a warning, which says that points at the edge of a region
-  may be missed (D146). Nodes selected for one scale are not read into one that
-  moves the points farther. A tile whose points do not have the attributes of
-  the probe tile, by name, order, storage and, but for the coordinates, scale,
-  is refused as a unit that cannot be read (D90, V125). A tile gives the points
-  it holds; a warning says when the hierarchy counts others, and one when its
-  GPS times are of the other type than the probe tile's, which are read as they
-  are. The reader holds, for each tile a caller works on, its bytes, those of
-  the chunks being decoded once more, and the points asked for. The tiles of a
-  remote dataset that are asked for together are all handed to the scheduler;
-  those that arrived and were not taken wait within the bound of IO-14, which
-  the first reads of whole objects can pass by the requests in flight: at most
-  512 MiB and the limit of IO-6 times the size of a tile, with the defaults. The
-  hierarchy takes 32 bytes a node, and for a remote dataset its text too, which
-  IO-11 keeps, some 20 bytes a node; and up to four times what it keeps while it
-  is read and listed: 122 MB at the peak for a local dataset of 1,049,089 nodes,
-  of which 32 MB stay (measured in the review). So that a server that sends
-  without end does not fill the memory (EN-42), a file longer than 16 MiB for an
+  may be missed (D146). It comes only when a tile that is read shows it: a query
+  can be short without it, when the tile that holds the point is one left out.
+  Nodes selected for one scale are not read into one that moves the points
+  farther. A tile whose points do not have the attributes of the probe tile, by
+  name, order, storage and, but for the coordinates, scale, is refused as a unit
+  that cannot be read (D90, V125). A tile gives the points it holds; a warning
+  says when the hierarchy counts others, and one when its GPS times are of the
+  other type than the probe tile's, which are read as they are. The reader
+  holds, for each tile a caller works on, its bytes, those of the chunks being
+  decoded once more, and the points asked for. The tiles of a remote dataset
+  that are asked for together are all handed to the scheduler; those that
+  arrived and were not taken wait within the bound of IO-14, which the first
+  reads of whole objects can pass by the requests in flight: at most 512 MiB and
+  the limit of IO-6 times the size of a tile, with the defaults. The hierarchy
+  takes 32 bytes a node, and for a remote dataset its text too, which IO-11
+  keeps, some 20 bytes a node; and up to four times what it keeps while it is
+  read and listed: 122 MB at the peak for a local dataset of 1,049,089 nodes, of
+  which 32 MB stay (measured in the review). So that a server that sends without
+  end does not fill the memory (EN-42), a file longer than 16 MiB for an
   `ept.json`, 32 MiB for a page or 64 MiB for a tile is not read, whatever its
   answer announces (IO-15, V138, D109); that of a tile is a setting
   (`max_tile_bytes`), for local datasets too, which the error names.
