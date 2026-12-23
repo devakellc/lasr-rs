@@ -3,6 +3,9 @@
 //!
 //! This crate depends on lasr-core, lasr-io and lasr-algo (AR-1). Its Cargo
 //! feature `remote`, on by default, turns on the one of lasr-io (AR-4).
+//!
+//! [`pipeline`] holds the model of a pipeline, its constructors and the reader
+//! of lasR's JSON; [`result`] writes what a run returns.
 
 #![deny(unsafe_code)]
 
@@ -12,11 +15,9 @@
 mod platform;
 
 pub mod info;
+pub mod pipeline;
 mod printable;
-
-// Declared now so that the graph of AR-1 exists from the start; the code that
-// uses it comes with later work packages.
-use lasr_algo as _;
+pub mod result;
 
 pub use info::Info;
 pub use printable::printable;
