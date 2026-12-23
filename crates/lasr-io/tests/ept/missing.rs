@@ -246,6 +246,7 @@ fn units_that_cannot_be_decoded_are_missing_too() {
         // would miss without a word.
         r#"{"1-1-0-0":53,"2-2-0-0":706,"2-1-0-0":639}"#,
         "{}",
+        r#"{"error":"session expired"}"#,
         r#"{"2-2-0-0":706,"2-2-0-1":47,"2-2-1-0":548}"#,
         r#"{"1-1-0-0":53,"2-2-0-0":706,"2-2-0-0":0}"#,
     ] {

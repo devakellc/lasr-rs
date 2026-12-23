@@ -240,7 +240,7 @@ fn is_no_unit(errors: &[Error], unit: Unit, words: &str) {
         "no LAS or LAZ file"
     };
     for error in errors {
-        assert!(matches!(error, Error::NotAnEptFile { .. }), "{error:?}");
+        assert!(matches!(error, Error::NotTheFile { .. }), "{error:?}");
         let text = error.to_string();
         assert!(text.contains(is) && text.contains(words), "{text}");
     }
@@ -250,13 +250,13 @@ fn is_no_unit(errors: &[Error], unit: Unit, words: &str) {
 /// came; asked for again, the page is requested again.
 #[test]
 fn what_is_no_unit_at_all_ends_the_run() {
-    let html = format!("HTML or XML of {} bytes", SIGN_IN.len());
+    let html = format!("HTML or XML, {} bytes long", SIGN_IN.len());
     for unit in UNITS {
         for (text, words) in [
             (SIGN_IN, &*html),
             ("", "nothing, 0 bytes"),
-            (" ", "something else, of 1 byte;"),
-            ("Session expired: S3CR3T", "something else, of 23 bytes"),
+            (" ", "something else, 1 byte long"),
+            ("Session expired: S3CR3T", "something else, 23 bytes long"),
             ("[{\"error\":\"S3CR3T\"}]", "something else"),
             ("\"S3CR3T\"", "something else"),
             ("401", "something else"),
@@ -290,6 +290,50 @@ fn what_is_no_unit_at_all_ends_the_run() {
         let spoil = |server: &TestServer| server.faults(unit.path(), [body(text)]);
         let errors = ends_the_run(unit, "", sources, spoil, |_| {});
         is_no_unit(&errors, unit, "something else");
+    }
+}
+
+/// D171: so does JSON that is whole and names no node, in place of a page. The
+/// page 1-1-0-0 lists its own node in every sound dataset, so that an object
+/// without entries is none either.
+#[test]
+fn json_that_names_no_node_ends_the_run() {
+    for unit in [Unit::Page, Unit::PageOfSearch] {
+        for text in [
+            r#"{"error":"session expired, S3CR3T"}"#,
+            r#"{"S3CR3T":{"1-1-0-0":53}}"#,
+            "\u{feff}{ }\n",
+            "{}",
+        ] {
+            let spoil = |server: &TestServer| server.faults(unit.path(), [body(text)]);
+            let errors = ends_the_run(unit, SIGNED, sources, spoil, |_| {});
+            is_no_unit(&errors, unit, "a JSON object that names none");
+        }
+    }
+}
+
+/// An empty root page is that of a dataset without points, which its `ept.json`
+/// may say too, and no answer to something else; a message in its place is.
+#[test]
+fn an_empty_root_page_is_a_page() {
+    for (text, words, run) in [
+        ("{}", "lists no tile with points", false),
+        (
+            r#"{"error":"S3CR3T"}"#,
+            "a JSON object that names none",
+            true,
+        ),
+    ] {
+        for missing in BOTH {
+            let server = Unit::Page.serve();
+            let sources = sources();
+            server.put("/ept-hierarchy/0-0-0-0.json", text);
+            let location = link(&server, SIGNED);
+            let error = EptDataset::open(&sources, &location, missing).unwrap_err();
+            assert!(error.to_string().contains(words), "{error}");
+            assert_eq!(error.concerns_run(), run, "{error}");
+            is_clean(&error);
+        }
     }
 }
 
@@ -337,7 +381,8 @@ fn what_is_wrong_with_the_answer_comes_first() {
 
 /// A unit that begins as one and is damaged is left out: a tile that is cut or
 /// makes no sense after its first four bytes, a page that is cut or says what
-/// has no meaning (D91), a message in JSON among them.
+/// has no meaning (D91), as long as one of its entries is named like a node or
+/// its end is missing (D171).
 #[test]
 fn a_damaged_unit_is_left_out() {
     let tile = std::fs::read(golden::path(SYNTHETIC).join("ept-data/2-1-1-0.laz")).unwrap();
@@ -346,10 +391,11 @@ fn a_damaged_unit_is_left_out() {
             [
                 "{",
                 r#"{"1-1-0-0":53,"#,
-                "{}",
+                r#"{"error":"session expired""#,
+                r#"{"error":"session expired","1-1-0-0":53}"#,
+                r#"{"99-0-0-0":7}"#,
                 "\u{feff} \r\n{\"1-1-0-0\":-1}",
                 r#"{"1-1-0-0":53,"2-2-0-0":-2}"#,
-                r#"{"error":"session expired"}"#,
             ]
             .map(|text| text.into())
             .into()
@@ -517,7 +563,7 @@ fn what_is_no_unit_ends_the_search_in_the_middle() {
             server.faults(&format!("/{unit}/9-{at}-0-0{end}"), [body(SIGN_IN)]);
             let location = link(&server, SIGNED);
             let error = EptDataset::open(&sources, &location, MissingUnits::Skip).unwrap_err();
-            assert!(matches!(error, Error::NotAnEptFile { .. }), "{error:?}");
+            assert!(matches!(error, Error::NotTheFile { .. }), "{error:?}");
             assert!(
                 error.to_string().contains(&format!("9-{at}-0-0")),
                 "{error}"
@@ -542,7 +588,7 @@ fn both_of_two_readers_are_told() {
             let threads = [scope.spawn(read), scope.spawn(read)];
             for thread in threads {
                 let error = thread.join().unwrap().unwrap_err();
-                assert!(matches!(error, Error::NotAnEptFile { .. }), "{error:?}");
+                assert!(matches!(error, Error::NotTheFile { .. }), "{error:?}");
                 is_clean(&error);
             }
         });
@@ -568,7 +614,7 @@ fn a_unit_that_was_read_before() {
     let kept = ept.tiles(&sources, &[node]).unwrap().next().unwrap();
     server.put(Unit::Tile.path(), SIGN_IN);
     let error = everything(&ept, &sources).unwrap_err();
-    assert!(matches!(error, Error::NotAnEptFile { .. }), "{error:?}");
+    assert!(matches!(error, Error::NotTheFile { .. }), "{error:?}");
     assert!(ept.skipped().is_empty());
     let kept = kept.unwrap().open().unwrap().unwrap();
     assert_eq!(kept.point_count(), node.points());
@@ -595,5 +641,5 @@ fn a_tile_left_out_that_arrives_as_something_else() {
     assert!(ept.tiles(&sources, &[node]).unwrap().next().is_none());
     assert!(ept.is_left_out(&node));
     let error = asked.next().unwrap().unwrap_err();
-    assert!(matches!(error, Error::NotAnEptFile { .. }), "{error:?}");
+    assert!(matches!(error, Error::NotTheFile { .. }), "{error:?}");
 }

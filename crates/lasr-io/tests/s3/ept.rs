@@ -156,7 +156,7 @@ fn an_error_body_with_status_200_leaves_no_unit_out() {
                 assert_eq!(count(&ept, &sources).unwrap(), 3002, "{unit}");
                 error
             };
-            assert!(matches!(error, Error::NotAnEptFile { .. }), "{error:?}");
+            assert!(matches!(error, Error::NotTheFile { .. }), "{error:?}");
             assert!(error.concerns_run() && !error.ended_run(), "{error}");
             let shown = format!("{error} {error:?}");
             assert!(shown.contains(&unit.replace("/bucket/", "s3://bucket/")));

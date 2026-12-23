@@ -81,7 +81,7 @@ impl<'d> EptTiles<'d> {
 impl<'d> Iterator for EptTiles<'d> {
     /// A tile fetched, or the error of one that may not be left out. What a
     /// server sent for it begins as a LAS file does, else it is an error of the
-    /// run ([`Error::NotAnEptFile`], D163).
+    /// run ([`Error::NotTheFile`], D163).
     type Item = Result<FetchedTile<'d>, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {

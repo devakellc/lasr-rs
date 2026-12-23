@@ -16,7 +16,7 @@
 //! A page or a tile that cannot be read fails the call, or is left out,
 //! warned of and listed, as [`MissingUnits`] says (IO-17). What a server sends
 //! in place of one, such as a sign-in page, ends the run
-//! ([`Error::NotAnEptFile`]).
+//! ([`Error::NotTheFile`]).
 //!
 //! [`EptDataset::nodes`] and [`EptDataset::tiles`] wait for the network when
 //! the dataset is remote: they are for a coordinator thread (EN-19). Opening
@@ -38,7 +38,6 @@
 //! What lasR does is read in `EPTio`
 //! (`src/LASRreaders/EPTio.cpp` at `c16f7aa9`).
 
-mod answer;
 mod hierarchy;
 mod info;
 mod ledger;
@@ -60,6 +59,7 @@ pub use tile::{EptTile, EptTiles, FetchedTile};
 use self::hierarchy::Step;
 use self::ledger::Ledger;
 use self::reads::Reads;
+use crate::answer::{self, Asked};
 use crate::batch::ReadKind;
 use crate::error::{Error, guarded};
 use crate::las::LasFile;
@@ -165,7 +165,7 @@ impl EptDataset {
     /// [`MAX_PROBE_PAGES_LEFT_OUT`]. A failure that may pass, such as a server
     /// that does not answer after the retries, is an error whatever `missing`
     /// says, and so is an answer that is no tile or page at all
-    /// ([`Error::NotAnEptFile`]): which tile gives the schema and the scales
+    /// ([`Error::NotTheFile`]): which tile gives the schema and the scales
     /// must not depend on it.
     ///
     /// # Errors
@@ -336,7 +336,7 @@ impl EptDataset {
     /// - the run was cancelled, or the error leaves open whether the data is
     ///   there, such as that of a server that still fails after the retries
     ///   (IO-17, D145, D149, D162), or that of an answer that is no page at all
-    ///   ([`Error::NotAnEptFile`], D165);
+    ///   ([`Error::NotTheFile`], D165);
     /// - [`Error::EptTooLarge`] when the pages list more than [`MAX_NODES`]
     ///   nodes. Every later call gives it too, whatever its query: one call at
     ///   a time reads the hierarchy, and no other answers meanwhile (D159);
@@ -420,7 +420,7 @@ impl EptDataset {
                         .and_then(|bytes| policy.received(sources, EptUnit::Page, key, bytes))
                         .and_then(|bytes| {
                             walk.page(key, &bytes)
-                                .map_err(|fault| policy.page_fault(key, fault))
+                                .map_err(|fault| policy.refused_page(sources, key, &bytes, fault))
                         });
                     if let Err(error) = taken {
                         let skipped = policy.skip(EptUnit::Page, key, None, error)?;
@@ -569,12 +569,47 @@ impl Policy<'_> {
         if !self.location.is_remote() {
             return Ok(bytes);
         }
-        let Some(reason) = answer::foreign(unit, &bytes) else {
-            return Ok(bytes);
+        let asked = match unit {
+            EptUnit::Tile => Asked::Las,
+            EptUnit::Page => Asked::EptPage,
         };
+        match answer::foreign(asked, &bytes, Some(bytes.len() as u64)) {
+            None => Ok(bytes),
+            Some(reason) => Err(self.not_the_file(sources, unit, key, reason)?),
+        }
+    }
+
+    /// The error of a page whose bytes were refused with `fault`. One that a
+    /// server sent and that names no node at all is no damaged page (D171).
+    fn refused_page(
+        &self,
+        sources: &ByteSources,
+        key: EptKey,
+        bytes: &[u8],
+        fault: PageFault,
+    ) -> Error {
+        if self.location.is_remote()
+            && matches!(fault, PageFault::Invalid(_))
+            && let Some(reason) = answer::names_no_node(bytes)
+        {
+            return self
+                .not_the_file(sources, EptUnit::Page, key, reason)
+                .unwrap_or_else(|error| error);
+        }
+        self.page_fault(key, fault)
+    }
+
+    /// The error of what a server sent in place of a unit, which is not kept.
+    fn not_the_file(
+        &self,
+        sources: &ByteSources,
+        unit: EptUnit,
+        key: EptKey,
+        reason: String,
+    ) -> Result<Error, Error> {
         let location = self.locate(unit, key)?;
         sources.forget_metadata(&sources.open(&location)?);
-        Err(Error::NotAnEptFile {
+        Ok(Error::NotTheFile {
             location: location.to_string(),
             reason,
         })
@@ -688,7 +723,7 @@ fn find_probe(
                     .and_then(|bytes| {
                         search
                             .page(key, &bytes)
-                            .map_err(|fault| policy.page_fault(key, fault))
+                            .map_err(|fault| policy.refused_page(sources, key, &bytes, fault))
                     });
                 match read {
                     Ok(()) => pages += 1,
@@ -709,9 +744,10 @@ fn find_probe(
                     .open(&location)
                     .and_then(|source| source.read_all(sources.settings().max_tile_bytes))
                     .map_err(advise)
-                    .and_then(|bytes| policy.received(sources, EptUnit::Tile, node.key, bytes))
                     .and_then(|bytes| {
                         let size = bytes.len() as u64;
+                        // At the location of the tile: what a server sent is
+                        // told from a damaged file there (D163).
                         let source = Arc::new(MemorySource::new(location.clone(), bytes));
                         Ok((guarded(&location, || LasFile::open(source))?, size))
                     });

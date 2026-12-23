@@ -28,6 +28,7 @@ use super::records::{
     vlrs_end,
 };
 use super::unpack;
+use crate::answer::{self, Asked};
 use crate::error::Error;
 use crate::location::Location;
 use crate::memory::MemorySource;
@@ -225,7 +226,8 @@ impl LasFile {
     ///
     /// # Errors
     ///
-    /// A file that is not LAS, that is LAS 1.5 or another version than 1.0
+    /// What a server sent for a remote file and does not begin as a LAS file
+    /// ([`Error::NotTheFile`], D172); a local file that is not LAS; one that is LAS 1.5 or another version than 1.0
     /// to 1.4 (IO-22, D37), whose header contradicts itself or the file,
     /// whose header counts more point records than the file holds, whose
     /// last record is cut, or whose record length is shorter than its point
@@ -243,6 +245,16 @@ impl LasFile {
         };
         let mut bytes = source.read(0..HEADER_READ)?;
         let length = source.length();
+        // What a server sends in place of the file says nothing of it, and a
+        // file of this machine is what it holds (D163, D172).
+        if location.is_remote()
+            && let Some(reason) = answer::foreign(Asked::Las, &bytes, length)
+        {
+            return Err(Error::NotTheFile {
+                location: location.to_string(),
+                reason,
+            });
+        }
         let mut short_header = false;
         let header =
             LasHeader::parse(&bytes, length, &mut short_header).map_err(|fault| match fault {
