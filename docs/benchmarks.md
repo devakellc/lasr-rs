@@ -1090,12 +1090,17 @@ side alone is not spread over the round:
 whatever the ratio is, when one of the two processes compared had more than
 0.5 % of steal, or more than 0.25 CPUs busy with others and 0.01 more for each
 thread, or as much below 0, which says that the count is wrong, or when its line
-`WATCH` is missing. For QR-2, whose rounds share one process, that leaves out
-the whole series. It gives how many rounds count, and no verdict when fewer than
-five of the seven do: that number of threads is then measured again. The limits
-were set before the measurement. A burst shorter than a process, which takes
-from some seconds to a minute, is averaged over it, and can pass; the range of
-the rounds shows it.
+`WATCH` is missing. At one thread it does so too when a run waited for its CPU
+for more than 0.5 % of its wall time, which `WATCH` can miss, since it covers
+the untimed parts of a process as well: undisturbed, wall and CPU time are
+equal, and in the trial they differed by 0.04 % at most once the machine was
+quiet. Table `quiet` gives the highest ratio of the two; of a series, that of
+the medians. For QR-2, whose rounds share one process, all this leaves out the
+whole series. The table gives how many rounds count, and no verdict when fewer
+than five of the seven do: that number of threads is then measured again. The
+limits were set before the measurement. A burst shorter than a process, which
+takes from some seconds to a minute, is averaged over it, and can pass; the
+range of the rounds shows it.
 
 ### lasR and its container
 
@@ -1124,7 +1129,11 @@ What the container costs:
   half a second between two runs, and about 0.1 s of CPU of Docker's daemons;
 - a system call passes the container's filter: 0.43 against 0.40 microseconds.
   The filter turns no mitigation on (`Speculation_Store_Bypass` in
-  `/proc/self/status` is the same inside and outside).
+  `/proc/self/status` is the same inside and outside);
+- the container and the session of the user are in control groups of equal
+  weight, so that other work of the same user takes CPU time from the readers
+  and hardly any from lasR: that works against lasr-rs, never for it, and is one
+  more reason for a quiet machine.
 
 LAStools' `laszip -dry`, one program file run on the host and in the container
 in turn on 4 million points of the tile, took 1.83 and 1.82 s of CPU, and the

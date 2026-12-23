@@ -48,16 +48,35 @@ STEAL = 0.5
 FOREIGN = 0.25
 FOREIGN_PER_THREAD = 0.01
 LEAST = 5
+# At one thread a run that nobody disturbs is on its CPU all the time: in the
+# trial on the quiet machine wall and CPU time differed by 0.04 % at most. WAIT
+# is the most a run may wait and count, as a part of its wall time: that of
+# STEAL, which moves a ratio by as much. ROUNDING, in seconds, is what the two
+# printed times may differ by for nothing.
+WAIT = 0.005
+ROUNDING = 0.01
 # The numbers of threads that decide QR-1 and QR-2 (D182).
 JUDGED = (1, 4, 8, 16)
 
 FIELD = re.compile(r"(\w+)=(\[[^\]]*\]|\S+)")
 
 
+def process(result: dict) -> str:
+    """Which process of a round a result is of: readers.sh runs `load` and
+    `stream` of the readers in one, `memory` in another, and lasR in one or two.
+    A series is one process."""
+    if result["round"] is None:
+        return ""
+    name = result["name"]
+    if name.startswith("lasr"):
+        return "lasr-spare" if name.startswith("lasr-spare") else "lasr"
+    return name.rsplit("-", 1)[0].replace("readers-stream", "readers-load")
+
+
 def results(log: str) -> list:
     """The RESULT lines: their name, round (None in a series), section, fields,
     and the fields of the line WATCH after them, None when there is none before
-    the next section or round."""
+    the results of the next process."""
     found, unwatched = [], []
     section = ""
     points = point_format = 0
@@ -79,15 +98,32 @@ def results(log: str) -> list:
             found.append({"round": m[1] and int(m[1]), "name": m[2], "section": section,
                           "threads": int(fields["threads"]), "fields": fields,
                           "points": points, "format": point_format, "watch": None})
-            unwatched = [r for r in unwatched if r["round"] == found[-1]["round"]] + [found[-1]]
+            unwatched = [r for r in unwatched
+                         if r["round"] == found[-1]["round"]
+                         and process(r) == process(found[-1])] + [found[-1]]
     return found
 
 
-def disturbed(fields, threads: int) -> bool:
-    """Whether a line WATCH says so, or is missing (None). The CPUs busy with
-    others cannot be fewer than none: far below, the count is wrong."""
-    return (fields is None or float(fields["steal_pct"]) > STEAL
-            or abs(float(fields["foreign_cpus"])) > FOREIGN + FOREIGN_PER_THREAD * threads)
+def wall_and_cpu(result: dict):
+    """Wall and CPU time of a result at one thread, else None."""
+    if result["threads"] != 1 or "cpu_s" not in result["fields"]:
+        return None
+    return float(result["fields"]["median_s"]), float(result["fields"]["cpu_s"])
+
+
+def disturbed(result: dict) -> bool:
+    """Whether its line WATCH says so or is missing, or it waited for its CPU.
+    The CPUs busy with others cannot be fewer than none: far below, the count is
+    wrong."""
+    fields = result["watch"]
+    if fields is None or float(fields["steal_pct"]) > STEAL:
+        return True
+    if wall_and_cpu(result):
+        wall, cpu = wall_and_cpu(result)
+        if wall - cpu > WAIT * wall + ROUNDING:
+            return True
+    return (abs(float(fields["foreign_cpus"]))
+            > FOREIGN + FOREIGN_PER_THREAD * result["threads"])
 
 
 class Rounds:
@@ -98,7 +134,7 @@ class Rounds:
         self.all = every or not any(r["watch"] for r in found)
 
     def count(self, *results) -> bool:
-        return self.all or not any(disturbed(r["watch"], r["threads"]) for r in results)
+        return self.all or not any(disturbed(r) for r in results)
 
 
 def table(title: str, head: list, rows: list) -> None:
@@ -237,24 +273,25 @@ def batches(found: list, rounds: Rounds) -> None:
 def quiet(found: list, rounds: Rounds) -> None:
     if not any(r["watch"] for r in found):
         return
-    # Each line WATCH once, by what it was of: the readers or lasR.
-    groups, seen, missing = {}, set(), {}
+    # The results of each line WATCH, by what it was of: the readers or lasR.
+    groups, missing = {}, {}
     for r in found:
         key = r["section"].split(",")[0] + ", " + r["name"].split("-")[0], r["threads"]
-        lines = groups.setdefault(key, [])
+        lines = groups.setdefault(key, {})
         if r["watch"] is None:
             missing[key] = missing.get(key, 0) + 1
-        elif id(r["watch"]) not in seen:
-            seen.add(id(r["watch"]))
-            lines.append(r["watch"])
+        else:
+            lines.setdefault(id(r["watch"]), []).append(r)
     rows = []
-    for (section, threads), lines in groups.items():
+    for (section, threads), watched in groups.items():
         without = missing.get((section, threads), 0)
-        if not lines and not without:
-            continue  # covered by the line of the other side
-        if not lines:
-            rows.append([section, str(threads), "-", "-", "-", "-", f"no WATCH: {without} results"])
+        if not watched:
+            rows.append([section, str(threads), *"-----", f"no WATCH: {without} results"])
             continue
+        lines = [of[0]["watch"] for of in watched.values()]
+        # A time too short to be printed says nothing.
+        waits = [wall / cpu for of in watched.values() for r in of if wall_and_cpu(r)
+                 for wall, cpu in [wall_and_cpu(r)] if cpu > 0]
         foreign = [float(f["foreign_cpus"]) for f in lines]
         # The lowest and highest frequency over all, the median of the medians.
         mhz = [[float(v) for v in f["mhz"][1:-1].split()] for f in lines if f["mhz"] != "-"]
@@ -264,12 +301,14 @@ def quiet(found: list, rounds: Rounds) -> None:
             f"{min(foreign):.2f} to {max(foreign):.2f}",
             f"{median(m[0] for m in mhz):.0f} ({min(m[1] for m in mhz):.0f} to "
             f"{max(m[2] for m in mhz):.0f})" if mhz else "-",
-            f"{sum(disturbed(f, threads) for f in lines)} of {len(lines)}"
+            f"{max(waits):.4f}" if waits else "-",
+            f"{sum(any(map(disturbed, of)) for of in watched.values())} of {len(lines)}"
             + (f", no WATCH: {without} results" if without else "")])
     table(f"What else the machine did (disturbed: steal above {STEAL} %, or others above "
-          f"{FOREIGN} CPUs and {FOREIGN_PER_THREAD} for each thread, or as far below 0)",
+          f"{FOREIGN} CPUs and {FOREIGN_PER_THREAD} for each thread, or as far below 0, or a wait "
+          f"for the CPU above {100 * WAIT} % at one thread)",
           ["Section", "Threads", "Seconds", "Steal, % of the worst CPU", "CPUs busy with others",
-           "MHz", "Disturbed"], rows)
+           "MHz", "Wall over CPU at one thread, highest", "Disturbed"], rows)
 
 
 TABLES = {"qr1": qr1, "qr2": qr2, "rates": rates, "decoder": decoder, "batches": batches,
