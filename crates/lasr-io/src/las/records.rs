@@ -48,7 +48,9 @@ const EVLR_WINDOW: u64 = 64 << 10;
 pub const MAX_VLR_BYTES: u64 = 4 << 20;
 /// The most bytes of extended records that are read when they are listed, all
 /// those of a CRS or of extra-bytes descriptors together: ten times the
-/// longest WKT that is parsed, or 5,461 descriptors (D134).
+/// longest WKT that is parsed, or 5,461 descriptors (D134), which is also the
+/// most that are read of variable-length records
+/// ([`MAX_DESCRIPTORS`](super::MAX_DESCRIPTORS), D166).
 pub const MAX_EVLR_BYTES: u64 = 1 << 20;
 /// The most extended records that are listed, and so the most windows of
 /// 64 KiB that are read for their headers when they lie far apart, one held
