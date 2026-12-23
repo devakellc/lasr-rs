@@ -34,7 +34,10 @@ const LONG: Duration = Duration::from_secs(20);
 /// 1/[`TIMES`] of its length, as often as makes the same number of bytes.
 /// Returns by how much the first takes longer for each byte, when that is
 /// more than reading in linear time explains. Both sides take about as long,
-/// so that a machine that is slow, or shared, slows them alike.
+/// so that a machine that is slow, or shared, slows them alike. Every other
+/// pair starts with the long text: a busy machine stops a program every few
+/// milliseconds, and in step with the pairs it would stop the same side each
+/// time.
 fn beyond_linear(short: &str, long: &str, read: impl Fn(&str)) -> Option<f64> {
     let repeats = long.len().div_ceil(short.len());
     assert!((TIMES / 2..=2 * TIMES).contains(&repeats), "{repeats}");
@@ -49,7 +52,12 @@ fn beyond_linear(short: &str, long: &str, read: impl Fn(&str)) -> Option<f64> {
     let (mut of_short, mut of_long) = (f64::INFINITY, f64::INFINITY);
     let mut pairs = Vec::new();
     loop {
-        let pair = (time(short, repeats), time(long, 1));
+        let pair = if pairs.len().is_multiple_of(2) {
+            (time(short, repeats), time(long, 1))
+        } else {
+            let of_long = time(long, 1);
+            (time(short, repeats), of_long)
+        };
         (of_short, of_long) = (of_short.min(pair.0), of_long.min(pair.1));
         pairs.push(pair.1 / pair.0);
         let (count, passed) = (pairs.len(), started.elapsed());
@@ -99,4 +107,21 @@ fn a_quadratic_pass_is_told() {
     let quadratic = |text: &str| (0..text.len()).for_each(|end| scan(&text[..end]));
     let beyond = beyond_linear(&short, &long, quadratic);
     assert!(beyond.is_some_and(|times| times > 8.0), "{beyond:?}");
+}
+
+/// A machine that stops the program in step with the pairs, here once for
+/// every two times the bytes of the long text, makes no pass quadratic.
+#[test]
+fn stops_in_step_with_the_pairs_are_no_cost() {
+    let [short, long] = [1 << 5, TIMES << 5].map(|n| "a".repeat(n));
+    let passed = std::cell::Cell::new(long.len() / 2);
+    let read = |text: &str| {
+        assert!(text.bytes().all(|b| std::hint::black_box(b) == b'a'));
+        let (before, period) = (passed.get(), 2 * long.len());
+        passed.set(before + text.len());
+        if before / period < passed.get() / period {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    assert_eq!(beyond_linear(&short, &long, read), None);
 }
