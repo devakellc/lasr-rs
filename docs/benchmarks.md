@@ -2661,12 +2661,12 @@ cheap. The owner chose both on 2026-12-22 (D80, D81).
 
 ### The rule as built
 
-The product's rule beside rule E, measured on 2026-12-23 at commit b3475a3 as
-the tables of "Measured" were: the scheduler itself against the test server on
+The product's rule beside rule E, measured on 2026-12-23 as the tables of
+"Measured" were: the scheduler itself against the test server on
 the loopback interface, seconds, the median with the lowest and the highest
 when they differ, the runs in brackets when there were several. Six test
 processes ran at once on a machine shared with other work, whose load was 0.15
-to 34.9 at the start of a run on 30 processors; the delays and rates of the
+to 59.3 at the start of a run on 30 processors; the delays and rates of the
 test server set the times of nearly all of these workloads. E ran once each,
 as test code. "–": not run. No read failed in a run that ended.
 
@@ -2688,7 +2688,7 @@ as test code. "–": not run. No read failed in a run that ended.
 | wave of 8 503s, 1200 of 10 KB | 6.2, 8 × 503 | 6.1, 8 × 503 [3] |
 | 503 above 20, 3000 of 10 KB | 4.9, 24 × 503 | 4.9 (4.8 to 4.9), 123 × 503 [3] |
 | 503 above 8, headers 0.28 s, 600 tiles | 77.6, 46 × 503 | 78.2 (77.4 to 78.2), 72 × 503 [3] |
-| 503 above 8, headers 0.28 s, 60 of 8 MiB | 106, 11 × 503 | 89.5 (89.5 to 89.6), 10 × 503 [3] |
+| 503 above 8, headers 0.28 s, 60 of 8 MiB | 106, 11 × 503 | 110, 15 × 503 [3] |
 | 3 in 1000 answered 503, 8000 of 375 B | stopped at 900, 3,246 of 8,000 read, 1 cut, 8 × 503 | 38.6 (38.6 to 38.7), 18 × 503 [3] |
 | 1 in 100 answered 503, 3000 tiles | 162, 35 × 503 | 31.5 (31.4 to 31.8), 35 × 503 [3] |
 | 500 above 20, 1500 tiles | 57.9, 742 cut | 66.5 (66.5 to 67.0), 233 cut [3] |
@@ -2698,18 +2698,38 @@ as test code. "–": not run. No read failed in a run that ended.
 | 16 KiB/s steady, 40 tiles | 496 | 496 |
 | 16 KiB/s ±0.3 at random, worst seed, 40 tiles | 492 | 492 |
 | 32 KiB/s, headers 1.5 s, 100 tiles | 628 | 625 |
-| 10 MB/s, nothing for 1.5 s of every 10, 1500 tiles | 345 | 45.4 |
+| 10 MB/s, nothing for 1.5 s of every 10, 1500 tiles | 345 | 45.6 (45.4 to 45.7) [3] |
+| 10 MB/s, nothing for 3 s of every 6, 1500 tiles | – | 98.9 (98.3 to 109) [3] |
+| 10 MB/s, nothing for 6 s of every 20, headers 0.28 s, 400 of 2 MB | 203 | 112 (112 to 113) [3] |
+| 10 MB/s, nothing for 6 s of every 20, headers 1.5 s, 400 of 2 MB | 630 | 125 [3] |
 
-The rule as built raises the limit on a proof only (OQ-100), which the rule
-compared above did not keep to after a halving. In the simulation that changes
-no named workload by more than 6 %, and drawn ones as OQ-100 says. It differs
-in a second point: the rule compared carried proofs and counts of failures over
-from intervals in which no request waited, the rule as built forgets them. Of
-5,000 drawn workloads that changed 189 in the review's simulation, 3 of them
-slower by more than 1.25 times and 3 faster, and no read was lost by it. The
-rule is slower than E in two rows: small reads that share a slow link with
-tiles, where 16 attempts are cut and fetched again, and a server that answers
-500 above 20 requests at once, where E has three times as many attempts fail.
+The runs were made at commit b3475a3, before a raise that lets no request start
+stopped asking for a new proof (D148). In the simulation that change moves five
+of the named workloads by more than 1 %: the one of 503 above 8 with objects of
+8 MiB, and the four with stops of 1.5 s, 3 s and 6 s, the last with two
+latencies. Those rows were
+measured again with it. Before it they took 89.5 s, 45.4 s, 103 s, and, with
+stops of 6 s, 164 s and 343 s, the last three once each; the review measured 152
+s and 302 s for those with stops of 6 s.
+
+The change has a cost beside a server that refuses: with 503 above 8 requests at
+once, 60 objects of 8 MiB take 110 s where they took 89.5 s, and draw 15
+refusals where they drew 10, since the limit climbs back to the number still in
+flight before a request sent after the refusals has been answered. Of 5,000
+drawn workloads it made one slower by more than 1.25 times and 29 faster than
+0.8 times (simulated).
+
+The rule raises the limit on a proof only (OQ-100), which the rule compared
+above did not keep to after a fall. It differs in a second point: the rule
+compared carried proofs and counts of failures over from intervals in which no
+request waited, the rule as built forgets them. Of 5,000 drawn workloads that
+changed 189 in the review's simulation, 3 of them slower by more than 1.25 times
+and 3 faster, and no read was lost by it.
+
+The rule is slower than E in three rows: small reads that share a slow link with
+tiles, where 16 attempts are cut and fetched again; a server that answers 500
+above 20 requests at once, where E has three times as many attempts fail; and,
+by 4 %, the objects of 8 MiB above.
 
 ## P1-6: the read of a private bucket
 
