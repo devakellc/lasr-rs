@@ -29,7 +29,10 @@ fn file_bytes() -> Vec<u8> {
     std::fs::read(path).unwrap()
 }
 
-/// The file on a server, opened with one retry for each request.
+/// The file on a server, opened with one retry for each request. A caller
+/// that binds both as `(server, file)` drops the file first, and with it the
+/// client; it starts any other server that the client comes to before this
+/// call, since on Windows a server cannot stop before its clients.
 fn serve(read_timeout: Duration) -> (TestServer, CopcFile) {
     serve_as("", read_timeout, Environment::default())
 }
@@ -159,8 +162,9 @@ fn what_leaves_open_whether_a_page_is_there_ends_the_run() {
 /// trusts.
 #[test]
 fn a_failure_of_tls_ends_the_run() {
-    let (server, file) = serve(Duration::from_secs(30));
+    // Before the client, so that it is dropped after it.
     let other = TestServer::start_tls();
+    let (server, file) = serve(Duration::from_secs(30));
     fail_after_the_root_page(&server, &Fault::Redirect(302, other.url("/f")), 1);
     let error = query(&file).unwrap_err();
     assert!(error.to_string().contains("TLS"), "{error}");
@@ -300,8 +304,9 @@ fn an_empty_query_string_is_no_signature() {
 fn a_signature_before_or_after_a_redirect_counts() {
     let long = Duration::from_secs(30);
     for (given, target, run) in [(SIGNED, "", true), ("", SIGNED, true), ("", "", false)] {
-        let (server, file) = serve_as(given, long, Environment::default());
+        // Before the client, so that it is dropped after it.
         let other = TestServer::start();
+        let (server, file) = serve_as(given, long, Environment::default());
         other.faults("/f", [Fault::Status(403)]);
         let to = other.url("/f") + target;
         fail_after_the_root_page(&server, &Fault::Redirect(302, to), 1);
