@@ -110,6 +110,18 @@ fn what_leaves_open_whether_a_page_is_there_ends_the_run() {
         (Fault::Chunked(Some(10)), Failure::Final, 1, long),
         (Fault::ContentLength(10), Failure::Final, 1, long),
         (Fault::IgnoreRange, Failure::Final, 1, long),
+        // A sign-in page with status 200: a page of the hierarchy is a range of
+        // the file, which it is no answer to (IO-15).
+        (
+            Fault::Refuse {
+                status: 200,
+                headers: Vec::new(),
+                body: "<html>sign in</html>".into(),
+            },
+            Failure::Final,
+            1,
+            long,
+        ),
         // The requests of the run are not taken.
         (Fault::Status(400), Failure::Final, 1, long),
         (Fault::Status(401), Failure::Final, 1, long),
@@ -219,7 +231,7 @@ fn ended_by_the_link(file: &CopcFile, status: u16) {
         assert!(said.contains(part), "{part}: {said}");
     }
     let shown = format!("{said} {error:?}");
-    for part in ["X-Amz", "3600", "QZXJ", "?"] {
+    for part in ["X-Amz", "=3600", "QZXJ", "?"] {
         assert!(!shown.contains(part), "{shown}");
     }
     assert_eq!(file.missing().0.count(), 0);

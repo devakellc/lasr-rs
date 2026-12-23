@@ -222,9 +222,9 @@ fn the_error_is_that_of_the_first_file_at_fault() {
     type Faulty<'a> = &'a [(usize, &'a str)];
     let cases: [(Faulty, &str); 5] = [
         (&[(5, "missing"), (9, "not LAS")], "404"),
-        (&[(5, "not LAS"), (9, "missing")], "not a LAS file"),
+        (&[(5, "not LAS"), (9, "missing")], "no LAS or LAZ file"),
         (&[(4, "bounds"), (6, "missing")], "invalid bounding box"),
-        (&[(0, "not LAS"), (1, "bounds")], "not a LAS file"),
+        (&[(0, "not LAS"), (1, "bounds")], "no LAS or LAZ file"),
         (&[(199, "missing")], "404"),
     ];
     for ceiling in [1, 4, 64] {
@@ -581,6 +581,14 @@ fn the_error_of_a_header_says_whether_it_is_of_the_run() {
     server.put("/partial.vpc", listed(json!({"pc:count": null})));
     let at = |path: &str, query: &str| Location::parse(&(server.url(path) + query)).unwrap();
     let signed = "?X-Amz-Expires=60&X-Amz-Signature=QZXJ";
+    const SIGN_IN: &str = "<html>sign in</html>";
+    let long = SIGN_IN.repeat(70_000 / SIGN_IN.len());
+    let chunked = Fault::Refuse {
+        status: 200,
+        headers: Vec::new(),
+        body: SIGN_IN.into(),
+    };
+    let whole = |text: &str| Fault::RefuseCut(200, text.into(), text.len());
     for (fault, attempts, query, run) in [
         (Fault::Status(404), 1, "", false),
         (Fault::Status(403), 1, "", false),
@@ -591,6 +599,27 @@ fn the_error_of_a_header_says_whether_it_is_of_the_run() {
         (Fault::Status(503), 6, "", true),
         (Fault::Status(500), 6, "", true),
         (Fault::Drop, 6, "", true),
+        // A sign-in page with status 200, shorter than the range asked for, so
+        // that it is taken for the whole file, and nothing at all: no LAS
+        // file (D172). One that begins as a LAS file is damaged.
+        (whole(SIGN_IN), 1, signed, true),
+        (whole(""), 1, "", true),
+        (whole("LASF, and no more"), 1, signed, false),
+        // In any other framing it is no answer to a range, and the run ends
+        // too: in chunks, without a length, and longer than what was asked for.
+        (chunked, 1, signed, true),
+        (
+            Fault::RefuseCut(200, long.clone(), long.len()),
+            1,
+            signed,
+            true,
+        ),
+        (
+            Fault::Raw(format!("HTTP/1.1 200 OK\r\n\r\n{SIGN_IN}")),
+            1,
+            signed,
+            true,
+        ),
         (Fault::IgnoreRange, 1, "", true),
     ] {
         let told = |error: Error, redirected: bool| {

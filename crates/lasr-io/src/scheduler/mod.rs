@@ -64,8 +64,9 @@
 //! that serve it. A request of metadata that has no read left is withdrawn at
 //! once, in the change that took the last one ([`Shared::leave`]), when it is
 //! queued, waits for a retry or was not yet taken by a worker; one that a
-//! worker makes ends by itself, is not retried, and what it brings is not
-//! kept, unless a read joined it meanwhile. One of point data is dropped as its
+//! worker makes ends by itself, is not retried, and what it brings goes to
+//! nobody and is not kept: a read that comes meanwhile does not join it, but has
+//! a request of its own ([`Job::left`]). One of point data is dropped as its
 //! turn comes. The rule of the limit is told of the attempts that ended, and
 //! of nothing else.
 //!
@@ -99,7 +100,7 @@ mod tests;
 
 use std::any::Any;
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
@@ -137,6 +138,9 @@ pub(crate) struct Object {
     host: Arc<str>,
     length: OnceLock<u64>,
     redirected: AtomicBool,
+    /// Whether the whole of it cannot be 0 bytes: a tile or a hierarchy page
+    /// of an EPT dataset. An answer without a byte is then retried (D176).
+    never_empty: bool,
 }
 
 impl Object {
@@ -151,6 +155,7 @@ impl Object {
             s3: None,
             length: OnceLock::new(),
             redirected: AtomicBool::new(false),
+            never_empty: false,
         }
     }
 
@@ -164,6 +169,24 @@ impl Object {
         object.name.of_s3 = true;
         object.s3 = Some(s3);
         object
+    }
+
+    /// Fails an answer without a byte to a read of the whole of an object that
+    /// is never empty, as IO-9 fails one with status 503 (D176). Its length is
+    /// not learned: the next answer would contradict it (IO-1).
+    fn check_empty(&self, answer: &Answer, asked: &Asked) -> Result<(), Error> {
+        let whole = matches!(asked, Asked::Whole { .. });
+        if !(self.never_empty && whole && answer.bytes.is_empty()) {
+            return Ok(());
+        }
+        Err(Error::Request {
+            url: Box::new(self.url.clone()),
+            range: None,
+            failure: Failure::Empty,
+            cause: "the answer stayed empty, 0 bytes: the server, or a gateway before it, may be \
+                    in trouble, or the file is empty there"
+                .to_owned(),
+        })
     }
 
     /// Learns what an answer says of the object, which gave `given` bytes of
@@ -289,6 +312,10 @@ struct Job {
     /// The batch whose point data it fetches; none for metadata, which is
     /// never held back.
     batch: Option<Arc<BatchState>>,
+    /// Whether the last read of its metadata has gone ([`Cache::leave`]), for
+    /// good: what it brings is no longer expected, and the metadata of the
+    /// same key may be that of a later request.
+    left: Arc<AtomicBool>,
     /// The bytes reserved for it while it is in flight (IO-14): its size, as
     /// far as it was known when it started ([`Sizes`]).
     reserved: u64,
@@ -296,16 +323,16 @@ struct Job {
 
 impl Job {
     /// Whether someone still waits for its bytes.
-    fn wanted(&self, cache: &Cache) -> bool {
+    fn wanted(&self) -> bool {
         self.parts.iter().any(|part| match &part.to {
             To::Read(delivery) => delivery.wanted(),
-            To::Cache(key) => cache.is_awaited(key),
+            To::Cache(_) => !self.is_left(),
         })
     }
 
     /// Whether it is one of metadata that nobody waits for any more.
-    fn is_left(&self, cache: &Cache) -> bool {
-        self.batch.is_none() && !self.wanted(cache)
+    fn is_left(&self) -> bool {
+        self.left.load(Ordering::Relaxed)
     }
 }
 
@@ -443,6 +470,16 @@ struct Waiter {
     object: Arc<Object>,
 }
 
+/// Metadata that a request is to bring.
+#[derive(Default)]
+struct Expected {
+    /// [`Job::left`] of that request.
+    left: Arc<AtomicBool>,
+    /// The reads that wait for it. They may all have gone while the request
+    /// serves another range too: a read that comes then joins it.
+    reads: Vec<Waiter>,
+}
+
 /// Metadata received, kept for the run (IO-11).
 struct Cached {
     /// Where its bytes start in the object: 0 for a whole object.
@@ -474,10 +511,8 @@ impl Cached {
 struct Cache {
     ready: HashMap<CacheName, Vec<Cached>>,
     /// The metadata that requests are to bring, each from the submission of
-    /// its request to the end of that, with the reads that wait for it. The
-    /// reads may all have gone while the request is in flight, or serves
-    /// another range too: a read that comes then joins it like any other.
-    pending: HashMap<CacheKey, Vec<Waiter>>,
+    /// its request until that ends or the last of all its reads goes.
+    pending: HashMap<CacheKey, Expected>,
 }
 
 impl Cache {
@@ -500,36 +535,51 @@ impl Cache {
     fn wait(&mut self, key: CacheKey, waiter: Waiter) -> bool {
         match self.pending.entry(key) {
             Entry::Occupied(mut waiting) => {
-                waiting.get_mut().push(waiter);
+                waiting.get_mut().reads.push(waiter);
                 true
             }
             Entry::Vacant(entry) => {
-                entry.insert(vec![waiter]);
+                entry.insert(Expected {
+                    reads: vec![waiter],
+                    ..Expected::default()
+                });
                 false
             }
         }
     }
 
-    /// Whether a read waits for the metadata of `key`.
-    fn is_awaited(&self, key: &CacheKey) -> bool {
-        self.pending.get(key).is_some_and(|reads| !reads.is_empty())
-    }
-
-    /// Lets go of the reads whose batch was dropped or given up. Returns
-    /// whether metadata lost the last read that waited for it.
+    /// Lets go of the reads whose batch was dropped or given up. A request that
+    /// lost its last read is left: what it was to bring is expected no more.
+    /// Returns whether one was.
     fn leave(&mut self) -> bool {
         let mut lost = false;
-        for reads in self.pending.values_mut().filter(|reads| !reads.is_empty()) {
+        for Expected { reads, .. } in self.pending.values_mut() {
+            let before = reads.len();
             reads.retain(|read| read.delivery.wanted());
-            lost |= reads.is_empty();
+            lost |= before > 0 && reads.is_empty();
         }
-        lost
+        if !lost {
+            return false;
+        }
+        let awaited: HashSet<*const AtomicBool> = (self.pending.values())
+            .filter(|expected| !expected.reads.is_empty())
+            .map(|expected| Arc::as_ptr(&expected.left))
+            .collect();
+        let before = self.pending.len();
+        self.pending.retain(|_, Expected { left, .. }| {
+            let stays = awaited.contains(&Arc::as_ptr(left));
+            left.store(!stays, Ordering::Relaxed);
+            stays
+        });
+        self.pending.len() < before
     }
 
-    /// The metadata of `key` arrived. When no read waits for it any more, it
-    /// is not kept: no reader is left to give it back (D74).
+    /// The metadata of `key` arrived, by a request that was not left. When no
+    /// read waits for this part of it any more, it is not kept: no reader is
+    /// left to give it back (D74).
     fn arrived(&mut self, key: CacheKey, bytes: Vec<u8>, told: Told) {
-        if self.is_awaited(&key) {
+        let reads = self.pending.get(&key).map(|expected| &expected.reads);
+        if reads.is_some_and(|reads| !reads.is_empty()) {
             self.resolve(key, bytes, told);
         } else {
             self.pending.remove(&key);
@@ -544,7 +594,8 @@ impl Cache {
     /// cut short: it gives way to one that says it.
     fn resolve(&mut self, key: CacheKey, mut bytes: Vec<u8>, told: Told) {
         let range = key.asked.range();
-        for Waiter { delivery, object } in self.pending.remove(&key).unwrap_or_default() {
+        let expected = self.pending.remove(&key).unwrap_or_default();
+        for Waiter { delivery, object } in expected.reads {
             let learned = object.learn(told, bytes.len() as u64, range.clone());
             delivery.send(learned.map(|()| bytes.clone()));
         }
@@ -574,7 +625,7 @@ impl Cache {
     /// The metadata of `key` could not be read: each read that waits gets
     /// the error, and nothing is kept, so that it is asked for again.
     fn fail(&mut self, key: &CacheKey, error: &dyn Fn() -> Error) {
-        for waiter in self.pending.remove(key).unwrap_or_default() {
+        for waiter in self.pending.remove(key).unwrap_or_default().reads {
             waiter.delivery.send(Err(error()));
         }
     }
@@ -811,6 +862,13 @@ impl Scheduler {
         jobs.sort_by_key(|(first, _, _)| *first);
         let now = shared.clock.now();
         for (_, kind, job) in jobs {
+            for part in &job.parts {
+                if let To::Cache(key) = &part.to
+                    && let Some(expected) = state.cache.pending.get_mut(key)
+                {
+                    expected.left = Arc::clone(&job.left);
+                }
+            }
             let host = Arc::clone(&job.object.host);
             state.core.submit(now, host, kind, job);
         }
@@ -973,7 +1031,7 @@ impl Scheduler {
             .cache
             .pending
             .values()
-            .map(Vec::len)
+            .map(|expected| expected.reads.len())
             .sum()
     }
 }
@@ -1059,6 +1117,7 @@ impl Group {
                     parts: whole.into_iter().map(|(_, part)| part).collect(),
                     received: Arc::clone(received),
                     batch: batch.cloned(),
+                    left: Arc::default(),
                     reserved: 0,
                 },
             ));
@@ -1080,6 +1139,7 @@ impl Group {
                     parts: parts.into_iter().map(|(_, part)| part).collect(),
                     received: Arc::clone(received),
                     batch: batch.cloned(),
+                    left: Arc::default(),
                     reserved: 0,
                 },
             ));
@@ -1249,19 +1309,13 @@ impl Shared {
             return;
         }
         let now = self.clock.now();
-        let State { core, cache, .. } = &mut *state;
-        let mut dropped = core.withdraw(now, |job| job.is_left(cache));
+        drop(state.core.withdraw(now, Job::is_left));
         for job in std::mem::take(&mut state.handoff) {
-            if job.data.is_left(&state.cache) {
+            if job.data.is_left() {
                 state.ended(&job);
-                dropped.push(state.core.release(job));
+                drop(state.core.release(job));
             } else {
                 state.handoff.push_back(job);
-            }
-        }
-        for part in dropped.iter().flat_map(|job| &job.parts) {
-            if let To::Cache(key) = &part.to {
-                state.cache.pending.remove(key);
             }
         }
     }
@@ -1467,9 +1521,14 @@ impl Shared {
                 self.client.request(&url, &asked, &options, &observer)
             })?,
         };
-        let given = answer.bytes.len() as u64;
-        data.object
-            .learn(Told::by(&answer), given, data.asked.range())?;
+        data.object.check_empty(&answer, &data.asked)?;
+        // What comes for nobody teaches nobody: a later read has a request of
+        // its own.
+        if !data.is_left() {
+            let given = answer.bytes.len() as u64;
+            data.object
+                .learn(Told::by(&answer), given, data.asked.range())?;
+        }
         Ok(answer)
     }
 
@@ -1477,7 +1536,7 @@ impl Shared {
     /// reads get their bytes or their error when the request is over.
     fn finish(&self, state: &mut State, mut job: Queued<Job>, result: Result<Answer, Error>) {
         state.ended(&job);
-        if !job.data.wanted(&state.cache) {
+        if !job.data.wanted() {
             job.give_up();
         }
         let now = self.clock.now();
@@ -1545,6 +1604,7 @@ impl Shared {
                     delivery.link.batch.held.fetch_add(size, Ordering::Relaxed);
                     delivery.send_held(Ok(read), size);
                 }
+                To::Cache(_) if job.left.load(Ordering::Relaxed) => {}
                 To::Cache(key) => state.cache.arrived(key, read, told),
             }
         }
@@ -1568,6 +1628,7 @@ impl Shared {
         for part in &job.parts {
             match &part.to {
                 To::Read(delivery) => delivery.send(Err(error())),
+                To::Cache(_) if job.is_left() => {}
                 To::Cache(key) => state.cache.fail(key, error),
             }
         }
@@ -1735,6 +1796,15 @@ impl ScheduledObject {
             location,
             object: Arc::new(Object::of_s3(s3)),
         }
+    }
+
+    /// The same object, of which an empty answer to a read of the whole is
+    /// retried ([`Object::never_empty`]).
+    pub(crate) fn never_empty(mut self) -> Self {
+        if let Some(object) = Arc::get_mut(&mut self.object) {
+            object.never_empty = true;
+        }
+        self
     }
 
     /// One read, waited for.

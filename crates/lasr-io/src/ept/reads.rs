@@ -44,7 +44,7 @@ impl<'s> Reads<'s> {
         }
         let reads = locations
             .iter()
-            .map(|location| Ok(BatchRead::whole(sources.open(location)?, kind, most)))
+            .map(|location| Ok(BatchRead::whole(sources.open_unit(location)?, kind, most)))
             .collect::<Result<Vec<_>, Error>>()?;
         Ok(Self::Remote(Batch::new(reads)))
     }

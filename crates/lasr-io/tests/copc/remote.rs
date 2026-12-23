@@ -348,3 +348,46 @@ impl lasr_io::ByteSource for Unsized {
         self.0.read_all(most)
     }
 }
+
+/// What a server sends in place of a COPC file, and is no LAS file, ends the
+/// run, as it does for any LAS file (D172); the same bytes in a local file, and
+/// a remote file that begins as one and is damaged, are errors of the file.
+#[test]
+fn what_is_no_file_at_all_ends_the_run_when_remote() {
+    const SIGN_IN: &str = "<html>S3CR3T</html>";
+    let served = TestServer::start();
+    let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+    let open = |location: &Location| {
+        let source = sources.open(location).unwrap();
+        CopcFile::open(source).unwrap_err()
+    };
+    let remote = Location::parse(&served.url("/a.copc.laz?sig=S3CR3T")).unwrap();
+    for (sent, run, words) in [
+        (SIGN_IN, true, "a page of HTML or XML, 19 bytes long"),
+        ("", true, "nothing, 0 bytes"),
+        ("LAS", true, "something else, 3 bytes long"),
+        ("LASF S3CR3T", false, "the file ends within its header"),
+    ] {
+        served.put("/a.copc.laz", sent);
+        let error = open(&remote);
+        assert_eq!(error.concerns_run(), run, "{error}");
+        assert_eq!(matches!(error, Error::NotTheFile { .. }), run, "{error:?}");
+        assert!(!error.ended_run());
+        let shown = format!("{error} {error:?}");
+        assert!(
+            shown.contains(words) && shown.contains("/a.copc.laz"),
+            "{shown}"
+        );
+        assert!(!shown.contains("S3CR3T"), "{shown}");
+    }
+    let path = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("lasr-io-copc-sign-in-{}.laz", std::process::id()));
+    std::fs::write(&path, SIGN_IN).unwrap();
+    let error = open(&Location::Local(path.clone()));
+    std::fs::remove_file(&path).unwrap();
+    assert!(!error.concerns_run(), "{error}");
+    assert!(
+        error.to_string().contains("this is not a LAS file"),
+        "{error}"
+    );
+}
