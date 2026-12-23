@@ -257,6 +257,14 @@ impl ByteSources {
         }
     }
 
+    /// Byte sources over a scheduler that a test made.
+    #[cfg(all(test, feature = "remote"))]
+    pub(crate) fn with_scheduler(scheduler: Arc<crate::scheduler::Scheduler>) -> Self {
+        let mut sources = Self::new(HttpSettings::default(), Environment::default());
+        sources.scheduler = std::sync::Mutex::new(Some(scheduler));
+        sources
+    }
+
     /// The settings these sources were made with: a reader takes from them
     /// the most bytes of a file that it reads whole (IO-15).
     pub fn settings(&self) -> &HttpSettings {
@@ -404,6 +412,24 @@ impl ByteSources {
         }
     }
 
+    /// Lets go of the metadata kept of a remote object, whichever source read
+    /// it (IO-11): a caller that has made what it needs of a header, and
+    /// reads thousands, does not hold them all. Read again, it is requested
+    /// again. Does nothing for a source that the scheduler of these sources
+    /// does not serve, a local file among them.
+    pub fn forget_metadata(&self, source: &Arc<dyn ByteSource>) {
+        forget_metadata(source);
+    }
+
+    /// The most requests that are ever in flight at once, the ceiling of
+    /// IO-6: more reads than that waiting at once bring nothing.
+    pub(crate) fn requests_at_once(&self) -> usize {
+        #[cfg(feature = "remote")]
+        return self.settings.scheduler.ceiling();
+        #[cfg(not(feature = "remote"))]
+        1
+    }
+
     /// Counts a read unit of `source` fetched again after the cache of read
     /// units dropped it (IO-12, IO-13): only that cache knows it did, and
     /// it says so here when it asks for the unit again. A source that the
@@ -432,6 +458,27 @@ impl ByteSources {
         }
         IoCounts::default()
     }
+}
+
+/// [`ByteSources::forget_metadata`], for a thread that holds the source alone.
+pub(crate) fn forget_metadata(source: &Arc<dyn ByteSource>) {
+    #[cfg(feature = "remote")]
+    if let Some((scheduler, object)) = crate::scheduler::scheduled(source) {
+        scheduler.forget(&object);
+    }
+    #[cfg(not(feature = "remote"))]
+    let _ = source;
+}
+
+/// Whether an answer to `source` came after a redirect.
+pub(crate) fn was_redirected(source: &Arc<dyn ByteSource>) -> bool {
+    #[cfg(feature = "remote")]
+    if let Some((_, object)) = crate::scheduler::scheduled(source) {
+        return object.was_redirected();
+    }
+    #[cfg(not(feature = "remote"))]
+    let _ = source;
+    false
 }
 
 impl fmt::Debug for ByteSources {

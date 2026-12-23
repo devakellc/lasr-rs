@@ -146,6 +146,26 @@ pub enum WarningKind {
         /// The offset it gives, as the bits of an `f64`.
         offset: u64,
     },
+    /// The header counts more extended records than
+    /// [`MAX_EVLRS`](crate::las::MAX_EVLRS): the first are listed, and the
+    /// others are not looked at, be there a CRS or descriptors among them.
+    RecordsNotListed {
+        /// The number of records the header counts.
+        declared: u32,
+        /// The number of records listed.
+        listed: u32,
+    },
+    /// An extended record that holds a CRS or extra-bytes descriptors would
+    /// take what is read of them beyond
+    /// [`MAX_EVLR_BYTES`](crate::las::MAX_EVLR_BYTES): it is listed and left
+    /// in the file. Without its WKT the file has no CRS; without its
+    /// descriptors the bytes they describe are carried unread (DM-3).
+    RecordNotRead {
+        /// The record, counted from 0 among the extended ones.
+        index: u32,
+        /// The length its header gives.
+        length: u64,
+    },
     /// A LAS 1.3 header whose size is below its 235 bytes: it has no start
     /// of waveform data, as LASlib reads it.
     ShortHeader {
@@ -296,9 +316,10 @@ pub enum WarningKind {
         /// The nodes with points of the file.
         of: u64,
     },
-    /// Nodes of a COPC file hold points outside their cubes. Every point asked
-    /// for was read, since no node was left out for its place; a query that
-    /// leaves some out is refused (IO-34).
+    /// Nodes of a COPC file hold points outside their cubes. A query that left
+    /// no node out for its place has every point; once this is known, one that
+    /// leaves some out is refused, and a node found so after one did is an
+    /// error (IO-34).
     PointsOutsideNodes {
         /// The points.
         points: u64,
@@ -478,6 +499,8 @@ impl WarningKind {
             Self::ExtraBytesRenamed { .. } => "ExtraBytesRenamed",
             Self::ExtraBytesAliases { .. } => "ExtraBytesAliases",
             Self::ExtraBytesScaling { .. } => "ExtraBytesScaling",
+            Self::RecordsNotListed { .. } => "RecordsNotListed",
+            Self::RecordNotRead { .. } => "RecordNotRead",
             Self::ShortHeader { .. } => "ShortHeader",
             Self::RecordLengthShort { .. } => "RecordLengthShort",
             Self::IndexNotUsed { .. } => "IndexNotUsed",
@@ -727,6 +750,19 @@ impl fmt::Display for Warning {
                  make no value; its bytes are carried unread",
                 f64::from_bits(*scale),
                 f64::from_bits(*offset)
+            ),
+            WarningKind::RecordsNotListed { declared, listed } => write!(
+                f,
+                "the header counts {declared} extended records, of which the first {listed} are \
+                 read; what the others hold, a CRS or extra-bytes descriptors perhaps, is not \
+                 known"
+            ),
+            WarningKind::RecordNotRead { index, length } => write!(
+                f,
+                "extended record {index} is {length} bytes long, and at most {} are read of the \
+                 extended records that hold a CRS or extra-bytes descriptors; it is not read, and \
+                 what it says is not known",
+                crate::las::MAX_EVLR_BYTES
             ),
             WarningKind::ShortHeader { size } => write!(
                 f,

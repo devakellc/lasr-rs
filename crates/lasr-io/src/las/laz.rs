@@ -59,6 +59,23 @@ const BLOCK: usize = 1 << 20;
 /// memory, which [`BLOCK`] and the range of a read do.
 const POINTS_PER_BYTE: u64 = 4096;
 
+/// The most chunks of a chunk table: 500 billion points in the chunks of
+/// 50,000 that LASzip makes. The table counts them and a few bytes can stand
+/// for any number of equal ones, which take 16 bytes each once decoded, while
+/// the bytes of the chunks, against which the count is checked, may be a claim
+/// of a server or a hole in a sparse file (IO-33).
+const MAX_CHUNKS: u32 = 10_000_000;
+/// The most chunks whose entries are kept of a table that was read only to
+/// decide between two point counts (IO-24): 1 MiB of them. Those of a longer
+/// one are decoded again when its points are read.
+const KEPT_CHUNKS: usize = 1 << 16;
+/// The most bytes that are read of a table for that decision: some 300,000
+/// chunks, 15 billion points in those of LASzip.
+pub(crate) const DECISION_BYTES: u64 = 1 << 20;
+/// The most bytes of a chunk table: 6 for each of so many chunks
+/// (IO-33).
+pub(crate) const MAX_TABLE_BYTES: u64 = 64 << 20;
+
 /// The most extra bytes a point of a LAZ file may carry, whether descriptors
 /// describe them or not: the size of its BYTE or BYTE14 item (D48). A
 /// decompressor of `laz` builds its models for each of them when it is made,
@@ -686,6 +703,40 @@ pub(crate) struct Entry {
     pub(crate) bytes: u64,
 }
 
+/// The chunks of a table, and the points of those of variable size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Sums {
+    chunks: u64,
+    points: u64,
+}
+
+impl Sums {
+    fn add(&mut self, entry: &Entry) {
+        self.chunks += 1;
+        // At most MAX_CHUNKS counts of 32 bits.
+        self.points += entry.points;
+    }
+
+    /// Whether the table allows a point count (IO-24): with n chunks of a
+    /// fixed size s, a count above (n − 1) × s and at most n × s; with
+    /// chunks of variable size, the sum of their counts.
+    pub(crate) fn allows(&self, chunking: Chunking, count: u64) -> bool {
+        let n = self.chunks;
+        match chunking {
+            Chunking::Fixed(s) => {
+                let s = u64::from(s);
+                if n == 0 {
+                    count == 0
+                } else {
+                    count > (n - 1) * s && count <= n * s
+                }
+            }
+            Chunking::Variable => self.points == count,
+            Chunking::None => false,
+        }
+    }
+}
+
 /// Why a chunk table could not be decoded.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum TableFault {
@@ -711,6 +762,42 @@ pub(crate) fn decode_table(
     min_bytes: u64,
     region: u64,
 ) -> Result<Vec<Entry>, TableFault> {
+    let mut entries = Vec::new();
+    walk_table(bytes, variable, min_bytes, region, &mut |entry| {
+        entries.push(entry)
+    })?;
+    Ok(entries)
+}
+
+/// What a chunk table counts, and its entries when there are at most
+/// [`KEPT_CHUNKS`]: as [`decode_table`] decodes them, without holding the 16
+/// bytes of each of any number.
+pub(crate) fn count_table(
+    bytes: &[u8],
+    variable: bool,
+    min_bytes: u64,
+    region: u64,
+) -> Result<(Sums, Option<Vec<Entry>>), TableFault> {
+    let mut sums = Sums::default();
+    let mut entries = Some(Vec::new());
+    walk_table(bytes, variable, min_bytes, region, &mut |entry| {
+        sums.add(&entry);
+        match &mut entries {
+            Some(kept) if kept.len() < KEPT_CHUNKS => kept.push(entry),
+            _ => entries = None,
+        }
+    })?;
+    Ok((sums, entries))
+}
+
+/// Gives each entry of a chunk table to `each`, in order.
+fn walk_table(
+    bytes: &[u8],
+    variable: bool,
+    min_bytes: u64,
+    region: u64,
+    each: &mut dyn FnMut(Entry),
+) -> Result<(), TableFault> {
     use ::laz::decoders::ArithmeticDecoder;
     use ::laz::decompressors::IntegerDecompressorBuilder;
     let Some(head) = bytes.get(..8) else {
@@ -730,8 +817,13 @@ pub(crate) fn decode_table(
              {most} chunks of at least {min_bytes} bytes"
         )));
     }
+    if n > MAX_CHUNKS {
+        return Err(TableFault::Unusable(format!(
+            "it counts {n} chunks, more than the {MAX_CHUNKS} that are read"
+        )));
+    }
     if n == 0 {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let short = |e: std::io::Error| {
         if e.kind() == std::io::ErrorKind::UnexpectedEof {
@@ -746,7 +838,6 @@ pub(crate) fn decode_table(
         .bits(32)
         .contexts(2)
         .build_initialized();
-    let mut entries = Vec::new();
     let mut previous = Entry {
         points: 0,
         bytes: 0,
@@ -785,10 +876,10 @@ pub(crate) fn decode_table(
             )));
         }
         let entry = Entry { points, bytes: b };
-        entries.push(entry);
+        each(entry);
         previous = entry;
     }
-    Ok(entries)
+    Ok(())
 }
 
 /// The chunk table of a file and where it lies.
@@ -800,23 +891,11 @@ pub(crate) struct Table {
 }
 
 impl Table {
-    /// Whether the table allows a point count (IO-24): with n chunks of a
-    /// fixed size s, a count above (n − 1) × s and at most n × s; with
-    /// chunks of variable size, the sum of their counts.
-    pub(crate) fn allows(&self, chunking: Chunking, count: u64) -> bool {
-        let n = self.entries.len() as u64;
-        match chunking {
-            Chunking::Fixed(s) => {
-                let s = u64::from(s);
-                if n == 0 {
-                    count == 0
-                } else {
-                    count > (n - 1) * s && count <= n * s
-                }
-            }
-            Chunking::Variable => self.entries.iter().map(|e| e.points).sum::<u64>() == count,
-            Chunking::None => false,
-        }
+    /// What the table counts.
+    pub(crate) fn sums(&self) -> Sums {
+        let mut sums = Sums::default();
+        self.entries.iter().for_each(|entry| sums.add(entry));
+        sums
     }
 
     /// The units of `count` points: the chunks that hold them, in file
@@ -996,6 +1075,22 @@ mod tests {
         let mut out = Vec::new();
         vlr.write_to(&mut out).unwrap();
         out
+    }
+
+    /// The chunks that a table counts are read up to a limit, whatever the
+    /// bytes that they are said to have (IO-33): a server may claim any.
+    #[test]
+    fn a_table_counts_so_many_chunks_and_no_more() {
+        let table = |n: u32| {
+            let mut bytes = vec![0; 4];
+            bytes.extend(n.to_le_bytes());
+            decode_table(&bytes, false, 1, 1 << 50)
+        };
+        assert_eq!(table(MAX_CHUNKS), Err(TableFault::Short));
+        let Err(TableFault::Unusable(reason)) = table(MAX_CHUNKS + 1) else {
+            panic!()
+        };
+        assert!(reason.contains("10000001 chunks, more than the 10000000"));
     }
 
     #[test]
@@ -1246,10 +1341,10 @@ mod tests {
         };
         let fixed = table(&[(0, 50), (0, 60), (0, 70)]);
         let c = Chunking::Fixed(10);
-        assert!(!fixed.allows(c, 20));
-        assert!(fixed.allows(c, 21));
-        assert!(fixed.allows(c, 30));
-        assert!(!fixed.allows(c, 31));
+        assert!(!fixed.sums().allows(c, 20));
+        assert!(fixed.sums().allows(c, 21));
+        assert!(fixed.sums().allows(c, 30));
+        assert!(!fixed.sums().allows(c, 31));
         let (units, beyond) = fixed.units(c, 25).unwrap();
         assert_eq!(beyond, None);
         assert_eq!(
@@ -1277,8 +1372,8 @@ mod tests {
         assert_eq!(fixed.units(c, 0).unwrap().0, []);
         // Variable chunks: the sum of their counts.
         let variable = table(&[(4, 50), (6, 60)]);
-        assert!(variable.allows(Chunking::Variable, 10));
-        assert!(!variable.allows(Chunking::Variable, 9));
+        assert!(variable.sums().allows(Chunking::Variable, 10));
+        assert!(!variable.sums().allows(Chunking::Variable, 9));
         let (units, beyond) = variable.units(Chunking::Variable, 7).unwrap();
         assert_eq!(units[1].records, 4..7);
         assert_eq!(units[1].coding, Coding::Chunk(Held::Exactly(6)));
@@ -1292,7 +1387,7 @@ mod tests {
         assert!(variable.units(Chunking::Variable, 11).is_err());
         // No chunk: no point.
         let empty = table(&[]);
-        assert!(empty.allows(c, 0) && !empty.allows(c, 1));
+        assert!(empty.sums().allows(c, 0) && !empty.sums().allows(c, 1));
         assert_eq!(empty.units(c, 0).unwrap(), (vec![], None));
     }
 }

@@ -1,0 +1,7 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/window_whole.tif"
+    ]
+  }
+]

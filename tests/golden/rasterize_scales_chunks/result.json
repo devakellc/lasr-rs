@@ -1,0 +1,7 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/scales_count.tif"
+    ]
+  }
+]

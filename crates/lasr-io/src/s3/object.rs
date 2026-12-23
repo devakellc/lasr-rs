@@ -213,11 +213,19 @@ impl S3Object {
             return Next::Answer(Answer {
                 bytes: Vec::new(),
                 length: said.size,
+                redirected: false,
             });
         }
         let mut answered = format!("S3 answered {}", refused.status_text());
+        let empty = refused.body.trim_ascii().is_empty();
         if let Some(code) = said.code {
             answered.push_str(&format!(" ({code})"));
+        } else if let Some(code) = &said.unknown
+            && let Some(code) = code.shown(signed_by.map(|by| &**by))
+        {
+            answered.push_str(&format!(" ({code}, a code that lasr-rs does not know)"));
+        } else if !empty {
+            answered.push_str(" (for a reason that lasr-rs does not know)");
         }
         let fail = |failure, why: &str| Next::Fail(failure, format!("{answered}{why}"));
         // Where the user finds them, never what is there (IO-19).
@@ -313,7 +321,7 @@ impl S3Object {
                 ": a redirect, which names no region and is not followed",
             ),
             _ => {
-                let failure = match said.about(refused.status) {
+                let failure = match said.about(refused.status, empty) {
                     About::Object => refused.failure(),
                     About::Access => Failure::Access,
                 };
@@ -410,6 +418,7 @@ mod tests {
         Reply::Answer(Answer {
             bytes: b"x".to_vec(),
             length: Some(1),
+            redirected: false,
         })
     }
 
@@ -830,47 +839,143 @@ mod tests {
         assert!(read.unwrap_err().contains("the request was not signed"));
     }
 
-    /// Whether a refusal is of the run is what the table of codes says, also
-    /// for the codes that have words of their own; without a known code the
-    /// status says it (IO-17, D145).
+    /// Whether each code is of the object or of the run, written out here as
+    /// the table of the specification does; without a known code the status
+    /// says it, and whether a 403 has a body (IO-17, D145).
     #[test]
     fn what_a_refusal_is_about_is_marked() {
-        let kind = |env: &[(&str, &str)], reply| {
+        let of_the_object = [
+            "AccessDenied",
+            "InternalError",
+            "InvalidObjectState",
+            "InvalidRange",
+            "InvalidURI",
+            "KeyTooLongError",
+            "NoSuchKey",
+            "NoSuchVersion",
+            "OperationAborted",
+            "RequestTimeout",
+            "ServiceUnavailable",
+            "SlowDown",
+        ];
+        let of_the_run = [
+            "AccountProblem",
+            "AllAccessDisabled",
+            "AuthorizationHeaderMalformed",
+            "ExpiredToken",
+            "InvalidAccessKeyId",
+            "InvalidArgument",
+            "InvalidBucketName",
+            "InvalidPayer",
+            "InvalidRequest",
+            "InvalidSecurity",
+            "InvalidToken",
+            "InvalidTokenId",
+            "MethodNotAllowed",
+            "MissingSecurityHeader",
+            "NoSuchBucket",
+            "NotImplemented",
+            "NotSignedUp",
+            "PermanentRedirect",
+            "RequestTimeTooSkewed",
+            "SignatureDoesNotMatch",
+            "TemporaryRedirect",
+            "TokenRefreshRequired",
+            "UserSuspended",
+        ];
+        // The table itself, whose entry decides nothing for a code that has
+        // words of its own.
+        let table = |about: About| {
+            let listed = CODES.iter().filter(move |(_, listed)| *listed == about);
+            listed.map(|(code, _)| *code).collect::<Vec<_>>()
+        };
+        assert_eq!(table(About::Object), of_the_object);
+        assert_eq!(table(About::Access), of_the_run);
+
+        let ends = |env: &[(&str, &str)], reply| {
             let (_, read) = attempt(&store(env, &Arc::default()), vec![reply]);
             read.unwrap_err().starts_with("Some(Access)")
         };
         let unsigned = [("AWS_NO_SIGN_REQUEST", "YES")];
-        for (name, about) in CODES {
-            for status in [400, 403, 404, 500] {
-                let run = about == About::Access;
-                assert_eq!(kind(&KEYS, code(status, name)), run, "{status} {name}");
-                assert_eq!(kind(&unsigned, code(status, name)), run, "{status} {name}");
+        for (codes, run) in [(&of_the_object[..], false), (&of_the_run[..], true)] {
+            for name in codes {
+                for status in [400, 403, 404, 500] {
+                    for env in [&KEYS[..], &unsigned] {
+                        assert_eq!(ends(env, code(status, name)), run, "{status} {name}");
+                    }
+                }
             }
         }
-        for (status, run) in [
-            (301, true),
-            (400, true),
-            (401, true),
-            (403, false),
-            (404, false),
-            (405, true),
-            (407, true),
-            (408, false),
-            (409, true),
-            (410, false),
-            (416, false),
-            (429, false),
-            (500, false),
-            (501, true),
-            (502, false),
-            (503, false),
-            (504, false),
-            (505, true),
+        for (status, empty, unknown) in [
+            (301, true, true),
+            (400, true, true),
+            (401, true, true),
+            (403, false, true),
+            (404, false, false),
+            (405, true, true),
+            (407, true, true),
+            (408, false, false),
+            (409, true, true),
+            (410, false, false),
+            (416, false, false),
+            (429, false, false),
+            (500, false, false),
+            (501, true, true),
+            (502, false, false),
+            (503, false, false),
+            (504, false, false),
+            (505, true, true),
         ] {
-            for reply in [refuse(status, None, ""), code(status, "Unknown")] {
-                assert_eq!(kind(&KEYS, reply), run, "{status}");
+            for body in ["", " \r\n"] {
+                assert_eq!(ends(&KEYS, refuse(status, None, body)), empty, "{status}");
+            }
+            for body in [
+                "<Error><Code>SecurityTokenExpired</Code></Error>",
+                r#"{"code":"InvalidAccessKeyId"}"#,
+                "<html><body>Forbidden</body></html>",
+            ] {
+                assert_eq!(ends(&KEYS, refuse(status, None, body)), unknown, "{status}");
             }
         }
+    }
+
+    /// A code that is not known is shown, unless it is a piece of what signed
+    /// the request, or what the server sent has not the form of a code.
+    #[test]
+    fn an_unknown_code_is_shown_but_no_secret() {
+        let env = [
+            ("AWS_ACCESS_KEY_ID", "Identifier"),
+            ("AWS_SECRET_ACCESS_KEY", "Secret/Key"),
+            ("AWS_SESSION_TOKEN", "Some.Token.Text"),
+        ];
+        let said = |env: &[(&str, &str)], reply| {
+            attempt(&store(env, &Arc::default()), vec![reply])
+                .1
+                .unwrap_err()
+        };
+        let shown = said(&env, code(403, "SecurityTokenExpired"));
+        assert!(
+            shown.contains("(SecurityTokenExpired, a code that lasr-rs does not know)"),
+            "{shown}"
+        );
+        for secret in [
+            "Identifier",
+            "MyIdentifierIsKnown",
+            "Secret",
+            "Token.Text",
+            "Some.Token.Text",
+            "QZXJQZXJ",
+            "Line\nbreak",
+        ] {
+            let shown = said(&env, code(403, secret));
+            assert!(
+                shown.contains("(for a reason that lasr-rs does not know)")
+                    && !shown.contains(secret),
+                "{shown}"
+            );
+        }
+        let empty = said(&env, refuse(403, None, ""));
+        assert!(!empty.contains("does not know"), "{empty}");
     }
 
     /// S3 gives the size of an object in the body of a 416: a range that

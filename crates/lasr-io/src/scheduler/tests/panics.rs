@@ -5,8 +5,10 @@
 //! its steps, panic here when a test asks for it, on a worker or on a thread
 //! of the caller; each test sets a state in which nothing else runs.
 
-use super::super::limit::{Limit, Rule};
+use super::super::limit::{Attempt, Limit, Rule};
 use super::*;
+use crate::catalog::Catalog;
+use crate::source::ByteSources;
 
 const MESSAGE: &str = "a panic of the rule";
 
@@ -65,14 +67,11 @@ impl Trapped {
 
 impl Rule for Trapped {
     fn get(&self) -> usize {
+        self.at("get");
         self.rule.get()
     }
     fn next_end(&self) -> Option<Instant> {
         self.rule.next_end()
-    }
-    fn add(&mut self, bytes: u64) {
-        self.at("add");
-        self.rule.add(bytes);
     }
     fn waited(&mut self) {
         self.rule.waited();
@@ -85,9 +84,13 @@ impl Rule for Trapped {
         self.at("tick");
         self.rule.tick(now)
     }
-    fn halve(&mut self, now: Instant) -> bool {
-        self.at("halve");
-        self.rule.halve(now)
+    fn show(&mut self, now: Instant, in_flight: &[Attempt]) {
+        self.at("show");
+        self.rule.show(now, in_flight);
+    }
+    fn ended(&mut self, now: Instant, attempt: &Attempt, failure: Option<Failure>) {
+        self.at("ended");
+        self.rule.ended(now, attempt, failure);
     }
 }
 
@@ -119,7 +122,7 @@ impl Case {
         let clock = ManualClock::new();
         let trap = Arc::new(Mutex::new(None));
         let rule = Trapped {
-            rule: Limit::new(&http.scheduler, 0, clock.now()),
+            rule: Limit::new(&http, clock.now()),
             trap: Arc::clone(&trap),
             clock: Arc::new(ManualClockDebug(Arc::clone(&clock))),
         };
@@ -261,19 +264,21 @@ fn assert_internal(error: &Error, message: &str) {
 }
 
 /// A worker that ends an attempt, `Shared::finish`: before anything is
-/// counted (`add`), in the middle, when the failure halves the limit
-/// (`halve`), and after the reads have their bytes, when the next requests
-/// are dispatched (`tick`). The reads that met the panic are of point data,
+/// counted (`show`, `tick`), when the rule is told of the attempt, an answer
+/// or a refusal (`ended`), and after the reads have their bytes, when the next
+/// requests are dispatched (`get`). The reads that met the panic are of point data,
 /// whose way back is lost with the job, or of metadata. Once the rule panics
 /// at every later call too, and once the cleaning up panics.
 #[test]
 fn at_the_end_of_an_attempt() {
-    for (call, always, twice) in [
-        ("add", false, false),
-        ("halve", false, false),
-        ("tick", false, false),
-        ("halve", true, false),
-        ("halve", false, true),
+    for (call, refused, always, twice) in [
+        ("show", false, false, false),
+        ("tick", false, false, false),
+        ("ended", false, false, false),
+        ("ended", true, false, false),
+        ("get", false, false, false),
+        ("ended", true, true, false),
+        ("ended", true, false, true),
     ] {
         for kind in [ReadKind::Points, ReadKind::Metadata] {
             let mut case = Case::with_reads();
@@ -286,7 +291,7 @@ fn at_the_end_of_an_attempt() {
                 twice,
                 ..TRAP
             };
-            if call == "halve" {
+            if refused {
                 case.rig.server.faults("/met", [Fault::Status(503)]);
                 case.arm(trap);
                 case.waiting.push(case.read("/met", kind));
@@ -298,7 +303,7 @@ fn at_the_end_of_an_attempt() {
                 case.asleep(3, 3);
                 case.arm(trap);
                 case.rig.server.grant(1 << 20, None);
-                if call == "tick" {
+                if call == "get" {
                     for read in within(&met) {
                         assert_eq!(read.unwrap(), pattern(100, 0));
                     }
@@ -361,6 +366,25 @@ fn when_reads_are_handed_over() {
             .push(background(move || batch.map(|(_, read)| read).collect()));
         case.assert_ended(MESSAGE);
     }
+}
+
+/// Headers on their way for a catalog (IO-45): it ends with the error of the
+/// run, not as one whose file cannot be read.
+#[test]
+fn when_a_catalog_reads_headers() {
+    let case = Case::with_reads();
+    case.rig.server.faults("/a.las", [Fault::Stall]);
+    case.rig.server.faults("/b.las", [Fault::Stall]);
+    let inputs =
+        ["/a.las", "/b.las"].map(|path| Location::parse(&case.rig.server.url(path)).unwrap());
+    let sources = ByteSources::with_scheduler(Arc::clone(&case.rig.scheduler));
+    let catalog = background(move || Catalog::build(&inputs, &sources));
+    // The limit leaves room for one of the two.
+    case.asleep(3, 3);
+    case.arm(CALLER);
+    drop(case.batch("/submitted", ReadKind::Points));
+    assert_internal(&within(&catalog).unwrap_err(), MESSAGE);
+    case.assert_ended(MESSAGE);
 }
 
 /// The thread that takes point data, `Scheduler::release`: the read it took

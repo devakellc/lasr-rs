@@ -1,0 +1,70 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 10.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/synthetic/edges/l_shape/se.las",
+        "@TESTDATA@/synthetic/edges/l_shape/ne.las",
+        "@TESTDATA@/synthetic/edges/l_shape/nw.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "ec3b0b971c81"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "9050b540b7c5",
+      "xmax": [
+        1014.0,
+        1034.0
+      ],
+      "xmin": [
+        1011.0,
+        1026.0
+      ],
+      "ymax": [
+        2031.0,
+        2012.0
+      ],
+      "ymin": [
+        2023.0,
+        2004.0
+      ]
+    },
+    {
+      "algoname": "rasterize",
+      "filter": [
+        ""
+      ],
+      "method": [
+        "z_mean"
+      ],
+      "output": "@OUT@/l_shape_window_queries.tif",
+      "res": 5.0,
+      "uid": "b6904e8b6ab1",
+      "window": 15.0
+    }
+  ],
+  "processing": {
+    "buffer": 10.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

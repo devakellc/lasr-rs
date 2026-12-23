@@ -15,7 +15,7 @@ use lasr_io::{
 };
 
 use super::test_server::{Fault, Seen, TestServer};
-use super::{Fakes, MOST, json, lock, ok, refused, status};
+use super::{Fakes, MOST, instance, json, lock, ok, refused, status};
 
 pub(super) const KEYS: [(&str, &str); 2] =
     [("AWS_ACCESS_KEY_ID", "ENV"), ("AWS_SECRET_ACCESS_KEY", "s")];
@@ -589,6 +589,27 @@ fn a_refusal_names_the_file_of_the_keys() {
             !shown.contains("qzxj") && !shown.contains("/home"),
             "{said}"
         );
+    }
+}
+
+/// A refusal of the credentials says which endpoint gave them.
+#[test]
+fn a_refusal_names_the_endpoint_of_the_keys() {
+    let server = TestServer::start();
+    let metadata = ("AWS_EC2_METADATA_DISABLED", "false");
+    for (env, named) in [
+        (CONTAINER, "(from the container credential endpoint)"),
+        (metadata, "(from the EC2 metadata service)"),
+    ] {
+        let fakes = Fakes::new();
+        fakes.answer(move |asked| match env == metadata {
+            true => instance(asked, &json("ID", Some(3600))),
+            false => ok(json("ID", Some(3600))),
+        });
+        let signed = sources(&fakes, &server, &[env]);
+        server.faults("/bucket/key", [code(403, "InvalidAccessKeyId")]);
+        let error = open(&signed, "s3://bucket/key").read_all(MOST).unwrap_err();
+        assert!(error.to_string().contains(named), "{error}");
     }
 }
 
